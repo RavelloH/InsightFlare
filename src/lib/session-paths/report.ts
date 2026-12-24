@@ -2,14 +2,15 @@ import { parseAttributionConversion } from "@/lib/attribution/report";
 
 /**
  * Session paths: the pages and events of each session, in order, from a start
- * on or up to an end. Only what happened in the period counts, and a step that
+ * to an end. Only what happened in the period counts, and a step that
  * repeats the one before it is not a new step.
  */
 
 export const SESSION_PATH_NODES = ["pages", "events", "both"] as const;
 export type SessionPathNodes = (typeof SESSION_PATH_NODES)[number];
 
-/** From the first step on, or back from the last one. */
+/** Whether steps are counted from the start or back from the end. If a path is
+ * too long to show, it is cut at the other side. */
 export const SESSION_PATH_DIRECTIONS = ["forward", "backward"] as const;
 export type SessionPathDirection = (typeof SESSION_PATH_DIRECTIONS)[number];
 
@@ -33,11 +34,13 @@ export interface SessionPathOptions {
   readonly nodes: SessionPathNodes;
   readonly direction: SessionPathDirection;
   /**
-   * The step that paths start or end with, at its first occurrence in the
-   * session: `page:/path` or `event:<event key>`. Null for the first or last
-   * step of every session.
+   * Where paths start, at its first occurrence in the session: `page:/path` or
+   * `event:<event key>`. Null for the first step of every session.
    */
-  readonly anchor: string | null;
+  readonly start: string | null;
+  /** Where they end, at its first occurrence after the start. Null for the last
+   * step of every session. Sessions without it have no path. */
+  readonly end: string | null;
   readonly steps: SessionPathSteps;
   /** Numbers and UUIDs in addresses count as the same page. */
   readonly mergeIds: boolean;
@@ -48,11 +51,11 @@ export const OTHER_NODE = "";
 
 /** Sessions that went from one step to the next one. */
 export interface SessionPathFlow {
-  /** Counted from the anchor, which is 1. */
+  /** Counted from 1, in the direction of the report. */
   readonly step: number;
-  /** As in `SessionPathOptions.anchor`, or `OTHER_NODE`. */
+  /** As in `SessionPathOptions.start`, or `OTHER_NODE`. */
   readonly source: string;
-  /** One step further from the anchor; null if there is none. */
+  /** The next step in this direction; null if there is none. */
   readonly target: string | null;
   readonly sessions: number;
 }
@@ -60,7 +63,7 @@ export interface SessionPathFlow {
 export interface SessionPath {
   /** In the order in which they happened. */
   readonly steps: readonly string[];
-  /** The session has more steps, further from the anchor. */
+  /** The path has more steps than it shows. */
   readonly more: boolean;
   readonly sessions: number;
 }
@@ -68,12 +71,16 @@ export interface SessionPath {
 export interface SessionPathReport {
   /** All sessions that the filter selects. */
   readonly total: number;
+  /** Sessions with the start; all sessions if none is chosen. */
+  readonly started: number;
   /** Sessions with a path; the other numbers are about these. */
   readonly sessions: number;
   /** Steps per session, including those beyond the shown ones. */
   readonly averageSteps: number | null;
-  /** Sessions with nothing but the anchor. */
+  /** Sessions with a single step. */
   readonly single: number;
+  /** Sessions with two steps, so nothing between the start and the end. */
+  readonly direct: number;
   /** From all paths, not only the listed ones. */
   readonly flows: readonly SessionPathFlow[];
   /** Most sessions first. */
@@ -99,12 +106,12 @@ export const mergePathIds = (pathname: string) =>
     .map((segment) => (ID_SEGMENT.test(segment) ? ":id" : segment))
     .join("/");
 
-/** The anchor as it is among the steps. */
+/** A start or end as it is among the steps. */
 export const normalizeSessionPathAnchor = (
-  anchor: string,
+  anchor: string | null,
   mergeIds: boolean,
 ) =>
-  mergeIds && anchor.startsWith("page:")
+  mergeIds && anchor?.startsWith("page:")
     ? `page:${mergePathIds(anchor.slice("page:".length))}`
     : anchor;
 
@@ -112,14 +119,16 @@ export const normalizeSessionPathAnchor = (
 export const sessionPathParams = ({
   nodes,
   direction,
-  anchor,
+  start,
+  end,
   steps,
   mergeIds,
 }: SessionPathOptions): Record<string, string> => ({
   nodes,
   direction,
   steps: String(steps),
-  ...(anchor === null ? {} : { anchor }),
+  ...(start === null ? {} : { start }),
+  ...(end === null ? {} : { end }),
   ...(mergeIds ? {} : { ids: "keep" }),
 });
 
@@ -140,10 +149,11 @@ export function readSessionPathOptions(
       String(item) === (read("steps") ?? String(DEFAULT_SESSION_PATH_STEPS)),
   );
   if (!steps) return "Invalid steps";
-  const anchor = read("anchor");
-  if (anchor !== null && !parseSessionPathAnchor(anchor))
-    return "Invalid anchor";
+  const start = read("start");
+  if (start !== null && !parseSessionPathAnchor(start)) return "Invalid start";
+  const end = read("end");
+  if (end !== null && !parseSessionPathAnchor(end)) return "Invalid end";
   const ids = read("ids");
   if (ids !== null && ids !== "keep") return "Invalid ids";
-  return { nodes, direction, steps, anchor, mergeIds: ids === null };
+  return { nodes, direction, steps, start, end, mergeIds: ids === null };
 }

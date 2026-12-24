@@ -12,29 +12,28 @@ import { formatRatio } from "@/lib/dashboard-api/client/revenue-format";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
-import type {
-  SessionPathDirection,
-  SessionPathReport,
-} from "@/lib/session-paths/report";
+import type { SessionPathReport } from "@/lib/session-paths/report";
 
 export function createPathMetricItems({
   locale,
   messages,
-  direction,
+  start,
+  end,
   report,
   previous,
   comparisonLabel,
 }: {
   readonly locale: Locale;
   readonly messages: AppMessages;
-  readonly direction: SessionPathDirection;
+  /** Whether they are chosen. */
+  readonly start: boolean;
+  readonly end: boolean;
   readonly report: SessionPathReport | undefined;
   /** Null without a comparison. */
   readonly previous: SessionPathReport | null | undefined;
   readonly comparisonLabel: string;
 }): MetricSummaryItem[] {
   const labels = messages.sessionPaths;
-  const side = direction === "forward" ? labels.forward : labels.backward;
   const count = (value: number | null) => numberFormat(locale, value ?? 0);
   const ratio = (value: number | null) => formatRatio(value, locale);
   const metric = (
@@ -56,7 +55,9 @@ export function createPathMetricItems({
       detail: `${comparisonLabel}: ${show(before)}`,
       // Whether longer paths are better depends on the site.
       change:
-        change && id !== "sessions" ? { ...change, tone: "neutral" } : change,
+        change && id !== "sessions" && id !== "reached"
+          ? { ...change, tone: "neutral" }
+          : change,
     };
   };
   return [
@@ -66,18 +67,35 @@ export function createPathMetricItems({
       <RiPulseLine />,
       (from) => from.sessions,
       count,
-      side.sessionsDetail,
+      start && end
+        ? labels.sessionsBoth
+        : start
+          ? labels.sessionsStart
+          : end
+            ? labels.sessionsEnd
+            : labels.sessionsAll,
     ),
-    metric(
-      "share",
-      labels.sessionShare,
-      <RiPercentLine />,
-      (from) => (from.total ? from.sessions / from.total : null),
-      ratio,
-      formatI18nTemplate(labels.sessionShareDetail, {
-        total: count(report?.total ?? 0),
-      }),
-    ),
+    start && end
+      ? metric(
+          "reached",
+          labels.reached,
+          <RiPercentLine />,
+          (from) => (from.started ? from.sessions / from.started : null),
+          ratio,
+          formatI18nTemplate(labels.reachedDetail, {
+            total: count(report?.started ?? 0),
+          }),
+        )
+      : metric(
+          "share",
+          labels.sessionShare,
+          <RiPercentLine />,
+          (from) => (from.total ? from.sessions / from.total : null),
+          ratio,
+          formatI18nTemplate(labels.sessionShareDetail, {
+            total: count(report?.total ?? 0),
+          }),
+        ),
     metric(
       "averageSteps",
       labels.averageSteps,
@@ -91,15 +109,27 @@ export function createPathMetricItems({
             }).format(value),
       labels.averageStepsDetail,
     ),
-    metric(
-      "single",
-      labels.single,
-      <RiStopCircleLine />,
-      (from) => (from.sessions ? from.single / from.sessions : null),
-      ratio,
-      formatI18nTemplate(side.singleDetail, {
-        count: count(report?.single ?? 0),
-      }),
-    ),
+    // A path from a start to an end always has two steps.
+    start && end
+      ? metric(
+          "direct",
+          labels.direct,
+          <RiStopCircleLine />,
+          (from) => (from.sessions ? from.direct / from.sessions : null),
+          ratio,
+          formatI18nTemplate(labels.directDetail, {
+            count: count(report?.direct ?? 0),
+          }),
+        )
+      : metric(
+          "single",
+          labels.single,
+          <RiStopCircleLine />,
+          (from) => (from.sessions ? from.single / from.sessions : null),
+          ratio,
+          formatI18nTemplate(labels.singleDetail, {
+            count: count(report?.single ?? 0),
+          }),
+        ),
   ];
 }

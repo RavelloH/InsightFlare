@@ -31,9 +31,11 @@ const labels = messages.sessionPaths;
 
 const REPORT: SessionPathReport = {
   total: 20,
+  started: 20,
   sessions: 10,
   averageSteps: 2.5,
   single: 3,
+  direct: 2,
   flows: [
     { step: 1, source: "page:/", target: "page:/pricing", sessions: 5 },
     { step: 1, source: "page:/", target: null, sessions: 3 },
@@ -124,7 +126,8 @@ describe("paths page", () => {
       nodes: "pages",
       direction: "forward",
       steps: 5,
-      anchor: null,
+      start: null,
+      end: null,
       mergeIds: true,
     });
     await shows("2 other paths");
@@ -145,7 +148,7 @@ describe("paths page", () => {
     window.history.replaceState(
       null,
       "",
-      "?nodes=both&direction=backward&steps=9&anchor=page:/orders/12",
+      "?nodes=both&direction=backward&steps=9&end=page:/orders/12&start=nothing",
     );
     await render();
     await shows("End: /orders/:id");
@@ -153,7 +156,8 @@ describe("paths page", () => {
       nodes: "both",
       direction: "backward",
       steps: 5,
-      anchor: "page:/orders/:id",
+      start: null,
+      end: "page:/orders/:id",
       mergeIds: true,
     });
     expect(document.body.textContent).toContain(labels.passiveEvents);
@@ -165,7 +169,7 @@ describe("paths page", () => {
     await act(async () =>
       container
         .querySelector<HTMLButtonElement>(
-          `[aria-label^="${labels.forward.anchor}: "]`,
+          `[aria-label^="${labels.start.anchor}: "]`,
         )!
         .click(),
     );
@@ -175,17 +179,28 @@ describe("paths page", () => {
       document.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"),
     );
     expect(options.map((option) => option.textContent)).toEqual([
-      labels.forward.session,
+      labels.start.session,
       "/orders/:id",
       "signup",
     ]);
     await act(async () => options[1]!.click());
     await vi.waitFor(() =>
-      expect(lastRequest().anchor).toBe("page:/orders/:id"),
+      expect(lastRequest().start).toBe("page:/orders/:id"),
     );
-    expect(new URLSearchParams(window.location.search).get("anchor")).toBe(
+    expect(new URLSearchParams(window.location.search).get("start")).toBe(
       "page:/orders/:id",
     );
+  });
+
+  it("does not show an exit after a chosen end", async () => {
+    window.history.replaceState(null, "", "?end=event:custom:signup");
+    await render();
+    await shows("50%");
+    const chart = container.querySelector(
+      `svg[aria-label="${labels.diagram}"]`,
+    )!;
+    expect(chart.textContent).not.toContain(labels.forward.end);
+    expect(chart.textContent).toContain(labels.noOtherStep);
   });
 
   it("says that it could not load", async () => {
@@ -255,7 +270,8 @@ describe("path metrics", () => {
     const items = createPathMetricItems({
       locale: "en",
       messages,
-      direction: "forward",
+      start: false,
+      end: false,
       report: REPORT,
       previous: { ...REPORT, sessions: 5, averageSteps: null },
       comparisonLabel: "Before",
@@ -272,5 +288,20 @@ describe("path metrics", () => {
     });
     expect(items[2]).toMatchObject({ detail: "Before: —", change: undefined });
     expect(items[3]!.change!.tone).toBe("neutral");
+    const between = createPathMetricItems({
+      locale: "en",
+      messages,
+      start: true,
+      end: true,
+      report: { ...REPORT, started: 40 },
+      previous: null,
+      comparisonLabel: "",
+    });
+    expect(between.map(({ id, value }) => [id, value])).toEqual([
+      ["sessions", "10"],
+      ["reached", "25%"],
+      ["averageSteps", "2.5"],
+      ["direct", "20%"],
+    ]);
   });
 });

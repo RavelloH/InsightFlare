@@ -167,14 +167,14 @@ describe("session paths", () => {
     session("a", "/", "/pricing", "/docs", "/pricing", "/signup");
     session("b", "/blog", "/pricing");
     session("c", "/blog");
-    const forward = await read({ anchor: "page:/pricing" });
+    const forward = await read({ start: "page:/pricing" });
     expect(forward).toMatchObject({ total: 3, sessions: 2, single: 1 });
     expect(paths(forward)).toEqual({
       "/pricing > /docs > /pricing > /signup": 1,
       "/pricing": 1,
     });
     const backward = await read({
-      anchor: "page:/pricing",
+      end: "page:/pricing",
       direction: "backward",
     });
     expect(paths(backward)).toEqual({
@@ -187,13 +187,38 @@ describe("session paths", () => {
       "2: / > end": 1,
       "2: /blog > end": 1,
     });
-    expect(await read({ anchor: "page:/none" })).toMatchObject({
+    expect(await read({ start: "page:/none" })).toMatchObject({
       total: 3,
       sessions: 0,
       averageSteps: null,
       paths: [],
       flows: [],
     });
+  });
+
+  it("shows what is between a start and an end", async () => {
+    session("a", "/end", "/", "/x", "/y", "/end", "/z", "/end");
+    session("b", "/", "/end");
+    session("c", "/", "/x");
+    session("d", "/end");
+    for (const direction of ["forward", "backward"]) {
+      const report = await read({
+        start: "page:/",
+        end: "page:/end",
+        direction,
+      });
+      expect(report).toMatchObject({
+        total: 4,
+        started: 3,
+        sessions: 2,
+        single: 0,
+        direct: 1,
+      });
+      expect(paths(report)).toEqual({ "/ > /x > /y > /end": 1, "/ > /end": 1 });
+    }
+    const end = await read({ end: "page:/end" });
+    expect(end).toMatchObject({ total: 4, started: 4, sessions: 3, single: 2 });
+    expect(paths(end)).toEqual({ "/end": 2, "/ > /end": 1 });
   });
 
   it("goes back from the end of sessions, and marks what it leaves out", async () => {
@@ -228,19 +253,19 @@ describe("session paths", () => {
     expect(events).toMatchObject({ total: 2, sessions: 1 });
     expect(paths(events)).toEqual({ "signup > @purchase": 1 });
     // The pages after an event, which itself is not a page.
-    expect(paths(await read({ anchor: "event:custom:signup" }))).toEqual({
+    expect(paths(await read({ start: "event:custom:signup" }))).toEqual({
       "signup > /app": 1,
     });
     expect(
       paths(
         await read({
           nodes: "events",
-          anchor: "page:/app",
+          end: "page:/app",
           direction: "backward",
         }),
       ),
     ).toEqual({ "signup > /app": 1 });
-    expect(paths(await read({ anchor: "event:system:#engagement" }))).toEqual({
+    expect(paths(await read({ start: "event:system:#engagement" }))).toEqual({
       "#engagement > /app": 1,
     });
   });
@@ -282,9 +307,9 @@ describe("session paths", () => {
       addresses.map((address) => `page:${address}`).sort(),
     );
     // The anchor follows the same rule.
-    expect((await read({ anchor: "page:/orders/99" })).sessions).toBe(1);
+    expect((await read({ start: "page:/orders/99" })).sessions).toBe(1);
     expect(
-      (await read({ anchor: "page:/orders/99", ids: "keep" })).sessions,
+      (await read({ start: "page:/orders/99", ids: "keep" })).sessions,
     ).toBe(0);
   });
 
@@ -334,20 +359,51 @@ describe("session paths", () => {
       name.startsWith("/") ? mergePathIds(name) : name;
     for (const nodes of ["pages", "events", "both"])
       for (const direction of ["forward", "backward"])
-        for (const anchor of [null, "/a", "/p/:id", "signup"]) {
+        for (const [start, end] of [
+          [null, null],
+          ["/a", null],
+          ["/p/:id", null],
+          ["signup", null],
+          [null, "/a"],
+          [null, "signup"],
+          ["/a", "/b"],
+          ["/a", "/a"],
+          ["signup", "/p/:id"],
+          ["/c", "play"],
+        ] as const) {
           const expected = new Map<string, number>();
+          let started = 0;
           for (const names of sessions) {
-            const all = names.map(node);
-            const at = anchor === null ? null : all.indexOf(anchor);
-            if (at === -1) continue;
-            const kept = all.flatMap((name, index) =>
-              (nodes === "both" ||
-                name.startsWith("/") === (nodes === "pages") ||
-                index === at) &&
-              (at === null ||
-                (direction === "forward" ? index >= at : index <= at))
-                ? [name]
-                : [],
+            const all = names
+              .map(node)
+              .filter(
+                (name) =>
+                  nodes === "both" ||
+                  name.startsWith("/") === (nodes === "pages") ||
+                  name === start ||
+                  name === end,
+              );
+            const from = start === null ? 0 : all.indexOf(start);
+            if (from < 0) continue;
+            started += 1;
+            const to =
+              end === null
+                ? all.length
+                : all.findIndex(
+                    (name, index) =>
+                      name === end &&
+                      name !== all[index - 1] &&
+                      (start === null || index > from),
+                  );
+            if (to < 0) continue;
+            const kept = all.filter(
+              (name, index) =>
+                index >= from &&
+                index <= to &&
+                (nodes === "both" ||
+                  name.startsWith("/") === (nodes === "pages") ||
+                  (start !== null && index === from) ||
+                  index === to),
             );
             const steps = kept.filter(
               (name, index) => name !== kept[index - 1],
@@ -359,17 +415,15 @@ describe("session paths", () => {
               shown.join(" > ") + (steps.length > shown.length ? " …" : "");
             expected.set(key, (expected.get(key) ?? 0) + 1);
           }
+          const anchor = (name: string) =>
+            name.startsWith("/") ? `page:${name}` : `event:custom:${name}`;
           const report = await read({
             nodes,
             direction,
-            ...(anchor === null
-              ? {}
-              : {
-                  anchor: anchor.startsWith("/")
-                    ? `page:${anchor}`
-                    : `event:custom:${anchor}`,
-                }),
+            ...(start === null ? {} : { start: anchor(start) }),
+            ...(end === null ? {} : { end: anchor(end) }),
           });
+          if (start && end) expect(report.started).toBe(started);
           expect(paths(report)).toEqual(Object.fromEntries(expected));
           // Everything that reaches a step leaves it, or ends there.
           for (const step of [2, 3, 4]) {
@@ -391,9 +445,10 @@ describe("session paths", () => {
       { nodes: "sessions" },
       { direction: "up" },
       { steps: "4" },
-      { anchor: "/pricing" },
-      { anchor: "purchase" },
-      { anchor: "event:signup" },
+      { start: "/pricing" },
+      { start: "purchase" },
+      { start: "event:signup" },
+      { end: "/pricing" },
       { ids: "1" },
     ];
     for (const params of invalid)

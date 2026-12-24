@@ -49,8 +49,8 @@ describe("demo session paths", () => {
     const page = read().flows[0]!.source;
     const event = read({ nodes: "events" }).flows[0]!.source;
     for (const anchor of [page, event]) {
-      const forward = read({ anchor });
-      const backward = read({ anchor, direction: "backward" });
+      const forward = read({ start: anchor });
+      const backward = read({ end: anchor, direction: "backward" });
       expect(forward.sessions).toBeGreaterThan(0);
       expect(backward.sessions).toBe(forward.sessions);
       expect(forward.paths.every(({ steps }) => steps[0] === anchor)).toBe(
@@ -62,13 +62,34 @@ describe("demo session paths", () => {
     }
   });
 
+  it("shows what is between a start and an end", () => {
+    const start = "page:/";
+    const end = "page:/checkout";
+    const report = read({ start, end });
+    expect(report.sessions).toBeGreaterThan(0);
+    expect(report.sessions).toBeLessThan(report.started);
+    expect(report.started).toBe(read({ start }).sessions);
+    expect(report.single).toBe(0);
+    for (const { steps, more } of report.paths) {
+      expect(steps[0]).toBe(start);
+      if (!more) expect(steps.indexOf(end)).toBe(steps.length - 1);
+    }
+    expect(read({ start, end, direction: "backward" }).sessions).toBe(
+      report.sessions,
+    );
+  });
+
   it("shows as many steps as asked for and rejects unknown options", () => {
     const longest = (steps: number) =>
       Math.max(
         ...read({ nodes: "both", steps }).paths.map((p) => p.steps.length),
       );
     expect(longest(3)).toBe(3);
-    expect(longest(5)).toBeGreaterThan(3);
+    // Enough sessions go on for the longest paths.
+    const long = read({ steps: 7 });
+    expect(
+      sum(at(long, 6).filter(({ target }) => target !== null)),
+    ).toBeGreaterThan(long.sessions / 20);
     expect(read({ limit: 2 }).paths).toHaveLength(2);
     expect(read({ steps: 4 })).toBeUndefined();
   });

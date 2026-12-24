@@ -90,7 +90,12 @@ export function PathsClientPage({
 
   const options = useMemo((): SessionPathOptions => {
     const mergeIds = searchParams.get("ids") !== "keep";
-    const anchor = searchParams.get("anchor");
+    const read = (name: "start" | "end") => {
+      const anchor = searchParams.get(name);
+      return anchor !== null && parseSessionPathAnchor(anchor)
+        ? normalizeSessionPathAnchor(anchor, mergeIds)
+        : null;
+    };
     return {
       nodes:
         SESSION_PATH_NODES.find((item) => item === searchParams.get("nodes")) ??
@@ -103,14 +108,12 @@ export function PathsClientPage({
         SESSION_PATH_STEPS.find(
           (item) => String(item) === searchParams.get("steps"),
         ) ?? DEFAULT_SESSION_PATH_STEPS,
-      anchor:
-        anchor !== null && parseSessionPathAnchor(anchor)
-          ? normalizeSessionPathAnchor(anchor, mergeIds)
-          : null,
+      start: read("start"),
+      end: read("end"),
       mergeIds,
     };
   }, [searchParams]);
-  const { nodes, direction, steps, anchor, mergeIds } = options;
+  const { nodes, direction, steps, start, end, mergeIds } = options;
   const side = direction === "forward" ? labels.forward : labels.backward;
 
   const keep = <Report,>(
@@ -160,7 +163,15 @@ export function PathsClientPage({
     (value: number) => numberFormat(locale, value),
     [locale],
   );
-  const flows = report?.flows;
+  // The chosen node at the other side is the last step. Nobody leaves there.
+  const bounded = (direction === "forward" ? end : start) !== null;
+  const flows = useMemo(
+    () =>
+      report?.flows.filter(
+        ({ step, target }) => !bounded || target !== null || step === 1,
+      ),
+    [bounded, report],
+  );
   const sessions = report?.sessions ?? 0;
   const diagram = useMemo(
     () =>
@@ -170,13 +181,19 @@ export function PathsClientPage({
         {
           node: pathNodeLabel,
           other: labels.otherNodes,
-          end: nodes === "events" ? side.noEvent : side.end,
+          end: bounded
+            ? labels.noOtherStep
+            : nodes === "events"
+              ? side.noEvent
+              : side.end,
           step: (step) =>
-            step === 1 && (anchor || direction === "backward")
-              ? side.anchor
-              : formatI18nTemplate(side.step, {
-                  step: direction === "forward" ? step : step - 1,
-                }),
+            step === 1 && direction === "backward"
+              ? labels.end.anchor
+              : step === 1 && start
+                ? labels.start.anchor
+                : formatI18nTemplate(side.step, {
+                    step: direction === "forward" ? step : step - 1,
+                  }),
         },
         (value) => [
           {
@@ -185,7 +202,7 @@ export function PathsClientPage({
           },
         ],
       ),
-    [anchor, direction, flows, labels, locale, nodes, sessions, side],
+    [bounded, direction, flows, labels, locale, nodes, sessions, side, start],
   );
 
   const scope = filterScopePreferenceFromDocument(filters);
@@ -218,16 +235,19 @@ export function PathsClientPage({
                   setParam("direction", value, SESSION_PATH_DIRECTIONS[0])
                 }
               />
-              <PathAnchorPicker
-                messages={messages}
-                siteId={siteId}
-                window={window}
-                direction={direction}
-                value={anchor ?? ""}
-                mergeIds={mergeIds}
-                enabled={queryReady}
-                onChange={(value) => setParam("anchor", value, "")}
-              />
+              {(["start", "end"] as const).map((item) => (
+                <PathAnchorPicker
+                  key={item}
+                  messages={messages}
+                  siteId={siteId}
+                  window={window}
+                  side={item}
+                  value={options[item] ?? ""}
+                  mergeIds={mergeIds}
+                  enabled={queryReady}
+                  onChange={(value) => setParam(item, value, "")}
+                />
+              ))}
               <SectionSelect
                 label={labels.steps}
                 value={String(steps)}
@@ -303,7 +323,8 @@ export function PathsClientPage({
               items={createPathMetricItems({
                 locale,
                 messages,
-                direction,
+                start: start !== null,
+                end: end !== null,
                 report,
                 previous: comparison ? comparisonQuery.data : null,
                 comparisonLabel: dashboardComparisonLabel(messages, comparison),
@@ -330,7 +351,9 @@ export function PathsClientPage({
                   formatValue={formatValue}
                   loading={query.isPending || query.isFetching}
                   loadingLabel={messages.common.loading}
-                  emptyLabel={anchor ? side.empty : messages.common.noData}
+                  emptyLabel={
+                    start || end ? labels.empty : messages.common.noData
+                  }
                 />
               </CardContent>
             </Card>

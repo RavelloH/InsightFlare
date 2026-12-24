@@ -14,9 +14,9 @@ export interface PathDiagramLabels {
   readonly node: (node: string) => string;
   /** Pages and events that a step does not name. */
   readonly other: string;
-  /** Nothing comes further from the anchor. */
+  /** There is no other step. */
   readonly end: string;
-  /** The heading of a step, counted from the anchor. */
+  /** The heading of a step, counted in the direction. */
   readonly step: (step: number) => string;
 }
 

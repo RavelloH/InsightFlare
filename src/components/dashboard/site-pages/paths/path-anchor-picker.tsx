@@ -16,10 +16,7 @@ import {
   parseEventKey,
 } from "@/lib/edge/analytics/contract/event-identity";
 import type { AppMessages } from "@/lib/i18n/messages";
-import {
-  mergePathIds,
-  type SessionPathDirection,
-} from "@/lib/session-paths/report";
+import { mergePathIds } from "@/lib/session-paths/report";
 
 /** The name of a page or event as a step of a path. */
 export function pathNodeLabel(node: string): string {
@@ -30,12 +27,12 @@ export function pathNodeLabel(node: string): string {
     : node;
 }
 
-/** Choose the page or event that paths start or end with. */
+/** Choose the page or event where paths start or end. */
 export function PathAnchorPicker({
   messages,
   siteId,
   window,
-  direction,
+  side,
   value,
   mergeIds,
   enabled,
@@ -44,7 +41,7 @@ export function PathAnchorPicker({
   readonly messages: AppMessages;
   readonly siteId: string;
   readonly window: TimeWindow;
-  readonly direction: SessionPathDirection;
+  readonly side: "start" | "end";
   /** "" for the start or end of every session. */
   readonly value: string;
   readonly mergeIds: boolean;
@@ -136,13 +133,12 @@ export function PathAnchorPicker({
     ];
   }, [events.data, labels, mergeIds, pages.data, search]);
 
-  const { anchor, session } =
-    direction === "forward" ? labels.forward : labels.backward;
+  const { anchor, session } = side === "start" ? labels.start : labels.end;
   return (
     <SearchablePicker
       label={anchor}
       value={value}
-      display={value ? `${anchor}: ${pathNodeLabel(value)}` : session}
+      display={`${anchor}: ${value ? pathNodeLabel(value) : session}`}
       groups={groups}
       emptyOption={session}
       searchPlaceholder={labels.searchAnchor}

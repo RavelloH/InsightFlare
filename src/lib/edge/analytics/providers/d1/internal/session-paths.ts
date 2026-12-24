@@ -47,17 +47,18 @@ export async function querySessionPathsFromD1(
   const dataset = baseGoalDataset(siteId, window, filters);
   const { nodes, steps: length, mergeIds } = options;
   const backward = options.direction === "backward";
-  const anchor =
-    options.anchor === null
-      ? null
-      : normalizeSessionPathAnchor(options.anchor, mergeIds);
-  // An anchor of the other kind starts or ends the path, but is no other step.
+  const start = normalizeSessionPathAnchor(options.start, mergeIds);
+  const end = normalizeSessionPathAnchor(options.end, mergeIds);
+  const anchored = (kind: string) =>
+    [start, end].some((anchor) => anchor?.startsWith(kind));
+  // A page can start or end a path of events, and the other way round. It is
+  // no other step then.
   const showsPages = nodes !== "events";
   const showsEvents = nodes !== "pages";
   const hasSession = "TRIM(COALESCE(o.session_id, '')) != ''";
   const passive = PASSIVE_EVENT_KEYS.map((key) => `'event:${key}'`).join(", ");
   const observations = [
-    ...(showsPages || anchor?.startsWith("page:")
+    ...(showsPages || anchored("page:")
       ? [
           `SELECT o.session_id, o.started_at AS at, 0 AS kind, 0 AS sequence, o.visit_id AS id,
     'page:' || ${mergeIds ? mergedPathSql("o.pathname") : "o.pathname"} AS node,
@@ -65,7 +66,7 @@ export async function querySessionPathsFromD1(
   FROM ${dataset.visitRelation} o WHERE ${hasSession}`,
         ]
       : []),
-    ...(showsEvents || anchor?.startsWith("event:")
+    ...(showsEvents || anchored("event:")
       ? [
           `SELECT session_id, at, kind, sequence, id, node,
     ${showsEvents ? `node NOT IN (${passive})` : "0"} AS shown
@@ -88,23 +89,34 @@ path_observations AS (
   ${observations}
 ),
 path_numbered AS (
-  SELECT session_id, node, shown, node = ? AS is_anchor,
+  SELECT session_id, node, shown, node = ? AS is_start, node = ? AS is_end,
     row_number() OVER (PARTITION BY session_id ORDER BY at, kind, sequence, id) AS position
   FROM path_observations
 ),
-path_anchored AS (
-  SELECT *, min(CASE WHEN is_anchor = 1 THEN position END) OVER (PARTITION BY session_id) AS anchor
-  FROM path_numbered WHERE shown = 1 OR is_anchor = 1
+path_started AS ${start && end ? "MATERIALIZED " : ""}(
+  SELECT *, lag(node) OVER (PARTITION BY session_id ORDER BY position) AS previous, ${
+    start === null
+      ? "0"
+      : "min(CASE WHEN is_start = 1 THEN position END) OVER (PARTITION BY session_id)"
+  } AS start_at
+  FROM path_numbered WHERE shown = 1 OR is_start = 1 OR is_end = 1
+),
+path_bounded AS (
+  SELECT *, ${
+    end === null
+      ? `${Number.MAX_SAFE_INTEGER}`
+      : // To see the same page again is not to come back to it.
+        `min(CASE WHEN is_end = 1 AND previous IS NOT node AND position > start_at
+      THEN position END) OVER (PARTITION BY session_id)`
+  } AS end_at
+  FROM path_started
 ),
 path_distinct AS (
   SELECT session_id, node, position,
     lag(node) OVER (PARTITION BY session_id ORDER BY position) AS previous
-  FROM path_anchored
-  WHERE ${
-    anchor === null
-      ? "shown = 1"
-      : `(shown = 1 OR position = anchor) AND position ${backward ? "<=" : ">="} anchor`
-  }
+  FROM path_bounded
+  WHERE (shown = 1 OR position = start_at OR position = end_at)
+    AND position >= start_at AND position <= end_at
 ),
 path_steps AS (
   SELECT session_id, node, row_number() OVER (
@@ -154,7 +166,14 @@ FROM (
   SELECT o.session_id FROM ${dataset.visitRelation} o WHERE ${hasSession}
   UNION SELECT session_id FROM path_sessions
 )
-UNION ALL
+${
+  start && end
+    ? `UNION ALL
+SELECT 'started', count(DISTINCT session_id), 0, 0, 0, ${noColumns}
+FROM path_started WHERE start_at IS NOT NULL
+`
+    : ""
+}UNION ALL
 SELECT 'path', sessions, steps, more, 1, ${columns}
 FROM path_groups WHERE id <= ${options.limit}
 UNION ALL
@@ -164,9 +183,12 @@ UNION ALL
 SELECT 'single', sum(sessions), 0, 0, 0, ${noColumns}
 FROM path_groups WHERE step2 IS NULL
 UNION ALL
+SELECT 'direct', sum(sessions), 0, 0, 0, ${noColumns}
+FROM path_groups WHERE step2 IS NOT NULL AND step3 IS NULL
+UNION ALL
 SELECT 'flow', sum(sessions), step, 0, 0, node, target${", NULL".repeat(length - 2)}
 FROM path_flows WHERE step < ${length} GROUP BY step, node, target`,
-    [...dataset.bindings.map(({ value }) => value), anchor],
+    [...dataset.bindings.map(({ value }) => value), start, end],
   );
   const section = (name: string) => rows.filter((row) => row.section === name);
   const sum = (name: string, key = "sessions") =>
@@ -175,11 +197,13 @@ FROM path_flows WHERE step < ${length} GROUP BY step, node, target`,
   const otherPaths = sum("other", "paths");
   return {
     total: sum("total"),
+    started: start === null ? sum("total") : end ? sum("started") : sessions,
     sessions,
     averageSteps: sessions
       ? (sum("path", "steps") + sum("other", "steps")) / sessions
       : null,
     single: sum("single"),
+    direct: sum("direct"),
     flows: section("flow")
       .map((row) => ({
         step: Number(row.steps),

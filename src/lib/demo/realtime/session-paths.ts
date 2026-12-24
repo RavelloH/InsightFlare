@@ -31,7 +31,7 @@ function ranked(rows: Iterable<readonly [string, number]>) {
   return [...sums].sort((a, b) => b[1] - a[1] || byText(a[0], b[0]));
 }
 
-/** `paths` name their steps from the anchor on. */
+/** `paths` have their steps in the direction of the report. */
 function flowsOf(paths: readonly SessionPath[], length: number) {
   const named = Array.from(
     { length },
@@ -91,10 +91,8 @@ export function generateDemoSessionPaths(
   if (!source) return demoBadRequest("Invalid time window");
   const { nodes, steps: length, mergeIds } = options;
   const backward = options.direction === "backward";
-  const anchor =
-    options.anchor === null
-      ? null
-      : normalizeSessionPathAnchor(options.anchor, mergeIds);
+  const start = normalizeSessionPathAnchor(options.start, mergeIds);
+  const end = normalizeSessionPathAnchor(options.end, mergeIds);
 
   const sessions = new Map<string, Observation[]>();
   const add = (sessionId: string, observation: Observation) => {
@@ -121,27 +119,37 @@ export function generateDemoSessionPaths(
       ? nodes !== "events"
       : nodes !== "pages" && !PASSIVE.has(node);
   let total = 0;
-  let single = 0;
+  let started = 0;
   const lengths: number[] = [];
   const keys: (readonly [string, number])[] = [];
   for (const observations of sessions.values()) {
     total += 1;
     const all = observations
       .sort((a, b) => a.at - b.at || a.order - b.order)
-      .map(({ node }) => node);
-    const at = anchor === null ? null : all.indexOf(anchor);
-    if (at === -1) continue;
+      .map(({ node }) => node)
+      .filter((node) => isShown(node) || node === start || node === end);
+    const first = start === null ? null : all.indexOf(start);
+    if (first === -1) continue;
+    started += 1;
+    const last =
+      end === null
+        ? null
+        : all.findIndex(
+            (node, index) =>
+              node === end && node !== all[index - 1] && index > (first ?? -1),
+          );
+    if (last === -1) continue;
     const steps = all
       .filter(
         (node, index) =>
-          (isShown(node) || index === at) &&
-          (at === null || (backward ? index <= at : index >= at)),
+          (isShown(node) || index === first || index === last) &&
+          (first === null || index >= first) &&
+          (last === null || index <= last),
       )
       .filter((node, index, kept) => node !== kept[index - 1]);
     if (!steps.length) continue;
     if (backward) steps.reverse();
     lengths.push(steps.length);
-    if (steps.length === 1) single += 1;
     keys.push([
       JSON.stringify([steps.slice(0, length), steps.length > length]),
       1,
@@ -155,11 +163,13 @@ export function generateDemoSessionPaths(
   const rest = paths.slice(limit);
   const data: SessionPathReport = {
     total,
+    started,
     sessions: lengths.length,
     averageSteps: lengths.length
       ? lengths.reduce((sum, value) => sum + value, 0) / lengths.length
       : null,
-    single,
+    single: lengths.filter((value) => value === 1).length,
+    direct: lengths.filter((value) => value === 2).length,
     flows: flowsOf(paths, length),
     paths: paths
       .slice(0, limit)
