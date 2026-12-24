@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { sortLocalTableRows } from "@insightflare/product-ui/tabbed-table";
 
 import {
@@ -65,6 +72,7 @@ export function DimensionTable<Row extends DimensionRow, Key extends string>({
   loadRows,
   shownKey,
   defaultSort,
+  headerRight,
 }: DimensionTableContext & {
   readonly dimensions: Dimensions;
   readonly columns: readonly TabbedDataTableColumn<
@@ -76,6 +84,7 @@ export function DimensionTable<Row extends DimensionRow, Key extends string>({
   /** What the columns show, which changes without new rows. */
   readonly shownKey: string;
   readonly defaultSort: TabbedDataTableSortState<Key>;
+  readonly headerRight?: ReactNode;
 }) {
   const labels = messages.attribution;
   const [dimension, setDimension] = useState<AttributionDimension>(
@@ -152,6 +161,7 @@ export function DimensionTable<Row extends DimensionRow, Key extends string>({
       requestKey={key}
       contentTransitionKey={JSON.stringify([key, shownKey])}
       defaultSort={defaultSort}
+      headerRight={headerRight}
       rowAdapter={{
         renderLabel: (row) => <CategoryLabel presentation={present(row)} />,
         getKey: (row) => row.key,

@@ -5,6 +5,7 @@ import { Button } from "@insightflare/ui/button";
 import { RiCloseLine } from "@remixicon/react";
 
 import type { TabbedDataTableColumn } from "@/components/dashboard/common/tabbed-data-table-card";
+import { MeasureSelect } from "@/components/dashboard/comparison/comparison-table";
 import {
   ATTRIBUTION_MODELS,
   type AttributionCounting,
@@ -24,7 +25,6 @@ import {
   DimensionTable,
   type DimensionTableContext,
 } from "./dimension-table";
-import { SectionSelect } from "./section-select";
 
 /** With the conversion of the page. */
 export const MAX_COMPARED_CONVERSIONS = 4;
@@ -261,17 +261,6 @@ export const ConversionComparison = memo(function ConversionComparison({
                 );
               })}
               {conversions.length < MAX_COMPARED_CONVERSIONS ? picker : null}
-              {open ? (
-                <SectionSelect
-                  label={labels.compareBy}
-                  value={measure}
-                  options={[
-                    ["conversions", labels.conversions],
-                    ["share", labels.share],
-                  ]}
-                  onChange={setMeasure}
-                />
-              ) : null}
             </div>
           </AutoTransition>
         </AutoResizer>
@@ -291,6 +280,17 @@ export const ConversionComparison = memo(function ConversionComparison({
               loadRows={loadRows}
               shownKey={`${model} ${measure}`}
               defaultSort={{ key: conversions[0]!, direction: "desc" }}
+              headerRight={
+                <MeasureSelect
+                  label={labels.compareBy}
+                  value={measure}
+                  options={[
+                    ["conversions", labels.conversions],
+                    ["share", labels.share],
+                  ]}
+                  onChange={setMeasure}
+                />
+              }
             />
           ) : null}
         </AutoTransition>

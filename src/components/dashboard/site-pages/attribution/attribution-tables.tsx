@@ -1,13 +1,15 @@
 import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
-import { AutoTransition } from "@insightflare/ui/auto-transition";
 
 import type {
   TabbedDataTableColumn,
   TabbedDataTableSortState,
 } from "@/components/dashboard/common/tabbed-data-table-card";
 import {
+  type ComparableRow,
+  compareRows,
   type ComparisonTableSortKey,
-  createChangeColumns,
+  createSideColumns,
+  MeasureSelect,
 } from "@/components/dashboard/comparison/comparison-table";
 import {
   ATTRIBUTION_MODELS,
@@ -32,18 +34,14 @@ import {
   type DimensionTableContext,
   matchFor,
 } from "./dimension-table";
-import { SectionSelect } from "./section-select";
 
-interface CreditRow extends AttributionRow, DimensionRow {
+interface CreditRow
+  extends AttributionRow, DimensionRow, ComparableRow<CreditRow> {
+  readonly key: string;
   readonly value: string | null;
+  readonly otherValues?: number | null;
   /** All conversions that the models credit in the table, for shares. */
   readonly totals: Readonly<Record<AttributionModel, number>>;
-  /** Only in a comparison: the credits of both sides. Null if the value is
-   * only part of the rest of that side. */
-  readonly sides?: {
-    readonly current: CreditRow | null;
-    readonly reference: CreditRow | null;
-  };
 }
 
 type Column<Key extends string> = TabbedDataTableColumn<
@@ -146,31 +144,13 @@ function creditRows(
   }));
   if (other)
     rows.push({ ...other, totals, key: "other", otherValues: other.values });
-  const missing = ({ key, value }: CreditRow): CreditRow | null =>
-    other && value !== null ? null : { key, value, totals, models: NO_CREDITS };
-  return { rows, missing };
-}
-
-/** Every value of either side, with both of them. */
-function compareRows(
-  current: ReturnType<typeof creditRows>,
-  reference: ReturnType<typeof creditRows>,
-): CreditRow[] {
-  const find = (side: typeof current, row: CreditRow) =>
-    side.rows.find(({ key }) => key === row.key) ?? side.missing(row);
-  const keys = new Set(current.rows.map(({ key }) => key));
-  return [
-    ...current.rows,
-    ...reference.rows.filter(({ key }) => !keys.has(key)),
-  ].map((row) => ({
-    ...row,
-    // Both sides have a rest of their own.
-    ...(row.otherValues === undefined ? {} : { otherValues: null }),
-    sides: {
-      current: find(current, row),
-      reference: find(reference, row),
-    },
-  }));
+  const empty = ({ key, value }: CreditRow): CreditRow => ({
+    key,
+    value,
+    totals,
+    models: NO_CREDITS,
+  });
+  return { rows, empty };
 }
 
 function CreditTable<Key extends string>({
@@ -187,6 +167,7 @@ function CreditTable<Key extends string>({
   readonly columns: readonly Column<Key>[];
   readonly shownKey: string;
   readonly defaultSort: TabbedDataTableSortState<Key>;
+  readonly headerRight?: ReactNode;
 }) {
   const { match } = table;
   const loadRows = useCallback(
@@ -218,72 +199,25 @@ function CreditTable<Key extends string>({
 function Section({
   title,
   description,
-  action,
   children,
 }: {
   readonly title: string;
   readonly description?: string;
-  readonly action?: ReactNode;
   readonly children: ReactNode;
 }) {
   // The headings share a row of the grid, so that the tables start together.
   return (
     <section className="row-span-2 grid min-w-0 grid-rows-subgrid gap-3">
-      <div className="flex min-w-0 items-start justify-between gap-4">
-        <div className="min-w-0 flex-1 space-y-1">
-          <h2 className="text-sm font-medium tracking-tight">{title}</h2>
-          {description ? (
-            <p className="text-xs text-muted-foreground">{description}</p>
-          ) : null}
-        </div>
-        <AutoTransition
-          initial={false}
-          duration={0.15}
-          transitionKey={action ? "action" : "none"}
-          className="shrink-0"
-        >
-          {action}
-        </AutoTransition>
+      <div className="min-w-0 space-y-1">
+        <h2 className="text-sm font-medium tracking-tight">{title}</h2>
+        {description ? (
+          <p className="text-xs text-muted-foreground">{description}</p>
+        ) : null}
       </div>
       <div className="min-w-0">{children}</div>
     </section>
   );
 }
-
-const read = (column: Column<ResultKey>, row: CreditRow | null | undefined) =>
-  row ? column.getValue(row, "channel") : undefined;
-
-/** One of the columns for both sides. */
-const comparedColumns = (
-  column: Column<ResultKey>,
-  comparisonLabel: string,
-  messages: AttributionTablesProps["messages"],
-) => {
-  const show = (row: CreditRow | null | undefined) =>
-    row ? String(column.format!(read(column, row)!, row, "channel")) : "—";
-  return createChangeColumns<CreditRow, AttributionDimension>({
-    currentLabel: column.label,
-    comparisonLabel,
-    messages,
-    getCurrent: (row) => read(column, row.sides?.current) ?? 0,
-    getReference: (row) => read(column, row.sides?.reference),
-    getChange: (row) => {
-      const current = read(column, row.sides?.current);
-      const reference = read(column, row.sides?.reference);
-      // The rest of each side holds different values.
-      return current === undefined ||
-        reference === undefined ||
-        row.otherValues !== undefined
-        ? undefined
-        : {
-            absolute: current - reference,
-            relative: reference ? (current - reference) / reference : null,
-          };
-    },
-    formatCurrent: (_value, row) => show(row.sides?.current),
-    formatReference: (_value, row) => show(row.sides?.reference),
-  });
-};
 
 /** What the sources of one kind are credited with, now and before. */
 function ResultSection({
@@ -307,24 +241,16 @@ function ResultSection({
     () =>
       comparisonLabel === undefined
         ? null
-        : comparedColumns(column, comparisonLabel, messages),
-    [column, comparisonLabel, messages],
+        : createSideColumns<CreditRow, AttributionDimension>({
+            column,
+            tab: dimensions[0],
+            comparisonLabel,
+            messages,
+          }),
+    [column, comparisonLabel, dimensions, messages],
   );
   return (
-    <Section
-      title={title}
-      description={description}
-      action={
-        compared ? (
-          <SectionSelect<ResultKey>
-            label={messages.attribution.compareBy}
-            value={column.key}
-            options={columns.map(({ key, label }) => [key, label] as const)}
-            onChange={setChosen}
-          />
-        ) : undefined
-      }
-    >
+    <Section title={title} description={description}>
       <CreditTable<ResultKey | ComparisonTableSortKey>
         {...props}
         dimensions={dimensions}
@@ -334,6 +260,16 @@ function ResultSection({
           key: compared ? "current" : "conversions",
           direction: "desc",
         }}
+        headerRight={
+          <MeasureSelect
+            label={messages.attribution.compareBy}
+            value={column.key}
+            options={
+              compared && columns.map(({ key, label }) => [key, label] as const)
+            }
+            onChange={setChosen}
+          />
+        }
       />
     </Section>
   );
@@ -451,20 +387,6 @@ export const AttributionTables = memo(function AttributionTables(
       <Section
         title={labels.compareTitle}
         description={labels.compareDescription}
-        action={
-          purchases ? (
-            <SectionSelect<Measure>
-              label={labels.compareBy}
-              value={measure}
-              options={[
-                ["grossMinor", messages.revenue.gross],
-                ["netMinor", messages.revenue.net],
-                ["conversions", messages.revenue.orders],
-              ]}
-              onChange={setMeasure}
-            />
-          ) : undefined
-        }
       >
         <CreditTable
           {...props}
@@ -474,6 +396,22 @@ export const AttributionTables = memo(function AttributionTables(
           columns={modelColumns}
           shownKey={measure}
           defaultSort={{ key: ATTRIBUTION_MODELS[0], direction: "desc" }}
+          headerRight={
+            <MeasureSelect<Measure>
+              label={labels.compareBy}
+              value={measure}
+              options={
+                purchases
+                  ? [
+                      ["grossMinor", messages.revenue.gross],
+                      ["netMinor", messages.revenue.net],
+                      ["conversions", messages.revenue.orders],
+                    ]
+                  : null
+              }
+              onChange={setMeasure}
+            />
+          }
         />
       </Section>
     </div>
