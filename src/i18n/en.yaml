@@ -4878,7 +4878,7 @@ customDashboards:
     today: "Today"
   templateDescriptions:
     blank: "Start from scratch"
-    traffic-overview: "Key metrics, visitor trend, top pages, referrers, countries, devices, channels and landing pages"
+    traffic-overview: "Key metrics, visitor trend, top pages, referrers, countries, channels, devices and browsers"
     content: "Top pages and how they change, entry and exit pages, and how long people read"
     acquisition: "Sources over time and how well they hold visitors, campaigns, channels and landing pages"
     audience: "Browsers by device, systems, languages and places, visit frequency and session depth"

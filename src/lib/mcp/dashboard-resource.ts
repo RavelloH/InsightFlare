@@ -8,9 +8,12 @@ export type {
 } from "@/lib/custom-dashboards/server/resource-service";
 export {
   dashboardWriteSchemaLinks,
-  dashboardWriteSchemaModule,
   dashboardWriteSchemas,
 } from "@/lib/custom-dashboards/server/resource-service";
+export {
+  dashboardWriteSchemaModule,
+  schemaLinks,
+} from "@/lib/custom-dashboards/server/write-schemas";
 
 export async function runDashboardResource(
   ...args: Parameters<typeof runResource>

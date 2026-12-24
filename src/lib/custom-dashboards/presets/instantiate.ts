@@ -243,6 +243,8 @@ export interface CardPresetNames {
   /** The preset's name in the author's language. */
   readonly title: string;
   readonly source?: (source: DataSource) => string;
+  /** Keeps the readable ids of the recipe under this card id. */
+  readonly cardId?: string;
 }
 
 /**
@@ -279,7 +281,9 @@ export function instantiateCardPreset(
       ),
     };
   const issues = checkCard(parsed.data, size);
-  return issues.length
-    ? { ok: false, issues }
-    : { ok: true, card: withFreshIds(parsed.data), size };
+  if (issues.length) return { ok: false, issues };
+  const card = names.cardId
+    ? { ...parsed.data, id: names.cardId }
+    : withFreshIds(parsed.data);
+  return { ok: true, card, size };
 }

@@ -17,11 +17,18 @@ import {
 import {
   canvasCardSizes,
   moveCanvasCard,
+  putCanvasCard,
   removeCanvasCard,
   resetCanvasLayout,
   resizeCanvasCard,
 } from "@/lib/custom-dashboards/editor/canvas-draft";
 import { effectiveLayoutItems } from "@/lib/custom-dashboards/layout/solver";
+import {
+  buildPresetCard,
+  freeCardId,
+  presetAnswers,
+  type SourceName,
+} from "@/lib/custom-dashboards/server/resource-presets";
 
 const cardId = z.string().min(1).max(64);
 const size = z.enum(CARD_SIZES);
@@ -40,6 +47,19 @@ const columns = z
   );
 
 const cardEdit = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("add_preset"),
+    preset: z.string().max(64),
+    answers: presetAnswers,
+    cardId: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,64}$/)
+      .optional()
+      .describe("ID of the new card. Defaults to the preset ID."),
+    title: z.string().max(120).optional(),
+    size: size.optional(),
+    position: position.optional(),
+  }),
   z.strictObject({
     action: z.literal("upsert"),
     card: dashboardCardInputSchema,
@@ -91,7 +111,7 @@ export const editedCardIds = (edits: CardEdits) =>
   edits.flatMap((edit) =>
     edit.action === "upsert"
       ? [edit.card.id]
-      : edit.action === "reset_layout"
+      : edit.action === "reset_layout" || edit.cardId === undefined
         ? []
         : [edit.cardId],
   );
@@ -119,12 +139,28 @@ export function applyCardEdits(
   config: DashboardConfigV2,
   edits: CardEdits,
   storedVersion: number,
+  sourceName: SourceName = () => "",
 ): DashboardConfigV2 {
   let next = config;
   const written = new Set<string>();
   for (const [index, edit] of edits.entries()) {
     if (edit.action === "reset_layout") {
       next = resetCanvasLayout(next, edit.columns);
+      continue;
+    }
+    if (edit.action === "add_preset") {
+      const taken = new Set(next.cards.map((card) => card.id));
+      if (edit.cardId && taken.has(edit.cardId))
+        refuse(index, "cardId", "duplicate-card");
+      const id = edit.cardId ?? freeCardId(edit.preset, taken);
+      const built = buildPresetCard({ ...edit, cardId: id }, sourceName, [
+        "data",
+        "cardEdits",
+        index,
+      ]);
+      next = putCanvasCard(next, built.card, built.size, BASE_LAYOUT_COLUMNS);
+      if (edit.position)
+        next = placeCard(next, index, id, edit.position, BASE_LAYOUT_COLUMNS);
       continue;
     }
     const id = edit.action === "upsert" ? edit.card.id : edit.cardId;

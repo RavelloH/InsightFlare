@@ -8,9 +8,17 @@ import {
   dashboardConfigV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
+  describeCardPresets,
+  describeDashboardTemplates,
+} from "@/lib/custom-dashboards/presets/catalog";
+import {
   applyCardEdits,
   cardEdits,
 } from "@/lib/custom-dashboards/server/resource-edits";
+import {
+  buildTemplate,
+  templateInput,
+} from "@/lib/custom-dashboards/server/resource-presets";
 import {
   type DashboardAccess,
   runDashboardResource,
@@ -155,10 +163,108 @@ describe("card edits", () => {
   });
 });
 
+describe("cards from presets", () => {
+  const source = { type: "site", siteId: "site-a" };
+  const add = (preset: string, answers: object, more: object = {}) => ({
+    action: "add_preset",
+    preset,
+    answers,
+    ...more,
+  });
+
+  it("adds a card under an ID that is the same each time", () => {
+    const edits = [
+      add("top-pages", { source }, { position: "start" }),
+      add(
+        "top-pages",
+        { source, dimension: "page.title" },
+        { size: "tall", title: "Titles" },
+      ),
+    ];
+    const next = apply(board(["a"]), edits);
+    expect(order(next)).toEqual(["top-pages", "a", "top-pages-2"]);
+    expect(next.cards.at(-1)).toMatchObject({ title: "Titles" });
+    expect(next.layout.items.at(-1)?.size).toBe("tall");
+    expect(apply(board(["a"]), edits)).toEqual(next);
+  });
+
+  it("says which answer is missing or wrong and what would do", () => {
+    const refused = (edit: object) =>
+      issueOf(() => apply(board(["top-pages"]), [edit]));
+    expect(refused(add("no-such", { source }))).toMatchObject({
+      path: ["data", "cardEdits", 0, "preset"],
+      reason: "unknown-preset",
+    });
+    expect(refused(add("top-pages", {}))).toMatchObject({
+      path: ["data", "cardEdits", 0, "answers", "source"],
+      reason: "required",
+      suggestion: expect.stringContaining("site"),
+    });
+    expect(
+      refused(add("top-pages", { source, dimension: "nope" })),
+    ).toMatchObject({
+      path: ["data", "cardEdits", 0, "answers", "dimension"],
+      reason: "invalid_value",
+      suggestion: expect.stringContaining("page.path"),
+    });
+    expect(refused(add("top-pages", { source, extra: "x" }))).toMatchObject({
+      path: ["data", "cardEdits", 0, "answers", "extra"],
+      reason: "unknown-answer",
+    });
+    expect(
+      refused(add("top-pages", { source }, { cardId: "top-pages" })),
+    ).toMatchObject({ reason: "duplicate-card" });
+  });
+
+  it("builds every card preset and every template", () => {
+    const team = { type: "team", teamId: "team" };
+    const other = { type: "site", siteId: "site-b" };
+    for (const preset of describeCardPresets()) {
+      const answers = Object.fromEntries(
+        preset.answers.flatMap((answer): [string, unknown][] => {
+          if (answer.id === "baseline") return [["baseline", other]];
+          if (answer.kind === "source")
+            return [
+              [answer.id, answer.accepts?.includes("site") ? source : team],
+            ];
+          if (answer.kind === "event") return [[answer.id, "custom:buy"]];
+          if (answer.kind === "property") return [[answer.id, "/price"]];
+          if (answer.kind === "goal" || answer.kind === "funnel")
+            return [[answer.id, "some-id"]];
+          return "required" in answer ? [[answer.id, answer.min]] : [];
+        }),
+      );
+      // Two numbers of one event have to be different ones.
+      if (preset.id === "property-pair")
+        for (const [index, id] of preset.answers
+          .filter(({ kind }) => kind === "property")
+          .map(({ id }) => id)
+          .entries())
+          answers[id] = "/p" + index;
+      const next = apply(board([]), [add(preset.id, answers)]);
+      expect(order(next)).toEqual([preset.id]);
+    }
+    for (const template of describeDashboardTemplates()) {
+      const sources = Object.fromEntries(
+        Object.keys(template.sources).map((slot) => [
+          slot,
+          slot === "team" ? team : slot === "secondary" ? other : source,
+        ]),
+      );
+      const config = buildTemplate(
+        templateInput.parse({ id: template.id, sources }),
+        ["data", "template"],
+      );
+      expect(config.cards).toHaveLength(template.cardCount);
+    }
+  });
+});
+
 describe("partial dashboard updates", () => {
   const scopes = ["analytics:read", "analysis:read", "analysis:write"];
   const subject = { type: "team", id: "team" } as const;
   const target = { subject, id: "board" };
+  const sites = ["site-a"];
 
   function open(config: DashboardConfigV2) {
     const database = createMigratedDatabase();
@@ -193,7 +299,7 @@ describe("partial dashboard updates", () => {
           accessMode: "all",
           authorizationModel: "dynamic",
           allowWholeTeam: true,
-          resolveTeam: async () => ({ scopes, siteIds: ["site-a"] }),
+          resolveTeam: async () => ({ scopes, siteIds: sites }),
         } as DashboardAccess,
         tool,
         { ...target, ...input } as Parameters<typeof runDashboardResource>[3],
@@ -272,6 +378,93 @@ describe("partial dashboard updates", () => {
         await expect(update(data, "2")).rejects.toThrow();
       expect(order(stored())).toEqual(["b", "a"]);
     } finally {
+      database.close();
+    }
+  });
+
+  it("previews and creates a dashboard from a template, once per key", async () => {
+    const { database, run } = open(board([]));
+    const create = (data: object, dryRun: boolean) =>
+      run("save_resource", {
+        id: undefined,
+        action: "create",
+        idempotencyKey: "from-template",
+        dryRun,
+        data,
+      });
+    const template = {
+      id: "traffic-overview",
+      sources: { primary: { type: "site", siteId: "site-a" } },
+    };
+    try {
+      database.exec(
+        "INSERT INTO oauth_clients(id,name,redirects,allowed_scope,registration,expires_at) VALUES ('client','Client','[]','analysis:write','manual',unixepoch()+86400);" +
+          "INSERT INTO oauth_grants(id,client_id,user_id,resource,redirect_uri,scope,access_mode,authorization_model,expires_at) VALUES ('grant','client','owner','https://app.example.test/mcp','https://client.example.test/','analysis:write','all','dynamic',unixepoch()+86400)",
+      );
+      const preview = (await create({ name: "Traffic", template }, true)) as {
+        preview: { layouts: { placements: readonly { cardId: string }[] }[] };
+      };
+      const created = (await create({ name: "Traffic", template }, false)) as {
+        data: { id: string; cards: { id: string }[]; cardCount: number };
+      };
+      expect(created.data.cardCount).toBe(13);
+      expect(
+        preview.preview.layouts[0]!.placements.map(
+          (item) => item.cardId,
+        ).sort(),
+      ).toEqual(created.data.cards.map(({ id }) => id).sort());
+      await expect(
+        create({ name: "Traffic", template }, false),
+      ).resolves.toMatchObject({ data: { id: created.data.id } });
+      await expect(create({ name: "Other", template }, false)).rejects.toThrow(
+        "conflict",
+      );
+      for (const data of [
+        { template: { id: "traffic-overview" } },
+        { template: { ...template, id: "nope" } },
+        { template, config: board([]) },
+        {
+          template: {
+            ...template,
+            sources: { primary: { type: "site", siteId: "elsewhere" } },
+          },
+        },
+      ])
+        await expect(create({ name: "Bad", ...data }, true)).rejects.toThrow();
+    } finally {
+      database.close();
+    }
+  });
+
+  it("names the two sites a card compares", async () => {
+    const { database, update, stored } = open(board([]));
+    try {
+      database.exec(
+        "INSERT INTO sites(id,team_id,name,domain) VALUES ('site-b','team','Shop','b.example.test');INSERT OR IGNORE INTO site_identities(site_id) VALUES ('site-b');",
+      );
+      const answers = {
+        source: { type: "site", siteId: "site-a" },
+        baseline: { type: "site", siteId: "site-b" },
+      };
+      const edit = (more = {}) => ({
+        cardEdits: [
+          {
+            action: "add_preset",
+            preset: "site-differences",
+            answers: { ...answers, ...more },
+          },
+        ],
+      });
+      // This connection reads site-a only.
+      await expect(update(edit())).rejects.toThrow("denied");
+      sites.push("site-b");
+      await update(edit());
+      const [card] = stored().cards;
+      expect(
+        card?.visualization.overrides.map(({ style }) => style.label),
+      ).toEqual(["A", "Shop"]);
+    } finally {
+      sites.splice(1);
       database.close();
     }
   });
