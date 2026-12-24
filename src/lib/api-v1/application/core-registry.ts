@@ -166,10 +166,6 @@ export const TeamDashboardDetailSchema = z.discriminatedUnion("configVersion", [
     card: dashboardCardV2Schema.optional(),
     cards: teamDashboardCardSummaries.optional(),
   }),
-  TeamDashboardSummarySchema.extend({
-    configVersion: z.literal(3),
-    cards: teamDashboardCardSummaries,
-  }),
 ]);
 export const TeamDashboardPageSchema = z.strictObject({
   items: z.array(TeamDashboardSummarySchema),

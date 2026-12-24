@@ -1,4 +1,12 @@
 appName: InsightFlare
+uiPrimitives:
+  sidebarTitle: 側邊欄
+  sidebarMobileDescription: 顯示行動端側邊欄。
+  toggleSidebar: 切換側邊欄
+  close: 關閉
+  loading: 載入中
+  breadcrumb: 麵包屑導航
+  more: 更多
 uiGallery:
   searchLabel: 搜尋 UI 元件
   searchPlaceholder: 搜尋元件
@@ -5663,10 +5671,6 @@ customDashboards:
       about:
         gapFill: "為沒有資料的小時、天或其他時段補上一列。請直接用在帶有時間欄位的查詢之後。計數與總和在這些時段為 0，平均值保持空白；其餘選項均為估算。"
         union: "將兩份資料上下串接，左側在前。兩側的時段、欄位和單位必須一致。同一查詢的兩個分支可以直接串接；不同的查詢需要為每一側命名。重疊的資料列保留兩次，不能作為母體總計。"
-        fillTimeGaps: "僅統計已儲存的造訪紀錄。請選擇已結束的完整當地小時，最多 100 個；按日彙總還需包含完整當地日。此計算不支援篩選或比較。"
-        compareStoredPeriods: "比較已儲存造訪與等長的前期，不等同於前一自然日。前期為零時不計算相對變化與指數。不疊加篩選或其他比較。"
-        runningHourlyMean: "從所選期間開始，將已儲存造訪的累計數除以實際完成的小時數。確認無紀錄的小時也計入分母；夏令時間重複的小時分別計算。"
-        resampleTime: "僅統計已儲存的造訪紀錄。請選擇已結束的完整當地小時，最多 100 個；按日彙總還需包含完整當地日。此計算不支援篩選或比較。"
         cast: "新增轉換後的欄位，保留原欄位。預覽時會檢查每個值能否精確轉換。"
         formula: "以變數參照欄位，計算出新欄位，例如轉換率 = 轉換 / 訪客 × 100。"
         filter: "只保留符合條件的列。"

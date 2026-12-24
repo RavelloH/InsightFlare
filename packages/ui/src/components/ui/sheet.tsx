@@ -7,6 +7,7 @@ import { OverlayFrame } from "./layer/layer-manager";
 import { LayerPortal } from "./layer/layer-portal";
 import { AppOverlay } from "./app-overlay";
 import { Button } from "./button";
+import { useUiLabels } from "./ui-labels";
 
 const SheetOpenContext = React.createContext(false);
 
@@ -87,6 +88,8 @@ function SheetContent({
   side?: "top" | "right" | "bottom" | "left";
   showCloseButton?: boolean;
 }) {
+  const labels = useUiLabels();
+
   return (
     <SheetPortal>
       <LayerPortal slot="backdrop">
@@ -111,7 +114,7 @@ function SheetContent({
                 size="icon-sm"
               >
                 <RiCloseLine />
-                <span className="sr-only">Close</span>
+                <span className="sr-only">{labels.close}</span>
               </Button>
             </SheetPrimitive.Close>
           )}

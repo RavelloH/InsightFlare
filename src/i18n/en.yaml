@@ -1,4 +1,12 @@
 appName: InsightFlare
+uiPrimitives:
+  sidebarTitle: Sidebar
+  sidebarMobileDescription: Displays the mobile sidebar.
+  toggleSidebar: Toggle Sidebar
+  close: Close
+  loading: Loading
+  breadcrumb: breadcrumb
+  more: More
 uiGallery:
   searchLabel: Search UI components
   searchPlaceholder: Search components
@@ -5783,10 +5791,6 @@ customDashboards:
       about:
         gapFill: "Add a row for each hour, day or other period that has no data. Use it directly after a query with a time field. Counts and sums are 0 there and averages stay empty; the other choices are estimates."
         union: "Stack two data sets, left first. Use matching fields and units from the same period. Two branches of one query can be stacked as they are; for separate queries, name each one. Overlapping rows appear twice; this does not give a population total."
-        fillTimeGaps: "Counts stored visits, not guaranteed traffic. Choose a closed window of up to 100 complete local hours; daily totals also require whole local days. Filters and comparisons are not supported."
-        compareStoredPeriods: "Compares stored views with the existing previous window of equal elapsed time. A zero baseline has no percentage change or index. Additional comparisons or filters are not supported."
-        runningHourlyMean: "Divides cumulative stored views by actual completed hours in this window. Confirmed empty hours count; repeated hours count separately."
-        resampleTime: "Counts stored visits, not guaranteed traffic. Choose a closed window of up to 100 complete local hours; daily totals also require whole local days. Filters and comparisons are not supported."
         cast: "Add a converted field without changing the original. Preview checks that each value can be converted exactly."
         formula: "Compute new fields from variables, e.g. conversion rate = conversions / visitors × 100."
         filter: "Keep only the rows that match the conditions."

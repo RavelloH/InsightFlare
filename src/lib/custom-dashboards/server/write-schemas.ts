@@ -7,7 +7,6 @@ import {
   dashboardConfigInputSchema,
   dashboardConfigV2Schema,
   dashboardQueryV2Schema,
-  isCoveredTimeTransform,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { visualizationV2Schema } from "@/lib/custom-dashboards/contract/visualization-v2";
 
@@ -31,13 +30,8 @@ for (const option of dashboardQueryV2Schema.options) {
 }
 for (const option of visualizationV2Schema.options)
   modules.set("visualization_" + option.shape.mode.value, option);
-const refused = new Set<string>();
-for (const option of canvasTransformSchema.options) {
-  const kind = option.shape.kind.value;
-  // The union names steps no card may use; help does not offer them.
-  if (isCoveredTimeTransform(kind)) refused.add(URN + "transform_" + kind);
-  modules.set("transform_" + kind, option);
-}
+for (const option of canvasTransformSchema.options)
+  modules.set("transform_" + option.shape.kind.value, option);
 
 /** The older format is still accepted, but only the current one is shown. */
 const names = new Map<unknown, string>([
@@ -56,14 +50,7 @@ export function canvasWriteSchema(schema: z.ZodType) {
     override({ zodSchema, jsonSchema }) {
       const part: unknown = zodSchema;
       const name = names.get(part);
-      if (name === undefined || part === schema) {
-        if (part === canvasTransformSchema && jsonSchema.oneOf)
-          jsonSchema.oneOf = jsonSchema.oneOf.filter(
-            (option) =>
-              typeof option !== "object" || !refused.has(String(option.$ref)),
-          );
-        return;
-      }
+      if (name === undefined || part === schema) return;
       for (const field of Object.keys(jsonSchema))
         Reflect.deleteProperty(jsonSchema, field);
       jsonSchema.$ref = URN + name;
@@ -91,6 +78,6 @@ export function schemaLinks(schema: unknown) {
 export function dashboardWriteSchemaModule(item: string) {
   const name = item.slice(HELP_ITEM.length);
   const schema = modules.get(name);
-  if (!schema || refused.has(URN + name)) return undefined;
+  if (!schema) return undefined;
   return { ...canvasWriteSchema(schema), $id: URN + name };
 }
