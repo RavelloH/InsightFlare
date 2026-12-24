@@ -39,6 +39,7 @@ uiGallery:
   expandCode: コードを展開
   collapseCode: コードを折りたたむ
 navigation:
+  primary: メインナビゲーション
   overview: 概要
   realtime: リアルタイム
   pages: ページ

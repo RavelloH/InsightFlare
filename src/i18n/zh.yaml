@@ -39,6 +39,7 @@ uiGallery:
   expandCode: 展开代码
   collapseCode: 收起代码
 navigation:
+  primary: 主导航
   overview: 总览
   realtime: 实时
   pages: 页面

@@ -35,14 +35,14 @@ export function AppShellLayout({
   header,
   subheader,
   children,
-  contentAs: Content = "div",
+  contentAs: Content = "main",
   contentClassName,
   contentDataAttributes,
 }: AppShellLayoutProps) {
   return (
     <SidebarProvider>
       {sidebar}
-      <SidebarInset className="h-svh min-h-0 overflow-hidden">
+      <SidebarInset as="div" className="h-svh min-h-0 overflow-hidden">
         <PageFooterProvider>
           <OverlayScrollbar
             axis="vertical"
@@ -65,8 +65,10 @@ export function AppShellLayout({
               </HeaderReveal>
             </header>
             <Content
+              id="main-content"
+              tabIndex={-1}
               {...contentDataAttributes}
-              className={cn("min-w-0 w-full", contentClassName)}
+              className={cn("min-w-0 w-full outline-none", contentClassName)}
             >
               <PageTransition>{children}</PageTransition>
             </Content>

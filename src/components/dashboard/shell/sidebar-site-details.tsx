@@ -155,7 +155,10 @@ const SidebarSiteRow = memo(function SidebarSiteRow({
 
   const siteLink = (
     <SidebarMenuButton asChild isActive={isActive} className="h-8 rounded-none">
-      <Link href={buildSitePath(locale, teamSlug, site.slug, currentSection)}>
+      <Link
+        href={buildSitePath(locale, teamSlug, site.slug, currentSection)}
+        aria-current={isActive ? "page" : undefined}
+      >
         <SiteBrandIcon
           siteId={site.id}
           siteName={site.name}

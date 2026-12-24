@@ -39,6 +39,7 @@ uiGallery:
   expandCode: Expand code
   collapseCode: Collapse code
 navigation:
+  primary: Primary navigation
   overview: Overview
   realtime: Real-time
   pages: Pages

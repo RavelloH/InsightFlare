@@ -34,7 +34,11 @@ import { APP_NAME } from "@/lib/constants";
 import { setExternalServices } from "@/lib/external-services";
 import { loadExternalServices } from "@/lib/external-services.functions";
 import { createFlagAssetResolver, type FlagAssets } from "@/lib/flag-assets";
-import { localeToHtmlLang, resolveLocale } from "@/lib/i18n/config";
+import {
+  type Locale,
+  localeToHtmlLang,
+  resolveLocale,
+} from "@/lib/i18n/config";
 import errorPages from "@/lib/i18n/generated/error-pages";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { preloadPathMessages } from "@/lib/i18n/runtime-messages";
@@ -65,6 +69,12 @@ const flagAssetResolver = createFlagAssetResolver(
     import.meta.env.VITE_FLAG_ASSETS || '{"base":"","names":[]}',
   ) as FlagAssets,
 );
+const SKIP_TO_MAIN_CONTENT_LABELS: Record<Locale, string> = {
+  en: "Skip to main content",
+  zh: "跳转到主要内容",
+  "zh-tw": "跳轉到主要內容",
+  ja: "メインコンテンツへスキップ",
+};
 const THEME_INIT_SCRIPT = `(function(){try{var k='insightflare-theme';var q=new URLSearchParams(location.search).get('theme');var t=q==='light'||q==='dark'?q:localStorage.getItem(k)||'system';var d=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);document.documentElement.style.colorScheme=d?'dark':'light'}catch(e){}})()`;
 const ESBUILD_NAME_HELPER_SCRIPT = `(function(){if(typeof globalThis.__name!=="function"){globalThis.__name=function(target){return target}}})()`;
 const DEMO_ANALYTICS_SCRIPT_SRC =
@@ -123,6 +133,12 @@ function RootDocument() {
         <ScriptOnce>{THEME_INIT_SCRIPT}</ScriptOnce>
       </head>
       <body className="antialiased font-mono">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-40 focus:border focus:border-border focus:bg-background focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-foreground focus:shadow-md focus:outline-none focus:ring-2 focus:ring-ring"
+        >
+          {SKIP_TO_MAIN_CONTENT_LABELS[locale]}
+        </a>
         <GlobalScrollbars>
           <ScriptOnce>{ESBUILD_NAME_HELPER_SCRIPT}</ScriptOnce>
           <FlagAssetProvider resolve={flagAssetResolver}>
@@ -270,7 +286,11 @@ function ErrorPageLayout({
   ];
 
   return (
-    <main className="grid min-h-svh place-items-center p-4">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="grid min-h-svh place-items-center p-4 outline-none"
+    >
       <Card
         className={`w-full max-w-xl shadow-lg ${status === 500 ? "border-destructive/30" : "border-border/80"}`}
       >
