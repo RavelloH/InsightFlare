@@ -7,17 +7,8 @@ import {
   type TabbedDataTableLoader,
   type TabbedDataTableSortState,
 } from "@/components/dashboard/common/tabbed-data-table-card";
-import {
-  CategoryLabel,
-  type CategoryPresentation,
-  presentCategory,
-} from "@/components/dashboard/custom-dashboards/category-labels";
-import {
-  plainPresentation,
-  revenueDimensionLabels,
-  useRevenueValuePresentation,
-} from "@/components/dashboard/site-pages/revenue/revenue-labels";
-import type { AdPlatformId } from "@/lib/analytics/traffic-channel-rules";
+import { CategoryLabel } from "@/components/dashboard/custom-dashboards/category-labels";
+import { plainPresentation } from "@/components/dashboard/site-pages/revenue/revenue-labels";
 import {
   ATTRIBUTION_MODELS,
   type AttributionCredit,
@@ -37,6 +28,11 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import { formatCredit } from "./attribution-metrics";
+import {
+  type Dimensions,
+  dimensionTabs,
+  useValuePresentation,
+} from "./attribution-values";
 import { SectionSelect } from "./section-select";
 
 interface CreditRow extends AttributionRow {
@@ -69,8 +65,6 @@ export interface AttributionTablesProps {
   readonly model: AttributionModel;
 }
 
-type Dimensions = readonly [AttributionDimension, ...AttributionDimension[]];
-
 const SOURCES: Dimensions = ["channel", "referrer", "platform", "landing"];
 const UTM: Dimensions = ["source", "medium", "campaign", "term", "content"];
 const VISITORS: Dimensions = ["country", "device"];
@@ -83,39 +77,6 @@ const COMPARED: Dimensions = [
   "medium",
   "campaign",
 ];
-
-/** Shows a value like the other pages do. "" means that it is empty. */
-function useValuePresentation(
-  dimension: AttributionDimension,
-  locale: Locale,
-  messages: AppMessages,
-): (value: string) => CategoryPresentation {
-  const shared =
-    dimension === "channel" ||
-    dimension === "referrer" ||
-    dimension === "country" ||
-    dimension === "device"
-      ? dimension
-      : null;
-  const present = useRevenueValuePresentation(
-    shared ?? "campaign",
-    locale,
-    messages,
-  );
-  return useCallback(
-    (value: string) => {
-      if (shared) return present(value);
-      if (dimension === "landing")
-        return presentCategory("path", value, locale, messages);
-      if (dimension === "platform")
-        return plainPresentation(
-          messages.attribution.platforms[(value as AdPlatformId) || "none"],
-        );
-      return plainPresentation(value || messages.campaigns.notSet);
-    },
-    [dimension, locale, messages, present, shared],
-  );
-}
 
 type AmountKey = "grossMinor" | "netMinor";
 type Measure = "conversions" | AmountKey;
@@ -163,19 +124,10 @@ function CreditTable<Key extends string>({
   const [dimension, setDimension] = useState<AttributionDimension>(
     dimensions[0],
   );
-  const tabs = useMemo(() => {
-    const names = {
-      ...labels.dimensions,
-      ...revenueDimensionLabels(messages),
-    };
-    const tab = (value: AttributionDimension) => ({
-      value,
-      label: names[value],
-      columnLabel: names[value],
-    });
-    const [first, ...rest] = dimensions;
-    return [tab(first), ...rest.map(tab)] as const;
-  }, [dimensions, labels, messages]);
+  const tabs = useMemo(
+    () => dimensionTabs(dimensions, messages),
+    [dimensions, messages],
+  );
   const presentValue = useValuePresentation(dimension, locale, messages);
   const present = useCallback(
     (row: CreditRow) =>

@@ -12,11 +12,19 @@ import {
 } from "@/components/dashboard/site-pages/attribution/attribution-metrics";
 import { TimeZoneProvider } from "@/components/time-zone-provider";
 import type {
+  AttributionPath,
+  AttributionPathGroup,
+  AttributionPathReport,
+} from "@/lib/attribution/paths";
+import type {
   AttributionGroup,
   AttributionReport,
   AttributionRow,
 } from "@/lib/attribution/report";
-import { fetchAttributionReport } from "@/lib/dashboard/client/data/attribution";
+import {
+  fetchAttributionPaths,
+  fetchAttributionReport,
+} from "@/lib/dashboard/client/data/attribution";
 import { createGoal, fetchGoals } from "@/lib/dashboard/client/data/goals";
 import {
   fetchEventTypesTab,
@@ -25,6 +33,7 @@ import {
 import { getMessages } from "@/lib/i18n/messages";
 
 vi.mock("@/lib/dashboard/client/data/attribution", () => ({
+  fetchAttributionPaths: vi.fn(),
   fetchAttributionReport: vi.fn(),
 }));
 vi.mock("@/lib/dashboard/client/data/goals", () => ({
@@ -95,6 +104,69 @@ const orders = (...groups: AttributionGroup[]): AttributionReport => ({
   },
   groups,
   trend: { timestamps: [Date.UTC(2026, 7, 10)], visitors: 24 },
+});
+
+const path = (
+  steps: string[],
+  conversions: number,
+  earlier = false,
+): AttributionPath => ({
+  steps,
+  earlier,
+  conversions,
+  grossMinor: String(conversions * 1000),
+  refundsMinor: "0",
+  netMinor: String(conversions * 1000),
+  averageDelayMs: steps.length ? 3 * 86_400_000 : null,
+});
+const pathGroup = (
+  extra: Partial<AttributionPathGroup> = {},
+): AttributionPathGroup => ({
+  currency: "USD",
+  exponent: 2,
+  conversions: 8,
+  attributed: 6,
+  sessions: [
+    { from: 1, to: 2, conversions: 3 },
+    { from: 2, to: 5, conversions: 2 },
+    { from: 5, to: null, conversions: 1 },
+  ],
+  delays: [
+    { from: 0, to: 3_600_000, conversions: 2 },
+    { from: 3_600_000, to: 86_400_000, conversions: 1 },
+    { from: 86_400_000, to: 3 * 86_400_000, conversions: 2 },
+    { from: 30 * 86_400_000, to: null, conversions: 1 },
+  ],
+  paths: [
+    path(["email"], 3),
+    path(["paid_search", "email", "email"], 2),
+    path(["direct", "direct", "direct", "email"], 1, true),
+    path([], 2),
+  ],
+  other: null,
+  flows: [
+    {
+      position: 2,
+      source: "paid_search",
+      target: "email",
+      conversions: 2,
+      grossMinor: "2000",
+    },
+    {
+      position: 1,
+      source: "email",
+      target: null,
+      conversions: 6,
+      grossMinor: "6000",
+    },
+  ],
+  ...extra,
+});
+const journeys = (
+  ...groups: AttributionPathGroup[]
+): AttributionPathReport => ({
+  reporting: null,
+  groups,
 });
 
 const metrics = (
@@ -202,6 +274,7 @@ describe("AttributionClientPage", () => {
     );
     globalThis.window.history.replaceState(null, "", "/en/app/t/s/attribution");
     vi.mocked(fetchAttributionReport).mockResolvedValue(orders(group()));
+    vi.mocked(fetchAttributionPaths).mockResolvedValue(journeys(pathGroup()));
     vi.mocked(fetchGoals).mockResolvedValue({
       ok: true,
       data: {
@@ -296,6 +369,67 @@ describe("AttributionClientPage", () => {
       { ...request, dimension: "source", trend: false },
       { ...request, dimension: "country", trend: false },
     ]);
+  });
+
+  it("shows the way to the conversion, its length and its time", async () => {
+    await render();
+    await shows(labels.pathsTitle);
+    await shows("50% converted in a single session");
+    await shows("33.33% converted within an hour");
+    for (const text of ["2–4", "5+", "1–3 days", "30 days or more"])
+      await shows(text);
+    const diagram = container.querySelector(
+      `svg[aria-label="${labels.pathsTitle}"]`,
+    )!;
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(diagram.querySelectorAll("path")).toHaveLength(2);
+    });
+    expect(diagram.textContent).toContain(labels.pathSteps.last);
+    // The same source several times in a row is one step with a count.
+    await shows("×2");
+    await shows(labels.pathSteps.earlier);
+    await shows("3 days");
+    // The diagram and the first tab of the table share one report.
+    expect(fetchAttributionPaths).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(fetchAttributionPaths).mock.calls[0]![3]).toEqual({
+      conversion: "purchase",
+      dimension: "channel",
+      lookback: 30,
+      counting: "visitor",
+      renewals: false,
+      source: null,
+    });
+  });
+
+  it("only lists paths if every conversion took one session", async () => {
+    vi.mocked(fetchAttributionPaths).mockResolvedValue(
+      journeys(
+        pathGroup({
+          conversions: 3,
+          attributed: 3,
+          sessions: [{ from: 1, to: 2, conversions: 3 }],
+          paths: [path(["email"], 3)],
+        }),
+      ),
+    );
+    await render();
+    await shows(labels.singleSession);
+    await shows(labels.commonPathsTitle);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.textContent).not.toContain(labels.pathsTitle);
+      expect(container.textContent).not.toContain(labels.delaysTitle);
+    });
+  });
+
+  it("keeps the rest of the page if the paths cannot be read", async () => {
+    vi.mocked(fetchAttributionPaths).mockRejectedValue(new Error("offline"));
+    await render();
+    await shows(labels.unattributed);
+    await shows(labels.loadFailed);
+    expect(container.textContent).toContain(labels.trendTitle);
+    expect(container.textContent).not.toContain(labels.delaysTitle);
   });
 
   it("takes every choice from the address", async () => {

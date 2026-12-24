@@ -3,6 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type {
+  AttributionPath,
+  AttributionPathReport,
+} from "@/lib/attribution/paths";
 import {
   ATTRIBUTION_MODELS,
   type AttributionModel,
@@ -132,11 +136,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function read(
-  params: Record<string, string> = {},
+async function request<Report>(
+  operation: "attribution-report" | "attribution-paths",
+  params: Record<string, string>,
   filter?: string,
-): Promise<AttributionReport> {
-  const url = new URL("https://app.test/api/private/attribution-report");
+): Promise<Report> {
+  const url = new URL(`https://app.test/api/private/${operation}`);
   for (const [key, value] of Object.entries({
     from: String(FROM),
     to: String(TO),
@@ -150,14 +155,29 @@ async function read(
       analyticsFilterRegistry,
     ))
       url.searchParams.append(key, value);
-  const response = await handleAttributionContract(env, "site-1", url, {
-    request: new Request("https://app.test/"),
-  } as never);
-  const body = (await response.json()) as { data: AttributionReport };
+  const response = await handleAttributionContract(
+    env,
+    "site-1",
+    operation,
+    url,
+    { request: new Request("https://app.test/") } as never,
+  );
+  const body = (await response.json()) as { data: Report };
   if (response.status !== 200)
     throw new Error(`${response.status}: ${JSON.stringify(body)}`);
   return body.data;
 }
+const read = (params: Record<string, string> = {}, filter?: string) =>
+  request<AttributionReport>("attribution-report", params, filter);
+const readPaths = (params: Record<string, string> = {}, filter?: string) =>
+  request<AttributionPathReport>("attribution-paths", params, filter);
+
+/** `search > email`, with `… >` for earlier sessions. */
+const pathName = ({
+  steps,
+  earlier,
+}: Pick<AttributionPath, "steps" | "earlier">) =>
+  [...(earlier ? ["…"] : []), ...steps].join(" > ");
 
 /** `[conversions, gross, refunds]` of every value that a model credits. */
 function credits(
@@ -191,6 +211,52 @@ function journey() {
   });
   visit("d1", "v", "s-direct", FROM + HOUR);
   purchase("1", FROM + 2 * HOUR, 1000, { visitId: "d1" });
+}
+
+const RANDOM_CHANNELS = ["direct", "organic_search", "referral", "social"];
+
+/** Orders of five visitors with many sessions, some of which overlap, and the
+ * touches of each order under a lookback of 7 days. */
+function randomOrders() {
+  let seed = 7;
+  const random = (limit: number) => {
+    seed = (seed * 16_807) % 2_147_483_647;
+    return seed % limit;
+  };
+  const hosts = ["", "www.google.com", "github.com", "x.com"];
+  const visits = Array.from({ length: 160 }, (_, index) => {
+    const session = random(70);
+    const source = random(hosts.length);
+    const at = FROM - 9 * DAY + random(12 * 24) * HOUR;
+    const visitor = `v${session % 5}`;
+    visit(`x${index}`, visitor, `s${session}`, at, { host: hosts[source] });
+    return { id: index, visitor, session: `s${session}`, at, source };
+  });
+  const entries = new Map<string, (typeof visits)[number]>();
+  for (const item of visits) {
+    const known = entries.get(item.session);
+    if (!known || item.at < known.at) entries.set(item.session, item);
+  }
+  return visits
+    .filter(({ at }) => at >= FROM)
+    .map((own, index) => {
+      const amount = 100 + random(900);
+      const refunded = random(100);
+      purchase(String(index), own.at, amount, { visitId: `x${own.id}` });
+      refund(String(index), own.at + 1, refunded);
+      const touches = [...entries.values()]
+        .filter(
+          ({ visitor, session, at }) =>
+            visitor === own.visitor &&
+            at <= own.at &&
+            (at >= own.at - 7 * DAY || session === own.session),
+        )
+        .sort(
+          (a, b) =>
+            a.at - b.at || (a.session < b.session ? -1 : Number(a !== b)),
+        );
+      return { at: own.at, amount, refunded, touches };
+    });
 }
 
 describe("attribution report", () => {
@@ -366,75 +432,38 @@ describe("attribution report", () => {
   });
 
   it("credits what a direct calculation does", async () => {
-    let seed = 7;
-    const random = (limit: number) => {
-      seed = (seed * 16_807) % 2_147_483_647;
-      return seed % limit;
-    };
-    const hosts = ["", "www.google.com", "github.com", "x.com"];
-    const channels = ["direct", "organic_search", "referral", "social"];
-    const visits = Array.from({ length: 160 }, (_, index) => {
-      const session = random(70);
-      const source = random(hosts.length);
-      const at = FROM - 9 * DAY + random(12 * 24) * HOUR;
-      const visitor = `v${session % 5}`;
-      visit(`x${index}`, visitor, `s${session}`, at, { host: hosts[source] });
-      return { id: index, visitor, session: `s${session}`, at, source };
-    });
-    const entries = new Map<string, (typeof visits)[number]>();
-    for (const item of visits) {
-      const known = entries.get(item.session);
-      if (!known || item.at < known.at) entries.set(item.session, item);
-    }
     const expected = Object.fromEntries(
       ATTRIBUTION_MODELS.map((model) => [
         model,
         {} as Record<string, [number, number, number]>,
       ]),
     ) as Record<AttributionModel, Record<string, [number, number, number]>>;
-    visits
-      .filter(({ at }) => at >= FROM)
-      .forEach((own, index) => {
-        const amount = 100 + random(900);
-        const refunded = random(100);
-        purchase(String(index), own.at, amount, { visitId: `x${own.id}` });
-        refund(String(index), own.at + 1, refunded);
-        const touches = [...entries.values()]
-          .filter(
-            ({ visitor, session, at }) =>
-              visitor === own.visitor &&
-              at <= own.at &&
-              (at >= own.at - 7 * DAY || session === own.session),
-          )
-          .sort(
-            (a, b) =>
-              a.at - b.at || (a.session < b.session ? -1 : Number(a !== b)),
-          );
-        const count = touches.length;
-        const indirect = touches.reduce(
-          (found, { source }, position) => (source ? position : found),
-          -1,
-        );
-        const credited = {
-          last_non_direct: indirect < 0 ? count - 1 : indirect,
-          last: count - 1,
-          first: 0,
+    for (const { amount, refunded, touches } of randomOrders()) {
+      const count = touches.length;
+      const indirect = touches.reduce(
+        (found, { source }, position) => (source ? position : found),
+        -1,
+      );
+      const credited = {
+        last_non_direct: indirect < 0 ? count - 1 : indirect,
+        last: count - 1,
+        first: 0,
+      };
+      touches.forEach(({ source }, position) => {
+        const add = (
+          model: AttributionModel,
+          values: readonly [number, number, number],
+        ) => {
+          const row = (expected[model][RANDOM_CHANNELS[source]!] ??= [0, 0, 0]);
+          values.forEach((value, column) => (row[column]! += value));
         };
-        touches.forEach(({ source }, position) => {
-          const add = (
-            model: AttributionModel,
-            values: readonly [number, number, number],
-          ) => {
-            const row = (expected[model][channels[source]!] ??= [0, 0, 0]);
-            values.forEach((value, column) => (row[column]! += value));
-          };
-          const share = (sum: number) =>
-            Math.floor(sum / count) + (position ? 0 : sum % count);
-          add("linear", [1 / count, share(amount), share(refunded)]);
-          for (const model of ["last_non_direct", "last", "first"] as const)
-            if (credited[model] === position) add(model, [1, amount, refunded]);
-        });
+        const share = (sum: number) =>
+          Math.floor(sum / count) + (position ? 0 : sum % count);
+        add("linear", [1 / count, share(amount), share(refunded)]);
+        for (const model of ["last_non_direct", "last", "first"] as const)
+          if (credited[model] === position) add(model, [1, amount, refunded]);
       });
+    }
     for (const interval of ["day", ""]) {
       const report = await read({
         lookback: "7",
@@ -696,6 +725,7 @@ describe("attribution report", () => {
 
   it("is empty without conversions and rejects unknown options", async () => {
     expect((await read()).groups).toEqual([]);
+    expect((await readPaths()).groups).toEqual([]);
     const invalid: Record<string, string>[] = [
       { conversion: "event:signup" },
       { conversion: "goal:" },
@@ -709,7 +739,203 @@ describe("attribution report", () => {
       { currency: "dollar" },
       { currency: "USD", convert: "EUR" },
     ];
-    for (const params of invalid)
+    for (const params of invalid) {
       await expect(read(params)).rejects.toThrow("400");
+      await expect(readPaths(params)).rejects.toThrow("400");
+    }
+  });
+});
+
+describe("conversion paths", () => {
+  it("lists the sessions before an order", async () => {
+    journey();
+    visit("o1", "w", "s-w", FROM + DAY, { host: "github.com" });
+    purchase("2", FROM + DAY + 1000, 700, { visitId: "o1" });
+    refund("2", FROM + 2 * DAY, 200);
+    purchase("3", FROM + DAY, 50);
+    expect(operationForQueryRoute("attribution-paths")).toBe(
+      "attribution-paths",
+    );
+    const [group] = (await readPaths()).groups;
+    expect(group).toMatchObject({
+      currency: "USD",
+      conversions: 3,
+      attributed: 2,
+      other: null,
+    });
+    expect(group!.paths).toEqual([
+      {
+        steps: ["organic_search", "email", "direct"],
+        earlier: false,
+        conversions: 1,
+        grossMinor: "1000",
+        refundsMinor: "0",
+        netMinor: "1000",
+        averageDelayMs: 5 * DAY + 2 * HOUR,
+      },
+      {
+        steps: ["referral"],
+        earlier: false,
+        conversions: 1,
+        grossMinor: "700",
+        refundsMinor: "200",
+        netMinor: "500",
+        averageDelayMs: 1000,
+      },
+      {
+        steps: [],
+        earlier: false,
+        conversions: 1,
+        grossMinor: "50",
+        refundsMinor: "0",
+        netMinor: "50",
+        averageDelayMs: null,
+      },
+    ]);
+    expect(
+      group!.flows!.map(({ position, source, target }) => [
+        position,
+        source,
+        target,
+      ]),
+    ).toEqual([
+      [3, "organic_search", "email"],
+      [2, "email", "direct"],
+      [1, "direct", null],
+      [1, "referral", null],
+    ]);
+    const filled = (rows: readonly { from: number; conversions: number }[]) =>
+      rows.flatMap(({ from, conversions }) =>
+        conversions ? [[from, conversions]] : [],
+      );
+    expect(filled(group!.sessions)).toEqual([
+      [1, 1],
+      [3, 1],
+    ]);
+    expect(filled(group!.delays)).toEqual([
+      [0, 1],
+      [3 * DAY, 1],
+    ]);
+    // Other dimensions have the same sessions, but no diagram.
+    const [campaign] = (await readPaths({ dimension: "campaign" })).groups;
+    expect(campaign!.paths.map(pathName)).toContain(" > august > ");
+    expect(campaign!.flows).toBeNull();
+    expect(campaign!.sessions).toEqual(group!.sessions);
+    expect(campaign!.delays).toEqual(group!.delays);
+  });
+
+  it("finds what a direct calculation does", async () => {
+    const expected = new Map<string, number[]>();
+    const flows = new Map<string, number[]>();
+    const sessions = new Map<number, number>();
+    const delays = new Map<number, number>();
+    const add = <Key>(
+      rows: Map<Key, number[]>,
+      key: Key,
+      values: readonly number[],
+    ) =>
+      rows.set(
+        key,
+        values.map((value, column) => value + (rows.get(key)?.[column] ?? 0)),
+      );
+    const orders = randomOrders();
+    for (const { at, amount, refunded, touches } of orders) {
+      const steps = touches
+        .slice(-4)
+        .map(({ source }) => RANDOM_CHANNELS[source]!);
+      const earlier = touches.length > 4;
+      const delay = at - touches[0]!.at;
+      add(expected, pathName({ steps, earlier }), [1, amount, refunded, delay]);
+      [...(earlier ? [null] : []), ...steps].forEach((source, index, all) =>
+        add(
+          flows,
+          JSON.stringify([all.length - index, source, all[index + 1] ?? null]),
+          [1, amount],
+        ),
+      );
+      const bucket = (bounds: readonly number[], value: number) =>
+        bounds.filter((bound) => bound <= value).at(-1)!;
+      const count = (rows: Map<number, number>, key: number) =>
+        rows.set(key, (rows.get(key) ?? 0) + 1);
+      count(sessions, bucket([1, 2, 3, 4, 5, 10, 20], touches.length));
+      count(delays, bucket([0, HOUR, DAY, 3 * DAY, 7 * DAY, 14 * DAY], delay));
+    }
+    const [group] = (await readPaths({ lookback: "7" })).groups;
+    expect(group!.other).toBeNull();
+    const actual = Object.fromEntries(
+      group!.paths.map((path) => [
+        pathName(path),
+        [
+          path.conversions,
+          Number(path.grossMinor),
+          Number(path.refundsMinor),
+          Math.round(path.averageDelayMs! * path.conversions),
+        ],
+      ]),
+    );
+    expect(actual).toEqual(Object.fromEntries(expected));
+    expect(expected.size).toBeGreaterThan(10);
+    expect(
+      Object.fromEntries(
+        group!.flows!.map((flow) => [
+          JSON.stringify([flow.position, flow.source, flow.target]),
+          [flow.conversions, Number(flow.grossMinor)],
+        ]),
+      ),
+    ).toEqual(Object.fromEntries(flows));
+    for (const [rows, counted] of [
+      [group!.sessions, sessions],
+      [group!.delays, delays],
+    ] as const)
+      expect(
+        rows.flatMap(({ from, conversions }) =>
+          conversions ? [[from, conversions]] : [],
+        ),
+      ).toEqual([...counted].sort(([a], [b]) => a - b));
+
+    // The rest adds up to the same totals, and does not change the diagram.
+    const [short] = (await readPaths({ lookback: "7", limit: "3" })).groups;
+    const all = [...short!.paths, short!.other!];
+    expect(short!.paths.length).toBeGreaterThanOrEqual(3);
+    expect(short!.paths.length + short!.other!.paths).toBe(expected.size);
+    expect(all.reduce((sum, row) => sum + row.conversions, 0)).toBe(
+      orders.length,
+    );
+    expect(all.reduce((sum, row) => sum + Number(row.grossMinor), 0)).toBe(
+      orders.reduce((sum, { amount }) => sum + amount, 0),
+    );
+    expect(short!.flows).toEqual(group!.flows);
+  });
+
+  it("starts with a converting session from before the lookback", async () => {
+    visit("a1", "v", "s-long", FROM - 9 * DAY, { host: "github.com" });
+    visit("b1", "v", "s-other", FROM - DAY, { host: "x.com" });
+    visit("a2", "v", "s-long", FROM + HOUR);
+    purchase("1", FROM + HOUR, 100, { visitId: "a2" });
+    const [group] = (await readPaths({ lookback: "7" })).groups;
+    expect(group!.paths.map(pathName)).toEqual(["referral > social"]);
+    // Longer than the lookback, so its group is there.
+    expect(group!.delays.at(-1)).toEqual({
+      from: 7 * DAY,
+      to: 14 * DAY,
+      conversions: 1,
+    });
+  });
+
+  it("counts visitors, keeps odd values and applies the filter", async () => {
+    const odd = 'a "b"\\,[\u001f]';
+    visit("p1", "v", "s-1", FROM - DAY, { campaign: odd });
+    visit("p2", "v", "s-2", FROM + HOUR, { path: "/thanks", country: "FR" });
+    visit("q1", "w", "s-3", FROM + HOUR, { path: "/thanks", country: "DE" });
+    const params = { conversion: "page:/thanks", dimension: "campaign" };
+    const report = await readPaths(params);
+    expect(report.reporting).toBeNull();
+    expect(report.groups[0]).toMatchObject({ currency: null, attributed: 2 });
+    expect(report.groups[0]!.paths.map(({ steps }) => steps)).toEqual([
+      [""],
+      [odd, ""],
+    ]);
+    const [french] = (await readPaths(params, 'geo.country eq "FR"')).groups;
+    expect(french!.paths.map(({ steps }) => steps)).toEqual([[odd, ""]]);
   });
 });

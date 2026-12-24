@@ -1,3 +1,4 @@
+import type { AttributionPathReport } from "@/lib/attribution/paths";
 import type {
   AttributionCounting,
   AttributionDimension,
@@ -18,8 +19,6 @@ export interface AttributionRequest {
   readonly conversion: string;
   readonly dimension: AttributionDimension;
   readonly lookback: AttributionLookback;
-  /** Also read the trend and the visitors under the filter. */
-  readonly trend: boolean;
   /** For everything but purchases. */
   readonly counting: AttributionCounting;
   /** The rest is only for purchases. */
@@ -28,8 +27,8 @@ export interface AttributionRequest {
   readonly source: RevenueCurrencySource | null;
 }
 
-/** All models of one dimension in one report. */
-export async function fetchAttributionReport(
+async function fetchReport<Report>(
+  name: "attribution-report" | "attribution-paths",
   siteId: string,
   window: TimeWindow,
   filters: FilterDocument,
@@ -37,15 +36,15 @@ export async function fetchAttributionReport(
     conversion,
     dimension,
     lookback,
-    trend,
     counting,
     renewals,
     source,
   }: AttributionRequest,
-  signal?: AbortSignal,
-): Promise<AttributionReport> {
-  const response = await fetchPrivateJson<{ data: AttributionReport }>(
-    "/api/private/attribution-report",
+  signal: AbortSignal | undefined,
+  extra: Record<string, string> = {},
+): Promise<Report> {
+  const response = await fetchPrivateJson<{ data: Report }>(
+    `/api/private/${name}`,
     withFilters(
       {
         siteId,
@@ -55,7 +54,7 @@ export async function fetchAttributionReport(
         conversion,
         dimension,
         lookback,
-        ...(trend ? { interval: window.interval } : {}),
+        ...extra,
         ...(conversion === "purchase"
           ? {
               ...(renewals ? { renewals: 1 } : {}),
@@ -69,3 +68,39 @@ export async function fetchAttributionReport(
   );
   return response.data;
 }
+
+/** All models of one dimension in one report. */
+export const fetchAttributionReport = (
+  siteId: string,
+  window: TimeWindow,
+  filters: FilterDocument,
+  /** With `trend`, also the trend and the visitors under the filter. */
+  { trend, ...request }: AttributionRequest & { readonly trend: boolean },
+  signal?: AbortSignal,
+) =>
+  fetchReport<AttributionReport>(
+    "attribution-report",
+    siteId,
+    window,
+    filters,
+    request,
+    signal,
+    trend ? { interval: window.interval } : {},
+  );
+
+/** The sessions before the conversions, in order. */
+export const fetchAttributionPaths = (
+  siteId: string,
+  window: TimeWindow,
+  filters: FilterDocument,
+  request: AttributionRequest,
+  signal?: AbortSignal,
+) =>
+  fetchReport<AttributionPathReport>(
+    "attribution-paths",
+    siteId,
+    window,
+    filters,
+    request,
+    signal,
+  );
