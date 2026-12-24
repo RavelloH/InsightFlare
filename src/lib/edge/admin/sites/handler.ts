@@ -7,7 +7,6 @@ import {
   and,
   compileD1Mutation,
   compileD1Query,
-  createD1DatabaseClient,
   createDatabaseRuntime,
   deleteFrom,
   eq,
@@ -44,6 +43,7 @@ import {
 import { readTeamAccessForIdentity } from "@/lib/edge/auth/site-access";
 import { deleteLegacyEventCopies } from "@/lib/edge/events/deletion";
 import { IngestPathRulesValidationError } from "@/lib/edge/ingest/processing/path-rules";
+import { createAccessDatabaseClient } from "@/lib/edge/runtime/d1-overload";
 import {
   ConflictingBridgeMappingsError,
   deleteSiteScriptSettings,
@@ -73,7 +73,7 @@ import {
 } from "@/lib/site-settings";
 
 function database(env: Env) {
-  return createD1DatabaseClient(env.DB);
+  return createAccessDatabaseClient(env.DB);
 }
 
 function siteByIdQuery(siteId: string) {
