@@ -1222,17 +1222,7 @@
                       ]
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -1291,7 +1281,8 @@
                     ]
                   },
                   "meta": {
-                    "requestId": "req_a7a49420ff98"
+                    "requestId": "req_a7a49420ff98",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -3778,17 +3769,7 @@
                       "additionalProperties": false
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -3812,7 +3793,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_602ad6c5a783"
+                    "requestId": "req_602ad6c5a783",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -4003,17 +3985,7 @@
                       "additionalProperties": false
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -4049,7 +4021,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_d18cb14444c0"
+                    "requestId": "req_d18cb14444c0",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -4270,17 +4243,7 @@
                       "additionalProperties": false
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -4313,7 +4276,8 @@
                     ]
                   },
                   "meta": {
-                    "requestId": "req_d63a80284078"
+                    "requestId": "req_d63a80284078",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -4486,17 +4450,7 @@
                       "additionalProperties": false
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -4527,7 +4481,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_a4ccb1abeda6"
+                    "requestId": "req_a4ccb1abeda6",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -4662,17 +4617,7 @@
                       "additionalProperties": false
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -4693,7 +4638,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_f69cb68a8d20"
+                    "requestId": "req_f69cb68a8d20",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -4809,17 +4755,7 @@
                       "additionalProperties": false
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -4833,7 +4769,8 @@
                     "sites": 3
                   },
                   "meta": {
-                    "requestId": "req_c23fc2192a0f"
+                    "requestId": "req_c23fc2192a0f",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -5089,17 +5026,7 @@
                       "additionalProperties": false
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -5168,7 +5095,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_78213ccb26f0"
+                    "requestId": "req_78213ccb26f0",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -5664,17 +5592,7 @@
                       ]
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -11964,7 +11882,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_db43f8b84686"
+                    "requestId": "req_db43f8b84686",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -12395,7 +12314,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_914ff832dacd"
+                    "requestId": "req_914ff832dacd",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -54125,17 +54045,7 @@
                       "additionalProperties": false
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -54216,7 +54126,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_1fab015c5bff"
+                    "requestId": "req_1fab015c5bff",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -54448,7 +54359,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_a7c0a604792f"
+                    "requestId": "req_a7c0a604792f",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -54762,7 +54674,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_77875afcb9b9"
+                    "requestId": "req_77875afcb9b9",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -54991,7 +54904,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_ca1349418877"
+                    "requestId": "req_ca1349418877",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -55516,17 +55430,7 @@
                       "additionalProperties": false
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -55592,7 +55496,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_6bfb7c1e6474"
+                    "requestId": "req_6bfb7c1e6474",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -55821,7 +55726,8 @@
                     "links": {}
                   },
                   "meta": {
-                    "requestId": "req_a88ff1723439"
+                    "requestId": "req_a88ff1723439",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -56136,7 +56042,8 @@
                     "links": {}
                   },
                   "meta": {
-                    "requestId": "req_7e110392d35f"
+                    "requestId": "req_7e110392d35f",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -56381,7 +56288,8 @@
                     "links": {}
                   },
                   "meta": {
-                    "requestId": "req_80241c4f1f0d"
+                    "requestId": "req_80241c4f1f0d",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -56908,7 +56816,8 @@
                     ]
                   },
                   "meta": {
-                    "requestId": "req_787402ece770"
+                    "requestId": "req_787402ece770",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -57159,7 +57068,8 @@
                     ]
                   },
                   "meta": {
-                    "requestId": "req_525ee8d14b92"
+                    "requestId": "req_525ee8d14b92",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -57460,7 +57370,8 @@
                     "dataRetentionDays": 180
                   },
                   "meta": {
-                    "requestId": "req_1e179bd36456"
+                    "requestId": "req_1e179bd36456",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -57665,7 +57576,8 @@
                     "dataRetentionDays": 180
                   },
                   "meta": {
-                    "requestId": "req_ba7dcabca92c"
+                    "requestId": "req_ba7dcabca92c",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -57963,7 +57875,8 @@
                     "publicSlug": "acme-marketing"
                   },
                   "meta": {
-                    "requestId": "req_2a7624e72a7a"
+                    "requestId": "req_2a7624e72a7a",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -58169,7 +58082,8 @@
                     "publicSlug": "acme-marketing"
                   },
                   "meta": {
-                    "requestId": "req_3ed883e05705"
+                    "requestId": "req_3ed883e05705",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -58514,17 +58428,7 @@
                       "additionalProperties": false
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -58540,7 +58444,8 @@
                     "snippet": "<script defer src=\"https://insights.example.com/script.js\" data-site-id=\"site_8f2c41a9\"></script>"
                   },
                   "meta": {
-                    "requestId": "req_4d1735432cfd"
+                    "requestId": "req_4d1735432cfd",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -58766,17 +58671,7 @@
                       "additionalProperties": false
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -58878,7 +58773,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_03c14fdfacb7"
+                    "requestId": "req_03c14fdfacb7",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -59213,7 +59109,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_0aa8db53929c"
+                    "requestId": "req_0aa8db53929c",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -59556,7 +59453,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_bc3cbb0119f4"
+                    "requestId": "req_bc3cbb0119f4",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -59841,7 +59739,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_67b44a1a6123"
+                    "requestId": "req_67b44a1a6123",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -60467,17 +60366,7 @@
                       "additionalProperties": false
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -60525,7 +60414,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_5c5b023ec87b"
+                    "requestId": "req_5c5b023ec87b",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -60774,7 +60664,8 @@
                     "updatedAt": "2026-11-18T14:02:37Z"
                   },
                   "meta": {
-                    "requestId": "req_fb530612816f"
+                    "requestId": "req_fb530612816f",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -61088,7 +60979,8 @@
                     "updatedAt": "2026-11-18T14:02:37Z"
                   },
                   "meta": {
-                    "requestId": "req_09d0b3b2317a"
+                    "requestId": "req_09d0b3b2317a",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -61314,7 +61206,8 @@
                     "updatedAt": "2026-11-18T14:02:37Z"
                   },
                   "meta": {
-                    "requestId": "req_b99a7befee2b"
+                    "requestId": "req_b99a7befee2b",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -61822,17 +61715,7 @@
                       "additionalProperties": false
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -61898,7 +61781,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_99cb2de4983e"
+                    "requestId": "req_99cb2de4983e",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -62176,7 +62060,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_6c06e46c665f"
+                    "requestId": "req_6c06e46c665f",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -62502,7 +62387,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_ed39bcd4f1d2"
+                    "requestId": "req_ed39bcd4f1d2",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -62750,7 +62636,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_2052ba894c3a"
+                    "requestId": "req_2052ba894c3a",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -63506,17 +63393,7 @@
                       }
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -63600,7 +63477,8 @@
                     }
                   },
                   "meta": {
-                    "requestId": "req_01a76d7ea966"
+                    "requestId": "req_01a76d7ea966",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -63939,17 +63817,7 @@
                       }
                     },
                     "meta": {
-                      "type": "object",
-                      "properties": {
-                        "requestId": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "requestId"
-                      ],
-                      "additionalProperties": false
+                      "$ref": "#/components/schemas/ApiV1ResponseMeta"
                     }
                   },
                   "required": [
@@ -63981,7 +63849,8 @@
                     "updatedAt": "2026-11-18T14:02:37Z"
                   },
                   "meta": {
-                    "requestId": "req_ee8322f289a1"
+                    "requestId": "req_ee8322f289a1",
+                    "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
               }
@@ -65034,6 +64903,9 @@
                           "type": "string",
                           "minLength": 1
                         },
+                        "generatedAt": {
+                          "$ref": "#/components/schemas/IsoDateTime4"
+                        },
                         "partialFailure": {
                           "type": "boolean"
                         }
@@ -65097,6 +64969,7 @@
                   },
                   "meta": {
                     "requestId": "req_b186632a7a7c",
+                    "generatedAt": "2026-11-22T08:30:12Z",
                     "partialFailure": false
                   }
                 }
@@ -68788,17 +68661,7 @@
             "additionalProperties": false
           },
           "meta": {
-            "type": "object",
-            "properties": {
-              "requestId": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "requestId"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/ApiV1ResponseMeta"
           }
         },
         "required": [
@@ -68842,17 +68705,7 @@
             "additionalProperties": false
           },
           "meta": {
-            "type": "object",
-            "properties": {
-              "requestId": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "requestId"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/ApiV1ResponseMeta"
           }
         },
         "required": [
@@ -68971,17 +68824,7 @@
             "$ref": "#/components/schemas/FunnelsValue"
           },
           "meta": {
-            "type": "object",
-            "properties": {
-              "requestId": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "requestId"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/ApiV1ResponseMeta"
           }
         },
         "required": [
@@ -69076,17 +68919,7 @@
             "$ref": "#/components/schemas/AnnotationsValue"
           },
           "meta": {
-            "type": "object",
-            "properties": {
-              "requestId": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "requestId"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/ApiV1ResponseMeta"
           }
         },
         "required": [
@@ -69102,17 +68935,7 @@
             "$ref": "#/components/schemas/ProjectsValue"
           },
           "meta": {
-            "type": "object",
-            "properties": {
-              "requestId": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "requestId"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/ApiV1ResponseMeta"
           }
         },
         "required": [
@@ -69128,17 +68951,7 @@
             "$ref": "#/components/schemas/SitesValue"
           },
           "meta": {
-            "type": "object",
-            "properties": {
-              "requestId": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "requestId"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/ApiV1ResponseMeta"
           }
         },
         "required": [
@@ -69154,17 +68967,7 @@
             "$ref": "#/components/schemas/GoalsValue"
           },
           "meta": {
-            "type": "object",
-            "properties": {
-              "requestId": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "requestId"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/ApiV1ResponseMeta"
           }
         },
         "required": [
@@ -69550,17 +69353,7 @@
             "additionalProperties": false
           },
           "meta": {
-            "type": "object",
-            "properties": {
-              "requestId": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "requestId"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/ApiV1ResponseMeta"
           }
         },
         "required": [
@@ -69809,17 +69602,7 @@
             "additionalProperties": false
           },
           "meta": {
-            "type": "object",
-            "properties": {
-              "requestId": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "requestId"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/ApiV1ResponseMeta"
           }
         },
         "required": [
@@ -72166,6 +71949,13 @@
                   ],
                   "additionalProperties": false
                 }
+              },
+              "details": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
               }
             },
             "required": [
@@ -72175,17 +71965,7 @@
             "additionalProperties": false
           },
           "meta": {
-            "type": "object",
-            "properties": {
-              "requestId": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "requestId"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/ApiV1ResponseMeta"
           }
         },
         "required": [
@@ -72388,6 +72168,22 @@
           "from",
           "to",
           "timeZone"
+        ],
+        "additionalProperties": false
+      },
+      "ApiV1ResponseMeta": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "generatedAt": {
+            "$ref": "#/components/schemas/IsoDateTime4"
+          }
+        },
+        "required": [
+          "requestId"
         ],
         "additionalProperties": false
       },

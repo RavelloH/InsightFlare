@@ -32,7 +32,10 @@ import {
   RealtimeVisitSchema,
 } from "@/schemas/realtime";
 export const ApiV1ResponseMetaSchema = z
-  .object({ requestId: z.string().min(1) })
+  .object({
+    requestId: z.string().min(1),
+    generatedAt: z.string().datetime({ offset: true }).optional(),
+  })
   .strict();
 export const FilterScopeMetadataSchema = z
   .object({
@@ -69,6 +72,7 @@ export const ApiV1ErrorSchema = z
           .strict(),
       )
       .optional(),
+    details: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 export const ApiV1ErrorEnvelopeSchema = z
