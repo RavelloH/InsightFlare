@@ -371,6 +371,39 @@ describe("AttributionClientPage", () => {
     ]);
   });
 
+  it("sorts by the shown model from the start", async () => {
+    vi.mocked(fetchAttributionReport).mockResolvedValue(
+      // The report starts with the most conversions under any model.
+      orders(
+        group({
+          items: [
+            row("paid_search", 1, 9),
+            row("email", 5, 1),
+            row("social", 3, 2),
+            row(null, 2, 2),
+          ],
+        }),
+      ),
+    );
+    await render();
+    await shows("62.5%");
+    const order = () =>
+      Array.from(
+        container.querySelector("table")!.querySelectorAll("tbody tr"),
+        (item) => item.querySelector("td")!.textContent,
+      );
+    expect(order()).toEqual([
+      "Email",
+      "Social",
+      labels.unattributed,
+      "Paid search",
+    ]);
+    // The model belongs to the page, not to one of its cards.
+    expect(
+      container.querySelectorAll(`[aria-label="${labels.model}"]`),
+    ).toHaveLength(1);
+  });
+
   it("shows the way to the conversion, its length and its time", async () => {
     await render();
     await shows(labels.pathsTitle);
@@ -391,6 +424,8 @@ describe("AttributionClientPage", () => {
       expect(diagram.querySelectorAll("path")).toHaveLength(2);
     });
     expect(diagram.textContent).toContain(labels.pathSteps.last);
+    expect(diagram.textContent).toContain(`${labels.conversion} 6`);
+    await shows(`6${labels.attributedOrders}`);
     // The same source several times in a row is one step with a count.
     await shows("×2");
     await shows(labels.pathSteps.earlier);

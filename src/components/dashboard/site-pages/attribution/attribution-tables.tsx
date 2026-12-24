@@ -1,4 +1,13 @@
-import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
+import {
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { sortLocalTableRows } from "@insightflare/product-ui/tabbed-table";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 
 import {
@@ -142,10 +151,15 @@ function CreditTable<Key extends string>({
           : presentValue(row.value),
     [labels, locale, messages, presentValue],
   );
+  // The model can change while the report is on its way.
+  const latestColumns = useRef(columns);
+  useEffect(() => {
+    latestColumns.current = columns;
+  }, [columns]);
   const loader = useCallback<
     TabbedDataTableLoader<AttributionDimension, CreditRow, Key>
   >(
-    async ({ tab, search }) => {
+    async ({ tab, search, sort }) => {
       const { groups } = await load(tab);
       const group = groups.find((item) => item.currency === currency);
       const total = group?.conversions ?? 0;
@@ -162,15 +176,23 @@ function CreditTable<Key extends string>({
           otherValues: group.other.values,
         });
       const term = search.trim().toLowerCase();
+      const matches = term
+        ? rows.filter(
+            (row) =>
+              // May hold a match, because it adds up values by total only.
+              row.otherValues !== undefined ||
+              present(row).label.toLowerCase().includes(term),
+          )
+        : rows;
       return {
-        items: term
-          ? rows.filter(
-              (row) =>
-                // May hold a match, because it adds up values by total only.
-                row.otherValues !== undefined ||
-                present(row).label.toLowerCase().includes(term),
-            )
-          : rows,
+        // The report has one order for all models and columns.
+        items: sortLocalTableRows(
+          matches,
+          sort,
+          latestColumns.current,
+          tab,
+          (row) => present(row).label,
+        ),
         pagination: { hasMore: false, nextCursor: null },
       };
     },
@@ -344,12 +366,12 @@ export const AttributionTables = memo(function AttributionTables(
     <div className="grid gap-6 xl:grid-cols-2">
       {(
         [
-          [labels.sourcesTitle, SOURCES],
-          [labels.utmTitle, UTM],
-          [labels.visitorsTitle, VISITORS],
+          [labels.sourcesTitle, SOURCES, undefined],
+          [labels.utmTitle, UTM, undefined],
+          [labels.visitorsTitle, VISITORS, labels.visitorsDescription],
         ] as const
-      ).map(([title, dimensions]) => (
-        <Section key={dimensions[0]} title={title}>
+      ).map(([title, dimensions, description]) => (
+        <Section key={dimensions[0]} title={title} description={description}>
           <CreditTable
             {...props}
             dimensions={dimensions}

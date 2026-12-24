@@ -84,6 +84,9 @@ export const AttributionPaths = memo(function AttributionPaths({
   const conversionsLabel = purchases
     ? messages.revenue.orders
     : labels.conversions;
+  const attributedLabel = purchases
+    ? labels.attributedOrders
+    : labels.attributedConversions;
   const present = useValuePresentation("channel", locale, messages);
   const group = report?.groups.find((item) => item.currency === currency);
   const attributed = group?.attributed ?? 0;
@@ -95,7 +98,7 @@ export const AttributionPaths = memo(function AttributionPaths({
       colors,
       {
         channel: (value) => present(value).label,
-        other: messages.revenue.otherSeries,
+        other: labels.otherChannels,
         earlier,
         conversion: labels.conversion,
         position: (position) =>
@@ -103,7 +106,7 @@ export const AttributionPaths = memo(function AttributionPaths({
       },
       (conversions, gross) => [
         {
-          label: labels.share,
+          label: formatI18nTemplate(labels.shareOf, { total: attributedLabel }),
           value: formatRatio(attributed ? conversions / attributed : 0, locale),
         },
         ...(purchases
@@ -118,6 +121,7 @@ export const AttributionPaths = memo(function AttributionPaths({
     );
   }, [
     attributed,
+    attributedLabel,
     colors,
     exponent,
     group,
@@ -215,7 +219,7 @@ export const AttributionPaths = memo(function AttributionPaths({
                         comparisonLabel={comparisonLabel}
                         maxItems={6}
                         locale={locale}
-                        valueLabel={conversionsLabel}
+                        valueLabel={attributedLabel}
                         loading={!group}
                         emptyLabel={messages.common.noData}
                       />

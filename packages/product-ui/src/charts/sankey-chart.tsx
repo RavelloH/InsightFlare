@@ -57,7 +57,7 @@ const NODE_WIDTH = 10;
 const HEADER = 26;
 const LABEL_GAP = 6;
 const LABEL_HEIGHT = 14;
-const MAX_LAST_LABEL = 120;
+const MAX_LAST_LABEL = 160;
 
 /** What the pointer is on; everything connected to it stays visible. */
 type Focus =
@@ -88,7 +88,12 @@ export const SankeyChart = memo(function SankeyChart({
   );
   const layout = useMemo(() => {
     const last = Math.max(0, ...nodes.map(({ column }) => column));
-    // The labels of the last column stand to the right of it.
+    const reached = (id: string) =>
+      links.reduce(
+        (sum, link) => sum + (link.target === id ? link.value : 0),
+        0,
+      );
+    // The labels of the last column stand to the right of it, with values.
     const margin =
       LABEL_GAP +
       Math.min(
@@ -96,8 +101,10 @@ export const SankeyChart = memo(function SankeyChart({
         Math.max(
           0,
           svgTextWidth(columnLabels[last] ?? "") - NODE_WIDTH,
-          ...nodes.flatMap(({ column, label }) =>
-            column === last ? [svgTextWidth(label)] : [],
+          ...nodes.flatMap(({ id, column, label }) =>
+            column === last
+              ? [svgTextWidth(`${label} ${formatValue(reached(id))}`)]
+              : [],
           ),
         ),
       );
@@ -114,7 +121,7 @@ export const SankeyChart = memo(function SankeyChart({
       margin,
       step: last ? (width - NODE_WIDTH) / last : width,
     };
-  }, [box, columnLabels, links, nodes]);
+  }, [box, columnLabels, formatValue, links, nodes]);
 
   const tips = useMemo((): SvgTip[] => {
     const total = (value: number) => ({

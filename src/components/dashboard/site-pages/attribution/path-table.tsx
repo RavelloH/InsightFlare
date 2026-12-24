@@ -1,4 +1,5 @@
 import { Fragment, memo, useCallback, useMemo, useState } from "react";
+import { sortLocalTableRows } from "@insightflare/product-ui/tabbed-table";
 import { RiArrowRightSLine } from "@remixicon/react";
 
 import {
@@ -185,7 +186,7 @@ export const PathTable = memo(function PathTable({
   const loader = useCallback<
     TabbedDataTableLoader<AttributionDimension, PathRow, PathKey>
   >(
-    async ({ tab, search }) => {
+    async ({ tab, search, sort }) => {
       const { groups } = await load(tab);
       const group = groups.find((item) => item.currency === currency);
       const total = group?.conversions ?? 0;
@@ -204,19 +205,20 @@ export const PathTable = memo(function PathTable({
           otherPaths: group.other.paths,
         });
       const term = search.trim().toLowerCase();
+      const matches = term
+        ? rows.filter(
+            (row) =>
+              // May hold a match, because it adds up paths by total only.
+              row.otherPaths !== undefined ||
+              describe(row).toLowerCase().includes(term),
+          )
+        : rows;
       return {
-        items: term
-          ? rows.filter(
-              (row) =>
-                // May hold a match, because it adds up paths by total only.
-                row.otherPaths !== undefined ||
-                describe(row).toLowerCase().includes(term),
-            )
-          : rows,
+        items: sortLocalTableRows(matches, sort, columns, tab, describe),
         pagination: { hasMore: false, nextCursor: null },
       };
     },
-    [currency, describe, load],
+    [columns, currency, describe, load],
   );
   const key = JSON.stringify([requestKey, currency]);
   return (

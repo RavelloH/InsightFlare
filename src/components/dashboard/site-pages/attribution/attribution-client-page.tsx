@@ -35,7 +35,6 @@ import {
   ATTRIBUTION_LOOKBACKS,
   ATTRIBUTION_MODELS,
   type AttributionDimension,
-  type AttributionModel,
   type AttributionReport,
   DEFAULT_ATTRIBUTION_COUNTING,
   DEFAULT_ATTRIBUTION_LOOKBACK,
@@ -351,10 +350,6 @@ export function AttributionClientPage({
     },
     [replaceSearch, searchParams],
   );
-  const selectModel = useCallback(
-    (value: AttributionModel) => setParam("model", value, DEFAULT_MODEL),
-    [setParam],
-  );
 
   const canSave = canManage && condition !== null;
   const comparisonLabel = dashboardComparisonLabel(messages, comparison);
@@ -442,6 +437,14 @@ export function AttributionClientPage({
               )}
             </AutoTransition>
           </AutoResizer>
+          <SectionSelect
+            label={labels.model}
+            value={model}
+            options={ATTRIBUTION_MODELS.map(
+              (item) => [item, labels.models[item]] as const,
+            )}
+            onChange={(value) => setParam("model", value, DEFAULT_MODEL)}
+          />
           <Select
             value={String(lookback)}
             onValueChange={(value) =>
@@ -532,7 +535,6 @@ export function AttributionClientPage({
                 exponent={exponent}
                 loading={loading}
                 model={model}
-                onModelChange={selectModel}
                 annotations={annotations}
               />
             </div>
