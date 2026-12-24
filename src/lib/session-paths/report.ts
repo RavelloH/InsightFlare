@@ -107,6 +107,44 @@ export interface SessionPathReport {
   readonly other: { readonly paths: number; readonly sessions: number } | null;
 }
 
+/** The sessions of one place in the report. */
+export interface SessionPathPosition {
+  /** Counted from 1, in the direction of the report. */
+  readonly step: number;
+  /** What this step is, as in `SessionPathOptions.start`. Null for the paths
+   * that are over before it. */
+  readonly node: string | null;
+}
+
+/** The parameters of a request for these sessions, next to those of the
+ * report. No position stands for all sessions with a path. */
+export const sessionPathPositionParams = (
+  position: SessionPathPosition | null,
+): Record<string, string> =>
+  position === null
+    ? {}
+    : {
+        analysisStep: String(position.step),
+        ...(position.node === null ? {} : { analysisNode: position.node }),
+      };
+
+/** Reads the position, or says what is wrong with it. */
+export function readSessionPathPosition(
+  read: (name: string) => string | null,
+  { steps, mergeIds }: Pick<SessionPathOptions, "steps" | "mergeIds">,
+): SessionPathPosition | string | null {
+  const node = read("analysisNode");
+  const value = read("analysisStep");
+  if (value === null) return node === null ? null : "Invalid step";
+  const step = Number(value);
+  if (!Number.isInteger(step) || step < 1 || step > steps)
+    return "Invalid step";
+  // Every path has a first step.
+  if (node === null ? step === 1 : !parseSessionPathAnchor(node))
+    return "Invalid node";
+  return { step, node: normalizeSessionPathAnchor(node, mergeIds) };
+}
+
 /** Null if paths cannot start or end with this. */
 export function parseSessionPathAnchor(value: string) {
   const parsed = parseAttributionConversion(value);

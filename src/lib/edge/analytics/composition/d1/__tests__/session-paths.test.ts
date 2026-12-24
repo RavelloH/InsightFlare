@@ -3,7 +3,12 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { createPathDiagram } from "@/components/dashboard/site-pages/paths/path-diagram";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import {
+  handleSessionsContract,
+  handleVisitorsContract,
+} from "@/lib/edge/analytics/interfaces/dashboard/protocol/journeys";
 import { operationForQueryRoute } from "@/lib/edge/analytics/interfaces/dashboard/protocol/router";
 import { handleSessionPathsContract } from "@/lib/edge/analytics/interfaces/dashboard/protocol/session-paths";
 import type { Env } from "@/lib/edge/types";
@@ -15,7 +20,10 @@ import {
 import {
   mergePathIds,
   MORE_STEPS,
+  type SessionPathPosition,
+  sessionPathPositionParams,
   type SessionPathReport,
+  sessionPathTarget,
 } from "@/lib/session-paths/report";
 
 const MINUTE = 60_000;
@@ -71,11 +79,12 @@ function record(
 const session = (id: string, ...names: string[]) =>
   names.forEach((name, index) => record(id, name, index + 1));
 
-async function read(
-  params: Record<string, string> = {},
+async function request<Data>(
+  handler: typeof handleSessionPathsContract,
+  params: Record<string, string>,
   filter?: string,
-): Promise<SessionPathReport> {
-  const url = new URL("https://app.test/api/private/session-paths");
+): Promise<Data> {
+  const url = new URL("https://app.test/api/private/any");
   for (const [key, value] of Object.entries({
     from: String(FROM),
     to: String(TO),
@@ -89,13 +98,44 @@ async function read(
       analyticsFilterRegistry,
     ))
       url.searchParams.append(key, value);
-  const response = await handleSessionPathsContract(env, "site-1", url, {
+  const response = await handler(env, "site-1", url, {
     request: new Request("https://app.test/"),
   } as never);
-  const body = (await response.json()) as { data: SessionPathReport };
+  const body = (await response.json()) as { data: Data };
   if (response.status !== 200)
     throw new Error(`${response.status}: ${JSON.stringify(body)}`);
   return body.data;
+}
+const read = (params: Record<string, string> = {}, filter?: string) =>
+  request<SessionPathReport>(handleSessionPathsContract, params, filter);
+
+/** The sessions that the list shows for a place in the paths, page by page. */
+async function listed(
+  params: Record<string, string>,
+  position: SessionPathPosition | null = null,
+  filter?: string,
+) {
+  const found: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: {
+      items: { sessionId: string }[];
+      pagination: { nextCursor: string | null };
+    } = await request(
+      handleSessionsContract,
+      {
+        analysisType: "path",
+        limit: "40",
+        ...params,
+        ...sessionPathPositionParams(position),
+        ...(cursor ? { cursor } : {}),
+      },
+      filter,
+    );
+    found.push(...page.items.map(({ sessionId }) => sessionId));
+    cursor = page.pagination.nextCursor;
+  } while (cursor);
+  return found.sort();
 }
 
 const short = (node: string | null) =>
@@ -475,6 +515,99 @@ describe("session paths", () => {
               report.single + count(report.flows.filter((row) => !goesOn(row))),
             ).toBe(report.sessions);
         }
+  });
+
+  it("lists the sessions of a step", async () => {
+    session("a", "/", "/pricing", "/signup");
+    session("b", "/", "/pricing");
+    session("c", "/", "/blog", "/pricing");
+    session("d", "/");
+    const at = (step: number, node: string | null) => ({ step, node });
+    expect(await listed({}, at(2, "page:/pricing"))).toEqual(["a", "b"]);
+    expect(await listed({}, at(3, "page:/pricing"))).toEqual(["c"]);
+    // These are over before the step.
+    expect(await listed({}, at(2, null))).toEqual(["d"]);
+    expect(await listed({}, at(3, null))).toEqual(["b"]);
+    expect(await listed({ start: "page:/blog" })).toEqual(["c"]);
+    expect(
+      await listed({}, at(2, "page:/pricing"), 'page.path eq "/signup"'),
+    ).toEqual(["a"]);
+    for (const params of [
+      { analysisStep: "6", analysisNode: "page:/" },
+      { analysisStep: "0", analysisNode: "page:/" },
+      { analysisStep: "1" },
+      { analysisStep: "2", analysisNode: "" },
+      { analysisNode: "page:/" },
+      { nodes: "sessions" },
+    ] as Record<string, string>[])
+      await expect(listed(params)).rejects.toThrow("400");
+    await expect(
+      request(handleVisitorsContract, { analysisType: "path" }),
+    ).rejects.toThrow("400");
+  });
+
+  it("lists as many sessions as the diagram shows", async () => {
+    let seed = 11;
+    const random = (limit: number) => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return Math.floor((seed / 2_147_483_647) * limit);
+    };
+    const names = ["/", "/a", "/b", "/p/1", "/p/2", "signup", "play"];
+    for (let index = 0; index < 100; index += 1)
+      session(
+        `r${index}`,
+        ...Array.from(
+          { length: 1 + random(9) },
+          () => names[random(names.length)]!,
+        ),
+      );
+    let choices = 0;
+    for (const params of [
+      {},
+      { nodes: "both", direction: "backward" },
+      { nodes: "events", start: "page:/a" },
+      { nodes: "both", steps: "3", end: "event:custom:signup" },
+      { start: "page:/p/:id", end: "page:/a", direction: "backward" },
+      { start: "page:/p/1", ids: "keep" },
+    ] as Record<string, string>[]) {
+      const report = await read(params);
+      const direction =
+        params.direction === "backward" ? "backward" : "forward";
+      const target = sessionPathTarget({
+        direction,
+        start: params.start ?? null,
+        end: params.end ?? null,
+      });
+      const diagram = createPathDiagram(
+        report.flows,
+        direction,
+        {
+          node: String,
+          other: "",
+          end: "",
+          more: "",
+          single: "",
+          target: "",
+          step: String,
+        },
+        () => [],
+        target === null ? null : { node: target, single: report.single },
+      );
+      for (const { id, selectable } of diagram.nodes) {
+        if (!selectable) continue;
+        const through = (side: "source" | "target") =>
+          diagram.links.reduce(
+            (sum, link) => sum + (link[side] === id ? link.value : 0),
+            0,
+          );
+        choices += 1;
+        expect(
+          await listed(params, diagram.choices.get(id)!.position),
+          `${JSON.stringify(params)} ${id}`,
+        ).toHaveLength(Math.max(through("source"), through("target")));
+      }
+    }
+    expect(choices).toBeGreaterThan(80);
   });
 
   it("rejects unknown options", async () => {

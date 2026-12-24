@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { SankeyChart } from "@insightflare/product-ui/charts";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
@@ -20,6 +20,7 @@ import {
   useDashboardComparisonQuery,
 } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
 import { SectionSelect } from "@/components/dashboard/site-pages/attribution/section-select";
+import { DETAIL_QUERY_PARAM } from "@/components/dashboard/site-pages/common/detail-query-param";
 import { useDashboardQuery } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { fetchSessionPaths } from "@/lib/dashboard/client/data/session-paths";
 import {
@@ -51,7 +52,12 @@ import {
 import { PathAnchorPicker, pathNodeLabel } from "./path-anchor-picker";
 import { createPathDiagram } from "./path-diagram";
 import { createPathMetricItems } from "./path-metrics";
+import { boxWithin, type ChosenPathNode, PathNodeMenu } from "./path-node-menu";
 import { PathTable } from "./path-table";
+import { SavePathAsFunnel } from "./save-path-as-funnel";
+
+/** The parameters that only this page has. */
+const PATH_PARAMS = ["nodes", "direction", "steps", "start", "end", "ids"];
 
 const pathsQuery = (
   siteId: string,
@@ -73,6 +79,8 @@ const pathsQuery = (
   // the options that it was made with.
   queryFn: async ({ signal }: { signal: AbortSignal }) => ({
     options,
+    window,
+    filters,
     report: await fetchSessionPaths(siteId, window, filters, options, signal),
   }),
 });
@@ -82,11 +90,13 @@ export function PathsClientPage({
   messages,
   siteId,
   pathname,
+  canManage = false,
 }: {
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly siteId: string;
   readonly pathname: string;
+  readonly canManage?: boolean;
 }) {
   const labels = messages.sessionPaths;
   const { window, filters, queryReady } = useDashboardQuery();
@@ -222,6 +232,40 @@ export function PathsClientPage({
 
   const scope = filterScopePreferenceFromDocument(filters);
   const failed = query.isError && !report;
+
+  const frame = useRef<HTMLDivElement>(null);
+  const [chosen, setChosen] = useState<ChosenPathNode | null>(null);
+  const [funnelSteps, setFunnelSteps] = useState<readonly string[] | null>(
+    null,
+  );
+  const chooseNode = (id: string, element: SVGElement) => {
+    const choice = diagram.choices.get(id);
+    const node = diagram.nodes.find((item) => item.id === id);
+    if (!choice || !node || !query.data) return;
+    const count = diagram.links.reduce(
+      (sum, { source, target, value }) => [
+        sum[0]! + (source === id ? value : 0),
+        sum[1]! + (target === id ? value : 0),
+      ],
+      [0, 0],
+    );
+    setChosen({
+      ...choice,
+      detail: [
+        diagram.columnLabels[choice.column],
+        formatI18nTemplate(labels.nodeSessions, {
+          count: formatValue(Math.max(...count)),
+        }),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      options: query.data.options,
+      window: query.data.window,
+      filters: query.data.filters,
+      element,
+      box: boxWithin(element, frame),
+    });
+  };
   return (
     <div className="space-y-6">
       <div>
@@ -372,18 +416,35 @@ export function PathsClientPage({
                 </p>
               </CardHeader>
               <CardContent>
-                <SankeyChart
-                  {...diagram}
-                  className="h-96"
-                  ariaLabel={labels.diagram}
-                  valueLabel={messages.common.sessions}
-                  formatValue={formatValue}
-                  loading={query.isPending || query.isFetching}
-                  loadingLabel={messages.common.loading}
-                  emptyLabel={
-                    start || end ? labels.empty : messages.common.noData
-                  }
-                />
+                <div ref={frame} className="relative">
+                  <SankeyChart
+                    nodes={diagram.nodes}
+                    links={diagram.links}
+                    columnLabels={diagram.columnLabels}
+                    columnDetails={diagram.columnDetails}
+                    onNodeSelect={chooseNode}
+                    className="h-96"
+                    ariaLabel={labels.diagram}
+                    valueLabel={messages.common.sessions}
+                    formatValue={formatValue}
+                    loading={query.isPending || query.isFetching}
+                    loadingLabel={messages.common.loading}
+                    emptyLabel={
+                      start || end ? labels.empty : messages.common.noData
+                    }
+                  />
+                  <PathNodeMenu
+                    locale={locale}
+                    messages={messages}
+                    siteId={siteId}
+                    pathname={pathname}
+                    chosen={chosen}
+                    start={start}
+                    end={end}
+                    onClose={() => setChosen(null)}
+                    onAnchor={(side, node) => setParam(side, node, "")}
+                  />
+                </div>
               </CardContent>
             </Card>
             <PathTable
@@ -394,10 +455,26 @@ export function PathsClientPage({
               load={load}
               requestKey={JSON.stringify(main.queryKey)}
               enabled={queryReady}
+              onSaveAsFunnel={canManage ? setFunnelSteps : undefined}
             />
           </div>
         )}
       </AutoTransition>
+      {canManage ? (
+        <SavePathAsFunnel
+          messages={messages}
+          siteId={siteId}
+          window={window}
+          steps={funnelSteps}
+          funnelHref={(id) => {
+            const params = new URLSearchParams(searchParams.toString());
+            for (const name of PATH_PARAMS) params.delete(name);
+            params.set(DETAIL_QUERY_PARAM, id);
+            return `${pathname.replace(/\/paths$/, "/funnels")}?${serializeDashboardSearchParams(params)}`;
+          }}
+          onClose={() => setFunnelSteps(null)}
+        />
+      ) : null}
     </div>
   );
 }

@@ -1568,6 +1568,7 @@ funnels:
   sessions: 会话
   visitors: 访客
   conversion: 转化率
+  pathsAfterStep: "后续路径"
   stepConversion: 步骤转化率
   dropOff: 流失
   updated: 更新于
@@ -1732,6 +1733,13 @@ sessionPaths:
   moreSteps: "更多步骤"
   noOtherStep: "无其他步骤"
   empty: "所选时间内没有符合起点和终点的会话。"
+  viewSessions: "查看会话"
+  setAsStart: "设为起点"
+  setAsEnd: "设为终点"
+  nodeSessions: "{count} 次会话"
+  saveAsFunnel: "存为漏斗"
+  funnelNotice: "漏斗允许步骤之间有其他操作，而路径中的步骤前后相连，所以漏斗的数字可能更大。"
+  funnelMergedNotice: "漏斗没有“合并网址编号”，含 :id 的步骤改用网址的开头和结尾匹配，可能包含其他页面，可在筛选中调整。"
   nodes:
     pages: "页面"
     events: "事件"

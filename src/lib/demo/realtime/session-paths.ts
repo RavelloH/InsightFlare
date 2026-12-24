@@ -10,6 +10,7 @@ import {
   OTHER_NODE,
   PASSIVE_EVENT_KEYS,
   readSessionPathOptions,
+  readSessionPathPosition,
   SESSION_PATH_NODE_LIMIT,
   type SessionPath,
   type SessionPathFlow,
@@ -92,17 +93,18 @@ function flowsOf(
     .sort((a, b) => a.step - b.step || b.sessions - a.sessions);
 }
 
-export function generateDemoSessionPaths(
-  siteId: string,
-  params: Record<string, string | number>,
-) {
-  const options = readSessionPathOptions((name) =>
-    params[name] === undefined ? null : String(params[name]),
-  );
-  if (typeof options === "string") return demoBadRequest(options);
+type Params = Record<string, string | number>;
+const reader = (params: Params) => (name: string) =>
+  params[name] === undefined ? null : String(params[name]);
+
+/** All steps of each session with a path, in the direction of the report. Says
+ * what is wrong with the parameters otherwise. */
+function demoPathSteps(siteId: string, params: Params) {
+  const options = readSessionPathOptions(reader(params));
+  if (typeof options === "string") return options;
   const source = demoSiteEvents(siteId, params);
-  if (!source) return demoBadRequest("Invalid time window");
-  const { nodes, steps: length, mergeIds } = options;
+  if (!source) return "Invalid time window";
+  const { nodes, mergeIds } = options;
   const backward = options.direction === "backward";
   const start = normalizeSessionPathAnchor(options.start, mergeIds);
   const end = normalizeSessionPathAnchor(options.end, mergeIds);
@@ -138,9 +140,8 @@ export function generateDemoSessionPaths(
       : nodes !== "pages" && !PASSIVE.has(node);
   let total = 0;
   let started = 0;
-  const lengths: number[] = [];
-  const keys: (readonly [string, number])[] = [];
-  for (const observations of sessions.values()) {
+  const paths = new Map<string, readonly string[]>();
+  for (const [sessionId, observations] of sessions) {
     total += 1;
     const all = observations
       .sort((a, b) => a.at - b.at || a.order - b.order)
@@ -165,8 +166,43 @@ export function generateDemoSessionPaths(
           (last === null || index <= last),
       )
       .filter((node, index, kept) => node !== kept[index - 1]);
-    if (!steps.length) continue;
-    if (backward) steps.reverse();
+    if (steps.length) paths.set(sessionId, backward ? steps.reverse() : steps);
+  }
+  return { options, target, total, started, paths };
+}
+
+/** The sessions that `sessionPathPositionParams` asks for. */
+export function demoSessionsOnPath(
+  siteId: string,
+  params: Params,
+): ReadonlySet<string> {
+  const found = demoPathSteps(siteId, params);
+  if (typeof found === "string") return new Set();
+  const { paths, target, options } = found;
+  const position = readSessionPathPosition(reader(params), options);
+  if (typeof position === "string") return new Set();
+  return new Set(
+    [...paths].flatMap(([sessionId, steps]) =>
+      position === null ||
+      (position.node === null
+        ? steps.length === position.step - 1
+        : steps[position.step - 1] === position.node &&
+          (target === null || steps.length > position.step))
+        ? [sessionId]
+        : [],
+    ),
+  );
+}
+
+export function generateDemoSessionPaths(siteId: string, params: Params) {
+  const found = demoPathSteps(siteId, params);
+  if (typeof found === "string") return demoBadRequest(found);
+  const { target, total, started } = found;
+  const { steps: length } = found.options;
+  const backward = found.options.direction === "backward";
+  const lengths: number[] = [];
+  const keys: (readonly [string, number])[] = [];
+  for (const steps of found.paths.values()) {
     lengths.push(steps.length);
     keys.push([
       JSON.stringify(

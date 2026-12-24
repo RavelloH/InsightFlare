@@ -3,6 +3,7 @@ import {
   EMPTY_FILTER_DOCUMENT,
   type FilterDocument,
   type FunnelConfigV2,
+  type JourneyAnalysisContext,
 } from "@/lib/edge/analytics/contract";
 import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
@@ -49,6 +50,7 @@ import {
   scopedDatasetFor,
   scopedDatasetForUnpreparedReader,
 } from "./scoped-dataset";
+import { sessionPathMembershipSql } from "./session-paths";
 export type JourneyListAnalysis =
   | { readonly type: "goal"; readonly filter: FilterDocument }
   | {
@@ -56,7 +58,8 @@ export type JourneyListAnalysis =
       readonly config: FunnelConfigV2;
       readonly stepIndex: number;
       readonly outcome?: "converted" | "dropoff";
-    };
+    }
+  | Extract<JourneyAnalysisContext, { readonly type: "path" }>;
 export interface VisitorListCursor {
   sortValue: number;
   lastSeenAt?: number;
@@ -354,6 +357,8 @@ function analysisEntityDataset(
   const events = `${prefix}_events`;
   const sessions = `${prefix}_sessions`;
   const visitors = `${prefix}_visitors`;
+  // The session of an event may come from its visit, which SQLite joins last.
+  // A join would compare every event with every entity before that.
   const ctes = `
 ${base.ctes},
 ${membership.ctes},
@@ -373,9 +378,9 @@ ${visits} AS (
 ${events} AS (
   SELECT source.*
   FROM ${base.eventRelation} source
-  INNER JOIN ${ids} matching
-    ON matching.site_pk = source.site_pk
-   AND matching.entity_id = source.${membership.column}
+  WHERE (source.site_pk, source.${membership.column}) IN (
+    SELECT site_pk, entity_id FROM ${ids}
+  )
 ),
 ${sessions} AS (
   SELECT DISTINCT site_pk, session_id
@@ -429,6 +434,16 @@ function analysisDatasetFor(
       column: entity === "visitor" ? "visitor_id" : "session_id",
     });
   }
+  if (analysis.type === "path")
+    return analysisEntityDataset(
+      base,
+      sessionPathMembershipSql(
+        siteId,
+        base,
+        analysis.options,
+        analysis.position,
+      ),
+    );
 
   const funnel = buildFunnelMembershipSqlPlan(
     analysis.config,
