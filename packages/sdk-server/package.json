@@ -34,6 +34,6 @@
     "prepack": "node ../../scripts/build-server-sdk.mjs"
   },
   "dependencies": {
-    "@noble/hashes": "^2.5.0"
+    "@noble/hashes": "^2.5.1"
   }
 }
