@@ -9,16 +9,18 @@ import {
   toPublicUser,
 } from "@/lib/edge/admin/auth";
 import {
+  claimAccountActionToken,
   getValidAccountActionToken,
-  markAccountActionTokenUsed,
+  releaseAccountActionTokenClaim,
   toPublicAccountActionToken,
 } from "@/lib/edge/auth/account-action-tokens";
 import { handlePublicAccountLinks } from "@/lib/edge/auth/public-account-links";
 import { requireSession } from "@/lib/edge/auth/session-auth";
 import type { Env } from "@/lib/edge/types";
 vi.mock("@/lib/edge/auth/account-action-tokens", () => ({
+  claimAccountActionToken: vi.fn(),
   getValidAccountActionToken: vi.fn(),
-  markAccountActionTokenUsed: vi.fn(),
+  releaseAccountActionTokenClaim: vi.fn(),
   toPublicAccountActionToken: vi.fn((row: TokenRow) => ({
     id: row.id,
     type: row.type,
@@ -122,8 +124,11 @@ const user: UserRow = {
   created_at: 1,
   updated_at: 2,
 };
+const claimAccountActionTokenMock = vi.mocked(claimAccountActionToken);
 const getValidAccountActionTokenMock = vi.mocked(getValidAccountActionToken);
-const markAccountActionTokenUsedMock = vi.mocked(markAccountActionTokenUsed);
+const releaseAccountActionTokenClaimMock = vi.mocked(
+  releaseAccountActionTokenClaim,
+);
 const byIdMock = vi.mocked(byId);
 const byIdentifierMock = vi.mocked(byIdentifier);
 const hashPasswordMock = vi.mocked(hashPassword);
@@ -167,7 +172,8 @@ describe("public account link handler", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getValidAccountActionTokenMock.mockResolvedValue(teamInviteRow);
-    markAccountActionTokenUsedMock.mockResolvedValue(teamInviteRow);
+    claimAccountActionTokenMock.mockResolvedValue(true);
+    releaseAccountActionTokenClaimMock.mockResolvedValue(undefined);
     byIdMock.mockResolvedValue(user);
     byIdentifierMock.mockResolvedValue(null);
     hashPasswordMock.mockResolvedValue("new-hash");
@@ -302,7 +308,7 @@ describe("public account link handler", () => {
       "admin",
       "[]",
     );
-    expect(markAccountActionTokenUsedMock).toHaveBeenCalledWith(
+    expect(claimAccountActionTokenMock).toHaveBeenCalledWith(
       expect.anything(),
       { tokenId: "invite-1", usedByUserId: "user-1" },
     );
@@ -352,12 +358,12 @@ describe("public account link handler", () => {
     });
     const insertUser = statement();
     const insertMember = statement();
-    const markUsed = statement();
+    const bindTokenUser = statement();
     const { env, batch } = createEnv([
       statement({ id: "team-1", name: "Team", slug: "team" }),
       insertUser,
       insertMember,
-      markUsed,
+      bindTokenUser,
     ]);
     byIdMock.mockResolvedValueOnce({
       ...user,
@@ -382,6 +388,13 @@ describe("public account link handler", () => {
     );
 
     expect(response.status).toBe(200);
+    expect(claimAccountActionTokenMock).toHaveBeenCalledWith(
+      expect.anything(),
+      {
+        tokenId: "invite-1",
+        usedByUserId: null,
+      },
+    );
     expect(batch).toHaveBeenCalledTimes(1);
     expect(insertUser.bind).toHaveBeenCalledWith(
       "00000000-0000-4000-8000-000000000123",
@@ -414,7 +427,7 @@ describe("public account link handler", () => {
 
     expect(response.status).toBe(200);
     expect(updatePassword.bind).toHaveBeenCalledWith("new-hash", "user-1");
-    expect(markAccountActionTokenUsedMock).toHaveBeenCalledWith(
+    expect(claimAccountActionTokenMock).toHaveBeenCalledWith(
       expect.anything(),
       { tokenId: "reset-1", usedByUserId: "user-1" },
     );
@@ -457,5 +470,27 @@ describe("public account link handler", () => {
       ok: false,
       error: "User not found",
     });
+  });
+
+  it("rejects completions without mutating state when the atomic claim fails", async () => {
+    claimAccountActionTokenMock.mockResolvedValue(false);
+    getValidAccountActionTokenMock.mockResolvedValue(resetRow);
+
+    const { env, prepare } = createEnv();
+    const response = await handlePublicAccountLinks(
+      request("/api/public/account-links/complete", {
+        token: "plain-token",
+        password: "new-password",
+      }),
+      env,
+      new URL("https://app.test/api/public/account-links/complete"),
+    );
+
+    expect(response.status).toBe(409);
+    await expect(jsonOf(response)).resolves.toMatchObject({
+      ok: false,
+      error: "Invalid or expired link",
+    });
+    expect(prepare).not.toHaveBeenCalled();
   });
 });

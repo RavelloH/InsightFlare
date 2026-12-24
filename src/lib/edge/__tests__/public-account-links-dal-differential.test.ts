@@ -14,6 +14,7 @@ import {
 } from "@/lib/edge/auth/account-action-tokens";
 import { handlePublicAccountLinks } from "@/lib/edge/auth/public-account-links";
 import type { Env } from "@/lib/edge/types";
+import { publicAccountLinkRoutes } from "@/lib/hono/routes/public/account-links";
 
 const requireSessionMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/edge/auth/session-auth", () => ({
@@ -294,14 +295,13 @@ describe("public account links Typed DAL differential checks", () => {
         )
         .get("invite-1"),
     );
-    expect(typed.trace.preparedSql).toHaveLength(7);
+    expect(typed.trace.preparedSql).toHaveLength(6);
     expect(typed.trace.preparedSql.map(tableForStatement)).toEqual([
       "account_action_tokens",
       "teams",
       "users",
+      "account_action_tokens",
       "team_members",
-      "account_action_tokens",
-      "account_action_tokens",
       "teams",
     ]);
     expectIndexSearch(
@@ -313,7 +313,7 @@ describe("public account links Typed DAL differential checks", () => {
     );
   });
 
-  it("matches new-user invite registration and one ordered three-statement batch", async () => {
+  it("matches new-user invite registration with atomic claim before three-statement batch", async () => {
     const typed = createFixture({ includeUser: false });
     const legacy = createFixture({ includeUser: false });
     for (const fixture of [typed, legacy]) {
@@ -360,11 +360,12 @@ describe("public account links Typed DAL differential checks", () => {
       "team_members",
       "account_action_tokens",
     ]);
-    expect(batch[2]).toMatch(/COALESCE\([^)]*used_at/i);
-    expect(batch[2]).toMatch(/COALESCE\([^)]*used_by_user_id/i);
-    expect(batch[2]).toMatch(/used_at["`]?\s+IS\s+NULL/i);
-    expect(batch[2]).toMatch(/revoked_at["`]?\s+IS\s+NULL/i);
-    expect(typed.trace.preparedSql).toHaveLength(8);
+    const claimSql = typed.trace.preparedSql[4] ?? "";
+    expect(tableForStatement(claimSql)).toBe("account_action_tokens");
+    expect(claimSql).toMatch(/used_at["`]?\s+IS\s+NULL/i);
+    expect(claimSql).toMatch(/revoked_at["`]?\s+IS\s+NULL/i);
+    expect(claimSql).toMatch(/expires_at["`]?\s*>\s*unixepoch\(\)/i);
+    expect(typed.trace.preparedSql).toHaveLength(9);
     expect(users(typed.database)).toEqual(users(legacy.database));
     expect(memberships(typed.database)).toEqual(memberships(legacy.database));
     expect(
@@ -404,12 +405,11 @@ describe("public account links Typed DAL differential checks", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(body).toMatchObject({ ok: true, data: { reset: true } });
-    expect(typed.trace.preparedSql).toHaveLength(4);
+    expect(typed.trace.preparedSql).toHaveLength(3);
     expect(typed.trace.preparedSql.map(tableForStatement)).toEqual([
       "account_action_tokens",
+      "account_action_tokens",
       "users",
-      "account_action_tokens",
-      "account_action_tokens",
     ]);
     expect(
       typed.database
@@ -437,5 +437,371 @@ describe("public account links Typed DAL differential checks", () => {
         )
         .get("reset-1"),
     );
+  });
+});
+
+function createAsyncSqliteD1Database(
+  database: DatabaseSync,
+  hooks?: {
+    beforeOperation?: (sql: string) => Promise<void> | void;
+    afterOperation?: (sql: string) => Promise<void> | void;
+  },
+): D1Database {
+  const base = createSqliteD1Database(database);
+  const statementSql = new WeakMap<object, string>();
+  const yieldTick = () =>
+    new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  return {
+    prepare(sql: string) {
+      const inner = base.prepare(sql);
+      const wrapped = {
+        bind(...values: unknown[]) {
+          inner.bind(...values);
+          return wrapped;
+        },
+        async first<Row>() {
+          await yieldTick();
+          await hooks?.beforeOperation?.(sql);
+          const result = await inner.first<Row>();
+          await hooks?.afterOperation?.(sql);
+          await yieldTick();
+          return result;
+        },
+        async all<Row>() {
+          await yieldTick();
+          await hooks?.beforeOperation?.(sql);
+          const result = await inner.all<Row>();
+          await hooks?.afterOperation?.(sql);
+          await yieldTick();
+          return result;
+        },
+        async run() {
+          await yieldTick();
+          await hooks?.beforeOperation?.(sql);
+          const result = await inner.run();
+          await hooks?.afterOperation?.(sql);
+          await yieldTick();
+          return result;
+        },
+        _inner: inner,
+      };
+      statementSql.set(wrapped, sql);
+      return wrapped as unknown as D1PreparedStatement;
+    },
+    async batch(statements: D1PreparedStatement[]) {
+      await yieldTick();
+      const rawStatements = statements.map(
+        (stmt) =>
+          (stmt as unknown as { _inner?: D1PreparedStatement })._inner ?? stmt,
+      );
+      const batchSql = statements
+        .map((stmt) => statementSql.get(stmt) ?? "")
+        .join("; ");
+      await hooks?.beforeOperation?.(batchSql);
+      const result = await base.batch(rawStatements);
+      await hooks?.afterOperation?.(batchSql);
+      await yieldTick();
+      return result;
+    },
+  } as D1Database;
+}
+
+describe("public account links atomic claim concurrency regression tests", () => {
+  it("allows only one concurrent open-email invite registration to succeed", async () => {
+    const fixture = createFixture({ includeUser: false });
+    const asyncEnv: Env = {
+      ...fixture.env,
+      DB: createAsyncSqliteD1Database(fixture.database),
+    };
+    await insertToken(fixture, {
+      id: "invite-open-race",
+      type: "team_invite",
+      teamId: "team-1",
+      email: null,
+      payload: { teamRole: "admin", allowRegistration: true },
+    });
+
+    const makeReq = (username: string, email: string) =>
+      new Request("https://app.test/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          token: TOKEN,
+          username,
+          email,
+          name: username,
+          password: "long-enough-password",
+        }),
+      });
+
+    const [resA, resB] = await Promise.all([
+      publicAccountLinkRoutes.fetch(
+        makeReq("user_a", "a@example.test"),
+        asyncEnv,
+      ),
+      publicAccountLinkRoutes.fetch(
+        makeReq("user_b", "b@example.test"),
+        asyncEnv,
+      ),
+    ]);
+
+    const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 409]);
+
+    const createdUsers = fixture.database
+      .prepare("SELECT id, username, email FROM users WHERE id != ?")
+      .all(ADMIN_ID) as { id: string; username: string; email: string }[];
+    expect(createdUsers).toHaveLength(1);
+
+    const teamMembers = memberships(fixture.database) as {
+      user_id: string;
+      role: string;
+    }[];
+    expect(teamMembers).toHaveLength(1);
+    expect(teamMembers[0]?.user_id).toBe(createdUsers[0]?.id);
+    expect(teamMembers[0]?.role).toBe("admin");
+
+    const tokenRow = fixture.database
+      .prepare(
+        "SELECT used_at, used_by_user_id FROM account_action_tokens WHERE id=?",
+      )
+      .get("invite-open-race") as {
+      used_at: number | null;
+      used_by_user_id: string | null;
+    };
+    expect(tokenRow.used_at).toBe(FIXED_TIME);
+    expect(tokenRow.used_by_user_id).toBe(createdUsers[0]?.id);
+  });
+
+  it("allows only one concurrent existing-user invite acceptance to succeed", async () => {
+    const fixture = createFixture();
+    const secondUserId = "00000000-0000-4000-8000-000000000204";
+    fixture.database
+      .prepare(
+        "INSERT INTO users (id,email,name,username,system_role,preferences_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+      )
+      .run(
+        secondUserId,
+        "second@example.test",
+        "Second User",
+        "second",
+        "user",
+        JSON.stringify({ timeZone: "UTC" }),
+        25,
+        25,
+      );
+    const asyncEnv: Env = {
+      ...fixture.env,
+      DB: createAsyncSqliteD1Database(fixture.database),
+    };
+    await insertToken(fixture, {
+      id: "invite-existing-race",
+      type: "team_invite",
+      teamId: "team-1",
+      email: null,
+      payload: { teamRole: "admin", allowRegistration: false },
+    });
+
+    requireSessionMock
+      .mockResolvedValueOnce({ userId: USER_ID })
+      .mockResolvedValueOnce({ userId: secondUserId });
+
+    const makeReq = () =>
+      new Request("https://app.test/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: TOKEN }),
+      });
+
+    const [resA, resB] = await Promise.all([
+      publicAccountLinkRoutes.fetch(makeReq(), asyncEnv),
+      publicAccountLinkRoutes.fetch(makeReq(), asyncEnv),
+    ]);
+
+    const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 409]);
+
+    const teamMembers = memberships(fixture.database) as {
+      user_id: string;
+      role: string;
+    }[];
+    expect(teamMembers).toHaveLength(1);
+
+    const tokenRow = fixture.database
+      .prepare(
+        "SELECT used_at, used_by_user_id FROM account_action_tokens WHERE id=?",
+      )
+      .get("invite-existing-race") as {
+      used_at: number | null;
+      used_by_user_id: string | null;
+    };
+    expect(tokenRow.used_at).toBe(FIXED_TIME);
+    expect(tokenRow.used_by_user_id).toBe(teamMembers[0]?.user_id);
+  });
+
+  it("allows only one concurrent password reset to succeed", async () => {
+    const fixture = createFixture();
+    const asyncEnv: Env = {
+      ...fixture.env,
+      DB: createAsyncSqliteD1Database(fixture.database),
+    };
+    await insertToken(fixture, {
+      id: "reset-race",
+      type: "password_reset",
+      userId: USER_ID,
+    });
+
+    const makeReq = (password: string) =>
+      new Request("https://app.test/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: TOKEN, password }),
+      });
+
+    const [resA, resB] = await Promise.all([
+      publicAccountLinkRoutes.fetch(makeReq("A-first-password"), asyncEnv),
+      publicAccountLinkRoutes.fetch(makeReq("B-second-password"), asyncEnv),
+    ]);
+
+    const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 409]);
+
+    const tokenRow = fixture.database
+      .prepare(
+        "SELECT used_at, used_by_user_id FROM account_action_tokens WHERE id=?",
+      )
+      .get("reset-race") as {
+      used_at: number | null;
+      used_by_user_id: string | null;
+    };
+    expect(tokenRow.used_at).toBe(FIXED_TIME);
+    expect(tokenRow.used_by_user_id).toBe(USER_ID);
+  });
+
+  it("releases the token claim and returns 409 when registration hits a racing unique constraint", async () => {
+    const fixture = createFixture({ includeUser: false });
+    let injectedConflict = false;
+    const asyncEnv: Env = {
+      ...fixture.env,
+      DB: createAsyncSqliteD1Database(fixture.database, {
+        afterOperation: (sql) => {
+          if (
+            !injectedConflict &&
+            sql.startsWith('UPDATE "account_action_tokens"') &&
+            sql.includes('"expires_at" >')
+          ) {
+            injectedConflict = true;
+            fixture.database
+              .prepare(
+                "INSERT INTO users (id,email,name,username,system_role,preferences_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+              )
+              .run(
+                "00000000-0000-4000-8000-000000000299",
+                "racing@example.test",
+                "Racing User",
+                "racing-user",
+                "user",
+                JSON.stringify({ timeZone: "UTC" }),
+                40,
+                40,
+              );
+          }
+        },
+      }),
+    };
+    await insertToken(fixture, {
+      id: "invite-conflict-rollback",
+      type: "team_invite",
+      teamId: "team-1",
+      email: null,
+      payload: { teamRole: "member", allowRegistration: true },
+    });
+
+    const conflictResponse = await publicAccountLinkRoutes.fetch(
+      new Request("https://app.test/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          token: TOKEN,
+          username: "other-user",
+          email: "racing@example.test",
+          name: "Other User",
+          password: "long-enough-password",
+        }),
+      }),
+      asyncEnv,
+    );
+
+    expect(conflictResponse.status).toBe(409);
+    const tokenAfterConflict = fixture.database
+      .prepare(
+        "SELECT used_at, used_by_user_id FROM account_action_tokens WHERE id=?",
+      )
+      .get("invite-conflict-rollback") as {
+      used_at: number | null;
+      used_by_user_id: string | null;
+    };
+    expect(tokenAfterConflict).toEqual({
+      used_at: null,
+      used_by_user_id: null,
+    });
+    expect(memberships(fixture.database)).toHaveLength(0);
+
+    const retryResponse = await publicAccountLinkRoutes.fetch(
+      new Request("https://app.test/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          token: TOKEN,
+          username: "fresh-user",
+          email: "fresh@example.test",
+          name: "Fresh User",
+          password: "long-enough-password",
+        }),
+      }),
+      asyncEnv,
+    );
+    expect(retryResponse.status).toBe(200);
+    expect(memberships(fixture.database)).toHaveLength(1);
+  });
+
+  it("rejects password reset if the token expires before the atomic claim executes", async () => {
+    const fixture = createFixture();
+    let currentTime = FIXED_TIME;
+    fixture.database.function("unixepoch", () => currentTime);
+    const asyncEnv: Env = {
+      ...fixture.env,
+      DB: createAsyncSqliteD1Database(fixture.database, {
+        beforeOperation: (sql) => {
+          if (sql.startsWith('UPDATE "account_action_tokens"')) {
+            currentTime = EXPIRES_AT + 1;
+          }
+        },
+      }),
+    };
+    await insertToken(fixture, {
+      id: "reset-expiring",
+      type: "password_reset",
+      userId: USER_ID,
+    });
+
+    const response = await publicAccountLinkRoutes.fetch(
+      new Request("https://app.test/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          token: TOKEN,
+          password: "new-long-password",
+        }),
+      }),
+      asyncEnv,
+    );
+
+    expect(response.status).toBe(409);
+    const userRow = fixture.database
+      .prepare("SELECT password_hash FROM users WHERE id=?")
+      .get(USER_ID) as { password_hash: string | null };
+    expect(userRow.password_hash).toBeNull();
   });
 });

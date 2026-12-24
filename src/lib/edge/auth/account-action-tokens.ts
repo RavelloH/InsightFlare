@@ -6,7 +6,9 @@ import {
   createD1DatabaseClient,
   eq,
   filter,
+  gt,
   insert,
+  isNotNull,
   isNull,
   limit,
   param,
@@ -340,6 +342,64 @@ export async function getValidAccountActionToken(
   if (!row) return null;
   if (input.type && row.type !== input.type) return null;
   return accountActionTokenStatus(row) === "active" ? row : null;
+}
+
+export async function claimAccountActionToken(
+  env: Env,
+  input: {
+    tokenId: string;
+    usedByUserId?: string | null;
+  },
+): Promise<boolean> {
+  const result = await database(env).run(
+    compileD1Mutation(
+      update(schema.account_action_tokens, (columns) => ({
+        set: {
+          used_at: unixepoch(),
+          used_by_user_id: param(normalizeNullableString(input.usedByUserId)),
+        },
+        where: and(
+          eq(columns.id, param(input.tokenId)),
+          isNull(columns.used_at),
+          isNull(columns.revoked_at),
+          gt(columns.expires_at, unixepoch()),
+        ),
+      })),
+      { tag: "auth.account_action_tokens.claim" },
+    ),
+  );
+  return Number(result.meta?.changes ?? 0) === 1;
+}
+
+export async function releaseAccountActionTokenClaim(
+  env: Env,
+  input: {
+    tokenId: string;
+    usedByUserId?: string | null;
+  },
+): Promise<void> {
+  const normalizedUserId = normalizeNullableString(input.usedByUserId);
+  await database(env).run(
+    compileD1Mutation(
+      update(schema.account_action_tokens, (columns) => ({
+        set: {
+          used_at: null,
+          used_by_user_id: null,
+        },
+        where: normalizedUserId
+          ? and(
+              eq(columns.id, param(input.tokenId)),
+              eq(columns.used_by_user_id, param(normalizedUserId)),
+            )
+          : and(
+              eq(columns.id, param(input.tokenId)),
+              isNotNull(columns.used_at),
+              isNull(columns.used_by_user_id),
+            ),
+      })),
+      { tag: "auth.account_action_tokens.release_claim" },
+    ),
+  );
 }
 
 export async function markAccountActionTokenUsed(
