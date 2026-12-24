@@ -493,4 +493,55 @@ describe("public account link handler", () => {
     });
     expect(prepare).not.toHaveBeenCalled();
   });
+
+  it("releases the token claim and preserves the original error when password reset mutation fails", async () => {
+    getValidAccountActionTokenMock.mockResolvedValue(resetRow);
+    const mutationError = new Error("D1 write failed");
+    const updatePassword = statement();
+    updatePassword.run.mockRejectedValueOnce(mutationError);
+    releaseAccountActionTokenClaimMock.mockRejectedValueOnce(
+      new Error("release failed"),
+    );
+
+    await expect(
+      handlePublicAccountLinks(
+        request("/api/public/account-links/complete", {
+          token: "plain-token",
+          password: "new-password",
+        }),
+        createEnv([updatePassword]).env,
+        new URL("https://app.test/api/public/account-links/complete"),
+      ),
+    ).rejects.toThrow("D1 write failed");
+
+    expect(releaseAccountActionTokenClaimMock).toHaveBeenCalledWith(
+      expect.anything(),
+      { tokenId: "reset-1", usedByUserId: "user-1" },
+    );
+  });
+
+  it("releases the token claim when existing-user invite acceptance mutation fails", async () => {
+    requireSessionMock.mockResolvedValue({ userId: "user-1" } as Awaited<
+      ReturnType<typeof requireSession>
+    >);
+    const insertMember = statement();
+    insertMember.run.mockRejectedValueOnce(new Error("D1 write failed"));
+    const { env } = createEnv([
+      statement({ id: "team-1", name: "Team", slug: "team" }),
+      insertMember,
+    ]);
+
+    await expect(
+      handlePublicAccountLinks(
+        request("/api/public/account-links/complete", { token: "plain-token" }),
+        env,
+        new URL("https://app.test/api/public/account-links/complete"),
+      ),
+    ).rejects.toThrow("D1 write failed");
+
+    expect(releaseAccountActionTokenClaimMock).toHaveBeenCalledWith(
+      expect.anything(),
+      { tokenId: "invite-1", usedByUserId: "user-1" },
+    );
+  });
 });

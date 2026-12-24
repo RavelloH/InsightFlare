@@ -143,27 +143,39 @@ async function completeTeamInviteForUser(input: {
   });
   if (!claimed) return fail(input.req, "Invalid or expired link", 409);
 
-  await database(input.env).run(
-    compileD1Mutation(
-      onConflictDoUpdate(
-        insert(schema.team_members, {
-          team_id: input.teamId,
-          user_id: input.userId,
-          role: input.role,
-          site_ids_json: serializeMemberSiteIds(
-            input.role === "member" ? input.siteIds : [],
-          ),
-          joined_at: unixepoch(),
-        }),
-        ["team_id", "user_id"],
-        {
-          role: excluded(schema.team_members.columns.role),
-          site_ids_json: excluded(schema.team_members.columns.site_ids_json),
-        },
+  try {
+    await database(input.env).run(
+      compileD1Mutation(
+        onConflictDoUpdate(
+          insert(schema.team_members, {
+            team_id: input.teamId,
+            user_id: input.userId,
+            role: input.role,
+            site_ids_json: serializeMemberSiteIds(
+              input.role === "member" ? input.siteIds : [],
+            ),
+            joined_at: unixepoch(),
+          }),
+          ["team_id", "user_id"],
+          {
+            role: excluded(schema.team_members.columns.role),
+            site_ids_json: excluded(schema.team_members.columns.site_ids_json),
+          },
+        ),
+        { tag: "auth.team_members.accept_invite" },
       ),
-      { tag: "auth.team_members.accept_invite" },
-    ),
-  );
+    );
+  } catch (error) {
+    try {
+      await releaseAccountActionTokenClaim(input.env, {
+        tokenId: input.tokenId,
+        usedByUserId: input.userId,
+      });
+    } catch {
+      // Preserve the original mutation error if releasing the claim also fails.
+    }
+    throw error;
+  }
   const team = await teamInfo(input.env, input.teamId);
   return ok(input.req, {
     type: "team_invite",
@@ -238,18 +250,30 @@ export async function handlePublicAccountLinks(
     });
     if (!claimed) return fail(req, "Invalid or expired link", 409);
 
-    await database(env).run(
-      compileD1Mutation(
-        update(schema.users, (columns) => ({
-          set: {
-            password_hash: passwordHash,
-            updated_at: unixepoch(),
-          },
-          where: eq(columns.id, param(publicToken.userId)),
-        })),
-        { tag: "auth.users.reset_password" },
-      ),
-    );
+    try {
+      await database(env).run(
+        compileD1Mutation(
+          update(schema.users, (columns) => ({
+            set: {
+              password_hash: passwordHash,
+              updated_at: unixepoch(),
+            },
+            where: eq(columns.id, param(publicToken.userId)),
+          })),
+          { tag: "auth.users.reset_password" },
+        ),
+      );
+    } catch (error) {
+      try {
+        await releaseAccountActionTokenClaim(env, {
+          tokenId: publicToken.id,
+          usedByUserId: publicToken.userId,
+        });
+      } catch {
+        // Preserve the original mutation error if releasing the claim also fails.
+      }
+      throw error;
+    }
     return ok(req, { type: "password_reset", reset: true });
   }
 
@@ -354,9 +378,13 @@ export async function handlePublicAccountLinks(
       ),
     ]);
   } catch (error) {
-    await releaseAccountActionTokenClaim(env, {
-      tokenId: publicToken.id,
-    });
+    try {
+      await releaseAccountActionTokenClaim(env, {
+        tokenId: publicToken.id,
+      });
+    } catch {
+      // Preserve the original mutation error if releasing the claim also fails.
+    }
     const conflictField = uniqueConstraintField(error);
     if (conflictField === "email") {
       return fail(req, "Account already exists; sign in to accept invite", 409);

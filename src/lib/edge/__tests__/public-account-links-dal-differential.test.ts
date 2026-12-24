@@ -804,4 +804,175 @@ describe("public account links atomic claim concurrency regression tests", () =>
       .get(USER_ID) as { password_hash: string | null };
     expect(userRow.password_hash).toBeNull();
   });
+
+  it("releases the password reset token claim on transient DB write failure so the link can be retried", async () => {
+    const fixture = createFixture();
+    let injectedFailure = false;
+    const asyncEnv: Env = {
+      ...fixture.env,
+      DB: createAsyncSqliteD1Database(fixture.database, {
+        beforeOperation: (sql) => {
+          if (!injectedFailure && sql.startsWith('UPDATE "users"')) {
+            injectedFailure = true;
+            throw new Error("SQLITE_BUSY: transient write failure");
+          }
+        },
+      }),
+    };
+    await insertToken(fixture, {
+      id: "reset-transient-failure",
+      type: "password_reset",
+      userId: USER_ID,
+    });
+
+    const makeReq = (password: string) =>
+      new Request("https://app.test/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: TOKEN, password }),
+      });
+
+    const failedResponse = await publicAccountLinkRoutes.fetch(
+      makeReq("first-attempt-password"),
+      asyncEnv,
+    );
+    expect(failedResponse.status).toBe(500);
+
+    const tokenAfterFailure = fixture.database
+      .prepare(
+        "SELECT used_at, used_by_user_id FROM account_action_tokens WHERE id=?",
+      )
+      .get("reset-transient-failure") as {
+      used_at: number | null;
+      used_by_user_id: string | null;
+    };
+    expect(tokenAfterFailure).toEqual({
+      used_at: null,
+      used_by_user_id: null,
+    });
+
+    const userAfterFailure = fixture.database
+      .prepare("SELECT password_hash FROM users WHERE id=?")
+      .get(USER_ID) as { password_hash: string | null };
+    expect(userAfterFailure.password_hash).toBeNull();
+
+    const retryResponse = await publicAccountLinkRoutes.fetch(
+      makeReq("retry-success-password"),
+      asyncEnv,
+    );
+    expect(retryResponse.status).toBe(200);
+
+    const userAfterRetry = fixture.database
+      .prepare("SELECT password_hash FROM users WHERE id=?")
+      .get(USER_ID) as { password_hash: string | null };
+    expect(userAfterRetry.password_hash).toMatch(/^argon2id\$/);
+
+    const tokenAfterRetry = fixture.database
+      .prepare(
+        "SELECT used_at, used_by_user_id FROM account_action_tokens WHERE id=?",
+      )
+      .get("reset-transient-failure") as {
+      used_at: number | null;
+      used_by_user_id: string | null;
+    };
+    expect(tokenAfterRetry).toEqual({
+      used_at: FIXED_TIME,
+      used_by_user_id: USER_ID,
+    });
+
+    const reuseResponse = await publicAccountLinkRoutes.fetch(
+      makeReq("third-attempt-password"),
+      asyncEnv,
+    );
+    expect(reuseResponse.status).toBe(400);
+  });
+
+  it("releases the existing-user invite token claim on transient DB write failure so the link can be retried", async () => {
+    const fixture = createFixture();
+    let injectedFailure = false;
+    const asyncEnv: Env = {
+      ...fixture.env,
+      DB: createAsyncSqliteD1Database(fixture.database, {
+        beforeOperation: (sql) => {
+          if (
+            !injectedFailure &&
+            sql.startsWith('INSERT INTO "team_members"')
+          ) {
+            injectedFailure = true;
+            throw new Error("SQLITE_BUSY: transient write failure");
+          }
+        },
+      }),
+    };
+    await insertToken(fixture, {
+      id: "invite-existing-transient-failure",
+      type: "team_invite",
+      teamId: "team-1",
+      email: "invitee@example.test",
+      payload: { teamRole: "admin", allowRegistration: false },
+    });
+    requireSessionMock.mockResolvedValue({ userId: USER_ID });
+
+    const makeReq = () =>
+      new Request("https://app.test/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: TOKEN }),
+      });
+
+    const failedResponse = await publicAccountLinkRoutes.fetch(
+      makeReq(),
+      asyncEnv,
+    );
+    expect(failedResponse.status).toBe(500);
+
+    const tokenAfterFailure = fixture.database
+      .prepare(
+        "SELECT used_at, used_by_user_id FROM account_action_tokens WHERE id=?",
+      )
+      .get("invite-existing-transient-failure") as {
+      used_at: number | null;
+      used_by_user_id: string | null;
+    };
+    expect(tokenAfterFailure).toEqual({
+      used_at: null,
+      used_by_user_id: null,
+    });
+    expect(memberships(fixture.database)).toHaveLength(0);
+
+    const retryResponse = await publicAccountLinkRoutes.fetch(
+      makeReq(),
+      asyncEnv,
+    );
+    expect(retryResponse.status).toBe(200);
+
+    const teamMembers = memberships(fixture.database) as {
+      user_id: string;
+      role: string;
+    }[];
+    expect(teamMembers).toHaveLength(1);
+    expect(teamMembers[0]).toMatchObject({
+      user_id: USER_ID,
+      role: "admin",
+    });
+
+    const tokenAfterRetry = fixture.database
+      .prepare(
+        "SELECT used_at, used_by_user_id FROM account_action_tokens WHERE id=?",
+      )
+      .get("invite-existing-transient-failure") as {
+      used_at: number | null;
+      used_by_user_id: string | null;
+    };
+    expect(tokenAfterRetry).toEqual({
+      used_at: FIXED_TIME,
+      used_by_user_id: USER_ID,
+    });
+
+    const reuseResponse = await publicAccountLinkRoutes.fetch(
+      makeReq(),
+      asyncEnv,
+    );
+    expect(reuseResponse.status).toBe(400);
+  });
 });
