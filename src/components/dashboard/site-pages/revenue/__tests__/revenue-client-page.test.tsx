@@ -1,10 +1,16 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { TooltipProvider } from "@insightflare/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  type ComparableRow,
+  compareRows,
+  createSideColumns,
+} from "@/components/dashboard/comparison/comparison-table";
 import { RevenueClientPage } from "@/components/dashboard/site-pages/revenue/revenue-client-page";
 import { createRevenueMetricItems } from "@/components/dashboard/site-pages/revenue/revenue-metrics";
 import {
@@ -279,6 +285,59 @@ describe("revenue composition", () => {
   });
 });
 
+describe("tables that compare two reports", () => {
+  interface Row extends ComparableRow<Row> {
+    readonly refunds: number;
+  }
+  const side = (...rows: Row[]) => ({
+    rows,
+    empty: (row: Row): Row => ({ ...row, refunds: 0 }),
+  });
+  const of = (value: string | null, refunds: number): Row => ({
+    key: String(value),
+    value,
+    refunds,
+  });
+  const cellsOf = (rows: Row[]) => {
+    const columns = createSideColumns<Row, "all">({
+      column: { key: "refunds", label: "Refunds", getValue: (r) => r.refunds },
+      tab: "all",
+      comparisonLabel: "Before",
+      messages,
+      lowerIsBetter: true,
+    });
+    return rows.map((item) =>
+      columns.map((column) =>
+        renderToStaticMarkup(
+          <>{column.format!(column.getValue(item, "all"), item, "all")}</>,
+        ),
+      ),
+    );
+  };
+
+  it("shows both sides, and more refunds as worse", () => {
+    const [more, gone] = cellsOf(
+      compareRows(side(of("a", 3)), side(of("a", 2), of("b", 4))),
+    );
+    expect(more!.slice(0, 2)).toEqual(["2", "3"]);
+    expect(more![2]).toContain("+50.0%");
+    expect(more![2]).toContain("text-metric-negative");
+    expect(gone!.slice(0, 2)).toEqual(["4", "0"]);
+    expect(gone![2]).toContain("text-metric-positive");
+  });
+
+  it("does not take a value from the rest for zero", () => {
+    const rest: Row = { key: "other", value: null, refunds: 9, otherValues: 5 };
+    const [listed, none] = cellsOf(
+      compareRows(side(of("a", 3), of(null, 1)), side(of("b", 2), rest)),
+    );
+    expect(listed!.slice(0, 2)).toEqual(["—", "3"]);
+    expect(listed![2]).toContain("—");
+    // What has no value is never part of the rest.
+    expect(none!.slice(0, 2)).toEqual(["0", "1"]);
+  });
+});
+
 describe("RevenueClientPage", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -390,6 +449,49 @@ describe("RevenueClientPage", () => {
     Array.from(container.querySelectorAll<HTMLElement>("tr")).find((item) =>
       item.textContent?.includes(text),
     )!;
+
+  it("compares the breakdowns by one measure at a time", async () => {
+    globalThis.window.history.replaceState(null, "", "?compare=previous");
+    vi.mocked(fetchRevenueReport).mockResolvedValue(report([usd]));
+    const sums = (grossMinor: string, value: string | null) => ({
+      value,
+      grossMinor,
+      refundsMinor: "0",
+      netMinor: grossMinor,
+      orders: 1,
+    });
+    const starts: number[] = [];
+    vi.mocked(fetchRevenueBreakdown).mockImplementation(
+      async (_site, { from }) => {
+        starts.push(from);
+        return {
+          items:
+            from === Math.max(...starts)
+              ? [sums("300", "direct"), sums("900", null)]
+              : [sums("200", "direct"), sums("100", "email")],
+          other: null,
+        };
+      },
+    );
+    await render();
+    await shows("+50.0%");
+    const table = container.querySelector("table")!;
+    expect(
+      Array.from(table.querySelectorAll("tbody tr"), (item) =>
+        Array.from(item.querySelectorAll("td"), (cell) => cell.textContent),
+      ),
+    ).toEqual([
+      [labels.unattributed, "0.00", "9.00", messages.common.new],
+      ["Direct", "2.00", "3.00", "+50.0%"],
+      ["Email", "1.00", "0.00", "-100.0%"],
+    ]);
+    // Each table chooses its measure.
+    expect(
+      container.querySelectorAll(
+        `[aria-label="${messages.attribution.compareBy}"]`,
+      ),
+    ).toHaveLength(2);
+  });
 
   it("opens the currency with the most orders and the event of an order", async () => {
     vi.mocked(fetchRevenueReport).mockResolvedValue(report([usd, jpy], 3));

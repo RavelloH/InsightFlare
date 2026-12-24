@@ -1279,7 +1279,7 @@ overview:
   sourceLinkColumn: ソースリンク
   channelTab: チャネル
   channelColumn: チャネル
-  direct: 直接
+  direct: 参照元なし
   channelLabels:
     direct: 直接
     organic_search: オーガニック検索
@@ -1329,9 +1329,9 @@ referrers:
   radarLoyalty: ロイヤルティ
   radarFrequency: 頻度
   radarTraffic: トラフィック
-  directSourceNote: このトラフィックは外部の参照元サイトなしで到達しました。
+  directSourceNote: 参照元のない訪問です。直接アクセスのほか、参照元を渡さないアプリやリンクからの訪問も含まれます。
   breakdownTitle: ソース内訳
-  directViews: 直接表示回数
+  directViews: 参照元のない表示回数
   uniqueDomains: ユニークドメイン数
   uniqueLinks: ユニークリンク数
   topSource: 主要な外部ソース
@@ -1621,6 +1621,16 @@ attribution:
   compareTitle: "モデルの比較"
   compareDescription: "同じコンバージョンを各モデルで割り当てた結果です。最初と最後の接点の差から、チャネルがどの段階に現れやすいかがわかります。"
   compareBy: "比較する指標"
+  selectionTitle: "{dimension} {value} に割り当てられたコンバージョン"
+  selectionHint: "表の行を選択すると、その行に割り当てられたコンバージョンの内訳がほかの表に表示されます。ページのフィルターは変わりません。"
+  selectionNote: "ほかの表の数値と割合は、これらのコンバージョンだけを集計します。指標、推移、経路はすべてのコンバージョンのままです。"
+  clearSelection: "選択を解除"
+  restValues: "その他"
+  notListed: "このコンバージョンでは上位に入らないため、「その他」に含まれています。"
+  conversionsTitle: "コンバージョンの比較"
+  conversionsDescription: "同じモデルとルックバック期間で、最大 4 つのコンバージョンの流入元を並べて比較します。購入は注文ごと、その他は「{counting}」で集計します。"
+  addConversion: "コンバージョンを追加"
+  removeConversion: "{name} を削除"
   conversions: "コンバージョン数"
   share: "割合"
   converted: "コンバージョンした訪問者"
@@ -1636,6 +1646,7 @@ attribution:
   coverage: "割り当て率"
   coverageDetail: "割り当て不可 {count} 件"
   filterNotice: "フィルターはコンバージョンを選択します。それ以前のセッションは、条件に一致しなくても対象になります。"
+  rateNotice: "コンバージョン率の分母は、フィルターに一致する訪問者です。あるページを見た訪問者のコンバージョン率を調べるには、そのページで絞り込み、フィルターの範囲を「訪問者」にします。"
   refundNotice: "返金は元の注文の参照元に割り当てます。選択期間より後の返金も含むため、純収益は収益ページと異なる場合があります。"
   unconvertedNotice: "ほかに注文 {orders} 件は利用できるレートがないため、含まれていません。"
   noPurchases: "この期間に購入はありません。目標、ページ、イベントをコンバージョンとして選択することもできます。"
@@ -1665,6 +1676,8 @@ attribution:
     fourth: "4 回前"
     earlier: "以前のセッション"
   dimensions:
+    referrer_site: "参照元サイト"
+    referrer: "参照元ドメイン"
     landing: "入口ページ"
     platform: "広告プラットフォーム"
     source: "UTM ソース"
@@ -3208,7 +3221,7 @@ notificationEmail:
     sessions: セッション数
     visits: 回の訪問
     viewsUnit: 回の表示
-    direct: 直接アクセス
+    direct: 参照元なし
     metric: 指標
     window: 期間
     currentValue: 現在値

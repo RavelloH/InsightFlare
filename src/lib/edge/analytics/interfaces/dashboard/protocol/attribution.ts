@@ -8,6 +8,7 @@ import {
   DEFAULT_ATTRIBUTION_COUNTING,
   DEFAULT_ATTRIBUTION_LOOKBACK,
   parseAttributionConversion,
+  parseAttributionMatch,
 } from "@/lib/attribution/report";
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition";
 import {
@@ -78,6 +79,9 @@ export async function handleAttributionContract(
     (item) => item === (params.get("counting") ?? DEFAULT_ATTRIBUTION_COUNTING),
   );
   if (!counting) return badRequest("Invalid counting");
+  const credited = params.get("credited");
+  const match = credited === null ? undefined : parseAttributionMatch(credited);
+  if (match === null) return badRequest("Invalid credited sessions");
   // As on the revenue page: either original currencies or converted orders.
   const original = params.get("currency");
   const target = params.get("convert");
@@ -105,6 +109,7 @@ export async function handleAttributionContract(
       ? await runtime.execute(operation, query)
       : await runtime.execute(operation, {
           ...query,
+          match,
           interval: params.has("interval") ? parseInterval(url) : undefined,
         });
   if (!result.ok) return queryErrorResponse(result.error);

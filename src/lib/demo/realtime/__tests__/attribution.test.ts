@@ -190,6 +190,26 @@ describe("demo attribution", () => {
     }
   });
 
+  it("divides the credits of a value by another dimension", () => {
+    const [group] = read({ dimension: "referrer_site" }).groups;
+    const { value, models } = group!.items.find((item) => item.value)!;
+    const [part] = read({
+      dimension: "landing",
+      credited: `referrer_site:${value}`,
+    }).groups;
+    expect(part!.conversions).toBe(group!.conversions);
+    for (const model of ATTRIBUTION_MODELS)
+      expect(
+        part!.items.reduce(
+          (sum, item) => sum + BigInt(item.models[model].netMinor),
+          0n,
+        ),
+      ).toBe(BigInt(models[model].netMinor));
+    expect(
+      generateDemoAttributionReport(SITE, { ...params, credited: "x" }),
+    ).toMatchObject({ ok: false });
+  });
+
   it("rejects what the real endpoint rejects", () => {
     const invalid: Record<string, string | number>[] = [
       { conversion: "goal:unknown" },

@@ -59,6 +59,11 @@ import type { readEventProducerSelection } from "@/lib/edge/sites/event-producer
 import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
 
+import {
+  attributionQuery,
+  projectAttributionPaths,
+  projectAttributionReport,
+} from "./attribution";
 import { MCP_BATCH_POLICY, mcpBatchWeight } from "./batch-policy";
 import {
   allowedQueryTypes,
@@ -572,6 +577,16 @@ export function toolsFor(
             comparison.referenceFilter ?? undefined,
             abort,
           );
+    // Checked before a validation succeeds, not only before an execution.
+    const attribution =
+      op === "attribution-report" || op === "attribution-paths"
+        ? attributionQuery(
+            input.type === "attribution"
+              ? options.attribution.parse(params)
+              : options.attribution_paths.parse(params),
+            principal,
+          )
+        : null;
     const base = team
       ? teamQueryContext(teamId, "api-v1", allowedSiteIds)
       : siteQueryContext(siteId, "api-v1");
@@ -866,6 +881,38 @@ export function toolsFor(
             { ...baseQuery, ...options.funnel.parse(params) },
             execution,
           );
+        case "attribution-report": {
+          const result = await runtime.execute(
+            op,
+            {
+              ...baseQuery,
+              ...attribution!,
+              match: options.attribution.parse(params).creditedTo,
+              // Visitors are only read together with a trend.
+              interval: "month",
+            },
+            execution,
+          );
+          return result.ok
+            ? {
+                ...result,
+                data: projectAttributionReport(
+                  result.data,
+                  options.attribution.parse(params).models,
+                ),
+              }
+            : result;
+        }
+        case "attribution-paths": {
+          const result = await runtime.execute(
+            op,
+            { ...baseQuery, ...attribution! },
+            execution,
+          );
+          return result.ok
+            ? { ...result, data: projectAttributionPaths(result.data) }
+            : result;
+        }
         case "realtime": {
           const live = await runtime.execute(
             op,

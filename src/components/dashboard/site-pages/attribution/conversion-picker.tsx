@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { RiFilter2Line } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
 import {
   SearchablePicker,
+  type SearchablePickerGroup,
   type SearchablePickerItem,
 } from "@/components/dashboard/common/searchable-picker";
 import { GoalFilterDialog } from "@/components/dashboard/site-pages/goals/goal-filter-dialog";
@@ -21,6 +22,44 @@ import type { AppMessages } from "@/lib/i18n/messages";
 /** Purchases are a choice of their own, and refunds are no conversion. */
 const ORDER_EVENTS = new Set(["system:@purchase", "system:@refund"]);
 
+const goalsQuery = (siteId: string) => ({
+  queryKey: ["dashboard", "attribution-goals", siteId],
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    fetchGoals(siteId, { limit: 100, signal }),
+});
+
+/** Names a conversion like the picker does. */
+export function useConversionName(messages: AppMessages, siteId: string) {
+  const labels = messages.attribution;
+  const goals = useQuery(goalsQuery(siteId)).data?.data.items;
+  return useCallback(
+    (value: string): string => {
+      const conversion = parseAttributionConversion(value);
+      switch (conversion?.kind) {
+        case "purchase":
+          return labels.purchases;
+        case "page":
+          return conversion.path;
+        case "event": {
+          // Pages and events may not occur in a period, so they name themselves.
+          const event = parseEventKey(conversion.eventKey);
+          return event
+            ? eventDisplayLabel(event.name, event.system ? "system" : "custom")
+            : conversion.eventKey;
+        }
+        case "goal":
+          return (
+            goals?.find(({ id }) => id === conversion.goalId)?.name ??
+            labels.goalFallback
+          );
+        default:
+          return labels.customCondition;
+      }
+    },
+    [goals, labels],
+  );
+}
+
 /** Choose what counts as a conversion: orders, a goal, a page, an event, or
  * whatever a condition selects. */
 export function ConversionPicker({
@@ -28,13 +67,22 @@ export function ConversionPicker({
   siteId,
   window,
   value,
+  label,
+  placeholder,
+  exclude,
   enabled,
   onChange,
 }: {
   readonly messages: AppMessages;
   readonly siteId: string;
   readonly window: TimeWindow;
+  /** "" if there is no choice yet. */
   readonly value: string;
+  readonly label?: string;
+  /** Shown instead of a value. */
+  readonly placeholder?: string;
+  /** Conversions that are not offered. */
+  readonly exclude?: readonly string[];
   readonly enabled: boolean;
   readonly onChange: (value: string) => void;
 }) {
@@ -48,10 +96,8 @@ export function ConversionPicker({
     return () => clearTimeout(timer);
   }, [search]);
 
-  const goals = useQuery({
-    queryKey: ["dashboard", "attribution-goals", siteId],
-    queryFn: ({ signal }) => fetchGoals(siteId, { limit: 100, signal }),
-  });
+  const nameOf = useConversionName(messages, siteId);
+  const goals = useQuery(goalsQuery(siteId));
   // One list is still useful if the other one cannot be read.
   const list = <Row,>(
     kind: "pages" | "events",
@@ -90,8 +136,8 @@ export function ConversionPicker({
     ),
   );
 
-  const groups = useMemo(
-    () => [
+  const offered = useMemo(
+    (): SearchablePickerGroup[] => [
       {
         key: "purchase",
         items: [{ value: "purchase", label: labels.purchases }],
@@ -130,28 +176,24 @@ export function ConversionPicker({
     [pages.data, events.data, goals.data, labels],
   );
 
-  // Pages and events may not occur in this period, so they name themselves.
+  const groups = exclude
+    ? offered.flatMap((group) => {
+        const items = group.items.filter(
+          (item) => !exclude.includes(item.value),
+        );
+        return items.length ? [{ ...group, items }] : [];
+      })
+    : offered;
+
   const conversion = parseAttributionConversion(value);
   const condition = conversion?.kind === "filter" ? conversion : null;
-  const event =
-    conversion?.kind === "event" ? parseEventKey(conversion.eventKey) : null;
-  const display = event
-    ? eventDisplayLabel(event.name, event.system ? "system" : "custom")
-    : conversion?.kind === "page"
-      ? conversion.path
-      : condition
-        ? labels.customCondition
-        : (groups
-            .flatMap((group) => group.items)
-            .find((item) => item.value === value)?.label ??
-          labels.goalFallback);
 
   return (
     <>
       <SearchablePicker
-        label={labels.conversion}
+        label={label ?? labels.conversion}
         value={value}
-        display={display}
+        display={placeholder ?? nameOf(value)}
         groups={groups}
         searchPlaceholder={labels.searchConversion}
         emptyLabel={messages.common.noData}

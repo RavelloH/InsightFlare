@@ -624,6 +624,158 @@ describe("AttributionClientPage", () => {
     });
   });
 
+  const cells = (table: Element) =>
+    Array.from(table.querySelectorAll("tbody tr"), (item) =>
+      Array.from(item.querySelectorAll("td"), (cell) => cell.textContent),
+    );
+  const tableRow = (text: string, table = 0) =>
+    Array.from(
+      container.querySelectorAll("table")[table]!.querySelectorAll("tbody tr"),
+    ).find((item) => item.textContent?.includes(text))!;
+  const click = (element: Element) =>
+    act(async () => {
+      element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+  it("shows the credits of a selected value in the other tables", async () => {
+    await render();
+    await shows("62.5%");
+    await shows(labels.selectionHint);
+    // Conversions without a known session cannot be selected.
+    await click(tableRow(labels.unattributed));
+    expect(globalThis.window.location.search).toBe("");
+    vi.mocked(fetchAttributionReport).mockResolvedValue(
+      orders(group({ items: [row("DE", 3, 0), row("FR", 1, 0)] })),
+    );
+    vi.mocked(fetchAttributionReport).mockClear();
+    await click(tableRow("Email"));
+    expect(globalThis.window.location.search).toBe("?credited=channel:email");
+    await shows(labels.selectionNote);
+    await shows("Conversions credited to Channel");
+    // Shares are based on the credited conversions, not on all of them.
+    await shows("75%");
+    const match = { dimension: "channel", value: "email" };
+    // The table of the selection, the numbers and the chart stay.
+    expect(
+      requests().map(({ dimension, match: of }) => [dimension, of]),
+    ).toEqual([
+      ["source", match],
+      ["country", match],
+    ]);
+    await click(tableRow("Email"));
+    expect(globalThis.window.location.search).toBe("");
+    await shows(labels.selectionHint);
+  });
+
+  it("compares the tables with another period", async () => {
+    visit("compare=previous&versus=goal:g1");
+    const periods: number[] = [];
+    vi.mocked(fetchAttributionReport).mockImplementation(
+      async (_site, { from }) => {
+        periods.push(from);
+        return from === Math.max(...periods)
+          ? orders(group())
+          : orders(group({ items: [row("email", 4, 0), row("social", 2, 0)] }));
+      },
+    );
+    await render();
+    const first = () => cells(container.querySelector("table")!);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(first()).toEqual([
+        ["Email", "4", "5", "+25.0%"],
+        [labels.unattributed, "0", "2", messages.common.new],
+        ["Paid search", "0", "1", messages.common.new],
+        ["Social", "2", "0", "-100.0%"],
+      ]);
+    });
+    // The models and other conversions are only compared for this period.
+    expect(container.querySelectorAll("table")[3]!.textContent).toContain(
+      labels.models.first,
+    );
+    expect(
+      container.querySelectorAll(`[aria-label="${labels.compareBy}"]`),
+    ).toHaveLength(5);
+  });
+
+  it("compares conversions by the same dimension", async () => {
+    visit("versus=event:custom:download&versus=nonsense&versus=purchase");
+    const counted = (...items: AttributionRow[]): AttributionReport => ({
+      reporting: null,
+      groups: [
+        group({
+          currency: null,
+          exponent: null,
+          items,
+          other: { ...row(null, 4, 0), values: 9 },
+        }),
+      ],
+    });
+    vi.mocked(fetchAttributionReport).mockImplementation(
+      async (_site, _window, _filters, { conversion }) =>
+        conversion === "purchase"
+          ? orders(group())
+          : counted(row("email", 12, 0)),
+    );
+    await render();
+    await shows(labels.conversionsTitle);
+    const compared = () =>
+      Array.from(container.querySelectorAll("table")).find((table) =>
+        table.querySelector("thead")?.textContent?.includes("download"),
+      )!;
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(cells(compared())).toEqual([
+        ["Email", "5", "12"],
+        [labels.unattributed, "2", "0"],
+        // Too few to be listed, so it is part of the rest.
+        ["Paid search", "1", "—"],
+        [labels.restValues, "0", "4"],
+      ]);
+    });
+    await click(container.querySelector('[aria-label="Remove download"]')!);
+    expect(globalThis.window.location.search).toBe("");
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(compared()).toBeUndefined();
+    });
+  });
+
+  it("only reads other conversions once they are added", async () => {
+    await render();
+    await shows(labels.unattributed);
+    expect(
+      requests().every(({ conversion }) => conversion === "purchase"),
+    ).toBe(true);
+    await click(
+      container.querySelector(
+        `[aria-label="${labels.conversionsTitle}: ${labels.addConversion}"]`,
+      )!,
+    );
+    const options = () =>
+      Array.from(document.querySelectorAll("button[aria-pressed]"));
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(options().map(({ textContent }) => textContent)).toContain(
+        "Signed up",
+      );
+    });
+    // The page already shows purchases.
+    expect(options().map(({ textContent }) => textContent)).not.toContain(
+      labels.purchases,
+    );
+    await click(
+      options().find(({ textContent }) => textContent === "Signed up")!,
+    );
+    expect(globalThis.window.location.search).toBe("?versus=goal:g1");
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(requests().map(({ conversion }) => conversion)).toContain(
+        "goal:g1",
+      );
+    });
+  });
+
   it("shows zeros and a hint without purchases", async () => {
     vi.mocked(fetchAttributionReport).mockResolvedValue(orders());
     await render();

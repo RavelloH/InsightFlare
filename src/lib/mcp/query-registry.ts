@@ -76,6 +76,16 @@ export const registry = {
     subject: "site",
     scope: "analysis:read",
   },
+  attribution: {
+    operation: "attribution-report",
+    subject: "site",
+    scope: "analytics:read",
+  },
+  attribution_paths: {
+    operation: "attribution-paths",
+    subject: "site",
+    scope: "analytics:read",
+  },
   channels: { operation: "channels", subject: "site", scope: "analytics:read" },
   retention: {
     operation: "retention",
