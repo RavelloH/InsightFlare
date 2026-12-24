@@ -40,6 +40,7 @@ import {
   fetchVisitors,
 } from "@/lib/dashboard/client/data/index";
 import type { JourneyAnalysisContext } from "@/lib/dashboard/client/data/types";
+import { journeyAnalysisParams } from "@/lib/dashboard/client/utils";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type {
@@ -118,15 +119,7 @@ export function AnalysisJourneyTable({
   const nestedDetailKeyRef = useRef(0);
   const filtersKey = useMemo(() => filterQueryKey(filters), [filters]);
   const analysisKey = useMemo(
-    () =>
-      analysisContext.type === "goal"
-        ? [analysisContext.type, analysisContext.goalId]
-        : [
-            analysisContext.type,
-            analysisContext.funnelId,
-            analysisContext.stepId,
-            analysisContext.outcome ?? "converted",
-          ],
+    () => journeyAnalysisParams(analysisContext),
     [analysisContext],
   );
 
@@ -176,7 +169,7 @@ export function AnalysisJourneyTable({
       timeWindow.to,
       timeWindow.timeZone,
       filtersKey,
-      ...analysisKey,
+      analysisKey,
       visitorDebouncedQuery,
       visitorSort.key,
       visitorSort.direction,
@@ -207,7 +200,7 @@ export function AnalysisJourneyTable({
       timeWindow.to,
       timeWindow.timeZone,
       filtersKey,
-      ...analysisKey,
+      analysisKey,
       sessionDebouncedQuery,
       sessionSort.key,
       sessionSort.direction,

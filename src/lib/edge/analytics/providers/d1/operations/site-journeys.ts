@@ -98,6 +98,10 @@ async function resolveJourneyListAnalysis(
     if (!goal) throw new Error("resource-not-found");
     return { type: "goal", filter: parseGoalFilter(goal) };
   }
+  if (context.type === "path") {
+    if (entity !== "session") throw new Error("analysis_entity_scope_mismatch");
+    return context;
+  }
 
   const funnel = await queryFunnelDefinition(
     input.env,

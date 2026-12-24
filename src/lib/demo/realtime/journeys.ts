@@ -36,6 +36,7 @@ import {
   demoCursorFilterBinding,
   demoPage,
 } from "@/lib/demo/realtime/pagination";
+import { demoSessionsOnPath } from "@/lib/demo/realtime/session-paths";
 import {
   demoVisitMatchesJourneySearch,
   parseDemoScreenSize,
@@ -279,8 +280,12 @@ export function generateDemoSessions(
   const search = normalizeDemoSearch(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
   const filtered = applyDemoFilters(dataset, filters);
+  const onPath =
+    params.analysisType === "path" ? demoSessionsOnPath(siteId, params) : null;
   const analysisVisits = filtered.visits.filter((visit) =>
-    demoFunnelOutcomeMatches(siteId, visit.sessionId, params),
+    onPath
+      ? onPath.has(visit.sessionId)
+      : demoFunnelOutcomeMatches(siteId, visit.sessionId, params),
   );
   const matchedSessionIds = search
     ? new Set(

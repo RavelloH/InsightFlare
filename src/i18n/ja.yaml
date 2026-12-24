@@ -1571,6 +1571,7 @@ funnels:
   sessions: セッション
   visitors: 訪問者
   conversion: コンバージョン
+  pathsAfterStep: "この後の経路"
   stepConversion: ステップコンバージョン率
   dropOff: 離脱
   updated: 更新
@@ -1735,6 +1736,13 @@ sessionPaths:
   moreSteps: "その他のステップ"
   noOtherStep: "ほかのステップなし"
   empty: "選択した期間に、この始点と終点に一致するセッションはありません。"
+  viewSessions: "セッションを見る"
+  setAsStart: "始点にする"
+  setAsEnd: "終点にする"
+  nodeSessions: "{count} セッション"
+  saveAsFunnel: "ファネルとして保存"
+  funnelNotice: "ファネルではステップの間に別の操作があってもかまいませんが、経路のステップは連続しています。そのため、ファネルの数値のほうが大きくなることがあります。"
+  funnelMergedNotice: "ファネルでは URL 内の ID をまとめられません。:id を含むステップは URL の先頭と末尾で照合するため、ほかのページが含まれることがあります。フィルターで調整できます。"
   nodes:
     pages: "ページ"
     events: "イベント"

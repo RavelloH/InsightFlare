@@ -51,7 +51,8 @@ vi.mock("@/lib/dashboard/client/request", () => ({
   fetchPrivateJson: vi.fn(),
   fetchPrivateJsonMutate: vi.fn(),
 }));
-vi.mock("@/lib/dashboard/client/utils", () => ({
+vi.mock("@/lib/dashboard/client/utils", async (original) => ({
+  ...(await original<object>()),
   normalizePaginatedCollection: vi.fn((value: unknown) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       throw new Error("pagination_contract_violation");

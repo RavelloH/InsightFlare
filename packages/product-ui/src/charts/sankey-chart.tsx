@@ -1,5 +1,7 @@
 import {
+  type KeyboardEvent,
   memo,
+  type MouseEvent,
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useMemo,
@@ -29,6 +31,8 @@ import {
 export interface SankeyChartNode extends SankeyLayoutNode {
   readonly label: string;
   readonly color: string;
+  /** Whether `onNodeSelect` takes this node. */
+  readonly selectable?: boolean;
 }
 
 export interface SankeyChartLink extends SankeyLayoutLink {
@@ -53,6 +57,8 @@ export interface SankeyChartProps {
   readonly loading?: boolean;
   readonly loadingLabel?: string;
   readonly className?: string;
+  /** Gets the drawn node as well, for a menu next to it. */
+  readonly onNodeSelect?: (id: string, element: SVGElement) => void;
 }
 
 const NODE_WIDTH = 10;
@@ -86,6 +92,7 @@ export const SankeyChart = memo(function SankeyChart({
   loading = false,
   loadingLabel,
   className,
+  onNodeSelect,
 }: SankeyChartProps) {
   const { ref, box } = useSvgBox({ width: 880, height: 320 });
   const [focus, setFocus] = useState<Focus | null>(null);
@@ -212,7 +219,8 @@ export const SankeyChart = memo(function SankeyChart({
         >
           <SvgTooltipLayer tips={tips} className="h-full">
             <svg
-              role="img"
+              // An image has no parts that can be chosen.
+              role={onNodeSelect ? "group" : "img"}
               aria-label={ariaLabel}
               width={box.width}
               height={box.height}
@@ -281,11 +289,30 @@ export const SankeyChart = memo(function SankeyChart({
                         : layout.step - NODE_WIDTH) - LABEL_GAP;
                     const label = svgFit(node.label, room);
                     const amount = formatValue(value);
+                    const select = node.selectable ? onNodeSelect : undefined;
                     return (
                       <g
                         key={id}
                         data-canvas-tip={index}
-                        className="transition-opacity duration-150"
+                        className={cn(
+                          "transition-opacity duration-150",
+                          select &&
+                            "cursor-pointer outline-none focus-visible:[&>rect:first-child]:stroke-ring focus-visible:[&>rect:first-child]:stroke-2",
+                        )}
+                        {...(select && {
+                          role: "button",
+                          tabIndex: 0,
+                          "aria-haspopup": "menu" as const,
+                          "aria-label": `${node.label}, ${amount} ${valueLabel}`,
+                          onClick: (event: MouseEvent<SVGGElement>) =>
+                            select(id, event.currentTarget),
+                          onKeyDown: (event: KeyboardEvent<SVGGElement>) => {
+                            if (event.key !== "Enter" && event.key !== " ")
+                              return;
+                            event.preventDefault();
+                            select(id, event.currentTarget);
+                          },
+                        })}
                         opacity={
                           !focus ||
                           linked.has(id) ||
@@ -307,7 +334,11 @@ export const SankeyChart = memo(function SankeyChart({
                           y={
                             y + height / 2 - Math.max(height, LABEL_HEIGHT) / 2
                           }
-                          width={NODE_WIDTH + 8}
+                          width={
+                            NODE_WIDTH +
+                            8 +
+                            (select ? LABEL_GAP + svgTextWidth(label) : 0)
+                          }
                           height={Math.max(height, LABEL_HEIGHT)}
                           fill="transparent"
                         />

@@ -10,7 +10,11 @@ import type {
   VisitorListSortKey,
 } from "@/lib/dashboard/client/data/types";
 import { fetchPrivateJson } from "@/lib/dashboard/client/request";
-import { withFilters, withPagination } from "@/lib/dashboard/client/utils";
+import {
+  journeyAnalysisParams,
+  withFilters,
+  withPagination,
+} from "@/lib/dashboard/client/utils";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import {
   parseFilterDocumentFromSearchParams,
@@ -57,17 +61,8 @@ export async function fetchVisitors(
   params.limit = options?.limit ?? 100;
   if (options?.sortBy) params.sortBy = options.sortBy;
   if (options?.sortDir) params.sortDir = options.sortDir;
-  if (options?.analysisContext) {
-    params.analysisType = options.analysisContext.type;
-    params.analysisId =
-      options.analysisContext.type === "goal"
-        ? options.analysisContext.goalId
-        : options.analysisContext.funnelId;
-    if (options.analysisContext.type === "funnel") {
-      params.analysisStepId = options.analysisContext.stepId;
-      params.analysisOutcome = options.analysisContext.outcome ?? "converted";
-    }
-  }
+  if (options?.analysisContext)
+    Object.assign(params, journeyAnalysisParams(options.analysisContext));
   const search = options?.search?.trim();
   if (search) params.search = search;
   const requestParams = withFilters(

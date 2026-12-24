@@ -1,6 +1,7 @@
 import { Fragment, memo, useCallback, useMemo } from "react";
 import { sortLocalTableRows } from "@insightflare/product-ui/tabbed-table";
-import { RiArrowRightSLine } from "@remixicon/react";
+import { Button } from "@insightflare/ui/button";
+import { RiArrowRightSLine, RiFilterLine } from "@remixicon/react";
 
 import {
   TabbedDataTableCard,
@@ -43,6 +44,7 @@ export const PathTable = memo(function PathTable({
   load,
   requestKey,
   enabled,
+  onSaveAsFunnel,
 }: {
   readonly locale: Locale;
   readonly messages: AppMessages;
@@ -54,6 +56,8 @@ export const PathTable = memo(function PathTable({
   /** Changes with everything that the report depends on. */
   readonly requestKey: string;
   readonly enabled: boolean;
+  /** Only for those who can create funnels. */
+  readonly onSaveAsFunnel?: (steps: readonly string[]) => void;
 }) {
   const labels = messages.sessionPaths;
   const tabs = useMemo(
@@ -147,20 +151,36 @@ export const PathTable = memo(function PathTable({
       rowAdapter={{
         renderLabel: (row) =>
           row.otherPaths === undefined ? (
-            <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
-              {row.names.map((name, index) => (
-                <Fragment key={index}>
-                  {index ? (
-                    <RiArrowRightSLine
-                      aria-hidden
-                      className="size-3.5 shrink-0 text-muted-foreground"
-                    />
-                  ) : null}
-                  <span className="max-w-64 min-w-0 truncate" title={name}>
-                    {name}
-                  </span>
-                </Fragment>
-              ))}
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1">
+                {row.names.map((name, index) => (
+                  <Fragment key={index}>
+                    {index ? (
+                      <RiArrowRightSLine
+                        aria-hidden
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                      />
+                    ) : null}
+                    <span className="max-w-64 min-w-0 truncate" title={name}>
+                      {name}
+                    </span>
+                  </Fragment>
+                ))}
+              </span>
+              {/* A funnel has at least two steps. */}
+              {onSaveAsFunnel && row.steps.length > 1 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="shrink-0 text-muted-foreground"
+                  aria-label={`${labels.saveAsFunnel}: ${describe(row)}`}
+                  title={labels.saveAsFunnel}
+                  onClick={() => onSaveAsFunnel(row.steps)}
+                >
+                  <RiFilterLine />
+                </Button>
+              ) : null}
             </span>
           ) : (
             describe(row)
