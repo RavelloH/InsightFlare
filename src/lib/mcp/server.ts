@@ -16,6 +16,7 @@ import { parseProtocolJson } from "@/lib/oauth/json";
 import { connectionScope } from "@/lib/oauth/scopes";
 import type { UserOAuthIdentity, UserOAuthStore } from "@/lib/oauth/user-store";
 
+import { advertisedInput } from "./advertised-input";
 import {
   type Principal,
   queryScopes,
@@ -36,29 +37,6 @@ import {
 import { toolsForUser } from "./user-dispatch";
 const limit = 65536;
 
-/**
- * Its request variants share most of their fields. Written out for each one
- * they would leave the tool list too large for a single response.
- */
-function advertisedInput(name: Tool) {
-  const schema = schemas[name];
-  if (name !== "query_scoped_explore") return schema;
-  const standard = schema["~standard"];
-  return {
-    ...schema,
-    "~standard": {
-      ...standard,
-      jsonSchema: {
-        ...standard.jsonSchema,
-        input: (options: Parameters<typeof standard.jsonSchema.input>[0]) =>
-          standard.jsonSchema.input({
-            ...options,
-            libraryOptions: { ...options.libraryOptions, reused: "ref" },
-          }),
-      },
-    },
-  };
-}
 function isDashboardResourceCall(tool: unknown, args: unknown) {
   if (!args || typeof args !== "object") return false;
   const input = args as { type?: unknown; resourceType?: unknown };
