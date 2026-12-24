@@ -17,6 +17,7 @@ import {
   makeStreamBatchPlan,
   readStreamReceipt,
   registerStreamEpoch,
+  StreamEpochFencedError,
 } from "./stream-receipt";
 import type { WalStorage } from "./wal";
 
@@ -100,8 +101,15 @@ export class D1FlushCoordinator {
           receipt.to_seq < state.cursor ||
           receipt.to_seq > state.seq
         ) {
-          currentInvocationLogger()?.increment("logdoFenced");
-          throw new Error("LogDO remote receipt is inconsistent or fenced");
+          throw new StreamEpochFencedError(
+            "LogDO remote receipt is inconsistent or fenced",
+            {
+              sitePk,
+              localEpoch: this.epoch,
+              remoteEpoch: receipt?.epoch ?? null,
+              remoteSeq: receipt?.to_seq ?? null,
+            },
+          );
         }
 
         // The previous owner may have committed before its local ack became
@@ -289,6 +297,12 @@ export class D1FlushCoordinator {
       // Includes a stale dictionary guard, a lost/unproven response, and
       // local acknowledgement failure. Rebuild from confirmed upserts.
       this.dictionaries.clear();
+      if (error instanceof StreamEpochFencedError) {
+        currentInvocationLogger()?.increment("logdoFenced");
+        this.epoch = null;
+        this.registered = false;
+        this.needsSync = true;
+      }
       throw error;
     } finally {
       this.inFlight = false;
