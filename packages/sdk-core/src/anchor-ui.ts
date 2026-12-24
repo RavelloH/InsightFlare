@@ -1,9 +1,6 @@
 import type { SystemEventDefinition } from "./registry";
 
-export const ANCHOR_NAVIGATION = "#anchor_navigation",
-  UI_INTERACTION = "#ui_interaction";
-
-export type AnchorAction = "navigate" | "back_to_top";
+export const UI_INTERACTION = "#ui_interaction";
 
 export type UiAction = "open" | "close" | "select" | "expand" | "collapse";
 
@@ -35,12 +32,6 @@ export const key = (v: unknown): v is string =>
   /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(v) &&
   !/^(prototype|constructor)$/i.test(v);
 
-export const anchorProps = (p: Record<string, unknown>) =>
-  only(p, ["anchorKey", "method", "action"]) &&
-  key(p.anchorKey) &&
-  ["link", "keyboard", "app"].some((m) => m === p.method) &&
-  (!own(p, "action") || p.action === "navigate" || p.action === "back_to_top");
-
 export const uiProps = (p: Record<string, unknown>) =>
   only(p, ["componentKey", "componentType", "action", "optionKey", "method"]) &&
   key(p.componentKey) &&
@@ -51,20 +42,6 @@ export const uiProps = (p: Record<string, unknown>) =>
   (p.action !== "select" || key(p.optionKey));
 
 export const anchorUiDefinitions = [
-  {
-    name: ANCHOR_NAVIGATION,
-    browserProducers: ["anchorNavigation"],
-    id: -128,
-    kind: "observation",
-    allowedSources: ["browser"],
-    schemaVersion: 1,
-    fields: {
-      anchorKey: "identifier",
-      method: "fact",
-      action: "fact",
-    },
-    validate: anchorProps,
-  },
   {
     name: UI_INTERACTION,
     browserProducers: ["uiInteraction"],

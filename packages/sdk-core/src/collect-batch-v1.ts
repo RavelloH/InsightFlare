@@ -1,21 +1,14 @@
-import { ANCHOR_NAVIGATION, UI_INTERACTION } from "./anchor-ui";
-import { ENGAGEMENT_EVENT_NAME } from "./engagement";
+import { UI_INTERACTION } from "./anchor-ui";
 /**
  * Browser CollectBatch V1, shared wire contract. No Worker, DOM, database,
  * Zod or package-runtime dependency. This does not authorize collection.
  * The authoritative server validates each public /submit batch atomically.
  */
-import { DOWNLOAD_WITHHELD_PATH, FILE_DOWNLOAD_NAME } from "./file-download";
 import { FILE_SELECTION_NAME } from "./file-selection";
-import { linkFeatureFor } from "./link-observations";
 import { isMediaEventName, MEDIA_WITHHELD_PATH } from "./media";
 import { printNetworkEvent } from "./print-network";
 import { isPwaEvent } from "./pwa";
-import {
-  isObservationPath,
-  NOT_FOUND_EVENT_NAME,
-  resolveEventName,
-} from "./registry";
+import { resolveEventName } from "./registry";
 import { WEBMCP_EVENT_NAME, WEBMCP_WITHHELD_PATH } from "./webmcp";
 
 export const COLLECT_BATCH_VERSION = 1 as const;
@@ -477,40 +470,16 @@ export function validateCollectBatchV1(
       )
         issue("identity");
       if (
-        r.name === NOT_FOUND_EVENT_NAME &&
+        r.name === FILE_SELECTION_NAME &&
         (!object(r.context) ||
           !only(r.context, ["hostname", "pathname"]) ||
-          !isObservationPath(r.context.pathname))
-      )
-        issue("context");
-      if (
-        (r.name === FILE_DOWNLOAD_NAME ||
-          r.name === FILE_SELECTION_NAME ||
-          linkFeatureFor(r.name) !== undefined) &&
-        (!object(r.context) ||
-          !only(r.context, ["hostname", "pathname"]) ||
-          r.context.pathname !== DOWNLOAD_WITHHELD_PATH ||
+          r.context.pathname !== WEBMCP_WITHHELD_PATH ||
           !object(r.identity) ||
           !only(r.identity, ["kind", "visitId"]))
       )
         issue("context");
-      if (r.name === ENGAGEMENT_EVENT_NAME) {
-        if (
-          !object(r.context) ||
-          !only(r.context, ["hostname", "pathname"]) ||
-          r.context.pathname !== "/__insightflare_path_withheld__"
-        )
-          issue("context");
-        if (
-          !object(r.identity) ||
-          !only(r.identity, ["kind", "visitId"]) ||
-          r.identity.kind !== "visit"
-        )
-          issue("identity");
-      }
       if (
         r.name === WEBMCP_EVENT_NAME ||
-        r.name === ANCHOR_NAVIGATION ||
         r.name === UI_INTERACTION ||
         isPwaEvent(r.name) ||
         printNetworkEvent(r.name)

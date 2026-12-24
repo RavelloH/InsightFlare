@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import type { PluginDefinition } from "../src/plugin-settings";
 import {
   activePlugins,
-  outboundUrlTargets,
   pluginIssue,
   PluginSettingsError,
   readPlugin,
@@ -39,17 +38,14 @@ describe("defaults", () => {
     ]);
     expect(plugins.vitals.config).toEqual({ sampleRate: 100 });
     for (const feature of TRACKER_FEATURES) {
-      expect(plugins[feature].version, feature).toBe(
-        feature === "siteSearch" ? 2 : 1,
-      );
       expect(pluginIssue(feature, plugins[feature]), feature).toBeUndefined();
     }
   });
 
   it("does not share default values between sites", () => {
-    readPlugins({}).fileDownloads.config.extensions.push("exe");
+    readPlugins({}).fileDownloads.config.extensions.push("tmp");
     expect(readPlugins({}).fileDownloads.config.extensions).not.toContain(
-      "exe",
+      "tmp",
     );
   });
 
@@ -113,17 +109,17 @@ describe("settings from before plugins had versions", () => {
       debug: false,
       pwa: true,
       cmp,
-      notFound: { configuredPaths: [] },
+      notFound: { paths: [] },
       siteSearch: false,
       queue: { batch: 20, waitMs: 0, retries: 5, max: 20 },
       deferred: { max: 100, ttlSeconds: 1800 },
     });
     expect(active.fileDownloads).toBeTruthy();
-    // The list stays although the plugin is off.
+    // The switch stays, the settings start over.
     expect(plugins.outbound).toEqual({
-      version: 1,
+      version: 2,
       enabled: false,
-      config: { urlHookTargets: ["https://docs.example/guide"] },
+      config: { recordText: true },
     });
   });
 
@@ -136,7 +132,6 @@ describe("settings from before plugins had versions", () => {
       cmp: { provider: "tcf" },
       dataLayer: {},
       customDom: {},
-      engagement: {},
       htmlMedia: { mediaKeys: ["intro"] },
       visitor: "no",
     });
@@ -149,7 +144,6 @@ describe("settings from before plugins had versions", () => {
       "cmp",
       "dataLayer",
       "customDom",
-      "engagement",
       "htmlMedia",
     ] as const)
       expect(active[feature], feature).toBe(false);
@@ -361,22 +355,4 @@ describe("changes", () => {
       PluginSettingsError,
     );
   });
-});
-
-it("accepts no outbound URL when the stored list cannot be read", () => {
-  expect(outboundUrlTargets(readPlugins({}))).toEqual([]);
-  const targets = ["https://docs.example/guide"];
-  expect(
-    outboundUrlTargets(unversioned({ outboundUrlHookTargets: targets })),
-  ).toEqual(targets);
-  for (const stored of [null, ["https://docs.example/guide?x=1"], "all"]) {
-    const plugins = unversioned({ outboundUrlHookTargets: stored }, true);
-    expect(outboundUrlTargets(plugins)).toBeNull();
-    expect(activePlugins(plugins).outbound).toBe(false);
-  }
-  expect(
-    outboundUrlTargets(
-      readPlugins({ outbound: { version: 2, enabled: true, config: {} } }),
-    ),
-  ).toBeNull();
 });

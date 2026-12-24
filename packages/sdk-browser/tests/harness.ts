@@ -6,7 +6,9 @@ import { vi } from "vitest";
 
 import { assembleTracker } from "../src/assemble";
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
+import { readPlugins } from "@insightflare/sdk-config/plugin-settings";
+import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import { planTrackerBuild } from "@insightflare/sdk-config/settings";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import { TRACKER_FRAGMENTS } from "../src/fragments.generated";
 
@@ -54,61 +56,55 @@ export const BASE_CONFIG: RuntimeConfig = {
   respectPrivacySignals: true,
 };
 
-export function defaultConfig(features: readonly TrackerFeature[]) {
-  return {
-    ...BASE_CONFIG,
-    ...(features.includes("htmlMedia")
-      ? {
-          htmlMedia: {
-            mediaKeys: ["intro"],
-            mediaTypes: ["audio", "video"],
-            milestones: [25, 50, 75, 100],
-            reportPause: true,
-          },
-        }
-      : {}),
-    ...(features.includes("siteSearch")
-      ? { siteSearch: { ...DEFAULT_SITE_SEARCH, storage: true } }
-      : {}),
-    ...(features.includes("vitals") ? { vitals: 100 } : {}),
-    ...(features.includes("fileDownloads")
-      ? {
-          fileDownloads: {
-            extensions: ["pdf", "zip"],
-            allowedPaths: [],
-            excludedPaths: [],
-            fileKeys: [],
-          },
-        }
-      : {}),
+const plugins = readPlugins({});
+
+/** The defaults of each plugin, or something to work with if it has none. */
+export function defaultConfig(
+  features: readonly TrackerFeature[],
+): RuntimeConfig {
+  const media = {
+    mediaKeys: ["intro"],
+    mediaTypes: ["audio" as const, "video" as const],
+    milestones: [25 as const, 50 as const, 75 as const, 100 as const],
+    reportPause: true,
+  };
+  const selected = {
+    ...Object.fromEntries(
+      features.map((feature) => [feature, plugins[feature].config]),
+    ),
+    ...(features.includes("htmlMedia") ? { htmlMedia: media } : {}),
     ...(features.includes("fileSelection")
       ? { fileSelection: { rules: [{ key: "attachment" }] } }
       : {}),
-    ...(features.includes("notFound") ? { notFound: ["/missing"] } : {}),
+    ...(features.includes("notFound")
+      ? { notFound: { paths: ["/missing"] } }
+      : {}),
     ...(features.includes("printTracking")
       ? { printTracking: { contentKeys: [], recordClose: true } }
       : {}),
     ...(features.includes("networkConnectivity")
       ? { networkConnectivity: { coarseHints: false, debounceMs: 1000 } }
       : {}),
-    ...(features.includes("engagement")
-      ? {
-          engagement: {
-            idleTimeoutMs: 30000,
-            initialActivity: "require_activity" as const,
-            signals: ["pointer", "keyboard"] as Array<"pointer" | "keyboard">,
-            maxSegmentsPerView: 8,
-            minSegmentMs: 1000,
-          },
-        }
-      : {}),
     ...(features.includes("queue")
-      ? { queue: { batch: 10, wait: 1000, retries: 2, max: 50 } }
+      ? { queue: { batch: 10, waitMs: 1000, retries: 2, max: 50 } }
       : {}),
     ...(features.includes("deferred")
-      ? { deferred: { max: 5, ttl: 60_000 } }
+      ? { deferred: { max: 5, ttlSeconds: 60 } }
       : {}),
-  } satisfies RuntimeConfig;
+  } as unknown as TrackerFeatureSettings;
+  const { config } = planTrackerBuild({
+    siteId: BASE_CONFIG.site,
+    settings: {
+      trackQueryParams: true,
+      trackHash: true,
+      respectPrivacySignals: true,
+    },
+    features: selected,
+    euMode: false,
+    sessionWindowMs: BASE_CONFIG.window,
+    allowWithheldUrl: true,
+  });
+  return config;
 }
 
 export function load(

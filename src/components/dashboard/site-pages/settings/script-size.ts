@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import { DEFAULT_FILE_DOWNLOADS } from "@insightflare/sdk-config/file-download";
+import { readPlugins } from "@insightflare/sdk-config/plugin-settings";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import type { TrackerBuildPlan } from "@insightflare/sdk-config/settings";
-import { DEFAULT_QUEUE } from "@insightflare/sdk-config/settings";
-import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
+import type {
+  TrackerBuildPlan,
+  TrackerFeatureSettings,
+} from "@insightflare/sdk-config/settings";
+import { planTrackerBuild } from "@insightflare/sdk-config/settings";
 
 export interface ScriptSizes {
   /** Bytes before compression. */
@@ -16,19 +18,28 @@ export interface ScriptSizes {
   plugins: Record<TrackerFeature, number>;
 }
 
-/** Settings the assembler insists on, for plugins that are still off. */
-const REQUIRED_CONFIG = {
-  queue: {
-    batch: DEFAULT_QUEUE.batch,
-    wait: DEFAULT_QUEUE.waitMs,
-    retries: DEFAULT_QUEUE.retries,
-    max: DEFAULT_QUEUE.max,
-  },
-  deferred: { max: 100, ttl: 1_800_000 },
-  fileDownloads: DEFAULT_FILE_DOWNLOADS,
-  notFound: ["/404"],
-  siteSearch: DEFAULT_SITE_SEARCH,
-} satisfies Partial<RuntimeConfig>;
+/** Settings to measure plugins with that are still off: their defaults, in the
+ * form the browser gets them. */
+function defaultConfig(): Partial<RuntimeConfig> {
+  const configs = Object.fromEntries(
+    Object.entries(readPlugins({})).map(([name, { config }]) => [name, config]),
+  );
+  return {
+    ...configs,
+    ...planTrackerBuild({
+      siteId: "",
+      settings: {
+        trackQueryParams: false,
+        trackHash: false,
+        respectPrivacySignals: false,
+      },
+      features: configs as unknown as TrackerFeatureSettings,
+      euMode: false,
+      sessionWindowMs: 1,
+      allowWithheldUrl: true,
+    }).config,
+  };
+}
 
 /** Stand-ins as long, and as hard to compress, as the values really sent. */
 function sampleIdentity() {
@@ -76,19 +87,9 @@ export async function measureScript(
     import("@insightflare/sdk-browser/fragments.generated"),
   ]);
   const identity = sampleIdentity();
+  const defaults = defaultConfig();
   const encode = (features: readonly TrackerFeature[]) => {
-    // Settings of plugins that are left out must be left out too.
-    const required = Object.entries(REQUIRED_CONFIG).map(([name, fallback]) => [
-      name,
-      features.includes(name as TrackerFeature)
-        ? (plan.config[name as keyof typeof REQUIRED_CONFIG] ?? fallback)
-        : undefined,
-    ]);
-    const config: RuntimeConfig = {
-      ...plan.config,
-      ...Object.fromEntries(required),
-      ...identity,
-    };
+    const config: RuntimeConfig = { ...defaults, ...plan.config, ...identity };
     return new TextEncoder().encode(
       assembleTracker(TRACKER_FRAGMENTS, features, config),
     );

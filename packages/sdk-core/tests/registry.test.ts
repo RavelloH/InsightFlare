@@ -169,154 +169,60 @@ describe("system event registry", () => {
     expect(businessKeyPath(-100, registry)).toBeNull();
   });
 
-  it("resolves 404 only for the browser ingress, with a closed observation schema", () => {
-    expect(resolveEventName("#file_download", "browser")).toMatchObject({
-      ok: true,
-      systemId: -103,
-    });
-    expect(resolveEventName("#file_download", "server")).toMatchObject({
-      ok: false,
-      error: "system_event_source_forbidden",
-    });
-    const resolution = resolveEventName("#404", "browser");
-    expect(resolution).toMatchObject({ ok: true, systemId: -102 });
-    expect(resolveEventName("#404", "server")).toEqual({
-      ok: false,
-      error: "system_event_source_forbidden",
-    });
-    if (!resolution.ok || !resolution.definition)
-      throw Error("404 definition missing");
-    const validate = (properties: Record<string, unknown>) =>
-      resolution.definition!.validate(properties, () => undefined);
-    expect(
-      validate({ status: 404, detection: "marker", requestedPath: "/missing" }),
-    ).toBe(true);
-    expect(
-      validate({
-        status: 404,
-        detection: "configured_path",
-        requestedPath: "/invented",
-      }),
-    ).toBe(false);
-    expect(
-      validate({
-        status: 404,
-        detection: "router",
-        requestedPath: "/docs?token=secret",
-      }),
-    ).toBe(false);
-    expect(
-      validate({ status: 404, detection: "router", field: "not-declared" }),
-    ).toBe(false);
-    expect(validate({ status: 200, detection: "router" })).toBe(false);
-  });
-
   it("describes registered events for catalogs and SDKs", () => {
-    expect(describeSystemEvents()).toEqual([
-      ...[
-        ["#media_start", -110],
-        ["#media_pause", -111],
-        ["#media_progress", -112],
-        ["#media_end", -113],
-        ["#media_error", -114],
-        ["#pwa_install_prompt", -116],
-        ["#pwa_install", -117],
-        ["#pwa_launch", -118],
-        ["#print", -125],
-        ["#network_change", -126],
-        ["#engagement", -130],
-      ].map(([name, id]) => ({
-        name,
-        id,
-        kind: "observation",
-        allowedSources: ["browser"],
-        schemaVersion: 1,
-        writeScope: "events:write",
-      })),
-      {
-        name: "#webmcp_call",
-        id: -109,
-        kind: "observation",
-        allowedSources: ["browser"],
-        schemaVersion: 1,
-        writeScope: "events:write",
-      },
-      {
-        name: "#site_search",
-        id: -115,
-        kind: "observation",
-        allowedSources: ["browser"],
-        schemaVersion: 2,
-        writeScope: "events:write",
-      },
-      {
-        name: "#outbound_click",
-        id: -100,
-        kind: "observation",
-        allowedSources: ["browser", "server"],
-        schemaVersion: 1,
-        writeScope: "events:write",
-      },
-      {
-        name: "#file_download",
-        id: -103,
-        kind: "observation",
-        allowedSources: ["browser"],
-        schemaVersion: 1,
-        writeScope: "events:write",
-      },
-      {
-        name: "#404",
-        id: -102,
-        kind: "observation",
-        allowedSources: ["browser"],
-        schemaVersion: 1,
-        writeScope: "events:write",
-      },
-      ...[
-        ["#element_click", -104],
-        ["#element_impression", -105],
-        ["#internal_click", -121],
-        ["#contact_click", -122],
-        ["#share", -123],
-        ["#anchor_navigation", -128],
-        ["#ui_interaction", -129],
-        ["#form_field", -124],
-        ["#form_start", -106],
-        ["#form_submit", -107],
-        ["#copy", -108],
-      ].map(([name, id]) => ({
-        name,
-        id,
-        kind: "observation",
-        allowedSources: ["browser"],
-        schemaVersion: 1,
-        writeScope: "events:write",
-      })),
-      {
-        name: "#file_select",
-        id: -127,
-        kind: "observation",
-        allowedSources: ["browser"],
-        schemaVersion: 1,
-        writeScope: "events:write",
-      },
-      {
-        name: "@purchase",
-        id: -1,
-        kind: "business",
-        allowedSources: ["server"],
-        schemaVersion: 1,
-        writeScope: "events:system:write",
-      },
-      {
-        name: "@refund",
-        id: -2,
-        kind: "business",
-        allowedSources: ["server"],
-        schemaVersion: 1,
-        writeScope: "events:system:write",
-      },
+    /** [id, name, version of its schema] */
+    const observations = [
+      [-100, "#outbound_click", 2],
+      [-102, "#404", 2],
+      [-103, "#file_download", 2],
+      [-104, "#element_click", 2],
+      [-105, "#element_impression", 2],
+      [-106, "#form_start", 1],
+      [-107, "#form_submit", 1],
+      [-108, "#copy", 1],
+      [-109, "#webmcp_call", 1],
+      [-110, "#media_start", 1],
+      [-111, "#media_pause", 1],
+      [-112, "#media_progress", 1],
+      [-113, "#media_end", 1],
+      [-114, "#media_error", 1],
+      [-115, "#site_search", 2],
+      [-116, "#pwa_install_prompt", 1],
+      [-117, "#pwa_install", 1],
+      [-118, "#pwa_launch", 1],
+      [-121, "#internal_click", 2],
+      [-122, "#contact_click", 2],
+      [-123, "#share", 2],
+      [-124, "#form_field", 1],
+      [-125, "#print", 1],
+      [-126, "#network_change", 1],
+      [-127, "#file_select", 1],
+      [-128, "#anchor_navigation", 2],
+      [-129, "#ui_interaction", 1],
+      [-130, "#engagement", 1],
+    ].map(([id, name, schemaVersion]) => ({
+      name,
+      id,
+      kind: "observation",
+      allowedSources:
+        name === "#outbound_click" ? ["browser", "server"] : ["browser"],
+      schemaVersion,
+      writeScope: "events:write",
+    }));
+    const business = [
+      ["@purchase", -1],
+      ["@refund", -2],
+    ].map(([name, id]) => ({
+      name,
+      id,
+      kind: "business",
+      allowedSources: ["server"],
+      schemaVersion: 1,
+      writeScope: "events:system:write",
+    }));
+    expect([...describeSystemEvents()].sort((a, b) => b.id - a.id)).toEqual([
+      ...business,
+      ...observations,
     ]);
   });
 

@@ -539,15 +539,14 @@ describe("edge site settings store", () => {
           respectPrivacySignals: false,
           plugins: pluginPatch({
             vitals: false,
-            outbound: { urlHookTargets: ["https://docs.example/guide"] },
+            outbound: { recordText: false },
           }),
         },
       });
       expect(site.stored()).toMatchObject({
         ignoreDoNotTrack: true,
         performanceSampleRate: 0,
-        // v0.8 would report every outbound URL instead of the chosen ones.
-        autoTrackOutboundLinks: false,
+        autoTrackOutboundLinks: true,
       });
       // The copies are never read back.
       const { data } = await readSiteTrackingConfigVersioned(

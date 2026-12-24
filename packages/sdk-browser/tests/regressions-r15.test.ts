@@ -38,7 +38,7 @@ describe("ordinary sites do not pay for observation plugins", () => {
       expect(code).toContain(TRACKER_FRAGMENTS.kernelPlain);
       expect(code).not.toContain("no-referrer");
     }
-    const observed = assemble([...ordinary, "engagement"]);
+    const observed = assemble([...ordinary, "printTracking"]);
     expect(observed).toContain(TRACKER_FRAGMENTS.kernel);
     expect(observed).not.toContain(TRACKER_FRAGMENTS.kernelPlain);
   });
@@ -90,61 +90,6 @@ it("rejects a missing site search result without throwing into the page", () => 
   try {
     expect(t.api().reportSiteSearch(undefined)).toBe(false);
     expect(t.api().reportSiteSearch(null)).toBe(false);
-  } finally {
-    t.win.close();
-  }
-});
-
-it("keeps observing elements when the URL changes within one Visit", async () => {
-  let emit: () => void = () => {};
-  const t = load(["pageview", "elementImpression"], {
-    config: {
-      elementImpression: {
-        markers: [{ key: "enroll" }],
-        threshold: 50,
-        minVisibleMs: 100,
-        maxObserved: 2,
-      },
-    },
-    before(win) {
-      win.document.body.innerHTML =
-        '<b data-insightflare-impression="enroll"></b>';
-      class Observer {
-        els: Element[] = [];
-        constructor(callback: (entries: unknown[]) => void) {
-          emit = () =>
-            callback(
-              this.els.map((target) => ({
-                target,
-                isIntersecting: true,
-                intersectionRatio: 1,
-              })),
-            );
-        }
-        observe(el: Element) {
-          this.els.push(el);
-        }
-        unobserve() {}
-        disconnect() {}
-        takeRecords() {
-          return [];
-        }
-      }
-      Object.defineProperty(win, "IntersectionObserver", {
-        configurable: true,
-        value: Observer,
-      });
-    },
-  });
-  try {
-    await t.settle();
-    t.win.history.replaceState({}, "", "/start?tab=2#details");
-    emit();
-    await new Promise((done) => setTimeout(done, 130));
-    expect((await t.records()).map((r) => r.name ?? r.kind)).toEqual([
-      "pageview",
-      "#element_impression",
-    ]);
   } finally {
     t.win.close();
   }

@@ -24,6 +24,8 @@ export type FieldPrivacy =
 export const IDENTIFIER_MAX_LENGTH = 64;
 export const PAGE_TEXT_MAX_LENGTH = 200;
 export const QUERY_MAX_LENGTH = 100;
+/** What one property of a record can hold. */
+const URL_MAX_LENGTH = 500;
 export const REDACTED_SEGMENT = ":redacted";
 
 /** Email addresses, phone, card and ID numbers, and long tokens. `strict` is
@@ -109,7 +111,7 @@ export function cleanIdentifier(value: string): string | undefined {
 export function cleanUrl(value: string): string | undefined {
   if (value.length > 2048) return;
   // A host name on its own.
-  if (/^[a-z\d](?:[a-z\d.-]*[a-z\d])?$/i.test(value)) return value;
+  if (/^[a-z\d_](?:[a-z\d._-]*[a-z\d])?$/i.test(value)) return value;
   const absolute = /^https?:\/\//i.test(value);
   if (!absolute && !/^\/(?![/\\])/.test(value)) return;
   try {
@@ -126,7 +128,8 @@ export function cleanUrl(value: string): string | undefined {
         }
       })
       .join("/");
-    return (absolute ? url.origin : "") + path;
+    const clean = (absolute ? url.origin : "") + path;
+    return clean.length > URL_MAX_LENGTH ? undefined : clean;
   } catch {
     return;
   }

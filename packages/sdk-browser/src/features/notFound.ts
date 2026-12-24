@@ -1,118 +1,74 @@
-import { api, capture, live, off, S, settle } from "../kernel";
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import "./observation";
+import type { NotFoundDetection } from "@insightflare/sdk-core/page-events";
+import { cleanUrl, excludesPath } from "@insightflare/sdk-core/privacy";
+import { allowed, api, off, S, settle, syncMode, type Visit } from "../kernel";
+import { hideHooks } from "./hide";
+import { record, viewOf } from "./record";
 
 declare const cfg: RuntimeConfig;
+const FEATURE = "notFound";
+let reported: string | undefined;
+let mark: Element | null = null;
+let timers: Array<ReturnType<typeof setTimeout>> = [];
 
-let view: string | undefined;
-let explicitView: string | undefined;
-let reported = false;
-let documentView = true;
-
-function updateView() {
-  const entry = (
-    window as Window & {
-      navigation?: { currentEntry?: { key: string } };
-    }
-  ).navigation?.currentEntry?.key;
-  const key = (entry ?? "") + "\n" + location.href;
-  if (key === view) return;
-  if (view !== undefined) documentView = false;
-  view = key;
-  explicitView = undefined;
-  reported = false;
-}
-
-function documentReturned404() {
-  if (!documentView) return false;
-  const navigation = performance.getEntriesByType?.("navigation")[0] as
+/** Not every browser says so. */
+function sentAsNotFound(href: string) {
+  const page = performance.getEntriesByType?.("navigation")[0] as
     (PerformanceEntry & { responseStatus?: number }) | undefined;
   return (
-    navigation?.responseStatus === 404 &&
-    navigation.name.split("#", 1)[0] === location.href.split("#", 1)[0]
+    page?.responseStatus == 404 && page.name.split("#")[0] == href.split("#")[0]
   );
 }
 
-const permitted = () => live(S.epoch_) && !off("notFound");
-
-function emit(detection?: "router", viewKey?: string): boolean {
-  settle();
-  if (!permitted()) return false;
-  const epoch = S.epoch_;
-  const visit = S.visit_;
-  const current = location.pathname;
-  updateView();
-  if (viewKey !== undefined && viewKey !== explicitView) {
-    // The first app key adopts the current view rather than duplicating a marker.
-    if (explicitView !== undefined) reported = documentView = false;
-    explicitView = viewKey;
-  }
-  if (reported) return false;
-  const exact = cfg.notFound?.includes(current);
-  const pathname = exact ? current : cfg.pathless404;
-  if (!pathname) return false;
-  const marker = [
-    ...document.querySelectorAll("[data-insightflare-not-found]"),
-  ].some((element) => {
-    const value = element.getAttribute("data-insightflare-not-found");
-    return value === current || (documentView && value === "");
-  });
-  const source = documentReturned404()
-    ? "http_status"
-    : (detection ??
-      (marker ? "marker" : exact ? "configured_path" : undefined));
-  if (!source) return false;
-  const parent = exact && visit?.href_ === location.href ? visit : null;
+function send(
+  detection: NotFoundDetection,
+  visit?: Visit | null,
+  requestedPath?: string,
+) {
+  const view = viewOf(visit);
   if (
-    capture(
-      {
-        kind: "event",
-        name: "#404",
-        identity: parent
-          ? { kind: "visit", visitId: parent.id_ }
-          : { kind: "standalone" },
-        properties: { status: 404, detection: source },
-      },
-      parent,
-      Date.now(),
-      {
-        context: { hostname: location.hostname, pathname },
-        permitted: () => live(epoch) && permitted(),
-      },
-    )
-  ) {
-    reported = true;
-    return true;
-  }
-  return false;
+    reported == view ||
+    !record(FEATURE, "#404", { detection, requestedPath }, visit)
+  )
+    return false;
+  reported = view;
+  return true;
 }
-api.reportNotFound = (viewKey) => emit("router", viewKey);
 
-// Defer until current route rendering hooks have run; the privacy epoch and
-// pending view must still match before any page data is accessed.
-const previousVisit = S.onVisit_;
+function check(visit?: Visit | null) {
+  syncMode();
+  if (!allowed() || off(FEATURE) || (visit && visit != S.visit_)) return;
+  const href = visit?.href_ ?? location.href;
+  // An app can still show the message of the previous page for a moment.
+  const last = mark;
+  mark = document.querySelector("[data-insightflare-not-found]");
+  if (sentAsNotFound(href)) send("http_status", visit);
+  else if (excludesPath(cfg.notFound!.paths, new URL(href).pathname))
+    send("configured_path", visit);
+  else if (mark && mark != last) send("marker", visit);
+}
+
+/** The message can take a while if the page's own code shows it. */
+function watch(visit?: Visit | null) {
+  timers.forEach(clearTimeout);
+  timers = [0, 1000, 4000].map((wait) => setTimeout(check, wait, visit));
+}
+
+const nextVisit = S.onVisit_;
 S.onVisit_ = (visit) => {
-  previousVisit?.(visit);
-  const epoch = S.epoch_;
-  queueMicrotask(() => {
-    if (live(epoch) && S.visit_ === visit) emit();
-  });
+  nextVisit?.(visit);
+  watch(visit);
 };
-
-S.modes_.push((mode) => {
-  if (mode !== "active") {
-    reported = false;
-    view = explicitView = undefined;
-    documentView = false;
-    return;
-  }
-  if (!S.auto_ || off("pageview")) {
-    const epoch = S.epoch_;
-    const observe = () => {
-      if (live(epoch)) emit();
-    };
-    if (document.readyState === "loading")
-      document.addEventListener("DOMContentLoaded", observe, { once: true });
-    else queueMicrotask(observe);
-  }
+hideHooks.push(() => check(S.visit_));
+S.modes_.push(() => {
+  if (allowed() && !S.visit_ && (!S.auto_ || off("pageview"))) watch();
 });
+
+api.reportNotFound = (path) => {
+  settle();
+  return send(
+    "app",
+    S.visit_,
+    typeof path == "string" ? cleanUrl(path) : undefined,
+  );
+};

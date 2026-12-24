@@ -29,7 +29,7 @@ const plan = (features: Partial<TrackerFeatureSettings> = {}) =>
     features: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, ...features },
     euMode: false,
     sessionWindowMs: 1_800_000,
-    pathless404: true,
+    allowWithheldUrl: true,
   });
 
 it("measures the whole script and every plugin", async () => {

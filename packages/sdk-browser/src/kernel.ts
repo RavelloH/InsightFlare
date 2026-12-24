@@ -32,6 +32,8 @@ import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 declare const cfg: RuntimeConfig;
 
 export type Mode = TrackerMode;
+/** Addresses other than the page itself that transformUrl can change. */
+export type TargetType = Exclude<UrlContextType, "page">;
 export type CaptureRecord = CollectRecordV1;
 
 export interface Visit {
@@ -56,7 +58,6 @@ export interface Visit {
 // during each build. It is not a page-owned option or a wire field.
 declare const IF_PAGE_URL_HOOK: boolean;
 declare const IF_TARGET_URL_HOOK: boolean;
-declare const IF_OUTBOUND_URL_HOOK: boolean;
 declare const IF_URL_PARAMETER_POLICY: boolean;
 // Off only in the plain kernel, which the assembler never pairs with the
 // observation gate or a plugin that depends on it.
@@ -120,11 +121,8 @@ export const S: {
       type: UrlContextType,
     ) => URL;
   };
-  approvedTargetPath_?: (
-    origin: string,
-    pathname: string,
-    type: Exclude<UrlContextType, "page">,
-  ) => string | undefined;
+  /** Undefined if the page keeps this address out of the record. */
+  target_?: (url: URL, type: TargetType) => URL | undefined;
   urlProject?: ReturnType<typeof compileUrlParameterProjection>;
   pre_?: () => void;
   /** every settled SPA route, with or without a new visit */
@@ -271,7 +269,6 @@ if (IF_PAGE_URL_HOOK)
         typeof href !== "string" ||
         href.length > 5500 ||
         /[\s\\]/.test(href) ||
-        (IF_OUTBOUND_URL_HOOK && type === "outbound" && /[?#]/.test(href)) ||
         !/^(?:\/(?!\/)|https?:\/\/)/i.test(href)
       )
         throw 0;
@@ -390,19 +387,20 @@ type RevisionFacts<T = Facts> = T extends { revision: number }
 // Developer hooks must not re-enter capture.
 let hooking = false;
 
-/** Called only after the feature checked its authoritative received target
- * allowlists. Only the approved origin/path is passed to page-owned code. */
+/** Where a link leads, as the page wants it recorded. Its hook only gets to see
+ * the parts that can be recorded at all. */
 if (IF_TARGET_URL_HOOK)
-  S.approvedTargetPath_ = (origin, pathname, type) => {
+  S.target_ = (url, type) => {
     const epoch = S.epoch_;
     if (hooking || !live(epoch)) return;
     hooking = true;
     try {
       const hook = options().transformUrl;
       if (!live(epoch)) return;
-      if (hook === undefined) return pathname;
-      const projected = new URL(origin + pathname);
-      return S.pageUrlHook_!.target_!(projected, hook, epoch, type).pathname;
+      const plain = new URL(url.origin + url.pathname);
+      return hook === undefined
+        ? plain
+        : S.pageUrlHook_!.target_!(plain, hook, epoch, type);
     } catch {
       syncMode();
     } finally {

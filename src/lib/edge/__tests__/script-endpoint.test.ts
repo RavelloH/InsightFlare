@@ -437,43 +437,25 @@ describe("edge script endpoint", () => {
       expect(script).not.toContain("localStorage");
     });
 
-    it("applies the same site privacy decision to every opt-in pathless fragment independently of 404", async () => {
+    it("applies the same site privacy decision to every plugin that withholds the page", async () => {
       const trackerFeatures = {
         ...DEFAULT_TRACKER_FEATURE_SETTINGS,
-        fileDownloads: true,
         webMcp: {
           toolKeys: ["search_docs"],
           recordErrors: false,
           maxConcurrent: 2,
           maxPerMinute: 3,
         },
-        elementClick: { markers: [{ key: "plan_cta" }] },
-        elementImpression: {
-          markers: [{ key: "pricing" }],
-          threshold: 50,
-          minVisibleMs: 1000,
-          maxObserved: 10,
-        },
         formInteraction: { rules: [{ key: "signup" }] },
         clipboard: { rules: [{ key: "snippet" }] },
       };
-      const optional = [
-        "fileDownloads",
-        "webMcp",
-        "elementClick",
-        "elementImpression",
-        "formInteraction",
-        "clipboard",
-      ];
+      const optional = ["webMcp", "formInteraction", "clipboard"];
       for (const pathless of [true, false]) {
         const { response, script } = await serve(
           pathless
             ? { trackerFeatures }
             : {
-                trackerFeatures: {
-                  ...trackerFeatures,
-                  notFound: { configuredPaths: ["/404"] },
-                },
+                trackerFeatures: { ...trackerFeatures, notFound: true },
                 pathBlacklist: ["/private"],
               },
         );
@@ -484,8 +466,7 @@ describe("edge script endpoint", () => {
           expect(sdk?.includes(key)).toBe(pathless);
           expect(Object.hasOwn(config, key)).toBe(pathless);
         }
-        expect(config.notFound).toEqual(pathless ? undefined : ["/404"]);
-        expect(config).not.toHaveProperty("pathless404");
+        expect(config.notFound).toEqual(pathless ? undefined : { paths: [] });
       }
     });
 

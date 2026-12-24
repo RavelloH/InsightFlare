@@ -1,10 +1,6 @@
 import type { ReactNode } from "react";
 import { useId, useState } from "react";
-import type {
-  AnchorConfig,
-  UiConfig,
-} from "@insightflare/sdk-config/anchor-ui";
-import { validAnchor } from "@insightflare/sdk-config/anchor-ui";
+import type { UiConfig } from "@insightflare/sdk-config/anchor-ui";
 import {
   COMMERCE_ACTIONS,
   type CommerceConfig,
@@ -15,7 +11,6 @@ import {
   type MappingField,
   safeMappingField,
 } from "@insightflare/sdk-config/data-layer";
-import type { ElementMarker } from "@insightflare/sdk-config/element-observations";
 import type { UiAction, UiType } from "@insightflare/sdk-core/anchor-ui";
 import { isRevenueCurrency } from "@insightflare/sdk-core/currencies";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
@@ -72,12 +67,6 @@ const validNames = (values: string[], max?: number) =>
   values.length <= 32 &&
   new Set(values).size === values.length &&
   values.every((value) => validName(value, max));
-export const validSelector = (selector: string) =>
-  validAnchor({
-    markers: [{ key: "section", selector }],
-    allowApp: false,
-    maxPerMinute: 1,
-  });
 const privateName = (value: string) =>
   validName(value) && !safeMappingField(value);
 export const repeated = (values: string[], value: string) =>
@@ -290,94 +279,6 @@ export function EditorRows<T>({
         <RiAddLine data-icon="inline-start" />
         {addLabel}
       </Button>
-    </div>
-  );
-}
-
-export function AnchorEditor({
-  value,
-  valid,
-  copy,
-  onChange,
-}: {
-  value: AnchorConfig;
-  valid: boolean;
-  copy: RuleFieldsCopy;
-  onChange: (value: AnchorConfig) => void;
-}) {
-  const keys = value.markers.map((marker) => marker.key);
-  const selectors = value.markers.flatMap((marker) => marker.selector ?? []);
-  const selectorsValid =
-    selectors.every(validSelector) &&
-    new Set(selectors).size === selectors.length;
-  return (
-    <div>
-      <div className="space-y-4">
-        <EditorRows
-          items={value.markers}
-          max={64}
-          create={(): ElementMarker => ({ key: "" })}
-          addLabel={copy.addSection}
-          removeLabel={copy.remove}
-          onChange={(markers) => onChange({ ...value, markers })}
-        >
-          {(marker, update, id) => (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <EditorField id={`${id}-key`} label={copy.sectionName}>
-                <Input
-                  id={`${id}-key`}
-                  value={marker.key}
-                  placeholder="configuration"
-                  aria-invalid={
-                    !validName(marker.key, 64) || repeated(keys, marker.key)
-                  }
-                  onChange={(event) =>
-                    update({ ...marker, key: event.currentTarget.value.trim() })
-                  }
-                />
-              </EditorField>
-              <EditorField id={`${id}-selector`} label={copy.selector}>
-                <Input
-                  id={`${id}-selector`}
-                  value={marker.selector ?? ""}
-                  placeholder=".toc-link"
-                  aria-invalid={
-                    marker.selector !== undefined &&
-                    (!validSelector(marker.selector) ||
-                      repeated(selectors, marker.selector))
-                  }
-                  onChange={(event) => {
-                    const selector = event.currentTarget.value.trim();
-                    update({
-                      key: marker.key,
-                      ...(selector ? { selector } : {}),
-                    });
-                  }}
-                />
-              </EditorField>
-            </div>
-          )}
-        </EditorRows>
-        <SwitchField
-          label={copy.allowApp}
-          checked={value.allowApp}
-          onCheckedChange={(allowApp) => onChange({ ...value, allowApp })}
-        />
-        <LimitField
-          copy={copy}
-          max={60}
-          value={value.maxPerMinute}
-          onChange={(maxPerMinute) => onChange({ ...value, maxPerMinute })}
-        />
-      </div>
-      <AnimatedMessage error>
-        {!valid &&
-          (!value.markers.length
-            ? copy.empty
-            : selectorsValid
-              ? copy.invalid
-              : copy.invalidSelector)}
-      </AnimatedMessage>
     </div>
   );
 }

@@ -148,43 +148,6 @@ const buttons = (feature: string, label: string) =>
       item.textContent === label || item.getAttribute("aria-label") === label,
   );
 
-describe("in-page navigation", () => {
-  it("edits sections, selectors and options without raw JSON", async () => {
-    await open({
-      anchorNavigation: {
-        markers: [{ key: "intro" }],
-        allowApp: false,
-        maxPerMinute: 20,
-      },
-    });
-    const feature = "anchorNavigation";
-    expect(card(feature).querySelector("textarea")).toBeNull();
-    await click(buttons(feature, fields.addSection)[0]!);
-    expect(alertText(feature)).toBe(fields.invalid);
-    await type(control(feature, fields.sectionName, 1), "pricing");
-    expect(alertText(feature)).toBeUndefined();
-    await type(control(feature, fields.selector, 1), "a > b");
-    expect(alertText(feature)).toBe(fields.invalidSelector);
-    await type(control(feature, fields.selector, 1), ".toc-link");
-    await click(control(feature, fields.allowApp));
-    await type(control(feature, "Max records per minute (1–60)"), "30");
-    expect(current.anchorNavigation).toEqual({
-      markers: [{ key: "intro" }, { key: "pricing", selector: ".toc-link" }],
-      allowApp: true,
-      maxPerMinute: 30,
-    });
-    await type(control(feature, fields.selector, 1), "");
-    await click(buttons(feature, fields.remove)[0]!);
-    expect(current.anchorNavigation).toMatchObject({
-      markers: [{ key: "pricing" }],
-    });
-    expect(control(feature, fields.sectionName).value).toBe("pricing");
-    await click(buttons(feature, fields.remove)[0]!);
-    expect(alertText(feature)).toBe(fields.empty);
-    expect(savable()).toBe(false);
-  });
-});
-
 describe("component interactions", () => {
   it("requires option names once selecting an option is tracked", async () => {
     await open({
@@ -487,55 +450,68 @@ describe("lists of forms, fields and elements", () => {
     });
   });
 
-  it("edits elements without losing the impression thresholds", async () => {
+  it("only accepts simple selectors and whole numbers in range", async () => {
     await open({
-      elementClick: { markers: [] },
-      elementImpression: {
-        markers: [{ key: "banner" }],
-        threshold: 75,
-        minVisibleMs: 2000,
-        maxObserved: 10,
-      },
+      elementImpression: { selectors: [], threshold: 75, minVisibleMs: 2000 },
     });
-    await click(buttons("elementClick", fields.addElement)[0]!);
-    expect(alertText("elementClick")).toBe(fields.invalid);
-    await type(control("elementClick", fields.elementName), "pro_cta");
-    await type(control("elementClick", fields.elementGroup), "plans");
-    await type(control("elementClick", fields.elementSelector), "a b");
-    expect(alertText("elementClick")).toBe(fields.invalidSelector);
-    await type(control("elementClick", fields.elementSelector), ".pro");
-    expect(current.elementClick).toEqual({
-      markers: [{ key: "pro_cta", group: "plans", selector: ".pro" }],
-    });
-    await type(control("elementClick", fields.elementGroup), "");
-    expect(current.elementClick).toEqual({
-      markers: [{ key: "pro_cta", selector: ".pro" }],
-    });
-    await type(control("elementImpression", fields.elementName), "hero");
+    const feature = "elementImpression";
+    const labels = copy.pluginFields;
+    const selectors = control(feature, labels.impressionSelectors);
+    await type(selectors, "a b");
+    expect(alertText(feature)).toBe(labels.invalid);
+    expect(selectors.getAttribute("aria-invalid")).toBe("true");
+    expect(savable()).toBe(false);
+    await type(selectors, ".pro, #plans");
+    expect(selectors.getAttribute("aria-invalid")).toBe("false");
+    const threshold = control(feature, labels.threshold);
+    await type(threshold, "");
+    expect(threshold.getAttribute("aria-invalid")).toBe("true");
+    expect(alertText(feature)).toBe(labels.invalid);
+    await type(threshold, "60");
+    expect(alertText(feature)).toBeUndefined();
     expect(current.elementImpression).toEqual({
-      markers: [{ key: "hero" }],
-      threshold: 75,
+      selectors: [".pro", "#plans"],
+      threshold: 60,
       minVisibleMs: 2000,
-      maxObserved: 10,
+    });
+  });
+
+  it("chooses channels and spells file types the way links do", async () => {
+    await open({
+      contactLinks: { channels: ["email", "sms"] },
+      fileDownloads: { extensions: ["pdf"], excludePaths: [] },
+    });
+    const labels = copy.pluginFields;
+    await click(control("contactLinks", labels.options.sms));
+    await click(control("contactLinks", labels.options.other));
+    await click(control("contactLinks", labels.options.phone));
+    expect(current.contactLinks).toEqual({
+      channels: ["email", "phone", "other"],
+    });
+    await type(control("fileDownloads", labels.extensions), ".PDF, Zip");
+    expect(alertText("fileDownloads")).toBeUndefined();
+    expect(current.fileDownloads).toEqual({
+      extensions: ["pdf", "zip"],
+      excludePaths: [],
     });
   });
 
   it("collects searches without setup and adjusts what is recorded", async () => {
     await open({});
     const feature = "siteSearch";
-    const labels = copy.siteSearchFields;
+    const labels = copy.pluginFields;
     await toggle(feature);
     expect(alertText(feature)).toBeUndefined();
     expect(savable()).toBe(true);
     expect(current.siteSearch).toEqual(DEFAULT_SITE_SEARCH);
-    await type(control(feature, labels.params), "wd, q");
+    await type(control(feature, labels.searchParams), "wd, q");
     await type(control(feature, labels.excludePaths), "admin");
-    expect(alertText(feature)).toBe(fields.invalidSearch);
+    expect(alertText(feature)).toBe(labels.invalid);
     expect(savable()).toBe(false);
     await type(control(feature, labels.excludePaths), "/admin/, /internal");
     expect(alertText(feature)).toBeUndefined();
     await click(control(feature, labels.recordQuery));
-    await click(control(feature, labels.instant));
+    await click(control(feature, labels.instantSearch));
     const configured = {
       params: ["wd", "q"],
       recordQuery: false,
@@ -552,12 +528,13 @@ describe("lists of forms, fields and elements", () => {
 
 describe("plugin switches", () => {
   it("shows the saved list again after discarding changes", async () => {
-    await open({ notFound: { configuredPaths: ["/404"] } });
-    const paths = () => card("notFound").querySelector("textarea")!;
-    await type(paths(), "/404\n\n/lost\n");
-    // Blank lines stay while typing.
-    expect(paths().value).toBe("/404\n\n/lost\n");
-    expect(current.notFound).toEqual({ configuredPaths: ["/404", "/lost"] });
+    await open({ notFound: { paths: ["/404"] } });
+    const paths = () =>
+      control("notFound", copy.pluginFields.notFoundPaths) as HTMLInputElement;
+    await type(paths(), "/404, , /lost,");
+    // What was typed stays while typing.
+    expect(paths().value).toBe("/404, , /lost,");
+    expect(current.notFound).toEqual({ paths: ["/404", "/lost"] });
     await act(async () => discard());
     expect(paths().value).toBe("/404");
   });
@@ -610,26 +587,22 @@ describe("plugin switches", () => {
 
   it("uses the shared switch for every on/off option", async () => {
     await open({
-      anchorNavigation: false,
       formInteraction: { rules: [{ key: "signup", type: "signup" }] },
     });
     expect(
       container.querySelector('input[type="checkbox"]:not([aria-hidden])'),
     ).toBeNull();
     for (const feature of [
-      "anchorNavigation",
       "uiInteraction",
       "customDom",
       "dataLayer",
       "commerce",
       "printTracking",
       "networkConnectivity",
-      "engagement",
     ])
       if (!card(feature).querySelector('[data-state="checked"]'))
         await click(card(feature).querySelector(`#tracker-plugin-${feature}`)!);
     for (const feature of [
-      "anchorNavigation",
       "uiInteraction",
       "customDom",
       "dataLayer",
@@ -649,15 +622,6 @@ describe("plugin switches", () => {
       const state = option.getAttribute("aria-checked");
       await click(option);
       expect(option.getAttribute("aria-checked")).not.toBe(state);
-    }
-    for (const option of Array.from(
-      card("engagement").querySelectorAll<HTMLElement>('[role="switch"]'),
-    ).slice(1)) {
-      const state = option.getAttribute("aria-checked");
-      await click(option);
-      expect(option.getAttribute("aria-checked")).not.toBe(state);
-      await click(option);
-      expect(option.getAttribute("aria-checked")).toBe(state);
     }
     expect(JSON.stringify(current)).not.toBe(before);
   });

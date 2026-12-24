@@ -1,14 +1,7 @@
 import type { ReactNode } from "react";
-import { useId } from "react";
-import type { ElementMarker } from "@insightflare/sdk-config/element-observations";
 import type { FileSelectionConfig } from "@insightflare/sdk-config/file-selection";
 import type { FormCopyRule } from "@insightflare/sdk-config/form-copy-settings";
 import { validFormCopyConfig } from "@insightflare/sdk-config/form-copy-settings";
-import type { SiteSearchConfig } from "@insightflare/sdk-config/site-search";
-import {
-  validExcludePaths,
-  validSearchParams,
-} from "@insightflare/sdk-config/site-search";
 import {
   COPY_TYPES,
   FIELD_TYPES,
@@ -26,16 +19,11 @@ import {
 
 import { AnimatedMessage } from "./animated-message";
 import {
-  DraftInput,
   EditorField,
   EditorRows,
-  joinList,
   repeated,
   type RuleFieldsCopy,
-  splitList,
   SwitchField,
-  validName,
-  validSelector,
 } from "./tracker-rule-editors";
 
 const NONE = "none";
@@ -358,148 +346,6 @@ export function FileSelectionEditor({
         copy={copy}
         empty={!rules.length}
         error={!valid && copy.invalidLower}
-      />
-    </div>
-  );
-}
-
-export function ElementEditor({
-  markers,
-  valid,
-  copy,
-  onChange,
-}: {
-  markers: ElementMarker[];
-  valid: boolean;
-  copy: RuleFieldsCopy;
-  onChange: (markers: ElementMarker[]) => void;
-}) {
-  const names = markers.map((marker) => marker.key);
-  const selectors = collect(markers, (marker) => marker.selector);
-  const badSelector = (selector: string) =>
-    !validSelector(selector) || repeated(selectors, selector);
-  const set = (
-    marker: ElementMarker,
-    field: "group" | "selector",
-    next: string,
-  ) => {
-    const { [field]: _, ...rest } = marker;
-    return next ? { ...rest, [field]: next } : rest;
-  };
-  return (
-    <div>
-      <EditorRows
-        items={markers}
-        max={64}
-        create={(): ElementMarker => ({ key: "" })}
-        addLabel={copy.addElement}
-        removeLabel={copy.remove}
-        onChange={onChange}
-      >
-        {(marker, update, id) => (
-          <RowGrid>
-            <TextField
-              id={`${id}-key`}
-              label={copy.elementName}
-              value={marker.key}
-              placeholder="pricing_pro_cta"
-              invalid={
-                !validName(marker.key, 64) || repeated(names, marker.key)
-              }
-              onChange={(key) => update({ ...marker, key })}
-            />
-            <TextField
-              id={`${id}-group`}
-              label={copy.elementGroup}
-              value={marker.group ?? ""}
-              placeholder="plans"
-              invalid={
-                marker.group !== undefined && !validName(marker.group, 64)
-              }
-              onChange={(next) => update(set(marker, "group", next))}
-            />
-            <TextField
-              id={`${id}-selector`}
-              label={copy.elementSelector}
-              value={marker.selector ?? ""}
-              placeholder=".pro-cta"
-              invalid={
-                marker.selector !== undefined && badSelector(marker.selector)
-              }
-              onChange={(next) => update(set(marker, "selector", next))}
-            />
-          </RowGrid>
-        )}
-      </EditorRows>
-      <RuleMessage
-        copy={copy}
-        empty={!markers.length}
-        error={
-          !valid &&
-          (selectors.some(badSelector) ? copy.invalidSelector : copy.invalid)
-        }
-      />
-    </div>
-  );
-}
-
-export function SiteSearchEditor({
-  value,
-  valid,
-  labels,
-  copy,
-  onChange,
-}: {
-  value: SiteSearchConfig;
-  valid: boolean;
-  labels: Record<keyof SiteSearchConfig | "excludePathsHint", string>;
-  copy: RuleFieldsCopy;
-  onChange: (value: SiteSearchConfig) => void;
-}) {
-  const id = useId();
-  return (
-    <div>
-      <div className="space-y-4">
-        <EditorField id={`${id}-params`} label={labels.params}>
-          <DraftInput
-            id={`${id}-params`}
-            value={value.params}
-            format={joinList}
-            parse={splitList}
-            placeholder="q, query"
-            aria-invalid={!validSearchParams(value.params)}
-            onChange={(params) => onChange({ ...value, params })}
-          />
-        </EditorField>
-        <SwitchField
-          label={labels.recordQuery}
-          checked={value.recordQuery}
-          onCheckedChange={(recordQuery) => onChange({ ...value, recordQuery })}
-        />
-        <SwitchField
-          label={labels.instant}
-          checked={value.instant}
-          onCheckedChange={(instant) => onChange({ ...value, instant })}
-        />
-        <EditorField id={`${id}-paths`} label={labels.excludePaths}>
-          <DraftInput
-            id={`${id}-paths`}
-            value={value.excludePaths}
-            format={joinList}
-            parse={splitList}
-            placeholder="/admin/"
-            aria-invalid={!validExcludePaths(value.excludePaths)}
-            onChange={(excludePaths) => onChange({ ...value, excludePaths })}
-          />
-          <p className="text-xs text-muted-foreground">
-            {labels.excludePathsHint}
-          </p>
-        </EditorField>
-      </div>
-      <RuleMessage
-        copy={copy}
-        empty={false}
-        error={!valid && copy.invalidSearch}
       />
     </div>
   );

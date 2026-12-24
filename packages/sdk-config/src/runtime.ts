@@ -1,16 +1,23 @@
-import type { AnchorConfig, UiConfig } from "./anchor-ui";
+import type { UiConfig } from "./anchor-ui";
 import type { CommerceConfig } from "./commerce-bridge";
 import type { CustomDomConfig } from "./custom-dom";
 import type { DataLayerConfig } from "./data-layer";
+import type { FileSelectionConfig } from "./file-selection";
+import type { FormCopyConfig } from "./form-copy-settings";
+import type {
+  AnchorConfig,
+  ChannelConfig,
+  FileDownloadConfig,
+  InternalLinksConfig,
+  OutboundConfig,
+} from "./link-plugins";
+import type { HtmlMediaConfig } from "./media";
 import type {
   ElementClickConfig,
   ElementImpressionConfig,
-} from "./element-observations";
-import type { EngagementConfig } from "./engagement";
-import type { FileDownloadConfig } from "./file-download";
-import type { FileSelectionConfig } from "./file-selection";
-import type { FormCopyConfig } from "./form-copy-settings";
-import type { HtmlMediaConfig } from "./media";
+  EngagementConfig,
+  NotFoundConfig,
+} from "./page-plugins";
 import type { NetworkConfig, PrintConfig } from "./print-network";
 import type { SiteSearchConfig } from "./site-search";
 import type { UrlParameterPolicy } from "./url-parameter-projection";
@@ -76,18 +83,17 @@ export interface RuntimeConfig {
     maxPerMinute: number;
     recordErrors: boolean;
   };
-  notFound?: readonly string[];
-  internalLinks?: { paths: string[]; hosts: string[]; keys: string[] };
-  contactLinks?: { channels: string[]; keys: string[] };
-  shareTracking?: { channels: string[]; keys: string[] };
+  notFound?: NotFoundConfig;
+  outbound?: OutboundConfig;
+  /** `files` are the extensions that count as downloads although that plugin
+   * is off, so they never look like pages. */
+  internalLinks?: InternalLinksConfig & { files?: string[] };
+  contactLinks?: ChannelConfig;
+  shareTracking?: ChannelConfig;
   fileSelection?: FileSelectionConfig;
   fileDownloads?: FileDownloadConfig;
-  /** Canonical exact absolute targets, only with the strict outbound variant. */
-  outboundUrlHookTargets?: string[];
   anchorNavigation?: AnchorConfig;
   uiInteraction?: UiConfig;
   elementClick?: ElementClickConfig;
   elementImpression?: ElementImpressionConfig;
-  /** Reserved report bucket, never an observed URL. */
-  pathless404?: string;
 }

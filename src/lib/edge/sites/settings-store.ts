@@ -134,9 +134,8 @@ function serializeSiteTrackingConfig(
     respectPrivacySignals: settings.respectPrivacySignals,
     plugins: settings.plugins,
     // Never read back. v0.8 only knows these, so a rollback keeps the choices.
-    // It cannot limit outbound URLs, so a limited site reports none there.
     ignoreDoNotTrack: !settings.respectPrivacySignals,
-    autoTrackOutboundLinks: !!outbound && !outbound.urlHookTargets.length,
+    autoTrackOutboundLinks: !!outbound,
     performanceSampleRate: vitals ? vitals.sampleRate : 0,
   };
 

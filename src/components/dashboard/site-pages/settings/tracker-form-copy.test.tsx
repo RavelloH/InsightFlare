@@ -1,6 +1,5 @@
 import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { DEFAULT_FILE_DOWNLOADS } from "@insightflare/sdk-config/file-download";
 import type { PluginSettings } from "@insightflare/sdk-config/plugin-settings";
 import {
   activePlugins,
@@ -215,10 +214,7 @@ describe("per-plugin form and copy settings", () => {
     const copy = getMessages("en").siteSettings.plugins;
     const edited = vi.fn();
     const initial = pluginSettings({
-      fileDownloads: {
-        ...DEFAULT_FILE_DOWNLOADS,
-        allowedPaths: ["/docs/old.pdf"],
-      },
+      fileDownloads: { extensions: ["pdf"], excludePaths: ["/docs/old.pdf"] },
       fileSelection: {
         rules: [{ key: "attachment", formKey: "intake", sizeBucket: true }],
       },
@@ -251,9 +247,11 @@ describe("per-plugin form and copy settings", () => {
           </LayerManagerProvider>,
         ),
       );
-      const downloads = container.querySelector<HTMLTextAreaElement>(
-        "#site-settings-downloads-allowedPaths",
-      )!;
+      const downloads = Array.from(
+        container.querySelectorAll<HTMLInputElement>(
+          '[data-tracker-plugin="fileDownloads"] input',
+        ),
+      ).at(-1)!;
       const selections = () =>
         Array.from(
           container.querySelectorAll<HTMLInputElement>(
@@ -264,7 +262,7 @@ describe("per-plugin form and copy settings", () => {
       expect(selections()).toEqual(["attachment", "intake"]);
       await act(async () => {
         Object.getOwnPropertyDescriptor(
-          HTMLTextAreaElement.prototype,
+          HTMLInputElement.prototype,
           "value",
         )!.set!.call(downloads, "/docs/new.pdf");
         downloads.dispatchEvent(new Event("input", { bubbles: true }));
@@ -273,12 +271,9 @@ describe("per-plugin form and copy settings", () => {
       expect(edited).toHaveBeenLastCalledWith({
         ...initial,
         fileDownloads: {
-          version: 1,
+          version: 2,
           enabled: true,
-          config: {
-            ...DEFAULT_FILE_DOWNLOADS,
-            allowedPaths: ["/docs/new.pdf"],
-          },
+          config: { extensions: ["pdf"], excludePaths: ["/docs/new.pdf"] },
         },
       });
     } finally {
@@ -291,7 +286,7 @@ describe("per-plugin form and copy settings", () => {
     const copy = getMessages("en").siteSettings.plugins;
     const value = pluginSettings({
       pwa: true,
-      notFound: { configuredPaths: ["/404"] },
+      notFound: { paths: ["/404"] },
     });
     const container = document.createElement("div");
     document.body.appendChild(container);
@@ -328,24 +323,22 @@ describe("per-plugin form and copy settings", () => {
 
   it("brings every plugin's configuration back when it is switched off and on", async () => {
     const copy = getMessages("en").siteSettings.plugins;
-    const markers = [{ key: "pricing", selector: ".pro" }];
     const initial = pluginSettings({
-      elementClick: { markers },
+      elementClick: { selectors: [".pro"], recordText: false },
       elementImpression: {
-        markers,
+        selectors: [".pro"],
         threshold: 75,
         minVisibleMs: 2000,
-        maxObserved: 10,
       },
-      internalLinks: { paths: ["/pricing"], hosts: [], keys: ["cta"] },
+      internalLinks: {
+        hosts: ["shop.example.com"],
+        excludePaths: [],
+        recordText: true,
+      },
       formInteraction: { rules: [{ key: "signup", type: "signup" }] },
       fileSelection: { rules: [{ key: "attachment" }] },
-      notFound: { configuredPaths: ["/404"] },
-      fileDownloads: {
-        ...DEFAULT_FILE_DOWNLOADS,
-        extensions: ["pdf"],
-        allowedPaths: ["/docs/a.pdf"],
-      },
+      notFound: { paths: ["/404"] },
+      fileDownloads: { extensions: ["pdf"], excludePaths: ["/docs/a.pdf"] },
       commerce: {
         maxPerMinute: 5,
         quoteCurrency: false,

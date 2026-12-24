@@ -45,7 +45,7 @@ const config: RuntimeConfig = {
   hash: true,
   window: 30000,
   respectPrivacySignals: false,
-  internalLinks: { paths: ["/docs"], hosts: [], keys: [] },
+  internalLinks: { hosts: [], excludePaths: [], recordText: true },
   formField: {
     rules: [
       { formKey: "profile", key: "topic", type: "text", valid: true },

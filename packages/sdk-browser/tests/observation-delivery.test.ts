@@ -14,7 +14,7 @@ describe("projected observation delivery permission", () => {
   it("statically omits the permission table and implementation without an observation consumer", () => {
     const direct = load([]);
     const queued = load(["queue"]);
-    const projected = load(["notFound"], { url });
+    const projected = load(["printTracking"], { url });
     try {
       expect(direct.code).not.toContain(TRACKER_FRAGMENTS.observation);
       expect(queued.code).not.toContain(TRACKER_FRAGMENTS.observation);
@@ -28,13 +28,13 @@ describe("projected observation delivery permission", () => {
 
   it("fails closed before hooks if an observation is hand-assembled without its gate", async () => {
     const beforeSend = vi.fn((record: unknown) => record);
-    const t = load(["notFound"], {
+    const t = load(["printTracking"], {
       url,
       options: { beforeSend },
       rewriteScript: (code) => code.replace(TRACKER_FRAGMENTS.observation, ""),
     });
     try {
-      expect(t.api().reportNotFound()).toBe(false);
+      expect(t.api().reportPrintDialog("dialog_opened")).toBe(false);
       expect(beforeSend).not.toHaveBeenCalled();
       t.api().track("ordinary");
       expect((await t.records()).map(({ name }) => name)).toEqual(["ordinary"]);
@@ -53,11 +53,11 @@ describe("projected observation delivery permission", () => {
 
   it("drops only queued observations after their plugin is disabled", async () => {
     const options = { disable: [] as string[] };
-    const t = load(["notFound", "queue"], { url, options });
+    const t = load(["printTracking", "queue"], { url, options });
     try {
-      expect(t.api().reportNotFound()).toBe(true);
+      expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
       t.api().track("ordinary");
-      options.disable = ["notFound"];
+      options.disable = ["printTracking"];
       await vi.advanceTimersByTimeAsync(1000);
       expect(t.sent).toHaveLength(1);
       expect(t.sent[0].init?.referrerPolicy).toBe("no-referrer");
@@ -70,9 +70,9 @@ describe("projected observation delivery permission", () => {
   it.each(["DNT", "GPC"])(
     "drops the whole queue after a live %s change",
     async (name) => {
-      const t = load(["notFound", "queue"], { url });
+      const t = load(["printTracking", "queue"], { url });
       try {
-        expect(t.api().reportNotFound()).toBe(true);
+        expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
         t.api().track("ordinary");
         signal(t, name);
         await vi.advanceTimersByTimeAsync(1000);
@@ -86,17 +86,17 @@ describe("projected observation delivery permission", () => {
   it.each(["DNT", "GPC"])(
     "keeps observations despite %s when the site turned the signals off",
     async (name) => {
-      const t = load(["notFound", "queue"], {
+      const t = load(["printTracking", "queue"], {
         url,
         config: { respectPrivacySignals: false },
       });
       try {
         signal(t, name);
-        expect(t.api().reportNotFound()).toBe(true);
+        expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
         t.api().track("ordinary");
         await vi.advanceTimersByTimeAsync(1000);
         expect((await t.records()).map(({ name }) => name)).toEqual([
-          "#404",
+          "#print",
           "ordinary",
         ]);
       } finally {
@@ -111,7 +111,7 @@ describe("projected observation delivery permission", () => {
     ["properties", (r: any) => void (r.properties.secret = "injected")],
     ["name", (r: any) => void (r.name = "renamed")],
   ])("drops an observation whose %s beforeSend changed", async (_, edit) => {
-    const t = load(["notFound"], {
+    const t = load(["printTracking"], {
       url,
       options: {
         beforeSend(record: unknown) {
@@ -121,7 +121,7 @@ describe("projected observation delivery permission", () => {
       },
     });
     try {
-      expect(t.api().reportNotFound()).toBe(false);
+      expect(t.api().reportPrintDialog("dialog_opened")).toBe(false);
       expect(await t.records()).toEqual([]);
     } finally {
       t.win.close();
@@ -131,9 +131,10 @@ describe("projected observation delivery permission", () => {
   it.each([false, true])(
     "adds no-referrer only for an observation (%s)",
     async (observed) => {
-      const t = load(observed ? ["notFound"] : [], { url });
+      const t = load(observed ? ["printTracking"] : [], { url });
       try {
-        if (observed) expect(t.api().reportNotFound()).toBe(true);
+        if (observed)
+          expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
         else t.api().track("ordinary");
         await t.settle();
         expect(t.sent).toHaveLength(1);
@@ -148,17 +149,17 @@ describe("projected observation delivery permission", () => {
 
   it("does not resurrect denied observations across queue backoff", async () => {
     const options = { disable: [] as string[] };
-    const t = load(["notFound", "queue"], {
+    const t = load(["printTracking", "queue"], {
       url,
       options,
       status: (n) => (n < 2 ? 503 : 204),
     });
     try {
-      expect(t.api().reportNotFound()).toBe(true);
+      expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
       t.api().track("ordinary");
       t.api().flush();
       await t.settle();
-      options.disable = ["notFound"];
+      options.disable = ["printTracking"];
       await vi.advanceTimersByTimeAsync(2000);
       expect(t.sent).toHaveLength(2);
       options.disable = [];
@@ -173,10 +174,10 @@ describe("projected observation delivery permission", () => {
 
   it("terminally drops an all-revoked batch rather than retrying it later", async () => {
     const options = { disable: [] as string[] };
-    const t = load(["notFound", "queue"], { url, options });
+    const t = load(["printTracking", "queue"], { url, options });
     try {
-      expect(t.api().reportNotFound()).toBe(true);
-      options.disable = ["notFound"];
+      expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
+      options.disable = ["printTracking"];
       t.api().flush();
       await t.settle();
       expect(t.sent).toHaveLength(0);
@@ -192,11 +193,11 @@ describe("projected observation delivery permission", () => {
 
   it("filters revoked observations from hidden keepalive without losing unrelated records", async () => {
     const options = { disable: [] as string[] };
-    const t = load(["notFound", "queue"], { url, options });
+    const t = load(["printTracking", "queue"], { url, options });
     try {
-      expect(t.api().reportNotFound()).toBe(true);
+      expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
       t.api().track("keepalive");
-      options.disable = ["notFound"];
+      options.disable = ["printTracking"];
       t.hide();
       t.pagehide();
       t.pageshow(true);
@@ -216,9 +217,9 @@ describe("projected observation delivery permission", () => {
   });
 
   it("uses referrer-less fetch, not Beacon, for allowed observations during page hide", async () => {
-    const t = load(["notFound", "queue"], { url });
+    const t = load(["printTracking", "queue"], { url });
     try {
-      expect(t.api().reportNotFound()).toBe(true);
+      expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
       t.hide();
       await t.settle();
       expect(t.sendBeacon).not.toHaveBeenCalled();
@@ -230,7 +231,7 @@ describe("projected observation delivery permission", () => {
           credentials: "omit",
         }),
       );
-      expect((await t.records()).map(({ name }) => name)).toEqual(["#404"]);
+      expect((await t.records()).map(({ name }) => name)).toEqual(["#print"]);
     } finally {
       t.win.close();
     }

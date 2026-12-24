@@ -26,61 +26,8 @@ const settings = {
 };
 
 describe("tracker feature settings", () => {
-  it("validates exact outbound pairs without another plugin switch", () => {
-    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
-    const approved = [
-      "https://docs.example/guide",
-      "https://other.example/landing",
-    ];
-    const outbound = (...urlHookTargets: string[]) => ({
-      outbound: { urlHookTargets },
-    });
-    expect(acceptsPlugins(outbound(...approved))).toBe(true);
-    const enabled = { ...base, ...outbound(...approved) };
-    const common = {
-      siteId: "s",
-      sessionWindowMs: 1000,
-      euMode: false,
-      settings,
-      features: enabled,
-    };
-    expect(planTrackerBuild(common).features).not.toContain("outbound");
-    expect(
-      planTrackerBuild({ ...common, allowPageUrlHook: true }).features,
-    ).toContain("outbound");
-    expect(
-      planTrackerBuild({ ...common, allowPageUrlHook: true }).config
-        .outboundUrlHookTargets,
-    ).toEqual(approved);
-    expect(
-      planTrackerBuild(common).config.outboundUrlHookTargets,
-    ).toBeUndefined();
-    expect(
-      planTrackerBuild({ ...common, features: { ...base, ...outbound() } })
-        .features,
-    ).toContain("outbound");
-    for (const target of [
-      "https://docs.example",
-      "https://docs.example/guide?x=1",
-      "https://docs.example/guide#",
-      "https://user:private@docs.example/guide",
-      "https://docs.example/hidden/../guide",
-      "https://docs.example/%2Fhidden",
-      "https://docs.example//guide",
-      "https://DOCS.example/guide",
-    ]) {
-      expect(acceptsPlugins(outbound(target))).toBe(false);
-    }
-    expect(acceptsPlugins(outbound(approved[0]!, approved[0]!))).toBe(false);
-  });
-
-  it("leaves supplemental navigation and UI plugins off unless allowed by site projection rules", () => {
+  it("leaves component interactions off unless allowed by site projection rules", () => {
     const defaults = DEFAULT_TRACKER_FEATURE_SETTINGS;
-    const anchorNavigation = {
-      markers: [{ key: "public" }],
-      allowApp: true,
-      maxPerMinute: 10,
-    };
     const uiInteraction = {
       components: [
         {
@@ -92,24 +39,23 @@ describe("tracker feature settings", () => {
         },
       ],
     };
-    const saved = { ...defaults, anchorNavigation, uiInteraction };
-    expect(acceptsPlugins({ anchorNavigation, uiInteraction })).toBe(true);
+    const saved = { ...defaults, uiInteraction };
+    expect(acceptsPlugins({ uiInteraction })).toBe(true);
     expect(acceptsPlugins({ uiInteraction: { components: [] } })).toBe(false);
-    const plan = (features: typeof defaults, pathless404: boolean) =>
+    const plan = (features: typeof defaults, allowWithheldUrl: boolean) =>
       planTrackerBuild({
         siteId: "one",
         settings,
         features,
         euMode: false,
         sessionWindowMs: 1000,
-        pathless404,
+        allowWithheldUrl,
       });
-    for (const plugin of ["anchorNavigation", "uiInteraction"]) {
-      expect(plan(defaults, true).features).not.toContain(plugin);
-      expect(plan(saved, false).features).not.toContain(plugin);
-      expect(plan(saved, false).config).not.toHaveProperty(plugin);
-      expect(plan(saved, true).features).toContain(plugin);
-    }
+    const plugin = "uiInteraction";
+    expect(plan(defaults, true).features).not.toContain(plugin);
+    expect(plan(saved, false).features).not.toContain(plugin);
+    expect(plan(saved, false).config).not.toHaveProperty(plugin);
+    expect(plan(saved, true).features).toContain(plugin);
   });
 
   it("keeps all seven Stage 3 selections site-owned and prunes them under a private path policy", () => {
@@ -154,17 +100,17 @@ describe("tracker feature settings", () => {
     const enabled = planTrackerBuild({
       ...common,
       features,
-      pathless404: true,
+      allowWithheldUrl: true,
     });
     const blocked = planTrackerBuild({
       ...common,
       features,
-      pathless404: false,
+      allowWithheldUrl: false,
     });
     const neutral = planTrackerBuild({
       ...common,
       features: base,
-      pathless404: true,
+      allowWithheldUrl: true,
     });
     for (const f of Object.keys(combo)) {
       expect(enabled.features.filter((k) => k === f)).toHaveLength(1);
@@ -268,14 +214,14 @@ describe("tracker feature settings", () => {
           commerce,
         }),
       ).toBe(true);
-    const build = (pathless404: boolean) =>
+    const build = (allowWithheldUrl: boolean) =>
       planTrackerBuild({
         siteId: "one",
         euMode: false,
         sessionWindowMs: 1000,
         settings,
         features: { ...base, commerce, dataLayer: layer },
-        pathless404,
+        allowWithheldUrl,
       });
     for (const name of ["commerce", "dataLayer"]) {
       expect(build(false).features).not.toContain(name);
@@ -345,7 +291,7 @@ describe("tracker feature settings", () => {
     };
     expect(planTrackerBuild(input).config).not.toHaveProperty("webMcp");
     expect(
-      planTrackerBuild({ ...input, pathless404: true }).config.webMcp,
+      planTrackerBuild({ ...input, allowWithheldUrl: true }).config.webMcp,
     ).toEqual(cfg);
   });
   it("requires explicit HTML media keys, closed settings and compatible site policy", () => {
@@ -376,76 +322,20 @@ describe("tracker feature settings", () => {
     };
     expect(planTrackerBuild(input).config).not.toHaveProperty("htmlMedia");
     expect(
-      planTrackerBuild({ ...input, pathless404: true }).config.htmlMedia,
+      planTrackerBuild({ ...input, allowWithheldUrl: true }).config.htmlMedia,
     ).toEqual(htmlMedia);
   });
 
-  it("accepts only bounded reviewed download selectors", () => {
-    const features = DEFAULT_TRACKER_FEATURE_SETTINGS;
-    const fileDownloads = {
-      extensions: ["pdf"],
-      allowedPaths: ["/docs/guide.pdf"],
-      excludedPaths: ["/private/"],
-      fileKeys: ["guide"],
-    };
-    expect(acceptsPlugins({ fileDownloads })).toBe(true);
-    for (const bad of [
-      { ...fileDownloads, fileKeys: ["private@example.test"] },
-      { ...fileDownloads, allowedPaths: ["//elsewhere"] },
-      { ...fileDownloads, allowedPaths: ["/private?x"] },
-      { ...fileDownloads, extensions: ["pdf", "pdf"] },
-      {
-        ...fileDownloads,
-        fileKeys: Array.from({ length: 33 }, (_, i) => "key" + i),
-      },
-      { ...fileDownloads, extra: true },
-    ])
-      expect(acceptsPlugins({ fileDownloads: bad })).toBe(false);
-    const input = {
-      siteId: "test",
-      settings,
-      features: { ...features, fileDownloads },
-      euMode: false,
-      sessionWindowMs: 1000,
-    };
-    expect(planTrackerBuild(input).features).not.toContain("fileDownloads");
-    expect(
-      planTrackerBuild({ ...input, allowPathlessDownloads: true }),
-    ).toMatchObject({ config: { fileDownloads } });
-  });
-
-  it("validates only bounded exact local error routes", () => {
-    expect(
-      acceptsPlugins({
-        notFound: { configuredPaths: ["/404", "/docs/not-found"] },
-      }),
-    ).toBe(true);
-    for (const notFound of [
-      { configuredPaths: ["//elsewhere.test/404"] },
-      { configuredPaths: ["/404?person=name"] },
-      { configuredPaths: ["/404#private"] },
-      { configuredPaths: ["/docs/../404"] },
-      { configuredPaths: ["/%2Fprivate"] },
-      { configuredPaths: ["/404", "/404"] },
-      { configuredPaths: Array.from({ length: 33 }, (_, i) => "/route-" + i) },
-      { configuredPaths: ["/" + "a".repeat(512)] },
-      { configuredPaths: [], script: "not-allowed" },
-      { configuredPaths: "not-an-array" },
-    ]) {
-      expect(acceptsPlugins({ notFound })).toBe(false);
-    }
-  });
-
-  it("only ships safe 404 paths and keeps plugins that were not sent", () => {
+  it("keeps plugins that were not sent", () => {
     const save = (site: SiteTrackingConfig | null, selection: object) =>
       previewSiteTrackingConfig("one", site, {
         siteDomain: "one.example",
         settings: { plugins: pluginPatch(selection) },
       });
-    const existing = save(null, { notFound: { configuredPaths: ["/404"] } });
+    const existing = save(null, { notFound: { paths: ["/404"] } });
     const edited = save(existing, { click: false });
     expect(activePlugins(edited.plugins)).toMatchObject({
-      notFound: { configuredPaths: ["/404"] },
+      notFound: { paths: ["/404"] },
       click: false,
       form: true,
     });
@@ -453,27 +343,101 @@ describe("tracker feature settings", () => {
       ...existing.plugins.notFound,
       enabled: false,
     });
-    const planInput = {
+  });
+
+  it.each([
+    ["outbound", { recordText: true }, [{ recordText: 1 }, {}]],
+    [
+      "internalLinks",
+      {
+        hosts: ["shop.example.com", "localhost"],
+        excludePaths: ["/admin/", "/a"],
+        recordText: false,
+      },
+      [
+        { hosts: ["https://a.example"] },
+        { hosts: ["a.example", "a.example"] },
+        { excludePaths: ["admin"] },
+        { excludePaths: ["//elsewhere"] },
+        { excludePaths: ["/a?x=1"] },
+        { excludePaths: Array.from({ length: 33 }, (_, i) => "/" + i) },
+      ],
+    ],
+    [
+      "fileDownloads",
+      { extensions: ["pdf", "7z"], excludePaths: [] },
+      [{ extensions: [".pdf"] }, { extensions: ["PDF"] }, { extra: true }],
+    ],
+    ["contactLinks", { channels: [] }, [{ channels: ["fax"] }]],
+    ["shareTracking", { channels: ["x"] }, [{ channels: ["x", "x"] }]],
+    ["anchorNavigation", { recordText: false }, [{ markers: [] }]],
+    [
+      "elementClick",
+      { selectors: [".card", "#a", "[data-plan]", "main"], recordText: true },
+      [
+        { selectors: ["a b"] },
+        { selectors: [":has(input)"] },
+        { selectors: ["*"] },
+      ],
+    ],
+    [
+      "elementImpression",
+      { selectors: [], threshold: 1, minVisibleMs: 100 },
+      [{ threshold: 0 }, { threshold: 50.5 }, { minVisibleMs: 99 }],
+    ],
+    [
+      "engagement",
+      { idleTimeoutMs: 5000, minSegmentMs: 100 },
+      [{ idleTimeoutMs: 4999 }, { minSegmentMs: 30001 }],
+    ],
+    [
+      "notFound",
+      { paths: ["/404", "/en/404/"] },
+      [
+        { paths: ["/404#a"] },
+        { paths: "/404" },
+        { paths: ["/" + "a".repeat(500)] },
+      ],
+    ],
+  ])("checks the settings of %s", (plugin, config, invalid) => {
+    expect(acceptsPlugins({ [plugin]: config })).toBe(true);
+    for (const part of invalid)
+      expect(
+        acceptsPlugins({ [plugin]: { ...config, ...part } }),
+        JSON.stringify(part),
+      ).toBe(Object.keys(part).length === 0);
+    const plan = planTrackerBuild({
       siteId: "one",
       settings,
+      features: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, [plugin]: config },
       euMode: false,
-      sessionWindowMs: 1_000,
-    };
+      sessionWindowMs: 1000,
+    });
+    // No blocking rule keeps it out of the script.
+    expect(plan.features).toContain(plugin);
+    expect(plan.config).toMatchObject({ [plugin]: config });
+  });
+
+  it("tells internal links what a download is while that plugin is off", () => {
+    const plan = (features: object) =>
+      planTrackerBuild({
+        siteId: "one",
+        settings,
+        features: activePlugins(pluginSettings(features)),
+        euMode: false,
+        sessionWindowMs: 1000,
+      }).config.internalLinks?.files;
+    const internalLinks = { hosts: [], excludePaths: [], recordText: true };
+    expect(plan({ internalLinks })).toContain("pdf");
     expect(
-      planTrackerBuild({
-        ...planInput,
-        features: activePlugins(existing.plugins),
+      plan({
+        internalLinks,
+        fileDownloads: { extensions: ["pdf"], excludePaths: [] },
       }),
-    ).toEqual(
-      planTrackerBuild({
-        ...planInput,
-        features: DEFAULT_TRACKER_FEATURE_SETTINGS,
-      }),
-    );
+    ).toBeUndefined();
   });
 
   it("names exactly the plugins that blocking rules keep out of the script", () => {
-    const markers = [{ key: "cta" }];
     const rules = [{ key: "signup" }];
     const media = {
       mediaKeys: ["intro"],
@@ -484,12 +448,7 @@ describe("tracker feature settings", () => {
     // Planning only looks at whether each plugin is configured.
     const features = {
       ...Object.fromEntries(TRACKER_FEATURES.map((name) => [name, {}])),
-      outbound: { urlHookTargets: [] },
       vitals: { sampleRate: 100 },
-      fileDownloads: {},
-      notFound: { configuredPaths: [] },
-      elementClick: { markers },
-      elementImpression: { markers },
       formInteraction: { rules },
       formField: { rules },
       clipboard: { rules },
@@ -498,28 +457,21 @@ describe("tracker feature settings", () => {
       youtube: media,
       vimeo: media,
     } as unknown as typeof DEFAULT_TRACKER_FEATURE_SETTINGS;
-    const plan = (pathless404: boolean) =>
+    const plan = (allowWithheldUrl: boolean) =>
       planTrackerBuild({
         siteId: "one",
         settings: DEFAULT_SITE_SCRIPT_SETTINGS,
         euMode: false,
         sessionWindowMs: 1_000,
         features,
-        pathless404,
-        allowPathlessDownloads: pathless404,
+        allowWithheldUrl,
       }).features;
     const shipped = plan(false);
     const paused = plan(true).filter((name) => !shipped.includes(name));
-    expect(paused).toHaveLength(24);
+    expect(paused).toHaveLength(15);
     expect(
-      TRACKER_FEATURES.filter((name) => pausedByBlockingRules(name, features)),
+      TRACKER_FEATURES.filter((name) => pausedByBlockingRules(name)),
     ).toEqual(TRACKER_FEATURES.filter((name) => paused.includes(name)));
-    expect(
-      pausedByBlockingRules("notFound", {
-        ...features,
-        notFound: { configuredPaths: ["/404"] },
-      }),
-    ).toBe(false);
   });
 
   it("plans the delivered feature list and runtime config", () => {
@@ -555,7 +507,7 @@ describe("tracker feature settings", () => {
       features: {
         ...DEFAULT_TRACKER_FEATURE_SETTINGS,
         vitals: false,
-        outbound: { urlHookTargets: [] },
+        outbound: { recordText: true },
       },
       euMode: true,
       sessionWindowMs: 1000,

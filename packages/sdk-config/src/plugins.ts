@@ -45,25 +45,6 @@ export const TRACKER_FEATURES = [
 
 export type TrackerFeature = (typeof TRACKER_FEATURES)[number];
 
-/** Extra compiled target variants only for URL projections with site allowlists. */
-export const URL_TARGET_CONSUMERS = [
-  "internalLinks",
-  "fileDownloads",
-  "outbound",
-] as const;
-
-// Strict outbound tracking is an opt-in variant of the existing feature. Its
-// extra shared scopes must not be shipped with legacy "outbound".
-export const OUTBOUND_URL_HOOK_DEPENDENCIES = [
-  "observation",
-  "linkActivation",
-] as const;
-
-export const urlTargetConsumer = (
-  name: string,
-): name is (typeof URL_TARGET_CONSUMERS)[number] =>
-  (URL_TARGET_CONSUMERS as readonly string[]).includes(name);
-
 /**
  * Internal shared modules. They are delivered only when at least one selected
  * feature depends on them, and never selected directly.
@@ -75,6 +56,9 @@ export const TRACKER_SHARED = [
   "listen",
   "privacy",
   "observation",
+  "record",
+  "elements",
+  "messengerLinks",
   "linkActivation",
   "activityObservation",
   "mapFields",
@@ -96,9 +80,12 @@ export const TRACKER_MODULES = [
 
 export type TrackerModule = (typeof TRACKER_MODULES)[number];
 
-export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
-  Record<TrackerFeature, readonly (TrackerFeature | TrackerShared)[]>
+export const TRACKER_DEPENDENCIES: Readonly<
+  Record<TrackerFeature, readonly TrackerShared[]> &
+    Partial<Record<TrackerShared, readonly TrackerShared[]>>
 > = {
+  elements: ["privacy"],
+  linkActivation: ["listen", "privacy", "record", "elements"],
   cmp: [],
   visitor: [],
   hints: [],
@@ -108,33 +95,33 @@ export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
   vitals: ["hide"],
   click: ["delegate", "listen"],
   form: ["delegate", "listen"],
-  outbound: ["listen"],
+  outbound: ["linkActivation"],
   debug: [],
   deferred: [],
   queue: ["hide"],
-  notFound: ["observation"],
-  internalLinks: ["listen", "observation", "linkActivation"],
-  contactLinks: ["listen", "observation", "linkActivation"],
-  shareTracking: ["listen", "observation", "linkActivation"],
+  notFound: ["hide", "privacy", "record"],
+  internalLinks: ["linkActivation"],
+  contactLinks: ["linkActivation", "messengerLinks"],
+  shareTracking: ["linkActivation", "messengerLinks"],
   fileSelection: ["listen", "observation"],
-  fileDownloads: ["listen", "observation", "linkActivation"],
+  fileDownloads: ["linkActivation"],
   commerce: ["observation"],
   dataLayer: ["observation", "mapFields"],
   customDom: ["observation", "mapFields"],
   pwa: ["listen", "observation"],
   printTracking: ["listen", "observation", "activityObservation"],
   networkConnectivity: ["listen", "observation", "activityObservation"],
-  engagement: ["hide", "listen", "observation"],
+  engagement: ["hide", "listen", "record"],
   webMcp: ["observation"],
-  anchorNavigation: ["elementMarkers", "listen", "observation"],
+  anchorNavigation: ["linkActivation"],
   uiInteraction: ["elementMarkers", "observation"],
-  elementClick: ["listen", "observation", "elementMarkers"],
-  elementImpression: ["observation", "elementMarkers"],
+  elementClick: ["listen", "record", "elements"],
+  elementImpression: ["listen", "record", "elements"],
   formInteraction: ["listen", "observation", "formCopyBinding"],
   formField: ["listen", "observation", "formCopyBinding"],
   clipboard: ["listen", "observation", "formCopyBinding"],
   htmlMedia: ["observation"],
-  siteSearch: ["hide", "listen", "privacy"],
+  siteSearch: ["hide", "listen", "privacy", "record"],
   youtube: ["observation", "remoteMedia"],
   vimeo: ["observation", "remoteMedia"],
 };

@@ -6,11 +6,7 @@ import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import { BASE_CONFIG, defaultConfig } from "./harness";
 const optional = ["anchorNavigation", "uiInteraction", "engagement"] as const;
 const fixtures: Partial<RuntimeConfig> = {
-  anchorNavigation: {
-    markers: [{ key: "approved_anchor" }],
-    allowApp: true,
-    maxPerMinute: 4,
-  },
+  anchorNavigation: { recordText: true },
   uiInteraction: {
     components: [
       {
@@ -22,13 +18,7 @@ const fixtures: Partial<RuntimeConfig> = {
       },
     ],
   },
-  engagement: {
-    idleTimeoutMs: 30000,
-    initialActivity: "require_activity",
-    signals: ["keyboard"],
-    maxSegmentsPerView: 4,
-    minSegmentMs: 1000,
-  },
+  engagement: { idleTimeoutMs: 30000, minSegmentMs: 1000 },
 };
 describe("three supplemental static slices", () => {
   it("omits every optional fragment and config from representative all-off scripts", () => {
@@ -47,7 +37,7 @@ describe("three supplemental static slices", () => {
       const mods = trackerModules(features);
       for (const plugin of optional) expect(mods).not.toContain(plugin);
       expect(a).not.toMatch(
-        /approved_(anchor|component)|#anchor_navigation|#ui_interaction|#engagement|beginUiInteraction|reportAnchorNavigation/,
+        /approved_component|#anchor_navigation|#ui_interaction|#engagement|beginUiInteraction/,
       );
     }
   });
@@ -59,7 +49,7 @@ describe("three supplemental static slices", () => {
         ...fixtures,
       });
       const keys = [
-        "approved_anchor",
+        "#anchor_navigation",
         "approved_component",
         "#engagement",
       ] as const;

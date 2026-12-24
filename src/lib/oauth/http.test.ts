@@ -1026,7 +1026,7 @@ for (const method of ["none", "client_secret_post"]) {
         });
         expect(registered.subject).toEqual(subject);
         for (const [name, registryId, schemaVersion] of [
-          ["#404", -102, 1],
+          ["#404", -102, 2],
           ["#site_search", -115, 2],
           ["#print", -125, 1],
         ] as const) {

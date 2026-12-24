@@ -21,11 +21,8 @@ export type ObservePlayer = (
   key: string,
 ) => MediaObserver | undefined;
 
-import type {
-  AnchorAction,
-  UiAction,
-  UiState,
-} from "@insightflare/sdk-core/anchor-ui";
+import type { UiAction, UiState } from "@insightflare/sdk-core/anchor-ui";
+import type { ShareResult } from "@insightflare/sdk-core/link-events";
 export type {
   HookContext,
   HookEventRecord,
@@ -79,14 +76,14 @@ export interface InsightFlareClient {
   reset(): void;
   setGlobalProperties(properties: Record<string, unknown>): void;
   clearGlobalProperties(): void;
-  /** Reports a not-found view. A local-only key can distinguish views at the same URL. */
-  reportNotFound?(viewKey?: string): boolean;
-  /** Records intent for a configured stable file key, never a completed transfer. */
-  reportFileDownload?(fileKey: string): boolean;
+  /** Reports that the page the visitor wanted does not exist. Pass its path if
+   * the address has changed since, for example after a redirect. Counts once per
+   * page view. */
+  reportNotFound?(path?: string): boolean;
+  /** Reports a download that a script starts, by a name you choose. */
+  reportFileDownload?(name: string): boolean;
   /** Records intent from a trusted drop on a marked, opted-in target, never an upload. */
   reportFileDrop?(target: Element, event: DragEvent): boolean;
-  /** Call only after an approved same-page navigation actually occurred. */
-  reportAnchorNavigation?(anchorKey: string, action: AnchorAction): boolean;
   /** Snapshot the prior state at the user action; complete only on a real state change. */
   beginUiInteraction?(
     componentKey: string,
@@ -121,10 +118,8 @@ export interface InsightFlareClient {
           "validation" | "permission" | "timeout" | "execution" | "unknown",
       ) => boolean)
     | undefined;
-  beginShare?(
-    channel: string,
-    contentKey?: string,
-  ): ((outcome: "completed" | "failed" | "cancelled") => boolean) | undefined;
+  /** Reports that the visitor wants to share the page, then how it ended. */
+  beginShare?(channel: string): ((result: ShareResult) => boolean) | undefined;
   setAnalyticsConsent?(
     category: string,
     state: "unknown" | "granted" | "denied",

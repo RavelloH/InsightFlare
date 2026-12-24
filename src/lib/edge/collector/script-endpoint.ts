@@ -6,7 +6,7 @@ import {
 import { activePlugins } from "@insightflare/sdk-config/plugin-settings";
 import { planTrackerBuild } from "@insightflare/sdk-config/settings";
 
-import { matchBlockingRules, parseBlockingRules } from "@/lib/blocking";
+import { parseBlockingRules } from "@/lib/blocking";
 import {
   normalizeSiteSettingsKey,
   readSiteTrackingConfig,
@@ -184,60 +184,20 @@ export async function handleTrackerScriptRequest(
   const sessionWindowMs =
     Math.max(1, Math.floor(sessionWindowMinutes)) * 60 * 1000;
   let script: string;
-  const notFound = trackerFeatures.notFound;
-  let allowed404Paths: string[] | undefined;
   const rule = parseBlockingRules(settings);
   // A URL rewrite can hide a pathname, query or prior page/referrer from a
   // blocking rule just as a pathless observation can. Reuse that check.
   const allowsWithheldUrl = allowsPathless404(rule);
   const allowPageUrlHook =
     settings.pageUrlHookEnabled === true && allowsWithheldUrl;
-  let pathless404 = false;
-  if (
-    notFound ||
-    trackerFeatures.commerce ||
-    trackerFeatures.customDom ||
-    trackerFeatures.dataLayer ||
-    trackerFeatures.webMcp ||
-    trackerFeatures.pwa ||
-    trackerFeatures.printTracking ||
-    trackerFeatures.networkConnectivity ||
-    trackerFeatures.anchorNavigation ||
-    trackerFeatures.uiInteraction ||
-    trackerFeatures.engagement ||
-    trackerFeatures.elementClick ||
-    trackerFeatures.elementImpression ||
-    trackerFeatures.internalLinks ||
-    trackerFeatures.contactLinks ||
-    trackerFeatures.shareTracking ||
-    trackerFeatures.fileSelection ||
-    trackerFeatures.fileDownloads ||
-    trackerFeatures.formInteraction ||
-    trackerFeatures.clipboard ||
-    trackerFeatures.htmlMedia ||
-    trackerFeatures.formField ||
-    trackerFeatures.youtube ||
-    trackerFeatures.vimeo
-  ) {
-    pathless404 = allowsWithheldUrl;
-    if (rule.ok && notFound) {
-      allowed404Paths = notFound.configuredPaths.filter(
-        (pathname) =>
-          matchBlockingRules(rule, { pathname }).fields.paths.decision ===
-          "allow",
-      );
-    }
-  }
   const plan = planTrackerBuild({
     siteId,
     settings,
     features: trackerFeatures,
     euMode,
     sessionWindowMs,
-    ...(allowed404Paths ? { allowed404Paths } : {}),
-    pathless404,
+    allowWithheldUrl: allowsWithheldUrl,
     allowPageUrlHook,
-    allowPathlessDownloads: !!trackerFeatures.fileDownloads && pathless404,
   });
   try {
     script = assembleTracker(TRACKER_FRAGMENTS, plan.features, plan.config);

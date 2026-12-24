@@ -4,25 +4,38 @@
 // its settings. Stored values are brought up to date when they are read and
 // written back in full with the next save. None of this reaches the browser:
 // it only ever receives the outcome of activePlugins().
-import type { LinkPlugin } from "@insightflare/sdk-core/link-observations";
-
-import { validAnchor, validUi } from "./anchor-ui";
+import { validUi } from "./anchor-ui";
 import { validCommerce } from "./commerce-bridge";
 import { validCustomDom } from "./custom-dom";
 import { validDataLayer } from "./data-layer";
-import {
-  isElementClickConfig,
-  isElementImpressionConfig,
-} from "./element-observations";
-import { DEFAULT_ENGAGEMENT, validEngagementConfig } from "./engagement";
-import { DEFAULT_FILE_DOWNLOADS, isFileDownloadConfig } from "./file-download";
 import { isFileSelectionSetting } from "./file-selection";
 import type { FormCopyFeature } from "./form-copy-settings";
 import { validFormCopyConfig } from "./form-copy-settings";
-import { defaultLinkSettings, validLinkSettings } from "./link-observations";
+import {
+  DEFAULT_ANCHOR,
+  DEFAULT_CONTACT_LINKS,
+  DEFAULT_FILE_DOWNLOADS,
+  DEFAULT_INTERNAL_LINKS,
+  DEFAULT_OUTBOUND,
+  DEFAULT_SHARE_TRACKING,
+  isContactLinksConfig,
+  isFileDownloadConfig,
+  isInternalLinksConfig,
+  isShareTrackingConfig,
+  isTextConfig,
+} from "./link-plugins";
 import type { HtmlMediaConfig } from "./media";
 import { isHtmlMediaConfig, isRemoteMediaConfig } from "./media";
-import { validOutboundUrlTargets } from "./outbound-url-hook";
+import {
+  DEFAULT_ELEMENT_CLICK,
+  DEFAULT_ELEMENT_IMPRESSION,
+  DEFAULT_ENGAGEMENT,
+  DEFAULT_NOT_FOUND,
+  isElementClickConfig,
+  isElementImpressionConfig,
+  isEngagementConfig,
+  isNotFoundConfig,
+} from "./page-plugins";
 import type { TrackerFeature } from "./plugins";
 import { TRACKER_FEATURES } from "./plugins";
 import {
@@ -32,12 +45,7 @@ import {
   validPrintConfig,
 } from "./print-network";
 import type { TrackerFeatureSettings } from "./settings";
-import {
-  DEFAULT_CMP,
-  DEFAULT_DEFERRED,
-  DEFAULT_QUEUE,
-  TRACKER_404_WITHHELD_PATH,
-} from "./settings";
+import { DEFAULT_CMP, DEFAULT_DEFERRED, DEFAULT_QUEUE } from "./settings";
 import { DEFAULT_SITE_SEARCH, isSiteSearchConfig } from "./site-search";
 import { isWebMcpConfig } from "./webmcp";
 
@@ -77,6 +85,12 @@ export interface PluginDefinition<Config = unknown> {
  * settings do not say what the current ones should be. */
 const startOver = (): RecordValue => ({});
 
+/** The second version of a plugin, which works without any setup. */
+const automatic = <Config>(
+  config: Config,
+  valid: (value: unknown) => boolean,
+) => ({ version: 2, config, valid, migrations: [startOver] });
+
 const isRecord = (value: unknown): value is RecordValue =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
@@ -104,25 +118,6 @@ function validCmp(value: unknown) {
   );
 }
 
-function validNotFound(value: unknown) {
-  if (!hasOnly(value, ["configuredPaths"])) return false;
-  const paths = (value as RecordValue).configuredPaths;
-  return (
-    Array.isArray(paths) &&
-    paths.length <= 32 &&
-    new Set(paths).size === paths.length &&
-    paths.every(
-      (path) =>
-        typeof path === "string" &&
-        path.length <= 512 &&
-        /^\/(?:[A-Za-z0-9._~:-]+\/)*[A-Za-z0-9._~:-]*$/u.test(path) &&
-        path === path.trim() &&
-        !path.split("/").some((part) => part === "." || part === "..") &&
-        path !== TRACKER_404_WITHHELD_PATH,
-    )
-  );
-}
-
 function validDeferred(value: unknown) {
   const deferred = value as RecordValue;
   return (
@@ -142,12 +137,6 @@ function validQueue(value: unknown) {
     integer(queue.max, queue.batch as number, 1000)
   );
 }
-
-const links = <K extends LinkPlugin>(feature: K) => ({
-  version: 1,
-  config: defaultLinkSettings(feature) as PluginConfig<K>,
-  valid: (value: unknown) => validLinkSettings(feature, value),
-});
 
 const forms = (feature: FormCopyFeature) => ({
   version: 1,
@@ -191,29 +180,15 @@ const DEFINITIONS: {
   },
   click: { version: 1, selected: true },
   form: { version: 1, selected: true },
-  outbound: {
-    version: 1,
-    config: { urlHookTargets: [] },
-    valid: (value) =>
-      hasOnly(value, ["urlHookTargets"]) &&
-      validOutboundUrlTargets((value as RecordValue).urlHookTargets),
-  },
+  outbound: automatic(DEFAULT_OUTBOUND, isTextConfig),
   debug: { version: 1 },
   deferred: { version: 1, config: DEFAULT_DEFERRED, valid: validDeferred },
   queue: { version: 1, config: DEFAULT_QUEUE, valid: validQueue },
-  notFound: {
-    version: 1,
-    config: { configuredPaths: [] },
-    valid: validNotFound,
-  },
-  internalLinks: links("internalLinks"),
-  contactLinks: links("contactLinks"),
-  shareTracking: links("shareTracking"),
-  fileDownloads: {
-    version: 1,
-    config: DEFAULT_FILE_DOWNLOADS,
-    valid: isFileDownloadConfig,
-  },
+  notFound: automatic(DEFAULT_NOT_FOUND, isNotFoundConfig),
+  internalLinks: automatic(DEFAULT_INTERNAL_LINKS, isInternalLinksConfig),
+  contactLinks: automatic(DEFAULT_CONTACT_LINKS, isContactLinksConfig),
+  shareTracking: automatic(DEFAULT_SHARE_TRACKING, isShareTrackingConfig),
+  fileDownloads: automatic(DEFAULT_FILE_DOWNLOADS, isFileDownloadConfig),
   commerce: {
     version: 1,
     config: {
@@ -296,15 +271,7 @@ const DEFINITIONS: {
     config: DEFAULT_NETWORK,
     valid: validNetworkConfig,
   },
-  anchorNavigation: {
-    version: 1,
-    config: {
-      markers: [{ key: "configuration" }],
-      allowApp: false,
-      maxPerMinute: 20,
-    },
-    valid: validAnchor,
-  },
+  anchorNavigation: automatic(DEFAULT_ANCHOR, isTextConfig),
   uiInteraction: {
     version: 1,
     config: {
@@ -320,36 +287,17 @@ const DEFINITIONS: {
     },
     valid: validUi,
   },
-  engagement: {
-    version: 1,
-    config: DEFAULT_ENGAGEMENT,
-    valid: validEngagementConfig,
-  },
-  elementClick: {
-    version: 1,
-    config: { markers: [] },
-    valid: isElementClickConfig,
-  },
-  elementImpression: {
-    version: 1,
-    config: {
-      markers: [],
-      threshold: 50,
-      minVisibleMs: 1000,
-      maxObserved: 100,
-    },
-    valid: isElementImpressionConfig,
-  },
+  engagement: automatic(DEFAULT_ENGAGEMENT, isEngagementConfig),
+  elementClick: automatic(DEFAULT_ELEMENT_CLICK, isElementClickConfig),
+  elementImpression: automatic(
+    DEFAULT_ELEMENT_IMPRESSION,
+    isElementImpressionConfig,
+  ),
   formInteraction: forms("formInteraction"),
   clipboard: forms("clipboard"),
   formField: forms("formField"),
   htmlMedia: media(["audio", "video"], isHtmlMediaConfig),
-  siteSearch: {
-    version: 2,
-    config: DEFAULT_SITE_SEARCH,
-    valid: isSiteSearchConfig,
-    migrations: [startOver],
-  },
+  siteSearch: automatic(DEFAULT_SITE_SEARCH, isSiteSearchConfig),
   cmp: { version: 1, config: DEFAULT_CMP, valid: validCmp },
   youtube: media(["video"], isRemoteMediaConfig),
   vimeo: media(["video"], isRemoteMediaConfig),
@@ -454,14 +402,6 @@ export function activePlugins(plugins: PluginSettings): TrackerFeatureSettings {
   ) as unknown as TrackerFeatureSettings;
 }
 
-/** Outbound URLs the collector may accept, also while the plugin is off. Null
- * when the stored list cannot be read, so nothing is accepted by mistake. */
-export function outboundUrlTargets(plugins: PluginSettings): string[] | null {
-  return pluginIssue("outbound", plugins.outbound)
-    ? null
-    : plugins.outbound.config.urlHookTargets;
-}
-
 /** The selection of a new site. */
 export const DEFAULT_TRACKER_FEATURE_SETTINGS: TrackerFeatureSettings =
   activePlugins(readPlugins({}));
@@ -542,12 +482,7 @@ export function readUnversionedPlugins(stored: {
   const source = isRecord(stored.trackerFeatures) ? stored.trackerFeatures : {};
   const plugins: Record<string, Partial<PluginSetting>> = {
     debug: { enabled: true },
-    outbound: {
-      enabled: stored.outbound,
-      ...(Object.hasOwn(source, "outboundUrlHookTargets")
-        ? { config: { urlHookTargets: source.outboundUrlHookTargets } }
-        : {}),
-    },
+    outbound: { enabled: stored.outbound },
     vitals:
       stored.sampleRate > 0
         ? { enabled: true, config: { sampleRate: stored.sampleRate } }

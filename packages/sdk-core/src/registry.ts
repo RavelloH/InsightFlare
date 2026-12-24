@@ -19,20 +19,9 @@ import { anchorUiDefinitions } from "./anchor-ui";
  * ordinary meaning; they are never converted into system facts.
  */
 import { isRevenueCurrency } from "./currencies";
-import { elementDefinitions } from "./element-observations";
-import {
-  ENGAGEMENT_EVENT_ID,
-  ENGAGEMENT_EVENT_NAME,
-  engagementProperties,
-} from "./engagement";
-import {
-  FILE_DOWNLOAD_ID,
-  FILE_DOWNLOAD_NAME,
-  fileDownloadProperties,
-} from "./file-download";
 import { FILE_SELECTION_EVENT } from "./file-selection";
 import { FORM_COPY_EVENTS } from "./form-copy-observations";
-import { LINK_EVENTS } from "./link-observations";
+import { linkDefinitions } from "./link-events";
 import type { MediaEventName } from "./media";
 import {
   MEDIA_EVENT_IDS,
@@ -40,6 +29,7 @@ import {
   mediaProperties,
   REMOTE_MEDIA,
 } from "./media";
+import { pageDefinitions } from "./page-events";
 import { printNetworkDefinitions } from "./print-network";
 import type { FieldPrivacy } from "./privacy";
 import { cleanField } from "./privacy";
@@ -132,70 +122,6 @@ function minorAmount(
   );
 }
 
-export const NOT_FOUND_EVENT_NAME = "#404";
-export const NOT_FOUND_EVENT_ID = -102;
-
-/** Canonical, absolute local path without query, fragment or encoded data. */
-export function isObservationPath(path: unknown): path is string {
-  return (
-    typeof path === "string" &&
-    path.length <= 512 &&
-    path === path.trim() &&
-    /^\/(?:[A-Za-z0-9._~:-]+\/)*[A-Za-z0-9._~:-]*$/u.test(path) &&
-    !path.split("/").some((part) => part === "." || part === "..")
-  );
-}
-
-function notFoundProperties(properties: Record<string, unknown>): boolean {
-  const { status, detection, requestedPath } = properties;
-  if (
-    !Object.keys(properties).every(
-      (key) =>
-        key === "status" || key === "detection" || key === "requestedPath",
-    )
-  )
-    return false;
-  return (
-    Object.prototype.hasOwnProperty.call(properties, "status") &&
-    status === 404 &&
-    Object.prototype.hasOwnProperty.call(properties, "detection") &&
-    (detection === "http_status" ||
-      detection === "router" ||
-      detection === "marker" ||
-      detection === "configured_path") &&
-    (!Object.prototype.hasOwnProperty.call(properties, "requestedPath") ||
-      ((detection === "router" || detection === "marker") &&
-        isObservationPath(requestedPath) &&
-        requestedPath.length <= 500))
-  );
-}
-
-export const OUTBOUND_EVENT_NAME = "#outbound_click";
-export const OUTBOUND_EVENT_ID = -100;
-
-function outboundProperties(properties: Record<string, unknown>): boolean {
-  const { url, domain } = properties;
-  if (
-    typeof url !== "string" ||
-    typeof domain !== "string" ||
-    url.trim() !== url ||
-    url.length > 2048 ||
-    domain.length > 253
-  )
-    return false;
-  try {
-    const parsed = new URL(url);
-    return (
-      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-      !parsed.username &&
-      !parsed.password &&
-      parsed.hostname === domain
-    );
-  } catch {
-    return false;
-  }
-}
-
 const MEDIA_EVENTS = (Object.keys(MEDIA_EVENT_IDS) as MediaEventName[]).map(
   (name) =>
     ({
@@ -215,22 +141,8 @@ export const SYSTEM_EVENTS = [
   ...MEDIA_EVENTS,
   ...pwaDefinitions,
   ...printNetworkDefinitions,
-  {
-    name: ENGAGEMENT_EVENT_NAME,
-    browserProducers: ["engagement"],
-    id: ENGAGEMENT_EVENT_ID,
-    kind: "observation",
-    allowedSources: ["browser"],
-    schemaVersion: 1,
-    fields: {
-      activeMs: "fact",
-      visibleMs: "fact",
-      idleMs: "fact",
-      endReason: "fact",
-      method: "fact",
-    },
-    validate: engagementProperties,
-  },
+  ...pageDefinitions,
+  ...linkDefinitions,
   {
     name: WEBMCP_EVENT_NAME,
     browserProducers: ["webMcp"],
@@ -258,52 +170,6 @@ export const SYSTEM_EVENTS = [
     automatic: true,
     validate: siteSearchProperties,
   },
-  {
-    name: OUTBOUND_EVENT_NAME,
-    browserProducers: ["outbound"],
-    id: OUTBOUND_EVENT_ID,
-    kind: "observation",
-    allowedSources: ["browser", "server"],
-    schemaVersion: 1,
-    fields: {
-      url: "url",
-      domain: "url",
-    },
-    validate: outboundProperties,
-  },
-  {
-    name: FILE_DOWNLOAD_NAME,
-    browserProducers: ["fileDownloads"],
-    id: FILE_DOWNLOAD_ID,
-    kind: "observation",
-    allowedSources: ["browser"],
-    schemaVersion: 1,
-    fields: {
-      host: "url",
-      path: "url",
-      extension: "fact",
-      fileKey: "identifier",
-      method: "fact",
-      external: "fact",
-    },
-    validate: fileDownloadProperties,
-  },
-  {
-    name: NOT_FOUND_EVENT_NAME,
-    browserProducers: ["notFound"],
-    id: NOT_FOUND_EVENT_ID,
-    kind: "observation",
-    allowedSources: ["browser"],
-    schemaVersion: 1,
-    fields: {
-      status: "fact",
-      detection: "fact",
-      requestedPath: "url",
-    },
-    validate: notFoundProperties,
-  },
-  ...elementDefinitions,
-  ...LINK_EVENTS,
   ...anchorUiDefinitions,
   ...FORM_COPY_EVENTS,
   FILE_SELECTION_EVENT,

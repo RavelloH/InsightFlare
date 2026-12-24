@@ -1,8 +1,6 @@
 import type { UiAction, UiType } from "@insightflare/sdk-core/anchor-ui";
 import {
   actions,
-  ANCHOR_NAVIGATION,
-  anchorProps,
   key,
   only,
   own,
@@ -10,15 +8,6 @@ import {
   UI_INTERACTION,
   uiProps,
 } from "@insightflare/sdk-core/anchor-ui";
-
-import type { ElementMarker } from "./element-observations";
-import { isElementClickConfig } from "./element-observations";
-
-export interface AnchorConfig {
-  markers: ElementMarker[];
-  allowApp: boolean;
-  maxPerMinute: number;
-}
 
 export interface UiConfig {
   components: {
@@ -35,21 +24,6 @@ const obj = (v: unknown): v is Record<string, unknown> =>
 
 const rate = (v: unknown) =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 1 && v <= 60;
-
-export function validAnchor(v: unknown): v is AnchorConfig {
-  return (
-    obj(v) &&
-    only(v, ["markers", "allowApp", "maxPerMinute"]) &&
-    typeof v.allowApp === "boolean" &&
-    rate(v.maxPerMinute) &&
-    Array.isArray(v.markers) &&
-    v.markers.length > 0 &&
-    v.markers.every(
-      (m) => obj(m) && only(m, ["key", "selector"]) && key(m.key),
-    ) &&
-    isElementClickConfig({ markers: v.markers })
-  );
-}
 
 export function validUi(v: unknown): v is UiConfig {
   if (
@@ -87,21 +61,14 @@ export function validUi(v: unknown): v is UiConfig {
   return true;
 }
 
-export function permitsAnchorUi(
-  name: string,
-  p: unknown,
-  anchor?: AnchorConfig | false,
-  ui?: UiConfig | false,
-) {
-  if (!obj(p)) return false;
-  if (name === ANCHOR_NAVIGATION)
-    return (
-      !!anchor &&
-      anchorProps(p) &&
-      anchor.markers.some((m) => m.key === p.anchorKey) &&
-      (p.method !== "app" || anchor.allowApp)
-    );
-  if (name !== UI_INTERACTION || !ui || !uiProps(p) || p.method !== "app")
+export function permitsUi(name: string, p: unknown, ui?: UiConfig | false) {
+  if (
+    !obj(p) ||
+    name !== UI_INTERACTION ||
+    !ui ||
+    !uiProps(p) ||
+    p.method !== "app"
+  )
     return false;
   const c = ui.components.find((c) => c.key === p.componentKey);
   return (

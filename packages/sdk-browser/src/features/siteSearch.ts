@@ -8,25 +8,15 @@ import {
   normalizeQuery,
 } from "@insightflare/sdk-core/privacy";
 import type { SiteSearchMethod } from "@insightflare/sdk-core/site-search";
-import {
-  allowed,
-  api,
-  capture,
-  identityOf,
-  off,
-  S,
-  settle,
-  syncMode,
-  type Visit,
-} from "../kernel";
+import { allowed, api, off, S, settle, syncMode, type Visit } from "../kernel";
 import { hideHooks } from "./hide";
 import { listen } from "./listen";
+import { record } from "./record";
 
 declare const cfg: RuntimeConfig;
 const FEATURE = "siteSearch";
 const search = cfg.siteSearch!;
 const HOLD_MS = 3000;
-const MAX_PER_VISIT = 50;
 const SEARCH_KEY = "__insightflare_search_" + cfg.site + "__";
 const BOX =
   'input[type="search"],input[role="searchbox"]' +
@@ -52,8 +42,6 @@ let holding: ReturnType<typeof setTimeout>;
 let last: Mark | undefined;
 /** The search box the visitor typed into since the last search. */
 let typed: HTMLInputElement | undefined;
-let countedVisit: string | undefined;
-let sent = 0;
 let started = false;
 
 function digest(text: string) {
@@ -99,32 +87,22 @@ function send() {
   clearTimeout(holding);
   const item = held;
   held = undefined;
-  if (!item || item.epoch_ != S.epoch_ || off(FEATURE)) return;
+  if (!item || item.epoch_ != S.epoch_) return;
   const visit = item.visit_ || S.visit_;
-  if (visit?.id_ != countedVisit) {
-    countedVisit = visit?.id_;
-    sent = 0;
-  }
   if (
-    sent < MAX_PER_VISIT &&
-    capture(
+    record(
+      FEATURE,
+      "#site_search",
       {
-        kind: "event",
-        name: "#site_search",
-        identity: identityOf(visit),
-        properties: {
-          ...(item.query_ ? { query: item.query_ } : {}),
-          method: item.method_,
-          ...(item.count_ === undefined ? {} : { resultCount: item.count_ }),
-        },
+        query: item.query_,
+        method: item.method_,
+        resultCount: item.count_,
       },
       visit,
       item.at_,
     )
-  ) {
-    sent++;
+  )
     remember(item.mark_);
-  }
 }
 
 /** False if this search was already counted or may not be recorded. */
