@@ -833,4 +833,261 @@ describe("hourly visit rollups", () => {
     expect(rollup.sessions).toBe(0);
     d1.close();
   });
+
+  it("holds back safeEndHour for an active hidden_pending visit and matches raw D1 totals once finalized", async () => {
+    const { env, d1 } = createEnv();
+    const hourMs = 60 * 60 * 1000;
+    const scheduledTime = Date.UTC(2026, 4, 25, 12);
+    const firstHour = Math.floor(Date.UTC(2026, 4, 24, 18) / hourMs);
+    const hiddenHour = firstHour + 1;
+    const afterHour = firstHour + 2;
+
+    insertVisit(d1, {
+      visitId: "closed-before-hidden",
+      visitorId: "visitor-1",
+      sessionId: "session-1",
+      status: "complete",
+      startedAt: firstHour * hourMs + 10_000,
+      durationMs: 12_000,
+    });
+    insertVisit(d1, {
+      visitId: "active-hidden-pending",
+      visitorId: "visitor-2",
+      sessionId: "session-2",
+      status: "hidden_pending",
+      startedAt: hiddenHour * hourMs + 20_000,
+      lastActivityAt: scheduledTime - hourMs,
+      durationMs: null,
+    });
+    insertVisit(d1, {
+      visitId: "closed-after-hidden",
+      visitorId: "visitor-3",
+      sessionId: "session-3",
+      status: "complete",
+      startedAt: afterHour * hourMs + 30_000,
+      durationMs: 8_000,
+    });
+
+    const firstRun = await runHourlyAggregation(env, scheduledTime);
+    expect(firstRun.status).toBe("success");
+    expect(firstRun.summary).toMatchObject({
+      staleOpenVisitsFinalized: 0,
+      sitesProcessed: 1,
+      hoursAggregated: 1,
+      rollupRowsWritten: 1,
+    });
+
+    const stateAfterFirstRun = d1.db
+      .prepare(
+        "SELECT aggregated_until_hour FROM visit_hourly_aggregation_state",
+      )
+      .get() as Row;
+    expect(stateAfterFirstRun.aggregated_until_hour).toBe(firstHour);
+
+    const hiddenVisit = d1.db
+      .prepare("SELECT status, duration_ms FROM visits WHERE visit_id = ?")
+      .get("active-hidden-pending") as Row;
+    expect(hiddenVisit).toEqual({
+      status: "hidden_pending",
+      duration_ms: null,
+    });
+
+    const rollupsAfterFirstRun = d1.db
+      .prepare(
+        "SELECT hour_bucket, duration_ms_sum, duration_ms_count FROM visit_hourly_rollups ORDER BY hour_bucket ASC",
+      )
+      .all() as Row[];
+    expect(rollupsAfterFirstRun).toEqual([
+      {
+        hour_bucket: firstHour,
+        duration_ms_sum: 12_000,
+        duration_ms_count: 1,
+      },
+    ]);
+
+    // Finalize the hidden_pending visit to complete with duration_ms = 45000.
+    d1.db
+      .prepare(
+        `
+          UPDATE visits
+          SET status = 'complete',
+              duration_ms = 45000,
+              ended_at = ?,
+              finalized_at = ?
+          WHERE visit_id = 'active-hidden-pending'
+        `,
+      )
+      .run(scheduledTime, scheduledTime);
+
+    const secondRun = await runHourlyAggregation(env, scheduledTime);
+    expect(secondRun.status).toBe("success");
+
+    const hiddenRollup = d1.db
+      .prepare(
+        "SELECT views, duration_ms_sum, duration_ms_count FROM visit_hourly_rollups WHERE hour_bucket = ?",
+      )
+      .get(hiddenHour) as Row;
+    expect(hiddenRollup).toEqual({
+      views: 1,
+      duration_ms_sum: 45_000,
+      duration_ms_count: 1,
+    });
+
+    // Verify rollup-backed overview and trend match raw D1 totals for the hidden_pending hour.
+    const hiddenWindow = {
+      startMs: hiddenHour * hourMs,
+      endExclusiveMs: (hiddenHour + 1) * hourMs,
+      nowMs: scheduledTime,
+      timeZone: "UTC",
+    };
+    const rawTotals = d1.db
+      .prepare(
+        `
+          SELECT
+            COUNT(*) AS views,
+            COALESCE(SUM(CASE WHEN duration_ms IS NOT NULL AND duration_ms >= 0 THEN duration_ms ELSE 0 END), 0) AS totalDuration,
+            COALESCE(SUM(CASE WHEN duration_ms IS NOT NULL AND duration_ms >= 0 THEN 1 ELSE 0 END), 0) AS durationViews
+          FROM visits
+          WHERE site_pk = 1
+            AND started_at >= ?
+            AND started_at < ?
+        `,
+      )
+      .get(hiddenWindow.startMs, hiddenWindow.endExclusiveMs) as Row;
+
+    const overview = await queryOverviewForSitesFromHourlyRollups(
+      env,
+      ["site-1"],
+      hiddenWindow,
+    );
+    expect(overview?.get("site-1")).toMatchObject({
+      views: rawTotals.views,
+      totalDuration: 45_000,
+      durationViews: 1,
+    });
+    expect(overview?.get("site-1")?.totalDuration).toBe(
+      rawTotals.totalDuration,
+    );
+    expect(overview?.get("site-1")?.durationViews).toBe(
+      rawTotals.durationViews,
+    );
+
+    const trend = await queryTrendForSitesFromHourlyRollups(
+      env,
+      ["site-1"],
+      hiddenWindow,
+      "hour",
+    );
+    expect(trend).toEqual([
+      {
+        siteId: "site-1",
+        bucket: 0,
+        timestampMs: hiddenWindow.startMs,
+        views: 1,
+        visitors: 1,
+        sessions: 1,
+        bounces: 1,
+        totalDuration: 45_000,
+        durationViews: 1,
+      },
+    ]);
+    d1.close();
+  });
+
+  it("keeps a site with only an active hidden_pending visit out of the rollup", async () => {
+    const { env, d1 } = createEnv();
+    const scheduledTime = Date.UTC(2026, 4, 25, 12);
+    const firstHour = Math.floor(Date.UTC(2026, 4, 20, 0) / (60 * 60 * 1000));
+    insertVisit(d1, {
+      visitId: "only-active-hidden-pending",
+      status: "hidden_pending",
+      startedAt: firstHour * 60 * 60 * 1000,
+      lastActivityAt: scheduledTime - 60 * 60 * 1000,
+      durationMs: null,
+    });
+
+    const result = await runHourlyAggregation(env, scheduledTime);
+
+    expect(result.status).toBe("skipped");
+    expect(result.summary).toMatchObject({
+      staleOpenVisitsFinalized: 0,
+      sitesSkippedNoClosedVisit: 1,
+      rollupRowsWritten: 0,
+    });
+    const visit = d1.db
+      .prepare("SELECT status FROM visits WHERE visit_id = ?")
+      .get("only-active-hidden-pending") as Row;
+    expect(visit.status).toBe("hidden_pending");
+    const rollups = d1.db
+      .prepare("SELECT COUNT(*) AS count FROM visit_hourly_rollups")
+      .get() as { count: number };
+    expect(rollups.count).toBe(0);
+    d1.close();
+  });
+
+  it("finalizes stale hidden_pending visits to timeout and does not block safeEndHour", async () => {
+    const { env, d1 } = createEnv();
+    const hourMs = 60 * 60 * 1000;
+    const scheduledTime = Date.UTC(2026, 4, 25, 12);
+    const firstHour = Math.floor(Date.UTC(2026, 4, 20, 0) / hourMs);
+
+    insertVisit(d1, {
+      visitId: "closed-before-stale-hidden",
+      startedAt: firstHour * hourMs,
+      durationMs: 1_000,
+    });
+    insertVisit(d1, {
+      visitId: "stale-hidden-pending",
+      status: "hidden_pending",
+      startedAt: (firstHour + 1) * hourMs,
+      lastActivityAt: (firstHour + 1) * hourMs + 5_000,
+      durationMs: null,
+    });
+    insertVisit(d1, {
+      visitId: "closed-after-stale-hidden",
+      startedAt: (firstHour + 2) * hourMs,
+      durationMs: 2_000,
+    });
+
+    const result = await runHourlyAggregation(env, scheduledTime);
+
+    expect(result.status).toBe("success");
+    expect(result.summary).toMatchObject({
+      staleOpenVisitsFinalized: 1,
+      sitesProcessed: 1,
+      sitesBlockedByOpenVisit: 0,
+      rollupRowsWritten: 3,
+    });
+    const timedOut = d1.db
+      .prepare(
+        "SELECT status, duration_ms, duration_source, ended_at, finalized_at FROM visits WHERE visit_id = ?",
+      )
+      .get("stale-hidden-pending") as Row;
+    expect(timedOut).toEqual({
+      status: "timeout",
+      duration_ms: null,
+      duration_source: "timeout",
+      ended_at: scheduledTime,
+      finalized_at: scheduledTime,
+    });
+    const state = d1.db
+      .prepare(
+        "SELECT aggregated_until_hour FROM visit_hourly_aggregation_state",
+      )
+      .get() as Row;
+    const expectedEndHour =
+      Math.floor((scheduledTime - 12 * hourMs) / hourMs) - 1;
+    expect(state.aggregated_until_hour).toBe(expectedEndHour);
+    const rollups = d1.db
+      .prepare(
+        "SELECT hour_bucket AS hourBucket, duration_ms_sum AS durationMsSum, duration_ms_count AS durationMsCount FROM visit_hourly_rollups ORDER BY hour_bucket ASC",
+      )
+      .all() as Row[];
+    expect(rollups).toEqual([
+      { hourBucket: firstHour, durationMsSum: 1_000, durationMsCount: 1 },
+      { hourBucket: firstHour + 1, durationMsSum: 0, durationMsCount: 0 },
+      { hourBucket: firstHour + 2, durationMsSum: 2_000, durationMsCount: 1 },
+    ]);
+    d1.close();
+  });
 });
