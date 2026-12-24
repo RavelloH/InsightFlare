@@ -74,13 +74,14 @@ describe("demo attribution", () => {
   });
 
   it("rejects what the real endpoint rejects", () => {
-    for (const extra of [
+    const invalid: Record<string, string | number>[] = [
       { conversion: "goal:unknown" },
       { conversion: "event:purchase" },
       { dimension: "country" },
       { lookback: 14 },
       { from: to, to },
-    ])
+    ];
+    for (const extra of invalid)
       expect(
         generateDemoAttributionReport(SITE, { ...params, ...extra }),
       ).toMatchObject({ ok: false });

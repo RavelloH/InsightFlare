@@ -179,7 +179,7 @@ describe("AttributionClientPage", () => {
       pagination: { hasMore: false, nextCursor: null },
     } as unknown as Awaited<ReturnType<typeof fetchEventTypesTab>>);
     container = document.createElement("div");
-    document.body.append(container);
+    document.body.appendChild(container);
     root = createRoot(container);
     client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: 15_000 } },
@@ -288,7 +288,7 @@ describe("AttributionClientPage", () => {
         .click(),
     );
     const option = (text: string) =>
-      [...document.querySelectorAll("button")].find(
+      Array.from(document.querySelectorAll("button")).find(
         (button) => button.textContent === text,
       );
     await vi.waitFor(async () => {
