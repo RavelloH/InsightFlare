@@ -4802,7 +4802,6 @@ customDashboards:
   copySuffix: "{name} (copy)"
   addCard:
     open: "Open"
-    entry: "Add to dashboard"
     title: "Add card to dashboard"
     description: "The dashboard gets a copy of its own. Changing one card later does not change the other."
     context: "The copy follows the date range, filters and comparison of the dashboard it is added to, except where the card sets its own."

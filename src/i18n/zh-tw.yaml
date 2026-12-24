@@ -4682,7 +4682,6 @@ customDashboards:
   copySuffix: "{name}（副本）"
   addCard:
     open: "開啟"
-    entry: "新增到儀表板"
     title: "將卡片新增到儀表板"
     description: "儀表板會得到一份獨立的副本，之後修改其中一張不會影響另一張。"
     context: "除卡片自行設定的部分外，副本會使用所在儀表板的時間範圍、篩選和比較。"

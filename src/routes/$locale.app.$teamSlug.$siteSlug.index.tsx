@@ -1,6 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { AddToDashboardButton } from "@/components/dashboard/custom-dashboards/add-to-dashboard-button";
 import { overviewSummaryQueryOptions } from "@/components/dashboard/site-pages/overview/metrics-data";
 import { OverviewClientPage } from "@/components/dashboard/site-pages/overview/overview-client-page";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
@@ -79,20 +78,6 @@ function SiteOverviewPage() {
   const { reads } = Route.useLoaderData();
   return (
     <OverviewClientPage
-      actions={
-        <AddToDashboardButton
-          siteId={siteContext.activeSite.id}
-          team={siteContext.activeTeam}
-          userId={siteContext.user.id}
-          dashboardHref={(id, teamId) =>
-            teamId
-              ? `/${locale}/app/${siteContext.activeTeam.slug}/dashboards/${id}`
-              : `/${locale}/app/dashboards/${id}`
-          }
-          locale={locale}
-          messages={messages}
-        />
-      }
       deferredReads={reads}
       annotationsAccess={{
         userId: siteContext.user.id,

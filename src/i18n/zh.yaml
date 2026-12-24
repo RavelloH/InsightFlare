@@ -4679,7 +4679,6 @@ customDashboards:
   copySuffix: "{name}（副本）"
   addCard:
     open: "打开"
-    entry: "添加到仪表盘"
     title: "将卡片添加到仪表盘"
     description: "仪表盘会得到一份独立的副本，之后修改其中一张不会影响另一张。"
     context: "除卡片自行设定的部分外，副本会使用所在仪表盘的时间范围、筛选和对比。"

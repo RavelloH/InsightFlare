@@ -42,7 +42,6 @@ export function OverviewClientPage({
   siteDomain,
   pathname,
   showSourceLinkTab,
-  actions,
   deferredReads,
   realtimeAuthorizationScope,
   annotationsAccess,
@@ -144,7 +143,6 @@ export function OverviewClientPage({
       <PageHeading
         title={messages.overview.title}
         subtitle={messages.overview.subtitle}
-        actions={actions}
       />
       <OverviewMetricsSection
         liveReport={liveReport}

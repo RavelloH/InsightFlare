@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { type MetricAreaPoint } from "@insightflare/product-ui/charts";
 
 import { type TrafficChannelId } from "@/lib/analytics/traffic-channel-rules";
@@ -23,8 +22,6 @@ export interface OverviewClientPageProps {
   siteDomain: string;
   pathname: string;
   showSourceLinkTab?: boolean;
-  /** Beside the page's title; a shared page has none. */
-  actions?: ReactNode;
   annotationsAccess?: { userId: string; canManage: boolean };
   deferredReads?: DeferredPrivateReads | null;
   /** Authorized route identity for local observation scope (not a server ACL epoch). */

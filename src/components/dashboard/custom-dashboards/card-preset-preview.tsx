@@ -1,4 +1,11 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { ScaledCharts } from "@insightflare/ui/chart";
 
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -31,7 +38,8 @@ export function ScaledCard({
   const { width, height } = cardPreviewBox(size);
   const frame = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
-  useEffect(() => {
+  // Before paint, so a card is never seen at another size first.
+  useLayoutEffect(() => {
     const element = frame.current;
     if (!element) return;
     // Layout widths, which a dialog zooming in as it opens does not change.
@@ -55,7 +63,7 @@ export function ScaledCard({
         className="absolute top-0 left-0 origin-top-left"
         style={{ width, height, transform: `scale(${scale})` }}
       >
-        {children}
+        <ScaledCharts>{children}</ScaledCharts>
       </div>
     </div>
   );
