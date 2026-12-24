@@ -4,7 +4,11 @@ import {
 } from "@/lib/analytics/calculation";
 import { addZonedInterval } from "@/lib/analytics/time-zone";
 import { resolveEntityMember } from "@/lib/filter-contract/filter-members";
-import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
+import {
+  analyticsFilterDefinition,
+  analyticsFilterRegistry,
+  type RegisteredFilterField,
+} from "@/lib/filter-contract/filter-registry";
 import type {
   FilterDurationTarget,
   FilterTargetExpression,
@@ -29,6 +33,8 @@ export interface SqlScalarRef {
   readonly type: "number" | "string" | "boolean" | "date" | "unknown";
   /** Tagged JSON scalar for comparisons; sql stays unwrapped for time/math. */
   readonly typedSql?: string;
+  /** Registered field metadata for comparison normalization and direct-referrer mapping. */
+  readonly field?: RegisteredFilterField;
 }
 
 export type ScalarCollectionCompiler = (
@@ -45,7 +51,11 @@ function fieldProjection(
   kind: ScalarCollectionKind,
   member: string,
   alias: string,
-): { readonly sql: string; readonly type: SqlScalarRef["type"] } {
+): {
+  readonly sql: string;
+  readonly type: SqlScalarRef["type"];
+  readonly field: RegisteredFilterField;
+} {
   if (kind === "period" || kind === "sequence") {
     throw new TypeError(
       "Scalar Projection needs a registered Page/Event/Entity member.",
@@ -55,7 +65,11 @@ function fieldProjection(
   if (!resolved) {
     throw new TypeError(`No registered scalar member ${kind}.${member}.`);
   }
-  const type = resolved.definition.valueKind;
+  const definition = analyticsFilterDefinition(resolved.fieldId);
+  if (!definition) {
+    throw new TypeError(`Unknown registered Field: ${resolved.fieldId}.`);
+  }
+  const type = definition.valueKind;
   return {
     sql: compileRegisteredFieldScalar(resolved.fieldId, alias),
     type:
@@ -66,6 +80,7 @@ function fieldProjection(
           : type === "date" || type === "datetime"
             ? "date"
             : "string",
+    field: definition,
   };
 }
 
@@ -74,6 +89,7 @@ interface ProjectedScalarRows {
   readonly bindings: readonly (string | number | null)[];
   readonly type: SqlScalarRef["type"];
   readonly payload: boolean;
+  readonly field?: RegisteredFilterField;
 }
 
 function projectedScalarRows(
@@ -120,6 +136,7 @@ function projectedScalarRows(
     bindings: [...(json?.bindings ?? []), ...collection.bindings],
     type: field?.type ?? "unknown",
     payload,
+    field: field?.field,
   };
 }
 
@@ -288,7 +305,7 @@ export function compileSqlScalar(
         root.index,
         field.sql,
       );
-      return { ...ordered, type: field.type };
+      return { ...ordered, type: field.type, field: field.field };
     }
     throw new TypeError(`SQL scalar member not yet supported: ${root.kind}`);
   }
@@ -355,6 +372,7 @@ export function compileSqlScalar(
           LIMIT 1 OFFSET ${index})`,
         bindings: projected.bindings,
         type: projected.type,
+        field: projected.field,
         typedSql: projected.payload
           ? "(SELECT projected FROM " +
             rows +
@@ -540,6 +558,10 @@ export function compileSqlScalar(
         sql: expression,
         bindings,
         typedSql,
+        field:
+          !json && (target.reducer === "min" || target.reducer === "max")
+            ? field!.field
+            : undefined,
         type:
           target.reducer === "sum" ||
           target.reducer === "avg" ||

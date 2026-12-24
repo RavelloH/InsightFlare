@@ -395,9 +395,7 @@ describe("filter SQL compiler", () => {
       { alias: "vs" },
     );
 
-    expect(result.clause).toContain(
-      "TRIM(COALESCE(vs.pathname, '')) IN (?, ?)",
-    );
+    expect(result.clause).toContain("TRIM(vs.pathname) IN (?, ?)");
     expect(result.clause).toContain("FROM json_each(?) AS filter_or_like_0");
     expect(result.bindings).toHaveLength(3);
   });
@@ -532,12 +530,8 @@ describe("filter SQL compiler", () => {
     );
 
     expect(result.clause).toContain("WHERE (");
-    expect(result.clause).toContain(
-      "LOWER(TRIM(COALESCE(vs.country, ''))) = ?",
-    );
-    expect(result.clause).toContain(
-      "INSTR(TRIM(COALESCE(vs.title, '')), ?) > 0",
-    );
+    expect(result.clause).toContain("LOWER(TRIM(vs.country)) = ?");
+    expect(result.clause).toContain("INSTR(TRIM(vs.title), ?) > 0");
     expect(result.clause).not.toContain("LIKE");
     expect(result.clause).toContain("NOT (");
     expect(result.bindings).toEqual(["100%_ready\\go", "us"]);
@@ -599,7 +593,7 @@ describe("filter SQL compiler", () => {
     );
 
     expect(result.clause).toContain(
-      "TRIM(COALESCE(vs.pathname, '')) IN (SELECT value FROM json_each(?))",
+      "TRIM(vs.pathname) IN (SELECT value FROM json_each(?))",
     );
     expect(result.clause).not.toContain("pathname IN (?,");
     expect(result.bindings).toEqual([JSON.stringify(values)]);
@@ -847,9 +841,7 @@ describe("filter SQL compiler", () => {
       }),
       { alias: "vs" },
     );
-    expect(result.clause).toContain(
-      "LOWER(TRIM(COALESCE(vs.referrer_host, ''))) = ''",
-    );
+    expect(result.clause).toContain("LOWER(TRIM(vs.referrer_host)) = ''");
     expect(result.bindings).toEqual([]);
   });
 
