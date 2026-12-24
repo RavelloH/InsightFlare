@@ -1,10 +1,17 @@
 import {
+  and,
   compileD1Query,
   createD1DatabaseClient,
   eq,
   filter,
+  isNotNull,
+  join,
   limit,
+  or,
   param,
+  project,
+  scan,
+  schema,
 } from "@/lib/db";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type {
@@ -449,8 +456,52 @@ export async function createManualTestNotification(input: {
   const retention = context.retention ?? DEFAULT_RETENTION_CONFIG;
   const now = Math.floor(appNow() / 1000);
   const users = notificationRecipientRows();
-  const matchingUser = filter(users, eq(users.columns.id, param(userId)));
-  const userQuery = limit(matchingUser, 1);
+  const userRecords = scan(schema.users);
+  const teams = scan(schema.teams);
+  const members = scan(schema.team_members);
+  const withUserRecord = join(
+    users,
+    userRecords,
+    eq(users.columns.id, userRecords.columns.id),
+  );
+  const withTeam = join(
+    withUserRecord,
+    teams,
+    eq(teams.columns.id, param(teamId)),
+  );
+  const withMembership = join(
+    withTeam,
+    members,
+    and(
+      eq(members.columns.team_id, withTeam.columns.right_id),
+      eq(members.columns.user_id, withTeam.columns.left_left_id),
+    ),
+    "left",
+  );
+  const matchingUser = filter(
+    withMembership,
+    and(
+      eq(withMembership.columns.left_left_left_id, param(userId)),
+      or(
+        eq(
+          withMembership.columns.left_right_owner_user_id,
+          withMembership.columns.left_left_left_id,
+        ),
+        isNotNull(withMembership.columns.right_user_id),
+        eq(withMembership.columns.left_left_right_system_role, param("admin")),
+      ),
+    ),
+  );
+  const userQuery = limit(
+    project(matchingUser, {
+      id: matchingUser.columns.left_left_left_id,
+      email: matchingUser.columns.left_left_left_email,
+      preferencesJson: matchingUser.columns.left_left_left_preferencesJson,
+      preferredLocale: matchingUser.columns.left_left_left_preferredLocale,
+      timeZone: matchingUser.columns.left_left_left_timeZone,
+    }),
+    1,
+  );
   const userRow = await createD1DatabaseClient(env.DB).first(
     compileD1Query(userQuery, { tag: "notifications.users.first" }),
   );
