@@ -12,6 +12,7 @@ import {
   type DimensionBatchOutcome,
   type HotspotCollector,
 } from "@/lib/edge/analytics-engine/hotspot-collector";
+import { runWithQueryIdentity } from "@/lib/edge/analytics-engine/query-registry";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 
@@ -51,6 +52,11 @@ import {
   scopedDatasetFor,
   scopedDatasetForUnpreparedReader,
 } from "./scoped-dataset";
+import {
+  buildVisitCardsSql,
+  type VisitCard,
+  type VisitCardSource,
+} from "./visit-cards";
 
 export interface DimensionAggregateCursor {
   /** The first two values are the concrete ORDER BY metrics. */
@@ -392,12 +398,28 @@ interface DimensionPageGroup {
   readonly collector?: HotspotCollector;
   timer?: ReturnType<typeof setTimeout>;
 }
+interface PendingVisitCard {
+  readonly card: VisitCard;
+  readonly signal?: AbortSignal;
+  readonly resolve: (rows: DimensionRawRow[] | undefined) => void;
+}
+interface VisitCardGroup {
+  readonly env: Env;
+  readonly source: VisitCardSource;
+  readonly entries: PendingVisitCard[];
+  timer?: ReturnType<typeof setTimeout>;
+}
 const dimensionPageBatch = new AsyncLocalStorage<{
   groups: Map<string, DimensionPageGroup>;
+  visitCards: Map<string, VisitCardGroup>;
   audience: "api-v1" | "private-dashboard";
   collector?: HotspotCollector;
 }>();
 const MAX_DIMENSION_BATCH_SIZE = 4;
+// The cards and the map that the overview shows first.
+const MAX_VISIT_CARDS = 5;
+// A late card costs a scan of its own, which takes longer than this wait.
+const VISIT_CARDS_WAIT_MS = 20;
 const MAX_DIMENSION_BATCH_PAGE_LIMIT = 50;
 
 /** Only authenticated, explicitly bounded batch entry points open this scope. */
@@ -408,6 +430,7 @@ export function runWithDimensionPageBatch<T>(
   return dimensionPageBatch.run(
     {
       groups: new Map(),
+      visitCards: new Map(),
       audience,
       collector: currentHotspotCollector(currentInvocationLogger()),
     },
@@ -559,6 +582,99 @@ function enqueueDimensionPage(
   return result;
 }
 
+async function flushVisitCards(
+  group: VisitCardGroup,
+  collector?: HotspotCollector,
+): Promise<void> {
+  const active = group.entries.filter((entry) => !entry.signal?.aborted);
+  const separately = (outcome: DimensionBatchOutcome, items = 1) => {
+    collector?.recordDimensionBatch(outcome, items);
+    for (const entry of active) entry.resolve(undefined);
+  };
+  for (const entry of group.entries) {
+    if (entry.signal?.aborted) {
+      collector?.recordDimensionBatch("cancelled");
+      entry.resolve(undefined);
+    }
+  }
+  if (active.length === 0) return;
+  // The metrics know groups of up to four.
+  const items = Math.min(active.length, 4);
+  const plan = buildVisitCardsSql(
+    group.source,
+    active.map((entry) => entry.card),
+  );
+  if (!plan) return separately("unfiltered", items);
+  let fallback: DimensionBatchOutcome = "budgetFallback";
+  try {
+    const { sql } = plan;
+    const bindings = [...plan.bindings];
+    assertD1StatementBudget({ sql, bindings });
+    fallback = "queryFallback";
+    const rows = await runWithQueryIdentity(
+      { id: "analytics.dimension", variant: "batch" },
+      () => queryD1All<DimensionRawRow>(group.env, sql, bindings),
+    );
+    const pages = active.map(() => [] as DimensionRawRow[]);
+    for (const row of rows) pages[Number(row.slot)]!.push(row);
+    collector?.recordDimensionBatch(
+      items === 4 ? "merged4" : items === 3 ? "merged3" : "merged2",
+      items,
+    );
+    active.forEach((entry, index) => entry.resolve(pages[index]!));
+  } catch {
+    separately(fallback, items);
+  }
+}
+
+/**
+ * Read a card of a report without filters together with the other cards of
+ * this request. Resolves to undefined when the card has to be read alone.
+ */
+export async function readWithVisitCards(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  source: VisitCardSource,
+  card: VisitCard,
+  audience: QueryAudience,
+  signal?: AbortSignal,
+): Promise<DimensionRawRow[] | undefined> {
+  const scope = dimensionPageBatch.getStore();
+  if (!scope || scope.audience !== audience || signal?.aborted)
+    return undefined;
+  const key = JSON.stringify([
+    siteId,
+    window.startMs,
+    window.endExclusiveMs,
+    source.ctes,
+    source.relation,
+    source.bindings,
+  ]);
+  let group = scope.visitCards.get(key);
+  if (group && group.env.DB !== env.DB) {
+    scope.collector?.recordDimensionBatch("dbMismatch");
+    return undefined;
+  }
+  const flush = (current: VisitCardGroup) => {
+    clearTimeout(current.timer);
+    scope.visitCards.delete(key);
+    void flushVisitCards(current, scope.collector);
+  };
+  if (!group) {
+    const created: VisitCardGroup = { env, source, entries: [] };
+    created.timer = setTimeout(() => flush(created), VISIT_CARDS_WAIT_MS);
+    scope.visitCards.set(key, created);
+    group = created;
+  }
+  const { entries } = group;
+  const rows = new Promise<DimensionRawRow[] | undefined>((resolve) => {
+    entries.push({ card, signal, resolve });
+  });
+  if (entries.length === MAX_VISIT_CARDS) flush(group);
+  return rows;
+}
+
 /** Keyset-paginated variant for browsable dimension values. */
 export async function queryDimensionPageFromD1(
   env: Env,
@@ -591,22 +707,42 @@ export async function queryDimensionPageFromD1(
         ? "diagnostics"
         : audience !== batchScope.audience
           ? "audience"
-          : !filters.root
-            ? "unfiltered"
-            : !dataset
-              ? "unprepared"
-              : dataset.scope === "event" && !dataset.materializedEventFacts
-                ? "eventScope"
-                : !Number.isInteger(limit) ||
-                    limit < 1 ||
-                    limit >
-                      (batchScope.audience === "private-dashboard"
-                        ? 100
-                        : MAX_DIMENSION_BATCH_PAGE_LIMIT)
-                  ? "pageLimit"
-                  : undefined;
+          : filters.root && !dataset
+            ? "unprepared"
+            : filters.root &&
+                dataset?.scope === "event" &&
+                !dataset.materializedEventFacts
+              ? "eventScope"
+              : !Number.isInteger(limit) ||
+                  limit < 1 ||
+                  limit >
+                    (batchScope.audience === "private-dashboard"
+                      ? 100
+                      : MAX_DIMENSION_BATCH_PAGE_LIMIT)
+                ? "pageLimit"
+                : undefined;
     if (skipped) batchScope.collector?.recordDimensionBatch(skipped);
-    else {
+    else if (!filters.root) {
+      rows = await readWithVisitCards(
+        env,
+        siteId,
+        window,
+        {
+          ctes: plan.sourceCtes,
+          relation: plan.sourceRelation,
+          bindings: plan.sourceBindings,
+        },
+        {
+          kind: "table",
+          table: {
+            ...plan,
+            page: (rollup) => dimensionPageSelect(plan, rollup),
+          },
+        },
+        audience,
+        batch?.signal,
+      );
+    } else {
       const key = JSON.stringify([
         siteId,
         audience,

@@ -247,16 +247,23 @@ function legacyCreatorRecipient(
 
 function legacyUserRecipients(
   database: DatabaseSync,
+  teamId: string,
   userIds: readonly string[],
 ): LegacyRecipientRow[] {
   if (userIds.length === 0) return [];
   return database
     .prepare(
-      `SELECT id, email, notification_preferences_json AS preferencesJson,
-              coalesce(json_extract(preferences_json,'$.preferredLocale'),'') AS preferredLocale, coalesce(json_extract(preferences_json,'$.timeZone'),'') AS timeZone
-       FROM users WHERE id IN (${userIds.map(() => "?").join(", ")})`,
+      `SELECT DISTINCT u.id, u.email,
+              u.notification_preferences_json AS preferencesJson,
+              coalesce(json_extract(u.preferences_json,'$.preferredLocale'),'') AS preferredLocale,
+              coalesce(json_extract(u.preferences_json,'$.timeZone'),'') AS timeZone
+       FROM users u
+       INNER JOIN teams t ON t.id = ?
+       LEFT JOIN team_members tm ON tm.team_id = t.id AND tm.user_id = u.id
+       WHERE u.id IN (${userIds.map(() => "?").join(", ")})
+         AND (t.owner_user_id = u.id OR tm.user_id IS NOT NULL)`,
     )
-    .all(...userIds) as unknown as LegacyRecipientRow[];
+    .all(teamId, ...userIds) as unknown as LegacyRecipientRow[];
 }
 
 function legacyTeamRecipients(
@@ -662,9 +669,17 @@ describe("notification rule Typed DAL differential checks", () => {
       env,
       makeRecipientRule(normalizedUsers),
     );
-    const legacyUsers = legacyUserRecipients(database, normalizedUsers.userIds);
+    const legacyUsers = legacyUserRecipients(
+      database,
+      "team-1",
+      normalizedUsers.userIds,
+    );
     expect(typedUsers.map((recipient) => recipient.id).sort()).toEqual(
       legacyUsers.map((recipient) => recipient.id).sort(),
+    );
+    expect(typedUsers.map((recipient) => recipient.id)).toEqual(["owner-1"]);
+    expect(typedUsers.map((recipient) => recipient.id)).not.toContain(
+      "unrelated-1",
     );
     expect(trace.preparedSql).toHaveLength(usersBefore + 1);
 
@@ -680,6 +695,9 @@ describe("notification rule Typed DAL differential checks", () => {
     const insertUser = database.prepare(
       "INSERT INTO users (id, email, username, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
     );
+    const insertChunkMembership = database.prepare(
+      "INSERT INTO team_members (team_id, user_id, role, site_ids_json) VALUES (?, ?, ?, ?)",
+    );
     const requestedIds = Array.from({ length: 200 }, (_, index) => {
       const id = `chunk-user-${index}`;
       insertUser.run(
@@ -689,6 +707,7 @@ describe("notification rule Typed DAL differential checks", () => {
         1_000 + index,
         1_000 + index,
       );
+      insertChunkMembership.run("team-1", id, "member", "[]");
       return id;
     });
     const cappedConfig = normalizeNotificationRecipientConfig({
@@ -713,7 +732,7 @@ describe("notification rule Typed DAL differential checks", () => {
       expect(trace.bindings.map((bindings) => bindings.length)).toEqual(
         Array.from(
           { length: Math.ceil(count / 90) },
-          (_, index) => 4 + Math.min(90, count - index * 90),
+          (_, index) => 5 + Math.min(90, count - index * 90),
         ),
       );
       for (const [index, bindings] of trace.bindings.entries()) {

@@ -781,6 +781,15 @@ export async function evaluateNotificationRule(
   now: number,
   cache?: NotificationInvocationCache,
 ): Promise<NotificationRuleEvaluationResult> {
+  if (rule.siteId) {
+    const site = await loadSiteInfo(env, rule.siteId, cache);
+    if (!site) {
+      return { status: "skipped", reason: "site_not_found" };
+    }
+    if (!rule.teamId || site.teamId !== rule.teamId) {
+      return { status: "skipped", reason: "site_team_mismatch" };
+    }
+  }
   if (rule.type === "test") return testRule();
   if (rule.type === "report") return evaluateReportRule(env, rule, now, cache);
   if (rule.type === "milestone")

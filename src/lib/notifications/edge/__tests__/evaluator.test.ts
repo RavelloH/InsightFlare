@@ -68,6 +68,7 @@ describe("notification evaluator", () => {
     loadSiteInfo.mockResolvedValue({
       name: "Example",
       domain: "example.com",
+      teamId: "team-1",
     });
   });
 
@@ -427,5 +428,112 @@ describe("notification evaluator", () => {
       status: "checked",
       triggered: false,
     });
+  });
+
+  it("skips site-scoped rules before loading site data when site team mismatches rule team", async () => {
+    loadSiteInfo.mockResolvedValue({
+      name: "Victim Site",
+      domain: "victim.test",
+      teamId: "team-victim",
+    });
+
+    const rules: NotificationRule[] = [
+      rule({
+        type: "report",
+        teamId: "team-other",
+        siteId: "site-victim",
+        condition: { reportType: "daily" },
+      }),
+      rule({
+        type: "threshold",
+        teamId: "team-other",
+        siteId: "site-victim",
+        condition: {
+          metric: "visitors",
+          window: "last_1h",
+          operator: ">=",
+          value: 1,
+        },
+      }),
+      rule({
+        type: "change",
+        teamId: "team-other",
+        siteId: "site-victim",
+        condition: {
+          metric: "visitors",
+          window: "last_24h",
+          mode: "percent",
+          operator: ">=",
+          value: 10,
+        },
+      }),
+      rule({
+        type: "milestone",
+        teamId: "team-other",
+        siteId: "site-victim",
+        condition: { metric: "visitors", step: 100 },
+      }),
+      rule({
+        type: "health",
+        teamId: "team-other",
+        siteId: "site-victim",
+        condition: { check: "no_data", hours: 12 },
+      }),
+      rule({
+        type: "test",
+        teamId: "team-other",
+        siteId: "site-victim",
+      }),
+    ];
+
+    for (const candidate of rules) {
+      const result = await evaluateNotificationRule(
+        {} as never,
+        candidate,
+        1000,
+      );
+      expect(result).toEqual({
+        status: "skipped",
+        reason: "site_team_mismatch",
+      });
+    }
+
+    expect(loadReportData).not.toHaveBeenCalled();
+    expect(loadMetricValue).not.toHaveBeenCalled();
+    expect(loadPreviousMetricValue).not.toHaveBeenCalled();
+    expect(loadCumulativeMetricValue).not.toHaveBeenCalled();
+    expect(loadSiteLastSeenAt).not.toHaveBeenCalled();
+  });
+
+  it("skips rules with a missing site and allows team-scoped rules without siteId", async () => {
+    loadSiteInfo.mockResolvedValueOnce(null);
+    const missingSite = await evaluateNotificationRule(
+      {} as never,
+      rule({
+        type: "health",
+        teamId: "team-1",
+        siteId: "site-deleted",
+        condition: { check: "no_data", hours: 12 },
+      }),
+      1000,
+    );
+    expect(missingSite).toEqual({
+      status: "skipped",
+      reason: "site_not_found",
+    });
+    expect(loadSiteLastSeenAt).not.toHaveBeenCalled();
+
+    loadSiteInfo.mockClear();
+    const teamScopedTest = await evaluateNotificationRule(
+      {} as never,
+      rule({
+        type: "test",
+        teamId: "team-1",
+        siteId: null,
+      }),
+      1000,
+    );
+    expect(teamScopedTest.status).toBe("triggered");
+    expect(loadSiteInfo).not.toHaveBeenCalled();
   });
 });

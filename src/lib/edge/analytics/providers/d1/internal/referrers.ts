@@ -18,7 +18,7 @@ import {
   sessionEntryRollupSql,
 } from "./core-dimensions";
 import type { D1ReadDiagnostics } from "./diagnostics";
-import { queryReferrersFromD1 } from "./dimensions";
+import { queryReferrersFromD1, readWithVisitCards } from "./dimensions";
 import { pageCursorBinding } from "./pages";
 import {
   decodePageCursor,
@@ -206,6 +206,7 @@ export async function queryReferrersPageFromD1(
   audience: QueryAudience = "private-dashboard",
   sortBy: ReferrerPageSortKey = "views",
   sortDirection: "asc" | "desc" = "desc",
+  batch?: { readonly signal?: AbortSignal },
 ): Promise<PageResult<ReferrerRow>> {
   const scopedDataset = scopedDatasetFor(siteId, window, filters);
   const filter = scopedDataset
@@ -255,32 +256,62 @@ LIMIT ?
         cursor.referrer,
       ]
     : [];
-  const rows = await queryD1All<Record<string, unknown>>(
-    env,
-    orderedSql,
-    [
-      ...(scopedDataset
-        ? scopedDataset.bindings.map((binding) => binding.value)
-        : [
-            ...visitSourceBindings(siteId, window),
-            ...(filter?.bindings ?? []),
-          ]),
-      ...(search
-        ? [
-            `%${search
-              .trim()
-              .toLowerCase()
-              .replaceAll("\\", "\\\\")
-              .replaceAll("%", "\\%")
-              .replaceAll("_", "\\_")}%`,
-          ]
-        : []),
-      ...cursorBindings,
-      limit + 1,
-    ],
-    diagnostics,
-  );
-  const mapped = rows.map((row) => ({
+  const sourceBindings = scopedDataset
+    ? scopedDataset.bindings.map((binding) => binding.value)
+    : [...visitSourceBindings(siteId, window), ...(filter?.bindings ?? [])];
+  const orderBy = `${primary} ${sortDirection}, ${secondary} ${sortDirection}, value ASC`;
+  const shared =
+    batch && !filters.root && !search && !cursor && !diagnostics
+      ? await readWithVisitCards(
+          env,
+          siteId,
+          window,
+          {
+            ctes: scopedDataset?.ctes ?? buildVisitSourceCte(),
+            relation: scopedDataset?.visitRelation ?? "visit_source",
+            bindings: sourceBindings,
+          },
+          {
+            kind: "table",
+            table: {
+              selectExpr: keyExpr,
+              primary,
+              secondary,
+              sortDirection,
+              pageBindings: [limit + 1],
+              includeTotalViews: false,
+              page: (rollup) =>
+                `SELECT * FROM ${rollup} ORDER BY ${orderBy} LIMIT ?`,
+            },
+          },
+          audience,
+          batch.signal,
+        )
+      : undefined;
+  if (batch?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  const rows =
+    shared?.map((row) => ({ ...row, referrer: row.value })) ??
+    (await queryD1All<Record<string, unknown>>(
+      env,
+      orderedSql,
+      [
+        ...sourceBindings,
+        ...(search
+          ? [
+              `%${search
+                .trim()
+                .toLowerCase()
+                .replaceAll("\\", "\\\\")
+                .replaceAll("%", "\\%")
+                .replaceAll("_", "\\_")}%`,
+            ]
+          : []),
+        ...cursorBindings,
+        limit + 1,
+      ],
+      diagnostics,
+    ));
+  const mapped = rows.map((row: Record<string, unknown>) => ({
     referrer: String(row.referrer ?? ""),
     views: Number(row.views ?? 0),
     sessions: Number(row.sessions ?? 0),

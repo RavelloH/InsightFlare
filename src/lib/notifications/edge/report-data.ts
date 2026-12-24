@@ -345,6 +345,7 @@ async function loadSiteInfoUncached(
     project(matchingSite, {
       name: matchingSite.columns.name,
       domain: matchingSite.columns.domain,
+      teamId: matchingSite.columns.team_id,
     }),
     1,
   );

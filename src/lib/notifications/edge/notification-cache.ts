@@ -16,6 +16,7 @@ export type NotificationOverviewLoaderResult = Awaited<
 export interface NotificationSiteInfo {
   name: string;
   domain: string;
+  teamId: string;
 }
 
 /**

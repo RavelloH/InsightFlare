@@ -207,6 +207,9 @@ privateQueryRoutes.post(
   },
 );
 const PRIVATE_BATCH_ITEM_MAX_BYTES = 512 * 1024;
+const PRIVATE_BATCH_MAP_MAX_BYTES = 2 * 1024 * 1024;
+const PRIVATE_BATCH_MAX_ITEMS = 5;
+const PRIVATE_CONVERSION_BATCH_MAX_ITEMS = 4;
 const PRIVATE_BATCH_PATHS = new Set([
   FUNNEL_PATH,
   "goal-summary",
@@ -215,6 +218,7 @@ const PRIVATE_BATCH_PATHS = new Set([
   "overview-page-hostname",
   "page-query",
   "overview-source-channel",
+  "overview-source-domain",
   "overview-client-browser",
   "overview-client-os-version",
   "overview-client-device-type",
@@ -226,6 +230,7 @@ const PRIVATE_BATCH_PATHS = new Set([
   "overview-geo-continent",
   "overview-geo-timezone",
   "overview-geo-organization",
+  "overview-geo-points",
 ]);
 const privateBatchSchema = z
   .object({
@@ -239,7 +244,7 @@ const privateBatchSchema = z
           .strict(),
       )
       .min(2)
-      .max(4),
+      .max(PRIVATE_BATCH_MAX_ITEMS),
   })
   .strict();
 
@@ -296,6 +301,7 @@ privateQueryRoutes.post(
       url.search = item.query;
       const siteIds = url.searchParams.getAll("siteId");
       const limit = Number(url.searchParams.get("limit"));
+      const map = item.path === "overview-geo-points";
       if (
         siteIds.length !== 1 ||
         siteIds[0] !== site.id ||
@@ -308,7 +314,8 @@ privateQueryRoutes.post(
             item.path === "goal-summary" ||
             !Number.isInteger(limit) ||
             limit < 1 ||
-            limit > 100) ||
+            limit > (map ? 5000 : 100) ||
+            url.searchParams.has("liveGeoCut")) ||
         !url.searchParams.has("from") ||
         !url.searchParams.has("to") ||
         url.searchParams.has("compare")
@@ -316,7 +323,10 @@ privateQueryRoutes.post(
         return null;
       return { path: item.path, url };
     });
-    if (items.some((item) => item === null))
+    if (
+      items.some((item) => item === null) ||
+      (conversion && items.length > PRIVATE_CONVERSION_BATCH_MAX_ITEMS)
+    )
       return fail(400, "invalid_batch_item");
 
     const capturedAtMs = appNow();
@@ -355,7 +365,9 @@ privateQueryRoutes.post(
               });
         const result = await readBoundedBody(
           response,
-          PRIVATE_BATCH_ITEM_MAX_BYTES,
+          item.path === "overview-geo-points"
+            ? PRIVATE_BATCH_MAP_MAX_BYTES
+            : PRIVATE_BATCH_ITEM_MAX_BYTES,
         );
         if (!result.ok)
           return {
