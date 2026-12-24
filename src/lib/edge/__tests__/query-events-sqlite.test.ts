@@ -1522,7 +1522,7 @@ describe("event detail D1 SQL", () => {
 
       const query = d1.calls.at(-1);
       expect(query?.sql).toContain("scoped_event_source AS");
-      expect(query?.sql).toContain("TRIM(COALESCE(es.pathname, '')) = ?");
+      expect(query?.sql).toContain("TRIM(es.pathname) = ?");
     } finally {
       d1.close();
     }

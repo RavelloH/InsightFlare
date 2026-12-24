@@ -360,8 +360,8 @@ describe("edge query events summary coverage", () => {
       "SELECT attribution_entry.referrer_host FROM visits attribution_entry",
     );
     expect(sql).toContain("attribution_entry.session_id = es.session_id");
-    expect(sql).toContain("END, ''))) = ?");
-    expect(sql).toContain("LOWER(TRIM(COALESCE(es.device_type, ''))) = ?");
+    expect(sql).toContain("END)) = ?");
+    expect(sql).toContain("LOWER(TRIM(es.device_type)) = ?");
     expect(bindings).toEqual([
       siteId,
       window.startMs,
