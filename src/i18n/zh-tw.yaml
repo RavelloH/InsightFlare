@@ -1281,7 +1281,7 @@ overview:
   sourceLinkColumn: 來源連結
   channelTab: 管道
   channelColumn: 管道
-  direct: 直接造訪
+  direct: 無引薦來源
   channelLabels:
     direct: 直接造訪
     organic_search: 自然搜尋
@@ -1331,9 +1331,9 @@ referrers:
   radarLoyalty: 回訪率
   radarFrequency: 造訪頻次
   radarTraffic: 流量佔比
-  directSourceNote: 這部分流量沒有外部來源站點，屬於直接造訪。
+  directSourceNote: 這部分造訪沒有引薦來源，可能是直接造訪，也可能來自未傳遞來源的應用程式或連結。
   breakdownTitle: 來源明細
-  directViews: 直接造訪量
+  directViews: 無引薦來源的瀏覽量
   uniqueDomains: 來源網域數
   uniqueLinks: 來源連結數
   topSource: 主要外部來源
@@ -1636,6 +1636,7 @@ attribution:
   coverage: "歸因涵蓋率"
   coverageDetail: "{count} 個轉換無法歸因"
   filterNotice: "篩選條件選取的是轉換，先前的工作階段無論是否符合條件都會參與歸因。"
+  rateNotice: "轉換率的分母是符合篩選條件的訪客。例如要看瀏覽過某頁的訪客有多少轉換，請依該頁篩選，並將篩選範圍設為「訪客」。"
   refundNotice: "退款計入原訂單的來源，並包含所選時間之後發生的退款，因此淨收入可能與收入頁不同。"
   unconvertedNotice: "另有 {orders} 個訂單沒有可用匯率，未計入。"
   noPurchases: "此時間範圍內沒有購買。也可以選擇目標、頁面或事件作為轉換。"
@@ -3202,7 +3203,7 @@ notificationEmail:
     sessions: 工作階段數
     visits: 次造訪
     viewsUnit: 次瀏覽
-    direct: 直接造訪
+    direct: 無引薦來源
     metric: 指標
     window: 時間視窗
     currentValue: 目前值

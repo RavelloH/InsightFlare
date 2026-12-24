@@ -11,6 +11,8 @@ const heavyQueries = new Set<QueryType>([
   "retention",
   "cross_breakdown",
   "funnel",
+  "attribution",
+  "attribution_paths",
   "comparison",
   "comparison_breakdown",
   "team_sites",

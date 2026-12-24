@@ -127,11 +127,19 @@ const additional: SharedSkill[] = [
     result: "Report conversion basis, rates, step drop-off and evidence.",
     mcp: {
       tools: ["discover", "get_resource", "query"],
-      queries: ["event_types", "goal_summary", "goal_timeseries", "funnel"],
+      queries: [
+        "event_types",
+        "goal_summary",
+        "goal_timeseries",
+        "funnel",
+        "attribution",
+        "attribution_paths",
+      ],
       steps: [
         "Discover actual events and existing goals/funnels. Do not invent an event name.",
         "Read definitions, goal basis and funnel window. Compare matching scopes and time ranges.",
         "Query summary, trend and funnel; report denominators and observed drop-off. Distinguish site-wide goal conversion from ordered funnel conversion; report absolute loss and largest relative drop-off separately.",
+        "To find the sources of conversions, query attribution and attribution_paths. Both accept an unsaved condition instead of a goal. Keep counting and lookback the same when comparing conversions.",
         "Use the same eligible cohort and conversion window when comparing periods. Do not infer that a traffic segment caused a conversion change without a matched analysis.",
       ],
     },

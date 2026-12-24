@@ -1278,7 +1278,7 @@ overview:
   sourceLinkColumn: 来源链接
   channelTab: 渠道
   channelColumn: 渠道
-  direct: 直接访问
+  direct: 无引荐来源
   channelLabels:
     direct: 直接访问
     organic_search: 自然搜索
@@ -1328,9 +1328,9 @@ referrers:
   radarLoyalty: 回访率
   radarFrequency: 访问频次
   radarTraffic: 流量占比
-  directSourceNote: 这部分流量没有外部来源站点，属于直接访问。
+  directSourceNote: 这部分访问没有引荐来源，可能是直接访问，也可能来自未传递来源的应用或链接。
   breakdownTitle: 来源明细
-  directViews: 直接访问量
+  directViews: 无引荐来源的浏览量
   uniqueDomains: 来源域名数
   uniqueLinks: 来源链接数
   topSource: 主要外部来源
@@ -1633,6 +1633,7 @@ attribution:
   coverage: "归因覆盖率"
   coverageDetail: "{count} 个转化无法归因"
   filterNotice: "筛选条件选中的是转化，此前的会话无论是否符合条件都会参与归因。"
+  rateNotice: "转化率的分母是符合筛选条件的访客。例如要看浏览过某页的访客有多少转化，请按该页筛选，并把筛选范围设为“访客”。"
   refundNotice: "退款计入原订单的来源，并包含所选时间之后发生的退款，因此净收入可能与收入页不同。"
   unconvertedNotice: "另有 {orders} 个订单没有可用汇率，未计入。"
   noPurchases: "此时间范围内没有购买。也可以选择目标、页面或事件作为转化。"
@@ -3199,7 +3200,7 @@ notificationEmail:
     sessions: 会话数
     visits: 次访问
     viewsUnit: 次浏览
-    direct: 直接访问
+    direct: 无引荐来源
     metric: 指标
     window: 时间窗口
     currentValue: 当前值

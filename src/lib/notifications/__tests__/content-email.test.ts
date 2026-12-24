@@ -164,7 +164,7 @@ describe("notification email content", () => {
       }),
     });
     expect(reportText).toContain("1. /docs - 20 views");
-    expect(reportText).toContain("1. Direct - 5 visits");
+    expect(reportText).toContain("1. No referrer - 5 visits");
 
     const emptyReportText = renderNotificationEmailText({
       content: reportContent,
