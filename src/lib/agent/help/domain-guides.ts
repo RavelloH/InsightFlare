@@ -55,6 +55,10 @@ import {
   DEFAULT_COLUMN_BREAKPOINTS,
 } from "@/lib/custom-dashboards/layout/solver";
 import {
+  describeCardPresets,
+  describeDashboardTemplates,
+} from "@/lib/custom-dashboards/presets/catalog";
+import {
   CARD_DATA_LIMITS,
   describeCardDefinition,
 } from "@/lib/custom-dashboards/server/card-data-capabilities";
@@ -113,6 +117,8 @@ export const helpTopics: Topic[] = [
     tools: ["get_resource", "save_resource"],
     requires: "get_resource",
     items: [
+      "templates",
+      "card_presets",
       "layout",
       "visualizations",
       "definitions",
@@ -120,6 +126,7 @@ export const helpTopics: Topic[] = [
       "calculations",
       "editing",
       "canvas_v2",
+      "transforms",
       "examples",
       "data",
       "geo-map",
@@ -325,13 +332,13 @@ export function domainHelp(
   if (topic === "dashboard") {
     if (item === "canvas_v2") {
       notes = [
-        "Inspect the saved layout and resource version first. get_resource(type=dashboard,configVersion=2,includeConfig=true) reads the normalized Canvas config; it does not write a V1 resource or advance its revision. A V2 resource uses Canvas by default.",
+        "To add a common card or start a dashboard, use dashboard/card_presets or dashboard/templates; this guide is for cards you write yourself. Inspect the saved layout and resource version first. get_resource(type=dashboard,configVersion=2,includeConfig=true) reads the normalized Canvas config; it does not write a V1 resource or advance its revision. A V2 resource uses Canvas by default.",
         "V2 config contains version, defaults, layout and cards. Each card contains queries, ordered transforms and a visualization. Use a query or transform ID as datasetId and a returned stable column as fieldId. References stay within the card. Author preset bindings to declared roles. For authored spec marks, schema channel names are vocabulary, not promises that every channel works on every mark. The compiler checks allowed/required channels, axes, sizes and the supported native forms before save or dry-run. Data availability and rendering still require separate checks.",
         "Cartesian data layers require X and Y; band/rect also require Y2. Only bar/rect/point/symbol take per-row paint or opacity, and only point/symbol take per-row shape or size. Use an unbound rule/text for scalar references, anchor to an active axis, and use a common typed X and dataset-local fields. For other coordinates use a supported native form or choose the corresponding preset.",
         "Choose fixed with a compatible definitionId/source/shape, explore over one site, selected sites of one team or a whole team with the shared Visit, Event, Session or Visitor definition, or site realtime.active-visitors. The query source identifies the authorized resource; Explore definition.source identifies the facts. Use context and dashboard defaults for scope, filters, time ranges and previous-period comparison instead of duplicating them in the Explore definition.",
         "Authorize each query source and projected field independently. A dataset/field reference does not grant permission. Use only typed visualization options and existing theme roles, not renderer-specific options, arbitrary CSS, SQL or JavaScript.",
         "Do not combine a distribution and scalar in one Canvas Explore dataset: they have different row grains. Use separate queries when both are needed. Inspect completeness, precision, units, null/missing and cursor before reporting a result; do not treat truncated distributions as totals.",
-        "Dry-run validates configuration without saving or executing analytics. Save with the current expectedVersion for an update, either config or 1–20 cardEdits, not both. Saves with config or cardEdits atomically update config/version/revision. V1 input can still be created or upgraded into V2; a V1 config or V1 card replacement cannot overwrite a saved V2 resource. Do not substitute configVersion for expectedVersion.",
+        "Dry-run validates configuration without saving or executing analytics. Save with the current expectedVersion for an update, either config, or cardEdits and defaults (see dashboard/editing). Saves atomically update config/version/revision. V1 input can still be created or upgraded into V2; a V1 config or V1 card replacement cannot overwrite a saved V2 resource. Do not substitute configVersion for expectedVersion.",
         "Verify one card with get_resource(view=data,cardId,configVersion=2). Use data states for what ran; browser review is separate. The metric example illustrates data bindings and the fixed four-size layout, not validation of every available visualization.",
         "The preset catalog is the structural authoring registry. It is paginated by preset ID; search by ID, category, family or role. Use detail=schema for accepted persisted options; not every option/preset combination is meaningful or verified. Dataset, query, permissions and actual rendering require separate checks.",
       ];
@@ -353,11 +360,36 @@ export function domainHelp(
                 "Structural preset, role and size registry; no browser acceptance claim.",
               presets: P3_PRESETS,
               renderLimits: CANVAS_RENDER_LIMITS,
+            }
+          : {}),
+        ...(depth === "schema"
+          ? {
+              preset: z.toJSONSchema(presetVisualizationSchema, {
+                io: "input",
+              }),
+            }
+          : {}),
+      };
+      related.push(
+        { topic: "save_resource", item: "dashboard", detail: "schema" },
+        { topic: "dashboard", item: "data" },
+        { topic: "dashboard", item: "card_presets" },
+        { topic: "dashboard", item: "transforms", detail: "full" },
+        { topic: "query", item: "explore", detail: "full" },
+      );
+    } else if (item === "transforms") {
+      notes = [
+        "Transforms run in order on a card's query results. Each names its inputs, and its ID is the datasetId of its output. detail=full explains the computation rules; the exact parameters of one kind are in save_resource item=dashboard_schema_transform_<kind>.",
+      ];
+      facts = {
+        transformKinds: canvasTransformSchema.options
+          .map((option) => option.shape.kind.value)
+          .filter((kind) => !isCoveredTimeTransform(kind)),
+        limits: CANVAS_TRANSFORM_LIMITS,
+        ...(depth === "brief"
+          ? {}
+          : {
               computation: {
-                limits: CANVAS_TRANSFORM_LIMITS,
-                transformKinds: canvasTransformSchema.options
-                  .map((option) => option.shape.kind.value)
-                  .filter((kind) => !isCoveredTimeTransform(kind)),
                 formula: {
                   functions: CANVAS_FORMULA_FUNCTIONS,
                   binaryOperators: Object.keys(CANVAS_FORMULA_BINARY_OPERATORS),
@@ -401,20 +433,44 @@ export function domainHelp(
                 notes:
                   "These are the bounded computation grammar and representative unit conversions. Check actual column types, units, precision and completeness; the same unit dimension is required for conversion. Cross-currency conversion is not supported.",
               },
-            }
-          : {}),
-        ...(depth === "schema"
-          ? {
-              preset: z.toJSONSchema(presetVisualizationSchema, {
-                io: "input",
-              }),
-            }
-          : {}),
+            }),
+      };
+      related.push({
+        topic: "save_resource",
+        item: "dashboard_schema_transform",
+        detail: "schema",
+      });
+    } else if (item === "templates") {
+      notes = [
+        "The quickest way to a complete dashboard. Send save_resource(type=dashboard,action=create) with data {name, template: {id, sources}} instead of config, and one source for each listed slot. Sources are {type:site,siteId}, {type:sites,siteIds} or {type:team,teamId}.",
+        "Preview with dryRun, then create with an idempotencyKey. The result is an ordinary dashboard: change it with cardEdits (see dashboard/editing). Card titles are English; cards without a title are named for their data in each reader's language.",
+      ];
+      facts = { templates: describeDashboardTemplates() };
+      related.push({ topic: "dashboard", item: "card_presets" });
+    } else if (item === "card_presets") {
+      notes = [
+        "Ready-made cards for common questions; prefer them to writing queries and bindings. Add one with cardEdits {action:add_preset, preset, answers} and optional title, cardId, size and position. search filters by ID, name, chart or category.",
+        "answers holds a value for each listed answer. source is required; a choice or number with a default may be left out. Take events from query event_types and goals or funnels from discover; never invent them. detail=full lists the answers and their values.",
+      ];
+      const presets = describeCardPresets();
+      facts = {
+        cardPresets:
+          depth === "brief"
+            ? presets.map(({ answers, ...preset }) => ({
+                ...preset,
+                answers: answers.map(({ id }) => id),
+              }))
+            : presets,
+        example: {
+          action: "add_preset",
+          preset: "top-pages",
+          answers: { source: { type: "site", siteId: "<site id>" } },
+          position: "start",
+        },
       };
       related.push(
-        { topic: "save_resource", item: "dashboard", detail: "schema" },
-        { topic: "dashboard", item: "data" },
-        { topic: "query", item: "explore", detail: "full" },
+        { topic: "dashboard", item: "editing" },
+        { topic: "dashboard", item: "templates" },
       );
     } else if (item === "layout") {
       notes = [
@@ -568,8 +624,12 @@ export function domainHelp(
       };
     } else if (item === "editing")
       notes = [
-        "Read includeConfig=true for the full configuration or cardId for one card. Use configVersion=2 to inspect Canvas config before updating. For data verification use view=data with cardId. Update with expectedVersion equal to the returned version; this is not configVersion.",
-        "Send 1–20 cardEdits: upsert replaces or adds a card, and a new card needs size. Remove clears its layout and responsive overrides. Do not send cardEdits and config together, or overwrite a saved V2 card with V1. Preview with dryRun and reread on conflict.",
+        "Read the dashboard without includeConfig for its card list; if you can edit it, defaults and layout are included. Read cardId for one complete card, and includeConfig=true only when you need everything. Use configVersion=2 to inspect Canvas config before updating. For data verification use view=data with cardId. Update with expectedVersion equal to the returned version; this is not configVersion.",
+        "Send 1-50 cardEdits, applied in order and saved together or not at all. add_preset builds a card from dashboard/card_presets. upsert replaces a card or adds one you wrote; a new one needs size. New cards go to the end unless position is given. move takes position: start, end, {before: cardId} or {after: cardId}. resize takes size. remove also clears the layout of the card.",
+        "move and resize change the 6-column base layout, or only the 2 or 4-column one with columns. The first move there gives those columns their own order, and cards added later go to its end; reset_layout with columns returns to following the base.",
+        "Send defaults with any of range, filterDsl, scopePreference and comparison to change only those. defaults and cardEdits can be combined with each other and with name, description, icon or visibility, but not with config.",
+        "Preview with dryRun and reread on conflict. Above 40 cards the preview shows only the places of the cards you edited. Do not overwrite a saved V2 card with V1.",
+        "To see whether a card has data before saving it, add previewCard {cardId, timeRange} to data in the dry run. preview.cardData then holds that one card read from the draft, in the form dashboard/data describes; the time range defaults to that of the dashboard. It also works when creating, with a template or a config.",
       ];
   }
   if (topic === "filter" && item) {
