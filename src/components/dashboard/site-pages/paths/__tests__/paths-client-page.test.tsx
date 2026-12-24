@@ -139,7 +139,9 @@ describe("paths page", () => {
     const chart = container.querySelector(
       `svg[aria-label="${labels.diagram}"]`,
     )!;
-    expect(chart.textContent).toContain("Step 1");
+    expect(chart.textContent).toContain("Step 110 (100%)");
+    // Two of the seven sessions leave after the second step.
+    expect(chart.textContent).toContain("Step 35 (50%)");
     expect(chart.textContent).toContain(labels.otherNodes);
     expect(chart.textContent).toContain(labels.forward.end);
   });
@@ -192,6 +194,55 @@ describe("paths page", () => {
     );
   });
 
+  it("drops a merged start when addresses are kept", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "?start=page:/orders/:id&end=page:/orders/12",
+    );
+    await render();
+    await shows("50%");
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>(`[aria-label^="${labels.ids}"]`)!
+        .click(),
+    );
+    await shows(labels.keepIds);
+    await act(async () =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>("button, [role=option]"),
+      )
+        .filter((item) => item.textContent === labels.keepIds)
+        .at(-1)!
+        .click(),
+    );
+    await vi.waitFor(() =>
+      expect(lastRequest()).toMatchObject({
+        start: null,
+        end: "page:/orders/12",
+        mergeIds: false,
+      }),
+    );
+  });
+
+  it("keeps the last report as it was until the next one is there", async () => {
+    await render();
+    await shows("50%");
+    vi.mocked(fetchSessionPaths).mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      window.history.replaceState(null, "", "?end=event:custom:signup");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await vi.waitFor(() =>
+      expect(lastRequest().end).toBe("event:custom:signup"),
+    );
+    const chart = container.querySelector(
+      `svg[aria-label="${labels.diagram}"]`,
+    )!;
+    expect(chart.textContent).toContain(labels.forward.end);
+    expect(chart.textContent).not.toContain(labels.noOtherStep);
+  });
+
   it("does not show an exit after a chosen end", async () => {
     window.history.replaceState(null, "", "?end=event:custom:signup");
     await render();
@@ -221,13 +272,21 @@ describe("path diagram", () => {
     step: String,
   };
   it("puts the end of backward paths on the right", () => {
-    const { nodes, links, columnLabels } = createPathDiagram(
+    const { nodes, links, columnLabels, columnSessions } = createPathDiagram(
       REPORT.flows,
       "backward",
       names,
-      () => [],
+      (value, of) => [{ label: "", value: `${value}/${of}` }],
     );
     expect(columnLabels).toEqual(["3", "2", "1"]);
+    expect(columnSessions).toEqual([5, 7, 10]);
+    expect(links.map(({ details }) => details![0]!.value)).toEqual([
+      "5/10",
+      "3/10",
+      "2/10",
+      "5/5",
+      "2/2",
+    ]);
     const column = (id: string) => nodes.find((node) => node.id === id)!.column;
     expect(column("1:node:page:/")).toBe(2);
     for (const { source, target } of links)
@@ -275,6 +334,7 @@ describe("path diagram", () => {
       target,
     );
     expect(forward.columnLabels).toEqual(["1", "2", "", "target"]);
+    expect(forward.columnSessions).toEqual([9, 5, null, 10]);
     const placed = (diagram: typeof forward) =>
       diagram.nodes.map(({ label, column }) => [label, column]);
     expect(placed(forward)).toEqual([
@@ -313,6 +373,7 @@ describe("path diagram", () => {
       nodes: [],
       links: [],
       columnLabels: [],
+      columnSessions: [],
     });
   });
 });

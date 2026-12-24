@@ -124,6 +124,12 @@ export const mergePathIds = (pathname: string) =>
     .map((segment) => (ID_SEGMENT.test(segment) ? ":id" : segment))
     .join("/");
 
+/** Whether an address stands for several ones, so it only exists merged. */
+export const isMergedAnchor = (anchor: string | null) =>
+  anchor !== null &&
+  anchor.startsWith("page:") &&
+  anchor.split("/").includes(":id");
+
 /** A start or end as it is among the steps. */
 export const normalizeSessionPathAnchor = (
   anchor: string | null,

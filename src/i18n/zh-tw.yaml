@@ -1693,6 +1693,7 @@ sessionPaths:
   diagram: "路徑圖"
   diagramDescription: "線條越寬，工作階段越多。每步列出最常見的 8 項，連續重複的步驟只計一次。"
   passiveEvents: "不含停留時間、元素曝光、媒體進度和網路變化等自動記錄的事件。"
+  firstVisit: "起點和終點按首次經過計算，終點須在起點之後。"
   otherNodes: "其餘項目"
   shareOfSessions: "占工作階段"
   commonPaths: "常見路徑"
@@ -1718,11 +1719,13 @@ sessionPaths:
     events: "事件"
     both: "頁面和事件"
   forward:
+    shareOfStep: "占前一步的工作階段"
     title: "從起點往後"
     end: "離開"
     noEvent: "無後續事件"
     step: "第 {step} 步"
   backward:
+    shareOfStep: "占後一步的工作階段"
     title: "從終點往前"
     end: "進入"
     noEvent: "無更早事件"

@@ -1693,6 +1693,7 @@ sessionPaths:
   diagram: "経路図"
   diagramDescription: "帯が太いほどセッションが多くなります。各ステップには多い順に 8 項目を表示し、連続する同じステップは 1 回と数えます。"
   passiveEvents: "滞在時間、要素の表示、メディアの進捗、ネットワークの変化など、自動で記録されるイベントは含みません。"
+  firstVisit: "始点と終点は最初に通過した時点で数え、終点は始点より後のものに限ります。"
   otherNodes: "残りの項目"
   shareOfSessions: "セッションに占める割合"
   commonPaths: "よくある経路"
@@ -1718,11 +1719,13 @@ sessionPaths:
     events: "イベント"
     both: "ページとイベント"
   forward:
+    shareOfStep: "前のステップに占める割合"
     title: "始点から先へ"
     end: "離脱"
     noEvent: "以降のイベントなし"
     step: "ステップ {step}"
   backward:
+    shareOfStep: "後のステップに占める割合"
     title: "終点から前へ"
     end: "流入"
     noEvent: "以前のイベントなし"

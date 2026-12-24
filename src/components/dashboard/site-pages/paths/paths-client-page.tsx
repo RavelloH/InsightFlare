@@ -38,6 +38,7 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import {
   DEFAULT_SESSION_PATH_STEPS,
+  isMergedAnchor,
   normalizeSessionPathAnchor,
   parseSessionPathAnchor,
   SESSION_PATH_DIRECTIONS,
@@ -68,8 +69,12 @@ const pathsQuery = (
     window.timeZone,
     filterQueryKey(filters),
   ],
-  queryFn: ({ signal }: { signal: AbortSignal }) =>
-    fetchSessionPaths(siteId, window, filters, options, signal),
+  // The last report stays while the next one loads, and has to be shown with
+  // the options that it was made with.
+  queryFn: async ({ signal }: { signal: AbortSignal }) => ({
+    options,
+    report: await fetchSessionPaths(siteId, window, filters, options, signal),
+  }),
 });
 
 export function PathsClientPage({
@@ -115,7 +120,6 @@ export function PathsClientPage({
     };
   }, [searchParams]);
   const { nodes, direction, steps, start, end, mergeIds } = options;
-  const side = direction === "forward" ? labels.forward : labels.backward;
 
   const keep = <Report,>(
     data: Report | undefined,
@@ -140,18 +144,25 @@ export function PathsClientPage({
     placeholderData: keep,
     enabled: queryReady && comparison !== null,
   });
-  const report = query.data;
+  const report = query.data?.report;
+  const shown = query.data?.options ?? options;
   const loading =
     query.isPending || query.isFetching || comparisonQuery.isFetching;
   const load = useCallback(
-    () => queryClient.fetchQuery(main),
+    async () => (await queryClient.fetchQuery(main)).report,
     [main, queryClient],
   );
 
   /** Values that are the default stay out of the address. */
   const setParam = useCallback(
-    (name: string, value: string, fallback: string) => {
+    (
+      name: string,
+      value: string,
+      fallback: string,
+      remove: readonly string[] = [],
+    ) => {
       const params = new URLSearchParams(searchParams.toString());
+      for (const other of remove) params.delete(other);
       if (value === fallback) params.delete(name);
       else params.set(name, value);
       const next = serializeDashboardSearchParams(params);
@@ -164,42 +175,50 @@ export function PathsClientPage({
     (value: number) => numberFormat(locale, value),
     [locale],
   );
-  const target = sessionPathTarget(options);
   const sessions = report?.sessions ?? 0;
-  const diagram = useMemo(
-    () =>
-      createPathDiagram(
-        report?.flows ?? [],
-        direction,
-        {
-          node: pathNodeLabel,
-          other: labels.otherNodes,
-          end: nodes === "events" ? side.noEvent : side.end,
-          more: labels.moreSteps,
-          single: labels.noOtherStep,
-          target:
-            direction === "forward" ? labels.end.anchor : labels.start.anchor,
-          step: (step) =>
-            step === 1 && direction === "backward"
-              ? labels.end.anchor
-              : step === 1 && start
-                ? labels.start.anchor
-                : formatI18nTemplate(side.step, {
-                    step: direction === "forward" ? step : step - 1,
-                  }),
-        },
-        (value) => [
-          {
-            label: labels.shareOfSessions,
-            value: formatRatio(sessions ? value / sessions : 0, locale),
-          },
-        ],
-        target === null || !report
-          ? null
-          : { node: target, single: report.single },
+  const diagram = useMemo(() => {
+    const { direction, nodes, start } = shown;
+    const side = direction === "forward" ? labels.forward : labels.backward;
+    const target = sessionPathTarget(shown);
+    const share = (value: number, of: number) =>
+      formatRatio(of ? value / of : 0, locale);
+    const { columnSessions, ...chart } = createPathDiagram(
+      report?.flows ?? [],
+      direction,
+      {
+        node: pathNodeLabel,
+        other: labels.otherNodes,
+        end: nodes === "events" ? side.noEvent : side.end,
+        more: labels.moreSteps,
+        single: labels.noOtherStep,
+        target:
+          direction === "forward" ? labels.end.anchor : labels.start.anchor,
+        step: (step) =>
+          step === 1 && direction === "backward"
+            ? labels.end.anchor
+            : step === 1 && start
+              ? labels.start.anchor
+              : formatI18nTemplate(side.step, {
+                  step: direction === "forward" ? step : step - 1,
+                }),
+      },
+      (value, of) => [
+        { label: side.shareOfStep, value: share(value, of) },
+        { label: labels.shareOfSessions, value: share(value, sessions) },
+      ],
+      target === null || !report
+        ? null
+        : { node: target, single: report.single },
+    );
+    return {
+      ...chart,
+      columnDetails: columnSessions.map((value) =>
+        value === null
+          ? ""
+          : `${numberFormat(locale, value)} (${share(value, sessions)})`,
       ),
-    [direction, labels, locale, nodes, report, sessions, side, start, target],
-  );
+    };
+  }, [labels, locale, report, sessions, shown]);
 
   const scope = filterScopePreferenceFromDocument(filters);
   const failed = query.isError && !report;
@@ -280,7 +299,19 @@ export function PathsClientPage({
                           ["merge", labels.mergeIds],
                           ["keep", labels.keepIds],
                         ]}
-                        onChange={(value) => setParam("ids", value, "merge")}
+                        onChange={(value) =>
+                          setParam(
+                            "ids",
+                            value,
+                            "merge",
+                            // No original address is a merged one.
+                            value === "keep"
+                              ? (["start", "end"] as const).filter((item) =>
+                                  isMergedAnchor(searchParams.get(item)),
+                                )
+                              : [],
+                          )
+                        }
                       />
                     </div>
                   )}
@@ -319,10 +350,10 @@ export function PathsClientPage({
               items={createPathMetricItems({
                 locale,
                 messages,
-                start: start !== null,
-                end: end !== null,
+                start: shown.start !== null,
+                end: shown.end !== null,
                 report,
-                previous: comparison ? comparisonQuery.data : null,
+                previous: comparison ? comparisonQuery.data?.report : null,
                 comparisonLabel: dashboardComparisonLabel(messages, comparison),
               })}
             />
@@ -333,9 +364,11 @@ export function PathsClientPage({
                   {labels.diagram}
                 </CardTitle>
                 <p className="text-xs text-muted-foreground">
-                  {nodes === "pages"
-                    ? labels.diagramDescription
-                    : `${labels.diagramDescription} ${labels.passiveEvents}`}
+                  {[
+                    labels.diagramDescription,
+                    ...(nodes === "pages" ? [] : [labels.passiveEvents]),
+                    ...(start || end ? [labels.firstVisit] : []),
+                  ].join(" ")}
                 </p>
               </CardHeader>
               <CardContent>
@@ -357,7 +390,7 @@ export function PathsClientPage({
               locale={locale}
               messages={messages}
               direction={direction}
-              bounded={target !== null}
+              bounded={sessionPathTarget(options) !== null}
               load={load}
               requestKey={JSON.stringify(main.queryKey)}
               enabled={queryReady}

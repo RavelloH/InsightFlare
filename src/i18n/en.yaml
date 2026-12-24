@@ -1703,6 +1703,7 @@ sessionPaths:
   diagram: "Path diagram"
   diagramDescription: "Wider bands stand for more sessions. Each step names its 8 most common items, and repeated steps in a row count once."
   passiveEvents: "Events that are recorded automatically, such as time on page, impressions, media progress and network changes, are left out."
+  firstVisit: "The start and end count from the first time a session reaches them, the end after the start."
   otherNodes: "Remaining items"
   shareOfSessions: "Share of sessions"
   commonPaths: "Common paths"
@@ -1728,11 +1729,13 @@ sessionPaths:
     events: "Events"
     both: "Pages and events"
   forward:
+    shareOfStep: "Share of the step before"
     title: "Forward from a start"
     end: "Exit"
     noEvent: "No later event"
     step: "Step {step}"
   backward:
+    shareOfStep: "Share of the step after"
     title: "Back from an end"
     end: "Entry"
     noEvent: "No earlier event"

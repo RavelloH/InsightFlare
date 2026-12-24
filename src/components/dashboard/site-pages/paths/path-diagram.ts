@@ -38,7 +38,9 @@ export function createPathDiagram(
   flows: readonly SessionPathFlow[],
   direction: SessionPathDirection,
   labels: PathDiagramLabels,
-  describe: (sessions: number) => SankeyChartLink["details"],
+  /** `of` are the sessions at the step where a link comes from, counted in the
+   * direction. */
+  describe: (sessions: number, of: number) => SankeyChartLink["details"],
   target: {
     readonly node: string;
     /** Sessions with no other step. */
@@ -48,6 +50,9 @@ export function createPathDiagram(
   readonly nodes: readonly SankeyChartNode[];
   readonly links: readonly SankeyChartLink[];
   readonly columnLabels: readonly string[];
+  /** Sessions with a page or event in each column, in the same order. Null for
+   * the steps that are left out. */
+  readonly columnSessions: readonly (number | null)[];
 } {
   const inner = Math.max(
     target?.single ? 1 : 0,
@@ -92,6 +97,17 @@ export function createPathDiagram(
     if (!target || (next !== null && next !== MORE_STEPS))
       add(step + 1, next, sessions);
   }
+  const reached = new Map<number, number>();
+  for (const { step, node, sessions } of nodes.values())
+    if (node !== null) reached.set(step, (reached.get(step) ?? 0) + sessions);
+  if (target)
+    reached.set(
+      targetStep,
+      target.single +
+        flows
+          .filter(({ step }) => step === 1)
+          .reduce((sum, { sessions }) => sum + sessions, 0),
+    );
   const sums = new Map<string, number>();
   for (const { node, sessions } of nodes.values())
     if (node) sums.set(node, (sums.get(node) ?? 0) + sessions);
@@ -107,12 +123,17 @@ export function createPathDiagram(
     label,
     color,
   });
-  const link = (near: string, far: string, sessions: number) => ({
+  const link = (
+    near: string,
+    far: string,
+    sessions: number,
+    of = sessions,
+  ) => ({
     ...(direction === "forward"
       ? { source: near, target: far }
       : { source: far, target: near }),
     value: sessions,
-    details: describe(sessions),
+    details: describe(sessions, of),
   });
   const shown = [...nodes]
     .sort(
@@ -135,6 +156,8 @@ export function createPathDiagram(
           ? muted(30)
           : (colors.get(node) ?? muted(node === OTHER_NODE ? 55 : 85)),
     }));
+  const stepOf = (column: number) =>
+    direction === "forward" ? column + 1 : last - column;
   return {
     nodes: [
       ...shown,
@@ -153,15 +176,24 @@ export function createPathDiagram(
     ],
     links: [
       ...flows.map(({ step, source, target: next, sessions }) =>
-        link(id(step, source), idAfter(step, next), sessions),
+        link(
+          id(step, source),
+          idAfter(step, next),
+          sessions,
+          nodes.get(id(step, source))?.sessions,
+        ),
       ),
       ...(target?.single ? [link(SINGLE, TARGET, target.single)] : []),
       ...(hidden ? [link(MORE, TARGET, hidden)] : []),
     ],
     columnLabels: Array.from({ length: last }, (_, column) => {
-      const step = direction === "forward" ? column + 1 : last - column;
+      const step = stepOf(column);
       if (!target || step <= inner) return labels.step(step);
       return step === targetStep ? labels.target : "";
+    }),
+    columnSessions: Array.from({ length: last }, (_, column) => {
+      const step = stepOf(column);
+      return hidden && step === moreStep ? null : (reached.get(step) ?? 0);
     }),
   };
 }

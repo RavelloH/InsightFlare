@@ -1690,6 +1690,7 @@ sessionPaths:
   diagram: "路径图"
   diagramDescription: "线条越宽，会话越多。每步列出最常见的 8 项，连续重复的步骤只计一次。"
   passiveEvents: "不含停留时长、元素曝光、媒体进度和网络变化等自动记录的事件。"
+  firstVisit: "起点和终点按首次经过计算，终点须在起点之后。"
   otherNodes: "其余项"
   shareOfSessions: "占会话"
   commonPaths: "常见路径"
@@ -1715,11 +1716,13 @@ sessionPaths:
     events: "事件"
     both: "页面和事件"
   forward:
+    shareOfStep: "占前一步的会话"
     title: "从起点往后"
     end: "离开"
     noEvent: "无后续事件"
     step: "第 {step} 步"
   backward:
+    shareOfStep: "占后一步的会话"
     title: "从终点往前"
     end: "进入"
     noEvent: "无更早事件"

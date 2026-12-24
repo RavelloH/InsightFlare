@@ -26,6 +26,8 @@ type Column = TabbedDataTableColumn<Row, Key, Tab>;
 
 interface Row extends SessionPath {
   readonly key: string;
+  /** The steps, with a mark where some are left out. */
+  readonly names: readonly string[];
   /** Set on the row that adds up the paths beyond the limit. */
   readonly otherPaths?: number;
   /** All sessions with a path, for shares. */
@@ -78,7 +80,6 @@ export const PathTable = memo(function PathTable({
     ],
     [labels, locale, messages],
   );
-  /** With a mark where steps are left out. */
   const stepsOf = useCallback(
     ({ steps, more }: SessionPath) => {
       const names = steps.map(pathNodeLabel);
@@ -93,17 +94,18 @@ export const PathTable = memo(function PathTable({
   const describe = useCallback(
     (row: Row) =>
       row.otherPaths === undefined
-        ? stepsOf(row).join(" > ")
+        ? row.names.join(" > ")
         : formatI18nTemplate(labels.otherPaths, {
             count: numberFormat(locale, row.otherPaths),
           }),
-    [labels, locale, stepsOf],
+    [labels, locale],
   );
   const loader = useCallback<TabbedDataTableLoader<Tab, Row, Key>>(
     async ({ tab, search, sort }) => {
       const { paths, other, sessions: total } = await load();
       const rows = paths.map((path): Row => ({
         ...path,
+        names: stepsOf(path),
         total,
         key: JSON.stringify([path.steps, path.more]),
       }));
@@ -111,6 +113,7 @@ export const PathTable = memo(function PathTable({
         rows.push({
           key: "other",
           steps: [],
+          names: [],
           more: false,
           sessions: other.sessions,
           otherPaths: other.paths,
@@ -130,7 +133,7 @@ export const PathTable = memo(function PathTable({
         pagination: { hasMore: false, nextCursor: null },
       };
     },
-    [columns, describe, load],
+    [columns, describe, load, stepsOf],
   );
   return (
     <TabbedDataTableCard<Tab, Row, Key>
@@ -145,7 +148,7 @@ export const PathTable = memo(function PathTable({
         renderLabel: (row) =>
           row.otherPaths === undefined ? (
             <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
-              {stepsOf(row).map((name, index) => (
+              {row.names.map((name, index) => (
                 <Fragment key={index}>
                   {index ? (
                     <RiArrowRightSLine
