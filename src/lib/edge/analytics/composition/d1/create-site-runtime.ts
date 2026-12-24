@@ -13,6 +13,7 @@ import { registerJourneyProviders } from "./journeys";
 import { overviewProvider, trendProvider } from "./overview";
 import { payloadObservationMiddleware } from "./payload-observation";
 import { registerRevenueProviders } from "./revenue";
+import { registerSessionPathProviders } from "./session-paths";
 import type { D1SiteRuntimeBindings } from "./shared";
 import { registerSiteContractProviders } from "./site";
 import { registerTechnologyProviders } from "./technology";
@@ -35,6 +36,7 @@ export function createD1SiteProviderRegistry(options: D1SiteRuntimeBindings) {
   registerExploreProviders(registry, options);
   registerRevenueProviders(registry, options);
   registerAttributionProviders(registry, options);
+  registerSessionPathProviders(registry, options);
   registerJourneyProviders(registry, options);
   registerTechnologyProviders(registry, options);
   registerFunnelProvider(registry, options);

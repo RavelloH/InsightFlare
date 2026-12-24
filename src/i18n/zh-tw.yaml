@@ -36,6 +36,7 @@ navigation:
   pages: 頁面
   referrers: 來源
   sessions: 工作階段
+  paths: 路徑
   events: 事件
   funnels: 漏斗
   goals: 目標
@@ -1672,6 +1673,58 @@ attribution:
     baidu: "百度推廣"
     yandex: "Yandex Direct"
     none: "非廣告點擊"
+sessionPaths:
+  title: "路徑"
+  subtitle: "查看訪客在一次工作階段中先後造訪的頁面和觸發的事件。"
+  loadFailed: "無法載入路徑資料。"
+  nodesLabel: "路徑內容"
+  direction: "方向"
+  steps: "步數"
+  stepCount: "{count} 步"
+  ids: "網址中的編號"
+  mergeIds: "合併網址編號"
+  keepIds: "保留原始網址"
+  searchAnchor: "搜尋頁面和事件"
+  sessionShare: "占全部工作階段"
+  sessionShareDetail: "共 {total} 次工作階段"
+  averageSteps: "平均步數"
+  averageStepsDetail: "連續重複的步驟只計一次"
+  single: "僅此一步"
+  diagram: "路徑圖"
+  diagramDescription: "線條越寬，工作階段越多。每步列出最常見的 8 項，連續重複的步驟只計一次。"
+  passiveEvents: "不含停留時間、元素曝光、媒體進度和網路變化等自動記錄的事件。"
+  otherNodes: "其餘項目"
+  shareOfSessions: "占工作階段"
+  commonPaths: "常見路徑"
+  path: "路徑"
+  share: "占比"
+  otherPaths: "其他 {count} 條路徑"
+  filterNotice: "篩選條件選取的是工作階段，路徑會顯示這些工作階段的全部步驟。"
+  eventFilterNotice: "目前篩選範圍為事件，路徑只包含符合條件的頁面和事件。"
+  nodes:
+    pages: "頁面"
+    events: "事件"
+    both: "頁面和事件"
+  forward:
+    title: "從起點往後"
+    anchor: "起點"
+    session: "從工作階段開始"
+    end: "離開"
+    noEvent: "無後續事件"
+    step: "第 {step} 步"
+    sessionsDetail: "從起點開始的工作階段"
+    singleDetail: "{count} 次工作階段在起點後沒有其他步驟"
+    empty: "所選時間內沒有經過該起點的工作階段。"
+  backward:
+    title: "從終點往前"
+    anchor: "終點"
+    session: "到工作階段結束"
+    end: "進入"
+    noEvent: "無更早事件"
+    step: "往前第 {step} 步"
+    sessionsDetail: "到達終點的工作階段"
+    singleDetail: "{count} 次工作階段在終點前沒有其他步驟"
+    empty: "所選時間內沒有到達該終點的工作階段。"
 revenue:
   title: "收入"
   subtitle: "統計伺服器回報的已確認購買與退款。為分析口徑，並非會計帳目。"

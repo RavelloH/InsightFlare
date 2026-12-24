@@ -1,0 +1,350 @@
+import { useCallback, useMemo } from "react";
+import { SankeyChart } from "@insightflare/product-ui/charts";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@insightflare/ui/card";
+import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
+import { PageHeading } from "@insightflare/ui/page-heading";
+import { RiRouteLine } from "@remixicon/react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { PageNotes } from "@/components/dashboard/common/page-notes";
+import { ResourceEmptyState } from "@/components/dashboard/common/resource-empty-state";
+import {
+  dashboardComparisonLabel,
+  useDashboardComparisonQuery,
+} from "@/components/dashboard/comparison/use-dashboard-comparison-query";
+import { SectionSelect } from "@/components/dashboard/site-pages/attribution/section-select";
+import { useDashboardQuery } from "@/components/dashboard/site-pages/common/use-dashboard-query";
+import { fetchSessionPaths } from "@/lib/dashboard/client/data/session-paths";
+import {
+  replaceUrlWithoutNavigation,
+  useLiveSearchParams,
+} from "@/lib/dashboard/client/history";
+import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
+import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
+import { numberFormat } from "@/lib/dashboard/format";
+import type { TimeWindow } from "@/lib/dashboard/query-state";
+import { formatRatio } from "@/lib/dashboard-api/client/revenue-format";
+import type { FilterDocument } from "@/lib/filter-contract";
+import { filterScopePreferenceFromDocument } from "@/lib/filter-contract/scope-preference";
+import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
+import {
+  DEFAULT_SESSION_PATH_STEPS,
+  normalizeSessionPathAnchor,
+  parseSessionPathAnchor,
+  SESSION_PATH_DIRECTIONS,
+  SESSION_PATH_NODES,
+  SESSION_PATH_STEPS,
+  type SessionPathOptions,
+} from "@/lib/session-paths/report";
+
+import { PathAnchorPicker, pathNodeLabel } from "./path-anchor-picker";
+import { createPathDiagram } from "./path-diagram";
+import { createPathMetricItems } from "./path-metrics";
+import { PathTable } from "./path-table";
+
+const pathsQuery = (
+  siteId: string,
+  window: TimeWindow,
+  filters: FilterDocument,
+  options: SessionPathOptions,
+) => ({
+  queryKey: [
+    "dashboard",
+    "session-paths",
+    siteId,
+    options,
+    window.from,
+    window.to,
+    window.timeZone,
+    filterQueryKey(filters),
+  ],
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    fetchSessionPaths(siteId, window, filters, options, signal),
+});
+
+export function PathsClientPage({
+  locale,
+  messages,
+  siteId,
+  pathname,
+}: {
+  readonly locale: Locale;
+  readonly messages: AppMessages;
+  readonly siteId: string;
+  readonly pathname: string;
+}) {
+  const labels = messages.sessionPaths;
+  const { window, filters, queryReady } = useDashboardQuery();
+  const comparison = useDashboardComparisonQuery(window, filters);
+  const searchParams = useLiveSearchParams();
+  const queryClient = useQueryClient();
+
+  const options = useMemo((): SessionPathOptions => {
+    const mergeIds = searchParams.get("ids") !== "keep";
+    const anchor = searchParams.get("anchor");
+    return {
+      nodes:
+        SESSION_PATH_NODES.find((item) => item === searchParams.get("nodes")) ??
+        SESSION_PATH_NODES[0],
+      direction:
+        SESSION_PATH_DIRECTIONS.find(
+          (item) => item === searchParams.get("direction"),
+        ) ?? SESSION_PATH_DIRECTIONS[0],
+      steps:
+        SESSION_PATH_STEPS.find(
+          (item) => String(item) === searchParams.get("steps"),
+        ) ?? DEFAULT_SESSION_PATH_STEPS,
+      anchor:
+        anchor !== null && parseSessionPathAnchor(anchor)
+          ? normalizeSessionPathAnchor(anchor, mergeIds)
+          : null,
+      mergeIds,
+    };
+  }, [searchParams]);
+  const { nodes, direction, steps, anchor, mergeIds } = options;
+  const side = direction === "forward" ? labels.forward : labels.backward;
+
+  const keep = <Report,>(
+    data: Report | undefined,
+    last: { readonly queryKey: readonly unknown[] } | undefined,
+  ) => (last?.queryKey[2] === siteId ? data : undefined);
+  const main = useMemo(
+    () => pathsQuery(siteId, window, filters, options),
+    [filters, options, siteId, window],
+  );
+  const query = useQuery({
+    ...main,
+    placeholderData: keep,
+    enabled: queryReady,
+  });
+  const comparisonQuery = useQuery({
+    ...pathsQuery(
+      siteId,
+      comparison?.window ?? window,
+      comparison?.filters ?? filters,
+      options,
+    ),
+    placeholderData: keep,
+    enabled: queryReady && comparison !== null,
+  });
+  const report = query.data;
+  const loading =
+    query.isPending || query.isFetching || comparisonQuery.isFetching;
+  const load = useCallback(
+    () => queryClient.fetchQuery(main),
+    [main, queryClient],
+  );
+
+  /** Values that are the default stay out of the address. */
+  const setParam = useCallback(
+    (name: string, value: string, fallback: string) => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (value === fallback) params.delete(name);
+      else params.set(name, value);
+      const next = serializeDashboardSearchParams(params);
+      replaceUrlWithoutNavigation(next ? `${pathname}?${next}` : pathname);
+    },
+    [pathname, searchParams],
+  );
+
+  const formatValue = useCallback(
+    (value: number) => numberFormat(locale, value),
+    [locale],
+  );
+  const flows = report?.flows;
+  const sessions = report?.sessions ?? 0;
+  const diagram = useMemo(
+    () =>
+      createPathDiagram(
+        flows ?? [],
+        direction,
+        {
+          node: pathNodeLabel,
+          other: labels.otherNodes,
+          end: nodes === "events" ? side.noEvent : side.end,
+          step: (step) =>
+            step === 1 && (anchor || direction === "backward")
+              ? side.anchor
+              : formatI18nTemplate(side.step, {
+                  step: direction === "forward" ? step : step - 1,
+                }),
+        },
+        (value) => [
+          {
+            label: labels.shareOfSessions,
+            value: formatRatio(sessions ? value / sessions : 0, locale),
+          },
+        ],
+      ),
+    [anchor, direction, flows, labels, locale, nodes, sessions, side],
+  );
+
+  const scope = filterScopePreferenceFromDocument(filters);
+  const failed = query.isError && !report;
+  return (
+    <div className="space-y-6">
+      <div>
+        <PageHeading
+          title={labels.title}
+          subtitle={labels.subtitle}
+          actions={
+            <>
+              <SectionSelect
+                label={labels.nodesLabel}
+                value={nodes}
+                options={SESSION_PATH_NODES.map(
+                  (item) => [item, labels.nodes[item]] as const,
+                )}
+                onChange={(value) =>
+                  setParam("nodes", value, SESSION_PATH_NODES[0])
+                }
+              />
+              <SectionSelect
+                label={labels.direction}
+                value={direction}
+                options={SESSION_PATH_DIRECTIONS.map(
+                  (item) => [item, labels[item].title] as const,
+                )}
+                onChange={(value) =>
+                  setParam("direction", value, SESSION_PATH_DIRECTIONS[0])
+                }
+              />
+              <PathAnchorPicker
+                messages={messages}
+                siteId={siteId}
+                window={window}
+                direction={direction}
+                value={anchor ?? ""}
+                mergeIds={mergeIds}
+                enabled={queryReady}
+                onChange={(value) => setParam("anchor", value, "")}
+              />
+              <SectionSelect
+                label={labels.steps}
+                value={String(steps)}
+                options={SESSION_PATH_STEPS.map(
+                  (item) =>
+                    [
+                      String(item),
+                      formatI18nTemplate(labels.stepCount, { count: item }),
+                    ] as const,
+                )}
+                onChange={(value) =>
+                  setParam("steps", value, String(DEFAULT_SESSION_PATH_STEPS))
+                }
+              />
+              {/* The margins take back the gap and the room for focus rings. */}
+              <AutoResizer
+                initial={false}
+                duration={0.2}
+                animateWidth
+                animateHeight={false}
+                className="-my-0.5 -mr-0.5 -ml-2"
+              >
+                <AutoTransition
+                  initial={false}
+                  duration={0.15}
+                  transitionKey={nodes === "events" ? "events" : "pages"}
+                >
+                  {nodes === "events" ? null : (
+                    <div className="py-0.5 pr-0.5 pl-2">
+                      <SectionSelect
+                        label={labels.ids}
+                        value={mergeIds ? "merge" : "keep"}
+                        options={[
+                          ["merge", labels.mergeIds],
+                          ["keep", labels.keepIds],
+                        ]}
+                        onChange={(value) => setParam("ids", value, "merge")}
+                      />
+                    </div>
+                  )}
+                </AutoTransition>
+              </AutoResizer>
+            </>
+          }
+        />
+        <PageNotes
+          notes={
+            filters.root
+              ? [
+                  scope === "event"
+                    ? labels.eventFilterNotice
+                    : labels.filterNotice,
+                ]
+              : []
+          }
+        />
+      </div>
+      <AutoTransition
+        initial={false}
+        duration={0.15}
+        transitionKey={failed ? "failed" : "report"}
+      >
+        {failed ? (
+          <ResourceEmptyState
+            icon={<RiRouteLine className="size-6" />}
+            title={labels.loadFailed}
+          />
+        ) : (
+          <div className="space-y-6">
+            <MetricSummaryGrid
+              columns={4}
+              loading={loading}
+              items={createPathMetricItems({
+                locale,
+                messages,
+                direction,
+                report,
+                previous: comparison ? comparisonQuery.data : null,
+                comparisonLabel: dashboardComparisonLabel(messages, comparison),
+              })}
+            />
+            <Card>
+              <CardHeader className="space-y-1">
+                <CardTitle className="inline-flex items-center gap-2">
+                  <RiRouteLine className="size-4" />
+                  {labels.diagram}
+                </CardTitle>
+                <p className="text-xs text-muted-foreground">
+                  {nodes === "pages"
+                    ? labels.diagramDescription
+                    : `${labels.diagramDescription} ${labels.passiveEvents}`}
+                </p>
+              </CardHeader>
+              <CardContent>
+                <SankeyChart
+                  {...diagram}
+                  className="h-96"
+                  ariaLabel={labels.diagram}
+                  valueLabel={messages.common.sessions}
+                  formatValue={formatValue}
+                  loading={query.isPending || query.isFetching}
+                  loadingLabel={messages.common.loading}
+                  emptyLabel={anchor ? side.empty : messages.common.noData}
+                />
+              </CardContent>
+            </Card>
+            <PathTable
+              locale={locale}
+              messages={messages}
+              direction={direction}
+              load={load}
+              requestKey={JSON.stringify(main.queryKey)}
+              enabled={queryReady}
+            />
+          </div>
+        )}
+      </AutoTransition>
+    </div>
+  );
+}

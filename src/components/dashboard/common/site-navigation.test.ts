@@ -15,6 +15,7 @@ const ALL = pages(
   "campaigns",
   "attribution",
   "sessions",
+  "paths",
   "visitors",
   "events",
   "funnels",
@@ -48,6 +49,7 @@ describe("site navigation groups", () => {
     expect(row.map((page) => page.key)).toEqual([
       "visitors",
       "sessions",
+      "paths",
       "retention",
       "geo",
       "devices",
