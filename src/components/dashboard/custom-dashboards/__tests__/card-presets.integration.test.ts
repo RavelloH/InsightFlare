@@ -7,6 +7,7 @@ import { canvasReadyStatus } from "@/components/dashboard/custom-dashboards/canv
 import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import { readDatasetValue } from "@/lib/analytics/dataset";
 import {
+  dashboardSources,
   presetAnswers,
   SOURCES,
 } from "@/lib/custom-dashboards/presets/__tests__/answers";
@@ -19,6 +20,10 @@ import {
   CARD_PRESETS,
   getCardPreset,
 } from "@/lib/custom-dashboards/presets/cards";
+import {
+  DASHBOARD_PRESETS,
+  instantiateDashboardPreset,
+} from "@/lib/custom-dashboards/presets/dashboards";
 import { instantiateCardPreset } from "@/lib/custom-dashboards/presets/instantiate";
 import type { CardPresetValues } from "@/lib/custom-dashboards/presets/types";
 import type { Env } from "@/lib/edge/types";
@@ -62,6 +67,41 @@ describe("card presets over real data", () => {
       expect(canvasReadyStatus(model, read.datasets), at).toBe("ready");
     }
   });
+});
+
+describe("dashboard presets over real data", () => {
+  it.each(DASHBOARD_PRESETS.map((preset) => [preset.id, preset] as const))(
+    "%s reads and draws every card from every source",
+    async (_, preset) => {
+      for (const sources of dashboardSources(preset)) {
+        const built = instantiateDashboardPreset(preset, sources, {
+          cards: {},
+          titles: {},
+        });
+        if (!built.ok) throw new Error(JSON.stringify(built.issues));
+        const { cards, layout } = built.config;
+        for (const [index, card] of cards.entries()) {
+          if (LIVE.has(preset.cards[index]!.preset)) continue;
+          const at = `${preset.cards[index]!.preset} ${JSON.stringify(sources)}`;
+          const { size } = layout.items[index]!;
+          const read = await readPresetCard(env, card, size);
+          expect(
+            read.queries.filter(({ status }) => status !== "ok"),
+            at,
+          ).toEqual([]);
+          const model = buildCanvasViewModel(
+            card.visualization,
+            read.datasets,
+            read.referenceDatasets,
+            size,
+          );
+          expect(model.issues, at).toEqual([]);
+          expect(canvasReadyStatus(model, read.datasets), at).toBe("ready");
+        }
+      }
+    },
+    60_000,
+  );
 });
 
 /** What a preset's card shows: one row of bound values per data row. */

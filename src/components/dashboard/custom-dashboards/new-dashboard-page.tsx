@@ -2,17 +2,7 @@ import { useMemo, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
-import { Label } from "@insightflare/ui/label";
 import { PageHeading } from "@insightflare/ui/page-heading";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from "@insightflare/ui/select";
 import { Spinner } from "@insightflare/ui/spinner";
 import { RiAddLine, RiCheckLine } from "@remixicon/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -22,32 +12,65 @@ import {
   createCanvasDashboard,
   dashboardKeys,
 } from "@/lib/custom-dashboards/client/api";
-import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
-import { migrateDashboardConfigV1 } from "@/lib/custom-dashboards/contract/config-v2";
-import { BASE_LAYOUT_COLUMNS } from "@/lib/custom-dashboards/contract/sizes";
 import {
-  DASHBOARD_TEMPLATES,
-  instantiateTemplate,
-  templateSourceKind,
-} from "@/lib/custom-dashboards/templates";
+  DASHBOARD_PRESETS,
+  type DashboardPresetIssue,
+  type DashboardPresetSlot,
+  type DashboardPresetSources,
+  instantiateDashboardPreset,
+} from "@/lib/custom-dashboards/presets/dashboards";
+import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import { navigateWithTransition } from "@/lib/page-transition";
 import { useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 
+import { SourcePicker } from "./canvas-source-picker";
 import type { DashboardPageLinks } from "./dashboard-page";
 import {
   DashboardSettingsFields,
   type DashboardSettingsForm,
 } from "./settings-fields";
-import { type CatalogTeam, useSourceCatalog } from "./source-catalog";
+import {
+  type CatalogTeam,
+  type SourceCatalog,
+  useSourceCatalog,
+} from "./source-catalog";
 import { TemplateThumbnail } from "./template-thumbnail";
+
+/** The only source a slot could take. It is filled in and shown, but never
+ * guessed among several. */
+function onlySource(
+  { id, accepts }: DashboardPresetSlot,
+  { sites, teams }: SourceCatalog,
+): DashboardPresetSources[DashboardPresetSlot["id"]] {
+  if (accepts.includes("site"))
+    return id === "primary" && sites.length === 1
+      ? { type: "site", siteId: sites[0]!.id }
+      : undefined;
+  return teams.length === 1
+    ? { type: "team", teamId: teams[0]!.id }
+    : undefined;
+}
+
+/** What still keeps the dashboard from being created, in words. */
+function issueText(
+  issues: readonly DashboardPresetIssue[],
+  { customDashboards: { create, presets } }: AppMessages,
+) {
+  if (issues.some(({ code, slot }) => slot && code === "required"))
+    return create.sourcesRequired;
+  return issues.some(({ slot }) => slot === "secondary")
+    ? presets.sameSource
+    : presets.invalidCard;
+}
 
 export function NewDashboardPage({
   userId,
   teamId,
   teams,
+  locale,
   messages,
   links,
 }: {
@@ -55,6 +78,7 @@ export function NewDashboardPage({
   /** null creates a personal dashboard. */
   readonly teamId: string | null;
   readonly teams: readonly CatalogTeam[];
+  readonly locale: Locale;
   readonly messages: AppMessages;
   readonly links: DashboardPageLinks;
 }) {
@@ -68,68 +92,51 @@ export function NewDashboardPage({
   const catalog = useSourceCatalog(userId, catalogTeams);
   const [templateId, setTemplateId] = useState("traffic-overview");
   const template =
-    DASHBOARD_TEMPLATES.find((item) => item.id === templateId) ??
-    DASHBOARD_TEMPLATES[0];
+    DASHBOARD_PRESETS.find((item) => item.id === templateId) ??
+    DASHBOARD_PRESETS[0]!;
   const [settings, setSettings] = useState<DashboardSettingsForm>({
     name: "",
     description: "",
     visibility: "private",
   });
-  const [sources, setSources] = useState<Record<string, string>>({});
-  // A single readable site or team is filled in automatically and shown,
-  // never guessed among several.
-  const onlySite =
-    catalog.sites.length === 1 ? catalog.sites[0]?.id : undefined;
-  const onlyTeam =
-    catalog.teams.length === 1 ? catalog.teams[0]?.id : undefined;
-  const sourceFor = (slot: string) =>
-    sources[slot] ??
-    (templateSourceKind(slot) === "team" ? onlyTeam : onlySite) ??
-    "";
+  const [chosen, setChosen] = useState<DashboardPresetSources>({});
+  const sources = useMemo<DashboardPresetSources>(
+    () =>
+      Object.fromEntries(
+        template.slots.map((slot) => [
+          slot.id,
+          chosen[slot.id] ?? onlySource(slot, catalog),
+        ]),
+      ),
+    [catalog, chosen, template],
+  );
   const templateName = (id: string) =>
     (copy.templates as Record<string, string>)[id] ?? id;
 
-  const config = useMemo(() => {
-    if (!template) return null;
-    if (template.id === "blank")
-      return dashboardConfigSchema.parse({
-        defaults: { comparison: { mode: "previous" } },
-        cards: [],
-        layout: { baseColumns: BASE_LAYOUT_COLUMNS, items: [] },
-      });
-    return instantiateTemplate(
-      template,
-      Object.fromEntries(
-        template.sourceSlots.map((slot) => {
-          const id =
-            sources[slot] ??
-            (templateSourceKind(slot) === "team" ? onlyTeam : onlySite);
-          if (!id) return [slot, undefined];
-          return [
-            slot,
-            templateSourceKind(slot) === "team"
-              ? { type: "team" as const, teamId: id }
-              : { type: "site" as const, siteId: id },
-          ];
-        }),
-      ),
-      copy.templateCardTitles as Record<string, string>,
-    );
-  }, [copy.templateCardTitles, onlySite, onlyTeam, sources, template]);
+  const built = useMemo(
+    () =>
+      instantiateDashboardPreset(template, sources, {
+        cards: copy.presets.titles,
+        titles: copy.templateCardTitles,
+        source: catalog.label,
+      }),
+    [catalog.label, copy, sources, template],
+  );
+  const problem = built.ok ? null : issueText(built.issues, messages);
 
   const create = useMutation({
     mutationFn: () => {
-      if (!config) throw new Error("template sources are incomplete");
+      if (!built.ok) throw new Error("template sources are incomplete");
       return createCanvasDashboard({
         teamId,
         name:
           settings.name.trim() ||
-          (template && template.id !== "blank"
+          (template.id !== "blank"
             ? templateName(template.id)
             : copy.create.defaultName),
         description: settings.description,
         visibility: teamId ? settings.visibility : "private",
-        config: migrateDashboardConfigV1(config),
+        config: built.config,
       });
     },
     onSuccess: ({ dashboard }) => {
@@ -156,7 +163,7 @@ export function NewDashboardPage({
           <h2 className="text-sm font-medium">{copy.create.templates}</h2>
           <span className="text-xs text-muted-foreground">
             {formatI18nTemplate(copy.create.templateCount, {
-              count: DASHBOARD_TEMPLATES.length,
+              count: DASHBOARD_PRESETS.length,
             })}
           </span>
         </div>
@@ -165,7 +172,7 @@ export function NewDashboardPage({
           aria-label={copy.create.templates}
           className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3"
         >
-          {DASHBOARD_TEMPLATES.map((item) => (
+          {DASHBOARD_PRESETS.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -233,61 +240,30 @@ export function NewDashboardPage({
               resizes instead of jumping. */}
           <AutoResizer initial={false} duration={0.2}>
             <AutoTransition
-              transitionKey={template?.sourceSlots.join(",") ?? ""}
+              transitionKey={template.slots.map(({ id }) => id).join(",")}
               type="fade"
               duration={0.18}
               initial={false}
             >
-              {template && template.sourceSlots.length > 0 ? (
+              {template.slots.length > 0 ? (
                 <div className="space-y-4">
                   <h3 className="text-sm font-medium">{copy.create.sources}</h3>
-                  {template.sourceSlots.map((slot) => (
-                    <div key={slot} className="space-y-1.5">
-                      <Label>
-                        {(copy.sourceSlots as Record<string, string>)[slot] ??
-                          slot}
-                      </Label>
-                      <Select
-                        value={sourceFor(slot) || undefined}
-                        onValueChange={(id) =>
-                          setSources((current) => ({ ...current, [slot]: id }))
+                  {template.slots.map((slot) => (
+                    <div key={slot.id} className="grid gap-3">
+                      <SourcePicker
+                        label={copy.sourceSlots[slot.id]}
+                        placeholder={copy.presets.select}
+                        source={sources[slot.id]}
+                        accepts={(type) => slot.accepts.includes(type)}
+                        catalog={catalog}
+                        locale={locale}
+                        onChange={(source) =>
+                          setChosen((current) => ({
+                            ...current,
+                            [slot.id]: source,
+                          }))
                         }
-                      >
-                        <SelectTrigger className="w-full">
-                          <SelectValue
-                            placeholder={copy.editor.sourcePlaceholder}
-                          />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {templateSourceKind(slot) === "team"
-                            ? catalog.teams.map((team) => (
-                                <SelectItem key={team.id} value={team.id}>
-                                  {team.name}
-                                </SelectItem>
-                              ))
-                            : null}
-                          {templateSourceKind(slot) === "team"
-                            ? null
-                            : catalog.teams.map((team) => {
-                                const sites = catalog.sites.filter(
-                                  (site) => site.teamId === team.id,
-                                );
-                                if (sites.length === 0) return null;
-                                return (
-                                  <SelectGroup key={team.id}>
-                                    {catalog.teams.length > 1 ? (
-                                      <SelectLabel>{team.name}</SelectLabel>
-                                    ) : null}
-                                    {sites.map((site) => (
-                                      <SelectItem key={site.id} value={site.id}>
-                                        {site.name}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectGroup>
-                                );
-                              })}
-                        </SelectContent>
-                      </Select>
+                      />
                     </div>
                   ))}
                 </div>
@@ -301,17 +277,17 @@ export function NewDashboardPage({
         <div className="flex flex-wrap items-center justify-end gap-3 border-t border-border px-4 py-3">
           <AutoTransition
             as="span"
-            transitionKey={config ? "ready" : "missing"}
+            transitionKey={problem ?? "ready"}
             type="fade"
             duration={0.18}
             initial={false}
             className="mr-auto text-xs text-muted-foreground"
           >
-            {config ? null : copy.create.sourcesRequired}
+            {problem}
           </AutoTransition>
           <Button
             type="button"
-            disabled={!config || create.isPending}
+            disabled={!built.ok || create.isPending}
             onClick={() => create.mutate()}
           >
             {create.isPending ? (

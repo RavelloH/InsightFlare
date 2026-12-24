@@ -101,6 +101,38 @@ describe("editor history", () => {
     expect(api().value).toBe("typed two");
   });
 
+  it("takes a preset's card back together with its size", () => {
+    let draft!: ReturnType<typeof useCanvasEditorDraft>;
+    const start = scaffoldCanvasCard(blankCanvasCard(), "metric", {
+      siteId: "site",
+    })!;
+    const preset = scaffoldCanvasCard(blankCanvasCard(), "table", {
+      siteId: "site",
+    })!;
+    function Probe() {
+      draft = useCanvasEditorDraft({
+        initialCard: start,
+        initialSize: "cube",
+        site: "site",
+        initialFact: "visit",
+      });
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    act(() => root.render(<Probe />));
+    roots.push(() => act(() => root.unmount()));
+    // An edit just before does not merge with the replacement.
+    act(() => draft.setCard((card) => ({ ...card, title: "Mine" })));
+    act(() => draft.replaceCard(preset, "tall"));
+    expect(draft.size).toBe("tall");
+    expect(draft.card).toEqual({ ...preset, id: start.id });
+    act(() => draft.history.undo());
+    expect(draft.size).toBe("cube");
+    expect(draft.card).toEqual({ ...start, title: "Mine" });
+    act(() => draft.history.redo());
+    expect([draft.size, draft.card.queries]).toEqual(["tall", preset.queries]);
+  });
+
   it("keeps edits apart when React replays an update", () => {
     vi.useFakeTimers();
     let api!: ReturnType<typeof useEditorHistory<string>>;

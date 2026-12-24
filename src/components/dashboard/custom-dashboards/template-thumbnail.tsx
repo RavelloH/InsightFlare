@@ -1,14 +1,15 @@
-import type { VisualizationType } from "@/lib/custom-dashboards/contract/config";
 import { BASE_LAYOUT_COLUMNS } from "@/lib/custom-dashboards/contract/sizes";
+import type { PresetId } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { solveLayout } from "@/lib/custom-dashboards/layout/solver";
-import type { DashboardTemplate } from "@/lib/custom-dashboards/templates";
+import { getCardPreset } from "@/lib/custom-dashboards/presets/cards";
+import type { DashboardPreset } from "@/lib/custom-dashboards/presets/dashboards";
 
-import { VISUALIZATION_ICONS } from "./visualization-icons";
+import { CanvasPresetGlyph } from "./canvas-preset-glyph";
 
 const LINE = "0,16 10,11 20,13 30,6 40,9 50,3 60,7";
 
 /** A schematic of the card's chart; decorative and data-free. */
-function Glyph({ type }: { type: VisualizationType }) {
+function Glyph({ type }: { type: PresetId }) {
   const stroke = "var(--color-chart-3)";
   switch (type) {
     case "metric":
@@ -36,7 +37,9 @@ function Glyph({ type }: { type: VisualizationType }) {
           </svg>
         </div>
       );
-    case "time-series":
+    case "line":
+    case "area":
+    case "combo":
       return (
         <svg
           viewBox="0 0 60 18"
@@ -52,29 +55,34 @@ function Glyph({ type }: { type: VisualizationType }) {
           />
         </svg>
       );
-    case "ranking":
+    case "lollipop":
     case "category-bar":
     case "table":
     case "metric-list":
       return (
-        <div className="flex h-full flex-col justify-center gap-1 p-1.5">
-          {[100, 72, 50, 34].map((width) => (
-            <span
+        // Drawn to scale, so all four rows fit the lowest card too.
+        <svg
+          viewBox="0 0 100 26"
+          preserveAspectRatio="none"
+          className="h-full max-h-12 w-full p-1.5"
+        >
+          {[100, 72, 50, 34].map((width, index) => (
+            <rect
               key={width}
-              className="block h-1 bg-primary/30"
-              style={{ width: `${width}%` }}
+              y={index * 7}
+              width={width}
+              height={4}
+              className="fill-primary/30"
             />
           ))}
-        </div>
+        </svg>
       );
-    default: {
-      const Icon = VISUALIZATION_ICONS[type];
+    default:
       return (
         <div className="flex h-full items-center justify-center text-muted-foreground/70">
-          <Icon className="size-3.5" />
+          <CanvasPresetGlyph preset={type} className="size-3.5" />
         </div>
       );
-    }
   }
 }
 
@@ -82,13 +90,14 @@ function Glyph({ type }: { type: VisualizationType }) {
 export function TemplateThumbnail({
   template,
 }: {
-  readonly template: DashboardTemplate;
+  readonly template: DashboardPreset;
 }) {
+  const cards = template.cards.flatMap(({ preset, size }) => {
+    const card = getCardPreset(preset);
+    return card ? [{ chart: card.chart, size: size ?? card.size }] : [];
+  });
   const solved = solveLayout(
-    template.cards.map((card, index) => ({
-      cardId: String(index),
-      size: card.size,
-    })),
+    cards.map(({ size }, index) => ({ cardId: String(index), size })),
     BASE_LAYOUT_COLUMNS,
   );
   const rows = Math.max(solved.rows, 2);
@@ -102,7 +111,7 @@ export function TemplateThumbnail({
       aria-hidden
     >
       {solved.placements.map((placement) => {
-        const card = template.cards[Number(placement.cardId)];
+        const card = cards[Number(placement.cardId)];
         return (
           <div
             key={placement.cardId}
@@ -112,7 +121,7 @@ export function TemplateThumbnail({
               gridRow: `${placement.y + 1} / span ${placement.rows}`,
             }}
           >
-            {card ? <Glyph type={card.visualization} /> : null}
+            {card ? <Glyph type={card.chart} /> : null}
           </div>
         );
       })}

@@ -1000,6 +1000,7 @@ function groupTableFields(
 
 /** Table widths in rem: the least the first column keeps, then the others. */
 const TABLE_LABEL_REM = 8;
+const TABLE_NARROW_LABEL_REM = 4;
 /** A header's room in Latin characters; a CJK character takes two. */
 const headerUnits = (label: string) =>
   [...label].reduce((sum, char) => sum + (char.charCodeAt(0) > 255 ? 2 : 1), 0);
@@ -1202,11 +1203,15 @@ export function CanvasDataTable({
       ),
     };
   });
+  // A ranking in a one-column card shortens its labels, which can be read in
+  // full on hover, rather than push the value it ranks by out of view.
+  const labelRem =
+    narrow && columns.length === 1 ? TABLE_NARROW_LABEL_REM : TABLE_LABEL_REM;
   const minWidth = columns.reduce(
     (sum, column) =>
       sum +
       TABLE_COLUMNS.find(({ width }) => width === column.widthClassName)!.rem,
-    TABLE_LABEL_REM,
+    labelRem,
   );
   // Rows keep the order their query gave them until a header is pressed.
   const appliedColumn = sort

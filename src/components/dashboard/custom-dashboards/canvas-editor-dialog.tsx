@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { RiBarChartBoxLine } from "@remixicon/react";
+import { Button } from "@insightflare/ui/button";
+import { RiBarChartBoxLine, RiLayoutMasonryLine } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
 import { type CanvasCardSelection } from "@/lib/custom-dashboards/client/api";
@@ -65,10 +66,34 @@ import {
 import { CanvasQueryEditor } from "./canvas-query-editor";
 import { type CanvasReadHost } from "./canvas-read-host";
 import { CardEditorFrame } from "./card-editor-frame";
+import { CardPresetGallery } from "./card-preset-gallery";
 import { type SourceCatalog, uniqueSiteNames } from "./source-catalog";
 
 export { changeCanvasPreset, makeCanvasQuery } from "./canvas-editor-model";
 export { CANVAS_PREVIEW_DELAY_MS } from "./canvas-editor-preview";
+
+/** The shortest way to a finished card, above the settings it fills in. */
+function PresetEntry({
+  messages,
+  onBrowse,
+}: {
+  readonly messages: AppMessages;
+  readonly onBrowse: () => void;
+}) {
+  const copy = messages.customDashboards.presets;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border border-border bg-muted/20 p-3">
+      <div className="min-w-0 flex-1 basis-48 space-y-0.5">
+        <p className="text-sm font-medium">{copy.open}</p>
+        <p className="text-xs text-muted-foreground">{copy.openHint}</p>
+      </div>
+      <Button type="button" size="sm" variant="outline" onClick={onBrowse}>
+        <RiLayoutMasonryLine data-icon="inline-start" />
+        {copy.browse}
+      </Button>
+    </div>
+  );
+}
 
 export function CanvasEditorDialog({
   open,
@@ -111,9 +136,8 @@ export function CanvasEditorDialog({
     staleTime: 60_000,
   });
   const funnelId = siteFunnels.data?.data.items[0]?.id;
-  const { history, card, setCard, size, setSize, dirty } = useCanvasEditorDraft(
-    { initialCard, initialSize, site, initialFact },
-  );
+  const { history, card, setCard, size, setSize, replaceCard, dirty } =
+    useCanvasEditorDraft({ initialCard, initialSize, site, initialFact });
   const { undo, redo } = history;
   const allowed = canvasCardSizes(card);
   const siteNames = useMemo(
@@ -216,7 +240,13 @@ export function CanvasEditorDialog({
     if (dirty) setConfirmClose(true);
     else onOpenChange(false);
   };
-  useEditorShortcuts(open, { submit: checks.submit, undo, redo });
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  // The gallery lies over the editor, which must not act on its keys.
+  useEditorShortcuts(open && !galleryOpen, {
+    submit: checks.submit,
+    undo,
+    redo,
+  });
   const visual = card.visualization;
   const family = currentPreset
     ? getCanvasPreset(currentPreset)?.family
@@ -263,6 +293,10 @@ export function CanvasEditorDialog({
         }}
         configure={
           <>
+            <PresetEntry
+              messages={messages}
+              onBrowse={() => setGalleryOpen(true)}
+            />
             <DataSection
               card={card}
               presetId={currentPreset}
@@ -396,6 +430,22 @@ export function CanvasEditorDialog({
             labels={dashboardCopy.editor}
           />
         }
+      />
+      <CardPresetGallery
+        open={galleryOpen}
+        onOpenChange={setGalleryOpen}
+        catalog={catalog}
+        selection={selection}
+        site={site}
+        // The editor's own example is nothing to lose.
+        replaces={Boolean(initialCard) || dirty}
+        locale={locale}
+        messages={messages}
+        onUse={(next, nextSize) => {
+          actions.clearRemoval();
+          setStepsOpen(next.transforms.length > 0);
+          replaceCard(next, nextSize);
+        }}
       />
       <DiscardChangesDialog
         open={confirmClose}

@@ -1,4 +1,8 @@
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
+import type {
+  DashboardPreset,
+  DashboardPresetSources,
+} from "@/lib/custom-dashboards/presets/dashboards";
 import { presetChoiceValues } from "@/lib/custom-dashboards/presets/instantiate";
 import type {
   CardPresetDefinition,
@@ -41,3 +45,21 @@ export function presetAnswers(preset: CardPresetDefinition): Answers[] {
     [{}],
   );
 }
+
+/** Every way the slots of a dashboard preset can be filled. */
+export const dashboardSources = ({
+  slots,
+}: DashboardPreset): DashboardPresetSources[] =>
+  slots.reduce<DashboardPresetSources[]>(
+    (all, { id, accepts }) =>
+      all.flatMap((sources) =>
+        accepts.map((kind) => ({
+          ...sources,
+          [id]:
+            id === "secondary"
+              ? { type: "site" as const, siteId: "site-b" }
+              : SOURCES[kind],
+        })),
+      ),
+    [{}],
+  );

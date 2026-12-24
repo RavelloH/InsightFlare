@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Button } from "@insightflare/ui/button";
-import { Checkbox } from "@insightflare/ui/checkbox";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import { RiDeleteBinLine } from "@remixicon/react";
@@ -8,7 +7,6 @@ import { RiDeleteBinLine } from "@remixicon/react";
 import { FilterEditor } from "@/components/dashboard/filters/filter-editor";
 import { rangeLabel } from "@/components/dashboard/shell/dashboard-header-controls/range";
 import {
-  DASHBOARD_LIMITS,
   DASHBOARD_RANGE_PRESETS,
   type DataSource,
 } from "@/lib/custom-dashboards/contract/config";
@@ -31,6 +29,7 @@ import { canvasCopy } from "./canvas-editor-copy";
 import { makeCanvasQuery } from "./canvas-editor-model";
 import { Reveal } from "./canvas-editor-motion";
 import { Choice } from "./canvas-form-parts";
+import { SourcePicker } from "./canvas-source-picker";
 import type { SourceCatalog } from "./source-catalog";
 
 const KIND_LABELS = {
@@ -41,48 +40,6 @@ const KIND_LABELS = {
   fixed: "kindFixed",
   realtime: "kindRealtime",
 } as const satisfies Record<DataKind, Parameters<typeof canvasCopy>[1]>;
-
-/** The sites of one team a query reads together; two at the least. */
-function SiteSet({
-  sites,
-  selected,
-  label,
-  onChange,
-}: {
-  readonly sites: SourceCatalog["sites"];
-  readonly selected: readonly string[];
-  readonly label: string;
-  readonly onChange: (siteIds: readonly string[]) => void;
-}) {
-  return (
-    <fieldset className="grid max-h-48 min-w-0 gap-2 overflow-auto sm:col-span-2">
-      <legend className="mb-2 text-xs font-medium">{label}</legend>
-      {sites.map((site) => {
-        const checked = selected.includes(site.id);
-        return (
-          <Label key={site.id} className="flex min-w-0 items-center gap-2">
-            <Checkbox
-              checked={checked}
-              disabled={
-                checked
-                  ? selected.length <= 2
-                  : selected.length >= DASHBOARD_LIMITS.sitesPerSource
-              }
-              onCheckedChange={(next) =>
-                onChange(
-                  next === true
-                    ? [...selected, site.id]
-                    : selected.filter((id) => id !== site.id),
-                )
-              }
-            />
-            <span className="truncate">{site.name}</span>
-          </Label>
-        );
-      })}
-    </fieldset>
-  );
-}
 
 /**
  * One query of the card: where the data comes from, what it measures, and
@@ -114,49 +71,12 @@ export function CanvasQueryEditor({
     canvasCopy(locale, key);
   const siteId = query.source.type === "site" ? query.source.siteId : undefined;
   const kind = dataKind(query);
-  const siteOptions = catalog.sites.map((site) => ({
-    id: `site:${site.id}`,
-    label: site.name,
-  }));
   // Explore reads any scope; a fixed report only those its metric supports.
   const accepts = (type: DataSource["type"]) =>
+    type === "site" ||
     query.kind === "explore" ||
     (query.kind === "fixed" &&
       Boolean(DATA_DEFINITIONS[query.definitionId]?.sources.includes(type)));
-  const teamSites = (teamId: string) =>
-    catalog.sites.filter((site) => site.teamId === teamId);
-  const setTeam =
-    query.source.type === "sites"
-      ? catalog.sites.find(
-          ({ id }) =>
-            query.source.type === "sites" && query.source.siteIds.includes(id),
-        )?.teamId
-      : undefined;
-  const sourceOptions =
-    query.kind === "realtime"
-      ? siteOptions
-      : [
-          ...siteOptions,
-          ...catalog.teams
-            .filter(({ id }) => accepts("sites") && teamSites(id).length > 1)
-            .map((team) => ({
-              id: `sites:${team.id}`,
-              label: `${team.name} · ${copy("chosenSites")}`,
-            })),
-          ...catalog.teams.map((team) => ({
-            id: `team:${team.id}`,
-            label: `${team.name} · ${copy("wholeTeam")}`,
-          })),
-        ];
-  const sourceKey =
-    query.source.type === "sites"
-      ? `sites:${setTeam ?? "current"}`
-      : query.source.type === "site"
-        ? `site:${query.source.siteId}`
-        : `team:${query.source.teamId}`;
-  const shownSources = sourceOptions.some(({ id }) => id === sourceKey)
-    ? sourceOptions
-    : [{ id: sourceKey, label: catalog.label(query.source) }, ...sourceOptions];
   const fallbackSite = siteId ?? catalog.sites[0]?.id ?? "";
   const changeKind = (value: string) => {
     const next = DATA_KINDS.find((item) => item === value);
@@ -207,29 +127,15 @@ export function CanvasQueryEditor({
           </Button>
         ) : null}
       </div>
-      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-        <Choice
+      {/* Dense, so the kind stays beside the source above its site list. */}
+      <div className="grid min-w-0 grid-flow-row-dense gap-3 sm:grid-cols-2">
+        <SourcePicker
           label={copy("scope")}
-          value={sourceKey}
-          options={shownSources}
-          onChange={(value) => {
-            if (!sourceOptions.some((item) => item.id === value)) return;
-            const id = value.slice(value.indexOf(":") + 1);
-            if (value.startsWith("sites:")) {
-              const ids = teamSites(id).map((site) => site.id);
-              // Start from the site already in use, then the team's next one.
-              const first = ids.includes(siteId ?? "") ? siteId! : ids[0]!;
-              changeSource({
-                type: "sites",
-                siteIds: [first, ids.find((other) => other !== first)!],
-              });
-            } else
-              changeSource(
-                value.startsWith("team:")
-                  ? { type: "team", teamId: id }
-                  : { type: "site", siteId: id },
-              );
-          }}
+          source={query.source}
+          accepts={accepts}
+          catalog={catalog}
+          locale={locale}
+          onChange={changeSource}
         />
         <Choice
           label={copy("queryKind")}
@@ -240,16 +146,6 @@ export function CanvasQueryEditor({
           }))}
           onChange={changeKind}
         />
-        {query.source.type === "sites" && setTeam ? (
-          <SiteSet
-            sites={teamSites(setTeam)}
-            selected={query.source.siteIds}
-            label={copy("chosenSites")}
-            onChange={(siteIds) =>
-              changeSource({ type: "sites", siteIds: [...siteIds] })
-            }
-          />
-        ) : null}
         <Label className="grid min-w-0 gap-1.5 sm:col-span-2">
           <span>{copy("seriesName")}</span>
           <Input

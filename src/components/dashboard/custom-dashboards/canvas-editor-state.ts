@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import type { DatasetColumn, TypedDataset } from "@/lib/analytics/dataset";
 import type {
@@ -37,6 +37,10 @@ import { scaffoldCanvasCard } from "./canvas-editor-scaffold";
 import { useEditorHistory } from "./use-editor-history";
 
 type SetCard = (card: DashboardCardV2) => void;
+interface EditorDraft {
+  readonly card: DashboardCardV2;
+  readonly size: CardSize;
+}
 export type EditorField = {
   readonly datasetId: string;
   readonly column: DatasetColumn;
@@ -58,8 +62,10 @@ export function useCanvasEditorDraft({
   readonly site: string;
   readonly initialFact: RecipeFact;
 }) {
-  const history = useEditorHistory<DashboardCardV2>(
-    () =>
+  // The size is part of the history: a chart or a preset may change both,
+  // and undoing it has to bring both back.
+  const history = useEditorHistory<EditorDraft>(() => {
+    const card =
       initialCard ??
       (site
         ? scaffoldCanvasCard(blankCanvasCard(), "line", {
@@ -67,28 +73,54 @@ export function useCanvasEditorDraft({
             fact: initialFact,
           })
         : null) ??
-      blankCanvasCard(),
-  );
-  const card = history.value;
-  const [size, setSize] = useState<CardSize>(() => {
+      blankCanvasCard();
     const sizes = canvasCardSizes(card);
     const preferred =
       initialSize ??
       (card.visualization.mode === "preset"
         ? getCanvasPreset(card.visualization.presetId)?.defaultSize
         : undefined);
-    return preferred && sizes.includes(preferred)
-      ? preferred
-      : (sizes[0] ?? "cube");
+    return {
+      card,
+      size:
+        preferred && sizes.includes(preferred)
+          ? preferred
+          : (sizes[0] ?? "cube"),
+    };
   });
+  const { set } = history;
+  const { card, size } = history.value;
+  const setCard = useCallback(
+    (next: DashboardCardV2 | ((current: DashboardCardV2) => DashboardCardV2)) =>
+      set((draft) => {
+        const changed = typeof next === "function" ? next(draft.card) : next;
+        return changed === draft.card ? draft : { ...draft, card: changed };
+      }),
+    [set],
+  );
+  const setSize = useCallback(
+    (next: CardSize) =>
+      set((draft) => (next === draft.size ? draft : { ...draft, size: next })),
+    [set],
+  );
+  /** Swaps in a whole card as one step of its own; it stays this card. */
+  const replaceCard = useCallback(
+    (next: DashboardCardV2, nextSize: CardSize) =>
+      set(
+        (draft) => ({ card: { ...next, id: draft.card.id }, size: nextSize }),
+        { checkpoint: true },
+      ),
+    [set],
+  );
   // What the session started from, to ask before discarding changes.
   const [opened] = useState(() => ({ card: JSON.stringify(card), size }));
   return {
     history,
     card,
-    setCard: history.set,
+    setCard,
     size,
     setSize,
+    replaceCard,
     dirty: JSON.stringify(card) !== opened.card || size !== opened.size,
   } as const;
 }
