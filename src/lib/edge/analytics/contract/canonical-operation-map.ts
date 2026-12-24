@@ -1,3 +1,9 @@
+import type {
+  AttributionConversion,
+  AttributionDimension,
+  AttributionLookback,
+  AttributionReport,
+} from "@/lib/attribution/report";
 import type { PageRequest, PaginationMeta } from "@/lib/pagination";
 import type {
   RevenueBreakdown,
@@ -247,6 +253,17 @@ export interface RevenueOrdersQuery extends BaseQuery {
   readonly search?: string;
   readonly refund?: RevenueRefundState;
   readonly page: PageRequest;
+}
+
+export interface AttributionQuery extends BaseQuery {
+  readonly conversion: AttributionConversion;
+  readonly dimension: AttributionDimension;
+  readonly lookbackDays: AttributionLookback;
+  /** Also count orders of the kind `renewal`. */
+  readonly renewals: boolean;
+  /** For orders, as in `RevenueReportQuery`. */
+  readonly convert?: string | null;
+  readonly limit: number;
 }
 
 export type LegacyEventQuery = BaseQuery & {
@@ -523,6 +540,10 @@ export interface CanonicalOperationMap {
   readonly "revenue-orders": {
     readonly query: RevenueOrdersQuery;
     readonly result: RevenueOrdersPage;
+  };
+  readonly "attribution-report": {
+    readonly query: AttributionQuery;
+    readonly result: AttributionReport;
   };
   readonly "event-trend": {
     readonly query: LegacyEventQuery;

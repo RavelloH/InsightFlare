@@ -51,7 +51,7 @@ import {
 
 type Params = Record<string, string | number>;
 
-interface DemoRevenueFact {
+export interface DemoRevenueFact {
   readonly event: DemoCustomEventFact;
   readonly fact: "purchase" | "refund";
   readonly identity: RevenueIdentity;
@@ -100,7 +100,8 @@ function demoVisitors(
 const distinctVisitors = (visits: readonly DemoVisitFact[]) =>
   new Set(visits.map((visit) => visit.visitorId)).size;
 
-function demoRevenueFacts(siteId: string, params: Params) {
+/** The events of the site in the window, and those that the filter selects. */
+export function demoSiteEvents(siteId: string, params: Params) {
   const now = Date.now();
   const from = Number(params.from ?? now - 86_400_000);
   const to = Number(params.to ?? now);
@@ -110,14 +111,30 @@ function demoRevenueFacts(siteId: string, params: Params) {
   const dataset = buildDemoFactDataset(siteId, from, to);
   const filtered = applyDemoFilters(dataset, { ...filters, siteId });
   const all = createDemoSiteEventFacts(siteId, filtered.visits, from, to);
+  return {
+    from,
+    to,
+    filters,
+    /** Every visit, whatever the filter. */
+    visits: dataset.visits,
+    filteredVisits: filtered.visits,
+    all,
+    selected: filterDemoCustomEventsByPayload(all, filters, {
+      allVisits: dataset.visits,
+      matchingEventIds: filtered.matchingEventIds,
+    }),
+  };
+}
+
+export function demoRevenueFacts(siteId: string, params: Params) {
+  const events = demoSiteEvents(siteId, params);
+  if (!events) return null;
+  const { from, to, filters, all, selected } = events;
   const orderOf = (event: DemoCustomEventFact) =>
     String(event.properties?.orderId);
   // The filter selects orders; refunds follow their order.
   const kinds = new Map<string, string | null>();
-  for (const event of filterDemoCustomEventsByPayload(all, filters, {
-    allVisits: dataset.visits,
-    matchingEventIds: filtered.matchingEventIds,
-  }))
+  for (const event of selected)
     if (event.system && event.eventName === "@purchase")
       kinds.set(
         orderOf(event),
@@ -146,7 +163,8 @@ function demoRevenueFacts(siteId: string, params: Params) {
     from,
     to,
     facts,
-    visits: demoVisitors(filtered.visits, filters),
+    visits: demoVisitors(events.filteredVisits, filters),
+    allVisits: events.visits,
     filtered: Boolean(filters.filterDocument?.root),
   };
 }
@@ -224,7 +242,7 @@ function demoCurrencyFacts(
   return converted && { currency: convert, converted: true, facts: converted };
 }
 
-function demoReporting(
+export function demoReporting(
   siteId: string,
   facts: readonly DemoRevenueFact[],
   { currency, convert }: Params,
@@ -258,7 +276,7 @@ function demoDimension(
   return identity === "visit" ? demoVisitValue(visit, dimension) : null;
 }
 
-function demoVisitValue(
+export function demoVisitValue(
   visit: DemoVisitFact,
   dimension: Exclude<RevenueDimension, "kind">,
 ): string {

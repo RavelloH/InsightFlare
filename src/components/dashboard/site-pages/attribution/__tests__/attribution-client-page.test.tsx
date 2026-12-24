@@ -1,0 +1,318 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
+import { TooltipProvider } from "@insightflare/ui/tooltip";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AttributionClientPage } from "@/components/dashboard/site-pages/attribution/attribution-client-page";
+import {
+  createAttributionMetricItems,
+  formatDelay,
+} from "@/components/dashboard/site-pages/attribution/attribution-metrics";
+import { TimeZoneProvider } from "@/components/time-zone-provider";
+import type {
+  AttributionGroup,
+  AttributionReport,
+  AttributionRow,
+} from "@/lib/attribution/report";
+import { fetchAttributionReport } from "@/lib/dashboard/client/data/attribution";
+import { fetchGoals } from "@/lib/dashboard/client/data/goals";
+import { fetchEventTypesTab } from "@/lib/dashboard/client/data/tabs";
+import { getMessages } from "@/lib/i18n/messages";
+
+vi.mock("@/lib/dashboard/client/data/attribution", () => ({
+  fetchAttributionReport: vi.fn(),
+}));
+vi.mock("@/lib/dashboard/client/data/goals", () => ({ fetchGoals: vi.fn() }));
+vi.mock("@/lib/dashboard/client/data/tabs", async (original) => ({
+  ...(await original<object>()),
+  fetchEventTypesTab: vi.fn(),
+}));
+
+const messages = getMessages("en");
+const labels = messages.attribution;
+
+const credit = (conversions: number, gross: number) => ({
+  conversions,
+  grossMinor: String(gross),
+  refundsMinor: "0",
+  netMinor: String(gross),
+});
+const row = (
+  value: string | null,
+  lastNonDirect: number,
+  first: number,
+): AttributionRow => ({
+  value,
+  models: {
+    last_non_direct: credit(lastNonDirect, lastNonDirect * 1000),
+    last: credit(0, 0),
+    first: credit(first, first * 1000),
+    linear: credit(1 / 3, 333),
+  },
+});
+const group = (extra: Partial<AttributionGroup> = {}): AttributionGroup => ({
+  currency: "USD",
+  exponent: 2,
+  conversions: 8,
+  visitors: 6,
+  attributed: 6,
+  grossMinor: "8000",
+  refundsMinor: "2000",
+  netMinor: "6000",
+  averageTouches: 2.5,
+  averageDelayMs: 3.5 * 86_400_000,
+  items: [row("email", 5, 1), row("paid_search", 1, 5), row(null, 2, 2)],
+  other: null,
+  ...extra,
+});
+const orders = (...groups: AttributionGroup[]): AttributionReport => ({
+  reporting: {
+    siteCurrency: null,
+    currency: null,
+    originals: [],
+    provisional: false,
+    unavailable: false,
+  },
+  groups,
+});
+
+const metrics = (
+  from: AttributionGroup | undefined,
+  previous: AttributionGroup | null | undefined,
+  purchases = true,
+) =>
+  Object.fromEntries(
+    createAttributionMetricItems({
+      locale: "en",
+      messages,
+      purchases,
+      renewals: false,
+      group: from,
+      previous,
+      exponent: 2,
+      comparisonLabel: "Before",
+    }).map((item) => [item.id, item]),
+  );
+
+describe("attribution numbers", () => {
+  it("shows orders, amounts and journeys", () => {
+    const items = metrics(group(), null);
+    expect(items.orders).toMatchObject({
+      value: "8",
+      detail: labels.withoutRenewals,
+    });
+    expect(items.grossMinor!.value).toBe("80.00");
+    expect(items.refundsMinor!.detail).toBe("25% of gross");
+    expect(items.averageTouches!.value).toBe("2.5");
+    expect(items.averageDelay!.value).toBe("3.5 days");
+    expect(items.unattributed).toMatchObject({
+      value: "25%",
+      detail: "2 without a known visit",
+    });
+    expect(formatDelay("en", null)).toBe("—");
+    expect(formatDelay("en", 60_000)).not.toContain("day");
+  });
+
+  it("compares periods without judging the length of a journey", () => {
+    const items = metrics(
+      group(),
+      group({ grossMinor: "4000", averageTouches: 2 }),
+    );
+    expect(items.grossMinor).toMatchObject({
+      detail: "Before: 40.00",
+      change: { value: "+100.0%", tone: "positive" },
+    });
+    expect(items.averageTouches!.change).toMatchObject({
+      value: "+25.0%",
+      tone: "neutral",
+    });
+    expect(metrics(group(), undefined).orders).toMatchObject({
+      detail: "Before: 0",
+      change: undefined,
+    });
+  });
+
+  it("shows zeros without conversions, and no amounts for goals", () => {
+    const items = metrics(undefined, null, false);
+    expect(Object.keys(items)).toEqual([
+      "conversions",
+      "averageTouches",
+      "averageDelay",
+      "unattributed",
+    ]);
+    expect(items.conversions!.value).toBe("0");
+    expect(items.unattributed!.value).toBe("—");
+  });
+});
+
+describe("AttributionClientPage", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let client: QueryClient;
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    globalThis.window.history.replaceState(null, "", "/en/app/t/s/attribution");
+    vi.mocked(fetchAttributionReport).mockResolvedValue(orders(group()));
+    vi.mocked(fetchGoals).mockResolvedValue({
+      ok: true,
+      data: {
+        items: [{ id: "g1", name: "Signed up" }],
+        pagination: { hasMore: false, nextCursor: null },
+      },
+    } as unknown as Awaited<ReturnType<typeof fetchGoals>>);
+    vi.mocked(fetchEventTypesTab).mockResolvedValue({
+      items: [
+        { label: "download", kind: "custom", eventKey: "custom:download" },
+        { label: "@purchase", kind: "business", eventKey: "system:@purchase" },
+      ],
+      pagination: { hasMore: false, nextCursor: null },
+    } as unknown as Awaited<ReturnType<typeof fetchEventTypesTab>>);
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 15_000 } },
+    });
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    client.clear();
+    container.remove();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  const render = () =>
+    act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <TimeZoneProvider>
+            <TooltipProvider>
+              <LayerManagerProvider>
+                <AttributionClientPage
+                  locale="en"
+                  messages={messages}
+                  siteId="site-1"
+                  pathname="/en/app/t/s/attribution"
+                />
+              </LayerManagerProvider>
+            </TooltipProvider>
+          </TimeZoneProvider>
+        </QueryClientProvider>,
+      );
+    });
+  const shows = (text: string) =>
+    vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.textContent).toContain(text);
+    });
+  const visit = (search: string) =>
+    globalThis.window.history.replaceState(
+      null,
+      "",
+      `/en/app/t/s/attribution?${search}`,
+    );
+  const requests = () =>
+    vi.mocked(fetchAttributionReport).mock.calls.map((call) => call[3]);
+
+  it("reads one report for the numbers and both tables", async () => {
+    await render();
+    await shows(labels.unattributed);
+    await shows(labels.modelDescriptions.last_non_direct);
+    await shows(labels.refundNotice);
+    await shows("62.5%");
+    expect(requests()).toEqual([
+      {
+        conversion: "purchase",
+        dimension: "channel",
+        lookback: 30,
+        renewals: false,
+        source: null,
+      },
+    ]);
+  });
+
+  it("takes every choice from the address", async () => {
+    visit("model=linear&lookback=90&renewals=1&convert=EUR");
+    await render();
+    await shows(labels.modelDescriptions.linear);
+    await shows("0.33");
+    expect(requests()[0]).toEqual({
+      conversion: "purchase",
+      dimension: "channel",
+      lookback: 90,
+      renewals: true,
+      source: { currency: "EUR", converted: true },
+    });
+  });
+
+  it("shows a goal by name, without amounts and currencies", async () => {
+    visit("conversion=goal:g1&lookback=5&model=unknown");
+    vi.mocked(fetchAttributionReport).mockResolvedValue({
+      reporting: null,
+      groups: [group({ currency: null, exponent: null })],
+    });
+    await render();
+    await shows("Signed up");
+    await shows(labels.modelDescriptions.last_non_direct);
+    await shows("62.5%");
+    expect(requests()[0]).toMatchObject({
+      conversion: "goal:g1",
+      lookback: 30,
+    });
+    expect(container.textContent).not.toContain(messages.revenue.gross);
+    expect(container.textContent).not.toContain(labels.withoutRenewals);
+  });
+
+  it("offers goals and events, and keeps the choice in the address", async () => {
+    await render();
+    await shows(labels.purchases);
+    expect(fetchEventTypesTab).not.toHaveBeenCalled();
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>(
+          `[aria-label="${labels.conversion}: ${labels.purchases}"]`,
+        )!
+        .click(),
+    );
+    const option = (text: string) =>
+      [...document.querySelectorAll("button")].find(
+        (button) => button.textContent === text,
+      );
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(option("download")).toBeDefined();
+    });
+    expect(option("@purchase (business)")).toBeUndefined();
+    await act(async () => option("download")!.click());
+    expect(globalThis.window.location.search).toBe(
+      "?conversion=event:custom:download",
+    );
+  });
+
+  it("shows zeros and a hint without purchases", async () => {
+    vi.mocked(fetchAttributionReport).mockResolvedValue(orders());
+    await render();
+    await shows(labels.noPurchases);
+    await shows("0.00");
+  });
+
+  it("says so if the report cannot be read", async () => {
+    vi.mocked(fetchAttributionReport).mockRejectedValue(new Error("offline"));
+    await render();
+    await shows(labels.loadFailed);
+    expect(container.textContent).toContain(labels.purchases);
+  });
+});

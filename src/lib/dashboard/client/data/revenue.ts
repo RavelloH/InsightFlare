@@ -43,7 +43,7 @@ export interface RevenueCurrencySource {
   readonly converted: boolean;
 }
 
-const currencyParams = ({
+export const currencyParams = ({
   currency,
   converted,
 }: RevenueCurrencySource): PrivateRequestParams =>

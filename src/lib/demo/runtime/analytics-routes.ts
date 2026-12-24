@@ -10,6 +10,7 @@ import {
   generateDemoRetention,
   generateDemoTrend,
 } from "@/lib/demo/analytics";
+import { generateDemoAttributionReport } from "@/lib/demo/realtime/attribution";
 import {
   generateDemoBrowserCrossBreakdown,
   generateDemoBrowserRadar,
@@ -101,7 +102,7 @@ export function handleDemoAnalyticsRoutes(
   // Public shares must not expose private event facts or business data.
   if (
     path.includes("/api/public/share/") &&
-    /\/(?:events-(?:summary|trend|records|compare-[^/]+)|event-(?:type-[^/]+|record-detail)|revenue-(?:report|breakdown|orders))$/.test(
+    /\/(?:events-(?:summary|trend|records|compare-[^/]+)|event-(?:type-[^/]+|record-detail)|revenue-(?:report|breakdown|orders)|attribution-report)$/.test(
       path,
     ) &&
     !isPublicDashboardQueryPath(path.split("/").at(-1) ?? "")
@@ -317,6 +318,8 @@ export function handleDemoAnalyticsRoutes(
     );
   }
   if (path.includes("/api/private/")) {
+    if (path.endsWith("/attribution-report"))
+      return generateDemoAttributionReport(siteId, params);
     if (path.endsWith("/revenue-report"))
       return generateDemoRevenueReport(siteId, params);
     if (path.endsWith("/revenue-breakdown"))

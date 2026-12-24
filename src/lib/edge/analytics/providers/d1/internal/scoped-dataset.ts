@@ -672,6 +672,7 @@ export function compileMarkedObservationSource(
   dataset: ScopedDatasetSql,
   filter: FilterDocument,
   includeObservedAt: boolean,
+  includeVisitId = false,
 ): { readonly cte: string; readonly bindings: readonly SqlBinding[] } {
   const visitSource = safeSqlIdentifier(
     dataset.visitRelation,
@@ -713,7 +714,8 @@ export function compileMarkedObservationSource(
     const timestamp = includeObservedAt
       ? `${alias}.${observedAt} AS observed_at, `
       : "";
-    return `SELECT ${marker} AS is_goal, ${alias}.site_pk, ${timestamp}${alias}.session_id, ${alias}.visitor_id
+    const visitId = includeVisitId ? `${alias}.visit_id, ` : "";
+    return `SELECT ${marker} AS is_goal, ${alias}.site_pk, ${timestamp}${visitId}${alias}.session_id, ${alias}.visitor_id
   FROM ${source} ${alias}`;
   };
   const visits = select(

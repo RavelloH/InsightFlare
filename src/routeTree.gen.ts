@@ -53,6 +53,7 @@ import { Route as LocaleShareSlugPerformanceRouteImport } from './routes/$locale
 import { Route as LocaleShareSlugReferrersRouteImport } from './routes/$locale.share.$slug.referrers'
 import { Route as LocaleShareSlugRetentionRouteImport } from './routes/$locale.share.$slug.retention'
 import { Route as LocaleAppTeamSlugSiteSlugIndexRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.index'
+import { Route as LocaleAppTeamSlugSiteSlugAttributionRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.attribution'
 import { Route as LocaleAppTeamSlugSiteSlugBrowsersRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.browsers'
 import { Route as LocaleAppTeamSlugSiteSlugCampaignsRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.campaigns'
 import { Route as LocaleAppTeamSlugSiteSlugDevicesRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.devices'
@@ -317,6 +318,12 @@ const LocaleAppTeamSlugSiteSlugIndexRoute =
     path: '/',
     getParentRoute: () => LocaleAppTeamSlugSiteSlugRoute,
   } as any)
+const LocaleAppTeamSlugSiteSlugAttributionRoute =
+  LocaleAppTeamSlugSiteSlugAttributionRouteImport.update({
+    id: '/attribution',
+    path: '/attribution',
+    getParentRoute: () => LocaleAppTeamSlugSiteSlugRoute,
+  } as any)
 const LocaleAppTeamSlugSiteSlugBrowsersRoute =
   LocaleAppTeamSlugSiteSlugBrowsersRouteImport.update({
     id: '/browsers',
@@ -506,6 +513,7 @@ export interface FileRoutesByFullPath {
   '/$locale/share/$slug/retention': typeof LocaleShareSlugRetentionRoute
   '/$locale/app/$teamSlug/': typeof LocaleAppTeamSlugIndexRoute
   '/$locale/share/$slug/': typeof LocaleShareSlugIndexRoute
+  '/$locale/app/$teamSlug/$siteSlug/attribution': typeof LocaleAppTeamSlugSiteSlugAttributionRoute
   '/$locale/app/$teamSlug/$siteSlug/browsers': typeof LocaleAppTeamSlugSiteSlugBrowsersRoute
   '/$locale/app/$teamSlug/$siteSlug/campaigns': typeof LocaleAppTeamSlugSiteSlugCampaignsRoute
   '/$locale/app/$teamSlug/$siteSlug/devices': typeof LocaleAppTeamSlugSiteSlugDevicesRoute
@@ -571,6 +579,7 @@ export interface FileRoutesByTo {
   '/$locale/share/$slug/retention': typeof LocaleShareSlugRetentionRoute
   '/$locale/app/$teamSlug': typeof LocaleAppTeamSlugIndexRoute
   '/$locale/share/$slug': typeof LocaleShareSlugIndexRoute
+  '/$locale/app/$teamSlug/$siteSlug/attribution': typeof LocaleAppTeamSlugSiteSlugAttributionRoute
   '/$locale/app/$teamSlug/$siteSlug/browsers': typeof LocaleAppTeamSlugSiteSlugBrowsersRoute
   '/$locale/app/$teamSlug/$siteSlug/campaigns': typeof LocaleAppTeamSlugSiteSlugCampaignsRoute
   '/$locale/app/$teamSlug/$siteSlug/devices': typeof LocaleAppTeamSlugSiteSlugDevicesRoute
@@ -642,6 +651,7 @@ export interface FileRoutesById {
   '/$locale/share/$slug/retention': typeof LocaleShareSlugRetentionRoute
   '/$locale/app/$teamSlug/': typeof LocaleAppTeamSlugIndexRoute
   '/$locale/share/$slug/': typeof LocaleShareSlugIndexRoute
+  '/$locale/app/$teamSlug/$siteSlug/attribution': typeof LocaleAppTeamSlugSiteSlugAttributionRoute
   '/$locale/app/$teamSlug/$siteSlug/browsers': typeof LocaleAppTeamSlugSiteSlugBrowsersRoute
   '/$locale/app/$teamSlug/$siteSlug/campaigns': typeof LocaleAppTeamSlugSiteSlugCampaignsRoute
   '/$locale/app/$teamSlug/$siteSlug/devices': typeof LocaleAppTeamSlugSiteSlugDevicesRoute
@@ -714,6 +724,7 @@ export interface FileRouteTypes {
     | '/$locale/share/$slug/retention'
     | '/$locale/app/$teamSlug/'
     | '/$locale/share/$slug/'
+    | '/$locale/app/$teamSlug/$siteSlug/attribution'
     | '/$locale/app/$teamSlug/$siteSlug/browsers'
     | '/$locale/app/$teamSlug/$siteSlug/campaigns'
     | '/$locale/app/$teamSlug/$siteSlug/devices'
@@ -779,6 +790,7 @@ export interface FileRouteTypes {
     | '/$locale/share/$slug/retention'
     | '/$locale/app/$teamSlug'
     | '/$locale/share/$slug'
+    | '/$locale/app/$teamSlug/$siteSlug/attribution'
     | '/$locale/app/$teamSlug/$siteSlug/browsers'
     | '/$locale/app/$teamSlug/$siteSlug/campaigns'
     | '/$locale/app/$teamSlug/$siteSlug/devices'
@@ -849,6 +861,7 @@ export interface FileRouteTypes {
     | '/$locale/share/$slug/retention'
     | '/$locale/app/$teamSlug/'
     | '/$locale/share/$slug/'
+    | '/$locale/app/$teamSlug/$siteSlug/attribution'
     | '/$locale/app/$teamSlug/$siteSlug/browsers'
     | '/$locale/app/$teamSlug/$siteSlug/campaigns'
     | '/$locale/app/$teamSlug/$siteSlug/devices'
@@ -1191,6 +1204,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LocaleAppTeamSlugSiteSlugIndexRouteImport
       parentRoute: typeof LocaleAppTeamSlugSiteSlugRoute
     }
+    '/$locale/app/$teamSlug/$siteSlug/attribution': {
+      id: '/$locale/app/$teamSlug/$siteSlug/attribution'
+      path: '/attribution'
+      fullPath: '/$locale/app/$teamSlug/$siteSlug/attribution'
+      preLoaderRoute: typeof LocaleAppTeamSlugSiteSlugAttributionRouteImport
+      parentRoute: typeof LocaleAppTeamSlugSiteSlugRoute
+    }
     '/$locale/app/$teamSlug/$siteSlug/browsers': {
       id: '/$locale/app/$teamSlug/$siteSlug/browsers'
       path: '/browsers'
@@ -1363,6 +1383,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface LocaleAppTeamSlugSiteSlugRouteChildren {
+  LocaleAppTeamSlugSiteSlugAttributionRoute: typeof LocaleAppTeamSlugSiteSlugAttributionRoute
   LocaleAppTeamSlugSiteSlugBrowsersRoute: typeof LocaleAppTeamSlugSiteSlugBrowsersRoute
   LocaleAppTeamSlugSiteSlugCampaignsRoute: typeof LocaleAppTeamSlugSiteSlugCampaignsRoute
   LocaleAppTeamSlugSiteSlugDevicesRoute: typeof LocaleAppTeamSlugSiteSlugDevicesRoute
@@ -1387,6 +1408,8 @@ interface LocaleAppTeamSlugSiteSlugRouteChildren {
 
 const LocaleAppTeamSlugSiteSlugRouteChildren: LocaleAppTeamSlugSiteSlugRouteChildren =
   {
+    LocaleAppTeamSlugSiteSlugAttributionRoute:
+      LocaleAppTeamSlugSiteSlugAttributionRoute,
     LocaleAppTeamSlugSiteSlugBrowsersRoute:
       LocaleAppTeamSlugSiteSlugBrowsersRoute,
     LocaleAppTeamSlugSiteSlugCampaignsRoute:

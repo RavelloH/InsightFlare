@@ -1,11 +1,5 @@
-import { useCallback, useMemo, useState } from "react";
-import {
-  currencyExponent,
-  isRevenueCurrency,
-  revenueCurrencies,
-} from "@insightflare/sdk-core/currencies";
-import { AutoResizer } from "@insightflare/ui/auto-resizer";
-import { AutoTransition } from "@insightflare/ui/auto-transition";
+import { useCallback } from "react";
+import { currencyExponent } from "@insightflare/sdk-core/currencies";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
 import { PageHeading } from "@insightflare/ui/page-heading";
 import {
@@ -15,12 +9,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@insightflare/ui/select";
-import { RiInformationLine, RiMoneyDollarCircleLine } from "@remixicon/react";
+import { RiMoneyDollarCircleLine } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
 import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
 import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
-import { CurrencyPicker } from "@/components/dashboard/common/currency-picker";
+import { PageNotes } from "@/components/dashboard/common/page-notes";
 import { ResourceEmptyState } from "@/components/dashboard/common/resource-empty-state";
 import {
   dashboardComparisonLabel,
@@ -49,18 +43,18 @@ import { revenueRowActive, withRevenueRow } from "@/lib/revenue/filters";
 import type { RevenueDimension, RevenueReport } from "@/lib/revenue/report";
 
 import { RevenueBreakdownSection } from "./revenue-breakdown-section";
+import {
+  currencyRequest,
+  reportingNotes,
+  useReportCurrency,
+} from "./revenue-currency";
+import { RevenueCurrencyPicker } from "./revenue-currency-picker";
 import { RevenueGuide } from "./revenue-guide";
 import { REVENUE_KINDS, revenueKindLabel } from "./revenue-kinds";
 import { createRevenueMetricItems } from "./revenue-metrics";
 import { RevenueOrdersSection } from "./revenue-orders-section";
 import { RevenueTrendCard } from "./revenue-trend-card";
 
-const CURRENCY_PARAM = "currency";
-const CONVERT_PARAM = "convert";
-/** Shown while there are no orders and the site has no report currency. */
-const FALLBACK_CURRENCY = "USD";
-/** In the picker, a currency to convert to. */
-const CONVERT_PREFIX = "convert:";
 const ALL_KINDS = "all";
 /** The select needs a value for orders without a type. */
 const UNCLASSIFIED = "unclassified";
@@ -87,9 +81,6 @@ function Notices({
     : [];
   const total = (key: "orders" | "refunds") =>
     unconverted.reduce((sum, row) => sum + row[key], 0);
-  const isConverted = reporting?.originals.some(
-    (code) => code !== reporting.currency,
-  );
   const scope = filterScopePreferenceFromDocument(filters);
   const checks = (
     [
@@ -102,14 +93,7 @@ function Notices({
     ] as const
   ).filter(([, count]) => count);
   const notes = [
-    ...(reporting?.unavailable ? [labels.ratesUnavailable] : []),
-    ...(reporting?.currency && isConverted
-      ? [
-          formatI18nTemplate(labels.convertedNotice, {
-            currency: reporting.currency,
-          }) + (reporting.provisional ? ` ${labels.provisionalNotice}` : ""),
-        ]
-      : []),
+    ...reportingNotes(labels, reporting),
     ...(unconverted.length
       ? [
           formatI18nTemplate(labels.unconvertedNotice, {
@@ -126,28 +110,7 @@ function Notices({
       ([label, count]) => `${label}: ${numberFormat(locale, count!)}`,
     ),
   ];
-  return (
-    <AutoResizer initial={false} duration={0.2}>
-      <AutoTransition
-        initial={false}
-        duration={0.15}
-        transitionKey={notes.join("\n")}
-        role="status"
-      >
-        {notes.length ? (
-          // The gap to the heading, which goes away with the notes.
-          <div className="space-y-1.5 pt-6 text-xs text-muted-foreground">
-            {notes.map((note) => (
-              <p key={note} className="flex items-start gap-1.5">
-                <RiInformationLine className="mt-0.5 size-3.5 shrink-0" />
-                <span>{note}</span>
-              </p>
-            ))}
-          </div>
-        ) : null}
-      </AutoTransition>
-    </AutoResizer>
-  );
+  return <PageNotes notes={notes} />;
 }
 
 export function RevenueClientPage({
@@ -167,14 +130,7 @@ export function RevenueClientPage({
   const comparisonLabel = dashboardComparisonLabel(messages, comparison);
   const searchParams = useLiveSearchParams();
 
-  const requested = searchParams.get(CURRENCY_PARAM) ?? "";
-  const target = searchParams.get(CONVERT_PARAM) ?? "";
-  // The report holds every original currency, so choosing one reads nothing.
-  const mode = isRevenueCurrency(target)
-    ? target
-    : isRevenueCurrency(requested)
-      ? "original"
-      : "site";
+  const request = currencyRequest(searchParams);
 
   const query = useQuery({
     queryKey: [
@@ -186,7 +142,7 @@ export function RevenueClientPage({
       window.interval,
       window.timeZone,
       filterQueryKey(filters),
-      mode,
+      request.mode,
       ...(comparison
         ? [
             comparison.window.from,
@@ -197,12 +153,7 @@ export function RevenueClientPage({
         : []),
     ],
     queryFn: async ({ signal }) => {
-      const source =
-        mode === "site"
-          ? null
-          : mode === "original"
-            ? { currency: requested, converted: false }
-            : { currency: mode, converted: true };
+      const { source } = request;
       const [report, previous] = await Promise.all([
         fetchRevenueReport(siteId, window, filters, source, signal),
         comparison
@@ -232,22 +183,11 @@ export function RevenueClientPage({
   const previousReport = query.data?.previous ?? null;
   const loading = query.isPending || query.isFetching;
 
-  // Without a choice, keep the currency on screen while a filter changes
-  // which one has the most orders.
-  const [shown, setShown] = useState("");
-  const reportCurrency = report?.reporting.currency ?? null;
-  const converted = reportCurrency !== null;
-  const original =
-    [requested, shown].find((code) => inCurrency(report, code)) ??
-    report?.currencies[0]?.currency;
-  if (!converted && original && original !== shown) setShown(original);
-  // Without orders, the page still shows its zeros in some currency.
-  const currency = report
-    ? (reportCurrency ??
-      original ??
-      [requested, shown].find(isRevenueCurrency) ??
-      FALLBACK_CURRENCY)
-    : "";
+  const { currency, converted } = useReportCurrency(
+    request,
+    report?.reporting,
+    report?.currencies.map((row) => row.currency),
+  );
 
   const current = inCurrency(report, currency);
   const previous = previousReport ? inCurrency(previousReport, currency) : null;
@@ -276,43 +216,6 @@ export function RevenueClientPage({
       ),
     [filters, replaceSearch, searchParams],
   );
-  const reporting = report?.reporting;
-  const currencyGroups = useMemo(() => {
-    const originals = converted
-      ? (reporting?.originals ?? [])
-      : (report?.currencies.map((row) => row.currency) ?? []);
-    const all = new Set([
-      ...(reporting?.siteCurrency ? [reporting.siteCurrency] : []),
-      ...originals,
-      ...revenueCurrencies(),
-    ]);
-    return [
-      {
-        key: "original",
-        label: labels.originalCurrencies,
-        items: originals.map((code) => ({ value: code, currency: code })),
-      },
-      {
-        key: "convert",
-        label: labels.convertTo,
-        items: [...all].map((code) => ({
-          value: CONVERT_PREFIX + code,
-          currency: code,
-        })),
-      },
-    ];
-  }, [converted, labels, report, reporting]);
-  const selectCurrency = (value: string) => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.delete(CURRENCY_PARAM);
-    params.delete(CONVERT_PARAM);
-    if (!value.startsWith(CONVERT_PREFIX)) params.set(CURRENCY_PARAM, value);
-    else {
-      const code = value.slice(CONVERT_PREFIX.length);
-      if (code !== reporting?.siteCurrency) params.set(CONVERT_PARAM, code);
-    }
-    replaceSearch(params);
-  };
   const kind = REVENUE_KINDS.find((item) =>
     revenueRowActive(filters, "kind", item),
   );
@@ -349,18 +252,14 @@ export function RevenueClientPage({
             </SelectContent>
           </Select>
           {report ? (
-            <CurrencyPicker
+            <RevenueCurrencyPicker
               locale={locale}
               messages={messages}
-              label={labels.currency}
-              value={converted ? CONVERT_PREFIX + currency : currency}
-              display={
-                converted
-                  ? formatI18nTemplate(labels.convertedTo, { currency })
-                  : currency
-              }
-              groups={currencyGroups}
-              onChange={selectCurrency}
+              reporting={report.reporting}
+              currencies={report.currencies.map((row) => row.currency)}
+              currency={currency}
+              searchParams={searchParams}
+              onChange={replaceSearch}
             />
           ) : null}
         </>
