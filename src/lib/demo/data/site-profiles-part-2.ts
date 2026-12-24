@@ -36,6 +36,8 @@ export const DEMO_SITE_PROFILES_PART_2: DemoSiteProfile[] = [
       { name: "reddit.com", weight: 0.04 },
       { name: "hackernews.com", weight: 0.04 },
       { name: "bing.com", weight: 0.03 },
+      { name: "chatgpt.com", weight: 0.05 },
+      { name: "perplexity.ai", weight: 0.02 },
     ],
     paths: [
       "/",
@@ -109,6 +111,8 @@ export const DEMO_SITE_PROFILES_PART_2: DemoSiteProfile[] = [
       { name: "linkedin.com", weight: 0.05 },
       { name: "producthunt.com", weight: 0.04 },
       { name: "bing.com", weight: 0.03 },
+      { name: "chatgpt.com", weight: 0.05 },
+      { name: "perplexity.ai", weight: 0.02 },
     ],
     paths: [
       "/",
@@ -182,6 +186,8 @@ export const DEMO_SITE_PROFILES_PART_2: DemoSiteProfile[] = [
       { name: "dev.to", weight: 0.04 },
       { name: "twitter.com", weight: 0.03 },
       { name: "npmjs.com", weight: 0.02 },
+      { name: "chatgpt.com", weight: 0.05 },
+      { name: "perplexity.ai", weight: 0.02 },
     ],
     paths: [
       "/",
@@ -252,6 +258,8 @@ export const DEMO_SITE_PROFILES_PART_2: DemoSiteProfile[] = [
       { name: "twitter.com", weight: 0.04 },
       { name: "reddit.com", weight: 0.04 },
       { name: "bing.com", weight: 0.04 },
+      { name: "chatgpt.com", weight: 0.05 },
+      { name: "perplexity.ai", weight: 0.02 },
     ],
     paths: [
       "/",

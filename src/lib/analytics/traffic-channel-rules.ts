@@ -1,12 +1,13 @@
 /**
- * Shared acquisition rules used by dashboard presets and channel aggregation.
- * Keep the domain lists and the discovery-tag policy here so both consumers
- * evolve together.
+ * The one definition of acquisition channels. The SQL expression and
+ * `classifyTrafficChannel` (demo and realtime) must give the same result; a
+ * test runs both over the same visits.
  */
 
 export const TRAFFIC_CHANNEL_IDS = [
   "direct",
   "organic_search",
+  "ai_assistant",
   "social",
   "paid_search",
   "paid_social",
@@ -19,273 +20,253 @@ export const TRAFFIC_CHANNEL_IDS = [
 ] as const;
 
 export type TrafficChannelId = (typeof TRAFFIC_CHANNEL_IDS)[number];
-export type DiscoveryChannelId = "organic_search" | "social";
 
-export interface TrafficChannelSqlColumns {
-  readonly referrerHost?: string;
-  readonly utmSource?: string;
-  readonly utmMedium?: string;
-  readonly utmCampaign?: string;
-}
+type ChannelRules = Partial<Record<TrafficChannelId, readonly string[]>>;
 
-export const TRAFFIC_CHANNEL_RULES: Readonly<
-  Record<
-    DiscoveryChannelId,
-    {
-      readonly referrerDomains: readonly string[];
-      readonly requiresUntaggedCampaign: true;
-    }
-  >
-> = {
-  organic_search: {
-    referrerDomains: [
-      // Google uses country-specific registrable domains rather than one suffix.
-      "google.com",
-      "google.com.hk",
-      "google.co.uk",
-      "google.co.jp",
-      "google.de",
-      "google.fr",
-      "google.ca",
-      "google.com.au",
-      "google.co.in",
-      "google.com.br",
-      "google.es",
-      "google.it",
-      "google.nl",
-      "google.pl",
-      "google.com.mx",
-      "google.com.tr",
-      "google.com.sg",
-      "google.co.kr",
-      "google.co.id",
-      "google.com.tw",
-      "bing.com",
-      "duckduckgo.com",
-      "search.yahoo.com",
-      "search.yahoo.co.jp",
-      "baidu.com",
-      "yandex.ru",
-      "yandex.com",
-      "ecosia.org",
-      "naver.com",
-      "sogou.com",
-      "so.com",
-    ],
-    requiresUntaggedCampaign: true,
-  },
-  social: {
-    referrerDomains: [
-      "linkedin.com",
-      "facebook.com",
-      "instagram.com",
-      "twitter.com",
-      "x.com",
-      "reddit.com",
-      "tiktok.com",
-      "youtube.com",
-      "pinterest.com",
-      "weibo.com",
-      "zhihu.com",
-    ],
-    requiresUntaggedCampaign: true,
-  },
-};
-
-const CAMPAIGN_UTM_FIELDS = ["source", "medium", "campaign"] as const;
-
-function buildDomainFilterDsl(channel: DiscoveryChannelId): string {
-  const rule = TRAFFIC_CHANNEL_RULES[channel];
-  return `(${rule.referrerDomains
-    .map(
-      (domain) =>
-        `(referrer.domain eq ${JSON.stringify(domain)} OR referrer.domain endsWith ${JSON.stringify(`.${domain}`)})`,
-    )
-    .join(" OR ")})`;
-}
-
-function buildUntaggedCampaignFilterDsl(): string {
-  return `(${CAMPAIGN_UTM_FIELDS.map(
-    (field) => `(utm.${field} notExists OR utm.${field} isEmpty)`,
-  ).join(" AND ")})`;
-}
-
-export function buildDomainDiscoveryFilterDsl(
-  channel: DiscoveryChannelId,
-): string {
-  const rule = TRAFFIC_CHANNEL_RULES[channel];
-  const domainExpression = buildDomainFilterDsl(channel);
-  return rule.requiresUntaggedCampaign
-    ? `${domainExpression} AND ${buildUntaggedCampaignFilterDsl()}`
-    : domainExpression;
-}
-
-export function buildCombinedDiscoveryFilterDsl(
-  channels: readonly DiscoveryChannelId[],
-): string {
-  if (channels.length === 0) return "false";
-  const domainExpression = channels.map(buildDomainFilterDsl).join(" OR ");
-  const requiresUntaggedCampaign = channels.some(
-    (channel) => TRAFFIC_CHANNEL_RULES[channel].requiresUntaggedCampaign,
-  );
-  return requiresUntaggedCampaign
-    ? `(${domainExpression}) AND ${buildUntaggedCampaignFilterDsl()}`
-    : `(${domainExpression})`;
-}
-
-export function buildDomainDiscoverySqlPredicate(
-  channel: DiscoveryChannelId,
-  column = "referrer_host",
-  columns: TrafficChannelSqlColumns = {},
-): string {
-  const rule = TRAFFIC_CHANNEL_RULES[channel];
-  const normalizedColumn = `LOWER(TRIM(COALESCE(${column}, '')))`;
-  const domainExpression = `(${rule.referrerDomains
-    .map(
-      (domain) =>
-        `(${normalizedColumn}=LOWER('${domain}') OR ${normalizedColumn} LIKE LOWER('%.${domain}'))`,
-    )
-    .join(" OR ")})`;
-
-  if (!rule.requiresUntaggedCampaign) return domainExpression;
-  return `${domainExpression} AND ${buildUntaggedCampaignSqlPredicate(columns)}`;
-}
-
-export function buildUntaggedCampaignSqlPredicate(
-  columns: TrafficChannelSqlColumns = {},
-): string {
-  const utmSource = columns.utmSource ?? "utm_source";
-  const utmMedium = columns.utmMedium ?? "utm_medium";
-  const utmCampaign = columns.utmCampaign ?? "utm_campaign";
-  return `TRIM(COALESCE(${utmSource}, '')) = ''
-    AND TRIM(COALESCE(${utmMedium}, '')) = ''
-    AND TRIM(COALESCE(${utmCampaign}, '')) = ''`;
-}
-
-export function buildTaggedCampaignSqlPredicate(
-  columns: TrafficChannelSqlColumns = {},
-): string {
-  const utmSource = columns.utmSource ?? "utm_source";
-  const utmMedium = columns.utmMedium ?? "utm_medium";
-  const utmCampaign = columns.utmCampaign ?? "utm_campaign";
-  return `TRIM(COALESCE(${utmSource}, '')) != ''
-    OR TRIM(COALESCE(${utmMedium}, '')) != ''
-    OR TRIM(COALESCE(${utmCampaign}, '')) != ''`;
-}
-
-export const UTM_CHANNEL_MEDIUMS = {
+const UTM_MEDIUMS = {
   paid_search: ["cpc", "ppc", "paidsearch", "paid-search"],
   paid_social: ["paid_social", "paid-social", "social_ads", "social-ads"],
   display: ["display", "banner", "programmatic"],
   email: ["email", "newsletter"],
   affiliate: ["affiliate", "partner"],
   other: ["other", "unknown", "unclassified"],
-} as const satisfies Readonly<
-  Record<
-    Exclude<
-      TrafficChannelId,
-      DiscoveryChannelId | "direct" | "referral" | "campaign"
-    >,
-    readonly string[]
-  >
->;
+} as const satisfies ChannelRules;
 
-export type UtmMediumChannel = keyof typeof UTM_CHANNEL_MEDIUMS;
+/**
+ * Query parameters that ad platforms add to the landing page of an ad.
+ * `fbclid` is not one of them: Facebook adds it to ordinary links as well.
+ */
+const AD_CLICK_PARAMETERS = {
+  paid_search: ["gclid", "gbraid", "wbraid", "msclkid", "yclid", "bd_vid"],
+  paid_social: ["ttclid", "twclid", "li_fat_id"],
+  display: ["dclid"],
+} as const satisfies ChannelRules;
 
-export function buildUtmMediumSqlPredicate(
-  channel: UtmMediumChannel,
-  column = "utm_medium",
-): string {
-  const normalizedColumn = `LOWER(TRIM(COALESCE(${column}, '')))`;
-  return `(${UTM_CHANNEL_MEDIUMS[channel]
-    .map((medium) => `${normalizedColumn}=LOWER('${medium}')`)
-    .join(" OR ")})`;
+const SOCIAL_CLICK_PARAMETERS = ["fbclid"] as const;
+
+/** ChatGPT and others tag their links with a source but no medium. */
+const AI_UTM_SOURCES: readonly string[] = [
+  "chatgpt.com",
+  "chatgpt",
+  "openai",
+  "perplexity.ai",
+  "perplexity",
+  "claude.ai",
+  "claude",
+  "gemini.google.com",
+  "gemini",
+  "copilot.microsoft.com",
+  "copilot",
+  "deepseek",
+];
+
+/**
+ * Pages that a visitor passes through to pay. Coming back from one is not a
+ * new source, so the visit counts as direct.
+ */
+const PAYMENT_DOMAINS = [
+  "checkout.stripe.com",
+  "buy.stripe.com",
+  "billing.stripe.com",
+  "invoice.stripe.com",
+  "hooks.stripe.com",
+  "paypal.com",
+  "pay.google.com",
+  "checkout.paddle.com",
+  "buy.paddle.com",
+  "checkout.lemonsqueezy.com",
+  "creem.io",
+  "checkout.razorpay.com",
+  "api.razorpay.com",
+  "pay.mollie.com",
+  "checkoutshopper-live.adyen.com",
+  "pay.klarna.com",
+  "alipay.com",
+  "wx.tenpay.com",
+  "95516.com",
+] as const;
+
+/** Checked in this order: gemini.google.com is not a Google search. */
+const REFERRER_DOMAINS = {
+  ai_assistant: [
+    "chatgpt.com",
+    "chat.openai.com",
+    "perplexity.ai",
+    "claude.ai",
+    "gemini.google.com",
+    "bard.google.com",
+    "notebooklm.google.com",
+    "copilot.microsoft.com",
+    "copilot.com",
+    "chat.deepseek.com",
+    "grok.com",
+    "meta.ai",
+    "chat.mistral.ai",
+    "poe.com",
+    "phind.com",
+    "you.com",
+    "doubao.com",
+    "kimi.com",
+    "kimi.moonshot.cn",
+    "yuanbao.tencent.com",
+    "chat.qwen.ai",
+    "qianwen.com",
+    "tongyi.com",
+    "chatglm.cn",
+    "yiyan.baidu.com",
+  ],
+  organic_search: [
+    // Google uses country-specific registrable domains rather than one suffix.
+    "google.com",
+    "google.com.hk",
+    "google.co.uk",
+    "google.co.jp",
+    "google.de",
+    "google.fr",
+    "google.ca",
+    "google.com.au",
+    "google.co.in",
+    "google.com.br",
+    "google.es",
+    "google.it",
+    "google.nl",
+    "google.pl",
+    "google.com.mx",
+    "google.com.tr",
+    "google.com.sg",
+    "google.co.kr",
+    "google.co.id",
+    "google.com.tw",
+    "bing.com",
+    "duckduckgo.com",
+    "search.yahoo.com",
+    "search.yahoo.co.jp",
+    "baidu.com",
+    "yandex.ru",
+    "yandex.com",
+    "ecosia.org",
+    "naver.com",
+    "sogou.com",
+    "so.com",
+  ],
+  social: [
+    "linkedin.com",
+    "facebook.com",
+    "instagram.com",
+    "twitter.com",
+    "x.com",
+    "reddit.com",
+    "tiktok.com",
+    "youtube.com",
+    "pinterest.com",
+    "weibo.com",
+    "zhihu.com",
+  ],
+} as const satisfies ChannelRules;
+
+function entries<Key extends string>(
+  rules: Readonly<Record<Key, readonly string[]>>,
+): Array<[Key, readonly string[]]> {
+  return Object.entries(rules) as Array<[Key, readonly string[]]>;
 }
 
 /**
- * Builds the derived channel expression for a visit row. Callers may provide
- * qualified columns so the same precedence can be used in filters and
- * aggregates without duplicating the classification logic.
+ * The channel of a row of `visits`. `prefix` qualifies the columns, for
+ * example `"v."`.
  */
-export function buildTrafficChannelSqlExpression(
-  columns: TrafficChannelSqlColumns = {},
-): string {
-  const referrerHost = columns.referrerHost ?? "referrer_host";
-  const utmMedium = columns.utmMedium ?? "utm_medium";
-  const mappedMediums = (
-    Object.keys(UTM_CHANNEL_MEDIUMS) as Array<keyof typeof UTM_CHANNEL_MEDIUMS>
-  )
-    .map(
-      (channel) =>
-        `WHEN ${buildUtmMediumSqlPredicate(channel, utmMedium)} THEN '${channel}'`,
-    )
-    .join("\n    ");
+export function buildTrafficChannelSqlExpression(prefix = ""): string {
+  const text = (column: string) => `TRIM(COALESCE(${prefix}${column}, ''))`;
+  const isOneOf = (column: string, values: readonly string[]) =>
+    `LOWER(${text(column)}) IN (${values.map((value) => `'${value}'`).join(", ")})`;
+  // Compares the end of the host once per length instead of once per domain.
+  // Hosts are stored in lower case, so no function runs on them each time.
+  const isFrom = (domains: readonly string[]) =>
+    [...new Set(domains.map((domain) => domain.length + 1))]
+      .map((length) => {
+        const suffixes = domains
+          .filter((domain) => domain.length + 1 === length)
+          .map((domain) => `'.${domain}'`);
+        return `substr('.' || ${prefix}referrer_host, -${length}) IN (${suffixes.join(", ")})`;
+      })
+      .join(" OR ");
+  // All these names end in "id", so one search rules out most rows.
+  const hasParameter = (names: readonly string[]) =>
+    `instr(${prefix}query_string, 'id=') > 0 AND (${names
+      .map(
+        (name) =>
+          `'&' || ${prefix}query_string GLOB '*[^a-z0-9_]${name}=[^&]*'`,
+      )
+      .join(" OR ")})`;
+  const when = (condition: string, channel: TrafficChannelId) =>
+    `WHEN ${condition} THEN '${channel}'`;
 
   return `CASE
-    WHEN ${buildDomainDiscoverySqlPredicate(
-      "organic_search",
-      referrerHost,
-      columns,
-    )} THEN 'organic_search'
-    WHEN ${buildDomainDiscoverySqlPredicate("social", referrerHost, columns)} THEN 'social'
-    ${mappedMediums}
-    WHEN ${buildTaggedCampaignSqlPredicate(columns)} THEN 'campaign'
-    WHEN TRIM(COALESCE(${referrerHost}, '')) != '' THEN 'referral'
-    WHEN ${buildUntaggedCampaignSqlPredicate(columns)}
-      AND TRIM(COALESCE(${referrerHost}, '')) = '' THEN 'direct'
-    ELSE 'other'
+    ${[
+      ...entries(UTM_MEDIUMS).map(([channel, mediums]) =>
+        when(isOneOf("utm_medium", mediums), channel),
+      ),
+      ...entries(AD_CLICK_PARAMETERS).map(([channel, names]) =>
+        when(hasParameter(names), channel),
+      ),
+      when(isOneOf("utm_source", AI_UTM_SOURCES), "ai_assistant"),
+      when(
+        ["utm_source", "utm_medium", "utm_campaign"]
+          .map((column) => `${text(column)} != ''`)
+          .join(" OR "),
+        "campaign",
+      ),
+      // No UTM values from here on.
+      when(
+        `${text("referrer_host")} = '' AND ${hasParameter(SOCIAL_CLICK_PARAMETERS)}`,
+        "social",
+      ),
+      when(`${text("referrer_host")} = ''`, "direct"),
+      when(isFrom(PAYMENT_DOMAINS), "direct"),
+      ...entries(REFERRER_DOMAINS).map(([channel, domains]) =>
+        when(isFrom(domains), channel),
+      ),
+    ].join("\n    ")}
+    ELSE 'referral'
   END`;
 }
 
-export interface TrafficChannelAttributionInput {
+export interface TrafficChannelInput {
   readonly referrerHost?: string | null;
+  readonly queryString?: string | null;
   readonly utmSource?: string | null;
   readonly utmMedium?: string | null;
   readonly utmCampaign?: string | null;
 }
 
-function normalizeAttributionValue(value: string | null | undefined): string {
-  return String(value ?? "")
-    .trim()
-    .toLowerCase();
-}
-
-function matchesReferrerDomain(host: string, domain: string): boolean {
-  return host === domain || host.endsWith(`.${domain}`);
-}
-
-/**
- * Classify an individual visit using the same precedence as the SQL channel
- * aggregate. This is used by demo data, where aggregation happens in memory.
- */
+/** The channel of one visit in memory. */
 export function classifyTrafficChannel(
-  input: TrafficChannelAttributionInput,
+  input: TrafficChannelInput,
 ): TrafficChannelId {
-  const referrerHost = normalizeAttributionValue(input.referrerHost);
-  const utmSource = normalizeAttributionValue(input.utmSource);
-  const utmMedium = normalizeAttributionValue(input.utmMedium);
-  const utmCampaign = normalizeAttributionValue(input.utmCampaign);
-  const isUntagged = !utmSource && !utmMedium && !utmCampaign;
+  const text = (value: string | null | undefined) =>
+    String(value ?? "")
+      .trim()
+      .toLowerCase();
+  const host = text(input.referrerHost);
+  const source = text(input.utmSource);
+  const medium = text(input.utmMedium);
+  const isFrom = (domains: readonly string[]) =>
+    domains.some((domain) => `.${host}`.endsWith(`.${domain}`));
+  const query = input.queryString ?? "";
+  const hasParameter = (names: readonly string[]) =>
+    query !== "" &&
+    names.some((name) =>
+      new RegExp(`[^a-z0-9_]${name}=[^&]`).test(`&${query}`),
+    );
 
-  if (isUntagged) {
-    for (const channel of ["organic_search", "social"] as const) {
-      if (
-        TRAFFIC_CHANNEL_RULES[channel].referrerDomains.some((domain) =>
-          matchesReferrerDomain(referrerHost, domain),
-        )
-      ) {
-        return channel;
-      }
-    }
-  }
-
-  const mediumChannel = (
-    Object.entries(UTM_CHANNEL_MEDIUMS) as Array<
-      [UtmMediumChannel, readonly string[]]
-    >
-  ).find(([, mediums]) => mediums.includes(utmMedium));
-  if (mediumChannel) return mediumChannel[0];
-  if (!isUntagged) return "campaign";
-  if (referrerHost) return "referral";
-  return "direct";
+  for (const [channel, mediums] of entries(UTM_MEDIUMS))
+    if (mediums.includes(medium)) return channel;
+  for (const [channel, names] of entries(AD_CLICK_PARAMETERS))
+    if (hasParameter(names)) return channel;
+  if (AI_UTM_SOURCES.includes(source)) return "ai_assistant";
+  if (source || medium || text(input.utmCampaign)) return "campaign";
+  if (!host) return hasParameter(SOCIAL_CLICK_PARAMETERS) ? "social" : "direct";
+  if (isFrom(PAYMENT_DOMAINS)) return "direct";
+  for (const [channel, domains] of entries(REFERRER_DOMAINS))
+    if (isFrom(domains)) return channel;
+  return "referral";
 }

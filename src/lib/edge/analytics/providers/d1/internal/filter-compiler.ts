@@ -131,24 +131,14 @@ function directColumn(
   if (strategy === "derived.trafficChannel") {
     if (compiler.sessionAttribution) {
       const channel = (alias: string) =>
-        buildTrafficChannelSqlExpression({
-          referrerHost: `${alias}.referrer_host`,
-          utmSource: `${alias}.utm_source`,
-          utmMedium: `${alias}.utm_medium`,
-          utmCampaign: `${alias}.utm_campaign`,
-        });
+        buildTrafficChannelSqlExpression(`${alias}.`);
       return sessionEntryValueSql(
         compiler.alias,
         channel("attribution_entry"),
         channel(compiler.alias),
       );
     }
-    return buildTrafficChannelSqlExpression({
-      referrerHost: column(compiler, "referrer_host"),
-      utmSource: column(compiler, "utm_source"),
-      utmMedium: column(compiler, "utm_medium"),
-      utmCampaign: column(compiler, "utm_campaign"),
-    });
+    return buildTrafficChannelSqlExpression(`${compiler.alias}.`);
   }
   if (strategy === "derived.browserEngine") {
     return browserEngineCaseSql(

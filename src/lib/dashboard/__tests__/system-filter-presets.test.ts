@@ -146,42 +146,19 @@ describe("system filter presets", () => {
     }
   });
 
-  it("matches registered discovery domains and their subdomains safely", () => {
-    const searchDiscovery = SYSTEM_FILTER_PRESETS.find(
-      (preset) => preset.id === "organicSearchDiscovery",
-    )!;
-    const socialDiscovery = SYSTEM_FILTER_PRESETS.find(
-      (preset) => preset.id === "organicSocialDiscovery",
-    )!;
-    const mobileDiscovery = systemFilterPresetFromOptionValue(
-      systemFilterPresetOptionValue("mobileOrganicDiscovery"),
-    )!;
-
-    expect(searchDiscovery.filterDsl).toContain(
-      'referrer.domain eq "google.com"',
+  it("uses the channel rules for discovery presets", () => {
+    const dsl = (id: string) =>
+      systemFilterPresetFromOptionValue(`system:${id}`)?.filterDsl;
+    expect(dsl("organicSearchDiscovery")).toBe(
+      'traffic.channel eq "organic_search"',
     );
-    expect(searchDiscovery.filterDsl).toContain(
-      'referrer.domain endsWith ".google.com"',
+    expect(dsl("organicSocialDiscovery")).toBe('traffic.channel eq "social"');
+    expect(dsl("organicSearchVisitors")).toBe(
+      'traffic.channel eq "organic_search"',
     );
-    expect(searchDiscovery.filterDsl).toContain(
-      'referrer.domain endsWith ".google.com.hk"',
+    expect(dsl("mobileOrganicDiscovery")).toContain(
+      'traffic.channel in ["organic_search", "social"]',
     );
-    expect(searchDiscovery.filterDsl).toContain(
-      'referrer.domain endsWith ".google.co.uk"',
-    );
-    expect(socialDiscovery.filterDsl).toContain(
-      'referrer.domain eq "linkedin.com"',
-    );
-    expect(socialDiscovery.filterDsl).toContain(
-      'referrer.domain endsWith ".linkedin.com"',
-    );
-    expect(mobileDiscovery.filterDsl).toContain(
-      'referrer.domain endsWith ".google.com"',
-    );
-    expect(mobileDiscovery.filterDsl).toContain(
-      'referrer.domain endsWith ".linkedin.com"',
-    );
-    expect(mobileDiscovery.filterDsl).not.toMatch(/referrer\.domain in \[/);
   });
 
   it("round-trips selector option values", () => {
