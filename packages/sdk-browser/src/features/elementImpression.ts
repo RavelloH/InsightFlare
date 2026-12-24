@@ -123,8 +123,7 @@ function refresh() {
           )
         )
           seen.add(rule.key);
-        observer?.unobserve(el);
-        watching.delete(el);
+        unwatch(el);
         if (seen.size >= 20) disconnect();
       }, conf!.minVisibleMs);
     }
@@ -133,6 +132,13 @@ function refresh() {
     threshold: [conf.threshold / 100],
   });
   observer = io;
+  function unwatch(el: Element) {
+    const state = watching.get(el);
+    if (!state) return;
+    clearTimeout(state.timer);
+    io.unobserve(el);
+    watching.delete(el);
+  }
   const filter = [
     "[" + attr + "]",
     ...conf.markers.flatMap((m) => (m.selector ? [m.selector] : [])),
@@ -151,7 +157,7 @@ function refresh() {
       attributes: true,
       attributeFilter: attributesOfInterest,
     });
-    watching.set(el, { ratio: 0 });
+    watching.set(el, { ratio: 0, key: rule.key });
     io.observe(el);
   }
   function scan(root: Element | Document) {
@@ -177,13 +183,17 @@ function refresh() {
   if (typeof MutationObserver !== "undefined")
     attributes = new MutationObserver((items) => {
       if (!valid()) return;
-      for (const { target } of items) {
-        const el = target as Element,
-          state = watching.get(el);
+      const targets = new Set<Element>();
+      for (const { target } of items) targets.add(target as Element);
+      for (const el of targets) {
+        const state = watching.get(el);
         if (state) {
-          clearTimeout(state.timer);
-          io.unobserve(el);
-          watching.delete(el);
+          const next =
+            el.isConnected && !excluded(el)
+              ? marker(el, attr, conf!.markers)
+              : undefined;
+          if (next && next.key === state.key && !seen.has(next.key)) continue;
+          unwatch(el);
         }
         if (el.isConnected) add(el);
       }
@@ -194,16 +204,12 @@ function refresh() {
   if (region && typeof MutationObserver !== "undefined") {
     mutations = new MutationObserver((batch) => {
       if (!valid()) return;
+      if (watching.size && batch.some((item) => item.removedNodes.length > 0)) {
+        for (const el of watching.keys()) {
+          if (!el.isConnected) unwatch(el);
+        }
+      }
       for (const item of batch) {
-        if (item.type === "childList")
-          for (const node of item.removedNodes)
-            for (const [el, state] of watching) {
-              if (node === el || node.contains(el)) {
-                clearTimeout(state.timer);
-                io.unobserve(el);
-                watching.delete(el);
-              }
-            }
         for (const node of item.addedNodes)
           if (node instanceof Element) scan(node);
       }

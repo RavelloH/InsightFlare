@@ -242,4 +242,241 @@ describe("explicit element observations", () => {
       t.win.close();
     }
   });
+
+  it("keeps running impression timers without re-observing on unrelated class and id churn", async () => {
+    let latest:
+      | {
+          emit: (el: Element) => void;
+          observeCalls: number;
+          unobserveCalls: number;
+        }
+      | undefined;
+    const t = load(["elementImpression"], {
+      config,
+      before(win) {
+        win.document.body.innerHTML =
+          '<span id="hero" class="pro" data-insightflare-impression="pricing_pro"></span>';
+        class Observer {
+          els = new Set<Element>();
+          constructor(cb: (v: unknown[]) => void) {
+            latest = {
+              observeCalls: 0,
+              unobserveCalls: 0,
+              emit: (target) =>
+                cb([{ target, intersectionRatio: 1, isIntersecting: true }]),
+            };
+          }
+          observe(e: Element) {
+            latest!.observeCalls++;
+            this.els.add(e);
+          }
+          unobserve(e: Element) {
+            latest!.unobserveCalls++;
+            this.els.delete(e);
+          }
+          disconnect() {
+            this.els.clear();
+          }
+          takeRecords() {
+            return [];
+          }
+        }
+        Object.defineProperty(win, "IntersectionObserver", {
+          configurable: true,
+          value: Observer,
+        });
+      },
+    });
+    try {
+      await t.settle();
+      const el = t.doc.getElementById("hero")!;
+      expect(latest!.observeCalls).toBe(1);
+      expect(latest!.unobserveCalls).toBe(0);
+
+      latest!.emit(el as unknown as Element);
+      await pause(45);
+      el.classList.add("hovered", "active");
+      el.id = "hero-active";
+      el.classList.remove("hovered");
+      await t.settle();
+
+      expect(latest!.observeCalls).toBe(1);
+      expect(latest!.unobserveCalls).toBe(0);
+
+      await pause(80);
+      expect((await t.records()).map((r) => r.properties.elementKey)).toEqual([
+        "pricing_pro",
+      ]);
+      expect(latest!.unobserveCalls).toBe(1);
+    } finally {
+      t.win.close();
+    }
+  });
+
+  it("unwatches on exclusion toggles and marker key changes, then re-watches without duplicating budget", async () => {
+    let latest:
+      | {
+          emit: (el: Element) => void;
+          seen: () => Element[];
+        }
+      | undefined;
+    const t = load(["elementImpression"], {
+      config,
+      before(win) {
+        win.document.body.innerHTML =
+          '<span id="target" data-insightflare-impression="pricing_pro"></span>';
+        class Observer {
+          els = new Set<Element>();
+          constructor(cb: (v: unknown[]) => void) {
+            latest = {
+              seen: () => [...this.els],
+              emit: (target) =>
+                cb([{ target, intersectionRatio: 1, isIntersecting: true }]),
+            };
+          }
+          observe(e: Element) {
+            this.els.add(e);
+          }
+          unobserve(e: Element) {
+            this.els.delete(e);
+          }
+          disconnect() {
+            this.els.clear();
+          }
+          takeRecords() {
+            return [];
+          }
+        }
+        Object.defineProperty(win, "IntersectionObserver", {
+          configurable: true,
+          value: Observer,
+        });
+      },
+    });
+    try {
+      await t.settle();
+      const el = t.doc.getElementById("target")!;
+      expect(latest!.seen()).toHaveLength(1);
+
+      // Adding an exclusion attribute cancels the running timer and unwatches.
+      latest!.emit(el as unknown as Element);
+      el.setAttribute("data-insightflare-ignore", "");
+      await t.settle();
+      expect(latest!.seen()).toHaveLength(0);
+      await pause(120);
+      expect(await t.records()).toHaveLength(0);
+
+      // Removing the exclusion attribute re-watches the element.
+      el.removeAttribute("data-insightflare-ignore");
+      await t.settle();
+      expect(latest!.seen()).toHaveLength(1);
+
+      // Changing the marker key cancels the previous timer and re-observes under the new key.
+      latest!.emit(el as unknown as Element);
+      el.setAttribute("data-insightflare-impression", "enroll");
+      await t.settle();
+      expect(latest!.seen()).toHaveLength(1);
+      await pause(120);
+      expect(await t.records()).toHaveLength(0);
+
+      // Emitting visibility after the key change reports the new key.
+      latest!.emit(el as unknown as Element);
+      await pause(125);
+      expect((await t.records()).map((r) => r.properties.elementKey)).toEqual([
+        "enroll",
+      ]);
+    } finally {
+      t.win.close();
+    }
+  });
+
+  it("unwatches nested DOM removals, respects maxObserved on replacement, and preserves reparented elements", async () => {
+    let latest:
+      | {
+          emit: (el: Element) => void;
+          seen: () => Element[];
+        }
+      | undefined;
+    const t = load(["elementImpression"], {
+      config: {
+        elementImpression: {
+          markers: [
+            { key: "pricing_pro", group: "pricing", selector: ".pro" },
+            { key: "enroll" },
+            { key: "extra" },
+          ],
+          threshold: 50,
+          minVisibleMs: 100,
+          maxObserved: 2,
+        },
+      },
+      before(win) {
+        win.document.body.innerHTML =
+          '<div data-insightflare-impression-root><div id="wrap"><span id="nested" data-insightflare-impression="pricing_pro"></span></div><div id="box1"></div><div id="box2"></div></div>';
+        class Observer {
+          els = new Set<Element>();
+          constructor(cb: (v: unknown[]) => void) {
+            latest = {
+              seen: () => [...this.els],
+              emit: (target) =>
+                cb([{ target, intersectionRatio: 1, isIntersecting: true }]),
+            };
+          }
+          observe(e: Element) {
+            this.els.add(e);
+          }
+          unobserve(e: Element) {
+            this.els.delete(e);
+          }
+          disconnect() {
+            this.els.clear();
+          }
+          takeRecords() {
+            return [];
+          }
+        }
+        Object.defineProperty(win, "IntersectionObserver", {
+          configurable: true,
+          value: Observer,
+        });
+      },
+    });
+    try {
+      await t.settle();
+      const root = t.doc.querySelector("[data-insightflare-impression-root]")!;
+      const wrap = t.doc.getElementById("wrap")!;
+      const nested = t.doc.getElementById("nested")!;
+      const box1 = t.doc.getElementById("box1")!;
+      const box2 = t.doc.getElementById("box2")!;
+
+      // Start timer on nested element, then remove its ancestor and add two replacements in one batch.
+      latest!.emit(nested as unknown as Element);
+      wrap.remove();
+      const firstReplacement = t.doc.createElement("span");
+      firstReplacement.setAttribute("data-insightflare-impression", "enroll");
+      const secondReplacement = t.doc.createElement("span");
+      secondReplacement.setAttribute("data-insightflare-impression", "extra");
+      box1.appendChild(firstReplacement);
+      root.appendChild(secondReplacement);
+      await t.settle();
+
+      // Nested element was unwatched; only one replacement fits within maxObserved = 2.
+      expect(latest!.seen()).toEqual([firstReplacement as unknown as Element]);
+
+      // Start timer on firstReplacement, then reparent it into box2 in the same document.
+      latest!.emit(firstReplacement as unknown as Element);
+      await pause(45);
+      box2.appendChild(firstReplacement);
+      await t.settle();
+      expect(latest!.seen()).toEqual([firstReplacement as unknown as Element]);
+
+      // Only the reparented replacement emits; the removed nested element never emits.
+      await pause(80);
+      expect((await t.records()).map((r) => r.properties.elementKey)).toEqual([
+        "enroll",
+      ]);
+    } finally {
+      t.win.close();
+    }
+  });
 });
