@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Clickable } from "@insightflare/ui/clickable";
 import {
@@ -29,6 +29,106 @@ function changeRateClass(value: number | null): string {
   if (value === null) return "text-muted-foreground";
   return value >= 0 ? "text-metric-positive" : "text-metric-negative";
 }
+/** A row of a report with a limited number of values. */
+export interface ComparableRow<TRow> extends TabbedDataTableRowBase {
+  readonly key: string;
+  /** Null for what has no value, which every report can tell. */
+  readonly value: string | null;
+  /** Set on the row that adds up the values beyond the limit. */
+  readonly otherValues?: number | null;
+  /** Only in a comparison: both sides. Null if the value is only part of the
+   * rest of that side. */
+  readonly sides?: {
+    readonly current: TRow | null;
+    readonly reference: TRow | null;
+  };
+}
+
+interface ReportRows<TRow> {
+  readonly rows: readonly TRow[];
+  /** Stands for a value that the report does not have. */
+  readonly empty: (row: TRow) => TRow;
+}
+
+/** Every value of either report, with both sides. */
+export function compareRows<TRow extends ComparableRow<TRow>>(
+  current: ReportRows<TRow>,
+  reference: ReportRows<TRow>,
+): TRow[] {
+  const sideOf = ({ rows, empty }: ReportRows<TRow>) => {
+    const known = new Map(rows.map((row) => [row.key, row]));
+    const hasRest = rows.some((row) => row.otherValues !== undefined);
+    return (row: TRow) =>
+      known.get(row.key) ?? (hasRest && row.value !== null ? null : empty(row));
+  };
+  const currentOf = sideOf(current);
+  const referenceOf = sideOf(reference);
+  const keys = new Set(current.rows.map(({ key }) => key));
+  return [
+    ...current.rows,
+    ...reference.rows.filter(({ key }) => !keys.has(key)),
+  ].map((row) => ({
+    ...row,
+    // The rest of each side holds different values.
+    ...(row.otherValues === undefined ? {} : { otherValues: null }),
+    sides: { current: currentOf(row), reference: referenceOf(row) },
+  }));
+}
+
+/** One column of a table for both sides of `compareRows`. */
+export function createSideColumns<
+  TRow extends ComparableRow<TRow>,
+  TTab extends string,
+>({
+  column,
+  tab,
+  comparisonLabel,
+  messages,
+  lowerIsBetter,
+  isKnown = () => true,
+}: {
+  column: TabbedDataTableColumn<TRow, string, TTab>;
+  tab: TTab;
+  comparisonLabel: string;
+  messages: AppMessages;
+  lowerIsBetter?: boolean;
+  /** Whether a row has the value of the column. */
+  isKnown?: (row: TRow) => boolean;
+}) {
+  const read = (row: TRow | null | undefined) =>
+    row && isKnown(row) ? column.getValue(row, tab) : undefined;
+  const show = (row: TRow | null | undefined) => {
+    const value = read(row);
+    return value === undefined
+      ? "—"
+      : (column.format?.(value, row!, tab) ?? value);
+  };
+  return createChangeColumns<TRow, TTab>({
+    currentLabel: column.label,
+    comparisonLabel,
+    messages,
+    lowerIsBetter,
+    getCurrent: (row) => read(row.sides?.current) ?? 0,
+    getReference: (row) => read(row.sides?.reference),
+    getChange: (row) => {
+      const current = read(row.sides?.current);
+      const reference = read(row.sides?.reference);
+      return current === undefined ||
+        reference === undefined ||
+        row.otherValues !== undefined
+        ? undefined
+        : {
+            absolute: current - reference,
+            relative: reference
+              ? (current - reference) / Math.abs(reference)
+              : null,
+          };
+    },
+    formatCurrent: (_value, row) => show(row.sides?.current),
+    formatReference: (_value, row) => show(row.sides?.reference),
+  });
+}
+
 /** The other period or filter, the current one and the change between them. */
 export function createChangeColumns<
   TRow extends TabbedDataTableRowBase,
@@ -42,6 +142,7 @@ export function createChangeColumns<
   getChange,
   formatCurrent,
   formatReference,
+  lowerIsBetter = false,
 }: {
   currentLabel: string;
   comparisonLabel: string;
@@ -49,9 +150,12 @@ export function createChangeColumns<
   getCurrent: (row: TRow) => number;
   getReference: (row: TRow) => number | undefined;
   getChange: (row: TRow) => ComparisonTableMetricChange | undefined;
-  formatCurrent: (value: number, row: TRow) => string;
-  formatReference: (value: number, row: TRow) => string;
+  formatCurrent: (value: number, row: TRow) => ReactNode;
+  formatReference: (value: number, row: TRow) => ReactNode;
+  lowerIsBetter?: boolean;
 }): readonly TabbedDataTableColumn<TRow, ComparisonTableSortKey, TTab>[] {
+  const changeClass = (value: number | null) =>
+    changeRateClass(value && lowerIsBetter ? -value : value);
   return [
     {
       key: "reference",
@@ -79,13 +183,13 @@ export function createChangeColumns<
         }
         if (change.relative === null) {
           return (
-            <span className={changeRateClass(getCurrent(row) > 0 ? 100 : null)}>
+            <span className={changeClass(getCurrent(row) > 0 ? 100 : null)}>
               {getCurrent(row) > 0 ? messages.common.new : "—"}
             </span>
           );
         }
         return (
-          <span className={changeRateClass(change.relative * 100)}>
+          <span className={changeClass(change.relative * 100)}>
             {formatChangeRate(change.relative * 100) ?? "0.0%"}
           </span>
         );

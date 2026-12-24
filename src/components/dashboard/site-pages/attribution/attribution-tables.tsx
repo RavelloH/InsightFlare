@@ -6,8 +6,10 @@ import type {
   TabbedDataTableSortState,
 } from "@/components/dashboard/common/tabbed-data-table-card";
 import {
+  type ComparableRow,
+  compareRows,
   type ComparisonTableSortKey,
-  createChangeColumns,
+  createSideColumns,
 } from "@/components/dashboard/comparison/comparison-table";
 import {
   ATTRIBUTION_MODELS,
@@ -34,16 +36,13 @@ import {
 } from "./dimension-table";
 import { SectionSelect } from "./section-select";
 
-interface CreditRow extends AttributionRow, DimensionRow {
+interface CreditRow
+  extends AttributionRow, DimensionRow, ComparableRow<CreditRow> {
+  readonly key: string;
   readonly value: string | null;
+  readonly otherValues?: number | null;
   /** All conversions that the models credit in the table, for shares. */
   readonly totals: Readonly<Record<AttributionModel, number>>;
-  /** Only in a comparison: the credits of both sides. Null if the value is
-   * only part of the rest of that side. */
-  readonly sides?: {
-    readonly current: CreditRow | null;
-    readonly reference: CreditRow | null;
-  };
 }
 
 type Column<Key extends string> = TabbedDataTableColumn<
@@ -146,31 +145,13 @@ function creditRows(
   }));
   if (other)
     rows.push({ ...other, totals, key: "other", otherValues: other.values });
-  const missing = ({ key, value }: CreditRow): CreditRow | null =>
-    other && value !== null ? null : { key, value, totals, models: NO_CREDITS };
-  return { rows, missing };
-}
-
-/** Every value of either side, with both of them. */
-function compareRows(
-  current: ReturnType<typeof creditRows>,
-  reference: ReturnType<typeof creditRows>,
-): CreditRow[] {
-  const find = (side: typeof current, row: CreditRow) =>
-    side.rows.find(({ key }) => key === row.key) ?? side.missing(row);
-  const keys = new Set(current.rows.map(({ key }) => key));
-  return [
-    ...current.rows,
-    ...reference.rows.filter(({ key }) => !keys.has(key)),
-  ].map((row) => ({
-    ...row,
-    // Both sides have a rest of their own.
-    ...(row.otherValues === undefined ? {} : { otherValues: null }),
-    sides: {
-      current: find(current, row),
-      reference: find(reference, row),
-    },
-  }));
+  const empty = ({ key, value }: CreditRow): CreditRow => ({
+    key,
+    value,
+    totals,
+    models: NO_CREDITS,
+  });
+  return { rows, empty };
 }
 
 function CreditTable<Key extends string>({
@@ -250,41 +231,6 @@ function Section({
   );
 }
 
-const read = (column: Column<ResultKey>, row: CreditRow | null | undefined) =>
-  row ? column.getValue(row, "channel") : undefined;
-
-/** One of the columns for both sides. */
-const comparedColumns = (
-  column: Column<ResultKey>,
-  comparisonLabel: string,
-  messages: AttributionTablesProps["messages"],
-) => {
-  const show = (row: CreditRow | null | undefined) =>
-    row ? String(column.format!(read(column, row)!, row, "channel")) : "—";
-  return createChangeColumns<CreditRow, AttributionDimension>({
-    currentLabel: column.label,
-    comparisonLabel,
-    messages,
-    getCurrent: (row) => read(column, row.sides?.current) ?? 0,
-    getReference: (row) => read(column, row.sides?.reference),
-    getChange: (row) => {
-      const current = read(column, row.sides?.current);
-      const reference = read(column, row.sides?.reference);
-      // The rest of each side holds different values.
-      return current === undefined ||
-        reference === undefined ||
-        row.otherValues !== undefined
-        ? undefined
-        : {
-            absolute: current - reference,
-            relative: reference ? (current - reference) / reference : null,
-          };
-    },
-    formatCurrent: (_value, row) => show(row.sides?.current),
-    formatReference: (_value, row) => show(row.sides?.reference),
-  });
-};
-
 /** What the sources of one kind are credited with, now and before. */
 function ResultSection({
   title,
@@ -307,8 +253,13 @@ function ResultSection({
     () =>
       comparisonLabel === undefined
         ? null
-        : comparedColumns(column, comparisonLabel, messages),
-    [column, comparisonLabel, messages],
+        : createSideColumns<CreditRow, AttributionDimension>({
+            column,
+            tab: dimensions[0],
+            comparisonLabel,
+            messages,
+          }),
+    [column, comparisonLabel, dimensions, messages],
   );
   return (
     <Section
