@@ -23,6 +23,7 @@ interface VisitFixture {
   readonly city: string | null;
   readonly referrer_host: string | null;
   readonly user_id: string | null;
+  readonly user_name: string | null;
   readonly perf_lcp_ms: number | null;
   readonly started_at: number;
   readonly duration_ms: number | null;
@@ -39,6 +40,7 @@ interface EventFixture {
   readonly city: string | null;
   readonly referrer_host: string | null;
   readonly user_id: string | null;
+  readonly user_name: string | null;
   readonly perf_lcp_ms: number | null;
   readonly event_name: string;
   readonly event_system: 0 | 1;
@@ -57,6 +59,7 @@ const VISITS: readonly VisitFixture[] = [
     city: "San Francisco",
     referrer_host: "",
     user_id: null,
+    user_name: null,
     perf_lcp_ms: null,
     started_at: 10,
     duration_ms: 100,
@@ -70,6 +73,7 @@ const VISITS: readonly VisitFixture[] = [
     city: "Toronto",
     referrer_host: "Docs.Example.COM",
     user_id: "alice",
+    user_name: "Alice Smith",
     perf_lcp_ms: 1800,
     started_at: 20,
     duration_ms: 200,
@@ -84,6 +88,7 @@ const VISITS: readonly VisitFixture[] = [
     city: "London",
     referrer_host: "Example.COM",
     user_id: "alice",
+    user_name: "Alice Smith",
     perf_lcp_ms: 3200,
     started_at: 30,
     duration_ms: 300,
@@ -97,6 +102,7 @@ const VISITS: readonly VisitFixture[] = [
     city: "Berlin",
     referrer_host: "",
     user_id: "bob",
+    user_name: "Bob Jones",
     perf_lcp_ms: 900,
     started_at: 40,
     duration_ms: null,
@@ -111,6 +117,7 @@ const VISITS: readonly VisitFixture[] = [
     city: "san francisco",
     referrer_host: "google.com",
     user_id: "",
+    user_name: "",
     perf_lcp_ms: 1200,
     started_at: 50,
     duration_ms: 150,
@@ -125,6 +132,7 @@ const VISITS: readonly VisitFixture[] = [
     city: null,
     referrer_host: null,
     user_id: null,
+    user_name: null,
     perf_lcp_ms: null,
     started_at: 60,
     duration_ms: null,
@@ -139,6 +147,7 @@ const VISITS: readonly VisitFixture[] = [
     city: "  SAN FRANCISCO ",
     referrer_host: "  ",
     user_id: "   ",
+    user_name: "   ",
     perf_lcp_ms: 2500,
     started_at: 70,
     duration_ms: 50,
@@ -158,6 +167,7 @@ const EVENTS: readonly EventFixture[] = [
     city: "San Francisco",
     referrer_host: "",
     user_id: null,
+    user_name: null,
     perf_lcp_ms: null,
     event_name: "purchase",
     event_system: 0,
@@ -176,6 +186,7 @@ const EVENTS: readonly EventFixture[] = [
     city: "London",
     referrer_host: "Example.COM",
     user_id: "alice",
+    user_name: "Alice Smith",
     perf_lcp_ms: 3200,
     event_name: "page_leave",
     event_system: 1,
@@ -194,6 +205,7 @@ const EVENTS: readonly EventFixture[] = [
     city: "san francisco",
     referrer_host: "google.com",
     user_id: "",
+    user_name: "",
     perf_lcp_ms: 1200,
     event_name: "signup",
     event_system: 0,
@@ -216,6 +228,7 @@ function createSqliteDb(): DatabaseSync {
       city TEXT,
       referrer_host TEXT,
       user_id TEXT,
+      user_name TEXT,
       perf_lcp_ms REAL,
       started_at INTEGER NOT NULL,
       duration_ms INTEGER
@@ -233,6 +246,7 @@ function createSqliteDb(): DatabaseSync {
       city TEXT,
       referrer_host TEXT,
       user_id TEXT,
+      user_name TEXT,
       perf_lcp_ms REAL,
       event_name TEXT NOT NULL,
       event_system INTEGER NOT NULL,
@@ -242,7 +256,7 @@ function createSqliteDb(): DatabaseSync {
     );
   `);
   const insertVisit = db.prepare(`
-    INSERT INTO visits VALUES (1, 'site-a', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO visits VALUES (1, 'site-a', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   for (const v of VISITS) {
     insertVisit.run(
@@ -254,13 +268,14 @@ function createSqliteDb(): DatabaseSync {
       v.city,
       v.referrer_host,
       v.user_id,
+      v.user_name,
       v.perf_lcp_ms,
       v.started_at,
       v.duration_ms,
     );
   }
   const insertEvent = db.prepare(`
-    INSERT INTO events VALUES (1, 'site-a', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?)
+    INSERT INTO events VALUES (1, 'site-a', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?)
   `);
   for (const e of EVENTS) {
     insertEvent.run(
@@ -274,6 +289,7 @@ function createSqliteDb(): DatabaseSync {
       e.city,
       e.referrer_host,
       e.user_id,
+      e.user_name,
       e.perf_lcp_ms,
       e.event_name,
       e.event_system,
@@ -305,6 +321,7 @@ function createReferenceDataset(): FilterEvaluationDataset {
       "referrer.domain":
         sessionEntryReferrer.get(v.session_id) ?? v.referrer_host,
       "user.id": v.user_id,
+      "user.name": v.user_name,
       "performance.lcpMs": v.perf_lcp_ms,
       "page.durationMs": v.duration_ms,
     },
@@ -323,6 +340,7 @@ function createReferenceDataset(): FilterEvaluationDataset {
       "referrer.domain":
         sessionEntryReferrer.get(e.session_id) ?? e.referrer_host,
       "user.id": e.user_id,
+      "user.name": e.user_name,
       "performance.lcpMs": e.perf_lcp_ms,
       "event.name": e.event_system === 0 ? e.event_name : null,
       "event.key": `${e.event_system === 1 ? "system" : "custom"}:${e.event_name}`,
@@ -343,17 +361,18 @@ const EVAL_BASE_OPTIONS = {
   capturedAtMs: 90,
 } as const;
 
-function runSessionDifferential(
+function runEntityDifferential(
   db: DatabaseSync,
   dataset: FilterEvaluationDataset,
+  scope: "session" | "visitor",
   dsl: string,
 ) {
   const doc = parseFilterDsl(dsl, analyticsFilterRegistry);
   const ts = evaluateFilterDocument(doc, dataset, {
     ...EVAL_BASE_OPTIONS,
-    scope: "session",
+    scope,
   });
-  const qualification = compileCollectionSqlQualification(doc, "session", {
+  const qualification = compileCollectionSqlQualification(doc, scope, {
     candidateVisits: "visits",
     candidateEvents: "events",
     universeVisits: "visits",
@@ -371,8 +390,24 @@ function runSessionDifferential(
     .all(...bindings.map((b) => b.value))
     .map((row) => String((row as { id: string }).id));
   const tsIds = [...ts.matchingScopeEntityIds].sort();
-  expect(sqlIds, `session parity for: ${dsl}`).toEqual(tsIds);
+  expect(sqlIds, `${scope} parity for: ${dsl}`).toEqual(tsIds);
   return sqlIds;
+}
+
+function runSessionDifferential(
+  db: DatabaseSync,
+  dataset: FilterEvaluationDataset,
+  dsl: string,
+) {
+  return runEntityDifferential(db, dataset, "session", dsl);
+}
+
+function runVisitorDifferential(
+  db: DatabaseSync,
+  dataset: FilterEvaluationDataset,
+  dsl: string,
+) {
+  return runEntityDifferential(db, dataset, "visitor", dsl);
 }
 
 function runDirectVisitDifferential(
@@ -398,6 +433,7 @@ function runDirectVisitDifferential(
           "geo.city": v.city,
           "referrer.domain": v.referrer_host,
           "user.id": v.user_id,
+          "user.name": v.user_name,
           "performance.lcpMs": v.perf_lcp_ms,
           "page.durationMs": v.duration_ms,
         },
@@ -518,9 +554,15 @@ describe("D1 SQL vs TypeScript reference evaluator differential parity", () => {
         'nth(PAGE, 2).geo.city eq "berlin"',
         'nth(PAGE, 2).referrer.domain eq "__direct__"',
         'nth(PAGE, 2).referrer.domain contains "example"',
+        // Projected scalar reducers (first/last/min/max over field projections)
+        'first(PAGE -> geo.country) eq "us"',
+        'last(PAGE -> referrer.domain) eq "__direct__"',
+        "min(PAGE -> performance.lcpMs) gt 1000",
+        "max(PAGE -> performance.lcpMs) gte 2500",
       ];
       for (const dsl of expressions) {
         runSessionDifferential(db, dataset, dsl);
+        runVisitorDifferential(db, dataset, dsl);
       }
     } finally {
       db.close();
@@ -596,6 +638,14 @@ describe("D1 SQL vs TypeScript reference evaluator differential parity", () => {
         'user.id neq ""',
         'user.id in ["alice", "bob"]',
         'user.id notIn ["alice"]',
+        'user.name eq "Alice Smith"',
+        'user.name neq "Alice Smith"',
+        'user.name eq ""',
+        'user.name neq ""',
+        'user.name notIn ["Alice Smith"]',
+        'user.name endsWith ""',
+        "user.name isNull",
+        "user.name isEmpty",
         'referrer.domain eq "__direct__"',
         'referrer.domain neq "__direct__"',
         'referrer.domain in ["__direct__", "google.com"]',
@@ -630,11 +680,21 @@ describe("D1 SQL vs TypeScript reference evaluator differential parity", () => {
     try {
       const directVisitNegations = [
         "NOT (performance.lcpMs gt 2000)",
+        "NOT (performance.lcpMs gte 2000)",
+        "NOT (performance.lcpMs lt 2000)",
+        "NOT (performance.lcpMs lte 2000)",
+        "NOT (performance.lcpMs eq 1200)",
+        "NOT (performance.lcpMs neq 1200)",
+        "NOT (performance.lcpMs between [1000, 2000])",
+        "NOT (performance.lcpMs in [1200, 1800])",
+        "NOT (performance.lcpMs notIn [1200, 1800])",
         "NOT (NOT (performance.lcpMs gt 2000))",
         'NOT (user.id eq "alice")',
         'NOT (user.id neq "alice")',
         'NOT (user.id notIn ["alice"])',
         'NOT (user.id endsWith "")',
+        'NOT (user.name eq "Alice Smith")',
+        'NOT (user.name neq "Alice Smith")',
         'NOT (performance.lcpMs gt 2000 AND user.id eq "alice")',
         'NOT (performance.lcpMs gt 2000 OR user.id eq "alice")',
         'NOT (performance.lcpMs gt 2000) AND NOT (user.id eq "alice")',
@@ -657,6 +717,9 @@ describe("D1 SQL vs TypeScript reference evaluator differential parity", () => {
 
       const sessionNegations = [
         "NOT (first(PAGE).performance.lcpMs gt 2000)",
+        "NOT (first(PAGE).performance.lcpMs lt 2000)",
+        "NOT (first(PAGE).performance.lcpMs between [1000, 2000])",
+        "NOT (first(PAGE).performance.lcpMs in [1200, 3200])",
         "NOT (NOT (first(PAGE).performance.lcpMs gt 2000))",
         'NOT (first(PAGE).user.id eq "alice")',
         'NOT (first(PAGE).user.id neq "alice")',
@@ -669,6 +732,7 @@ describe("D1 SQL vs TypeScript reference evaluator differential parity", () => {
       ];
       for (const dsl of sessionNegations) {
         runSessionDifferential(db, dataset, dsl);
+        runVisitorDifferential(db, dataset, dsl);
       }
 
       const eventScopeExpressions = [

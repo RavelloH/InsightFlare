@@ -1738,7 +1738,28 @@ function fieldIdFor(
     members.push(current.member);
     current = current.object;
   }
-  while (current.kind === "reducer") current = current.input;
+  while (current.kind === "reducer") {
+    if (!["first", "last", "nth", "min", "max"].includes(current.reducer))
+      return undefined;
+    current = current.input;
+  }
+  if (members.length === 0 && current.kind === "projection") {
+    if (current.member === "payload") return "event.payload";
+    let collection: FilterTargetExpression = current.collection;
+    while (collection.kind === "selector" || collection.kind === "window") {
+      collection = collection.collection;
+    }
+    if (collection.kind === "entity-root") {
+      return resolveEntityMember(
+        collection.entity,
+        current.member,
+        analyticsFilterRegistry,
+      )?.fieldId;
+    }
+    return analyticsFilterRegistry.has(current.member)
+      ? current.member
+      : undefined;
+  }
   if (members.length === 0) return undefined;
 
   const orderedMembers = members.reverse();
