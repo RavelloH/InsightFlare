@@ -231,22 +231,26 @@ const visitSql = (prefix: string) => {
     isOneOf: (column: string, values: readonly string[]) =>
       `LOWER(${text(column)}) IN (${values.map((value) => `'${value}'`).join(", ")})`,
     // All these names end in "id", so one search rules out most rows.
-    hasParameter: (names: readonly string[]) =>
-      `instr(${prefix}query_string, 'id=') > 0 AND (${names
-        .map(
-          (name) =>
-            `'&' || ${prefix}query_string GLOB '*[^a-z0-9_]${name}=[^&]*'`,
-        )
-        .join(" OR ")})`,
+    hasParameter: (names: readonly string[]) => {
+      const lowerQuery = `LOWER(COALESCE(${prefix}query_string, ''))`;
+      const normalizedQuery = `'&' || ltrim(${lowerQuery}, char(63))`;
+      return `instr(${lowerQuery}, 'id=') > 0 AND (${names
+        .map((name) => `${normalizedQuery} GLOB '*&${name}=[^&]*'`)
+        .join(" OR ")})`;
+    },
   };
 };
 
 const hasQueryParameter = (
   query: string | null | undefined,
   names: readonly string[],
-) =>
-  Boolean(query) &&
-  names.some((name) => new RegExp(`[^a-z0-9_]${name}=[^&]`).test(`&${query}`));
+) => {
+  if (!query) return false;
+  const normalizedQuery = `&${query.replace(/^\?+/u, "").toLowerCase()}`;
+  return names.some((name) =>
+    new RegExp(`&${name}=[^&]`, "u").test(normalizedQuery),
+  );
+};
 
 const normalized = (value: string | null | undefined) =>
   String(value ?? "")
