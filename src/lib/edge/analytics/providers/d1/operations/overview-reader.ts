@@ -58,7 +58,8 @@ export function createOverviewReader(
         },
         input.filters,
         diagnostics,
-        input.viewsBaselineTailFromMs === undefined
+        input.viewsBaselineTailFromMs === undefined &&
+          input.detailInterval === undefined
           ? undefined
           : {
               viewsBaselineTailFromMs: input.viewsBaselineTailFromMs,

@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  queryOverviewAndTrendForSitesFromHourlyRollupsPartial,
   queryOverviewForSitesFromHourlyRollups,
   queryTrendForSitesFromHourlyRollups,
 } from "@/lib/edge/analytics/providers/d1/internal/hourly-rollup-queries";
@@ -457,6 +458,67 @@ describe("hourly visit rollups", () => {
         durationViews: 2,
       },
     ]);
+    d1.close();
+  });
+
+  it("reads stored hours and both raw edges at once with equal results", async () => {
+    const { env, d1 } = createEnv();
+    const hour = 60 * 60 * 1000;
+    const first = Date.UTC(2026, 4, 24, 20);
+    const scheduledTime = Date.UTC(2026, 4, 25, 12);
+    [first + hour / 2, first + hour, first + 2 * hour, first + 10 * hour].map(
+      (startedAt, index) =>
+        insertVisit(d1, {
+          visitId: "visit-" + index,
+          visitorId: "visitor-" + (index % 2),
+          sessionId: "session-" + (index % 3),
+          startedAt,
+          durationMs: 1000 * (index + 1),
+        }),
+    );
+    await runHourlyAggregation(env, scheduledTime);
+    const window = {
+      startMs: first + hour / 4,
+      endExclusiveMs: first + 11 * hour,
+      nowMs: scheduledTime,
+      timeZone: "UTC",
+    };
+    let active = 0;
+    let most = 0;
+    const all = BoundStatement.prototype.all;
+    vi.spyOn(BoundStatement.prototype, "all").mockImplementation(
+      async function (this: BoundStatement) {
+        most = Math.max(most, ++active);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        active--;
+        return all.call(this) as never;
+      },
+    );
+    const overview = await queryOverviewForSitesFromHourlyRollups(
+      env,
+      ["site-1"],
+      window,
+    );
+    expect(most).toBe(3);
+    most = 0;
+    const trend = await queryTrendForSitesFromHourlyRollups(
+      env,
+      ["site-1"],
+      window,
+      "day",
+    );
+    expect(most).toBe(3);
+    most = 0;
+    const joint = await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+      env,
+      ["site-1"],
+      window,
+      "day",
+    );
+    expect(most).toBe(3);
+    expect(overview?.get("site-1")).toMatchObject({ views: 4, visitors: 2 });
+    expect(joint.overview).toEqual(overview);
+    expect([...joint.trend!.values()].flat()).toEqual(trend);
     d1.close();
   });
 

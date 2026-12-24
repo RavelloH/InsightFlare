@@ -36,6 +36,7 @@ navigation:
   pages: 页面
   referrers: 来源
   sessions: 会话
+  paths: 路径
   events: 事件
   funnels: 漏斗
   goals: 目标
@@ -1669,6 +1670,69 @@ attribution:
     baidu: "百度推广"
     yandex: "Yandex Direct"
     none: "非广告点击"
+sessionPaths:
+  title: "路径"
+  subtitle: "查看访客在一次会话中先后访问的页面和触发的事件。"
+  loadFailed: "无法加载路径数据。"
+  nodesLabel: "路径内容"
+  direction: "方向"
+  steps: "步数"
+  stepCount: "{count} 步"
+  ids: "网址中的编号"
+  mergeIds: "合并网址编号"
+  keepIds: "保留原始网址"
+  searchAnchor: "搜索页面和事件"
+  sessionShare: "占全部会话"
+  sessionShareDetail: "共 {total} 次会话"
+  averageSteps: "平均步数"
+  averageStepsDetail: "连续重复的步骤只计一次"
+  single: "仅此一步"
+  diagram: "路径图"
+  diagramDescription: "线条越宽，会话越多。每步列出最常见的 8 项，连续重复的步骤只计一次。"
+  passiveEvents: "不含停留时长、元素曝光、媒体进度和网络变化等自动记录的事件。"
+  firstVisit: "起点和终点按首次经过计算，终点须在起点之后。"
+  otherNodes: "其余项"
+  shareOfSessions: "占会话"
+  commonPaths: "常见路径"
+  path: "路径"
+  share: "占比"
+  otherPaths: "其他 {count} 条路径"
+  filterNotice: "筛选条件选中的是会话，路径会显示这些会话的全部步骤。"
+  eventFilterNotice: "当前筛选范围为事件，路径只包含符合条件的页面和事件。"
+  sessionsAll: "所选时间内的会话"
+  sessionsStart: "经过起点的会话"
+  sessionsEnd: "到达终点的会话"
+  sessionsBoth: "经过起点后到达终点的会话"
+  reached: "到达率"
+  reachedDetail: "共 {total} 次会话经过起点"
+  direct: "直接到达"
+  directDetail: "{count} 次会话中间没有其他步骤"
+  singleDetail: "{count} 次会话没有其他步骤"
+  moreSteps: "更多步骤"
+  noOtherStep: "无其他步骤"
+  empty: "所选时间内没有符合起点和终点的会话。"
+  nodes:
+    pages: "页面"
+    events: "事件"
+    both: "页面和事件"
+  forward:
+    shareOfStep: "占前一步的会话"
+    title: "从起点往后"
+    end: "离开"
+    noEvent: "无后续事件"
+    step: "第 {step} 步"
+  backward:
+    shareOfStep: "占后一步的会话"
+    title: "从终点往前"
+    end: "进入"
+    noEvent: "无更早事件"
+    step: "往前第 {step} 步"
+  start:
+    anchor: "起点"
+    session: "会话开始"
+  end:
+    anchor: "终点"
+    session: "会话结束"
 revenue:
   title: "收入"
   subtitle: "统计服务端上报的已确认购买与退款。为分析口径，并非会计账目。"

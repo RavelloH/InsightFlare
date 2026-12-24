@@ -499,7 +499,7 @@ describe("batched overview reads", () => {
       conversion("funnels", "b"),
       conversion("funnels", "c"),
       conversion("goal-summary", "d", cancelled.signal),
-      // Overview reads and definition lists keep their own pace.
+      // Definition lists keep their own pace.
       fetchPrivateJson("/api/private/funnels", { siteId: "site-1" }),
     ]);
     const sent = () =>
@@ -532,6 +532,85 @@ describe("batched overview reads", () => {
       "/api/private/goal-timeseries id=a",
       "/api/private/query-batch ",
     ]);
+  });
+
+  it("shares two places between scans and lets cheaper reads pass", async () => {
+    const answers = new Map<string, () => void>();
+    globalThis.fetch = vi.fn(
+      (url: string) =>
+        new Promise<Response>((resolve) =>
+          answers.set(url.replace(/^.*\/|\?.*$/g, ""), () =>
+            resolve(Response.json({})),
+          ),
+        ),
+    ) as unknown as typeof fetch;
+    const get = (path: string, extra = {}, signal?: AbortSignal) =>
+      fetchPrivateJson(
+        "/api/private/" + path,
+        { siteId: "site-1", from: 1, to: 2, ...extra },
+        { signal },
+      );
+    const cancelled = new AbortController();
+    const reads = Promise.allSettled([
+      get("retention"),
+      conversion("goal-summary", "shared"),
+      get("overview", { "filter[country]": "US" }),
+      get("browser-trend", {}, cancelled.signal),
+      get("performance"),
+      get("overview-geo-country"),
+    ]);
+    const sent = () => [...answers.keys()].sort();
+    await vi.waitFor(() => expect(answers.size).toBe(3));
+    expect(sent()).toEqual(["overview", "overview-geo-country", "retention"]);
+    // The goal read joins the queue after its short wait for a group.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    cancelled.abort();
+    answers.get("retention")!();
+    await vi.waitFor(() => expect(sent()).toContain("performance"));
+    expect(sent()).not.toContain("goal-summary");
+    answers.get("overview")!();
+    await vi.waitFor(() => expect(sent()).toContain("goal-summary"));
+    expect(sent()).not.toContain("browser-trend");
+    for (const answer of answers.values()) answer();
+    expect((await reads).map((result) => result.status)).toEqual([
+      "fulfilled",
+      "fulfilled",
+      "fulfilled",
+      "rejected",
+      "fulfilled",
+      "fulfilled",
+    ]);
+  });
+
+  it("sends at most four cheaper reports at once and never holds up lists", async () => {
+    const answers: (() => void)[] = [];
+    const fetchMock = vi.fn(
+      (_url: string) =>
+        new Promise<Response>((resolve) =>
+          answers.push(() => resolve(Response.json({}))),
+        ),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const reads = Promise.all([
+      ...["path", "title", "hostname", "entry", "exit"].map((tab) =>
+        fetchPrivateJson("/api/private/overview-page-" + tab, {
+          siteId: "site-1",
+          from: 1,
+          to: 2,
+        }),
+      ),
+      fetchPrivateJson("/api/private/goals", { siteId: "site-1" }),
+    ]);
+    await vi.waitFor(() => expect(answers).toHaveLength(5));
+    expect(fetchMock.mock.calls.map(([url]) => url)).toContain(
+      "/api/private/goals?siteId=site-1",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(answers).toHaveLength(5);
+    answers[0]!();
+    await vi.waitFor(() => expect(answers).toHaveLength(6));
+    for (const answer of answers) answer();
+    await expect(reads).resolves.toHaveLength(6);
   });
 
   it("drops a read cancelled before the group is sent", async () => {

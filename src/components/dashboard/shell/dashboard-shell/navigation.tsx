@@ -72,6 +72,7 @@ export const VALID_ANALYTICS_SECTIONS = new Set([
   "pages",
   "referrers",
   "sessions",
+  "paths",
   "events",
   "visitors",
   "geo",

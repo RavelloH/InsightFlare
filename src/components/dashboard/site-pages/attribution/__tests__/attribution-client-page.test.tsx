@@ -264,6 +264,9 @@ describe("AttributionClientPage", () => {
 
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    // The default period moves on with every minute, which reads again.
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now);
     vi.stubGlobal(
       "ResizeObserver",
       class {
