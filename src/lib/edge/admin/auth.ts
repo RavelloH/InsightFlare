@@ -10,7 +10,6 @@ import {
   compileD1Mutation,
   compileD1Query,
   count,
-  createD1DatabaseClient,
   eq as queryEq,
   filter,
   insert,
@@ -33,6 +32,7 @@ import type { AnyExpression, SqlExpression } from "@/lib/db/query/expression";
 import type { Relation } from "@/lib/db/query/plan";
 import { uniqueTeamSlug } from "@/lib/edge/admin/access";
 import { requireSession } from "@/lib/edge/auth/session-auth";
+import { createAccessDatabaseClient } from "@/lib/edge/runtime/d1-overload";
 import { memoizeRequestRead } from "@/lib/edge/runtime/request-read-cache";
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
@@ -79,7 +79,7 @@ export const normU = (s: string) => clampString(s.trim().toLowerCase(), 80);
 export const normE = (s: string) => clampString(s.trim().toLowerCase(), 200);
 
 function database(env: Env) {
-  return createD1DatabaseClient(env.DB);
+  return createAccessDatabaseClient(env.DB);
 }
 
 function userQuery() {
