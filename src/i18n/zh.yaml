@@ -1757,11 +1757,17 @@ revenue:
     title: "接入收入统计"
     description: "由你的服务端上报已确认的购买与退款。"
     apiKey: "代码需在服务端运行。API Key 需要 events:system:write 权限，请勿放入网页。"
+    http: "第二段代码不使用 SDK，直接调用接口，适用于其他语言的服务端。"
     visit:
       title: "关联访客"
       description: "下单时取得访问 ID，订单才能显示来源和访客。"
       usage: "创建订单时获取，并将它与订单一起保存。付款回调中没有浏览器环境，无法再获取。"
       missing: "访客未同意统计或统计脚本未运行时，结果为 null。订单仍可上报并计入收入，但没有来源信息。"
+    setup:
+      title: "安装服务端 SDK"
+      description: "适用于 Node.js 和 Cloudflare Workers，自动批量发送并重试。"
+      delivery: "purchase 和 refund 只是加入发送队列，返回 true 不代表已送达。最终未能送达的事件会传给 onError。"
+      exit: "进程退出前调用 await insightflare.shutdown()。在 Cloudflare Workers 中，每个请求创建一个实例，并将 insightflare.flush() 传给 ctx.waitUntil。"
     purchase:
       title: "上报购买"
       description: "确认收款后发送 @purchase。"

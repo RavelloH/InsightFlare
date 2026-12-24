@@ -1770,11 +1770,17 @@ revenue:
     title: "Set up revenue"
     description: "Report confirmed purchases and refunds from your server."
     apiKey: "Run this code on your server. The API key needs the events:system:write scope and must not be part of a web page."
+    http: "The second example calls the API without the SDK, for servers in other languages."
     visit:
       title: "Link the visitor"
       description: "Read the visit ID at checkout, so that the order has a source and a visitor."
       usage: "Read it when the order is created and save it with the order. A payment callback has no browser to read it from."
       missing: "It is null if the visitor has not agreed to analytics or the tracking script is not running. The order still counts as revenue, but has no source."
+    setup:
+      title: "Install the server SDK"
+      description: "For Node.js and Cloudflare Workers. It sends in batches and retries on its own."
+      delivery: "purchase and refund only add to a queue, so true does not mean that the event has arrived. Events that cannot be delivered are passed to onError."
+      exit: "Call await insightflare.shutdown() before the process exits. On Cloudflare Workers, create one client per request and pass insightflare.flush() to ctx.waitUntil."
     purchase:
       title: "Report a purchase"
       description: "Send @purchase once the payment is confirmed."
