@@ -1,4 +1,7 @@
+import { DurableObject } from "cloudflare:workers";
+
 import type { AiUsageDay } from "@/lib/ai/config";
+import type { Env } from "@/lib/edge/types";
 
 const DAY_MS = 86_400_000;
 const RETENTION_DAYS = 90;
@@ -54,13 +57,6 @@ type UsageRow = {
   requests: number;
 };
 
-/** The calls the Durable Object offers for its ledger. */
-export interface AiLedgerStub {
-  reserveAiUsage(input: AiReservationInput): Promise<AiReservationResult>;
-  settleAiUsage(input: AiSettlement): Promise<void>;
-  readAiUsage(unit: AiUnit): Promise<AiUsageDay>;
-}
-
 export function utcDay(at: number): string {
   return new Date(at).toISOString().slice(0, 10);
 }
@@ -72,36 +68,36 @@ function tokenCount(value: number | undefined): number {
 }
 
 /**
- * One Durable Object per deployment holds this. Every AI request reserves its worst-case cost
+ * One instance per deployment. Every AI request reserves its worst-case cost
  * here before it runs and settles the real cost afterwards, so concurrent
  * requests cannot pass the limits together. It stores totals only: never a
  * question, an answer or any analytics data.
- *
- * It lives in its own instance of the ingest class. A new class would need a
- * migration, which one version upload cannot combine with its binding and
- * which rules out a rollback.
  */
-export class AiUsageLedger {
-  constructor(private readonly storage: DurableObjectStorage) {
-    const { sql } = storage;
-    sql.exec(`CREATE TABLE IF NOT EXISTS ai_reservations (
+export class AiUsageLedger extends DurableObject<Env> {
+  private readonly storage: DurableObjectStorage;
+
+  constructor(state: DurableObjectState, env: Env) {
+    super(state, env);
+    this.storage = state.storage;
+    const sql = state.storage.sql;
+    sql.exec(`CREATE TABLE IF NOT EXISTS reservations (
       id TEXT PRIMARY KEY, day TEXT NOT NULL, unit TEXT NOT NULL,
       user_id TEXT NOT NULL, feature TEXT NOT NULL, model TEXT NOT NULL,
       estimate REAL NOT NULL, created_at INTEGER NOT NULL
     ) WITHOUT ROWID`);
-    sql.exec(`CREATE TABLE IF NOT EXISTS ai_usage (
+    sql.exec(`CREATE TABLE IF NOT EXISTS usage (
       day TEXT NOT NULL, unit TEXT NOT NULL, user_id TEXT NOT NULL,
       feature TEXT NOT NULL, model TEXT NOT NULL, amount REAL NOT NULL,
       input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
       requests INTEGER NOT NULL,
       PRIMARY KEY (day, unit, user_id, feature, model)
     ) WITHOUT ROWID`);
-    sql.exec(`CREATE TABLE IF NOT EXISTS ai_exhausted (
+    sql.exec(`CREATE TABLE IF NOT EXISTS exhausted (
       day TEXT NOT NULL, unit TEXT NOT NULL, PRIMARY KEY (day, unit)
     ) WITHOUT ROWID`);
   }
 
-  reserve(input: AiReservationInput): AiReservationResult {
+  async reserve(input: AiReservationInput): Promise<AiReservationResult> {
     if (!Number.isFinite(input.estimate) || input.estimate <= 0)
       throw new Error("invalid_ai_estimate");
     const now = Date.now();
@@ -117,7 +113,7 @@ export class AiUsageLedger {
       if (own + input.estimate > input.userDailyLimit)
         return { ok: false, reason: "user_limit" };
       this.storage.sql.exec(
-        "INSERT INTO ai_reservations VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO reservations VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         input.id,
         day,
         input.unit,
@@ -132,11 +128,11 @@ export class AiUsageLedger {
   }
 
   /** Safe to repeat: only the first settlement of a reservation counts. */
-  settle(input: AiSettlement): void {
+  async settle(input: AiSettlement): Promise<void> {
     this.storage.transactionSync(() => {
       const [row] = this.storage.sql
         .exec<ReservationRow>(
-          "SELECT * FROM ai_reservations WHERE id = ?",
+          "SELECT * FROM reservations WHERE id = ?",
           input.id,
         )
         .toArray();
@@ -150,21 +146,21 @@ export class AiUsageLedger {
       this.charge(row, amount, input.inputTokens, input.outputTokens);
       if (input.providerExhausted)
         this.storage.sql.exec(
-          "INSERT OR IGNORE INTO ai_exhausted VALUES (?, ?)",
+          "INSERT OR IGNORE INTO exhausted VALUES (?, ?)",
           row.day,
           row.unit,
         );
     });
   }
 
-  today(unit: AiUnit): AiUsageDay {
+  async today(unit: AiUnit): Promise<AiUsageDay> {
     const now = Date.now();
     const day = utcDay(now);
     return this.storage.transactionSync(() => {
       this.expire(now);
       const entries = this.storage.sql
         .exec<UsageRow>(
-          "SELECT user_id, feature, model, amount, requests FROM ai_usage WHERE day = ? AND unit = ? ORDER BY amount DESC",
+          "SELECT user_id, feature, model, amount, requests FROM usage WHERE day = ? AND unit = ? ORDER BY amount DESC",
           day,
           unit,
         )
@@ -178,8 +174,8 @@ export class AiUsageLedger {
         }));
       return {
         day,
-        usedNeurons: this.sum("ai_usage", day, unit),
-        reservedNeurons: this.sum("ai_reservations", day, unit),
+        usedNeurons: this.sum("usage", day, unit),
+        reservedNeurons: this.sum("reservations", day, unit),
         providerExhausted: this.isExhausted(day, unit),
         entries,
       };
@@ -190,7 +186,7 @@ export class AiUsageLedger {
     return (
       this.storage.sql
         .exec(
-          "SELECT unit FROM ai_exhausted WHERE day = ? AND unit = ?",
+          "SELECT unit FROM exhausted WHERE day = ? AND unit = ?",
           day,
           unit,
         )
@@ -199,12 +195,12 @@ export class AiUsageLedger {
   }
 
   private sum(
-    table: "ai_usage" | "ai_reservations",
+    table: "usage" | "reservations",
     day: string,
     unit: string,
     userId?: string,
   ): number {
-    const column = table === "ai_usage" ? "amount" : "estimate";
+    const column = table === "usage" ? "amount" : "estimate";
     const query = `SELECT COALESCE(SUM(${column}), 0) AS total FROM ${table} WHERE day = ? AND unit = ?`;
     const [row] = (
       userId === undefined
@@ -222,8 +218,8 @@ export class AiUsageLedger {
   /** Settled plus reserved for one day, optionally for a single user. */
   private committed(day: string, unit: string, userId?: string): number {
     return (
-      this.sum("ai_usage", day, unit, userId) +
-      this.sum("ai_reservations", day, unit, userId)
+      this.sum("usage", day, unit, userId) +
+      this.sum("reservations", day, unit, userId)
     );
   }
 
@@ -233,9 +229,9 @@ export class AiUsageLedger {
     inputTokens?: number,
     outputTokens?: number,
   ): void {
-    this.storage.sql.exec("DELETE FROM ai_reservations WHERE id = ?", row.id);
+    this.storage.sql.exec("DELETE FROM reservations WHERE id = ?", row.id);
     this.storage.sql.exec(
-      `INSERT INTO ai_usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+      `INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
        ON CONFLICT (day, unit, user_id, feature, model) DO UPDATE SET
          amount = amount + excluded.amount,
          input_tokens = input_tokens + excluded.input_tokens,
@@ -255,13 +251,13 @@ export class AiUsageLedger {
   private expire(now: number): void {
     const stale = this.storage.sql
       .exec<ReservationRow>(
-        "SELECT * FROM ai_reservations WHERE created_at <= ?",
+        "SELECT * FROM reservations WHERE created_at <= ?",
         now - RESERVATION_TTL_MS,
       )
       .toArray();
     for (const row of stale) this.charge(row, row.estimate);
     const oldest = utcDay(now - RETENTION_DAYS * DAY_MS);
-    this.storage.sql.exec("DELETE FROM ai_usage WHERE day < ?", oldest);
-    this.storage.sql.exec("DELETE FROM ai_exhausted WHERE day < ?", oldest);
+    this.storage.sql.exec("DELETE FROM usage WHERE day < ?", oldest);
+    this.storage.sql.exec("DELETE FROM exhausted WHERE day < ?", oldest);
   }
 }

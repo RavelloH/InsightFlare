@@ -287,9 +287,9 @@ describe("Workers AI requests", () => {
   const settle = vi.fn();
   const env = {
     AI: { run },
-    INGEST_DO: {
+    AI_LEDGER_DO: {
       idFromName: (name: string) => name,
-      get: () => ({ reserveAiUsage: reserve, settleAiUsage: settle }),
+      get: () => ({ reserve, settle }),
     },
   } as unknown as Env;
   const answer = (content: unknown, usage: object = { neurons: 11 }) => ({

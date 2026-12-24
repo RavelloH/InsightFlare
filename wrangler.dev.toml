@@ -17,6 +17,10 @@ PARQUET_WASM_URL = "https://cdn.jsdelivr.net/npm/parquet-wasm@0.7.1/esm/parquet_
 name = "INGEST_DO"
 class_name = "IngestDurableObject"
 
+[[durable_objects.bindings]]
+name = "AI_LEDGER_DO"
+class_name = "AiUsageLedger"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["IngestDurableObject"]
@@ -28,6 +32,10 @@ new_sqlite_classes = ["DiagnosticsSampler"]
 [[migrations]]
 tag = "v3"
 deleted_classes = ["DiagnosticsSampler"]
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["AiUsageLedger"]
 
 [[d1_databases]]
 binding = "DB"

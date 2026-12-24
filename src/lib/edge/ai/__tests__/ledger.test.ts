@@ -2,11 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   type AiReservationInput,
+  AiUsageLedger,
   RESERVATION_TTL_MS,
 } from "@/lib/edge/ai/ledger";
 import { DurableSqlHarness } from "@/lib/edge/ingest/__tests__/v2-harness";
-import { IngestDurableObject } from "@/lib/edge/ingest/durable-object";
-import { readMigrationMarker } from "@/lib/edge/ingest/v2/migrate-v1";
 import type { Env } from "@/lib/edge/types";
 
 const START = Date.UTC(2026, 11, 24, 12);
@@ -14,20 +13,10 @@ const DAY = 86_400_000;
 
 function createLedger() {
   const storage = new DurableSqlHarness();
-  const idFromName = vi.fn();
-  const object = new IngestDurableObject(
-    {
-      storage,
-      id: { name: "ai-usage-ledger" },
-    } as unknown as DurableObjectState,
-    { INGEST_DO: { idFromName } } as unknown as Env,
+  return new AiUsageLedger(
+    { storage } as unknown as DurableObjectState,
+    {} as Env,
   );
-  return {
-    storage,
-    reserve: object.reserveAiUsage.bind(object),
-    settle: object.settleAiUsage.bind(object),
-    today: object.readAiUsage.bind(object),
-  };
 }
 const input = (
   id: string,
@@ -51,16 +40,6 @@ describe("AI usage ledger", () => {
     vi.setSystemTime(START);
   });
   afterEach(() => vi.useRealTimers());
-
-  it("never starts the ingest engine of its instance", async () => {
-    const ledger = createLedger();
-    // The engine would read D1, which this environment does not have.
-    await ledger.reserve(input("a", 5));
-    await ledger.settle({ id: "a", amount: 5 });
-    expect((await ledger.today("neurons")).usedNeurons).toBe(5);
-    expect(readMigrationMarker(ledger.storage as never)).toBeNull();
-    expect(await ledger.storage.getAlarm()).toBeNull();
-  });
 
   it("counts running requests against both limits", async () => {
     const ledger = createLedger();

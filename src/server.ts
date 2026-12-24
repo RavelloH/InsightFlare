@@ -28,6 +28,7 @@ declare module "@tanstack/react-router" {
   }
 }
 export class IngestDurableObject extends BaseIngestDurableObject {}
+export { AiUsageLedger } from "@/lib/edge/ai/ledger";
 export { EventAggregationStep } from "@/lib/edge/events/aggregation/step-entrypoint";
 /**
  * Exposes the same-Worker loopback entrypoint to Cron work only. Without

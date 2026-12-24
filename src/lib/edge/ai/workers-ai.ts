@@ -11,7 +11,7 @@ import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import { readConfig } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
 
-import type { AiLedgerStub, AiSettlement } from "./ledger";
+import type { AiSettlement } from "./ledger";
 
 export interface AiMessage {
   role: "system" | "user" | "assistant";
@@ -38,17 +38,14 @@ interface WorkersAiOutput {
   };
 }
 
-export function hasAiBinding(env: Env): env is Env & Required<Pick<Env, "AI">> {
-  return Boolean(env.AI);
+export function hasAiBindings(
+  env: Env,
+): env is Env & Required<Pick<Env, "AI" | "AI_LEDGER_DO">> {
+  return Boolean(env.AI && env.AI_LEDGER_DO);
 }
 
-/** Site instances are named by site ID, so this name is never a site. */
-const AI_LEDGER_NAME = "ai-usage-ledger";
-
-export function aiLedger(env: Pick<Env, "INGEST_DO">): AiLedgerStub {
-  return env.INGEST_DO.get(
-    env.INGEST_DO.idFromName(AI_LEDGER_NAME),
-  ) as unknown as AiLedgerStub;
+export function aiLedger(env: Required<Pick<Env, "AI_LEDGER_DO">>) {
+  return env.AI_LEDGER_DO.get(env.AI_LEDGER_DO.idFromName("global"));
 }
 
 export async function readAiConfig(env: Pick<Env, "DB">): Promise<AiConfig> {
@@ -57,7 +54,7 @@ export async function readAiConfig(env: Pick<Env, "DB">): Promise<AiConfig> {
 
 export function isAiUsable(env: Env, config: AiConfig): boolean {
   return (
-    hasAiBinding(env) &&
+    hasAiBindings(env) &&
     config.enabled &&
     config.dailyLimit > 0 &&
     config.userDailyLimit > 0
@@ -151,14 +148,14 @@ export async function askWorkersAi(
   config: AiConfig,
   request: AiRequest,
 ): Promise<AiAnswer> {
-  if (!isAiUsable(env, config) || !hasAiBinding(env))
+  if (!isAiUsable(env, config) || !hasAiBindings(env))
     return { ok: false, reason: "disabled" };
   const logger = currentInvocationLogger();
   const ledger = aiLedger(env);
   const inputTokens = estimateInputTokens(request.messages);
   const settle = async (settlement: AiSettlement) => {
     try {
-      await ledger.settleAiUsage(settlement);
+      await ledger.settle(settlement);
     } catch {
       // The reservation stays and is charged in full when it expires.
       logger?.warn("ai.settle_failed");
@@ -167,7 +164,7 @@ export async function askWorkersAi(
 
   for (const model of modelOrder(config.model)) {
     const id = crypto.randomUUID();
-    const reservation = await ledger.reserveAiUsage({
+    const reservation = await ledger.reserve({
       id,
       unit: "neurons",
       userId: request.userId,

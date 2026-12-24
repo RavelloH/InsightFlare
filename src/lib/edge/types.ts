@@ -1,3 +1,4 @@
+import type { AiUsageLedger } from "@/lib/edge/ai/ledger";
 import type { AggregationStepBinding } from "@/lib/edge/events/aggregation/loopback";
 
 export interface Env {
@@ -9,6 +10,7 @@ export interface Env {
   INGEST_DO: DurableObjectNamespace;
   /** Workers AI; absent locally, in the demo and on older installations. */
   AI?: Ai;
+  AI_LEDGER_DO?: DurableObjectNamespace<AiUsageLedger>;
   REQUEST_ANALYTICS?: AnalyticsEngineDataset;
   TRAFFIC_ANALYTICS?: AnalyticsEngineDataset;
   EVENT_ANALYTICS?: AnalyticsEngineDataset;
