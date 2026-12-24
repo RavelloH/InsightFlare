@@ -3579,6 +3579,8 @@ teamManagement:
   apiKeys:
     title: API キー
     subtitle: このチームの API アクセスキーを管理します。
+    mcpHint: "これらのキーは REST API と MCP で使えます。MCP には分析の読み取り権限が必要で、キーでは読み取りのみ可能です。MCP で編集するには OAuth で接続してください。"
+    mcpLink: "MCP に接続"
     empty: このチームには API キーがありません。
     create: キーを作成
     creating: 作成中...
@@ -3587,7 +3589,7 @@ teamManagement:
     nameLabel: キー名
     namePlaceholder: 本番同期
     scopesTitle: 権限
-    scopesDescription: API キーでメンバー、ユーザー、所有権、他のキーを管理することはできません。
+    scopesDescription: API キーでメンバー、ユーザー、所有権、他のキーを管理することはできません。書き込み権限は REST API でのみ有効です。
     siteScopeTitle: "プロジェクトアクセス"
     siteScopeDescription: "未選択の場合、このチームの現在および将来のすべてのプロジェクトが対象です。"
     allSites: "すべてのプロジェクト"
@@ -6035,7 +6037,7 @@ integrations:
   grantLegacyTitle: "既存の接続の認可方式を更新しますか？"
   grantLegacyHint: "確認すると、この接続の既存の資格情報は、現在保存する権限と今後認可管理で変更する権限を利用できます。旧トークンの過去の Scope 制限が置き換わる場合があります。新しいシステムで記録された明示的な制限は維持されます。新しい OAuth 接続は作成されません。"
   previewConsent: "認可ページのプレビュー"
-  grantsHint: "MCP または REST API への個人の OAuth 認可を管理します。チームの API キーはチーム設定で管理します。"
+  grantsHint: "MCP への個人の OAuth 認可を管理します。REST API で使えるのはチームの API キーのみで、チーム設定で管理します。"
   grantsTab: "認可管理"
   oauthReady: "OAuth 設定済み"
   oauthDisabled: "OAuth 未有効"
@@ -6083,7 +6085,7 @@ integrations:
   connect: "アプリを接続"
   server: "MCP サーバー"
   addressHint: "Streamable HTTP 対応のクライアントにこの URL を追加します。"
-  keyHint: "分析の読み取り権限があるチームキーを Bearer トークンとして使用します。"
+  keyHint: "分析の読み取り権限があるチーム API キーを Bearer トークンとして使用します。REST API と同じキーで、対象のチームとプロジェクトも同じですが、MCP では読み取りのみ可能です。リソースの編集や、個人のダッシュボード、イベント詳細、訪問者ジャーニーの読み取りには OAuth で接続してください。"
   askTeam: "API キーはチーム管理者にお問い合わせください。"
   demo: "デモデータです。変更はこのページにのみ適用されます。"
   domain: "公開ドメインで OAuth 認可を管理してください。"

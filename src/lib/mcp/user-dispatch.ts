@@ -30,6 +30,7 @@ import {
 } from "./dashboard-resource";
 import { validateDiscoveryContext } from "./discovery";
 import {
+  discoveryScopes,
   type Extra,
   extra,
   requiredScopes,
@@ -67,10 +68,10 @@ function requiredFor(name: Tool, args: unknown): string[] {
   if (name === "query") needed.push(...queryScopes(args));
   if (Object.hasOwn(extra, name))
     needed.push(resourceOperationScope(name as Extra, args));
+  if (name === "discover") needed.push(...discoveryScopes(input.type));
   if (
-    (name === "process_filter" &&
-      (input.filter?.type === "saved" || input.other?.type === "saved")) ||
-    (name === "discover" && input.type === "resource")
+    name === "process_filter" &&
+    (input.filter?.type === "saved" || input.other?.type === "saved")
   )
     needed.push("analysis:read");
   if (

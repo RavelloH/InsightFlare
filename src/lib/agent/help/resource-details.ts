@@ -161,7 +161,7 @@ export const resourceDetails: Record<
     },
     deleteEffect: "Site deletion is not supported through MCP.",
     notes: [
-      "Read includeConfig=true with site:read for name, domain and sharing metadata; use update_site with returned version. For overview use view=data without includeConfig.",
+      "Read includeConfig=true with site:read for name, domain and sharing metadata; use update_site with returned version. For overview use view=data without includeConfig; its definition also needs site:read.",
       "Create via create_site for an authorized whole team; site-only access is insufficient. Configure tracking separately.",
     ],
   },
@@ -175,7 +175,7 @@ export const resourceDetails: Record<
     deleteEffect:
       "MCP cannot delete projects; the public API has a separately authorized delete operation.",
     notes: [
-      "Discover with type=project and teamId for OAuth. Follow pagination.nextCursor unchanged; project identity is the site ID.",
+      "Discovery and definitions need site:read. Discover with type=project and teamId for OAuth. Follow pagination.nextCursor unchanged; project identity is the site ID.",
       "Read project definition for type, slug and domain. The private slug is stable and independent of the public sharing slug. Null domain requires repair before SDK installation.",
       "Create via create_site (Web only, domain required). Update via update_site with the version from get_resource(type=site,includeConfig=true), not the project definition. Type is immutable.",
     ],

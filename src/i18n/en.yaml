@@ -3655,6 +3655,8 @@ teamManagement:
   apiKeys:
     title: API Keys
     subtitle: Manage API access keys for this team.
+    mcpHint: "These keys work with the REST API and MCP. MCP needs the analytics read permission and is read-only with a key; to edit through MCP, connect with OAuth."
+    mcpLink: "Connect MCP"
     empty: This team has no API keys yet.
     create: Create key
     creating: Creating...
@@ -3663,7 +3665,7 @@ teamManagement:
     nameLabel: Key name
     namePlaceholder: Production sync
     scopesTitle: Permissions
-    scopesDescription: API keys can never manage members, users, ownership, or other keys.
+    scopesDescription: API keys can never manage members, users, ownership, or other keys. Write permissions apply to the REST API only.
     siteScopeTitle: "Project access"
     siteScopeDescription: "No selection means every current and future project in this team."
     allSites: "All projects"
@@ -6142,7 +6144,7 @@ integrations:
   grantLegacyTitle: "Upgrade this existing connection?"
   grantLegacyHint: "By confirming, you allow existing credentials for this connection to use the permissions you save now and manage in the future. Historical token scope limits may be replaced; explicit credential restrictions recorded by the new system remain in effect. No new OAuth connection is created."
   previewConsent: "Preview authorization page"
-  grantsHint: "Personal OAuth authorizations for MCP or REST API. Team API keys are managed in team settings."
+  grantsHint: "Personal OAuth authorizations for MCP. The REST API only accepts team API keys, which are managed in team settings."
   grantsTab: "Authorizations"
   oauthReady: "OAuth configured"
   oauthDisabled: "OAuth not enabled"
@@ -6190,7 +6192,7 @@ integrations:
   connect: "Connect app"
   server: "MCP server"
   addressHint: "Add this URL to a client that supports Streamable HTTP."
-  keyHint: "Use a team key with analytics read access as a Bearer token."
+  keyHint: "Use a team API key with analytics read access as a Bearer token. It is the same key as for the REST API and has the same team and projects, but can only read over MCP. To edit resources or read personal dashboards, event details and visitor journeys, connect with OAuth."
   askTeam: "Ask a team administrator for an API key."
   demo: "Demo data. Changes apply only to this page."
   domain: "Manage OAuth grants on the public domain."

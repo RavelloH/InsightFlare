@@ -3568,6 +3568,8 @@ teamManagement:
   apiKeys:
     title: API 密钥
     subtitle: 管理当前团队用于接口访问的密钥。
+    mcpHint: "这些密钥可用于 REST API 和 MCP。连接 MCP 需要分析读取权限，且只能读取；如需通过 MCP 编辑，请使用 OAuth 连接。"
+    mcpLink: "连接 MCP"
     empty: 当前团队还没有 API 密钥。
     create: 创建密钥
     creating: 创建中...
@@ -3576,7 +3578,7 @@ teamManagement:
     nameLabel: 密钥名称
     namePlaceholder: 生产同步任务
     scopesTitle: 权限
-    scopesDescription: API 密钥永远不能管理成员、用户、所有权或其他密钥。
+    scopesDescription: API 密钥永远不能管理成员、用户、所有权或其他密钥。写入权限仅对 REST API 生效。
     siteScopeTitle: "项目范围"
     siteScopeDescription: "不选择项目表示当前团队所有现有和未来项目。"
     allSites: "全部项目"
@@ -6019,7 +6021,7 @@ integrations:
   grantLegacyTitle: "更新此现有连接的授权模式？"
   grantLegacyHint: "确认后，此连接的现有凭据可使用你现在保存及之后在授权管理中调整的权限；旧凭据的历史 Scope 限制可能被替换；新系统记录的明确降权限制仍然有效。不创建新的 OAuth 连接。"
   previewConsent: "预览授权页面"
-  grantsHint: "此处管理个人授予应用的 MCP 或 REST API 访问权限。团队 API 密钥在团队管理中设置。"
+  grantsHint: "此处管理个人授予应用的 MCP 访问权限。REST API 只接受团队 API 密钥，请在团队管理中设置。"
   grantsTab: "授权管理"
   oauthReady: "OAuth 已配置"
   oauthDisabled: "OAuth 未启用"
@@ -6067,7 +6069,7 @@ integrations:
   connect: "连接应用"
   server: "MCP 服务器"
   addressHint: "将此地址添加到支持 Streamable HTTP 的客户端。"
-  keyHint: "使用具有分析读取权限的团队密钥作为 Bearer 令牌。"
+  keyHint: "使用具有分析读取权限的团队 API 密钥作为 Bearer 令牌。它与 REST API 使用同一个密钥，团队和项目范围相同，但在 MCP 中只能读取。如需编辑资源，或读取个人仪表盘、事件明细和访客旅程，请使用 OAuth 连接。"
   askTeam: "请联系团队管理员获取 API 密钥。"
   demo: "演示数据，操作仅在当前页面生效。"
   domain: "请在公开地址管理 OAuth 授权。"
