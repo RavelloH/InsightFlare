@@ -1012,6 +1012,15 @@ const TABLE_COLUMNS = [
   { units: 12, figure: 11, rem: 7, width: "w-28" },
   { units: Infinity, figure: Infinity, rem: 11, width: "w-44" },
 ] as const;
+/** The same for a one-column card, whose two columns sit closer together. */
+const NARROW_TABLE_COLUMNS = [
+  { units: 6, figure: 7, rem: 5, width: "w-20" },
+  { units: 8, figure: 9, rem: 6, width: "w-24" },
+  { units: 12, figure: 11, rem: 7, width: "w-28" },
+  { units: Infinity, figure: Infinity, rem: 11, width: "w-44" },
+] as const;
+const NARROW_TABLE_CLASS =
+  "[&_td:first-child>div]:pr-2 [&_td:last-child>div]:pl-2 [&_th:first-child>div]:pr-2";
 
 /** The header and the first column stay put while the card scrolls, both ways
  * in one viewport. First cells turn opaque only once scrolled sideways. */
@@ -1150,6 +1159,10 @@ export function CanvasDataTable({
   // Each compared measure is followed by its change column.
   const [labelField, ...valueFields] = fields;
   const labelChange = previous.has(labelField.ref.fieldId);
+  // A ranking in a one-column card shortens its labels, which can be read in
+  // full on hover, rather than push the value it ranks by out of view.
+  const closeUp = narrow && valueFields.length === 1 && !previous.size;
+  const widths = closeUp ? NARROW_TABLE_COLUMNS : TABLE_COLUMNS;
   const columns: TabbedDataTableColumn<CanvasTableRow>[] = [
     ...(labelChange ? [{ field: labelField, change: true }] : []),
     ...valueFields.flatMap((field) => [
@@ -1207,7 +1220,7 @@ export function CanvasDataTable({
       getValue: (row) => (measure ? (measureOf(f, row.row) ?? NaN) : NaN),
       sortable: measure,
       // Focus has the room to show every figure whole.
-      widthClassName: TABLE_COLUMNS.find(
+      widthClassName: widths.find(
         (column) =>
           textUnits(f.column.label) <= column.units &&
           figure <= column.figure &&
@@ -1226,15 +1239,10 @@ export function CanvasDataTable({
       ),
     };
   });
-  // A ranking in a one-column card shortens its labels, which can be read in
-  // full on hover, rather than push the value it ranks by out of view.
-  const labelRem =
-    narrow && columns.length === 1 ? TABLE_NARROW_LABEL_REM : TABLE_LABEL_REM;
   const minWidth = columns.reduce(
     (sum, column) =>
-      sum +
-      TABLE_COLUMNS.find(({ width }) => width === column.widthClassName)!.rem,
-    labelRem,
+      sum + widths.find(({ width }) => width === column.widthClassName)!.rem,
+    closeUp ? TABLE_NARROW_LABEL_REM : TABLE_LABEL_REM,
   );
   // Rows keep the order their query gave them until a header is pressed.
   const appliedColumn = sort
@@ -1329,7 +1337,12 @@ export function CanvasDataTable({
           shadeField ? (row) => priorOf(shadeField, row.key)?.value : undefined
         }
         progressReferenceColor={TABLE_REFERENCE}
-        className={cn("min-h-0 flex-1", CARD_TABLE_CLASS, CANVAS_TABLE_CLASS)}
+        className={cn(
+          "min-h-0 flex-1",
+          CARD_TABLE_CLASS,
+          CANVAS_TABLE_CLASS,
+          closeUp && NARROW_TABLE_CLASS,
+        )}
         viewportClassName="min-h-0 flex-1 max-h-none"
         getRowKey={(row) => row.key}
         getRowInteractive={() => filterable !== undefined}

@@ -132,6 +132,10 @@ const vitalQuery = (
 const numeric = (ctx: RecipeContext, id = "property") =>
   property(ctx.text(id), "number");
 
+/** A bar for each whole number, as almost all visits need. The chart says how
+ * many lie beyond the last. */
+const ONE_TO_TEN = Array.from({ length: 11 }, (_, index) => index + 1);
+
 /** Ten equal steps from zero to the largest value the user expects. */
 const steps = (max: number) =>
   Array.from({ length: 11 }, (_, index) => (max * index) / 10);
@@ -966,7 +970,7 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
             sessions: {
               operation: "histogram",
               field: visitorField("sessions"),
-              edges: [1, 2, 3, 4, 6, 10, 20],
+              edges: ONE_TO_TEN,
             },
           },
         }),
@@ -989,7 +993,7 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
             views: {
               operation: "histogram",
               field: sessionField("views"),
-              edges: [1, 2, 3, 4, 6, 10, 20],
+              edges: ONE_TO_TEN,
             },
           },
         }),
@@ -1119,7 +1123,13 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
       styles: [
         {
           field: "value",
-          style: { format: "percent", decimals: 1, polarity: "positive-up" },
+          style: {
+            // Named as the card is, so that it is not named twice.
+            label: ctx.title,
+            format: "percent",
+            decimals: 1,
+            polarity: "positive-up",
+          },
         },
       ],
     }),
