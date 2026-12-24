@@ -148,7 +148,7 @@ export const resourceDetails: Record<
       "Deletes the dashboard configuration, not the underlying analytics data.",
     notes: [
       "The outer subject determines ownership: personal is private, team may use private/team visibility. Do not put teamId into data.",
-      "For new cards include a permitted size; update with cardEdits or a complete replacement config, never both. Preserve IDs of unaffected cards and bindings.",
+      "For new cards include a permitted size; update with cardEdits and defaults or a complete replacement config, never both. To reorder or resize use move and resize edits instead of sending config. Preserve IDs of unaffected cards and bindings.",
       "Check the 2/4/6-column preview, save and read back the revision. Request data for one card with view=data and cardId; this is server data verification, not visual rendering.",
     ],
   },

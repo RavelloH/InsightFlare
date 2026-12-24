@@ -10,14 +10,12 @@ import {
 } from "@/lib/custom-dashboards/contract/config";
 import {
   DASHBOARD_CONFIG_VERSION_V2,
-  dashboardCardInputSchema,
   dashboardCardV2Schema,
   type DashboardConfigV2,
   dashboardConfigV2Schema,
   dashboardQueryV2Schema,
   dropRetiredCanvasFields,
   isDashboardConfigV2,
-  migrateDashboardCardV1,
   migrateDashboardConfigV1,
   normalizeDashboardConfig,
   serializeDashboardConfigV2,
@@ -48,6 +46,12 @@ import {
   configProblem,
   configSources,
 } from "@/lib/custom-dashboards/server/dashboards";
+import {
+  applyCardEdits,
+  cardEdits,
+  defaultsEdit,
+  editedCardIds,
+} from "@/lib/custom-dashboards/server/resource-edits";
 import { createDatabaseRuntime, D1_MAX_BOUND_PARAMETERS } from "@/lib/db";
 import type { Env } from "@/lib/edge/types";
 import { createWithReceipt } from "@/lib/resources/mutation/receipts";
@@ -107,6 +111,9 @@ type Input = {
 const projection =
   "id,owner_user_id AS ownerUserId,team_id AS teamId,visibility,name,description,icon,config_json AS configJson,config_version AS configVersion,revision,created_at AS createdAt,updated_at AS updatedAt";
 
+/** Up to here a preview lists the place of every card. */
+const FULL_PREVIEW_CARDS = 40;
+
 const canvasWriteModules = {
   config: dashboardConfigV2Schema,
   card: dashboardCardV2Schema,
@@ -152,69 +159,6 @@ function omitDerivedField(schema: z.ZodType, field: string) {
     result.required = result.required.filter((key) => key !== field);
   return result;
 }
-const cardEdit = z.discriminatedUnion("action", [
-  z.strictObject({
-    action: z.literal("upsert"),
-    card: dashboardCardInputSchema,
-    size: z.enum(["cube", "fat", "tall", "bigCube"]).optional(),
-  }),
-  z.strictObject({
-    action: z.literal("remove"),
-    cardId: z.string().min(1).max(64),
-  }),
-]);
-const cardEdits = z.array(cardEdit).min(1).max(20);
-function applyCardEdits(
-  config: DashboardConfigV2,
-  edits: z.infer<typeof cardEdits>,
-  storedVersion: number,
-) {
-  const next = structuredClone(config);
-  const seen = new Set<string>();
-  for (const edit of edits) {
-    const id = edit.action === "upsert" ? edit.card.id : edit.cardId;
-    if (seen.has(id)) throw Error("invalid_input");
-    seen.add(id);
-    const index = next.cards.findIndex((card) => card.id === id);
-    if (edit.action === "remove") {
-      if (index < 0) throw Error("invalid_input");
-      next.cards.splice(index, 1);
-      next.layout.items = next.layout.items.filter(
-        (item) => item.cardId !== id,
-      );
-      for (const override of Object.values(next.layout.overrides)) {
-        if (!override) continue;
-        if (override.order)
-          override.order = override.order.filter((cardId) => cardId !== id);
-        override.sizes = Object.fromEntries(
-          Object.entries(override.sizes).filter(([key]) => key !== id),
-        );
-      }
-    } else {
-      const replacement = edit.card;
-      const legacy = "slots" in replacement;
-      if (legacy && storedVersion === DASHBOARD_CONFIG_VERSION_V2)
-        throw Error("conflict");
-      const card =
-        "slots" in replacement
-          ? migrateDashboardCardV1(replacement)
-          : replacement;
-      if (index < 0) {
-        if (!edit.size) throw Error("invalid_input");
-        next.cards.push(card);
-        next.layout.items.push({ cardId: id, size: edit.size });
-      } else {
-        next.cards[index] = card;
-        if (edit.size) {
-          const item = next.layout.items.find((item) => item.cardId === id);
-          if (!item) throw Error("invalid_input");
-          item.size = edit.size;
-        }
-      }
-    }
-  }
-  return dashboardConfigV2Schema.parse(next);
-}
 export const dashboardWriteSchemas = () => ({
   create: omitDerivedField(createCanvasDashboardInputSchema, "teamId"),
   update: omitDerivedField(
@@ -222,6 +166,7 @@ export const dashboardWriteSchemas = () => ({
     "expectedRevision",
   ),
   cardEdits: dashboardWireSchema(cardEdits),
+  defaults: dashboardWireSchema(defaultsEdit),
 });
 
 export const dashboardWriteSchemaLinks = (
@@ -431,7 +376,13 @@ export async function runDashboardResource(
           ? { config }
           : card
             ? { card }
-            : { cards: summarizeCards(config) }),
+            : {
+                cards: summarizeCards(config),
+                // What an editor needs to arrange cards without the config.
+                ...(base.canEdit
+                  ? { defaults: config.defaults, layout: config.layout }
+                  : {}),
+              }),
       },
       version: revisionVersion(row.revision),
     };
@@ -482,7 +433,11 @@ export async function runDashboardResource(
       cursor: hasMore ? (page[processed - 1]?.id ?? null) : null,
     };
   }
-  function layoutPreview(config: DashboardConfig | DashboardConfigV2) {
+  /** A large dashboard shows only where the cards of interest ended up. */
+  function layoutPreview(
+    config: DashboardConfig | DashboardConfigV2,
+    cards?: ReadonlySet<string>,
+  ) {
     return LAYOUT_COLUMN_COUNTS.map((columns) => {
       const solved = solveLayout(
         effectiveLayoutItems(config.layout, columns),
@@ -492,8 +447,15 @@ export async function runDashboardResource(
         (sum, item) => sum + item.columns * item.rows,
         0,
       );
+      const placements =
+        cards && config.cards.length > FULL_PREVIEW_CARDS
+          ? solved.placements.filter((item) => cards.has(item.cardId))
+          : solved.placements;
+      const omitted = solved.placements.length - placements.length;
       return {
         ...solved,
+        placements,
+        ...(omitted ? { placementsOmitted: omitted } : {}),
         utilization: solved.rows ? used / (columns * solved.rows) : 0,
       };
     });
@@ -746,31 +708,33 @@ export async function runDashboardResource(
   const config = normalized.config;
   const body = z.record(z.string(), z.unknown()).parse(input.data);
   if (Object.hasOwn(body, "expectedRevision")) throw Error("invalid_input");
-  const { cardEdits: edits, ...metadata } = body;
-  if (edits !== undefined && metadata.config !== undefined)
-    throw Error("invalid_input");
+  const { cardEdits: rawEdits, defaults: rawDefaults, ...metadata } = body;
+  const partial = rawEdits !== undefined || rawDefaults !== undefined;
+  if (partial && metadata.config !== undefined) throw Error("invalid_input");
+  const edits =
+    rawEdits === undefined
+      ? []
+      : cardEdits.parse(
+          Array.isArray(rawEdits)
+            ? rawEdits.map((edit: unknown) =>
+                typeof edit === "object" && edit !== null && "card" in edit
+                  ? { ...edit, card: dropRetiredCanvasFields(edit.card) }
+                  : edit,
+              )
+            : rawEdits,
+        );
+  const defaults =
+    rawDefaults === undefined ? {} : defaultsEdit.parse(rawDefaults);
+  const edited = () => {
+    const next = applyCardEdits(config, edits, row.configVersion);
+    return { ...next, defaults: { ...next.defaults, ...defaults } };
+  };
   const patch = updateCanvasDashboardInputSchema.parse({
     ...metadata,
     ...(metadata.config === undefined
       ? {}
       : { config: dropRetiredCanvasFields(metadata.config) }),
-    ...(edits === undefined
-      ? {}
-      : {
-          config: applyCardEdits(
-            config,
-            cardEdits.parse(
-              Array.isArray(edits)
-                ? edits.map((edit: unknown) =>
-                    typeof edit === "object" && edit !== null && "card" in edit
-                      ? { ...edit, card: dropRetiredCanvasFields(edit.card) }
-                      : edit,
-                  )
-                : edits,
-            ),
-            row.configVersion,
-          ),
-        }),
+    ...(partial ? { config: edited() } : {}),
     expectedRevision: row.revision,
   });
   if (
@@ -795,6 +759,10 @@ export async function runDashboardResource(
     const nextCards = new Map(
       next.cards.map((card) => [card.id, JSON.stringify(card)]),
     );
+    const cardsAdded = [...nextCards.keys()].filter((id) => !oldCards.has(id));
+    const cardsChanged = [...nextCards.keys()].filter(
+      (id) => oldCards.has(id) && oldCards.get(id) !== nextCards.get(id),
+    );
     return {
       valid: true,
       executed: false,
@@ -802,15 +770,16 @@ export async function runDashboardResource(
       preview: {
         action: "update",
         cardCount: next.cards.length,
-        layouts: layoutPreview(next),
+        layouts: layoutPreview(
+          next,
+          new Set([...cardsAdded, ...cardsChanged, ...editedCardIds(edits)]),
+        ),
         changedFields: Object.keys(patch).filter(
           (key) => key !== "expectedRevision",
         ),
-        cardsAdded: [...nextCards.keys()].filter((id) => !oldCards.has(id)),
+        cardsAdded,
         cardsRemoved: [...oldCards.keys()].filter((id) => !nextCards.has(id)),
-        cardsChanged: [...nextCards.keys()].filter(
-          (id) => oldCards.has(id) && oldCards.get(id) !== nextCards.get(id),
-        ),
+        cardsChanged,
         configuration: "validated",
         dataExecution: "not_run",
         versionReserved: false,

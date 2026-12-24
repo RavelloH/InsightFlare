@@ -2043,6 +2043,48 @@ for (const method of ["none", "client_secret_post"]) {
           db.prepare("DELETE FROM dashboards WHERE id=?").run(
             legacyDashboardId,
           );
+          // Its two copies do not fit in a response, a single one does.
+          const longId = "long-dashboard";
+          const source = dashboardConfig({ type: "site", siteId: "s" });
+          const longIds = Array.from({ length: 60 }, (_, i) => "views-" + i);
+          db.prepare(
+            "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,'u',NULL,'private','Long dashboard',?,1,1)",
+          ).run(
+            longId,
+            JSON.stringify({
+              ...source,
+              layout: {
+                ...source.layout,
+                items: longIds.map((cardId) => ({ cardId, size: "cube" })),
+              },
+              cards: longIds.map((id) => {
+                const { value } = source.cards[0]!.slots;
+                return {
+                  ...source.cards[0],
+                  id,
+                  title: "Views ".repeat(20).trim(),
+                  slots: {
+                    value: {
+                      ...value,
+                      bindings: [{ ...value.bindings[0], id: id + "-binding" }],
+                    },
+                  },
+                };
+              }),
+            }),
+          );
+          const long = await call("get_resource", {
+            ...dashboardItem,
+            id: longId,
+            includeConfig: true,
+          });
+          expect(long.isError).not.toBe(true);
+          expect(JSON.parse(long.content[0].text)).toEqual({
+            type: "dashboard_reference",
+            resultAt: "structuredContent",
+          });
+          expect(long.structuredContent.data.config.cards).toHaveLength(60);
+          db.prepare("DELETE FROM dashboards WHERE id=?").run(longId);
           db.prepare("DELETE FROM visits WHERE visit_id IN (?,?,?)").run(
             ...visitIds,
           );
