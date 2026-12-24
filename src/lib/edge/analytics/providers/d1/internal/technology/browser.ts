@@ -11,6 +11,7 @@ import type {
 import {
   BROWSER_VERSION_UNKNOWN_TOKEN,
   browserMajorVersionExpr,
+  browserMinorVersionExpr,
   SHARE_TREND_OTHER_LABEL,
   shareTrendSeriesKey,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
@@ -67,16 +68,27 @@ export function queryBrowserEngineTrendFromD1(
   );
 }
 
-/** The versions of each browser. A limit of 0 lists all of them. */
+/** Safari gains features in minor versions, so its major says too little. */
+const VERSION_WITH_SAFARI_MINOR_SQL = `CASE WHEN ${BROWSER.labelExpr} IN ('Safari', 'Mobile Safari') THEN ${browserMinorVersionExpr()} ELSE ${browserMajorVersionExpr()} END`;
+
+/**
+ * The major versions of each browser. A limit of 0 lists all of them. With
+ * `minorVersions`, those of Safari are split into minor versions.
+ */
 export function browserVersionReport(
   browserLimit: number,
   versionLimit: number,
+  minorVersions = false,
 ): VisitReport<BrowserVersionBreakdownRow[]> {
   const limited = Number.isFinite(browserLimit) && browserLimit > 0;
   return {
     build: ({ slot, value }) => {
       const browser = value(BROWSER.labelExpr);
-      const version = value(browserMajorVersionExpr());
+      const version = value(
+        minorVersions
+          ? VERSION_WITH_SAFARI_MINOR_SQL
+          : browserMajorVersionExpr(),
+      );
       return {
         ctes: `
 top_browsers_${slot} AS (
@@ -139,13 +151,14 @@ export function queryBrowserVersionBreakdownFromD1(
   filters: FilterDocument,
   browserLimit: number,
   versionLimit: number,
+  minorVersions = false,
 ): Promise<BrowserVersionBreakdownRow[]> {
   return readVisitReport(
     env,
     siteId,
     window,
     filters,
-    browserVersionReport(browserLimit, versionLimit),
+    browserVersionReport(browserLimit, versionLimit, minorVersions),
   );
 }
 

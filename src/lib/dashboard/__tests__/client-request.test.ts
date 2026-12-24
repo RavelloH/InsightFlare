@@ -567,6 +567,10 @@ describe("batched overview reads", () => {
         ["browser-engine-trend", { interval: "day", limit: 5 }],
         ["browser-radar", {}],
         ["browser-version-breakdown", { browserLimit: 0, versionLimit: 5 }],
+        [
+          "browser-version-breakdown",
+          { browserLimit: 0, versionLimit: 0, minorVersions: 1 },
+        ],
         ["browser-cross-breakdown", { browserLimit: 8, osLimit: 6 }],
         ["client-dimension-trend", { dimension: "deviceType" }],
       ],
