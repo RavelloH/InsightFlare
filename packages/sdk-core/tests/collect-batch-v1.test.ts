@@ -13,7 +13,6 @@ const common = { occurredAt: now, context };
 export const collectBatchFixture: CollectBatchV1 = {
   version: 1,
   siteId: "site-a",
-  collectToken: "fixture-token",
   records: [
     {
       ...common,
@@ -256,19 +255,17 @@ describe("shared browser CollectBatchV1 contract", () => {
       },
     });
   });
-  it("distinguishes invalid envelope/token/size and bounds properties", () => {
+  it("distinguishes invalid envelope/size and bounds properties", () => {
     expect(
       validateCollectBatchV1({ ...collectBatchFixture, version: 2 }),
     ).toMatchObject({
       ok: false,
       error: { status: 400, code: "unsupported_version" },
     });
+    // Scripts already running on pages still send a token.
     expect(
-      validateCollectBatchV1({ ...collectBatchFixture, collectToken: "" }),
-    ).toMatchObject({
-      ok: false,
-      error: { status: 401, code: "invalid_collect_token" },
-    });
+      validateCollectBatchV1({ ...collectBatchFixture, collectToken: "old" }),
+    ).toMatchObject({ ok: true });
     expect(
       validateCollectBatchV1(
         batch(

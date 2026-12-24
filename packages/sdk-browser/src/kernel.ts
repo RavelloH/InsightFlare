@@ -180,35 +180,15 @@ export const body = (records: CaptureRecord[]) =>
   JSON.stringify({
     version: 1,
     siteId: cfg.site,
-    collectToken: cfg.token,
     records,
   });
 
-/** At most one renewal per consent generation; an old generation's renewal
- * can neither install its credential nor hold back a newer one. */
-const renewals: Record<number, Promise<void>> = {};
-/** One POST; an observed 401 may renew the credential once and resend the
- * same immutable records still permitted. Resolves false for a terminal
- * privacy drop or undefined on network failure. Requests started while the
- * page is being hidden use keepalive so they survive unload. */
+/** One POST, never retried here. Resolves false for a terminal privacy drop
+ * or undefined on network failure. Requests started while the page is being
+ * hidden use keepalive so they survive unload. */
 export async function post(records: CaptureRecord[]) {
   const epoch = S.epoch_;
   const keepalive = !!S.hiding_;
-  const request = {
-    // Never send the page's cookies or HTTP credentials, even same-origin.
-    credentials: "omit",
-    // Keep the stricter policy for renewals and filtered resends of this batch.
-    ...(IF_OBSERVATION
-      ? {
-          referrerPolicy:
-            IF_URL_PARAMETER_POLICY ||
-            (IF_PAGE_URL_HOOK &&
-              records.some((record) => S.pageUrlHook_!.rewritten_.has(record)))
-              ? ("no-referrer" as const)
-              : S.observation_?.referrer_(records),
-        }
-      : {}),
-  } as const;
   // Reading browser-owned signals could itself change live consent.
   const canSend = IF_OBSERVATION
     ? () =>
@@ -216,40 +196,29 @@ export async function post(records: CaptureRecord[]) {
         (!S.observation_ ||
           (!!(records = S.observation_.filter_(records))[0] && live(epoch)))
     : () => live(epoch);
-  const send = () =>
-    fetch(endpoint, {
-      ...request,
+  try {
+    // Timers (Queue) reach here without capture: reread live consent.
+    if (!canSend()) return false;
+    const response = await fetch(endpoint, {
+      // Never send the page's cookies or HTTP credentials, even same-origin.
+      credentials: "omit",
+      // Keep the stricter policy for filtered sends of this batch.
+      ...(IF_OBSERVATION
+        ? {
+            referrerPolicy:
+              IF_URL_PARAMETER_POLICY ||
+              (IF_PAGE_URL_HOOK &&
+                records.some((record) =>
+                  S.pageUrlHook_!.rewritten_.has(record),
+                ))
+                ? ("no-referrer" as const)
+                : S.observation_?.referrer_(records),
+          }
+        : {}),
       method: "POST",
       body: body(records),
       keepalive,
     });
-  try {
-    // Timers (Queue) reach here without capture: reread live consent.
-    if (!canSend()) return false;
-    const token = cfg.token;
-    let response = await send();
-    if (response.status == 401 && cfg.policy) {
-      if (!canSend()) return false;
-      if (cfg.token == token)
-        // The install URL always carries ?siteId=. The renewal response is
-        // private, no-store and never executed; only a credential for the
-        // same collection policy may continue this page.
-        await (renewals[epoch] ??= fetch(script.src + "&if_refresh=1", request)
-          .then(({ headers }) => {
-            const renewed = headers.get("x-insightflare-collect-token");
-            if (
-              renewed &&
-              headers.get("x-insightflare-tracker-policy") == cfg.policy &&
-              live(epoch)
-            )
-              cfg.token = renewed;
-          })
-          .finally(() => delete renewals[epoch]));
-      if (cfg.token != token) {
-        if (!canSend()) return false;
-        response = await send();
-      }
-    }
     if (live(epoch)) {
       S.log_?.("status", response.status);
       return response;

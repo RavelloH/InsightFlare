@@ -41,7 +41,6 @@ describe("minimal manual SDK", () => {
     expect(body).toMatchObject({
       version: 1,
       siteId: "site_test",
-      collectToken: "token_test",
     });
     expect(body.records).toHaveLength(1);
     expect(body.records[0]).toMatchObject({
@@ -293,9 +292,7 @@ describe("privacy mode", () => {
   it("disabling stops all later delivery of earlier records", async () => {
     let finish!: (status: number) => void;
     const t = load([], {
-      config: { policy: "p" },
       status: () => new Promise((resolve) => (finish = resolve)),
-      refresh: () => new Response(null, { status: 500 }),
     });
     t.api().track("e");
     t.api().setMode("disabled");

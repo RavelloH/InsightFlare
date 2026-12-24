@@ -457,7 +457,7 @@ async function build() {
 
   const wrapper = assembleTracker(variants, [], {
     site: "",
-    token: "",
+
     query: false,
     hash: false,
     window: 1,

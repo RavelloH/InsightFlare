@@ -82,7 +82,6 @@ import {
   type RequestAnalyticsInput,
   writeRequestAnalyticsPoint,
 } from "@/lib/edge/analytics-engine/request-writer";
-import { requestIp, verifyCollectToken } from "@/lib/edge/auth/collect-token";
 import { classifyCollectBotTraffic } from "@/lib/edge/collector/bot-protection";
 import { normalizeTrackerUaClientHints } from "@/lib/edge/collector/client-hints";
 import { expandCustomEventData } from "@/lib/edge/ingest/custom-event-json";
@@ -166,9 +165,6 @@ function sanitizeInputPayload(payload: unknown): TrackerClientPayload | null {
     return null;
   }
   return payload as TrackerClientPayload;
-}
-function collectTokenFromPayload(payload: TrackerClientPayload): string {
-  return coerceTrimmedString(payload.collectToken, 4096);
 }
 function coerceTrimmedString(input: unknown, maxLength: number): string {
   if (typeof input !== "string") return "";
@@ -282,6 +278,15 @@ function canCheckPath(
       (kind === "identify" && payload.revision !== undefined)) &&
       coerceTrimmedString(payload.pathname, 4096).length > 0)
   );
+}
+/** The visitor address that IP blocking rules match. */
+function requestIp(request: Request): string {
+  const header = (name: string) => request.headers.get(name)?.trim();
+  const ip =
+    header("cf-connecting-ip") ||
+    header("x-forwarded-for")?.split(",")[0]?.trim() ||
+    header("x-real-ip");
+  return ip ? ip.slice(0, 80) : "0.0.0.0";
 }
 function blockingContext(
   request: Request,
@@ -957,6 +962,7 @@ function normalizeForwardPayload(
     kind,
     visitId,
   };
+  // Scripts already running on pages still send this unused field.
   delete normalizedPayload.collectToken;
   const uaClientHints = normalizeTrackerUaClientHints(payload.uaClientHints);
   if (uaClientHints) {
@@ -1256,26 +1262,6 @@ export async function handleCollectRequest(
     } catch {
       logger?.warn("collect.rejected.invalid_json");
       return jsonError(origin, "Invalid JSON payload", 400);
-    }
-  }
-
-  if (payload) {
-    const siteId = normalizeSiteSettingsKey(
-      pickSiteIdFromPayload(payload, url),
-    );
-    const verify = () =>
-      verifyCollectToken({
-        env,
-        token: collectTokenFromPayload(payload),
-        siteId,
-        ip: requestIp(requestWithCf),
-      });
-    const verification = logger
-      ? await logger.measure("collect.token_verify", verify)
-      : await verify();
-    if (!verification.ok) {
-      logger?.warn(`collect.rejected.${verification.reason}`);
-      return noContent(origin);
     }
   }
 

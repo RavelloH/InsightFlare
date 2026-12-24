@@ -263,29 +263,6 @@ describe("visit lifecycle", () => {
     expect(await t.records()).toEqual([]);
   });
 
-  it("renews a rejected credential for an unload record", async () => {
-    const t = load(["pageview", "lifecycle"], {
-      config: { policy: "p" },
-      status: (call) => (call == 1 ? 401 : 204),
-      refresh: () =>
-        new Response(null, {
-          headers: {
-            "x-insightflare-collect-token": "renewed",
-            "x-insightflare-tracker-policy": "p",
-          },
-        }),
-    });
-    t.pagehide();
-    await t.settle();
-    expect(t.sent.map((entry) => entry.body.records[0].kind)).toEqual([
-      "pageview",
-      "leave",
-      "leave",
-    ]);
-    expect(t.sent[2].body.collectToken).toBe("renewed");
-    expect(t.sent[2].body.records).toEqual(t.sent[1].body.records);
-  });
-
   it("settles a pending SPA route before the page is hidden", async () => {
     const t = load(["pageview", "spa", "lifecycle"]);
     t.win.history.pushState({}, "", "/b");
@@ -445,7 +422,6 @@ describe("debug", () => {
     expect(output).toContain("event");
     expect(log).toHaveBeenCalledWith("[InsightFlare]", "status", 204);
     expect(output).not.toContain("value");
-    expect(output).not.toContain("token_test");
     log.mockClear();
     const quiet = load(["debug"], { options: { debug: true } });
     quiet.api().track("x");

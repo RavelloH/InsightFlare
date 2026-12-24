@@ -4,7 +4,6 @@ import {
   hasRequestFlag,
   REQUEST_ANALYTICS_FLAGS,
 } from "@/lib/edge/analytics-engine/request-schema";
-import { issueCollectToken } from "@/lib/edge/auth/collect-token";
 import {
   applyTrackingStrength,
   handleCollectOptionsRequest,
@@ -59,16 +58,7 @@ const ctx = {
   waitUntil: vi.fn(),
 };
 async function makePayload(overrides: Record<string, unknown> = {}) {
-  const tokenSiteId = String(
-    overrides.collectTokenSiteId ?? overrides.siteId ?? "site-1",
-  );
   const siteId = String(overrides.siteId ?? "site-1");
-  const tokenIp = String(overrides.collectTokenIp ?? "203.0.113.10");
-  const {
-    collectTokenSiteId: _collectTokenSiteId,
-    collectTokenIp: _collectTokenIp,
-    ...payloadOverrides
-  } = overrides;
   return {
     siteId,
     kind: "pageview",
@@ -78,12 +68,7 @@ async function makePayload(overrides: Record<string, unknown> = {}) {
     pathname: "/pricing?plan=pro#hero",
     hostname: "Example.COM.",
     timestamp: 1_800_000_000_000,
-    collectToken: await issueCollectToken({
-      env,
-      siteId: tokenSiteId.trim() || "default",
-      ip: tokenIp,
-    }),
-    ...payloadOverrides,
+    ...overrides,
   };
 }
 function makeRuntimeRequest(input: {
@@ -527,48 +512,6 @@ describe("collect route", () => {
         REQUEST_ANALYTICS_FLAGS.dispositionBlocked,
       ),
     ).toBe(false);
-  });
-
-  it("drops direct collect requests without a valid collect token", async () => {
-    const request = makeRuntimeRequest({
-      origin: "https://example.com",
-      body: {
-        ...(await makePayload()),
-        collectToken: "",
-      },
-    });
-
-    const response = await handleCollectRequest(
-      request,
-      env as never,
-      ctx as never,
-      new URL(request.url),
-    );
-
-    expect(response.status).toBe(204);
-    expect(readSiteTrackingConfigMock).not.toHaveBeenCalled();
-    expect(env.REQUEST_ANALYTICS.writeDataPoint).not.toHaveBeenCalled();
-    expect(env.INGEST_DO.idFromName).not.toHaveBeenCalled();
-    expect(ctx.waitUntil).not.toHaveBeenCalled();
-  });
-
-  it("drops collect requests when the token IP does not match the request IP", async () => {
-    const request = makeRuntimeRequest({
-      origin: "https://example.com",
-      body: await makePayload({ collectTokenIp: "203.0.113.20" }),
-    });
-
-    const response = await handleCollectRequest(
-      request,
-      env as never,
-      ctx as never,
-      new URL(request.url),
-    );
-
-    expect(response.status).toBe(204);
-    expect(readSiteTrackingConfigMock).not.toHaveBeenCalled();
-    expect(env.INGEST_DO.idFromName).not.toHaveBeenCalled();
-    expect(ctx.waitUntil).not.toHaveBeenCalled();
   });
 
   it("drops empty, malformed, and unsupported payloads with no forwarding", async () => {
@@ -1027,7 +970,6 @@ describe("collect route", () => {
       url: "https://collector.test/collect?siteId=query-site",
       origin: "https://example.com",
       body: await makePayload({
-        collectTokenSiteId: "query-site",
         siteId: "",
         kind: "identify",
         pathname: "not-needed",

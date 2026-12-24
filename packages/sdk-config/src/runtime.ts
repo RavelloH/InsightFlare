@@ -45,9 +45,6 @@ export interface RuntimeConfig {
   clipboard?: FormCopyConfig;
   formField?: FormCopyConfig;
   site: string;
-  token: string;
-  /** Opaque collection policy fingerprint for passive credential refresh. */
-  policy?: string;
   query: boolean;
   hash: boolean;
   urlParameterPolicy?: UrlParameterPolicy;

@@ -13,14 +13,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const POLICY = "policy-v7";
-const renewed = (token: string) =>
-  new Response(null, {
-    headers: {
-      "x-insightflare-collect-token": token,
-      "x-insightflare-tracker-policy": POLICY,
-    },
-  });
 const utf8 = (text: string) => new TextEncoder().encode(text).length;
 const kinds = (records: Array<Record<string, any>>) =>
   records.map((record) => record.name ?? record.kind);
@@ -164,65 +156,6 @@ describe("R03 runtime-disabled Vitals do not observe", () => {
     t.show();
     t.pagehide();
     expect(kinds(await t.records())).not.toContain("performance");
-  });
-});
-
-describe("R04 credential renewal belongs to one consent generation", () => {
-  for (const via of ["setMode", "live options"] as const) {
-    it(`renews again for a new generation (${via})`, async () => {
-      const finishes: Array<(response: Response) => void> = [];
-      const options: Record<string, unknown> = { mode: "active" };
-      const t = load([], {
-        options,
-        config: { policy: POLICY },
-        status: (call) => (call < 2 ? 401 : 204),
-        refresh: () => new Promise((resolve) => finishes.push(resolve)),
-      });
-      // A live option change is observed at the SDK's next activity.
-      const mode = (next: string) =>
-        via == "setMode"
-          ? t.api().setMode(next)
-          : ((options.mode = next), t.api().getMode());
-      t.api().track("old");
-      await t.settle();
-      mode("disabled");
-      mode("active");
-      t.api().track("fresh");
-      await t.settle();
-      expect(finishes).toHaveLength(2);
-      finishes[0](renewed("late-old-token"));
-      await t.settle();
-      finishes[1](renewed("fresh-token"));
-      await t.settle();
-      expect(
-        t.sent.map((entry) => [
-          kinds(entry.body.records)[0],
-          entry.body.collectToken,
-        ]),
-      ).toEqual([
-        ["old", "token_test"],
-        ["fresh", "token_test"],
-        ["fresh", "fresh-token"],
-      ]);
-      expect(t.sent[2].body.records).toEqual(t.sent[1].body.records);
-      t.api().track("next");
-      expect(t.sent[3].body.collectToken).toBe("fresh-token");
-    });
-  }
-
-  it("coalesces one generation and stops after a second 401", async () => {
-    const refresh = vi.fn(() => renewed("t2"));
-    const t = load([], {
-      config: { policy: POLICY },
-      status: () => 401,
-      refresh,
-    });
-    t.api().track("a");
-    t.api().track("b");
-    await t.settle();
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(refresh).toHaveBeenCalledTimes(1);
-    expect(t.sent).toHaveLength(4);
   });
 });
 

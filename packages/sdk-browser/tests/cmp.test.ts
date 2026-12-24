@@ -65,7 +65,7 @@ it("grant cannot override an explicit or live site mode, DNT or GPC", () => {
 it("revocation voids a pending 401 and regrant cannot authorize its retry", async () => {
   let settle!: (code: number) => void;
   const t = load(["cmp"], {
-    config: { ...config, policy: "policy" },
+    config,
     status: () => new Promise<number>((resolve) => (settle = resolve)),
   });
   const a = t.api();

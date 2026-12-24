@@ -12,7 +12,6 @@ import { TRACKER_FRAGMENTS } from "../src/fragments.generated";
 export type Body = {
   version: number;
   siteId: string;
-  collectToken: string;
   records: Array<Record<string, any>>;
 };
 
@@ -33,7 +32,6 @@ export interface LoadOptions {
   /** HTTP status per fetch call (default 204); a function may also reject */
   status?: (call: number) => number | Promise<number>;
   respond?: (status: number, call: number) => Response;
-  refresh?: (url: string, init: RequestInit) => Response | Promise<Response>;
   beacon?: boolean;
   /** "missing": no PerformanceObserver at all (pre-timeline browsers) */
   performance?: "supported" | "unsupported" | "missing";
@@ -47,7 +45,6 @@ export interface LoadOptions {
 
 export const BASE_CONFIG: RuntimeConfig = {
   site: "site_test",
-  token: "token_test",
   query: true,
   hash: true,
   window: 30 * 60 * 1000,
@@ -151,13 +148,6 @@ export function load(
   let calls = 0;
   const fetch = vi.fn(async (input: string | URL, init: RequestInit) => {
     const url = String(input);
-    if (
-      url === "https://collector.test/script.js?siteId=site_test&if_refresh=1"
-    ) {
-      return (
-        (await opts.refresh?.(url, init)) ?? new Response(null, { status: 500 })
-      );
-    }
     expectUrl(url);
     sent.push({ via: "fetch", body: JSON.parse(init.body as string), init });
     const call = calls++;

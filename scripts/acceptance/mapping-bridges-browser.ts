@@ -6,7 +6,7 @@ import { TRACKER_FRAGMENTS } from "@insightflare/sdk-browser/fragments.generated
 import { chromium } from "@playwright/test";
 const config = {
   site: "mapping",
-  token: "synthetic",
+
   query: false,
   hash: false,
   window: 1000,

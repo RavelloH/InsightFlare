@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
-import { issueCollectToken } from "@/lib/edge/auth/collect-token";
 import { handleCollectRequest } from "@/lib/edge/collector/collect";
 import {
   handleSubmitOptionsRequest,
@@ -124,7 +123,6 @@ async function batch(recs: Rec[] = records(), overrides: Rec = {}) {
   return {
     version: 1,
     siteId: "site-1",
-    collectToken: await issueCollectToken({ env, siteId: "site-1", ip: IP }),
     records: recs,
     ...overrides,
   };
@@ -224,7 +222,6 @@ describe("/submit version-independent contract", () => {
           {
             kind: "pageview",
             siteId: "site-1",
-            collectToken: payload.collectToken,
             visitId: "legacy",
             ...context,
           },
@@ -386,7 +383,6 @@ describe("/submit version-independent contract", () => {
         {
           kind: "custom_event",
           siteId: "site-1",
-          collectToken: payload.collectToken,
           visitId: "legacy-visit",
           eventName: "signup",
           eventData: properties,
@@ -704,11 +700,6 @@ describe("/submit version-independent contract", () => {
       {
         kind: "pageview",
         siteId: "site-1",
-        collectToken: await issueCollectToken({
-          env,
-          siteId: "site-1",
-          ip: IP,
-        }),
         visitId: "legacy",
         ...context,
       },
@@ -1246,34 +1237,7 @@ describe("POST /submit public validation", () => {
     ]);
   });
 
-  it("rejects the whole batch for a bad collect token without revealing why", async () => {
-    const wrongSite = await issueCollectToken({
-      env,
-      siteId: "another-site",
-      ip: IP,
-    });
-    const wrongIp = await issueCollectToken({
-      env,
-      siteId: "site-1",
-      ip: "198.51.100.7",
-    });
-    const bodies: string[] = [];
-    for (const token of [wrongSite, wrongIp, "a.b.c", "garbage"]) {
-      const response = await submit(
-        req(await batch(records(), { collectToken: token })),
-      );
-      expect(response.status).toBe(401);
-      bodies.push(await response.text());
-    }
-    expect(new Set(bodies).size).toBe(1);
-    expect(JSON.parse(bodies[0])).toEqual({
-      ok: false,
-      error: "invalid_collect_token",
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("rejects invalid event properties after authentication with 422", async () => {
+  it("rejects invalid event properties with 422", async () => {
     const recs = records();
     recs[1] = {
       ...recs[1],
@@ -2575,14 +2539,12 @@ describe("POST /submit private stage is invisible to the client", () => {
 describe("/collect isolation", () => {
   it("does not let a legacy client set submit-only fields or the performance kind", async () => {
     const ctx = { waitUntil: vi.fn() };
-    const token = await issueCollectToken({ env, siteId: "site-1", ip: IP });
     const legacy = (payload: Rec) => {
       const request = new Request("https://collector.test/collect", {
         method: "POST",
         headers: { "cf-connecting-ip": IP, "user-agent": CHROME_UA },
         body: JSON.stringify({
           siteId: "site-1",
-          collectToken: token,
           ...payload,
         }),
       });

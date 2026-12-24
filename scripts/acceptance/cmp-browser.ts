@@ -8,7 +8,7 @@ import { TRACKER_FRAGMENTS } from "@insightflare/sdk-browser/fragments.generated
 import { chromium } from "@playwright/test";
 const config = {
   site: "test-site",
-  token: "test-token",
+
   window: 1000,
   respectPrivacySignals: false,
   query: false,
