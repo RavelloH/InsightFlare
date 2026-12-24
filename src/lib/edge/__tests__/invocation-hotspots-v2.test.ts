@@ -476,6 +476,26 @@ describe("v2 conversion batch decisions", () => {
     expect(JSON.stringify(after)).not.toContain("CANARY");
   });
 });
+describe("v2 site metadata outcomes", () => {
+  it("records a closed reason and whether it came from the cache", () => {
+    const invocation = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+    }).snapshot();
+    const collector = new HotspotCollector();
+    collector.recordSiteMeta("CANARY.example.com" as never, false);
+    expect(collector.snapshot()).not.toHaveProperty("siteMeta");
+    collector.recordSiteMeta("blocked", true);
+    const point = encodeInvocationMetricsPointV2(
+      invocation,
+      collector.snapshot(),
+    );
+    expect(point.blobs).toHaveLength(20);
+    expect(JSON.parse(point.blobs[18])).toMatchObject({
+      siteMeta: { outcome: "blocked", cached: true },
+    });
+  });
+});
 describe("v2 bounded Hot/Scan Query ranking", () => {
   it("retains a different slowest and largest-scan ID", () => {
     const logger = createInvocationLogger({
