@@ -181,9 +181,14 @@ export function ErrorPage({ error }: { error: unknown }) {
   const pathname = useLocation({ select: (location) => location.pathname });
   const locale = resolveLocale(pathname.split("/")[1]);
   const copy = errorPages[locale];
-  const errorName = error instanceof Error ? error.name : "Error";
+  const errorName =
+    error instanceof Error && error.name.trim()
+      ? error.name
+      : copy.defaultErrorName;
   const errorMessage =
-    error instanceof Error ? error.message : "Unexpected application error";
+    error instanceof Error && error.message.trim()
+      ? error.message
+      : copy.defaultErrorMessage;
   const reportUrl = buildErrorReportUrl({
     pathname,
     status: 500,

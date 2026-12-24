@@ -417,6 +417,7 @@ function ChartTooltipContent({
   color,
   nameKey,
   labelKey,
+  locale,
 }: React.ComponentProps<typeof Tooltip> &
   React.ComponentProps<"div"> & {
     hideLabel?: boolean;
@@ -424,6 +425,7 @@ function ChartTooltipContent({
     indicator?: "line" | "dot" | "dashed";
     nameKey?: string;
     labelKey?: string;
+    locale?: string;
   }) {
   const config = useChartConfig();
 
@@ -537,7 +539,21 @@ function ChartTooltipContent({
                       </div>
                       {item.value !== undefined && item.value !== null && (
                         <span className="font-mono font-medium text-foreground tabular-nums">
-                          {item.value.toLocaleString()}
+                          {typeof item.value === "number"
+                            ? createChartNumberFormatter(locale).format(
+                                item.value,
+                              )
+                            : Array.isArray(item.value)
+                              ? item.value
+                                  .map((entry) =>
+                                    typeof entry === "number"
+                                      ? createChartNumberFormatter(
+                                          locale,
+                                        ).format(entry)
+                                      : String(entry),
+                                  )
+                                  .join(", ")
+                              : String(item.value)}
                         </span>
                       )}
                     </div>

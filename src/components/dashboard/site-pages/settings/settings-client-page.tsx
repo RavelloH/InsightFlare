@@ -447,6 +447,7 @@ export function SettingsClientPage({
                     respectPrivacySignals={config.saved.respectPrivacySignals}
                     locked={disabled}
                     unavailable={serverOnly}
+                    locale={locale}
                     copy={copy.plugins}
                   />
                 </SettingsSection>

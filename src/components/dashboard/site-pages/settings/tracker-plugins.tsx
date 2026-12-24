@@ -66,6 +66,8 @@ import {
   HighlightedCode,
   type HighlightedCodeLanguage,
 } from "@/components/code/highlighted-code";
+import { intlLocale } from "@/lib/dashboard/format";
+import { DEFAULT_LOCALE, type Locale } from "@/lib/i18n/config";
 import type { TrackingStrength } from "@/lib/site-settings";
 
 import { AnimatedMessage } from "./animated-message";
@@ -845,6 +847,7 @@ export function TrackerPlugins({
   respectPrivacySignals = false,
   unavailable,
   locked,
+  locale = DEFAULT_LOCALE,
   copy,
 }: {
   value: PluginSettings;
@@ -858,6 +861,7 @@ export function TrackerPlugins({
   respectPrivacySignals?: boolean;
   unavailable: boolean;
   locked: boolean;
+  locale?: Locale;
   copy: PluginsCopy;
 }) {
   const [mediaKeysDraft, setMediaKeysDraft] = useState<
@@ -1713,7 +1717,7 @@ export function TrackerPlugins({
             {[
               {
                 label: copy.selectedCount,
-                value: selected.length.toLocaleString(),
+                value: selected.length.toLocaleString(intlLocale(locale)),
                 unit: `/ ${features.length}`,
               },
               {

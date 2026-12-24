@@ -146,9 +146,9 @@ Fork、ビルド、Wrangler のインストールなしで最新の公式ビル�
 
 <table>
   <tr>
-    <td width="33%" align="center"><a href="/.github/screenshot/026.webp"><img src="/.github/screenshot/026.webp" width="100%" alt="地理的分布と市場インテリジェンス" title="地理的分布と市場インテリジェンス"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/027.webp"><img src="/.github/screenshot/027.webp" width="100%" alt="地理的分布と市場インテリジェンス" title="地理的分布と市場インテリジェンス"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/028.webp"><img src="/.github/screenshot/028.webp" width="100%" alt="地理的分布と市場インテリジェンス" title="地理的分布と市場インテリジェンス"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/026.webp"><img src="/.github/screenshot/026.webp" width="100%" alt="地理的分布と市場分析" title="地理的分布と市場分析"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/027.webp"><img src="/.github/screenshot/027.webp" width="100%" alt="地理的分布と市場分析" title="地理的分布と市場分析"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/028.webp"><img src="/.github/screenshot/028.webp" width="100%" alt="地理的分布と市場分析" title="地理的分布と市場分析"></a></td>
   </tr>
   <tr>
     <td width="33%" align="center"><a href="/.github/screenshot/029.webp"><img src="/.github/screenshot/029.webp" width="100%" alt="訪問者デバイスの詳細" title="訪問者デバイスの詳細"></a></td>
@@ -173,10 +173,10 @@ Fork、ビルド、Wrangler のインストールなしで最新の公式ビル�
   <tr>
     <td width="33%" align="center"><a href="/.github/screenshot/037.webp"><img src="/.github/screenshot/037.webp" width="100%" alt="フロントエンド SDK を変更せずに追跡設定を調整" title="フロントエンド SDK を変更せずに追跡設定を調整"></a></td>
     <td width="33%" align="center"><a href="/.github/screenshot/038.webp"><img src="/.github/screenshot/038.webp" width="100%" alt="フロントエンド SDK を変更せずに追跡設定を調整" title="フロントエンド SDK を変更せずに追跡設定を調整"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/039.webp"><img src="/.github/screenshot/039.webp" width="100%" alt="チームコラボレーションのための設計" title="チームコラボレーションのための設計"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/039.webp"><img src="/.github/screenshot/039.webp" width="100%" alt="チームでの協業向け設計" title="チームでの協業向け設計"></a></td>
   </tr>
   <tr>
-    <td width="33%" align="center"><a href="/.github/screenshot/040.webp"><img src="/.github/screenshot/040.webp" width="100%" alt="チームコラボレーションのための設計" title="チームコラボレーションのための設計"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/040.webp"><img src="/.github/screenshot/040.webp" width="100%" alt="チームでの協業向け設計" title="チームでの協業向け設計"></a></td>
     <td width="33%" align="center"><a href="/.github/screenshot/041.webp"><img src="/.github/screenshot/041.webp" width="100%" alt="システムの健全性をひと目で確認" title="システムの健全性をひと目で確認"></a></td>
     <td width="33%" align="center"><a href="/.github/screenshot/042.webp"><img src="/.github/screenshot/042.webp" width="100%" alt="システムの健全性をひと目で確認" title="システムの健全性をひと目で確認"></a></td>
   </tr>
@@ -187,8 +187,8 @@ Fork、ビルド、Wrangler のインストールなしで最新の公式ビル�
   </tr>
   <tr>
     <td width="33%" align="center"><a href="/.github/screenshot/046.webp"><img src="/.github/screenshot/046.webp" width="100%" alt="公開共有システム" title="公開共有システム"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/047.webp"><img src="/.github/screenshot/047.webp" width="100%" alt="明確にスコープされた API システム" title="明確にスコープされた API システム"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/048.webp"><img src="/.github/screenshot/048.webp" width="100%" alt="定時タスク" title="定時タスク"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/047.webp"><img src="/.github/screenshot/047.webp" width="100%" alt="権限範囲を明確にした API システム" title="権限範囲を明確にした API システム"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/048.webp"><img src="/.github/screenshot/048.webp" width="100%" alt="定期タスク" title="定期タスク"></a></td>
   </tr>
 </table>
 
@@ -211,9 +211,9 @@ Fork、ビルド、Wrangler のインストールなしで最新の公式ビル�
 
 <table>
   <tr>
-    <td width="33%" align="center"><a href="/.github/screenshot/055.webp"><img src="/.github/screenshot/055.webp" width="100%" alt="定時または条件付きメール通知" title="定時または条件付きメール通知"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/056.webp"><img src="/.github/screenshot/056.webp" width="100%" alt="定時または条件付きメール通知" title="定時または条件付きメール通知"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/057.webp"><img src="/.github/screenshot/057.webp" width="100%" alt="定時または条件付きメール通知" title="定時または条件付きメール通知"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/055.webp"><img src="/.github/screenshot/055.webp" width="100%" alt="定期または条件付きメール通知" title="定期または条件付きメール通知"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/056.webp"><img src="/.github/screenshot/056.webp" width="100%" alt="定期または条件付きメール通知" title="定期または条件付きメール通知"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/057.webp"><img src="/.github/screenshot/057.webp" width="100%" alt="定期または条件付きメール通知" title="定期または条件付きメール通知"></a></td>
   </tr>
   <tr>
     <td width="33%" align="center"><a href="/.github/screenshot/058.webp"><img src="/.github/screenshot/058.webp" width="100%" alt="多面的なボット対策とリクエスト観測" title="多面的なボット対策とリクエスト観測"></a></td>
@@ -355,7 +355,7 @@ UI のみの開発では `pnpm run dev:ui` で Demo Mode を起動できます�
 
 [関連オープンソースプロジェクト](https://insightflare.net/ja/open-source?utm_source=github&utm_medium=referral&utm_campaign=website&utm_content=readme_ecosystem)
 
-[公式組織](https://github.com/InsightFlare) · [問題を報告](https://github.com/RavelloH/InsightFlare/issues) · [コントリビューションガイド](/CONTRIBUTING.md) · [リリース](https://github.com/RavelloH/InsightFlare/releases)
+[GitHub Organization](https://github.com/InsightFlare) · [問題を報告](https://github.com/RavelloH/InsightFlare/issues) · [コントリビューションガイド](/CONTRIBUTING.md) · [リリース](https://github.com/RavelloH/InsightFlare/releases)
 
 ## ライセンス
 

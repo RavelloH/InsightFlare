@@ -56,8 +56,10 @@ import {
   pushUrlWithoutNavigation,
   useLiveSearchParams,
 } from "@/lib/dashboard/client/history";
+import { intlLocale } from "@/lib/dashboard/format";
 import { canManageTeam } from "@/lib/dashboard/permissions";
 import type { DashboardRootContext } from "@/lib/dashboard/server";
+import { isValidLocale } from "@/lib/i18n/config";
 import { supported } from "@/lib/oauth/scopes";
 import { scope as baseScope } from "@/lib/oauth/scopes";
 import { dashboardPageTitle } from "@/lib/page-title";
@@ -620,7 +622,11 @@ function Management({
                                   {g.last_used_at
                                     ? new Date(
                                         g.last_used_at * 1000,
-                                      ).toLocaleDateString(locale)
+                                      ).toLocaleDateString(
+                                        isValidLocale(locale)
+                                          ? intlLocale(locale)
+                                          : locale,
+                                      )
                                     : t.never}
                                 </TableCell>
                                 <TableCell>
