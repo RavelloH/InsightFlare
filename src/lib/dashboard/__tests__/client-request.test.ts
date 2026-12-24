@@ -559,6 +559,69 @@ describe("batched overview reads", () => {
     ).toBe(true);
   });
 
+  it.each([
+    [
+      "technology",
+      [
+        ["browser-trend", { interval: "day", limit: 5 }],
+        ["browser-engine-trend", { interval: "day", limit: 5 }],
+        ["browser-radar", {}],
+        ["browser-version-breakdown", { browserLimit: 0, versionLimit: 5 }],
+        ["browser-cross-breakdown", { browserLimit: 8, osLimit: 6 }],
+        ["client-dimension-trend", { dimension: "deviceType" }],
+      ],
+    ],
+    [
+      "attribution",
+      [
+        ["attribution-report", { dimension: "channel", interval: "day" }],
+        ["attribution-report", { dimension: "source" }],
+        ["attribution-paths", { dimension: "channel", limit: 200 }],
+      ],
+    ],
+  ] as const)(
+    "sends the %s reports of one period and filter together",
+    async (_, reports) => {
+      const report = (
+        [path, own]: readonly [string, Record<string, string | number>],
+        shared: Record<string, string | number> = {},
+      ) =>
+        fetchPrivateJson("/api/private/" + path, {
+          siteId: "site-1",
+          from: 1,
+          to: 2,
+          "filter[country]": "US",
+          ...own,
+          ...shared,
+        });
+      const fetchMock = respond({
+        ok: true,
+        items: reports.map((_, id) => ({ status: 200, body: { id } })),
+      });
+      const together = Promise.all(reports.map((item) => report(item)));
+      const other = report(reports[0], { "filter[country]": "DE" });
+      expect(await together).toEqual(reports.map((_, id) => ({ id })));
+      expect(await other).toEqual({ single: true });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      // Reports whose merged read failed are read alone from then on.
+      const failing = respond({
+        ok: true,
+        items: reports.map(() => ({ status: 500, body: null })),
+      });
+      const again = () =>
+        Promise.allSettled(reports.map((item) => report(item, { from: 0 })));
+      expect(new Set((await again()).map((result) => result.status))).toEqual(
+        new Set(["rejected"]),
+      );
+      expect(failing).toHaveBeenCalledTimes(1);
+      expect(new Set((await again()).map((result) => result.status))).toEqual(
+        new Set(["fulfilled"]),
+      );
+      expect(failing).toHaveBeenCalledTimes(1 + reports.length);
+    },
+  );
+
   it("sends at most two conversion requests at once and drops cancelled ones", async () => {
     const answers: (() => void)[] = [];
     const fetchMock = vi.fn(

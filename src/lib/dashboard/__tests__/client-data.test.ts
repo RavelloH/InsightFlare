@@ -1394,6 +1394,7 @@ describe("Dashboard Client Data Processing Utilities", () => {
       (page) => {
         const calls: Array<{ path: string; params?: PrivateRequestParams }> =
           [];
+        const batches: number[] = [];
         const transport: PrivateReadTransport = async <T>(
           path: string,
           params?: PrivateRequestParams,
@@ -1414,7 +1415,13 @@ describe("Dashboard Client Data Processing Utilities", () => {
                   : ""),
             ),
             transport,
+            (reads) => {
+              batches.push(reads.length);
+              return Promise.all(reads.map((read) => read()));
+            },
           );
+          // All of them start together, so that they can share a statement.
+          expect(batches.splice(0)).toEqual([calls.length]);
           expect(calls).toHaveLength(
             page === "browsers" ? (compare ? 11 : 6) : compare ? 10 : 5,
           );

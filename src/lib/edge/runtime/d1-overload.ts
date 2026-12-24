@@ -1,0 +1,56 @@
+import { createD1DatabaseClient, type DatabaseClient } from "@/lib/db";
+import { currentInvocationLogger } from "@/lib/edge/observability/logger";
+
+/** D1 refuses queries for a few seconds after it used too much CPU or memory
+ * within ten seconds. The waits cover such a phase, but not a longer outage. */
+const RETRY_DELAYS_MS = [500, 1_500, 3_000] as const;
+const MAX_TOTAL_WAIT_MS = 6_000;
+
+/** All reads of one invocation share the time from its first refusal. */
+const deadlines = new WeakMap<object, number>();
+
+export function isD1Overload(error: unknown): boolean {
+  for (let depth = 0; error instanceof Error && depth < 4; depth += 1) {
+    if (/\bD1 DB is overloaded\b/i.test(error.message)) return true;
+    error = error.cause;
+  }
+  return false;
+}
+
+/**
+ * Repeats a small read that D1 refused because it is overloaded. Any other
+ * error is thrown at once. Reports must not use this: they are what overloads
+ * D1, and a repetition would prolong the phase for everything else.
+ */
+export async function retryD1Overload<T>(read: () => Promise<T>): Promise<T> {
+  const invocation = currentInvocationLogger();
+  let deadline = invocation && deadlines.get(invocation);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await read();
+    } catch (error) {
+      if (attempt >= RETRY_DELAYS_MS.length || !isD1Overload(error))
+        throw error;
+      deadline ??= Date.now() + MAX_TOTAL_WAIT_MS;
+      if (invocation) deadlines.set(invocation, deadline);
+      // Without the random part, refused requests would all return together.
+      const delay = RETRY_DELAYS_MS[attempt]! * (0.75 + Math.random() / 2);
+      const wait = Math.min(delay, deadline - Date.now());
+      if (wait <= 0) throw error;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
+/** A client for access checks and the start of a page. It repeats refused
+ * reads. Writes are sent once, as with the ordinary client. */
+export function createAccessDatabaseClient(
+  database: D1Database,
+): DatabaseClient {
+  const client = createD1DatabaseClient(database);
+  return {
+    ...client,
+    all: (query) => retryD1Overload(() => client.all(query)),
+    first: (query) => retryD1Overload(() => client.first(query)),
+  };
+}
