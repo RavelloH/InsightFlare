@@ -24,9 +24,11 @@ const metricSchema = z.strictObject({
 
 const cellSchema = z.strictObject({
   value: amount,
-  /** The value as the card shows it, when that is not a plain number. */
+  /** The value as the card shows it, when that is not the plain number. */
   text: z.string().trim().min(1).max(64).optional(),
+  /** In the same unit as `value`. */
   previous: amount.optional(),
+  previousText: z.string().trim().min(1).max(64).optional(),
 });
 
 /** What the card already shows. The server never reads analytics for this. */

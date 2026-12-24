@@ -15,13 +15,20 @@ function percent(part: number, whole: number): string | undefined {
   return whole > 0 ? `${round((part / whole) * 100, 1)}%` : undefined;
 }
 
-function change(current: number, previous: number): Fact {
+function change(
+  current: number,
+  previous: number,
+  previousText?: string,
+): Fact {
   const difference = round(current - previous);
   return {
-    previous: round(previous),
+    previous: previousText ?? round(previous),
     direction: difference > 0 ? "up" : difference < 0 ? "down" : "unchanged",
     // Unsigned, so that nobody writes "fell by -5%".
-    changeAmount: Math.abs(difference),
+    // Raw money and durations are in another unit than the shown text.
+    ...(previousText === undefined
+      ? { changeAmount: Math.abs(difference) }
+      : {}),
     changePercent: percent(Math.abs(difference), previous),
   };
 }
@@ -72,7 +79,7 @@ function rowFacts(input: ChartExplainInput): Fact[] {
             ...(total ? { share: percent(cell.value, total) } : {}),
             ...(cell.previous === undefined
               ? {}
-              : change(cell.value, cell.previous)),
+              : change(cell.value, cell.previous, cell.previousText)),
           },
         ];
       }),
@@ -83,11 +90,11 @@ function rowFacts(input: ChartExplainInput): Fact[] {
 /** The comparisons worth mentioning, so that the model need not search. */
 function rowHighlights(input: ChartExplainInput): Fact[] {
   if (input.rows.length < 2) return [];
-  return input.metrics.map((metric, index) => {
-    const cells = input.rows.map((row) => ({
-      name: cleanName(row.label),
-      ...row.values[index]!,
-    }));
+  return input.metrics.flatMap((metric, index) => {
+    const cells = input.rows
+      .map((row) => ({ name: cleanName(row.label), ...row.values[index]! }))
+      .filter((cell) => cell.text !== "—");
+    if (cells.length < 2) return [];
     const ranked = [...cells].sort((left, right) => right.value - left.value);
     const [first, second] = ranked as [
       (typeof cells)[number],
@@ -107,7 +114,7 @@ function rowHighlights(input: ChartExplainInput): Fact[] {
       .sort((left, right) => right.by - left.by);
     const describeMove = (move: (typeof moved)[number]) => ({
       ...show(move.cell),
-      ...change(move.cell.value, move.previous),
+      ...change(move.cell.value, move.previous, move.cell.previousText),
     });
     const up = moved[0];
     const down = moved.at(-1);

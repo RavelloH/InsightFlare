@@ -129,6 +129,36 @@ describe("chart facts", () => {
     ).toEqual([]);
   });
 
+  it("compares money without quoting its raw unit", () => {
+    const facts = buildChartFacts(
+      table({
+        metrics: [{ label: "Revenue", additive: false }],
+        rows: [
+          {
+            label: "A",
+            values: [
+              {
+                value: 1250,
+                text: "$12.50",
+                previous: 1000,
+                previousText: "$10.00",
+              },
+            ],
+          },
+          { label: "B", values: [{ value: 0, text: "—" }] },
+        ],
+      }),
+    );
+    expect(JSON.parse(facts).rows[0].Revenue).toEqual({
+      value: "$12.50",
+      previous: "$10.00",
+      direction: "up",
+      changePercent: "25%",
+    });
+    expect(facts).not.toContain("1250");
+    expect(JSON.parse(facts).highlights).toEqual([]);
+  });
+
   it("gives no share when rows are missing or cannot be added up", () => {
     expect(buildChartFacts(table({ truncated: true }))).not.toContain("share");
     expect(

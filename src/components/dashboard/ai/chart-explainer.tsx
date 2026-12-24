@@ -208,7 +208,7 @@ function SourceData({
             value,
             cell.previous === undefined
               ? "—"
-              : numberFormat(locale, cell.previous),
+              : (cell.previousText ?? numberFormat(locale, cell.previous)),
           ];
         }),
       ])}

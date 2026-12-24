@@ -71,9 +71,9 @@ describe("table charts", () => {
     expect(input.rows).toEqual([
       {
         label: "Chrome",
-        values: [{ value: 1200, text: "1,200" }, { value: 1000 }],
+        values: [{ value: 1200 }, { value: 1000 }],
       },
-      { label: "(no name)", values: [{ value: 40, text: "40" }, { value: 0 }] },
+      { label: "(no name)", values: [{ value: 40 }, { value: 0 }] },
     ]);
     expect(input.metrics).toEqual([
       { label: "Views", additive: true },
@@ -125,8 +125,64 @@ describe("table charts", () => {
       }),
     );
     expect(input.rows[0]!.values).toEqual([
-      { value: 1000, text: "1000 ms" },
-      { value: 1200, text: "1200 ms" },
+      {
+        value: 1200,
+        text: "1200 ms",
+        previous: 1000,
+        previousText: "1000 ms",
+      },
+    ]);
+  });
+
+  it("never mixes shown money with raw minor units", () => {
+    const money = (value: number) =>
+      (value / 100).toLocaleString("en", { minimumFractionDigits: 2 });
+    const input = valid(
+      tableChartInput(context, {
+        ...table,
+        columns: [
+          {
+            key: "reference",
+            label: "Before",
+            getValue: (row) => row.before,
+            format: money,
+          },
+          {
+            key: "current",
+            label: "Now",
+            getValue: (row) => row.views,
+            format: money,
+          },
+        ],
+      }),
+    );
+    expect(input.rows[0]!.values).toEqual([
+      { value: 1200, text: "12.00", previous: 1000, previousText: "10.00" },
+    ]);
+  });
+
+  it("does not turn an empty cell into zero", () => {
+    const input = valid(
+      tableChartInput(context, {
+        ...table,
+        columns: [
+          {
+            key: "reference",
+            label: "Before",
+            getValue: (row) => row.before,
+            format: (value) => (value ? value : "—"),
+          },
+          {
+            key: "current",
+            label: "Now",
+            getValue: (row) => (row.before ? Number.NaN : row.views),
+          },
+        ],
+      }),
+    );
+    expect(input.rows.map((row) => row.values[0])).toEqual([
+      { value: 0, text: "—" },
+      { value: 40 },
     ]);
   });
 

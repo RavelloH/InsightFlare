@@ -86,7 +86,7 @@ const click = async (element: Element | null | undefined) => {
   await settle();
 };
 const button = (label: string) =>
-  [...document.querySelectorAll("button")].find((item) =>
+  Array.from(document.querySelectorAll("button")).find((item) =>
     item.textContent?.includes(label),
   );
 const explained = (getInput = () => input as ChartExplainInput | null) => (

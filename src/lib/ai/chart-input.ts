@@ -1,6 +1,7 @@
 import { isValidElement, type ReactNode } from "react";
 import type { TabbedDataTableColumn } from "@insightflare/product-ui/tabbed-table";
 
+import { numberFormat } from "@/lib/dashboard/format";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type {
   BrowserTrendData,
@@ -63,8 +64,7 @@ function base(context: ChartInputContext) {
   };
 }
 
-const isCount = (text: string | null) =>
-  text === null || /^[\d.,\s]+$/.test(text);
+const MISSING = "—";
 
 /** Null when the table has nothing to explain. */
 export function tableChartInput<
@@ -85,19 +85,28 @@ export function tableChartInput<
 ): ChartExplainInput | null {
   const { tab } = table;
   const rows = table.rows.slice(0, EXPLAIN_MAX_ROWS);
-  const first = rows[0];
-  if (!first) return null;
-  const cellText = (column: (typeof table.columns)[number], row: TRow) =>
-    nodeText(column.format?.(column.getValue(row, tab), row, tab));
+  if (rows.length === 0) return null;
+  type Column = (typeof table.columns)[number];
+  /**
+   * Undefined for an empty cell. The text is kept only when it is not the plain
+   * number: raw money is in minor units, so "12.50" stands for 1250.
+   */
+  const readCell = (column: Column, row: TRow) => {
+    const value = column.getValue(row, tab);
+    const text = nodeText(column.format?.(value, row, tab))?.trim();
+    if (!Number.isFinite(value) || text === MISSING) return undefined;
+    const plain =
+      !text ||
+      text === String(value) ||
+      text === numberFormat(context.locale, value);
+    return { value, ...(plain ? {} : { text: text.slice(0, 64) }) };
+  };
 
-  // Comparison tables show "previous", "current" and "change" columns. Counts
-  // are paired so that the server works out the change itself.
+  // Comparison tables show "reference", "current" and "change" columns. The
+  // two values are paired so that the server works out the change itself.
   const reference = table.columns.find((column) => column.key === "reference");
   const current = table.columns.find((column) => column.key === "current");
-  const paired =
-    reference !== undefined &&
-    current !== undefined &&
-    isCount(cellText(current, first));
+  const paired = reference !== undefined && current !== undefined;
   const columns = table.columns
     .filter(
       (column) =>
@@ -116,15 +125,17 @@ export function tableChartInput<
     rows: rows.map((row) => ({
       label: clip(table.getRowLabel(row, tab), table.unnamedLabel),
       values: columns.map((column) => {
-        const value = column.getValue(row, tab);
-        const text = cellText(column, row)?.trim();
+        const cell = readCell(column, row);
+        if (!cell) return { value: 0, text: MISSING };
         const previous =
-          paired && column === current ? reference.getValue(row, tab) : null;
+          paired && column === current ? readCell(reference, row) : undefined;
         return {
-          value: Number.isFinite(value) ? value : 0,
-          ...(text ? { text: text.slice(0, 64) } : {}),
-          ...(previous !== null && Number.isFinite(previous)
-            ? { previous }
+          ...cell,
+          ...(previous
+            ? {
+                previous: previous.value,
+                ...(previous.text ? { previousText: previous.text } : {}),
+              }
             : {}),
         };
       }),
