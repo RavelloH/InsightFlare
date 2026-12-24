@@ -35,7 +35,6 @@ it("does not enable missing or malformed rules, gate by gate", () => {
   };
   const base = {
     siteId: "site",
-    collectToken: "token",
     settings: {
       trackQueryParams: true,
       trackHash: true,

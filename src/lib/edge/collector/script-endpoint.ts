@@ -8,14 +8,8 @@ import { planTrackerBuild } from "@insightflare/sdk-config/settings";
 
 import { matchBlockingRules, parseBlockingRules } from "@/lib/blocking";
 import {
-  COLLECT_TOKEN_TTL_SECONDS,
-  issueCollectToken,
-  requestIp,
-} from "@/lib/edge/auth/collect-token";
-import {
   normalizeSiteSettingsKey,
   readSiteTrackingConfig,
-  readSiteTrackingConfigDirect,
 } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
 import { resolveSessionWindowMinutes } from "@/lib/edge/utils";
@@ -24,6 +18,8 @@ import { allowsPathless404 } from "@/lib/tracker-settings";
 const SCRIPT_RESPONSE_CACHE_NAME = "insightflare-script-cache";
 const SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 10 * 60;
 const MAX_SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 24 * 60 * 60;
+// Browsers cannot be purged, so this bounds how long a settings change waits.
+const MAX_SCRIPT_BROWSER_CACHE_TTL_SECONDS = 5 * 60;
 function isEUCountry(request: Request): boolean {
   const cf = (request as Request & { cf?: { isEUCountry?: boolean } }).cf;
   return Boolean(cf?.isEUCountry);
@@ -101,18 +97,19 @@ function resolveScriptCacheTtlSeconds(env: Env): number {
   }
   return Math.max(
     1,
-    Math.min(
-      MAX_SCRIPT_RESPONSE_CACHE_TTL_SECONDS,
-      COLLECT_TOKEN_TTL_SECONDS,
-      Math.floor(raw),
-    ),
+    Math.min(MAX_SCRIPT_RESPONSE_CACHE_TTL_SECONDS, Math.floor(raw)),
   );
 }
-function withPrivateNoStore(response: Response): Response {
-  // The IP-scoped Worker cache may reuse this response, but clients and shared
-  // CDN caches must not store the token-bearing script.
+function withBrowserCache(
+  response: Response,
+  trackingStrength: "strong" | "smart" | "weak",
+  ttlSeconds: number,
+): Response {
+  // A smart script differs by visitor country, which a shared cache cannot see.
+  const scope = trackingStrength === "smart" ? "private" : "public";
+  const maxAge = Math.min(ttlSeconds, MAX_SCRIPT_BROWSER_CACHE_TTL_SECONDS);
   const headers = new Headers(response.headers);
-  headers.set("cache-control", "private, no-store");
+  headers.set("cache-control", `${scope}, max-age=${maxAge}`);
 
   return new Response(response.body, {
     status: response.status,
@@ -136,12 +133,9 @@ export async function handleTrackerScriptRequest(
     return responseBadRequest("Missing siteId");
   }
 
-  const refresh = incomingUrl.searchParams.get("if_refresh") === "1";
   let settings;
   try {
-    settings = await (
-      refresh ? readSiteTrackingConfigDirect : readSiteTrackingConfig
-    )(env, siteId);
+    settings = await readSiteTrackingConfig(env, siteId);
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "site_settings_unavailable";
@@ -155,7 +149,6 @@ export async function handleTrackerScriptRequest(
   const euMode = determineEuMode(settings.trackingStrength, requestEuMode);
   const sessionWindowMinutes = resolveSessionWindowMinutes(env);
   const ttlSeconds = resolveScriptCacheTtlSeconds(env);
-  const clientIp = requestIp(request);
   const trackerFeatures = activePlugins(settings.plugins);
   const fingerprint = [
     `sdk-v7-${TRACKER_BUILD}`,
@@ -178,35 +171,19 @@ export async function handleTrackerScriptRequest(
     siteId,
     euMode,
     // A long rule list must not outgrow the URL length of a cache key.
-    await sha256Hex(fingerprint + "|" + clientIp),
+    await sha256Hex(fingerprint),
   );
-  const scriptCache = refresh
-    ? null
-    : await openEdgeCache(SCRIPT_RESPONSE_CACHE_NAME);
+  const scriptCache = await openEdgeCache(SCRIPT_RESPONSE_CACHE_NAME);
   if (scriptCache) {
     const cached = await scriptCache.match(cacheKey);
     if (cached) {
-      return withPrivateNoStore(cached);
+      return withBrowserCache(cached, settings.trackingStrength, ttlSeconds);
     }
   }
 
   const sessionWindowMs =
     Math.max(1, Math.floor(sessionWindowMinutes)) * 60 * 1000;
-  let collectToken = "";
-  try {
-    collectToken = await issueCollectToken({
-      env,
-      siteId,
-      ip: clientIp,
-    });
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "collect_token_unavailable";
-    return responseInternalServerError(message);
-  }
-
   let script: string;
-  let policy: string;
   const notFound = trackerFeatures.notFound;
   let allowed404Paths: string[] | undefined;
   const rule = parseBlockingRules(settings);
@@ -254,7 +231,6 @@ export async function handleTrackerScriptRequest(
   }
   const plan = planTrackerBuild({
     siteId,
-    collectToken,
     settings,
     features: trackerFeatures,
     euMode,
@@ -265,13 +241,7 @@ export async function handleTrackerScriptRequest(
     allowPathlessDownloads: !!trackerFeatures.fileDownloads && pathless404,
   });
   try {
-    policy = (
-      await sha256Hex(JSON.stringify([siteId, euMode, fingerprint]))
-    ).slice(0, 16);
-    script = assembleTracker(TRACKER_FRAGMENTS, plan.features, {
-      ...plan.config,
-      policy,
-    });
+    script = assembleTracker(TRACKER_FRAGMENTS, plan.features, plan.config);
   } catch {
     return responseInternalServerError("tracker_assembly_failed");
   }
@@ -284,14 +254,6 @@ export async function handleTrackerScriptRequest(
       "cache-control": `public, max-age=${ttlSeconds}, s-maxage=${ttlSeconds}`,
       "access-control-allow-origin": "*",
       "x-insightflare-sdk": sdkHeader,
-      ...(refresh
-        ? {
-            "access-control-expose-headers":
-              "X-InsightFlare-Collect-Token, X-InsightFlare-Tracker-Policy",
-            "x-insightflare-collect-token": collectToken,
-            "x-insightflare-tracker-policy": policy,
-          }
-        : {}),
     },
   });
 
@@ -299,5 +261,5 @@ export async function handleTrackerScriptRequest(
     await scriptCache.put(cacheKey, response.clone());
   }
 
-  return withPrivateNoStore(response);
+  return withBrowserCache(response, settings.trackingStrength, ttlSeconds);
 }

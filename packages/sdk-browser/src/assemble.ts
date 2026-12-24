@@ -72,7 +72,6 @@ export function assembleTracker(
 ): string {
   if (
     typeof config.site !== "string" ||
-    typeof config.token !== "string" ||
     !Number.isFinite(config.window) ||
     config.window <= 0
   ) {

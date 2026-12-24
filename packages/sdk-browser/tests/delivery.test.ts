@@ -13,128 +13,14 @@ afterEach(() => {
 const names = (records: Array<Record<string, any>>) =>
   records.map((record) => record.name ?? record.kind);
 
-const POLICY = "policy-v7";
-const refreshed = (policy = POLICY) =>
-  new Response("unused script body", {
-    headers: {
-      "X-InsightFlare-Collect-Token": "renewed_token",
-      "X-InsightFlare-Tracker-Policy": policy,
-    },
-  });
-
-describe("Direct and passive renewal", () => {
-  it("uses the injected credential immediately on first grant", async () => {
-    const t = load(["deferred"], {
-      config: { policy: POLICY },
-      options: { mode: "pending" },
-    });
+describe("Direct", () => {
+  it("sends immediately on first grant", async () => {
+    const t = load(["deferred"], { options: { mode: "pending" } });
     t.api().track("pending");
     expect(t.fetch).not.toHaveBeenCalled();
     t.api().setMode("active");
     expect(names(await t.records())).toEqual(["pending"]);
     expect(t.fetch).toHaveBeenCalledTimes(1);
-    expect(t.sent[0].body.collectToken).toBe("token_test");
-  });
-
-  it("coalesces concurrent 401s and retries each captured body once", async () => {
-    const refresh = vi.fn(() => refreshed());
-    const t = load([], {
-      config: { policy: POLICY },
-      status: (attempt) => (attempt < 2 ? 401 : 204),
-      refresh,
-    });
-    t.api().track("original");
-    t.api().track("other");
-    await t.settle();
-    expect(refresh).toHaveBeenCalledTimes(1);
-    expect(refresh).toHaveBeenCalledWith(
-      "https://collector.test/script.js?siteId=site_test&if_refresh=1",
-      expect.objectContaining({ credentials: "omit" }),
-    );
-    expect(t.sent).toHaveLength(4);
-    for (const item of t.sent.slice(0, 2)) {
-      const retry = t.sent
-        .slice(2)
-        .find(
-          (next) => next.body.records[0].name === item.body.records[0].name,
-        );
-      expect(retry?.body.records).toEqual(item.body.records);
-      expect(retry?.body.collectToken).toBe("renewed_token");
-    }
-  });
-
-  it("never retries after an observed policy change or a second 401", async () => {
-    for (const samePolicy of [false, true]) {
-      const refresh = vi.fn(() => refreshed(samePolicy ? POLICY : "changed"));
-      const t = load([], {
-        config: { policy: POLICY },
-        status: () => 401,
-        refresh,
-      });
-      t.api().track("x");
-      await t.settle();
-      await vi.advanceTimersByTimeAsync(120_000);
-      expect(refresh).toHaveBeenCalledTimes(1);
-      expect(t.sent).toHaveLength(samePolicy ? 2 : 1);
-    }
-  });
-
-  it("ignores a late credential after revoke", async () => {
-    let finish!: (response: Response) => void;
-    const t = load([], {
-      config: { policy: POLICY },
-      status: (attempt) => (!attempt ? 401 : 204),
-      refresh: () => new Promise((resolve) => (finish = resolve)),
-    });
-    t.api().track("old");
-    await t.settle();
-    t.api().setMode("disabled");
-    t.api().setMode("active");
-    finish(refreshed());
-    await t.settle();
-    t.api().track("new");
-    expect(names(await t.records())).toEqual(["old", "new"]);
-    expect(t.sent[1].body.collectToken).toBe("token_test");
-  });
-
-  it("does not renew or retry a pending 401 after live disable", async () => {
-    let finish!: (status: number) => void;
-    const options = { mode: "active" };
-    const refresh = vi.fn(() => refreshed());
-    const t = load([], {
-      config: { policy: POLICY },
-      options,
-      status: () => new Promise((resolve) => (finish = resolve)),
-      refresh,
-    });
-    t.api().track("old");
-    options.mode = "disabled";
-    // Don't call another SDK API to synchronize the declarative option.
-    finish(401);
-    await t.settle();
-    expect(refresh).not.toHaveBeenCalled();
-    expect(t.sent).toHaveLength(1);
-  });
-
-  it("does not install a late renewal after live disable", async () => {
-    let finish!: (response: Response) => void;
-    const options = { mode: "active" };
-    const t = load([], {
-      config: { policy: POLICY },
-      options,
-      status: (call) => (call ? 204 : 401),
-      refresh: () => new Promise((resolve) => (finish = resolve)),
-    });
-    t.api().track("old");
-    await t.settle();
-    options.mode = "disabled";
-    finish(refreshed());
-    await t.settle();
-    expect(t.sent).toHaveLength(1);
-    options.mode = "active";
-    t.api().track("new");
-    expect(names(await t.records())).toEqual(["old", "new"]);
-    expect(t.sent[1].body.collectToken).toBe("token_test");
   });
 
   it("does not retry ordinary delivery failures in Direct", async () => {
@@ -282,7 +168,7 @@ describe("delivery queue", () => {
     ]);
   });
 
-  it("does not retry 401 when no fingerprinted refresh contract was installed", async () => {
+  it("does not retry 401", async () => {
     const t = load(["queue"], { status: () => 401 });
     t.api().track("a");
     t.api().flush();
