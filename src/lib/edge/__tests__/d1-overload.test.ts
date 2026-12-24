@@ -93,7 +93,10 @@ describe("D1 overload retry", () => {
   it("shares the waiting time among the reads of an invocation", async () => {
     const read = vi.fn().mockRejectedValue(overload());
     const run = () => {
-      const logger = createInvocationLogger({ source: "worker" });
+      const logger = createInvocationLogger({
+        source: "worker",
+        trigger: "request",
+      });
       return timed(() =>
         runWithInvocationLogger(logger, async () => {
           for (let index = 0; index < 5; index += 1)
