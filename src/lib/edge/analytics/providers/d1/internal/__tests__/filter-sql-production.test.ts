@@ -1601,6 +1601,85 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
     }
   });
 
+  it("reads the first cards and the map of an unfiltered overview in one statement", async () => {
+    const db = sqlitePayloadFixture();
+    const logger = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+    });
+    const collector = registerHotspotCollector(logger);
+    try {
+      // One session changes its browser, and one visit has no valid position.
+      db.exec(
+        "UPDATE visits SET country='US', region='California', city='LA', latitude=34.05221, longitude=-118.2437, browser='Chrome', referrer_host='news.test' WHERE site_pk=1; UPDATE visits SET country='', browser='Firefox', latitude=91 WHERE site_pk=1 AND visit_id='v-docs'; UPDATE visits SET session_id='' WHERE site_pk=1 AND visit_id='v-new'",
+      );
+      const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+      const env = instrumentEnv(
+        {
+          DB: createSqliteD1Database(db, trace),
+          DAILY_SALT_SECRET: "test-secret",
+        } as never,
+        logger,
+      );
+      const read = async (pathname: string) => {
+        const url = new URL(
+          `https://app.test/api/private/${pathname}?siteId=site-a&from=100&to=300&timeZone=UTC&limit=${pathname === "overview-geo-points" ? 5000 : 100}`,
+        );
+        const response = await executePrivateQuery({
+          env,
+          siteId: "site-a",
+          pathname,
+          url,
+          request: new Request(url),
+          dashboardMode: true,
+          batchExecution: { capturedAtMs: 400 },
+        });
+        expect(response.status).toBe(200);
+        const { data, countryCounts } = (await response.json()) as Record<
+          string,
+          unknown
+        >;
+        return { data, countryCounts };
+      };
+      const together = (paths: readonly string[]) =>
+        runWithInvocationLogger(logger, () =>
+          runWithDimensionPageBatch(
+            () => Promise.all(paths.map(read)),
+            "private-dashboard",
+          ),
+        );
+      const paths = [
+        "overview-page-path",
+        "overview-source-domain",
+        "overview-client-browser",
+        "overview-geo-country",
+        "overview-geo-points",
+      ];
+      const separate = await Promise.all(paths.map(read));
+      expect(JSON.stringify(separate)).toContain("news.test");
+      expect(separate[4]!.data).not.toEqual([]);
+      trace.preparedSql.length = 0;
+      expect(await together(paths)).toEqual(separate);
+      expect(trace.preparedSql).toHaveLength(1);
+      expect(collector.snapshot().dimensionBatch).toEqual({
+        merged4: { events: 1, items: 4 },
+      });
+      // Without the country card, the map counts the countries itself.
+      trace.preparedSql.length = 0;
+      const others = [paths[4]!, "overview-client-language", paths[1]!];
+      expect(await together(others)).toEqual(
+        await Promise.all(others.map(read)),
+      );
+      expect(trace.preparedSql).toHaveLength(1 + others.length);
+      // Two cards do not pay for the shared groups.
+      trace.preparedSql.length = 0;
+      expect(await together(paths.slice(0, 3))).toEqual(separate.slice(0, 3));
+      expect(trace.preparedSql).toHaveLength(3);
+    } finally {
+      db.close();
+    }
+  });
+
   it("streams nonempty D1 map points with canonical metadata on cold cache and cache hit", async () => {
     const { db, env } = runFixture();
     const acl = vi.spyOn(siteAccess, "resolvePrivateSite").mockResolvedValue({
@@ -5672,10 +5751,10 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       analyticsFilterRegistry,
     );
     const reads = [
-      () => funnel(6),
+      () => funnel(11),
       () => funnel(2),
       () => funnel(3, filtered),
-      () => funnel(3),
+      () => funnel(6),
     ];
     try {
       const expected = await Promise.all(reads.map((read) => read()));
@@ -5694,8 +5773,8 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       });
       expect(snapshot.funnelSteps).toEqual({
         funnels: 4,
-        steps: 14,
-        maxSteps: 6,
+        steps: 22,
+        maxSteps: 11,
       });
       expect(snapshot.queries).toContainEqual(
         expect.objectContaining({

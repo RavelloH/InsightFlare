@@ -54,14 +54,24 @@ type QueuedPrivateRead = {
 };
 type PrivateReadGroup = {
   conversion: boolean;
+  filtered: boolean;
   items: QueuedPrivateRead[];
   timer?: ReturnType<typeof setTimeout>;
 };
 const privateReadGroups = new Map<string, PrivateReadGroup>();
 const PRIVATE_BATCH_SIZE = 4;
+// Without filters, one statement serves all cards and the map of the overview.
+const UNFILTERED_OVERVIEW_BATCH_SIZE = 5;
 function batchableOverviewPath(path: string): boolean {
   return /^(?:page-query|overview-page-(?:path|title|hostname)|overview-source-channel|overview-client-(?:browser|os-version|device-type|language|screen-size)|overview-geo-(?:country|region|city|continent|timezone|organization))$/.test(
     path,
+  );
+}
+function isUnfilteredOverviewPath(path: string): boolean {
+  return (
+    batchableOverviewPath(path) ||
+    path === "overview-source-domain" ||
+    path === "overview-geo-points"
   );
 }
 function abortError(): Error {
@@ -218,8 +228,10 @@ async function flushPrivateReads(
       if (group.conversion)
         unmergeableConversions.add(conversionIdentity(item.path, item.query));
     });
-  // Overview groups only hold filtered reads, so every group is a scan.
-  const alone = await withScanSlot(send);
+  const alone =
+    group.conversion || group.filtered
+      ? await withScanSlot(send)
+      : await withReportSlot(send);
   for (const item of alone) item.single().then(item.resolve, item.reject);
 }
 function queuePrivateRead<T>(
@@ -232,6 +244,10 @@ function queuePrivateRead<T>(
   const siteId = params?.siteId;
   const conversion =
     endpoint !== "goal-timeseries" && isConversionRead(path, params);
+  const filtered = Object.keys(params ?? {}).some((key) =>
+    key.startsWith("filter["),
+  );
+  const maxLimit = endpoint === "overview-geo-points" ? 5000 : 100;
   if (
     typeof window === "undefined" ||
     (!conversion && !options?.batchOverview) ||
@@ -240,12 +256,13 @@ function queuePrivateRead<T>(
     import.meta.env.VITE_DEMO_MODE === "1" ||
     !params ||
     (conversion
-      ? Object.keys(params).some((key) => key.startsWith("filter["))
-      : !batchableOverviewPath(endpoint) ||
-        !Object.keys(params).some((key) => key.startsWith("filter[")) ||
+      ? filtered
+      : !(filtered
+          ? batchableOverviewPath(endpoint)
+          : isUnfilteredOverviewPath(endpoint)) ||
         !Number.isInteger(Number(params.limit)) ||
         Number(params.limit) < 1 ||
-        Number(params.limit) > 100) ||
+        Number(params.limit) > maxLimit) ||
     params.compare != null ||
     params.cursor ||
     params.search ||
@@ -260,7 +277,7 @@ function queuePrivateRead<T>(
     unmergeableConversions.has(conversionIdentity(endpoint, query))
   )
     return undefined;
-  if (!conversion && params.scope !== "session" && params.scope !== "visitor") {
+  if (filtered && params.scope !== "session" && params.scope !== "visitor") {
     if (
       params.scope != null &&
       params.scope !== "event" &&
@@ -296,7 +313,7 @@ function queuePrivateRead<T>(
   return new Promise<T>((resolve, reject) => {
     let group = privateReadGroups.get(key);
     if (!group) {
-      group = { conversion, items: [] };
+      group = { conversion, filtered, items: [] };
       privateReadGroups.set(key, group);
       const current = group;
       current.timer = setTimeout(() => {
@@ -311,8 +328,11 @@ function queuePrivateRead<T>(
       resolve: (value) => resolve(value as T),
       reject,
     });
-    if (group.items.length === PRIVATE_BATCH_SIZE)
-      void flushPrivateReads(key, group, siteId);
+    const size =
+      conversion || filtered
+        ? PRIVATE_BATCH_SIZE
+        : UNFILTERED_OVERVIEW_BATCH_SIZE;
+    if (group.items.length === size) void flushPrivateReads(key, group, siteId);
   });
 }
 

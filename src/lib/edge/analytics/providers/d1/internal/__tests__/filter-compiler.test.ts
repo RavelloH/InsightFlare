@@ -429,6 +429,48 @@ describe("filter SQL compiler", () => {
     expect(result.bindings).toHaveLength(1);
   });
 
+  it("compares short text lists inline with the result of the JSON form", () => {
+    const leaf = (operator: "contains" | "startsWith", value: string) => ({
+      kind: "condition" as const,
+      target: { kind: "field" as const, field: "page.path" },
+      operator,
+      value,
+    });
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(
+        "CREATE TABLE visit_source(pathname TEXT); INSERT INTO visit_source VALUES ('/docs/a'), (' /Guide'), ('/x/docs'), ('/other'), (''), (NULL)",
+      );
+      for (const operator of ["contains", "startsWith"] as const)
+        for (const negated of [false, true]) {
+          const or = {
+            kind: "or" as const,
+            children: ["/docs", "/guide "].map((value) =>
+              leaf(operator, value),
+            ),
+          };
+          const filter = document(negated ? { kind: "not", child: or } : or);
+          const rows = (inlineTextLists: boolean) => {
+            const { clause, bindings } = compileFilterDocument(filter, {
+              inlineTextLists,
+            });
+            expect(clause.includes("json_each")).toBe(!inlineTextLists);
+            expect(bindings).toHaveLength(inlineTextLists ? 2 : 1);
+            return db
+              .prepare(
+                `SELECT rowid AS id FROM visit_source ${clause} ORDER BY rowid`,
+              )
+              .all(...bindings);
+          };
+          expect(rows(true)).toEqual(rows(false));
+          // A row without the column matches the negated list only.
+          expect(rows(true).some((row) => row.id === 6)).toBe(negated);
+        }
+    } finally {
+      db.close();
+    }
+  });
+
   it("falls back per leaf when an OR group contains non-vector conditions", () => {
     const result = compileFilterDocument(
       document({

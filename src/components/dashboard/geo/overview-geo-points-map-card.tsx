@@ -203,6 +203,7 @@ export const OverviewGeoPointsMapCard = memo(function OverviewGeoPointsMapCard({
         limit: 5000,
         signal,
         resolvedScope,
+        batchOverview: true,
         ...(transport ? { transport } : {}),
       }),
     enabled: typeof window !== "undefined" && queryEnabled,

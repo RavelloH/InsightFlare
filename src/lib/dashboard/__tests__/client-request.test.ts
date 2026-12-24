@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  fetchOverviewGeoDimensionTabPage,
+  fetchOverviewGeoPoints,
+} from "@/lib/dashboard/client/data/geo";
+import {
+  fetchOverviewClientDimensionTab,
+  fetchOverviewPageCardTab,
+  fetchOverviewSourceCardTab,
+} from "@/lib/dashboard/client/data/tabs";
+import {
   createDeferredPrivateReadTransport,
   fetchPrivateJson,
   fetchPrivateJsonMutate,
@@ -404,6 +413,78 @@ describe("batched overview reads", () => {
       "fulfilled",
     ]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the first cards and the map of an unfiltered overview together", async () => {
+    const paths = [
+      "overview-page-path",
+      "overview-source-domain",
+      "overview-client-browser",
+      "overview-geo-country",
+      "overview-geo-points",
+    ];
+    const fetchMock = respond({
+      ok: true,
+      items: paths.map((path) => ({ status: 200, body: path })),
+    });
+    const window = {
+      preset: "custom" as const,
+      from: 1,
+      to: 2,
+      interval: "day" as const,
+      timeZone: "UTC",
+    };
+    const none = { version: 1 as const, root: null };
+    const options = {
+      batchOverview: true,
+      resolvedScope: "event" as const,
+      sort: "views" as const,
+      direction: "desc" as const,
+      limit: 100,
+    };
+    // Only the request matters here, not how the cards read the answer.
+    await Promise.allSettled([
+      fetchOverviewPageCardTab("site-1", window, "path", none, options),
+      fetchOverviewSourceCardTab("site-1", window, "domain", none, options),
+      fetchOverviewClientDimensionTab(
+        "site-1",
+        window,
+        "browser",
+        none,
+        options,
+      ),
+      fetchOverviewGeoDimensionTabPage(
+        "site-1",
+        window,
+        "country",
+        none,
+        options,
+      ),
+      fetchOverviewGeoPoints("site-1", window, none, {
+        batchOverview: true,
+        resolvedScope: "event",
+        limit: 5000,
+      }),
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, init] = fetchMock.mock.calls[0]! as unknown as [
+      string,
+      RequestInit,
+    ];
+    const { items } = JSON.parse(String(init.body)) as {
+      items: { path: string }[];
+    };
+    expect(items.map((item) => item.path)).toEqual(paths);
+    // A filter keeps the map and the source card out of the group.
+    fetchMock.mockClear();
+    expect(
+      await Promise.all(
+        ["overview-geo-points", "overview-source-domain"].map((path) =>
+          read(path, 100),
+        ),
+      ),
+    ).toEqual([{ single: true }, { single: true }]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("fails every caller when the batch is not authorized", async () => {

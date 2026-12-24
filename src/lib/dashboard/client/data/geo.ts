@@ -109,7 +109,11 @@ export function requestOverviewGeoPoints<T>(
         sortBy: options?.comparisonSortBy,
       },
     ),
-    { signal: options?.signal, transport: options?.transport },
+    {
+      signal: options?.signal,
+      batchOverview: options?.batchOverview,
+      transport: options?.transport,
+    },
   );
 }
 export async function fetchOverviewGeoPoints(

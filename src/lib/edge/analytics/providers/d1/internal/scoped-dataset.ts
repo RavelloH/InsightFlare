@@ -681,6 +681,8 @@ export function compileMarkedObservationSource(
     /** Also `visit_id`, `is_visit`, and `is_own`: whether the row matches by
      * itself, and not as an event with the values of its visit. */
     readonly includeVisit?: boolean;
+    /** See `FilterCompilerOptions.inlineTextLists`. */
+    readonly inlineTextLists?: boolean;
   } = {},
 ): { readonly cte: string; readonly bindings: readonly SqlBinding[] } {
   const visitSource = safeSqlIdentifier(
@@ -705,6 +707,7 @@ export function compileMarkedObservationSource(
         eventAlias: alias,
         sessionSource: visitSource,
         sessionAttribution: true,
+        inlineTextLists: options.inlineTextLists,
       },
     );
     // FilterSql.clause is either empty or starts with the compiler's WHERE.
@@ -732,8 +735,13 @@ export function compileMarkedObservationSource(
       : visit
         ? ", started_at, visit_id"
         : ", occurred_at, sequence, event_id";
+    // A funnel reads only rows that match a step, so skip a domain without any.
+    const unused =
+      options.funnel && plans.every((plan) => plan[domain].kind === "none")
+        ? " WHERE 0"
+        : "";
     return `SELECT ${markers.join(", ")}, ${alias}.site_pk, ${timestamp}${own}${alias}.session_id, ${alias}.visitor_id${witness}
-  FROM ${visit ? visitSource : eventSource} ${alias}`;
+  FROM ${visit ? visitSource : eventSource} ${alias}${unused}`;
   };
   const visits = select("visit");
   const events = select("event");
