@@ -177,6 +177,7 @@ const publicComponentSubpaths = Object.keys(uiPackage.exports)
       entry !== "contracts" &&
       entry !== "layer-manager" &&
       entry !== "layer-portal" &&
+      entry !== "ui-labels" &&
       entry !== "use-mobile",
   );
 const productComponentSubpaths = Object.keys(productPackage.exports)

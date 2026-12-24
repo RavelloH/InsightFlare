@@ -1,4 +1,12 @@
 appName: InsightFlare
+uiPrimitives:
+  sidebarTitle: Sidebar
+  sidebarMobileDescription: Displays the mobile sidebar.
+  toggleSidebar: Toggle Sidebar
+  close: Close
+  loading: Loading
+  breadcrumb: breadcrumb
+  more: More
 uiGallery:
   searchLabel: Search UI components
   searchPlaceholder: Search components

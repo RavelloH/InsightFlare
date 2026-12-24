@@ -18,6 +18,7 @@ import {
 } from "./sheet";
 import { Skeleton } from "./skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
+import { useUiLabels } from "./ui-labels";
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
@@ -159,6 +160,7 @@ function Sidebar({
   collapsible?: "offcanvas" | "icon" | "none";
 }) {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
+  const labels = useUiLabels();
 
   if (collapsible === "none") {
     return (
@@ -192,8 +194,10 @@ function Sidebar({
           side={side}
         >
           <SheetHeader className="sr-only">
-            <SheetTitle>Sidebar</SheetTitle>
-            <SheetDescription>Displays the mobile sidebar.</SheetDescription>
+            <SheetTitle>{labels.sidebarTitle}</SheetTitle>
+            <SheetDescription>
+              {labels.sidebarMobileDescription}
+            </SheetDescription>
           </SheetHeader>
           <div className="flex h-full w-full flex-col">{children}</div>
         </SheetContent>
@@ -251,9 +255,12 @@ function Sidebar({
 function SidebarTrigger({
   className,
   onClick,
+  "aria-label": ariaLabel,
   ...props
 }: Omit<React.ComponentProps<typeof Button>, "title">) {
   const { toggleSidebar } = useSidebar();
+  const labels = useUiLabels();
+  const label = ariaLabel ?? labels.toggleSidebar;
 
   return (
     <Tooltip>
@@ -263,6 +270,7 @@ function SidebarTrigger({
           data-slot="sidebar-trigger"
           variant="ghost"
           size="icon-sm"
+          aria-label={ariaLabel}
           className={cn(className)}
           onClick={(event) => {
             onClick?.(event);
@@ -271,25 +279,27 @@ function SidebarTrigger({
           {...props}
         >
           <RiSideBarLine />
-          <span className="sr-only">Toggle Sidebar</span>
+          <span className="sr-only">{label}</span>
         </Button>
       </TooltipTrigger>
-      <TooltipContent>Toggle Sidebar</TooltipContent>
+      <TooltipContent>{label}</TooltipContent>
     </Tooltip>
   );
 }
 
 function SidebarRail({
   className,
+  "aria-label": ariaLabel,
   ...props
 }: Omit<React.ComponentProps<"button">, "title">) {
   const { toggleSidebar } = useSidebar();
+  const labels = useUiLabels();
 
   return (
     <button
       data-sidebar="rail"
       data-slot="sidebar-rail"
-      aria-label="Toggle Sidebar"
+      aria-label={ariaLabel ?? labels.toggleSidebar}
       tabIndex={-1}
       onClick={toggleSidebar}
       className={cn(

@@ -1,4 +1,12 @@
 appName: InsightFlare
+uiPrimitives:
+  sidebarTitle: サイドバー
+  sidebarMobileDescription: モバイル用サイドバーを表示します。
+  toggleSidebar: サイドバーを切り替え
+  close: 閉じる
+  loading: 読み込み中
+  breadcrumb: パンくずリスト
+  more: その他
 uiGallery:
   searchLabel: UI コンポーネントを検索
   searchPlaceholder: コンポーネントを検索
