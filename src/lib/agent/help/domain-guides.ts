@@ -243,6 +243,7 @@ const sharedNotes: Record<string, string[]> = {
   ],
   authorization: [
     "OAuth connection permissions can be edited without reconnecting; explicitly downscoped credentials may remain restricted. Actual access depends on the resource and current role.",
+    "Team API keys are created in team management and also work with the REST API under the same permissions. Over MCP they can only read: creating, editing and deleting resources, event and visitor records, personal dashboards and private saved filters need OAuth. OAuth connections work with MCP only, not with the REST API.",
     "API keys are team-scoped. A user with access to some sites does not automatically have whole-team permissions. Never infer administrator access from accessMode=all.",
   ],
   mutations: [

@@ -128,7 +128,10 @@ export function mcpAuthorizationHints() {
     ),
     journeyScopes: requiredScopes("journey:read"),
     resourceScopes: {
-      "get_resource.site.includeConfig": requiredScopes("site:read"),
+      "discover.project": requiredScopes("site:read"),
+      "get_resource.site": requiredScopes("site:read"),
+      "get_resource.site.data": requiredScopes("analytics:read"),
+      "get_resource.project": requiredScopes("site:read"),
       "get_resource.tracking_settings": requiredScopes("tracking:read"),
       create_site: requiredScopes("site:write"),
       update_site: requiredScopes("site:write"),
@@ -489,7 +492,8 @@ function describeHelp(
             ? {
                 conditionalPrerequisites: {
                   definitions: requiredScopes("analysis:read"),
-                  "site.includeConfig": requiredScopes("site:read"),
+                  site: requiredScopes("site:read"),
+                  project: requiredScopes("site:read"),
                   tracking_settings: requiredScopes("tracking:read"),
                 },
               }

@@ -514,9 +514,10 @@ describe("resource resolution", () => {
         data: { name: "Forbidden" },
       }),
     ).rejects.toThrow("denied");
+    // Reading a site's definition takes site:read, not analysis:read.
     await expect(
       run("get_resource", { subject, type: "site", id: "a1" }),
-    ).rejects.toThrow("denied");
+    ).resolves.toMatchObject({ data: { id: "a1" } });
     await expect(
       run("get_resource", { subject, type: "tracking_settings", id: "a2" }),
     ).rejects.toThrow("invalid_input");

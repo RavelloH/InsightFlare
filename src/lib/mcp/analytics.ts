@@ -85,6 +85,7 @@ import {
 import { describeMcpError, throwMcpAnalyticsError } from "./errors";
 import { describeMcpTool, mcpAuthorizationHints } from "./help";
 import {
+  discoveryScopes,
   type Extra,
   extra,
   requiredScopes,
@@ -1177,6 +1178,8 @@ export function toolsFor(
         });
         if (requestedTeamId && type !== "site" && type !== "project")
           throw Error("invalid_input");
+        if (!discoveryScopes(type).every((s) => principal.scopes.includes(s)))
+          throw Error("denied");
         if (type === "project") {
           if (target || resourceType) throw Error("invalid_input");
           if (

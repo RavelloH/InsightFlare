@@ -80,7 +80,7 @@ describe("MCP site management read scopes", () => {
       ),
     ).toEqual(["analytics:read", "site:read"]);
     expect(resourceOperationScope("get_resource", { type: "site" })).toBe(
-      "analysis:read",
+      "site:read",
     );
     expect(
       resourceOperationScope("get_resource", {

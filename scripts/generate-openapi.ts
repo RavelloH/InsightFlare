@@ -3863,7 +3863,7 @@ function buildSpec(): OpenAPISpec {
     info: {
       title: "InsightFlare API",
       description:
-        "Privacy-focused web analytics API. API v1 endpoints use an API key passed as a Bearer token in the Authorization header. All timestamps in typed API v1 query bodies and response objects are ISO 8601 date-time strings unless the field name explicitly ends with `Ms`. Fields ending with `Ms` represent millisecond values, such as durations or Unix timestamps depending on context. Analytics ranges use [from, to) semantics.",
+        "Privacy-focused web analytics API. API v1 endpoints use a team API key passed as a Bearer token in the Authorization header. The same key can connect MCP clients to the `/mcp` endpoint, where it needs `analytics:read` and can only read; editing through MCP requires OAuth. OAuth tokens are not accepted by API v1. All timestamps in typed API v1 query bodies and response objects are ISO 8601 date-time strings unless the field name explicitly ends with `Ms`. Fields ending with `Ms` represent millisecond values, such as durations or Unix timestamps depending on context. Analytics ranges use [from, to) semantics.",
       version: getAppVersion(),
       contact: {
         name: "InsightFlare",
@@ -3897,7 +3897,7 @@ function buildSpec(): OpenAPISpec {
           type: "http",
           scheme: "bearer",
           description:
-            "API key passed as a Bearer token in the Authorization header.",
+            "Team API key passed as a Bearer token in the Authorization header. Create one under API Keys in team management.",
         },
       },
       parameters: {

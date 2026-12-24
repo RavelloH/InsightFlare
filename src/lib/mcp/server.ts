@@ -27,6 +27,7 @@ import {
 import { boundedMcpCanvasCardReceipt } from "./canvas-card-wire";
 import { describeMcpError } from "./errors";
 import {
+  discoveryScopes,
   type Extra,
   extra,
   requiredScopes,
@@ -162,10 +163,10 @@ export async function mcp(
     if (tool === "query") needed.push(...queryScopes(args));
     if (tool === "query_batch" && Array.isArray(args?.queries))
       for (const q of args.queries) needed.push(...queryScopes(q));
+    if (tool === "discover") needed.push(...discoveryScopes(type));
     if (
-      (tool === "process_filter" &&
-        (args?.filter?.type === "saved" || args?.other?.type === "saved")) ||
-      (tool === "discover" && type === "resource")
+      tool === "process_filter" &&
+      (args?.filter?.type === "saved" || args?.other?.type === "saved")
     )
       needed.push("analysis:read");
     if (Object.hasOwn(extra, tool))
