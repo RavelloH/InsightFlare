@@ -3504,6 +3504,20 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         statistics: { median: { value: "3" }, range: { value: "10" } },
       },
     ]);
+    // A distribution card asks for nothing but its statistic.
+    const alone = await queryAuthorizedVisitExploreFromD1(
+      f.env,
+      teamVisit(pair, {
+        dimensions: [],
+        measures: [],
+        statistics,
+        sort: undefined,
+      }),
+      {},
+    );
+    expect(alone.value.rows).toMatchObject([
+      { statistics: complete.value.rows[0]!.statistics },
+    ]);
 
     f.trace.preparedSql.length = 0;
     for (const [override, path, code] of [
