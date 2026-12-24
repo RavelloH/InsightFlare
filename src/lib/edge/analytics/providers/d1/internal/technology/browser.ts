@@ -69,7 +69,8 @@ export function queryBrowserEngineTrendFromD1(
 }
 
 /** Safari gains features in minor versions, so its major says too little. */
-const VERSION_WITH_SAFARI_MINOR_SQL = `CASE WHEN ${BROWSER.labelExpr} IN ('Safari', 'Mobile Safari') THEN ${browserMinorVersionExpr()} ELSE ${browserMajorVersionExpr()} END`;
+const versionWithSafariMinorSql = () =>
+  `CASE WHEN ${BROWSER.labelExpr} IN ('Safari', 'Mobile Safari') THEN ${browserMinorVersionExpr()} ELSE ${browserMajorVersionExpr()} END`;
 
 /**
  * The major versions of each browser. A limit of 0 lists all of them. With
@@ -85,9 +86,7 @@ export function browserVersionReport(
     build: ({ slot, value }) => {
       const browser = value(BROWSER.labelExpr);
       const version = value(
-        minorVersions
-          ? VERSION_WITH_SAFARI_MINOR_SQL
-          : browserMajorVersionExpr(),
+        minorVersions ? versionWithSafariMinorSql() : browserMajorVersionExpr(),
       );
       return {
         ctes: `
