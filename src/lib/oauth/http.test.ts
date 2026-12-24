@@ -2351,6 +2351,50 @@ for (const method of ["none", "client_secret_post"]) {
             },
           });
           expect(nativeTeamDashboard.version).toBe("2");
+          // A draft is read with the same permissions, and stays a draft.
+          const draft = await callResult("save_resource", {
+            subject: teamDashboardCreate.subject,
+            type: "dashboard",
+            id: teamDashboard.data.id,
+            action: "update",
+            expectedVersion: nativeTeamDashboard.version,
+            data: {
+              cardEdits: [
+                {
+                  action: "add_preset",
+                  preset: "traffic-summary",
+                  answers: { source: { type: "site", siteId: "s" } },
+                },
+              ],
+              previewCard: {
+                cardId: "traffic-summary",
+                timeRange: dashboardWindow,
+              },
+            },
+          });
+          expect(draft).toMatchObject({
+            executed: false,
+            preview: {
+              cardsAdded: ["traffic-summary"],
+              dataExecution: "one_card",
+              cardData: {
+                status: "ok",
+                datasetEncoding: "typed-dataset-refs-v1",
+                queries: [{ status: "ok", datasetId: "summary" }],
+                datasets: [
+                  {
+                    id: "summary",
+                    totals: {
+                      views: {
+                        kind: "value",
+                        value: comparisonOverview.data.current.views,
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          });
           const nativeCardRead = {
             subject: teamDashboardCreate.subject,
             type: "dashboard",

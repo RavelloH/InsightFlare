@@ -148,7 +148,7 @@ const additional: SharedSkill[] = [
       steps: [
         "Discover accessible data sources, existing goals/funnels and observed event names; select metrics that answer the requested question.",
         "Start from dashboard/templates and dashboard/card_presets: create with data.template, then add cards with add_preset. Only for a question no preset answers, read dashboard/canvas_v2, layout, definitions and examples, use allowed fixed definitions or a validated Explore query, address a real output field by datasetId and fieldId; respect the four allowed sizes.",
-        "Arrange the base layout with move and resize edits and consider the 2 and 4-column layouts. Preview every write with dryRun.",
+        "Arrange the base layout with move and resize edits and consider the 2 and 4-column layouts. Preview every write with dryRun, and check new cards with previewCard.",
         "Execute with a unique idempotencyKey, read includeConfig=true with configVersion=2 and compare the config. Read each selected card with get_resource(view=data,cardId,configVersion=2). Inspect actual query/transform status and dataset completeness; report unavailable/partial separately from verified data and browser rendering.",
       ],
     },
