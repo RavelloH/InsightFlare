@@ -1,4 +1,13 @@
-import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
+import {
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { sortLocalTableRows } from "@insightflare/product-ui/tabbed-table";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 
 import {
@@ -7,17 +16,8 @@ import {
   type TabbedDataTableLoader,
   type TabbedDataTableSortState,
 } from "@/components/dashboard/common/tabbed-data-table-card";
-import {
-  CategoryLabel,
-  type CategoryPresentation,
-  presentCategory,
-} from "@/components/dashboard/custom-dashboards/category-labels";
-import {
-  plainPresentation,
-  revenueDimensionLabels,
-  useRevenueValuePresentation,
-} from "@/components/dashboard/site-pages/revenue/revenue-labels";
-import type { AdPlatformId } from "@/lib/analytics/traffic-channel-rules";
+import { CategoryLabel } from "@/components/dashboard/custom-dashboards/category-labels";
+import { plainPresentation } from "@/components/dashboard/site-pages/revenue/revenue-labels";
 import {
   ATTRIBUTION_MODELS,
   type AttributionCredit,
@@ -37,6 +37,11 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import { formatCredit } from "./attribution-metrics";
+import {
+  type Dimensions,
+  dimensionTabs,
+  useValuePresentation,
+} from "./attribution-values";
 import { SectionSelect } from "./section-select";
 
 interface CreditRow extends AttributionRow {
@@ -69,8 +74,6 @@ export interface AttributionTablesProps {
   readonly model: AttributionModel;
 }
 
-type Dimensions = readonly [AttributionDimension, ...AttributionDimension[]];
-
 const SOURCES: Dimensions = ["channel", "referrer", "platform", "landing"];
 const UTM: Dimensions = ["source", "medium", "campaign", "term", "content"];
 const VISITORS: Dimensions = ["country", "device"];
@@ -83,39 +86,6 @@ const COMPARED: Dimensions = [
   "medium",
   "campaign",
 ];
-
-/** Shows a value like the other pages do. "" means that it is empty. */
-function useValuePresentation(
-  dimension: AttributionDimension,
-  locale: Locale,
-  messages: AppMessages,
-): (value: string) => CategoryPresentation {
-  const shared =
-    dimension === "channel" ||
-    dimension === "referrer" ||
-    dimension === "country" ||
-    dimension === "device"
-      ? dimension
-      : null;
-  const present = useRevenueValuePresentation(
-    shared ?? "campaign",
-    locale,
-    messages,
-  );
-  return useCallback(
-    (value: string) => {
-      if (shared) return present(value);
-      if (dimension === "landing")
-        return presentCategory("path", value, locale, messages);
-      if (dimension === "platform")
-        return plainPresentation(
-          messages.attribution.platforms[(value as AdPlatformId) || "none"],
-        );
-      return plainPresentation(value || messages.campaigns.notSet);
-    },
-    [dimension, locale, messages, present, shared],
-  );
-}
 
 type AmountKey = "grossMinor" | "netMinor";
 type Measure = "conversions" | AmountKey;
@@ -163,19 +133,10 @@ function CreditTable<Key extends string>({
   const [dimension, setDimension] = useState<AttributionDimension>(
     dimensions[0],
   );
-  const tabs = useMemo(() => {
-    const names = {
-      ...labels.dimensions,
-      ...revenueDimensionLabels(messages),
-    };
-    const tab = (value: AttributionDimension) => ({
-      value,
-      label: names[value],
-      columnLabel: names[value],
-    });
-    const [first, ...rest] = dimensions;
-    return [tab(first), ...rest.map(tab)] as const;
-  }, [dimensions, labels, messages]);
+  const tabs = useMemo(
+    () => dimensionTabs(dimensions, messages),
+    [dimensions, messages],
+  );
   const presentValue = useValuePresentation(dimension, locale, messages);
   const present = useCallback(
     (row: CreditRow) =>
@@ -190,10 +151,15 @@ function CreditTable<Key extends string>({
           : presentValue(row.value),
     [labels, locale, messages, presentValue],
   );
+  // The model can change while the report is on its way.
+  const latestColumns = useRef(columns);
+  useEffect(() => {
+    latestColumns.current = columns;
+  }, [columns]);
   const loader = useCallback<
     TabbedDataTableLoader<AttributionDimension, CreditRow, Key>
   >(
-    async ({ tab, search }) => {
+    async ({ tab, search, sort }) => {
       const { groups } = await load(tab);
       const group = groups.find((item) => item.currency === currency);
       const total = group?.conversions ?? 0;
@@ -210,15 +176,23 @@ function CreditTable<Key extends string>({
           otherValues: group.other.values,
         });
       const term = search.trim().toLowerCase();
+      const matches = term
+        ? rows.filter(
+            (row) =>
+              // May hold a match, because it adds up values by total only.
+              row.otherValues !== undefined ||
+              present(row).label.toLowerCase().includes(term),
+          )
+        : rows;
       return {
-        items: term
-          ? rows.filter(
-              (row) =>
-                // May hold a match, because it adds up values by total only.
-                row.otherValues !== undefined ||
-                present(row).label.toLowerCase().includes(term),
-            )
-          : rows,
+        // The report has one order for all models and columns.
+        items: sortLocalTableRows(
+          matches,
+          sort,
+          latestColumns.current,
+          tab,
+          (row) => present(row).label,
+        ),
         pagination: { hasMore: false, nextCursor: null },
       };
     },
@@ -392,12 +366,12 @@ export const AttributionTables = memo(function AttributionTables(
     <div className="grid gap-6 xl:grid-cols-2">
       {(
         [
-          [labels.sourcesTitle, SOURCES],
-          [labels.utmTitle, UTM],
-          [labels.visitorsTitle, VISITORS],
+          [labels.sourcesTitle, SOURCES, undefined],
+          [labels.utmTitle, UTM, undefined],
+          [labels.visitorsTitle, VISITORS, labels.visitorsDescription],
         ] as const
-      ).map(([title, dimensions]) => (
-        <Section key={dimensions[0]} title={title}>
+      ).map(([title, dimensions, description]) => (
+        <Section key={dimensions[0]} title={title} description={description}>
           <CreditTable
             {...props}
             dimensions={dimensions}

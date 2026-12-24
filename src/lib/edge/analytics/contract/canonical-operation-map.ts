@@ -1,3 +1,4 @@
+import type { AttributionPathReport } from "@/lib/attribution/paths";
 import type {
   AttributionConversion,
   AttributionCounting,
@@ -549,6 +550,10 @@ export interface CanonicalOperationMap {
   readonly "attribution-report": {
     readonly query: AttributionQuery;
     readonly result: AttributionReport;
+  };
+  readonly "attribution-paths": {
+    readonly query: Omit<AttributionQuery, "interval">;
+    readonly result: AttributionPathReport;
   };
   readonly "event-trend": {
     readonly query: LegacyEventQuery;
