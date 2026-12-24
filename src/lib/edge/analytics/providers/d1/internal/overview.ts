@@ -390,7 +390,7 @@ export async function queryOverviewAggregate(
   window: QueryWindow,
   filters: FilterDocument,
   diagnostics?: D1ReadDiagnostics,
-  options?: { viewsBaselineTailFromMs: number; detailInterval?: Interval },
+  options?: { viewsBaselineTailFromMs?: number; detailInterval?: Interval },
 ): Promise<
   PreferredSourceResult<OverviewAggregateRow> & {
     viewsBaseline?: RealtimeViewsBaseline;
