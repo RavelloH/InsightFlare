@@ -1,6 +1,15 @@
 import { DurableObject } from "cloudflare:workers";
 
+import type { AiUsageDay } from "@/lib/ai/config";
 import { createDatabaseRuntime } from "@/lib/db";
+import {
+  type AiLedgerStub,
+  type AiReservationInput,
+  type AiReservationResult,
+  type AiSettlement,
+  type AiUnit,
+  AiUsageLedger,
+} from "@/lib/edge/ai/ledger";
 import {
   type TrafficVisitSnapshot,
   writeEventAnalyticsPoint,
@@ -115,7 +124,7 @@ import {
   type WebSocketAttachment,
   websocketCloseCode,
 } from "./websocket-support";
-export class IngestDurableObject extends DurableObject {
+export class IngestDurableObject extends DurableObject implements AiLedgerStub {
   private readonly doState: DurableObjectState;
   private readonly doEnv: Env;
   private engineReady: Promise<void> | undefined;
@@ -137,6 +146,7 @@ export class IngestDurableObject extends DurableObject {
     readonly activeNow: number;
   } | null = null;
   private visitCleanupDueAt: number | null | undefined;
+  private aiLedgerStore: AiUsageLedger | undefined;
 
   constructor(state: DurableObjectState, env: Env) {
     super(state, env);
@@ -292,6 +302,26 @@ export class IngestDurableObject extends DurableObject {
     visitId: string,
   ): TrafficVisitSnapshot | null {
     return readTrafficVisitSnapshotFromDatabase(this.sql, siteId, visitId);
+  }
+
+  // The AI ledger is a separate instance that never holds a site. These calls
+  // do not wait for the ingest engine, so they never start it.
+  private get aiLedger(): AiUsageLedger {
+    return (this.aiLedgerStore ??= new AiUsageLedger(this.doState.storage));
+  }
+
+  async reserveAiUsage(
+    input: AiReservationInput,
+  ): Promise<AiReservationResult> {
+    return this.aiLedger.reserve(input);
+  }
+
+  async settleAiUsage(input: AiSettlement): Promise<void> {
+    this.aiLedger.settle(input);
+  }
+
+  async readAiUsage(unit: AiUnit): Promise<AiUsageDay> {
+    return this.aiLedger.today(unit);
   }
 
   async fetch(request: Request): Promise<Response> {

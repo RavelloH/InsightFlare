@@ -21,10 +21,6 @@ invocation_logs = true
 name = "INGEST_DO"
 class_name = "IngestDurableObject"
 
-[[durable_objects.bindings]]
-name = "AI_LEDGER_DO"
-class_name = "AiUsageLedger"
-
 [ai]
 binding = "AI"
 
@@ -39,10 +35,6 @@ new_sqlite_classes = ["DiagnosticsSampler"]
 [[migrations]]
 tag = "v3"
 deleted_classes = ["DiagnosticsSampler"]
-
-[[migrations]]
-tag = "v4"
-new_sqlite_classes = ["AiUsageLedger"]
 
 [[d1_databases]]
 binding = "DB"
@@ -94,10 +86,6 @@ crons = ["*/30 * * * *"]
 name = "INGEST_DO"
 class_name = "IngestDurableObject"
 
-[[env.ravelloh.durable_objects.bindings]]
-name = "AI_LEDGER_DO"
-class_name = "AiUsageLedger"
-
 [env.ravelloh.ai]
 binding = "AI"
 
@@ -112,10 +100,6 @@ new_sqlite_classes = ["DiagnosticsSampler"]
 [[env.ravelloh.migrations]]
 tag = "v3"
 deleted_classes = ["DiagnosticsSampler"]
-
-[[env.ravelloh.migrations]]
-tag = "v4"
-new_sqlite_classes = ["AiUsageLedger"]
 
 [[env.ravelloh.d1_databases]]
 binding = "DB"

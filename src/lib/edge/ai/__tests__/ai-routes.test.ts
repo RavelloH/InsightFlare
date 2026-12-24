@@ -33,7 +33,10 @@ const models = vi.fn();
 const today = vi.fn();
 const env = {
   AI: { models },
-  AI_LEDGER_DO: { idFromName: (name: string) => name, get: () => ({ today }) },
+  INGEST_DO: {
+    idFromName: (name: string) => name,
+    get: () => ({ readAiUsage: today }),
+  },
 } as unknown as Env;
 
 beforeEach(() => {

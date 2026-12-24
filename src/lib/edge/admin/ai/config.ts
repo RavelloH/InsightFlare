@@ -13,11 +13,7 @@ import {
   na,
   parseJson,
 } from "@/lib/edge/admin/response";
-import {
-  aiLedger,
-  hasAiBindings,
-  readAiConfig,
-} from "@/lib/edge/ai/workers-ai";
+import { aiLedger, hasAiBinding, readAiConfig } from "@/lib/edge/ai/workers-ai";
 import { upsertConfig } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
 
@@ -47,12 +43,12 @@ async function publicConfig(
   env: Env,
   config: AiConfig,
 ): Promise<PublicAiConfig> {
-  const bound = hasAiBindings(env);
+  const bound = hasAiBinding(env);
   const [catalogue, usage] = bound
     ? await Promise.all([
         readCatalogue(env.AI),
         aiLedger(env)
-          .today("neurons")
+          .readAiUsage("neurons")
           .catch(() => null),
       ])
     : [null, null];
