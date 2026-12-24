@@ -181,6 +181,10 @@ const REFERRER_DOMAINS = {
     "pinterest.com",
     "weibo.com",
     "zhihu.com",
+    // Links in posts pass through these, so they are the referrer.
+    "t.co",
+    "lnkd.in",
+    "youtu.be",
   ],
 } as const satisfies ChannelRules;
 
