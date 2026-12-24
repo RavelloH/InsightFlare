@@ -5,6 +5,8 @@ import { createConversionBatch } from "@/lib/edge/analytics/providers/d1/interna
 import { registerHotspotCollector } from "@/lib/edge/analytics-engine/hotspot-collector";
 import {
   createInvocationLogger,
+  currentD1Operation,
+  runWithD1Operation,
   runWithInvocationLogger,
 } from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
@@ -230,6 +232,26 @@ describe("conversion batches", () => {
       stepLimit: { events: 1, items: 1 },
       budgetFallback: { events: 1, items: 3 },
     });
+  });
+
+  it("keeps the operation of its reads when another child settles last", async () => {
+    const operations: unknown[] = [];
+    const batch = createConversionBatch<number, string>(async () => {
+      operations.push(currentD1Operation());
+      return ["a", "b"];
+    });
+    const { result } = await logged(() =>
+      batch.run([0, 1, 2], async (id) => {
+        if (id < 2)
+          return runWithD1Operation("goal-summary", () =>
+            batch.read("site", window, { input: id }, async () => "single"),
+          );
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        return "cached";
+      }),
+    );
+    expect(result).toMatchObject({ value: ["a", "b", "cached"] });
+    expect(operations).toEqual(["goal-summary"]);
   });
 
   it("fails the group once when its statement fails", async () => {

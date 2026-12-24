@@ -259,6 +259,44 @@ describe("Goal dashboard components", () => {
     container.remove();
   });
 
+  it("offers to read a failed card again without opening it", async () => {
+    vi.mocked(fetchGoalSummary).mockRejectedValue(new Error("failed"));
+    const onOpen = vi.fn();
+    const { container, root } = renderWithQueryClient(
+      createElement(GoalCard, {
+        goal,
+        siteId: "site-1",
+        locale: "en",
+        labels,
+        messages,
+        window,
+        filters,
+        filterKey: "empty",
+        canManage: false,
+        onOpen,
+        onEdit: vi.fn(),
+        onDelete: vi.fn(),
+      }),
+    );
+    await act(async () => {
+      intersectionCallback?.([
+        { isIntersecting: true } as IntersectionObserverEntry,
+      ]);
+    });
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain(labels.detailLoadError),
+    );
+    const calls = vi.mocked(fetchGoalSummary).mock.calls.length;
+    const retry = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === labels.retry,
+    );
+    await act(async () => retry?.click());
+    expect(fetchGoalSummary).toHaveBeenCalledTimes(calls + 1);
+    expect(onOpen).not.toHaveBeenCalled();
+    act(() => root.unmount());
+    container.remove();
+  });
+
   it("loads card summary near the viewport and never loads timeseries from a card", async () => {
     const onOpen = vi.fn();
     const { container, root } = renderWithQueryClient(

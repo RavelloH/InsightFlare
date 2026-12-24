@@ -398,6 +398,8 @@ describe("AE v2 reader normalization with real coverage and trust boundaries", (
         queryFailure: { events: 1, items: 3 },
         sourceFallback: { events: 1, items: 1 },
         filtered: { events: 2, items: 2 },
+        cancelled: { events: 2, items: 3 },
+        singleton: { events: 1, items: 2 },
         CANARY_goal: { events: 1, items: 1 },
       },
       funnelSteps: { funnels: 2, steps: 10, maxSteps: 7, CANARY: 1 },
@@ -488,6 +490,7 @@ describe("AE v2 reader normalization with real coverage and trust boundaries", (
       merged4: { events: 1, items: 4 },
       queryFailure: { events: 1, items: 3 },
       filtered: { events: 2, items: 2 },
+      cancelled: { events: 2, items: 3 },
     });
     expect(parsed.details?.funnelSteps).toEqual({
       funnels: 2,

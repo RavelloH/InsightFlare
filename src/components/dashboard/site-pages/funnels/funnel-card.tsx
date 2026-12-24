@@ -9,6 +9,7 @@ import {
 import { Skeleton } from "@insightflare/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
 
+import { AnalysisLoadError } from "@/components/dashboard/site-pages/common/analysis-load-error";
 import { fetchFunnelDetail } from "@/lib/dashboard/client/data/index";
 import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
@@ -225,9 +226,14 @@ export function FunnelCard({
         </CardHeader>
         <CardContent>
           {detail.isError ? (
-            <p className="text-sm text-muted-foreground">
-              {labels.detailLoadError}
-            </p>
+            <AnalysisLoadError
+              message={labels.detailLoadError}
+              retryLabel={labels.retry}
+              onRetry={() => {
+                void detail.refetch();
+                if (comparisonDetail.isError) void comparisonDetail.refetch();
+              }}
+            />
           ) : (
             <FunnelVisualization
               locale={locale}

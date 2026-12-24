@@ -8,6 +8,7 @@ import {
 import { Skeleton } from "@insightflare/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
 
+import { AnalysisLoadError } from "@/components/dashboard/site-pages/common/analysis-load-error";
 import { fetchGoalSummary } from "@/lib/dashboard/client/data/index";
 import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { describeFilterExpression } from "@/lib/dashboard/filter-description";
@@ -218,9 +219,15 @@ export function GoalCard({
               {goalFilterSummary(goal, messages)}
             </p>
             {summary.isError ? (
-              <p className="text-sm text-muted-foreground">
-                {labels.detailLoadError}
-              </p>
+              <AnalysisLoadError
+                message={labels.detailLoadError}
+                retryLabel={labels.retry}
+                onRetry={() => {
+                  void summary.refetch();
+                  if (comparisonSummary.isError)
+                    void comparisonSummary.refetch();
+                }}
+              />
             ) : (
               <GoalVisualizationAdapter
                 summary={summary.data?.data.summary}

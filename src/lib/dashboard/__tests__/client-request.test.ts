@@ -433,13 +433,13 @@ describe("batched overview reads", () => {
     ["loses its connection", () => Promise.reject(new TypeError("network"))],
   ])(
     "does not replay reads that may have run when the batch %s",
-    async (_label, answer) => {
+    async (label, answer) => {
       const fetchMock = vi.fn(async (_url: string) => answer());
       globalThis.fetch = fetchMock as unknown as typeof fetch;
       const overview = await pair(18);
       const conversions = await Promise.allSettled([
-        conversion("funnels", "one"),
-        conversion("funnels", "two"),
+        conversion("funnels", "one-" + label),
+        conversion("funnels", "two-" + label),
       ]);
       expect(
         [...overview, ...conversions].map((result) => result.status),
@@ -450,6 +450,33 @@ describe("batched overview reads", () => {
       ]);
     },
   );
+
+  it("reads a definition alone after its batch failed", async () => {
+    const fetchMock = respond({
+      ok: true,
+      items: [
+        { status: 500, body: null },
+        { status: 200, body: { id: "f" } },
+      ],
+    });
+    const both = () =>
+      Promise.allSettled([
+        conversion("goal-summary", "e"),
+        conversion("goal-summary", "f"),
+      ]);
+    expect((await both()).map((result) => result.status)).toEqual([
+      "rejected",
+      "fulfilled",
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect((await both()).map((result) => result.status)).toEqual([
+      "fulfilled",
+      "fulfilled",
+    ]);
+    expect(
+      fetchMock.mock.calls.slice(1).every(([url]) => url.includes("id=")),
+    ).toBe(true);
+  });
 
   it("sends at most two conversion requests at once and drops cancelled ones", async () => {
     const answers: (() => void)[] = [];

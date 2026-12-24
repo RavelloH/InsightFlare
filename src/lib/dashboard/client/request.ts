@@ -95,6 +95,13 @@ async function withConversionSlot<T>(send: () => Promise<T>): Promise<T> {
     else activeConversionRequests--;
   }
 }
+// One merged statement can exceed a limit of D1 that each read alone stays
+// under. After a failure, the next attempt of a definition is made alone.
+const unmergeableConversions = new Set<string>();
+function conversionIdentity(path: string, query: string): string {
+  const params = new URLSearchParams(query);
+  return [path, params.get("siteId"), params.get("id")].join(":");
+}
 // The batch endpoint is missing, or it does not accept these reads, as during
 // a rolling deployment. Both are decided before anything is read.
 const BATCH_REJECTED_STATUSES = new Set([400, 404, 405, 413, 415]);
@@ -103,6 +110,7 @@ const BATCH_REJECTED_STATUSES = new Set([400, 404, 405, 413, 415]);
 async function sendPrivateBatch(
   queued: readonly QueuedPrivateRead[],
   siteId: string,
+  onFailure: (item: QueuedPrivateRead) => void,
 ): Promise<readonly QueuedPrivateRead[]> {
   const items = queued.filter((item) => {
     if (!item.signal?.aborted) return true;
@@ -166,7 +174,8 @@ async function sendPrivateBatch(
       if (item.signal?.aborted) item.reject(abortError());
       else if (result.status! >= 200 && result.status! < 300)
         item.resolve(result.body);
-      else
+      else {
+        onFailure(item);
         item.reject(
           new Error(
             "Request failed (" +
@@ -176,12 +185,18 @@ async function sendPrivateBatch(
               ")",
           ),
         );
+      }
     });
   } catch (error) {
     // The server may already have run these reads. Sending them one by one
     // would run each of them again, so the callers decide about a retry.
-    for (const item of items)
-      item.reject(item.signal?.aborted ? abortError() : error);
+    for (const item of items) {
+      if (item.signal?.aborted) item.reject(abortError());
+      else {
+        onFailure(item);
+        item.reject(error);
+      }
+    }
   } finally {
     for (const item of items)
       item.signal?.removeEventListener("abort", onAbort);
@@ -196,7 +211,11 @@ async function flushPrivateReads(
   if (privateReadGroups.get(key) !== group) return;
   privateReadGroups.delete(key);
   clearTimeout(group.timer);
-  const send = () => sendPrivateBatch(group.items, siteId);
+  const send = () =>
+    sendPrivateBatch(group.items, siteId, (item) => {
+      if (group.conversion)
+        unmergeableConversions.add(conversionIdentity(item.path, item.query));
+    });
   const alone = await (group.conversion ? withConversionSlot(send) : send());
   for (const item of alone) item.single().then(item.resolve, item.reject);
 }
@@ -233,6 +252,11 @@ function queuePrivateRead<T>(
     return undefined;
   const query = toQueryString(params);
   if (query.length > 8192) return undefined;
+  if (
+    conversion &&
+    unmergeableConversions.has(conversionIdentity(endpoint, query))
+  )
+    return undefined;
   if (!conversion && params.scope !== "session" && params.scope !== "visitor") {
     if (
       params.scope != null &&

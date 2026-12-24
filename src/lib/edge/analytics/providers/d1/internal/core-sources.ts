@@ -23,6 +23,7 @@ import {
 import {
   currentD1Operation,
   currentInvocationLogger,
+  runWithD1Operation,
 } from "@/lib/edge/observability/logger";
 import {
   SITE_PK_FROM_SITE_ID_SQL,
@@ -516,6 +517,7 @@ export function createConversionBatch<Input, Output>(
 ) {
   type Pending = {
     input: Input;
+    operation: string | undefined;
     resolve: (value: Output | undefined) => void;
     reject: (error: unknown) => void;
   };
@@ -533,7 +535,12 @@ export function createConversionBatch<Input, Output>(
       return;
     }
     try {
-      const results = await execute(group.map((entry) => entry.input));
+      // The last child to arrive may not have been a read at all.
+      const { operation } = group[0]!;
+      const merged = () => execute(group.map((entry) => entry.input));
+      const results = await (operation
+        ? runWithD1Operation(operation, merged)
+        : merged());
       if (typeof results === "string") {
         collector?.recordConversionBatch(results, size);
         for (const entry of group) entry.resolve(undefined);
@@ -632,7 +639,12 @@ export function createConversionBatch<Input, Output>(
         ]);
         const shared = await new Promise<Output | undefined>(
           (resolve, reject) =>
-            scope.arrive(key, { input: candidate.input, resolve, reject }),
+            scope.arrive(key, {
+              input: candidate.input,
+              operation: currentD1Operation(),
+              resolve,
+              reject,
+            }),
         );
         if (shared) return shared;
       }

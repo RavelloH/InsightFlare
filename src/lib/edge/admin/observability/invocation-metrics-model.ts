@@ -538,10 +538,12 @@ function safeBatchSummary<Outcome extends string>(
             ? 4
             : undefined;
     if (size !== undefined && items !== events * size) continue;
+    if (/(?:Fallback|Failure)$/.test(outcome) && items < events * 2) continue;
+    // A whole group or one read of it can be cancelled.
     if (
-      /(?:Fallback|Failure)$/.test(outcome)
-        ? items < events * 2
-        : size === undefined && items !== events
+      size === undefined &&
+      !/^cancelled$|(?:Fallback|Failure)$/.test(outcome) &&
+      items !== events
     )
       continue;
     output[outcome] = { events, items };
