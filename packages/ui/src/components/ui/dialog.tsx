@@ -97,6 +97,10 @@ function DialogContentFrame({
     event.stopImmediatePropagation();
   };
 
+  const onEscape = React.useRef(onEscapeKeyDownProp);
+  React.useEffect(() => {
+    onEscape.current = onEscapeKeyDownProp;
+  });
   React.useEffect(() => {
     if (!open || !frame || !isTopmost || !onOpenChange) return;
 
@@ -110,9 +114,12 @@ function DialogContentFrame({
         return;
       }
 
+      // The caller may answer Escape itself and keep the dialog open.
+      onEscape.current?.(event);
+      const handled = event.defaultPrevented;
       event.preventDefault();
       event.stopImmediatePropagation();
-      onOpenChange(false);
+      if (!handled) onOpenChange(false);
     };
 
     window.addEventListener("keydown", handleEscape, true);

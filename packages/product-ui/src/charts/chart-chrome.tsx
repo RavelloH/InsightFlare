@@ -504,11 +504,15 @@ export function ChartLegend({
   useIsomorphicLayoutEffect(() => {
     const list = listRef.current;
     if (widths || !list) return;
+    // Under a CSS scale, what is on screen is not the width laid out in.
+    const drawn = list.getBoundingClientRect().width;
+    const ratio = drawn && list.offsetWidth ? list.offsetWidth / drawn : 1;
+    const scale = Math.abs(ratio - 1) > 0.02 ? ratio : 1;
     setMeasured({
       signature,
       widths: Array.from(
         list.querySelectorAll<HTMLElement>("[data-chart-legend-entry]"),
-        (entry) => Math.ceil(entry.getBoundingClientRect().width),
+        (entry) => Math.ceil(entry.getBoundingClientRect().width * scale),
       ),
     });
   }, [widths, signature]);

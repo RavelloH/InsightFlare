@@ -32,6 +32,7 @@ function NewPersonalDashboardPage() {
         id: team.id,
         name: team.name,
       }))}
+      locale={locale}
       messages={messages}
       links={{
         home: appRoot,

@@ -27,6 +27,7 @@ function NewTeamDashboardPage() {
       teams={[
         { id: teamContext.activeTeam.id, name: teamContext.activeTeam.name },
       ]}
+      locale={locale}
       messages={messages}
       links={{
         home: teamBase,

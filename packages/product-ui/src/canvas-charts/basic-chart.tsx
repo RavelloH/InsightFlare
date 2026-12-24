@@ -835,14 +835,14 @@ export function CanvasMetricTileChart({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="px-4">
-        <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
+        <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
           <MetricScalar
             row={row}
             className={bigCube ? "text-3xl" : "text-2xl"}
           />
           {row.delta}
           {rating}
-        </p>
+        </div>
         {/* The field name follows the figure, so the figure sits where the
             preset tiles put theirs. */}
         <HoverHint content={hideLabel ? null : row.label} whenTruncated>

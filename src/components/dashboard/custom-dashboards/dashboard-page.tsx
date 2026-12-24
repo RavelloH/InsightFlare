@@ -65,6 +65,7 @@ import {
   RiLayoutMasonryLine,
   RiMoreLine,
   RiSettings3Line,
+  RiShareForwardLine,
 } from "@remixicon/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -141,6 +142,7 @@ import { navigateWithTransition } from "@/lib/page-transition";
 import { useRouter, useSearchParams } from "@/lib/router";
 import { cn } from "@/lib/utils";
 
+import { AddCardDialog, type AddCardItem } from "./add-card-dialog";
 import { DashboardAutoRefreshControl } from "./auto-refresh-control";
 import {
   activeDashboardRefreshQueries,
@@ -184,7 +186,8 @@ const CanvasEditorDialog = lazy(() =>
 export interface DashboardPageLinks {
   /** Where to go after deleting (workspace or team home). */
   readonly home: string;
-  readonly dashboard: (id: string) => string;
+  /** One of this page's own kind, unless the team, or none, is named. */
+  readonly dashboard: (id: string, teamId?: string | null) => string;
 }
 
 /** Explicit link filters take precedence over saved defaults; unrelated
@@ -230,6 +233,7 @@ function EditableCard({
   messages,
   onChange,
   onEdit,
+  onCopy,
   onDragStart,
   onDrop,
   children,
@@ -241,6 +245,7 @@ function EditableCard({
   readonly messages: AppMessages;
   readonly onChange: (config: DashboardConfigV2) => void;
   readonly onEdit: () => void;
+  readonly onCopy: () => void;
   readonly onDragStart: () => void;
   readonly onDrop: () => void;
   readonly children: React.ReactNode;
@@ -252,7 +257,9 @@ function EditableCard({
   const index = order.indexOf(card.id);
   const [over, setOver] = useState(false);
   const [lifted, setLifted] = useState(false);
-  const editAfterMenu = useRef(false);
+  // A dialog opens once the menu has closed; opened sooner, the menu takes
+  // focus back and closes it.
+  const afterMenu = useRef<(() => void) | null>(null);
   return (
     <div
       className={cn(
@@ -306,17 +313,16 @@ function EditableCard({
                 <DropdownMenuContent
                   align="end"
                   onCloseAutoFocus={(event) => {
-                    // The editor opens once the menu has closed; opened
-                    // sooner, the menu takes focus back and closes it.
-                    if (!editAfterMenu.current) return;
-                    editAfterMenu.current = false;
+                    const next = afterMenu.current;
+                    if (!next) return;
+                    afterMenu.current = null;
                     event.preventDefault();
-                    onEdit();
+                    next();
                   }}
                 >
                   <DropdownMenuItem
                     onSelect={() => {
-                      editAfterMenu.current = true;
+                      afterMenu.current = onEdit;
                     }}
                   >
                     <RiEditLine />
@@ -374,6 +380,14 @@ function EditableCard({
                   >
                     <RiFileCopyLine />
                     {copy.cardActions.duplicate}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      afterMenu.current = onCopy;
+                    }}
+                  >
+                    <RiShareForwardLine />
+                    {copy.cardActions.copyTo}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
@@ -575,6 +589,8 @@ function DashboardBody({
     setLastEditorTarget(editorTarget);
     setEditorSession((session) => session + 1);
   }
+  const [copying, setCopying] = useState<AddCardItem | null>(null);
+  const [copyingOpen, setCopyingOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // A dialog opened while the menu is still closing loses focus to the
   // menu and closes at once; open it only after the menu has closed.
@@ -1253,6 +1269,14 @@ function DashboardBody({
                     onEdit={() =>
                       setEditorTarget({ card, size: placement.size })
                     }
+                    onCopy={() => {
+                      setCopying({
+                        card,
+                        size: placement.size,
+                        name: canvasDefaultTitle(card, messages),
+                      });
+                      setCopyingOpen(true);
+                    }}
                     onDragStart={() => setDragging(card.id)}
                     onDrop={() => {
                       if (!dragging || dragging === card.id) return;
@@ -1328,6 +1352,17 @@ function DashboardBody({
           />
         </Suspense>
       ) : null}
+
+      <AddCardDialog
+        item={copying}
+        open={copyingOpen}
+        onOpenChange={setCopyingOpen}
+        userId={userId}
+        currentId={dashboard.id}
+        catalog={catalog}
+        dashboardHref={dirty ? undefined : links.dashboard}
+        messages={messages}
+      />
 
       <ResponsiveDialog open={expandOpen} onOpenChange={setExpandOpen}>
         <ResponsiveDialogContent

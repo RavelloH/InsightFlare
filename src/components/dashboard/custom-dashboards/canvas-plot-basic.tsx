@@ -1000,16 +1000,27 @@ function groupTableFields(
 
 /** Table widths in rem: the least the first column keeps, then the others. */
 const TABLE_LABEL_REM = 8;
-/** A header's room in Latin characters; a CJK character takes two. */
-const headerUnits = (label: string) =>
+const TABLE_NARROW_LABEL_REM = 4;
+/** A text's room in Latin characters; a CJK character takes two. */
+const textUnits = (label: string) =>
   [...label].reduce((sum, char) => sum + (char.charCodeAt(0) > 255 ? 2 : 1), 0);
 
-/** The narrowest column that shows a header whole, the last one regardless. */
+/** The narrowest column that shows a header and its figures whole, the last
+ * one regardless. */
 const TABLE_COLUMNS = [
-  { units: 6, rem: 5, width: "w-20" },
-  { units: 12, rem: 7, width: "w-28" },
-  { units: Infinity, rem: 11, width: "w-44" },
+  { units: 6, figure: 6, rem: 5, width: "w-20" },
+  { units: 12, figure: 11, rem: 7, width: "w-28" },
+  { units: Infinity, figure: Infinity, rem: 11, width: "w-44" },
 ] as const;
+/** The same for a one-column card, whose two columns sit closer together. */
+const NARROW_TABLE_COLUMNS = [
+  { units: 6, figure: 7, rem: 5, width: "w-20" },
+  { units: 8, figure: 9, rem: 6, width: "w-24" },
+  { units: 12, figure: 11, rem: 7, width: "w-28" },
+  { units: Infinity, figure: Infinity, rem: 11, width: "w-44" },
+] as const;
+const NARROW_TABLE_CLASS =
+  "[&_td:first-child>div]:pr-2 [&_td:last-child>div]:pl-2 [&_th:first-child>div]:pr-2";
 
 /** The header and the first column stay put while the card scrolls, both ways
  * in one viewport. First cells turn opaque only once scrolled sideways. */
@@ -1148,6 +1159,10 @@ export function CanvasDataTable({
   // Each compared measure is followed by its change column.
   const [labelField, ...valueFields] = fields;
   const labelChange = previous.has(labelField.ref.fieldId);
+  // A ranking in a one-column card shortens its labels, which can be read in
+  // full on hover, rather than push the value it ranks by out of view.
+  const closeUp = narrow && valueFields.length === 1 && !previous.size;
+  const widths = closeUp ? NARROW_TABLE_COLUMNS : TABLE_COLUMNS;
   const columns: TabbedDataTableColumn<CanvasTableRow>[] = [
     ...(labelChange ? [{ field: labelField, change: true }] : []),
     ...valueFields.flatMap((field) => [
@@ -1179,15 +1194,37 @@ export function CanvasDataTable({
         },
       };
     const measure = f.column.role === "measure";
+    // The rows first shown say how long this column's figures get.
+    const figure = measure
+      ? dataset.rows
+          .slice(0, TABLE_BATCH)
+          .reduce(
+            (most, row) =>
+              Math.max(
+                most,
+                textUnits(
+                  formatCanvasFieldCell(
+                    canvasFieldValue(f, row),
+                    locale,
+                    f,
+                    model.visual,
+                  ),
+                ),
+              ),
+            0,
+          )
+      : 0;
     return {
       key: f.ref.fieldId,
       label: f.column.label,
       getValue: (row) => (measure ? (measureOf(f, row.row) ?? NaN) : NaN),
       sortable: measure,
       // Focus has the room to show every figure whole.
-      widthClassName: TABLE_COLUMNS.find(
-        ({ units }) =>
-          headerUnits(f.column.label) <= units && (!focus || units > 12),
+      widthClassName: widths.find(
+        (column) =>
+          textUnits(f.column.label) <= column.units &&
+          figure <= column.figure &&
+          (!focus || column.units > 12),
       )!.width,
       align: measure ? "end" : "start",
       className: measure ? "font-mono tabular-nums" : undefined,
@@ -1204,9 +1241,8 @@ export function CanvasDataTable({
   });
   const minWidth = columns.reduce(
     (sum, column) =>
-      sum +
-      TABLE_COLUMNS.find(({ width }) => width === column.widthClassName)!.rem,
-    TABLE_LABEL_REM,
+      sum + widths.find(({ width }) => width === column.widthClassName)!.rem,
+    closeUp ? TABLE_NARROW_LABEL_REM : TABLE_LABEL_REM,
   );
   // Rows keep the order their query gave them until a header is pressed.
   const appliedColumn = sort
@@ -1301,7 +1337,12 @@ export function CanvasDataTable({
           shadeField ? (row) => priorOf(shadeField, row.key)?.value : undefined
         }
         progressReferenceColor={TABLE_REFERENCE}
-        className={cn("min-h-0 flex-1", CARD_TABLE_CLASS, CANVAS_TABLE_CLASS)}
+        className={cn(
+          "min-h-0 flex-1",
+          CARD_TABLE_CLASS,
+          CANVAS_TABLE_CLASS,
+          closeUp && NARROW_TABLE_CLASS,
+        )}
         viewportClassName="min-h-0 flex-1 max-h-none"
         getRowKey={(row) => row.key}
         getRowInteractive={() => filterable !== undefined}
