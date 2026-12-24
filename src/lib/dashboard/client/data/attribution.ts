@@ -1,9 +1,11 @@
 import type { AttributionPathReport } from "@/lib/attribution/paths";
-import type {
-  AttributionCounting,
-  AttributionDimension,
-  AttributionLookback,
-  AttributionReport,
+import {
+  type AttributionCounting,
+  type AttributionDimension,
+  type AttributionLookback,
+  type AttributionMatch,
+  type AttributionReport,
+  formatAttributionMatch,
 } from "@/lib/attribution/report";
 import {
   currencyParams,
@@ -74,8 +76,16 @@ export const fetchAttributionReport = (
   siteId: string,
   window: TimeWindow,
   filters: FilterDocument,
-  /** With `trend`, also the trend and the visitors under the filter. */
-  { trend, ...request }: AttributionRequest & { readonly trend: boolean },
+  {
+    trend,
+    match,
+    ...request
+  }: AttributionRequest & {
+    /** Also the trend and the visitors under the filter. */
+    readonly trend: boolean;
+    /** Only what the models credit to these sessions. */
+    readonly match?: AttributionMatch;
+  },
   signal?: AbortSignal,
 ) =>
   fetchReport<AttributionReport>(
@@ -85,7 +95,10 @@ export const fetchAttributionReport = (
     filters,
     request,
     signal,
-    trend ? { interval: window.interval } : {},
+    {
+      ...(trend ? { interval: window.interval } : {}),
+      ...(match ? { credited: formatAttributionMatch(match) } : {}),
+    },
   );
 
 /** The sessions before the conversions, in order. */

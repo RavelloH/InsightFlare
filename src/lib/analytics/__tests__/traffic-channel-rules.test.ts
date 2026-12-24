@@ -5,8 +5,10 @@ import { describe, expect, it } from "vitest";
 import {
   type AdPlatformId,
   buildAdPlatformSqlExpression,
+  buildReferrerSiteSqlExpression,
   buildTrafficChannelSqlExpression,
   classifyAdPlatform,
+  classifyReferrerSite,
   classifyTrafficChannel,
   type TrafficChannelId,
   type TrafficChannelInput,
@@ -106,6 +108,50 @@ describe("ad platform rules", () => {
           read.get(visit.queryString ?? null, visit.utmMedium ?? null)!
             .platform,
         ).toBe(platform);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+const SITES = [
+  ["", ""],
+  ["bing.com", "bing.com"],
+  ["cn.bing.com", "bing.com"],
+  ["www.google.com.hk", "google.com"],
+  ["google.de", "google.com"],
+  // Sites of their own under the domain of another one.
+  ["gemini.google.com", "gemini.google.com"],
+  ["pay.google.com", "pay.google.com"],
+  ["yiyan.baidu.com", "yiyan.baidu.com"],
+  ["m.baidu.com", "baidu.com"],
+  ["t.co", "x.com"],
+  ["mobile.twitter.com", "x.com"],
+  ["chat.openai.com", "chatgpt.com"],
+  ["l.facebook.com", "facebook.com"],
+  // Only a similar name.
+  ["notbing.com", "notbing.com"],
+  ["bing.com.evil.test", "bing.com.evil.test"],
+  // Other sites may differ by subdomain.
+  ["www.example.com", "example.com"],
+  ["blog.example.com", "blog.example.com"],
+] as const;
+
+describe("referrer sites", () => {
+  it.each(SITES)("shows %j as %j", (host, site) => {
+    expect(classifyReferrerSite(host)).toBe(site);
+  });
+
+  it("gives the same sites in SQL", () => {
+    const sql = buildReferrerSiteSqlExpression("v.");
+    expect(sql.length).toBeLessThan(8_000);
+    const db = new DatabaseSync(":memory:");
+    try {
+      const read = db.prepare(
+        `SELECT ${sql} AS site FROM (SELECT ? AS referrer_host) v`,
+      );
+      for (const [host, site] of SITES) expect(read.get(host)!.site).toBe(site);
+      expect(read.get(null)!.site).toBe("");
     } finally {
       db.close();
     }
