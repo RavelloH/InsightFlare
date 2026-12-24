@@ -629,6 +629,7 @@ export function domainHelp(
         "move and resize change the 6-column base layout, or only the 2 or 4-column one with columns. The first move there gives those columns their own order, and cards added later go to its end; reset_layout with columns returns to following the base.",
         "Send defaults with any of range, filterDsl, scopePreference and comparison to change only those. defaults and cardEdits can be combined with each other and with name, description, icon or visibility, but not with config.",
         "Preview with dryRun and reread on conflict. Above 40 cards the preview shows only the places of the cards you edited. Do not overwrite a saved V2 card with V1.",
+        "To see whether a card has data before saving it, add previewCard {cardId, timeRange} to data in the dry run. preview.cardData then holds that one card read from the draft, in the form dashboard/data describes; the time range defaults to that of the dashboard. It also works when creating, with a template or a config.",
       ];
   }
   if (topic === "filter" && item) {

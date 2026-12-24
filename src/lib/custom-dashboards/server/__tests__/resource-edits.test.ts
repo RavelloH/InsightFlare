@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { AgentValidationError } from "@/lib/agent/validation/issues";
@@ -266,7 +266,10 @@ describe("partial dashboard updates", () => {
   const target = { subject, id: "board" };
   const sites = ["site-a"];
 
-  function open(config: DashboardConfigV2) {
+  function open(
+    config: DashboardConfigV2,
+    more: Partial<DashboardAccess> = {},
+  ) {
     const database = createMigratedDatabase();
     database.exec(
       "INSERT INTO users(id,email,username) VALUES ('owner','o@example.test','owner'),('other','p@example.test','other');" +
@@ -299,6 +302,7 @@ describe("partial dashboard updates", () => {
           accessMode: "all",
           authorizationModel: "dynamic",
           allowWholeTeam: true,
+          ...more,
           resolveTeam: async () => ({ scopes, siteIds: sites }),
         } as DashboardAccess,
         tool,
@@ -465,6 +469,48 @@ describe("partial dashboard updates", () => {
       ).toEqual(["A", "Shop"]);
     } finally {
       sites.splice(1);
+      database.close();
+    }
+  });
+
+  it("reads one card of a draft without saving it", async () => {
+    const executeQuery = vi.fn(async () => {
+      throw new Error("denied");
+    });
+    const { database, update, stored } = open(board(["a"]), { executeQuery });
+    const answers = { source: { type: "site", siteId: "site-a" } };
+    const cardEdits = [
+      { action: "add_preset", preset: "traffic-kpi", answers },
+    ];
+    const previewCard = { cardId: "traffic-kpi" };
+    try {
+      await expect(update({ cardEdits }, "1", true)).resolves.toMatchObject({
+        preview: { dataExecution: "not_run" },
+      });
+      expect(executeQuery).not.toHaveBeenCalled();
+      // A query that fails is part of the answer, not a zero.
+      await expect(
+        update({ cardEdits, previewCard }, "1", true),
+      ).resolves.toMatchObject({
+        executed: false,
+        preview: {
+          dataExecution: "one_card",
+          cardData: { cardId: "traffic-kpi", status: "unavailable" },
+        },
+      });
+      expect(executeQuery).toHaveBeenCalled();
+      await expect(update({ cardEdits, previewCard })).rejects.toThrow(
+        "invalid_input",
+      );
+      await expect(
+        update({ cardEdits, previewCard: { cardId: "gone" } }, "1", true),
+      ).rejects.toMatchObject({
+        issues: [
+          { path: ["data", "previewCard", "cardId"], reason: "unknown-card" },
+        ],
+      });
+      expect(order(stored())).toEqual(["a"]);
+    } finally {
       database.close();
     }
   });

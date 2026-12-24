@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { AgentValidationError } from "@/lib/agent/validation/issues";
+import { AnalyticsTimeRangeInputDtoSchema } from "@/lib/api-v1/contract/dto/analytics";
 import {
   DASHBOARD_CONFIG_VERSION,
   type DashboardConfig,
@@ -118,6 +119,13 @@ const projection =
 /** Up to here a preview lists the place of every card. */
 const FULL_PREVIEW_CARDS = 40;
 
+const previewCardInput = z
+  .strictObject({
+    cardId: z.string().min(1).max(64),
+    timeRange: AnalyticsTimeRangeInputDtoSchema.optional(),
+  })
+  .describe("With dryRun only: also read this card's data before saving.");
+
 function omitDerivedField(schema: z.ZodType, field: string) {
   const result = canvasWriteSchema(schema);
   if (result.properties && typeof result.properties === "object")
@@ -130,6 +138,7 @@ function omitDerivedField(schema: z.ZodType, field: string) {
 }
 export function dashboardWriteSchemas() {
   const create = omitDerivedField(createCanvasDashboardInputSchema, "teamId");
+  const previewCard = canvasWriteSchema(previewCardInput);
   return {
     create: {
       ...create,
@@ -146,6 +155,16 @@ export function dashboardWriteSchemas() {
     ),
     cardEdits: canvasWriteSchema(cardEdits),
     defaults: canvasWriteSchema(defaultsEdit),
+    previewCard: {
+      ...previewCard,
+      properties: {
+        ...previewCard.properties,
+        timeRange: {
+          type: "object",
+          description: "In the form get_resource takes.",
+        },
+      },
+    },
   };
 }
 
@@ -517,11 +536,76 @@ export async function runDashboardResource(
     });
     return new Map(results.map((site) => [site.id, site.name]));
   }
+  /** One card's data under the caller's own permissions and the budget of a
+   * single card, whether it is saved or still a draft. */
+  function readCard(
+    config: DashboardConfigV2,
+    card: DashboardConfigV2["cards"][number],
+    executeQuery: DashboardQuery,
+    timeRange = input.timeRange,
+  ) {
+    return readCanvasCardData(config, card, {
+      nowMs: access.capturedAtMs ?? Date.now(),
+      timeRange,
+      signal: access.signal,
+      authorize: async (intent) => {
+        const source: DataSource =
+          intent.kind === "explore"
+            ? { type: "site", siteId: intent.siteId }
+            : intent.input.subject.type === "site"
+              ? { type: "site", siteId: intent.input.subject.id }
+              : { type: "team", teamId: intent.input.subject.id };
+        return (await checkSourceSet([source]))
+          ? [
+              actor ?? null,
+              access.grantId ?? null,
+              teamId,
+              "dashboard-resource",
+              source,
+            ]
+          : null;
+      },
+      // The online trend is the dashboard page's own extra; the public query
+      // contract rejects it.
+      executeFixed: (request) => {
+        const { includeOnlineTrend, ...params } = (request.params ??
+          {}) as Record<string, unknown>;
+        return executeQuery(
+          includeOnlineTrend === undefined ? request : { ...request, params },
+        );
+      },
+      executeExplore: access.executeCanvasExplore,
+    });
+  }
+  /** Reads a card of the config a dry run would save. */
+  async function readDraftCard(
+    config: DashboardConfig | DashboardConfigV2,
+    raw: unknown,
+  ) {
+    if (raw === undefined) return { dataExecution: "not_run" as const };
+    if (!input.dryRun || !access.executeQuery) throw Error("invalid_input");
+    const { cardId, timeRange } = previewCardInput.parse(raw);
+    const draft = isDashboardConfigV2(config)
+      ? config
+      : migrateDashboardConfigV1(config);
+    const card = draft.cards.find((item) => item.id === cardId);
+    if (!card)
+      throw new AgentValidationError(
+        [{ path: ["data", "previewCard", "cardId"], reason: "unknown-card" }],
+        { topic: "dashboard", item: "editing" },
+      );
+    return {
+      dataExecution: "one_card" as const,
+      cardData: await readCard(draft, card, access.executeQuery, timeRange),
+    };
+  }
   if (operation === "save_resource" && input.action === "create") {
     if (input.id || input.expectedVersion) throw Error("invalid_input");
     const body = z.record(z.string(), z.unknown()).parse(input.data);
     if (Object.hasOwn(body, "teamId")) throw Error("invalid_input");
-    const { template: rawTemplate, ...given } = body;
+    const { template: rawTemplate, previewCard, ...given } = body;
+    if (previewCard !== undefined && !input.dryRun)
+      throw Error("invalid_input");
     if (rawTemplate !== undefined && given.config !== undefined)
       throw Error("invalid_input");
     const template =
@@ -545,7 +629,7 @@ export async function runDashboardResource(
           cardCount: data.config.cards.length,
           layouts: layoutPreview(data.config),
           configuration: "validated",
-          dataExecution: "not_run",
+          ...(await readDraftCard(data.config, previewCard)),
           versionReserved: false,
         },
       };
@@ -633,38 +717,7 @@ export async function runDashboardResource(
         throw Error("invalid_input");
       const card = config.cards.find((card) => card.id === input.cardId);
       if (!card) throw Error("unavailable");
-      const data = await readCanvasCardData(config, card, {
-        nowMs: access.capturedAtMs ?? Date.now(),
-        timeRange: input.timeRange,
-        signal: access.signal,
-        authorize: async (intent) => {
-          const source: DataSource =
-            intent.kind === "explore"
-              ? { type: "site", siteId: intent.siteId }
-              : intent.input.subject.type === "site"
-                ? { type: "site", siteId: intent.input.subject.id }
-                : { type: "team", teamId: intent.input.subject.id };
-          return (await checkSourceSet([source]))
-            ? [
-                actor ?? null,
-                access.grantId ?? null,
-                teamId,
-                "dashboard-resource",
-                source,
-              ]
-            : null;
-        },
-        // The online trend is the dashboard page's own extra; the public query
-        // contract rejects it.
-        executeFixed: (request) => {
-          const { includeOnlineTrend, ...params } = (request.params ??
-            {}) as Record<string, unknown>;
-          return executeQuery(
-            includeOnlineTrend === undefined ? request : { ...request, params },
-          );
-        },
-        executeExplore: access.executeCanvasExplore,
-      });
+      const data = await readCard(config, card, executeQuery);
       return {
         data,
         version: revisionVersion(row.revision),
@@ -706,7 +759,13 @@ export async function runDashboardResource(
   const config = normalized.config;
   const body = z.record(z.string(), z.unknown()).parse(input.data);
   if (Object.hasOwn(body, "expectedRevision")) throw Error("invalid_input");
-  const { cardEdits: rawEdits, defaults: rawDefaults, ...metadata } = body;
+  const {
+    cardEdits: rawEdits,
+    defaults: rawDefaults,
+    previewCard,
+    ...metadata
+  } = body;
+  if (previewCard !== undefined && !input.dryRun) throw Error("invalid_input");
   const partial = rawEdits !== undefined || rawDefaults !== undefined;
   if (partial && metadata.config !== undefined) throw Error("invalid_input");
   const edits =
@@ -782,7 +841,7 @@ export async function runDashboardResource(
         cardsRemoved: [...oldCards.keys()].filter((id) => !nextCards.has(id)),
         cardsChanged,
         configuration: "validated",
-        dataExecution: "not_run",
+        ...(await readDraftCard(next, previewCard)),
         versionReserved: false,
       },
     };
