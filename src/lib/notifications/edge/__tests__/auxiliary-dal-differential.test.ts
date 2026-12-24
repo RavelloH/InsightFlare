@@ -91,7 +91,9 @@ describe("notification auxiliary reads Typed DAL differential checks", () => {
   it("matches legacy site metadata reads and missing-row behavior", async () => {
     const { database, env, trace } = createFixture();
     const legacy = database
-      .prepare("SELECT name, domain FROM sites WHERE id = ? LIMIT 1")
+      .prepare(
+        "SELECT name, domain, team_id AS teamId FROM sites WHERE id = ? LIMIT 1",
+      )
       .get("site-1");
 
     await expect(loadSiteInfo(env, "site-1")).resolves.toEqual(legacy);

@@ -1581,6 +1581,7 @@ funnels:
   sessions: Sessions
   visitors: Visitors
   conversion: Conversion
+  pathsAfterStep: "Paths after this"
   stepConversion: Step conversion rate
   dropOff: Drop-off
   updated: Updated
@@ -1745,6 +1746,13 @@ sessionPaths:
   moreSteps: "More steps"
   noOtherStep: "No other step"
   empty: "No session matches this start and end in the selected period."
+  viewSessions: "View sessions"
+  setAsStart: "Set as start"
+  setAsEnd: "Set as end"
+  nodeSessions: "{count} sessions"
+  saveAsFunnel: "Save as funnel"
+  funnelNotice: "A funnel allows other steps in between, while the steps of a path follow each other directly. So the numbers of the funnel can be higher."
+  funnelMergedNotice: "Funnels cannot merge IDs in addresses. Steps with :id match the start and end of the address instead, which can include other pages. You can change this in the filter."
   nodes:
     pages: "Pages"
     events: "Events"

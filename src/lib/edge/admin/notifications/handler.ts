@@ -1,7 +1,10 @@
 import {
   canManageSite,
   canManageTeam,
+  canReadSite,
   canReadTeam,
+  isTeamMemberOrOwner,
+  siteTeam,
 } from "@/lib/edge/admin/access";
 import { type Actor, requireActor } from "@/lib/edge/admin/auth";
 import {
@@ -78,8 +81,14 @@ async function getManageableRule(env: Env, actor: Actor, ruleId: string) {
   if (!(await canManageTeam(env, actor, rule.teamId))) {
     throw new Error("Forbidden");
   }
-  if (rule.siteId && !(await canManageSite(env, actor, rule.siteId))) {
-    throw new Error("Forbidden");
+  if (rule.siteId) {
+    const ownerTeamId = await siteTeam(env, rule.siteId);
+    if (ownerTeamId !== rule.teamId) {
+      throw new Error("Forbidden");
+    }
+    if (!(await canManageSite(env, actor, rule.siteId))) {
+      throw new Error("Forbidden");
+    }
   }
   return rule;
 }
@@ -400,17 +409,34 @@ export async function handleNotificationTestAdmin(
   if (!(await canReadTeam(env, actor, teamId))) {
     return forb("Forbidden", undefined, req);
   }
+  const targetingOtherUser = requestedUserId !== actor.user.id;
   // Team readers may send a harmless test to themselves; sending to another
   // user requires team management permission.
-  if (
-    requestedUserId !== actor.user.id &&
-    !(await canManageTeam(env, actor, teamId))
-  ) {
+  if (targetingOtherUser && !(await canManageTeam(env, actor, teamId))) {
     return forb(
       "Only team managers can send test notifications to other users",
       undefined,
       req,
     );
+  }
+  if (
+    targetingOtherUser &&
+    !(await isTeamMemberOrOwner(env, teamId, requestedUserId))
+  ) {
+    return forb("Forbidden", undefined, req);
+  }
+  if (siteId) {
+    const ownerTeamId = await siteTeam(env, siteId);
+    if (ownerTeamId !== teamId) {
+      return forb("Forbidden", undefined, req);
+    }
+    if (
+      targetingOtherUser
+        ? !(await canManageSite(env, actor, siteId))
+        : !(await canReadSite(env, actor, siteId))
+    ) {
+      return forb("Forbidden", undefined, req);
+    }
   }
 
   const payload: {

@@ -14,7 +14,10 @@ import {
 const requireActor = vi.hoisted(() => vi.fn());
 const canManageTeam = vi.hoisted(() => vi.fn());
 const canManageSite = vi.hoisted(() => vi.fn());
+const canReadSite = vi.hoisted(() => vi.fn());
 const canReadTeam = vi.hoisted(() => vi.fn());
+const isTeamMemberOrOwner = vi.hoisted(() => vi.fn());
+const siteTeam = vi.hoisted(() => vi.fn());
 const createNotificationRule = vi.hoisted(() => vi.fn());
 const deleteNotificationRule = vi.hoisted(() => vi.fn());
 const listNotificationRules = vi.hoisted(() => vi.fn());
@@ -38,7 +41,10 @@ vi.mock("@/lib/edge/admin/auth", () => ({
 vi.mock("@/lib/edge/admin/access", () => ({
   canManageSite,
   canManageTeam,
+  canReadSite,
   canReadTeam,
+  isTeamMemberOrOwner,
+  siteTeam,
 }));
 vi.mock("@/lib/notifications/edge/rule-store", () => ({
   createNotificationRule,
@@ -114,6 +120,10 @@ describe("admin notification handlers", () => {
       user: { id: "user-1" },
       isAdmin: false,
     });
+    siteTeam.mockResolvedValue("team-1");
+    canReadSite.mockResolvedValue(true);
+    canManageSite.mockResolvedValue(true);
+    isTeamMemberOrOwner.mockResolvedValue(true);
     updateNotificationRule.mockResolvedValue(rule());
     createNotificationRule.mockResolvedValue(rule());
     deleteNotificationRule.mockResolvedValue(true);
@@ -533,7 +543,7 @@ describe("admin notification handlers", () => {
     ]);
   });
 
-  it("maps unmanaged rule sites to forbidden responses", async () => {
+  it("maps unmanaged rule sites and cross-team rule sites to forbidden responses", async () => {
     getNotificationRule.mockResolvedValue(rule());
     canManageTeam.mockResolvedValue(true);
     canManageSite.mockResolvedValue(false);
@@ -545,7 +555,17 @@ describe("admin notification handlers", () => {
       {} as never,
     );
 
+    canManageSite.mockResolvedValue(true);
+    siteTeam.mockResolvedValueOnce("team-other");
+    const crossTeamSitePreview = await handleNotificationRulePreviewAdmin(
+      request("/api/private/admin/notification-rules/preview", {
+        ruleId: "rule-1",
+      }),
+      {} as never,
+    );
+
     expect(preview.status).toBe(403);
+    expect(crossTeamSitePreview.status).toBe(403);
     expect(createNotificationRulePreview).not.toHaveBeenCalled();
   });
 
@@ -919,6 +939,35 @@ describe("admin notification handlers", () => {
         userId: "user-2",
       }),
     );
+
+    isTeamMemberOrOwner.mockResolvedValueOnce(false);
+    const outOfTeamUser = await handleNotificationTestAdmin(
+      request("/api/private/admin/notification-test", {
+        teamId: "team-1",
+        userId: "user-outside",
+      }),
+      {} as never,
+    );
+    siteTeam.mockResolvedValueOnce("team-other");
+    const crossTeamSite = await handleNotificationTestAdmin(
+      request("/api/private/admin/notification-test", {
+        teamId: "team-1",
+        siteId: "site-other",
+      }),
+      {} as never,
+    );
+    canReadSite.mockResolvedValueOnce(false);
+    const unreadableSite = await handleNotificationTestAdmin(
+      request("/api/private/admin/notification-test", {
+        teamId: "team-1",
+        siteId: "site-1",
+      }),
+      {} as never,
+    );
+
+    expect(outOfTeamUser.status).toBe(403);
+    expect(crossTeamSite.status).toBe(403);
+    expect(unreadableSite.status).toBe(403);
   });
 
   it("validates manual test notification permissions and partial outcomes", async () => {

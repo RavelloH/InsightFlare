@@ -9,16 +9,35 @@ import { createPathDiagram } from "@/components/dashboard/site-pages/paths/path-
 import { createPathMetricItems } from "@/components/dashboard/site-pages/paths/path-metrics";
 import { PathsClientPage } from "@/components/dashboard/site-pages/paths/paths-client-page";
 import { TimeZoneProvider } from "@/components/time-zone-provider";
+import { createFunnel } from "@/lib/dashboard/client/data/funnels";
+import { fetchSessions } from "@/lib/dashboard/client/data/index";
 import { fetchSessionPaths } from "@/lib/dashboard/client/data/session-paths";
 import {
   fetchEventTypesTab,
   fetchOverviewPageCardTab,
 } from "@/lib/dashboard/client/data/tabs";
+import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
 import { getMessages } from "@/lib/i18n/messages";
+import {
+  funnelStepAnchor,
+  pathNodeFilterDsl,
+  pathsAfterFunnelStep,
+} from "@/lib/session-paths/funnel";
 import { MORE_STEPS, type SessionPathReport } from "@/lib/session-paths/report";
 
 vi.mock("@/lib/dashboard/client/data/session-paths", () => ({
   fetchSessionPaths: vi.fn(),
+}));
+vi.mock("@/lib/dashboard/client/data/funnels", () => ({
+  createFunnel: vi.fn(),
+}));
+vi.mock("@/lib/dashboard/client/data/index", async (original) => ({
+  ...(await original<object>()),
+  fetchSessions: vi.fn(() => new Promise(() => {})),
+}));
+vi.mock("@/lib/router", async (original) => ({
+  ...(await original<object>()),
+  useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock("@/lib/dashboard/client/data/tabs", async (original) => ({
   ...(await original<object>()),
@@ -62,7 +81,7 @@ const REPORT: SessionPathReport = {
 let container: HTMLDivElement;
 let root: Root;
 
-async function render() {
+async function render(canManage = false) {
   await act(async () => {
     root.render(
       <QueryClientProvider
@@ -78,6 +97,7 @@ async function render() {
                 messages={messages}
                 siteId="site-1"
                 pathname="/en/app/team/site/paths"
+                canManage={canManage}
               />
             </TimeZoneProvider>
           </TooltipProvider>
@@ -254,6 +274,103 @@ describe("paths page", () => {
     expect(chart.textContent).toContain(labels.noOtherStep);
   });
 
+  const node = (name: string) =>
+    container.querySelector<SVGElement>(
+      `g[role=button][aria-label^="${name}"]`,
+    );
+  const menuItem = (text: string) =>
+    Array.from(document.querySelectorAll<HTMLElement>("[role=menuitem]")).find(
+      (item) => item.textContent?.includes(text),
+    );
+  const open = (name: string) =>
+    act(async () => {
+      node(name)!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+  it("lists the sessions of a step", async () => {
+    await render();
+    await shows("50%");
+    // Several pages in one cannot be chosen.
+    expect(node(labels.otherNodes)).toBeNull();
+    await open("/pricing");
+    await shows("Step 2 · 5 sessions");
+    expect(menuItem(labels.setAsStart)).toBeDefined();
+    await act(async () => menuItem(labels.viewSessions)!.click());
+    await vi.waitFor(() => expect(fetchSessions).toHaveBeenCalled());
+    expect(vi.mocked(fetchSessions).mock.lastCall![3]).toMatchObject({
+      analysisContext: {
+        type: "path",
+        options: lastRequest(),
+        position: { step: 2, node: "page:/pricing" },
+      },
+    });
+  });
+
+  it("starts with a step, and offers no start where paths are over", async () => {
+    await render();
+    await shows("50%");
+    await open(labels.forward.end);
+    await shows("Step 2 · 3 sessions");
+    expect(menuItem(labels.viewSessions)).toBeDefined();
+    expect(menuItem(labels.setAsStart)).toBeUndefined();
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    await act(async () => {
+      node("/pricing")!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+    await shows("Step 2 · 5 sessions");
+    await act(async () => menuItem(labels.setAsStart)!.click());
+    await vi.waitFor(() => expect(lastRequest().start).toBe("page:/pricing"));
+  });
+
+  it("saves a path as a funnel", async () => {
+    vi.mocked(createFunnel).mockResolvedValue({
+      ok: true,
+      data: { funnel: { id: "f1" } },
+    } as never);
+    await render(true);
+    await shows("2 other paths");
+    const save = container.querySelectorAll<HTMLButtonElement>(
+      `[aria-label^="${labels.saveAsFunnel}"]`,
+    );
+    // A single page and the sum of the rest are no funnels.
+    expect(save).toHaveLength(1);
+    await act(async () => save[0]!.click());
+    await shows(labels.funnelNotice);
+    expect(document.body.textContent).not.toContain(labels.funnelMergedNotice);
+    await act(async () =>
+      document
+        .querySelector("#funnel-name")!
+        .closest("form")!
+        .dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        ),
+    );
+    expect(createFunnel).toHaveBeenCalledWith("site-1", {
+      name: "/ > /pricing > signup",
+      progressionScope: "session",
+      conversionWindowMs: null,
+      steps: [
+        { name: "/", filterDsl: 'page.path eq "/"' },
+        { name: "/pricing", filterDsl: 'page.path eq "/pricing"' },
+        { name: "signup", filterDsl: 'event.key eq "custom:signup"' },
+      ].map((step) => ({ ...step, id: expect.any(String) })),
+    });
+  });
+
+  it("only offers funnels to those who can create them", async () => {
+    await render();
+    await shows("2 other paths");
+    expect(
+      container.querySelector(`[aria-label^="${labels.saveAsFunnel}"]`),
+    ).toBeNull();
+  });
+
   it("says that it could not load", async () => {
     vi.mocked(fetchSessionPaths).mockRejectedValue(new Error("down"));
     await render();
@@ -370,11 +487,62 @@ describe("path diagram", () => {
 
   it("is empty without paths", () => {
     expect(createPathDiagram([], "forward", names, () => [])).toEqual({
+      choices: new Map(),
       nodes: [],
       links: [],
       columnLabels: [],
       columnSessions: [],
     });
+  });
+});
+
+describe("funnel steps", () => {
+  const parse = (filterDsl: string) =>
+    parseFilterDsl(filterDsl, analyticsFilterRegistry);
+
+  it("turns pages and events into conditions and back", () => {
+    for (const step of [
+      "page:/",
+      'page:/a "b"',
+      "event:custom:signup",
+      "event:system:@purchase",
+    ])
+      expect(funnelStepAnchor(pathNodeFilterDsl(step))).toBe(step);
+    const merged = (path: string) => {
+      const filterDsl = pathNodeFilterDsl(`page:${path}`);
+      expect(parse(filterDsl).root).not.toBeNull();
+      expect(funnelStepAnchor(filterDsl)).toBeNull();
+      return filterDsl;
+    };
+    expect(merged("/orders/:id")).toBe('page.path startsWith "/orders/"');
+    expect(merged("/a/:id/b/:id/edit")).toBe(
+      'page.path startsWith "/a/" and page.path endsWith "/edit"',
+    );
+  });
+
+  it("starts paths with a step, unless it is more than one thing", () => {
+    expect(funnelStepAnchor('event.name eq "signup"')).toBe(
+      "event:custom:signup",
+    );
+    expect(funnelStepAnchor('event.name eq "@purchase"')).toBe(
+      "event:system:@purchase",
+    );
+    for (const filterDsl of [
+      "not a condition",
+      'page.path startsWith "/a"',
+      'geo.country eq "DE"',
+      'page.path eq "/a" and geo.country eq "DE"',
+    ])
+      expect(funnelStepAnchor(filterDsl)).toBeNull();
+    const page = 'page.path eq "/orders/12"';
+    expect(pathsAfterFunnelStep(page, [page])).toEqual({
+      start: "page:/orders/12",
+      ids: "keep",
+    });
+    expect(
+      pathsAfterFunnelStep('page.path eq "/a"', ['event.name eq "signup"']),
+    ).toEqual({ start: "page:/a", nodes: "both" });
+    expect(pathsAfterFunnelStep('geo.country eq "DE"', [])).toBeNull();
   });
 });
 

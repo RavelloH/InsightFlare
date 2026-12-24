@@ -7,6 +7,7 @@ import {
   type FunnelAnalysis,
   type FunnelConfigV2,
   type FunnelDefinition,
+  MAX_FUNNEL_STEPS,
 } from "@/lib/edge/analytics/contract";
 import {
   decodeFunnelConfig,
@@ -228,7 +229,21 @@ function analysisFromRows(
     },
   };
 }
-const MAX_BATCHED_FUNNEL_STEPS = 5;
+// Alone, a shorter funnel of events is cheaper when each step reads its own.
+const MIN_SHARED_FUNNEL_STEPS = 3;
+
+/** One statement that reads the visits and events of all these funnels once. */
+function sharedFunnelPlan(
+  configs: readonly FunnelConfigV2[],
+  dataset: ReturnType<typeof baseFunnelDataset>,
+) {
+  // The first form reads less, but needs a bound parameter per listed value.
+  for (const inlineTextLists of [true, false]) {
+    const plan = buildFunnelBatchPlan(configs, dataset, inlineTextLists);
+    if (fitsConversionBatch(plan.sql, plan.bindings.length)) return plan;
+  }
+  return null;
+}
 const funnelBatch = createConversionBatch<
   {
     env: Env;
@@ -248,12 +263,11 @@ const funnelBatch = createConversionBatch<
     )
   )
     return "sourceFallback";
-  const plan = buildFunnelBatchPlan(
+  const plan = sharedFunnelPlan(
     inputs.map((item) => item.config),
     dataset,
   );
-  if (!fitsConversionBatch(plan.sql, plan.bindings.length))
-    return "budgetFallback";
+  if (!plan) return "budgetFallback";
   const rows = await runWithQueryIdentity(
     { id: "analytics.funnel-analysis", variant: "batch" },
     () =>
@@ -280,9 +294,12 @@ export async function queryFunnelAnalysis(
   config: FunnelConfigV2,
 ): Promise<FunnelAnalysis> {
   const dataset = baseFunnelDataset(siteId, window, filters);
-  const plan = buildFunnelSqlPlan(config, dataset, {
+  const separate = buildFunnelSqlPlan(config, dataset, {
     allowHistoricalOverLimit: true,
   });
+  const overLimit = config.steps.length > MAX_FUNNEL_STEPS;
+  const readsShared = config.steps.length >= MIN_SHARED_FUNNEL_STEPS;
+  const shareable = !filters.root && dataset.uniqueObservationIds === true;
   currentHotspotCollector(currentInvocationLogger())?.recordFunnelSteps(
     config.steps.length,
   );
@@ -291,20 +308,27 @@ export async function queryFunnelAnalysis(
     window,
     filters.root
       ? { skip: "filtered" }
-      : config.steps.length > MAX_BATCHED_FUNNEL_STEPS
+      : overLimit
         ? { skip: "stepLimit" }
-        : dataset.uniqueObservationIds
+        : shareable
           ? { input: { env, config, dataset } }
           : { skip: "unshareable" },
-    async () =>
-      analysisFromRows(
+    async () => {
+      const plan =
+        (shareable &&
+          readsShared &&
+          !overLimit &&
+          sharedFunnelPlan([config], dataset)) ||
+        separate;
+      return analysisFromRows(
         config,
         await queryD1All<FunnelCountRow>(
           env,
           plan.sql,
           plan.bindings.map((binding) => binding.value),
         ),
-      ),
+      );
+    },
   );
 }
 export async function createFunnelDefinition(

@@ -1571,6 +1571,7 @@ funnels:
   sessions: 工作階段
   visitors: 訪客
   conversion: 轉換率
+  pathsAfterStep: "後續路徑"
   stepConversion: 步驟轉換率
   dropOff: 流失
   updated: 更新於
@@ -1735,6 +1736,13 @@ sessionPaths:
   moreSteps: "更多步驟"
   noOtherStep: "無其他步驟"
   empty: "所選時間內沒有符合起點和終點的工作階段。"
+  viewSessions: "查看工作階段"
+  setAsStart: "設為起點"
+  setAsEnd: "設為終點"
+  nodeSessions: "{count} 次工作階段"
+  saveAsFunnel: "存為漏斗"
+  funnelNotice: "漏斗允許步驟之間有其他操作，而路徑中的步驟前後相連，所以漏斗的數字可能更大。"
+  funnelMergedNotice: "漏斗沒有「合併網址編號」，含 :id 的步驟改用網址的開頭和結尾比對，可能包含其他頁面，可在篩選中調整。"
   nodes:
     pages: "頁面"
     events: "事件"

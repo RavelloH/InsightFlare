@@ -68,9 +68,17 @@ function windowMsFromMode(
 function stepsFrom(funnel?: FunnelDefinition): FunnelStep[] {
   return funnel?.steps.map((step) => ({ ...step })) ?? [newStep(0), newStep(1)];
 }
+/** What the editor of a new funnel starts with. */
+export interface FunnelDraft {
+  readonly name: string;
+  readonly steps: readonly FunnelStep[];
+  /** Shown above the steps. */
+  readonly notes: readonly string[];
+}
 export function FunnelEditor({
   open,
   funnel,
+  draft,
   labels,
   messages,
   siteId,
@@ -81,6 +89,8 @@ export function FunnelEditor({
 }: {
   readonly open: boolean;
   readonly funnel?: FunnelDefinition | null;
+  /** Has to stay the same while the editor is open. */
+  readonly draft?: FunnelDraft | null;
   readonly labels: AppMessages["funnels"];
   readonly messages: AppMessages;
   readonly siteId: string;
@@ -109,7 +119,7 @@ export function FunnelEditor({
 
   useEffect(() => {
     if (!open) return;
-    setName(funnel?.name ?? "");
+    setName(funnel?.name ?? draft?.name ?? "");
     setScope(funnel?.progressionScope ?? "session");
     setConversionWindowMs(funnel?.conversionWindowMs ?? null);
     const nextWindowMode = windowModeFromMs(funnel?.conversionWindowMs ?? null);
@@ -119,12 +129,16 @@ export function FunnelEditor({
     } else {
       setCustomWindowHours("");
     }
-    setSteps(stepsFrom(funnel ?? undefined));
+    setSteps(
+      funnel || !draft
+        ? stepsFrom(funnel ?? undefined)
+        : draft.steps.map((step) => ({ ...step })),
+    );
     setNewStepId(null);
     filterStepIdRef.current = null;
     filterDismissGuardRef.current = false;
     setFilterStepId(null);
-  }, [funnel, open]);
+  }, [draft, funnel, open]);
 
   const closeFilterDialog = () => {
     filterDismissGuardRef.current = true;
@@ -325,6 +339,11 @@ export function FunnelEditor({
                       <RiAddLine data-icon="inline-start" /> {labels.addStep}
                     </Button>
                   </div>
+                  {draft?.notes.map((note) => (
+                    <p key={note} className="text-xs text-muted-foreground">
+                      {note}
+                    </p>
+                  ))}
                   <AutoResizer initial={false} duration={0.2}>
                     <Reorder.Group axis="y" values={steps} onReorder={setSteps}>
                       {steps.map((step, index) => (

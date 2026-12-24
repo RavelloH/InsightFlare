@@ -1099,6 +1099,33 @@ describe("Dashboard Client Data Processing Utilities", () => {
       ).toBe(5000);
     });
 
+    it("reads the first cards and the map together when nothing is filtered", () => {
+      const inBatch: string[] = [];
+      let batching = false;
+      startOverviewInitialReads(
+        "site-stream",
+        mockWindow,
+        new URLSearchParams(),
+        async <T>(path: string) => {
+          if (batching) inBatch.push(path.replace("/api/private/", ""));
+          return {} as T;
+        },
+        async (action) => {
+          batching = true;
+          const result = action();
+          batching = false;
+          return result;
+        },
+      );
+      expect(inBatch).toEqual([
+        "overview-source-domain",
+        "overview-geo-points",
+        "overview-page-path",
+        "overview-client-browser",
+        "overview-geo-country",
+      ]);
+    });
+
     it("plans the page list with its default previous comparison and the separate current-only share trend", () => {
       const calls: Array<{ path: string; params?: PrivateRequestParams }> = [];
       const transport: PrivateReadTransport = async <T>(

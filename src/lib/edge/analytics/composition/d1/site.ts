@@ -362,6 +362,7 @@ export async function overviewTabData(
       audience,
       referrerSortBy,
       sortDirection,
+      { signal: execution?.signal },
     );
     return {
       data: {
@@ -790,7 +791,7 @@ export function registerSiteContractProviders(
     )
     .register(
       "geo-points",
-      typedQueryProviderFor("geo-points", async (input) => {
+      typedQueryProviderFor("geo-points", async (input, execution) => {
         const request = input;
         const aggregate = await queryGeoPointAggregate(
           options.env,
@@ -798,6 +799,11 @@ export function registerSiteContractProviders(
           timeWindow(request.time),
           request.filters ?? EMPTY_FILTER_DOCUMENT,
           numberField(request, "limit", 5000),
+          undefined,
+          {
+            audience: request.context.policy.audience,
+            signal: execution?.signal,
+          },
         );
         return {
           value: {
