@@ -160,8 +160,7 @@ export function useCardReadGroups({
         turn.current.reading = true;
         return;
       }
-      if (turn.current.reading)
-        recordRead(turn.current.startedAt, Date.now());
+      if (turn.current.reading) recordRead(turn.current.startedAt, Date.now());
       turn.current = null;
       schedule.current();
     };
