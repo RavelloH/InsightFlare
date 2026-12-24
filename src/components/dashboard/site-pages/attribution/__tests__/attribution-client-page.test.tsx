@@ -374,9 +374,14 @@ describe("AttributionClientPage", () => {
   it("shows the way to the conversion, its length and its time", async () => {
     await render();
     await shows(labels.pathsTitle);
-    await shows("50% converted in a single session");
-    await shows("33.33% converted within an hour");
-    for (const text of ["2–4", "5+", "1–3 days", "30 days or more"])
+    for (const text of [
+      "1 session350%",
+      "2–4 sessions233.3%",
+      "5+ sessions116.7%",
+      "Within 1 hour233.3%",
+      "1–3 days",
+      "30 days or more",
+    ])
       await shows(text);
     const diagram = container.querySelector(
       `svg[aria-label="${labels.pathsTitle}"]`,

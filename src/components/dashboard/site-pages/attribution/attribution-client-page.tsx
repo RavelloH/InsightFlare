@@ -246,9 +246,9 @@ export function AttributionClientPage({
     [requestFor, siteId],
   );
   const pathsFor = useCallback(
-    (dimension: AttributionDimension) =>
-      pathsQuery(siteId, { window, filters }, ...requestFor(dimension)),
-    [filters, requestFor, siteId, window],
+    (dimension: AttributionDimension, period: Period) =>
+      pathsQuery(siteId, period, ...requestFor(dimension)),
+    [requestFor, siteId],
   );
   const keep = <Report,>(
     data: Report | undefined,
@@ -269,9 +269,14 @@ export function AttributionClientPage({
     enabled: queryReady && comparison !== null,
   });
   const paths = useQuery({
-    ...pathsFor("channel"),
+    ...pathsFor("channel", { window, filters }),
     placeholderData: keep,
     enabled: queryReady,
+  });
+  const comparisonPaths = useQuery({
+    ...pathsFor("channel", comparison ?? { window, filters }),
+    placeholderData: keep,
+    enabled: queryReady && comparison !== null,
   });
   const report = query.data;
   // Without the rates of one period, the amounts are not comparable.
@@ -304,11 +309,13 @@ export function AttributionClientPage({
     [filters, queryClient, queryFor, window],
   );
 
-  const pathsKey = JSON.stringify(pathsFor("channel").queryKey);
+  const pathsKey = JSON.stringify(
+    pathsFor("channel", { window, filters }).queryKey,
+  );
   const loadPaths = useCallback(
     (dimension: AttributionDimension) =>
-      queryClient.fetchQuery(pathsFor(dimension)),
-    [pathsFor, queryClient],
+      queryClient.fetchQuery(pathsFor(dimension, { window, filters })),
+    [filters, pathsFor, queryClient, window],
   );
   const previousReport = comparable ? comparisonQuery.data : undefined;
   // A channel has the same colour in all charts of the page.
@@ -543,6 +550,8 @@ export function AttributionClientPage({
               locale={locale}
               messages={messages}
               report={paths.data}
+              previousReport={comparable ? comparisonPaths.data : undefined}
+              comparisonLabel={comparisonLabel}
               loading={paths.isFetching || query.isPending}
               failed={paths.isError}
               colors={colors}

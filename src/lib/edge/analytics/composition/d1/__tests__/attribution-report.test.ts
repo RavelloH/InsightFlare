@@ -857,8 +857,8 @@ describe("conversion paths", () => {
         bounds.filter((bound) => bound <= value).at(-1)!;
       const count = (rows: Map<number, number>, key: number) =>
         rows.set(key, (rows.get(key) ?? 0) + 1);
-      count(sessions, bucket([1, 2, 3, 4, 5, 10, 20], touches.length));
-      count(delays, bucket([0, HOUR, DAY, 3 * DAY, 7 * DAY, 14 * DAY], delay));
+      count(sessions, bucket([1, 2, 3, 4, 5, 10], touches.length));
+      count(delays, bucket([0, HOUR, DAY, 3 * DAY, 7 * DAY, 30 * DAY], delay));
     }
     const [group] = (await readPaths({ lookback: "7" })).groups;
     expect(group!.other).toBeNull();
@@ -917,7 +917,7 @@ describe("conversion paths", () => {
     // Longer than the lookback, so its group is there.
     expect(group!.delays.at(-1)).toEqual({
       from: 7 * DAY,
-      to: 14 * DAY,
+      to: 30 * DAY,
       conversions: 1,
     });
   });

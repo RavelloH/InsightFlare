@@ -12,7 +12,7 @@ import type { RevenueReporting } from "@/lib/revenue/report";
 export const ATTRIBUTION_PATH_STEPS = 4;
 
 /** Lower bounds of the groups; each one ends where the next one starts. */
-export const PATH_SESSION_BOUNDS = [1, 2, 3, 4, 5, 10, 20] as const;
+export const PATH_SESSION_BOUNDS = [1, 2, 3, 4, 5, 10] as const;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 export const PATH_DELAY_BOUNDS = [
@@ -21,7 +21,6 @@ export const PATH_DELAY_BOUNDS = [
   DAY_MS,
   3 * DAY_MS,
   7 * DAY_MS,
-  14 * DAY_MS,
   30 * DAY_MS,
 ] as const;
 

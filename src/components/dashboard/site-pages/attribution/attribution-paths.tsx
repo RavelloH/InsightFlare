@@ -1,5 +1,6 @@
-import { memo, type ReactNode, useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { SankeyChart } from "@insightflare/product-ui/charts";
+import { ShareBreakdownView } from "@insightflare/product-ui/sharing";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import {
@@ -8,7 +9,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@insightflare/ui/card";
-import { RiFootprintLine, RiRouteLine, RiTimeLine } from "@remixicon/react";
+import { RiRouteLine } from "@remixicon/react";
 
 import type {
   AttributionPathGroup,
@@ -38,63 +39,17 @@ const hasJourneys = (group: AttributionPathGroup | undefined) =>
     group?.sessions.some(({ from, conversions }) => from > 1 && conversions),
   );
 
-function DistributionCard({
-  icon,
-  title,
-  description,
-  buckets,
-  label,
-  total,
-  locale,
-}: {
-  readonly icon: ReactNode;
-  readonly title: string;
-  readonly description: string;
-  readonly buckets: readonly PathBucket[];
-  readonly label: (bucket: PathBucket) => string;
-  readonly total: number;
-  readonly locale: Locale;
-}) {
-  const largest = Math.max(1, ...buckets.map((item) => item.conversions));
-  return (
-    <Card>
-      <CardHeader className="space-y-1">
-        <CardTitle className="inline-flex items-center gap-2">
-          {icon}
-          {title}
-        </CardTitle>
-        <p className="text-xs text-muted-foreground">{description}</p>
-      </CardHeader>
-      <CardContent>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-2 text-xs">
-          {buckets.map((bucket) => (
-            <div key={bucket.from} className="contents">
-              <dt className="text-muted-foreground">{label(bucket)}</dt>
-              <dd aria-hidden className="h-3 min-w-0">
-                <div
-                  className="h-full bg-[var(--color-chart-3)] transition-[width] duration-300"
-                  style={{ width: `${(bucket.conversions / largest) * 100}%` }}
-                />
-              </dd>
-              <dd className="text-right tabular-nums">
-                {numberFormat(locale, bucket.conversions)}
-              </dd>
-              <dd className="text-right tabular-nums text-muted-foreground">
-                {formatRatio(total ? bucket.conversions / total : 0, locale)}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </CardContent>
-    </Card>
-  );
-}
+/** Light to deep, because the groups have an order. */
+const rampColor = (index: number, count: number) =>
+  `color-mix(in oklab, var(--color-chart-5) ${Math.round((index / Math.max(1, count - 1)) * 100)}%, var(--color-chart-1))`;
 
 /** What visitors did before they converted: the way, its length and time. */
 export const AttributionPaths = memo(function AttributionPaths({
   locale,
   messages,
   report,
+  previousReport,
+  comparisonLabel,
   loading,
   failed,
   colors,
@@ -108,6 +63,9 @@ export const AttributionPaths = memo(function AttributionPaths({
   readonly messages: AppMessages;
   /** By channel. */
   readonly report: AttributionPathReport | undefined;
+  /** Of the comparison period, if there is a comparable one. */
+  readonly previousReport: AttributionPathReport | undefined;
+  readonly comparisonLabel: string;
   readonly loading: boolean;
   readonly failed: boolean;
   /** The channels of the trend chart, in its order. */
@@ -174,8 +132,14 @@ export const AttributionPaths = memo(function AttributionPaths({
     [locale],
   );
 
-  const sessionsLabel = ({ from, to }: PathBucket) =>
-    to === null ? `${from}+` : to - from > 1 ? `${from}–${to - 1}` : `${from}`;
+  const sessionsLabel = ({ from, to }: PathBucket) => {
+    if (to === null)
+      return formatI18nTemplate(labels.sessionCount, { count: `${from}+` });
+    if (from === 1) return labels.oneSession;
+    return formatI18nTemplate(labels.sessionCount, {
+      count: to - from > 1 ? `${from}–${to - 1}` : from,
+    });
+  };
   const delayLabel = ({ from, to }: PathBucket) => {
     if (to === null)
       return formatI18nTemplate(labels.daysOrMore, { days: from / DAY_MS });
@@ -186,11 +150,13 @@ export const AttributionPaths = memo(function AttributionPaths({
       to: to / DAY_MS,
     });
   };
-  const shareIn = (buckets: readonly PathBucket[] | undefined) =>
-    formatRatio(
-      attributed ? (buckets?.[0]?.conversions ?? 0) / attributed : 0,
-      locale,
-    );
+  const previousGroup = previousReport?.groups.find(
+    (item) => item.currency === currency,
+  );
+  const distributions = [
+    { key: "sessions", title: labels.sessionsTitle, label: sessionsLabel },
+    { key: "delays", title: labels.delaysTitle, label: delayLabel },
+  ] as const;
 
   // Known to have nothing to show; until then, the chart shows its state.
   const single = report !== undefined && !hasJourneys(group);
@@ -228,33 +194,35 @@ export const AttributionPaths = memo(function AttributionPaths({
                   />
                 </CardContent>
               </Card>
-              {group ? (
-                <div className="grid gap-6 xl:grid-cols-2">
-                  <DistributionCard
-                    icon={<RiFootprintLine className="size-4" />}
-                    title={labels.sessionsTitle}
-                    description={formatI18nTemplate(
-                      labels.sessionsDescription,
-                      { share: shareIn(group.sessions) },
-                    )}
-                    buckets={group.sessions}
-                    label={sessionsLabel}
-                    total={attributed}
-                    locale={locale}
-                  />
-                  <DistributionCard
-                    icon={<RiTimeLine className="size-4" />}
-                    title={labels.delaysTitle}
-                    description={formatI18nTemplate(labels.delaysDescription, {
-                      share: shareIn(group.delays),
-                    })}
-                    buckets={group.delays}
-                    label={delayLabel}
-                    total={attributed}
-                    locale={locale}
-                  />
+              {failed && !group ? null : (
+                <div className="grid gap-4">
+                  {distributions.map(({ key, title, label }) => {
+                    const itemsOf = (from: AttributionPathGroup | undefined) =>
+                      (from?.[key] ?? []).map((bucket, index, all) => ({
+                        key: String(bucket.from),
+                        label: label(bucket),
+                        value: bucket.conversions,
+                        color: rampColor(index, all.length),
+                      }));
+                    return (
+                      <ShareBreakdownView
+                        key={key}
+                        title={title}
+                        items={itemsOf(group)}
+                        comparisonItems={
+                          previousReport && itemsOf(previousGroup)
+                        }
+                        comparisonLabel={comparisonLabel}
+                        maxItems={6}
+                        locale={locale}
+                        valueLabel={conversionsLabel}
+                        loading={!group}
+                        emptyLabel={messages.common.noData}
+                      />
+                    );
+                  })}
                 </div>
-              ) : null}
+              )}
             </div>
           )}
         </AutoTransition>
