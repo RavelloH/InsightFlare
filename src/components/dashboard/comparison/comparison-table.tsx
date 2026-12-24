@@ -2,6 +2,13 @@ import { memo, type ReactNode } from "react";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Clickable } from "@insightflare/ui/clickable";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@insightflare/ui/select";
+import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -235,6 +242,47 @@ export function createComparisonTableColumns<
     formatCurrent: (value) => numberFormat(locale, value),
     formatReference: (value) => numberFormat(locale, value),
   });
+}
+/** Chooses what a table compares, in the header of its card. */
+export function MeasureSelect<Value extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  readonly label: string;
+  readonly value: Value;
+  /** Null while there is nothing to choose. */
+  readonly options: readonly (readonly [Value, string])[] | null;
+  readonly onChange: (value: Value) => void;
+}) {
+  return (
+    <AutoTransition
+      initial={false}
+      duration={0.15}
+      transitionKey={options ? "measure" : "none"}
+      className="shrink-0"
+    >
+      {options ? (
+        <Select value={value} onValueChange={(next) => onChange(next as Value)}>
+          <SelectTrigger
+            size="sm"
+            aria-label={label}
+            className="border-transparent dark:bg-transparent"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="end">
+            {options.map(([key, text]) => (
+              <SelectItem key={key} value={key}>
+                {text}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : null}
+    </AutoTransition>
+  );
 }
 const METRIC_ICONS: Record<ComparisonTableMetric, typeof RiBarChartLine> = {
   views: RiBarChartLine,

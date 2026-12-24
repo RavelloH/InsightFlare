@@ -1,13 +1,5 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import { sortLocalTableRows } from "@insightflare/product-ui/tabbed-table";
-import { AutoTransition } from "@insightflare/ui/auto-transition";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@insightflare/ui/select";
 
 import {
   TabbedDataTableCard,
@@ -20,6 +12,7 @@ import {
   compareRows,
   type ComparisonTableSortKey,
   createSideColumns,
+  MeasureSelect,
 } from "@/components/dashboard/comparison/comparison-table";
 import { CategoryLabel } from "@/components/dashboard/custom-dashboards/category-labels";
 import { fetchRevenueBreakdown } from "@/lib/dashboard/client/data/revenue";
@@ -294,33 +287,16 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
       ])}
       defaultSort={{ key: comparison ? "current" : "gross", direction: "desc" }}
       headerRight={
-        <AutoTransition
-          initial={false}
-          duration={0.15}
-          transitionKey={comparison ? "measure" : "none"}
-        >
-          {comparison ? (
-            <Select
-              value={measure.key}
-              onValueChange={(key) => setChosen(key as MeasureKey)}
-            >
-              <SelectTrigger
-                size="sm"
-                aria-label={messages.attribution.compareBy}
-                className="border-transparent dark:bg-transparent"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="end">
-                {measures.map(({ key, label }) => (
-                  <SelectItem key={key} value={key}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : null}
-        </AutoTransition>
+        <MeasureSelect
+          label={messages.attribution.compareBy}
+          value={measure.key}
+          options={
+            comparison
+              ? measures.map(({ key, label }) => [key, label] as const)
+              : null
+          }
+          onChange={setChosen}
+        />
       }
       rowAdapter={{
         renderLabel: (row) => <CategoryLabel presentation={present(row)} />,

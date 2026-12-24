@@ -1,5 +1,4 @@
 import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
-import { AutoTransition } from "@insightflare/ui/auto-transition";
 
 import type {
   TabbedDataTableColumn,
@@ -10,6 +9,7 @@ import {
   compareRows,
   type ComparisonTableSortKey,
   createSideColumns,
+  MeasureSelect,
 } from "@/components/dashboard/comparison/comparison-table";
 import {
   ATTRIBUTION_MODELS,
@@ -34,7 +34,6 @@ import {
   type DimensionTableContext,
   matchFor,
 } from "./dimension-table";
-import { SectionSelect } from "./section-select";
 
 interface CreditRow
   extends AttributionRow, DimensionRow, ComparableRow<CreditRow> {
@@ -168,6 +167,7 @@ function CreditTable<Key extends string>({
   readonly columns: readonly Column<Key>[];
   readonly shownKey: string;
   readonly defaultSort: TabbedDataTableSortState<Key>;
+  readonly headerRight?: ReactNode;
 }) {
   const { match } = table;
   const loadRows = useCallback(
@@ -199,32 +199,20 @@ function CreditTable<Key extends string>({
 function Section({
   title,
   description,
-  action,
   children,
 }: {
   readonly title: string;
   readonly description?: string;
-  readonly action?: ReactNode;
   readonly children: ReactNode;
 }) {
   // The headings share a row of the grid, so that the tables start together.
   return (
     <section className="row-span-2 grid min-w-0 grid-rows-subgrid gap-3">
-      <div className="flex min-w-0 items-start justify-between gap-4">
-        <div className="min-w-0 flex-1 space-y-1">
-          <h2 className="text-sm font-medium tracking-tight">{title}</h2>
-          {description ? (
-            <p className="text-xs text-muted-foreground">{description}</p>
-          ) : null}
-        </div>
-        <AutoTransition
-          initial={false}
-          duration={0.15}
-          transitionKey={action ? "action" : "none"}
-          className="shrink-0"
-        >
-          {action}
-        </AutoTransition>
+      <div className="min-w-0 space-y-1">
+        <h2 className="text-sm font-medium tracking-tight">{title}</h2>
+        {description ? (
+          <p className="text-xs text-muted-foreground">{description}</p>
+        ) : null}
       </div>
       <div className="min-w-0">{children}</div>
     </section>
@@ -262,20 +250,7 @@ function ResultSection({
     [column, comparisonLabel, dimensions, messages],
   );
   return (
-    <Section
-      title={title}
-      description={description}
-      action={
-        compared ? (
-          <SectionSelect<ResultKey>
-            label={messages.attribution.compareBy}
-            value={column.key}
-            options={columns.map(({ key, label }) => [key, label] as const)}
-            onChange={setChosen}
-          />
-        ) : undefined
-      }
-    >
+    <Section title={title} description={description}>
       <CreditTable<ResultKey | ComparisonTableSortKey>
         {...props}
         dimensions={dimensions}
@@ -285,6 +260,16 @@ function ResultSection({
           key: compared ? "current" : "conversions",
           direction: "desc",
         }}
+        headerRight={
+          <MeasureSelect
+            label={messages.attribution.compareBy}
+            value={column.key}
+            options={
+              compared && columns.map(({ key, label }) => [key, label] as const)
+            }
+            onChange={setChosen}
+          />
+        }
       />
     </Section>
   );
@@ -402,20 +387,6 @@ export const AttributionTables = memo(function AttributionTables(
       <Section
         title={labels.compareTitle}
         description={labels.compareDescription}
-        action={
-          purchases ? (
-            <SectionSelect<Measure>
-              label={labels.compareBy}
-              value={measure}
-              options={[
-                ["grossMinor", messages.revenue.gross],
-                ["netMinor", messages.revenue.net],
-                ["conversions", messages.revenue.orders],
-              ]}
-              onChange={setMeasure}
-            />
-          ) : undefined
-        }
       >
         <CreditTable
           {...props}
@@ -425,6 +396,22 @@ export const AttributionTables = memo(function AttributionTables(
           columns={modelColumns}
           shownKey={measure}
           defaultSort={{ key: ATTRIBUTION_MODELS[0], direction: "desc" }}
+          headerRight={
+            <MeasureSelect<Measure>
+              label={labels.compareBy}
+              value={measure}
+              options={
+                purchases
+                  ? [
+                      ["grossMinor", messages.revenue.gross],
+                      ["netMinor", messages.revenue.net],
+                      ["conversions", messages.revenue.orders],
+                    ]
+                  : null
+              }
+              onChange={setMeasure}
+            />
+          }
         />
       </Section>
     </div>
