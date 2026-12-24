@@ -1,4 +1,12 @@
 appName: InsightFlare
+uiPrimitives:
+  sidebarTitle: 侧边栏
+  sidebarMobileDescription: 显示移动端侧边栏。
+  toggleSidebar: 切换侧边栏
+  close: 关闭
+  loading: 加载中
+  breadcrumb: 面包屑导航
+  more: 更多
 uiGallery:
   searchLabel: 搜索 UI 组件
   searchPlaceholder: 搜索组件
@@ -36,6 +44,7 @@ navigation:
   pages: 页面
   referrers: 来源
   sessions: 会话
+  paths: 路径
   events: 事件
   funnels: 漏斗
   goals: 目标
@@ -1269,7 +1278,7 @@ overview:
   sourceLinkColumn: 来源链接
   channelTab: 渠道
   channelColumn: 渠道
-  direct: 直接访问
+  direct: 无引荐来源
   channelLabels:
     direct: 直接访问
     organic_search: 自然搜索
@@ -1319,9 +1328,9 @@ referrers:
   radarLoyalty: 回访率
   radarFrequency: 访问频次
   radarTraffic: 流量占比
-  directSourceNote: 这部分流量没有外部来源站点，属于直接访问。
+  directSourceNote: 这部分访问没有引荐来源，可能是直接访问，也可能来自未传递来源的应用或链接。
   breakdownTitle: 来源明细
-  directViews: 直接访问量
+  directViews: 无引荐来源的浏览量
   uniqueDomains: 来源域名数
   uniqueLinks: 来源链接数
   topSource: 主要外部来源
@@ -1559,6 +1568,7 @@ funnels:
   sessions: 会话
   visitors: 访客
   conversion: 转化率
+  pathsAfterStep: "后续路径"
   stepConversion: 步骤转化率
   dropOff: 流失
   updated: 更新于
@@ -1609,6 +1619,16 @@ attribution:
   compareTitle: "模型对比"
   compareDescription: "同一批转化在不同模型下的分配结果。首次与末次触点的差异，可以帮助了解渠道多出现在转化前的哪个阶段。"
   compareBy: "对比指标"
+  selectionTitle: "归因于{dimension} {value} 的转化"
+  selectionHint: "点击表格中的一行，查看归因于它的转化在其他表格中的分布。全局筛选不会改变。"
+  selectionNote: "其他表格的数字和占比只计这些转化。指标卡、趋势图和转化路径仍为全部转化。"
+  clearSelection: "取消选择"
+  restValues: "其余"
+  notListed: "该项在此转化中排名靠后，已计入“其余”。"
+  conversionsTitle: "转化对比"
+  conversionsDescription: "在相同的归因模型和回溯窗口下，并排比较不同转化的来源，最多 4 个。购买按订单计，其他转化按“{counting}”计。"
+  addConversion: "添加转化"
+  removeConversion: "移除 {name}"
   conversions: "转化数"
   share: "占比"
   converted: "转化访客"
@@ -1624,6 +1644,7 @@ attribution:
   coverage: "归因覆盖率"
   coverageDetail: "{count} 个转化无法归因"
   filterNotice: "筛选条件选中的是转化，此前的会话无论是否符合条件都会参与归因。"
+  rateNotice: "转化率的分母是符合筛选条件的访客。例如要看浏览过某页的访客有多少转化，请按该页筛选，并把筛选范围设为“访客”。"
   refundNotice: "退款计入原订单的来源，并包含所选时间之后发生的退款，因此净收入可能与收入页不同。"
   unconvertedNotice: "另有 {orders} 个订单没有可用汇率，未计入。"
   noPurchases: "此时间范围内没有购买。也可以选择目标、页面或事件作为转化。"
@@ -1653,6 +1674,8 @@ attribution:
     fourth: "倒数第 4 次"
     earlier: "更早的会话"
   dimensions:
+    referrer_site: "来源网站"
+    referrer: "来源域名"
     landing: "入口页面"
     platform: "广告平台"
     source: "UTM 来源"
@@ -1669,6 +1692,76 @@ attribution:
     baidu: "百度推广"
     yandex: "Yandex Direct"
     none: "非广告点击"
+sessionPaths:
+  title: "路径"
+  subtitle: "查看访客在一次会话中先后访问的页面和触发的事件。"
+  loadFailed: "无法加载路径数据。"
+  nodesLabel: "路径内容"
+  direction: "方向"
+  steps: "步数"
+  stepCount: "{count} 步"
+  ids: "网址中的编号"
+  mergeIds: "合并网址编号"
+  keepIds: "保留原始网址"
+  searchAnchor: "搜索页面和事件"
+  sessionShare: "占全部会话"
+  sessionShareDetail: "共 {total} 次会话"
+  averageSteps: "平均步数"
+  averageStepsDetail: "连续重复的步骤只计一次"
+  single: "仅此一步"
+  diagram: "路径图"
+  diagramDescription: "线条越宽，会话越多。每步列出最常见的 8 项，连续重复的步骤只计一次。"
+  passiveEvents: "不含停留时长、元素曝光、媒体进度和网络变化等自动记录的事件。"
+  firstVisit: "起点和终点按首次经过计算，终点须在起点之后。"
+  otherNodes: "其余项"
+  shareOfSessions: "占会话"
+  commonPaths: "常见路径"
+  path: "路径"
+  share: "占比"
+  otherPaths: "其他 {count} 条路径"
+  filterNotice: "筛选条件选中的是会话，路径会显示这些会话的全部步骤。"
+  eventFilterNotice: "当前筛选范围为事件，路径只包含符合条件的页面和事件。"
+  sessionsAll: "所选时间内的会话"
+  sessionsStart: "经过起点的会话"
+  sessionsEnd: "到达终点的会话"
+  sessionsBoth: "经过起点后到达终点的会话"
+  reached: "到达率"
+  reachedDetail: "共 {total} 次会话经过起点"
+  direct: "直接到达"
+  directDetail: "{count} 次会话中间没有其他步骤"
+  singleDetail: "{count} 次会话没有其他步骤"
+  moreSteps: "更多步骤"
+  noOtherStep: "无其他步骤"
+  empty: "所选时间内没有符合起点和终点的会话。"
+  viewSessions: "查看会话"
+  setAsStart: "设为起点"
+  setAsEnd: "设为终点"
+  nodeSessions: "{count} 次会话"
+  saveAsFunnel: "存为漏斗"
+  funnelNotice: "漏斗允许步骤之间有其他操作，而路径中的步骤前后相连，所以漏斗的数字可能更大。"
+  funnelMergedNotice: "漏斗没有“合并网址编号”，含 :id 的步骤改用网址的开头和结尾匹配，可能包含其他页面，可在筛选中调整。"
+  nodes:
+    pages: "页面"
+    events: "事件"
+    both: "页面和事件"
+  forward:
+    shareOfStep: "占前一步的会话"
+    title: "从起点往后"
+    end: "离开"
+    noEvent: "无后续事件"
+    step: "第 {step} 步"
+  backward:
+    shareOfStep: "占后一步的会话"
+    title: "从终点往前"
+    end: "进入"
+    noEvent: "无更早事件"
+    step: "往前第 {step} 步"
+  start:
+    anchor: "起点"
+    session: "会话开始"
+  end:
+    anchor: "终点"
+    session: "会话结束"
 revenue:
   title: "收入"
   subtitle: "统计服务端上报的已确认购买与退款。为分析口径，并非会计账目。"
@@ -3127,7 +3220,7 @@ notificationEmail:
     sessions: 会话数
     visits: 次访问
     viewsUnit: 次浏览
-    direct: 直接访问
+    direct: 无引荐来源
     metric: 指标
     window: 时间窗口
     currentValue: 当前值
@@ -4755,7 +4848,7 @@ customDashboards:
     today: "今日"
   templateDescriptions:
     blank: "从零开始添加卡片"
-    traffic-overview: "核心指标、访客趋势、热门页面、来源、国家、设备、渠道与入口页"
+    traffic-overview: "核心指标、访客趋势、热门页面、来源、国家、渠道、设备与浏览器"
     content: "热门页面及其变化、入口与退出页面，以及人们阅读了多久"
     acquisition: "来源的变化与质量、推广活动、渠道构成和着陆页"
     audience: "各设备的浏览器、系统、语言与地区，以及访问频次和会话深度"
@@ -5595,10 +5688,6 @@ customDashboards:
       about:
         gapFill: "为没有数据的小时、天或其他时段补上一行。请直接用在带时间字段的查询之后。计数与总和在这些时段为 0，平均值保持为空；其余选项均为估算。"
         union: "将两份数据上下拼接，左侧在前。两侧的时间范围、字段和单位必须一致。同一查询的两个分支可以直接拼接；不同的查询需要为每一侧命名。重叠的行保留两次，不能作为总体合计。"
-        fillTimeGaps: "只统计已存的访问记录。请选择已经结束的完整本地小时，最多 100 个；按日汇总还需包含完整本地日。此计算不支持筛选或比较。"
-        compareStoredPeriods: "比较已存访问和等时长的前期，不等同于上一个自然日。前期为零时不计算相对变化与指数。不叠加筛选或其他比较。"
-        runningHourlyMean: "从所选窗口开始，将已存访问的累计数除以实际完成的小时数。确定无记录的小时也计入分母；夏令时重复的小时分别计算。"
-        resampleTime: "只统计已存的访问记录。请选择已经结束的完整本地小时，最多 100 个；按日汇总还需包含完整本地日。此计算不支持筛选或比较。"
         cast: "添加转换后的字段，保留原字段。预览时会检查每个值能否精确转换。"
         formula: "用变量引用字段，计算出新的字段，例如转化率 = 转化 / 访客 × 100。"
         filter: "只保留满足条件的行。"

@@ -1,5 +1,6 @@
 import type {
   DashboardListRequestOptions,
+  JourneyAnalysisContext,
   PrivateRequestParams,
 } from "@/lib/dashboard/client/data/types";
 import type { OverviewTabRows } from "@/lib/dashboard/client/data/types";
@@ -17,6 +18,29 @@ import {
   serializeFilterParams,
   serializeFilterScopePreference,
 } from "@/lib/filter-contract";
+import {
+  sessionPathParams,
+  sessionPathPositionParams,
+} from "@/lib/session-paths/report";
+/** Selects the visitors or sessions behind a number of another report. */
+export function journeyAnalysisParams(
+  context: JourneyAnalysisContext,
+): Record<string, string> {
+  if (context.type === "goal")
+    return { analysisType: "goal", analysisId: context.goalId };
+  if (context.type === "path")
+    return {
+      analysisType: "path",
+      ...sessionPathParams(context.options),
+      ...sessionPathPositionParams(context.position),
+    };
+  return {
+    analysisType: "funnel",
+    analysisId: context.funnelId,
+    analysisStepId: context.stepId,
+    analysisOutcome: context.outcome ?? "converted",
+  };
+}
 type DashboardComparisonRequest = NonNullable<
   DashboardListRequestOptions["comparison"]
 >;

@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { registerHotspotCollector } from "@/lib/edge/analytics-engine/hotspot-collector";
+import {
+  createInvocationLogger,
+  runWithInvocationLogger,
+} from "@/lib/edge/observability/logger";
 import {
   handleSiteMetaRequest,
   normalizeTarget,
   rewriteMetadata,
+  SITE_META_USER_AGENT,
   siteMetadataRuntimeEnabled,
 } from "@/lib/edge/resources/site-meta";
 
@@ -27,6 +33,28 @@ const request = (url: string, fields = "title") =>
   new Request(
     `https://app.test/api/private/resources/site-meta?url=${encodeURIComponent(url)}&fields=${fields}`,
   );
+
+/** The answer a caller gets, and the reason that is only recorded. */
+async function observe(...args: Parameters<typeof handleSiteMetaRequest>) {
+  const logger = createInvocationLogger({
+    source: "worker",
+    trigger: "request",
+  });
+  const collector = registerHotspotCollector(logger);
+  const response = await runWithInvocationLogger(logger, () =>
+    handleSiteMetaRequest(...args),
+  );
+  return {
+    status: response.status,
+    body: await response.json(),
+    recorded: collector.snapshot().siteMeta,
+  };
+}
+const noMetadata = (outcome: string, cached = false) => ({
+  status: 200,
+  body: { ok: true, data: { title: null } },
+  recorded: { outcome, cached },
+});
 
 describe("site metadata", () => {
   it("rejects unsafe URL forms", () => {
@@ -58,7 +86,7 @@ describe("site metadata", () => {
         match: vi.fn(async (key: RequestInfo | URL) =>
           new URL(
             key instanceof Request ? key.url : String(key),
-          ).pathname.endsWith("/v2")
+          ).pathname.endsWith("/v3")
             ? Response.json({ error: "Unable to fetch metadata" })
             : undefined,
         ),
@@ -81,7 +109,7 @@ describe("site metadata", () => {
       expect(cache.match).toHaveBeenCalledWith(
         expect.objectContaining({
           url: expect.stringContaining(
-            "/__insightflare_internal/site-meta/v3?",
+            "/__insightflare_internal/site-meta/v4?",
           ),
         }),
       );
@@ -93,18 +121,22 @@ describe("site metadata", () => {
   it("checks every redirect and never forwards client credentials", async () => {
     const fetcher = vi.fn(
       async (_input: RequestInfo | URL, init?: RequestInit) => {
-        expect(new Headers(init?.headers).has("cookie")).toBe(false);
+        const headers = new Headers(init?.headers);
+        expect(headers.has("cookie")).toBe(false);
+        expect(headers.get("user-agent")).toBe(SITE_META_USER_AGENT);
         return new Response(null, {
           status: 302,
           headers: { location: "https://127.0.0.1/" },
         });
       },
     );
-    const response = await handleSiteMetaRequest(
-      request("https://public.com"),
-      { allowedRuntime: true, fetch: fetcher, rewrite: async () => metadata },
-    );
-    expect(response.status).toBe(502);
+    expect(
+      await observe(request("https://public.com"), {
+        allowedRuntime: true,
+        fetch: fetcher,
+        rewrite: async () => metadata,
+      }),
+    ).toEqual(noMetadata("badRedirect"));
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it("caches full metadata and projects each request", async () => {
@@ -350,16 +382,67 @@ describe("metadata fetch boundaries", () => {
       cache,
       rewrite: vi.fn(async () => metadata),
     };
-    expect(
-      (await handleSiteMetaRequest(request("https://public.com"), deps)).status,
-    ).toBe(502);
+    expect(await observe(request("https://public.com"), deps)).toEqual(
+      noMetadata("notHtml"),
+    );
     expect(saved?.headers.get("cache-control")).toContain("max-age=3600");
-    expect(
-      (await handleSiteMetaRequest(request("https://public.com", "icon"), deps))
-        .status,
-    ).toBe(502);
+    expect(await observe(request("https://public.com"), deps)).toEqual(
+      noMetadata("notHtml", true),
+    );
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(deps.rewrite).not.toHaveBeenCalled();
+  });
+  it.each([
+    [401, "blocked"],
+    [403, "blocked"],
+    [451, "blocked"],
+    [404, "notFound"],
+    [410, "notFound"],
+    [429, "rateLimited"],
+    [400, "badStatus"],
+    [503, "serverError"],
+  ])("answers a %i page without metadata as %s", async (status, outcome) => {
+    const fetcher = vi.fn(
+      async () =>
+        new Response("<title>Denied</title>", {
+          status,
+          headers: { "content-type": "text/html" },
+        }),
+    );
+    expect(
+      await observe(request("https://public.com"), {
+        allowedRuntime: true,
+        fetch: fetcher,
+      }),
+    ).toEqual(noMetadata(outcome));
+  });
+  it("still reports a failure of its own parser and does not cache it", async () => {
+    const put = vi.fn(async () => {});
+    const result = await observe(request("https://public.com"), {
+      allowedRuntime: true,
+      fetch: async () => html("<title>Example</title>"),
+      cache: { match: async () => undefined, put },
+      rewrite: async () => {
+        throw new Error("parser failed");
+      },
+    });
+    expect(result.status).toBe(502);
+    expect(result.recorded).toBeUndefined();
+    expect(put).not.toHaveBeenCalled();
+  });
+  it("treats a page that breaks off while it is read as unreachable", async () => {
+    const body = new ReadableStream({
+      pull(controller) {
+        controller.error(new Error("connection reset"));
+      },
+    });
+    expect(
+      await observe(request("https://public.com"), {
+        allowedRuntime: true,
+        fetch: async () =>
+          new Response(body, { headers: { "content-type": "text/html" } }),
+      }),
+    ).toEqual(noMetadata("unreachable"));
   });
   it("handles cache unavailability without preventing a successful request", async () => {
     const cache = {
@@ -383,14 +466,12 @@ describe("metadata fetch boundaries", () => {
     ).toBe(200);
     fetcher.mockRejectedValueOnce(new Error("upstream unavailable"));
     expect(
-      (
-        await handleSiteMetaRequest(request("https://public.com"), {
-          allowedRuntime: true,
-          fetch: fetcher,
-          cache,
-        })
-      ).status,
-    ).toBe(502);
+      await observe(request("https://public.com"), {
+        allowedRuntime: true,
+        fetch: fetcher,
+        cache,
+      }),
+    ).toEqual(noMetadata("unreachable"));
   });
   it("aborts a slow fetch at the request deadline", async () => {
     vi.useFakeTimers();
@@ -403,12 +484,12 @@ describe("metadata fetch boundaries", () => {
         }),
       );
     });
-    const result = handleSiteMetaRequest(request("https://public.com"), {
+    const result = observe(request("https://public.com"), {
       allowedRuntime: true,
       fetch: fetcher,
     });
     await vi.advanceTimersByTimeAsync(5001);
-    expect((await result).status).toBe(502);
+    expect(await result).toEqual(noMetadata("timeout"));
     expect(signal?.aborted).toBe(true);
   });
   it("rejects self requests, missing redirects, redirect loops and empty bodies", async () => {
@@ -426,20 +507,20 @@ describe("metadata fetch boundaries", () => {
     );
     expect((await handleSiteMetaRequest(sameHost, deps)).status).toBe(400);
     expect(fetcher).not.toHaveBeenCalled();
-    expect(
-      (await handleSiteMetaRequest(request("https://public.com"), deps)).status,
-    ).toBe(502);
+    expect(await observe(request("https://public.com"), deps)).toEqual(
+      noMetadata("badRedirect"),
+    );
     expect(fetcher).toHaveBeenCalledTimes(4);
     fetcher.mockResolvedValueOnce(new Response(null, { status: 302 }));
-    expect(
-      (await handleSiteMetaRequest(request("https://public.com"), deps)).status,
-    ).toBe(502);
+    expect(await observe(request("https://public.com"), deps)).toEqual(
+      noMetadata("badRedirect"),
+    );
     fetcher.mockResolvedValueOnce(
       new Response(null, { headers: { "content-type": "text/html" } }),
     );
-    expect(
-      (await handleSiteMetaRequest(request("https://public.com"), deps)).status,
-    ).toBe(502);
+    expect(await observe(request("https://public.com"), deps)).toEqual(
+      noMetadata("emptyBody"),
+    );
   });
   it("does not follow a redirect back to the application host", async () => {
     const fetcher = vi.fn(
@@ -449,11 +530,12 @@ describe("metadata fetch boundaries", () => {
           headers: { location: "https://app.test/private" },
         }),
     );
-    const response = await handleSiteMetaRequest(
-      request("https://public.com"),
-      { allowedRuntime: true, fetch: fetcher },
-    );
-    expect(response.status).toBe(502);
+    expect(
+      await observe(request("https://public.com"), {
+        allowedRuntime: true,
+        fetch: fetcher,
+      }),
+    ).toEqual(noMetadata("badRedirect"));
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it("rejects missing parameters and never makes real requests in Demo", async () => {

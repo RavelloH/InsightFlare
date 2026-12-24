@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { currencyExponent } from "@insightflare/sdk-core/currencies";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
 import { PageHeading } from "@insightflare/ui/page-heading";
@@ -191,6 +191,18 @@ export function RevenueClientPage({
 
   const current = inCurrency(report, currency);
   const previous = previousReport ? inCurrency(previousReport, currency) : null;
+  const comparable = previousReport !== null;
+  const tableComparison = useMemo(
+    () =>
+      comparable && comparison
+        ? {
+            label: comparisonLabel,
+            window: comparison.window,
+            filters: comparison.filters,
+          }
+        : null,
+    [comparable, comparison, comparisonLabel],
+  );
 
   const exponent = currencyExponent(currency) ?? 0;
   const { annotations, annotationStatus } = useSiteChartAnnotations(
@@ -336,6 +348,7 @@ export function RevenueClientPage({
         siteId={siteId}
         window={window}
         filters={filters}
+        comparison={tableComparison}
         currency={currency}
         converted={converted}
         exponent={exponent}

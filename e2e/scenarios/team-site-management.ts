@@ -288,6 +288,20 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
     expect(restrictedA).toBeDefined();
 
     await signIn(page, "owner-a", ownerAPassword);
+    const forbiddenDirectAdd = await apiRequest<Member>(
+      page,
+      "POST",
+      "/api/private/admin/members",
+      {
+        identifier: memberA?.username || "",
+        role: "member",
+        siteIds: [],
+        teamId: teamA?.id || "",
+      },
+    );
+    expect(forbiddenDirectAdd.status).toBe(403);
+
+    await signIn(page, "admin", context.adminPassword);
     const fullAccess = await apiRequest<Member>(
       page,
       "POST",
@@ -324,6 +338,7 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
       userId: restrictedA?.id,
     });
 
+    await signIn(page, "owner-a", ownerAPassword);
     const members = await apiRequest<Member[]>(
       page,
       "GET",

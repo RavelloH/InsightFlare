@@ -338,6 +338,59 @@ describe("attribution report", () => {
       });
   });
 
+  it("shows the credits of some sessions by another dimension", async () => {
+    journey();
+    // Of another visitor, who only came from Bing.
+    visit("b", "w", "s-bing", FROM + 1, { host: "cn.bing.com", path: "/a" });
+    purchase("2", FROM + 2, 500, { visitId: "b" });
+    // Without a known session, which no selection holds.
+    purchase("3", FROM + 3, 50);
+    const search = { credited: "channel:organic_search" };
+    const report = await read({ ...search, dimension: "referrer_site" });
+    const bing = { "bing.com": [1, 500, 0] };
+    expect(credits(report, "first")).toEqual({
+      ...bing,
+      "google.com": [1, 1000, 0],
+    });
+    // The order of the first visitor belongs to the email here.
+    expect(credits(report, "last_non_direct")).toEqual(bing);
+    expect(credits(report, "linear")).toEqual({
+      ...bing,
+      "google.com": [0.333333, 334, 0],
+    });
+    expect(report.groups[0]).toMatchObject({ conversions: 3, attributed: 2 });
+    const none = await read({ credited: "campaign:none" });
+    expect(none.groups[0]).toMatchObject({ conversions: 3, items: [] });
+    // An empty value is one, too.
+    expect(
+      credits(await read({ credited: "referrer:" }), "last_non_direct"),
+    ).toEqual({ email: [1, 1000, 0] });
+    for (const credited of ["", "channel", "unknown:x"])
+      await expect(read({ credited })).rejects.toThrow("400");
+  });
+
+  it("divides the credits of every value without a rest", async () => {
+    randomOrders();
+    const all = await read({ lookback: "7" });
+    for (const model of ATTRIBUTION_MODELS) {
+      const parts = Object.entries(credits(all, model));
+      expect(parts.length).toBeGreaterThan(2);
+      for (const [channel, [conversions, gross, refunds]] of parts) {
+        const part = credits(
+          await read({
+            lookback: "7",
+            dimension: "landing",
+            credited: `channel:${channel}`,
+          }),
+          model,
+        );
+        expect(Object.keys(part)).toEqual(["/"]);
+        expect(part["/"]![0]).toBeCloseTo(conversions!, 4);
+        expect(part["/"]!.slice(1)).toEqual([gross, refunds]);
+      }
+    }
+  });
+
   it("counts visitors of a page, from the first view in the window", async () => {
     journey();
     visit("p1", "v", "s-direct", FROM + 3 * HOUR, { path: "/thanks" });

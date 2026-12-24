@@ -23,7 +23,7 @@ export default {async fetch(req) {
     return Response.json({enabled:siteMetadataRuntimeEnabled(),parsed:await rewriteMetadata(html,"https://example.com/redirected/path")});
   }
   if(new URL(req.url).pathname === "/seed-legacy-cache"){
-    const key=new URL("/__insightflare_internal/site-meta/v2",req.url);
+    const key=new URL("/__insightflare_internal/site-meta/v3",req.url);
     key.searchParams.set("url","https://example.com/");
     await caches.default.put(new Request(key),Response.json({error:"Unable to fetch metadata"},{headers:{"cache-control":"public, max-age=3600"}}));
     return new Response("seeded");
@@ -35,6 +35,7 @@ export default {async fetch(req) {
   write: false,
   format: "esm",
   platform: "neutral",
+  external: ["node:*"],
   define: { "import.meta.env.VITE_DEMO_MODE": '"0"' },
 });
 const mf = new Miniflare(
@@ -53,6 +54,8 @@ const mf = new Miniflare(
         modules: true,
         compatibilityDate: "2026-03-01",
         script: `export default {fetch(req) {
+          if(!/InsightFlare/.test(req.headers.get("user-agent")||"")) return new Response("who is asking",{status:403});
+          if(req.url==="https://refusing.com/") return (globalThis.asked=(globalThis.asked||0)+1)===1 ? new Response("denied",{status:403,headers:{"content-type":"text/html"}}) : new Response(null,{status:302,headers:{location:"https://example.com/redirected/path"}});
           if(req.url==="https://example.com/") return new Response(null,{status:302,headers:{location:"/redirected/path"}});
           if(req.url==="https://example.com/redirected/path") return new Response(${JSON.stringify(html)},{headers:{"content-type":"text/html"}});
           return new Response("unexpected upstream",{status:404});
@@ -87,6 +90,14 @@ try {
       finalUrl: "https://example.com/redirected/path",
     },
   });
+  // The site would answer a second request, so the second result is cached.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const refused = await mf.dispatchFetch(
+      "https://app.example.com/api/private/resources/site-meta?url=https%3A%2F%2Frefusing.com&fields=icon",
+    );
+    assert.equal(refused.status, 200);
+    assert.deepEqual(await refused.json(), { ok: true, data: { icon: null } });
+  }
   console.log("Site metadata Worker runtime smoke PASS");
 } finally {
   await mf.dispose();

@@ -1,3 +1,8 @@
+import {
+  currentHotspotCollector,
+  type SiteMetaOutcome,
+} from "@/lib/edge/analytics-engine/hotspot-collector";
+import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import { jsonResponse } from "@/lib/response";
 
 const fields = [
@@ -25,6 +30,34 @@ type Dependencies = {
   allowedRuntime: boolean;
 };
 const MAX_BYTES = 128 * 1024;
+/** Some sites refuse requests that do not say who is asking. */
+export const SITE_META_USER_AGENT =
+  "Mozilla/5.0 (compatible; InsightFlare; +https://insightflare.net)";
+
+type FailureOutcome = Exclude<SiteMetaOutcome, "fetched">;
+
+/** The other site gave no usable page. The message is its safe category. */
+class UpstreamFailure extends Error {
+  constructor(readonly outcome: FailureOutcome) {
+    super(outcome);
+  }
+}
+
+/** Null when the response is an HTML page that can be read. */
+function refusalOutcome(response: Response): FailureOutcome | null {
+  const { status } = response;
+  if (response.redirected) return "badRedirect";
+  if (status === 404 || status === 410) return "notFound";
+  if (status === 429) return "rateLimited";
+  if (status === 401 || status === 403 || status === 451) return "blocked";
+  if (status >= 500) return "serverError";
+  if (!response.ok) return "badStatus";
+  return /^\s*(?:text\/html|application\/xhtml\+xml)(?:\s*;|\s*$)/i.test(
+    response.headers.get("content-type") || "",
+  )
+    ? null
+    : "notHtml";
+}
 const empty = (): Metadata =>
   Object.fromEntries(fields.map((field) => [field, null])) as Metadata;
 
@@ -248,7 +281,7 @@ export async function rewriteMetadata(
 }
 
 async function readLimited(response: Response): Promise<string> {
-  if (!response.body) throw new Error("Empty response");
+  if (!response.body) throw new UpstreamFailure("emptyBody");
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -317,29 +350,54 @@ export async function handleSiteMetaRequest(
   const requestUrl = new URL(request.url);
   if (target.hostname === requestUrl.hostname)
     return jsonResponse({ error: "Invalid URL" }, 400);
-  const cacheUrl = new URL("/__insightflare_internal/site-meta/v3", requestUrl);
+  const cacheUrl = new URL("/__insightflare_internal/site-meta/v4", requestUrl);
   cacheUrl.searchParams.set("url", target.href);
   const key = new Request(cacheUrl);
   const project = (data: Metadata) =>
     Object.fromEntries(requested.map((field) => [field, data[field as Field]]));
-  const success = (data: Metadata) =>
-    jsonResponse({ ok: true, data: project(data) }, 200, {
+  // A site without a readable page has no metadata; that is an answer, not a
+  // failure of this endpoint. The reason is only recorded for operators.
+  const respond = (
+    outcome: SiteMetaOutcome,
+    data: Metadata,
+    fromCache: boolean,
+  ) => {
+    currentHotspotCollector(currentInvocationLogger())?.recordSiteMeta(
+      outcome,
+      fromCache,
+    );
+    return jsonResponse({ ok: true, data: project(data) }, 200, {
       "cache-control": "private, no-store",
     });
+  };
   try {
     const cached = await deps.cache?.match(key);
     if (cached) {
       const entry = (await cached.json()) as {
         data?: Metadata;
-        error?: string;
+        outcome?: SiteMetaOutcome;
       };
-      return entry.data
-        ? success(entry.data)
-        : jsonResponse({ error: entry.error }, 502);
+      if (entry.data) return respond("fetched", entry.data, true);
+      if (entry.outcome) return respond(entry.outcome, empty(), true);
     }
   } catch {
     /* Cache is optional. */
   }
+  const store = async (
+    entry: { data: Metadata } | { outcome: SiteMetaOutcome },
+    maxAge: number,
+  ) => {
+    try {
+      await deps.cache?.put(
+        key,
+        jsonResponse(entry, 200, {
+          "cache-control": `public, max-age=${maxAge}`,
+        }),
+      );
+    } catch {
+      /* Best effort. */
+    }
+  };
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -347,68 +405,63 @@ export async function handleSiteMetaRequest(
       let current = target;
       for (let hop = 0; hop <= 3; hop++) {
         if (current.hostname === requestUrl.hostname)
-          throw new Error("Self redirect");
-        const response = await deps.fetch(current.href, {
-          method: "GET",
-          redirect: "manual",
-          signal: controller.signal,
-          credentials: "omit",
-          cache: "no-store",
-          headers: { accept: "text/html,application/xhtml+xml" },
-        });
+          throw new UpstreamFailure("badRedirect");
+        const response = await deps
+          .fetch(current.href, {
+            method: "GET",
+            redirect: "manual",
+            signal: controller.signal,
+            credentials: "omit",
+            cache: "no-store",
+            headers: {
+              accept: "text/html,application/xhtml+xml",
+              "user-agent": SITE_META_USER_AGENT,
+            },
+          })
+          .catch(() => {
+            throw new UpstreamFailure("unreachable");
+          });
         if ([301, 302, 303, 307, 308].includes(response.status)) {
           const location = response.headers.get("location");
           await response.body?.cancel().catch(() => {});
-          if (!location || hop === 3) throw new Error("Invalid redirect");
-          current = normalizeTarget(new URL(location, current).href);
+          if (!location || hop === 3) throw new UpstreamFailure("badRedirect");
+          try {
+            current = normalizeTarget(new URL(location, current).href);
+          } catch {
+            throw new UpstreamFailure("badRedirect");
+          }
           continue;
         }
-        if (
-          !response.ok ||
-          response.redirected ||
-          !/^\s*(?:text\/html|application\/xhtml\+xml)(?:\s*;|\s*$)/i.test(
-            response.headers.get("content-type") || "",
-          )
-        ) {
+        const refusal = refusalOutcome(response);
+        if (refusal) {
           await response.body?.cancel().catch(() => {});
-          throw new Error("Invalid upstream response");
+          throw new UpstreamFailure(refusal);
         }
-        return deps.rewrite(await readLimited(response), current.href);
+        const html = await readLimited(response).catch((error: unknown) => {
+          throw error instanceof UpstreamFailure
+            ? error
+            : new UpstreamFailure("unreachable");
+        });
+        return deps.rewrite(html, current.href);
       }
-      throw new Error("Invalid redirect");
+      throw new UpstreamFailure("badRedirect");
     };
     const data = await Promise.race([
       operation(),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
+          reject(new UpstreamFailure("timeout"));
           controller.abort();
-          reject(new Error("Timeout"));
         }, 5000);
       }),
     ]);
-    try {
-      await deps.cache?.put(
-        key,
-        jsonResponse({ data }, 200, {
-          "cache-control": "public, max-age=604800",
-        }),
-      );
-    } catch {
-      /* Best effort. */
-    }
-    return success(data);
-  } catch {
-    try {
-      await deps.cache?.put(
-        key,
-        jsonResponse({ error: "Unable to fetch metadata" }, 200, {
-          "cache-control": "public, max-age=3600",
-        }),
-      );
-    } catch {
-      /* Best effort. */
-    }
-    return jsonResponse({ error: "Unable to fetch metadata" }, 502);
+    await store({ data }, 604800);
+    return respond("fetched", data, false);
+  } catch (error) {
+    if (!(error instanceof UpstreamFailure))
+      return jsonResponse({ error: "Unable to read metadata" }, 502);
+    await store({ outcome: error.outcome }, 3600);
+    return respond(error.outcome, empty(), false);
   } finally {
     if (timer) clearTimeout(timer);
     controller.abort();

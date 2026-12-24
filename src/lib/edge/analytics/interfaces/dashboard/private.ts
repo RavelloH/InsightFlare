@@ -285,6 +285,18 @@ export function executePrivateQuery(
         ),
     );
   }
+  if (input.pathname === "session-paths") {
+    return import("./protocol/session-paths").then(
+      ({ handleSessionPathsContract }) =>
+        handleSessionPathsContract(
+          input.env,
+          input.siteId,
+          input.url,
+          ctx,
+          queryContext,
+        ),
+    );
+  }
   if (input.pathname === "events-summary") {
     return import("./protocol/events").then(({ handleEventsSummaryContract }) =>
       handleEventsSummaryContract(

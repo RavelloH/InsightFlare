@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   dashboardCanvasV2Example,
-  dashboardExample,
+  dashboardTemplateExample,
 } from "@/lib/agent/help/dashboard-example";
 import { agentSkills } from "@/lib/agent/skills/registry";
 import { CANVAS_FORMULA_FUNCTIONS } from "@/lib/analytics/canvas-formula";
@@ -77,7 +77,7 @@ describe("Canvas V2 help without retiring V1 or asserting render acceptance", ()
         detail: "full",
       }),
     ).toMatchObject({
-      example: dashboardExample,
+      example: dashboardTemplateExample,
       canvasExample: dashboardCanvasV2Example,
     });
     expect(
@@ -86,7 +86,7 @@ describe("Canvas V2 help without retiring V1 or asserting render acceptance", ()
     ).toContain("explore");
   });
 
-  it("distinguishes CAS from configVersion and leaves the older visualization catalog explicitly V1", () => {
+  it("distinguishes CAS from configVersion and offers the current charts, not those of V1", () => {
     const help = describeMcpTool(principal, {
       topic: "get_resource",
       detail: "full",
@@ -116,8 +116,8 @@ describe("Canvas V2 help without retiring V1 or asserting render acceptance", ()
       items: expect.arrayContaining([
         expect.objectContaining({
           id: "metric",
-          configVersion: 1,
-          canvasHelp: { topic: "dashboard", item: "canvas_v2" },
+          configVersion: 2,
+          help: { topic: "dashboard", item: "canvas_v2" },
         }),
       ]),
     });
@@ -134,6 +134,21 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
       detail: "full",
       ...options,
     });
+
+  const readTransforms = () =>
+    describeMcpTool(principal, {
+      topic: "dashboard",
+      item: "transforms",
+      detail: "full",
+    });
+  const transformSchema = (kind: string) =>
+    (
+      describeMcpTool(principal, {
+        topic: "save_resource",
+        item: "dashboard_schema_transform_" + kind,
+        detail: "schema",
+      }) as unknown as { schema: object }
+    ).schema;
 
   it("paginates all distinct canonical presets without making rendering claims", () => {
     type Page = {
@@ -223,19 +238,10 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
   });
 
   it("publishes one append-only Union with two inputs and explains how overlaps are counted", () => {
-    type Branch = { properties?: { kind?: { const?: string } } };
-    const help = describeMcpTool(principal, {
-      topic: "save_resource",
-      item: "dashboard_schema_transform",
-      detail: "schema",
-    }) as unknown as { schema: { oneOf?: Branch[]; anyOf?: Branch[] } };
-    const variants = (help.schema.oneOf ?? help.schema.anyOf ?? []).filter(
-      (v) => v.properties?.kind?.const === "union",
-    );
-    expect(variants).toHaveLength(1);
-    expect(variants[0]).toMatchObject({
+    expect(transformSchema("union")).toMatchObject({
       additionalProperties: false,
       properties: {
+        kind: { const: "union" },
         inputs: { minItems: 2, maxItems: 2 },
         params: {
           additionalProperties: false,
@@ -244,7 +250,7 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
         },
       },
     });
-    expect(read({ limit: 1 })).toMatchObject({
+    expect(readTransforms()).toMatchObject({
       computation: {
         appendRows: expect.stringContaining("overlaps appear twice"),
       },
@@ -252,19 +258,7 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
   });
 
   it("publishes the exact portable cast modes and unary input in the MCP write contract", () => {
-    type Branch = { properties?: { kind?: { const?: string } } };
-    type Contract = { oneOf?: Branch[]; anyOf?: Branch[] };
-    const help = describeMcpTool(principal, {
-      topic: "save_resource",
-      item: "dashboard_schema_transform",
-      detail: "schema",
-    }) as unknown as { schema: Contract };
-    const variants = help.schema.oneOf ?? help.schema.anyOf ?? [];
-    const cast = variants.filter(
-      (variant) => variant.properties?.kind?.const === "cast",
-    );
-    expect(cast).toHaveLength(1);
-    expect(cast[0]).toMatchObject({
+    expect(transformSchema("cast")).toMatchObject({
       additionalProperties: false,
       properties: {
         inputs: { minItems: 1, maxItems: 1 },
@@ -289,21 +283,7 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
   });
 
   it("documents the optional bounded sort on the existing persisted sort, without offering a second native top operator", () => {
-    type Branch = {
-      properties?: {
-        kind?: { const?: string };
-        params?: { required?: string[] };
-      };
-    };
-    type Contract = { oneOf?: Branch[]; anyOf?: Branch[] };
-    const help = describeMcpTool(principal, {
-      topic: "save_resource",
-      item: "dashboard_schema_transform",
-      detail: "schema",
-    }) as unknown as { schema: Contract };
-    const variants = help.schema.oneOf ?? help.schema.anyOf ?? [];
-    const sort = variants.find((v) => v.properties?.kind?.const === "sort");
-    expect(sort).toMatchObject({
+    expect(transformSchema("sort")).toMatchObject({
       properties: {
         params: {
           properties: { limit: { type: "integer", minimum: 1, maximum: 50 } },
@@ -311,10 +291,8 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
         },
       },
     });
-    expect(variants.some((v) => v.properties?.kind?.const === "top")).toBe(
-      false,
-    );
-    expect(read({ limit: 1 })).toMatchObject({
+    expect(() => transformSchema("top")).toThrow("invalid_topic");
+    expect(readTransforms()).toMatchObject({
       computation: {
         sortLimit: expect.stringContaining("duplicate keys are rejected"),
       },
@@ -342,21 +320,12 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
         },
       },
     });
-    const guide = read({ limit: 1 });
+    const guide = readTransforms();
     expect(guide).toMatchObject({
+      transformKinds: canvasTransformSchema.options.map(
+        (option) => option.shape.kind.value,
+      ),
       computation: {
-        // A dashboard card rejects these four, so help does not offer them.
-        transformKinds: canvasTransformSchema.options
-          .map((option): string => option.shape.kind.value)
-          .filter(
-            (kind) =>
-              ![
-                "fillTimeGaps",
-                "resampleTime",
-                "runningHourlyMean",
-                "compareStoredPeriods",
-              ].includes(kind),
-          ),
         formula: { functions: CANVAS_FORMULA_FUNCTIONS },
         unitExamples: expect.arrayContaining([
           {

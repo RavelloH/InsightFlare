@@ -19,9 +19,13 @@ import {
   RiDeleteBinLine,
   RiEditLine,
   RiFileList3Line,
+  RiRouteLine,
 } from "@remixicon/react";
 
+import { DETAIL_QUERY_PARAM } from "@/components/dashboard/site-pages/common/detail-query-param";
 import { AnalysisJourneyTable } from "@/components/dashboard/site-pages/journeys/analysis-journey-table";
+import { useLiveSearchParams } from "@/lib/dashboard/client/history";
+import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import {
   intlLocale,
   numberFormat,
@@ -38,6 +42,8 @@ import type { FilterDocument } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
+import Link from "@/lib/router";
+import { pathsAfterFunnelStep } from "@/lib/session-paths/funnel";
 
 import {
   FunnelChangeRateInline,
@@ -140,6 +146,7 @@ function FunnelStepRow({
   loading = false,
   comparisonLoading = false,
   selected = false,
+  pathsHref,
 }: {
   readonly locale: Locale;
   readonly labels: AppMessages["funnels"];
@@ -152,6 +159,8 @@ function FunnelStepRow({
   readonly loading?: boolean;
   readonly comparisonLoading?: boolean;
   readonly selected?: boolean;
+  /** What visitors do after this step; null if paths cannot start with it. */
+  readonly pathsHref: string | null;
 }) {
   const stepRate = analysisStep?.progression.stepConversionRate ?? 0;
   const conversionRate = analysisStep?.progression.conversionRate ?? 0;
@@ -205,13 +214,19 @@ function FunnelStepRow({
               {loading ? (
                 <Skeleton key="loading" className="h-5 w-[min(22rem,72%)]" />
               ) : (
-                <div
-                  key="ready"
-                  className="flex min-w-0 flex-wrap items-center gap-2"
-                >
-                  <span className="min-w-0 break-words font-medium">
+                <div key="ready" className="flex min-w-0 items-center gap-3">
+                  <span className="min-w-0 truncate font-medium">
                     {funnelStepLabel(funnelStep, descriptionMessages)}
                   </span>
+                  {pathsHref ? (
+                    <Link
+                      href={pathsHref}
+                      className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      <RiRouteLine className="size-3.5" />
+                      {labels.pathsAfterStep}
+                    </Link>
+                  ) : null}
                 </div>
               )}
             </AutoTransition>
@@ -374,6 +389,7 @@ function FunnelDetailContent({
   readonly filters: FilterDocument;
 }) {
   const { funnel, analysis } = payload.data;
+  const searchParams = useLiveSearchParams();
   const firstStep =
     analysis.steps.find((step) => step.stepId === funnel.steps[0]?.id) ??
     analysis.steps[0];
@@ -454,6 +470,17 @@ function FunnelDetailContent({
     comparisonLabel && comparisonAnalysis
       ? `${comparisonLabel}: ${value}`
       : undefined;
+  const pathsHref = (filterDsl: string) => {
+    const own = pathsAfterFunnelStep(
+      filterDsl,
+      funnel.steps.map((step) => step.filterDsl),
+    );
+    if (!own) return null;
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete(DETAIL_QUERY_PARAM);
+    for (const [name, value] of Object.entries(own)) params.set(name, value);
+    return `${pathname.replace(/\/funnels$/, "/paths")}?${serializeDashboardSearchParams(params)}`;
+  };
   const metricItems: MetricSummaryItem[] = [
     {
       id: "overall-conversion",
@@ -625,6 +652,7 @@ function FunnelDetailContent({
               loading={loading}
               comparisonLoading={comparisonLoading}
               selected={step.id === selectedStepId}
+              pathsHref={pathsHref(step.filterDsl)}
             />
           ))}
         </CardContent>

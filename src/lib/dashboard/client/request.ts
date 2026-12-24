@@ -10,6 +10,7 @@ import {
   filterDocumentHasSimpleEventFacts,
   parseFilterParams,
 } from "@/lib/filter-contract";
+import { createTaskSlots } from "@/lib/task-slots";
 // Concurrent identical GET requests share a single in-flight promise so a
 // dashboard page mounting many cards at once does not fan out into multiple
 // fetches for the same URL. The map is cleared as soon as the request
@@ -53,14 +54,24 @@ type QueuedPrivateRead = {
 };
 type PrivateReadGroup = {
   conversion: boolean;
+  filtered: boolean;
   items: QueuedPrivateRead[];
   timer?: ReturnType<typeof setTimeout>;
 };
 const privateReadGroups = new Map<string, PrivateReadGroup>();
 const PRIVATE_BATCH_SIZE = 4;
+// Without filters, one statement serves all cards and the map of the overview.
+const UNFILTERED_OVERVIEW_BATCH_SIZE = 5;
 function batchableOverviewPath(path: string): boolean {
   return /^(?:page-query|overview-page-(?:path|title|hostname)|overview-source-channel|overview-client-(?:browser|os-version|device-type|language|screen-size)|overview-geo-(?:country|region|city|continent|timezone|organization))$/.test(
     path,
+  );
+}
+function isUnfilteredOverviewPath(path: string): boolean {
+  return (
+    batchableOverviewPath(path) ||
+    path === "overview-source-domain" ||
+    path === "overview-geo-points"
   );
 }
 function abortError(): Error {
@@ -68,32 +79,33 @@ function abortError(): Error {
   error.name = "AbortError";
   return error;
 }
-/** Goal and funnel analyses scan their whole time range. */
+/** One goal or funnel analysis, not the list of definitions. */
 function isConversionRead(path: string, params?: PrivateRequestParams) {
   return (
     /\/(?:funnels|goal-summary|goal-timeseries)$/.test(path) &&
     Boolean(params?.id)
   );
 }
-// D1 serves a database one query at a time. Requests beyond this limit wait in
-// the page, where closing it or changing the range still drops them.
-const MAX_CONVERSION_REQUESTS = 2;
-let activeConversionRequests = 0;
-const waitingConversionRequests: (() => void)[] = [];
-async function withConversionSlot<T>(send: () => Promise<T>): Promise<T> {
-  if (activeConversionRequests >= MAX_CONVERSION_REQUESTS)
-    // The request that finishes hands its place over.
-    await new Promise<void>((resolve) =>
-      waitingConversionRequests.push(resolve),
-    );
-  else activeConversionRequests++;
-  try {
-    return await send();
-  } finally {
-    const next = waitingConversionRequests.shift();
-    if (next) next();
-    else activeConversionRequests--;
-  }
+/** The expensive reads: several raw scans, or one that a filter slows down. */
+function isScanRead(path: string, params?: PrivateRequestParams): boolean {
+  return (
+    isConversionRead(path, params) ||
+    /\/(?:performance|retention|visitors|sessions|pages-dashboard|events-summary|events-records|attribution-report|attribution-paths|[a-z-]+-(?:trend|radar|breakdown))$/.test(
+      path,
+    ) ||
+    Object.keys(params ?? {}).some((key) => key.startsWith("filter["))
+  );
+}
+// D1 serves a database one query at a time, and rejects everything that waits
+// once the queue takes too long. Reads beyond these limits wait in the page,
+// where cancelling still drops them. Cheaper reports have their own places, so
+// they never wait for an expensive one.
+const withScanSlot = createTaskSlots(2);
+const withReportSlot = createTaskSlots(4);
+function readSlot(path: string, params?: PrivateRequestParams) {
+  if (typeof window === "undefined") return null;
+  if (isScanRead(path, params)) return withScanSlot;
+  return params?.from === undefined ? null : withReportSlot;
 }
 // One merged statement can exceed a limit of D1 that each read alone stays
 // under. After a failure, the next attempt of a definition is made alone.
@@ -216,7 +228,10 @@ async function flushPrivateReads(
       if (group.conversion)
         unmergeableConversions.add(conversionIdentity(item.path, item.query));
     });
-  const alone = await (group.conversion ? withConversionSlot(send) : send());
+  const alone =
+    group.conversion || group.filtered
+      ? await withScanSlot(send)
+      : await withReportSlot(send);
   for (const item of alone) item.single().then(item.resolve, item.reject);
 }
 function queuePrivateRead<T>(
@@ -229,6 +244,10 @@ function queuePrivateRead<T>(
   const siteId = params?.siteId;
   const conversion =
     endpoint !== "goal-timeseries" && isConversionRead(path, params);
+  const filtered = Object.keys(params ?? {}).some((key) =>
+    key.startsWith("filter["),
+  );
+  const maxLimit = endpoint === "overview-geo-points" ? 5000 : 100;
   if (
     typeof window === "undefined" ||
     (!conversion && !options?.batchOverview) ||
@@ -237,12 +256,13 @@ function queuePrivateRead<T>(
     import.meta.env.VITE_DEMO_MODE === "1" ||
     !params ||
     (conversion
-      ? Object.keys(params).some((key) => key.startsWith("filter["))
-      : !batchableOverviewPath(endpoint) ||
-        !Object.keys(params).some((key) => key.startsWith("filter[")) ||
+      ? filtered
+      : !(filtered
+          ? batchableOverviewPath(endpoint)
+          : isUnfilteredOverviewPath(endpoint)) ||
         !Number.isInteger(Number(params.limit)) ||
         Number(params.limit) < 1 ||
-        Number(params.limit) > 100) ||
+        Number(params.limit) > maxLimit) ||
     params.compare != null ||
     params.cursor ||
     params.search ||
@@ -257,7 +277,7 @@ function queuePrivateRead<T>(
     unmergeableConversions.has(conversionIdentity(endpoint, query))
   )
     return undefined;
-  if (!conversion && params.scope !== "session" && params.scope !== "visitor") {
+  if (filtered && params.scope !== "session" && params.scope !== "visitor") {
     if (
       params.scope != null &&
       params.scope !== "event" &&
@@ -293,7 +313,7 @@ function queuePrivateRead<T>(
   return new Promise<T>((resolve, reject) => {
     let group = privateReadGroups.get(key);
     if (!group) {
-      group = { conversion, items: [] };
+      group = { conversion, filtered, items: [] };
       privateReadGroups.set(key, group);
       const current = group;
       current.timer = setTimeout(() => {
@@ -308,8 +328,11 @@ function queuePrivateRead<T>(
       resolve: (value) => resolve(value as T),
       reject,
     });
-    if (group.items.length === PRIVATE_BATCH_SIZE)
-      void flushPrivateReads(key, group, siteId);
+    const size =
+      conversion || filtered
+        ? PRIVATE_BATCH_SIZE
+        : UNFILTERED_OVERVIEW_BATCH_SIZE;
+    if (group.items.length === size) void flushPrivateReads(key, group, siteId);
   });
 }
 
@@ -451,14 +474,14 @@ export async function fetchPrivateJson<T>(
     }
     return (await res.json()) as T;
   };
-  const single =
-    typeof window !== "undefined" && isConversionRead(path, params)
-      ? () =>
-          withConversionSlot(() => {
-            if (options?.signal?.aborted) throwAbortError();
-            return send();
-          })
-      : send;
+  const withSlot = readSlot(path, params);
+  const single = withSlot
+    ? () =>
+        withSlot(async () => {
+          if (options?.signal?.aborted) throwAbortError();
+          return send();
+        })
+    : send;
   const promise = queuePrivateRead(path, params, options, single) ?? single();
   if (shouldDedupe) {
     inflightPrivateRequests.set(url, promise);

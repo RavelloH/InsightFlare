@@ -58,6 +58,15 @@ export async function queryGeoPointAggregate(
   filters: FilterDocument,
   limit: number,
   diagnostics?: D1ReadDiagnostics,
+  batch?: Parameters<typeof queryGeoPointsFromD1>[6],
 ): Promise<GeoPointAggregate> {
-  return queryGeoPointsFromD1(env, siteId, window, filters, limit, diagnostics);
+  return queryGeoPointsFromD1(
+    env,
+    siteId,
+    window,
+    filters,
+    limit,
+    diagnostics,
+    batch,
+  );
 }

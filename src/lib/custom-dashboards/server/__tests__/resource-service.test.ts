@@ -1055,7 +1055,7 @@ describe("dashboard write and dependency guardrails", () => {
         runDashboardResource(env, access, "save_resource", create),
       ).rejects.toMatchObject({
         message: "invalid_input",
-        help: { topic: "dashboard", item: "bindings" },
+        help: { topic: "dashboard", item: "v1" },
         issues: expect.arrayContaining([
           {
             path: ["data", "config", "cards", 0, "slots", "value"],

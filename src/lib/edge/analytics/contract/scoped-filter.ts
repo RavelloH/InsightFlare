@@ -128,6 +128,7 @@ export const FILTER_SCOPE_CAPABILITIES: Readonly<
   "revenue-orders": scoped("event"),
   "attribution-report": scoped("event"),
   "attribution-paths": scoped("event"),
+  "session-paths": scoped("session"),
   "event-trend": scoped("event"),
   "event-types": scoped("event"),
   "event-type-detail": scoped("event"),

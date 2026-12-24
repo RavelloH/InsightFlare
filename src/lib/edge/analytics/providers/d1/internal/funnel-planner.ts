@@ -716,13 +716,18 @@ export const planFunnelSql = buildFunnelSqlPlan;
 export function buildFunnelBatchPlan(
   configs: readonly FunnelConfigV2[],
   dataset: ScopedDatasetSql,
+  inlineTextLists = true,
 ) {
   const matches = new Map<string, FunnelMatches>();
   const filters: FilterDocument[] = [];
   const relations: string[] = [];
   const uses = new Map<string, number>();
   for (const config of configs) {
-    for (const dsl of new Set(config.steps.map((step) => step.filterDsl)))
+    // The first step is read twice: for its own count and to start a session.
+    for (const dsl of [
+      ...new Set(config.steps.map((step) => step.filterDsl)),
+      config.steps[0]!.filterDsl,
+    ])
       uses.set(dsl, (uses.get(dsl) ?? 0) + 1);
   }
   for (const config of configs) {
@@ -756,6 +761,7 @@ export function buildFunnelBatchPlan(
   const source = compileMarkedObservationSource(dataset, filters[0]!, false, {
     extraFilters: filters.slice(1),
     funnel: true,
+    inlineTextLists,
   });
   const bindings = [...dataset.bindings, ...source.bindings];
   const selects = configs.map((config, slot) => {

@@ -451,6 +451,28 @@ async function queryStoredRollupsForSites(
       left.siteId.localeCompare(right.siteId),
   );
 }
+/** The stored hours and the raw edges around them are independent reads. */
+function readRollupGroup<Detail>(
+  env: Env,
+  { siteIds, split }: RollupWindowGroup,
+  diagnostics: D1ReadDiagnostics | undefined,
+  readEdge: (edge: QueryWindow) => Promise<Detail>,
+): Promise<[RollupReadRow[], Detail[]]> {
+  return Promise.all([
+    queryStoredRollupsForSites(
+      env,
+      siteIds,
+      split.rollupStartHour,
+      split.rollupEndExclusiveHour,
+      diagnostics,
+    ),
+    Promise.all(
+      [split.prefix, split.suffix]
+        .filter((edge) => edge !== null)
+        .map(readEdge),
+    ),
+  ]);
+}
 export async function queryOverviewForSitesFromHourlyRollupsPartial(
   env: Env,
   siteIds: string[],
@@ -470,24 +492,17 @@ export async function queryOverviewForSitesFromHourlyRollupsPartial(
       return next;
     };
 
-    for (const rollup of await queryStoredRollupsForSites(
+    const [rollups, details] = await readRollupGroup(
       env,
-      group.siteIds,
-      group.split.rollupStartHour,
-      group.split.rollupEndExclusiveHour,
+      group,
       diagnostics,
-    )) {
+      (edge) =>
+        queryDetailAccumulatorsForSites(env, group.siteIds, edge, diagnostics),
+    );
+    for (const rollup of rollups) {
       addStoredRollup(ensure(rollup.siteId), rollup);
     }
-
-    for (const detailWindow of [group.split.prefix, group.split.suffix]) {
-      if (!detailWindow) continue;
-      const detail = await queryDetailAccumulatorsForSites(
-        env,
-        group.siteIds,
-        detailWindow,
-        diagnostics,
-      );
+    for (const detail of details) {
       for (const [siteId, accumulator] of detail.entries()) {
         addMetricAccumulator(ensure(siteId), accumulator);
       }
@@ -773,7 +788,7 @@ function addDetailToTrend(
     row.startedAt,
   );
 }
-async function* queryDetailVisitBatchesForSites(
+async function queryDetailVisitBatchesForSites(
   env: Env,
   siteIds: string[],
   window: QueryWindow,
@@ -783,8 +798,10 @@ async function* queryDetailVisitBatchesForSites(
   captureActivity = false,
   edgeFromMs?: number,
   durationFromMs?: number,
-): AsyncGenerator<DetailVisitRow[]> {
-  if (siteIds.length === 0 || window.endExclusiveMs <= window.startMs) return;
+): Promise<DetailVisitRow[][]> {
+  const batches: DetailVisitRow[][] = [];
+  if (siteIds.length === 0 || window.endExclusiveMs <= window.startMs)
+    return batches;
   // All consumers use commutative counters and minimum timestamps. Avoid
   // copying or sorting every raw visit across site chunks.
   for (const chunk of siteIdChunks(
@@ -828,8 +845,9 @@ async function* queryDetailVisitBatchesForSites(
         }),
     );
     recordD1RowsRead(diagnostics, result);
-    yield result.results;
+    batches.push(result.results);
   }
+  return batches;
 }
 export interface SiteTrendRow extends TrendAggregateRow {
   siteId: string;
@@ -888,7 +906,7 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
   window: QueryWindow,
   interval: Interval | null,
   diagnostics?: D1ReadDiagnostics,
-  options?: { viewsBaselineTailFromMs: number; includeViewsTrend?: boolean },
+  options?: { viewsBaselineTailFromMs?: number; includeViewsTrend?: boolean },
 ): Promise<HourlyRollupOverviewAndTrend> {
   const overview = new Map<string, OverviewAggregateRow>();
   if (siteIds.length === 0) return { overview, trend: new Map() };
@@ -960,13 +978,28 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
       return next;
     };
 
-    for (const rollup of await queryStoredRollupsForSites(
+    const [rollups, details] = await readRollupGroup(
       env,
-      group.siteIds,
-      group.split.rollupStartHour,
-      group.split.rollupEndExclusiveHour,
+      group,
       diagnostics,
-    )) {
+      async (edge) => {
+        const captureTail =
+          edge === group.split.suffix ? tailFromMs : undefined;
+        const batches = await queryDetailVisitBatchesForSites(
+          env,
+          group.siteIds,
+          edge,
+          diagnostics,
+          captureTail,
+          tailFromMs !== undefined,
+          recent !== undefined,
+          recent?.sessionFromMs,
+          tailFromMs,
+        );
+        return { edge, captureTail, batches };
+      },
+    );
+    for (const rollup of rollups) {
       // Nonempty aggregated hours do not contain the original dimension distribution.
       if (rollup.views !== 0) dimensionCounts = null;
       const trendAccumulator = ensureTrend(rollup.siteId);
@@ -979,21 +1012,8 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
       );
     }
 
-    for (const detailWindow of [group.split.prefix, group.split.suffix]) {
-      if (!detailWindow) continue;
-      const captureTail =
-        detailWindow === group.split.suffix ? tailFromMs : undefined;
-      for await (const rows of queryDetailVisitBatchesForSites(
-        env,
-        group.siteIds,
-        detailWindow,
-        diagnostics,
-        captureTail,
-        dimensionCounts !== null,
-        recent !== undefined,
-        recent?.sessionFromMs,
-        tailFromMs,
-      ))
+    for (const { edge: detailWindow, captureTail, batches } of details) {
+      for (const rows of batches)
         for (const row of rows) {
           if (dimensionCounts) {
             dimensionRows++;
@@ -1594,27 +1614,18 @@ export async function queryTrendForSitesFromHourlyRollupsPartial(
       return next;
     };
 
-    for (const rollup of await queryStoredRollupsForSites(
+    const [rollups, details] = await readRollupGroup(
       env,
-      group.siteIds,
-      group.split.rollupStartHour,
-      group.split.rollupEndExclusiveHour,
+      group,
       diagnostics,
-    )) {
+      (edge) =>
+        queryDetailVisitBatchesForSites(env, group.siteIds, edge, diagnostics),
+    );
+    for (const rollup of rollups) {
       addRollupToTrend(ensure(rollup.siteId), rollup, buckets);
     }
-
-    for (const detailWindow of [group.split.prefix, group.split.suffix]) {
-      if (!detailWindow) continue;
-      for await (const rows of queryDetailVisitBatchesForSites(
-        env,
-        group.siteIds,
-        detailWindow,
-        diagnostics,
-      ))
-        for (const row of rows) {
-          addDetailToTrend(ensure(row.siteId), row, buckets);
-        }
+    for (const row of details.flat(2)) {
+      addDetailToTrend(ensure(row.siteId), row, buckets);
     }
 
     for (const siteId of group.siteIds) {

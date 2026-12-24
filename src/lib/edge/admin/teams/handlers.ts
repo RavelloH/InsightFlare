@@ -539,9 +539,25 @@ export async function handleMembersAdmin(
     if (!team) return nf("Team not found", undefined, req);
     if (!(await canManageTeam(env, a, teamId)))
       return forb("Only team owner can manage members", undefined, req);
-    const m = userId
-      ? await byId(env, userId)
-      : await byIdentifier(env, identifier);
+    const normalizedIdentifier = identifier.trim().toLowerCase();
+    const isSelfOwnerTarget =
+      a.user.id === team.ownerUserId &&
+      (userId
+        ? userId === a.user.id
+        : normalizedIdentifier.length > 0 &&
+          (normalizedIdentifier === a.user.username.trim().toLowerCase() ||
+            normalizedIdentifier === a.user.email.trim().toLowerCase()));
+    if (!a.isAdmin && !isSelfOwnerTarget)
+      return forb(
+        "Only system admins can directly add members; use team invites instead",
+        undefined,
+        req,
+      );
+    const m = a.isAdmin
+      ? userId
+        ? await byId(env, userId)
+        : await byIdentifier(env, identifier)
+      : a.user;
     if (!m) return nf("User not found", undefined, req);
     if (m.id === team.ownerUserId) {
       await database(env).run(

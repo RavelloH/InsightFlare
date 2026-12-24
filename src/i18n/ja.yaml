@@ -1,4 +1,12 @@
 appName: InsightFlare
+uiPrimitives:
+  sidebarTitle: サイドバー
+  sidebarMobileDescription: モバイル用サイドバーを表示します。
+  toggleSidebar: サイドバーを切り替え
+  close: 閉じる
+  loading: 読み込み中
+  breadcrumb: パンくずリスト
+  more: その他
 uiGallery:
   searchLabel: UI コンポーネントを検索
   searchPlaceholder: コンポーネントを検索
@@ -36,6 +44,7 @@ navigation:
   pages: ページ
   referrers: 参照元
   sessions: セッション
+  paths: 経路
   events: イベント
   funnels: ファネル
   goals: 目標
@@ -1270,7 +1279,7 @@ overview:
   sourceLinkColumn: ソースリンク
   channelTab: チャネル
   channelColumn: チャネル
-  direct: 直接
+  direct: 参照元なし
   channelLabels:
     direct: 直接
     organic_search: オーガニック検索
@@ -1320,9 +1329,9 @@ referrers:
   radarLoyalty: ロイヤルティ
   radarFrequency: 頻度
   radarTraffic: トラフィック
-  directSourceNote: このトラフィックは外部の参照元サイトなしで到達しました。
+  directSourceNote: 参照元のない訪問です。直接アクセスのほか、参照元を渡さないアプリやリンクからの訪問も含まれます。
   breakdownTitle: ソース内訳
-  directViews: 直接表示回数
+  directViews: 参照元のない表示回数
   uniqueDomains: ユニークドメイン数
   uniqueLinks: ユニークリンク数
   topSource: 主要な外部ソース
@@ -1562,6 +1571,7 @@ funnels:
   sessions: セッション
   visitors: 訪問者
   conversion: コンバージョン
+  pathsAfterStep: "この後の経路"
   stepConversion: ステップコンバージョン率
   dropOff: 離脱
   updated: 更新
@@ -1612,6 +1622,16 @@ attribution:
   compareTitle: "モデルの比較"
   compareDescription: "同じコンバージョンを各モデルで割り当てた結果です。最初と最後の接点の差から、チャネルがどの段階に現れやすいかがわかります。"
   compareBy: "比較する指標"
+  selectionTitle: "{dimension} {value} に割り当てられたコンバージョン"
+  selectionHint: "表の行を選択すると、その行に割り当てられたコンバージョンの内訳がほかの表に表示されます。ページのフィルターは変わりません。"
+  selectionNote: "ほかの表の数値と割合は、これらのコンバージョンだけを集計します。指標、推移、経路はすべてのコンバージョンのままです。"
+  clearSelection: "選択を解除"
+  restValues: "その他"
+  notListed: "このコンバージョンでは上位に入らないため、「その他」に含まれています。"
+  conversionsTitle: "コンバージョンの比較"
+  conversionsDescription: "同じモデルとルックバック期間で、最大 4 つのコンバージョンの流入元を並べて比較します。購入は注文ごと、その他は「{counting}」で集計します。"
+  addConversion: "コンバージョンを追加"
+  removeConversion: "{name} を削除"
   conversions: "コンバージョン数"
   share: "割合"
   converted: "コンバージョンした訪問者"
@@ -1627,6 +1647,7 @@ attribution:
   coverage: "割り当て率"
   coverageDetail: "割り当て不可 {count} 件"
   filterNotice: "フィルターはコンバージョンを選択します。それ以前のセッションは、条件に一致しなくても対象になります。"
+  rateNotice: "コンバージョン率の分母は、フィルターに一致する訪問者です。あるページを見た訪問者のコンバージョン率を調べるには、そのページで絞り込み、フィルターの範囲を「訪問者」にします。"
   refundNotice: "返金は元の注文の参照元に割り当てます。選択期間より後の返金も含むため、純収益は収益ページと異なる場合があります。"
   unconvertedNotice: "ほかに注文 {orders} 件は利用できるレートがないため、含まれていません。"
   noPurchases: "この期間に購入はありません。目標、ページ、イベントをコンバージョンとして選択することもできます。"
@@ -1656,6 +1677,8 @@ attribution:
     fourth: "4 回前"
     earlier: "以前のセッション"
   dimensions:
+    referrer_site: "参照元サイト"
+    referrer: "参照元ドメイン"
     landing: "入口ページ"
     platform: "広告プラットフォーム"
     source: "UTM ソース"
@@ -1672,6 +1695,76 @@ attribution:
     baidu: "Baidu 広告"
     yandex: "Yandex Direct"
     none: "広告クリックなし"
+sessionPaths:
+  title: "経路"
+  subtitle: "1 回のセッションで訪問者がたどったページとイベントを順番に表示します。"
+  loadFailed: "経路データを読み込めませんでした。"
+  nodesLabel: "経路の内容"
+  direction: "方向"
+  steps: "ステップ数"
+  stepCount: "{count} ステップ"
+  ids: "URL 内の ID"
+  mergeIds: "URL 内の ID をまとめる"
+  keepIds: "元の URL を保持"
+  searchAnchor: "ページとイベントを検索"
+  sessionShare: "全セッションに占める割合"
+  sessionShareDetail: "全 {total} セッション"
+  averageSteps: "平均ステップ数"
+  averageStepsDetail: "連続する同じステップは 1 回と数えます"
+  single: "1 ステップのみ"
+  diagram: "経路図"
+  diagramDescription: "帯が太いほどセッションが多くなります。各ステップには多い順に 8 項目を表示し、連続する同じステップは 1 回と数えます。"
+  passiveEvents: "滞在時間、要素の表示、メディアの進捗、ネットワークの変化など、自動で記録されるイベントは含みません。"
+  firstVisit: "始点と終点は最初に通過した時点で数え、終点は始点より後のものに限ります。"
+  otherNodes: "残りの項目"
+  shareOfSessions: "セッションに占める割合"
+  commonPaths: "よくある経路"
+  path: "経路"
+  share: "割合"
+  otherPaths: "その他 {count} 件の経路"
+  filterNotice: "フィルターはセッションを選択します。経路にはそのセッションのすべてのステップを表示します。"
+  eventFilterNotice: "フィルターの範囲がイベントのため、経路には条件に一致するページとイベントだけが含まれます。"
+  sessionsAll: "選択した期間のセッション"
+  sessionsStart: "始点を通ったセッション"
+  sessionsEnd: "終点に到達したセッション"
+  sessionsBoth: "始点の後に終点へ到達したセッション"
+  reached: "到達率"
+  reachedDetail: "始点を通った {total} セッションのうち"
+  direct: "直接到達"
+  directDetail: "{count} セッションは途中にステップがありません"
+  singleDetail: "{count} セッションにはほかのステップがありません"
+  moreSteps: "その他のステップ"
+  noOtherStep: "ほかのステップなし"
+  empty: "選択した期間に、この始点と終点に一致するセッションはありません。"
+  viewSessions: "セッションを見る"
+  setAsStart: "始点にする"
+  setAsEnd: "終点にする"
+  nodeSessions: "{count} セッション"
+  saveAsFunnel: "ファネルとして保存"
+  funnelNotice: "ファネルではステップの間に別の操作があってもかまいませんが、経路のステップは連続しています。そのため、ファネルの数値のほうが大きくなることがあります。"
+  funnelMergedNotice: "ファネルでは URL 内の ID をまとめられません。:id を含むステップは URL の先頭と末尾で照合するため、ほかのページが含まれることがあります。フィルターで調整できます。"
+  nodes:
+    pages: "ページ"
+    events: "イベント"
+    both: "ページとイベント"
+  forward:
+    shareOfStep: "前のステップに占める割合"
+    title: "始点から先へ"
+    end: "離脱"
+    noEvent: "以降のイベントなし"
+    step: "ステップ {step}"
+  backward:
+    shareOfStep: "後のステップに占める割合"
+    title: "終点から前へ"
+    end: "流入"
+    noEvent: "以前のイベントなし"
+    step: "{step} つ前"
+  start:
+    anchor: "始点"
+    session: "セッションの開始"
+  end:
+    anchor: "終点"
+    session: "セッションの終了"
 revenue:
   title: "収益"
   subtitle: "サーバーから報告された確定済みの購入と返金を集計します。会計帳簿ではなく分析用の値です。"
@@ -3136,7 +3229,7 @@ notificationEmail:
     sessions: セッション数
     visits: 回の訪問
     viewsUnit: 回の表示
-    direct: 直接アクセス
+    direct: 参照元なし
     metric: 指標
     window: 期間
     currentValue: 現在値
@@ -4771,7 +4864,7 @@ customDashboards:
     today: "今日"
   templateDescriptions:
     blank: "ゼロからカードを追加"
-    traffic-overview: "主要指標、訪問者の推移、人気ページ、参照元、国、デバイス、チャネル、入口ページ"
+    traffic-overview: "主要指標、訪問者の推移、人気ページ、参照元、国、チャネル、デバイス、ブラウザ"
     content: "人気ページとその変化、入口と離脱ページ、読まれた時間"
     acquisition: "参照元の推移と質、キャンペーン、チャネル、ランディングページ"
     audience: "デバイス別ブラウザ、OS、言語、地域、訪問頻度とセッションの深さ"
@@ -5611,10 +5704,6 @@ customDashboards:
       about:
         gapFill: "データのない時間や日などの期間に行を追加します。時間フィールドのあるクエリの直後で使用してください。件数と合計は 0、平均は空のままです。その他の選択肢は推定値です。"
         union: "2 つのデータを、左側から順に縦に並べます。期間、フィールド、単位は両側で一致する必要があります。同じクエリの 2 つの分岐はそのまま連結できますが、別々のクエリにはそれぞれ名前を付けてください。重複する行は 2 回表示され、母集団の合計にはなりません。"
-        fillTimeGaps: "保存済みの訪問のみを集計します。終了した現地時刻の区間を最大100時間まで指定してください。日別集計には現地の日付全体が必要です。絞り込み・期間比較には対応しません。"
-        compareStoredPeriods: "記録済み訪問数を同じ経過時間の前期間と比較します。前の暦日とは限りません。基準がゼロのとき変化率・指数はありません。追加の絞り込みや比較は使用できません。"
-        runningHourlyMean: "期間の先頭からの記録済み訪問数を実際に完了した時間枠の数で割ります。記録がないことを確認した枠も含み、夏時間で重なる枠は別々に数えます。"
-        resampleTime: "保存済みの訪問のみを集計します。終了した現地時刻の区間を最大100時間まで指定してください。日別集計には現地の日付全体が必要です。絞り込み・期間比較には対応しません。"
         cast: "元のフィールドを残し、変換した値を新しいフィールドに追加します。各値を正確に変換できるかはプレビューで確認できます。"
         formula: "変数でフィールドを参照し、新しいフィールドを計算します。例：コンバージョン率 = コンバージョン / 訪問者 × 100。"
         filter: "条件に一致する行だけを残します。"

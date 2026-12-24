@@ -1,3 +1,8 @@
+import type {
+  SessionPathOptions,
+  SessionPathPosition,
+} from "@/lib/session-paths/report";
+
 /**
  * Optional analysis context used by journey list queries.  This is an
  * internal dashboard capability; it is intentionally not part of the public
@@ -14,4 +19,11 @@ export type JourneyAnalysisContext =
       readonly stepId: string;
       readonly expectedSemanticFingerprint?: string;
       readonly outcome?: "converted" | "dropoff";
+    }
+  | {
+      /** Only lists of sessions have it. */
+      readonly type: "path";
+      readonly options: SessionPathOptions;
+      /** Null for all sessions with a path. */
+      readonly position: SessionPathPosition | null;
     };

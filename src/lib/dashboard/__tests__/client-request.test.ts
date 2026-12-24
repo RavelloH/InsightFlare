@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  fetchOverviewGeoDimensionTabPage,
+  fetchOverviewGeoPoints,
+} from "@/lib/dashboard/client/data/geo";
+import {
+  fetchOverviewClientDimensionTab,
+  fetchOverviewPageCardTab,
+  fetchOverviewSourceCardTab,
+} from "@/lib/dashboard/client/data/tabs";
+import {
   createDeferredPrivateReadTransport,
   fetchPrivateJson,
   fetchPrivateJsonMutate,
@@ -406,6 +415,78 @@ describe("batched overview reads", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("sends the first cards and the map of an unfiltered overview together", async () => {
+    const paths = [
+      "overview-page-path",
+      "overview-source-domain",
+      "overview-client-browser",
+      "overview-geo-country",
+      "overview-geo-points",
+    ];
+    const fetchMock = respond({
+      ok: true,
+      items: paths.map((path) => ({ status: 200, body: path })),
+    });
+    const window = {
+      preset: "custom" as const,
+      from: 1,
+      to: 2,
+      interval: "day" as const,
+      timeZone: "UTC",
+    };
+    const none = { version: 1 as const, root: null };
+    const options = {
+      batchOverview: true,
+      resolvedScope: "event" as const,
+      sort: "views" as const,
+      direction: "desc" as const,
+      limit: 100,
+    };
+    // Only the request matters here, not how the cards read the answer.
+    await Promise.allSettled([
+      fetchOverviewPageCardTab("site-1", window, "path", none, options),
+      fetchOverviewSourceCardTab("site-1", window, "domain", none, options),
+      fetchOverviewClientDimensionTab(
+        "site-1",
+        window,
+        "browser",
+        none,
+        options,
+      ),
+      fetchOverviewGeoDimensionTabPage(
+        "site-1",
+        window,
+        "country",
+        none,
+        options,
+      ),
+      fetchOverviewGeoPoints("site-1", window, none, {
+        batchOverview: true,
+        resolvedScope: "event",
+        limit: 5000,
+      }),
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, init] = fetchMock.mock.calls[0]! as unknown as [
+      string,
+      RequestInit,
+    ];
+    const { items } = JSON.parse(String(init.body)) as {
+      items: { path: string }[];
+    };
+    expect(items.map((item) => item.path)).toEqual(paths);
+    // A filter keeps the map and the source card out of the group.
+    fetchMock.mockClear();
+    expect(
+      await Promise.all(
+        ["overview-geo-points", "overview-source-domain"].map((path) =>
+          read(path, 100),
+        ),
+      ),
+    ).toEqual([{ single: true }, { single: true }]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("fails every caller when the batch is not authorized", async () => {
     const fetchMock = respond({}, 403);
     const results = await pair(12);
@@ -499,7 +580,7 @@ describe("batched overview reads", () => {
       conversion("funnels", "b"),
       conversion("funnels", "c"),
       conversion("goal-summary", "d", cancelled.signal),
-      // Overview reads and definition lists keep their own pace.
+      // Definition lists keep their own pace.
       fetchPrivateJson("/api/private/funnels", { siteId: "site-1" }),
     ]);
     const sent = () =>
@@ -532,6 +613,85 @@ describe("batched overview reads", () => {
       "/api/private/goal-timeseries id=a",
       "/api/private/query-batch ",
     ]);
+  });
+
+  it("shares two places between scans and lets cheaper reads pass", async () => {
+    const answers = new Map<string, () => void>();
+    globalThis.fetch = vi.fn(
+      (url: string) =>
+        new Promise<Response>((resolve) =>
+          answers.set(url.replace(/^.*\/|\?.*$/g, ""), () =>
+            resolve(Response.json({})),
+          ),
+        ),
+    ) as unknown as typeof fetch;
+    const get = (path: string, extra = {}, signal?: AbortSignal) =>
+      fetchPrivateJson(
+        "/api/private/" + path,
+        { siteId: "site-1", from: 1, to: 2, ...extra },
+        { signal },
+      );
+    const cancelled = new AbortController();
+    const reads = Promise.allSettled([
+      get("retention"),
+      conversion("goal-summary", "shared"),
+      get("overview", { "filter[country]": "US" }),
+      get("browser-trend", {}, cancelled.signal),
+      get("performance"),
+      get("overview-geo-country"),
+    ]);
+    const sent = () => [...answers.keys()].sort();
+    await vi.waitFor(() => expect(answers.size).toBe(3));
+    expect(sent()).toEqual(["overview", "overview-geo-country", "retention"]);
+    // The goal read joins the queue after its short wait for a group.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    cancelled.abort();
+    answers.get("retention")!();
+    await vi.waitFor(() => expect(sent()).toContain("performance"));
+    expect(sent()).not.toContain("goal-summary");
+    answers.get("overview")!();
+    await vi.waitFor(() => expect(sent()).toContain("goal-summary"));
+    expect(sent()).not.toContain("browser-trend");
+    for (const answer of answers.values()) answer();
+    expect((await reads).map((result) => result.status)).toEqual([
+      "fulfilled",
+      "fulfilled",
+      "fulfilled",
+      "rejected",
+      "fulfilled",
+      "fulfilled",
+    ]);
+  });
+
+  it("sends at most four cheaper reports at once and never holds up lists", async () => {
+    const answers: (() => void)[] = [];
+    const fetchMock = vi.fn(
+      (_url: string) =>
+        new Promise<Response>((resolve) =>
+          answers.push(() => resolve(Response.json({}))),
+        ),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const reads = Promise.all([
+      ...["path", "title", "hostname", "entry", "exit"].map((tab) =>
+        fetchPrivateJson("/api/private/overview-page-" + tab, {
+          siteId: "site-1",
+          from: 1,
+          to: 2,
+        }),
+      ),
+      fetchPrivateJson("/api/private/goals", { siteId: "site-1" }),
+    ]);
+    await vi.waitFor(() => expect(answers).toHaveLength(5));
+    expect(fetchMock.mock.calls.map(([url]) => url)).toContain(
+      "/api/private/goals?siteId=site-1",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(answers).toHaveLength(5);
+    answers[0]!();
+    await vi.waitFor(() => expect(answers).toHaveLength(6));
+    for (const answer of answers) answer();
+    await expect(reads).resolves.toHaveLength(6);
   });
 
   it("drops a read cancelled before the group is sent", async () => {

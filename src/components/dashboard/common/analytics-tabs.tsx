@@ -33,6 +33,7 @@ import {
   RiPulseLine,
   RiRepeatLine,
   RiRobot2Line,
+  RiRouteLine,
   RiSettings3Line,
   RiShareForwardLine,
   RiShieldCheckLine,
@@ -57,6 +58,7 @@ type AnalyticsTabKey =
   | "pages"
   | "referrers"
   | "sessions"
+  | "paths"
   | "campaigns"
   | "attribution"
   | "events"
@@ -122,6 +124,7 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "pages") return RiFileList3Line;
   if (key === "referrers") return RiShareForwardLine;
   if (key === "sessions") return RiPulseLine;
+  if (key === "paths") return RiRouteLine;
   if (key === "campaigns") return RiMegaphoneLine;
   if (key === "attribution") return RiNodeTree;
   if (key === "events") return RiFlashlightLine;

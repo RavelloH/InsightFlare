@@ -1745,11 +1745,9 @@ for (const method of ["none", "client_secret_post"]) {
           expect(dashboardHelp.dataSchemas.cardEdits).toBeTruthy();
           const modules: { id: string; help: object }[] =
             dashboardHelp.schemaModules;
-          expect(modules).toHaveLength(5);
-          const moduleIds = new Set(modules.map(({ id }) => id));
           const refs = (value: unknown) =>
             JSON.stringify(value).match(
-              /urn:insightflare:dashboard:canvas-v2:[a-z]+/g,
+              /urn:insightflare:dashboard:canvas-v2:\w+/g,
             ) ?? [];
           const rootRefs = refs(dashboardHelp.dataSchemas);
           expect(rootRefs).toEqual(
@@ -1758,13 +1756,25 @@ for (const method of ["none", "client_secret_post"]) {
               "urn:insightflare:dashboard:canvas-v2:card",
             ]),
           );
+          // Every reference leads to a document, however deep it is.
+          const seen = new Set<string>();
           for (const { id, help } of modules) {
+            if (seen.has(id)) continue;
+            seen.add(id);
             const module = await call("get_help", help);
             expect(module.isError).not.toBe(true);
-            expect(module.structuredContent.schema.$id).toBe(id);
-            for (const ref of refs(module.structuredContent.schema))
-              expect(moduleIds.has(ref)).toBe(true);
+            const { schema, schemaModules } = module.structuredContent;
+            expect(schema.$id).toBe(id);
+            const linked = schemaModules.map(
+              (entry: { id: string }) => entry.id,
+            );
+            for (const ref of refs(schema))
+              expect([id, ...linked]).toContain(ref);
+            modules.push(...schemaModules);
           }
+          expect(seen).toContain(
+            "urn:insightflare:dashboard:canvas-v2:explore_visit",
+          );
           expect(
             (await callResult("save_resource", dashboardCreate)).executed,
           ).toBe(false);
@@ -2043,6 +2053,48 @@ for (const method of ["none", "client_secret_post"]) {
           db.prepare("DELETE FROM dashboards WHERE id=?").run(
             legacyDashboardId,
           );
+          // Its two copies do not fit in a response, a single one does.
+          const longId = "long-dashboard";
+          const source = dashboardConfig({ type: "site", siteId: "s" });
+          const longIds = Array.from({ length: 60 }, (_, i) => "views-" + i);
+          db.prepare(
+            "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,'u',NULL,'private','Long dashboard',?,1,1)",
+          ).run(
+            longId,
+            JSON.stringify({
+              ...source,
+              layout: {
+                ...source.layout,
+                items: longIds.map((cardId) => ({ cardId, size: "cube" })),
+              },
+              cards: longIds.map((id) => {
+                const { value } = source.cards[0]!.slots;
+                return {
+                  ...source.cards[0],
+                  id,
+                  title: "Views ".repeat(20).trim(),
+                  slots: {
+                    value: {
+                      ...value,
+                      bindings: [{ ...value.bindings[0], id: id + "-binding" }],
+                    },
+                  },
+                };
+              }),
+            }),
+          );
+          const long = await call("get_resource", {
+            ...dashboardItem,
+            id: longId,
+            includeConfig: true,
+          });
+          expect(long.isError).not.toBe(true);
+          expect(JSON.parse(long.content[0].text)).toEqual({
+            type: "dashboard_reference",
+            resultAt: "structuredContent",
+          });
+          expect(long.structuredContent.data.config.cards).toHaveLength(60);
+          db.prepare("DELETE FROM dashboards WHERE id=?").run(longId);
           db.prepare("DELETE FROM visits WHERE visit_id IN (?,?,?)").run(
             ...visitIds,
           );
@@ -2299,6 +2351,50 @@ for (const method of ["none", "client_secret_post"]) {
             },
           });
           expect(nativeTeamDashboard.version).toBe("2");
+          // A draft is read with the same permissions, and stays a draft.
+          const draft = await callResult("save_resource", {
+            subject: teamDashboardCreate.subject,
+            type: "dashboard",
+            id: teamDashboard.data.id,
+            action: "update",
+            expectedVersion: nativeTeamDashboard.version,
+            data: {
+              cardEdits: [
+                {
+                  action: "add_preset",
+                  preset: "traffic-summary",
+                  answers: { source: { type: "site", siteId: "s" } },
+                },
+              ],
+              previewCard: {
+                cardId: "traffic-summary",
+                timeRange: dashboardWindow,
+              },
+            },
+          });
+          expect(draft).toMatchObject({
+            executed: false,
+            preview: {
+              cardsAdded: ["traffic-summary"],
+              dataExecution: "one_card",
+              cardData: {
+                status: "ok",
+                datasetEncoding: "typed-dataset-refs-v1",
+                queries: [{ status: "ok", datasetId: "summary" }],
+                datasets: [
+                  {
+                    id: "summary",
+                    totals: {
+                      views: {
+                        kind: "value",
+                        value: comparisonOverview.data.current.views,
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          });
           const nativeCardRead = {
             subject: teamDashboardCreate.subject,
             type: "dashboard",
