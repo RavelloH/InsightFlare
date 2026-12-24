@@ -184,19 +184,30 @@ describe("card read groups", () => {
     expect(started).toEqual([...cards(4, 7), ...cards(0, 3)]);
   });
 
-  it("pauses once the last ten seconds were busy", async () => {
+  it("lets groups below the screen wait while the last seconds were busy", async () => {
     render();
     scroll({ "card-0": 0, "card-4": 10, "card-8": 20 });
     await settle(cards(0, 3), 2_500);
+    await pass(9_500);
     expect(started).toEqual(cards(0, 3));
-    await pass(2_900);
-    expect(started).toEqual(cards(0, 3));
-    await pass(100);
+    await pass(500);
     expect(started).toEqual(cards(0, 7));
-
-    // Both reads together stay within the budget with a third short one.
+    // Short reads stay within the budget and follow each other at once.
     await settle(cards(4, 7), 500);
-    expect(started).toEqual(cards(0, 9));
+    expect(started).toEqual(IDS);
+  });
+
+  it("lets cards on the screen wait only briefly", async () => {
+    render();
+    scroll({ "card-0": 0, "card-4": 10 });
+    await settle(cards(0, 3), 2_500);
+    await pass(900);
+    expect(started).toEqual(cards(0, 3));
+    // The card gets visible without another report of the observer.
+    document.getElementById("card-4")!.getBoundingClientRect = () =>
+      ({ top: 0, bottom: 300 }) as DOMRect;
+    await pass(500);
+    expect(started).toEqual(cards(0, 7));
   });
 
   it("starts over for another period and stops behind a drawer", async () => {

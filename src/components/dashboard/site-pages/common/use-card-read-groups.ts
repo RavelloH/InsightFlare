@@ -17,7 +17,9 @@ const SCROLL_REST_MS = 200;
 // queries. These pages share the limit, also when someone switches between them.
 const BUDGET_PERIOD_MS = 10_000;
 const BUDGET_MS = 4_000;
-const MAX_PAUSE_MS = 3_000;
+/** Cards on the screen wait no longer than this, however busy it was. */
+const VISIBLE_PAUSE_MS = 1_000;
+const RECHECK_MS = 500;
 let recentReads: { readonly endedAt: number; readonly duration: number }[] = [];
 
 function recordRead(startedAt: number, endedAt: number): void {
@@ -25,7 +27,7 @@ function recordRead(startedAt: number, endedAt: number): void {
 }
 
 /** How long the next group waits, if it takes as long as the last one. */
-function pauseBeforeRead(now: number): number {
+function pauseBeforeRead(now: number, visible: boolean): number {
   recentReads = recentReads.filter(
     (read) => read.endedAt + BUDGET_PERIOD_MS > now,
   );
@@ -33,12 +35,10 @@ function pauseBeforeRead(now: number): number {
   if (!last) return 0;
   const used = recentReads.reduce((sum, read) => sum + read.duration, 0);
   if (used + last.duration <= BUDGET_MS) return 0;
+  const free = recentReads[0]!.endedAt + BUDGET_PERIOD_MS;
   return Math.max(
     0,
-    Math.min(
-      recentReads[0]!.endedAt + BUDGET_PERIOD_MS,
-      last.endedAt + MAX_PAUSE_MS,
-    ) - now,
+    (visible ? Math.min(free, last.endedAt + VISIBLE_PAUSE_MS) : free) - now,
   );
 }
 
@@ -73,7 +73,8 @@ const NO_CARDS: ReadonlySet<string> = new Set();
  * Lets the cards of a grid read their analyses in groups. Once a card comes
  * near the viewport, its whole group reads together, so the server can answer
  * it with one scan even where the cards arrive one by one. Groups take turns,
- * the closest one first, and pause when the last seconds were busy.
+ * the closest one first. When the last seconds were busy, groups that are not
+ * on the screen yet wait until the database has room again.
  */
 export function useCardReadGroups({
   ids,
@@ -112,15 +113,6 @@ export function useCardReadGroups({
         return;
       const waiting = [...near.current].filter(([id]) => !active.ids.has(id));
       if (waiting.length === 0) return;
-      const now = Date.now();
-      const wait = Math.max(
-        movedAt.current + SCROLL_REST_MS - now,
-        pauseBeforeRead(now),
-      );
-      if (wait > 0) {
-        timer.current = setTimeout(startNext, wait);
-        return;
-      }
       let closest = ids.length;
       let distance = Infinity;
       for (const [id, element] of waiting) {
@@ -135,6 +127,16 @@ export function useCardReadGroups({
         }
       }
       if (closest === ids.length) return;
+      const now = Date.now();
+      const wait = Math.max(
+        movedAt.current + SCROLL_REST_MS - now,
+        pauseBeforeRead(now, distance === 0),
+      );
+      if (wait > 0) {
+        // The observer does not tell when a card that is near gets visible.
+        timer.current = setTimeout(startNext, Math.min(wait, RECHECK_MS));
+        return;
+      }
       const size = mergeable ? MERGED_GROUP_SIZE : SEPARATE_GROUP_SIZE;
       const first = closest - (closest % size);
       turn.current = { startedAt: now, reading: false };
