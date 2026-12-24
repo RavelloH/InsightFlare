@@ -265,7 +265,7 @@ export function planTrackerBuild(input: {
       features.push(provider);
     }
   }
-  const siteSearch = input.pathless404 && selected.siteSearch;
+  const { siteSearch } = selected;
   if (siteSearch) features.push("siteSearch");
   return {
     features,
@@ -299,7 +299,9 @@ export function planTrackerBuild(input: {
         ? { elementImpression: impression }
         : {}),
       ...(htmlMedia ? { htmlMedia } : {}),
-      ...(siteSearch ? { siteSearch } : {}),
+      ...(siteSearch
+        ? { siteSearch: { ...siteSearch, storage: !input.euMode } }
+        : {}),
       ...(notFound && input.pathless404
         ? { pathless404: TRACKER_404_WITHHELD_PATH }
         : {}),

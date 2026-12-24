@@ -6,6 +6,7 @@ import { vi } from "vitest";
 
 import { assembleTracker } from "../src/assemble";
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
+import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import { TRACKER_FRAGMENTS } from "../src/fragments.generated";
 
@@ -29,6 +30,8 @@ export interface LoadOptions {
   doNotTrack?: string;
   storage?: Record<string, string>;
   storageThrows?: boolean;
+  /** sessionStorage, shared by the pages of one tab */
+  session?: Map<string, string>;
   /** HTTP status per fetch call (default 204); a function may also reject */
   status?: (call: number) => number | Promise<number>;
   respond?: (status: number, call: number) => Response;
@@ -65,7 +68,7 @@ export function defaultConfig(features: readonly TrackerFeature[]) {
         }
       : {}),
     ...(features.includes("siteSearch")
-      ? { siteSearch: { searchKeys: [], routes: [], terms: [] } }
+      ? { siteSearch: { ...DEFAULT_SITE_SEARCH, storage: true } }
       : {}),
     ...(features.includes("vitals") ? { vitals: 100 } : {}),
     ...(features.includes("fileDownloads")
@@ -191,6 +194,18 @@ export function load(
     }),
   };
 
+  const session = opts.session ?? new Map<string, string>();
+  const denied = <T>(run: () => T) => {
+    if (opts.storageThrows) throw new Error("denied");
+    return run();
+  };
+  const sessionStorage = {
+    getItem: (key: string) => denied(() => session.get(key) ?? null),
+    setItem: (key: string, value: string) =>
+      denied(() => void session.set(key, value)),
+    removeItem: (key: string) => denied(() => void session.delete(key)),
+  };
+
   const observers: Array<{ type: string; emit: (entries: object[]) => void }> =
     [];
   // Real observers stamp entryType; one observer may watch several types.
@@ -259,6 +274,7 @@ export function load(
     screen: { width: 1440, height: 900 },
     addEventListener: winAdd,
     localStorage,
+    sessionStorage,
     fetch,
     PerformanceObserver:
       opts.performance === "missing" ? undefined : FakeObserver,

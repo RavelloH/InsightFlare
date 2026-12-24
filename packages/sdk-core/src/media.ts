@@ -22,6 +22,18 @@ export type MediaErrorCode =
 
 export const MEDIA_WITHHELD_PATH = "/__insightflare_path_withheld__";
 
+export const MEDIA_FIELDS = {
+  provider: "fact",
+  mediaType: "fact",
+  mediaKey: "identifier",
+  durationMs: "fact",
+  positionMs: "fact",
+  playedMs: "fact",
+  autoplay: "fact",
+  milestone: "fact",
+  errorCode: "fact",
+} as const;
+
 const timing = (x: unknown): x is number =>
   Number.isSafeInteger(x) && (x as number) >= 0 && (x as number) <= 86_400_000;
 

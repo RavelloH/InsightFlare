@@ -215,7 +215,6 @@ export async function handleTrackerScriptRequest(
     trackerFeatures.formInteraction ||
     trackerFeatures.clipboard ||
     trackerFeatures.htmlMedia ||
-    trackerFeatures.siteSearch ||
     trackerFeatures.formField ||
     trackerFeatures.youtube ||
     trackerFeatures.vimeo

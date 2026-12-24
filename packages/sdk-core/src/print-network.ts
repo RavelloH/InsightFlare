@@ -56,6 +56,11 @@ export const printNetworkDefinitions = [
     kind: "observation",
     allowedSources: ["browser"],
     schemaVersion: 1,
+    fields: {
+      action: "fact",
+      method: "fact",
+      contentKey: "identifier",
+    },
     validate: validPrint,
   },
   {
@@ -65,6 +70,13 @@ export const printNetworkDefinitions = [
     kind: "observation",
     allowedSources: ["browser"],
     schemaVersion: 1,
+    fields: {
+      state: "fact",
+      previous: "fact",
+      offlineDurationMs: "fact",
+      effectiveType: "fact",
+      saveData: "fact",
+    },
     validate: validNetwork,
   },
 ] as const satisfies readonly SystemEventDefinition[];

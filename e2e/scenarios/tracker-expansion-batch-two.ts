@@ -1,5 +1,6 @@
 import { brotliCompressSync, gzipSync } from "node:zlib";
 
+import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
 import { expect, test } from "@playwright/test";
 
 import { pluginPatch } from "../../src/test/plugins";
@@ -16,11 +17,7 @@ const projectedFeatureSettings = {
     milestones: [50],
     reportPause: false,
   },
-  siteSearch: {
-    searchKeys: ["docs"],
-    routes: [{ path, mode: "app", queryKeys: [], searchKey: "docs" }],
-    terms: [],
-  },
+  siteSearch: DEFAULT_SITE_SEARCH,
   internalLinks: { paths: ["/approved-guide"], hosts: [], keys: [] },
   contactLinks: { channels: ["email"], keys: [] },
   shareTracking: { channels: ["copy_link"], keys: [] },
@@ -247,11 +244,7 @@ export function registerTrackerExpansionBatchTwo(x: E2eContext) {
           tab.evaluate((n) => {
             const a = Reflect.get(window, "insightflare");
             return [
-              a.reportSiteSearch({
-                executionKey: n,
-                searchKey: "docs",
-                resultCount: 0,
-              }),
+              a.reportSiteSearch({ query: "Guide " + n, resultCount: 0 }),
               a.reportDataLayer("sign_up", {
                 method: "email",
                 private: "privateCanary",
@@ -305,21 +298,25 @@ export function registerTrackerExpansionBatchTwo(x: E2eContext) {
         await expect.poll(() => submitStatuses.length).toBe(requests.length);
         expect(submitStatuses.every((status) => status === 204)).toBe(true);
         expect(errors).toEqual([]);
-        expect(requests.every((post) => post.referer === undefined)).toBe(true);
-        expect(JSON.stringify(find())).not.toMatch(
+        // A search belongs to its page; the others still withhold theirs.
+        const withheld = requests.filter(
+          (post) => !post.rows.some((r) => r.name === "#site_search"),
+        );
+        expect(withheld.every((post) => post.referer === undefined)).toBe(true);
+        expect(JSON.stringify(withheld)).not.toMatch(
           /privateCanary|e2e-batch-two-private/,
         );
+        expect(find().find((r) => r.name === "#site_search")).toMatchObject({
+          context: { pathname: path },
+          properties: { method: "app", query: "guide allowed", resultCount: 0 },
+        });
 
         // A new grant accepts a new interaction without replaying denied ones.
         expect(
           await tab.evaluate(() => {
             const sdk = Reflect.get(window, "insightflare");
             sdk.setAnalyticsConsent("analytics", "granted");
-            return sdk.reportSiteSearch({
-              executionKey: "new-grant",
-              searchKey: "docs",
-              resultCount: 0,
-            });
+            return sdk.reportSiteSearch({ query: "after a new grant" });
           }),
         ).toBe(true);
         await expect.poll(hits).toEqual({ ...expected, "#site_search": 2 });
@@ -328,9 +325,6 @@ export function registerTrackerExpansionBatchTwo(x: E2eContext) {
         expect(find()).toHaveLength(
           Object.values(expected).reduce((n, value) => n + value, 1),
         );
-        expect(
-          find().find((r) => r.name === "#site_search")?.properties,
-        ).toMatchObject({ state: "no_results", resultCount: 0 });
       } finally {
         await context.close();
       }

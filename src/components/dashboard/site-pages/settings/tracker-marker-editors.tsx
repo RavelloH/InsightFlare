@@ -5,15 +5,16 @@ import type { FileSelectionConfig } from "@insightflare/sdk-config/file-selectio
 import type { FormCopyRule } from "@insightflare/sdk-config/form-copy-settings";
 import { validFormCopyConfig } from "@insightflare/sdk-config/form-copy-settings";
 import type { SiteSearchConfig } from "@insightflare/sdk-config/site-search";
-import { isSiteSearchConfig } from "@insightflare/sdk-config/site-search";
+import {
+  validExcludePaths,
+  validSearchParams,
+} from "@insightflare/sdk-config/site-search";
 import {
   COPY_TYPES,
   FIELD_TYPES,
   FORM_TYPES,
   safeObservationKey,
 } from "@insightflare/sdk-core/form-copy-observations";
-import { AutoResizer } from "@insightflare/ui/auto-resizer";
-import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Input } from "@insightflare/ui/input";
 import {
   Select,
@@ -442,14 +443,6 @@ export function ElementEditor({
   );
 }
 
-const NO_SEARCH: SiteSearchConfig = { searchKeys: [], routes: [], terms: [] };
-const validSearch = (part: Partial<SiteSearchConfig>) =>
-  isSiteSearchConfig({ ...NO_SEARCH, ...part });
-const validPath = (path: string) =>
-  validSearch({ routes: [{ path, mode: "app", queryKeys: [] }] });
-const trimmed = (text: string) => text.trim();
-const asTyped = (text: string) => text;
-
 export function SiteSearchEditor({
   value,
   valid,
@@ -459,206 +452,53 @@ export function SiteSearchEditor({
 }: {
   value: SiteSearchConfig;
   valid: boolean;
-  labels: Record<"searchKeys" | "routes" | "terms" | "termsHint", string>;
+  labels: Record<keyof SiteSearchConfig | "excludePathsHint", string>;
   copy: RuleFieldsCopy;
   onChange: (value: SiteSearchConfig) => void;
 }) {
-  type Route = SiteSearchConfig["routes"][number];
-  type Term = SiteSearchConfig["terms"][number];
   const id = useId();
-  const paths = value.routes.map((route) => route.path);
-  const terms = value.terms.map((entry) => entry.term);
-  const modes = (["url", "app"] as const).map((mode) => ({
-    value: mode,
-    label: copy.searchModes[mode],
-  }));
-  const setSearchKeys = (searchKeys: string[]) =>
-    onChange({
-      ...value,
-      searchKeys,
-      // Pages follow a search box while its name is being edited.
-      routes:
-        searchKeys.length === value.searchKeys.length
-          ? value.routes.map((route) => {
-              const index = value.searchKeys.indexOf(route.searchKey ?? "");
-              return index < 0
-                ? route
-                : { ...route, searchKey: searchKeys[index] };
-            })
-          : value.routes,
-    });
   return (
     <div>
       <div className="space-y-4">
-        <EditorField id={`${id}-boxes`} label={labels.searchKeys}>
+        <EditorField id={`${id}-params`} label={labels.params}>
           <DraftInput
-            id={`${id}-boxes`}
-            value={value.searchKeys}
+            id={`${id}-params`}
+            value={value.params}
             format={joinList}
             parse={splitList}
-            placeholder="docs, products"
-            aria-invalid={!validSearch({ searchKeys: value.searchKeys })}
-            onChange={setSearchKeys}
+            placeholder="q, query"
+            aria-invalid={!validSearchParams(value.params)}
+            onChange={(params) => onChange({ ...value, params })}
           />
         </EditorField>
-        <fieldset className="min-w-0">
-          <legend className="mb-2 text-xs leading-none">{labels.routes}</legend>
-          <EditorRows
-            items={value.routes}
-            max={12}
-            create={(): Route => ({ path: "", queryKeys: [], mode: "url" })}
-            addLabel={copy.addPage}
-            removeLabel={copy.remove}
-            onChange={(routes) => onChange({ ...value, routes })}
-          >
-            {(route, update, rowId) => {
-              const box = route.searchKey;
-              const boxes = [
-                ...new Set([...value.searchKeys, ...(box ? [box] : [])]),
-              ];
-              return (
-                <div>
-                  <RowGrid>
-                    <TextField
-                      id={`${rowId}-path`}
-                      label={copy.pagePath}
-                      value={route.path}
-                      placeholder="/search"
-                      invalid={
-                        !validPath(route.path) || repeated(paths, route.path)
-                      }
-                      onChange={(path) => update({ ...route, path })}
-                    />
-                    <SelectField
-                      id={`${rowId}-mode`}
-                      label={copy.searchMode}
-                      value={route.mode}
-                      options={modes}
-                      onChange={(mode) =>
-                        update({
-                          ...route,
-                          mode,
-                          queryKeys: mode === "app" ? [] : route.queryKeys,
-                        })
-                      }
-                    />
-                    <SelectField
-                      id={`${rowId}-box`}
-                      label={copy.searchBox}
-                      value={box ? `box:${box}` : NONE}
-                      options={[
-                        { value: NONE, label: copy.unspecified },
-                        ...boxes.map((name) => ({
-                          value: `box:${name}`,
-                          label: name,
-                        })),
-                      ]}
-                      invalid={
-                        box !== undefined && !value.searchKeys.includes(box)
-                      }
-                      onChange={(next) => {
-                        const { searchKey: _, ...rest } = route;
-                        update(
-                          next === NONE
-                            ? rest
-                            : { ...rest, searchKey: next.slice(4) },
-                        );
-                      }}
-                    />
-                  </RowGrid>
-                  <AutoResizer initial={false} duration={0.2}>
-                    <AutoTransition
-                      initial={false}
-                      transitionKey={route.mode}
-                      duration={0.14}
-                    >
-                      {route.mode !== "app" && (
-                        <div className="p-px pt-3">
-                          <EditorField
-                            id={`${rowId}-query`}
-                            label={copy.queryKeys}
-                          >
-                            <DraftInput
-                              id={`${rowId}-query`}
-                              value={route.queryKeys}
-                              format={joinList}
-                              parse={splitList}
-                              placeholder="q"
-                              aria-invalid={
-                                !validSearch({
-                                  routes: [
-                                    {
-                                      path: "/",
-                                      mode: "url",
-                                      queryKeys: route.queryKeys,
-                                    },
-                                  ],
-                                })
-                              }
-                              onChange={(queryKeys) =>
-                                update({ ...route, queryKeys })
-                              }
-                            />
-                          </EditorField>
-                        </div>
-                      )}
-                    </AutoTransition>
-                  </AutoResizer>
-                </div>
-              );
-            }}
-          </EditorRows>
-        </fieldset>
-        <fieldset className="min-w-0">
-          <legend className="mb-2 text-xs leading-none">{labels.terms}</legend>
-          <p className="mb-3 text-xs text-muted-foreground">
-            {labels.termsHint}
+        <SwitchField
+          label={labels.recordQuery}
+          checked={value.recordQuery}
+          onCheckedChange={(recordQuery) => onChange({ ...value, recordQuery })}
+        />
+        <SwitchField
+          label={labels.instant}
+          checked={value.instant}
+          onCheckedChange={(instant) => onChange({ ...value, instant })}
+        />
+        <EditorField id={`${id}-paths`} label={labels.excludePaths}>
+          <DraftInput
+            id={`${id}-paths`}
+            value={value.excludePaths}
+            format={joinList}
+            parse={splitList}
+            placeholder="/admin/"
+            aria-invalid={!validExcludePaths(value.excludePaths)}
+            onChange={(excludePaths) => onChange({ ...value, excludePaths })}
+          />
+          <p className="text-xs text-muted-foreground">
+            {labels.excludePathsHint}
           </p>
-          <EditorRows
-            items={value.terms}
-            max={24}
-            create={(): Term => ({ term: "", alias: "" })}
-            addLabel={copy.addTerm}
-            removeLabel={copy.remove}
-            onChange={(next) => onChange({ ...value, terms: next })}
-          >
-            {(entry, update, rowId) => (
-              <RowGrid>
-                <EditorField id={`${rowId}-term`} label={copy.searchTerm}>
-                  <DraftInput
-                    id={`${rowId}-term`}
-                    value={entry.term}
-                    format={asTyped}
-                    parse={trimmed}
-                    placeholder="dark mode"
-                    aria-invalid={
-                      !validSearch({
-                        terms: [{ term: entry.term, alias: "name" }],
-                      }) || repeated(terms, entry.term)
-                    }
-                    onChange={(term) => update({ ...entry, term })}
-                  />
-                </EditorField>
-                <TextField
-                  id={`${rowId}-alias`}
-                  label={copy.eventTarget}
-                  value={entry.alias}
-                  placeholder="dark_mode"
-                  invalid={
-                    !validSearch({
-                      terms: [{ term: "name", alias: entry.alias }],
-                    })
-                  }
-                  onChange={(alias) => update({ ...entry, alias })}
-                />
-              </RowGrid>
-            )}
-          </EditorRows>
-        </fieldset>
+        </EditorField>
       </div>
       <RuleMessage
         copy={copy}
-        empty={!value.routes.length && !value.searchKeys.length}
+        empty={false}
         error={!valid && copy.invalidSearch}
       />
     </div>

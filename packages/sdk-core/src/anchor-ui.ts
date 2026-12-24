@@ -58,6 +58,11 @@ export const anchorUiDefinitions = [
     kind: "observation",
     allowedSources: ["browser"],
     schemaVersion: 1,
+    fields: {
+      anchorKey: "identifier",
+      method: "fact",
+      action: "fact",
+    },
     validate: anchorProps,
   },
   {
@@ -67,6 +72,13 @@ export const anchorUiDefinitions = [
     kind: "observation",
     allowedSources: ["browser"],
     schemaVersion: 1,
+    fields: {
+      componentKey: "identifier",
+      componentType: "fact",
+      action: "fact",
+      optionKey: "identifier",
+      method: "fact",
+    },
     validate: uiProps,
   },
 ] as const satisfies readonly SystemEventDefinition[];

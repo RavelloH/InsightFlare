@@ -16,10 +16,6 @@ import {
   NOT_FOUND_EVENT_NAME,
   resolveEventName,
 } from "./registry";
-import {
-  SITE_SEARCH_EVENT_NAME,
-  SITE_SEARCH_WITHHELD_PATH,
-} from "./site-search";
 import { WEBMCP_EVENT_NAME, WEBMCP_WITHHELD_PATH } from "./webmcp";
 
 export const COLLECT_BATCH_VERSION = 1 as const;
@@ -512,15 +508,6 @@ export function validateCollectBatchV1(
         )
           issue("identity");
       }
-      if (
-        r.name === SITE_SEARCH_EVENT_NAME &&
-        (!object(r.context) ||
-          !only(r.context, ["hostname", "pathname"]) ||
-          r.context.pathname !== SITE_SEARCH_WITHHELD_PATH ||
-          !object(r.identity) ||
-          !only(r.identity, ["kind", "visitId"]))
-      )
-        issue("context");
       if (
         r.name === WEBMCP_EVENT_NAME ||
         r.name === ANCHOR_NAVIGATION ||

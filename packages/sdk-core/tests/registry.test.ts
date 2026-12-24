@@ -31,6 +31,7 @@ const observation = (
   kind: "observation",
   allowedSources,
   schemaVersion: 1,
+  fields: { url: "url" },
   validate: (properties) => typeof properties.url === "string",
 });
 
@@ -245,7 +246,7 @@ describe("system event registry", () => {
         id: -115,
         kind: "observation",
         allowedSources: ["browser"],
-        schemaVersion: 1,
+        schemaVersion: 2,
         writeScope: "events:write",
       },
       {

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/plugin-settings";
+import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
 import { COLLECT_BATCH_LIMITS } from "@insightflare/sdk-core/collect-batch-v1";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +14,7 @@ import {
 import type * as SiteSettingsStoreModule from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
 import type * as SiteSettingsModule from "@/lib/site-settings";
+import { pluginSettings } from "@/test/plugins";
 
 // Holds what KV may contain; the real reader brings it up to date.
 const readSettings = vi.hoisted(() => vi.fn());
@@ -1824,83 +1826,102 @@ describe("POST /submit private stage is invisible to the client", () => {
     });
   });
 
-  it("enforces Site Search opt-in, exact schema, approved aliases and global rules", async () => {
-    const marker = {
+  it("applies the site's search settings and cleans the term again", async () => {
+    const siteSearch = { ...DEFAULT_SITE_SEARCH, excludePaths: ["/admin/"] };
+    const enabled = (part = {}, site = {}) => ({
+      ...settings,
+      ...site,
+      plugins: pluginSettings({ siteSearch: { ...siteSearch, ...part } }),
+    });
+    const search = {
+      ...records()[1],
+      name: "#site_search",
+      properties: { method: "url", query: "refund policy", resultCount: 0 },
+    };
+    /** What is stored for one search, or undefined if it is not. */
+    const stored = async (
+      stored: unknown,
+      record: Rec = {},
+      headers?: Record<string, string>,
+    ) => {
+      fetchMock.mockClear();
+      readSettings.mockResolvedValue(stored);
+      const body = await batch([{ ...search, ...record }]);
+      expect((await submit(req(body, { headers }))).status).toBe(204);
+      return sent()[0]?.body.client;
+    };
+
+    expect(await stored(settings)).toBeUndefined();
+    // It belongs to the visit and the real page, like any other event.
+    expect(await stored(enabled())).toMatchObject({
+      visitId: "visit-1",
+      pathname: "/pricing",
+      eventName: "#site_search",
+      eventData: search.properties,
+    });
+    for (const header of ["sec-gpc", "dnt"])
+      expect(await stored(enabled(), {}, { [header]: "1" })).toBeUndefined();
+
+    const data = async (config: unknown, properties: Rec) =>
+      (await stored(config, { properties }))?.eventData;
+    expect(await data(enabled(), { method: "url", query: "a@b.co" })).toEqual({
+      method: "url",
+    });
+    expect(
+      await data(enabled(), { method: "url", query: " Refund  Policy" }),
+    ).toEqual({ method: "url", query: "refund policy" });
+    // Pages keep running an older script after a change of settings.
+    expect(
+      await data(enabled({ recordQuery: false }), search.properties),
+    ).toEqual({ method: "url", resultCount: 0 });
+    const typed = { method: "input", query: "refund" };
+    expect(await data(enabled(), typed)).toEqual(typed);
+    expect(await data(enabled({ instant: false }), typed)).toBeUndefined();
+
+    // Rules look at the page itself and no longer stop every search.
+    const blocked = enabled({}, { pathBlacklist: ["/private"] });
+    expect(await stored(blocked)).toBeDefined();
+    for (const [config, pathname] of [
+      [blocked, "/private"],
+      [enabled(), "/admin/users"],
+    ] as const)
+      expect(
+        await stored(config, { context: { ...context, pathname } }),
+      ).toBeUndefined();
+
+    fetchMock.mockClear();
+    for (const properties of [
+      { method: "url", state: "results" },
+      { method: "url", query: "" },
+      { method: "url", query: "x".repeat(101) },
+      { method: "url", resultCount: -1 },
+      { method: "other" },
+      {},
+    ])
+      await expectPublic(
+        await submit(req(await batch([{ ...search, properties }]))),
+        422,
+        "invalid_records",
+      );
+  });
+
+  it("keeps a search without a visit as a standalone event", async () => {
+    readSettings.mockResolvedValue({
+      ...settings,
+      plugins: pluginSettings({ siteSearch: DEFAULT_SITE_SEARCH }),
+    });
+    const search = {
       ...records()[1],
       name: "#site_search",
       identity: { kind: "standalone" },
-      context: {
-        hostname: "example.com",
-        pathname: "/__insightflare_path_withheld__",
-      },
-      properties: {
-        method: "form",
-        searchKey: "docs",
-        state: "no_results",
-        resultCount: 0,
-        query: "pricing_help",
-      },
+      properties: { method: "app", query: "138 0013 8000" },
     };
-    const siteSearch = {
-      searchKeys: ["docs"],
-      routes: [],
-      terms: [{ term: "pricing guide", alias: "pricing_help" }],
-    };
-    const send = async (
-      record: Rec = marker,
-      headers?: Record<string, string>,
-    ) => submit(req(await batch([record]), { headers }));
-    const enabled = {
-      ...settings,
-      trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, siteSearch },
-    };
-    expect((await send()).status).toBe(204);
-    readSettings.mockResolvedValue(enabled);
-    expect((await send(marker, { "sec-gpc": "1" })).status).toBe(204);
-    expect((await send(marker, { dnt: "1" })).status).toBe(204);
-    expect(
-      (
-        await send({
-          ...marker,
-          properties: { ...marker.properties, query: "unreviewed" },
-        })
-      ).status,
-    ).toBe(204);
-    readSettings.mockResolvedValue({ ...enabled, pathBlacklist: ["/private"] });
-    expect((await send()).status).toBe(204);
-    expect(fetchMock).not.toHaveBeenCalled();
-    readSettings.mockResolvedValue(enabled);
-    await expectPublic(
-      await send({
-        ...marker,
-        properties: { ...marker.properties, state: "results" },
-      }),
-      422,
-      "invalid_records",
-    );
-    await expectPublic(
-      await send({
-        ...marker,
-        properties: { ...marker.properties, term: "private raw" },
-      }),
-      422,
-      "invalid_records",
-    );
-    await expectPublic(
-      await send({
-        ...marker,
-        context: { ...marker.context, query: "private" },
-      }),
-      422,
-      "invalid_records",
-    );
-    expect((await send()).status).toBe(204);
-    expect(sent()).toHaveLength(1);
+    await submit(req(await batch([search])));
     expect(sent()[0].body.events[0]).toMatchObject({
       name: "#site_search",
       systemId: -115,
-      source: "browser",
-      properties: JSON.stringify(marker.properties),
+      visitId: null,
+      properties: '{"method":"app"}',
     });
   });
 

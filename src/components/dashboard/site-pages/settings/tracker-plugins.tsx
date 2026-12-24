@@ -20,6 +20,7 @@ import {
   pausedByBlockingRules,
   planTrackerBuild,
 } from "@insightflare/sdk-config/settings";
+import type { SiteSearchConfig } from "@insightflare/sdk-config/site-search";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Badge } from "@insightflare/ui/badge";
@@ -203,7 +204,7 @@ const pluginUsage = {
   formField: "declarative",
   clipboard: "declarative",
   htmlMedia: "declarative",
-  siteSearch: "configure",
+  siteSearch: "automatic",
   youtube: "onDemand",
   vimeo: "onDemand",
   vitals: "automatic",
@@ -338,7 +339,7 @@ video?.destroy();`,
   },
   siteSearch: {
     source:
-      'window.insightflare?.reportSiteSearch?.({\n  executionKey: "search_12",\n  searchKey: "docs",\n  resultCount: 0,\n});',
+      'window.insightflare?.reportSiteSearch?.({\n  query: "refund policy",\n  resultCount: 0,\n});',
     language: "javascript",
   },
   cmp: {
@@ -512,10 +513,7 @@ type PluginsCopy = {
     milestones: string;
     pause: string;
   };
-  siteSearchFields: Record<
-    "searchKeys" | "routes" | "terms" | "termsHint",
-    string
-  >;
+  siteSearchFields: Record<keyof SiteSearchConfig | "excludePathsHint", string>;
   cmpFields: { category: string; timeout: string };
   privacyObservationFields: {
     contentKeys: string;

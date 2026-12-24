@@ -60,5 +60,13 @@ export const FILE_SELECTION_EVENT: SystemEventDefinition = {
   kind: "observation",
   allowedSources: ["browser"],
   schemaVersion: 1,
+  fields: {
+    inputKey: "identifier",
+    formKey: "identifier",
+    count: "fact",
+    countCapped: "fact",
+    category: "fact",
+    sizeBucket: "fact",
+  },
   validate: fileSelectionProperties,
 };

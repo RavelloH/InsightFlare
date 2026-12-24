@@ -34,12 +34,20 @@ import { FILE_SELECTION_EVENT } from "./file-selection";
 import { FORM_COPY_EVENTS } from "./form-copy-observations";
 import { LINK_EVENTS } from "./link-observations";
 import type { MediaEventName } from "./media";
-import { MEDIA_EVENT_IDS, mediaProperties, REMOTE_MEDIA } from "./media";
+import {
+  MEDIA_EVENT_IDS,
+  MEDIA_FIELDS,
+  mediaProperties,
+  REMOTE_MEDIA,
+} from "./media";
 import { printNetworkDefinitions } from "./print-network";
+import type { FieldPrivacy } from "./privacy";
+import { cleanField } from "./privacy";
 import { pwaDefinitions } from "./pwa";
 import {
   SITE_SEARCH_EVENT_ID,
   SITE_SEARCH_EVENT_NAME,
+  SITE_SEARCH_FIELDS,
   siteSearchProperties,
 } from "./site-search";
 import { isLosslessSafeIntegerToken } from "./strict-json";
@@ -75,6 +83,11 @@ export interface SystemEventDefinition {
   /** Browser plugin identifiers, owned and checked by the config package. */
   readonly browserProducers?: readonly string[];
   readonly schemaVersion: number;
+  /** How each field is cleaned; required for observations. */
+  readonly fields?: Readonly<Record<string, FieldPrivacy | undefined>>;
+  /** Found by the tracker itself: sent with the real page and visit, and its
+   * fields are cleaned again on arrival. */
+  readonly automatic?: true;
   /**
    * Business idempotency: the property holding the business key and the
    * immutable properties that make two facts the same business fact.
@@ -192,6 +205,7 @@ const MEDIA_EVENTS = (Object.keys(MEDIA_EVENT_IDS) as MediaEventName[]).map(
       kind: "observation",
       allowedSources: ["browser"],
       schemaVersion: 1,
+      fields: MEDIA_FIELDS,
       validate: (properties: Record<string, unknown>) =>
         mediaProperties(name, properties),
     }) as const,
@@ -208,6 +222,13 @@ export const SYSTEM_EVENTS = [
     kind: "observation",
     allowedSources: ["browser"],
     schemaVersion: 1,
+    fields: {
+      activeMs: "fact",
+      visibleMs: "fact",
+      idleMs: "fact",
+      endReason: "fact",
+      method: "fact",
+    },
     validate: engagementProperties,
   },
   {
@@ -217,6 +238,13 @@ export const SYSTEM_EVENTS = [
     kind: "observation",
     allowedSources: ["browser"],
     schemaVersion: 1,
+    fields: {
+      toolKey: "identifier",
+      outcome: "fact",
+      durationMs: "fact",
+      errorCode: "fact",
+      invocation: "fact",
+    },
     validate: webMcpProperties,
   },
   {
@@ -225,7 +253,9 @@ export const SYSTEM_EVENTS = [
     id: SITE_SEARCH_EVENT_ID,
     kind: "observation",
     allowedSources: ["browser"],
-    schemaVersion: 1,
+    schemaVersion: 2,
+    fields: SITE_SEARCH_FIELDS,
+    automatic: true,
     validate: siteSearchProperties,
   },
   {
@@ -235,6 +265,10 @@ export const SYSTEM_EVENTS = [
     kind: "observation",
     allowedSources: ["browser", "server"],
     schemaVersion: 1,
+    fields: {
+      url: "url",
+      domain: "url",
+    },
     validate: outboundProperties,
   },
   {
@@ -244,6 +278,14 @@ export const SYSTEM_EVENTS = [
     kind: "observation",
     allowedSources: ["browser"],
     schemaVersion: 1,
+    fields: {
+      host: "url",
+      path: "url",
+      extension: "fact",
+      fileKey: "identifier",
+      method: "fact",
+      external: "fact",
+    },
     validate: fileDownloadProperties,
   },
   {
@@ -253,6 +295,11 @@ export const SYSTEM_EVENTS = [
     kind: "observation",
     allowedSources: ["browser"],
     schemaVersion: 1,
+    fields: {
+      status: "fact",
+      detection: "fact",
+      requestedPath: "url",
+    },
     validate: notFoundProperties,
   },
   ...elementDefinitions,
@@ -311,6 +358,8 @@ export class SystemEventRegistry {
         !Number.isSafeInteger(definition.id) ||
         definition.id >= 0 ||
         !definition.allowedSources.length ||
+        // Fields nobody classified must not be collected.
+        (definition.kind === "observation" && !definition.fields) ||
         (definition.kind === "business" &&
           definition.allowedSources.some((source) => source !== "server")) ||
         this.byName.has(definition.name) ||
@@ -332,6 +381,21 @@ export class SystemEventRegistry {
 }
 
 export const systemEventRegistry = new SystemEventRegistry(SYSTEM_EVENTS);
+
+/** Clean every field of an automatic event by its class. A field that is not
+ * declared or not acceptable is left out; without a required one there is no
+ * event. */
+export function cleanSystemEvent(
+  definition: SystemEventDefinition,
+  properties: Record<string, unknown>,
+): Record<string, unknown> | null {
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, privacy] of Object.entries(definition.fields ?? {})) {
+    const value = privacy && cleanField(privacy, properties[key]);
+    if (value !== undefined) cleaned[key] = value;
+  }
+  return definition.validate(cleaned, () => undefined) ? cleaned : null;
+}
 
 /** Namespace implied by the name prefix (authorization uses the registry). */
 export function eventNamespace(name: string): EventNamespace {

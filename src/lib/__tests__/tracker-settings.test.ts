@@ -8,6 +8,7 @@ import {
   pausedByBlockingRules,
   planTrackerBuild,
 } from "@insightflare/sdk-config/settings";
+import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
 import { describe, expect, it } from "vitest";
 
 import { previewSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
@@ -174,43 +175,18 @@ describe("tracker feature settings", () => {
     }
   });
 
-  it("bounds Site Search rules and omits the plugin when original policy context is needed", () => {
+  it("bounds site search settings and ships the plugin with any blocking rules", () => {
     const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
-    const siteSearch = {
-      searchKeys: ["docs"],
-      routes: [
-        {
-          path: "/search",
-          mode: "url" as const,
-          queryKeys: ["q"],
-          searchKey: "docs",
-        },
-      ],
-      terms: [{ term: "pricing guide", alias: "pricing_help" }],
-    };
+    const siteSearch = { ...DEFAULT_SITE_SEARCH, excludePaths: ["/admin/"] };
     expect(acceptsPlugins({ siteSearch })).toBe(true);
     for (const invalid of [
       { ...siteSearch, termCollection: "full" },
-      {
-        ...siteSearch,
-        terms: [{ term: "alice@example.test", alias: "email" }],
-      },
-      {
-        ...siteSearch,
-        terms: [{ term: "digits 12345678901", alias: "phone" }],
-      },
-      {
-        ...siteSearch,
-        routes: [{ ...siteSearch.routes[0], path: "/search?q=secret" }],
-      },
-      {
-        ...siteSearch,
-        routes: [{ ...siteSearch.routes[0], queryKeys: ["q", "q"] }],
-      },
-      {
-        ...siteSearch,
-        routes: [{ ...siteSearch.routes[0], searchKey: "other" }],
-      },
+      { ...siteSearch, params: ["q", "q"] },
+      { ...siteSearch, params: ["q=1"] },
+      { ...siteSearch, params: Array.from({ length: 33 }, (_, i) => `p${i}`) },
+      { ...siteSearch, recordQuery: "yes" },
+      { ...siteSearch, excludePaths: ["admin"] },
+      { ...siteSearch, excludePaths: ["/search?q=secret"] },
     ])
       expect(acceptsPlugins({ siteSearch: invalid })).toBe(false);
     const input = {
@@ -220,10 +196,13 @@ describe("tracker feature settings", () => {
       sessionWindowMs: 1000,
       euMode: false,
     };
-    expect(planTrackerBuild(input).features).not.toContain("siteSearch");
+    const plan = planTrackerBuild(input);
+    expect(plan.features).toContain("siteSearch");
+    expect(plan.config.siteSearch).toEqual({ ...siteSearch, storage: true });
+    // Nothing is stored where the visitor must not have an ID either.
     expect(
-      planTrackerBuild({ ...input, pathless404: true }).config.siteSearch,
-    ).toEqual(siteSearch);
+      planTrackerBuild({ ...input, euMode: true }).config.siteSearch,
+    ).toEqual({ ...siteSearch, storage: false });
   });
   it("rejects conflicts with a preserved Custom DOM or Data Layer target in a partial update", () => {
     const dataLayer = {
@@ -531,7 +510,7 @@ describe("tracker feature settings", () => {
       }).features;
     const shipped = plan(false);
     const paused = plan(true).filter((name) => !shipped.includes(name));
-    expect(paused).toHaveLength(25);
+    expect(paused).toHaveLength(24);
     expect(
       TRACKER_FEATURES.filter((name) => pausedByBlockingRules(name, features)),
     ).toEqual(TRACKER_FEATURES.filter((name) => paused.includes(name)));

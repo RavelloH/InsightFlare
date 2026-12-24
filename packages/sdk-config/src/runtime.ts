@@ -59,7 +59,9 @@ export interface RuntimeConfig {
   queue?: QueueConfig;
   deferred?: DeferredConfig;
   htmlMedia?: HtmlMediaConfig;
-  siteSearch?: SiteSearchConfig;
+  /** `storage` lets the tab remember its last search. Off wherever the visitor
+   * must not have an ID stored either. */
+  siteSearch?: SiteSearchConfig & { storage?: boolean };
   commerce?: CommerceConfig;
   customDom?: CustomDomConfig;
   dataLayer?: DataLayerConfig;

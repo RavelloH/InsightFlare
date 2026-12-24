@@ -140,15 +140,10 @@ export interface InsightFlareClient {
   beginCopy?(
     element: Element,
   ): ((outcome: "intent" | "confirmed") => boolean) | undefined;
-  /** Confirm an app or marked-form search; executionKey stays local and must be non-personal. */
-  reportSiteSearch?(result: {
-    executionKey: string;
-    searchKey?: string;
-    resultCount?: number;
-    method?: "app" | "form";
-    /** Only matched to the configured approved vocabulary; never sent verbatim. */
-    keyword?: string;
-  }): boolean;
+  /** Adds the result count to a search, or reports a search that the page does
+   * not show. Call it as soon as the results arrive: a search is held for up to
+   * 3 seconds, and false means it was already recorded without the count. */
+  reportSiteSearch?(result: { query: string; resultCount?: number }): boolean;
   observeYouTubePlayer?: ObservePlayer;
   observeVimeoPlayer?: ObservePlayer;
   /** Sends queued records now; does nothing without the queue plugin. */

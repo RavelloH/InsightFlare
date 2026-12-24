@@ -78,6 +78,23 @@ export function validLinkEvent(f: LinkPlugin, p: Record<string, unknown>) {
   );
 }
 
+const linkFields = {
+  internalLinks: {
+    path: "url",
+    host: "url",
+    elementKey: "identifier",
+    method: "fact",
+    target: "fact",
+  },
+  contactLinks: { channel: "fact", elementKey: "identifier", method: "fact" },
+  shareTracking: {
+    channel: "fact",
+    contentKey: "identifier",
+    method: "fact",
+    action: "fact",
+  },
+} as const satisfies Record<LinkPlugin, SystemEventDefinition["fields"]>;
+
 export const LINK_EVENTS: SystemEventDefinition[] = LINK_PLUGINS.map(
   (f, i) => ({
     name: names[i],
@@ -86,6 +103,7 @@ export const LINK_EVENTS: SystemEventDefinition[] = LINK_PLUGINS.map(
     kind: "observation",
     schemaVersion: 1,
     allowedSources: ["browser"],
+    fields: linkFields[f],
     validate: (p) => validLinkEvent(f, p),
   }),
 );

@@ -40,6 +40,15 @@ export const FORM_COPY_EVENTS = [
     kind: "observation",
     allowedSources: ["browser"],
     schemaVersion: 1,
+    fields: {
+      formKey: "identifier",
+      fieldKey: "identifier",
+      fieldType: "fact",
+      interactionCount: "fact",
+      changed: "fact",
+      valid: "fact",
+      focusDurationMs: "fact",
+    },
     validate: (p: Properties) =>
       only(p, [
         "formKey",
@@ -72,6 +81,11 @@ export const FORM_COPY_EVENTS = [
     kind: "observation",
     allowedSources: ["browser"],
     schemaVersion: 1,
+    fields: {
+      formKey: "identifier",
+      formType: "fact",
+      trigger: "fact",
+    },
     validate: (p: Properties) =>
       only(p, ["formKey", "formType", "trigger"]) &&
       validForm(p) &&
@@ -84,6 +98,14 @@ export const FORM_COPY_EVENTS = [
     kind: "observation",
     allowedSources: ["browser"],
     schemaVersion: 1,
+    fields: {
+      formKey: "identifier",
+      formType: "fact",
+      outcome: "fact",
+      method: "fact",
+      reason: "fact",
+      durationMs: "fact",
+    },
     validate: (p: Properties) =>
       only(p, [
         "formKey",
@@ -114,6 +136,12 @@ export const FORM_COPY_EVENTS = [
     kind: "observation",
     allowedSources: ["browser"],
     schemaVersion: 1,
+    fields: {
+      elementKey: "identifier",
+      contentType: "fact",
+      method: "fact",
+      outcome: "fact",
+    },
     validate: (p: Properties) =>
       only(p, ["elementKey", "contentType", "method", "outcome"]) &&
       (!has(p, "elementKey") || safeObservationKey(p.elementKey)) &&

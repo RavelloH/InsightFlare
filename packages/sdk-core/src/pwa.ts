@@ -11,6 +11,12 @@ export const pwaDefinitions = pwaNames.map((name, i) => ({
   kind: "observation" as const,
   allowedSources: ["browser"] as const,
   schemaVersion: 1 as const,
+  fields: {
+    outcome: "fact",
+    source: "fact",
+    displayMode: "fact",
+    detection: "fact",
+  } as const,
   validate: (p: Record<string, unknown>) => {
     const exact = (n: number) => Object.keys(p).length === n;
     const one = (v: unknown, ...values: string[]) =>

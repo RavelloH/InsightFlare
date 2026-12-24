@@ -37,7 +37,7 @@ import { acceptsPrintNetwork } from "@insightflare/sdk-config/print-network";
 import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
 import { TRACKER_404_WITHHELD_PATH } from "@insightflare/sdk-config/settings";
 import type { SiteSearchConfig } from "@insightflare/sdk-config/site-search";
-import { acceptsSiteSearch } from "@insightflare/sdk-config/site-search";
+import { permittedSiteSearch } from "@insightflare/sdk-config/site-search";
 import type { WebMcpConfig } from "@insightflare/sdk-config/webmcp";
 import {
   ANCHOR_NAVIGATION,
@@ -62,13 +62,12 @@ import {
 import { printNetworkEvent } from "@insightflare/sdk-core/print-network";
 import { isPwaEvent } from "@insightflare/sdk-core/pwa";
 import {
+  cleanSystemEvent,
   NOT_FOUND_EVENT_NAME,
   OUTBOUND_EVENT_NAME,
+  systemEventRegistry,
 } from "@insightflare/sdk-core/registry";
-import {
-  SITE_SEARCH_EVENT_NAME,
-  SITE_SEARCH_WITHHELD_PATH,
-} from "@insightflare/sdk-core/site-search";
+import { SITE_SEARCH_EVENT_NAME } from "@insightflare/sdk-core/site-search";
 import { WEBMCP_EVENT_NAME } from "@insightflare/sdk-core/webmcp";
 
 import {
@@ -707,6 +706,31 @@ async function decideCollectionPolicy(
       payload: null,
       reason: "observation_not_allowed",
     };
+  const systemEvent =
+    kind === "custom_event" && typeof candidate.eventName === "string"
+      ? systemEventRegistry.get(candidate.eventName)
+      : null;
+  if (systemEvent?.automatic) {
+    const permitted =
+      source === "submit" && systemEvent.name === SITE_SEARCH_EVENT_NAME
+        ? permittedSiteSearch(
+            policy.siteSearch,
+            requestContext.pathname,
+            eventData as Record<string, unknown>,
+          )
+        : undefined;
+    // The page has cleaned these fields, but it is not trusted to.
+    const cleaned = permitted && cleanSystemEvent(systemEvent, permitted);
+    if (!cleaned)
+      return {
+        shouldForward: false,
+        allowOrigin: origin,
+        siteId,
+        payload: null,
+        reason: "observation_not_allowed",
+      };
+    candidate.eventData = cleaned;
+  }
   const link = linkFeatureFor(candidate.eventName);
   if (
     kind === "custom_event" &&
@@ -763,11 +787,6 @@ async function decideCollectionPolicy(
             eventData,
             requestContext.hostname,
           ))) ||
-      (candidate.eventName === SITE_SEARCH_EVENT_NAME &&
-        (source !== "submit" ||
-          !allowsPathless404(parsedBlockingRules) ||
-          requestContext.pathname !== SITE_SEARCH_WITHHELD_PATH ||
-          !acceptsSiteSearch(policy.siteSearch, eventData))) ||
       (isPwaEvent(candidate.eventName) &&
         (source !== "submit" ||
           !policy.pwa ||
@@ -888,7 +907,7 @@ async function decideCollectionPolicy(
       (attachedEvent &&
         kind === "custom_event" &&
         candidate.eventName &&
-        !/^[@#]/.test(candidate.eventName)))
+        (systemEvent?.automatic || !/^[@#]/.test(candidate.eventName))))
   ) {
     candidate.pathname = normalized;
   }

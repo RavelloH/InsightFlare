@@ -10,6 +10,7 @@
 
 import type {
   CollectContextV1,
+  CollectIdentity,
   CollectProperties,
   CollectRecordV1,
   CollectUaClientHints,
@@ -126,6 +127,8 @@ export const S: {
   ) => string | undefined;
   urlProject?: ReturnType<typeof compileUrlParameterProjection>;
   pre_?: () => void;
+  /** every settled SPA route, with or without a new visit */
+  route_?: (href: string) => void;
   /** auto-pageview installed: it opens the first Visit */
   auto_?: boolean;
   onVisit_?: (visit: Visit) => void;
@@ -590,6 +593,16 @@ function input<T>(run: (epoch: number) => T) {
   }
 }
 
+/** An event belongs to its visit or, without one, to the visitor. */
+export const identityOf = (visit?: Visit | null): CollectIdentity =>
+  visit
+    ? { kind: "visit", visitId: visit.id_ }
+    : {
+        kind: "standalone",
+        visitorId: S.visitor_?.(),
+        userId: S.user_,
+      };
+
 const track = (event: unknown, data?: unknown, single?: boolean) =>
   !!input((epoch) => {
     const eventName = name(event);
@@ -605,13 +618,7 @@ const track = (event: unknown, data?: unknown, single?: boolean) =>
         kind: "event",
         name: eventName,
         properties,
-        identity: visit
-          ? { kind: "visit", visitId: visit.id_ }
-          : {
-              kind: "standalone",
-              visitorId: S.visitor_?.(),
-              userId: S.user_,
-            },
+        identity: identityOf(visit),
       })
     ) {
       if (single) once.add(eventName);

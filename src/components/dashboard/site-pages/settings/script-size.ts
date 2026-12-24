@@ -5,6 +5,7 @@ import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 import type { TrackerBuildPlan } from "@insightflare/sdk-config/settings";
 import { DEFAULT_QUEUE } from "@insightflare/sdk-config/settings";
+import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
 
 export interface ScriptSizes {
   /** Bytes before compression. */
@@ -26,7 +27,7 @@ const REQUIRED_CONFIG = {
   deferred: { max: 100, ttl: 1_800_000 },
   fileDownloads: DEFAULT_FILE_DOWNLOADS,
   notFound: ["/404"],
-  siteSearch: { searchKeys: [], routes: [], terms: [] },
+  siteSearch: DEFAULT_SITE_SEARCH,
 } satisfies Partial<RuntimeConfig>;
 
 /** Stand-ins as long, and as hard to compress, as the values really sent. */

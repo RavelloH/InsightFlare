@@ -7,6 +7,7 @@ import {
   readPlugins,
 } from "@insightflare/sdk-config/plugin-settings";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
+import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getMessages } from "@/lib/i18n/messages";
@@ -519,58 +520,32 @@ describe("lists of forms, fields and elements", () => {
     });
   });
 
-  it("sets up site search pages and terms", async () => {
+  it("collects searches without setup and adjusts what is recorded", async () => {
     await open({});
     const feature = "siteSearch";
     const labels = copy.siteSearchFields;
     await toggle(feature);
-    expect(card(feature).textContent).toContain(fields.notCollecting);
-    await type(control(feature, labels.searchKeys), "docs");
-    await click(buttons(feature, fields.addPage)[0]!);
-    await type(control(feature, fields.pagePath), "/search");
-    expect(alertText(feature)).toBe(fields.invalidSearch);
-    await type(control(feature, fields.queryKeys), "q, query");
     expect(alertText(feature)).toBeUndefined();
-    const [mode, box] = selects(feature);
-    await choose(box!, "box:docs");
-    // Renaming the search box keeps the page linked to it.
-    await type(control(feature, labels.searchKeys), "help");
-    await click(buttons(feature, fields.addTerm)[0]!);
-    const term = control(feature, fields.searchTerm);
-    await type(term, "dark ");
-    expect(term.value).toBe("dark ");
-    await type(term, "dark mode");
-    await type(control(feature, fields.eventTarget), "dark mode");
+    expect(savable()).toBe(true);
+    expect(current.siteSearch).toEqual(DEFAULT_SITE_SEARCH);
+    await type(control(feature, labels.params), "wd, q");
+    await type(control(feature, labels.excludePaths), "admin");
     expect(alertText(feature)).toBe(fields.invalidSearch);
-    await type(control(feature, fields.eventTarget), "dark_mode");
+    expect(savable()).toBe(false);
+    await type(control(feature, labels.excludePaths), "/admin/, /internal");
     expect(alertText(feature)).toBeUndefined();
-    expect(current.siteSearch).toEqual({
-      searchKeys: ["help"],
-      routes: [
-        {
-          path: "/search",
-          mode: "url",
-          queryKeys: ["q", "query"],
-          searchKey: "help",
-        },
-      ],
-      terms: [{ term: "dark mode", alias: "dark_mode" }],
-    });
-    await type(control(feature, labels.searchKeys), "");
-    expect(box!.value).toBe("box:help");
-    expect(alertText(feature)).toBe(fields.invalidSearch);
-    await choose(box!, "none");
-    await choose(mode!, "app");
-    expect(card(feature).textContent).not.toContain(fields.queryKeys);
-    expect(current.siteSearch).toMatchObject({
-      routes: [{ path: "/search", mode: "app", queryKeys: [] }],
-    });
-    const configured = current.siteSearch;
+    await click(control(feature, labels.recordQuery));
+    await click(control(feature, labels.instant));
+    const configured = {
+      params: ["wd", "q"],
+      recordQuery: false,
+      instant: false,
+      excludePaths: ["/admin/", "/internal"],
+    };
+    expect(current.siteSearch).toEqual(configured);
+    // Its settings stay while it is off.
     await toggle(feature);
     expect(switchedOn(feature)).toBe(false);
-    // Its settings stay while it is off.
-    expect(current.siteSearch).toEqual(configured);
-    await toggle(feature);
     expect(current.siteSearch).toEqual(configured);
   });
 });

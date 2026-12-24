@@ -38,7 +38,7 @@ import {
   DEFAULT_QUEUE,
   TRACKER_404_WITHHELD_PATH,
 } from "./settings";
-import { isSiteSearchConfig } from "./site-search";
+import { DEFAULT_SITE_SEARCH, isSiteSearchConfig } from "./site-search";
 import { isWebMcpConfig } from "./webmcp";
 
 type RecordValue = Record<string, unknown>;
@@ -72,6 +72,10 @@ export interface PluginDefinition<Config = unknown> {
   /** migrations[n] turns a version n + 1 configuration into version n + 2. */
   migrations?: readonly ((config: RecordValue) => RecordValue)[];
 }
+
+/** For plugins that no longer need anything registered first: their earlier
+ * settings do not say what the current ones should be. */
+const startOver = (): RecordValue => ({});
 
 const isRecord = (value: unknown): value is RecordValue =>
   !!value && typeof value === "object" && !Array.isArray(value);
@@ -341,9 +345,10 @@ const DEFINITIONS: {
   formField: forms("formField"),
   htmlMedia: media(["audio", "video"], isHtmlMediaConfig),
   siteSearch: {
-    version: 1,
-    config: { searchKeys: [], routes: [], terms: [] },
+    version: 2,
+    config: DEFAULT_SITE_SEARCH,
     valid: isSiteSearchConfig,
+    migrations: [startOver],
   },
   cmp: { version: 1, config: DEFAULT_CMP, valid: validCmp },
   youtube: media(["video"], isRemoteMediaConfig),

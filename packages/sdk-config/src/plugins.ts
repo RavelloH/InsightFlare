@@ -73,6 +73,7 @@ export const TRACKER_SHARED = [
   "hide",
   "delegate",
   "listen",
+  "privacy",
   "observation",
   "linkActivation",
   "activityObservation",
@@ -133,7 +134,7 @@ export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
   formField: ["listen", "observation", "formCopyBinding"],
   clipboard: ["listen", "observation", "formCopyBinding"],
   htmlMedia: ["observation"],
-  siteSearch: ["observation"],
+  siteSearch: ["hide", "listen", "privacy"],
   youtube: ["observation", "remoteMedia"],
   vimeo: ["observation", "remoteMedia"],
 };

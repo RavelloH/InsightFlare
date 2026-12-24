@@ -37,7 +37,9 @@ const forwardSlashes = (input: string) => input.replace(/\\/g, "/");
 const fileFor = (name: Fragment) =>
   name === "urlParameters"
     ? "packages/sdk-config/src/url-parameter-projection.ts"
-    : `packages/sdk-browser/src/${name === "kernel" || name === "boot" ? "" : "features/"}${name}.ts`;
+    : name === "privacy"
+      ? "packages/sdk-core/src/privacy.ts"
+      : `packages/sdk-browser/src/${name === "kernel" || name === "boot" ? "" : "features/"}${name}.ts`;
 const files = TRACKER_MODULES.map(fileFor);
 /** Platform-neutral code shared with other SDKs, compiled into the kernel. */
 const KERNEL_HELPER = "packages/sdk-core/src/hook-record.ts";

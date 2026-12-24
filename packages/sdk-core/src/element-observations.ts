@@ -27,6 +27,12 @@ export const elementDefinitions = [
     kind: "observation",
     allowedSources: ["browser"],
     schemaVersion: 1,
+    fields: {
+      elementKey: "identifier",
+      group: "identifier",
+      elementType: "fact",
+      method: "fact",
+    },
     validate: (p) =>
       closed(p, ["elementKey", "group", "elementType", "method"]) &&
       symbol(p.elementKey) &&
@@ -43,6 +49,13 @@ export const elementDefinitions = [
     kind: "observation",
     allowedSources: ["browser"],
     schemaVersion: 1,
+    fields: {
+      elementKey: "identifier",
+      group: "identifier",
+      visibleRatio: "fact",
+      threshold: "fact",
+      minVisibleMs: "fact",
+    },
     validate: (p) =>
       closed(p, [
         "elementKey",

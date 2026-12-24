@@ -1,3 +1,4 @@
+import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
 import { describe, expect, it } from "vitest";
 
 import type { PluginDefinition } from "../src/plugin-settings";
@@ -38,7 +39,9 @@ describe("defaults", () => {
     ]);
     expect(plugins.vitals.config).toEqual({ sampleRate: 100 });
     for (const feature of TRACKER_FEATURES) {
-      expect(plugins[feature].version, feature).toBe(1);
+      expect(plugins[feature].version, feature).toBe(
+        feature === "siteSearch" ? 2 : 1,
+      );
       expect(pluginIssue(feature, plugins[feature]), feature).toBeUndefined();
     }
   });
@@ -237,6 +240,24 @@ describe("versions", () => {
     ).toEqual(stored);
   });
 
+  it("starts over where the earlier settings no longer apply", () => {
+    for (const enabled of [true, false]) {
+      const plugins = readPlugins({
+        siteSearch: {
+          version: 1,
+          enabled,
+          config: { searchKeys: ["docs"], routes: [], terms: [] },
+        },
+      });
+      expect(plugins.siteSearch).toEqual({
+        version: 2,
+        enabled,
+        config: DEFAULT_SITE_SEARCH,
+      });
+      expect(pluginIssue("siteSearch", plugins.siteSearch)).toBeUndefined();
+    }
+  });
+
   it("keeps values and plugins from a newer version, without running them", () => {
     const future = { version: 9, enabled: true, config: { mode: "new" } };
     const plugins = readPlugins({ click: future, heatmap: future });
@@ -270,11 +291,16 @@ describe("versions", () => {
 });
 
 describe("changes", () => {
-  const siteSearch = { searchKeys: ["docs"], routes: [], terms: [] };
+  const siteSearch = {
+    params: ["wd"],
+    recordQuery: false,
+    instant: true,
+    excludePaths: ["/admin/"],
+  };
 
   it("keeps the configuration while a plugin is off", () => {
     const saved = updatePlugins(readPlugins({}), {
-      siteSearch: { version: 1, enabled: true, config: siteSearch },
+      siteSearch: { version: 2, enabled: true, config: siteSearch },
       vitals: { version: 1, enabled: true, config: { sampleRate: 5 } },
     });
     const off = updatePlugins(saved, {
@@ -295,10 +321,10 @@ describe("changes", () => {
 
   it("accepts a complete configuration for a plugin that stays off", () => {
     const plugins = updatePlugins(readPlugins({}), {
-      siteSearch: { version: 1, enabled: false, config: siteSearch },
+      siteSearch: { version: 2, enabled: false, config: siteSearch },
     });
     expect(plugins.siteSearch).toEqual({
-      version: 1,
+      version: 2,
       enabled: false,
       config: siteSearch,
     });
