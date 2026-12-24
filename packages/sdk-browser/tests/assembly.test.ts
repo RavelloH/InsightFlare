@@ -75,7 +75,9 @@ describe("assembly", () => {
         features.includes("notFound")
           ? TRACKER_FRAGMENTS.kernel
           : TRACKER_FRAGMENTS.kernelPlain,
-        ...(features.some((f) => ["lifecycle", "vitals", "queue"].includes(f))
+        ...(features.some((f) =>
+          ["pageview", "lifecycle", "vitals", "queue"].includes(f),
+        )
           ? [TRACKER_FRAGMENTS.hide]
           : []),
         ...(features.some((f) => f === "click" || f === "form")

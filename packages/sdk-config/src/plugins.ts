@@ -101,7 +101,7 @@ export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
   cmp: [],
   visitor: [],
   hints: [],
-  pageview: [],
+  pageview: ["hide"],
   spa: [],
   lifecycle: ["hide", "listen"],
   vitals: ["hide"],

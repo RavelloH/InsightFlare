@@ -17,6 +17,7 @@ const changed = (href: string) =>
 // pending route (mode hook below).
 const commit = () => {
   syncMode();
+  if (next && !S.hadVisit_ && S.auto_ && !off("pageview") && allowed()) return;
   clearTimeout(timer);
   const pending = next;
   next = undefined;
@@ -33,9 +34,20 @@ const schedule = () => {
   timer = setTimeout(commit, 300);
 };
 S.pre_ = commit;
+const onVisit = S.onVisit_;
+S.onVisit_ = (visit) => {
+  onVisit?.(visit);
+  if (next) {
+    clearTimeout(timer);
+    const wait = 300 - (Date.now() - next[1]);
+    if (wait > 0) timer = setTimeout(commit, wait);
+    else commit();
+  }
+};
 // Wrap once, the first time collection is allowed; inert while it is not.
 // A route pending across any consent change is dropped.
 S.modes_.push(() => {
+  clearTimeout(timer);
   next = undefined;
   if (wrapped || !allowed()) return;
   for (const method of ["pushState", "replaceState"] as const) {

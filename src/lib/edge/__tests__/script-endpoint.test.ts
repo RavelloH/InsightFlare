@@ -532,5 +532,39 @@ describe("edge script endpoint", () => {
       expect(first).toMatch(/&fp=[0-9a-f]{64}$/);
       expect(first).not.toBe(second);
     });
+
+    it("embeds the collector submit endpoint and separates cache keys by collector origin", async () => {
+      const cache = {
+        match: vi.fn().mockResolvedValue(null),
+        put: vi.fn().mockResolvedValue(undefined),
+      };
+      vi.stubGlobal("caches", cacheStorageWith(cache));
+
+      const firstRes = await handleTrackerScriptRequest(
+        makeRequest({
+          url: "https://a.collector.example/script.js?siteId=site-1",
+        }),
+        makeEnv({ MAIN_SECRET: "main-secret" }),
+      );
+      const secondRes = await handleTrackerScriptRequest(
+        makeRequest({
+          url: "https://b.collector.example/script.js?siteId=site-1",
+        }),
+        makeEnv({ MAIN_SECRET: "main-secret" }),
+      );
+
+      expect(firstRes.status).toBe(200);
+      expect(secondRes.status).toBe(200);
+      expect(configOf(await firstRes.text()).endpoint).toBe(
+        "https://a.collector.example/submit",
+      );
+      expect(configOf(await secondRes.text()).endpoint).toBe(
+        "https://b.collector.example/submit",
+      );
+      const [firstKey, secondKey] = cache.match.mock.calls.map(
+        ([request]) => (request as Request).url,
+      );
+      expect(firstKey).not.toBe(secondKey);
+    });
   });
 });

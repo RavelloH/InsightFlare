@@ -62,15 +62,27 @@ declare const IF_URL_PARAMETER_POLICY: boolean;
 declare const IF_OBSERVATION: boolean;
 
 const W = window as unknown as Record<string, unknown>;
-const script = document.currentScript as HTMLScriptElement;
 // v6 and v7 must never both collect on one page; v7 also claims the v6 key.
 if (W["__insightflare_tracker_v6__"])
   throw Error("InsightFlare: already installed");
 
+const resolveEndpoint = (raw?: string, path?: string) => {
+  try {
+    if (!raw) return;
+    const url = path ? new URL(path, raw) : new URL(raw);
+    if (/^https?:$/.test(url.protocol)) return url.href;
+  } catch {}
+};
+
 /** Live options object; read at call time so later edits apply. */
 export const options = () =>
   (W.insightflareOptions || {}) as InsightFlareOptions;
-export const endpoint = new URL("/submit", script.src).href;
+const currentScript = document.currentScript as HTMLScriptElement | null;
+export const endpoint =
+  resolveEndpoint(
+    currentScript?.getAttribute?.("src") ? currentScript.src : undefined,
+    "/submit",
+  ) || resolveEndpoint(cfg.endpoint);
 
 /** Shared mutable state. Optional features install only what they use. */
 export const S: {
@@ -187,6 +199,7 @@ export const body = (records: CaptureRecord[]) =>
  * or undefined on network failure. Requests started while the page is being
  * hidden use keepalive so they survive unload. */
 export async function post(records: CaptureRecord[]) {
+  if (!endpoint) return false;
   const epoch = S.epoch_;
   const keepalive = !!S.hiding_;
   const request = {
@@ -255,7 +268,7 @@ if (IF_PAGE_URL_HOOK)
       const { origin, search, hash } = input;
       if (
         !/^https?:$/.test(input.protocol) ||
-        !live(epoch) ||
+        !admits(epoch) ||
         input.pathname.length > 2048 ||
         search.length > 2048 ||
         hash.length > 1024
@@ -519,7 +532,7 @@ export function startVisit(
     S.visit_ = visit;
     S.hadVisit_ = true;
     S.onVisit_?.(visit);
-  } else if (IF_PAGE_URL_HOOK && visit.excludedUrl_ && S.mode_ === "active") {
+  } else if (IF_PAGE_URL_HOOK && visit.excludedUrl_ && allowed()) {
     // A suppressed route must not give subsequent events the previous
     // Visit's URL/identity. Observe later routes without inventing a Visit.
     S.visit_ = null;

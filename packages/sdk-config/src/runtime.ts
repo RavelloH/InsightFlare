@@ -45,6 +45,8 @@ export interface RuntimeConfig {
   clipboard?: FormCopyConfig;
   formField?: FormCopyConfig;
   site: string;
+  /** Optional fallback collector submit URL when document.currentScript is unavailable. */
+  endpoint?: string;
   query: boolean;
   hash: boolean;
   urlParameterPolicy?: UrlParameterPolicy;
