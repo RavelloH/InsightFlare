@@ -29,6 +29,71 @@ function changeRateClass(value: number | null): string {
   if (value === null) return "text-muted-foreground";
   return value >= 0 ? "text-metric-positive" : "text-metric-negative";
 }
+/** The other period or filter, the current one and the change between them. */
+export function createChangeColumns<
+  TRow extends TabbedDataTableRowBase,
+  TTab extends string,
+>({
+  currentLabel,
+  comparisonLabel,
+  messages,
+  getCurrent,
+  getReference,
+  getChange,
+  formatCurrent,
+  formatReference,
+}: {
+  currentLabel: string;
+  comparisonLabel: string;
+  messages: AppMessages;
+  getCurrent: (row: TRow) => number;
+  getReference: (row: TRow) => number | undefined;
+  getChange: (row: TRow) => ComparisonTableMetricChange | undefined;
+  formatCurrent: (value: number, row: TRow) => string;
+  formatReference: (value: number, row: TRow) => string;
+}): readonly TabbedDataTableColumn<TRow, ComparisonTableSortKey, TTab>[] {
+  return [
+    {
+      key: "reference",
+      label: comparisonLabel,
+      getValue: (row) => getReference(row) ?? 0,
+      sortValue: (row) => getReference(row) ?? 0,
+      format: formatReference,
+    },
+    {
+      key: "current",
+      label: currentLabel,
+      getValue: getCurrent,
+      sortValue: getCurrent,
+      format: formatCurrent,
+    },
+    {
+      key: "change",
+      label: messages.common.change,
+      getValue: (row) => getChange(row)?.absolute ?? 0,
+      sortValue: (row) => getChange(row)?.relative ?? Infinity,
+      format: (_value, row) => {
+        const change = getChange(row);
+        if (!change) {
+          return <span className="text-muted-foreground">—</span>;
+        }
+        if (change.relative === null) {
+          return (
+            <span className={changeRateClass(getCurrent(row) > 0 ? 100 : null)}>
+              {getCurrent(row) > 0 ? messages.common.new : "—"}
+            </span>
+          );
+        }
+        return (
+          <span className={changeRateClass(change.relative * 100)}>
+            {formatChangeRate(change.relative * 100) ?? "0.0%"}
+          </span>
+        );
+      },
+    },
+  ];
+}
+
 export function createComparisonTableColumns<
   TRow extends TabbedDataTableRowBase,
   TTab extends string,
@@ -56,46 +121,16 @@ export function createComparisonTableColumns<
         ? messages.common.visitors
         : messages.common.sessions;
 
-  return [
-    {
-      key: "reference",
-      label: comparisonLabel,
-      getValue: (row) => getReference(row) ?? 0,
-      sortValue: (row) => getReference(row) ?? 0,
-      format: (value) => numberFormat(locale, value),
-    },
-    {
-      key: "current",
-      label: currentLabel,
-      getValue: getCurrent,
-      sortValue: getCurrent,
-      format: (value) => numberFormat(locale, value),
-    },
-    {
-      key: "change",
-      label: messages.common.change,
-      getValue: (row) => getChange(row)?.absolute ?? 0,
-      sortValue: (row) => getChange(row)?.relative ?? Infinity,
-      format: (_value, row) => {
-        const change = getChange(row);
-        if (!change) {
-          return <span className="text-muted-foreground">—</span>;
-        }
-        if (change.relative === null) {
-          return (
-            <span className={changeRateClass(getCurrent(row) > 0 ? 100 : null)}>
-              {getCurrent(row) > 0 ? messages.common.new : "—"}
-            </span>
-          );
-        }
-        return (
-          <span className={changeRateClass(change.relative * 100)}>
-            {formatChangeRate(change.relative * 100) ?? "0.0%"}
-          </span>
-        );
-      },
-    },
-  ];
+  return createChangeColumns({
+    currentLabel,
+    comparisonLabel,
+    messages,
+    getCurrent,
+    getReference,
+    getChange,
+    formatCurrent: (value) => numberFormat(locale, value),
+    formatReference: (value) => numberFormat(locale, value),
+  });
 }
 const METRIC_ICONS: Record<ComparisonTableMetric, typeof RiBarChartLine> = {
   views: RiBarChartLine,

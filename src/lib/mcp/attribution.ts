@@ -73,6 +73,12 @@ export const attributionOptions = {
         "duplicate models",
       )
       .default([ATTRIBUTION_MODELS[0]]),
+    creditedTo: z
+      .strictObject({
+        dimension: z.enum(ATTRIBUTION_DIMENSIONS),
+        value: z.string().max(4000),
+      })
+      .optional(),
   }),
   attribution_paths: z.strictObject(shared),
 };

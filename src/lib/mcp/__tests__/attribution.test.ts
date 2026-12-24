@@ -169,6 +169,17 @@ describe("attribution over MCP", () => {
       "direct",
     ]);
 
+    // Where the visitors from a search entered.
+    const entries = await read("attribution", {
+      conversion,
+      dimension: "landing",
+      creditedTo: { dimension: "referrer_site", value: "google.com" },
+    });
+    expect(entries.data.groups[0]).toMatchObject({
+      conversions: 2,
+      items: [{ value: "/", credits: { last_non_direct: { conversions: 1 } } }],
+    });
+
     const paths = await read("attribution_paths", { conversion });
     expect(paths.data.groups[0]).toMatchObject({
       conversions: 2,

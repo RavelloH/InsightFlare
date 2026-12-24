@@ -2,6 +2,7 @@ import { SYSTEM_EVENT_IDS } from "@insightflare/sdk-core/protocol";
 
 import {
   buildAdPlatformSqlExpression,
+  buildReferrerSiteSqlExpression,
   buildTrafficChannelSqlExpression,
 } from "@/lib/analytics/traffic-channel-rules";
 import {
@@ -15,6 +16,7 @@ import {
   ATTRIBUTION_MODELS,
   type AttributionCounting,
   type AttributionDimension,
+  type AttributionMatch,
   type AttributionModel,
   type AttributionReport,
   type AttributionValueCredits,
@@ -227,6 +229,7 @@ ${goal.cte},${visitorConversions(
 
 const DIMENSION_SQL: Readonly<Record<AttributionDimension, string>> = {
   channel: buildTrafficChannelSqlExpression("e."),
+  referrer_site: buildReferrerSiteSqlExpression("e."),
   referrer: "TRIM(COALESCE(e.referrer_host, ''))",
   platform: buildAdPlatformSqlExpression("e."),
   landing: "COALESCE(e.pathname, '')",
@@ -242,6 +245,8 @@ const DIMENSION_SQL: Readonly<Record<AttributionDimension, string>> = {
 const GROUP = "visitor_id, currency, bucket";
 /** Follows the time and session in a packed touch. */
 const SEPARATOR = "char(31)";
+/** The value of touches that a report leaves out. They still take part. */
+const UNMATCHED = "\u001e";
 
 /** The converting session counts even if it began before the lookback. */
 const ownTouchSql = (lookbackMs: number) =>
@@ -267,6 +272,8 @@ const streamCte = (
   dimension: AttributionDimension,
   lookbackMs: number,
   bucketSql: (column: string) => string,
+  /** Its value is the one binding of this part. */
+  match?: AttributionMatch,
 ) => `
 attribution_keyed AS MATERIALIZED (
   SELECT c.*, ${bucketSql("c.occurred_at")} AS bucket FROM attribution_conversions c
@@ -287,7 +294,11 @@ attribution_lookups AS (
 ),
 attribution_stream AS MATERIALIZED (
   SELECT k.*, COALESCE(k.anchor_at, e.started_at) AS at, e.started_at AS entered_at,
-    printf('%015d', e.started_at) || e.session_id || ${SEPARATOR} || ${DIMENSION_SQL[dimension]} AS touch,
+    printf('%015d', e.started_at) || e.session_id || ${SEPARATOR} || ${
+      match
+        ? `CASE WHEN ${DIMENSION_SQL[match.dimension]} = ? THEN ${DIMENSION_SQL[dimension]} ELSE char(${UNMATCHED.charCodeAt(0)}) END`
+        : DIMENSION_SQL[dimension]
+    } AS touch,
     ${DIMENSION_SQL.channel} = 'direct' AS direct
   FROM attribution_lookups k LEFT JOIN visits e
     ON e.rowid = (SELECT f.rowid FROM visits f
@@ -596,6 +607,8 @@ export async function queryAttributionReportFromD1(
     readonly dimension: AttributionDimension;
     readonly lookbackDays: number;
     readonly limit: number;
+    /** Only what the models credit to these sessions. */
+    readonly match?: AttributionMatch;
     /** Also read the trend and the visitors under the filter. */
     readonly interval?: Interval;
   },
@@ -621,6 +634,7 @@ export async function queryAttributionReportFromD1(
         options.dimension,
         lookbackMs,
         bucketSql,
+        options.match,
       )},${touchesCte(lookbackMs)},
 attribution_totals AS (
   SELECT currency, count(*) AS conversions,
@@ -638,7 +652,10 @@ attribution_credits AS (
 )
 SELECT c.*, t.conversions, t.visitors, t.attributed, t.gross, t.refunds, t.touches, t.delay
 FROM attribution_credits c INNER JOIN attribution_totals t ON t.currency IS c.currency`,
-      [...conversions.bindings],
+      [
+        ...conversions.bindings,
+        ...(options.match ? [options.match.value] : []),
+      ],
     );
   const [rows, visitors] = await Promise.all([readRows(), readVisitors()]);
   const totals = new Map(
@@ -656,9 +673,12 @@ FROM attribution_credits c INNER JOIN attribution_totals t ON t.currency IS c.cu
       },
     ]),
   );
+  const credited = options.match
+    ? rows.filter(({ value }) => value !== null && value !== UNMATCHED)
+    : rows;
   return buildAttributionReport(
     [...totals.values()],
-    rows.map((row) => ({
+    credited.map((row) => ({
       currency: text(row.currency),
       value: text(row.value),
       bucket: Number(row.bucket),
