@@ -2,7 +2,7 @@ import { type ReactNode, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 function createQueryClient(): QueryClient {
-  return new QueryClient({
+  const client = new QueryClient({
     defaultOptions: {
       queries: {
         gcTime: 5 * 60 * 1000,
@@ -13,6 +13,16 @@ function createQueryClient(): QueryClient {
       },
     },
   });
+  // Cards and their drawers share expensive, versioned conversion queries.
+  // Keep explicit invalidation and manual refresh effective.
+  for (const operation of [
+    "funnel-detail",
+    "goal-summary",
+    "goal-timeseries",
+  ]) {
+    client.setQueryDefaults(["dashboard", operation], { staleTime: 60_000 });
+  }
+  return client;
 }
 
 let browserQueryClient: QueryClient | undefined;

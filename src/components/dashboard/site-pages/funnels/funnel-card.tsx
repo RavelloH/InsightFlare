@@ -135,6 +135,7 @@ export function FunnelCard({
   filters,
   filterKey,
   comparisonQuery,
+  paused = false,
   canManage,
   onOpen,
   onEdit,
@@ -148,6 +149,7 @@ export function FunnelCard({
   readonly window: TimeWindow;
   readonly filters: FilterDocument;
   readonly filterKey: string;
+  readonly paused?: boolean;
   readonly comparisonQuery?: DashboardComparisonQuery | null;
   readonly canManage: boolean;
   readonly onOpen: () => void;
@@ -162,7 +164,7 @@ export function FunnelCard({
     queryKey: funnelDetailQueryKey(siteId, funnel, window, filterKey),
     queryFn: ({ signal }) =>
       fetchFunnelDetail(siteId, funnel.id, window, filters, { signal }),
-    enabled: near,
+    enabled: !paused && near,
   });
   const comparisonDetail = useQuery({
     queryKey: comparisonQuery
@@ -185,7 +187,7 @@ export function FunnelCard({
         { signal },
       );
     },
-    enabled: near && Boolean(comparisonQuery),
+    enabled: !paused && near && Boolean(comparisonQuery),
   });
 
   return (

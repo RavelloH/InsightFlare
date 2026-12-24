@@ -325,6 +325,54 @@ describe("batched overview reads", () => {
       read("overview-geo-country", limit),
     ]);
 
+  it.each(["funnels", "goal-summary"])(
+    "batches only same-window private %s reads and preserves IDs",
+    async (path) => {
+      const fetchMock = respond({
+        ok: true,
+        items: [
+          { status: 200, body: { id: "one" } },
+          { status: 200, body: { id: "two" } },
+        ],
+      });
+      const get = (id: string, to = 10, siteId = "site-1") =>
+        fetchPrivateJson(
+          "/api/private/" + path,
+          {
+            siteId,
+            from: 1,
+            to,
+            id,
+            ...(path === "goal-summary" ? { goalFingerprint: "fp-" + id } : {}),
+          },
+          { dedupe: false },
+        );
+      expect(
+        await Promise.all([
+          get("one"),
+          get("two"),
+          get("three", 20),
+          get("four", 10, "public:example"),
+        ]),
+      ).toEqual([
+        { id: "one" },
+        { id: "two" },
+        { single: true },
+        { single: true },
+      ]);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      const batch = vi
+        .mocked(globalThis.fetch)
+        .mock.calls.find(([url]) => String(url).includes("query-batch"));
+      const body = JSON.parse(String(batch?.[1]?.body)) as {
+        items: { query: string }[];
+      };
+      expect(
+        body.items.map((item) => new URLSearchParams(item.query).get("id")),
+      ).toEqual(["one", "two"]);
+    },
+  );
+
   it("sends full groups at once and maps each item to its caller", async () => {
     const fetchMock = respond({
       ok: true,

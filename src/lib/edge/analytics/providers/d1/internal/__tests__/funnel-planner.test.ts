@@ -764,6 +764,51 @@ scope_final_events_values(event_pk, event_id, site_pk, session_id, visitor_id, o
       expect(two.sql).not.toContain("reached_1 AS MATERIALIZED");
     }
   });
+  it("shares repeated predicates while keeping intermediate ordering and terminal counts", () => {
+    const source = {
+      ...dataset,
+      eventRelation: "extended_events",
+      ctes: `${dataset.ctes},
+extended_events AS (
+  SELECT * FROM scope_final_events
+  UNION ALL SELECT 3, 'event-3', 1, 'session-1', 'visitor-1', 220, 0, 'signup', '/landing', 0
+  UNION ALL SELECT 4, 'event-4', 1, 'session-1', 'visitor-1', 230, 0, 'signup', '/landing', 0
+)`,
+    };
+    for (const scope of ["session", "visitor"] as const) {
+      const definition = config(
+        [
+          step("landing", 'page.path eq "/landing"'),
+          step("signup", 'event.name eq "signup"'),
+          step("return", 'page.path eq "/landing"'),
+          step("again", 'event.name eq "signup"'),
+        ],
+        scope,
+        scope === "visitor" ? 130 : null,
+      );
+      const plan = buildFunnelSqlPlan(definition, {
+        ...source,
+        uniqueObservationIds: true,
+      });
+      expect(plan.sql).not.toContain("funnel_step_3_witnesses");
+      expect(plan.sql.match(/PARTITION BY previous.site_pk/g)).toHaveLength(2);
+      expect(plan.bindings.map((b) => b.value).slice(-4)).toEqual([
+        "landing",
+        "signup",
+        "return",
+        "again",
+      ]);
+      const rows = runPlan(plan);
+      expect(rows).toEqual(runPlan(buildFunnelSqlPlan(definition, source)));
+      expect(rows.map((row) => [row.sessions, row.visitors])).toEqual([
+        [2, 2],
+        [2, 2],
+        [1, 1],
+        [1, 1],
+      ]);
+    }
+  });
+
   it("reuses nonconsecutive equal witnesses without reusing reached rows or changing bindings", () => {
     for (const scope of ["session", "visitor"] as const) {
       const funnel = config(

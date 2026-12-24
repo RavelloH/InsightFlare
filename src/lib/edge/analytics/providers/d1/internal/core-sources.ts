@@ -1,4 +1,10 @@
-import { createDatabaseRuntime } from "@/lib/db";
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import {
+  createDatabaseRuntime,
+  D1_MAX_BOUND_PARAMETERS,
+  D1_MAX_SQL_UTF8_BYTES,
+} from "@/lib/db";
 import { scopedFilterMetadata } from "@/lib/edge/analytics/contract";
 import {
   type EventTargetInput,
@@ -493,4 +499,90 @@ export async function queryD1All<T extends object>(
   // defensive when a test double or a transient adapter response omits results.
   // Providers should never leak an undefined collection into map/filter code.
   return Array.isArray(result.results) ? result.results : [];
+}
+
+// The private batch route authorizes one site and caps the number of children.
+// Each child either reaches the provider once or finishes independently
+// (a cache hit, validation error or unsupported query). Wait for these decisions
+// rather than guessing when concurrent D1 definition reads will settle.
+export function createConversionBatch<Input, Output>(
+  execute: (inputs: Input[]) => Promise<Output[] | undefined>,
+) {
+  type Pending = {
+    input: Input;
+    resolve: (value: Output | undefined) => void;
+    reject: (error: unknown) => void;
+  };
+  const scope = new AsyncLocalStorage<
+    (key: string, pending: Pending) => void
+  >();
+  async function flush(group: Pending[]) {
+    try {
+      const results =
+        group.length > 1
+          ? await execute(group.map((entry) => entry.input))
+          : undefined;
+      group.forEach((entry, index) => entry.resolve(results?.[index]));
+    } catch (error) {
+      // Never replay a failed D1 batch as several expensive queries.
+      for (const entry of group) entry.reject(error);
+    }
+  }
+  return {
+    run<Item, Result>(
+      items: readonly Item[],
+      read: (item: Item) => Promise<Result>,
+    ) {
+      if (items.length < 2 || items.length > 4)
+        return Promise.all(items.map(read));
+      const groups = new Map<string, Pending[]>();
+      let remaining = items.length;
+      return Promise.all(
+        items.map((item) => {
+          let ready = false;
+          function arrive(key?: string, pending?: Pending) {
+            if (ready) {
+              pending?.resolve(undefined);
+              return;
+            }
+            ready = true;
+            if (key && pending) {
+              const group = groups.get(key) ?? [];
+              group.push(pending);
+              groups.set(key, group);
+            }
+            if (--remaining === 0)
+              for (const group of groups.values()) void flush(group);
+          }
+          return scope.run(arrive, async () => {
+            try {
+              return await read(item);
+            } finally {
+              arrive();
+            }
+          });
+        }),
+      );
+    },
+    enqueue(siteId: string, window: QueryWindow, input: Input) {
+      const arrive = scope.getStore();
+      if (!arrive) return undefined;
+      const key = JSON.stringify([
+        siteId,
+        window.startMs,
+        window.endExclusiveMs,
+        window.timeZone,
+      ]);
+      return new Promise<Output | undefined>((resolve, reject) =>
+        arrive(key, { input, resolve, reject }),
+      );
+    },
+  };
+}
+
+export function fitsConversionBatch(sql: string, bindingCount: number) {
+  return (
+    bindingCount <= D1_MAX_BOUND_PARAMETERS &&
+    new TextEncoder().encode(sql).length <= D1_MAX_SQL_UTF8_BYTES
+  );
 }

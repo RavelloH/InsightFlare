@@ -15,3 +15,5 @@ export {
 export { createSiteAnalyticsRuntime } from "./site-runtime";
 export { createTeamAnalyticsRuntime } from "./team-runtime";
 export { runWithDimensionPageBatch } from "@/lib/edge/analytics/providers/d1/internal/dimensions";
+export { runWithFunnelBatch } from "@/lib/edge/analytics/providers/d1/internal/funnels";
+export { runWithGoalBatch } from "@/lib/edge/analytics/providers/d1/internal/goal-summary";

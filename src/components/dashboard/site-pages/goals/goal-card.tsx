@@ -127,6 +127,7 @@ export function GoalCard({
   filters,
   filterKey,
   comparisonQuery,
+  paused = false,
   canManage,
   onOpen,
   onEdit,
@@ -143,6 +144,7 @@ export function GoalCard({
   readonly window: TimeWindow;
   readonly filters: FilterDocument;
   readonly filterKey: string;
+  readonly paused?: boolean;
   readonly comparisonQuery?: DashboardComparisonQuery | null;
   readonly canManage: boolean;
   readonly onOpen: () => void;
@@ -160,7 +162,7 @@ export function GoalCard({
         signal,
         goalSemanticFingerprint: goal.semanticFingerprint,
       }),
-    enabled: near,
+    enabled: !paused && near,
   });
   const comparisonSummary = useQuery({
     queryKey: comparisonQuery
@@ -187,7 +189,7 @@ export function GoalCard({
         },
       );
     },
-    enabled: near && Boolean(comparisonQuery),
+    enabled: !paused && near && Boolean(comparisonQuery),
   });
   return (
     <div ref={ref} className="h-full min-w-0">

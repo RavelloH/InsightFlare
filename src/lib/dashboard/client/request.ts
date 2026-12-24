@@ -163,7 +163,7 @@ async function flushPrivateReads(
       item.signal?.removeEventListener("abort", onAbort);
   }
 }
-function queuePrivateOverviewRead<T>(
+function queuePrivateRead<T>(
   path: string,
   params: PrivateRequestParams | undefined,
   options: FetchPrivateJsonOptions | undefined,
@@ -171,28 +171,33 @@ function queuePrivateOverviewRead<T>(
 ): Promise<T> | undefined {
   const endpoint = path.replace(/^\/api\/private\//, "");
   const siteId = params?.siteId;
+  const conversion =
+    (endpoint === "funnels" || endpoint === "goal-summary") &&
+    Boolean(params?.id);
   if (
     typeof window === "undefined" ||
-    !options?.batchOverview ||
+    (!conversion && !options?.batchOverview) ||
     typeof siteId !== "string" ||
     siteId.startsWith(PUBLIC_SITE_ID_PREFIX) ||
     import.meta.env.VITE_DEMO_MODE === "1" ||
-    !batchableOverviewPath(endpoint) ||
     !params ||
-    !Object.keys(params).some((key) => key.startsWith("filter[")) ||
+    (conversion
+      ? Object.keys(params).some((key) => key.startsWith("filter["))
+      : !batchableOverviewPath(endpoint) ||
+        !Object.keys(params).some((key) => key.startsWith("filter[")) ||
+        !Number.isInteger(Number(params.limit)) ||
+        Number(params.limit) < 1 ||
+        Number(params.limit) > 100) ||
     params.compare != null ||
     params.cursor ||
     params.search ||
-    !Number.isInteger(Number(params.limit)) ||
-    Number(params.limit) < 1 ||
-    Number(params.limit) > 100 ||
     params.from == null ||
     params.to == null
   )
     return undefined;
   const query = toQueryString(params);
   if (query.length > 8192) return undefined;
-  if (params.scope !== "session" && params.scope !== "visitor") {
+  if (!conversion && params.scope !== "session" && params.scope !== "visitor") {
     if (
       params.scope != null &&
       params.scope !== "event" &&
@@ -218,7 +223,13 @@ function queuePrivateOverviewRead<T>(
   const shared = new URLSearchParams(query);
   for (const name of ["limit", "sort", "direction"]) shared.delete(name);
   shared.sort();
-  const key = shared.toString();
+  if (conversion) {
+    shared.delete("id");
+    shared.delete("goalFingerprint");
+  }
+  const key = conversion
+    ? endpoint + ":" + shared.toString()
+    : shared.toString();
   return new Promise<T>((resolve, reject) => {
     let group = privateReadGroups.get(key);
     if (!group) {
@@ -232,7 +243,7 @@ function queuePrivateOverviewRead<T>(
     group.items.push({
       path: endpoint,
       query,
-      signal: options.signal,
+      signal: options?.signal,
       single,
       resolve: (value) => resolve(value as T),
       reject,
@@ -380,8 +391,7 @@ export async function fetchPrivateJson<T>(
     }
     return (await res.json()) as T;
   };
-  const promise =
-    queuePrivateOverviewRead(path, params, options, single) ?? single();
+  const promise = queuePrivateRead(path, params, options, single) ?? single();
   if (shouldDedupe) {
     inflightPrivateRequests.set(url, promise);
     void promise

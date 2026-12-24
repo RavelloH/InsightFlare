@@ -5,7 +5,11 @@ import {
 } from "@/lib/edge/analytics/contract";
 import type { Env } from "@/lib/edge/types";
 
-import { queryD1All } from "./core-sources";
+import {
+  createConversionBatch,
+  fitsConversionBatch,
+  queryD1All,
+} from "./core-sources";
 import type { QueryWindow } from "./core-types";
 import {
   compileMarkedObservationSource,
@@ -13,6 +17,12 @@ import {
   scopedDatasetFor,
   type ScopedDatasetSql,
 } from "./scoped-dataset";
+
+// Group by site before adding counts across sites, even for a single bucket.
+export const GOAL_ENTITY_COUNTS_SQL = `COUNT(DISTINCT CASE WHEN TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS totalSessions,
+    COUNT(DISTINCT CASE WHEN is_goal = 1 AND site_pk IS NOT NULL AND TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS convertedSessions,
+    COUNT(DISTINCT CASE WHEN TRIM(COALESCE(visitor_id, '')) != '' THEN visitor_id END) AS totalVisitors,
+    COUNT(DISTINCT CASE WHEN is_goal = 1 AND site_pk IS NOT NULL AND TRIM(COALESCE(visitor_id, '')) != '' THEN visitor_id END) AS convertedVisitors`;
 
 /** The one-row aggregate returned by the summary statement. */
 export interface GoalSummaryAggregateRow {
@@ -61,6 +71,57 @@ function countValue(value: unknown): number {
   return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
 }
 
+const goalBatch = createConversionBatch<
+  {
+    env: Env;
+    dataset: ScopedDatasetSql;
+    filter: FilterDocument;
+  },
+  GoalSummaryAggregateRow
+>(async (inputs) => {
+  const { env, dataset, filter } = inputs[0]!;
+  if (
+    inputs.some(
+      (item) =>
+        item.env.DB !== env.DB ||
+        item.dataset.ctes !== dataset.ctes ||
+        JSON.stringify(item.dataset.bindings) !==
+          JSON.stringify(dataset.bindings),
+    )
+  )
+    return undefined;
+  const source = compileMarkedObservationSource(
+    dataset,
+    filter,
+    false,
+    inputs.slice(1).map((item) => item.filter),
+  );
+  // Private dashboard scope covers exactly one site. Compute both base
+  // counts once, even if none of the conversion predicates match.
+  const conversions = inputs.map((_, index) => {
+    const marker = index === 0 ? "is_goal" : "match_" + index;
+    return `COUNT(DISTINCT CASE WHEN ${marker}=1 AND TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS sessions_${index},
+    COUNT(DISTINCT CASE WHEN ${marker}=1 AND TRIM(COALESCE(visitor_id, '')) != '' THEN visitor_id END) AS visitors_${index}`;
+  });
+  const sql = `WITH ${dataset.ctes.trim()}, ${source.cte}
+SELECT COUNT(DISTINCT CASE WHEN TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS totalSessions,
+COUNT(DISTINCT CASE WHEN TRIM(COALESCE(visitor_id, '')) != '' THEN visitor_id END) AS totalVisitors,
+${conversions.join(",\n")}
+FROM source_observations WHERE site_pk IS NOT NULL`;
+  const bindings = [...dataset.bindings, ...source.bindings].map(
+    (b) => b.value,
+  );
+  if (!fitsConversionBatch(sql, bindings.length)) return undefined;
+  const [row] = await queryD1All<Record<string, unknown>>(env, sql, bindings);
+  return inputs.map((_, index) => ({
+    totalSessions: countValue(row?.totalSessions),
+    totalVisitors: countValue(row?.totalVisitors),
+    convertedSessions: countValue(row?.["sessions_" + index]),
+    convertedVisitors: countValue(row?.["visitors_" + index]),
+  }));
+});
+export const runWithGoalBatch = goalBatch.run;
+
 /**
  * Execute Goal summary as one D1 statement.  The goal filter is already
  * parsed by the Goal codec before it reaches this engine.  Both global and
@@ -81,6 +142,14 @@ export async function queryGoalSummaryFromD1(
     globalFilters,
     preparedDataset,
   );
+  if (!globalFilters.root && !preparedDataset) {
+    const shared = await goalBatch.enqueue(siteId, window, {
+      env,
+      dataset,
+      filter: goalFilter,
+    });
+    if (shared) return shared;
+  }
   const goal = compileMarkedObservationSource(dataset, goalFilter, false);
   const rows = await queryD1All<Record<string, unknown>>(
     env,
@@ -89,10 +158,7 @@ ${dataset.ctes.trim()},
 ${goal.cte},
 site_counts AS (
   SELECT site_pk,
-    COUNT(DISTINCT CASE WHEN TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS totalSessions,
-    COUNT(DISTINCT CASE WHEN is_goal = 1 AND site_pk IS NOT NULL AND TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS convertedSessions,
-    COUNT(DISTINCT CASE WHEN TRIM(COALESCE(visitor_id, '')) != '' THEN visitor_id END) AS totalVisitors,
-    COUNT(DISTINCT CASE WHEN is_goal = 1 AND site_pk IS NOT NULL AND TRIM(COALESCE(visitor_id, '')) != '' THEN visitor_id END) AS convertedVisitors
+    ${GOAL_ENTITY_COUNTS_SQL}
   FROM source_observations
   GROUP BY site_pk
 )

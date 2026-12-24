@@ -15,8 +15,9 @@ import {
 import type { Env } from "@/lib/edge/types";
 
 import { queryD1All } from "./core";
+import { createConversionBatch, fitsConversionBatch } from "./core-sources";
 import { encodeD1FunnelConfig } from "./funnel-config-validation";
-import { buildFunnelSqlPlan } from "./funnel-planner";
+import { buildFunnelBatchPlan, buildFunnelSqlPlan } from "./funnel-planner";
 import {
   decodePageCursor,
   encodePageCursor,
@@ -224,6 +225,44 @@ function analysisFromRows(
     },
   };
 }
+const funnelBatch = createConversionBatch<
+  {
+    env: Env;
+    config: FunnelConfigV2;
+    dataset: ReturnType<typeof baseFunnelDataset>;
+  },
+  FunnelAnalysis
+>(async (inputs) => {
+  const { env, dataset } = inputs[0]!;
+  if (
+    inputs.some(
+      (item) =>
+        item.env.DB !== env.DB ||
+        item.dataset.ctes !== dataset.ctes ||
+        JSON.stringify(item.dataset.bindings) !==
+          JSON.stringify(dataset.bindings),
+    )
+  )
+    return undefined;
+  const plan = buildFunnelBatchPlan(
+    inputs.map((item) => item.config),
+    dataset,
+  );
+  if (!fitsConversionBatch(plan.sql, plan.bindings.length)) return undefined;
+  const rows = await queryD1All<FunnelCountRow & { slot: number }>(
+    env,
+    plan.sql,
+    plan.bindings.map((b) => b.value),
+  );
+  return inputs.map(({ config }, slot) =>
+    analysisFromRows(
+      config,
+      rows.filter((row) => row.slot === slot),
+    ),
+  );
+});
+export const runWithFunnelBatch = funnelBatch.run;
+
 export async function queryFunnelAnalysis(
   env: Env,
   siteId: string,
@@ -231,11 +270,22 @@ export async function queryFunnelAnalysis(
   filters: FilterDocument,
   config: FunnelConfigV2,
 ): Promise<FunnelAnalysis> {
-  const plan = buildFunnelSqlPlan(
-    config,
-    baseFunnelDataset(siteId, window, filters),
-    { allowHistoricalOverLimit: true },
-  );
+  const dataset = baseFunnelDataset(siteId, window, filters);
+  const plan = buildFunnelSqlPlan(config, dataset, {
+    allowHistoricalOverLimit: true,
+  });
+  if (
+    !filters.root &&
+    dataset.uniqueObservationIds &&
+    config.steps.length <= 5
+  ) {
+    const shared = await funnelBatch.enqueue(siteId, window, {
+      env,
+      config,
+      dataset,
+    });
+    if (shared) return shared;
+  }
   const rows = await queryD1All<FunnelCountRow>(
     env,
     plan.sql,

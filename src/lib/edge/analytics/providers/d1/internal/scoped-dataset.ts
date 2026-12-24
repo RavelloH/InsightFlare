@@ -672,6 +672,8 @@ export function compileMarkedObservationSource(
   dataset: ScopedDatasetSql,
   filter: FilterDocument,
   includeObservedAt: boolean,
+  extraFilters: readonly FilterDocument[] = [],
+  funnel = false,
 ): { readonly cte: string; readonly bindings: readonly SqlBinding[] } {
   const visitSource = safeSqlIdentifier(
     dataset.visitRelation,
@@ -681,13 +683,14 @@ export function compileMarkedObservationSource(
     dataset.eventRelation,
     "scoped event relation",
   );
-  const plan = planObservationFilter(filter.root);
+  const plans = [filter, ...extraFilters].map((item) =>
+    planObservationFilter(item.root),
+  );
   const bindings: SqlBinding[] = [];
-  const select = (
-    source: string,
+  const mark = (
     alias: string,
     predicate: ObservationPredicatePlan,
-    observedAt: "started_at" | "occurred_at",
+    index: number,
   ) => {
     let marker = "1";
     if (predicate.kind === "none") marker = "0";
@@ -710,26 +713,32 @@ export function compileMarkedObservationSource(
         ...compiled.bindings.map((value): SqlBinding => ({ value })),
       );
     }
-    const timestamp = includeObservedAt
-      ? `${alias}.${observedAt} AS observed_at, `
-      : "";
-    return `SELECT ${marker} AS is_goal, ${alias}.site_pk, ${timestamp}${alias}.session_id, ${alias}.visitor_id
-  FROM ${source} ${alias}`;
+    return `${marker} AS ${index === 0 ? "is_goal" : "match_" + index}`;
   };
-  const visits = select(
-    visitSource,
-    "goal_visit_filter",
-    plan.visit,
-    "started_at",
-  );
-  const events = select(
-    eventSource,
-    "goal_event_filter",
-    plan.event,
-    "occurred_at",
-  );
+  const select = (domain: "visit" | "event") => {
+    const visit = domain === "visit";
+    const alias = visit ? "goal_visit_filter" : "goal_event_filter";
+    const markers = plans.map((plan, index) =>
+      mark(alias, plan[domain], index),
+    );
+    const timestamp = includeObservedAt
+      ? `${alias}.${visit ? "started_at" : "occurred_at"} AS observed_at, `
+      : "";
+    const witness = !funnel
+      ? ""
+      : visit
+        ? ", started_at, visit_id"
+        : ", occurred_at, sequence, event_id";
+    return `SELECT ${markers.join(", ")}, ${alias}.site_pk, ${timestamp}${alias}.session_id, ${alias}.visitor_id${witness}
+  FROM ${visit ? visitSource : eventSource} ${alias}`;
+  };
+  const visits = select("visit");
+  const events = select("event");
   return {
-    cte: `source_observations AS (
+    cte: funnel
+      ? `batch_visits AS MATERIALIZED (${visits}),
+batch_events AS MATERIALIZED (${events})`
+      : `source_observations AS (
   ${visits}
   UNION ALL
   ${events}

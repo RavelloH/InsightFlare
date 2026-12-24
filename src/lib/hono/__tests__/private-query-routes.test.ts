@@ -230,7 +230,59 @@ describe("Hono private query routes", () => {
     );
   });
 
+  it.each(["funnels", "goal-summary"])(
+    "authorizes %s batches and preserves the standalone cache policy",
+    async (path) => {
+      const funnel = path === "funnels";
+      if (funnel)
+        vi.mocked(executePrivateQuery).mockResolvedValueOnce(
+          Response.json({ ok: true, data: "first" }),
+        );
+      else
+        vi.mocked(withDashboardCache).mockResolvedValueOnce(
+          Response.json({ ok: true, data: "cached" }),
+        );
+      vi.mocked(executePrivateQuery).mockResolvedValueOnce(
+        Response.json({ ok: true, data: "fresh" }),
+      );
+      const response = await createApp().fetch(
+        request("/api/private/query-batch?siteId=site-1", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            items: ["a", "b"].map((id) => ({
+              path,
+              query: "siteId=site-1&from=100&to=200&id=" + id,
+            })),
+          }),
+        }),
+        env as never,
+        ctx,
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        ok: true,
+        items: [
+          {
+            status: 200,
+            body: { ok: true, data: funnel ? "first" : "cached" },
+          },
+          { status: 200, body: { ok: true, data: "fresh" } },
+        ],
+      });
+      expect(withDashboardCache).toHaveBeenCalledTimes(funnel ? 0 : 2);
+      expect(executePrivateQuery).toHaveBeenCalledTimes(funnel ? 2 : 1);
+      expect(
+        vi
+          .mocked(executePrivateQuery)
+          .mock.calls.at(-1)?.[0]
+          .url.searchParams.get("id"),
+      ).toBe("b");
+    },
+  );
   it.each([
+    ["funnels", "site-1", 100],
+    ["goal-summary", "site-1", 100],
     ["goals", "site-1", 100],
     ["overview-page-path", "site-2", 100],
     ["overview-page-path", "site-1", 101],
