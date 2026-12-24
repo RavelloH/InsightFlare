@@ -54,6 +54,7 @@ import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import { numberFormat } from "@/lib/dashboard/format";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { FilterDocument } from "@/lib/filter-contract";
+import { filterScopePreferenceFromDocument } from "@/lib/filter-contract/scope-preference";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
@@ -179,6 +180,9 @@ function attributionNotes(
       : []),
     ...(refunds === "0" ? [] : [labels.refundNotice]),
     ...(filters.root ? [labels.filterNotice] : []),
+    ...(filters.root && filterScopePreferenceFromDocument(filters) !== "visitor"
+      ? [labels.rateNotice]
+      : []),
   ];
 }
 

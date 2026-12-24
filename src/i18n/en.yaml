@@ -1274,7 +1274,7 @@ overview:
   sourceLinkColumn: Source Link
   channelTab: Channel
   channelColumn: Channel
-  direct: Direct
+  direct: No referrer
   channelLabels:
     direct: Direct
     organic_search: Organic search
@@ -1324,9 +1324,9 @@ referrers:
   radarLoyalty: Loyalty
   radarFrequency: Frequency
   radarTraffic: Traffic
-  directSourceNote: This traffic arrived without an external referring website.
+  directSourceNote: These visits have no referrer. They can be direct visits, or come from apps and links that do not pass on a source.
   breakdownTitle: Source Breakdown
-  directViews: Direct Views
+  directViews: Views without a referrer
   uniqueDomains: Unique Domains
   uniqueLinks: Unique Links
   topSource: Primary External Source
@@ -1638,6 +1638,7 @@ attribution:
   coverage: "Attribution coverage"
   coverageDetail: "{count} not attributable"
   filterNotice: "The filter selects conversions. Their earlier sessions count whether or not they match it."
+  rateNotice: "The conversion rate is based on the visitors that match the filter. To see how many visitors of a page convert, filter by the page and set the filter scope to visitor."
   refundNotice: "Refunds count for the source of their order, including refunds after the selected period, so net can differ from the revenue page."
   unconvertedNotice: "Orders without an exchange rate, not included: {orders}."
   noPurchases: "There are no purchases in this period. You can also choose a goal, a page or an event as the conversion."
@@ -3260,7 +3261,7 @@ notificationEmail:
     sessions: sessions
     visits: visits
     viewsUnit: views
-    direct: Direct
+    direct: No referrer
     metric: Metric
     window: Window
     currentValue: Current value
