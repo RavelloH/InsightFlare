@@ -23,6 +23,10 @@ const CASES: ReadonlyArray<readonly [TrafficChannelInput, TrafficChannelId]> = [
   [{ referrerHost: "notgoogle.com" }, "referral"],
   [{ referrerHost: "google.com.evil.test" }, "referral"],
   [{ referrerHost: "l.facebook.com" }, "social"],
+  [{ referrerHost: "t.co" }, "social"],
+  [{ referrerHost: "lnkd.in" }, "social"],
+  [{ referrerHost: "youtu.be" }, "social"],
+  [{ referrerHost: "reddit.co" }, "referral"],
   // AI assistants, also under the domain of a search engine.
   [{ referrerHost: "chatgpt.com" }, "ai_assistant"],
   [{ referrerHost: "www.perplexity.ai" }, "ai_assistant"],
