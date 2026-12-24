@@ -1,6 +1,7 @@
 import {
   addCalendarDays,
   addCalendarMonths,
+  addZonedInterval,
   startOfZonedDay,
   startOfZonedMonth,
   startOfZonedWeek,
@@ -122,20 +123,113 @@ export function resolveApiV1ComparisonDatasetTimeRange(
     capturedAtMs,
   );
 }
-/** Derive the legacy-compatible preceding interval with identical milliseconds. */
+function calendarDayDifference(
+  start: {
+    readonly year: number;
+    readonly month: number;
+    readonly day: number;
+  },
+  end: { readonly year: number; readonly month: number; readonly day: number },
+): number {
+  return Math.round(
+    (Date.UTC(end.year, end.month - 1, end.day) -
+      Date.UTC(start.year, start.month - 1, start.day)) /
+      86_400_000,
+  );
+}
+function hasSameWallClockTime(
+  start: ReturnType<typeof zonedParts>,
+  end: ReturnType<typeof zonedParts>,
+): boolean {
+  return (
+    start.hour === end.hour &&
+    start.minute === end.minute &&
+    start.second === end.second &&
+    start.millisecond === end.millisecond
+  );
+}
+/**
+ * Derive the immediately preceding comparison interval. Day, week, month, and
+ * multi-day calendar-anchored ranges align on local calendar boundaries in
+ * `current.timeZone`; sub-day and arbitrary non-aligned windows preserve exact
+ * millisecond duration semantics.
+ */
 export function resolveApiV1PreviousPeriod(
   current: ResolvedApiV1TimeRange,
 ): ResolvedApiV1ComparisonTimeRanges | null {
+  if (!isReportingTimeZone(current.timeZone)) return null;
   const startMs = Date.parse(current.from);
   const endMs = Date.parse(current.to);
   if (!Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs))
     return null;
   const durationMs = endMs - startMs;
-  const previousStartMs = startMs - durationMs;
+  if (durationMs <= 0) return null;
+
+  const { timeZone } = current;
+  const startParts = zonedParts(startMs, timeZone);
+  const endParts = zonedParts(endMs, timeZone);
+  const startDayStart = startOfZonedDay(startMs, timeZone);
+  const endDayStart = startOfZonedDay(endMs, timeZone);
+  const isStartDayBoundary = startMs === startDayStart;
+  const isEndDayBoundary = endMs === endDayStart;
+  const dayDiff = calendarDayDifference(startParts, endParts);
+
+  let previousStartMs: number;
+  if (isStartDayBoundary && isEndDayBoundary && dayDiff >= 1) {
+    if (
+      startMs === startOfZonedMonth(startMs, timeZone) &&
+      endMs === startOfZonedMonth(endMs, timeZone)
+    ) {
+      const monthSpan =
+        (endParts.year - startParts.year) * 12 +
+        (endParts.month - startParts.month);
+      previousStartMs = addZonedInterval(
+        startMs,
+        "month",
+        timeZone,
+        -monthSpan,
+      );
+    } else if (
+      dayDiff % 7 === 0 &&
+      startMs === startOfZonedWeek(startMs, timeZone) &&
+      endMs === startOfZonedWeek(endMs, timeZone)
+    ) {
+      previousStartMs = addZonedInterval(
+        startMs,
+        "week",
+        timeZone,
+        -(dayDiff / 7),
+      );
+    } else {
+      previousStartMs = addZonedInterval(startMs, "day", timeZone, -dayDiff);
+    }
+  } else if (isStartDayBoundary && !isEndDayBoundary && dayDiff >= 1) {
+    const prevFullStart = addZonedInterval(startMs, "day", timeZone, -dayDiff);
+    const prevLeadingDayStart = addZonedInterval(
+      startMs,
+      "day",
+      timeZone,
+      -(dayDiff + 1),
+    );
+    const elapsedInEndDay = endMs - endDayStart;
+    previousStartMs = Math.max(
+      prevLeadingDayStart,
+      prevFullStart - elapsedInEndDay,
+    );
+  } else if (
+    !isStartDayBoundary &&
+    dayDiff >= 1 &&
+    hasSameWallClockTime(startParts, endParts)
+  ) {
+    previousStartMs = addZonedInterval(startMs, "day", timeZone, -dayDiff);
+  } else {
+    previousStartMs = startMs - durationMs;
+  }
+
   if (
-    durationMs <= 0 ||
     !Number.isSafeInteger(previousStartMs) ||
-    previousStartMs < 0
+    previousStartMs < 0 ||
+    previousStartMs >= startMs
   ) {
     return null;
   }
@@ -144,7 +238,7 @@ export function resolveApiV1PreviousPeriod(
     b: {
       from: new Date(previousStartMs).toISOString(),
       to: new Date(startMs).toISOString(),
-      timeZone: current.timeZone,
+      timeZone,
     },
   };
 }

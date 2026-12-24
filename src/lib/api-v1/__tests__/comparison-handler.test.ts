@@ -937,4 +937,68 @@ describe("API v1 comparison v2 handler", () => {
       "validation_failed",
     );
   });
+
+  it("aligns previous_period daily trend comparisons across 25-hour fall-back and midnight spring-forward DST days", async () => {
+    const fallBack = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "America/New_York",
+        current: {
+          timeRange: {
+            kind: "absolute",
+            from: "2026-11-01T04:00:00.000Z",
+            to: "2026-11-02T05:00:00.000Z",
+          },
+          filter: null,
+        },
+        reference: { timeRange: { kind: "previous_period" }, filter: null },
+        select: {
+          metrics: ["views"],
+          trend: { interval: "day", metrics: ["views"] },
+        },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(fallBack.status).toBe(200);
+    const fallBackBody = (await fallBack.json()) as {
+      meta: { reference: { range: { from: string; to: string } } };
+    };
+    expect(fallBackBody.meta.reference.range).toMatchObject({
+      from: "2026-10-31T04:00:00.000Z",
+      to: "2026-11-01T04:00:00.000Z",
+    });
+
+    const midnightSpring = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "America/Havana",
+        current: {
+          timeRange: {
+            kind: "absolute",
+            from: "2026-03-08T05:00:00.000Z",
+            to: "2026-03-09T04:00:00.000Z",
+          },
+          filter: null,
+        },
+        reference: { timeRange: { kind: "previous_period" }, filter: null },
+        select: {
+          metrics: ["views"],
+          trend: { interval: "day", metrics: ["views"] },
+        },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(midnightSpring.status).toBe(200);
+    const midnightSpringBody = (await midnightSpring.json()) as {
+      meta: { reference: { range: { from: string; to: string } } };
+    };
+    expect(midnightSpringBody.meta.reference.range).toMatchObject({
+      from: "2026-03-07T05:00:00.000Z",
+      to: "2026-03-08T05:00:00.000Z",
+    });
+  });
 });
