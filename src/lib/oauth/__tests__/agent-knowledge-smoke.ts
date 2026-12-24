@@ -82,7 +82,7 @@ export async function runAgentKnowledgeWorkflow(call: Call) {
     });
     const examples = await help("dashboard", "examples");
     const layout = await help("dashboard", "layout");
-    await help("dashboard", "bindings");
+    await help("dashboard", "canvas_v2");
     await help("dashboard", "data");
     const definitions = await read("discover", {
       type: "dashboard_definition",
@@ -92,18 +92,17 @@ export async function runAgentKnowledgeWorkflow(call: Call) {
     const definition = definitions.items.find(
       (entry: Record<string, unknown>) => entry.id === "goal.converted",
     );
-    expect(definition.mcpDataRead.site).toContain("scalar");
+    expect(definition.canvasDataRead.site).toContain("scalar");
     const template = JSON.parse(
-      JSON.stringify(examples.example).replaceAll("<site id>", site.id),
+      JSON.stringify(examples.canvasExample).replaceAll("<site id>", site.id),
     );
     const config = template.data.config;
     const card = structuredClone(config.cards[0]);
     card.id = "conversion";
     card.title = "Observed page conversion";
-    card.slots.value.type.definitionId = definition.id;
-    card.slots.value.type.semanticParams = { basis: "sessions" };
-    card.slots.value.bindings[0].id = "conversion-binding";
-    card.slots.value.bindings[0].sourceParams = { goalId: goal.data.id };
+    card.queries[0].definitionId = definition.id;
+    card.queries[0].semanticParams = { basis: "sessions" };
+    card.queries[0].sourceParams = { goalId: goal.data.id };
     config.cards.push(card);
     config.layout.items.push({ cardId: card.id, size: "cube" });
     template.data.name = "Knowledge smoke dashboard";
@@ -119,7 +118,7 @@ export async function runAgentKnowledgeWorkflow(call: Call) {
     expect(preview).toMatchObject({
       valid: true,
       executed: false,
-      preview: { cardCount: 4, versionReserved: false },
+      preview: { cardCount: 3, versionReserved: false },
     });
     expect(
       preview.preview.layouts.map(
@@ -142,7 +141,7 @@ export async function runAgentKnowledgeWorkflow(call: Call) {
       includeConfig: true,
     });
     expect(stored.data.configVersion).toBe(2);
-    expect(stored.data.config.cards).toHaveLength(4);
+    expect(stored.data.config.cards).toHaveLength(3);
     for (const savedCard of stored.data.config.cards) {
       const result = await read("get_resource", {
         ...dashboard,

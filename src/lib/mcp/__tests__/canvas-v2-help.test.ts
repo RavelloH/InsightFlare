@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   dashboardCanvasV2Example,
-  dashboardExample,
+  dashboardTemplateExample,
 } from "@/lib/agent/help/dashboard-example";
 import { agentSkills } from "@/lib/agent/skills/registry";
 import { CANVAS_FORMULA_FUNCTIONS } from "@/lib/analytics/canvas-formula";
@@ -77,7 +77,7 @@ describe("Canvas V2 help without retiring V1 or asserting render acceptance", ()
         detail: "full",
       }),
     ).toMatchObject({
-      example: dashboardExample,
+      example: dashboardTemplateExample,
       canvasExample: dashboardCanvasV2Example,
     });
     expect(
@@ -86,7 +86,7 @@ describe("Canvas V2 help without retiring V1 or asserting render acceptance", ()
     ).toContain("explore");
   });
 
-  it("distinguishes CAS from configVersion and leaves the older visualization catalog explicitly V1", () => {
+  it("distinguishes CAS from configVersion and offers the current charts, not those of V1", () => {
     const help = describeMcpTool(principal, {
       topic: "get_resource",
       detail: "full",
@@ -116,8 +116,8 @@ describe("Canvas V2 help without retiring V1 or asserting render acceptance", ()
       items: expect.arrayContaining([
         expect.objectContaining({
           id: "metric",
-          configVersion: 1,
-          canvasHelp: { topic: "dashboard", item: "canvas_v2" },
+          configVersion: 2,
+          help: { topic: "dashboard", item: "canvas_v2" },
         }),
       ]),
     });

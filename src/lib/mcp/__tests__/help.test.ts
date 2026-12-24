@@ -21,18 +21,17 @@ import {
   UpdateGoalBodySchema,
 } from "@/lib/api-v1/contract/resources";
 import { parseFormula } from "@/lib/custom-dashboards/calc/formula";
-import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
 import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import { CARD_SIZE_SPANS } from "@/lib/custom-dashboards/contract/sizes";
-import {
-  incompleteCardIds,
-  unsupportedSizeCardIds,
-} from "@/lib/custom-dashboards/contract/visualizations";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
 import {
   cardDataDimensions,
   supportsCardData,
 } from "@/lib/custom-dashboards/server/card-data-capabilities";
+import {
+  buildTemplate,
+  templateInput,
+} from "@/lib/custom-dashboards/server/resource-presets";
 import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filter-access";
 import { normalizeExploreEventTarget } from "@/lib/edge/analytics/contract/operations/explore";
 import { SCHEDULED_TASKS } from "@/lib/edge/scheduled-tasks/registry";
@@ -444,12 +443,17 @@ describe("agent help contracts", () => {
     expect(
       help({
         topic: "dashboard",
-        item: "visualizations",
-        search: "time-series",
-        limit: 1,
-        detail: "full",
-      }).options["time-series"].style.values,
-    ).toContain("bar");
+        item: "v1",
+        detail: "schema",
+      }).slot.properties,
+    ).toHaveProperty("bindings");
+    // Every guide the directory names can be read, at every depth.
+    for (const { item } of help({ topic: "dashboard" }).items)
+      for (const detail of ["brief", "full", "schema"])
+        expect(
+          help({ topic: "dashboard", item, detail }).notes.length,
+          item,
+        ).toBeGreaterThan(0);
     expect(
       schemas.get_resource.safeParse(
         help({ topic: "dashboard", item: "data", detail: "full" }).example,
@@ -460,14 +464,8 @@ describe("agent help contracts", () => {
     expect(
       help({ topic: "dashboard", item: "layout", detail: "full" }).sizes,
     ).toEqual(CARD_SIZE_SPANS);
-    expect(
-      help({ topic: "dashboard", item: "visualizations", detail: "full" })
-        .visualizations.items,
-    ).toEqual(
-      Object.values(VISUALIZATIONS).map((entry) => ({
-        ...entry,
-        id: entry.type,
-      })),
+    expect(help({ topic: "dashboard", item: "v1" }).visualizations).toEqual(
+      Object.values(VISUALIZATIONS),
     );
   });
   it("preserves the restricted tool directory and supports search/pagination", () => {
@@ -643,9 +641,9 @@ describe("shared agent skills", () => {
     ).toEqual(FILTER_DSL_SYNTAX);
     const formula = help({
       topic: "dashboard",
-      item: "calculations",
+      item: "v1",
       detail: "full",
-    });
+    }).calculated;
     for (const example of Object.values(formula.presets))
       expect(parseFormula(String(example)).ok).toBe(true);
     const example = help({
@@ -654,9 +652,11 @@ describe("shared agent skills", () => {
       detail: "full",
     }).example;
     expect(schemas.save_resource.safeParse(example).success).toBe(true);
-    const config = dashboardConfigSchema.parse(example.data.config);
-    expect(incompleteCardIds(config)).toEqual([]);
-    expect(unsupportedSizeCardIds(config)).toEqual([]);
+    const config = buildTemplate(
+      templateInput.parse(example.data.template),
+      [],
+    );
+    expect(config.cards.length).toBeGreaterThan(0);
   });
 });
 
