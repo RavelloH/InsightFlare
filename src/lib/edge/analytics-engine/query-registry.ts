@@ -82,16 +82,6 @@ const STATIC_SQL_TEMPLATES = [
     variants: ["raw.filtered"],
   },
   {
-    id: "analytics.funnel-analysis.batch",
-    ownerModule: "src/lib/edge/analytics/providers/d1/internal/funnels.ts",
-    variants: ["raw.unfiltered"],
-  },
-  {
-    id: "analytics.goal-summary.batch",
-    ownerModule: "src/lib/edge/analytics/providers/d1/internal/goal-summary.ts",
-    variants: ["raw.unfiltered"],
-  },
-  {
     id: "analytics.overview.raw.summary",
     ownerModule: "src/lib/edge/analytics/providers/d1/internal/overview.ts",
     variants: ["raw.filtered", "raw.unfiltered"],

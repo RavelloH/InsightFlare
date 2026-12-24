@@ -13,6 +13,7 @@ import {
   funnelSemanticFingerprint,
 } from "@/lib/edge/analytics/contract/funnel-config";
 import { currentHotspotCollector } from "@/lib/edge/analytics-engine/hotspot-collector";
+import { runWithQueryIdentity } from "@/lib/edge/analytics-engine/query-registry";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 
@@ -253,12 +254,14 @@ const funnelBatch = createConversionBatch<
   );
   if (!fitsConversionBatch(plan.sql, plan.bindings.length))
     return "budgetFallback";
-  const rows = await queryD1All<FunnelCountRow & { slot: number }>(
-    env,
-    plan.sql,
-    plan.bindings.map((b) => b.value),
-    undefined,
-    { id: "analytics.funnel-analysis.batch", variant: "raw.unfiltered" },
+  const rows = await runWithQueryIdentity(
+    { id: "analytics.funnel-analysis", variant: "batch" },
+    () =>
+      queryD1All<FunnelCountRow & { slot: number }>(
+        env,
+        plan.sql,
+        plan.bindings.map((b) => b.value),
+      ),
   );
   return inputs.map(({ config }, slot) =>
     analysisFromRows(

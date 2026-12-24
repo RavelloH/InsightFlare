@@ -5697,8 +5697,12 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
         steps: 14,
         maxSteps: 6,
       });
-      expect(snapshot.queries.map((query) => query.id)).toContain(
-        "analytics.funnel-analysis.batch",
+      expect(snapshot.queries).toContainEqual(
+        expect.objectContaining({
+          id: "analytics.funnel-analysis",
+          variant: "batch",
+          count: 1,
+        }),
       );
     } finally {
       db.close();

@@ -3,6 +3,7 @@ import {
   EMPTY_FILTER_DOCUMENT,
   type FilterDocument,
 } from "@/lib/edge/analytics/contract";
+import { runWithQueryIdentity } from "@/lib/edge/analytics-engine/query-registry";
 import type { Env } from "@/lib/edge/types";
 
 import {
@@ -109,12 +110,9 @@ FROM source_observations WHERE site_pk IS NOT NULL`;
     (b) => b.value,
   );
   if (!fitsConversionBatch(sql, bindings.length)) return "budgetFallback";
-  const [row] = await queryD1All<Record<string, unknown>>(
-    env,
-    sql,
-    bindings,
-    undefined,
-    { id: "analytics.goal-summary.batch", variant: "raw.unfiltered" },
+  const [row] = await runWithQueryIdentity(
+    { id: "analytics.goal-summary", variant: "batch" },
+    () => queryD1All<Record<string, unknown>>(env, sql, bindings),
   );
   return inputs.map((_, index) => ({
     totalSessions: countValue(row?.totalSessions),
