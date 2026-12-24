@@ -6,6 +6,7 @@ export type SiteSection =
   | "referrers"
   | "sessions"
   | "campaigns"
+  | "attribution"
   | "events"
   | "funnels"
   | "goals"

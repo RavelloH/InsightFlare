@@ -41,6 +41,7 @@ navigation:
   goals: Goals
   revenue: Revenue
   campaigns: Campaigns
+  attribution: Attribution
   visitors: Visitors
   retention: Retention
   geo: Location
@@ -1573,6 +1574,88 @@ funnels:
   stepConversion: Step conversion rate
   dropOff: Drop-off
   updated: Updated
+attribution:
+  title: "Attribution"
+  subtitle: "Which visits led to a conversion, counted by the source of each session before it."
+  loadFailed: "Attribution could not be loaded."
+  conversion: "Conversion"
+  purchases: "Purchases"
+  goals: "Goals"
+  pages: "Pages"
+  events: "Events"
+  goalFallback: "Goal"
+  searchConversion: "Search goals, pages and events"
+  customCondition: "Custom condition"
+  saveAsGoal: "Save as goal"
+  counting: "Count"
+  countings:
+    visitor: "Once per visitor"
+    session: "Once per session"
+    every: "Every time"
+  countingDetails:
+    visitor: "Each visitor counts once. Activity without a visitor is not counted."
+    session: "Each session counts once. Activity without a visitor is not counted."
+    every: "Every match counts. Activity without a visitor is not counted."
+  lookback: "Lookback window"
+  lookbackDays: "Last {days} days"
+  renewals: "Renewals"
+  withoutRenewals: "Without renewals"
+  withRenewals: "With renewals"
+  model: "Attribution model"
+  models:
+    last_non_direct: "Last non-direct"
+    last: "Last touch"
+    first: "First touch"
+    linear: "Linear"
+  modelDescriptions:
+    last_non_direct: "The last source that is not direct gets the whole conversion. Direct only counts if there is no other source."
+    last: "The source of the last session gets the whole conversion."
+    first: "The source of the first session in the lookback window gets the whole conversion."
+    linear: "All sessions before the conversion get the same share."
+  trendTitle: "Conversion trend"
+  trendBy: "Trend value"
+  cumulativeConversions: "Total conversions"
+  sourcesTitle: "Sources"
+  utmTitle: "UTM parameters"
+  visitorsTitle: "Visitors"
+  compareTitle: "Model comparison"
+  compareDescription: "The same conversions under each model. A large difference shows a source that mostly starts or mostly closes."
+  compareBy: "Compared value"
+  conversions: "Conversions"
+  share: "Share"
+  converted: "Converted visitors"
+  convertedDetail: "Visitors with at least one conversion"
+  conversionRateDetail: "{converted} of {visitors} visitors converted"
+  netDetail: "After refunds of {refunds}"
+  averageValue: "Avg. value"
+  averageTouches: "Avg. sessions"
+  averageTouchesDetail: "Sessions up to the conversion, within the lookback window"
+  averageDelay: "Avg. time to convert"
+  averageDelayDetail: "From the first session to the conversion"
+  unattributed: "Not attributable"
+  coverage: "Attribution coverage"
+  coverageDetail: "{count} not attributable"
+  filterNotice: "The filter selects conversions. Their earlier sessions count whether or not they match it."
+  refundNotice: "Refunds count for the source of their order, including refunds after the selected period, so net can differ from the revenue page."
+  unconvertedNotice: "Orders without an exchange rate, not included: {orders}."
+  noPurchases: "There are no purchases in this period. You can also choose a goal, a page or an event as the conversion."
+  dimensions:
+    landing: "Entry page"
+    platform: "Ad platform"
+    source: "UTM source"
+    medium: "UTM medium"
+    term: "UTM term"
+    content: "UTM content"
+  platforms:
+    google: "Google Ads"
+    microsoft: "Microsoft Ads"
+    meta: "Meta Ads"
+    tiktok: "TikTok Ads"
+    linkedin: "LinkedIn Ads"
+    x: "X Ads"
+    baidu: "Baidu Ads"
+    yandex: "Yandex Direct"
+    none: "No ad click"
 revenue:
   title: "Revenue"
   subtitle: "Confirmed purchases and refunds reported by your server. Analytics totals, not an accounting ledger."

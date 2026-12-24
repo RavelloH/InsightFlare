@@ -151,6 +151,7 @@ export type QueryOperation =
   | "revenue-report"
   | "revenue-breakdown"
   | "revenue-orders"
+  | "attribution-report"
   | "event-trend"
   | "event-types"
   | "event-type-detail"

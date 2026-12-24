@@ -80,6 +80,7 @@ export const VALID_ANALYTICS_SECTIONS = new Set([
   "performance",
   "settings",
   "campaigns",
+  "attribution",
   "funnels",
   "goals",
   "revenue",

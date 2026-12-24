@@ -41,6 +41,7 @@ navigation:
   goals: 目标
   revenue: 收入
   campaigns: 推广
+  attribution: 归因
   visitors: 访客
   retention: 留存
   geo: 位置
@@ -1560,6 +1561,88 @@ funnels:
   stepConversion: 步骤转化率
   dropOff: 流失
   updated: 更新于
+attribution:
+  title: "归因"
+  subtitle: "根据转化前各次会话的来源，分析是哪些渠道带来了转化。"
+  loadFailed: "无法加载归因数据。"
+  conversion: "转化"
+  purchases: "购买"
+  goals: "目标"
+  pages: "页面"
+  events: "事件"
+  goalFallback: "目标"
+  searchConversion: "搜索目标、页面和事件"
+  customCondition: "自定义条件"
+  saveAsGoal: "存为目标"
+  counting: "计数方式"
+  countings:
+    visitor: "每位访客一次"
+    session: "每次会话一次"
+    every: "每次都计"
+  countingDetails:
+    visitor: "每位访客只计一次，没有访客信息的不计入"
+    session: "每次会话只计一次，没有访客信息的不计入"
+    every: "每次符合条件都计入，没有访客信息的除外"
+  lookback: "回溯窗口"
+  lookbackDays: "回溯 {days} 天"
+  renewals: "续费"
+  withoutRenewals: "不含续费"
+  withRenewals: "包含续费"
+  model: "归因模型"
+  models:
+    last_non_direct: "末次非直接"
+    last: "末次触点"
+    first: "首次触点"
+    linear: "线性"
+  modelDescriptions:
+    last_non_direct: "转化全部归于最后一个非直接访问的来源；只有直接访问时才归于直接访问。"
+    last: "转化全部归于最后一次会话的来源。"
+    first: "转化全部归于回溯窗口内第一次会话的来源。"
+    linear: "转化平均分给此前的每一次会话。"
+  trendTitle: "转化趋势"
+  trendBy: "趋势指标"
+  cumulativeConversions: "累计转化数"
+  sourcesTitle: "来源"
+  utmTitle: "UTM 参数"
+  visitorsTitle: "访客"
+  compareTitle: "模型对比"
+  compareDescription: "同一批转化在各模型下的归属。差异大的来源，往往主要负责带来新访客，或主要负责促成转化。"
+  compareBy: "对比指标"
+  conversions: "转化数"
+  share: "占比"
+  converted: "转化访客"
+  convertedDetail: "至少转化一次的访客"
+  conversionRateDetail: "{visitors} 位访客中有 {converted} 位转化"
+  netDetail: "已减去退款 {refunds}"
+  averageValue: "平均转化价值"
+  averageTouches: "平均会话数"
+  averageTouchesDetail: "回溯窗口内，截至转化时的会话"
+  averageDelay: "平均转化时长"
+  averageDelayDetail: "从首次会话到转化"
+  unattributed: "无法归因"
+  coverage: "归因覆盖率"
+  coverageDetail: "{count} 个转化无法归因"
+  filterNotice: "筛选条件选中的是转化，此前的会话无论是否符合条件都会参与归因。"
+  refundNotice: "退款计入原订单的来源，并包含所选时间之后发生的退款，因此净收入可能与收入页不同。"
+  unconvertedNotice: "另有 {orders} 个订单没有可用汇率，未计入。"
+  noPurchases: "此时间范围内没有购买。也可以选择目标、页面或事件作为转化。"
+  dimensions:
+    landing: "入口页面"
+    platform: "广告平台"
+    source: "UTM 来源"
+    medium: "UTM 媒介"
+    term: "UTM 关键词"
+    content: "UTM 内容"
+  platforms:
+    google: "Google Ads"
+    microsoft: "Microsoft Ads"
+    meta: "Meta Ads"
+    tiktok: "TikTok Ads"
+    linkedin: "LinkedIn Ads"
+    x: "X Ads"
+    baidu: "百度推广"
+    yandex: "Yandex Direct"
+    none: "非广告点击"
 revenue:
   title: "收入"
   subtitle: "统计服务端上报的已确认购买与退款。为分析口径，并非会计账目。"

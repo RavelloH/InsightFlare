@@ -1,0 +1,143 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  ATTRIBUTION_DIMENSIONS,
+  ATTRIBUTION_MODELS,
+  type AttributionReport,
+} from "@/lib/attribution/report";
+import { generateDemoAttributionReport } from "@/lib/demo/realtime/attribution";
+import { generateDemoRevenueReport } from "@/lib/demo/realtime/revenue";
+import type { RevenueReport } from "@/lib/revenue/report";
+
+const SITE = "demo-site-002";
+const to = Date.UTC(2026, 7, 20);
+const params = { from: to - 14 * 86_400_000, to };
+
+const read = (extra: Record<string, string | number> = {}) => {
+  const response = generateDemoAttributionReport(SITE, {
+    ...params,
+    ...extra,
+  }) as { ok: boolean; data: AttributionReport };
+  expect(response.ok).toBe(true);
+  return response.data;
+};
+
+describe("demo attribution", () => {
+  it("credits every order of the revenue page once under each model", () => {
+    const { data: revenue } = generateDemoRevenueReport(SITE, params) as {
+      data: RevenueReport;
+    };
+    const { groups } = read({ renewals: 1 });
+    expect(groups.length).toBeGreaterThan(0);
+    for (const group of groups) {
+      const own = revenue.currencies.find(
+        (item) => item.currency === group.currency,
+      )!;
+      expect(group).toMatchObject({
+        conversions: own.orders,
+        visitors: own.buyers,
+        grossMinor: own.grossMinor,
+        refundsMinor: own.refundsMinor,
+      });
+      for (const model of ATTRIBUTION_MODELS) {
+        const credits = group.items.map((row) => row.models[model]);
+        expect(
+          credits.reduce((sum, credit) => sum + credit.conversions, 0),
+        ).toBeCloseTo(group.conversions, 3);
+        expect(
+          String(credits.reduce((sum, row) => sum + BigInt(row.netMinor), 0n)),
+        ).toBe(group.netMinor);
+      }
+    }
+    expect(groups.some((group) => group.averageTouches! > 1)).toBe(true);
+  });
+
+  it("converts orders and leaves renewals out by default", () => {
+    const all = read({ convert: "EUR", renewals: 1 });
+    expect(all.groups.map((group) => group.currency)).toEqual(["EUR"]);
+    expect(all.reporting?.currency).toBe("EUR");
+    expect(read({ convert: "EUR" }).groups[0]!.conversions).toBeLessThanOrEqual(
+      all.groups[0]!.conversions,
+    );
+  });
+
+  it("counts visitors for goals and events", () => {
+    for (const conversion of [
+      "goal:demo-goal-signup",
+      "event:custom:purchase",
+      "page:/",
+    ]) {
+      const { groups, reporting } = read({ conversion, dimension: "referrer" });
+      expect(reporting).toBeNull();
+      expect(groups).toHaveLength(1);
+      expect(groups[0]).toMatchObject({ currency: null, grossMinor: "0" });
+      expect(groups[0]!.conversions).toBe(groups[0]!.visitors);
+    }
+  });
+
+  it("counts sessions or every time, and conditions like events", () => {
+    const count = (conversion: string, counting: string) =>
+      read({ conversion, counting }).groups[0]!;
+    for (const conversion of ["event:custom:purchase", "page:/"]) {
+      const [visitor, session, every] = ["visitor", "session", "every"].map(
+        (counting) => count(conversion, counting),
+      );
+      expect(session!.conversions).toBeGreaterThan(visitor!.conversions);
+      expect(every!.conversions).toBeGreaterThanOrEqual(session!.conversions);
+      expect(every!.visitors).toBe(visitor!.visitors);
+    }
+    expect(count('filter:page.path eq "/"', "every").conversions).toBe(
+      count("page:/", "every").conversions,
+    );
+    expect(
+      count('filter:event.key eq "custom:purchase"', "every").conversions,
+    ).toBe(count("event:custom:purchase", "every").conversions);
+  });
+
+  it("adds a trend that adds up to the totals", () => {
+    const { groups, trend } = read({ interval: "day", conversion: "page:/" });
+    expect(trend!.timestamps).toHaveLength(14);
+    expect(trend!.visitors).toBeGreaterThan(groups[0]!.visitors);
+    const sum = groups[0]!.items
+      .flatMap((row) => row.points!)
+      .reduce(
+        (total, { models }) => total + (models.last?.conversions ?? 0),
+        0,
+      );
+    expect(sum).toBe(groups[0]!.conversions);
+    expect(
+      read({
+        interval: "day",
+        __filterDsl: 'event.name eq "purchase"',
+        resolvedScope: "event",
+      }).trend!.visitors,
+    ).toBeNull();
+  });
+
+  it("has values for every dimension", () => {
+    for (const dimension of ATTRIBUTION_DIMENSIONS) {
+      const { groups } = read({
+        conversion: "goal:demo-goal-signup",
+        dimension,
+      });
+      expect(
+        groups[0]!.items.filter((row) => row.value).length,
+      ).toBeGreaterThan(1);
+    }
+  });
+
+  it("rejects what the real endpoint rejects", () => {
+    const invalid: Record<string, string | number>[] = [
+      { conversion: "goal:unknown" },
+      { conversion: "event:purchase" },
+      { dimension: "region" },
+      { counting: "twice" },
+      { lookback: 14 },
+      { from: to, to },
+    ];
+    for (const extra of invalid)
+      expect(
+        generateDemoAttributionReport(SITE, { ...params, ...extra }),
+      ).toMatchObject({ ok: false });
+  });
+});

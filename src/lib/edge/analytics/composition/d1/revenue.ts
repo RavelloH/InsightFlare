@@ -74,7 +74,7 @@ async function requireConversion(
 }
 
 /** Without rates, the report still shows the currencies of the orders. */
-async function readReporting(
+export async function readReporting(
   options: D1SiteRuntimeBindings,
   window: ReturnType<typeof timeWindow>,
   convert: string | null | undefined,
@@ -111,7 +111,7 @@ async function readReporting(
 }
 
 /** An exact sum beyond 64-bit integers is never rounded silently. */
-async function exact<T>(work: () => Promise<T>): Promise<{ value: T }> {
+export async function exact<T>(work: () => Promise<T>): Promise<{ value: T }> {
   try {
     return { value: await guardOverflow(work) };
   } catch (error) {
