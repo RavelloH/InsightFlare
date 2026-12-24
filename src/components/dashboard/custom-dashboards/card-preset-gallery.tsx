@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -114,7 +114,9 @@ function useSeen<T extends Element>() {
     }
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some(({ isIntersecting }) => isIntersecting)) setSeen(true);
+        // Several charts come into view at once; scrolling goes before them.
+        if (entries.some(({ isIntersecting }) => isIntersecting))
+          startTransition(() => setSeen(true));
       },
       { rootMargin: "240px" },
     );
