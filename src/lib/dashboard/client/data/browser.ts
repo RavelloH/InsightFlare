@@ -280,55 +280,50 @@ export function startTechnologyInitialReads(
   window: TimeWindow,
   search: URLSearchParams,
   transport: PrivateReadTransport,
+  /** Starts all reads at once, so that they can share a statement. */
+  runBatch: (reads: readonly (() => Promise<unknown>)[]) => Promise<unknown>,
 ): void {
   const document = parseFilterDocumentFromSearchParams(search);
   const filters = document.root
     ? document
     : attachFilterScopePreference(document, "auto");
   const comparison = resolveDashboardComparisonQuery(search, window, filters);
-  const ignore = (p: Promise<unknown>) => {
-    void p.catch(() => undefined);
-  };
-  const startPeriod = (w: TimeWindow, f: FilterDocument) => {
-    if (page === "browsers") {
-      ignore(fetchBrowserTrend(siteId, w, f, { limit: 5, transport }));
-      ignore(fetchBrowserEngineTrend(siteId, w, f, { limit: 5, transport }));
-      ignore(fetchBrowserRadar(siteId, w, f, { transport }));
-      ignore(
-        fetchBrowserVersionBreakdown(siteId, w, f, {
-          browserLimit: 0,
-          versionLimit: 5,
-          transport,
-        }),
-      );
-      ignore(fetchBrowserCrossBreakdown(siteId, w, f, { transport }));
-    } else {
-      ignore(fetchDeviceTypeTrend(siteId, w, f, { limit: 5, transport }));
-      ignore(fetchOperatingSystemTrend(siteId, w, f, { limit: 5, transport }));
-      ignore(
-        fetchClientDimensionTrend(siteId, w, "screenSize", f, {
-          limit: 10,
-          transport,
-        }),
-      );
-      for (const secondary of ["browser", "operatingSystem"] as const)
-        ignore(
-          fetchClientCrossBreakdown(siteId, w, "deviceType", secondary, f, {
-            primaryLimit: 5,
-            secondaryLimit: 6,
-            transport,
-          }),
-        );
-    }
-  };
-  startPeriod(window, filters);
-  if (comparison) startPeriod(comparison.window, comparison.filters);
-  if (page === "browsers")
-    ignore(
-      fetchBrowserVersionBreakdown(siteId, window, filters, {
-        browserLimit: 0,
-        versionLimit: 0,
-        transport,
-      }),
-    );
+  const versions = (w: TimeWindow, f: FilterDocument, versionLimit: number) =>
+    fetchBrowserVersionBreakdown(siteId, w, f, {
+      browserLimit: 0,
+      versionLimit,
+      transport,
+    });
+  const period = (w: TimeWindow, f: FilterDocument) =>
+    page === "browsers"
+      ? [
+          () => fetchBrowserTrend(siteId, w, f, { limit: 5, transport }),
+          () => fetchBrowserEngineTrend(siteId, w, f, { limit: 5, transport }),
+          () => fetchBrowserRadar(siteId, w, f, { transport }),
+          () => versions(w, f, 5),
+          () => fetchBrowserCrossBreakdown(siteId, w, f, { transport }),
+        ]
+      : [
+          () => fetchDeviceTypeTrend(siteId, w, f, { limit: 5, transport }),
+          () =>
+            fetchOperatingSystemTrend(siteId, w, f, { limit: 5, transport }),
+          () =>
+            fetchClientDimensionTrend(siteId, w, "screenSize", f, {
+              limit: 10,
+              transport,
+            }),
+          ...(["browser", "operatingSystem"] as const).map(
+            (secondary) => () =>
+              fetchClientCrossBreakdown(siteId, w, "deviceType", secondary, f, {
+                primaryLimit: 5,
+                secondaryLimit: 6,
+                transport,
+              }),
+          ),
+        ];
+  void runBatch([
+    ...period(window, filters),
+    ...(comparison ? period(comparison.window, comparison.filters) : []),
+    ...(page === "browsers" ? [() => versions(window, filters, 0)] : []),
+  ]).catch(() => undefined);
 }

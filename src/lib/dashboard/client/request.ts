@@ -53,8 +53,11 @@ type QueuedPrivateRead = {
   reject: (error: unknown) => void;
 };
 type PrivateReadGroup = {
-  conversion: boolean;
-  filtered: boolean;
+  /** Waits for a place of an expensive read. */
+  scan: boolean;
+  size: number;
+  /** What to read alone after the merged read failed. */
+  unmergeable?: (item: QueuedPrivateRead) => string;
   items: QueuedPrivateRead[];
   timer?: ReturnType<typeof setTimeout>;
 };
@@ -62,6 +65,28 @@ const privateReadGroups = new Map<string, PrivateReadGroup>();
 const PRIVATE_BATCH_SIZE = 4;
 // Without filters, one statement serves all cards and the map of the overview.
 const UNFILTERED_OVERVIEW_BATCH_SIZE = 5;
+// The technology and attribution pages: all reports of one page read the same
+// visits or conversions, so one statement serves them.
+const REPORT_BATCH_SIZE = 6;
+const REPORT_BATCHES = [
+  /^(?:browser-(?:trend|engine-trend|radar|version-breakdown|cross-breakdown)|client-(?:dimension-trend|cross-breakdown))$/,
+  /^attribution-(?:report|paths)$/,
+];
+/** Parameters in which the reports of such a batch may differ. */
+const REPORT_PARAMS = [
+  "interval",
+  "dimension",
+  "credited",
+  "limit",
+  "browserLimit",
+  "versionLimit",
+  "osLimit",
+  "deviceTypeLimit",
+  "primaryDimension",
+  "secondaryDimension",
+  "primaryLimit",
+  "secondaryLimit",
+];
 function batchableOverviewPath(path: string): boolean {
   return /^(?:page-query|overview-page-(?:path|title|hostname)|overview-source-channel|overview-client-(?:browser|os-version|device-type|language|screen-size)|overview-geo-(?:country|region|city|continent|timezone|organization))$/.test(
     path,
@@ -109,7 +134,7 @@ function readSlot(path: string, params?: PrivateRequestParams) {
 }
 // One merged statement can exceed a limit of D1 that each read alone stays
 // under. After a failure, the next attempt of a definition is made alone.
-const unmergeableConversions = new Set<string>();
+const unmergeableReads = new Set<string>();
 function conversionIdentity(path: string, query: string): string {
   const params = new URLSearchParams(query);
   return [path, params.get("siteId"), params.get("id")].join(":");
@@ -225,13 +250,9 @@ async function flushPrivateReads(
   clearTimeout(group.timer);
   const send = () =>
     sendPrivateBatch(group.items, siteId, (item) => {
-      if (group.conversion)
-        unmergeableConversions.add(conversionIdentity(item.path, item.query));
+      if (group.unmergeable) unmergeableReads.add(group.unmergeable(item));
     });
-  const alone =
-    group.conversion || group.filtered
-      ? await withScanSlot(send)
-      : await withReportSlot(send);
+  const alone = await (group.scan ? withScanSlot : withReportSlot)(send);
   for (const item of alone) item.single().then(item.resolve, item.reject);
 }
 function queuePrivateRead<T>(
@@ -244,25 +265,27 @@ function queuePrivateRead<T>(
   const siteId = params?.siteId;
   const conversion =
     endpoint !== "goal-timeseries" && isConversionRead(path, params);
+  const report = REPORT_BATCHES.findIndex((batch) => batch.test(endpoint));
   const filtered = Object.keys(params ?? {}).some((key) =>
     key.startsWith("filter["),
   );
   const maxLimit = endpoint === "overview-geo-points" ? 5000 : 100;
   if (
     typeof window === "undefined" ||
-    (!conversion && !options?.batchOverview) ||
+    (!conversion && report < 0 && !options?.batchOverview) ||
     typeof siteId !== "string" ||
     siteId.startsWith(PUBLIC_SITE_ID_PREFIX) ||
     import.meta.env.VITE_DEMO_MODE === "1" ||
     !params ||
-    (conversion
-      ? filtered
-      : !(filtered
-          ? batchableOverviewPath(endpoint)
-          : isUnfilteredOverviewPath(endpoint)) ||
-        !Number.isInteger(Number(params.limit)) ||
-        Number(params.limit) < 1 ||
-        Number(params.limit) > maxLimit) ||
+    (report < 0 &&
+      (conversion
+        ? filtered
+        : !(filtered
+            ? batchableOverviewPath(endpoint)
+            : isUnfilteredOverviewPath(endpoint)) ||
+          !Number.isInteger(Number(params.limit)) ||
+          Number(params.limit) < 1 ||
+          Number(params.limit) > maxLimit)) ||
     params.compare != null ||
     params.cursor ||
     params.search ||
@@ -272,12 +295,14 @@ function queuePrivateRead<T>(
     return undefined;
   const query = toQueryString(params);
   if (query.length > 8192) return undefined;
-  if (
-    conversion &&
-    unmergeableConversions.has(conversionIdentity(endpoint, query))
-  )
+  if (conversion && unmergeableReads.has(conversionIdentity(endpoint, query)))
     return undefined;
-  if (filtered && params.scope !== "session" && params.scope !== "visitor") {
+  if (
+    filtered &&
+    report < 0 &&
+    params.scope !== "session" &&
+    params.scope !== "visitor"
+  ) {
     if (
       params.scope != null &&
       params.scope !== "event" &&
@@ -307,13 +332,31 @@ function queuePrivateRead<T>(
     shared.delete("id");
     shared.delete("goalFingerprint");
   }
+  if (report >= 0) for (const name of REPORT_PARAMS) shared.delete(name);
   const key = conversion
     ? endpoint + ":" + shared.toString()
-    : shared.toString();
+    : report >= 0
+      ? report + ":" + shared.toString()
+      : shared.toString();
+  if (unmergeableReads.has(key)) return undefined;
   return new Promise<T>((resolve, reject) => {
     let group = privateReadGroups.get(key);
     if (!group) {
-      group = { conversion, filtered, items: [] };
+      group = {
+        scan: conversion || filtered || report >= 0,
+        size:
+          report >= 0
+            ? REPORT_BATCH_SIZE
+            : conversion || filtered
+              ? PRIVATE_BATCH_SIZE
+              : UNFILTERED_OVERVIEW_BATCH_SIZE,
+        unmergeable: conversion
+          ? (item) => conversionIdentity(item.path, item.query)
+          : report >= 0
+            ? () => key
+            : undefined,
+        items: [],
+      };
       privateReadGroups.set(key, group);
       const current = group;
       current.timer = setTimeout(() => {
@@ -328,11 +371,8 @@ function queuePrivateRead<T>(
       resolve: (value) => resolve(value as T),
       reject,
     });
-    const size =
-      conversion || filtered
-        ? PRIVATE_BATCH_SIZE
-        : UNFILTERED_OVERVIEW_BATCH_SIZE;
-    if (group.items.length === size) void flushPrivateReads(key, group, siteId);
+    if (group.items.length === group.size)
+      void flushPrivateReads(key, group, siteId);
   });
 }
 

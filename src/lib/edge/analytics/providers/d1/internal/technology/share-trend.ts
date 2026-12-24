@@ -28,6 +28,12 @@ import {
 import type { Env } from "@/lib/edge/types";
 
 import { technologyVisitSource } from "./scoped-source";
+import {
+  readVisitReport,
+  SESSIONS_SQL,
+  VISITORS_SQL,
+  type VisitReport,
+} from "./visit-reports";
 
 export interface ShareTrendResult {
   series: BrowserTrendSeriesRow[];
@@ -224,7 +230,6 @@ export async function queryShareTrendFromD1(
   limit: number,
   labelExpr: string,
   fallbackKeyBase: string,
-  options: { compressIdentities?: boolean } = {},
 ): Promise<ShareTrendResult> {
   const source = technologyVisitSource(siteId, window, filters);
   const buckets = buildTimeBuckets(window, interval);
@@ -232,28 +237,6 @@ export async function queryShareTrendFromD1(
     compactUniform: true,
   });
   const normalizedLimit = Math.min(Math.max(1, limit), 12);
-  // Enable weighted compression only for dimensions with measured benefit.
-  // Sparse labels (notably UTM) may not amortize the extra grouping.
-  const rankedName = options.compressIdentities
-    ? "ranked_raw AS ("
-    : "ranked_visits AS MATERIALIZED (";
-  const rankedCompression = options.compressIdentities
-    ? `ranked_visits AS MATERIALIZED (
-  SELECT
-    bucket, visitorId, sessionId, globalLabel, bucketLabel,
-    COUNT(*) AS visitCount
-  FROM ranked_raw
-  GROUP BY bucket, visitorId, sessionId, globalLabel, bucketLabel
-),
-`
-    : "";
-  // A complete calendar lets the latest occupied bucket determine the
-  // global label. Truncated plans retain timestamp-based global ranking.
-  const bucketFirst =
-    options.compressIdentities &&
-    buckets.length > 0 &&
-    buckets[0]!.startMs <= window.startMs &&
-    buckets.at(-1)!.endExclusiveMs >= window.endExclusiveMs;
   const acquisition = usesSessionEntryAttribution(labelExpr);
   const aggregateLabel = acquisition ? "attributedLabel" : "globalLabel";
   const rankedVisits = acquisition
@@ -271,36 +254,8 @@ ranked_visits AS MATERIALIZED (
   GROUP BY bucket, visitorId, sessionId, attributedLabel, bucketLabel
 ),
 `
-    : bucketFirst
-      ? `
-ranked_raw AS (
-  SELECT
-    bucket,
-    visitorId,
-    sessionId,
-    FIRST_VALUE(labelValue) OVER (
-      PARTITION BY visitorId, bucket
-      ORDER BY startedAt DESC, visitId DESC
-    ) AS bucketLabel
-  FROM filtered_visits
-  WHERE visitorId != ''
-),
-bucket_identity AS (
-  SELECT
-    bucket, visitorId, sessionId, bucketLabel,
-    COUNT(*) AS visitCount
-  FROM ranked_raw
-  GROUP BY bucket, visitorId, sessionId, bucketLabel
-),
+    : `
 ranked_visits AS MATERIALIZED (
-  SELECT *,
-    FIRST_VALUE(bucketLabel) OVER (
-      PARTITION BY visitorId ORDER BY bucket DESC
-    ) AS globalLabel
-  FROM bucket_identity
-),
-`
-      : `${rankedName}
   SELECT
     bucket,
     visitId,
@@ -317,9 +272,8 @@ ranked_visits AS MATERIALIZED (
   FROM filtered_visits
   WHERE visitorId != ''
 ),
-${rankedCompression}`;
-  const viewCount =
-    acquisition || options.compressIdentities ? "SUM(visitCount)" : "count(*)";
+`;
+  const viewCount = acquisition ? "SUM(visitCount)" : "count(*)";
   // The input has a single consumer (the ranked visits). Reuse the top
   // aggregates for named series; only Other needs cross-label identity counts.
   const sql = `
@@ -430,6 +384,82 @@ ORDER BY rowType ASC, rowOrder ASC, bucket ASC, label ASC
     normalizedLimit,
   ]);
   return mapShareTrendRows(rows, buckets, fallbackKeyBase, acquisition);
+}
+
+/**
+ * The shares of a value that belongs to the visitor, such as the browser. A
+ * visitor counts for the value of their latest visit, both in the whole report
+ * and in each bucket.
+ */
+export function shareTrendReport(
+  interval: Interval,
+  limit: number,
+  {
+    labelExpr,
+    fallbackKeyBase,
+  }: { labelExpr: string; fallbackKeyBase: string },
+): VisitReport<ShareTrendResult> {
+  return {
+    interval,
+    build: ({ slot, latestValue }) => {
+      const { overall, inBucket } = latestValue(labelExpr);
+      const counts = `sum(visitCount) AS views, ${VISITORS_SQL} AS visitors, ${SESSIONS_SQL} AS sessions`;
+      return {
+        ctes: `
+top_rows_${slot} AS (
+  SELECT *, ROW_NUMBER() OVER (
+    ORDER BY visitors DESC, views DESC, sessions DESC, label ASC
+  ) AS rowOrder
+  FROM (
+    SELECT ${overall} AS label, ${counts}
+    FROM ranked_groups
+    WHERE ${overall} != ''
+    GROUP BY ${overall}
+  )
+  ORDER BY rowOrder
+  LIMIT ?
+),
+tagged_rows_${slot} AS (
+  SELECT 'top' AS rowType, NULL AS bucket, label, views, visitors, sessions, rowOrder
+  FROM top_rows_${slot}
+  UNION ALL
+  SELECT 'series', NULL, '${SHARE_TREND_OTHER_TOKEN}', ${counts}, 0
+  FROM ranked_groups
+  WHERE ${overall} NOT IN (
+    SELECT label FROM top_rows_${slot} WHERE label != '${SHARE_TREND_OTHER_TOKEN}'
+  )
+  HAVING count(*) > 0
+  UNION ALL
+  SELECT 'bucket', bucket, COALESCE(label, '${SHARE_TREND_OTHER_TOKEN}'),
+    NULL, count(DISTINCT visitorId), NULL, COALESCE(bucket, -1)
+  FROM ranked_groups LEFT JOIN (SELECT label FROM top_rows_${slot})
+    ON label = ${inBucket}
+  GROUP BY 2, 3
+)`,
+        rows: `tagged_rows_${slot}`,
+        columns: [
+          "rowType",
+          "bucket",
+          "label",
+          "views",
+          "visitors",
+          "sessions",
+        ],
+        bindings: [Math.min(Math.max(1, limit), 12)],
+      };
+    },
+    read: (rows, buckets) =>
+      mapShareTrendRows(
+        // The values on top are series with the same numbers.
+        rows.flatMap((row) =>
+          row.rowType === "top" && row.label !== SHARE_TREND_OTHER_TOKEN
+            ? [row, { ...row, rowType: "series" }]
+            : [row],
+        ),
+        [...buckets],
+        fallbackKeyBase,
+      ),
+  };
 }
 
 /**
@@ -816,7 +846,7 @@ export function queryReferrerAndChannelTrendFromD1(
   );
 }
 
-export async function queryClientDimensionTrendFromD1(
+export function queryClientDimensionTrendFromD1(
   env: Env,
   siteId: string,
   window: QueryWindow,
@@ -824,21 +854,13 @@ export async function queryClientDimensionTrendFromD1(
   filters: FilterDocument,
   dimension: ClientDimensionKey,
   limit: number,
-): Promise<{
-  series: BrowserTrendSeriesRow[];
-  data: BrowserTrendPointRow[];
-}> {
-  const definition = clientDimensionDefinition(dimension);
-  return queryShareTrendFromD1(
+): Promise<ShareTrendResult> {
+  return readVisitReport(
     env,
     siteId,
     window,
-    interval,
     filters,
-    limit,
-    definition.labelExpr,
-    definition.fallbackKeyBase,
-    { compressIdentities: dimension === "browser" },
+    shareTrendReport(interval, limit, clientDimensionDefinition(dimension)),
   );
 }
 
@@ -888,6 +910,5 @@ export async function queryReferrerTrendFromD1(
     limit,
     definition.labelExpr,
     definition.fallbackKeyBase,
-    { compressIdentities: true },
   );
 }
