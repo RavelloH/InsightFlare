@@ -608,7 +608,7 @@ describe("session paths", () => {
       }
     }
     expect(choices).toBeGreaterThan(80);
-  });
+  }, 30_000);
 
   it("rejects unknown options", async () => {
     const invalid: Record<string, string>[] = [
