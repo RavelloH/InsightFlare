@@ -3,7 +3,7 @@
 import { cleanIdentifier, cleanText } from "@insightflare/sdk-core/privacy";
 
 const PRIVATE = "[data-insightflare-ignore],[data-insightflare-private]";
-const MASKED = PRIVATE + ",[data-insightflare-mask]";
+export const MASKED = PRIVATE + ",[data-insightflare-mask]";
 
 /** The elements an event passed through, innermost first and also inside open
  * shadow roots. Undefined if it is not the visitor's own or happened in a part

@@ -1,9 +1,10 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 import { cleanUrl } from "@insightflare/sdk-core/privacy";
 import { api, S, settle } from "../kernel";
-import { onLink, target } from "./linkActivation";
+import { onLink } from "./linkActivation";
 import { messenger } from "./messengerLinks";
 import { record } from "./record";
+import { target } from "./targets";
 
 declare const cfg: RuntimeConfig;
 const MARK = "data-insightflare-share";

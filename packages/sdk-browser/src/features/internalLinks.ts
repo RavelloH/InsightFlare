@@ -1,8 +1,9 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 import { cleanUrl, excludesPath } from "@insightflare/sdk-core/privacy";
 import { textOf } from "./elements";
-import { isWeb, onLink, samePage, target } from "./linkActivation";
+import { onLink, samePage } from "./linkActivation";
 import { record } from "./record";
+import { isWeb, target } from "./targets";
 
 declare const cfg: RuntimeConfig;
 const links = cfg.internalLinks!;

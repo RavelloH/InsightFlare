@@ -1,4 +1,3 @@
-import { anchorUiDefinitions } from "./anchor-ui";
 /**
  * System event registry — the single source of truth for event names with
  * product semantics. Pure TypeScript (no DOM, Worker or D1 dependency) so the
@@ -19,8 +18,7 @@ import { anchorUiDefinitions } from "./anchor-ui";
  * ordinary meaning; they are never converted into system facts.
  */
 import { isRevenueCurrency } from "./currencies";
-import { FILE_SELECTION_EVENT } from "./file-selection";
-import { FORM_COPY_EVENTS } from "./form-copy-observations";
+import { formDefinitions } from "./form-events";
 import { linkDefinitions } from "./link-events";
 import type { MediaEventName } from "./media";
 import {
@@ -30,7 +28,6 @@ import {
   REMOTE_MEDIA,
 } from "./media";
 import { pageDefinitions } from "./page-events";
-import { printNetworkDefinitions } from "./print-network";
 import type { FieldPrivacy } from "./privacy";
 import { cleanField } from "./privacy";
 import { pwaDefinitions } from "./pwa";
@@ -140,8 +137,8 @@ const MEDIA_EVENTS = (Object.keys(MEDIA_EVENT_IDS) as MediaEventName[]).map(
 export const SYSTEM_EVENTS = [
   ...MEDIA_EVENTS,
   ...pwaDefinitions,
-  ...printNetworkDefinitions,
   ...pageDefinitions,
+  ...formDefinitions,
   ...linkDefinitions,
   {
     name: WEBMCP_EVENT_NAME,
@@ -170,9 +167,6 @@ export const SYSTEM_EVENTS = [
     automatic: true,
     validate: siteSearchProperties,
   },
-  ...anchorUiDefinitions,
-  ...FORM_COPY_EVENTS,
-  FILE_SELECTION_EVENT,
   {
     name: "@purchase",
     id: -1,

@@ -38,7 +38,7 @@ describe("ordinary sites do not pay for observation plugins", () => {
       expect(code).toContain(TRACKER_FRAGMENTS.kernelPlain);
       expect(code).not.toContain("no-referrer");
     }
-    const observed = assemble([...ordinary, "printTracking"]);
+    const observed = assemble([...ordinary, "pwa"]);
     expect(observed).toContain(TRACKER_FRAGMENTS.kernel);
     expect(observed).not.toContain(TRACKER_FRAGMENTS.kernelPlain);
   });

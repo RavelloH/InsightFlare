@@ -1028,7 +1028,7 @@ for (const method of ["none", "client_secret_post"]) {
         for (const [name, registryId, schemaVersion] of [
           ["#404", -102, 2],
           ["#site_search", -115, 2],
-          ["#print", -125, 1],
+          ["#print", -125, 2],
         ] as const) {
           expect(registered.items).toContainEqual({
             id: "system:" + name,

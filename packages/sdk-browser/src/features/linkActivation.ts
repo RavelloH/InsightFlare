@@ -1,7 +1,7 @@
 // One listener for everything that starts with a click on a link. A click is
 // counted once, by the first plugin that recognizes it; only a link to another
 // site is counted as that as well.
-import { off, S, settle, type TargetType } from "../kernel";
+import { off, settle } from "../kernel";
 import { visited } from "./elements";
 import { listen } from "./listen";
 
@@ -33,13 +33,6 @@ const handlers: Partial<Record<LinkPlugin, LinkHandler>> = {};
 export const onLink = (feature: LinkPlugin, handler: LinkHandler) => {
   handlers[feature] = handler;
 };
-
-export const isWeb = (url?: URL): url is URL =>
-  !!url && /^https?:$/.test(url.protocol);
-
-/** The address to record, after the page's transformUrl hook. */
-export const target = (url: URL, type: TargetType) =>
-  S.target_ ? S.target_(url, type) : url;
 
 /** Only the part after # can differ. */
 export const samePage = (url: URL) =>

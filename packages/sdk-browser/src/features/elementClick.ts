@@ -26,7 +26,7 @@ listen("click", "elementClick", (event) => {
     (!element.matches(CHOSEN) &&
       // Counted by the link and form plugins.
       (path!.some((item) => item.matches("a[href]:not([href='#'])")) ||
-        (cfg.formInteraction &&
+        (clicks.forms &&
           element.matches(SUBMIT) &&
           (element as HTMLButtonElement).form)))
   )

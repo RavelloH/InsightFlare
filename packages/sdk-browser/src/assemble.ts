@@ -38,6 +38,8 @@ const WITHOUT_CONFIG: ReadonlySet<TrackerFeature> = new Set([
   "form",
   "debug",
   "pwa",
+  "printTracking",
+  "formInteraction",
 ]);
 
 /** Include each selected feature and its earlier dependencies only once. */
@@ -102,7 +104,7 @@ export function assembleTracker(
       ? urlParameterPolicy || modules.includes("observation")
         ? "kernel"
         : "kernelPlain"
-      : modules.includes("linkActivation")
+      : modules.includes("targets")
         ? "kernelUrlTargets"
         : "kernelUrlHook";
   const body = modules.map((name) => {

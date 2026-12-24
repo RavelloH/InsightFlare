@@ -46,12 +46,7 @@ const config: RuntimeConfig = {
   window: 30000,
   respectPrivacySignals: false,
   internalLinks: { hosts: [], excludePaths: [], recordText: true },
-  formField: {
-    rules: [
-      { formKey: "profile", key: "topic", type: "text", valid: true },
-      { formKey: "profile", key: "password", type: "text" },
-    ],
-  },
+  formField: { excludeFields: [] },
   htmlMedia: {
     mediaKeys: ["sample_audio"],
     mediaTypes: ["audio"],

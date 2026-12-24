@@ -1,0 +1,419 @@
+import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { load, type LoadOptions } from "./harness";
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+});
+const open: ReturnType<typeof visit>[] = [];
+afterEach(() => {
+  for (const page of open.splice(0)) page.win.close();
+  vi.useRealTimers();
+});
+
+const SIGNUP =
+  '<form id="signup" action="/register?plan=pro"><input name="company"><select name="size"><option>1</option></select><button>Go</button></form>';
+
+/** A page whose clock only moves when told to. */
+function visit(
+  features: TrackerFeature[],
+  html = SIGNUP,
+  options: LoadOptions = {},
+) {
+  let now = 1000;
+  const page = load(features, { monotonicNow: () => now, ...options });
+  page.doc.body.innerHTML = html;
+  // happy-dom returns a second object for the same form here.
+  const { closest } = page.win.Element.prototype;
+  page.win.HTMLFormElement.prototype.closest = function (selector: string) {
+    const found = closest.call(this, selector);
+    return (
+      found?.attributes === this.attributes
+        ? Array.from(page.doc.forms).find(
+            (form) => form.attributes === this.attributes,
+          )
+        : found
+    ) as never;
+  };
+  const all = {
+    ...page,
+    wait(ms: number) {
+      now += ms;
+      vi.advanceTimersByTime(ms);
+    },
+    fire(
+      target: string | object,
+      type: string,
+      { isTrusted = true, ...props }: Record<string, unknown> = {},
+    ) {
+      const event = new page.win.Event(type, {
+        bubbles: type != "invalid",
+        cancelable: true,
+        composed: true,
+      });
+      for (const [key, value] of Object.entries({ isTrusted, ...props }))
+        Object.defineProperty(event, key, { value });
+      const element =
+        typeof target == "string" ? page.doc.querySelector(target)! : target;
+      (element as HTMLElement).dispatchEvent(event as never);
+      return event;
+    },
+    route(url: string) {
+      page.win.history.pushState({}, "", url);
+      vi.advanceTimersByTime(300);
+    },
+    /** What was recorded, without what tells the form apart. */
+    async named(name: string, whole = false) {
+      return (await page.records())
+        .filter((row) => row.name === name)
+        .map(({ properties }) => {
+          if (whole) return properties;
+          const { form: _, action: __, index: ___, ...rest } = properties;
+          return rest;
+        });
+    },
+  };
+  open.push(all);
+  return all;
+}
+
+describe("using a form", () => {
+  const use = (html?: string, options?: LoadOptions) =>
+    visit(["pageview", "spa", "formInteraction"], html, options);
+
+  it("records the start once, and sending it", async () => {
+    const page = use();
+    page.fire("input", "focusin");
+    page.wait(400);
+    page.fire("input", "input");
+    page.fire("input", "input");
+    page.fire("select", "change");
+    page.wait(2000);
+    page.fire("form", "submit");
+    page.pagehide();
+    expect(await page.named("#form_start", true)).toEqual([
+      { form: "signup", action: "/register", hesitationMs: 400 },
+    ]);
+    expect(await page.named("#form_submit", true)).toEqual([
+      {
+        form: "signup",
+        action: "/register",
+        outcome: "attempt",
+        durationMs: 2000,
+      },
+    ]);
+    const [view, start] = await page.records();
+    expect(start.identity).toEqual({ kind: "visit", visitId: view.visitId });
+    expect(start.context.pathname).toBe("/start");
+  });
+
+  it("records a form that was started and left, on its own page", async () => {
+    const page = use();
+    page.fire("input", "focusin");
+    page.route("/other");
+    expect(await page.named("#form_submit")).toEqual([]);
+    page.fire("input", "input");
+    page.fire("select", "change");
+    page.wait(500);
+    page.hide();
+    expect(await page.named("#form_submit")).toEqual([]);
+    page.route("/third");
+    expect(await page.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 500, lastField: "size" },
+    ]);
+    const row = (await page.records()).find((r) => r.name == "#form_submit")!;
+    expect(row.context.pathname).toBe("/other");
+    page.pagehide();
+    expect(await page.named("#form_submit")).toHaveLength(1);
+  });
+
+  it("starts again when a sent form is changed", async () => {
+    const page = use();
+    page.fire("input", "input");
+    page.fire("form", "submit");
+    page.fire("input", "input");
+    page.pagehide();
+    expect(await page.named("#form_start")).toHaveLength(2);
+    expect((await page.named("#form_submit")).map((p) => p.outcome)).toEqual([
+      "attempt",
+      "abandon",
+    ]);
+  });
+
+  it("records a refused form once, and only if somebody tried to send it", async () => {
+    const page = use();
+    page.fire("input", "invalid");
+    page.fire("button", "click");
+    page.fire("input", "invalid");
+    page.fire("select", "invalid");
+    page.wait(1);
+    page.fire("input", "invalid");
+    expect(await page.named("#form_submit")).toEqual([{ outcome: "invalid" }]);
+  });
+
+  it("adds the result the page reports", async () => {
+    const page = use();
+    const form = page.doc.querySelector("form");
+    page.fire("form", "submit");
+    const finish = page.api().beginFormAttempt(form);
+    expect(finish("maybe")).toBe(false);
+    expect(finish("failure", "server")).toBe(true);
+    expect(finish("success")).toBe(false);
+    // Sent by a script, so nothing was recorded yet.
+    expect(page.api().beginFormAttempt(form)("success", "server")).toBe(true);
+    expect(page.api().beginFormAttempt(null)).toBeUndefined();
+    expect(await page.named("#form_submit")).toEqual([
+      { outcome: "attempt" },
+      { outcome: "failure", reason: "server" },
+      { outcome: "attempt" },
+      { outcome: "success" },
+    ]);
+  });
+
+  it("leaves searches, private forms and scripts alone", async () => {
+    const page = use(
+      [
+        '<form><input type="search"></form>',
+        '<form role="search"><input></form>',
+        "<form data-insightflare-ignore><input></form>",
+        '<form><input type="hidden"><button>Log out</button></form>',
+      ].join(""),
+    );
+    for (const form of page.doc.querySelectorAll("form")) {
+      page.fire(form.querySelector("input")!, "input");
+      page.fire(form, "submit");
+      expect(page.api().beginFormAttempt(form)).toBeUndefined();
+    }
+    page.doc.body.innerHTML = SIGNUP;
+    page.fire("input", "input", { isTrusted: false });
+    page.fire("form", "submit", { isTrusted: false });
+    expect(await page.records()).toHaveLength(1);
+  });
+
+  it("tells forms without a name apart", async () => {
+    const page = use(
+      [
+        '<form action="/a"><input></form>',
+        '<form action="/b"><input></form>',
+        '<form action="/b"><input></form>',
+        "<form><input></form>",
+        '<form action="https://forms.example/f/1?key=2"><input></form>',
+        '<form action="/user/ann@mail.example"><input name="action"></form>',
+      ].join(""),
+    );
+    for (const input of page.doc.querySelectorAll("input"))
+      page.fire(input, "input");
+    expect(await page.named("#form_start", true)).toEqual([
+      { action: "/a" },
+      { action: "/b", index: 2 },
+      { action: "/b", index: 3 },
+      { index: 4 },
+      { action: "https://forms.example/f/1" },
+      { action: "/user/:redacted" },
+    ]);
+  });
+
+  it("lets the page rewrite the address, and forgets it without consent", async () => {
+    const page = use(undefined, {
+      config: { allowPageUrlHook: true },
+      options: {
+        transformUrl: (url: URL, { type }: { type: string }) =>
+          type == "page" ? url : type == "internal" ? "/form" : null,
+      },
+    });
+    page.fire("input", "input");
+    expect(await page.named("#form_start", true)).toEqual([
+      { form: "signup", action: "/form" },
+    ]);
+    page.api().setMode("disabled");
+    page.api().setMode("active");
+    page.pagehide();
+    expect(await page.named("#form_submit")).toEqual([]);
+  });
+});
+
+describe("fields", () => {
+  const fill = (html: string, excludeFields: string[] = []) =>
+    visit(["pageview", "spa", "formField"], `<form id="f">${html}</form>`, {
+      config: { formField: { excludeFields } },
+    });
+
+  it("adds up the time in a field and the returns to it", async () => {
+    const page = fill(
+      '<input name="company"><textarea name="note"></textarea>',
+    );
+    page.fire("input", "focusin");
+    page.wait(300);
+    page.fire("input", "input");
+    page.wait(700);
+    page.fire("input", "focusout");
+    page.fire("textarea", "focusin");
+    page.wait(100);
+    page.fire("textarea", "focusout");
+    page.wait(5000);
+    page.fire("input", "focusin");
+    // Another window, then back.
+    page.fire("input", "focusout");
+    page.wait(5000);
+    page.fire("input", "focusin");
+    page.wait(50);
+    page.hide();
+    page.wait(5000);
+    page.show();
+    page.wait(50);
+    page.fire("form", "submit");
+    expect(await page.named("#form_field", true)).toEqual([
+      {
+        form: "f",
+        field: "company",
+        type: "text",
+        changed: true,
+        focusMs: 1100,
+        hesitationMs: 300,
+        refocusCount: 1,
+      },
+      {
+        form: "f",
+        field: "note",
+        type: "textarea",
+        changed: false,
+        focusMs: 100,
+        refocusCount: 0,
+      },
+    ]);
+    page.pagehide();
+    expect(await page.named("#form_field")).toHaveLength(2);
+  });
+
+  it("sends what was filled in when the page is left", async () => {
+    const page = fill('<input type="date" name="day">');
+    page.fire("input", "input");
+    page.wait(200);
+    page.route("/next");
+    expect(await page.named("#form_field")).toEqual([
+      {
+        field: "day",
+        type: "date",
+        changed: true,
+        focusMs: 200,
+        hesitationMs: 0,
+        refocusCount: 0,
+      },
+    ]);
+  });
+
+  it("treats the options of one question as one field", async () => {
+    const page = fill(
+      '<input type="radio" name="plan" id="a"><input type="radio" name="plan" id="b">',
+    );
+    page.fire("#a", "change");
+    page.fire("#b", "change");
+    page.pagehide();
+    expect((await page.named("#form_field")).map((p) => p.field)).toEqual([
+      "plan",
+    ]);
+  });
+
+  it("never looks at fields that ask for personal data", async () => {
+    const page = fill(
+      [
+        '<input type="password" name="secret_word">',
+        '<input type="email" name="contact">',
+        '<input type="tel" name="contact2">',
+        '<input name="cardNumber">',
+        '<input name="field_1" autocomplete="one-time-code">',
+        '<input name="field_2" placeholder="Phone number">',
+        '<label>Home address <input name="field_3"></label>',
+        '<label for="q4">身份证号</label><input id="q4">',
+        '<input name="skipped">',
+        "<input>",
+        '<input name="private" data-insightflare-private>',
+        '<input name="hotel">',
+      ].join(""),
+      ["skipped"],
+    );
+    for (const input of page.doc.querySelectorAll("input")) {
+      page.fire(input, "focusin");
+      // Showing what was typed does not make it less secret.
+      if (input.type == "password") input.type = "text";
+      page.fire(input, "input");
+    }
+    page.fire("form", "submit");
+    expect((await page.named("#form_field")).map((p) => p.field)).toEqual([
+      "hotel",
+    ]);
+  });
+});
+
+describe("choosing files", () => {
+  const files = (...list: [type: string, size: number][]) =>
+    list.map(([type, size]) => ({
+      type,
+      size,
+      get name() {
+        throw Error("read a file name");
+      },
+    }));
+
+  it("describes the files without their names", async () => {
+    const page = visit(
+      ["fileSelection"],
+      '<form id="profile"><input type="file" name="avatar"></form><input type="file"><div id="zone" data-insightflare-private><input type="file"></div>',
+    );
+    const choose = (input: Element, list: object[], isTrusted = true) => {
+      Object.defineProperty(input, "files", {
+        configurable: true,
+        value: list,
+      });
+      page.fire(input, "change", { isTrusted });
+    };
+    const [avatar, loose, secret] = page.doc.querySelectorAll(
+      "input",
+    ) as unknown as Element[];
+    choose(avatar, files(["image/png", 2e6]));
+    choose(avatar, files(["image/png", 1], ["application/pdf", 1]));
+    choose(loose, files(["application/zip", 2e8]));
+    choose(loose, files(["", 5e5]));
+    choose(loose, []);
+    choose(loose, files(["", 1]), false);
+    choose(secret, files(["", 1]));
+    expect(await page.named("#file_select", true)).toEqual([
+      {
+        form: "profile",
+        field: "avatar",
+        category: "image",
+        count: 1,
+        size: "1mb_10mb",
+      },
+      {
+        form: "profile",
+        field: "avatar",
+        category: "mixed",
+        count: 2,
+        size: "under_100kb",
+      },
+      { category: "archive", count: 1, size: "over_100mb" },
+      { category: "other", count: 1, size: "100kb_1mb" },
+    ]);
+  });
+
+  it("leaves out the size, and takes files dropped on an element", async () => {
+    const page = visit(["fileSelection"], '<div id="zone"><b>Drop</b></div>', {
+      config: { fileSelection: { recordSize: false } },
+    });
+    const zone = page.doc.querySelector("#zone");
+    const results: boolean[] = [];
+    zone!.addEventListener("drop", (event) =>
+      results.push(page.api().reportFileDrop(zone, event)),
+    );
+    const dataTransfer = { files: files(["video/mp4", 5]) };
+    page.fire("b", "drop", { dataTransfer });
+    page.fire("b", "drop", { dataTransfer, isTrusted: false });
+    page.fire("b", "drop", { dataTransfer: { files: [] } });
+    expect(results).toEqual([true, false, false]);
+    expect(await page.named("#file_select")).toEqual([
+      { field: "zone", category: "video", count: 1 },
+    ]);
+  });
+});

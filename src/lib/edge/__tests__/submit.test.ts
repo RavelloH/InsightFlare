@@ -801,68 +801,6 @@ describe("POST /submit success and mapping", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("accepts supplemental UI observations only with explicit site's allowlists and masked standalone facts", async () => {
-    const uiInteraction = {
-      components: [
-        {
-          key: "faq",
-          type: "accordion" as const,
-          actions: ["expand" as const],
-          options: ["billing"],
-          maxPerMinute: 12,
-        },
-      ],
-    };
-    const ui = {
-      ...records()[1],
-      name: "#ui_interaction",
-      identity: { kind: "standalone" },
-      context: {
-        hostname: "example.com",
-        pathname: "/__insightflare_path_withheld__",
-      },
-      properties: {
-        componentKey: "faq",
-        componentType: "accordion",
-        action: "expand",
-        method: "app",
-        optionKey: "billing",
-      },
-    };
-    const send = (r: Rec, headers?: Record<string, string>) =>
-      batch([r]).then((b) => submit(req(b, { headers })));
-    await send(ui);
-    expect(fetchMock).not.toHaveBeenCalled();
-    readSettings.mockResolvedValue({
-      ...settings,
-      trackerFeatures: {
-        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
-        uiInteraction,
-      },
-    });
-    await send(ui, { dnt: "1" });
-    await send(ui, { "sec-gpc": "1" });
-    await send({
-      ...ui,
-      properties: { ...ui.properties, optionKey: "private" },
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(
-      (await send({ ...ui, context: { ...ui.context, query: "private" } }))
-        .status,
-    ).toBe(422);
-    expect(
-      (
-        await send({
-          ...ui,
-          identity: { kind: "standalone", visitorId: "private" },
-        })
-      ).status,
-    ).toBe(422);
-    expect((await send(ui)).status).toBe(204);
-    expect(sent().map((x) => x.body.events[0].systemId)).toEqual([-129]);
-  });
-
   it("passes verified UA hints through the existing collector and ingest contract", async () => {
     const page = records()[0];
     const uaClientHints = {
@@ -1191,60 +1129,6 @@ describe("POST /submit private stage is invisible to the client", () => {
     expect(response.status).toBe(204);
   }
 
-  it("authorizes approved copy records per site, enforces private context and rejects stale keys", async () => {
-    const r = {
-      ...records()[1],
-      name: "#copy",
-      identity: { kind: "standalone" },
-      properties: {
-        elementKey: "snippet",
-        contentType: "code",
-        method: "native",
-      },
-      context: {
-        hostname: "example.com",
-        pathname: "/__insightflare_path_withheld__",
-      },
-    };
-    const send = async (rec: Rec = r, headers?: Record<string, string>) =>
-      submit(req(await batch([rec]), { headers }));
-    expect((await send()).status).toBe(204);
-    expect(fetchMock).not.toHaveBeenCalled();
-    const enabled = {
-      ...settings,
-      trackerFeatures: {
-        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
-        clipboard: { rules: [{ key: "snippet", type: "code" }] },
-      },
-    };
-    readSettings.mockResolvedValue(enabled);
-    expect((await send(r, { "sec-gpc": "1" })).status).toBe(204);
-    expect(
-      (
-        await send({
-          ...r,
-          properties: { ...r.properties, elementKey: "private" },
-        })
-      ).status,
-    ).toBe(204);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(
-      (await send({ ...r, context: { ...r.context, query: "private" } }))
-        .status,
-    ).toBe(422);
-    readSettings.mockResolvedValue({ ...enabled, pathBlacklist: ["/private"] });
-    expect((await send()).status).toBe(204);
-    expect(fetchMock).not.toHaveBeenCalled();
-    readSettings.mockResolvedValue(enabled);
-    expect((await send()).status).toBe(204);
-    expect(sent()[0].body.events[0]).toMatchObject({
-      name: "#copy",
-      systemId: -108,
-      source: "browser",
-      visitId: null,
-    });
-  });
-
   it("keeps each explicitly integrated remote media provider separately authorized", async () => {
     const c = {
       mediaKeys: ["intro_video"],
@@ -1383,7 +1267,7 @@ describe("POST /submit private stage is invisible to the client", () => {
     });
   });
 
-  it("applies the site's settings to what the link and page plugins send", async () => {
+  it("applies the site's settings to what its plugins send", async () => {
     const stored = async (
       plugins: Parameters<typeof pluginSettings>[0],
       name: string,
@@ -1417,8 +1301,16 @@ describe("POST /submit private stage is invisible to the client", () => {
       endReason: "route",
       method: "activity_timeout",
     };
+    const field = {
+      form: "order",
+      field: "size",
+      type: "select",
+      changed: true,
+      focusMs: 900,
+      refocusCount: 0,
+    };
     /** [plugin, its settings, event, what is sent, what is kept] */
-    const cases: [string, object, string, Rec, Rec | undefined][] = [
+    const cases: [string, object | true, string, Rec, Rec | undefined][] = [
       ["outbound", { recordText: true }, "#outbound_click", outbound, outbound],
       [
         "outbound",
@@ -1539,6 +1431,77 @@ describe("POST /submit private stage is invisible to the client", () => {
         { detection: "app", requestedPath: "/moved" },
         { detection: "app", requestedPath: "/moved" },
       ],
+      [
+        "formInteraction",
+        true,
+        "#form_start",
+        { form: "signup", action: "/a?token=1", hesitationMs: 5 },
+        { form: "signup", action: "/a", hesitationMs: 5 },
+      ],
+      [
+        "formInteraction",
+        true,
+        "#form_submit",
+        { index: 1, outcome: "abandon", lastField: "ann@mail.example" },
+        { index: 1, outcome: "abandon" },
+      ],
+      ["formField", { excludeFields: ["topic"] }, "#form_field", field, field],
+      [
+        "formField",
+        { excludeFields: ["size"] },
+        "#form_field",
+        field,
+        undefined,
+      ],
+      [
+        "fileSelection",
+        { recordSize: false },
+        "#file_select",
+        { field: "cv", category: "image", count: 1, size: "over_100mb" },
+        { field: "cv", category: "image", count: 1 },
+      ],
+      [
+        "clipboard",
+        { recordText: true },
+        "#copy",
+        { type: "text", text: "Call 138 0013 8000", length: 18 },
+        { type: "text", length: 18 },
+      ],
+      [
+        "clipboard",
+        { recordText: false },
+        "#copy",
+        { type: "code", text: "npm install", length: 11 },
+        { type: "code", length: 11 },
+      ],
+      [
+        "uiInteraction",
+        { recordText: false },
+        "#ui_interaction",
+        { type: "tab", action: "select", text },
+        { type: "tab", action: "select" },
+      ],
+      [
+        "printTracking",
+        true,
+        "#print",
+        { name: "invoice" },
+        { name: "invoice" },
+      ],
+      [
+        "networkConnectivity",
+        { minOfflineMs: 1000 },
+        "#network_change",
+        { offlineMs: 1000 },
+        { offlineMs: 1000 },
+      ],
+      [
+        "networkConnectivity",
+        { minOfflineMs: 1000 },
+        "#network_change",
+        { offlineMs: 999 },
+        undefined,
+      ],
     ];
     for (const [plugin, config, name, properties, kept] of cases) {
       const on = { [plugin]: config };
@@ -1590,6 +1553,13 @@ describe("POST /submit private stage is invisible to the client", () => {
     ["#element_impression", { visibleRatio: 60 }],
     ["#engagement", { activeMs: 1000, visibleMs: 900, idleMs: -100 }],
     ["#404", { status: 404, detection: "router" }],
+    ["#form_submit", { formKey: "signup", outcome: "attempt" }],
+    ["#form_field", { field: "email", type: "email", value: "a@b.co" }],
+    ["#file_select", { category: "image", count: 1, name: "cv.pdf" }],
+    ["#copy", { type: "text", length: 0 }],
+    ["#print", { action: "dialog_opened" }],
+    ["#network_change", { state: "online", previous: "offline" }],
+    ["#ui_interaction", { componentKey: "faq", action: "expand" }],
   ])("refuses a malformed %s", async (name, properties) => {
     const body = await batch([{ ...records()[1], name, properties }]);
     await expectPublic(await submit(req(body)), 422, "invalid_records");
@@ -2201,161 +2171,6 @@ describe("/collect isolation", () => {
       name: "#pwa_install",
       systemId: -117,
       visitId: null,
-    });
-  });
-
-  it("enforces print and network admission, schemas and private standalone context", async () => {
-    const print = {
-      ...records()[1],
-      name: "#print",
-      identity: { kind: "standalone" },
-      context: {
-        hostname: "example.com",
-        pathname: "/__insightflare_path_withheld__",
-      },
-      properties: {
-        action: "dialog_opened",
-        method: "app",
-        contentKey: "invoice",
-      },
-    };
-    const network = {
-      ...print,
-      name: "#network_change",
-      properties: {
-        state: "online",
-        previous: "offline",
-        offlineDurationMs: 1234,
-      },
-    };
-    const send = async (r: Rec, headers?: Record<string, string>) =>
-      submit(req(await batch([r]), { headers }));
-    expect((await send(print)).status).toBe(204);
-    expect((await send(network)).status).toBe(204);
-    readSettings.mockResolvedValue({
-      ...settings,
-      trackerFeatures: {
-        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
-        printTracking: { recordClose: false, contentKeys: ["invoice"] },
-        networkConnectivity: { coarseHints: false, debounceMs: 1000 },
-      },
-    });
-    expect((await send(print, { dnt: "1" })).status).toBe(204);
-    expect((await send(network, { "sec-gpc": "1" })).status).toBe(204);
-    expect(
-      (
-        await send({
-          ...print,
-          properties: { ...print.properties, contentKey: "secret" },
-        })
-      ).status,
-    ).toBe(204);
-    expect(
-      (
-        await send({
-          ...print,
-          properties: { ...print.properties, action: "dialog_closed" },
-        })
-      ).status,
-    ).toBe(204);
-    expect(
-      (
-        await send({
-          ...network,
-          properties: { ...network.properties, saveData: true },
-        })
-      ).status,
-    ).toBe(204);
-    for (const forged of [
-      { ...print, properties: { ...print.properties, success: true } },
-      { ...network, properties: { ...network.properties, ssid: "private" } },
-      {
-        ...network,
-        properties: {
-          ...network.properties,
-          state: "offline",
-          previous: "online",
-        },
-      },
-      { ...print, identity: { kind: "standalone", userId: "private" } },
-      { ...network, context: { ...network.context, pathname: "/private" } },
-    ])
-      await expectPublic(await send(forged), 422, "invalid_records");
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect((await send(print)).status).toBe(204);
-    expect((await send(network)).status).toBe(204);
-    expect(
-      sent().flatMap((x) => x.body.events.map((e: Rec) => e.systemId)),
-    ).toEqual([-125, -126]);
-  });
-
-  it("keeps file selection scoped to approved public keys and optional buckets without a private context", async () => {
-    const entry = {
-      ...records()[1],
-      name: "#file_select",
-      identity: { kind: "standalone" },
-      context: {
-        hostname: "example.com",
-        pathname: "/__insightflare_path_withheld__",
-      },
-      properties: { inputKey: "attachment", count: 2, category: "document" },
-    };
-    const enabled = {
-      ...settings,
-      trackerFeatures: {
-        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
-        fileSelection: { rules: [{ key: "attachment" }] },
-      },
-    };
-    const send = async (
-      record: Rec = entry,
-      headers?: Record<string, string>,
-    ) => submit(req(await batch([record]), { headers }));
-    expect((await send()).status).toBe(204);
-    readSettings.mockResolvedValue(enabled);
-    expect((await send(entry, { "sec-gpc": "1" })).status).toBe(204);
-    expect((await send(entry, { dnt: "1" })).status).toBe(204);
-    expect(
-      (
-        await send({
-          ...entry,
-          properties: { ...entry.properties, inputKey: "unapproved" },
-        })
-      ).status,
-    ).toBe(204);
-    expect(
-      (
-        await send({
-          ...entry,
-          properties: { ...entry.properties, sizeBucket: "under_100kb" },
-        })
-      ).status,
-    ).toBe(204);
-    readSettings.mockResolvedValue({ ...enabled, pathBlacklist: ["/private"] });
-    expect((await send()).status).toBe(204);
-    expect(fetchMock).not.toHaveBeenCalled();
-    readSettings.mockResolvedValue(enabled);
-    await expectPublic(
-      await send({
-        ...entry,
-        context: { ...entry.context, title: "private title" },
-      }),
-      422,
-      "invalid_records",
-    );
-    await expectPublic(
-      await send({
-        ...entry,
-        properties: { ...entry.properties, filename: "private filename" },
-      }),
-      422,
-      "invalid_records",
-    );
-    expect((await send()).status).toBe(204);
-    expect(sent()[0].body.events[0]).toMatchObject({
-      name: "#file_select",
-      systemId: -127,
-      source: "browser",
     });
   });
 });

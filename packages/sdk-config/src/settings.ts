@@ -1,10 +1,9 @@
 // The plugins that run for a site, and the per-request build plan made from
 // them. What a site stores is in plugin-settings.ts.
-import type { UiConfig } from "./anchor-ui";
 import type { CommerceConfig } from "./commerce-bridge";
 import type { CustomDomConfig } from "./custom-dom";
 import type { DataLayerConfig } from "./data-layer";
-import type { FormCopyConfig } from "./form-copy-settings";
+import type { FileSelectionConfig, FormFieldConfig } from "./form-plugins";
 import type {
   AnchorConfig,
   ChannelConfig,
@@ -18,11 +17,12 @@ import type {
   ElementClickConfig,
   ElementImpressionConfig,
   EngagementConfig,
+  NetworkConfig,
   NotFoundConfig,
+  TextConfig,
 } from "./page-plugins";
 import type { TrackerFeature } from "./plugins";
 import { TRACKER_DEPENDENCIES, TRACKER_FEATURES } from "./plugins";
-import type { NetworkConfig, PrintConfig } from "./print-network";
 import type { CmpConfig, RuntimeConfig } from "./runtime";
 import type { SiteSearchConfig } from "./site-search";
 import type { WebMcpConfig } from "./webmcp";
@@ -52,23 +52,23 @@ export interface TrackerFeatureSettings {
   customDom?: false | CustomDomConfig;
   dataLayer?: false | DataLayerConfig;
   pwa?: boolean;
-  printTracking?: false | PrintConfig;
+  printTracking?: boolean;
   networkConnectivity?: false | NetworkConfig;
   youtube?: false | HtmlMediaConfig;
   vimeo?: false | HtmlMediaConfig;
   engagement?: false | EngagementConfig;
   webMcp?: false | WebMcpConfig;
-  formInteraction?: false | FormCopyConfig;
-  clipboard?: false | FormCopyConfig;
-  formField?: false | FormCopyConfig;
+  formInteraction?: boolean;
+  clipboard?: false | TextConfig;
+  formField?: false | FormFieldConfig;
   notFound?: false | NotFoundConfig;
   internalLinks?: false | InternalLinksConfig;
   contactLinks?: false | ChannelConfig;
   shareTracking?: false | ChannelConfig;
-  fileSelection?: false | NonNullable<RuntimeConfig["fileSelection"]>;
+  fileSelection?: false | FileSelectionConfig;
   fileDownloads?: false | FileDownloadConfig;
   anchorNavigation?: false | AnchorConfig;
-  uiInteraction?: false | UiConfig;
+  uiInteraction?: false | TextConfig;
   elementClick?: false | ElementClickConfig;
   elementImpression?: false | ElementImpressionConfig;
   siteSearch?: false | SiteSearchConfig;
@@ -156,7 +156,8 @@ export function planTrackerBuild(input: {
       !(typeof config === "object" && "rules" in config && !config.rules.length)
     );
   });
-  const { vitals, queue, deferred, internalLinks, siteSearch } = selected;
+  const { vitals, queue, deferred, internalLinks, siteSearch, elementClick } =
+    selected;
   return {
     features,
     config: {
@@ -194,6 +195,9 @@ export function planTrackerBuild(input: {
               files: DEFAULT_FILE_DOWNLOADS.extensions,
             },
           }
+        : {}),
+      ...(elementClick && selected.formInteraction
+        ? { elementClick: { ...elementClick, forms: true } }
         : {}),
       ...(siteSearch
         ? { siteSearch: { ...siteSearch, storage: !input.euMode } }

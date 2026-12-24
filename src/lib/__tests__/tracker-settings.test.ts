@@ -26,45 +26,10 @@ const settings = {
 };
 
 describe("tracker feature settings", () => {
-  it("leaves component interactions off unless allowed by site projection rules", () => {
-    const defaults = DEFAULT_TRACKER_FEATURE_SETTINGS;
-    const uiInteraction = {
-      components: [
-        {
-          key: "faq",
-          type: "accordion" as const,
-          actions: ["collapse" as const],
-          maxPerMinute: 3,
-          options: [],
-        },
-      ],
-    };
-    const saved = { ...defaults, uiInteraction };
-    expect(acceptsPlugins({ uiInteraction })).toBe(true);
-    expect(acceptsPlugins({ uiInteraction: { components: [] } })).toBe(false);
-    const plan = (features: typeof defaults, allowWithheldUrl: boolean) =>
-      planTrackerBuild({
-        siteId: "one",
-        settings,
-        features,
-        euMode: false,
-        sessionWindowMs: 1000,
-        allowWithheldUrl,
-      });
-    const plugin = "uiInteraction";
-    expect(plan(defaults, true).features).not.toContain(plugin);
-    expect(plan(saved, false).features).not.toContain(plugin);
-    expect(plan(saved, false).config).not.toHaveProperty(plugin);
-    expect(plan(saved, true).features).toContain(plugin);
-  });
-
-  it("keeps all seven Stage 3 selections site-owned and prunes them under a private path policy", () => {
+  it("keeps the remaining Stage 3 selections site-owned and prunes them under a private path policy", () => {
     const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
     const combo = {
       pwa: true,
-      printTracking: { contentKeys: ["invoice"], recordClose: true },
-      networkConnectivity: { coarseHints: false, debounceMs: 1000 },
-      fileSelection: { rules: [{ key: "attachment" }] },
       youtube: {
         mediaKeys: ["video_intro"],
         mediaTypes: ["video" as const],
@@ -399,6 +364,23 @@ describe("tracker feature settings", () => {
         { paths: ["/" + "a".repeat(500)] },
       ],
     ],
+    ["uiInteraction", { recordText: false }, [{ components: [] }]],
+    ["clipboard", { recordText: true }, [{ recordText: "yes" }]],
+    [
+      "formField",
+      { excludeFields: ["topic", "items[]", "备注"] },
+      [
+        { excludeFields: ["a b"] },
+        { excludeFields: ["a", "a"] },
+        { excludeFields: [""] },
+      ],
+    ],
+    ["fileSelection", { recordSize: true }, [{ rules: [] }]],
+    [
+      "networkConnectivity",
+      { minOfflineMs: 0 },
+      [{ minOfflineMs: -1 }, { minOfflineMs: 600001 }],
+    ],
   ])("checks the settings of %s", (plugin, config, invalid) => {
     expect(acceptsPlugins({ [plugin]: config })).toBe(true);
     for (const part of invalid)
@@ -437,8 +419,24 @@ describe("tracker feature settings", () => {
     ).toBeUndefined();
   });
 
+  it("lets element clicks know that forms are counted elsewhere", () => {
+    const plan = (features: object) =>
+      planTrackerBuild({
+        siteId: "one",
+        settings,
+        features: activePlugins(pluginSettings(features)),
+        euMode: false,
+        sessionWindowMs: 1000,
+      }).config;
+    const elementClick = { selectors: [], recordText: true };
+    expect(plan({ elementClick }).elementClick).toEqual(elementClick);
+    const both = plan({ elementClick, formInteraction: true });
+    expect(both.elementClick).toEqual({ ...elementClick, forms: true });
+    // A plugin without settings needs nothing in the script.
+    expect(both).not.toHaveProperty("formInteraction");
+  });
+
   it("names exactly the plugins that blocking rules keep out of the script", () => {
-    const rules = [{ key: "signup" }];
     const media = {
       mediaKeys: ["intro"],
       mediaTypes: ["video"],
@@ -449,10 +447,6 @@ describe("tracker feature settings", () => {
     const features = {
       ...Object.fromEntries(TRACKER_FEATURES.map((name) => [name, {}])),
       vitals: { sampleRate: 100 },
-      formInteraction: { rules },
-      formField: { rules },
-      clipboard: { rules },
-      fileSelection: { rules },
       htmlMedia: media,
       youtube: media,
       vimeo: media,
@@ -468,7 +462,7 @@ describe("tracker feature settings", () => {
       }).features;
     const shipped = plan(false);
     const paused = plan(true).filter((name) => !shipped.includes(name));
-    expect(paused).toHaveLength(15);
+    expect(paused).toHaveLength(8);
     expect(
       TRACKER_FEATURES.filter((name) => pausedByBlockingRules(name)),
     ).toEqual(TRACKER_FEATURES.filter((name) => paused.includes(name)));

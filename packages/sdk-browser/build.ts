@@ -34,12 +34,18 @@ const outFile = path.join(
 
 type Fragment = (typeof TRACKER_MODULES)[number];
 
+/** Checks that browsers and servers both run, delivered like a plugin. */
+const SHARED_CORE: Partial<Record<Fragment, string>> = {
+  privacy: "privacy",
+  sensitiveFields: "sensitive-fields",
+};
+
 const forwardSlashes = (input: string) => input.replace(/\\/g, "/");
 const fileFor = (name: Fragment) =>
   name === "urlParameters"
     ? "packages/sdk-config/src/url-parameter-projection.ts"
-    : name === "privacy"
-      ? "packages/sdk-core/src/privacy.ts"
+    : name in SHARED_CORE
+      ? `packages/sdk-core/src/${SHARED_CORE[name]}.ts`
       : `packages/sdk-browser/src/${name === "kernel" || name === "boot" ? "" : "features/"}${name}.ts`;
 const files = TRACKER_MODULES.map(fileFor);
 /** Platform-neutral code shared with other SDKs, compiled into the kernel. */
@@ -93,7 +99,7 @@ function checkImports(meta: esbuild.Metafile) {
     const allows = new Set(
       (name === "kernel"
         ? (["urlParameters"] as const)
-        : name === "urlParameters" || name === "privacy"
+        : name === "urlParameters" || name in SHARED_CORE
           ? []
           : (["kernel", ...reach(name)] as const)
       ).map(fileFor),

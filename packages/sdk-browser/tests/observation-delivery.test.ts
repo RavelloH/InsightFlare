@@ -14,7 +14,7 @@ describe("projected observation delivery permission", () => {
   it("statically omits the permission table and implementation without an observation consumer", () => {
     const direct = load([]);
     const queued = load(["queue"]);
-    const projected = load(["printTracking"], { url });
+    const projected = load(["commerce"], { url });
     try {
       expect(direct.code).not.toContain(TRACKER_FRAGMENTS.observation);
       expect(queued.code).not.toContain(TRACKER_FRAGMENTS.observation);
@@ -28,13 +28,13 @@ describe("projected observation delivery permission", () => {
 
   it("fails closed before hooks if an observation is hand-assembled without its gate", async () => {
     const beforeSend = vi.fn((record: unknown) => record);
-    const t = load(["printTracking"], {
+    const t = load(["commerce"], {
       url,
       options: { beforeSend },
       rewriteScript: (code) => code.replace(TRACKER_FRAGMENTS.observation, ""),
     });
     try {
-      expect(t.api().reportPrintDialog("dialog_opened")).toBe(false);
+      expect(t.api().reportCommerce("begin_checkout", {})).toBe(false);
       expect(beforeSend).not.toHaveBeenCalled();
       t.api().track("ordinary");
       expect((await t.records()).map(({ name }) => name)).toEqual(["ordinary"]);
@@ -53,11 +53,11 @@ describe("projected observation delivery permission", () => {
 
   it("drops only queued observations after their plugin is disabled", async () => {
     const options = { disable: [] as string[] };
-    const t = load(["printTracking", "queue"], { url, options });
+    const t = load(["commerce", "queue"], { url, options });
     try {
-      expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
+      expect(t.api().reportCommerce("begin_checkout", {})).toBe(true);
       t.api().track("ordinary");
-      options.disable = ["printTracking"];
+      options.disable = ["commerce"];
       await vi.advanceTimersByTimeAsync(1000);
       expect(t.sent).toHaveLength(1);
       expect(t.sent[0].init?.referrerPolicy).toBe("no-referrer");
@@ -70,9 +70,9 @@ describe("projected observation delivery permission", () => {
   it.each(["DNT", "GPC"])(
     "drops the whole queue after a live %s change",
     async (name) => {
-      const t = load(["printTracking", "queue"], { url });
+      const t = load(["commerce", "queue"], { url });
       try {
-        expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
+        expect(t.api().reportCommerce("begin_checkout", {})).toBe(true);
         t.api().track("ordinary");
         signal(t, name);
         await vi.advanceTimersByTimeAsync(1000);
@@ -86,17 +86,17 @@ describe("projected observation delivery permission", () => {
   it.each(["DNT", "GPC"])(
     "keeps observations despite %s when the site turned the signals off",
     async (name) => {
-      const t = load(["printTracking", "queue"], {
+      const t = load(["commerce", "queue"], {
         url,
         config: { respectPrivacySignals: false },
       });
       try {
         signal(t, name);
-        expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
+        expect(t.api().reportCommerce("begin_checkout", {})).toBe(true);
         t.api().track("ordinary");
         await vi.advanceTimersByTimeAsync(1000);
         expect((await t.records()).map(({ name }) => name)).toEqual([
-          "#print",
+          "begin_checkout",
           "ordinary",
         ]);
       } finally {
@@ -111,7 +111,7 @@ describe("projected observation delivery permission", () => {
     ["properties", (r: any) => void (r.properties.secret = "injected")],
     ["name", (r: any) => void (r.name = "renamed")],
   ])("drops an observation whose %s beforeSend changed", async (_, edit) => {
-    const t = load(["printTracking"], {
+    const t = load(["commerce"], {
       url,
       options: {
         beforeSend(record: unknown) {
@@ -121,7 +121,7 @@ describe("projected observation delivery permission", () => {
       },
     });
     try {
-      expect(t.api().reportPrintDialog("dialog_opened")).toBe(false);
+      expect(t.api().reportCommerce("begin_checkout", {})).toBe(false);
       expect(await t.records()).toEqual([]);
     } finally {
       t.win.close();
@@ -131,10 +131,10 @@ describe("projected observation delivery permission", () => {
   it.each([false, true])(
     "adds no-referrer only for an observation (%s)",
     async (observed) => {
-      const t = load(observed ? ["printTracking"] : [], { url });
+      const t = load(observed ? ["commerce"] : [], { url });
       try {
         if (observed)
-          expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
+          expect(t.api().reportCommerce("begin_checkout", {})).toBe(true);
         else t.api().track("ordinary");
         await t.settle();
         expect(t.sent).toHaveLength(1);
@@ -149,17 +149,17 @@ describe("projected observation delivery permission", () => {
 
   it("does not resurrect denied observations across queue backoff", async () => {
     const options = { disable: [] as string[] };
-    const t = load(["printTracking", "queue"], {
+    const t = load(["commerce", "queue"], {
       url,
       options,
       status: (n) => (n < 2 ? 503 : 204),
     });
     try {
-      expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
+      expect(t.api().reportCommerce("begin_checkout", {})).toBe(true);
       t.api().track("ordinary");
       t.api().flush();
       await t.settle();
-      options.disable = ["printTracking"];
+      options.disable = ["commerce"];
       await vi.advanceTimersByTimeAsync(2000);
       expect(t.sent).toHaveLength(2);
       options.disable = [];
@@ -174,10 +174,10 @@ describe("projected observation delivery permission", () => {
 
   it("terminally drops an all-revoked batch rather than retrying it later", async () => {
     const options = { disable: [] as string[] };
-    const t = load(["printTracking", "queue"], { url, options });
+    const t = load(["commerce", "queue"], { url, options });
     try {
-      expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
-      options.disable = ["printTracking"];
+      expect(t.api().reportCommerce("begin_checkout", {})).toBe(true);
+      options.disable = ["commerce"];
       t.api().flush();
       await t.settle();
       expect(t.sent).toHaveLength(0);
@@ -193,11 +193,11 @@ describe("projected observation delivery permission", () => {
 
   it("filters revoked observations from hidden keepalive without losing unrelated records", async () => {
     const options = { disable: [] as string[] };
-    const t = load(["printTracking", "queue"], { url, options });
+    const t = load(["commerce", "queue"], { url, options });
     try {
-      expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
+      expect(t.api().reportCommerce("begin_checkout", {})).toBe(true);
       t.api().track("keepalive");
-      options.disable = ["printTracking"];
+      options.disable = ["commerce"];
       t.hide();
       t.pagehide();
       t.pageshow(true);
@@ -217,9 +217,9 @@ describe("projected observation delivery permission", () => {
   });
 
   it("uses referrer-less fetch, not Beacon, for allowed observations during page hide", async () => {
-    const t = load(["printTracking", "queue"], { url });
+    const t = load(["commerce", "queue"], { url });
     try {
-      expect(t.api().reportPrintDialog("dialog_opened")).toBe(true);
+      expect(t.api().reportCommerce("begin_checkout", {})).toBe(true);
       t.hide();
       await t.settle();
       expect(t.sendBeacon).not.toHaveBeenCalled();
@@ -231,7 +231,9 @@ describe("projected observation delivery permission", () => {
           credentials: "omit",
         }),
       );
-      expect((await t.records()).map(({ name }) => name)).toEqual(["#print"]);
+      expect((await t.records()).map(({ name }) => name)).toEqual([
+        "begin_checkout",
+      ]);
     } finally {
       t.win.close();
     }

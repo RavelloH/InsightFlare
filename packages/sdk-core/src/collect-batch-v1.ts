@@ -1,12 +1,9 @@
-import { UI_INTERACTION } from "./anchor-ui";
 /**
  * Browser CollectBatch V1, shared wire contract. No Worker, DOM, database,
  * Zod or package-runtime dependency. This does not authorize collection.
  * The authoritative server validates each public /submit batch atomically.
  */
-import { FILE_SELECTION_NAME } from "./file-selection";
 import { isMediaEventName, MEDIA_WITHHELD_PATH } from "./media";
-import { printNetworkEvent } from "./print-network";
 import { isPwaEvent } from "./pwa";
 import { resolveEventName } from "./registry";
 import { WEBMCP_EVENT_NAME, WEBMCP_WITHHELD_PATH } from "./webmcp";
@@ -454,36 +451,7 @@ export function validateCollectBatchV1(
         )
           issue("properties", "invalid_properties");
       }
-      if (
-        (r.name === "#form_field" ||
-          r.name === "#copy" ||
-          r.name === "#form_start" ||
-          r.name === "#form_submit") &&
-        (!object(r.context) ||
-          !only(r.context, ["hostname", "pathname"]) ||
-          r.context.pathname !== "/__insightflare_path_withheld__")
-      )
-        issue("context");
-      if (
-        r.name === "#form_field" &&
-        (!object(r.identity) || !only(r.identity, ["kind", "visitId"]))
-      )
-        issue("identity");
-      if (
-        r.name === FILE_SELECTION_NAME &&
-        (!object(r.context) ||
-          !only(r.context, ["hostname", "pathname"]) ||
-          r.context.pathname !== WEBMCP_WITHHELD_PATH ||
-          !object(r.identity) ||
-          !only(r.identity, ["kind", "visitId"]))
-      )
-        issue("context");
-      if (
-        r.name === WEBMCP_EVENT_NAME ||
-        r.name === UI_INTERACTION ||
-        isPwaEvent(r.name) ||
-        printNetworkEvent(r.name)
-      ) {
+      if (r.name === WEBMCP_EVENT_NAME || isPwaEvent(r.name)) {
         if (
           !object(r.context) ||
           !only(r.context, ["hostname", "pathname"]) ||
@@ -497,13 +465,6 @@ export function validateCollectBatchV1(
         )
           issue("identity");
       }
-      if (
-        (r.name === "#copy" ||
-          r.name === "#form_start" ||
-          r.name === "#form_submit") &&
-        (!object(r.identity) || !only(r.identity, ["kind", "visitId"]))
-      )
-        issue("identity");
       if (isMediaEventName(r.name)) {
         if (
           !object(r.context) ||

@@ -1,4 +1,3 @@
-import { permitsUi } from "@insightflare/sdk-config/anchor-ui";
 import {
   acceptsCommerce,
   type CommerceConfig,
@@ -11,8 +10,6 @@ import {
   acceptsDataLayer,
   type DataLayerConfig,
 } from "@insightflare/sdk-config/data-layer";
-import { acceptsFileSelection } from "@insightflare/sdk-config/file-selection";
-import { allowsFormCopyEvent } from "@insightflare/sdk-config/form-copy-settings";
 import type { HtmlMediaConfig } from "@insightflare/sdk-config/media";
 import {
   acceptsHtmlMedia,
@@ -20,23 +17,15 @@ import {
 } from "@insightflare/sdk-config/media";
 import { permittedEvent } from "@insightflare/sdk-config/permitted-events";
 import { activePlugins } from "@insightflare/sdk-config/plugin-settings";
-import type {
-  NetworkConfig,
-  PrintConfig,
-} from "@insightflare/sdk-config/print-network";
-import { acceptsPrintNetwork } from "@insightflare/sdk-config/print-network";
 import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
 import { TRACKER_404_WITHHELD_PATH } from "@insightflare/sdk-config/settings";
 import type { WebMcpConfig } from "@insightflare/sdk-config/webmcp";
-import { UI_INTERACTION } from "@insightflare/sdk-core/anchor-ui";
-import { FILE_SELECTION_NAME } from "@insightflare/sdk-core/file-selection";
 import { OUTBOUND_EVENT_NAME } from "@insightflare/sdk-core/link-events";
 import type { RemoteMediaProvider } from "@insightflare/sdk-core/media";
 import {
   isMediaEventName,
   MEDIA_WITHHELD_PATH,
 } from "@insightflare/sdk-core/media";
-import { printNetworkEvent } from "@insightflare/sdk-core/print-network";
 import { isPwaEvent } from "@insightflare/sdk-core/pwa";
 import {
   cleanSystemEvent,
@@ -322,20 +311,12 @@ type CollectionDecision =
       scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
     };
 type CollectionPolicy = {
-  readonly fileSelection: TrackerFeatureSettings["fileSelection"];
   readonly plugins: TrackerFeatureSettings;
   readonly commerce?: false | CommerceConfig;
   readonly customDom?: false | CustomDomConfig;
   readonly dataLayer?: false | DataLayerConfig;
   readonly pwa?: boolean;
-  readonly printTracking?: false | PrintConfig;
-  readonly networkConnectivity?: false | NetworkConfig;
   readonly webMcp?: false | WebMcpConfig;
-  readonly uiInteraction: TrackerFeatureSettings["uiInteraction"];
-  readonly formCopyFeatures: Pick<
-    TrackerFeatureSettings,
-    "formInteraction" | "clipboard" | "formField"
-  >;
   readonly remoteMedia: Partial<
     Record<RemoteMediaProvider, HtmlMediaConfig | false>
   >;
@@ -399,12 +380,7 @@ async function readCollectionPolicy(
     customDom: plugins.customDom,
     dataLayer: plugins.dataLayer,
     pwa: plugins.pwa,
-    printTracking: plugins.printTracking,
-    networkConnectivity: plugins.networkConnectivity,
     webMcp: plugins.webMcp,
-    uiInteraction: plugins.uiInteraction,
-    fileSelection: plugins.fileSelection,
-    formCopyFeatures: plugins,
     htmlMedia: plugins.htmlMedia,
     remoteMedia: {
       youtube: plugins.youtube,
@@ -516,45 +492,6 @@ async function decideCollectionPolicy(
       payload: null,
       reason: "observation_not_allowed",
     };
-  const isFormCopy =
-    kind === "custom_event" &&
-    typeof candidate.eventName === "string" &&
-    ["#form_field", "#copy", "#form_start", "#form_submit"].includes(
-      candidate.eventName,
-    );
-  if (
-    isFormCopy &&
-    (source !== "submit" ||
-      !allowsPathless404(policy.blockingRules) ||
-      !allowsFormCopyEvent(
-        policy.formCopyFeatures,
-        candidate.eventName as string,
-        candidate.eventData,
-      ))
-  ) {
-    return {
-      shouldForward: false,
-      allowOrigin: origin,
-      siteId,
-      payload: null,
-      reason: "observation_not_allowed",
-    };
-  }
-  if (
-    kind === "custom_event" &&
-    candidate.eventName === UI_INTERACTION &&
-    (source !== "submit" ||
-      payload.pathname !== TRACKER_404_WITHHELD_PATH ||
-      !allowsPathless404(policy.blockingRules) ||
-      !permitsUi(UI_INTERACTION, candidate.eventData, policy.uiInteraction))
-  )
-    return {
-      shouldForward: false,
-      allowOrigin: origin,
-      siteId,
-      payload: null,
-      reason: "observation_not_allowed",
-    };
   const parsedBlockingRules = policy.blockingRules;
   const legacyDomainRules = parsedBlockingRules.fields.domains;
   if (
@@ -645,24 +582,9 @@ async function decideCollectionPolicy(
                 candidate.eventName,
                 eventData,
               )))) ||
-      (candidate.eventName === FILE_SELECTION_NAME &&
-        (source !== "submit" ||
-          requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
-          !allowsPathless404(parsedBlockingRules) ||
-          !acceptsFileSelection(policy.fileSelection, eventData))) ||
       (isPwaEvent(candidate.eventName) &&
         (source !== "submit" ||
           !policy.pwa ||
-          !allowsPathless404(parsedBlockingRules) ||
-          requestContext.pathname !== TRACKER_404_WITHHELD_PATH)) ||
-      (printNetworkEvent(candidate.eventName) &&
-        (source !== "submit" ||
-          !acceptsPrintNetwork(
-            candidate.eventName,
-            eventData,
-            policy.printTracking,
-            policy.networkConnectivity,
-          ) ||
           !allowsPathless404(parsedBlockingRules) ||
           requestContext.pathname !== TRACKER_404_WITHHELD_PATH)) ||
       (candidate.eventName === WEBMCP_EVENT_NAME &&

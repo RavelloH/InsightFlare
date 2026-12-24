@@ -1,9 +1,7 @@
-import type { UiConfig } from "./anchor-ui";
 import type { CommerceConfig } from "./commerce-bridge";
 import type { CustomDomConfig } from "./custom-dom";
 import type { DataLayerConfig } from "./data-layer";
-import type { FileSelectionConfig } from "./file-selection";
-import type { FormCopyConfig } from "./form-copy-settings";
+import type { FileSelectionConfig, FormFieldConfig } from "./form-plugins";
 import type {
   AnchorConfig,
   ChannelConfig,
@@ -16,9 +14,10 @@ import type {
   ElementClickConfig,
   ElementImpressionConfig,
   EngagementConfig,
+  NetworkConfig,
   NotFoundConfig,
+  TextConfig,
 } from "./page-plugins";
-import type { NetworkConfig, PrintConfig } from "./print-network";
 import type { SiteSearchConfig } from "./site-search";
 import type { UrlParameterPolicy } from "./url-parameter-projection";
 
@@ -48,9 +47,8 @@ export interface CmpConfig {
 
 export interface RuntimeConfig {
   cmp?: CmpConfig;
-  formInteraction?: FormCopyConfig;
-  clipboard?: FormCopyConfig;
-  formField?: FormCopyConfig;
+  clipboard?: TextConfig;
+  formField?: FormFieldConfig;
   site: string;
   query: boolean;
   hash: boolean;
@@ -72,7 +70,6 @@ export interface RuntimeConfig {
   commerce?: CommerceConfig;
   customDom?: CustomDomConfig;
   dataLayer?: DataLayerConfig;
-  printTracking?: PrintConfig;
   networkConnectivity?: NetworkConfig;
   youtube?: HtmlMediaConfig;
   vimeo?: HtmlMediaConfig;
@@ -93,7 +90,8 @@ export interface RuntimeConfig {
   fileSelection?: FileSelectionConfig;
   fileDownloads?: FileDownloadConfig;
   anchorNavigation?: AnchorConfig;
-  uiInteraction?: UiConfig;
-  elementClick?: ElementClickConfig;
+  uiInteraction?: TextConfig;
+  /** `forms`: another plugin counts the buttons that send a form. */
+  elementClick?: ElementClickConfig & { forms?: boolean };
   elementImpression?: ElementImpressionConfig;
 }

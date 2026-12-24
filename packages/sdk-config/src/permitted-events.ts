@@ -1,6 +1,12 @@
 /** The site's settings, applied by the collector to what a page sent. The page
  * did the same, but it may run an older script or not ours at all. */
 import {
+  FILE_SELECT,
+  FORM_FIELD,
+  FORM_START,
+  FORM_SUBMIT,
+} from "@insightflare/sdk-core/form-events";
+import {
   ANCHOR_NAVIGATION,
   CONTACT_CLICK,
   FILE_DOWNLOAD_NAME,
@@ -9,10 +15,14 @@ import {
   SHARE,
 } from "@insightflare/sdk-core/link-events";
 import {
+  COPY,
   ELEMENT_CLICK,
   ELEMENT_IMPRESSION,
   ENGAGEMENT_EVENT_NAME,
+  NETWORK_CHANGE,
   NOT_FOUND_EVENT_NAME,
+  PRINT,
+  UI_INTERACTION,
 } from "@insightflare/sdk-core/page-events";
 import { excludesPath } from "@insightflare/sdk-core/privacy";
 import type { SystemEventName } from "@insightflare/sdk-core/registry";
@@ -95,5 +105,36 @@ export function permittedEvent(
       return !!plugins.engagement && properties;
     case NOT_FOUND_EVENT_NAME:
       return !!plugins.notFound && properties;
+    case UI_INTERACTION:
+      return withText(plugins.uiInteraction, properties);
+    case COPY:
+      return withText(plugins.clipboard, properties);
+    case PRINT:
+      return !!plugins.printTracking && properties;
+    case NETWORK_CHANGE: {
+      const config = plugins.networkConnectivity;
+      return (
+        config &&
+        (properties.offlineMs as number) >= config.minOfflineMs &&
+        properties
+      );
+    }
+    case FORM_START:
+    case FORM_SUBMIT:
+      return !!plugins.formInteraction && properties;
+    case FORM_FIELD: {
+      const config = plugins.formField;
+      return (
+        config &&
+        !config.excludeFields.includes(properties.field as string) &&
+        properties
+      );
+    }
+    case FILE_SELECT: {
+      const config = plugins.fileSelection;
+      return (
+        config && (config.recordSize ? properties : without(properties, "size"))
+      );
+    }
   }
 }

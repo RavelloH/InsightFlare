@@ -3,6 +3,7 @@ import {
   resolveEventName,
   systemEventRegistry,
 } from "@insightflare/sdk-core/registry";
+import { isSensitiveField } from "@insightflare/sdk-core/sensitive-fields";
 import { describe, expect, it } from "vitest";
 
 type Properties = Record<string, unknown>;
@@ -16,6 +17,8 @@ const time = {
   endReason: "leave",
   method: "activity_timeout",
 };
+
+const form = { form: "contact", action: "/contact", index: 2 };
 
 /** [event, id, every field, what may be left out, what must not be sent] */
 const EVENTS: [string, number, Properties, string[], Properties[]][] = [
@@ -82,6 +85,57 @@ const EVENTS: [string, number, Properties, string[], Properties[]][] = [
     ["requestedPath"],
     [{ detection: "guess" }, { requestedPath: "https://a.example/" }],
   ],
+  [
+    "#form_start",
+    -106,
+    { ...form, hesitationMs: 100 },
+    ["form", "action", "index", "hesitationMs"],
+    [{ index: 0 }, { form: "" }, { hesitationMs: -1 }],
+  ],
+  [
+    "#form_field",
+    -124,
+    {
+      ...form,
+      field: "topic",
+      type: "select",
+      changed: true,
+      focusMs: 10,
+      hesitationMs: 5,
+      refocusCount: 0,
+    },
+    ["form", "action", "index", "hesitationMs"],
+    [{ type: "password" }, { changed: "yes" }, { field: "card_number" }],
+  ],
+  [
+    "#file_select",
+    -127,
+    { ...form, field: "cv", category: "document", count: 2, size: "1mb_10mb" },
+    ["form", "action", "index", "field", "size"],
+    [{ category: "secret" }, { count: 0 }, { size: 12 }, { name: "cv.pdf" }],
+  ],
+  [
+    "#ui_interaction",
+    -129,
+    { name: "faq", type: "accordion", action: "expand", text: "Why?" },
+    ["name", "text"],
+    [{ type: "drawer" }, { action: "wiggle" }],
+  ],
+  [
+    "#copy",
+    -108,
+    { name: "install", type: "code", text: "npm install", length: 11 },
+    ["name", "text"],
+    [{ length: 0 }, { type: "secret" }, { text: "x".repeat(201) }],
+  ],
+  ["#print", -125, { name: "invoice" }, ["name"], [{ name: "" }, { pages: 2 }]],
+  [
+    "#network_change",
+    -126,
+    { offlineMs: 5000, effectiveType: "4g" },
+    ["effectiveType"],
+    [{ offlineMs: 0.5 }, { effectiveType: "wifi" }, { ssid: "home" }],
+  ],
 ];
 
 describe.each(EVENTS)("%s", (name, id, all, optional, wrong) => {
@@ -137,4 +191,60 @@ it("never returns an address too long for one property", () => {
   expect(cleanUrl(path(502))).toBeUndefined();
   // Cleaning can make a path longer than it was.
   expect(cleanUrl("/a@b.cc".repeat(60))).toBeUndefined();
+});
+
+it("only accepts results of a form that fit together", () => {
+  const submit = { form: "contact", outcome: "attempt" };
+  expect(resolveEventName("#form_submit", "server").ok).toBe(false);
+  for (const properties of [
+    submit,
+    { ...submit, outcome: "invalid", durationMs: 100 },
+    { ...submit, outcome: "abandon", lastField: "topic" },
+    { ...submit, outcome: "failure", reason: "server" },
+    { ...submit, outcome: "success", index: 1, action: "https://a.example/f" },
+  ])
+    expect(valid("#form_submit", properties)).toBe(true);
+  for (const part of [
+    { outcome: "sent" },
+    { reason: "server" },
+    { lastField: "topic" },
+    { outcome: "failure", reason: "tired" },
+    { value: "x" },
+  ])
+    expect(valid("#form_submit", { ...submit, ...part })).toBe(false);
+});
+
+it("recognizes fields that must be left alone", () => {
+  for (const name of [
+    "password",
+    "newPassword",
+    "user[email]",
+    "e-mail",
+    "phone_number",
+    "tel",
+    "cc-number",
+    "CVV",
+    "one-time-code",
+    "otp",
+    "shippingAddress",
+    "postal-code",
+    "zip",
+    "dateOfBirth",
+    "national_id",
+    "手机号码",
+    "身份证号",
+  ])
+    expect(isSensitiveField(name), name).toBe(true);
+  for (const name of [
+    "company",
+    "hotel",
+    "topic",
+    "comment",
+    "size",
+    "discard",
+    "spinner",
+    "promo_code",
+    "公司名称",
+  ])
+    expect(isSensitiveField(name), name).toBe(false);
 });

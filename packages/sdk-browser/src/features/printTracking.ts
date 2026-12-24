@@ -1,50 +1,21 @@
-import "./observation";
-import { activityPermitted, recordActivity } from "./activityObservation";
+// The print dialog opened. Browsers do not say whether anything was printed.
+import { cleanIdentifier } from "@insightflare/sdk-core/privacy";
+import { api } from "../kernel";
 import { listen } from "./listen";
-import { api, S, settle } from "../kernel";
-import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-declare const cfg: RuntimeConfig;
-const name = "printTracking";
-let phase: "idle" | "open" | "closed" = "idle";
-let key: string | undefined;
-const cfgPrint = cfg.printTracking!;
-function report(
-  action: "dialog_opened" | "dialog_closed",
-  method: "browser_event" | "app",
-  contentKey?: string,
-) {
-  if (!activityPermitted(name)) return false;
-  if (contentKey !== undefined && !cfgPrint.contentKeys.includes(contentKey))
-    return false;
-  if (action === "dialog_opened") {
-    if (phase === "open") return false;
-    phase = "open";
-    key = contentKey;
-  } else if (action === "dialog_closed") {
-    if (phase === "closed") return false;
-    phase = "closed";
-    key = key ?? contentKey;
-    if (!cfgPrint.recordClose) return false;
-  } else return false;
-  return recordActivity(name, "#print", {
-    action,
-    method,
-    ...(key ? { contentKey: key } : {}),
-  });
-}
-listen("beforeprint", name, (e) => {
-  if (e.isTrusted) report("dialog_opened", "browser_event");
+import { record } from "./record";
+
+const FEATURE = "printTracking";
+let named = -1000;
+
+listen("beforeprint", FEATURE, (event) => {
+  // The page has just reported the same dialog with a name.
+  if (event.isTrusted && performance.now() - named >= 1000)
+    record(FEATURE, "#print", {});
 });
-listen("afterprint", name, (e) => {
-  if (e.isTrusted) report("dialog_closed", "browser_event");
-});
-api.reportPrintDialog = (action, contentKey) => {
-  settle();
-  return report(action, "app", contentKey);
+
+api.reportPrintDialog = (value) => {
+  const name = typeof value == "string" ? cleanIdentifier(value) : undefined;
+  if (!record(FEATURE, "#print", { name })) return false;
+  named = performance.now();
+  return true;
 };
-S.modes_.push((mode) => {
-  if (mode !== "active") {
-    phase = "idle";
-    key = undefined;
-  }
-});

@@ -446,10 +446,9 @@ describe("edge script endpoint", () => {
           maxConcurrent: 2,
           maxPerMinute: 3,
         },
-        formInteraction: { rules: [{ key: "signup" }] },
-        clipboard: { rules: [{ key: "snippet" }] },
+        pwa: true,
       };
-      const optional = ["webMcp", "formInteraction", "clipboard"];
+      const optional = ["webMcp"];
       for (const pathless of [true, false]) {
         const { response, script } = await serve(
           pathless

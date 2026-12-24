@@ -6,6 +6,7 @@ import {
   pattern,
   selector,
 } from "@insightflare/sdk-config/config-checks";
+import { fieldName } from "@insightflare/sdk-config/form-plugins";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import { validSearchParams } from "@insightflare/sdk-config/site-search";
 import {
@@ -123,6 +124,26 @@ const PLUGIN_FIELDS = {
       kind: "number",
       min: 100,
       max: 10000,
+    },
+  },
+  uiInteraction: { recordText: { label: "componentText", kind: "switch" } },
+  clipboard: { recordText: { label: "copiedText", kind: "switch" } },
+  formField: {
+    excludeFields: {
+      label: "excludeFields",
+      hint: "excludeFieldsHint",
+      kind: "list",
+      placeholder: "comment, topic",
+      valid: list(fieldName),
+    },
+  },
+  fileSelection: { recordSize: { label: "recordSize", kind: "switch" } },
+  networkConnectivity: {
+    minOfflineMs: {
+      label: "minOfflineMs",
+      kind: "number",
+      min: 0,
+      max: 600000,
     },
   },
   engagement: {

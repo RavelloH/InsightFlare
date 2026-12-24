@@ -1,8 +1,9 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 import { cleanIdentifier } from "@insightflare/sdk-core/privacy";
 import { textOf } from "./elements";
-import { isWeb, onLink, samePage } from "./linkActivation";
+import { onLink, samePage } from "./linkActivation";
 import { record } from "./record";
+import { isWeb } from "./targets";
 
 declare const cfg: RuntimeConfig;
 

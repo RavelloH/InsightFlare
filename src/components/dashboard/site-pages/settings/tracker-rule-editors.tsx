@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { useId, useState } from "react";
-import type { UiConfig } from "@insightflare/sdk-config/anchor-ui";
 import {
   COMMERCE_ACTIONS,
   type CommerceConfig,
@@ -11,12 +10,10 @@ import {
   type MappingField,
   safeMappingField,
 } from "@insightflare/sdk-config/data-layer";
-import type { UiAction, UiType } from "@insightflare/sdk-core/anchor-ui";
 import { isRevenueCurrency } from "@insightflare/sdk-core/currencies";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
-import { Checkbox } from "@insightflare/ui/checkbox";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import {
@@ -40,21 +37,6 @@ export type RuleFieldsCopy =
   AppMessages["siteSettings"]["plugins"]["ruleFields"];
 
 const DOM_PREFIX = "if:analytics:";
-const UI_TYPES = [
-  "tab",
-  "accordion",
-  "dialog",
-  "dropdown",
-  "drawer",
-  "other",
-] as const satisfies readonly UiType[];
-const UI_ACTIONS = [
-  "open",
-  "close",
-  "expand",
-  "collapse",
-  "select",
-] as const satisfies readonly UiAction[];
 const FIELD_KINDS = ["enum", "boolean", "count"] as const;
 
 // Marks the input to fix. The shared validators still decide what can be saved.
@@ -279,131 +261,6 @@ export function EditorRows<T>({
         <RiAddLine data-icon="inline-start" />
         {addLabel}
       </Button>
-    </div>
-  );
-}
-
-export function UiEditor({
-  value,
-  valid,
-  copy,
-  onChange,
-}: {
-  value: UiConfig;
-  valid: boolean;
-  copy: RuleFieldsCopy;
-  onChange: (value: UiConfig) => void;
-}) {
-  const keys = value.components.map((component) => component.key);
-  return (
-    <div>
-      <EditorRows
-        items={value.components}
-        max={32}
-        create={(): UiConfig["components"][number] => ({
-          key: "",
-          type: "accordion",
-          actions: ["expand", "collapse"],
-          options: [],
-          maxPerMinute: 20,
-        })}
-        addLabel={copy.addComponent}
-        removeLabel={copy.remove}
-        onChange={(components) => onChange({ components })}
-      >
-        {(component, update, id) => (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <EditorField id={`${id}-key`} label={copy.componentName}>
-              <Input
-                id={`${id}-key`}
-                value={component.key}
-                placeholder="faq"
-                aria-invalid={
-                  !validName(component.key, 64) || repeated(keys, component.key)
-                }
-                onChange={(event) =>
-                  update({
-                    ...component,
-                    key: event.currentTarget.value.trim(),
-                  })
-                }
-              />
-            </EditorField>
-            <EditorField id={`${id}-type`} label={copy.componentType}>
-              <Select
-                value={component.type}
-                onValueChange={(type) =>
-                  update({ ...component, type: type as UiType })
-                }
-              >
-                <SelectTrigger id={`${id}-type`} className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {UI_TYPES.map((type) => (
-                    <SelectItem key={type} value={type}>
-                      {copy.componentTypes[type]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </EditorField>
-            <fieldset className="min-w-0 sm:col-span-2">
-              <legend className="mb-2 text-xs leading-none">
-                {copy.actions}
-              </legend>
-              <div className="flex flex-wrap gap-x-5 gap-y-3">
-                {UI_ACTIONS.map((action) => (
-                  <Label key={action} htmlFor={`${id}-${action}`}>
-                    <Checkbox
-                      id={`${id}-${action}`}
-                      checked={component.actions.includes(action)}
-                      aria-invalid={!component.actions.length}
-                      onCheckedChange={(checked) =>
-                        update({
-                          ...component,
-                          actions: UI_ACTIONS.filter((item) =>
-                            item === action
-                              ? checked === true
-                              : component.actions.includes(item),
-                          ),
-                        })
-                      }
-                    />
-                    {copy.actionNames[action]}
-                  </Label>
-                ))}
-              </div>
-            </fieldset>
-            <EditorField id={`${id}-options`} label={copy.options}>
-              <DraftInput
-                id={`${id}-options`}
-                value={component.options}
-                format={joinList}
-                parse={splitList}
-                placeholder="monthly, yearly"
-                aria-invalid={
-                  !validNames(component.options, 64) ||
-                  (component.actions.includes("select") &&
-                    !component.options.length)
-                }
-                onChange={(options) => update({ ...component, options })}
-              />
-            </EditorField>
-            <LimitField
-              copy={copy}
-              max={60}
-              value={component.maxPerMinute}
-              onChange={(maxPerMinute) =>
-                update({ ...component, maxPerMinute })
-              }
-            />
-          </div>
-        )}
-      </EditorRows>
-      <AnimatedMessage error>
-        {!valid && (value.components.length ? copy.invalid : copy.empty)}
-      </AnimatedMessage>
     </div>
   );
 }

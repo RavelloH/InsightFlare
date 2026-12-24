@@ -1,118 +1,145 @@
-import { api, S } from "../kernel";
-import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { bindInteraction } from "./formCopyBinding";
-import { listen } from "./listen";
-import "./observation";
 import type { FormAttemptResult } from "../client";
-declare const cfg: RuntimeConfig;
+import { api, S, settle, type Visit } from "../kernel";
+import { nameOf, visited } from "./elements";
+import { formOf, identify, onLeave, since, type FormIdentity } from "./forms";
+import { listen } from "./listen";
+import { record } from "./record";
 
-const formConfig = cfg.formInteraction;
-const bindForm = (target: EventTarget | null) =>
-  bindInteraction(
-    "formInteraction",
-    target,
-    formConfig,
-    "data-insightflare-form",
-    "form",
-    "",
-  );
-type Binding = NonNullable<ReturnType<typeof bindInteraction>>;
-type State = {
+const FEATURE = "formInteraction";
+
+/** One visitor filling in one form, up to sending it. */
+interface Use {
+  form_: FormIdentity;
+  visit_: Visit | null;
+  focused_?: number;
   started_?: number;
-  sameView_: () => boolean;
-  key_: string;
-  result_?: FormAttemptResult;
-};
-let forms = new WeakMap<NamedNodeMap, State>();
-let attempts = new WeakMap<Event, FormAttemptResult>();
-function forgetForms() {
-  forms = new WeakMap();
-  attempts = new WeakMap();
+  sent_?: boolean;
+  /** Sent by the browser, and the page has not asked to report the result. */
+  open_?: boolean;
+  last_?: string;
 }
-S.modes_.push(forgetForms);
-function state(b: Binding) {
-  let f = forms.get(b.el_.attributes);
-  if (!f || !f.sameView_() || f.key_ !== b.rule_.key) {
-    f = { sameView_: b.sameView_, key_: b.rule_.key };
-    forms.set(b.el_.attributes, f);
-  }
-  return f;
+const forms = new Map<HTMLFormElement, Use>();
+
+function useOf(element: Element) {
+  const form = formOf(element);
+  if (!form) return;
+  let use = forms.get(form);
+  if (!use)
+    forms.set(
+      form,
+      (use = { form_: identify(form), visit_: S.visit_ ?? null }),
+    );
+  return use;
 }
-for (const trigger of formConfig?.startOn ?? ["input", "change"]) {
-  listen(trigger, "formInteraction", (event) => {
-    if (!event.isTrusted) return;
-    const b = bindForm(event.target);
-    if (!b) return;
-    const f = state(b);
-    if (
-      f.started_ === undefined &&
-      b.emit_("#form_start", {
-        formKey: b.rule_.key,
-        formType: b.rule_.type,
-        trigger,
-      })
-    )
-      f.started_ = performance.now();
-  });
+
+const send = (
+  use: Use,
+  outcome: string,
+  more?: Record<string, string | undefined>,
+) =>
+  record(
+    FEATURE,
+    "#form_submit",
+    { ...use.form_, outcome, durationMs: since(use.started_), ...more },
+    use.visit_,
+  );
+
+function attempt(use: Use) {
+  use.sent_ = true;
+  use.focused_ = undefined;
+  return send(use, "attempt");
 }
-function attempt(target: EventTarget | null, method: "native" | "app") {
-  const b = bindForm(target);
-  if (!b) return;
-  const f = state(b);
-  const props = { formKey: b.rule_.key, formType: b.rule_.type };
-  const duration = () => {
-    const n =
-      f.started_ === undefined
-        ? undefined
-        : Math.round(Math.max(0, performance.now() - f.started_));
-    return n !== undefined && n <= 86400000 ? n : undefined;
-  };
-  if (
-    !b.emit_("#form_submit", {
-      ...props,
-      outcome: "attempt",
-      method,
-      durationMs: duration(),
-    })
-  )
-    return;
-  const complete: FormAttemptResult = (outcome, reason) => {
-    if (
-      f.result_ !== complete ||
-      !b.permit_() ||
-      (outcome !== "success" && outcome !== "failure") ||
-      (reason !== undefined &&
-        (outcome !== "failure" ||
-          !["validation", "network", "server", "unknown"].includes(reason)))
-    )
-      return false;
-    if (
-      !b.emit_("#form_submit", {
-        ...props,
-        outcome,
-        method: "app",
-        durationMs: duration(),
-        reason,
-      })
-    )
-      return false;
-    f.result_ = undefined;
-    forms.delete(b.el_.attributes);
-    return true;
-  };
-  f.result_ = complete;
-  return complete;
+
+/** The use of the form this event is about, if it is the visitor's own. */
+function touched(event: Event) {
+  if (!visited(event)) return;
+  settle();
+  return useOf(event.target as Element);
 }
-listen("submit", "formInteraction", (event) => {
-  if (!event.isTrusted) return;
-  const complete = attempt(event.target, "native");
-  if (complete) attempts.set(event, complete);
+
+listen("focusin", FEATURE, (event) => {
+  const use = touched(event);
+  if (use) use.focused_ ??= performance.now();
 });
-// For a native submit handler pass its Event; this never generates a second attempt.
-// App-only flows call once per attempt and hold this single-use, generation-bound callback.
-api.beginFormAttempt = (form, nativeEvent) =>
-  nativeEvent
-    ? nativeEvent.target === form
-      ? attempts.get(nativeEvent)
-      : undefined
-    : attempt(form, "app");
+
+for (const type of ["input", "change"])
+  listen(type, FEATURE, (event) => {
+    const use = touched(event);
+    if (!use) return;
+    // Changing it again after it was sent is another try.
+    if (use.started_ == null || use.sent_) {
+      use.sent_ = use.open_ = false;
+      record(
+        FEATURE,
+        "#form_start",
+        { ...use.form_, hesitationMs: since(use.focused_) },
+        use.visit_,
+      );
+      use.started_ = performance.now();
+    }
+    use.last_ = nameOf(event.target as Element) ?? use.last_;
+  });
+
+listen("submit", FEATURE, (event) => {
+  const use = touched(event);
+  if (use) use.open_ = attempt(use);
+});
+
+// Pages can check a form at any time. Only a check that follows a button is
+// somebody trying to send it, and then every wrong field reports itself.
+let pressed: boolean | undefined;
+listen("click", FEATURE, (event) => {
+  if (
+    visited(event)?.some((element) =>
+      element.matches("button,[type=submit],[type=image],[role=button]"),
+    )
+  ) {
+    pressed = true;
+    setTimeout(() => (pressed = false));
+  }
+});
+listen("invalid", FEATURE, (event) => {
+  const use = pressed && touched(event);
+  if (!use) return;
+  pressed = false;
+  send(use, "invalid");
+});
+
+onLeave(() => {
+  const left = [...forms.values()];
+  forms.clear();
+  for (const use of left)
+    if (use.started_ != null && !use.sent_)
+      send(use, "abandon", { lastField: use.last_ });
+});
+S.modes_.push((mode) => {
+  if (mode != "active") forms.clear();
+});
+
+api.beginFormAttempt = (form) => {
+  settle();
+  const use = form instanceof window.Element ? useOf(form) : undefined;
+  // The browser's own submission of this form is already recorded.
+  if (!use || !(use.open_ || attempt(use))) return;
+  use.open_ = false;
+  const epoch = S.epoch_;
+  let done = false;
+  const finish: FormAttemptResult = (outcome, reason) => {
+    settle();
+    if (
+      done ||
+      epoch != S.epoch_ ||
+      (outcome != "success" && outcome != "failure")
+    )
+      return false;
+    done = true;
+    return send(use, outcome, {
+      reason:
+        outcome == "failure" &&
+        ["validation", "network", "server", "unknown"].includes(reason!)
+          ? reason
+          : undefined,
+    });
+  };
+  return finish;
+};

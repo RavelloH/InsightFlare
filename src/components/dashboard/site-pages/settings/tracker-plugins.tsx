@@ -66,15 +66,9 @@ import {
 } from "@/components/code/highlighted-code";
 import type { TrackingStrength } from "@/lib/site-settings";
 
-import { AnimatedMessage } from "./animated-message";
 import { formatScriptSize, useScriptSizes } from "./script-size";
 import { pluginChanged, type PluginIssues } from "./settings-draft";
 import { SettingsTextarea } from "./settings-textarea";
-import {
-  BindingEditor,
-  FileSelectionEditor,
-  FormFieldEditor,
-} from "./tracker-marker-editors";
 import {
   isSimplePlugin,
   PluginFields,
@@ -84,8 +78,6 @@ import {
   CommerceEditor,
   MappingEditor,
   type RuleFieldsCopy,
-  SwitchField,
-  UiEditor,
 } from "./tracker-rule-editors";
 
 type PluginCardFeature = TrackerFeature;
@@ -191,17 +183,17 @@ const pluginUsage = {
   pwa: "automatic",
   printTracking: "automatic",
   networkConnectivity: "automatic",
-  fileSelection: "declarative",
+  fileSelection: "automatic",
   engagement: "automatic",
   webMcp: "onDemand",
   cmp: "consent",
   anchorNavigation: "automatic",
-  uiInteraction: "onDemand",
+  uiInteraction: "automatic",
   elementClick: "automatic",
   elementImpression: "declarative",
-  formInteraction: "declarative",
-  formField: "declarative",
-  clipboard: "declarative",
+  formInteraction: "automatic",
+  formField: "automatic",
+  clipboard: "automatic",
   htmlMedia: "declarative",
   siteSearch: "automatic",
   youtube: "onDemand",
@@ -264,8 +256,11 @@ window.insightflare?.page();`,
     language: "html",
   },
   fileSelection: {
-    source: `<input type="file" data-insightflare-file-input="attachment">`,
-    language: "html",
+    source: `// For an area that takes dropped files:
+area.addEventListener("drop", (event) => {
+  window.insightflare?.reportFileDrop?.(area, event);
+});`,
+    language: "javascript",
   },
   fileDownloads: {
     source: `<a href="/files/manual.pdf" data-insightflare-name="user_manual">PDF</a>
@@ -374,7 +369,7 @@ window.insightflare?.reportPwaPrompt?.(installEvent, outcome);`,
   },
   printTracking: {
     source: `// Just before you open the print dialog:
-window.insightflare?.reportPrintDialog?.("dialog_opened", "invoice");
+window.insightflare?.reportPrintDialog?.("invoice");
 window.print();`,
     language: "javascript",
   },
@@ -384,11 +379,14 @@ window.print();`,
     language: "javascript",
   },
   uiInteraction: {
-    source: `// Before the change. false means the panel is closed:
-const finish = window.insightflare?.beginUiInteraction?.("faq", false);
+    source: `// When the visitor uses the component:
+const finish = window.insightflare?.beginUiInteraction?.(
+  "color_picker",
+  "dropdown",
+);
 
-// After the panel has opened:
-finish?.("expand", true);`,
+// Once it has opened:
+finish?.("open");`,
     language: "javascript",
   },
   elementClick: {
@@ -402,13 +400,13 @@ finish?.("expand", true);`,
     language: "html",
   },
   formInteraction: {
-    source: `<form data-insightflare-form="signup">…</form>
+    source: `<form data-insightflare-name="signup">…</form>
 
 <script>
-  const form = document.querySelector("[data-insightflare-form=signup]");
+  const form = document.querySelector("form");
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const finish = window.insightflare?.beginFormAttempt?.(form, event);
+    const finish = window.insightflare?.beginFormAttempt?.(form);
     const saved = await submitForm(form);
     finish?.(saved ? "success" : "failure");
   });
@@ -416,21 +414,18 @@ finish?.("expand", true);`,
     language: "html",
   },
   formField: {
-    source:
-      '<form data-insightflare-form="contact"><select data-insightflare-field="topic"></select></form>',
+    source: `<select name="topic">…</select>
+<input name="field_7" data-insightflare-name="company_size">
+<input name="notes" data-insightflare-ignore>`,
     language: "html",
   },
   clipboard: {
-    source: `<pre data-insightflare-copy="snippet">…</pre>
+    source: `<pre data-insightflare-name="install_command">…</pre>
 
-<button data-insightflare-copy="snippet" data-insightflare-copy-app>Copy</button>
 <script>
-  const button = document.querySelector("[data-insightflare-copy-app]");
-  button.addEventListener("click", async () => {
-    const finish = window.insightflare?.beginCopy?.(button);
-    await navigator.clipboard.writeText(code);
-    finish?.("confirmed");
-  });
+  // In your copy button:
+  await navigator.clipboard.writeText(code.innerText);
+  window.insightflare?.reportCopy?.(code);
 </script>`,
     language: "html",
   },
@@ -511,12 +506,6 @@ type PluginsCopy = {
     pause: string;
   };
   cmpFields: { category: string; timeout: string };
-  privacyObservationFields: {
-    contentKeys: string;
-    recordClose: string;
-    debounceMs: string;
-    coarseHints: string;
-  };
   webMcpFields: {
     toolKeys: string;
     hint: string;
@@ -524,8 +513,6 @@ type PluginsCopy = {
     maxPerMinute: string;
     recordErrors: string;
   };
-  bindingTriggers: string;
-  bindingTriggerOptions: Record<"input" | "change" | "focus", string>;
   ruleFields: RuleFieldsCopy;
 };
 
@@ -1005,19 +992,6 @@ export function TrackerPlugins({
         </TrackerPluginCard>
       );
     }
-    if (feature === "fileSelection") {
-      const { config } = value.fileSelection;
-      return (
-        <TrackerPluginCard key={feature} {...cardProps}>
-          <FileSelectionEditor
-            rules={config.rules}
-            valid={valid}
-            copy={copy.ruleFields}
-            onChange={(rules) => setConfig("fileSelection", { rules })}
-          />
-        </TrackerPluginCard>
-      );
-    }
     if (
       feature === "htmlMedia" ||
       feature === "youtube" ||
@@ -1229,153 +1203,6 @@ export function TrackerPlugins({
               />
             </div>
           </div>
-        </TrackerPluginCard>
-      );
-    }
-    if (feature === "uiInteraction") {
-      const cfg = value.uiInteraction.config;
-      return (
-        <TrackerPluginCard key={feature} {...cardProps}>
-          <UiEditor
-            value={cfg}
-            valid={valid}
-            copy={copy.ruleFields}
-            onChange={(uiInteraction) =>
-              setConfig("uiInteraction", uiInteraction)
-            }
-          />
-        </TrackerPluginCard>
-      );
-    }
-    if (
-      feature === "formInteraction" ||
-      feature === "clipboard" ||
-      feature === "formField"
-    ) {
-      const { config: cfg } = value[feature];
-      const triggersMissing = cfg.startOn?.length === 0;
-      const update = (rules: typeof cfg.rules) =>
-        setConfig(feature, { ...cfg, rules });
-      return (
-        <TrackerPluginCard key={feature} {...cardProps}>
-          <div className="space-y-4">
-            {feature === "formField" ? (
-              <FormFieldEditor
-                rules={cfg.rules}
-                valid={valid}
-                copy={copy.ruleFields}
-                onChange={update}
-              />
-            ) : (
-              <BindingEditor
-                kind={feature === "clipboard" ? "copy" : "form"}
-                rules={cfg.rules}
-                valid={valid || triggersMissing}
-                copy={copy.ruleFields}
-                onChange={update}
-              />
-            )}
-            {feature === "formInteraction" && (
-              <fieldset className="space-y-3">
-                <legend className="mb-3 text-xs">{copy.bindingTriggers}</legend>
-                {(["input", "change", "focus"] as const).map((trigger) => {
-                  const current = cfg.startOn ?? ["input", "change"];
-                  return (
-                    <SwitchField
-                      key={trigger}
-                      label={copy.bindingTriggerOptions[trigger]}
-                      checked={current.includes(trigger)}
-                      onCheckedChange={(checked) =>
-                        setConfig("formInteraction", {
-                          ...cfg,
-                          startOn: checked
-                            ? [...current, trigger]
-                            : current.filter((item) => item !== trigger),
-                        })
-                      }
-                    />
-                  );
-                })}
-                <AnimatedMessage error>
-                  {triggersMissing && copy.ruleFields.emptyTriggers}
-                </AnimatedMessage>
-              </fieldset>
-            )}
-          </div>
-        </TrackerPluginCard>
-      );
-    }
-    if (feature === "printTracking" || feature === "networkConnectivity") {
-      const copyFields = copy.privacyObservationFields;
-      const print = value.printTracking.config,
-        network = value.networkConnectivity.config;
-      return (
-        <TrackerPluginCard key={feature} {...cardProps}>
-          {feature === "printTracking" && (
-            <div className="space-y-3">
-              <Label className="grid gap-2">
-                {copyFields.contentKeys}
-                <Input
-                  value={print.contentKeys.join(",")}
-                  onChange={(e) =>
-                    setConfig("printTracking", {
-                      ...print,
-                      contentKeys: e.currentTarget.value
-                        .split(",")
-                        .map((k) => k.trim()),
-                    })
-                  }
-                  onBlur={() =>
-                    setConfig("printTracking", {
-                      ...print,
-                      contentKeys: print.contentKeys.filter(Boolean),
-                    })
-                  }
-                />
-              </Label>
-              <SwitchField
-                label={copyFields.recordClose}
-                checked={print.recordClose}
-                onCheckedChange={(checked) =>
-                  setConfig("printTracking", {
-                    ...print,
-                    recordClose: checked,
-                  })
-                }
-              />
-            </div>
-          )}
-          {feature === "networkConnectivity" && (
-            <div className="space-y-3">
-              <Label className="grid gap-2">
-                {copyFields.debounceMs}
-                <Input
-                  type="number"
-                  min={100}
-                  max={5000}
-                  value={
-                    Number.isNaN(network.debounceMs) ? "" : network.debounceMs
-                  }
-                  onChange={(e) =>
-                    setConfig("networkConnectivity", {
-                      ...network,
-                      debounceMs: e.currentTarget.valueAsNumber,
-                    })
-                  }
-                />
-              </Label>
-              <SwitchField
-                label={copyFields.coarseHints}
-                checked={network.coarseHints}
-                onCheckedChange={(checked) =>
-                  setConfig("networkConnectivity", {
-                    ...network,
-                    coarseHints: checked,
-                  })
-                }
-              />
-            </div>
-          )}
         </TrackerPluginCard>
       );
     }

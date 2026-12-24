@@ -21,8 +21,9 @@ export type ObservePlayer = (
   key: string,
 ) => MediaObserver | undefined;
 
-import type { UiAction, UiState } from "@insightflare/sdk-core/anchor-ui";
+import type { FormFailure } from "@insightflare/sdk-core/form-events";
 import type { ShareResult } from "@insightflare/sdk-core/link-events";
+import type { UiAction, UiType } from "@insightflare/sdk-core/page-events";
 export type {
   HookContext,
   HookEventRecord,
@@ -62,7 +63,7 @@ export interface InsightFlareOptions {
 
 export type FormAttemptResult = (
   outcome: "success" | "failure",
-  reason?: "validation" | "network" | "server" | "unknown",
+  reason?: FormFailure,
 ) => boolean;
 
 /** A true track/trackOnce result means local admission, not server acceptance. */
@@ -82,15 +83,15 @@ export interface InsightFlareClient {
   reportNotFound?(path?: string): boolean;
   /** Reports a download that a script starts, by a name you choose. */
   reportFileDownload?(name: string): boolean;
-  /** Records intent from a trusted drop on a marked, opted-in target, never an upload. */
-  reportFileDrop?(target: Element, event: DragEvent): boolean;
-  /** Snapshot the prior state at the user action; complete only on a real state change. */
+  /** Reports files that the visitor dropped on this element. Call it in the
+   * drop event. It does not mean that they were uploaded. */
+  reportFileDrop?(element: Element, event: DragEvent): boolean;
+  /** For a component that does not show its state in attributes. Call it when
+   * the visitor uses the component, and the result once it has changed. */
   beginUiInteraction?(
-    componentKey: string,
-    previous: UiState,
-  ):
-    | ((action: UiAction, next: UiState, optionKey?: string) => boolean)
-    | undefined;
+    name: string,
+    type?: UiType,
+  ): ((action: UiAction) => boolean) | undefined;
   /** Explicit, optional observation at an application-owned tool handler boundary. */
   reportCommerce?(
     action: import("@insightflare/sdk-config/commerce-bridge").CommerceAction,
@@ -105,10 +106,8 @@ export interface InsightFlareClient {
     outcome: "shown" | "accepted" | "dismissed",
   ): boolean;
   reportPwaInstalled?(evidence: object): boolean;
-  reportPrintDialog?(
-    action: "dialog_opened" | "dialog_closed",
-    contentKey?: string,
-  ): boolean;
+  /** Reports what is about to be printed. Call it just before print(). */
+  reportPrintDialog?(name?: string): boolean;
   beginWebMcpCall?(
     toolKey: string,
   ):
@@ -128,13 +127,12 @@ export interface InsightFlareClient {
     state: "unknown" | "granted" | "denied";
     timedOut: boolean;
   };
-  beginFormAttempt?(
-    form: HTMLFormElement,
-    nativeEvent?: Event,
-  ): FormAttemptResult | undefined;
-  beginCopy?(
-    element: Element,
-  ): ((outcome: "intent" | "confirmed") => boolean) | undefined;
+  /** Reports the result of sending a form. A submission by the browser is
+   * already recorded; for any other, call it when the visitor sends the form. */
+  beginFormAttempt?(form: HTMLFormElement): FormAttemptResult | undefined;
+  /** Reports a copy that a script made, for example with a copy button. Pass the
+   * element that shows what was copied. */
+  reportCopy?(element: Element): boolean;
   /** Adds the result count to a search, or reports a search that the page does
    * not show. Call it as soon as the results arrive: a search is held for up to
    * 3 seconds, and false means it was already recorded without the count. */

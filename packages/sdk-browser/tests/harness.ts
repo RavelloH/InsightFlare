@@ -73,17 +73,8 @@ export function defaultConfig(
       features.map((feature) => [feature, plugins[feature].config]),
     ),
     ...(features.includes("htmlMedia") ? { htmlMedia: media } : {}),
-    ...(features.includes("fileSelection")
-      ? { fileSelection: { rules: [{ key: "attachment" }] } }
-      : {}),
     ...(features.includes("notFound")
       ? { notFound: { paths: ["/missing"] } }
-      : {}),
-    ...(features.includes("printTracking")
-      ? { printTracking: { contentKeys: [], recordClose: true } }
-      : {}),
-    ...(features.includes("networkConnectivity")
-      ? { networkConnectivity: { coarseHints: false, debounceMs: 1000 } }
       : {}),
     ...(features.includes("queue")
       ? { queue: { batch: 10, waitMs: 1000, retries: 2, max: 50 } }

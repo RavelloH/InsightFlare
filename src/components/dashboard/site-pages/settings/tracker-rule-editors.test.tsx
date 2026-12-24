@@ -148,51 +148,6 @@ const buttons = (feature: string, label: string) =>
       item.textContent === label || item.getAttribute("aria-label") === label,
   );
 
-describe("component interactions", () => {
-  it("requires option names once selecting an option is tracked", async () => {
-    await open({
-      uiInteraction: {
-        components: [
-          {
-            key: "faq",
-            type: "accordion",
-            actions: ["expand"],
-            options: [],
-            maxPerMinute: 20,
-          },
-        ],
-      },
-    });
-    const feature = "uiInteraction";
-    await choose(card(feature).querySelector("select")!, "tab");
-    await click(control(feature, fields.actionNames.select));
-    await click(control(feature, fields.actionNames.expand));
-    expect(alertText(feature)).toBe(fields.invalid);
-    const options = control(feature, fields.options);
-    await type(options, "monthly, yearly,");
-    expect(options.value).toBe("monthly, yearly,");
-    await type(control(feature, fields.componentName), "billing");
-    await type(control(feature, "Max records per minute (1–60)"), "5");
-    expect(alertText(feature)).toBeUndefined();
-    expect(current.uiInteraction).toEqual({
-      components: [
-        {
-          key: "billing",
-          type: "tab",
-          actions: ["select"],
-          options: ["monthly", "yearly"],
-          maxPerMinute: 5,
-        },
-      ],
-    });
-    await click(buttons(feature, fields.addComponent)[0]!);
-    expect(alertText(feature)).toBe(fields.invalid);
-    await click(buttons(feature, fields.remove)[0]!);
-    await click(buttons(feature, fields.remove)[0]!);
-    expect(alertText(feature)).toBe(fields.empty);
-  });
-});
-
 describe("event rules", () => {
   it("builds a data layer event with each kind of property", async () => {
     await open({
@@ -358,97 +313,9 @@ describe("shopping actions", () => {
   });
 });
 
-describe("lists of forms, fields and elements", () => {
+describe("plugins that need no setup", () => {
   const toggle = (feature: string) =>
     click(card(feature).querySelector(`#tracker-plugin-${feature}`)!);
-  const selects = (feature: string) =>
-    Array.from(card(feature).querySelectorAll("select"));
-
-  it("starts empty, says so, and adds forms with an optional type", async () => {
-    await open({});
-    const feature = "formInteraction";
-    await toggle(feature);
-    expect(card(feature).textContent).toContain(fields.notCollecting);
-    expect(savable()).toBe(true);
-    await click(buttons(feature, fields.addForm)[0]!);
-    expect(alertText(feature)).toBe(fields.invalidLower);
-    await type(control(feature, fields.formName), "signup");
-    await choose(selects(feature)[0]!, "signup");
-    await type(control(feature, fields.elementSelector), "form > a");
-    expect(alertText(feature)).toBe(fields.invalidClassOrId);
-    await type(control(feature, fields.elementSelector), "#signup");
-    expect(alertText(feature)).toBeUndefined();
-    expect(current.formInteraction).toEqual({
-      rules: [{ key: "signup", type: "signup", selector: "#signup" }],
-    });
-    await type(control(feature, fields.elementSelector), "");
-    await choose(selects(feature)[0]!, "none");
-    expect(current.formInteraction).toEqual({ rules: [{ key: "signup" }] });
-    const triggers = copy.bindingTriggerOptions;
-    await click(control(feature, triggers.input));
-    await click(control(feature, triggers.change));
-    expect(alertText(feature)).toBe(fields.emptyTriggers);
-    expect(savable()).toBe(false);
-    await click(control(feature, triggers.focus));
-    expect(alertText(feature)).toBeUndefined();
-  });
-
-  it("offers copy types for copy areas", async () => {
-    await open({ clipboard: { rules: [{ key: "snippet", type: "code" }] } });
-    expect(selects("clipboard")[0]!.value).toBe("code");
-    await click(buttons("clipboard", fields.addArea)[0]!);
-    await type(control("clipboard", fields.areaName, 1), "snippet");
-    expect(alertText("clipboard")).toBe(fields.invalidLower);
-    await type(control("clipboard", fields.areaName, 1), "coupon");
-    expect(alertText("clipboard")).toBeUndefined();
-  });
-
-  it("adds form fields and carries the form name over", async () => {
-    await open({
-      formField: {
-        rules: [{ formKey: "contact", key: "topic", type: "select" }],
-      },
-    });
-    const feature = "formField";
-    await click(buttons(feature, fields.addFormField)[0]!);
-    expect(control(feature, fields.formName, 1).value).toBe("contact");
-    await type(control(feature, fields.fieldName, 1), "details");
-    await choose(selects(feature)[1]!, "textarea");
-    await click(control(feature, fields.recordValid, 1));
-    await click(control(feature, fields.recordValid, 0));
-    await click(control(feature, fields.recordValid, 0));
-    await type(control(feature, fields.formName, 0), "Contact");
-    expect(alertText(feature)).toBe(fields.invalidLower);
-    await type(control(feature, fields.formName, 0), "contact");
-    expect(alertText(feature)).toBeUndefined();
-    expect(current.formField).toEqual({
-      rules: [
-        { formKey: "contact", key: "topic", type: "select" },
-        { formKey: "contact", key: "details", type: "textarea", valid: true },
-      ],
-    });
-  });
-
-  it("describes upload fields with switches", async () => {
-    await open({ fileSelection: { rules: [] } });
-    const feature = "fileSelection";
-    await click(buttons(feature, fields.addUpload)[0]!);
-    expect(alertText(feature)).toBe(fields.invalidLower);
-    await type(control(feature, fields.uploadName), "attachment");
-    await type(control(feature, fields.linkedForm), "contact");
-    await click(control(feature, fields.drop));
-    await click(control(feature, fields.sizeBucket));
-    expect(current.fileSelection).toEqual({
-      rules: [
-        { key: "attachment", formKey: "contact", drop: true, sizeBucket: true },
-      ],
-    });
-    await click(control(feature, fields.drop));
-    await type(control(feature, fields.linkedForm), "");
-    expect(current.fileSelection).toEqual({
-      rules: [{ key: "attachment", sizeBucket: true }],
-    });
-  });
 
   it("only accepts simple selectors and whole numbers in range", async () => {
     await open({
@@ -494,6 +361,24 @@ describe("lists of forms, fields and elements", () => {
       extensions: ["pdf", "zip"],
       excludePaths: [],
     });
+  });
+
+  it("says which form fields and interruptions to leave out", async () => {
+    await open({});
+    const labels = copy.pluginFields;
+    for (const feature of ["formField", "networkConnectivity"] as const) {
+      await toggle(feature);
+      expect(alertText(feature)).toBeUndefined();
+    }
+    await type(control("formField", labels.excludeFields), "topic, a b");
+    await type(control("networkConnectivity", labels.minOfflineMs), "-1");
+    for (const feature of ["formField", "networkConnectivity"])
+      expect(alertText(feature)).toBe(labels.invalid);
+    await type(control("formField", labels.excludeFields), "topic, items[]");
+    await type(control("networkConnectivity", labels.minOfflineMs), "0");
+    expect(savable()).toBe(true);
+    expect(current.formField).toEqual({ excludeFields: ["topic", "items[]"] });
+    expect(current.networkConnectivity).toEqual({ minOfflineMs: 0 });
   });
 
   it("collects searches without setup and adjusts what is recorded", async () => {
@@ -586,19 +471,17 @@ describe("plugin switches", () => {
   });
 
   it("uses the shared switch for every on/off option", async () => {
-    await open({
-      formInteraction: { rules: [{ key: "signup", type: "signup" }] },
-    });
+    await open({ formInteraction: true });
     expect(
       container.querySelector('input[type="checkbox"]:not([aria-hidden])'),
     ).toBeNull();
     for (const feature of [
       "uiInteraction",
+      "clipboard",
       "customDom",
       "dataLayer",
       "commerce",
-      "printTracking",
-      "networkConnectivity",
+      "fileSelection",
     ])
       if (!card(feature).querySelector('[data-state="checked"]'))
         await click(card(feature).querySelector(`#tracker-plugin-${feature}`)!);
@@ -609,14 +492,8 @@ describe("plugin switches", () => {
       "commerce",
     ])
       expect(alertText(feature)).toBeUndefined();
-    const form = copy.bindingTriggerOptions;
-    await click(control("formInteraction", form.focus));
-    await click(control("formInteraction", form.input));
-    expect(current.formInteraction).toMatchObject({
-      startOn: ["change", "focus"],
-    });
     const before = JSON.stringify(current);
-    for (const feature of ["printTracking", "networkConnectivity"]) {
+    for (const feature of ["uiInteraction", "clipboard", "fileSelection"]) {
       const option =
         card(feature).querySelectorAll<HTMLElement>('[role="switch"]')[1]!;
       const state = option.getAttribute("aria-checked");

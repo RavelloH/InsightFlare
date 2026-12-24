@@ -30,6 +30,20 @@ export interface NotFoundConfig {
   paths: string[];
 }
 
+/** For plugins that only ask whether to record text. */
+export interface TextConfig {
+  recordText: boolean;
+}
+
+export interface NetworkConfig {
+  /** Shorter interruptions are not worth a record. */
+  minOfflineMs: number;
+}
+
+export const DEFAULT_TEXT: TextConfig = { recordText: true };
+
+export const DEFAULT_NETWORK: NetworkConfig = { minOfflineMs: 1000 };
+
 export const DEFAULT_ELEMENT_CLICK: ElementClickConfig = {
   selectors: [],
   recordText: true,
@@ -66,3 +80,6 @@ export const isEngagementConfig = (value: unknown) =>
 
 export const isNotFoundConfig = (value: unknown) =>
   configured(value, { paths: list(path) });
+
+export const isNetworkConfig = (value: unknown) =>
+  configured(value, { minOfflineMs: integer(0, 600000) });

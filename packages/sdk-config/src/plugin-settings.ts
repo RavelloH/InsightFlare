@@ -4,13 +4,15 @@
 // its settings. Stored values are brought up to date when they are read and
 // written back in full with the next save. None of this reaches the browser:
 // it only ever receives the outcome of activePlugins().
-import { validUi } from "./anchor-ui";
 import { validCommerce } from "./commerce-bridge";
 import { validCustomDom } from "./custom-dom";
 import { validDataLayer } from "./data-layer";
-import { isFileSelectionSetting } from "./file-selection";
-import type { FormCopyFeature } from "./form-copy-settings";
-import { validFormCopyConfig } from "./form-copy-settings";
+import {
+  DEFAULT_FILE_SELECTION,
+  DEFAULT_FORM_FIELD,
+  isFileSelectionConfig,
+  isFormFieldConfig,
+} from "./form-plugins";
 import {
   DEFAULT_ANCHOR,
   DEFAULT_CONTACT_LINKS,
@@ -30,20 +32,17 @@ import {
   DEFAULT_ELEMENT_CLICK,
   DEFAULT_ELEMENT_IMPRESSION,
   DEFAULT_ENGAGEMENT,
+  DEFAULT_NETWORK,
   DEFAULT_NOT_FOUND,
+  DEFAULT_TEXT,
   isElementClickConfig,
   isElementImpressionConfig,
   isEngagementConfig,
+  isNetworkConfig,
   isNotFoundConfig,
 } from "./page-plugins";
 import type { TrackerFeature } from "./plugins";
 import { TRACKER_FEATURES } from "./plugins";
-import {
-  DEFAULT_NETWORK,
-  DEFAULT_PRINT,
-  validNetworkConfig,
-  validPrintConfig,
-} from "./print-network";
 import type { TrackerFeatureSettings } from "./settings";
 import { DEFAULT_CMP, DEFAULT_DEFERRED, DEFAULT_QUEUE } from "./settings";
 import { DEFAULT_SITE_SEARCH, isSiteSearchConfig } from "./site-search";
@@ -91,6 +90,9 @@ const automatic = <Config>(
   valid: (value: unknown) => boolean,
 ) => ({ version: 2, config, valid, migrations: [startOver] });
 
+/** The same for one that is only a switch now. */
+const switchOnly = { version: 2, migrations: [startOver] };
+
 const isRecord = (value: unknown): value is RecordValue =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
@@ -137,12 +139,6 @@ function validQueue(value: unknown) {
     integer(queue.max, queue.batch as number, 1000)
   );
 }
-
-const forms = (feature: FormCopyFeature) => ({
-  version: 1,
-  config: { rules: [] },
-  valid: (value: unknown) => validFormCopyConfig(value, feature),
-});
 
 const media = (
   mediaTypes: HtmlMediaConfig["mediaTypes"],
@@ -245,11 +241,7 @@ const DEFINITIONS: {
     },
     valid: (value) => validDataLayer(value),
   },
-  fileSelection: {
-    version: 1,
-    config: { rules: [] },
-    valid: isFileSelectionSetting,
-  },
+  fileSelection: automatic(DEFAULT_FILE_SELECTION, isFileSelectionConfig),
   webMcp: {
     version: 1,
     config: {
@@ -261,41 +253,19 @@ const DEFINITIONS: {
     valid: isWebMcpConfig,
   },
   pwa: { version: 1 },
-  printTracking: {
-    version: 1,
-    config: DEFAULT_PRINT,
-    valid: validPrintConfig,
-  },
-  networkConnectivity: {
-    version: 1,
-    config: DEFAULT_NETWORK,
-    valid: validNetworkConfig,
-  },
+  printTracking: switchOnly,
+  networkConnectivity: automatic(DEFAULT_NETWORK, isNetworkConfig),
   anchorNavigation: automatic(DEFAULT_ANCHOR, isTextConfig),
-  uiInteraction: {
-    version: 1,
-    config: {
-      components: [
-        {
-          key: "faq",
-          type: "accordion",
-          actions: ["expand", "collapse"],
-          options: [],
-          maxPerMinute: 20,
-        },
-      ],
-    },
-    valid: validUi,
-  },
+  uiInteraction: automatic(DEFAULT_TEXT, isTextConfig),
   engagement: automatic(DEFAULT_ENGAGEMENT, isEngagementConfig),
   elementClick: automatic(DEFAULT_ELEMENT_CLICK, isElementClickConfig),
   elementImpression: automatic(
     DEFAULT_ELEMENT_IMPRESSION,
     isElementImpressionConfig,
   ),
-  formInteraction: forms("formInteraction"),
-  clipboard: forms("clipboard"),
-  formField: forms("formField"),
+  formInteraction: switchOnly,
+  clipboard: automatic(DEFAULT_TEXT, isTextConfig),
+  formField: automatic(DEFAULT_FORM_FIELD, isFormFieldConfig),
   htmlMedia: media(["audio", "video"], isHtmlMediaConfig),
   siteSearch: automatic(DEFAULT_SITE_SEARCH, isSiteSearchConfig),
   cmp: { version: 1, config: DEFAULT_CMP, valid: validCmp },
