@@ -150,6 +150,75 @@ describe("D1 overview reader", () => {
     expect(queryTrendAggregate).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["at once without a filter", null, 2],
+    [
+      "one after the other with a filter",
+      { kind: "group", operator: "and", children: [] },
+      1,
+    ],
+  ])("reads both periods %s", async (_label, root, started) => {
+    const answers: (() => void)[] = [];
+    vi.mocked(queryOverviewAggregate).mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          answers.push(() =>
+            resolve({
+              value: {
+                views: 4,
+                sessions: 2,
+                visitors: 3,
+                bounces: 1,
+                totalDuration: 80,
+                durationViews: 2,
+              },
+              diagnosticSource: "rollup",
+              approximateVisitors: false,
+              // Only hourly totals answer both questions in one read.
+              ...(root ? {} : { detailRows: [] }),
+            } as never),
+          ),
+        ),
+    );
+    vi.mocked(queryTrendAggregate).mockResolvedValue({
+      value: [],
+      diagnosticSource: "raw",
+    } as never);
+    const result = overviewProvider(
+      createOverviewReader(env, "site-1"),
+    ).execute({
+      context: siteQueryContext("site-1", "private-dashboard"),
+      time: toQueryTime(window),
+      previousTime: toQueryTime({
+        ...window,
+        startMs: 0,
+        endExclusiveMs: 100,
+      }),
+      filters: { version: 1, root } as never,
+      detailInterval: "hour",
+    });
+    await vi.waitFor(() => expect(answers.length).toBeGreaterThan(0));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(answers).toHaveLength(started);
+    answers[0]!();
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]!();
+    await expect(result).resolves.toMatchObject({
+      value: {
+        current: { views: 4 },
+        previous: { views: 4 },
+        detail: { interval: "hour", points: [] },
+      },
+    });
+    expect(
+      vi.mocked(queryOverviewAggregate).mock.calls.map((call) => call[5]),
+    ).toEqual([
+      { viewsBaselineTailFromMs: undefined, detailInterval: "hour" },
+      undefined,
+    ]);
+    expect(queryTrendAggregate).toHaveBeenCalledTimes(root ? 1 : 0);
+  });
+
   it("delegates latest activity through the same pure provider boundary", async () => {
     vi.mocked(queryLatestSiteActivity).mockResolvedValue(175);
     await expect(
