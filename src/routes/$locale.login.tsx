@@ -49,9 +49,14 @@ function Page() {
             </Link>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <CardTitle className="inline-flex items-center gap-2 text-xl">
-              <RiLoginBoxLine className="size-5" />
-              {t.login.title}
+            <CardTitle
+              asChild
+              className="inline-flex items-center gap-2 text-xl"
+            >
+              <h1>
+                <RiLoginBoxLine aria-hidden="true" className="size-5" />
+                {t.login.title}
+              </h1>
             </CardTitle>
             <AuthPageActions
               locale={locale}
