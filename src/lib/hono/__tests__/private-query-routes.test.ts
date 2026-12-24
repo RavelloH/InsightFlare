@@ -365,6 +365,55 @@ describe("Hono private query routes", () => {
     expect(executePrivateQuery).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["browser-trend", "client-cross-breakdown", "overview-client-browser"],
+    ["attribution-report", "attribution-paths", "browser-radar"],
+  ])(
+    "accepts up to six reports that merge with %s",
+    async (path, partner, stranger) => {
+      const post = (paths: string[]) =>
+        createApp().fetch(
+          request("/api/private/query-batch?siteId=site-1", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              items: paths.map((item, index) => ({
+                path: item,
+                query:
+                  "siteId=site-1&from=100&to=200&interval=hour&dimension=d" +
+                  index,
+              })),
+            }),
+          }),
+          env as never,
+          ctx,
+        );
+      const six = Array.from({ length: 6 }, (_, index) =>
+        index % 2 ? partner : path,
+      );
+      // A trend by the hour is larger than a card.
+      const trend = "x".repeat(900 * 1024);
+      for (const _ of six)
+        vi.mocked(executePrivateQuery).mockResolvedValueOnce(
+          Response.json({ data: trend }),
+        );
+      const response = await post(six);
+      expect(response.status).toBe(200);
+      const { items } = (await response.json()) as {
+        items: { status: number }[];
+      };
+      expect(items.map((item) => item.status)).toEqual(six.map(() => 200));
+      vi.mocked(executePrivateQuery).mockClear();
+      for (const paths of [
+        [...six, path],
+        [path, stranger],
+        ["overview-page-path", path],
+      ])
+        expect((await post(paths)).status).toBe(400);
+      expect(executePrivateQuery).not.toHaveBeenCalled();
+    },
+  );
+
   it("denies the entire private batch before any cache access when the parent site is not readable", async () => {
     vi.mocked(resolvePrivateSiteForSession).mockResolvedValueOnce(
       new Response("denied", { status: 404 }),
