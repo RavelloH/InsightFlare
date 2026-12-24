@@ -260,6 +260,38 @@ async function requireCanManageRuleScope(
   }
   return true;
 }
+async function canManageSourceRule(
+  env: Env,
+  actor: Actor,
+  rule: { teamId: string; siteId: string | null },
+): Promise<{ allowed: boolean; mismatchedSite: boolean }> {
+  if (!rule.teamId) return { allowed: false, mismatchedSite: false };
+  if (!(await canManageTeam(env, actor, rule.teamId))) {
+    return { allowed: false, mismatchedSite: false };
+  }
+  if (!rule.siteId) {
+    return { allowed: true, mismatchedSite: false };
+  }
+  const ownerTeamId = await siteTeam(env, rule.siteId);
+  if (ownerTeamId !== rule.teamId) {
+    return { allowed: false, mismatchedSite: true };
+  }
+  const allowed = await canManageSite(env, actor, rule.siteId);
+  return { allowed, mismatchedSite: false };
+}
+function isDisableOnlyRuleUpdate(input: UpdateNotificationRuleInput): boolean {
+  return (
+    input.enabled === false &&
+    input.teamId === undefined &&
+    !Object.prototype.hasOwnProperty.call(input, "siteId") &&
+    input.name === undefined &&
+    input.description === undefined &&
+    input.type === undefined &&
+    input.schedule === undefined &&
+    input.condition === undefined &&
+    input.recipient === undefined
+  );
+}
 async function areUsersInTeam(
   env: Env,
   teamId: string,
@@ -412,20 +444,24 @@ export async function updateNotificationRule(
 ): Promise<NotificationRule> {
   const current = await getNotificationRule(env, input.ruleId);
   if (!current) throw new Error("Not Found");
-  if (
-    !(await requireCanManageRuleScope(env, actor, {
-      teamId: current.teamId,
-      siteId: current.siteId,
-    }))
-  ) {
-    throw new Error("Forbidden");
-  }
+  const sourceAccess = await canManageSourceRule(env, actor, current);
   const teamId = input.teamId ?? current.teamId;
   const siteId = Object.prototype.hasOwnProperty.call(input, "siteId")
     ? (input.siteId ?? null)
     : current.siteId;
+  const scopeChanged = teamId !== current.teamId || siteId !== current.siteId;
+  const disableOnlyMismatched =
+    sourceAccess.mismatchedSite && isDisableOnlyRuleUpdate(input);
+  const repairMismatched =
+    sourceAccess.mismatchedSite &&
+    scopeChanged &&
+    (await requireCanManageRuleScope(env, actor, { teamId, siteId }));
+  if (!sourceAccess.allowed && !disableOnlyMismatched && !repairMismatched) {
+    throw new Error("Forbidden");
+  }
   if (
-    (teamId !== current.teamId || siteId !== current.siteId) &&
+    sourceAccess.allowed &&
+    scopeChanged &&
     !(await requireCanManageRuleScope(env, actor, { teamId, siteId }))
   ) {
     throw new Error("Forbidden");
@@ -450,9 +486,12 @@ export async function updateNotificationRule(
       ? normalizeNotificationRecipientConfig(input.recipient)
       : current.recipient;
   if (
+    !disableOnlyMismatched &&
     recipient.mode === "users" &&
     recipient.userIds.length > 0 &&
-    (input.recipient !== undefined || teamId !== current.teamId) &&
+    (input.recipient !== undefined ||
+      teamId !== current.teamId ||
+      sourceAccess.mismatchedSite) &&
     !(await areUsersInTeam(env, teamId, recipient.userIds))
   ) {
     throw new Error("Forbidden");
@@ -503,12 +542,8 @@ export async function deleteNotificationRule(
 ): Promise<boolean> {
   const rule = await getNotificationRule(env, ruleId);
   if (!rule) return false;
-  if (
-    !(await requireCanManageRuleScope(env, actor, {
-      teamId: rule.teamId,
-      siteId: rule.siteId,
-    }))
-  ) {
+  const sourceAccess = await canManageSourceRule(env, actor, rule);
+  if (!sourceAccess.allowed && !sourceAccess.mismatchedSite) {
     throw new Error("Forbidden");
   }
   await notificationRuleDatabase(env).run(

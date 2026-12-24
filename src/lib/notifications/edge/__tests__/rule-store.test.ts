@@ -3,10 +3,15 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
-import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import {
+  createSqliteD1Database,
+  type SqliteD1Trace,
+} from "@/lib/db/__tests__/sqlite-d1";
 import { createSessionToken } from "@/lib/edge/auth/session-auth";
+import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
 import type { Env } from "@/lib/edge/types";
 import { apiApp } from "@/lib/hono/app";
+import { runNotificationTick } from "@/lib/notifications/edge/notification-task";
 import type { NotificationRule } from "@/lib/notifications/edge/rule-store";
 import {
   advanceNotificationRuleSchedule,
@@ -978,8 +983,9 @@ describe("notification rule scope, site ownership, and recipient authorization",
         now,
       );
 
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
     const env = {
-      DB: createSqliteD1Database(database),
+      DB: createSqliteD1Database(database, trace),
       MAIN_SECRET: "test-main-secret-at-least-32-chars-long",
     } as unknown as Env;
     const ctx = {
@@ -994,6 +1000,20 @@ describe("notification rule scope, site ownership, and recipient authorization",
       systemRole: "user",
       passwordHash: null,
     });
+    const memberToken = await createSessionToken(env, {
+      id: "member-other",
+      name: "Other Member",
+      username: "member-other",
+      systemRole: "user",
+      passwordHash: null,
+    });
+    const victimToken = await createSessionToken(env, {
+      id: "user-victim",
+      name: "Victim Owner",
+      username: "victim",
+      systemRole: "user",
+      passwordHash: null,
+    });
     const adminToken = await createSessionToken(env, {
       id: "user-admin",
       name: "System Admin",
@@ -1002,7 +1022,17 @@ describe("notification rule scope, site ownership, and recipient authorization",
       passwordHash: null,
     });
 
-    return { database, env, ctx, otherToken, adminToken };
+    return {
+      database,
+      env,
+      ctx,
+      trace,
+      now,
+      otherToken,
+      memberToken,
+      victimToken,
+      adminToken,
+    };
   }
 
   it("blocks cross-team rule takeover via PATCH and preserves source rule ownership", async () => {
@@ -1348,5 +1378,426 @@ describe("notification rule scope, site ownership, and recipient authorization",
     expect(validBody.ok).toBe(true);
     expect(validBody.data.message?.userId).toBe("member-other");
     expect(validBody.data.message?.siteId).toBe("site-other");
+  });
+
+  it("enforces team/site ownership in scheduled notification execution before loading site data or delivering messages", async () => {
+    const { database, env, trace, now } = await createAuthFixture();
+
+    const insertRule = database.prepare(
+      `INSERT INTO notification_rules (
+         id, team_id, site_id, name, description, type, enabled,
+         schedule_json, condition_json, recipient_json, state_json,
+         next_run_at, cooldown_until, created_by_user_id, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+
+    // Previously saved due rule whose site belongs to team-victim instead of team-other.
+    insertRule.run(
+      "rule-due-mismatched",
+      "team-other",
+      "site-victim",
+      "Legacy mismatched health rule",
+      "",
+      "health",
+      1,
+      JSON.stringify({ kind: "interval", everyMinutes: 60 }),
+      JSON.stringify({ check: "no_data", hours: 1 }),
+      JSON.stringify({ mode: "users", userIds: ["member-other"] }),
+      "{}",
+      now - 60,
+      null,
+      "user-other",
+      now - 3600,
+      now - 3600,
+    );
+
+    // Valid due site-scoped rule owned by team-other.
+    insertRule.run(
+      "rule-due-valid",
+      "team-other",
+      "site-other",
+      "Valid health rule",
+      "",
+      "health",
+      1,
+      JSON.stringify({ kind: "interval", everyMinutes: 60 }),
+      JSON.stringify({ check: "no_data", hours: 1 }),
+      JSON.stringify({ mode: "users", userIds: ["member-other"] }),
+      "{}",
+      now - 30,
+      null,
+      "user-other",
+      now - 3600,
+      now - 3600,
+    );
+
+    const logEntries: Array<{
+      level: string;
+      event: string;
+      data?: Record<string, unknown>;
+    }> = [];
+    const taskContext: ScheduledTaskContext = {
+      env,
+      runId: "run-scheduled-ownership",
+      invocationId: "inv-scheduled-ownership",
+      scheduledTime: now * 1000,
+      startedAt: Date.now(),
+      externalFetch: vi.fn() as unknown as typeof fetch,
+      logger: {
+        debug: (event, _msg, data) => {
+          logEntries.push({ level: "debug", event, data });
+          return Promise.resolve();
+        },
+        info: (event, _msg, data) => {
+          logEntries.push({ level: "info", event, data });
+          return Promise.resolve();
+        },
+        warn: (event, _msg, data) => {
+          logEntries.push({ level: "warn", event, data });
+          return Promise.resolve();
+        },
+        error: (event, _msg, data) => {
+          logEntries.push({ level: "error", event, data });
+          return Promise.resolve();
+        },
+      },
+    };
+
+    trace.preparedSql.length = 0;
+    trace.bindings.length = 0;
+
+    const outcome = await runNotificationTick(taskContext);
+
+    expect(outcome.status).toBe("success");
+    expect(outcome.summary).toMatchObject({
+      rulesScanned: 2,
+      rulesChecked: 2,
+      rulesSkipped: 1,
+      rulesTriggered: 1,
+      messagesCreated: 1,
+    });
+
+    // Mismatched rule was skipped with site_team_mismatch and never queried visits/analytics for site-victim.
+    expect(logEntries).toContainEqual(
+      expect.objectContaining({
+        event: "notification_rule_skipped",
+        data: expect.objectContaining({
+          ruleId: "rule-due-mismatched",
+          reason: "site_team_mismatch",
+        }),
+      }),
+    );
+    const victimVisitQueries = trace.preparedSql.filter(
+      (sql, index) =>
+        sql.includes('"visits"') &&
+        trace.bindings[index]?.includes("site-victim"),
+    );
+    expect(victimVisitQueries).toEqual([]);
+
+    // Only the valid site-scoped rule delivered a message.
+    const messages = database
+      .prepare(
+        "SELECT rule_id, team_id, site_id, user_id FROM notification_messages",
+      )
+      .all() as Array<{
+      rule_id: string;
+      team_id: string;
+      site_id: string | null;
+      user_id: string;
+    }>;
+    expect(messages).toEqual([
+      {
+        rule_id: "rule-due-valid",
+        team_id: "team-other",
+        site_id: "site-other",
+        user_id: "member-other",
+      },
+    ]);
+
+    // Mismatched rule's schedule was still advanced so it does not spin on subsequent ticks.
+    const mismatchedRow = database
+      .prepare("SELECT next_run_at FROM notification_rules WHERE id = ?")
+      .get("rule-due-mismatched") as { next_run_at: number };
+    expect(mismatchedRow.next_run_at).toBeGreaterThan(now);
+  });
+
+  it("allows authorized disable, repair, or deletion of previously saved mismatched rules without granting site data access", async () => {
+    const {
+      database,
+      env,
+      ctx,
+      now,
+      otherToken,
+      memberToken,
+      victimToken,
+      adminToken,
+    } = await createAuthFixture();
+
+    const insertRule = database.prepare(
+      `INSERT INTO notification_rules (
+         id, team_id, site_id, name, description, type, enabled,
+         schedule_json, condition_json, recipient_json, state_json,
+         next_run_at, cooldown_until, created_by_user_id, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+
+    insertRule.run(
+      "rule-legacy-mismatch",
+      "team-other",
+      "site-victim",
+      "Legacy cross-team rule",
+      "",
+      "health",
+      1,
+      JSON.stringify({ kind: "interval", everyMinutes: 60 }),
+      JSON.stringify({ check: "no_data", hours: 1 }),
+      JSON.stringify({ mode: "users", userIds: ["member-other"] }),
+      "{}",
+      now + 3600,
+      null,
+      "user-other",
+      now,
+      now,
+    );
+    insertRule.run(
+      "rule-legacy-delete",
+      "team-other",
+      "site-victim",
+      "Legacy cross-team rule to delete",
+      "",
+      "threshold",
+      1,
+      JSON.stringify({ kind: "interval", everyMinutes: 60 }),
+      JSON.stringify({ metric: "visitors", operator: ">", value: 10 }),
+      JSON.stringify({ mode: "creator" }),
+      "{}",
+      now + 3600,
+      null,
+      "user-other",
+      now,
+      now,
+    );
+    insertRule.run(
+      "rule-legacy-moved-site",
+      "team-other",
+      "site-second",
+      "Legacy moved-site rule",
+      "",
+      "threshold",
+      1,
+      JSON.stringify({ kind: "interval", everyMinutes: 60 }),
+      JSON.stringify({ metric: "visitors", operator: ">", value: 10 }),
+      JSON.stringify({ mode: "creator" }),
+      "{}",
+      now + 3600,
+      null,
+      "user-other",
+      now,
+      now,
+    );
+
+    // Preview and manual run remain blocked even for team managers and system admins.
+    for (const token of [otherToken, adminToken]) {
+      const previewRes = await apiApp.fetch(
+        new Request(
+          "https://app.test/api/private/admin/notification-rules/preview",
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              cookie: `if_session=${token}`,
+            },
+            body: JSON.stringify({ ruleId: "rule-legacy-mismatch" }),
+          },
+        ),
+        env,
+        ctx,
+      );
+      const runRes = await apiApp.fetch(
+        new Request(
+          "https://app.test/api/private/admin/notification-rules/run",
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              cookie: `if_session=${token}`,
+            },
+            body: JSON.stringify({ ruleId: "rule-legacy-mismatch" }),
+          },
+        ),
+        env,
+        ctx,
+      );
+      expect(previewRes.status).toBe(403);
+      expect(runRes.status).toBe(403);
+    }
+
+    // Unauthorized actors (regular team member and victim site owner) cannot disable or delete team-other's rule.
+    for (const token of [memberToken, victimToken]) {
+      const disableRes = await apiApp.fetch(
+        new Request("https://app.test/api/private/admin/notification-rules", {
+          method: "PATCH",
+          headers: {
+            "content-type": "application/json",
+            cookie: `if_session=${token}`,
+          },
+          body: JSON.stringify({
+            ruleId: "rule-legacy-mismatch",
+            enabled: false,
+          }),
+        }),
+        env,
+        ctx,
+      );
+      const deleteRes = await apiApp.fetch(
+        new Request(
+          "https://app.test/api/private/admin/notification-rules?id=rule-legacy-delete",
+          {
+            method: "DELETE",
+            headers: { cookie: `if_session=${token}` },
+          },
+        ),
+        env,
+        ctx,
+      );
+      expect(disableRes.status).toBe(403);
+      expect(deleteRes.status).toBe(403);
+    }
+
+    // In-place non-disable edits on a mismatched rule remain forbidden.
+    const renameMismatched = await apiApp.fetch(
+      new Request("https://app.test/api/private/admin/notification-rules", {
+        method: "PATCH",
+        headers: {
+          "content-type": "application/json",
+          cookie: `if_session=${otherToken}`,
+        },
+        body: JSON.stringify({
+          ruleId: "rule-legacy-mismatch",
+          name: "Renamed while still mismatched",
+        }),
+      }),
+      env,
+      ctx,
+    );
+    expect(renameMismatched.status).toBe(403);
+
+    // Authorized team manager can disable the mismatched rule via PATCH { enabled: false }.
+    const disableMismatched = await apiApp.fetch(
+      new Request("https://app.test/api/private/admin/notification-rules", {
+        method: "PATCH",
+        headers: {
+          "content-type": "application/json",
+          cookie: `if_session=${otherToken}`,
+        },
+        body: JSON.stringify({
+          ruleId: "rule-legacy-mismatch",
+          enabled: false,
+        }),
+      }),
+      env,
+      ctx,
+    );
+    expect(disableMismatched.status).toBe(200);
+    const disabledBody = (await disableMismatched.json()) as {
+      data: NotificationRule;
+    };
+    expect(disabledBody.data.enabled).toBe(false);
+    expect(disabledBody.data.siteId).toBe("site-victim");
+
+    // Re-enabling without fixing siteId remains forbidden.
+    const reenableMismatched = await apiApp.fetch(
+      new Request("https://app.test/api/private/admin/notification-rules", {
+        method: "PATCH",
+        headers: {
+          "content-type": "application/json",
+          cookie: `if_session=${otherToken}`,
+        },
+        body: JSON.stringify({
+          ruleId: "rule-legacy-mismatch",
+          enabled: true,
+        }),
+      }),
+      env,
+      ctx,
+    );
+    expect(reenableMismatched.status).toBe(403);
+
+    // Authorized team manager can repair the mismatched rule by re-scoping to null or an own-team site.
+    const repairToTeamScoped = await apiApp.fetch(
+      new Request("https://app.test/api/private/admin/notification-rules", {
+        method: "PATCH",
+        headers: {
+          "content-type": "application/json",
+          cookie: `if_session=${otherToken}`,
+        },
+        body: JSON.stringify({
+          ruleId: "rule-legacy-mismatch",
+          siteId: null,
+          type: "test",
+          enabled: true,
+        }),
+      }),
+      env,
+      ctx,
+    );
+    expect(repairToTeamScoped.status).toBe(200);
+    const repairedBody = (await repairToTeamScoped.json()) as {
+      data: NotificationRule;
+    };
+    expect(repairedBody.data.teamId).toBe("team-other");
+    expect(repairedBody.data.siteId).toBeNull();
+    expect(repairedBody.data.enabled).toBe(true);
+
+    // Valid team-scoped rule (siteId: null) continues to preview normally.
+    const teamScopedPreview = await apiApp.fetch(
+      new Request(
+        "https://app.test/api/private/admin/notification-rules/preview",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            cookie: `if_session=${otherToken}`,
+          },
+          body: JSON.stringify({ ruleId: "rule-legacy-mismatch" }),
+        },
+      ),
+      env,
+      ctx,
+    );
+    expect(teamScopedPreview.status).toBe(200);
+
+    // Authorized team manager can delete previously saved mismatched rules.
+    for (const ruleId of ["rule-legacy-delete", "rule-legacy-moved-site"]) {
+      const deleteRes = await apiApp.fetch(
+        new Request(
+          `https://app.test/api/private/admin/notification-rules?id=${ruleId}`,
+          {
+            method: "DELETE",
+            headers: { cookie: `if_session=${otherToken}` },
+          },
+        ),
+        env,
+        ctx,
+      );
+      expect(deleteRes.status).toBe(200);
+      const deleteBody = (await deleteRes.json()) as {
+        data: { id: string; removed: boolean };
+      };
+      expect(deleteBody.data).toEqual({ id: ruleId, removed: true });
+    }
+
+    const remainingLegacy = database
+      .prepare(
+        "SELECT id FROM notification_rules WHERE id IN ('rule-legacy-delete', 'rule-legacy-moved-site')",
+      )
+      .all();
+    expect(remainingLegacy).toEqual([]);
+
+    // No messages were ever delivered during cleanup attempts.
+    const messageCount = database
+      .prepare("SELECT COUNT(*) AS count FROM notification_messages")
+      .get() as { count: number };
+    expect(messageCount.count).toBe(0);
   });
 });
