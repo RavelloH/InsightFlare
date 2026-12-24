@@ -12,6 +12,7 @@ const SITE_NAVIGATION = [
     sections: [
       "visitors",
       "sessions",
+      "paths",
       "retention",
       "geo",
       "devices",
