@@ -290,15 +290,6 @@ export function sessionEntryValueSql(
       ORDER BY attribution_entry.started_at, attribution_entry.rowid LIMIT 1) END`;
 }
 
-/** The expressions are internal dimension-registry SQL, not user input. */
-export function sessionAttributedLabelSql(
-  alias: string,
-  expression: string,
-): string {
-  if (!usesSessionEntryAttribution(expression)) return expression;
-  return sessionEntryValueSql(alias, expression, expression);
-}
-
 /** Aggregate before looking up the entry. Preserve all contributing visitor
  * identities, including legacy sessions shared by multiple visitor IDs.
  * Blank session IDs retain their observation's original dimension value.

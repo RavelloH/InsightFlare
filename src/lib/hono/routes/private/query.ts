@@ -226,21 +226,30 @@ const PRIVATE_REPORT_BATCHES = [
     run: runWithVisitReportBatch,
   },
   {
+    paths: [
+      "utm-dimension-trend",
+      "utm-source",
+      "utm-medium",
+      "utm-campaign",
+      "utm-term",
+      "utm-content",
+      "referrer-channel-dimension-trend",
+      "referrer-radar",
+      "referrer-summary",
+      "overview-source-domain",
+      "overview-source-channel",
+    ],
+    run: runWithVisitReportBatch,
+  },
+  {
     paths: ["attribution-report", "attribution-paths"],
     run: runWithAttributionBatch,
   },
 ] as const;
-const reportBatchOf = (path: string) =>
-  PRIVATE_REPORT_BATCHES.find((batch) =>
-    (batch.paths as readonly string[]).includes(path),
-  );
-const PRIVATE_BATCH_MAX_ITEMS = 6;
+const PRIVATE_BATCH_MAX_ITEMS = 7;
 const PRIVATE_CARD_BATCH_MAX_ITEMS = 5;
 const PRIVATE_CONVERSION_BATCH_MAX_ITEMS = 4;
-const PRIVATE_BATCH_PATHS = new Set<string>([
-  ...PRIVATE_REPORT_BATCHES.flatMap((batch) => batch.paths),
-  FUNNEL_PATH,
-  "goal-summary",
+const PRIVATE_CARD_PATHS = new Set<string>([
   "overview-page-path",
   "overview-page-title",
   "overview-page-hostname",
@@ -259,6 +268,12 @@ const PRIVATE_BATCH_PATHS = new Set<string>([
   "overview-geo-timezone",
   "overview-geo-organization",
   "overview-geo-points",
+]);
+const PRIVATE_BATCH_PATHS = new Set<string>([
+  ...PRIVATE_REPORT_BATCHES.flatMap((batch) => batch.paths),
+  ...PRIVATE_CARD_PATHS,
+  FUNNEL_PATH,
+  "goal-summary",
 ]);
 const privateBatchSchema = z
   .object({
@@ -323,7 +338,11 @@ privateQueryRoutes.post(
     const firstPath = body.data.items[0]!.path;
     const conversion =
       firstPath === FUNNEL_PATH || firstPath === "goal-summary";
-    const reportBatch = reportBatchOf(firstPath);
+    const reportBatch = PRIVATE_REPORT_BATCHES.find(({ paths }) =>
+      body.data.items.every(({ path }) =>
+        (paths as readonly string[]).includes(path),
+      ),
+    );
     const items = body.data.items.map((item) => {
       const url = new URL(parentUrl);
       url.pathname = "/api/private/" + item.path;
@@ -339,15 +358,12 @@ privateQueryRoutes.post(
             url.searchParams.getAll("id").length !== 1 ||
             !url.searchParams.get("id")?.trim() ||
             url.searchParams.has("cursor")
-          : reportBatch
-            ? reportBatchOf(item.path) !== reportBatch
-            : item.path === FUNNEL_PATH ||
-              item.path === "goal-summary" ||
-              reportBatchOf(item.path) !== undefined ||
+          : !reportBatch &&
+            (!PRIVATE_CARD_PATHS.has(item.path) ||
               !Number.isInteger(limit) ||
               limit < 1 ||
               limit > (map ? 5000 : 100) ||
-              url.searchParams.has("liveGeoCut")) ||
+              url.searchParams.has("liveGeoCut"))) ||
         !url.searchParams.has("from") ||
         !url.searchParams.has("to") ||
         url.searchParams.has("compare")

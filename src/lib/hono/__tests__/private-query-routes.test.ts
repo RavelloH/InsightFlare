@@ -368,8 +368,10 @@ describe("Hono private query routes", () => {
   it.each([
     ["browser-trend", "client-cross-breakdown", "overview-client-browser"],
     ["attribution-report", "attribution-paths", "browser-radar"],
+    ["utm-dimension-trend", "utm-source", "browser-trend"],
+    ["overview-source-domain", "referrer-radar", "overview-client-browser"],
   ])(
-    "accepts up to six reports that merge with %s",
+    "accepts up to seven reports that merge with %s",
     async (path, partner, stranger) => {
       const post = (paths: string[]) =>
         createApp().fetch(
@@ -388,24 +390,24 @@ describe("Hono private query routes", () => {
           env as never,
           ctx,
         );
-      const six = Array.from({ length: 6 }, (_, index) =>
+      const seven = Array.from({ length: 7 }, (_, index) =>
         index % 2 ? partner : path,
       );
       // A trend by the hour is larger than a card.
       const trend = "x".repeat(900 * 1024);
-      for (const _ of six)
+      for (const _ of seven)
         vi.mocked(executePrivateQuery).mockResolvedValueOnce(
           Response.json({ data: trend }),
         );
-      const response = await post(six);
+      const response = await post(seven);
       expect(response.status).toBe(200);
       const { items } = (await response.json()) as {
         items: { status: number }[];
       };
-      expect(items.map((item) => item.status)).toEqual(six.map(() => 200));
+      expect(items.map((item) => item.status)).toEqual(seven.map(() => 200));
       vi.mocked(executePrivateQuery).mockClear();
       for (const paths of [
-        [...six, path],
+        [...seven, path],
         [path, stranger],
         ["overview-page-path", path],
       ])
