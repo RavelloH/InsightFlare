@@ -271,13 +271,19 @@ function ErrorPageLayout({
       >
         <CardHeader className="space-y-3">
           <div className="flex items-start justify-between gap-3">
-            <CardTitle className="inline-flex items-center gap-2 text-lg">
-              <RiFileWarningLine
-                className={
-                  status === 500 ? "size-4 text-destructive" : "size-4"
-                }
-              />
-              {title}
+            <CardTitle
+              asChild
+              className="inline-flex items-center gap-2 text-lg"
+            >
+              <h1>
+                <RiFileWarningLine
+                  aria-hidden="true"
+                  className={
+                    status === 500 ? "size-4 text-destructive" : "size-4"
+                  }
+                />
+                {title}
+              </h1>
             </CardTitle>
             <Badge variant="destructive">{status}</Badge>
           </div>
