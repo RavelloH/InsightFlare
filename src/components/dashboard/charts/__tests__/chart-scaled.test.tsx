@@ -1,8 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { ChartContainer, ScaledCharts } from "@insightflare/ui/chart";
 import { afterEach, expect, it, vi } from "vitest";
-
-import { ChartContainer, ScaledCharts } from "./chart";
 
 afterEach(() => {
   vi.restoreAllMocks();

@@ -506,7 +506,7 @@ export function ChartLegend({
     if (widths || !list) return;
     // Under a CSS scale, what is on screen is not the width laid out in.
     const drawn = list.getBoundingClientRect().width;
-    const ratio = drawn > 0 ? list.offsetWidth / drawn : 1;
+    const ratio = drawn && list.offsetWidth ? list.offsetWidth / drawn : 1;
     const scale = Math.abs(ratio - 1) > 0.02 ? ratio : 1;
     setMeasured({
       signature,
