@@ -36,7 +36,6 @@ import {
   CANVAS_CONFIG_LIMITS,
   DASHBOARD_CONFIG_VERSION_V2,
   dashboardQueryV2Schema,
-  isCoveredTimeTransform,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import {
@@ -382,9 +381,9 @@ export function domainHelp(
         "Transforms run in order on a card's query results. Each names its inputs, and its ID is the datasetId of its output. detail=full explains the computation rules; the exact parameters of one kind are in save_resource item=dashboard_schema_transform_<kind>.",
       ];
       facts = {
-        transformKinds: canvasTransformSchema.options
-          .map((option) => option.shape.kind.value)
-          .filter((kind) => !isCoveredTimeTransform(kind)),
+        transformKinds: canvasTransformSchema.options.map(
+          (option) => option.shape.kind.value,
+        ),
         limits: CANVAS_TRANSFORM_LIMITS,
         ...(depth === "brief"
           ? {}

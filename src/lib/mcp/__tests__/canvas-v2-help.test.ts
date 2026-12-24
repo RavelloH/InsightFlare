@@ -292,8 +292,6 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
       },
     });
     expect(() => transformSchema("top")).toThrow("invalid_topic");
-    // A step no card may use is not described either.
-    expect(() => transformSchema("resampleTime")).toThrow("invalid_topic");
     expect(readTransforms()).toMatchObject({
       computation: {
         sortLimit: expect.stringContaining("duplicate keys are rejected"),
@@ -324,18 +322,9 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
     });
     const guide = readTransforms();
     expect(guide).toMatchObject({
-      // A dashboard card rejects these four, so help does not offer them.
-      transformKinds: canvasTransformSchema.options
-        .map((option): string => option.shape.kind.value)
-        .filter(
-          (kind) =>
-            ![
-              "fillTimeGaps",
-              "resampleTime",
-              "runningHourlyMean",
-              "compareStoredPeriods",
-            ].includes(kind),
-        ),
+      transformKinds: canvasTransformSchema.options.map(
+        (option) => option.shape.kind.value,
+      ),
       computation: {
         formula: { functions: CANVAS_FORMULA_FUNCTIONS },
         unitExamples: expect.arrayContaining([

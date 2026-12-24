@@ -493,15 +493,6 @@ function declaredColumns(
   path: CanvasTransformIssue["path"],
 ): readonly DatasetColumn[] {
   switch (node.kind) {
-    case "fillTimeGaps":
-    case "resampleTime":
-    case "compareStoredPeriods":
-    case "runningHourlyMean":
-      return failCanvasTransform(
-        "unsupported_shape",
-        [...path, "inputs"],
-        "This step is not available on a dashboard card.",
-      );
     case "gapFill":
       return gapFillColumns(node, inputs[0]!, { path });
     case "union":
@@ -575,10 +566,6 @@ function inferDynamicCanvasColumns(
   const wildcard = first.deferred?.generated ?? false;
   switch (node.kind) {
     case "gapFill":
-    case "fillTimeGaps":
-    case "compareStoredPeriods":
-    case "runningHourlyMean":
-    case "resampleTime":
       return failCanvasTransform(
         "unsupported_shape",
         [...path, "inputs"],

@@ -271,28 +271,9 @@ function validateCanvasCardGraph(
   }
 }
 
-const COVERED_TIME_TRANSFORMS: ReadonlySet<string> = new Set([
-  "fillTimeGaps",
-  "resampleTime",
-  "runningHourlyMean",
-  "compareStoredPeriods",
-]);
-/** Steps the transform schema names but no dashboard card may use. */
-export function isCoveredTimeTransform(kind: string): boolean {
-  return COVERED_TIME_TRANSFORMS.has(kind);
-}
-
 export const dashboardCardV2Schema = z
   .strictObject(canvasCardShape)
-  .superRefine((card, ctx) => {
-    validateCanvasCardGraph(card, ctx);
-    if (card.transforms.some(({ kind }) => isCoveredTimeTransform(kind)))
-      ctx.addIssue({
-        code: "custom",
-        path: ["transforms"],
-        message: "Covered time grids are not available on a dashboard card.",
-      });
-  });
+  .superRefine(validateCanvasCardGraph);
 
 export type DashboardCardV2 = z.output<typeof dashboardCardV2Schema>;
 type CanvasTransform = DashboardCardV2["transforms"][number];
