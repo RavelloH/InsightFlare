@@ -20,12 +20,15 @@ export type AttributionModel = (typeof ATTRIBUTION_MODELS)[number];
 export const ATTRIBUTION_DIMENSIONS = [
   "channel",
   "referrer",
+  "platform",
   "landing",
-  "campaign",
   "source",
   "medium",
+  "campaign",
   "term",
   "content",
+  "country",
+  "device",
 ] as const;
 export type AttributionDimension = (typeof ATTRIBUTION_DIMENSIONS)[number];
 
@@ -33,17 +36,24 @@ export const ATTRIBUTION_LOOKBACKS = [7, 30, 90] as const;
 export type AttributionLookback = (typeof ATTRIBUTION_LOOKBACKS)[number];
 export const DEFAULT_ATTRIBUTION_LOOKBACK: AttributionLookback = 30;
 
+/** How often one visitor can convert. Orders always count one by one. */
+export const ATTRIBUTION_COUNTINGS = ["visitor", "session", "every"] as const;
+export type AttributionCounting = (typeof ATTRIBUTION_COUNTINGS)[number];
+export const DEFAULT_ATTRIBUTION_COUNTING: AttributionCounting = "visitor";
+
 /**
- * What counts as a conversion: each order, or each visitor who views a page,
- * triggers an event or reaches a goal, at the first time in the window.
+ * What counts as a conversion: an order, an event, the view of a page, or
+ * whatever a goal or a condition of the same kind selects.
  */
 export type AttributionConversion =
   | { readonly kind: "purchase" }
   | { readonly kind: "event"; readonly eventKey: string }
   | { readonly kind: "page"; readonly path: string }
-  | { readonly kind: "goal"; readonly goalId: string };
+  | { readonly kind: "goal"; readonly goalId: string }
+  | { readonly kind: "filter"; readonly filterDsl: string };
 
-/** `purchase`, `event:<event key>`, `page:<path>` or `goal:<id>`, else null. */
+/** `purchase`, `event:<event key>`, `page:<path>`, `goal:<id>` or
+ * `filter:<condition>`, else null. The condition itself is not checked. */
 export function parseAttributionConversion(
   value: string,
 ): AttributionConversion | null {
@@ -53,6 +63,7 @@ export function parseAttributionConversion(
   if (split < 0 || !rest) return null;
   const kind = value.slice(0, split);
   if (kind === "goal") return { kind, goalId: rest };
+  if (kind === "filter") return rest.trim() ? { kind, filterDsl: rest } : null;
   if (kind === "page")
     return rest.startsWith("/") ? { kind, path: rest } : null;
   return kind === "event" && /^(?:custom|system):./su.test(rest)
@@ -69,10 +80,26 @@ export interface AttributionCredit {
   readonly netMinor: string;
 }
 
+/** What a value is credited with in one bucket. */
+export interface AttributionPoint {
+  readonly bucket: number;
+  /** Leaves out models without any credit. */
+  readonly models: Readonly<
+    Partial<
+      Record<
+        AttributionModel,
+        Pick<AttributionCredit, "conversions" | "grossMinor">
+      >
+    >
+  >;
+}
+
 export interface AttributionRow {
   /** Null if no session of the visitor is known; "" if the value is empty. */
   readonly value: string | null;
   readonly models: Readonly<Record<AttributionModel, AttributionCredit>>;
+  /** Only in a report with a trend; leaves out empty buckets. */
+  readonly points?: readonly AttributionPoint[];
 }
 
 export interface AttributionGroup {
@@ -101,12 +128,22 @@ export interface AttributionReport {
   readonly reporting: RevenueReporting | null;
   /** One per currency, most conversions first. */
   readonly groups: readonly AttributionGroup[];
+  readonly trend?: AttributionTrend;
 }
 
-/** Credits of one value, already added up. */
+/** Read once for the page, not for each of its tables. */
+export interface AttributionTrend {
+  /** Start of each bucket. */
+  readonly timestamps: readonly number[];
+  /** All visitors under the filter; null if they cannot be compared. */
+  readonly visitors: number | null;
+}
+
+/** Credits of one value in one bucket, already added up. */
 export interface AttributionValueCredits {
   readonly currency: string | null;
   readonly value: string | null;
+  readonly bucket: number;
   readonly models: Readonly<
     Record<
       AttributionModel,
@@ -133,7 +170,24 @@ export interface AttributionTotals {
 
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-function creditsOf(rows: readonly AttributionValueCredits[]) {
+/** Rows by one of their values, in the order of their first occurrence. */
+function groupBy<Row, Key>(
+  rows: readonly Row[],
+  read: (row: Row) => Key,
+): Map<Key, Row[]> {
+  const groups = new Map<Key, Row[]>();
+  for (const row of rows) {
+    const key = read(row);
+    const own = groups.get(key);
+    if (own) own.push(row);
+    else groups.set(key, [row]);
+  }
+  return groups;
+}
+
+function creditsOf(
+  rows: readonly AttributionValueCredits[],
+): Record<AttributionModel, AttributionCredit> {
   return Object.fromEntries(
     ATTRIBUTION_MODELS.map((model) => {
       let conversions = 0;
@@ -158,17 +212,39 @@ function creditsOf(rows: readonly AttributionValueCredits[]) {
   ) as Record<AttributionModel, AttributionCredit>;
 }
 
-const weight = ({ models }: AttributionValueCredits) =>
-  Math.max(...ATTRIBUTION_MODELS.map((model) => models[model].conversions));
+const pointsOf = (
+  rows: readonly AttributionValueCredits[],
+): AttributionPoint[] =>
+  [...groupBy(rows, ({ bucket }) => bucket)]
+    .sort(([a], [b]) => a - b)
+    .map(([bucket, members]) => ({
+      bucket,
+      models: Object.fromEntries(
+        Object.entries(creditsOf(members)).flatMap(
+          ([model, { conversions, grossMinor }]) =>
+            conversions ? [[model, { conversions, grossMinor }]] : [],
+        ),
+      ),
+    }));
 
 export function buildAttributionReport(
   totals: readonly AttributionTotals[],
   credits: readonly AttributionValueCredits[],
   reporting: RevenueReporting | null,
   limit: number,
+  trend?: AttributionTrend,
 ): AttributionReport {
+  const row = (
+    value: string | null,
+    members: readonly AttributionValueCredits[],
+  ): AttributionRow => ({
+    value,
+    models: creditsOf(members),
+    ...(trend && { points: pointsOf(members) }),
+  });
   return {
     reporting,
+    ...(trend && { trend }),
     groups: [...totals]
       .sort(
         (a, b) =>
@@ -176,11 +252,25 @@ export function buildAttributionReport(
           byText(a.currency ?? "", b.currency ?? ""),
       )
       .map((total): AttributionGroup => {
-        const own = credits.filter((row) => row.currency === total.currency);
-        const unknown = own.filter((row) => row.value === null);
-        const known = own
-          .filter((row) => row.value !== null)
-          .sort((a, b) => weight(b) - weight(a) || byText(a.value!, b.value!));
+        const values = groupBy(
+          credits.filter((credit) => credit.currency === total.currency),
+          (credit) => credit.value,
+        );
+        const unknown = values.get(null);
+        const known = [...values]
+          .flatMap(([value, members]) => {
+            if (value === null) return [];
+            const weight = Math.max(
+              ...ATTRIBUTION_MODELS.map((model) =>
+                members.reduce(
+                  (sum, { models }) => sum + models[model].conversions,
+                  0,
+                ),
+              ),
+            );
+            return [{ value, members, weight }];
+          })
+          .sort((a, b) => b.weight - a.weight || byText(a.value, b.value));
         const rest = known.slice(limit);
         return {
           currency: total.currency,
@@ -198,12 +288,20 @@ export function buildAttributionReport(
           averageDelayMs: total.attributed
             ? total.delayMs / total.attributed
             : null,
-          items: [...known.slice(0, limit), ...unknown].map((row) => ({
-            value: row.value,
-            models: creditsOf([row]),
-          })),
+          items: [
+            ...known
+              .slice(0, limit)
+              .map(({ value, members }) => row(value, members)),
+            ...(unknown ? [row(null, unknown)] : []),
+          ],
           other: rest.length
-            ? { value: null, models: creditsOf(rest), values: rest.length }
+            ? {
+                ...row(
+                  null,
+                  rest.flatMap(({ members }) => members),
+                ),
+                values: rest.length,
+              }
             : null,
         };
       }),

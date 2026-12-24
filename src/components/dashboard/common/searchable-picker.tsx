@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { Button } from "@insightflare/ui/button";
 import {
@@ -34,12 +34,26 @@ export interface SearchablePickerProps {
   readonly emptyLabel: string;
   /** Label of a first option without a value. */
   readonly emptyOption?: string;
+  /** Always offered first, for a choice that is not in the list. */
+  readonly action?: {
+    readonly label: string;
+    readonly icon?: ReactNode;
+    readonly active: boolean;
+    readonly onSelect: () => void;
+  };
   readonly disabled?: boolean;
   readonly className?: string;
   readonly onChange: (value: string) => void;
   /** Also called with "" when the picker opens. */
   readonly onSearch?: (term: string) => void;
 }
+
+const OPTION_CLASS =
+  "relative flex w-full cursor-default items-center gap-2 py-2 pr-8 pl-2 text-left text-xs outline-hidden transition-colors select-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent aria-pressed:bg-accent aria-pressed:text-accent-foreground";
+
+const Chosen = () => (
+  <RiCheckLine className="pointer-events-none absolute right-2 size-4" />
+);
 
 /** Choose one of many values by typing a part of its name. */
 export function SearchablePicker({
@@ -51,6 +65,7 @@ export function SearchablePicker({
   searchPlaceholder,
   emptyLabel,
   emptyOption,
+  action,
   disabled,
   className,
   onChange,
@@ -74,7 +89,7 @@ export function SearchablePicker({
       key={item.value}
       type="button"
       aria-pressed={value === item.value}
-      className="relative flex w-full cursor-default items-center gap-2 py-2 pr-8 pl-2 text-left text-xs outline-hidden transition-colors select-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+      className={OPTION_CLASS}
       onClick={() => {
         setOpen(false);
         if (item.value !== value) onChange(item.value);
@@ -88,9 +103,7 @@ export function SearchablePicker({
       >
         {item.label}
       </span>
-      {value === item.value ? (
-        <RiCheckLine className="pointer-events-none absolute right-2 size-4" />
-      ) : null}
+      {value === item.value ? <Chosen /> : null}
     </button>
   );
   return (
@@ -128,6 +141,21 @@ export function SearchablePicker({
         onSearchValueChange={updateSearch}
       >
         <AutoResizer initial={false} duration={0.15}>
+          {action ? (
+            <button
+              type="button"
+              aria-pressed={action.active}
+              className={cn(OPTION_CLASS, "border-b")}
+              onClick={() => {
+                setOpen(false);
+                action.onSelect();
+              }}
+            >
+              {action.icon}
+              <span className="min-w-0 truncate">{action.label}</span>
+              {action.active ? <Chosen /> : null}
+            </button>
+          ) : null}
           {emptyOption !== undefined && !term
             ? option({ value: "", label: emptyOption })
             : null}

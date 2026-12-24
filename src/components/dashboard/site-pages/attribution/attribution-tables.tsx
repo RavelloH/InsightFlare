@@ -1,13 +1,5 @@
 import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
-import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@insightflare/ui/select";
 
 import {
   TabbedDataTableCard,
@@ -15,14 +7,18 @@ import {
   type TabbedDataTableLoader,
   type TabbedDataTableSortState,
 } from "@/components/dashboard/common/tabbed-data-table-card";
-import { CategoryLabel } from "@/components/dashboard/custom-dashboards/category-labels";
+import {
+  CategoryLabel,
+  type CategoryPresentation,
+  presentCategory,
+} from "@/components/dashboard/custom-dashboards/category-labels";
 import {
   plainPresentation,
   revenueDimensionLabels,
   useRevenueValuePresentation,
 } from "@/components/dashboard/site-pages/revenue/revenue-labels";
+import type { AdPlatformId } from "@/lib/analytics/traffic-channel-rules";
 import {
-  ATTRIBUTION_DIMENSIONS,
   ATTRIBUTION_MODELS,
   type AttributionCredit,
   type AttributionDimension,
@@ -33,6 +29,7 @@ import {
 import { numberFormat } from "@/lib/dashboard/format";
 import {
   formatMinorAmount,
+  formatMinorAverage,
   formatRatio,
 } from "@/lib/dashboard-api/client/revenue-format";
 import type { Locale } from "@/lib/i18n/config";
@@ -40,6 +37,7 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import { formatCredit } from "./attribution-metrics";
+import { SectionSelect } from "./section-select";
 
 interface CreditRow extends AttributionRow {
   readonly key: string;
@@ -69,11 +67,59 @@ export interface AttributionTablesProps {
   readonly exponent: number;
   readonly enabled: boolean;
   readonly model: AttributionModel;
-  readonly onModelChange: (model: AttributionModel) => void;
+}
+
+type Dimensions = readonly [AttributionDimension, ...AttributionDimension[]];
+
+const SOURCES: Dimensions = ["channel", "referrer", "platform", "landing"];
+const UTM: Dimensions = ["source", "medium", "campaign", "term", "content"];
+const VISITORS: Dimensions = ["country", "device"];
+const COMPARED: Dimensions = [
+  "channel",
+  "referrer",
+  "platform",
+  "landing",
+  "source",
+  "medium",
+  "campaign",
+];
+
+/** Shows a value like the other pages do. "" means that it is empty. */
+function useValuePresentation(
+  dimension: AttributionDimension,
+  locale: Locale,
+  messages: AppMessages,
+): (value: string) => CategoryPresentation {
+  const shared =
+    dimension === "channel" ||
+    dimension === "referrer" ||
+    dimension === "country" ||
+    dimension === "device"
+      ? dimension
+      : null;
+  const present = useRevenueValuePresentation(
+    shared ?? "campaign",
+    locale,
+    messages,
+  );
+  return useCallback(
+    (value: string) => {
+      if (shared) return present(value);
+      if (dimension === "landing")
+        return presentCategory("path", value, locale, messages);
+      if (dimension === "platform")
+        return plainPresentation(
+          messages.attribution.platforms[(value as AdPlatformId) || "none"],
+        );
+      return plainPresentation(value || messages.campaigns.notSet);
+    },
+    [dimension, locale, messages, present, shared],
+  );
 }
 
 type AmountKey = "grossMinor" | "netMinor";
 type Measure = "conversions" | AmountKey;
+type ResultKey = Measure | "share" | "averageValue";
 
 function amountColumn<Key extends string>(
   key: Key,
@@ -99,6 +145,7 @@ function CreditTable<Key extends string>({
   requestKey,
   currency,
   enabled,
+  dimensions,
   columns,
   shownKey,
   defaultSort,
@@ -106,6 +153,7 @@ function CreditTable<Key extends string>({
   AttributionTablesProps,
   "locale" | "messages" | "load" | "requestKey" | "currency" | "enabled"
 > & {
+  readonly dimensions: Dimensions;
   readonly columns: readonly Column<Key>[];
   /** What the columns show, which changes without a new report. */
   readonly shownKey: string;
@@ -113,7 +161,7 @@ function CreditTable<Key extends string>({
 }) {
   const labels = messages.attribution;
   const [dimension, setDimension] = useState<AttributionDimension>(
-    ATTRIBUTION_DIMENSIONS[0],
+    dimensions[0],
   );
   const tabs = useMemo(() => {
     const names = {
@@ -125,20 +173,10 @@ function CreditTable<Key extends string>({
       label: names[value],
       columnLabel: names[value],
     });
-    const [first, ...rest] = ATTRIBUTION_DIMENSIONS;
+    const [first, ...rest] = dimensions;
     return [tab(first), ...rest.map(tab)] as const;
-  }, [labels, messages]);
-  const shared =
-    dimension === "channel" ||
-    dimension === "referrer" ||
-    dimension === "campaign"
-      ? dimension
-      : null;
-  const presentValue = useRevenueValuePresentation(
-    shared ?? "campaign",
-    locale,
-    messages,
-  );
+  }, [dimensions, labels, messages]);
+  const presentValue = useValuePresentation(dimension, locale, messages);
   const present = useCallback(
     (row: CreditRow) =>
       row.otherValues !== undefined
@@ -149,10 +187,8 @@ function CreditTable<Key extends string>({
           )
         : row.value === null
           ? plainPresentation(labels.unattributed)
-          : shared
-            ? presentValue(row.value)
-            : plainPresentation(row.value || messages.campaigns.notSet),
-    [labels, locale, messages, presentValue, shared],
+          : presentValue(row.value),
+    [labels, locale, messages, presentValue],
   );
   const loader = useCallback<
     TabbedDataTableLoader<AttributionDimension, CreditRow, Key>
@@ -223,33 +259,6 @@ function CreditTable<Key extends string>({
   );
 }
 
-function SectionSelect<Value extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  readonly label: string;
-  readonly value: Value;
-  readonly options: readonly (readonly [Value, string])[];
-  readonly onChange: (value: Value) => void;
-}) {
-  return (
-    <Select value={value} onValueChange={(next) => onChange(next as Value)}>
-      <SelectTrigger aria-label={label}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent align="end">
-        {options.map(([key, text]) => (
-          <SelectItem key={key} value={key}>
-            {text}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
 function Section({
   title,
   description,
@@ -257,7 +266,7 @@ function Section({
   children,
 }: {
   readonly title: string;
-  readonly description: string;
+  readonly description?: string;
   readonly action?: ReactNode;
   readonly children: ReactNode;
 }) {
@@ -267,15 +276,9 @@ function Section({
       <div className="flex min-w-0 items-start justify-between gap-4">
         <div className="min-w-0 flex-1 space-y-1">
           <h2 className="text-sm font-medium tracking-tight">{title}</h2>
-          <AutoResizer initial={false} duration={0.2}>
-            <AutoTransition
-              initial={false}
-              duration={0.15}
-              transitionKey={description}
-            >
-              <p className="text-xs text-muted-foreground">{description}</p>
-            </AutoTransition>
-          </AutoResizer>
+          {description ? (
+            <p className="text-xs text-muted-foreground">{description}</p>
+          ) : null}
         </div>
         <AutoTransition
           initial={false}
@@ -295,7 +298,7 @@ function Section({
 export const AttributionTables = memo(function AttributionTables(
   props: AttributionTablesProps,
 ) {
-  const { locale, messages, currency, exponent, model, onModelChange } = props;
+  const { locale, messages, currency, exponent, model } = props;
   const labels = messages.attribution;
   const purchases = currency !== null;
   const conversionsLabel = purchases
@@ -305,13 +308,35 @@ export const AttributionTables = memo(function AttributionTables(
   const resultColumns = useMemo(() => {
     const credit = (row: CreditRow) => row.models[model];
     const amount = (key: AmountKey, label: string) =>
-      amountColumn<Measure | "share">(
+      amountColumn<ResultKey>(
         key,
         label,
         (row) => credit(row)[key],
         exponent,
         locale,
       );
+    const averageColumn = (
+      key: ResultKey,
+      label: string,
+    ): Column<ResultKey> => {
+      const show = (row: CreditRow, to: string) =>
+        formatMinorAverage(
+          credit(row).grossMinor,
+          credit(row).conversions,
+          exponent,
+          to,
+        );
+      return {
+        key,
+        label,
+        getValue: (row) =>
+          credit(row).conversions
+            ? Number(credit(row).grossMinor) / credit(row).conversions
+            : 0,
+        format: (_value, row) => show(row, locale),
+        exportValue: (row) => show(row, "en-US"),
+      };
+    };
     return [
       {
         key: "conversions",
@@ -330,9 +355,10 @@ export const AttributionTables = memo(function AttributionTables(
         ? [
             amount("grossMinor", messages.revenue.gross),
             amount("netMinor", messages.revenue.net),
+            averageColumn("averageValue", labels.averageValue),
           ]
         : []),
-    ] satisfies Column<Measure | "share">[];
+    ] satisfies Column<ResultKey>[];
   }, [conversionsLabel, exponent, labels, locale, messages, model, purchases]);
 
   const [chosen, setMeasure] = useState<Measure>("grossMinor");
@@ -361,27 +387,23 @@ export const AttributionTables = memo(function AttributionTables(
 
   return (
     <div className="grid gap-6 xl:grid-cols-2">
-      <Section
-        title={labels.resultTitle}
-        description={labels.modelDescriptions[model]}
-        action={
-          <SectionSelect
-            label={labels.model}
-            value={model}
-            options={ATTRIBUTION_MODELS.map(
-              (key) => [key, labels.models[key]] as const,
-            )}
-            onChange={onModelChange}
+      {(
+        [
+          [labels.sourcesTitle, SOURCES],
+          [labels.utmTitle, UTM],
+          [labels.visitorsTitle, VISITORS],
+        ] as const
+      ).map(([title, dimensions]) => (
+        <Section key={dimensions[0]} title={title}>
+          <CreditTable
+            {...props}
+            dimensions={dimensions}
+            columns={resultColumns}
+            shownKey={model}
+            defaultSort={{ key: "conversions", direction: "desc" }}
           />
-        }
-      >
-        <CreditTable
-          {...props}
-          columns={resultColumns}
-          shownKey={model}
-          defaultSort={{ key: "conversions", direction: "desc" }}
-        />
-      </Section>
+        </Section>
+      ))}
       <Section
         title={labels.compareTitle}
         description={labels.compareDescription}
@@ -402,6 +424,7 @@ export const AttributionTables = memo(function AttributionTables(
       >
         <CreditTable
           {...props}
+          dimensions={COMPARED}
           columns={modelColumns}
           shownKey={measure}
           defaultSort={{ key: ATTRIBUTION_MODELS[0], direction: "desc" }}

@@ -14,6 +14,8 @@ import {
 import { RiNodeTree } from "@remixicon/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import { PageNotes } from "@/components/dashboard/common/page-notes";
 import { ResourceEmptyState } from "@/components/dashboard/common/resource-empty-state";
 import {
@@ -28,11 +30,13 @@ import {
 } from "@/components/dashboard/site-pages/revenue/revenue-currency";
 import { RevenueCurrencyPicker } from "@/components/dashboard/site-pages/revenue/revenue-currency-picker";
 import {
+  ATTRIBUTION_COUNTINGS,
   ATTRIBUTION_LOOKBACKS,
   ATTRIBUTION_MODELS,
   type AttributionDimension,
   type AttributionModel,
   type AttributionReport,
+  DEFAULT_ATTRIBUTION_COUNTING,
   DEFAULT_ATTRIBUTION_LOOKBACK,
   parseAttributionConversion,
 } from "@/lib/attribution/report";
@@ -55,7 +59,10 @@ import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import { createAttributionMetricItems } from "./attribution-metrics";
 import { AttributionTables } from "./attribution-tables";
+import { AttributionTrendCard } from "./attribution-trend-card";
 import { ConversionPicker } from "./conversion-picker";
+import { SaveGoalButton } from "./save-goal-button";
+import { SectionSelect } from "./section-select";
 
 const PURCHASE = "purchase";
 const DEFAULT_MODEL = ATTRIBUTION_MODELS[0];
@@ -79,7 +86,9 @@ const attributionQuery = (
     request.conversion,
     request.dimension,
     request.lookback,
+    request.counting,
     request.renewals,
+    request.trend ? window.interval : null,
     currencyMode,
     window.from,
     window.to,
@@ -131,11 +140,14 @@ export function AttributionClientPage({
   messages,
   siteId,
   pathname,
+  canManage = false,
 }: {
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly siteId: string;
   readonly pathname: string;
+  /** Whether the user can save goals. */
+  readonly canManage?: boolean;
 }) {
   const labels = messages.attribution;
   const { window, filters, queryReady } = useDashboardQuery();
@@ -144,9 +156,10 @@ export function AttributionClientPage({
   const queryClient = useQueryClient();
 
   const requestedConversion = searchParams.get("conversion") ?? "";
-  const conversion = parseAttributionConversion(requestedConversion)
-    ? requestedConversion
-    : PURCHASE;
+  const parsedConversion = parseAttributionConversion(requestedConversion);
+  const conversion = parsedConversion ? requestedConversion : PURCHASE;
+  const condition =
+    parsedConversion?.kind === "filter" ? parsedConversion.filterDsl : null;
   const purchases = conversion === PURCHASE;
   const model =
     ATTRIBUTION_MODELS.find((item) => item === searchParams.get("model")) ??
@@ -155,6 +168,10 @@ export function AttributionClientPage({
     ATTRIBUTION_LOOKBACKS.find(
       (item) => String(item) === searchParams.get("lookback"),
     ) ?? DEFAULT_ATTRIBUTION_LOOKBACK;
+  const counting =
+    ATTRIBUTION_COUNTINGS.find(
+      (item) => item === searchParams.get("counting"),
+    ) ?? DEFAULT_ATTRIBUTION_COUNTING;
   const renewals = purchases && searchParams.get("renewals") === "1";
   const currencyChoice = useMemo(
     () => currencyRequest(searchParams),
@@ -169,12 +186,23 @@ export function AttributionClientPage({
           conversion,
           dimension,
           lookback,
+          counting,
           renewals,
+          // The channels are read once for the numbers, the chart and tables.
+          trend: dimension === "channel",
           source: currencyChoice.source,
         },
         purchases ? currencyChoice.mode : "",
       ),
-    [conversion, currencyChoice, lookback, purchases, renewals, siteId],
+    [
+      conversion,
+      counting,
+      currencyChoice,
+      lookback,
+      purchases,
+      renewals,
+      siteId,
+    ],
   );
   const keep = (
     data: AttributionReport | undefined,
@@ -225,6 +253,12 @@ export function AttributionClientPage({
     [filters, queryClient, queryFor, window],
   );
 
+  const { annotations, annotationStatus } = useSiteChartAnnotations(
+    siteId,
+    window,
+    { enabled: queryReady },
+  );
+
   const replaceSearch = useCallback(
     (params: URLSearchParams) => {
       const next = serializeDashboardSearchParams(params);
@@ -247,6 +281,8 @@ export function AttributionClientPage({
     [setParam],
   );
 
+  const canSave = canManage && condition !== null;
+  const comparisonLabel = dashboardComparisonLabel(messages, comparison);
   const heading = (
     <PageHeading
       title={labels.title}
@@ -272,7 +308,9 @@ export function AttributionClientPage({
             <AutoTransition
               initial={false}
               duration={0.15}
-              transitionKey={purchases ? "purchases" : "none"}
+              transitionKey={
+                purchases ? "purchases" : canSave ? "condition" : "visitors"
+              }
             >
               {purchases ? (
                 <div className="flex items-center gap-2 py-0.5 pr-0.5 pl-2">
@@ -302,7 +340,31 @@ export function AttributionClientPage({
                     />
                   ) : null}
                 </div>
-              ) : null}
+              ) : (
+                <div className="flex items-center gap-2 py-0.5 pr-0.5 pl-2">
+                  {canSave ? (
+                    <SaveGoalButton
+                      messages={messages}
+                      siteId={siteId}
+                      window={window}
+                      filterDsl={condition}
+                      onSaved={(goalId) =>
+                        setParam("conversion", `goal:${goalId}`, PURCHASE)
+                      }
+                    />
+                  ) : null}
+                  <SectionSelect
+                    label={labels.counting}
+                    value={counting}
+                    options={ATTRIBUTION_COUNTINGS.map(
+                      (item) => [item, labels.countings[item]] as const,
+                    )}
+                    onChange={(value) =>
+                      setParam("counting", value, DEFAULT_ATTRIBUTION_COUNTING)
+                    }
+                  />
+                </div>
+              )}
             </AutoTransition>
           </AutoResizer>
           <Select
@@ -356,21 +418,49 @@ export function AttributionClientPage({
         ) : (
           <div className="space-y-6">
             <MetricSummaryGrid
-              columns={4}
+              columns={purchases ? 4 : 3}
               loading={loading}
               items={createAttributionMetricItems({
                 locale,
                 messages,
                 purchases,
+                counting,
                 renewals,
-                group: inCurrency(report, currency),
+                current: {
+                  group: inCurrency(report, currency),
+                  visitors: report?.trend?.visitors,
+                },
                 previous: comparable
-                  ? inCurrency(comparisonQuery.data, currency)
+                  ? {
+                      group: inCurrency(comparisonQuery.data, currency),
+                      visitors: comparisonQuery.data?.trend?.visitors,
+                    }
                   : null,
                 exponent,
-                comparisonLabel: dashboardComparisonLabel(messages, comparison),
+                comparisonLabel,
               })}
             />
+            <div>
+              <AnnotationCoverageNotice
+                locale={locale}
+                status={annotationStatus}
+              />
+              <AttributionTrendCard
+                locale={locale}
+                messages={messages}
+                window={window}
+                comparison={comparable ? comparison.window : null}
+                comparisonLabel={comparisonLabel}
+                report={report}
+                previousReport={comparable ? comparisonQuery.data : undefined}
+                currency={currency}
+                exponent={exponent}
+                loading={loading}
+                model={model}
+                onModelChange={selectModel}
+                annotations={annotations}
+              />
+            </div>
             <AttributionTables
               locale={locale}
               messages={messages}
@@ -380,7 +470,6 @@ export function AttributionClientPage({
               exponent={exponent}
               enabled={queryReady && currency !== ""}
               model={model}
-              onModelChange={selectModel}
             />
           </div>
         )}

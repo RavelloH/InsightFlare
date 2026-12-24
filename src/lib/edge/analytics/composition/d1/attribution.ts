@@ -3,6 +3,7 @@ import { typedQueryProviderFor } from "@/lib/edge/analytics/application/provider
 import {
   type AttributionQuery,
   EMPTY_FILTER_DOCUMENT,
+  GOAL_FILTER_DSL_VERSION,
   parseGoalFilter,
 } from "@/lib/edge/analytics/contract";
 import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity";
@@ -19,7 +20,7 @@ async function readSource(
   options: D1SiteRuntimeBindings,
   input: AttributionQuery,
 ): Promise<AttributionSource> {
-  const { conversion } = input;
+  const { conversion, counting } = input;
   if (conversion.kind === "purchase")
     return {
       kind: "purchase",
@@ -29,16 +30,25 @@ async function readSource(
   if (conversion.kind === "event") {
     const target = eventTargetFromKey(conversion.eventKey);
     if (!target) throw new Error("resource-not-found");
-    return { kind: "event", target };
+    return { kind: "event", target, counting };
   }
-  if (conversion.kind === "page") return conversion;
+  if (conversion.kind === "page") return { ...conversion, counting };
+  if (conversion.kind === "filter")
+    return {
+      kind: "goal",
+      filter: parseGoalFilter({
+        filterDslVersion: GOAL_FILTER_DSL_VERSION,
+        filterDsl: conversion.filterDsl,
+      }),
+      counting,
+    };
   const goal = await queryGoalDefinition(
     options.env,
     options.siteId,
     conversion.goalId,
   );
   if (!goal) throw new Error("resource-not-found");
-  return { kind: "goal", filter: parseGoalFilter(goal) };
+  return { kind: "goal", filter: parseGoalFilter(goal), counting };
 }
 
 /** Which sources the conversions of a private site are credited to. */

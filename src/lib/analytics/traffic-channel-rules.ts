@@ -44,6 +44,26 @@ const AD_CLICK_PARAMETERS = {
 
 const SOCIAL_CLICK_PARAMETERS = ["fbclid"] as const;
 
+/** The same parameters by who sold the ad. */
+const AD_PLATFORM_PARAMETERS = {
+  google: ["gclid", "gbraid", "wbraid", "dclid"],
+  microsoft: ["msclkid"],
+  tiktok: ["ttclid"],
+  linkedin: ["li_fat_id"],
+  x: ["twclid"],
+  baidu: ["bd_vid"],
+  yandex: ["yclid"],
+} as const;
+
+export type AdPlatformId = keyof typeof AD_PLATFORM_PARAMETERS | "meta";
+
+/** With these, `fbclid` comes from an ad. */
+const PAID_MEDIUMS: readonly string[] = [
+  ...UTM_MEDIUMS.paid_search,
+  ...UTM_MEDIUMS.paid_social,
+  ...UTM_MEDIUMS.display,
+];
+
 /** ChatGPT and others tag their links with a source but no medium. */
 const AI_UTM_SOURCES: readonly string[] = [
   "chatgpt.com",
@@ -170,14 +190,69 @@ function entries<Key extends string>(
   return Object.entries(rules) as Array<[Key, readonly string[]]>;
 }
 
+/** Conditions on a row of `visits`, whose columns have this prefix. */
+const visitSql = (prefix: string) => {
+  const text = (column: string) => `TRIM(COALESCE(${prefix}${column}, ''))`;
+  return {
+    text,
+    isOneOf: (column: string, values: readonly string[]) =>
+      `LOWER(${text(column)}) IN (${values.map((value) => `'${value}'`).join(", ")})`,
+    // All these names end in "id", so one search rules out most rows.
+    hasParameter: (names: readonly string[]) =>
+      `instr(${prefix}query_string, 'id=') > 0 AND (${names
+        .map(
+          (name) =>
+            `'&' || ${prefix}query_string GLOB '*[^a-z0-9_]${name}=[^&]*'`,
+        )
+        .join(" OR ")})`,
+  };
+};
+
+const hasQueryParameter = (
+  query: string | null | undefined,
+  names: readonly string[],
+) =>
+  Boolean(query) &&
+  names.some((name) => new RegExp(`[^a-z0-9_]${name}=[^&]`).test(`&${query}`));
+
+const normalized = (value: string | null | undefined) =>
+  String(value ?? "")
+    .trim()
+    .toLowerCase();
+
+/** The ad platform whose click led to a row of `visits`, else "". */
+export function buildAdPlatformSqlExpression(prefix = ""): string {
+  const { hasParameter, isOneOf } = visitSql(prefix);
+  return `CASE
+    ${entries(AD_PLATFORM_PARAMETERS)
+      .map(
+        ([platform, names]) => `WHEN ${hasParameter(names)} THEN '${platform}'`,
+      )
+      .join("\n    ")}
+    WHEN ${isOneOf("utm_medium", PAID_MEDIUMS)} AND ${hasParameter(SOCIAL_CLICK_PARAMETERS)} THEN 'meta'
+    ELSE ''
+  END`;
+}
+
+/** The ad platform of one visit in memory. */
+export function classifyAdPlatform({
+  queryString,
+  utmMedium,
+}: TrafficChannelInput): AdPlatformId | "" {
+  for (const [platform, names] of entries(AD_PLATFORM_PARAMETERS))
+    if (hasQueryParameter(queryString, names)) return platform;
+  return PAID_MEDIUMS.includes(normalized(utmMedium)) &&
+    hasQueryParameter(queryString, SOCIAL_CLICK_PARAMETERS)
+    ? "meta"
+    : "";
+}
+
 /**
  * The channel of a row of `visits`. `prefix` qualifies the columns, for
  * example `"v."`.
  */
 export function buildTrafficChannelSqlExpression(prefix = ""): string {
-  const text = (column: string) => `TRIM(COALESCE(${prefix}${column}, ''))`;
-  const isOneOf = (column: string, values: readonly string[]) =>
-    `LOWER(${text(column)}) IN (${values.map((value) => `'${value}'`).join(", ")})`;
+  const { hasParameter, isOneOf, text } = visitSql(prefix);
   // Compares the end of the host once per length instead of once per domain.
   // Hosts are stored in lower case, so no function runs on them each time.
   const isFrom = (domains: readonly string[]) =>
@@ -189,14 +264,6 @@ export function buildTrafficChannelSqlExpression(prefix = ""): string {
         return `substr('.' || ${prefix}referrer_host, -${length}) IN (${suffixes.join(", ")})`;
       })
       .join(" OR ");
-  // All these names end in "id", so one search rules out most rows.
-  const hasParameter = (names: readonly string[]) =>
-    `instr(${prefix}query_string, 'id=') > 0 AND (${names
-      .map(
-        (name) =>
-          `'&' || ${prefix}query_string GLOB '*[^a-z0-9_]${name}=[^&]*'`,
-      )
-      .join(" OR ")})`;
   const when = (condition: string, channel: TrafficChannelId) =>
     `WHEN ${condition} THEN '${channel}'`;
 
@@ -242,28 +309,20 @@ export interface TrafficChannelInput {
 export function classifyTrafficChannel(
   input: TrafficChannelInput,
 ): TrafficChannelId {
-  const text = (value: string | null | undefined) =>
-    String(value ?? "")
-      .trim()
-      .toLowerCase();
-  const host = text(input.referrerHost);
-  const source = text(input.utmSource);
-  const medium = text(input.utmMedium);
+  const host = normalized(input.referrerHost);
+  const source = normalized(input.utmSource);
+  const medium = normalized(input.utmMedium);
   const isFrom = (domains: readonly string[]) =>
     domains.some((domain) => `.${host}`.endsWith(`.${domain}`));
-  const query = input.queryString ?? "";
   const hasParameter = (names: readonly string[]) =>
-    query !== "" &&
-    names.some((name) =>
-      new RegExp(`[^a-z0-9_]${name}=[^&]`).test(`&${query}`),
-    );
+    hasQueryParameter(input.queryString, names);
 
   for (const [channel, mediums] of entries(UTM_MEDIUMS))
     if (mediums.includes(medium)) return channel;
   for (const [channel, names] of entries(AD_CLICK_PARAMETERS))
     if (hasParameter(names)) return channel;
   if (AI_UTM_SOURCES.includes(source)) return "ai_assistant";
-  if (source || medium || text(input.utmCampaign)) return "campaign";
+  if (source || medium || normalized(input.utmCampaign)) return "campaign";
   if (!host) return hasParameter(SOCIAL_CLICK_PARAMETERS) ? "social" : "direct";
   if (isFrom(PAYMENT_DOMAINS)) return "direct";
   for (const [channel, domains] of entries(REFERRER_DOMAINS))

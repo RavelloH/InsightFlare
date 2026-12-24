@@ -62,31 +62,73 @@ export function createOrderTrend(
 /** Values with their own colour; the rest is added up. */
 export const COMPOSITION_SERIES = 7;
 
-export interface RevenueComposition {
+interface CompositionPoint {
+  readonly bucket: number;
+  readonly amount: number;
+}
+
+/** An amount per value and bucket. The largest values come first. */
+export interface CompositionTrend {
+  readonly timestamps: readonly number[];
+  readonly items: readonly {
+    /** Null if the data is missing. */
+    readonly value: string | null;
+    readonly points: readonly CompositionPoint[];
+  }[];
+  /** What the values beyond the limit of the report add up to. */
+  readonly other: readonly CompositionPoint[] | null;
+}
+
+export interface Composition {
   readonly series: EventTrendChartSeries[];
   readonly data: EventTrendChartDataPoint[];
   readonly comparisonData?: EventTrendChartDataPoint[];
 }
 
-/**
- * Gross per value and bucket, in minor units. Both periods show the values
- * that are the largest now. Series keys are positions, because a chart reads
- * the dots of a domain as a path.
- */
+interface CompositionLabels {
+  readonly value: (value: string | null) => string;
+  readonly other: string;
+}
+
+/** Gross per value and bucket, in minor units. */
 export function createRevenueComposition(
   current: RevenueBreakdownTrend | undefined,
   comparison: RevenueBreakdownTrend | undefined,
-  labels: {
-    readonly value: (value: string | null) => string;
-    readonly other: string;
-  },
-): RevenueComposition {
-  const rows = (trend: RevenueBreakdownTrend | undefined) =>
-    trend?.items.filter((row) => row.grossMinor !== "0") ?? [];
+  labels: CompositionLabels,
+): Composition {
+  const amounts = (
+    points: RevenueBreakdownTrend["items"][number]["points"],
+  ): CompositionPoint[] =>
+    points.map(({ bucket, grossMinor }) => ({
+      bucket,
+      amount: Number(grossMinor),
+    }));
+  const read = (
+    trend: RevenueBreakdownTrend | undefined,
+  ): CompositionTrend | undefined =>
+    trend && {
+      timestamps: trend.timestamps,
+      items: trend.items.flatMap(({ value, grossMinor, points }) =>
+        grossMinor === "0" ? [] : [{ value, points: amounts(points) }],
+      ),
+      other: trend.other && amounts(trend.other.points),
+    };
+  return createComposition(read(current), read(comparison), labels);
+}
+
+/**
+ * Both periods show the values that are the largest now. Series keys are
+ * positions, because a chart reads the dots of a domain as a path.
+ */
+export function createComposition(
+  current: CompositionTrend | undefined,
+  comparison: CompositionTrend | undefined,
+  labels: CompositionLabels,
+): Composition {
   const top = [
     ...new Set(
-      [...rows(current), ...rows(comparison)].flatMap((row) =>
-        row.value === null ? [] : [row.value],
+      [...(current?.items ?? []), ...(comparison?.items ?? [])].flatMap(
+        (row) => (row.value === null ? [] : [row.value]),
       ),
     ),
   ].slice(0, COMPOSITION_SERIES);
@@ -95,21 +137,17 @@ export function createRevenueComposition(
   );
   const palette = buildDisplayCategoryPalette(top.length);
   const used = new Set<string>();
-  const points = (trend: RevenueBreakdownTrend) => {
+  const points = (trend: CompositionTrend) => {
     const data = trend.timestamps.map(
       (timestampMs): EventTrendChartDataPoint => ({
         timestampMs,
         totalEvents: 0,
       }),
     );
-    const add = (
-      key: string,
-      values: RevenueBreakdownTrend["items"][number]["points"],
-    ) => {
-      for (const { bucket, grossMinor } of values) {
+    const add = (key: string, values: readonly CompositionPoint[]) => {
+      for (const { bucket, amount } of values) {
         const point = data[bucket];
-        if (!point) continue;
-        const amount = Number(grossMinor);
+        if (!point || !amount) continue;
         point[key] = (point[key] ?? 0) + amount;
         point.totalEvents += amount;
         used.add(key);
@@ -120,7 +158,7 @@ export function createRevenueComposition(
         row.value === null ? "unlinked" : (keys.get(row.value) ?? "other"),
         row.points,
       );
-    if (trend.other) add("other", trend.other.points);
+    if (trend.other) add("other", trend.other);
     return data;
   };
   const data = current ? points(current) : [];
@@ -129,14 +167,19 @@ export function createRevenueComposition(
     data,
     comparisonData,
     series: [
-      ...top.map((value, index) =>
-        series(
-          `value${index}`,
-          labels.value(value),
-          palette[index] ?? "var(--color-chart-1)",
-          value,
-        ),
-      ),
+      ...top.flatMap((value, index) => {
+        const key = `value${index}`;
+        return used.has(key)
+          ? [
+              series(
+                key,
+                labels.value(value),
+                palette[index] ?? "var(--color-chart-1)",
+                value,
+              ),
+            ]
+          : [];
+      }),
       ...(used.has("other")
         ? [series("other", labels.other, "var(--muted-foreground)", "", true)]
         : []),

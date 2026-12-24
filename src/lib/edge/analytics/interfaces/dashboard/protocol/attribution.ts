@@ -1,18 +1,25 @@
 import { isRevenueCurrency } from "@insightflare/sdk-core/currencies";
 
 import {
+  ATTRIBUTION_COUNTINGS,
   ATTRIBUTION_DIMENSIONS,
   ATTRIBUTION_LOOKBACKS,
+  type AttributionConversion,
+  DEFAULT_ATTRIBUTION_COUNTING,
   DEFAULT_ATTRIBUTION_LOOKBACK,
   parseAttributionConversion,
 } from "@/lib/attribution/report";
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition";
 import {
+  GOAL_FILTER_DSL_VERSION,
+  GoalConfigValidationError,
   parseFilterUrlForAudience,
+  parseGoalFilter,
   queryWindowToTime,
   siteQueryContext,
 } from "@/lib/edge/analytics/contract";
 import {
+  parseInterval,
   parseLimit,
   parseWindow,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/parsers";
@@ -23,6 +30,21 @@ import {
   type ResponseContext,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/responses";
 import type { Env } from "@/lib/edge/types";
+
+/** Goals are checked when they are saved, but this condition is not saved. */
+function hasValidCondition(conversion: AttributionConversion): boolean {
+  if (conversion.kind !== "filter") return true;
+  try {
+    parseGoalFilter({
+      filterDslVersion: GOAL_FILTER_DSL_VERSION,
+      filterDsl: conversion.filterDsl,
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof GoalConfigValidationError) return false;
+    throw error;
+  }
+}
 
 /** Private dashboard attribution: conversions credited to their sources. */
 export async function handleAttributionContract(
@@ -38,7 +60,8 @@ export async function handleAttributionContract(
   const conversion = parseAttributionConversion(
     params.get("conversion") ?? "purchase",
   );
-  if (!conversion) return badRequest("Invalid conversion");
+  if (!conversion || !hasValidCondition(conversion))
+    return badRequest("Invalid conversion");
   const dimension = ATTRIBUTION_DIMENSIONS.find(
     (item) => item === (params.get("dimension") ?? "channel"),
   );
@@ -49,6 +72,10 @@ export async function handleAttributionContract(
       (params.get("lookback") ?? String(DEFAULT_ATTRIBUTION_LOOKBACK)),
   );
   if (!lookbackDays) return badRequest("Invalid lookback");
+  const counting = ATTRIBUTION_COUNTINGS.find(
+    (item) => item === (params.get("counting") ?? DEFAULT_ATTRIBUTION_COUNTING),
+  );
+  if (!counting) return badRequest("Invalid counting");
   // As on the revenue page: either original currencies or converted orders.
   const original = params.get("currency");
   const target = params.get("convert");
@@ -66,6 +93,8 @@ export async function handleAttributionContract(
     conversion,
     dimension,
     lookbackDays,
+    counting,
+    interval: params.has("interval") ? parseInterval(url) : undefined,
     renewals: params.get("renewals") === "1",
     convert: target ?? (original === null ? undefined : null),
     limit: parseLimit(url, 200, 200),

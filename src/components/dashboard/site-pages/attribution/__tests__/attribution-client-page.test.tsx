@@ -17,7 +17,7 @@ import type {
   AttributionRow,
 } from "@/lib/attribution/report";
 import { fetchAttributionReport } from "@/lib/dashboard/client/data/attribution";
-import { fetchGoals } from "@/lib/dashboard/client/data/goals";
+import { createGoal, fetchGoals } from "@/lib/dashboard/client/data/goals";
 import {
   fetchEventTypesTab,
   fetchOverviewPageCardTab,
@@ -27,7 +27,10 @@ import { getMessages } from "@/lib/i18n/messages";
 vi.mock("@/lib/dashboard/client/data/attribution", () => ({
   fetchAttributionReport: vi.fn(),
 }));
-vi.mock("@/lib/dashboard/client/data/goals", () => ({ fetchGoals: vi.fn() }));
+vi.mock("@/lib/dashboard/client/data/goals", () => ({
+  createGoal: vi.fn(),
+  fetchGoals: vi.fn(),
+}));
 vi.mock("@/lib/dashboard/client/data/tabs", async (original) => ({
   ...(await original<object>()),
   fetchEventTypesTab: vi.fn(),
@@ -55,6 +58,17 @@ const row = (
     first: credit(first, first * 1000),
     linear: credit(1 / 3, 333),
   },
+  points: [
+    {
+      bucket: 0,
+      models: {
+        last_non_direct: {
+          conversions: lastNonDirect,
+          grossMinor: String(lastNonDirect * 1000),
+        },
+      },
+    },
+  ],
 });
 const group = (extra: Partial<AttributionGroup> = {}): AttributionGroup => ({
   currency: "USD",
@@ -80,21 +94,24 @@ const orders = (...groups: AttributionGroup[]): AttributionReport => ({
     unavailable: false,
   },
   groups,
+  trend: { timestamps: [Date.UTC(2026, 7, 10)], visitors: 24 },
 });
 
 const metrics = (
   from: AttributionGroup | undefined,
   previous: AttributionGroup | null | undefined,
   purchases = true,
+  visitors: number | null = 24,
 ) =>
   Object.fromEntries(
     createAttributionMetricItems({
       locale: "en",
       messages,
       purchases,
+      counting: "session",
       renewals: false,
-      group: from,
-      previous,
+      current: { group: from, visitors },
+      previous: previous === null ? null : { group: previous, visitors: 24 },
       exponent: 2,
       comparisonLabel: "Before",
     }).map((item) => [item.id, item]),
@@ -108,12 +125,23 @@ describe("attribution numbers", () => {
       detail: labels.withoutRenewals,
     });
     expect(items.grossMinor!.value).toBe("80.00");
-    expect(items.refundsMinor!.detail).toBe("25% of gross");
+    expect(items.netMinor!.detail).toBe("After refunds of 20.00");
+    expect(items.averageValue!.value).toBe("10.00");
+    expect(items.conversionRate).toMatchObject({
+      value: "25%",
+      detail: "6 of 24 visitors converted",
+    });
     expect(items.averageTouches!.value).toBe("2.5");
     expect(items.averageDelay!.value).toBe("3.5 days");
-    expect(items.unattributed).toMatchObject({
-      value: "25%",
-      detail: "2 without a known visit",
+    expect(items.coverage).toMatchObject({
+      value: "75%",
+      detail: "2 not attributable",
+    });
+    expect(Object.keys(items)).toHaveLength(8);
+    // A filter on events only leaves visitors who have one.
+    expect(metrics(group(), null, true, null).conversionRate).toMatchObject({
+      value: "—",
+      detail: messages.revenue.visitorsUnavailable,
     });
     expect(formatDelay("en", null)).toBe("—");
     expect(formatDelay("en", 60_000)).not.toContain("day");
@@ -142,12 +170,18 @@ describe("attribution numbers", () => {
     const items = metrics(undefined, null, false);
     expect(Object.keys(items)).toEqual([
       "conversions",
+      "converted",
+      "conversionRate",
       "averageTouches",
       "averageDelay",
-      "unattributed",
+      "coverage",
     ]);
-    expect(items.conversions!.value).toBe("0");
-    expect(items.unattributed!.value).toBe("—");
+    expect(items.conversions).toMatchObject({
+      value: "0",
+      detail: labels.countingDetails.session,
+    });
+    expect(items.conversionRate!.value).toBe("0%");
+    expect(items.coverage!.value).toBe("—");
   });
 });
 
@@ -202,7 +236,7 @@ describe("AttributionClientPage", () => {
     vi.clearAllMocks();
   });
 
-  const render = () =>
+  const render = (canManage = false) =>
     act(async () => {
       root.render(
         <QueryClientProvider client={client}>
@@ -214,6 +248,7 @@ describe("AttributionClientPage", () => {
                   messages={messages}
                   siteId="site-1"
                   pathname="/en/app/t/s/attribution"
+                  canManage={canManage}
                 />
               </LayerManagerProvider>
             </TooltipProvider>
@@ -235,20 +270,31 @@ describe("AttributionClientPage", () => {
   const requests = () =>
     vi.mocked(fetchAttributionReport).mock.calls.map((call) => call[3]);
 
-  it("reads one report for the numbers and both tables", async () => {
+  it("reads the channels once and the other tables apart", async () => {
     await render();
     await shows(labels.unattributed);
     await shows(labels.modelDescriptions.last_non_direct);
     await shows(labels.refundNotice);
     await shows("62.5%");
+    for (const title of [
+      labels.trendTitle,
+      labels.sourcesTitle,
+      labels.utmTitle,
+      labels.visitorsTitle,
+      labels.compareTitle,
+    ])
+      expect(container.textContent).toContain(title);
+    const request = {
+      conversion: "purchase",
+      lookback: 30,
+      counting: "visitor",
+      renewals: false,
+      source: null,
+    };
     expect(requests()).toEqual([
-      {
-        conversion: "purchase",
-        dimension: "channel",
-        lookback: 30,
-        renewals: false,
-        source: null,
-      },
+      { ...request, dimension: "channel", trend: true },
+      { ...request, dimension: "source", trend: false },
+      { ...request, dimension: "country", trend: false },
     ]);
   });
 
@@ -261,13 +307,15 @@ describe("AttributionClientPage", () => {
       conversion: "purchase",
       dimension: "channel",
       lookback: 90,
+      counting: "visitor",
+      trend: true,
       renewals: true,
       source: { currency: "EUR", converted: true },
     });
   });
 
   it("shows a goal by name, without amounts and currencies", async () => {
-    visit("conversion=goal:g1&lookback=5&model=unknown");
+    visit("conversion=goal:g1&lookback=5&model=unknown&counting=every");
     vi.mocked(fetchAttributionReport).mockResolvedValue({
       reporting: null,
       groups: [group({ currency: null, exponent: null })],
@@ -279,7 +327,9 @@ describe("AttributionClientPage", () => {
     expect(requests()[0]).toMatchObject({
       conversion: "goal:g1",
       lookback: 30,
+      counting: "every",
     });
+    await shows(labels.countingDetails.every);
     expect(container.textContent).not.toContain(messages.revenue.gross);
     expect(container.textContent).not.toContain(labels.withoutRenewals);
   });
@@ -326,11 +376,57 @@ describe("AttributionClientPage", () => {
       "?conversion=event:custom:download",
     );
     // The cards and controls of purchases leave after their transition.
-    await shows(labels.conversionsDetail);
+    await shows(labels.countingDetails.visitor);
     await vi.waitFor(async () => {
       await act(async () => {});
       expect(container.textContent).not.toContain(messages.revenue.gross);
       expect(container.textContent).not.toContain(labels.withoutRenewals);
+    });
+  });
+
+  it("saves a custom condition as a goal", async () => {
+    const filterDsl = 'page.path eq "/thanks"';
+    visit(`conversion=${encodeURIComponent(`filter:${filterDsl}`)}`);
+    vi.mocked(fetchAttributionReport).mockResolvedValue({
+      ...orders(group({ currency: null, exponent: null })),
+      reporting: null,
+    });
+    vi.mocked(createGoal).mockResolvedValue({
+      data: { goal: { id: "g1" } },
+    } as unknown as Awaited<ReturnType<typeof createGoal>>);
+    await render(true);
+    await shows(labels.customCondition);
+    expect(requests()[0]).toMatchObject({ conversion: `filter:${filterDsl}` });
+    const button = (text: string) =>
+      Array.from(document.querySelectorAll("button")).find((item) =>
+        item.textContent?.includes(text),
+      )!;
+    await act(async () => button(labels.saveAsGoal).click());
+    const input = document.querySelector<HTMLInputElement>("#goal-name")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, "Signed up");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () =>
+      input
+        .closest("form")!
+        .dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        ),
+    );
+    expect(createGoal).toHaveBeenCalledWith("site-1", {
+      name: "Signed up",
+      filterDsl,
+    });
+    await shows("Signed up");
+    expect(globalThis.window.location.search).toBe("?conversion=goal:g1");
+    // Only offered for a condition, and to those who can manage goals.
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.textContent).not.toContain(labels.saveAsGoal);
     });
   });
 

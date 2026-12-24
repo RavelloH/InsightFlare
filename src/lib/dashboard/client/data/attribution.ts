@@ -1,4 +1,5 @@
 import type {
+  AttributionCounting,
   AttributionDimension,
   AttributionLookback,
   AttributionReport,
@@ -13,10 +14,14 @@ import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { FilterDocument } from "@/lib/filter-contract";
 
 export interface AttributionRequest {
-  /** `purchase`, `event:<event key>`, `page:<path>` or `goal:<id>`. */
+  /** As `parseAttributionConversion` reads it. */
   readonly conversion: string;
   readonly dimension: AttributionDimension;
   readonly lookback: AttributionLookback;
+  /** Also read the trend and the visitors under the filter. */
+  readonly trend: boolean;
+  /** For everything but purchases. */
+  readonly counting: AttributionCounting;
   /** The rest is only for purchases. */
   readonly renewals: boolean;
   /** Without a source, the site decides whether to convert. */
@@ -28,7 +33,15 @@ export async function fetchAttributionReport(
   siteId: string,
   window: TimeWindow,
   filters: FilterDocument,
-  { conversion, dimension, lookback, renewals, source }: AttributionRequest,
+  {
+    conversion,
+    dimension,
+    lookback,
+    trend,
+    counting,
+    renewals,
+    source,
+  }: AttributionRequest,
   signal?: AbortSignal,
 ): Promise<AttributionReport> {
   const response = await fetchPrivateJson<{ data: AttributionReport }>(
@@ -42,12 +55,13 @@ export async function fetchAttributionReport(
         conversion,
         dimension,
         lookback,
+        ...(trend ? { interval: window.interval } : {}),
         ...(conversion === "purchase"
           ? {
               ...(renewals ? { renewals: 1 } : {}),
               ...(source ? currencyParams(source) : {}),
             }
-          : {}),
+          : { counting }),
       },
       filters,
     ),

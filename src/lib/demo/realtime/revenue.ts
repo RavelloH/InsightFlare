@@ -82,7 +82,7 @@ function keepsOrdersWithoutVisit(filters: DemoQueryFilters): boolean {
 }
 
 /** Null if a condition on events leaves only visitors with such an event. */
-function demoVisitors(
+export function demoComparableVisits(
   visits: readonly DemoVisitFact[],
   filters: DemoQueryFilters,
 ): readonly DemoVisitFact[] | null {
@@ -97,7 +97,7 @@ function demoVisitors(
   return root && !entity && readsEvent(root) ? null : visits;
 }
 
-const distinctVisitors = (visits: readonly DemoVisitFact[]) =>
+export const distinctVisitors = (visits: readonly DemoVisitFact[]) =>
   new Set(visits.map((visit) => visit.visitorId)).size;
 
 /** The events of the site in the window, and those that the filter selects. */
@@ -163,7 +163,7 @@ export function demoRevenueFacts(siteId: string, params: Params) {
     from,
     to,
     facts,
-    visits: demoVisitors(events.filteredVisits, filters),
+    visits: demoComparableVisits(events.filteredVisits, filters),
     allVisits: events.visits,
     filtered: Boolean(filters.filterDocument?.root),
   };
@@ -300,7 +300,7 @@ export function demoVisitValue(
 }
 
 /** Trend buckets of the request, and the bucket of a time. */
-function demoRevenueBuckets(
+export function demoRevenueBuckets(
   { from, to }: { readonly from: number; readonly to: number },
   params: Params,
 ) {

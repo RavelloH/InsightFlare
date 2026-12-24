@@ -1,5 +1,6 @@
 import type {
   AttributionConversion,
+  AttributionCounting,
   AttributionDimension,
   AttributionLookback,
   AttributionReport,
@@ -259,6 +260,10 @@ export interface AttributionQuery extends BaseQuery {
   readonly conversion: AttributionConversion;
   readonly dimension: AttributionDimension;
   readonly lookbackDays: AttributionLookback;
+  /** For everything but orders. */
+  readonly counting: AttributionCounting;
+  /** Also read the trend and the visitors under the filter. */
+  readonly interval?: Interval;
   /** Also count orders of the kind `renewal`. */
   readonly renewals: boolean;
   /** For orders, as in `RevenueReportQuery`. */

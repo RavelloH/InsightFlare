@@ -305,7 +305,7 @@ export const ORDER_VISIT_SQL =
  * Whether the visitors under the filter can be compared with the orders. A
  * condition on events only leaves visitors who have such an event.
  */
-function countsVisitors(filters: FilterDocument): boolean {
+export function countsVisitors(filters: FilterDocument): boolean {
   const plan = scopedFilterMetadata(filters)?.plan;
   return (
     plan === undefined ||

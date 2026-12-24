@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
+import { RiFilter2Line } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
 import {
   SearchablePicker,
   type SearchablePickerItem,
 } from "@/components/dashboard/common/searchable-picker";
+import { GoalFilterDialog } from "@/components/dashboard/site-pages/goals/goal-filter-dialog";
 import { parseAttributionConversion } from "@/lib/attribution/report";
 import { fetchGoals } from "@/lib/dashboard/client/data/goals";
 import {
@@ -19,7 +21,8 @@ import type { AppMessages } from "@/lib/i18n/messages";
 /** Purchases are a choice of their own, and refunds are no conversion. */
 const ORDER_EVENTS = new Set(["system:@purchase", "system:@refund"]);
 
-/** Choose what counts as a conversion: orders, a goal, a page or an event. */
+/** Choose what counts as a conversion: orders, a goal, a page, an event, or
+ * whatever a condition selects. */
 export function ConversionPicker({
   messages,
   siteId,
@@ -38,6 +41,7 @@ export function ConversionPicker({
   const labels = messages.attribution;
   // Null until the picker is opened, which is when pages and events are read.
   const [search, setSearch] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
   const [term, setTerm] = useState<string | null>(null);
   useEffect(() => {
     const timer = setTimeout(() => setTerm(search), search ? 250 : 0);
@@ -118,27 +122,52 @@ export function ConversionPicker({
 
   // Pages and events may not occur in this period, so they name themselves.
   const conversion = parseAttributionConversion(value);
+  const condition = conversion?.kind === "filter" ? conversion : null;
   const event =
     conversion?.kind === "event" ? parseEventKey(conversion.eventKey) : null;
   const display = event
     ? eventDisplayLabel(event.name, event.system ? "system" : "custom")
     : conversion?.kind === "page"
       ? conversion.path
-      : (groups
-          .flatMap((group) => group.items)
-          .find((item) => item.value === value)?.label ?? labels.goalFallback);
+      : condition
+        ? labels.customCondition
+        : (groups
+            .flatMap((group) => group.items)
+            .find((item) => item.value === value)?.label ??
+          labels.goalFallback);
 
   return (
-    <SearchablePicker
-      label={labels.conversion}
-      value={value}
-      display={display}
-      groups={groups}
-      searchPlaceholder={labels.searchConversion}
-      emptyLabel={messages.common.noData}
-      className="max-w-56"
-      onChange={onChange}
-      onSearch={setSearch}
-    />
+    <>
+      <SearchablePicker
+        label={labels.conversion}
+        value={value}
+        display={display}
+        groups={groups}
+        searchPlaceholder={labels.searchConversion}
+        emptyLabel={messages.common.noData}
+        className="max-w-56"
+        onChange={onChange}
+        onSearch={setSearch}
+        action={{
+          label: labels.customCondition,
+          icon: <RiFilter2Line className="size-4 shrink-0" />,
+          active: condition !== null,
+          onSelect: () => setEditing(true),
+        }}
+      />
+      <GoalFilterDialog
+        open={editing}
+        filterDsl={condition?.filterDsl ?? ""}
+        labels={messages.goals}
+        messages={messages}
+        siteId={siteId}
+        window={window}
+        onOpenChange={setEditing}
+        onApply={(filterDsl) => {
+          setEditing(false);
+          if (filterDsl.trim()) onChange(`filter:${filterDsl}`);
+        }}
+      />
+    </>
   );
 }

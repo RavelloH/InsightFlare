@@ -39,12 +39,16 @@ function visit(
     campaign?: string;
     path?: string;
     content?: string;
+    query?: string;
+    country?: string;
+    device?: string;
   } = {},
 ) {
   db.prepare(
     `INSERT INTO visits(visit_id, site_id, site_pk, visitor_id, session_id, status, started_at,
-      last_activity_at, pathname, hostname, referrer_host, utm_medium, utm_campaign, utm_content)
-     VALUES (?, 'site-1', 1, ?, ?, 'finalized', ?, ?, ?, 'shop.test', ?, ?, ?, ?)`,
+      last_activity_at, pathname, hostname, referrer_host, utm_medium, utm_campaign, utm_content,
+      query_string, country, device_type)
+     VALUES (?, 'site-1', 1, ?, ?, 'finalized', ?, ?, ?, 'shop.test', ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     visitor,
@@ -56,6 +60,9 @@ function visit(
     source.medium ?? "",
     source.campaign ?? "",
     source.content ?? "",
+    source.query ?? "",
+    source.country ?? "",
+    source.device ?? "",
   );
 }
 
@@ -238,12 +245,15 @@ describe("attribution report", () => {
     });
   });
 
-  it("reads the landing page and every UTM value of a touch", async () => {
+  it("reads the entry page, UTM values, ad and visitor of a touch", async () => {
     visit("a", "v", "s", FROM + 1, {
       path: "/blog",
       medium: "email",
       campaign: "august",
       content: "banner",
+      query: "?utm_medium=email&gclid=a1",
+      country: "DE",
+      device: "mobile",
     });
     visit("b", "v", "s", FROM + 2, { path: "/pricing" });
     purchase("1", FROM + 3, 100, { visitId: "b" });
@@ -253,6 +263,9 @@ describe("attribution report", () => {
       ["medium", "email"],
       ["term", ""],
       ["content", "banner"],
+      ["platform", "google"],
+      ["country", "DE"],
+      ["device", "mobile"],
     ] as const)
       expect(credits(await read({ dimension }), "last")).toEqual({
         [value]: [1, 100, 0],
@@ -423,13 +436,90 @@ describe("attribution report", () => {
     await expect(read({ conversion: "goal:gone" })).rejects.toThrow();
   });
 
+  it("counts once per session or every time", async () => {
+    journey();
+    event("e1", 7, FROM + 2 * HOUR, {}, { visitId: "d1" });
+    event("e2", 7, FROM + 3 * HOUR, {}, { visitId: "d1" });
+    visit("late", "v", "s-late", FROM + DAY, { host: "github.com" });
+    event("e3", 7, FROM + DAY + 1, {}, { visitId: "late" });
+    const count = async (conversion: string) =>
+      Promise.all(
+        ["visitor", "session", "every"].map(async (counting) => {
+          const { groups } = await read({ conversion, counting });
+          return [groups[0]!.conversions, groups[0]!.visitors];
+        }),
+      );
+    const expected = [
+      [1, 1],
+      [2, 1],
+      [3, 1],
+    ];
+    expect(await count("event:custom:signup")).toEqual(expected);
+    expect(await count('filter:event.name eq "signup"')).toEqual(expected);
+    // Two views; their events have the same path, but are no views.
+    for (const conversion of ["page:/", 'filter:page.path eq "/"'])
+      expect(await count(conversion)).toEqual([
+        [1, 1],
+        [2, 1],
+        [2, 1],
+      ]);
+    // Each has its own journey.
+    expect(
+      credits(
+        await read({ conversion: "event:custom:signup", counting: "every" }),
+        "last_non_direct",
+      ),
+    ).toEqual({ email: [2, 0, 0], referral: [1, 0, 0] });
+    // Orders count one by one in any case.
+    expect((await read({ counting: "visitor" })).groups[0]!.conversions).toBe(
+      1,
+    );
+  });
+
+  it("adds a trend and the visitors for the page", async () => {
+    journey();
+    visit("o1", "w", "s-w", FROM + DAY, { host: "github.com" });
+    purchase("2", FROM + DAY + HOUR, 700, { visitId: "d1" });
+    expect(await read()).not.toHaveProperty("trend");
+    const report = await read({ interval: "day" });
+    expect(report.trend).toEqual({
+      timestamps: [FROM, FROM + DAY, FROM + 2 * DAY],
+      visitors: 2,
+    });
+    expect(credits(report, "last_non_direct")).toEqual({ email: [2, 1700, 0] });
+    const email = report.groups[0]!.items.find((row) => row.value === "email")!;
+    expect(email.points).toEqual([
+      {
+        bucket: 0,
+        models: {
+          last_non_direct: { conversions: 1, grossMinor: "1000" },
+          linear: { conversions: 0.333333, grossMinor: "333" },
+        },
+      },
+      {
+        bucket: 1,
+        models: {
+          last_non_direct: { conversions: 1, grossMinor: "700" },
+          linear: { conversions: 0.333333, grossMinor: "233" },
+        },
+      },
+    ]);
+    // Visitors with an event are not the visitors who could convert.
+    const events = await read({ interval: "day" }, 'event.name eq "signup"');
+    expect(events.trend!.visitors).toBeNull();
+  });
+
   it("is empty without conversions and rejects unknown options", async () => {
     expect((await read()).groups).toEqual([]);
     const invalid: Record<string, string>[] = [
       { conversion: "event:signup" },
       { conversion: "goal:" },
       { conversion: "page:thanks" },
-      { dimension: "country" },
+      { conversion: "filter:" },
+      { conversion: "filter:page.path eq" },
+      { conversion: "filter:session.duration gt 5" },
+      { counting: "twice" },
+      { dimension: "region" },
       { lookback: "14" },
       { currency: "dollar" },
       { currency: "USD", convert: "EUR" },
