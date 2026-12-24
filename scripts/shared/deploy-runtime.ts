@@ -50,7 +50,7 @@ const D1_NAME_ENV_KEYS = [
   "D1_DATABASE_NAME",
 ];
 
-function d1EnvOverride(
+export function readD1EnvOverride(
   env: NodeJS.ProcessEnv,
   envName?: string,
 ): string | undefined {
@@ -58,7 +58,7 @@ function d1EnvOverride(
     ? [
         ...D1_NAME_ENV_KEYS.map(
           (name) =>
-            `${envName.replace(/[^A-Za-z0-9]+/g, "_").toUpperCase()}_${name}`,
+            `INSIGHTFLARE_${envName.replace(/[^A-Za-z0-9]/g, "_").toUpperCase()}_${name.replace(/^INSIGHTFLARE_/, "")}`,
         ),
         ...D1_NAME_ENV_KEYS,
       ]
@@ -131,15 +131,19 @@ export function resolveD1CreateName(options: {
   const explicitDatabase = options.explicitDatabase?.trim();
   if (explicitDatabase) return explicitDatabase;
 
+  const envOverride = readD1EnvOverride(
+    options.env ?? process.env,
+    options.envName,
+  );
+  if (envOverride) return envOverride;
+
   if (fs.existsSync(options.configPath)) {
     const db = findUniqueDbBinding(options.configPath, options.envName);
     const configuredName = db?.database_name?.trim();
     if (configuredName) return configuredName;
   }
 
-  return (
-    d1EnvOverride(options.env ?? process.env, options.envName) ?? "insightflare"
-  );
+  return "insightflare";
 }
 
 export function readOption(argv: string[], name: string): string | undefined {

@@ -397,8 +397,13 @@ describe("db.ts and ops.ts D1 resolution, safeguards, and interactive stdio", ()
         "--config",
         fixture.configPath,
       ]);
-      expect(resolveDbTarget(migrateOpts)).toBe("custom-db-name");
-      expect(dbWranglerArgs(migrateOpts)).toEqual([
+      expect(resolveDbTarget(migrateOpts, {})).toBe("custom-db-name");
+      expect(
+        resolveDbTarget(migrateOpts, {
+          INSIGHTFLARE_D1_DATABASE: "env-override-db",
+        }),
+      ).toBe("env-override-db");
+      expect(dbWranglerArgs(migrateOpts, "custom-db-name")).toEqual([
         "d1",
         "migrations",
         "apply",

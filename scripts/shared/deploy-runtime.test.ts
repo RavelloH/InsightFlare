@@ -143,7 +143,7 @@ describe("D1 target resolution", () => {
           configPath: missingConfig,
           env: {
             INSIGHTFLARE_D1_DATABASE_NAME: "global-db",
-            STAGING_D1_DATABASE_NAME: "staging-env-db",
+            INSIGHTFLARE_STAGING_D1_DATABASE_NAME: "staging-env-db",
           },
           envName: "staging",
         }),
@@ -162,9 +162,15 @@ describe("D1 target resolution", () => {
       expect(
         resolveD1CreateName({
           configPath,
-          env: { INSIGHTFLARE_D1_DATABASE_NAME: "from-env-db" },
+          env: {},
         }),
       ).toBe("configured-db");
+      expect(
+        resolveD1CreateName({
+          configPath,
+          env: { INSIGHTFLARE_D1_DATABASE_NAME: "from-env-db" },
+        }),
+      ).toBe("from-env-db");
       expect(
         resolveD1CreateName({
           configPath,

@@ -21,6 +21,7 @@ import {
   hasFlag,
   localCli,
   parseCommonOptions,
+  readD1EnvOverride,
   readOption,
   resolveConfigPath,
   resolveD1CreateName,
@@ -99,7 +100,7 @@ export function resolveDbTarget(
   return resolveD1DatabaseTarget(
     configPath,
     options.envName,
-    options.name ?? options.database,
+    options.name ?? options.database ?? readD1EnvOverride(env, options.envName),
   );
 }
 
