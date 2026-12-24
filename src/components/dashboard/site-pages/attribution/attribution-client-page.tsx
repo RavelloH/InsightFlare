@@ -1,5 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { currencyExponent } from "@insightflare/sdk-core/currencies";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
 import { PageHeading } from "@insightflare/ui/page-heading";
 import {
@@ -259,20 +261,50 @@ export function AttributionClientPage({
             enabled={queryReady}
             onChange={(value) => setParam("conversion", value, PURCHASE)}
           />
-          {purchases ? (
-            <Select
-              value={renewals ? "1" : "0"}
-              onValueChange={(value) => setParam("renewals", value, "0")}
+          {/* The margins take back the gap and the room for focus rings. */}
+          <AutoResizer
+            initial={false}
+            duration={0.2}
+            animateWidth
+            animateHeight={false}
+            className="-my-0.5 -mr-0.5 -ml-2"
+          >
+            <AutoTransition
+              initial={false}
+              duration={0.15}
+              transitionKey={purchases ? "purchases" : "none"}
             >
-              <SelectTrigger aria-label={labels.renewals}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="0">{labels.withoutRenewals}</SelectItem>
-                <SelectItem value="1">{labels.withRenewals}</SelectItem>
-              </SelectContent>
-            </Select>
-          ) : null}
+              {purchases ? (
+                <div className="flex items-center gap-2 py-0.5 pr-0.5 pl-2">
+                  <Select
+                    value={renewals ? "1" : "0"}
+                    onValueChange={(value) => setParam("renewals", value, "0")}
+                  >
+                    <SelectTrigger aria-label={labels.renewals}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">
+                        {labels.withoutRenewals}
+                      </SelectItem>
+                      <SelectItem value="1">{labels.withRenewals}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {currency && report?.reporting ? (
+                    <RevenueCurrencyPicker
+                      locale={locale}
+                      messages={messages}
+                      reporting={report.reporting}
+                      currencies={currencies}
+                      currency={currency}
+                      searchParams={searchParams}
+                      onChange={replaceSearch}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+            </AutoTransition>
+          </AutoResizer>
           <Select
             value={String(lookback)}
             onValueChange={(value) =>
@@ -290,33 +322,12 @@ export function AttributionClientPage({
               ))}
             </SelectContent>
           </Select>
-          {currency && report?.reporting ? (
-            <RevenueCurrencyPicker
-              locale={locale}
-              messages={messages}
-              reporting={report.reporting}
-              currencies={currencies}
-              currency={currency}
-              searchParams={searchParams}
-              onChange={replaceSearch}
-            />
-          ) : null}
         </>
       }
     />
   );
 
-  if (query.isError && !report)
-    return (
-      <div className="space-y-6">
-        {heading}
-        <ResourceEmptyState
-          icon={<RiNodeTree className="size-6" />}
-          title={labels.loadFailed}
-        />
-      </div>
-    );
-
+  const failed = query.isError && !report;
   return (
     <div className="space-y-6">
       <div>
@@ -332,33 +343,48 @@ export function AttributionClientPage({
           )}
         />
       </div>
-      <MetricSummaryGrid
-        columns={4}
-        loading={loading}
-        items={createAttributionMetricItems({
-          locale,
-          messages,
-          purchases,
-          renewals,
-          group: inCurrency(report, currency),
-          previous: comparable
-            ? inCurrency(comparisonQuery.data, currency)
-            : null,
-          exponent,
-          comparisonLabel: dashboardComparisonLabel(messages, comparison),
-        })}
-      />
-      <AttributionTables
-        locale={locale}
-        messages={messages}
-        load={load}
-        requestKey={requestKey}
-        currency={currency}
-        exponent={exponent}
-        enabled={queryReady && currency !== ""}
-        model={model}
-        onModelChange={selectModel}
-      />
+      <AutoTransition
+        initial={false}
+        duration={0.15}
+        transitionKey={failed ? "failed" : "report"}
+      >
+        {failed ? (
+          <ResourceEmptyState
+            icon={<RiNodeTree className="size-6" />}
+            title={labels.loadFailed}
+          />
+        ) : (
+          <div className="space-y-6">
+            <MetricSummaryGrid
+              columns={4}
+              loading={loading}
+              items={createAttributionMetricItems({
+                locale,
+                messages,
+                purchases,
+                renewals,
+                group: inCurrency(report, currency),
+                previous: comparable
+                  ? inCurrency(comparisonQuery.data, currency)
+                  : null,
+                exponent,
+                comparisonLabel: dashboardComparisonLabel(messages, comparison),
+              })}
+            />
+            <AttributionTables
+              locale={locale}
+              messages={messages}
+              load={load}
+              requestKey={requestKey}
+              currency={currency}
+              exponent={exponent}
+              enabled={queryReady && currency !== ""}
+              model={model}
+              onModelChange={selectModel}
+            />
+          </div>
+        )}
+      </AutoTransition>
     </div>
   );
 }

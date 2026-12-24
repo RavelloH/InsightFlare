@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { Button } from "@insightflare/ui/button";
 import {
   ResponsiveSearchablePopover as SearchablePopover,
@@ -126,24 +127,26 @@ export function SearchablePicker({
         searchInputProps={{ autoFocus: true }}
         onSearchValueChange={updateSearch}
       >
-        {emptyOption !== undefined && !term
-          ? option({ value: "", label: emptyOption })
-          : null}
-        {shown.map((group, index) => (
-          <div key={group.key} className={cn(index > 0 && "border-t")}>
-            {group.label ? (
-              <div className="px-2 py-2 text-xs text-muted-foreground">
-                {group.label}
-              </div>
-            ) : null}
-            {group.items.map(option)}
-          </div>
-        ))}
-        {shown.length ? null : (
-          <div className="px-3 py-4 text-center text-xs text-muted-foreground">
-            {emptyLabel}
-          </div>
-        )}
+        <AutoResizer initial={false} duration={0.15}>
+          {emptyOption !== undefined && !term
+            ? option({ value: "", label: emptyOption })
+            : null}
+          {shown.map((group, index) => (
+            <div key={group.key} className={cn(index > 0 && "border-t")}>
+              {group.label ? (
+                <div className="px-2 py-2 text-xs text-muted-foreground">
+                  {group.label}
+                </div>
+              ) : null}
+              {group.items.map(option)}
+            </div>
+          ))}
+          {shown.length ? null : (
+            <div className="px-3 py-4 text-center text-xs text-muted-foreground">
+              {emptyLabel}
+            </div>
+          )}
+        </AutoResizer>
       </SearchablePopoverContent>
     </SearchablePopover>
   );

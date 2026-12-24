@@ -296,10 +296,22 @@ describe("AttributionClientPage", () => {
       expect(option("download")).toBeDefined();
     });
     expect(option("@purchase (business)")).toBeUndefined();
+    expect(container.textContent).toContain(messages.revenue.gross);
+    vi.mocked(fetchAttributionReport).mockResolvedValue({
+      reporting: null,
+      groups: [group({ currency: null, exponent: null })],
+    });
     await act(async () => option("download")!.click());
     expect(globalThis.window.location.search).toBe(
       "?conversion=event:custom:download",
     );
+    // The cards and controls of purchases leave after their transition.
+    await shows(labels.conversionsDetail);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.textContent).not.toContain(messages.revenue.gross);
+      expect(container.textContent).not.toContain(labels.withoutRenewals);
+    });
   });
 
   it("shows zeros and a hint without purchases", async () => {

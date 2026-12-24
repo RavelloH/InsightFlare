@@ -100,12 +100,15 @@ function CreditTable<Key extends string>({
   currency,
   enabled,
   columns,
+  shownKey,
   defaultSort,
 }: Pick<
   AttributionTablesProps,
   "locale" | "messages" | "load" | "requestKey" | "currency" | "enabled"
 > & {
   readonly columns: readonly Column<Key>[];
+  /** What the columns show, which changes without a new report. */
+  readonly shownKey: string;
   readonly defaultSort: TabbedDataTableSortState<Key>;
 }) {
   const labels = messages.attribution;
@@ -176,6 +179,7 @@ function CreditTable<Key extends string>({
       loader={loader}
       queryEnabled={enabled}
       requestKey={JSON.stringify([requestKey, currency])}
+      contentTransitionKey={JSON.stringify([requestKey, currency, shownKey])}
       defaultSort={defaultSort}
       rowAdapter={{
         renderLabel: (row) => <CategoryLabel presentation={present(row)} />,
@@ -258,7 +262,14 @@ function Section({
             </AutoTransition>
           </AutoResizer>
         </div>
-        {action ? <div className="shrink-0">{action}</div> : null}
+        <AutoTransition
+          initial={false}
+          duration={0.15}
+          transitionKey={action ? "action" : "none"}
+          className="shrink-0"
+        >
+          {action}
+        </AutoTransition>
       </div>
       <div className="min-w-0">{children}</div>
     </section>
@@ -352,6 +363,7 @@ export const AttributionTables = memo(function AttributionTables(
         <CreditTable
           {...props}
           columns={resultColumns}
+          shownKey={model}
           defaultSort={{ key: "conversions", direction: "desc" }}
         />
       </Section>
@@ -376,6 +388,7 @@ export const AttributionTables = memo(function AttributionTables(
         <CreditTable
           {...props}
           columns={modelColumns}
+          shownKey={measure}
           defaultSort={{ key: ATTRIBUTION_MODELS[0], direction: "desc" }}
         />
       </Section>
