@@ -316,6 +316,20 @@ describe("API v1 typed time ranges", () => {
         expectedDays: 7,
       },
       {
+        preset: "today" as const,
+        timeZone: "America/New_York",
+        // 2026-11-01 23:30 EST (24.5h into 25-hour fall-back day)
+        nowMs: Date.parse("2026-11-02T04:30:00.000Z"),
+        expectedDays: 1,
+      },
+      {
+        preset: "today" as const,
+        timeZone: "America/New_York",
+        // 2026-03-09 23:30 EDT (23.5h into day after 23-hour spring-forward day)
+        nowMs: Date.parse("2026-03-10T03:30:00.000Z"),
+        expectedDays: 1,
+      },
+      {
         preset: "last_7_days" as const,
         timeZone: "UTC",
         nowMs: capturedAtMs,

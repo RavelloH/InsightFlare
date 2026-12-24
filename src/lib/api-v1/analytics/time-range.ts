@@ -203,8 +203,11 @@ export function resolveApiV1PreviousPeriod(
     } else {
       previousStartMs = addZonedInterval(startMs, "day", timeZone, -dayDiff);
     }
-  } else if (isStartDayBoundary && !isEndDayBoundary && dayDiff >= 1) {
-    const prevFullStart = addZonedInterval(startMs, "day", timeZone, -dayDiff);
+  } else if (isStartDayBoundary && !isEndDayBoundary && dayDiff >= 0) {
+    const prevFullStart =
+      dayDiff === 0
+        ? startMs
+        : addZonedInterval(startMs, "day", timeZone, -dayDiff);
     const prevLeadingDayStart = addZonedInterval(
       startMs,
       "day",
