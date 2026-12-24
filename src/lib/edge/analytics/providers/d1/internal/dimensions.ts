@@ -16,6 +16,11 @@ import { runWithQueryIdentity } from "@/lib/edge/analytics-engine/query-registry
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 
+import {
+  inVisitReportBatch,
+  readVisitReport,
+  visitTableReport,
+} from "./technology/visit-reports";
 import type {
   ClientDimensionTabs,
   DimensionRow,
@@ -700,7 +705,20 @@ export async function queryDimensionPageFromD1(
   );
   let rows: DimensionRawRow[] | undefined;
   const batchScope = batch ? dimensionPageBatch.getStore() : undefined;
-  if (batchScope) {
+  if (batch && !diagnostics && inVisitReportBatch()) {
+    rows = [
+      ...(await readVisitReport(
+        env,
+        siteId,
+        window,
+        filters,
+        visitTableReport({
+          ...plan,
+          page: (rollup) => dimensionPageSelect(plan, rollup),
+        }),
+      )),
+    ];
+  } else if (batchScope) {
     const skipped: DimensionBatchOutcome | undefined = batch?.signal?.aborted
       ? "cancelled"
       : diagnostics

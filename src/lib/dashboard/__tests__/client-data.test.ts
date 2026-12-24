@@ -1215,6 +1215,7 @@ describe("Dashboard Client Data Processing Utilities", () => {
     it.each([false, true])(
       "plans only default referrer reads, comparison=%s",
       (compare) => {
+        const batches: number[] = [];
         const calls: Array<{ path: string; params?: PrivateRequestParams }> =
           [];
         const transport: PrivateReadTransport = async <T>(
@@ -1245,7 +1246,13 @@ describe("Dashboard Client Data Processing Utilities", () => {
                 : ""),
           ),
           transport,
+          (reads) => {
+            batches.push(reads.length);
+            return Promise.all(reads.map((read) => read()));
+          },
         );
+        // The tables that compare periods cannot share the statement.
+        expect(batches).toEqual([calls.length - (compare ? 2 : 0)]);
         expect(calls).toHaveLength(compare ? 8 : 5);
         expect(calls.slice(0, 3).map((call) => call.path)).toEqual([
           "/api/private/referrer-summary",
@@ -1304,6 +1311,7 @@ describe("Dashboard Client Data Processing Utilities", () => {
     it.each([false, true])(
       "plans only default campaign tables and five independent trends, comparison=%s",
       (compare) => {
+        const batches: number[] = [];
         const calls: Array<{ path: string; params?: PrivateRequestParams }> =
           [];
         const transport: PrivateReadTransport = async <T>(
@@ -1334,7 +1342,13 @@ describe("Dashboard Client Data Processing Utilities", () => {
                 : ""),
           ),
           transport,
+          (reads) => {
+            batches.push(reads.length);
+            return Promise.all(reads.map((read) => read()));
+          },
         );
+        // The tables that compare periods cannot share the statement.
+        expect(batches).toEqual([calls.length - (compare ? 2 : 0)]);
         expect(calls).toHaveLength(compare ? 12 : 7);
         const trends = calls.filter(
           (x) => x.path === "/api/private/utm-dimension-trend",

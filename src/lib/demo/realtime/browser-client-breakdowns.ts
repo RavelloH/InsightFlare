@@ -47,7 +47,8 @@ export function generateDemoBrowserVersionBreakdown(
     Number.isFinite(rawBrowserLimit) && rawBrowserLimit > 0
       ? Math.max(1, Math.floor(rawBrowserLimit))
       : Number.MAX_SAFE_INTEGER;
-  const versionLimit = parseDemoQueryLimit(params.versionLimit, 5, 1, 8);
+  const versionLimit =
+    parseDemoQueryLimit(params.versionLimit, 5, 0, 8) || Infinity;
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
   const filtered = applyDemoFilters(dataset, filters);
