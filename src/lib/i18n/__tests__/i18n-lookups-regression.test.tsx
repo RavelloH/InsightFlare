@@ -61,16 +61,12 @@ describe("Finding 1: i18n lookup and fallback regressions", () => {
   it("provides localized fallback keys for integrations.clientId, errorPage defaults, and versionUpdates.unknownError", () => {
     for (const locale of SUPPORTED_LOCALES) {
       const messages = getMessages(locale);
-      expect(messages.integrations.clientId.trim().length).toBeGreaterThan(0);
-      expect(messages.errorPage.defaultErrorName.trim().length).toBeGreaterThan(
-        0,
+      expect(messages.integrations.clientId).toMatch(/\S/);
+      expect(messages.errorPage.defaultErrorName).toMatch(/\S/);
+      expect(messages.errorPage.defaultErrorMessage).toMatch(/\S/);
+      expect(messages.managementPages.versionUpdates.unknownError).toMatch(
+        /\S/,
       );
-      expect(
-        messages.errorPage.defaultErrorMessage.trim().length,
-      ).toBeGreaterThan(0);
-      expect(
-        messages.managementPages.versionUpdates.unknownError.trim().length,
-      ).toBeGreaterThan(0);
     }
 
     for (const locale of ["zh", "zh-tw", "ja"] as const) {
