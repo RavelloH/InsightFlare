@@ -79,6 +79,7 @@ const EVENT_RECORD_FILTER_SOURCE_COLUMNS: Readonly<
   "utm.term": ["v.utm_term"],
   "utm.content": ["v.utm_content"],
   "traffic.channel": [
+    "v.query_string",
     "v.utm_source",
     "v.utm_medium",
     "v.utm_campaign",

@@ -9,6 +9,7 @@ import {
   RiQuestionLine,
   RiSearchLine,
   RiShareForwardLine,
+  RiSparkling2Line,
 } from "@remixicon/react";
 
 import type { TrafficChannelId } from "@/lib/analytics/traffic-channel-rules";
@@ -17,6 +18,8 @@ export function TrafficChannelIcon({ channel }: { channel: TrafficChannelId }) {
   switch (channel) {
     case "organic_search":
       return <RiSearchLine className={className} />;
+    case "ai_assistant":
+      return <RiSparkling2Line className={className} />;
     case "social":
       return <RiShareForwardLine className={className} />;
     case "paid_search":

@@ -1,69 +1,120 @@
+import { DatabaseSync } from "node:sqlite";
+
 import { describe, expect, it } from "vitest";
 
 import {
-  buildDomainDiscoveryFilterDsl,
-  buildDomainDiscoverySqlPredicate,
   buildTrafficChannelSqlExpression,
-  buildUtmMediumSqlPredicate,
   classifyTrafficChannel,
+  type TrafficChannelId,
+  type TrafficChannelInput,
 } from "@/lib/analytics/traffic-channel-rules";
 
+const CASES: ReadonlyArray<readonly [TrafficChannelInput, TrafficChannelId]> = [
+  [{}, "direct"],
+  [{ referrerHost: "example.com" }, "referral"],
+  // Referrers match a domain and its subdomains, not a similar name.
+  [{ referrerHost: "google.com" }, "organic_search"],
+  [{ referrerHost: "www.google.com" }, "organic_search"],
+  [{ referrerHost: "notgoogle.com" }, "referral"],
+  [{ referrerHost: "google.com.evil.test" }, "referral"],
+  [{ referrerHost: "l.facebook.com" }, "social"],
+  // AI assistants, also under the domain of a search engine.
+  [{ referrerHost: "chatgpt.com" }, "ai_assistant"],
+  [{ referrerHost: "www.perplexity.ai" }, "ai_assistant"],
+  [{ referrerHost: "gemini.google.com" }, "ai_assistant"],
+  [{ referrerHost: "yiyan.baidu.com" }, "ai_assistant"],
+  [{ utmSource: "ChatGPT.com" }, "ai_assistant"],
+  [{ utmSource: "chatgpt.com", utmMedium: "referral" }, "ai_assistant"],
+  [{ utmSource: "chatgpt.com", utmMedium: "cpc" }, "paid_search"],
+  // UTM values win over the referrer.
+  [{ utmMedium: "cpc", referrerHost: "facebook.com" }, "paid_search"],
+  [{ utmMedium: "Paid-Social" }, "paid_social"],
+  [{ utmMedium: "banner" }, "display"],
+  [{ utmMedium: "newsletter" }, "email"],
+  [{ utmMedium: "partner" }, "affiliate"],
+  [{ utmMedium: "unknown" }, "other"],
+  [{ utmCampaign: "spring", referrerHost: "google.com" }, "campaign"],
+  // Ad clicks, unless the medium says what kind of ad it was.
+  [{ queryString: "?gclid=a1", referrerHost: "google.com" }, "paid_search"],
+  [{ queryString: "gclid=a1" }, "paid_search"],
+  [{ queryString: "?a=1&msclkid=a1&b=2" }, "paid_search"],
+  [{ queryString: "?gclid=a1", utmCampaign: "spring" }, "paid_search"],
+  [{ queryString: "?gclid=a1", utmMedium: "display" }, "display"],
+  [{ queryString: "?ttclid=a1", referrerHost: "tiktok.com" }, "paid_social"],
+  [{ queryString: "?li_fat_id=a1" }, "paid_social"],
+  [{ queryString: "?twclid=a1" }, "paid_social"],
+  [{ queryString: "?gbraid=a1" }, "paid_search"],
+  [{ queryString: "?wbraid=a1" }, "paid_search"],
+  [{ queryString: "?yclid=a1" }, "paid_search"],
+  [{ queryString: "?bd_vid=a1" }, "paid_search"],
+  [{ queryString: "?dclid=a1" }, "display"],
+  [{ queryString: "?gclid=", referrerHost: "google.com" }, "organic_search"],
+  [{ queryString: "?gclid=&a=1" }, "direct"],
+  [{ queryString: "?my_gclid=a1" }, "direct"],
+  [{ queryString: "?q=gclid" }, "direct"],
+  // Facebook adds fbclid to ordinary links too.
+  [{ queryString: "?fbclid=a1" }, "social"],
+  [{ queryString: "?fbclid=a1", referrerHost: "m.facebook.com" }, "social"],
+  [{ queryString: "?fbclid=a1", referrerHost: "example.com" }, "referral"],
+  [{ queryString: "?fbclid=a1", utmCampaign: "spring" }, "campaign"],
+  // Coming back from a payment page is not a new source.
+  [{ referrerHost: "checkout.stripe.com" }, "direct"],
+  [{ referrerHost: "www.paypal.com" }, "direct"],
+  [{ referrerHost: "pay.google.com" }, "direct"],
+  [{ referrerHost: "stripe.com" }, "referral"],
+  [{ referrerHost: "paypal.com", utmMedium: "email" }, "email"],
+];
+
 describe("traffic channel rules", () => {
-  it("keeps discovery domains and the all-UTM-empty policy in the DSL", () => {
-    const dsl = buildDomainDiscoveryFilterDsl("organic_search");
-
-    expect(dsl).toContain('referrer.domain eq "google.com"');
-    expect(dsl).toContain('referrer.domain endsWith ".google.com"');
-    expect(dsl).toContain("utm.source notExists OR utm.source isEmpty");
-    expect(dsl).toContain("utm.medium notExists OR utm.medium isEmpty");
-    expect(dsl).toContain("utm.campaign notExists OR utm.campaign isEmpty");
+  it.each(CASES)("classifies %j as %s", (visit, channel) => {
+    expect(classifyTrafficChannel(visit)).toBe(channel);
   });
 
-  it("builds a domain-safe SQL discovery predicate", () => {
-    const sql = buildDomainDiscoverySqlPredicate("social");
-
-    expect(sql).toContain("LOWER(TRIM(COALESCE(referrer_host, '')))");
-    expect(sql).toContain("LIKE LOWER('%.facebook.com')");
-    expect(sql).toContain("utm_source");
-    expect(sql).toContain("utm_medium");
-    expect(sql).toContain("utm_campaign");
+  it("gives the same channels in SQL", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(`CREATE TABLE visits (
+        id INTEGER PRIMARY KEY, referrer_host TEXT, query_string TEXT,
+        utm_source TEXT, utm_medium TEXT, utm_campaign TEXT
+      )`);
+      const insert = db.prepare(
+        "INSERT INTO visits VALUES (NULL, ?, ?, ?, ?, ?)",
+      );
+      for (const [visit] of CASES)
+        insert.run(
+          visit.referrerHost ?? null,
+          visit.queryString ?? null,
+          visit.utmSource ?? null,
+          visit.utmMedium ?? null,
+          visit.utmCampaign ?? null,
+        );
+      for (const [prefix, relation] of [
+        ["", "visits"],
+        ["v.", "visits v"],
+      ] as const) {
+        const rows = db
+          .prepare(
+            `SELECT ${buildTrafficChannelSqlExpression(prefix)} AS channel
+             FROM ${relation} ORDER BY id`,
+          )
+          .all();
+        expect(
+          rows.map((row, index) => [CASES[index]![0], row.channel]),
+        ).toEqual(CASES);
+      }
+    } finally {
+      db.close();
+    }
   });
 
-  it("uses the shared UTM medium map for paid traffic", () => {
-    expect(buildUtmMediumSqlPredicate("paid_search")).toContain("'cpc'");
-    expect(buildUtmMediumSqlPredicate("paid_social")).toContain(
-      "'paid_social'",
-    );
-  });
-
-  it("supports qualified columns for derived channel filters", () => {
-    const sql = buildTrafficChannelSqlExpression({
-      referrerHost: "vs.referrer_host",
-      utmSource: "vs.utm_source",
-      utmMedium: "vs.utm_medium",
-      utmCampaign: "vs.utm_campaign",
-    });
-
-    expect(sql).toContain("vs.referrer_host");
-    expect(sql).toContain("vs.utm_source");
-    expect(sql).toContain("vs.utm_medium");
-    expect(sql).toContain("vs.utm_campaign");
-    expect(sql).toContain("THEN 'organic_search'");
-    expect(sql).toContain("THEN 'other'");
-  });
-
-  it("classifies discovery, tagged, referral, and direct visits", () => {
-    expect(classifyTrafficChannel({ referrerHost: "www.google.com" })).toBe(
-      "organic_search",
-    );
-    expect(classifyTrafficChannel({ referrerHost: "l.facebook.com" })).toBe(
-      "social",
-    );
-    expect(classifyTrafficChannel({ utmMedium: "cpc" })).toBe("paid_search");
-    expect(classifyTrafficChannel({ utmMedium: "unknown" })).toBe("other");
-    expect(classifyTrafficChannel({ referrerHost: "example.com" })).toBe(
-      "referral",
-    );
-    expect(classifyTrafficChannel({})).toBe("direct");
+  it("stays within the limits of D1", () => {
+    const sql = buildTrafficChannelSqlExpression("attribution_entry.");
+    // A statement can contain the expression several times; the limit is 100 KB.
+    expect(sql.length).toBeLessThan(12_000);
+    // At most 100 levels: a chain of OR is as deep as it is long.
+    for (const branch of sql.split("WHEN "))
+      expect(branch.split(" OR ").length).toBeLessThan(80);
+    // "?" would look like a parameter.
+    expect(sql).not.toContain("?");
   });
 });

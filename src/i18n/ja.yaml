@@ -1273,6 +1273,7 @@ overview:
   channelLabels:
     direct: 直接
     organic_search: オーガニック検索
+    ai_assistant: AI アシスタント
     social: ソーシャル
     paid_search: 有料検索
     paid_social: 有料ソーシャル

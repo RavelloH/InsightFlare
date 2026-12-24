@@ -130,6 +130,7 @@ describe("mock/fact-builder", () => {
         new Set([
           "direct",
           "organic_search",
+          "ai_assistant",
           "social",
           "paid_search",
           "paid_social",

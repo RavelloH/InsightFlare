@@ -1272,6 +1272,7 @@ overview:
   channelLabels:
     direct: 直接访问
     organic_search: 自然搜索
+    ai_assistant: AI 助手
     social: 社交媒体
     paid_search: 付费搜索
     paid_social: 付费社交
