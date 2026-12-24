@@ -124,6 +124,7 @@ function TabbedDataTableCardDataControllerImpl<
   search,
   export: exportConfigProp,
   headerRight,
+  renderAction,
   headerHidden = false,
   className,
   tabsListClassName,
@@ -1081,6 +1082,22 @@ function TabbedDataTableCardDataControllerImpl<
     effectiveSortByTab[activeTab].direction,
     activeRows.length,
   ].join(":");
+  const activeTabConfig = tabs.find((tab) => tab.value === activeTab);
+  const extraAction =
+    renderAction && activeTabConfig && !headerHidden
+      ? renderAction({
+          tab: activeTabConfig,
+          dimensionLabel:
+            typeof labelColumnLabel === "function"
+              ? labelColumnLabel(activeTabConfig)
+              : (labelColumnLabel ?? activeTabConfig.label),
+          columns: activeColumns,
+          rows: activeRows,
+          getRowLabel: rowLabel,
+          hasMore: activeHasMore,
+          loading: activeLoading || Boolean(activeError),
+        })
+      : null;
   const activeState: TabbedDataTableViewState = activeError
     ? "error"
     : activeLoading
@@ -1111,9 +1128,10 @@ function TabbedDataTableCardDataControllerImpl<
         emptyLabel={emptyLabel}
         errorLabel={errorLabel}
         headerRight={
-          headerRight || exportAction || searchAction ? (
+          headerRight || extraAction || exportAction || searchAction ? (
             <div className="inline-flex items-center gap-1">
               {headerRight}
+              {extraAction}
               {exportAction}
               {searchAction}
             </div>

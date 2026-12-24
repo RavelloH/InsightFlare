@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { handleAiConfigAdmin } from "@/lib/edge/admin/ai/config";
 import { handleAnalyticsEngineConfigAdmin } from "@/lib/edge/admin/analytics-engine/config";
 import { handleApiKeysAdmin } from "@/lib/edge/admin/api-keys/handler";
 import {
@@ -40,6 +41,9 @@ import { privateAdminRoutes } from "@/lib/hono/routes/private/admin";
 import type { AppEnv } from "@/lib/hono/types";
 vi.mock("@/lib/edge/admin/api-keys/handler", () => ({
   handleApiKeysAdmin: vi.fn(),
+}));
+vi.mock("@/lib/edge/admin/ai/config", () => ({
+  handleAiConfigAdmin: vi.fn(),
 }));
 vi.mock("@/lib/edge/admin/analytics-engine/config", () => ({
   handleAnalyticsEngineConfigAdmin: vi.fn(),
@@ -105,6 +109,7 @@ const routeCases = [
   ["/notification-email/test", handleNotificationEmailTestAdmin, false],
   ["/login-turnstile", handleLoginTurnstileConfigAdmin, false],
   ["/login-turnstile/test", handleLoginTurnstileTestAdmin, false],
+  ["/ai-config", handleAiConfigAdmin, false],
   ["/analytics-engine-config", handleAnalyticsEngineConfigAdmin, false],
   ["/request-observation", handleRequestObservationAdmin, true],
   ["/notification-email-preview", handleNotificationEmailPreviewAdmin, true],

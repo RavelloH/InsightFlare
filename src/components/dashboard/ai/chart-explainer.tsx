@@ -1,0 +1,366 @@
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
+import { Button } from "@insightflare/ui/button";
+import { Clickable } from "@insightflare/ui/clickable";
+import { Disclosure } from "@insightflare/ui/disclosure";
+import {
+  ResponsiveDialog,
+  ResponsiveDialogContent,
+  ResponsiveDialogDescription,
+  ResponsiveDialogHeader,
+  ResponsiveDialogTitle,
+} from "@insightflare/ui/responsive-dialog";
+import { Spinner } from "@insightflare/ui/spinner";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@insightflare/ui/tooltip";
+import { RiSparkling2Line } from "@remixicon/react";
+import { useQuery } from "@tanstack/react-query";
+
+import type {
+  AiFailure,
+  ChartExplainInput,
+  ChartExplainResult,
+  ChartExplainStatus,
+} from "@/lib/ai/chart-explanation";
+import { demoChartFindings } from "@/lib/ai/demo-findings";
+import {
+  fetchPrivateJson,
+  fetchPrivateJsonMutate,
+} from "@/lib/dashboard/client/request";
+import { intlLocale, numberFormat } from "@/lib/dashboard/format";
+import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
+
+const PATH = "/api/private/ai/explain-chart";
+const isDemo = import.meta.env.VITE_DEMO_MODE === "1";
+const DEMO_DELAY_MS = 900;
+
+interface ChartExplainer {
+  siteId: string;
+  locale: Locale;
+  messages: AppMessages;
+}
+
+const ChartExplainerContext = createContext<ChartExplainer | null>(null);
+
+/** Mounted for signed-in site pages only, never for shared or embedded ones. */
+export function ChartExplainerProvider({
+  siteId,
+  locale,
+  messages,
+  children,
+}: ChartExplainer & { children: ReactNode }) {
+  const status = useQuery({
+    queryKey: ["dashboard", "ai-chart-status", siteId],
+    queryFn: async ({ signal }) =>
+      (
+        await fetchPrivateJson<{ data: ChartExplainStatus }>(
+          PATH,
+          { siteId },
+          { signal },
+        )
+      ).data,
+    enabled: !isDemo && typeof window !== "undefined",
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const available = isDemo || status.data?.available === true;
+  const value = useMemo(
+    () => (available ? { siteId, locale, messages } : null),
+    [available, siteId, locale, messages],
+  );
+  return (
+    <ChartExplainerContext.Provider value={value}>
+      {children}
+    </ChartExplainerContext.Provider>
+  );
+}
+
+/** Null when charts cannot be explained here. */
+export function useChartExplainer(): ChartExplainer | null {
+  return useContext(ChartExplainerContext);
+}
+
+class ExplainError extends Error {
+  constructor(readonly reason: AiFailure) {
+    super(reason);
+  }
+}
+
+async function requestFindings(
+  { siteId, messages }: ChartExplainer,
+  input: ChartExplainInput,
+): Promise<string[]> {
+  if (isDemo) {
+    await new Promise((resolve) => setTimeout(resolve, DEMO_DELAY_MS));
+    return demoChartFindings(input, messages);
+  }
+  const { data } = await fetchPrivateJsonMutate<{ data: ChartExplainResult }>(
+    PATH,
+    "POST",
+    { siteId },
+    input,
+  );
+  if (data.status === "error") throw new ExplainError(data.reason);
+  return data.findings;
+}
+
+function formatMoment(
+  at: number,
+  locale: Locale,
+  timeZone: string,
+  withTime = false,
+): string {
+  return new Intl.DateTimeFormat(intlLocale(locale), {
+    dateStyle: "medium",
+    ...(withTime ? { timeStyle: "short" as const } : {}),
+    timeZone,
+  }).format(at);
+}
+
+function DataTable({
+  head,
+  rows,
+}: {
+  head: readonly string[];
+  rows: readonly (readonly string[])[];
+}) {
+  return (
+    <div className="max-h-64 overflow-auto">
+      <table className="w-full text-xs">
+        <thead>
+          <tr className="border-b text-muted-foreground">
+            {head.map((label, index) => (
+              <th
+                key={index}
+                className={
+                  index === 0
+                    ? "py-1.5 pr-3 text-start font-medium"
+                    : "py-1.5 ps-3 text-end font-medium"
+                }
+              >
+                {label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((cells, rowIndex) => (
+            <tr key={rowIndex} className="border-b last:border-b-0">
+              {cells.map((cell, index) => (
+                <td
+                  key={index}
+                  className={
+                    index === 0
+                      ? "break-all py-1.5 pr-3 text-start"
+                      : "whitespace-nowrap py-1.5 ps-3 text-end tabular-nums"
+                  }
+                >
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** The exact rows the explanation is based on. */
+function SourceData({
+  input,
+  explainer: { locale, messages },
+}: {
+  input: ChartExplainInput;
+  explainer: ChartExplainer;
+}) {
+  const t = messages.aiCharts;
+  const { trend, rows, metrics, timeZone } = input;
+  const withTime = trend?.interval === "hour" || trend?.interval === "minute";
+  return rows.length > 0 ? (
+    <DataTable
+      head={[
+        input.dimension ?? "",
+        ...metrics.flatMap((metric, index) =>
+          rows.some((row) => row.values[index]?.previous !== undefined)
+            ? [metric.label, t.previousPeriod]
+            : [metric.label],
+        ),
+      ]}
+      rows={rows.map((row) => [
+        row.label,
+        ...row.values.flatMap((cell, index) => {
+          const value = cell.text ?? numberFormat(locale, cell.value);
+          if (!rows.some((item) => item.values[index]?.previous !== undefined))
+            return [value];
+          return [
+            value,
+            cell.previous === undefined
+              ? "—"
+              : numberFormat(locale, cell.previous),
+          ];
+        }),
+      ])}
+    />
+  ) : trend ? (
+    <DataTable
+      head={[t.time, ...trend.series.map((series) => series.label)]}
+      rows={trend.points.map((point) => [
+        formatMoment(point.at, locale, timeZone, withTime),
+        ...point.values.map((value) => numberFormat(locale, value)),
+      ])}
+    />
+  ) : null;
+}
+
+function ExplainDialogBody({
+  input,
+  explainer,
+}: {
+  input: ChartExplainInput;
+  explainer: ChartExplainer;
+}) {
+  const { messages } = explainer;
+  const t = messages.aiCharts;
+  const query = useQuery({
+    queryKey: ["dashboard", "ai-chart", explainer.siteId, input],
+    queryFn: () => requestFindings(explainer, input),
+    // Every request costs quota: only reopening after a failure asks again.
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 30 * 60_000,
+    retry: false,
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
+  });
+  const failure = query.error
+    ? query.error instanceof ExplainError
+      ? query.error.reason
+      : "failed"
+    : null;
+  const canRetry =
+    failure === "failed" || failure === "timeout" || failure === "unreliable";
+  const state = query.data ? "ready" : query.isFetching ? "loading" : "error";
+  return (
+    <div className="grid gap-4">
+      <AutoResizer initial={false}>
+        <AutoTransition initial={false} transitionKey={state} duration={0.2}>
+          {query.data ? (
+            <ul className="grid gap-3 text-sm leading-relaxed">
+              {query.data.map((finding, index) => (
+                <li
+                  key={index}
+                  className="border-s-2 border-foreground/20 ps-3"
+                >
+                  {finding}
+                </li>
+              ))}
+            </ul>
+          ) : state === "loading" ? (
+            <div
+              role="status"
+              className="flex h-28 items-center justify-center gap-2 text-sm text-muted-foreground"
+            >
+              <Spinner />
+              {t.loading}
+            </div>
+          ) : (
+            <div
+              role="alert"
+              className="flex h-28 flex-col items-center justify-center gap-3 text-center text-sm text-muted-foreground"
+            >
+              {t.errors[failure ?? "failed"]}
+              {canRetry ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void query.refetch()}
+                >
+                  {t.retry}
+                </Button>
+              ) : null}
+            </div>
+          )}
+        </AutoTransition>
+      </AutoResizer>
+      <div>
+        <Disclosure title={t.sourceData}>
+          <SourceData input={input} explainer={explainer} />
+        </Disclosure>
+        <p className="pt-3 text-xs text-muted-foreground">
+          {isDemo ? t.demoNotice : t.notice}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The small icon beside a card's own search and export icons. The data is
+ * captured when the dialog opens, so live updates do not ask again.
+ */
+export function ExplainChartButton({
+  getInput,
+  disabled = false,
+}: {
+  getInput: () => ChartExplainInput | null;
+  disabled?: boolean;
+}) {
+  const explainer = useChartExplainer();
+  const [open, setOpen] = useState(false);
+  const [input, setInput] = useState<ChartExplainInput | null>(null);
+  if (!explainer) return null;
+  const { messages } = explainer;
+  const t = messages.aiCharts;
+  return (
+    <>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Clickable
+            className="size-6 text-muted-foreground hover:text-foreground"
+            aria-label={t.action}
+            disabled={disabled}
+            onClick={() => {
+              const next = getInput();
+              if (!next) return;
+              setInput(next);
+              setOpen(true);
+            }}
+          >
+            <RiSparkling2Line className="size-4" />
+          </Clickable>
+        </TooltipTrigger>
+        <TooltipContent>{t.action}</TooltipContent>
+      </Tooltip>
+      {input ? (
+        <ResponsiveDialog open={open} onOpenChange={setOpen}>
+          <ResponsiveDialogContent
+            desktopClassName="max-w-lg"
+            drawerClassName="overflow-y-auto"
+          >
+            <ResponsiveDialogHeader>
+              <ResponsiveDialogTitle icon={RiSparkling2Line}>
+                {input.title}
+              </ResponsiveDialogTitle>
+              <ResponsiveDialogDescription>
+                {`${formatMoment(input.period.from, explainer.locale, input.timeZone)} – ${formatMoment(input.period.to, explainer.locale, input.timeZone)}`}
+              </ResponsiveDialogDescription>
+            </ResponsiveDialogHeader>
+            <ExplainDialogBody input={input} explainer={explainer} />
+          </ResponsiveDialogContent>
+        </ResponsiveDialog>
+      ) : null}
+    </>
+  );
+}

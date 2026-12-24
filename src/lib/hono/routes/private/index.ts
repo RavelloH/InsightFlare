@@ -4,6 +4,7 @@ import { requireSessionMiddleware } from "@/lib/hono/middleware/session";
 import type { AppEnv } from "@/lib/hono/types";
 
 import { privateAdminRoutes } from "./admin";
+import { privateAiRoutes } from "./ai";
 import { privateAnnotationRoutes } from "./annotations";
 import { privateArchiveRoutes } from "./archive";
 import { privateDashboardRoutes } from "./dashboards";
@@ -21,6 +22,7 @@ export const privateRoutes = new Hono<AppEnv>();
 privateRoutes.use("/*", requireSessionMiddleware());
 privateRoutes.route("/session", privateSessionRoutes);
 privateRoutes.route("/admin", privateAdminRoutes);
+privateRoutes.route("/ai", privateAiRoutes);
 privateRoutes.route("/annotations", privateAnnotationRoutes);
 privateRoutes.route("/archive", privateArchiveRoutes);
 privateRoutes.route("/dashboards", privateDashboardRoutes);

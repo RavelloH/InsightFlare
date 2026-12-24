@@ -4172,7 +4172,56 @@ requestObservation:
     eventAt: イベント時刻
     receivedAt: 受信時刻
     continent: 大陸
+aiCharts:
+  action: "グラフを解説"
+  loading: "グラフを読み取っています…"
+  retry: "再試行"
+  sourceData: "使用したデータ"
+  time: "時刻"
+  previousPeriod: "比較期間"
+  unnamed: "（名前なし）"
+  notice: "グラフのデータをもとに AI が作成しました。見落としがある場合があります。"
+  demoNotice: "デモ用の定型回答です。AI モデルは呼び出していません。"
+  errors:
+    disabled: "AI 機能は無効になっています。"
+    daily_limit: "本日の AI 使用量が上限に達しました。UTC 0 時にリセットされます。"
+    user_limit: "あなたの本日の AI 使用量が上限に達しました。UTC 0 時にリセットされます。"
+    provider_exhausted: "Cloudflare アカウントの本日の無料 AI 枠を使い切りました。UTC 0 時にリセットされます。"
+    timeout: "AI モデルの応答がタイムアウトしました。"
+    failed: "グラフを解説できませんでした。"
+    unreliable: "データにない数値が回答に含まれていたため、破棄しました。"
+  demo:
+    first: "{name} が 1 位で、{metric}は {value} です。"
+    second: "次は {name} で、{metric}は {value} です。"
+    peak: "{name}は {time} に最も多く、{value} でした。"
 systemSettings:
+  ai:
+    title: "AI 機能"
+    description: "Cloudflare Workers AI でグラフを解説します。"
+    enabled: "AI 機能を有効にする"
+    enabledHint: "グラフに表示中のデータだけを、ご自身の Cloudflare アカウントの Workers AI に送信します。"
+    bindingMissing: "このデプロイには Workers AI のバインディングがないため、AI 機能を利用できません。デプロイツールで InsightFlare をアップグレードすると追加されます。"
+    dailyLimit: "1 日の上限（ニューロン）"
+    userDailyLimit: "1 人あたりの 1 日の上限（ニューロン）"
+    model: "モデル"
+    modelHint: "既定は Gemma 4 です。gpt-oss も選べますが、使用量は約 3 倍です。"
+    cost: "Cloudflare の無料枠は 1 日 10,000 ニューロンで、アカウント全体で共有され、UTC 0 時にリセットされます。同じアカウントの他のプロジェクトもこの枠を使います。"
+    costHigh: "既定の 8,000 を超えています。Cloudflare の無料枠はアカウント全体で 1 日 10,000 ニューロンです。超えると、無料プランではエラーになり、有料プランでは 1,000 ニューロンごとに 0.011 ドルかかります。"
+    modelUnavailable: "このモデルは Cloudflare のカタログにありません。リクエストは次に利用できるモデルに切り替わります。"
+    saved: "AI 設定を保存しました。"
+    saveFailed: "AI 設定を保存できませんでした。"
+    loadFailed: "AI 設定を読み込めませんでした。"
+    usageTitle: "本日の使用量"
+    usageTotal: "{used} / {limit} ニューロン"
+    usageEmpty: "本日の AI 使用はありません。"
+    usageFailed: "本日の使用量を読み込めませんでした。"
+    providerExhausted: "Cloudflare からアカウントの AI 枠を使い切ったと報告されました。UTC 0 時までリクエストを停止します。"
+    user: "ユーザー"
+    feature: "機能"
+    requests: "リクエスト数"
+    neurons: "ニューロン"
+    features:
+      chart_explanation: "グラフの解説"
   automaticIssueFeedback:
     title: "問題の自動フィードバック"
     description: "匿名化されたインスタンスの性能・エラー診断情報を自動送信し、InsightFlare の改善に役立てます"
