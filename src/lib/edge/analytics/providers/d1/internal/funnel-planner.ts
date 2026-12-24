@@ -130,7 +130,9 @@ function observationAfter(
 ): string {
   if (compact) {
     // The JOIN accepts only TRUE; a row-value comparison preserves the
-    // lexicographic ordering (including NULL) without the deep OR tree.
+    // lexicographic ordering without the deep OR tree, and requires non-null
+    // sequence values from witnessCte because SQLite row-value comparisons
+    // evaluate NULL elements to unknown.
     return `(
       ${candidate}.observed_at, ${candidate}.observation_rank,
       ${candidate}.sequence, ${candidate}.source_id
@@ -191,7 +193,7 @@ function witnessCte(
         e.visitor_id,
         e.occurred_at AS observed_at,
         1 AS observation_rank,
-        e.sequence AS sequence,
+        COALESCE(e.sequence, 0) AS sequence,
         CAST(e.event_id AS TEXT) AS source_id
       FROM ${filter.matchedEventRelation} e
       WHERE e.site_pk IS NOT NULL
