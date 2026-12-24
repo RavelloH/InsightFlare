@@ -1735,11 +1735,17 @@ revenue:
     title: "収益計測の設定"
     description: "確定した購入と返金をサーバーから送信します。"
     apiKey: "このコードはサーバーで実行してください。API キーには events:system:write 権限が必要です。Web ページには含めないでください。"
+    http: "2 つ目の例は SDK を使わずに API を直接呼び出します。ほかの言語のサーバーで利用できます。"
     visit:
       title: "訪問者との関連付け"
       description: "注文時に訪問 ID を取得すると、注文の流入元と訪問者がわかります。"
       usage: "注文の作成時に取得し、注文と一緒に保存します。決済のコールバックにはブラウザがないため、後から取得できません。"
       missing: "訪問者が計測に同意していない場合や、計測スクリプトが動作していない場合は null になります。注文は収益に含まれますが、流入元は表示されません。"
+    setup:
+      title: "サーバー SDK のインストール"
+      description: "Node.js と Cloudflare Workers に対応し、まとめて送信して自動で再試行します。"
+      delivery: "purchase と refund は送信キューに追加するだけなので、true が返っても送信が完了したとは限りません。送信できなかったイベントは onError に渡されます。"
+      exit: "プロセスの終了前に await insightflare.shutdown() を呼び出してください。Cloudflare Workers ではリクエストごとにクライアントを作成し、insightflare.flush() を ctx.waitUntil に渡します。"
     purchase:
       title: "購入の送信"
       description: "支払いの確定後に @purchase を送信します。"

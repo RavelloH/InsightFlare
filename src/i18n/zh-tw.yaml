@@ -1735,11 +1735,17 @@ revenue:
     title: "串接收入統計"
     description: "由您的伺服器回報已確認的購買與退款。"
     apiKey: "程式碼需在伺服器執行。API Key 需要 events:system:write 權限，請勿放入網頁。"
+    http: "第二段程式碼不使用 SDK，直接呼叫介面，適用於其他語言的伺服器。"
     visit:
       title: "關聯訪客"
       description: "下單時取得造訪 ID，訂單才能顯示來源和訪客。"
       usage: "建立訂單時取得，並將它與訂單一起儲存。付款回呼中沒有瀏覽器環境，無法再取得。"
       missing: "訪客未同意統計或統計指令碼未執行時，結果為 null。訂單仍可回報並計入收入，但沒有來源資訊。"
+    setup:
+      title: "安裝伺服器端 SDK"
+      description: "適用於 Node.js 和 Cloudflare Workers，自動批次傳送並重試。"
+      delivery: "purchase 和 refund 只是加入傳送佇列，傳回 true 不代表已送達。最終未能送達的事件會傳給 onError。"
+      exit: "程序結束前呼叫 await insightflare.shutdown()。在 Cloudflare Workers 中，每個請求建立一個執行個體，並將 insightflare.flush() 傳給 ctx.waitUntil。"
     purchase:
       title: "回報購買"
       description: "確認收款後傳送 @purchase。"
