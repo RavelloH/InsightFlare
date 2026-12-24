@@ -13,6 +13,7 @@ import {
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { SCROLLBAR_POLICY_INIT_SCRIPT } from "@insightflare/ui/overlay-scrollbar";
 import { TooltipProvider } from "@insightflare/ui/tooltip";
+import { UiLabelsProvider } from "@insightflare/ui/ui-labels";
 import { RiFileWarningLine, RiGithubLine, RiHome4Line } from "@remixicon/react";
 import {
   createRootRoute,
@@ -37,6 +38,7 @@ import { localeToHtmlLang, resolveLocale } from "@/lib/i18n/config";
 import errorPages from "@/lib/i18n/generated/error-pages";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { preloadPathMessages } from "@/lib/i18n/runtime-messages";
+import { resolveUiLabels } from "@/lib/i18n/ui-labels";
 import Link from "@/lib/router";
 // Stress fixtures are exclusively for development / E2E. They must never
 // pull event detail drawers into the production root chunk.
@@ -111,6 +113,7 @@ function RootDocument() {
   setExternalServices(Route.useLoaderData());
   const pathname = useLocation({ select: (location) => location.pathname });
   const locale = resolveLocale(pathname.split("/")[1]);
+  const uiLabels = resolveUiLabels(locale);
 
   return (
     <html lang={localeToHtmlLang(locale)} suppressHydrationWarning>
@@ -123,19 +126,21 @@ function RootDocument() {
         <GlobalScrollbars>
           <ScriptOnce>{ESBUILD_NAME_HELPER_SCRIPT}</ScriptOnce>
           <FlagAssetProvider resolve={flagAssetResolver}>
-            <LayerManagerProvider>
-              {import.meta.env.DEV && <DevelopmentFixtures />}
-              <AppQueryProvider>
-                <AccountPreferencesProvider>
-                  <ThemeProvider>
-                    <TooltipProvider>
-                      <Outlet />
-                    </TooltipProvider>
-                    <AppToaster />
-                  </ThemeProvider>
-                </AccountPreferencesProvider>
-              </AppQueryProvider>
-            </LayerManagerProvider>
+            <UiLabelsProvider labels={uiLabels}>
+              <LayerManagerProvider>
+                {import.meta.env.DEV && <DevelopmentFixtures />}
+                <AppQueryProvider>
+                  <AccountPreferencesProvider>
+                    <ThemeProvider>
+                      <TooltipProvider>
+                        <Outlet />
+                      </TooltipProvider>
+                      <AppToaster />
+                    </ThemeProvider>
+                  </AccountPreferencesProvider>
+                </AppQueryProvider>
+              </LayerManagerProvider>
+            </UiLabelsProvider>
           </FlagAssetProvider>
         </GlobalScrollbars>
         {import.meta.env.VITE_DEMO_MODE === "1" &&

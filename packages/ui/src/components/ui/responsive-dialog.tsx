@@ -27,6 +27,7 @@ import {
   DrawerTitle,
   DrawerTrigger,
 } from "./drawer";
+import { useUiLabels } from "./ui-labels";
 import { VerticalScrollMask } from "./vertical-scroll-mask";
 
 const ResponsiveDialogContext = React.createContext(false);
@@ -220,6 +221,7 @@ export function ResponsiveDialogFooter({
   ...props
 }: React.ComponentProps<typeof DialogFooter>) {
   const isMobile = React.useContext(ResponsiveDialogContext);
+  const labels = useUiLabels();
 
   if (isMobile) {
     return (
@@ -229,7 +231,7 @@ export function ResponsiveDialogFooter({
           <DrawerClose asChild>
             <Button variant="outline">
               <RiCloseLine data-icon="inline-start" />
-              <span>Close</span>
+              <span>{labels.close}</span>
             </Button>
           </DrawerClose>
         ) : null}

@@ -3,11 +3,18 @@ import { RiArrowRightSLine, RiMoreLine } from "@remixicon/react";
 import { Slot } from "radix-ui";
 
 import { cn } from "../../lib/utils";
+import { useUiLabels } from "./ui-labels";
 
-function Breadcrumb({ className, ...props }: React.ComponentProps<"nav">) {
+function Breadcrumb({
+  className,
+  "aria-label": ariaLabel,
+  ...props
+}: React.ComponentProps<"nav">) {
+  const labels = useUiLabels();
+
   return (
     <nav
-      aria-label="breadcrumb"
+      aria-label={ariaLabel ?? labels.breadcrumb}
       data-slot="breadcrumb"
       className={cn(className)}
       {...props}
@@ -91,6 +98,8 @@ function BreadcrumbEllipsis({
   className,
   ...props
 }: React.ComponentProps<"span">) {
+  const labels = useUiLabels();
+
   return (
     <span
       data-slot="breadcrumb-ellipsis"
@@ -103,7 +112,7 @@ function BreadcrumbEllipsis({
       {...props}
     >
       <RiMoreLine />
-      <span className="sr-only">More</span>
+      <span className="sr-only">{labels.more}</span>
     </span>
   );
 }
