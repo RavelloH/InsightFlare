@@ -19,7 +19,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
     notes: [
       "Use the returned cursor for additional pages. Empty teams are valid.",
       "Use type resource with a site subject and resourceType to find analysis definitions; dashboards use a team or personal subject.",
-      "Use dashboard_definition and visualization to discover dashboard binding IDs and chart compatibility. These are static product definitions, not proof that a source is accessible.",
+      "Use dashboard_definition and visualization to discover the fixed definitions and chart presets of dashboard cards. These are static product definitions, not proof that a source is accessible.",
       "Use system_event with an authorized site subject to get registered system event identities and typed targets for Explore. By default no settings or observed data are read. With site OAuth tracking:read, includeConfiguration reports browser producer selection only. Use query(type=event_types) for observations.",
       "Use capability with a site/team subject to inspect effective query types. Connection-level capability is only a ceiling.",
       "For bounded raw Visit or named Event counts and scoped views rankings or series, use capability with scopedExplore.subject. Do not combine it with legacy discovery selectors.",

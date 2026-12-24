@@ -153,7 +153,7 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
   return {
     ...result,
     searchIgnored:
-      "search only filters directories: the root directory, topic=skills, the query tool's query list, and dashboard card presets, definitions, visualizations or the full Canvas V2 chart catalog. Drop item, or use get_help({ search }) to search everything.",
+      "search only filters directories: the root directory, topic=skills, the query tool's query list, and dashboard card presets, definitions or the full Canvas V2 chart catalog. Drop item, or use get_help({ search }) to search everything.",
   };
 }
 
@@ -455,7 +455,6 @@ function describeHelp(
         cardPresets?: readonly { id: string }[];
         definitions?: readonly { id: string }[];
         presets?: readonly { id: string }[];
-        visualizations?: readonly { type: string }[];
       };
       if (item === "canvas_v2" && entries.presets) {
         const { presets, ...rest } = entries;
@@ -468,15 +467,6 @@ function describeHelp(
       if (entries.definitions) {
         const { definitions, ...rest } = entries;
         return { ...rest, definitions: page(definitions) };
-      }
-      if (entries.visualizations) {
-        const { visualizations, ...rest } = entries;
-        return {
-          ...rest,
-          visualizations: page(
-            visualizations.map((entry) => ({ ...entry, id: entry.type })),
-          ),
-        };
       }
     }
     if (topic === "system") return { ...guide, ...systemTaskHelp(detail) };

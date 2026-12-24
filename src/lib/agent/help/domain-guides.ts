@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import {
   dashboardCanvasV2Example,
-  dashboardExample,
+  dashboardTemplateExample,
 } from "@/lib/agent/help/dashboard-example";
 import { resourceDetails } from "@/lib/agent/help/resource-details";
 import {
@@ -26,9 +26,7 @@ import {
   OPERAND_KEYS,
 } from "@/lib/custom-dashboards/calc/formula";
 import {
-  bindingSchema,
   DASHBOARD_LIMITS,
-  dashboardConfigSchema,
   dashboardLayoutSchema,
   slotSchema,
 } from "@/lib/custom-dashboards/contract/config";
@@ -36,7 +34,6 @@ import {
   CANVAS_CONFIG_LIMITS,
   DASHBOARD_CONFIG_VERSION_V2,
   dashboardQueryV2Schema,
-  isCoveredTimeTransform,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import {
@@ -120,18 +117,13 @@ export const helpTopics: Topic[] = [
       "templates",
       "card_presets",
       "layout",
-      "visualizations",
       "definitions",
-      "bindings",
-      "calculations",
       "editing",
       "canvas_v2",
       "transforms",
       "examples",
       "data",
-      "geo-map",
-      "heatmap",
-      "multi-site",
+      "v1",
     ],
   },
   {
@@ -216,7 +208,7 @@ const resourceNotes: Record<string, string[]> = {
   ],
   dashboard: [
     "Use a personal or team subject. The subject fixes ownership context; all bound data sources must be accessible.",
-    "Read dashboard/layout, dashboard/visualizations, dashboard/definitions and dashboard/bindings before creating a dashboard. Use the current revision for updates.",
+    "Start a dashboard from dashboard/templates and dashboard/card_presets. Read dashboard/canvas_v2 and dashboard/definitions only for cards you write yourself. Use the current revision for updates.",
   ],
   site: [
     "Use a matching site subject and ID. includeConfig=true reads metadata and sharing.",
@@ -382,9 +374,9 @@ export function domainHelp(
         "Transforms run in order on a card's query results. Each names its inputs, and its ID is the datasetId of its output. detail=full explains the computation rules; the exact parameters of one kind are in save_resource item=dashboard_schema_transform_<kind>.",
       ];
       facts = {
-        transformKinds: canvasTransformSchema.options
-          .map((option) => option.shape.kind.value)
-          .filter((kind) => !isCoveredTimeTransform(kind)),
+        transformKinds: canvasTransformSchema.options.map(
+          (option) => option.shape.kind.value,
+        ),
         limits: CANVAS_TRANSFORM_LIMITS,
         ...(depth === "brief"
           ? {}
@@ -488,31 +480,6 @@ export function domainHelp(
           ? { schema: z.toJSONSchema(dashboardLayoutSchema, { io: "input" }) }
           : {}),
       };
-    } else if (item === "visualizations") {
-      notes = [
-        "This visualization catalog describes V1 compatibility. Choose slot shapes, binding counts and sizes that match the definition. Repeated metric slots use metric-* keys. Same-slot time series require compatible time ranges. For V2 typed roles and examples see dashboard/canvas_v2.",
-      ];
-      facts = {
-        visualizations: Object.values(VISUALIZATIONS),
-        ...(depth === "full"
-          ? {
-              options: {
-                metric: {
-                  trend: {
-                    values: ["area", "sparkline", "off"],
-                    default: "area",
-                  },
-                },
-                "time-series": {
-                  style: { values: ["line", "area", "bar"], default: "line" },
-                },
-                text: { text: "Plain card text; no data binding." },
-              },
-              optionNotes:
-                "Other visualizations use their default renderer. Do not invent option keys; the configuration record accepts arbitrary keys but that does not imply rendering support.",
-            }
-          : {}),
-      };
     } else if (item === "definitions") {
       notes = [
         "Use actual fixed definitionId values, not ordinary query metric names. Check source-specific shapes. mcpDataRead describes V1 execution; canvasDataRead describes the V2 fixed execution subset. Team visitor counts sum site-level distinct counts.",
@@ -522,92 +489,59 @@ export function domainHelp(
           describeCardDefinition,
         ),
       };
-    } else if (item === "bindings") {
-      notes = [
-        "A slot selects definitionId, shape and semanticParams. Each binding has an ID, a site/team/sites source and context.filterMode. Binding IDs must be unique across the dashboard.",
-        "Use sourceParams for source-specific IDs such as goalId or funnelId. For category-series set semanticParams.dimension to an allowed dimension for the definition and source. Inherit combines dashboard and binding filters; independent ignores the dashboard filter. Explicit incompatible scopes are errors.",
-      ];
-      if (depth === "schema")
-        facts = {
-          binding: z.toJSONSchema(bindingSchema, { io: "input" }),
-          slot: z.toJSONSchema(slotSchema, { io: "input" }),
-        };
-    } else if (item === "calculations") {
-      notes = [
-        "Use slot.type.definitionId=calculated with scalar or supported time-series shape, and semanticParams containing operands, formula and format. Each operand must support the selected slot shape and effective source; no nested calculations. MCP uses the same formula evaluator, aligns trend operands by timestamp, and returns null if any operand is missing or the denominator is zero. Fixed sources are independently authorized. Read dashboard/data for the execution subset and budget.",
-        "A–F, finite constants, + - * /, parentheses and unary minus only. Missing operand or division by zero yields null. Operand-only filter is ANDed with the binding filter; source inherit follows the binding source.",
-        "The percent format displays a ratio, so use A / B rather than multiplying by 100. Choose a meaningful denominator and matching ranges; do not assume automatic unit inference.",
-      ];
-      facts = {
-        definitionId: CALCULATED_DEFINITION_ID,
-        operands: OPERAND_KEYS,
-        formats: CALCULATED_FORMATS,
-        presets: FORMULA_PRESETS,
-        maxLength: MAX_FORMULA_LENGTH,
-        maxDepth: MAX_FORMULA_DEPTH,
-        maxNodes: MAX_FORMULA_NODES,
-        ...(depth === "schema"
-          ? { schema: z.toJSONSchema(calculatedParamsSchema, { io: "input" }) }
-          : {}),
-      };
     } else if (item === "examples") {
       notes = [
-        "Replace <site id> with a discovered accessible site ID. The V1 example contains two metric cards and one trend. The V2 dry-run example mixes one fixed metric and a real Visit statistic. Neither invents a goal or event. Execute creation only with a unique idempotencyKey.",
+        "Replace <site id> with a discovered accessible site ID. The first example creates a dashboard from a template. canvasExample writes one fixed metric and a real Visit statistic by hand. Neither invents a goal or event. Execute creation only with a unique idempotencyKey.",
       ];
       facts = {
-        example: dashboardExample,
-        ...(depth === "full"
-          ? { canvasExample: dashboardCanvasV2Example }
-          : {}),
-        ...(depth === "schema"
-          ? { schema: z.toJSONSchema(dashboardConfigSchema, { io: "input" }) }
-          : {}),
+        example: dashboardTemplateExample,
+        ...(depth === "brief"
+          ? {}
+          : { canvasExample: dashboardCanvasV2Example }),
       };
-    } else if (
-      item === "geo-map" ||
-      item === "heatmap" ||
-      item === "multi-site"
-    ) {
-      const shapeNotes = {
-        "geo-map": [
-          "Use visualization.type=geo-map with slot geo, shape geo-series and traffic.views/visitors/sessions on a single site. MCP returns country aggregates (key,label,value), not coordinates or browser rendering.",
-          "At most 100 country rows; inspect truncated. Distinct counts across countries may overlap. Previous-period comparison is not supported for this shape.",
-        ],
-        heatmap: [
-          "Use visualization.type=heatmap with slot cells, shape matrix and traffic.views or traffic.sessions on a single site. This is an activity heatmap, not a click or scroll heatmap.",
-          "The 168 cells use Monday=0 through Sunday=6 and hours 0–23 in the reporting time zone. Values sum hourly buckets, not average activity. Missing buckets are zero-filled by the same Web projection; that is not proof of complete ingestion.",
-          "At most 31 days; shorter windows reduce query cost. UV is not additive across hours. Previous-period comparison is unsupported.",
-        ],
-        "multi-site": [
-          "Use a binding source {type:sites,siteIds:[...]}, with unique authorized site IDs and a compatible traffic scalar/time-series definition. No implicit expansion to the entire team.",
-          "Counts sum per site, visitorDeduplication=within_site_only. Ratios are recomputed from raw totals, never averaged across sites. Time buckets align by timestamp. All sites must answer; no partial total.",
-          "Eight unique queries per card, including each site's current/reference query. A saved configuration can contain more sites than a single read can execute; reduce the explicit set, or use a permitted team source for the whole team. Never substitute a team for an explicit subset.",
-        ],
-      };
-      notes = shapeNotes[item];
+    } else if (item === "v1") {
+      notes = [
+        "For reading dashboards saved in the older V1 format, or changing one before it is converted. Do not write new cards this way: use dashboard/card_presets or dashboard/canvas_v2. get_resource(configVersion=2) shows a V1 dashboard as V2 without saving, and saving a change to its cards or layout converts it.",
+        "A V1 card has a visualization and slots. A slot selects definitionId, shape and semanticParams; each binding has an ID unique in the dashboard, a site, team or sites source, sourceParams such as goalId or funnelId, and context.filterMode. inherit combines the dashboard and binding filters; independent ignores the dashboard filter.",
+        "Without configVersion, view=data on a V1 dashboard returns a status, range and meta for each binding. dashboard/definitions mcpDataRead lists what can be read. Comparison covers scalar and time-series: referenceValue or referencePoints come from the immediately preceding equal range, and a failed reference makes the binding partial.",
+        "slot.type.definitionId=calculated combines operands A to F with + - * / and parentheses. Trend operands align by timestamp; a missing operand or a zero denominator gives null. The percent format displays a ratio, so do not multiply by 100. Calculations cannot be nested.",
+        "geo-map reads country rows and heatmap reads 168 cells, day 0 being Monday, both for a single site and without comparison.",
+      ];
       facts = {
-        limits: CARD_DATA_LIMITS,
-        related: [
-          { topic: "dashboard", item: "data" },
-          { topic: "dashboard", item: "definitions" },
-        ],
+        visualizations: Object.values(VISUALIZATIONS),
+        ...(depth === "brief"
+          ? {}
+          : {
+              calculated: {
+                definitionId: CALCULATED_DEFINITION_ID,
+                operands: OPERAND_KEYS,
+                formats: CALCULATED_FORMATS,
+                presets: FORMULA_PRESETS,
+                maxLength: MAX_FORMULA_LENGTH,
+                maxDepth: MAX_FORMULA_DEPTH,
+                maxNodes: MAX_FORMULA_NODES,
+              },
+            }),
+        ...(depth === "schema"
+          ? {
+              slot: z.toJSONSchema(slotSchema, { io: "input" }),
+              calculatedParams: z.toJSONSchema(calculatedParamsSchema, {
+                io: "input",
+              }),
+            }
+          : {}),
       };
     } else if (item === "data") {
       notes = [
-        "Use get_resource(type=dashboard,view=data,cardId=...) after saving. both also returns the selected definition. The default range comes from the dashboard in UTC; binding overrides take precedence.",
-        "At most eight distinct underlying queries per card; identical authorized requests share work. On a V1 read, interpret the binding-level statuses. In Canvas V2 MCP results, datasetEncoding=typed-dataset-refs-v1; look up each successful query's datasetId in datasets and referenceDatasetId in referenceDatasets. The arrays carry full typed rows and transform outputs; transformIssues reports errors by side. If the text content is a canvas_card_data_reference receipt, read structuredContent.data: the receipt alone has no analytics. Nothing here is a rendered image. Inspect ok, partial, unavailable and not_applicable rather than inventing a zero.",
-        "For Canvas V2 use configVersion=2 with view=data or both, cardId, and no includeConfig. Check each query's status and datasets' source/precision/completeness, including cursor on an incomplete Explore page. Do not infer an independent total from a visible page, or reuse a result under another viewer or scope.",
-        "Check dashboard/definitions mcpDataRead and mcpDataReadDimensions for the current executable subset. Previous-period comparison is supported for scalar/time-series bindings: referenceValue or referencePoints use the immediately preceding equal-length range, with actual referenceRange and referenceStatus. A failed reference yields partial, not a zero. Calculated scalar/time-series supports A–F over executable non-realtime operands, with shared query budget and inherited/fixed source checks. Geo-series returns aggregate country rows for views, visitors or sessions, not precise coordinates or browser map rendering; at most 100 rows with truncated flag. Matrix is an activity heatmap (not clicks or scrolls): views or sessions only, 168 cells, day=0 Monday, hour=0–23 in the reporting time zone, summed from hourly buckets over at most 31 days. Missing hourly buckets are filled with zero by the shared matrix projection; the matrix is a sum, not an average or proof of collection completeness. Distinct visitors cannot be added over hours. Neither shape supports previous-period comparison. Explicit site sets support traffic scalar/time-series only. Counts are summed per site; ratios use combined numerators and denominators. Visitor counts are not deduplicated across sites. All sites must answer; otherwise the binding fails. Every distinct site query consumes the same eight-query card budget, including reference periods and formula operands. Performance trend requires day buckets; retention requires a range at most 90 days. Category reads return at most 20 rows and shares of returned counts, not the whole population. Unsupported shapes or comparison modes report unsupported rather than false zero values. Null can mean an empty denominator. Inspect the actual per-binding status, range and meta before reporting success.",
+        "Use get_resource(type=dashboard,view=data,cardId=...,configVersion=2) for a saved card, without includeConfig, or previewCard in a dry run for a draft (see dashboard/editing). view=both also returns the card. The default range comes from the dashboard in UTC; the context of a query takes precedence.",
+        "datasetEncoding=typed-dataset-refs-v1: look up each successful query's datasetId in datasets and referenceDatasetId in referenceDatasets. The arrays carry full typed rows and transform outputs; transformIssues reports errors by side. If the text content is a canvas_card_data_reference receipt, read structuredContent.data: the receipt alone has no analytics. Nothing here is a rendered image.",
+        "Check each query's status and the source, precision and completeness of its datasets, including cursor on an incomplete Explore page. Report partial, unavailable and not_applicable as such rather than as zero; null can mean an empty denominator. Do not infer a total from a visible page, or reuse a result under another viewer or scope.",
+        "At most eight distinct underlying queries per card, comparison periods and each site of an explicit site set included; identical authorized requests share work. See limits for rows and ranges.",
+        "Several sites: counts are summed per site and visitors are not deduplicated across sites; ratios are recomputed from combined numerators and denominators. All sites must answer, or the query fails. Do not replace an explicit set of sites with the whole team.",
+        "Geographic rows are country aggregates, not coordinates. The weekday and hour matrix sums activity, not clicks or scrolls; an hour without data is 0, which does not prove that collection was complete, and visitors cannot be added over hours. Category shares are of the returned rows unless the dataset says otherwise.",
       ];
       facts = {
         example: {
-          subject: { type: "personal" },
-          type: "dashboard",
-          id: "<dashboard id>",
-          view: "data",
-          cardId: "<card id>",
-        },
-        canvasExample: {
           subject: { type: "personal" },
           type: "dashboard",
           id: "<dashboard id>",

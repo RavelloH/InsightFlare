@@ -456,7 +456,7 @@ export async function runDashboardResource(
               suggestion: issue.suggestion,
             }))
           : [{ path: ["data", "config"], reason: "invalid-canvas-config" }],
-        { topic: "dashboard", item: "bindings" },
+        { topic: "dashboard", item: "canvas_v2" },
       );
     if (!isV2 && configProblem(config)) {
       const issues: { path: (string | number)[]; reason: string }[] =
@@ -503,7 +503,7 @@ export async function runDashboardResource(
         issues.length
           ? issues
           : [{ path: ["data", "config"], reason: "invalid-binding-or-filter" }],
-        { topic: "dashboard", item: "bindings" },
+        { topic: "dashboard", item: "v1" },
       );
     }
     const normalized = isV2 ? config : migrateDashboardConfigV1(config);
