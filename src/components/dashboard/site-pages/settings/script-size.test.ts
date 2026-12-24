@@ -1,5 +1,8 @@
 import { gzipSync } from "node:zlib";
 
+import { assembleTracker } from "@insightflare/sdk-browser/assemble";
+import { TRACKER_FRAGMENTS } from "@insightflare/sdk-browser/fragments.generated";
+import { DEFAULT_FILE_DOWNLOADS } from "@insightflare/sdk-config/file-download";
 import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/plugin-settings";
 import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
 import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
@@ -65,4 +68,87 @@ it("formats sizes", () => {
     "75 B",
     "3.9 KB",
   ]);
+});
+
+it("matches assembleTracker raw UTF-8 byte length across plans", async () => {
+  const sampleSiteId = "3f0c9a52-7be1-4d86-a2f4-91c5d07e6b38";
+  const allOff = Object.fromEntries(
+    Object.keys(DEFAULT_TRACKER_FEATURE_SETTINGS).map((key) => [key, false]),
+  ) as unknown as TrackerFeatureSettings;
+
+  // Empty siteId falls back to the representative 36-char UUID stand-in.
+  const emptySitePlan = plan();
+  const emptySiteSizes = await measureScript(emptySitePlan);
+  const expectedEmptySite = new TextEncoder().encode(
+    assembleTracker(TRACKER_FRAGMENTS, emptySitePlan.features, {
+      ...emptySitePlan.config,
+      site: sampleSiteId,
+    }),
+  );
+  expect(emptySiteSizes.raw).toBe(expectedEmptySite.length);
+
+  const cases = [
+    planTrackerBuild({
+      siteId: sampleSiteId,
+      settings: {
+        trackQueryParams: true,
+        trackHash: true,
+        respectPrivacySignals: false,
+      },
+      features: DEFAULT_TRACKER_FEATURE_SETTINGS,
+      euMode: false,
+      sessionWindowMs: 1_800_000,
+      pathless404: true,
+    }),
+    planTrackerBuild({
+      siteId: "custom-site-id",
+      settings: {
+        trackQueryParams: true,
+        trackHash: true,
+        respectPrivacySignals: false,
+      },
+      features: DEFAULT_TRACKER_FEATURE_SETTINGS,
+      euMode: false,
+      sessionWindowMs: 1_800_000,
+      pathless404: true,
+    }),
+    planTrackerBuild({
+      siteId: sampleSiteId,
+      settings: {
+        trackQueryParams: false,
+        trackHash: false,
+        respectPrivacySignals: false,
+      },
+      features: allOff,
+      euMode: false,
+      sessionWindowMs: 1_800_000,
+      pathless404: false,
+    }),
+    planTrackerBuild({
+      siteId: sampleSiteId,
+      settings: {
+        trackQueryParams: true,
+        trackHash: true,
+        respectPrivacySignals: true,
+      },
+      features: {
+        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+        queue: DEFAULT_QUEUE,
+        deferred: DEFAULT_DEFERRED,
+        youtube: media,
+        fileDownloads: DEFAULT_FILE_DOWNLOADS,
+      },
+      euMode: true,
+      sessionWindowMs: 1_800_000,
+      pathless404: true,
+    }),
+  ];
+
+  for (const buildPlan of cases) {
+    const sizes = await measureScript(buildPlan);
+    const assembled = new TextEncoder().encode(
+      assembleTracker(TRACKER_FRAGMENTS, buildPlan.features, buildPlan.config),
+    );
+    expect(sizes.raw).toBe(assembled.length);
+  }
 });

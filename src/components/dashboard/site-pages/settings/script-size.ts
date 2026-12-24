@@ -29,24 +29,9 @@ const REQUIRED_CONFIG = {
   siteSearch: { searchKeys: [], routes: [], terms: [] },
 } satisfies Partial<RuntimeConfig>;
 
-/** Stand-ins as long, and as hard to compress, as the values really sent. */
-function sampleIdentity() {
-  const siteId = "3f0c9a52-7be1-4d86-a2f4-91c5d07e6b38";
-  const signature = Array.from({ length: 32 }, (_, i) =>
-    String.fromCharCode((i * i * 37 + i * 101 + 59) % 256),
-  ).join("");
-  const token = [
-    JSON.stringify({ alg: "HS256", typ: "JWT", kid: "sample" }),
-    JSON.stringify({
-      aud: "sample",
-      siteId,
-      ip: "203.0.113.42",
-      iat: 1_800_000_000,
-      exp: 1_800_086_400,
-    }),
-    signature,
-  ].map((part) => btoa(part));
-  return { site: siteId, token: token.join("."), policy: "9b41e07d5ac2f836" };
+/** Stand-in site UUID when the caller plans a script without a site ID. */
+function sampleIdentity(): Pick<RuntimeConfig, "site"> {
+  return { site: "3f0c9a52-7be1-4d86-a2f4-91c5d07e6b38" };
 }
 
 async function gzipSize(bytes: Uint8Array<ArrayBuffer>) {
@@ -86,7 +71,7 @@ export async function measureScript(
     const config: RuntimeConfig = {
       ...plan.config,
       ...Object.fromEntries(required),
-      ...identity,
+      ...(plan.config.site ? {} : identity),
     };
     return new TextEncoder().encode(
       assembleTracker(TRACKER_FRAGMENTS, features, config),
