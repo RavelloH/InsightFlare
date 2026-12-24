@@ -85,7 +85,10 @@ export async function teamById(
   if (typeof row.id !== "string") throw new Error("team_row_missing_id");
   return { id: row.id, ownerUserId: row.ownerUserId };
 }
-async function siteTeam(env: Env, siteId: string): Promise<string | null> {
+export async function siteTeam(
+  env: Env,
+  siteId: string,
+): Promise<string | null> {
   const sites = scan(schema.sites);
   const matching = filter(sites, eq(sites.columns.id, param(siteId)));
   const query = compileD1Query(
@@ -94,6 +97,17 @@ async function siteTeam(env: Env, siteId: string): Promise<string | null> {
   );
   const row = await database(env).first(query);
   return row?.team_id ?? null;
+}
+export async function isTeamMemberOrOwner(
+  env: Env,
+  teamId: string,
+  userId: string,
+): Promise<boolean> {
+  if (!teamId || !userId) return false;
+  const team = await teamById(env, teamId);
+  if (!team) return false;
+  if (team.ownerUserId === userId) return true;
+  return Boolean(await teamMembershipAccess(env, teamId, userId));
 }
 export async function canReadTeam(
   env: Env,

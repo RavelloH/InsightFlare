@@ -26,7 +26,12 @@ import {
   sort,
   update,
 } from "@/lib/db";
-import { canManageSite, canManageTeam } from "@/lib/edge/admin/access";
+import {
+  canManageSite,
+  canManageTeam,
+  siteTeam,
+  teamById,
+} from "@/lib/edge/admin/access";
 import type { Actor } from "@/lib/edge/admin/auth";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
@@ -244,11 +249,86 @@ async function requireCanManageRuleScope(
   actor: Actor,
   input: { teamId: string; siteId?: string | null },
 ): Promise<boolean> {
+  if (!input.teamId) return false;
   if (!(await canManageTeam(env, actor, input.teamId))) return false;
-  if (input.siteId && !(await canManageSite(env, actor, input.siteId))) {
-    return false;
+  if (input.siteId) {
+    const ownerTeamId = await siteTeam(env, input.siteId);
+    if (ownerTeamId !== input.teamId) return false;
+    if (!(await canManageSite(env, actor, input.siteId))) {
+      return false;
+    }
   }
   return true;
+}
+async function canManageSourceRule(
+  env: Env,
+  actor: Actor,
+  rule: { teamId: string; siteId: string | null },
+): Promise<{ allowed: boolean; mismatchedSite: boolean }> {
+  if (!rule.teamId) return { allowed: false, mismatchedSite: false };
+  if (!(await canManageTeam(env, actor, rule.teamId))) {
+    return { allowed: false, mismatchedSite: false };
+  }
+  if (!rule.siteId) {
+    return { allowed: true, mismatchedSite: false };
+  }
+  const ownerTeamId = await siteTeam(env, rule.siteId);
+  if (ownerTeamId !== rule.teamId) {
+    return { allowed: false, mismatchedSite: true };
+  }
+  const allowed = await canManageSite(env, actor, rule.siteId);
+  return { allowed, mismatchedSite: false };
+}
+function isDisableOnlyRuleUpdate(input: UpdateNotificationRuleInput): boolean {
+  return (
+    input.enabled === false &&
+    input.teamId === undefined &&
+    !Object.prototype.hasOwnProperty.call(input, "siteId") &&
+    input.name === undefined &&
+    input.description === undefined &&
+    input.type === undefined &&
+    input.schedule === undefined &&
+    input.condition === undefined &&
+    input.recipient === undefined
+  );
+}
+async function areUsersInTeam(
+  env: Env,
+  teamId: string,
+  userIds: readonly string[],
+): Promise<boolean> {
+  if (userIds.length === 0) return true;
+  const team = await teamById(env, teamId);
+  if (!team) return false;
+  const allowedIds = new Set<string>();
+  if (team.ownerUserId) {
+    allowedIds.add(team.ownerUserId);
+  }
+  const pendingIds = userIds.filter((id) => !allowedIds.has(id));
+  if (pendingIds.length === 0) return true;
+  const database = notificationRuleDatabase(env);
+  const members = scan(schema.team_members);
+  for (let offset = 0; offset < pendingIds.length; offset += 90) {
+    const chunk = pendingIds.slice(offset, offset + 90);
+    const matching = filter(
+      members,
+      and(
+        eq(members.columns.team_id, param(teamId)),
+        inList(members.columns.user_id, chunk),
+      ),
+    );
+    const rows = await database.all(
+      compileD1Query(project(matching, { userId: matching.columns.user_id }), {
+        tag: "notifications.team_members.all",
+      }),
+    );
+    for (const row of rows.results) {
+      if (typeof row.userId === "string") {
+        allowedIds.add(row.userId);
+      }
+    }
+  }
+  return userIds.every((id) => allowedIds.has(id));
 }
 export async function createNotificationRule(
   env: Env,
@@ -266,6 +346,13 @@ export async function createNotificationRule(
   const recipient = normalizeNotificationRecipientConfig(
     input.recipient ?? { mode: "creator" },
   );
+  if (
+    recipient.mode === "users" &&
+    recipient.userIds.length > 0 &&
+    !(await areUsersInTeam(env, input.teamId, recipient.userIds))
+  ) {
+    throw new Error("Forbidden");
+  }
   await notificationRuleDatabase(env).run(
     compileD1Mutation(
       insert(schema.notification_rules, {
@@ -357,11 +444,26 @@ export async function updateNotificationRule(
 ): Promise<NotificationRule> {
   const current = await getNotificationRule(env, input.ruleId);
   if (!current) throw new Error("Not Found");
+  const sourceAccess = await canManageSourceRule(env, actor, current);
   const teamId = input.teamId ?? current.teamId;
   const siteId = Object.prototype.hasOwnProperty.call(input, "siteId")
     ? (input.siteId ?? null)
     : current.siteId;
-  if (!(await requireCanManageRuleScope(env, actor, { teamId, siteId }))) {
+  const scopeChanged = teamId !== current.teamId || siteId !== current.siteId;
+  const disableOnlyMismatched =
+    sourceAccess.mismatchedSite && isDisableOnlyRuleUpdate(input);
+  const repairMismatched =
+    sourceAccess.mismatchedSite &&
+    scopeChanged &&
+    (await requireCanManageRuleScope(env, actor, { teamId, siteId }));
+  if (!sourceAccess.allowed && !disableOnlyMismatched && !repairMismatched) {
+    throw new Error("Forbidden");
+  }
+  if (
+    sourceAccess.allowed &&
+    scopeChanged &&
+    !(await requireCanManageRuleScope(env, actor, { teamId, siteId }))
+  ) {
     throw new Error("Forbidden");
   }
   const now = Math.floor(appNow() / 1000);
@@ -383,6 +485,17 @@ export async function updateNotificationRule(
     input.recipient !== undefined
       ? normalizeNotificationRecipientConfig(input.recipient)
       : current.recipient;
+  if (
+    !disableOnlyMismatched &&
+    recipient.mode === "users" &&
+    recipient.userIds.length > 0 &&
+    (input.recipient !== undefined ||
+      teamId !== current.teamId ||
+      sourceAccess.mismatchedSite) &&
+    !(await areUsersInTeam(env, teamId, recipient.userIds))
+  ) {
+    throw new Error("Forbidden");
+  }
   const stateShouldReset =
     nextType !== current.type ||
     siteId !== current.siteId ||
@@ -410,7 +523,10 @@ export async function updateNotificationRule(
           next_run_at: nextRunAt,
           updated_at: now,
         },
-        where: eq(columns.id, param(input.ruleId)),
+        where: and(
+          eq(columns.id, param(input.ruleId)),
+          eq(columns.team_id, param(current.teamId)),
+        ),
       })),
       { tag: "notifications.rules.update" },
     ),
@@ -426,18 +542,17 @@ export async function deleteNotificationRule(
 ): Promise<boolean> {
   const rule = await getNotificationRule(env, ruleId);
   if (!rule) return false;
-  if (
-    !(await requireCanManageRuleScope(env, actor, {
-      teamId: rule.teamId,
-      siteId: rule.siteId,
-    }))
-  ) {
+  const sourceAccess = await canManageSourceRule(env, actor, rule);
+  if (!sourceAccess.allowed && !sourceAccess.mismatchedSite) {
     throw new Error("Forbidden");
   }
   await notificationRuleDatabase(env).run(
     compileD1Mutation(
       deleteFrom(schema.notification_rules, (columns) =>
-        eq(columns.id, param(ruleId)),
+        and(
+          eq(columns.id, param(ruleId)),
+          eq(columns.team_id, param(rule.teamId)),
+        ),
       ),
       { tag: "notifications.rules.delete" },
     ),
@@ -605,24 +720,106 @@ export async function resolveNotificationRecipients(
   if (rule.recipient.mode === "creator") {
     if (!rule.createdByUserId) return [];
     const users = notificationRecipientRows();
-    const creator = filter(
+    const userRecords = scan(schema.users);
+    const teams = scan(schema.teams);
+    const members = scan(schema.team_members);
+    const withUserRecord = join(
       users,
-      eq(users.columns.id, param(rule.createdByUserId)),
+      userRecords,
+      eq(users.columns.id, userRecords.columns.id),
     );
+    const withTeam = join(
+      withUserRecord,
+      teams,
+      eq(teams.columns.id, param(rule.teamId)),
+    );
+    const withMembership = join(
+      withTeam,
+      members,
+      and(
+        eq(members.columns.team_id, withTeam.columns.right_id),
+        eq(members.columns.user_id, withTeam.columns.left_left_id),
+      ),
+      "left",
+    );
+    const creator = filter(
+      withMembership,
+      and(
+        eq(
+          withMembership.columns.left_left_left_id,
+          param(rule.createdByUserId),
+        ),
+        or(
+          eq(
+            withMembership.columns.left_right_owner_user_id,
+            withMembership.columns.left_left_left_id,
+          ),
+          isNotNull(withMembership.columns.right_user_id),
+          eq(
+            withMembership.columns.left_left_right_system_role,
+            param("admin"),
+          ),
+        ),
+      ),
+    );
+    const projected = project(creator, {
+      id: creator.columns.left_left_left_id,
+      email: creator.columns.left_left_left_email,
+      preferencesJson: creator.columns.left_left_left_preferencesJson,
+      preferredLocale: creator.columns.left_left_left_preferredLocale,
+      timeZone: creator.columns.left_left_left_timeZone,
+    });
     const row = await database.first(
-      compileD1Query(limit(creator, 1), { tag: "notifications.users.first" }),
+      compileD1Query(limit(projected, 1), { tag: "notifications.users.first" }),
     );
     return row ? [requireNotificationRecipientRow(row)] : [];
   }
   if (rule.recipient.mode === "users") {
     if (rule.recipient.userIds.length === 0) return [];
     const users = notificationRecipientRows();
+    const teams = scan(schema.teams);
+    const members = scan(schema.team_members);
     const recipients: NotificationRecipient[] = [];
     for (let offset = 0; offset < rule.recipient.userIds.length; offset += 90) {
       const chunk = rule.recipient.userIds.slice(offset, offset + 90);
-      const selected = filter(users, inList(users.columns.id, chunk));
+      const withTeam = join(
+        users,
+        teams,
+        eq(teams.columns.id, param(rule.teamId)),
+      );
+      const withMembership = join(
+        withTeam,
+        members,
+        and(
+          eq(members.columns.team_id, withTeam.columns.right_id),
+          eq(members.columns.user_id, withTeam.columns.left_id),
+        ),
+        "left",
+      );
+      const selected = filter(
+        withMembership,
+        and(
+          inList(withMembership.columns.left_left_id, chunk),
+          or(
+            eq(
+              withMembership.columns.left_right_owner_user_id,
+              withMembership.columns.left_left_id,
+            ),
+            isNotNull(withMembership.columns.right_user_id),
+          ),
+        ),
+      );
+      const projected = distinct(
+        project(selected, {
+          id: selected.columns.left_left_id,
+          email: selected.columns.left_left_email,
+          preferencesJson: selected.columns.left_left_preferencesJson,
+          preferredLocale: selected.columns.left_left_preferredLocale,
+          timeZone: selected.columns.left_left_timeZone,
+        }),
+      );
       const rows = await database.all(
-        compileD1Query(selected, { tag: "notifications.users.all" }),
+        compileD1Query(projected, { tag: "notifications.users.all" }),
       );
       recipients.push(...rows.results.map(requireNotificationRecipientRow));
     }
