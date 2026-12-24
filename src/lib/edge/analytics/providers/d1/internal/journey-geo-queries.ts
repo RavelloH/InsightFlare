@@ -2,6 +2,7 @@ import {
   buildLocalityLocationValue,
   buildRegionLocationValue,
 } from "@/lib/analytics/geo-location";
+import type { QueryAudience } from "@/lib/edge/analytics/contract";
 import type { Env } from "@/lib/edge/types";
 
 import type {
@@ -21,6 +22,7 @@ import {
   visitSourceBindings,
 } from "./core";
 import type { D1ReadDiagnostics } from "./diagnostics";
+import { readWithVisitCards } from "./dimensions";
 import { mapGeoPointRow } from "./journey-helpers";
 import { scopedDatasetFor } from "./scoped-dataset";
 export async function querySessionLocationPointsFromD1(
@@ -64,6 +66,7 @@ export async function queryGeoPointsFromD1(
   filters: FilterDocument,
   limit: number,
   diagnostics?: D1ReadDiagnostics,
+  batch?: { readonly audience: QueryAudience; readonly signal?: AbortSignal },
 ): Promise<GeoPointAggregate> {
   const scopedDataset = scopedDatasetFor(siteId, window, filters);
   const filter = scopedDataset
@@ -169,12 +172,42 @@ LIMIT ${countLimit}
 `;
   let pointRows: Record<string, unknown>[];
   let countRows: Record<string, unknown>[];
+  const shared =
+    batch && !filters.root && !diagnostics
+      ? await readWithVisitCards(
+          env,
+          siteId,
+          window,
+          {
+            ctes: scopedDataset?.ctes ?? buildVisitSourceCte(),
+            relation: source,
+            bindings,
+          },
+          { kind: "map", pointLimit: limit },
+          batch.audience,
+          batch.signal,
+        )
+      : undefined;
+  if (batch?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
   // Prepared filters can require expensive entity qualification. Reuse the
   // authorized visits without excluding invalid coordinates from the totals.
   // Empty Event scope has a direct source scan, so let each branch inline its
   // projection instead of writing and rereading a shared intermediate table.
   // Keep the direct compatibility reader separate.
-  if (scopedDataset) {
+  if (shared) {
+    const country = (row: Record<string, unknown>) => ({
+      ...row,
+      country: row.value,
+    });
+    pointRows = shared
+      .filter((row) => row.rowKind === "point")
+      .map((row) => ({
+        ...country(row),
+        timestampMs: row.sessions,
+        pointCount: row.views,
+      }));
+    countRows = shared.filter((row) => row.rowKind === "count").map(country);
+  } else if (scopedDataset) {
     const materialization =
       scopedDataset.scope === "event" && filters.root === null
         ? "NOT MATERIALIZED"

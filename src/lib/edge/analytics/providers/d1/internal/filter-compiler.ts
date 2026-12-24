@@ -39,6 +39,10 @@ export interface FilterCompilerOptions {
   readonly sessionSource?: string;
   readonly eventAlias?: string;
   readonly sessionAttribution?: boolean;
+  /** Compares a row with each value of a short list of prefixes or parts. The
+   * default unpacks the list again for every row, which D1 counts as reads,
+   * but needs one bound parameter instead of one per value. */
+  readonly inlineTextLists?: boolean;
 }
 
 type Compiler = {
@@ -46,10 +50,13 @@ type Compiler = {
   readonly sessionSource: string;
   readonly eventAlias: string;
   readonly sessionAttribution: boolean;
+  readonly inlineTextLists: boolean;
   readonly bindings: FilterSqlBinding[];
   payloadIndex: number;
   orLikeIndex: number;
 };
+
+const MAX_INLINE_TEXT_VALUES = 8;
 
 const FILTER_SQL_CACHE = new WeakMap<FilterDocument, Map<string, FilterSql>>();
 
@@ -338,6 +345,23 @@ function jsonOrStringComparison(
   if (item.operator === "eq")
     throw new TypeError("Equality uses the scalar JSON set comparison.");
   const normalized = normalizedColumn(item.field, item.source);
+  if (
+    compiler.inlineTextLists &&
+    item.operator !== "endsWith" &&
+    values.length <= MAX_INLINE_TEXT_VALUES
+  ) {
+    const test = item.operator === "startsWith" ? "= 1" : "> 0";
+    const bound =
+      item.field.comparison === "case-insensitive"
+        ? "LOWER(TRIM(?))"
+        : "TRIM(?)";
+    const matches = values.map((value) => {
+      compiler.bindings.push(value);
+      return `INSTR(${normalized}, ${bound}) ${test}`;
+    });
+    // Like EXISTS, this is false and not NULL for a row without the column.
+    return `COALESCE(${matches.join(" OR ")}, 0)`;
+  }
   const alias = `filter_or_like_${compiler.orLikeIndex}`;
   compiler.orLikeIndex += 1;
   const value =
@@ -559,6 +583,7 @@ export function compileRegisteredFieldScalar(
     eventAlias: valid,
     sessionSource: "scope_raw_visits",
     sessionAttribution: true,
+    inlineTextLists: false,
     bindings: [],
     payloadIndex: 0,
     orLikeIndex: 0,
@@ -575,6 +600,7 @@ export function compileFilterDocument(
     options.sessionSource ?? "visit_source",
     options.eventAlias ?? options.alias ?? "event_source",
     options.sessionAttribution ? "session-entry" : "raw",
+    options.inlineTextLists ? "inline" : "json",
   ].join("\u0000");
   const cachedByOptions = FILTER_SQL_CACHE.get(document);
   const cached = cachedByOptions?.get(cacheKey);
@@ -599,6 +625,7 @@ export function compileFilterDocument(
       "event alias",
     ),
     sessionAttribution: options.sessionAttribution === true,
+    inlineTextLists: options.inlineTextLists === true,
     bindings: [],
     payloadIndex: 0,
     orLikeIndex: 0,
