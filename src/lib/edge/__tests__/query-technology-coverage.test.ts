@@ -4,9 +4,6 @@ import { buildTrafficChannelSqlExpression } from "@/lib/analytics/traffic-channe
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 import type { QueryWindow } from "@/lib/edge/analytics/providers/d1/internal/core";
 import {
-  BROWSER_CROSS_OTHER_BROWSER_TOKEN,
-  BROWSER_CROSS_OTHER_DIMENSION_TOKEN,
-  BROWSER_CROSS_UNKNOWN_TOKEN,
   BROWSER_VERSION_UNKNOWN_TOKEN,
   CLIENT_CROSS_OTHER_PRIMARY_TOKEN,
   CLIENT_CROSS_OTHER_SECONDARY_TOKEN,
@@ -18,7 +15,6 @@ import {
 import { clientDimensionDefinition } from "@/lib/edge/analytics/providers/d1/internal/core";
 import {
   queryBrowserCrossBreakdownFromD1,
-  queryBrowserCrossDimensionFromD1,
   queryBrowserEngineTrendFromD1,
   queryBrowserTrendFromD1,
   queryBrowserVersionBreakdownFromD1,
@@ -84,27 +80,19 @@ function createD1Env(resultSets: D1Row[][]): {
     bind: vi.fn((...bindings: Array<string | number | null>) => ({
       all: vi.fn(async () => {
         calls.push({ sql, bindings });
-        if (sql.includes("top_browser_rows") && sql.includes("tagged_rows")) {
-          const browserRows = pendingResults.shift() ?? [];
-          const dimensionRows = pendingResults.shift() ?? [];
-          const pairRows = pendingResults.shift() ?? [];
-          return {
-            results: [
-              ...browserRows.map((row) => withRowType(row, "browser")),
-              ...dimensionRows.map((row) => withRowType(row, "dimension")),
-              ...pairRows.map((row) => withRowType(row, "pair")),
-            ],
-          };
-        }
         if (
           sql.includes("top_primary_rows") &&
-          sql.includes("tagged_rows") &&
+          resultSets.length >= 2 &&
           !taggedClientCrossResultsConsumed
         ) {
           taggedClientCrossResultsConsumed = true;
           return { results: taggedClientCrossResults };
         }
-        if (sql.includes("tagged_rows") && !taggedShareResultsConsumed) {
+        if (
+          sql.includes("tagged_rows") &&
+          resultSets.length >= 3 &&
+          !taggedShareResultsConsumed
+        ) {
           taggedShareResultsConsumed = true;
           return { results: taggedShareResults };
         }
@@ -280,7 +268,6 @@ describe("edge technology query coverage", () => {
       },
     ]);
 
-    expect(calls[0].sql).toContain("browserRank <= ?");
     expect(calls[0].bindings.at(-1)).toBe(2);
     expect(calls).toHaveLength(1);
   });
@@ -331,316 +318,22 @@ describe("edge technology query coverage", () => {
     ]);
   });
 
-  it("maps browser cross dimensions with unknown and other buckets", async () => {
+  it("reads both browser cross breakdowns with one statement", async () => {
+    const counts = { views: 5, visitors: 3, sessions: 2 };
+    const rows = (slot: number, secondaryValue: string) => [
+      { slot, rowType: "primary", primaryValue: "Chrome", ...counts },
+      { slot, rowType: "secondary", secondaryValue, ...counts },
+      {
+        slot,
+        rowType: "pair",
+        primaryValue: "Chrome",
+        secondaryValue,
+        ...counts,
+      },
+      { slot, rowType: "total", ...counts },
+    ];
     const { env, calls } = createD1Env([
-      [
-        { browser: "Chrome", views: 10, visitors: 8, sessions: 5 },
-        { browser: "Safari", views: 7, visitors: 4, sessions: 4 },
-        { browser: "Edge", views: 5, visitors: 3, sessions: 3 },
-        { browser: "", views: 9, visitors: 9, sessions: 9 },
-        { browser: "Ignored", views: 9, visitors: 0, sessions: 0 },
-      ],
-      [
-        { dimension: "Windows", views: 8, visitors: 7, sessions: 5 },
-        { dimension: "", views: 2, visitors: 2, sessions: 2 },
-        { dimension: "Ignored", views: 9, visitors: 0, sessions: 0 },
-      ],
-      [
-        {
-          browser: "Chrome",
-          dimension: "Windows",
-          views: 4,
-          visitors: 4,
-          sessions: 3,
-        },
-        {
-          browser: "Chrome",
-          dimension: BROWSER_CROSS_UNKNOWN_TOKEN,
-          views: 1,
-          visitors: 1,
-          sessions: 1,
-        },
-        {
-          browser: "Chrome",
-          dimension: BROWSER_CROSS_OTHER_DIMENSION_TOKEN,
-          views: 2,
-          visitors: 2,
-          sessions: 2,
-        },
-        {
-          browser: "Safari",
-          dimension: "Windows",
-          views: 3,
-          visitors: 3,
-          sessions: 2,
-        },
-        {
-          browser: BROWSER_CROSS_OTHER_BROWSER_TOKEN,
-          dimension: "Windows",
-          views: 2,
-          visitors: 2,
-          sessions: 1,
-        },
-        {
-          browser: BROWSER_CROSS_OTHER_BROWSER_TOKEN,
-          dimension: BROWSER_CROSS_OTHER_DIMENSION_TOKEN,
-          views: 1,
-          visitors: 1,
-          sessions: 1,
-        },
-        {
-          browser: "",
-          dimension: "Windows",
-          views: 9,
-          visitors: 9,
-          sessions: 9,
-        },
-        {
-          browser: "Chrome",
-          dimension: "",
-          views: 9,
-          visitors: 9,
-          sessions: 9,
-        },
-        {
-          browser: "Chrome",
-          dimension: "Windows",
-          views: 9,
-          visitors: 0,
-          sessions: 0,
-        },
-        { rowType: "other-primary", views: 3, visitors: 2, sessions: 1 },
-        { rowType: "other-secondary", views: 3, visitors: 2, sessions: 2 },
-        { rowType: "total", views: 25, visitors: 12, sessions: 10 },
-      ],
-    ]);
-
-    const result = await queryBrowserCrossDimensionFromD1(
-      env,
-      siteId,
-      window,
-      EMPTY_FILTER_DOCUMENT,
-      99,
-      0,
-      "TRIM(COALESCE(os, ''))",
-      "os",
-    );
-
-    expect(result.columns).toEqual([
-      { key: "windows", label: "Windows", views: 8, visitors: 7, sessions: 5 },
-      {
-        key: "unknown",
-        label: "Unknown",
-        views: 2,
-        visitors: 2,
-        sessions: 2,
-        isUnknown: true,
-      },
-      {
-        key: "other",
-        label: SHARE_TREND_OTHER_LABEL,
-        views: 3,
-        visitors: 2,
-        sessions: 2,
-        isOther: true,
-      },
-    ]);
-    expect(result.rows).toEqual([
-      {
-        key: "chrome",
-        label: "Chrome",
-        views: 10,
-        visitors: 8,
-        sessions: 5,
-        cells: [
-          {
-            key: "windows",
-            label: "Windows",
-            views: 4,
-            visitors: 4,
-            sessions: 3,
-          },
-          {
-            key: "unknown",
-            label: "Unknown",
-            views: 1,
-            visitors: 1,
-            sessions: 1,
-            isUnknown: true,
-          },
-          {
-            key: "other",
-            label: SHARE_TREND_OTHER_LABEL,
-            views: 2,
-            visitors: 2,
-            sessions: 2,
-            isOther: true,
-          },
-        ],
-      },
-      {
-        key: "safari",
-        label: "Safari",
-        views: 7,
-        visitors: 4,
-        sessions: 4,
-        cells: [
-          {
-            key: "windows",
-            label: "Windows",
-            views: 3,
-            visitors: 3,
-            sessions: 2,
-          },
-          {
-            key: "unknown",
-            label: "Unknown",
-            views: 0,
-            visitors: 0,
-            sessions: 0,
-            isUnknown: true,
-          },
-          {
-            key: "other",
-            label: SHARE_TREND_OTHER_LABEL,
-            views: 0,
-            visitors: 0,
-            sessions: 0,
-            isOther: true,
-          },
-        ],
-      },
-      {
-        key: "edge",
-        label: "Edge",
-        views: 5,
-        visitors: 3,
-        sessions: 3,
-        cells: [
-          {
-            key: "windows",
-            label: "Windows",
-            views: 0,
-            visitors: 0,
-            sessions: 0,
-          },
-          {
-            key: "unknown",
-            label: "Unknown",
-            views: 0,
-            visitors: 0,
-            sessions: 0,
-            isUnknown: true,
-          },
-          {
-            key: "other",
-            label: SHARE_TREND_OTHER_LABEL,
-            views: 0,
-            visitors: 0,
-            sessions: 0,
-            isOther: true,
-          },
-        ],
-      },
-      {
-        key: "other",
-        label: SHARE_TREND_OTHER_LABEL,
-        views: 3,
-        visitors: 2,
-        sessions: 1,
-        isOther: true,
-        cells: [
-          {
-            key: "windows",
-            label: "Windows",
-            views: 2,
-            visitors: 2,
-            sessions: 1,
-          },
-          {
-            key: "unknown",
-            label: "Unknown",
-            views: 0,
-            visitors: 0,
-            sessions: 0,
-            isUnknown: true,
-          },
-          {
-            key: "other",
-            label: SHARE_TREND_OTHER_LABEL,
-            views: 1,
-            visitors: 1,
-            sessions: 1,
-            isOther: true,
-          },
-        ],
-      },
-    ]);
-    expect(result.totalVisitors).toBe(12);
-    expect(calls[0].bindings.at(-2)).toBe(12);
-    expect(calls[0].bindings.at(-1)).toBe(1);
-  });
-
-  it("returns empty browser cross dimensions when top buckets are missing", async () => {
-    const noBrowsers = createD1Env([[]]);
-    const noDimensions = createD1Env([
-      [{ browser: "Chrome", views: 1, visitors: 1, sessions: 1 }],
-      [],
-    ]);
-
-    await expect(
-      queryBrowserCrossDimensionFromD1(
-        noBrowsers.env,
-        siteId,
-        window,
-        EMPTY_FILTER_DOCUMENT,
-        3,
-        3,
-        "TRIM(COALESCE(os, ''))",
-        "os",
-      ),
-    ).resolves.toEqual({ columns: [], rows: [], totalVisitors: 0 });
-    await expect(
-      queryBrowserCrossDimensionFromD1(
-        noDimensions.env,
-        siteId,
-        window,
-        EMPTY_FILTER_DOCUMENT,
-        3,
-        3,
-        "TRIM(COALESCE(os, ''))",
-        "os",
-      ),
-    ).resolves.toEqual({ columns: [], rows: [], totalVisitors: 0 });
-
-    expect(noBrowsers.calls).toHaveLength(1);
-    expect(noDimensions.calls).toHaveLength(1);
-  });
-
-  it("queries browser cross breakdown dimensions in parallel", async () => {
-    const { env, calls } = createD1Env([
-      [{ browser: "Chrome", views: 5, visitors: 3, sessions: 2 }],
-      [{ dimension: "Windows", views: 5, visitors: 3, sessions: 2 }],
-      [
-        {
-          browser: "Chrome",
-          dimension: "Windows",
-          views: 5,
-          visitors: 3,
-          sessions: 2,
-        },
-      ],
-      [{ browser: "Chrome", views: 5, visitors: 3, sessions: 2 }],
-      [{ dimension: "desktop", views: 5, visitors: 3, sessions: 2 }],
-      [
-        {
-          browser: "Chrome",
-          dimension: "desktop",
-          views: 5,
-          visitors: 3,
-          sessions: 2,
-        },
-      ],
+      [...rows(0, "Windows"), ...rows(1, "desktop")],
     ]);
 
     const result = await queryBrowserCrossBreakdownFromD1(
@@ -653,23 +346,24 @@ describe("edge technology query coverage", () => {
       3,
     );
 
-    expect(result.operatingSystem.columns[0]).toMatchObject({
-      key: "windows",
-      label: "Windows",
+    expect(result.operatingSystem).toMatchObject({
+      columns: [{ key: "windows", label: "Windows" }],
+      rows: [{ key: "chrome", cells: [{ key: "windows", ...counts }] }],
+      totalVisitors: 3,
     });
-    expect(result.deviceType.columns[0]).toMatchObject({
-      key: "desktop",
-      label: "desktop",
+    expect(result.deviceType).toMatchObject({
+      columns: [{ key: "desktop", label: "desktop" }],
+      rows: [{ key: "chrome", cells: [{ key: "desktop", ...counts }] }],
+      totalVisitors: 3,
     });
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(1);
     expect(calls[0].sql).toContain("TRIM(COALESCE(os, ''))");
-    expect(calls[1].sql).toContain("TRIM(COALESCE(device_type, ''))");
-    expect(calls[0].bindings.at(-1)).toBe(2);
-    expect(calls[1].bindings.at(-1)).toBe(3);
+    expect(calls[0].sql).toContain("TRIM(COALESCE(device_type, ''))");
+    expect(calls[0].bindings).toEqual([...visitBindings(), 1, 2, 1, 3]);
   });
 
   it("maps client cross dimensions with unknown and other buckets", async () => {
-    const { env } = createD1Env([
+    const { env, calls } = createD1Env([
       [
         { primaryValue: "Chrome", views: 10, visitors: 8, sessions: 5 },
         { primaryValue: "Safari", views: 7, visitors: 4, sessions: 4 },
@@ -733,8 +427,8 @@ describe("edge technology query coverage", () => {
       siteId,
       window,
       EMPTY_FILTER_DOCUMENT,
-      3,
-      2,
+      99,
+      0,
       clientDimensionDefinition("browser"),
       clientDimensionDefinition("deviceType"),
     );
@@ -799,6 +493,7 @@ describe("edge technology query coverage", () => {
       isOther: true,
     });
     expect(result.totalVisitors).toBe(12);
+    expect(calls[0].bindings).toEqual([...visitBindings(), 12, 1]);
   });
 
   it("returns empty client cross dimensions when top buckets are missing", async () => {
@@ -1404,84 +1099,6 @@ describe("edge technology query coverage", () => {
         ],
       },
     ]);
-  });
-
-  it("defaults nullable browser cross rows and filters invalid nullable pairs", async () => {
-    const { env } = createD1Env([
-      [
-        { browser: null, views: 9, visitors: 9, sessions: 9 },
-        { browser: " Chrome ", views: null, visitors: "4", sessions: null },
-      ],
-      [{ dimension: null, views: null, visitors: "3", sessions: null }],
-      [
-        {
-          browser: "Chrome",
-          dimension: BROWSER_CROSS_UNKNOWN_TOKEN,
-          views: null,
-          visitors: "2",
-          sessions: null,
-        },
-        {
-          browser: null,
-          dimension: BROWSER_CROSS_UNKNOWN_TOKEN,
-          views: 9,
-          visitors: 9,
-          sessions: 9,
-        },
-        {
-          browser: "Chrome",
-          dimension: null,
-          views: 9,
-          visitors: 9,
-          sessions: 9,
-        },
-        { rowType: "total", views: 0, visitors: 4, sessions: 0 },
-      ],
-    ]);
-
-    await expect(
-      queryBrowserCrossDimensionFromD1(
-        env,
-        siteId,
-        window,
-        EMPTY_FILTER_DOCUMENT,
-        3,
-        3,
-        "TRIM(COALESCE(os, ''))",
-        "os",
-      ),
-    ).resolves.toEqual({
-      columns: [
-        {
-          key: "unknown",
-          label: "Unknown",
-          views: 0,
-          visitors: 3,
-          sessions: 0,
-          isUnknown: true,
-        },
-      ],
-      rows: [
-        {
-          key: "chrome",
-          label: "Chrome",
-          views: 0,
-          visitors: 4,
-          sessions: 0,
-          cells: [
-            {
-              key: "unknown",
-              label: "Unknown",
-              views: 0,
-              visitors: 2,
-              sessions: 0,
-              isUnknown: true,
-            },
-          ],
-        },
-      ],
-      totalVisitors: 4,
-    });
   });
 
   it("defaults nullable client cross rows and filters invalid nullable pairs", async () => {

@@ -113,13 +113,6 @@ export interface BrowserCrossBreakdownDimensionDataRow {
   rows: BrowserCrossBreakdownDimensionRow[];
   totalVisitors: number;
 }
-export interface BrowserCrossAggregateRow {
-  browser: string;
-  dimension: string;
-  views: number;
-  visitors: number;
-  sessions: number;
-}
 export interface ClientCrossAggregateRow {
   primary: string;
   secondary: string;
@@ -455,11 +448,6 @@ export const SHARE_TREND_OTHER_KEY = "other";
 export const SHARE_TREND_OTHER_LABEL = "Other";
 export const SHARE_TREND_OTHER_TOKEN = "__share_trend_other__";
 export const BROWSER_VERSION_UNKNOWN_TOKEN = "__browser_version_unknown__";
-export const BROWSER_CROSS_UNKNOWN_TOKEN = "__browser_cross_unknown__";
-export const BROWSER_CROSS_OTHER_BROWSER_TOKEN =
-  "__browser_cross_other_browser__";
-export const BROWSER_CROSS_OTHER_DIMENSION_TOKEN =
-  "__browser_cross_other_dimension__";
 export const CLIENT_CROSS_UNKNOWN_TOKEN = "__client_cross_unknown__";
 export const CLIENT_CROSS_OTHER_PRIMARY_TOKEN =
   "__client_cross_other_primary__";
