@@ -182,6 +182,7 @@ export async function querySessionPathsFromD1(
   const columns = indexes.map((step) => `step${step}`).join(", ");
   const noColumns = indexes.map(() => "NULL").join(", ");
 
+  // D1 accepts at most five terms in a compound SELECT, so the sums share a row.
   const rows = await queryD1All<Row>(
     env,
     `WITH ${dataset.ctes.trim()},
@@ -255,14 +256,12 @@ FROM path_started WHERE start_at IS NOT NULL
 SELECT 'path', sessions, steps, more, 1, ${columns}
 FROM path_groups WHERE id <= ${options.limit}
 UNION ALL
-SELECT 'other', sum(sessions), sum(steps), 0, count(*), ${noColumns}
-FROM path_groups WHERE id > ${options.limit}
-UNION ALL
-SELECT 'single', sum(sessions), 0, 0, 0, ${noColumns}
-FROM path_groups WHERE step2 IS NULL
-UNION ALL
-SELECT 'direct', sum(sessions), 0, 0, 0, ${noColumns}
-FROM path_groups WHERE step2 IS NOT NULL AND step3 IS NULL
+SELECT 'groups', sum(sessions) FILTER (WHERE id > ${options.limit}),
+  sum(steps) FILTER (WHERE id > ${options.limit}), 0,
+  count(*) FILTER (WHERE id > ${options.limit}),
+  sum(sessions) FILTER (WHERE step2 IS NULL),
+  sum(sessions) FILTER (WHERE step2 IS NOT NULL AND step3 IS NULL)${", NULL".repeat(length - 2)}
+FROM path_groups
 UNION ALL
 SELECT 'flow', sum(sessions), step, 0, 0, node, target${", NULL".repeat(length - 2)}
 FROM path_flows WHERE step < ${length} GROUP BY step, node, target`,
@@ -274,17 +273,17 @@ FROM path_flows WHERE step < ${length} GROUP BY step, node, target`,
   const section = (name: string) => rows.filter((row) => row.section === name);
   const sum = (name: string, key = "sessions") =>
     section(name).reduce((total, row) => total + Number(row[key]), 0);
-  const sessions = sum("path") + sum("other");
-  const otherPaths = sum("other", "paths");
+  const sessions = sum("path") + sum("groups");
+  const otherPaths = sum("groups", "paths");
   return {
     total: sum("total"),
     started: start === null ? sum("total") : end ? sum("started") : sessions,
     sessions,
     averageSteps: sessions
-      ? (sum("path", "steps") + sum("other", "steps")) / sessions
+      ? (sum("path", "steps") + sum("groups", "steps")) / sessions
       : null,
-    single: sum("single"),
-    direct: sum("direct"),
+    single: sum("groups", "step1"),
+    direct: sum("groups", "step2"),
     flows: section("flow")
       .map((row) => ({
         step: Number(row.steps),
@@ -306,6 +305,6 @@ FROM path_flows WHERE step < ${length} GROUP BY step, node, target`,
         };
       })
       .sort((a, b) => b.sessions - a.sessions),
-    other: otherPaths ? { paths: otherPaths, sessions: sum("other") } : null,
+    other: otherPaths ? { paths: otherPaths, sessions: sum("groups") } : null,
   };
 }
