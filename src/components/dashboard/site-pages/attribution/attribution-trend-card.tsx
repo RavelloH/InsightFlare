@@ -19,7 +19,6 @@ import {
   createComposition,
 } from "@/components/dashboard/site-pages/revenue/revenue-trend";
 import {
-  ATTRIBUTION_MODELS,
   type AttributionModel,
   type AttributionReport,
   type AttributionRow,
@@ -72,7 +71,6 @@ export const AttributionTrendCard = memo(function AttributionTrendCard({
   exponent,
   loading,
   model,
-  onModelChange,
   annotations,
 }: Pick<EventTrendBarChartProps, "annotations"> & {
   readonly locale: Locale;
@@ -88,7 +86,6 @@ export const AttributionTrendCard = memo(function AttributionTrendCard({
   readonly exponent: number;
   readonly loading: boolean;
   readonly model: AttributionModel;
-  readonly onModelChange: (model: AttributionModel) => void;
 }) {
   const labels = messages.attribution;
   const revenue = messages.revenue;
@@ -106,19 +103,10 @@ export const AttributionTrendCard = memo(function AttributionTrendCard({
         {
           value: (value) =>
             value === null ? labels.unattributed : present(value).label,
-          other: revenue.otherSeries,
+          other: labels.otherChannels,
         },
       ),
-    [
-      currency,
-      labels,
-      measure,
-      model,
-      present,
-      previousReport,
-      report,
-      revenue.otherSeries,
-    ],
+    [currency, labels, measure, model, present, previousReport, report],
   );
 
   const formatValue = useCallback(
@@ -176,14 +164,6 @@ export const AttributionTrendCard = memo(function AttributionTrendCard({
               />
             ) : null}
           </AutoTransition>
-          <SectionSelect
-            label={labels.model}
-            value={model}
-            options={ATTRIBUTION_MODELS.map(
-              (key) => [key, labels.models[key]] as const,
-            )}
-            onChange={onModelChange}
-          />
         </div>
       </CardHeader>
       <CardContent>

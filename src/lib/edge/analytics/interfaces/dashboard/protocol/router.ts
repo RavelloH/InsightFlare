@@ -60,6 +60,7 @@ export const DASHBOARD_QUERY_PATHS = [
   "revenue-breakdown",
   "revenue-orders",
   "attribution-report",
+  "attribution-paths",
   "events-trend",
   "events-records",
   "event-type-fields",
@@ -160,6 +161,7 @@ export function operationForQueryRoute(pathname: string): QueryOperation {
   if (pathname === "revenue-breakdown") return "revenue-breakdown";
   if (pathname === "revenue-orders") return "revenue-orders";
   if (pathname === "attribution-report") return "attribution-report";
+  if (pathname === "attribution-paths") return "attribution-paths";
   if (pathname === "events-trend") return "event-trend";
   if (pathname === "event-types") return "event-types";
   if (pathname === "event-type-detail") return "event-type-detail";

@@ -116,6 +116,30 @@ export function createRevenueComposition(
   return createComposition(read(current), read(comparison), labels);
 }
 
+type CompositionItems = readonly { readonly value: string | null }[];
+
+/** The largest values with their colours. Charts that show the same items agree
+ * on them. */
+export function compositionColors(
+  current: CompositionItems = [],
+  comparison: CompositionItems = [],
+): ReadonlyMap<string, string> {
+  const top = [
+    ...new Set(
+      [...current, ...comparison].flatMap(({ value }) =>
+        value === null ? [] : [value],
+      ),
+    ),
+  ].slice(0, COMPOSITION_SERIES);
+  const palette = buildDisplayCategoryPalette(top.length);
+  return new Map(
+    top.map((value, index) => [
+      value,
+      palette[index] ?? "var(--color-chart-1)",
+    ]),
+  );
+}
+
 /**
  * Both periods show the values that are the largest now. Series keys are
  * positions, because a chart reads the dots of a domain as a path.
@@ -125,17 +149,10 @@ export function createComposition(
   comparison: CompositionTrend | undefined,
   labels: CompositionLabels,
 ): Composition {
-  const top = [
-    ...new Set(
-      [...(current?.items ?? []), ...(comparison?.items ?? [])].flatMap(
-        (row) => (row.value === null ? [] : [row.value]),
-      ),
-    ),
-  ].slice(0, COMPOSITION_SERIES);
+  const top = [...compositionColors(current?.items, comparison?.items)];
   const keys = new Map<string | null, string>(
-    top.map((value, index) => [value, `value${index}`]),
+    top.map(([value], index) => [value, `value${index}`]),
   );
-  const palette = buildDisplayCategoryPalette(top.length);
   const used = new Set<string>();
   const points = (trend: CompositionTrend) => {
     const data = trend.timestamps.map(
@@ -167,17 +184,10 @@ export function createComposition(
     data,
     comparisonData,
     series: [
-      ...top.flatMap((value, index) => {
+      ...top.flatMap(([value, color], index) => {
         const key = `value${index}`;
         return used.has(key)
-          ? [
-              series(
-                key,
-                labels.value(value),
-                palette[index] ?? "var(--color-chart-1)",
-                value,
-              ),
-            ]
+          ? [series(key, labels.value(value), color, value)]
           : [];
       }),
       ...(used.has("other")

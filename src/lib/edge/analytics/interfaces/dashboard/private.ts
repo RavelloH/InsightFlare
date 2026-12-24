@@ -268,12 +268,17 @@ export function executePrivateQuery(
       ),
     );
   }
-  if (input.pathname === "attribution-report") {
+  if (
+    input.pathname === "attribution-report" ||
+    input.pathname === "attribution-paths"
+  ) {
+    const operation = input.pathname;
     return import("./protocol/attribution").then(
       ({ handleAttributionContract }) =>
         handleAttributionContract(
           input.env,
           input.siteId,
+          operation,
           input.url,
           ctx,
           queryContext,
