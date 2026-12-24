@@ -1,5 +1,9 @@
 import { useMemo, useState } from "react";
-import { RiBarChartBoxLine } from "@remixicon/react";
+import {
+  RiArrowRightLine,
+  RiBarChartBoxLine,
+  RiLayoutMasonryLine,
+} from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
 import { type CanvasCardSelection } from "@/lib/custom-dashboards/client/api";
@@ -65,10 +69,43 @@ import {
 import { CanvasQueryEditor } from "./canvas-query-editor";
 import { type CanvasReadHost } from "./canvas-read-host";
 import { CardEditorFrame } from "./card-editor-frame";
+import { CardPresetGallery } from "./card-preset-gallery";
 import { type SourceCatalog, uniqueSiteNames } from "./source-catalog";
 
 export { changeCanvasPreset, makeCanvasQuery } from "./canvas-editor-model";
 export { CANVAS_PREVIEW_DELAY_MS } from "./canvas-editor-preview";
+
+/** The shortest way to a finished card, above the settings it fills in. */
+function PresetEntry({
+  messages,
+  onBrowse,
+}: {
+  readonly messages: AppMessages;
+  readonly onBrowse: () => void;
+}) {
+  const copy = messages.customDashboards.presets;
+  return (
+    <button
+      type="button"
+      onClick={onBrowse}
+      className="group flex w-full items-center gap-3 border border-border bg-muted/20 p-3 text-left transition-colors hover:border-primary/50 hover:bg-primary/5 focus-visible:outline-1 focus-visible:outline-ring"
+    >
+      <span className="flex size-10 shrink-0 items-center justify-center border border-border bg-card text-muted-foreground transition-colors group-hover:border-primary/50 group-hover:text-primary">
+        <RiLayoutMasonryLine className="size-5" aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1 space-y-0.5">
+        <span className="block text-sm font-medium">{copy.open}</span>
+        <span className="block text-xs text-muted-foreground">
+          {copy.openHint}
+        </span>
+      </span>
+      <RiArrowRightLine
+        aria-hidden
+        className="size-4 shrink-0 text-muted-foreground transition-[color,translate] group-hover:translate-x-0.5 group-hover:text-primary"
+      />
+    </button>
+  );
+}
 
 export function CanvasEditorDialog({
   open,
@@ -111,9 +148,8 @@ export function CanvasEditorDialog({
     staleTime: 60_000,
   });
   const funnelId = siteFunnels.data?.data.items[0]?.id;
-  const { history, card, setCard, size, setSize, dirty } = useCanvasEditorDraft(
-    { initialCard, initialSize, site, initialFact },
-  );
+  const { history, card, setCard, size, setSize, replaceCard, dirty } =
+    useCanvasEditorDraft({ initialCard, initialSize, site, initialFact });
   const { undo, redo } = history;
   const allowed = canvasCardSizes(card);
   const siteNames = useMemo(
@@ -216,7 +252,13 @@ export function CanvasEditorDialog({
     if (dirty) setConfirmClose(true);
     else onOpenChange(false);
   };
-  useEditorShortcuts(open, { submit: checks.submit, undo, redo });
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  // The gallery lies over the editor, which must not act on its keys.
+  useEditorShortcuts(open && !galleryOpen, {
+    submit: checks.submit,
+    undo,
+    redo,
+  });
   const visual = card.visualization;
   const family = currentPreset
     ? getCanvasPreset(currentPreset)?.family
@@ -263,6 +305,10 @@ export function CanvasEditorDialog({
         }}
         configure={
           <>
+            <PresetEntry
+              messages={messages}
+              onBrowse={() => setGalleryOpen(true)}
+            />
             <DataSection
               card={card}
               presetId={currentPreset}
@@ -396,6 +442,22 @@ export function CanvasEditorDialog({
             labels={dashboardCopy.editor}
           />
         }
+      />
+      <CardPresetGallery
+        open={galleryOpen}
+        onOpenChange={setGalleryOpen}
+        catalog={catalog}
+        selection={selection}
+        site={site}
+        // The editor's own example is nothing to lose.
+        replaces={Boolean(initialCard) || dirty}
+        locale={locale}
+        messages={messages}
+        onUse={(next, nextSize) => {
+          actions.clearRemoval();
+          setStepsOpen(next.transforms.length > 0);
+          replaceCard(next, nextSize);
+        }}
       />
       <DiscardChangesDialog
         open={confirmClose}

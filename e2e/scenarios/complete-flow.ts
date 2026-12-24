@@ -4,6 +4,7 @@ import { createFlowContext } from "../support/flow-context";
 import { registerAccountTopologyScenarios } from "./account-topology";
 import { registerAnalyticsArchiveScenarios } from "./analytics-archive";
 import { registerBootstrapScenarios } from "./bootstrap";
+import { registerCardPresetScenario } from "./card-presets";
 import { registerLayerSystemScenarios } from "./layer-system";
 import { registerNonFunnelCoverageScenarios } from "./non-funnel-coverage";
 import { registerNotificationScenarios } from "./notifications";
@@ -70,4 +71,5 @@ test.describe("InsightFlare independent E2E", () => {
   registerOverviewPreviewScenario(context);
   registerRealtimeRevocationScenario(context);
   registerP2AnalyticsScenario(context);
+  registerCardPresetScenario(context);
 });

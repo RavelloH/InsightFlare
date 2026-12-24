@@ -217,6 +217,43 @@ export type ChartContainerProps = Omit<
   onChartResize?: (width: number, height: number) => void;
 };
 
+/**
+ * Set around charts drawn under a CSS scale. Recharts first measures what is
+ * on screen, which a scale has shrunk, and only later the size it lays out in;
+ * the chart would draw itself twice. Here it is given the layout size at once.
+ */
+const ScaledChartContext = React.createContext(false);
+
+function ScaledCharts({ children }: { children: React.ReactNode }) {
+  return <ScaledChartContext value={true}>{children}</ScaledChartContext>;
+}
+
+/** The size an element lays out in, known before it is painted. */
+function useLayoutSize(
+  ref: React.RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+) {
+  const [size, setSize] = React.useState<{ width: number; height: number }>();
+  React.useLayoutEffect(() => {
+    const element = ref.current;
+    if (!enabled || !element) return;
+    const measure = () => {
+      const { clientWidth: width, clientHeight: height } = element;
+      setSize((current) =>
+        current?.width === width && current.height === height
+          ? current
+          : { width, height },
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [enabled, ref]);
+  return size;
+}
+
 function ChartContainer({
   id,
   className,
@@ -230,6 +267,8 @@ function ChartContainer({
   const chartRef = React.useRef<HTMLDivElement>(null);
   const contextValue = React.useMemo(() => ({ config }), [config]);
   const layered = React.useContext(LayerManagerContext) !== null;
+  const scaled = React.useContext(ScaledChartContext);
+  const layoutSize = useLayoutSize(chartRef, scaled);
 
   React.useEffect(() => {
     if (!onChartResize) return;
@@ -252,14 +291,17 @@ function ChartContainer({
         {...props}
       >
         <ChartStyle id={chartId} config={config} />
-        <ResponsiveContainer
-          debounce={CHART_RESIZE_DEBOUNCE_MS}
-          onResize={onChartResize}
-        >
-          {layered && React.isValidElement(children)
-            ? floatTooltips(children, chartId, chartRef)
-            : children}
-        </ResponsiveContainer>
+        {scaled && !layoutSize ? null : (
+          <ResponsiveContainer
+            {...layoutSize}
+            debounce={CHART_RESIZE_DEBOUNCE_MS}
+            onResize={onChartResize}
+          >
+            {layered && React.isValidElement(children)
+              ? floatTooltips(children, chartId, chartRef)
+              : children}
+          </ResponsiveContainer>
+        )}
       </div>
     </ChartContext.Provider>
   );
@@ -614,6 +656,7 @@ export {
   ChartTooltip,
   ChartTooltipContent,
   ChartTooltipIndicator,
+  ScaledCharts,
   useChartConfig,
 };
 

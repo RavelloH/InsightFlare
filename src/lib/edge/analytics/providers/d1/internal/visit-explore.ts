@@ -1314,7 +1314,13 @@ async function readTeamVisitAggregates(
         ]
       : []),
   ];
-  const select = projections.join(",");
+  // Statistics may be all a query asks for, so neither list can assume that
+  // a projection precedes the candidate count.
+  const select = [
+    ...projections,
+    "(SELECT count(*) FROM qualified) AS candidate_count",
+  ].join(",");
+  const absent = projections.map(() => "NULL,").join("");
   // Qualification (including factBrush) determines the contributing sessions,
   // never their bounce status. Probe at most two raw visits in the report
   // window per distinct candidate, sharing the single-site eligibility test.
@@ -1419,18 +1425,18 @@ async function readTeamVisitAggregates(
         expensive();
     }
 
-    const aggregate = `SELECT ${select}, (SELECT count(*) FROM qualified) AS candidate_count
+    const aggregate = `SELECT ${select}
       FROM qualified f ${bounceJoin} ${groupBy} LIMIT ${MAX_GROUPS + 1}`;
     // The sentinel couples full site coverage to the same statement that
     // produced the atoms. A move away and back cannot look like an empty site.
     const sealedAggregate = proveObservedLowerBound
       ? `SELECT * FROM (${aggregate})
-        UNION ALL SELECT ${projections.map(() => "NULL").join(",")},
+        UNION ALL SELECT ${absent}
           CASE WHEN authorized<>${chunk.length} THEN -1 ELSE -2 END
         FROM observed_visit_window WHERE covered<>${chunk.length}`
       : currentRawTeam
         ? `SELECT * FROM (${aggregate})
-        UNION ALL SELECT ${projections.map(() => "NULL").join(",")}, -1
+        UNION ALL SELECT ${absent} -1
         WHERE (SELECT count(*) FROM authorized_visit_sites) <> ${chunk.length}`
         : aggregate;
     const ctes = `
