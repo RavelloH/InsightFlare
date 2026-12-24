@@ -120,6 +120,7 @@ function FunnelDetailDrawer({
   pathname,
   funnel,
   funnelId,
+  listPending,
   window,
   filters,
   filterKey,
@@ -136,6 +137,7 @@ function FunnelDetailDrawer({
   readonly pathname: string;
   readonly funnel?: FunnelDefinition;
   readonly funnelId: string;
+  readonly listPending: boolean;
   readonly window: TimeWindow;
   readonly filters: FilterDocument;
   readonly filterKey: string;
@@ -163,7 +165,7 @@ function FunnelDetailDrawer({
         ],
     queryFn: ({ signal }) =>
       fetchFunnelDetail(siteId, funnelId, window, filters, { signal }),
-    enabled: Boolean(funnelId),
+    enabled: !listPending && Boolean(funnelId),
   });
   const comparisonDetail = useQuery({
     queryKey:
@@ -196,7 +198,7 @@ function FunnelDetailDrawer({
         { signal },
       );
     },
-    enabled: Boolean(funnelId && comparisonQuery),
+    enabled: !listPending && Boolean(funnelId && comparisonQuery),
   });
   return (
     <FunnelDetail
@@ -448,6 +450,7 @@ function FunnelsClientPageContent({
             {funnels.map((funnel) => (
               <FunnelCard
                 key={funnel.id}
+                paused={Boolean(detailId)}
                 locale={locale}
                 labels={labels}
                 descriptionMessages={messages}
@@ -506,6 +509,7 @@ function FunnelsClientPageContent({
             pathname={pathname}
             funnel={selected}
             funnelId={detailId}
+            listPending={list.isPending}
             window={timeWindow}
             filters={filters}
             filterKey={filterKey}

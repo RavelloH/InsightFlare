@@ -440,6 +440,42 @@ describe("v2 dimension batch decisions", () => {
     ).toBeLessThanOrEqual(4096);
   });
 });
+describe("v2 conversion batch decisions", () => {
+  it("records group sizes, fallback reasons and funnel sizes only", () => {
+    const invocation = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+    }).snapshot();
+    const collector = new HotspotCollector();
+    const before = encodeInvocationMetricsPointV2(
+      invocation,
+      collector.snapshot(),
+    );
+    expect(JSON.parse(before.blobs[18])).not.toHaveProperty("conversionBatch");
+    expect(JSON.parse(before.blobs[18])).not.toHaveProperty("funnelSteps");
+    collector.recordConversionBatch("merged3", 3);
+    collector.recordConversionBatch("budgetFallback", 2);
+    collector.recordConversionBatch("stepLimit");
+    collector.recordConversionBatch("merged4", 5);
+    collector.recordConversionBatch("CANARY_goal" as never);
+    for (const steps of [3, 7, 0, 2.5]) collector.recordFunnelSteps(steps);
+    const after = encodeInvocationMetricsPointV2(
+      invocation,
+      collector.snapshot(),
+    );
+    expect(after.doubles).toEqual(before.doubles);
+    expect(after.blobs).toHaveLength(20);
+    expect(JSON.parse(after.blobs[18])).toMatchObject({
+      conversionBatch: {
+        merged3: { events: 1, items: 3 },
+        budgetFallback: { events: 1, items: 2 },
+        stepLimit: { events: 1, items: 1 },
+      },
+      funnelSteps: { funnels: 2, steps: 10, maxSteps: 7 },
+    });
+    expect(JSON.stringify(after)).not.toContain("CANARY");
+  });
+});
 describe("v2 bounded Hot/Scan Query ranking", () => {
   it("retains a different slowest and largest-scan ID", () => {
     const logger = createInvocationLogger({

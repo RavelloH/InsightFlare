@@ -48,7 +48,10 @@ function PersonalDashboardPage() {
       }))}
       links={{
         home: appRoot,
-        dashboard: (id) => `${appRoot}/dashboards/${id}`,
+        dashboard: (id, teamId) => {
+          const team = dashboardRoot.teams.find((item) => item.id === teamId);
+          return `${team ? `${appRoot}/${team.slug}` : appRoot}/dashboards/${id}`;
+        },
       }}
     />
   );

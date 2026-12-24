@@ -12,11 +12,15 @@ import {
   decodeFunnelConfig,
   funnelSemanticFingerprint,
 } from "@/lib/edge/analytics/contract/funnel-config";
+import { currentHotspotCollector } from "@/lib/edge/analytics-engine/hotspot-collector";
+import { runWithQueryIdentity } from "@/lib/edge/analytics-engine/query-registry";
+import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 
 import { queryD1All } from "./core";
+import { createConversionBatch, fitsConversionBatch } from "./core-sources";
 import { encodeD1FunnelConfig } from "./funnel-config-validation";
-import { buildFunnelSqlPlan } from "./funnel-planner";
+import { buildFunnelBatchPlan, buildFunnelSqlPlan } from "./funnel-planner";
 import {
   decodePageCursor,
   encodePageCursor,
@@ -224,6 +228,50 @@ function analysisFromRows(
     },
   };
 }
+const MAX_BATCHED_FUNNEL_STEPS = 5;
+const funnelBatch = createConversionBatch<
+  {
+    env: Env;
+    config: FunnelConfigV2;
+    dataset: ReturnType<typeof baseFunnelDataset>;
+  },
+  FunnelAnalysis
+>(async (inputs) => {
+  const { env, dataset } = inputs[0]!;
+  if (
+    inputs.some(
+      (item) =>
+        item.env.DB !== env.DB ||
+        item.dataset.ctes !== dataset.ctes ||
+        JSON.stringify(item.dataset.bindings) !==
+          JSON.stringify(dataset.bindings),
+    )
+  )
+    return "sourceFallback";
+  const plan = buildFunnelBatchPlan(
+    inputs.map((item) => item.config),
+    dataset,
+  );
+  if (!fitsConversionBatch(plan.sql, plan.bindings.length))
+    return "budgetFallback";
+  const rows = await runWithQueryIdentity(
+    { id: "analytics.funnel-analysis", variant: "batch" },
+    () =>
+      queryD1All<FunnelCountRow & { slot: number }>(
+        env,
+        plan.sql,
+        plan.bindings.map((b) => b.value),
+      ),
+  );
+  return inputs.map(({ config }, slot) =>
+    analysisFromRows(
+      config,
+      rows.filter((row) => row.slot === slot),
+    ),
+  );
+});
+export const runWithFunnelBatch = funnelBatch.run;
+
 export async function queryFunnelAnalysis(
   env: Env,
   siteId: string,
@@ -231,17 +279,33 @@ export async function queryFunnelAnalysis(
   filters: FilterDocument,
   config: FunnelConfigV2,
 ): Promise<FunnelAnalysis> {
-  const plan = buildFunnelSqlPlan(
-    config,
-    baseFunnelDataset(siteId, window, filters),
-    { allowHistoricalOverLimit: true },
+  const dataset = baseFunnelDataset(siteId, window, filters);
+  const plan = buildFunnelSqlPlan(config, dataset, {
+    allowHistoricalOverLimit: true,
+  });
+  currentHotspotCollector(currentInvocationLogger())?.recordFunnelSteps(
+    config.steps.length,
   );
-  const rows = await queryD1All<FunnelCountRow>(
-    env,
-    plan.sql,
-    plan.bindings.map((binding) => binding.value),
+  return funnelBatch.read(
+    siteId,
+    window,
+    filters.root
+      ? { skip: "filtered" }
+      : config.steps.length > MAX_BATCHED_FUNNEL_STEPS
+        ? { skip: "stepLimit" }
+        : dataset.uniqueObservationIds
+          ? { input: { env, config, dataset } }
+          : { skip: "unshareable" },
+    async () =>
+      analysisFromRows(
+        config,
+        await queryD1All<FunnelCountRow>(
+          env,
+          plan.sql,
+          plan.bindings.map((binding) => binding.value),
+        ),
+      ),
   );
-  return analysisFromRows(config, rows);
 }
 export async function createFunnelDefinition(
   env: Env,

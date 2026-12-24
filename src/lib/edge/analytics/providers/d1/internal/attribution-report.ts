@@ -200,7 +200,9 @@ function goalConversions(
   counting: AttributionCounting,
 ): ConversionSource {
   const dataset = baseGoalDataset(siteId, window, filters);
-  const goal = compileMarkedObservationSource(dataset, goalFilter, true, true);
+  const goal = compileMarkedObservationSource(dataset, goalFilter, true, {
+    includeVisit: true,
+  });
   return {
     cte: `WITH ${dataset.ctes.trim()},
 ${goal.cte},${visitorConversions(

@@ -6,7 +6,11 @@ import { readBoundedBody } from "@/lib/api-v1";
 import { executeAuthorizedExplore } from "@/lib/api-v1/analytics/explore";
 import { SiteExploreQueryDtoSchema } from "@/lib/api-v1/contract/dto/explore";
 import { EVENT_EXPLORE_DEADLINE_MS } from "@/lib/edge/analytics/application/event-explore-policy";
-import { runWithDimensionPageBatch } from "@/lib/edge/analytics/composition";
+import {
+  runWithDimensionPageBatch,
+  runWithFunnelBatch,
+  runWithGoalBatch,
+} from "@/lib/edge/analytics/composition";
 import { withDashboardCache } from "@/lib/edge/analytics/composition/dashboard-cache";
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition/edge-runtime";
 import { resolveTeamDashboardScope } from "@/lib/edge/analytics/composition/ssr-query-runtime";
@@ -204,6 +208,8 @@ privateQueryRoutes.post(
 );
 const PRIVATE_BATCH_ITEM_MAX_BYTES = 512 * 1024;
 const PRIVATE_BATCH_PATHS = new Set([
+  FUNNEL_PATH,
+  "goal-summary",
   "overview-page-path",
   "overview-page-title",
   "overview-page-hostname",
@@ -281,6 +287,9 @@ privateQueryRoutes.post(
     const body = privateBatchSchema.safeParse(parsed);
     if (!body.success) return fail(400, "invalid_batch");
     const parentUrl = requestUrl(c);
+    const firstPath = body.data.items[0]!.path;
+    const conversion =
+      firstPath === FUNNEL_PATH || firstPath === "goal-summary";
     const items = body.data.items.map((item) => {
       const url = new URL(parentUrl);
       url.pathname = "/api/private/" + item.path;
@@ -290,9 +299,16 @@ privateQueryRoutes.post(
       if (
         siteIds.length !== 1 ||
         siteIds[0] !== site.id ||
-        !Number.isInteger(limit) ||
-        limit < 1 ||
-        limit > 100 ||
+        (conversion
+          ? item.path !== firstPath ||
+            url.searchParams.getAll("id").length !== 1 ||
+            !url.searchParams.get("id")?.trim() ||
+            url.searchParams.has("cursor")
+          : item.path === FUNNEL_PATH ||
+            item.path === "goal-summary" ||
+            !Number.isInteger(limit) ||
+            limit < 1 ||
+            limit > 100) ||
         !url.searchParams.has("from") ||
         !url.searchParams.has("to") ||
         url.searchParams.has("compare")
@@ -307,68 +323,69 @@ privateQueryRoutes.post(
     const childHeaders = new Headers(request.headers);
     childHeaders.delete("content-length");
     childHeaders.delete("content-type");
-    const results = await runWithDimensionPageBatch(
-      () =>
-        Promise.all(
-          items.map(async (item) => {
-            if (!item) throw new Error("Invalid batch item");
-            try {
-              const child = new Request(item.url, {
-                headers: childHeaders,
-                signal: request.signal,
-              });
-              const response = await withDashboardCache(
-                executionContext(c),
-                item.url,
-                () =>
-                  executePrivateQuery({
-                    env: c.env,
-                    siteId: site.id,
-                    pathname: item.path,
-                    url: item.url,
-                    request: child,
-                    dashboardMode: true,
-                    batchExecution: { capturedAtMs, signal: request.signal },
-                  }),
-                {
-                  identity: {
-                    scope: "private",
-                    tenantId: site.id,
-                    route: item.path,
-                  },
-                  request: child,
+    const read = async (item: (typeof items)[number]) => {
+      if (!item) throw new Error("Invalid batch item");
+      try {
+        const child = new Request(item.url, {
+          headers: childHeaders,
+          signal: request.signal,
+        });
+        const load = () =>
+          executePrivateQuery({
+            env: c.env,
+            siteId: site.id,
+            pathname: item.path,
+            url: item.url,
+            request: child,
+            dashboardMode: true,
+            batchExecution: { capturedAtMs, signal: request.signal },
+          });
+        // Match the standalone GET. Funnel definitions can be edited without
+        // changing the URL and do not have a versioned edge cache key.
+        const response =
+          item.path === FUNNEL_PATH
+            ? await load()
+            : await withDashboardCache(executionContext(c), item.url, load, {
+                identity: {
+                  scope: "private",
+                  tenantId: site.id,
+                  route: item.path,
                 },
-              );
-              const result = await readBoundedBody(
-                response,
-                PRIVATE_BATCH_ITEM_MAX_BYTES,
-              );
-              if (!result.ok)
-                return {
-                  status: 502,
-                  body: {
-                    ok: false,
-                    error: { code: "invalid_batch_response" },
-                  },
-                };
-              return {
-                status: response.status,
-                body: JSON.parse(
-                  new TextDecoder("utf-8", { fatal: true }).decode(
-                    result.bytes,
-                  ),
-                ) as unknown,
-              };
-            } catch {
-              return {
-                status: 500,
-                body: { ok: false, error: { code: "internal" } },
-              };
-            }
-          }),
-        ),
-      "private-dashboard",
-    );
+                request: child,
+              });
+        const result = await readBoundedBody(
+          response,
+          PRIVATE_BATCH_ITEM_MAX_BYTES,
+        );
+        if (!result.ok)
+          return {
+            status: 502,
+            body: {
+              ok: false,
+              error: { code: "invalid_batch_response" },
+            },
+          };
+        return {
+          status: response.status,
+          body: JSON.parse(
+            new TextDecoder("utf-8", { fatal: true }).decode(result.bytes),
+          ) as unknown,
+        };
+      } catch {
+        return {
+          status: 500,
+          body: { ok: false, error: { code: "internal" } },
+        };
+      }
+    };
+    const results = await (firstPath === FUNNEL_PATH
+      ? runWithFunnelBatch(items, read, request.signal)
+      : firstPath === "goal-summary"
+        ? runWithGoalBatch(items, read, request.signal)
+        : runWithDimensionPageBatch(
+            () => Promise.all(items.map(read)),
+            "private-dashboard",
+          ));
     return c.json({ ok: true, items: results }, 200, headers);
   },
 );

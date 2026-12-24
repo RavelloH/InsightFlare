@@ -8,6 +8,7 @@ import {
 import { Skeleton } from "@insightflare/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
 
+import { AnalysisLoadError } from "@/components/dashboard/site-pages/common/analysis-load-error";
 import { fetchGoalSummary } from "@/lib/dashboard/client/data/index";
 import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { describeFilterExpression } from "@/lib/dashboard/filter-description";
@@ -127,6 +128,7 @@ export function GoalCard({
   filters,
   filterKey,
   comparisonQuery,
+  paused = false,
   canManage,
   onOpen,
   onEdit,
@@ -143,6 +145,7 @@ export function GoalCard({
   readonly window: TimeWindow;
   readonly filters: FilterDocument;
   readonly filterKey: string;
+  readonly paused?: boolean;
   readonly comparisonQuery?: DashboardComparisonQuery | null;
   readonly canManage: boolean;
   readonly onOpen: () => void;
@@ -160,7 +163,7 @@ export function GoalCard({
         signal,
         goalSemanticFingerprint: goal.semanticFingerprint,
       }),
-    enabled: near,
+    enabled: !paused && near,
   });
   const comparisonSummary = useQuery({
     queryKey: comparisonQuery
@@ -187,7 +190,7 @@ export function GoalCard({
         },
       );
     },
-    enabled: near && Boolean(comparisonQuery),
+    enabled: !paused && near && Boolean(comparisonQuery),
   });
   return (
     <div ref={ref} className="h-full min-w-0">
@@ -216,9 +219,15 @@ export function GoalCard({
               {goalFilterSummary(goal, messages)}
             </p>
             {summary.isError ? (
-              <p className="text-sm text-muted-foreground">
-                {labels.detailLoadError}
-              </p>
+              <AnalysisLoadError
+                message={labels.detailLoadError}
+                retryLabel={labels.retry}
+                onRetry={() => {
+                  void summary.refetch();
+                  if (comparisonSummary.isError)
+                    void comparisonSummary.refetch();
+                }}
+              />
             ) : (
               <GoalVisualizationAdapter
                 summary={summary.data?.data.summary}

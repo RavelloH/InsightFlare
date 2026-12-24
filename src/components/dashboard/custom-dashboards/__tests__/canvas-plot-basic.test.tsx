@@ -562,6 +562,24 @@ describe("Canvas presets in the V1 anatomy", () => {
     expect(table).toContain("text-right font-mono");
     // The fixed card layout: no column sized to its content.
     expect(table).not.toContain("w-px");
+    // Beside one figure a narrow card's labels give way, so the figure shows.
+    const least = (html: string) =>
+      Number(/--canvas-table-min:([\d.]+)rem/.exec(html)?.[1]);
+    expect(least(table)).toBeLessThanOrEqual(11);
+    expect(least(draw("table", bindings, "bigCube", three))).toBeGreaterThan(
+      least(table),
+    );
+    // A long figure gets the room it needs, and still fits a narrow card.
+    const long = three.map((row) => ({
+      ...row,
+      values: {
+        ...row.values,
+        v: { kind: "value" as const, value: 1_234_567 },
+      },
+    }));
+    const wide = least(draw("table", bindings, "cube", long));
+    expect(wide).toBeGreaterThan(least(table));
+    expect(wide).toBeLessThanOrEqual(11);
     const plain = draw("table", bindings, "cube", three, "cube", {
       shading: "hide",
     });

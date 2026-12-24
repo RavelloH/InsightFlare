@@ -1,6 +1,9 @@
 import {
+  CONVERSION_BATCH_OUTCOMES,
+  type ConversionBatchSummary,
   DIMENSION_BATCH_OUTCOMES,
   type DimensionBatchSummary,
+  type FunnelStepSummary,
 } from "@/lib/edge/analytics-engine/hotspot-collector";
 import { isInvocationRouteKey } from "@/lib/edge/analytics-engine/invocation-schema";
 import {
@@ -151,6 +154,8 @@ export interface InvocationSafeDetails {
   version: 2;
   errorDiagnostics?: ErrorDiagnostics;
   dimensionBatch?: DimensionBatchSummary;
+  conversionBatch?: ConversionBatchSummary;
+  funnelSteps?: FunnelStepSummary;
   phases: Array<{ id: InvocationSafePhase; count: number; wallMs: number }>;
   queries: Array<{
     id: string;
@@ -495,12 +500,16 @@ function safeCoverage(value: unknown): V2Coverage | null {
     ? value
     : null;
 }
-function safeDimensionBatch(value: unknown): DimensionBatchSummary | undefined {
+function safeBatchSummary<Outcome extends string>(
+  value: unknown,
+  outcomes: readonly Outcome[],
+): Partial<Record<Outcome, { events: number; items: number }>> | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     return undefined;
   const input = value as Record<string, unknown>;
-  const output: DimensionBatchSummary = {};
-  for (const outcome of DIMENSION_BATCH_OUTCOMES) {
+  const output: Partial<Record<Outcome, { events: number; items: number }>> =
+    {};
+  for (const outcome of outcomes) {
     const counter = input[outcome];
     if (
       typeof counter !== "object" ||
@@ -529,15 +538,35 @@ function safeDimensionBatch(value: unknown): DimensionBatchSummary | undefined {
             ? 4
             : undefined;
     if (size !== undefined && items !== events * size) continue;
+    if (/(?:Fallback|Failure)$/.test(outcome) && items < events * 2) continue;
+    // A whole group or one read of it can be cancelled.
     if (
-      outcome.endsWith("Fallback")
-        ? items < events * 2
-        : size === undefined && items !== events
+      size === undefined &&
+      !/^cancelled$|(?:Fallback|Failure)$/.test(outcome) &&
+      items !== events
     )
       continue;
     output[outcome] = { events, items };
   }
   return Object.keys(output).length ? output : undefined;
+}
+function safeFunnelSteps(value: unknown): FunnelStepSummary | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return undefined;
+  const { funnels, steps, maxSteps } = value as Record<string, unknown>;
+  if (
+    typeof funnels !== "number" ||
+    typeof steps !== "number" ||
+    typeof maxSteps !== "number" ||
+    ![funnels, steps, maxSteps].every(Number.isSafeInteger) ||
+    funnels < 1 ||
+    maxSteps < 1 ||
+    steps < maxSteps + funnels - 1 ||
+    steps > maxSteps * funnels ||
+    steps > 1_000_000_000
+  )
+    return undefined;
+  return { funnels, steps, maxSteps };
 }
 function safeDetails(value: unknown): InvocationSafeDetails | null {
   if (
@@ -670,11 +699,21 @@ function safeDetails(value: unknown): InvocationSafeDetails | null {
       /* omit malformed detail */
     }
   }
-  const dimensionBatch = safeDimensionBatch(input.dimensionBatch);
+  const dimensionBatch = safeBatchSummary(
+    input.dimensionBatch,
+    DIMENSION_BATCH_OUTCOMES,
+  );
+  const conversionBatch = safeBatchSummary(
+    input.conversionBatch,
+    CONVERSION_BATCH_OUTCOMES,
+  );
+  const funnelSteps = safeFunnelSteps(input.funnelSteps);
   const output: InvocationSafeDetails = {
     version: 2,
     ...(errorDiagnostics ? { errorDiagnostics } : {}),
     ...(dimensionBatch ? { dimensionBatch } : {}),
+    ...(conversionBatch ? { conversionBatch } : {}),
+    ...(funnelSteps ? { funnelSteps } : {}),
     phases,
     queries,
     coverage,
