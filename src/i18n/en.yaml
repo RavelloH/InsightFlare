@@ -4633,6 +4633,7 @@ customDashboards:
     moveEarlier: "Move earlier"
     moveLater: "Move later"
     duplicate: "Duplicate card"
+    copyTo: "Copy to another dashboard"
     remove: "Remove card"
   editor:
     multipleSites: "Multiple sites…"
@@ -4798,6 +4799,18 @@ customDashboards:
     incomplete: "Some cards aren't fully configured."
   unsavedChanges: "You have unsaved changes. Leave anyway?"
   copySuffix: "{name} (copy)"
+  addCard:
+    open: "Open"
+    entry: "Add to dashboard"
+    title: "Add card to dashboard"
+    description: "The dashboard gets a copy of its own. Changing one card later does not change the other."
+    context: "The copy follows the date range, filters and comparison of the dashboard it is added to, except where the card sets its own."
+    newDashboard: "New personal dashboard"
+    outOfTeam: "This card reads sites outside this team."
+    full: "That dashboard has no room for another card."
+    conflict: "That dashboard was just changed. Please try again."
+    confirm: "Add card"
+    added: "Card added to {name}"
   presets:
     open: "Start from a preset"
     openHint: "Pick a ready-made card, then change anything you like."

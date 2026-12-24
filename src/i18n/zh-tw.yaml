@@ -4513,6 +4513,7 @@ customDashboards:
     moveEarlier: "前移"
     moveLater: "後移"
     duplicate: "複製卡片"
+    copyTo: "複製到其他儀表板"
     remove: "刪除卡片"
   editor:
     multipleSites: "多個網站…"
@@ -4678,6 +4679,18 @@ customDashboards:
     incomplete: "有卡片尚未設定完成。"
   unsavedChanges: "有未儲存的修改，確定要離開嗎？"
   copySuffix: "{name}（副本）"
+  addCard:
+    open: "開啟"
+    entry: "新增到儀表板"
+    title: "將卡片新增到儀表板"
+    description: "儀表板會得到一份獨立的副本，之後修改其中一張不會影響另一張。"
+    context: "除卡片自行設定的部分外，副本會使用所在儀表板的時間範圍、篩選和比較。"
+    newDashboard: "新增個人儀表板"
+    outOfTeam: "此卡片讀取了該團隊以外的網站。"
+    full: "該儀表板已無法容納更多卡片。"
+    conflict: "該儀表板剛剛被修改，請重試。"
+    confirm: "新增卡片"
+    added: "卡片已新增到「{name}」"
   presets:
     open: "從預設開始"
     openHint: "選一張現成的卡片，之後可以隨意修改。"

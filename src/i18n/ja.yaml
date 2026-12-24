@@ -4526,6 +4526,7 @@ customDashboards:
     moveEarlier: "前へ移動"
     moveLater: "後ろへ移動"
     duplicate: "カードを複製"
+    copyTo: "別のダッシュボードにコピー"
     remove: "カードを削除"
   editor:
     multipleSites: "複数のサイト…"
@@ -4691,6 +4692,18 @@ customDashboards:
     incomplete: "設定が完了していないカードがあります。"
   unsavedChanges: "保存されていない変更があります。移動しますか？"
   copySuffix: "{name}（コピー）"
+  addCard:
+    open: "開く"
+    entry: "ダッシュボードに追加"
+    title: "カードをダッシュボードに追加"
+    description: "ダッシュボードには独立したコピーが追加されます。後で一方を変更しても、もう一方には影響しません。"
+    context: "カード自身の設定を除き、コピーは追加先のダッシュボードの期間、フィルター、比較に従います。"
+    newDashboard: "新しい個人ダッシュボード"
+    outOfTeam: "このカードはチーム外のサイトを読み取っています。"
+    full: "そのダッシュボードにはこれ以上カードを追加できません。"
+    conflict: "そのダッシュボードは変更されたばかりです。もう一度お試しください。"
+    confirm: "カードを追加"
+    added: "カードを「{name}」に追加しました"
   presets:
     open: "プリセットから始める"
     openHint: "出来上がったカードを選び、あとは自由に変更できます。"

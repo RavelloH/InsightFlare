@@ -45,7 +45,8 @@ function TeamDashboardPage() {
       ]}
       links={{
         home: teamBase,
-        dashboard: (id) => `${teamBase}/dashboards/${id}`,
+        dashboard: (id, teamId) =>
+          `${teamId === null ? `/${locale}/app` : teamBase}/dashboards/${id}`,
       }}
     />
   );

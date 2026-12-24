@@ -1001,15 +1001,16 @@ function groupTableFields(
 /** Table widths in rem: the least the first column keeps, then the others. */
 const TABLE_LABEL_REM = 8;
 const TABLE_NARROW_LABEL_REM = 4;
-/** A header's room in Latin characters; a CJK character takes two. */
-const headerUnits = (label: string) =>
+/** A text's room in Latin characters; a CJK character takes two. */
+const textUnits = (label: string) =>
   [...label].reduce((sum, char) => sum + (char.charCodeAt(0) > 255 ? 2 : 1), 0);
 
-/** The narrowest column that shows a header whole, the last one regardless. */
+/** The narrowest column that shows a header and its figures whole, the last
+ * one regardless. */
 const TABLE_COLUMNS = [
-  { units: 6, rem: 5, width: "w-20" },
-  { units: 12, rem: 7, width: "w-28" },
-  { units: Infinity, rem: 11, width: "w-44" },
+  { units: 6, figure: 6, rem: 5, width: "w-20" },
+  { units: 12, figure: 11, rem: 7, width: "w-28" },
+  { units: Infinity, figure: Infinity, rem: 11, width: "w-44" },
 ] as const;
 
 /** The header and the first column stay put while the card scrolls, both ways
@@ -1180,6 +1181,26 @@ export function CanvasDataTable({
         },
       };
     const measure = f.column.role === "measure";
+    // The rows first shown say how long this column's figures get.
+    const figure = measure
+      ? dataset.rows
+          .slice(0, TABLE_BATCH)
+          .reduce(
+            (most, row) =>
+              Math.max(
+                most,
+                textUnits(
+                  formatCanvasFieldCell(
+                    canvasFieldValue(f, row),
+                    locale,
+                    f,
+                    model.visual,
+                  ),
+                ),
+              ),
+            0,
+          )
+      : 0;
     return {
       key: f.ref.fieldId,
       label: f.column.label,
@@ -1187,8 +1208,10 @@ export function CanvasDataTable({
       sortable: measure,
       // Focus has the room to show every figure whole.
       widthClassName: TABLE_COLUMNS.find(
-        ({ units }) =>
-          headerUnits(f.column.label) <= units && (!focus || units > 12),
+        (column) =>
+          textUnits(f.column.label) <= column.units &&
+          figure <= column.figure &&
+          (!focus || column.units > 12),
       )!.width,
       align: measure ? "end" : "start",
       className: measure ? "font-mono tabular-nums" : undefined,

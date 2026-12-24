@@ -4510,6 +4510,7 @@ customDashboards:
     moveEarlier: "前移"
     moveLater: "后移"
     duplicate: "复制卡片"
+    copyTo: "复制到其他仪表盘"
     remove: "删除卡片"
   editor:
     multipleSites: "多个站点…"
@@ -4675,6 +4676,18 @@ customDashboards:
     incomplete: "有卡片尚未配置完成。"
   unsavedChanges: "有未保存的修改，确定要离开吗？"
   copySuffix: "{name}（副本）"
+  addCard:
+    open: "打开"
+    entry: "添加到仪表盘"
+    title: "将卡片添加到仪表盘"
+    description: "仪表盘会得到一份独立的副本，之后修改其中一张不会影响另一张。"
+    context: "除卡片自行设定的部分外，副本会使用所在仪表盘的时间范围、筛选和对比。"
+    newDashboard: "新建个人仪表盘"
+    outOfTeam: "此卡片读取了该团队以外的站点。"
+    full: "该仪表盘已无法容纳更多卡片。"
+    conflict: "该仪表盘刚刚被修改，请重试。"
+    confirm: "添加卡片"
+    added: "卡片已添加到“{name}”"
   presets:
     open: "从预设开始"
     openHint: "选一张现成的卡片，之后可以随意修改。"
