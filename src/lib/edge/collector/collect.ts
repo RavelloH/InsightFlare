@@ -102,7 +102,14 @@ import type {
   TrackerClientPayload,
 } from "@/lib/edge/types";
 import type { TrackerPayloadKind } from "@/lib/edge/types";
-import { jsonCloneRecord } from "@/lib/edge/utils";
+import {
+  clampString,
+  coerceString,
+  isSameHostname,
+  jsonCloneRecord,
+  normalizeHostnameForComparison,
+  safeHostname,
+} from "@/lib/edge/utils";
 import { assertContentSize, BODY_SIZE_LIMITS } from "@/lib/form-helpers";
 import {
   compileOrdinaryEventRules,
@@ -179,9 +186,7 @@ function isSupportedKind(
   );
 }
 function normalizeClientHostname(input: unknown): string {
-  const value = coerceTrimmedString(input, 255)
-    .toLowerCase()
-    .replace(/\.+$/, "");
+  const value = normalizeHostnameForComparison(coerceTrimmedString(input, 255));
   if (!value || value.includes("/") || value.includes(":")) return "";
   return value;
 }
@@ -235,11 +240,7 @@ function parseOrigin(request: Request): string | null {
 }
 function parseOriginHostname(origin: string | null): string {
   if (!origin) return "";
-  try {
-    return new URL(origin).hostname.trim().toLowerCase().replace(/\.+$/, "");
-  } catch {
-    return "";
-  }
+  return normalizeHostnameForComparison(safeHostname(origin));
 }
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -288,6 +289,16 @@ function requestIp(request: Request): string {
     header("x-real-ip");
   return ip ? ip.slice(0, 80) : "0.0.0.0";
 }
+function blockingReferrer(referrerUrl: unknown, hostname: string): string {
+  const rawReferrerUrl = clampString(coerceString(referrerUrl), 2000).trim();
+  if (!rawReferrerUrl) return "";
+  const referrerHost = normalizeHostnameForComparison(
+    safeHostname(rawReferrerUrl),
+  );
+  if (!referrerHost) return "";
+  if (isSameHostname(referrerHost, hostname)) return "";
+  return rawReferrerUrl;
+}
 function blockingContext(
   request: Request,
   payload: TrackerClientPayload,
@@ -299,17 +310,15 @@ function blockingContext(
   const hostname = normalizeClientHostname(
     normalizedPayload.hostname ?? payload.hostname,
   );
+  const effectiveHostname = hostname || originHostname;
   return {
-    hostname: hostname || originHostname,
+    hostname: effectiveHostname,
     originHostname,
     pathname: canCheckPath(payload, kind)
       ? normalizedPayload.pathname
       : undefined,
     query: payload.query,
-    referrer:
-      request.headers.get("referer") ||
-      request.headers.get("referrer") ||
-      payload.referrerUrl,
+    referrer: blockingReferrer(payload.referrerUrl, effectiveHostname),
     userAgent: request.headers.get("user-agent"),
     ip: requestIp(request),
     ...metadata,

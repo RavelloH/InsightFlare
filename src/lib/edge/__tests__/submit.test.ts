@@ -2481,6 +2481,84 @@ describe("POST /submit private stage is invisible to the client", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("matches trailing-dot FQDNs and mixed-case hostnames between Origin and record context", async () => {
+    const trailingContextBatch = await batch(
+      records().map((record) => ({
+        ...record,
+        context: {
+          ...(record.context as Rec),
+          hostname: "Example.COM.",
+        },
+      })),
+    );
+    const responseFromCanonicalOrigin = await submit(
+      req(trailingContextBatch, { origin: "https://example.com" }),
+    );
+    expect(responseFromCanonicalOrigin.status).toBe(204);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+
+    fetchMock.mockClear();
+    const responseFromTrailingOrigin = await submit(
+      req(await batch(), { origin: "https://Example.COM." }),
+    );
+    expect(responseFromTrailingOrigin.status).toBe(204);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
+  it("blocks submit records using payload referrerUrl rather than browser Referer header", async () => {
+    readSettings.mockResolvedValue({
+      ...settings,
+      blockingRules: [
+        {
+          version: 2,
+          data: { referrers: ["ads.example", "example.com"] },
+        },
+      ],
+    });
+
+    const pageviewRecord = records()[0]!;
+    const allowedByTransportOnly = await submit(
+      req(
+        await batch([
+          {
+            ...pageviewRecord,
+            context: {
+              ...(pageviewRecord.context as Rec),
+              referrerUrl: "https://EXAMPLE.COM./internal",
+            },
+          },
+        ]),
+        {
+          origin: "https://example.com",
+          headers: { referer: "https://ads.example/transport-only" },
+        },
+      ),
+    );
+    expect(allowedByTransportOnly.status).toBe(204);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockClear();
+    const blockedByPayloadReferrer = await submit(
+      req(
+        await batch([
+          {
+            ...pageviewRecord,
+            context: {
+              ...(pageviewRecord.context as Rec),
+              referrerUrl: "https://ADS.EXAMPLE./landing",
+            },
+          },
+        ]),
+        {
+          origin: "https://example.com",
+          headers: { referer: "https://example.com/pricing" },
+        },
+      ),
+    );
+    expect(blockedByPayloadReferrer.status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("drops bot traffic with an identical 204", async () => {
     const response = await submit(
       req(await batch(), {

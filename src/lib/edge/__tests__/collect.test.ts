@@ -684,7 +684,7 @@ describe("collect route", () => {
       name: "referrers",
       rules: { referrers: ["ads.example"] },
       payload: { referrerUrl: "https://ads.example/landing" },
-      headers: { referer: "https://ads.example/landing" },
+      headers: { referer: "https://example.com/pricing" },
     },
     {
       name: "user agents",
@@ -831,6 +831,220 @@ describe("collect route", () => {
     expect(response.status).toBe(204);
     expect(env.INGEST_DO.idFromName).toHaveBeenCalledWith("site-1");
     expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
+  });
+
+  it("evaluates referrer blocking solely from payload.referrerUrl with same-hostname filtering", async () => {
+    readSiteTrackingConfigMock.mockResolvedValue({
+      ...baseSettings,
+      blockingRules: [
+        {
+          version: 2,
+          data: {
+            referrers: ["ads.example", "example.com"],
+          },
+        },
+      ],
+    });
+
+    // Transport Referer header alone must not trigger referrer blocking when payload.referrerUrl is absent.
+    const transportOnlyRequest = makeRuntimeRequest({
+      origin: "https://example.com",
+      headers: {
+        "user-agent": CHROME_UA,
+        referer: "https://ads.example/landing",
+      },
+      body: await makePayload({ hostname: "example.com" }),
+    });
+    const transportOnlyResponse = await handleCollectRequest(
+      transportOnlyRequest,
+      env as never,
+      ctx as never,
+      new URL(transportOnlyRequest.url),
+    );
+    expect(transportOnlyResponse.status).toBe(204);
+    expect(env.INGEST_DO.idFromName).toHaveBeenCalledWith("site-1");
+    expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
+
+    // Same-hostname document referrer (mixed-case + trailing dot) is filtered out like pageview attribution.
+    env.INGEST_DO.idFromName.mockClear();
+    ctx.waitUntil.mockClear();
+    const sameHostRequest = makeRuntimeRequest({
+      origin: "https://example.com",
+      headers: {
+        "user-agent": CHROME_UA,
+        referer: "https://example.com/pricing",
+      },
+      body: await makePayload({
+        hostname: "example.com",
+        referrerUrl: "https://EXAMPLE.COM./previous",
+      }),
+    });
+    const sameHostResponse = await handleCollectRequest(
+      sameHostRequest,
+      env as never,
+      ctx as never,
+      new URL(sameHostRequest.url),
+    );
+    expect(sameHostResponse.status).toBe(204);
+    expect(env.INGEST_DO.idFromName).toHaveBeenCalledWith("site-1");
+    expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
+
+    // Invalid/non-URL payload.referrerUrl does not trigger referrer blocking.
+    env.INGEST_DO.idFromName.mockClear();
+    ctx.waitUntil.mockClear();
+    const invalidReferrerRequest = makeRuntimeRequest({
+      origin: "https://example.com",
+      headers: {
+        "user-agent": CHROME_UA,
+        referer: "https://ads.example/landing",
+      },
+      body: await makePayload({
+        hostname: "example.com",
+        referrerUrl: "not a url",
+      }),
+    });
+    const invalidReferrerResponse = await handleCollectRequest(
+      invalidReferrerRequest,
+      env as never,
+      ctx as never,
+      new URL(invalidReferrerRequest.url),
+    );
+    expect(invalidReferrerResponse.status).toBe(204);
+    expect(env.INGEST_DO.idFromName).toHaveBeenCalledWith("site-1");
+    expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
+
+    // External trailing-dot/mixed-case document referrer is blocked even when transport Referer is the site itself.
+    env.INGEST_DO.idFromName.mockClear();
+    ctx.waitUntil.mockClear();
+    env.REQUEST_ANALYTICS.writeDataPoint.mockClear();
+    const blockedReferrerRequest = makeRuntimeRequest({
+      origin: "https://example.com",
+      headers: {
+        "user-agent": CHROME_UA,
+        referer: "https://example.com/pricing",
+      },
+      body: await makePayload({
+        hostname: "example.com",
+        referrerUrl: "https://ADS.EXAMPLE./campaign",
+      }),
+    });
+    const blockedReferrerResponse = await handleCollectRequest(
+      blockedReferrerRequest,
+      env as never,
+      ctx as never,
+      new URL(blockedReferrerRequest.url),
+    );
+    expect(blockedReferrerResponse.status).toBe(204);
+    expect(env.INGEST_DO.idFromName).not.toHaveBeenCalled();
+    expect(ctx.waitUntil).not.toHaveBeenCalled();
+    expect(
+      env.REQUEST_ANALYTICS.writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2],
+    ).toBe("custom_block,blocked_referrers");
+  });
+
+  it("forwards Cloudflare bot score 0, 30, and null while diverting computed low scores 1 and 29", async () => {
+    for (const score of [0, 30, null, undefined]) {
+      const doFetch = vi
+        .fn()
+        .mockResolvedValue(new Response(null, { status: 202 }));
+      env.INGEST_DO.get.mockReturnValue({ fetch: doFetch });
+      env.INGEST_DO.idFromName.mockClear();
+      ctx.waitUntil.mockClear();
+      env.REQUEST_ANALYTICS.writeDataPoint.mockClear();
+
+      const request = makeRuntimeRequest({
+        origin: "https://example.com",
+        headers: { "user-agent": CHROME_UA },
+        cf: score === undefined ? {} : { botManagement: { score } },
+        body: await makePayload(),
+      });
+
+      const response = await handleCollectRequest(
+        request,
+        env as never,
+        ctx as never,
+        new URL(request.url),
+      );
+
+      expect(response.status).toBe(204);
+      expect(doFetch).toHaveBeenCalledTimes(1);
+      expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
+      expect(
+        env.REQUEST_ANALYTICS.writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2],
+      ).not.toContain("cf_bot_score_low");
+    }
+
+    for (const lowScore of [1, 29]) {
+      const doFetch = vi
+        .fn()
+        .mockResolvedValue(new Response(null, { status: 202 }));
+      env.INGEST_DO.get.mockReturnValue({ fetch: doFetch });
+      env.INGEST_DO.idFromName.mockClear();
+      ctx.waitUntil.mockClear();
+      env.REQUEST_ANALYTICS.writeDataPoint.mockClear();
+
+      const request = makeRuntimeRequest({
+        origin: "https://example.com",
+        headers: { "user-agent": CHROME_UA },
+        cf: { botManagement: { score: lowScore } },
+        body: await makePayload(),
+      });
+
+      const response = await handleCollectRequest(
+        request,
+        env as never,
+        ctx as never,
+        new URL(request.url),
+      );
+
+      expect(response.status).toBe(204);
+      expect(doFetch).not.toHaveBeenCalled();
+      expect(ctx.waitUntil).not.toHaveBeenCalled();
+      expect(
+        env.REQUEST_ANALYTICS.writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2],
+      ).toContain("cf_bot_score_low");
+    }
+  });
+
+  it("canonicalizes trailing-dot Origin and payload hostname while enforcing legacy v1 domainWhitelist", async () => {
+    readSiteTrackingConfigMock.mockResolvedValue({
+      ...baseSettings,
+      domainWhitelist: ["example.com"],
+    });
+
+    const allowedRequest = makeRuntimeRequest({
+      origin: "https://Example.COM.",
+      headers: { "user-agent": CHROME_UA },
+      body: await makePayload({ hostname: "Example.COM." }),
+    });
+    const allowedResponse = await handleCollectRequest(
+      allowedRequest,
+      env as never,
+      ctx as never,
+      new URL(allowedRequest.url),
+    );
+    expect(allowedResponse.status).toBe(204);
+    expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
+    expect(
+      env.REQUEST_ANALYTICS.writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2],
+    ).not.toContain("origin_hostname_mismatch");
+
+    ctx.waitUntil.mockClear();
+    env.INGEST_DO.idFromName.mockClear();
+    const spoofedOriginRequest = makeRuntimeRequest({
+      origin: "https://evil.example.",
+      headers: { "user-agent": CHROME_UA },
+      body: await makePayload({ hostname: "example.com" }),
+    });
+    const spoofedOriginResponse = await handleCollectRequest(
+      spoofedOriginRequest,
+      env as never,
+      ctx as never,
+      new URL(spoofedOriginRequest.url),
+    );
+    expect(spoofedOriginResponse.status).toBe(204);
+    expect(ctx.waitUntil).not.toHaveBeenCalled();
+    expect(env.INGEST_DO.idFromName).not.toHaveBeenCalled();
   });
 
   it("forwards normalized pageview payloads to the ingest Durable Object", async () => {
