@@ -4755,7 +4755,7 @@ customDashboards:
     today: "今日"
   templateDescriptions:
     blank: "从零开始添加卡片"
-    traffic-overview: "核心指标、访客趋势、热门页面、来源、国家、设备、渠道与入口页"
+    traffic-overview: "核心指标、访客趋势、热门页面、来源、国家、渠道、设备与浏览器"
     content: "热门页面及其变化、入口与退出页面，以及人们阅读了多久"
     acquisition: "来源的变化与质量、推广活动、渠道构成和着陆页"
     audience: "各设备的浏览器、系统、语言与地区，以及访问频次和会话深度"

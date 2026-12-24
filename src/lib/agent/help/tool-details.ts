@@ -190,7 +190,7 @@ export const toolDetails = {
       subject: "Match resource ownership.",
       type: "Select the resource contract via get_help(topic=save_resource,item=type,detail=schema).",
       action: "create or update.",
-      data: "Resource-specific fields. For dashboard updates use cardEdits (upsert, remove, move, resize, reset_layout) and defaults, or config, not both.",
+      data: "Resource-specific fields. For dashboard updates use cardEdits (add_preset, upsert, remove, move, resize, reset_layout) and defaults, or config, not both.",
       id: "Required for update; omit on create.",
       expectedVersion: "Current resource version, required on update.",
       idempotencyKey: "Required for actual create; reuse on exact retry.",

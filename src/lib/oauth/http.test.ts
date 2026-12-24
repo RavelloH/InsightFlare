@@ -1745,11 +1745,9 @@ for (const method of ["none", "client_secret_post"]) {
           expect(dashboardHelp.dataSchemas.cardEdits).toBeTruthy();
           const modules: { id: string; help: object }[] =
             dashboardHelp.schemaModules;
-          expect(modules).toHaveLength(5);
-          const moduleIds = new Set(modules.map(({ id }) => id));
           const refs = (value: unknown) =>
             JSON.stringify(value).match(
-              /urn:insightflare:dashboard:canvas-v2:[a-z]+/g,
+              /urn:insightflare:dashboard:canvas-v2:\w+/g,
             ) ?? [];
           const rootRefs = refs(dashboardHelp.dataSchemas);
           expect(rootRefs).toEqual(
@@ -1758,13 +1756,25 @@ for (const method of ["none", "client_secret_post"]) {
               "urn:insightflare:dashboard:canvas-v2:card",
             ]),
           );
+          // Every reference leads to a document, however deep it is.
+          const seen = new Set<string>();
           for (const { id, help } of modules) {
+            if (seen.has(id)) continue;
+            seen.add(id);
             const module = await call("get_help", help);
             expect(module.isError).not.toBe(true);
-            expect(module.structuredContent.schema.$id).toBe(id);
-            for (const ref of refs(module.structuredContent.schema))
-              expect(moduleIds.has(ref)).toBe(true);
+            const { schema, schemaModules } = module.structuredContent;
+            expect(schema.$id).toBe(id);
+            const linked = schemaModules.map(
+              (entry: { id: string }) => entry.id,
+            );
+            for (const ref of refs(schema))
+              expect([id, ...linked]).toContain(ref);
+            modules.push(...schemaModules);
           }
+          expect(seen).toContain(
+            "urn:insightflare:dashboard:canvas-v2:explore_visit",
+          );
           expect(
             (await callResult("save_resource", dashboardCreate)).executed,
           ).toBe(false);

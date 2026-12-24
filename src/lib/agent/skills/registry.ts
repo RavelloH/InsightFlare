@@ -147,8 +147,8 @@ const additional: SharedSkill[] = [
       queries: ["event_types", "explore"],
       steps: [
         "Discover accessible data sources, existing goals/funnels and observed event names; select metrics that answer the requested question.",
-        "Read dashboard/canvas_v2, layout, definitions and examples. Use allowed fixed definitions or a validated Explore query. Address a real output field by datasetId and fieldId; respect the four allowed sizes.",
-        "Arrange the base layout and consider 2/4-column overrides. Validate the complete config with dryRun.",
+        "Start from dashboard/templates and dashboard/card_presets: create with data.template, then add cards with add_preset. Only for a question no preset answers, read dashboard/canvas_v2, layout, definitions and examples, use allowed fixed definitions or a validated Explore query, address a real output field by datasetId and fieldId; respect the four allowed sizes.",
+        "Arrange the base layout with move and resize edits and consider the 2 and 4-column layouts. Preview every write with dryRun.",
         "Execute with a unique idempotencyKey, read includeConfig=true with configVersion=2 and compare the config. Read each selected card with get_resource(view=data,cardId,configVersion=2). Inspect actual query/transform status and dataset completeness; report unavailable/partial separately from verified data and browser rendering.",
       ],
     },
@@ -163,8 +163,8 @@ const additional: SharedSkill[] = [
     mcp: {
       tools: ["get_resource", "save_resource", "get_help"],
       steps: [
-        "Read includeConfig=true with configVersion=2 and identify the cards to change. Compare storedConfigVersion when supplied; read-only normalization does not persist migration.",
-        "Consult dashboard/editing and layout; use cardEdits for targeted updates, size for new cards, and expectedVersion from the latest read. Do not overwrite stored V2 with a V1 card or use configVersion as the revision.",
+        "Read the dashboard for its cards and layout, then each card to change with cardId and configVersion=2. Compare storedConfigVersion when supplied; read-only normalization does not persist migration.",
+        "Consult dashboard/editing and layout; use cardEdits for targeted updates, add_preset for common new cards, and expectedVersion from the latest read. Do not overwrite stored V2 with a V1 card or use configVersion as the revision.",
         "Preview, execute, then read back. On conflict, reread and reconcile rather than blindly overwrite.",
       ],
     },

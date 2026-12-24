@@ -1,7 +1,6 @@
 import { z } from "zod";
 
 import { AgentValidationError } from "@/lib/agent/validation/issues";
-import { canvasTransformSchema } from "@/lib/analytics/canvas-transforms-schema";
 import {
   DASHBOARD_CONFIG_VERSION,
   type DashboardConfig,
@@ -10,10 +9,7 @@ import {
 } from "@/lib/custom-dashboards/contract/config";
 import {
   DASHBOARD_CONFIG_VERSION_V2,
-  dashboardCardV2Schema,
   type DashboardConfigV2,
-  dashboardConfigV2Schema,
-  dashboardQueryV2Schema,
   dropRetiredCanvasFields,
   isDashboardConfigV2,
   migrateDashboardConfigV1,
@@ -26,7 +22,6 @@ import {
 } from "@/lib/custom-dashboards/contract/resource-v2";
 import { LAYOUT_COLUMN_COUNTS } from "@/lib/custom-dashboards/contract/sizes";
 import type { VisualIssue } from "@/lib/custom-dashboards/contract/visualization-v2";
-import { visualizationV2Schema } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
   cardIssues,
   VISUALIZATIONS,
@@ -48,10 +43,19 @@ import {
 } from "@/lib/custom-dashboards/server/dashboards";
 import {
   applyCardEdits,
+  type CardEdits,
   cardEdits,
   defaultsEdit,
   editedCardIds,
 } from "@/lib/custom-dashboards/server/resource-edits";
+import {
+  buildTemplate,
+  templateInput,
+} from "@/lib/custom-dashboards/server/resource-presets";
+import {
+  canvasWriteSchema,
+  schemaLinks,
+} from "@/lib/custom-dashboards/server/write-schemas";
 import { createDatabaseRuntime, D1_MAX_BOUND_PARAMETERS } from "@/lib/db";
 import type { Env } from "@/lib/edge/types";
 import { createWithReceipt } from "@/lib/resources/mutation/receipts";
@@ -114,43 +118,8 @@ const projection =
 /** Up to here a preview lists the place of every card. */
 const FULL_PREVIEW_CARDS = 40;
 
-const canvasWriteModules = {
-  config: dashboardConfigV2Schema,
-  card: dashboardCardV2Schema,
-  query: dashboardQueryV2Schema,
-  visualization: visualizationV2Schema,
-  transform: canvasTransformSchema,
-} as const;
-type CanvasWriteModule = keyof typeof canvasWriteModules;
-const canvasWriteSchemaUri = (module: CanvasWriteModule) =>
-  "urn:insightflare:dashboard:canvas-v2:" + module;
-
-/** The SDK carries both text and structured copies. Keep shared Canvas
- * subtrees as exact standalone documents rather than tripling them in one
- * response. These identifiers are not network URLs. */
-function dashboardWireSchema(schema: z.ZodType) {
-  const references = new WeakMap<object, CanvasWriteModule>();
-  for (const module of Object.keys(canvasWriteModules) as CanvasWriteModule[]) {
-    const contract: z.ZodType = canvasWriteModules[module];
-    if (schema !== contract) references.set(contract, module);
-  }
-  return z.toJSONSchema(schema, {
-    io: "input",
-    unrepresentable: "any",
-    // The kinds of rows a query can read share most of their parts.
-    reused: schema === dashboardQueryV2Schema ? "ref" : "inline",
-    override({ zodSchema, jsonSchema }) {
-      const module = references.get(zodSchema);
-      if (!module) return;
-      for (const field of Object.keys(jsonSchema))
-        Reflect.deleteProperty(jsonSchema, field);
-      jsonSchema.$ref = canvasWriteSchemaUri(module);
-    },
-  });
-}
-
 function omitDerivedField(schema: z.ZodType, field: string) {
-  const result = dashboardWireSchema(schema);
+  const result = canvasWriteSchema(schema);
   if (result.properties && typeof result.properties === "object")
     result.properties = Object.fromEntries(
       Object.entries(result.properties).filter(([key]) => key !== field),
@@ -159,36 +128,29 @@ function omitDerivedField(schema: z.ZodType, field: string) {
     result.required = result.required.filter((key) => key !== field);
   return result;
 }
-export const dashboardWriteSchemas = () => ({
-  create: omitDerivedField(createCanvasDashboardInputSchema, "teamId"),
-  update: omitDerivedField(
-    updateCanvasDashboardInputSchema,
-    "expectedRevision",
-  ),
-  cardEdits: dashboardWireSchema(cardEdits),
-  defaults: dashboardWireSchema(defaultsEdit),
-});
-
-export const dashboardWriteSchemaLinks = (
-  Object.keys(canvasWriteModules) as CanvasWriteModule[]
-).map((module) => ({
-  id: canvasWriteSchemaUri(module),
-  help: {
-    topic: "save_resource",
-    item: "dashboard_schema_" + module,
-    detail: "schema",
-  },
-}));
-
-export function dashboardWriteSchemaModule(item: string) {
-  const module = item.slice("dashboard_schema_".length);
-  if (!Object.hasOwn(canvasWriteModules, module)) return undefined;
-  const key = module as CanvasWriteModule;
+export function dashboardWriteSchemas() {
+  const create = omitDerivedField(createCanvasDashboardInputSchema, "teamId");
   return {
-    ...dashboardWireSchema(canvasWriteModules[key]),
-    $id: canvasWriteSchemaUri(key),
+    create: {
+      ...create,
+      properties: {
+        ...create.properties,
+        template: canvasWriteSchema(templateInput),
+      },
+      required: create.required?.filter((key) => key !== "config"),
+      description: "Send either template or config.",
+    },
+    update: omitDerivedField(
+      updateCanvasDashboardInputSchema,
+      "expectedRevision",
+    ),
+    cardEdits: canvasWriteSchema(cardEdits),
+    defaults: canvasWriteSchema(defaultsEdit),
   };
 }
+
+export const dashboardWriteSchemaLinks = () =>
+  schemaLinks(dashboardWriteSchemas());
 
 export async function runDashboardResource(
   env: Env,
@@ -531,12 +493,47 @@ export async function runDashboardResource(
     if (json === null) throw Error("response_too_large");
     return json;
   }
+  /** Two sites in one chart are told apart by name. The save is refused later
+   * when the caller may not read them. */
+  async function comparedSiteNames(edits: CardEdits) {
+    const ids = new Set(
+      edits.flatMap((edit) =>
+        edit.action === "add_preset" && edit.answers.baseline
+          ? [edit.answers.source, edit.answers.baseline].flatMap((answer) =>
+              typeof answer === "object" && answer.type === "site"
+                ? [answer.siteId]
+                : [],
+            )
+          : [],
+      ),
+    );
+    if (!ids.size) return new Map<string, string>();
+    const { results } = await db.all<{ id: string; name: string }>({
+      sql:
+        "SELECT id,name FROM sites WHERE id IN (" +
+        [...ids].map(() => "?").join(",") +
+        ")",
+      bindings: [...ids],
+    });
+    return new Map(results.map((site) => [site.id, site.name]));
+  }
   if (operation === "save_resource" && input.action === "create") {
     if (input.id || input.expectedVersion) throw Error("invalid_input");
     const body = z.record(z.string(), z.unknown()).parse(input.data);
     if (Object.hasOwn(body, "teamId")) throw Error("invalid_input");
+    const { template: rawTemplate, ...given } = body;
+    if (rawTemplate !== undefined && given.config !== undefined)
+      throw Error("invalid_input");
+    const template =
+      rawTemplate === undefined ? undefined : templateInput.parse(rawTemplate);
     const data = createCanvasDashboardInputSchema.parse(
-      dropRetiredCanvasFields({ ...body, teamId }),
+      dropRetiredCanvasFields({
+        ...given,
+        ...(template
+          ? { config: buildTemplate(template, ["data", "template"]) }
+          : {}),
+        teamId,
+      }),
     );
     const configJson = await validate(data.config);
     if (input.dryRun)
@@ -563,7 +560,8 @@ export async function runDashboardResource(
         kind: "dashboard",
         key: input.idempotencyKey,
       },
-      data,
+      // A retry repeats the request, even when a release changed the template.
+      template ? { ...data, config: null, template } : data,
       (id) => ({
         sql: "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,description,icon,config_json,config_version,revision) VALUES(?,?,?,?,?,?,?,?,?,1)",
         bindings: [
@@ -725,8 +723,11 @@ export async function runDashboardResource(
         );
   const defaults =
     rawDefaults === undefined ? {} : defaultsEdit.parse(rawDefaults);
+  const siteNames = await comparedSiteNames(edits);
   const edited = () => {
-    const next = applyCardEdits(config, edits, row.configVersion);
+    const next = applyCardEdits(config, edits, row.configVersion, (source) =>
+      source.type === "site" ? (siteNames.get(source.siteId) ?? "") : "",
+    );
     return { ...next, defaults: { ...next.defaults, ...defaults } };
   };
   const patch = updateCanvasDashboardInputSchema.parse({
