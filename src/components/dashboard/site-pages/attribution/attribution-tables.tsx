@@ -1,4 +1,6 @@
 import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import {
   Select,
   SelectContent,
@@ -99,14 +101,12 @@ function CreditTable<Key extends string>({
   enabled,
   columns,
   defaultSort,
-  headerRight,
 }: Pick<
   AttributionTablesProps,
   "locale" | "messages" | "load" | "requestKey" | "currency" | "enabled"
 > & {
   readonly columns: readonly Column<Key>[];
   readonly defaultSort: TabbedDataTableSortState<Key>;
-  readonly headerRight?: ReactNode;
 }) {
   const labels = messages.attribution;
   const [dimension, setDimension] = useState<AttributionDimension>(
@@ -177,7 +177,6 @@ function CreditTable<Key extends string>({
       queryEnabled={enabled}
       requestKey={JSON.stringify([requestKey, currency])}
       defaultSort={defaultSort}
-      headerRight={headerRight}
       rowAdapter={{
         renderLabel: (row) => <CategoryLabel presentation={present(row)} />,
         getKey: (row) => row.key,
@@ -205,7 +204,7 @@ function CreditTable<Key extends string>({
   );
 }
 
-function HeaderSelect<Value extends string>({
+function SectionSelect<Value extends string>({
   label,
   value,
   options,
@@ -218,7 +217,7 @@ function HeaderSelect<Value extends string>({
 }) {
   return (
     <Select value={value} onValueChange={(next) => onChange(next as Value)}>
-      <SelectTrigger size="sm" aria-label={label}>
+      <SelectTrigger aria-label={label}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent align="end">
@@ -235,19 +234,33 @@ function HeaderSelect<Value extends string>({
 function Section({
   title,
   description,
+  action,
   children,
 }: {
   readonly title: string;
   readonly description: string;
+  readonly action?: ReactNode;
   readonly children: ReactNode;
 }) {
+  // The headings share a row of the grid, so that the tables start together.
   return (
-    <section className="flex min-w-0 flex-col gap-3">
-      <div className="space-y-1">
-        <h2 className="text-sm font-medium tracking-tight">{title}</h2>
-        <p className="text-xs text-muted-foreground">{description}</p>
+    <section className="row-span-2 grid min-w-0 grid-rows-subgrid gap-3">
+      <div className="flex min-w-0 items-start justify-between gap-4">
+        <div className="min-w-0 flex-1 space-y-1">
+          <h2 className="text-sm font-medium tracking-tight">{title}</h2>
+          <AutoResizer initial={false} duration={0.2}>
+            <AutoTransition
+              initial={false}
+              duration={0.15}
+              transitionKey={description}
+            >
+              <p className="text-xs text-muted-foreground">{description}</p>
+            </AutoTransition>
+          </AutoResizer>
+        </div>
+        {action ? <div className="shrink-0">{action}</div> : null}
       </div>
-      <div className="min-w-0 flex-1">{children}</div>
+      <div className="min-w-0">{children}</div>
     </section>
   );
 }
@@ -325,45 +338,45 @@ export const AttributionTables = memo(function AttributionTables(
       <Section
         title={labels.resultTitle}
         description={labels.modelDescriptions[model]}
+        action={
+          <SectionSelect
+            label={labels.model}
+            value={model}
+            options={ATTRIBUTION_MODELS.map(
+              (key) => [key, labels.models[key]] as const,
+            )}
+            onChange={onModelChange}
+          />
+        }
       >
         <CreditTable
           {...props}
           columns={resultColumns}
           defaultSort={{ key: "conversions", direction: "desc" }}
-          headerRight={
-            <HeaderSelect
-              label={labels.model}
-              value={model}
-              options={ATTRIBUTION_MODELS.map(
-                (key) => [key, labels.models[key]] as const,
-              )}
-              onChange={onModelChange}
-            />
-          }
         />
       </Section>
       <Section
         title={labels.compareTitle}
         description={labels.compareDescription}
+        action={
+          purchases ? (
+            <SectionSelect<Measure>
+              label={labels.compareBy}
+              value={measure}
+              options={[
+                ["grossMinor", messages.revenue.gross],
+                ["netMinor", messages.revenue.net],
+                ["conversions", messages.revenue.orders],
+              ]}
+              onChange={setMeasure}
+            />
+          ) : undefined
+        }
       >
         <CreditTable
           {...props}
           columns={modelColumns}
           defaultSort={{ key: ATTRIBUTION_MODELS[0], direction: "desc" }}
-          headerRight={
-            purchases ? (
-              <HeaderSelect<Measure>
-                label={labels.compareBy}
-                value={measure}
-                options={[
-                  ["grossMinor", messages.revenue.gross],
-                  ["netMinor", messages.revenue.net],
-                  ["conversions", messages.revenue.orders],
-                ]}
-                onChange={setMeasure}
-              />
-            ) : undefined
-          }
         />
       </Section>
     </div>
