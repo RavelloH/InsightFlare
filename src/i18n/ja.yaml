@@ -1,4 +1,12 @@
 appName: InsightFlare
+uiPrimitives:
+  sidebarTitle: サイドバー
+  sidebarMobileDescription: モバイル用サイドバーを表示します。
+  toggleSidebar: サイドバーを切り替え
+  close: 閉じる
+  loading: 読み込み中
+  breadcrumb: パンくずリスト
+  more: その他
 uiGallery:
   searchLabel: UI コンポーネントを検索
   searchPlaceholder: コンポーネントを検索
@@ -36,6 +44,7 @@ navigation:
   pages: ページ
   referrers: 参照元
   sessions: セッション
+  paths: 経路
   events: イベント
   funnels: ファネル
   goals: 目標
@@ -1672,6 +1681,69 @@ attribution:
     baidu: "Baidu 広告"
     yandex: "Yandex Direct"
     none: "広告クリックなし"
+sessionPaths:
+  title: "経路"
+  subtitle: "1 回のセッションで訪問者がたどったページとイベントを順番に表示します。"
+  loadFailed: "経路データを読み込めませんでした。"
+  nodesLabel: "経路の内容"
+  direction: "方向"
+  steps: "ステップ数"
+  stepCount: "{count} ステップ"
+  ids: "URL 内の ID"
+  mergeIds: "URL 内の ID をまとめる"
+  keepIds: "元の URL を保持"
+  searchAnchor: "ページとイベントを検索"
+  sessionShare: "全セッションに占める割合"
+  sessionShareDetail: "全 {total} セッション"
+  averageSteps: "平均ステップ数"
+  averageStepsDetail: "連続する同じステップは 1 回と数えます"
+  single: "1 ステップのみ"
+  diagram: "経路図"
+  diagramDescription: "帯が太いほどセッションが多くなります。各ステップには多い順に 8 項目を表示し、連続する同じステップは 1 回と数えます。"
+  passiveEvents: "滞在時間、要素の表示、メディアの進捗、ネットワークの変化など、自動で記録されるイベントは含みません。"
+  firstVisit: "始点と終点は最初に通過した時点で数え、終点は始点より後のものに限ります。"
+  otherNodes: "残りの項目"
+  shareOfSessions: "セッションに占める割合"
+  commonPaths: "よくある経路"
+  path: "経路"
+  share: "割合"
+  otherPaths: "その他 {count} 件の経路"
+  filterNotice: "フィルターはセッションを選択します。経路にはそのセッションのすべてのステップを表示します。"
+  eventFilterNotice: "フィルターの範囲がイベントのため、経路には条件に一致するページとイベントだけが含まれます。"
+  sessionsAll: "選択した期間のセッション"
+  sessionsStart: "始点を通ったセッション"
+  sessionsEnd: "終点に到達したセッション"
+  sessionsBoth: "始点の後に終点へ到達したセッション"
+  reached: "到達率"
+  reachedDetail: "始点を通った {total} セッションのうち"
+  direct: "直接到達"
+  directDetail: "{count} セッションは途中にステップがありません"
+  singleDetail: "{count} セッションにはほかのステップがありません"
+  moreSteps: "その他のステップ"
+  noOtherStep: "ほかのステップなし"
+  empty: "選択した期間に、この始点と終点に一致するセッションはありません。"
+  nodes:
+    pages: "ページ"
+    events: "イベント"
+    both: "ページとイベント"
+  forward:
+    shareOfStep: "前のステップに占める割合"
+    title: "始点から先へ"
+    end: "離脱"
+    noEvent: "以降のイベントなし"
+    step: "ステップ {step}"
+  backward:
+    shareOfStep: "後のステップに占める割合"
+    title: "終点から前へ"
+    end: "流入"
+    noEvent: "以前のイベントなし"
+    step: "{step} つ前"
+  start:
+    anchor: "始点"
+    session: "セッションの開始"
+  end:
+    anchor: "終点"
+    session: "セッションの終了"
 revenue:
   title: "収益"
   subtitle: "サーバーから報告された確定済みの購入と返金を集計します。会計帳簿ではなく分析用の値です。"
@@ -4771,7 +4843,7 @@ customDashboards:
     today: "今日"
   templateDescriptions:
     blank: "ゼロからカードを追加"
-    traffic-overview: "主要指標、訪問者の推移、人気ページ、参照元、国、デバイス、チャネル、入口ページ"
+    traffic-overview: "主要指標、訪問者の推移、人気ページ、参照元、国、チャネル、デバイス、ブラウザ"
     content: "人気ページとその変化、入口と離脱ページ、読まれた時間"
     acquisition: "参照元の推移と質、キャンペーン、チャネル、ランディングページ"
     audience: "デバイス別ブラウザ、OS、言語、地域、訪問頻度とセッションの深さ"
@@ -5611,10 +5683,6 @@ customDashboards:
       about:
         gapFill: "データのない時間や日などの期間に行を追加します。時間フィールドのあるクエリの直後で使用してください。件数と合計は 0、平均は空のままです。その他の選択肢は推定値です。"
         union: "2 つのデータを、左側から順に縦に並べます。期間、フィールド、単位は両側で一致する必要があります。同じクエリの 2 つの分岐はそのまま連結できますが、別々のクエリにはそれぞれ名前を付けてください。重複する行は 2 回表示され、母集団の合計にはなりません。"
-        fillTimeGaps: "保存済みの訪問のみを集計します。終了した現地時刻の区間を最大100時間まで指定してください。日別集計には現地の日付全体が必要です。絞り込み・期間比較には対応しません。"
-        compareStoredPeriods: "記録済み訪問数を同じ経過時間の前期間と比較します。前の暦日とは限りません。基準がゼロのとき変化率・指数はありません。追加の絞り込みや比較は使用できません。"
-        runningHourlyMean: "期間の先頭からの記録済み訪問数を実際に完了した時間枠の数で割ります。記録がないことを確認した枠も含み、夏時間で重なる枠は別々に数えます。"
-        resampleTime: "保存済みの訪問のみを集計します。終了した現地時刻の区間を最大100時間まで指定してください。日別集計には現地の日付全体が必要です。絞り込み・期間比較には対応しません。"
         cast: "元のフィールドを残し、変換した値を新しいフィールドに追加します。各値を正確に変換できるかはプレビューで確認できます。"
         formula: "変数でフィールドを参照し、新しいフィールドを計算します。例：コンバージョン率 = コンバージョン / 訪問者 × 100。"
         filter: "条件に一致する行だけを残します。"

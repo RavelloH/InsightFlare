@@ -525,6 +525,21 @@ describe("AE v2 reader normalization with real coverage and trust boundaries", (
     expect(result.data.samples[0]!.details).not.toHaveProperty("funnelSteps");
   });
 
+  it.each([
+    [
+      { outcome: "timeout", cached: false, CANARY: "https://x.example" },
+      { outcome: "timeout", cached: false },
+    ],
+    [{ outcome: "https://x.example", cached: true }, undefined],
+    [{ outcome: "blocked", cached: "yes" }, undefined],
+    [null, undefined],
+  ])("reads only known site metadata outcomes %#", (siteMeta, expected) => {
+    const result = normalizeInvocationView("samples", {
+      samples: [sampleRow({ details: JSON.stringify({ v: 2, siteMeta }) })],
+    });
+    expect(result.data.samples[0]!.details?.siteMeta).toEqual(expected);
+  });
+
   it("treats absent flags and malformed details as unavailable instead of false measurements", () => {
     const result = normalizeInvocationView("samples", {
       samples: [

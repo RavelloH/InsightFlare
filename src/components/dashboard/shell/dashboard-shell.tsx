@@ -238,7 +238,8 @@ export function DashboardShell({
     routeState.mode === "site" &&
     resolvedActiveSiteSlug.length > 0;
   const dashboardFilterResolvedScope: FilterScope | undefined =
-    currentAnalyticsSection === "sessions"
+    currentAnalyticsSection === "sessions" ||
+    currentAnalyticsSection === "paths"
       ? "session"
       : currentAnalyticsSection === "visitors"
         ? "visitor"
@@ -271,6 +272,7 @@ export function DashboardShell({
             { key: "campaigns", href: `${activeSiteBase}/campaigns` },
             { key: "attribution", href: `${activeSiteBase}/attribution` },
             { key: "sessions", href: `${activeSiteBase}/sessions` },
+            { key: "paths", href: `${activeSiteBase}/paths` },
             { key: "visitors", href: `${activeSiteBase}/visitors` },
             { key: "events", href: `${activeSiteBase}/events` },
             { key: "funnels", href: `${activeSiteBase}/funnels` },

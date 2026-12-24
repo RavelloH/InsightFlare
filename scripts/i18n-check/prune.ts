@@ -154,7 +154,30 @@ async function writeAllMessages(
       ),
     ),
   ]);
+  await writeMessagesFile(
+    header +
+      "export default " +
+      JSON.stringify(dashboardPresetCopy(parsedYamlByLocale.en), null, 2) +
+      ";\n",
+    path.join(directory, "dashboard-presets.ts"),
+  );
   await writeMessagesFile(buildMessagesOutput(parsedYamlByLocale));
+}
+
+/** The names agents choose dashboard presets by, without the whole language. */
+function dashboardPresetCopy(english: unknown) {
+  const { presets, templates, templateDescriptions, templateCardTitles } = (
+    english as {
+      customDashboards: Record<string, Record<string, unknown>>;
+    }
+  ).customDashboards;
+  return {
+    titles: presets.titles,
+    descriptions: presets.descriptions,
+    templates,
+    templateDescriptions,
+    templateCardTitles,
+  };
 }
 
 export async function regenerateAppMessages(): Promise<void> {

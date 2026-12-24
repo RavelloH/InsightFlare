@@ -1,7 +1,7 @@
 import { describeSystemEvents } from "@insightflare/sdk-core/registry";
 
 import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
-import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
+import { P3_PRESETS } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { describeCardDefinition } from "@/lib/custom-dashboards/server/card-data-capabilities";
 import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
 import type { ExploreSource } from "@/lib/edge/analytics/contract/operations/explore";
@@ -209,12 +209,10 @@ export function describeMcpDiscovery(
         input,
       );
     return discoveryPage(
-      Object.values(VISUALIZATIONS).map((entry) => ({
+      P3_PRESETS.map((entry) => ({
         ...entry,
-        id: entry.type,
-        configVersion: 1,
-        help: { topic: "dashboard", item: "visualizations" },
-        canvasHelp: { topic: "dashboard", item: "canvas_v2" },
+        configVersion: 2,
+        help: { topic: "dashboard", item: "canvas_v2" },
       })),
       input,
     );

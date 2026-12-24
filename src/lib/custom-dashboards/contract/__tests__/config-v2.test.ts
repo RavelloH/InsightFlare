@@ -637,7 +637,7 @@ describe("scoped sources on an ordinary dashboard", () => {
     ).toBe(false);
   });
 
-  it("rejects steps that need a covered time grid", () => {
+  it("rejects a step it does not know", () => {
     const fill = (kind: string, params: object) =>
       dashboardConfigV2Schema.safeParse(
         scoped(
@@ -649,7 +649,7 @@ describe("scoped sources on an ordinary dashboard", () => {
       fill("fillTimeGaps", { missing: "confirmed-stored-absence" }),
     ).toMatchObject({
       success: false,
-      error: { issues: [{ path: ["cards", 0, "transforms"] }] },
+      error: { issues: [{ path: ["cards", 0, "transforms", 0, "kind"] }] },
     });
     expect(
       fill("sort", {

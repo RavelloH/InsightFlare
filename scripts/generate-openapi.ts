@@ -193,6 +193,7 @@ const schemaChildKeys = new Set([
   "contains",
   "else",
   "if",
+  "items",
   "not",
   "propertyNames",
   "then",
@@ -458,6 +459,10 @@ function schemaNameHint(schema: Record<string, unknown>): string | undefined {
     return undefined;
   }
   const names = new Set(Object.keys(properties));
+  if (names.has("visualization") && names.has("queries"))
+    return "DashboardCard";
+  if (names.has("visualization") && names.has("slots"))
+    return "DashboardCardV1";
   if (names.has("error") && names.has("meta")) return "ApiV1ErrorEnvelope";
   if (names.size === 1 && names.has("requestId")) return "ApiV1ResponseMeta";
   if (
@@ -559,19 +564,34 @@ function rewriteSchemaChildren(
 function deduplicateOperationSchemas(spec: OpenAPISpec): void {
   const counts = new Map<
     string,
-    { count: number; schema: Record<string, unknown>; uses: SchemaUse[] }
+    {
+      count: number;
+      schema: Record<string, unknown>;
+      uses: SchemaUse[];
+      parents: Set<string>;
+    }
   >();
-  const collect = (schema: Record<string, unknown>, use: SchemaUse) => {
+  const collect = (
+    schema: Record<string, unknown>,
+    use: SchemaUse,
+    parent = "",
+  ) => {
     const key = stableSchemaKey(schema);
-    const entry = counts.get(key) ?? { count: 0, schema, uses: [] };
+    const entry = counts.get(key) ?? {
+      count: 0,
+      schema,
+      uses: [],
+      parents: new Set(),
+    };
     entry.count += 1;
     entry.uses.push(use);
+    entry.parents.add(parent);
     counts.set(key, entry);
     visitNamedSchemaChildren(schema, use.name, (child, name) =>
-      collect(child, { operationId: use.operationId, name }),
+      collect(child, { operationId: use.operationId, name }, key),
     );
   };
-  forEachOperationSchema(spec, collect);
+  forEachOperationSchema(spec, (schema, use) => collect(schema, use));
 
   const componentNames = new Map<string, string>();
   const definitions = new Map<string, Record<string, unknown>>();
@@ -581,13 +601,20 @@ function deduplicateOperationSchemas(spec: OpenAPISpec): void {
     existingByKey.set(stableSchemaKey(schema), name);
   }
 
-  const candidates = [...counts.entries()]
-    .filter(
-      ([, entry]) =>
+  const repeated = new Map(
+    [...counts].filter(
+      ([key, entry]) =>
         entry.count >= 2 &&
-        stableSchemaKey(entry.schema).length >= 256 &&
+        key.length >= 256 &&
         !hasNonComponentReference(entry.schema),
-    )
+    ),
+  );
+  // A part that repeats only because its whole does needs no name of its own.
+  const candidates = [...repeated]
+    .filter(([, { count, parents }]) => {
+      const [parent] = parents;
+      return parents.size > 1 || repeated.get(parent!)?.count !== count;
+    })
     .sort(([left], [right]) => left.localeCompare(right));
 
   for (const [key, entry] of candidates) {

@@ -289,6 +289,8 @@ export interface DashboardPresetNames {
   readonly cards: Readonly<Record<string, string>>;
   readonly titles: Readonly<Record<string, string>>;
   readonly source?: (source: DataSource) => string;
+  /** Chooses the id of each card; otherwise every one is new. */
+  readonly cardId?: (preset: string) => string;
 }
 
 export type DashboardPresetSources = Readonly<
@@ -363,7 +365,11 @@ export function instantiateDashboardPreset(
       const result = instantiateCardPreset(
         definition,
         { source: first, baseline: second, ...answers },
-        { title: names.cards[id] ?? id, source: names.source },
+        {
+          title: names.cards[id] ?? id,
+          source: names.source,
+          cardId: names.cardId?.(id),
+        },
         size,
       );
       if (!result.ok) {

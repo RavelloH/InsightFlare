@@ -2919,11 +2919,11 @@ describe("private admin edge handler", () => {
         jsonInit({ teamId: "team-1", userId: "member-1" }),
       );
 
+      setSession(adminSession);
       const missingUser = await dispatch(
         "/api/private/admin/members",
         createEnv([
-          statement({ first: actor }),
-          statement({ first: { id: "team-1", ownerUserId: "user-1" } }),
+          statement({ first: userRow() }),
           statement({ first: { id: "team-1", ownerUserId: "user-1" } }),
           statement({ first: null }),
         ]).env,
@@ -2963,7 +2963,7 @@ describe("private admin edge handler", () => {
     });
 
     it("adds members by identifier with requested non-owner roles", async () => {
-      setSession(userSession);
+      setSession(adminSession);
       const member = userRow({
         id: "member-1",
         username: "member",
@@ -2973,8 +2973,7 @@ describe("private admin edge handler", () => {
       });
       const upsertMember = statement();
       const { env } = createEnv([
-        statement({ first: userRow({ id: "user-1", system_role: "user" }) }),
-        statement({ first: { id: "team-1", ownerUserId: "user-1" } }),
+        statement({ first: userRow() }),
         statement({ first: { id: "team-1", ownerUserId: "user-1" } }),
         statement({ first: member }),
         statement({ first: null }),
@@ -3010,6 +3009,95 @@ describe("private admin edge handler", () => {
         "admin",
         "[]",
       );
+    });
+
+    it("blocks non-admin team owners from directly adding other users or probing existence", async () => {
+      setSession(userSession);
+      const ownerActor = userRow({
+        id: "user-1",
+        username: "alice",
+        email: "alice@example.test",
+        system_role: "user",
+      });
+
+      const payloads = [
+        { teamId: "team-1", identifier: "bob", role: "member" },
+        { teamId: "team-1", email: "bob-canary@example.test", role: "member" },
+        { teamId: "team-1", userId: "user-bob", role: "member" },
+        { teamId: "team-1", identifier: "does-not-exist", role: "member" },
+      ];
+
+      for (const payload of payloads) {
+        const { env, prepare } = createEnv([
+          statement({ first: ownerActor }),
+          statement({ first: { id: "team-1", ownerUserId: "user-1" } }),
+          statement({ first: { id: "team-1", ownerUserId: "user-1" } }),
+        ]);
+
+        const response = await dispatch(
+          "/api/private/admin/members",
+          env,
+          jsonInit(payload),
+        );
+        const text = await response.text();
+
+        expect(response.status).toBe(403);
+        expect(JSON.parse(text)).toMatchObject({
+          ok: false,
+          error: {
+            message:
+              "Only system admins can directly add members; use team invites instead",
+          },
+        });
+        expect(text).not.toContain("bob-canary@example.test");
+        expect(text).not.toContain("User not found");
+        // Only actor lookup, team lookup, and canManageTeam owner lookup should run — no cross-user lookup or insert.
+        expect(prepare).toHaveBeenCalledTimes(3);
+      }
+    });
+
+    it("allows non-admin team owners to re-ensure their own owner row without a cross-user lookup", async () => {
+      setSession(userSession);
+      const ownerActor = userRow({
+        id: "user-1",
+        username: "alice",
+        email: "alice@example.test",
+        name: "Alice",
+        system_role: "user",
+      });
+      const upsertOwner = statement();
+      const { env, prepare } = createEnv([
+        statement({ first: ownerActor }),
+        statement({ first: { id: "team-1", ownerUserId: "user-1" } }),
+        statement({ first: { id: "team-1", ownerUserId: "user-1" } }),
+        upsertOwner,
+      ]);
+
+      const response = await dispatch(
+        "/api/private/admin/members",
+        env,
+        jsonInit({ teamId: "team-1", userId: "user-1" }),
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        ok: true,
+        data: {
+          teamId: "team-1",
+          userId: "user-1",
+          role: "owner",
+          username: "alice",
+          email: "alice@example.test",
+          name: "Alice",
+        },
+      });
+      expect(upsertOwner.bind).toHaveBeenCalledWith(
+        "team-1",
+        "user-1",
+        "owner",
+        "owner",
+      );
+      expect(prepare).toHaveBeenCalledTimes(4);
     });
 
     it("upserts owner membership when adding the team owner", async () => {

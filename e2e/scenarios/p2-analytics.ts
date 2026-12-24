@@ -2029,7 +2029,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const manager = await browser.newContext({ baseURL });
     try {
       const memberPage = await manager.newPage();
-      await signIn(memberPage, teamOwner, password);
+      await signIn(memberPage, "admin", context.adminPassword);
       const membership = await apiRequest<Member>(
         memberPage,
         "POST",
@@ -4287,7 +4287,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const teamOwnerContext = await browser.newContext({ baseURL });
     try {
       const managing = await teamOwnerContext.newPage();
-      await signIn(managing, teamOwner, password);
+      await signIn(managing, "admin", context.adminPassword);
       const setMemberSites = async (siteIds: string[]) => {
         const result = await apiRequest<Member>(
           managing,

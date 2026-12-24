@@ -89,6 +89,22 @@ export type FunnelStepSummary = {
   steps: number;
   maxSteps: number;
 };
+/** Why a site's metadata was or was not available; never which site. */
+export const SITE_META_OUTCOMES = [
+  "fetched",
+  "blocked",
+  "notFound",
+  "rateLimited",
+  "badStatus",
+  "serverError",
+  "notHtml",
+  "badRedirect",
+  "emptyBody",
+  "unreachable",
+  "timeout",
+] as const;
+export type SiteMetaOutcome = (typeof SITE_META_OUTCOMES)[number];
+export type SiteMetaSummary = { outcome: SiteMetaOutcome; cached: boolean };
 export type InvocationHotspots = {
   readonly queries: readonly QueryHotspotSummary[];
   readonly queryCount: number;
@@ -101,6 +117,7 @@ export type InvocationHotspots = {
   readonly dimensionBatch?: DimensionBatchSummary;
   readonly conversionBatch?: ConversionBatchSummary;
   readonly funnelSteps?: FunnelStepSummary;
+  readonly siteMeta?: SiteMetaSummary;
 };
 
 const collectors = new WeakMap<InvocationLogger, HotspotCollector>();
@@ -126,6 +143,7 @@ export class HotspotCollector {
   private dimensionBatch?: DimensionBatchSummary;
   private conversionBatch?: ConversionBatchSummary;
   private funnelSteps?: FunnelStepSummary;
+  private siteMeta?: SiteMetaSummary;
 
   setFilter(shape: SafeFilterShape): void {
     if (this.filterAmbiguous) return;
@@ -246,6 +264,11 @@ export class HotspotCollector {
     summary.maxSteps = Math.max(summary.maxSteps, steps);
   }
 
+  recordSiteMeta(outcome: SiteMetaOutcome, cached: boolean): void {
+    if (!SITE_META_OUTCOMES.includes(outcome)) return;
+    this.siteMeta = { outcome, cached };
+  }
+
   snapshot(): InvocationHotspots {
     return {
       queries: [...this.queries.values()].map((q) => ({
@@ -263,6 +286,7 @@ export class HotspotCollector {
         ? { conversionBatch: structuredClone(this.conversionBatch) }
         : {}),
       ...(this.funnelSteps ? { funnelSteps: { ...this.funnelSteps } } : {}),
+      ...(this.siteMeta ? { siteMeta: { ...this.siteMeta } } : {}),
       d1ApiWallSumMs: this.apiWall,
       d1ApiCallCount: this.apiCalls,
       ...(this.filter ? { filter: this.filter } : {}),
