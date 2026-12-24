@@ -427,7 +427,7 @@ describe("API v1 resource Typed DAL differential", () => {
       new AbortController().signal,
       Date.now(),
       undefined,
-      ["analytics:read", "analysis:read"],
+      ["analytics:read", "site:read"],
     );
     expect(mcp).toEqual({ data });
     const { toolsFor } = await import("@/lib/mcp/analytics");
@@ -436,7 +436,7 @@ describe("API v1 resource Typed DAL differential", () => {
       {
         kind: "apiKey",
         teamId: "team-1",
-        scopes: ["analytics:read"],
+        scopes: ["analytics:read", "site:read"],
         siteIds: ["site-b"],
       },
       new AbortController().signal,
@@ -456,7 +456,7 @@ describe("API v1 resource Typed DAL differential", () => {
       {
         kind: "oauth",
         teamId: "team-1",
-        scopes: ["analytics:read"],
+        scopes: ["analytics:read", "site:read"],
         siteIds: [],
       },
       new AbortController().signal,
