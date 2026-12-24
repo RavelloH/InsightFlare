@@ -2409,6 +2409,105 @@ describe("realtime product views", () => {
     expect(buildPanelMinuteViews(collection, now)[29]).toBe(2);
   });
 
+  it("matches full-array scans in buildRealtimeTrendData across block updates, rollovers, late edits, future timestamps, and single-pass fallback", () => {
+    const minute = 60_000;
+    const base = 100 * minute;
+    const ev = (
+      id: string,
+      eventAt: number,
+      visitorId: string,
+      extra: Partial<RealtimeEvent> = {},
+    ) =>
+      ({
+        id,
+        eventAt,
+        eventType: "pageview",
+        eventKind: "pageview",
+        visitorId,
+        visitId: `${visitorId}-visit`,
+        ...extra,
+      }) as RealtimeEvent;
+
+    const makeBlocksCollection = (
+      blocks: readonly (readonly RealtimeEvent[])[],
+    ): RealtimeEventCollection => {
+      const flat = blocks.flat();
+      return {
+        length: flat.length,
+        slice: (start, end) => flat.slice(start, end),
+        find: (predicate) => flat.find(predicate),
+        forEach() {
+          throw new Error("should use forEachBlock when present");
+        },
+        forEachBlock(callback) {
+          for (const block of blocks) callback(block);
+        },
+      };
+    };
+
+    const oldBlock = [
+      ev("v1", base - 10 * minute + 5_000, "a"),
+      ev("v2", base - 10 * minute + 1_000, "b"),
+    ];
+    const midBlock = [
+      ev("v3", base - 3 * minute + 4_000, "a", {
+        eventType: "__presence_leave",
+        eventKind: "leave",
+      }),
+      ev("v4", base - 3 * minute + 2_000, "c"),
+    ];
+    const newestBlock = [
+      ev("future", base + 5_000, "future-visitor"),
+      ev("now1", base + 400, "d"),
+    ];
+
+    const now1 = base + 1_000;
+    const blocks1 = [newestBlock, midBlock, oldBlock];
+    expect(buildRealtimeTrendData(makeBlocksCollection(blocks1), now1)).toEqual(
+      buildRealtimeTrendData(blocks1.flat(), now1),
+    );
+
+    // Next 500ms tick within same minute with updated newest block
+    const newestBlock2 = [ev("now2", base + 1_200, "e"), ...newestBlock];
+    const blocks2 = [newestBlock2, midBlock, oldBlock];
+    const now2 = base + 1_500;
+    expect(buildRealtimeTrendData(makeBlocksCollection(blocks2), now2)).toEqual(
+      buildRealtimeTrendData(blocks2.flat(), now2),
+    );
+
+    // Minute rollover (future event is now <= now3)
+    const now3 = base + minute + 500;
+    expect(buildRealtimeTrendData(makeBlocksCollection(blocks2), now3)).toEqual(
+      buildRealtimeTrendData(blocks2.flat(), now3),
+    );
+
+    // Late out-of-order edit to historical midBlock
+    const midBlockEdited = [
+      ev("late-pv", base - 3 * minute + 8_000, "late"),
+      ...midBlock,
+    ];
+    const blocks3 = [newestBlock2, midBlockEdited, oldBlock];
+    expect(buildRealtimeTrendData(makeBlocksCollection(blocks3), now3)).toEqual(
+      buildRealtimeTrendData(blocks3.flat(), now3),
+    );
+
+    // Single-pass fallback when forEachBlock is absent
+    const flat3 = blocks3.flat();
+    let traversals = 0;
+    const noBlockCollection: RealtimeEventCollection = {
+      length: flat3.length,
+      slice: (start, end) => flat3.slice(start, end),
+      find: (predicate) => flat3.find(predicate),
+      forEach(callback) {
+        traversals++;
+        for (const record of flat3) callback(record);
+      },
+    };
+    const fallbackResult = buildRealtimeTrendData(noBlockCollection, now3);
+    expect(traversals).toBe(1);
+    expect(fallbackResult).toEqual(buildRealtimeTrendData(flat3, now3));
+  });
+
   it("suppresses header readiness when the initial snapshot is incomplete", () => {
     const state = {
       status: "connected" as const,

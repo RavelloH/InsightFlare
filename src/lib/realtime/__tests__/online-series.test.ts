@@ -115,4 +115,84 @@ describe("buildRealtimeOnlineSeries", () => {
       [1, 2],
     ]);
   });
+
+  it("matches full-array scans across incremental block updates, minute rollovers, late block edits, and future timestamps", () => {
+    const blockCollection = (
+      blocks: readonly (readonly RealtimeEvent[])[],
+    ): RealtimeEventCollection => {
+      const flat = blocks.flat();
+      return {
+        length: flat.length,
+        slice: (start, end) => flat.slice(start, end),
+        find: (predicate) => flat.find(predicate),
+        forEach() {
+          throw new Error(
+            "block-backed series should not fall back to forEach",
+          );
+        },
+        forEachBlock(callback) {
+          for (const block of blocks) callback(block);
+        },
+      };
+    };
+
+    const b0 = [
+      event(0, "a", { eventAt: T0 + 10_000 }),
+      event(0, "b", { eventAt: T0 + 5_000 }),
+    ];
+    const b1 = [
+      event(2, "a", {
+        eventAt: T0 + 2 * MINUTE + 5_000,
+        eventType: "__presence_leave",
+        eventKind: "leave",
+      }),
+      event(2, "c", { eventAt: T0 + 2 * MINUTE + 2_000 }),
+    ];
+    const b2 = [
+      event(4, "b", {
+        eventAt: T0 + 4 * MINUTE + 8_000,
+        eventType: "visibility",
+        eventKind: "visibility",
+        visibilityState: "hidden",
+      }),
+    ];
+    const b3Initial = [
+      event(6, "d", { eventAt: T0 + 6 * MINUTE + 500 }),
+      event(6, "future", { eventAt: T0 + 6 * MINUTE + 5_000 }),
+    ];
+
+    const initialBlocks = [b3Initial, b2, b1, b0];
+    const now1 = T0 + 6 * MINUTE + 1_000;
+    const expected1 = buildRealtimeOnlineSeries(initialBlocks.flat(), now1, 10);
+    expect(
+      buildRealtimeOnlineSeries(blockCollection(initialBlocks), now1, 10),
+    ).toEqual(expected1);
+
+    // Same minute, 500ms later: newest block updated, historical blocks unchanged
+    const b3Updated = [
+      event(6, "e", { eventAt: T0 + 6 * MINUTE + 1_200 }),
+      ...b3Initial,
+    ];
+    const tick2Blocks = [b3Updated, b2, b1, b0];
+    const now2 = T0 + 6 * MINUTE + 1_500;
+    expect(
+      buildRealtimeOnlineSeries(blockCollection(tick2Blocks), now2, 10),
+    ).toEqual(buildRealtimeOnlineSeries(tick2Blocks.flat(), now2, 10));
+
+    // Minute rollover: previous current minute becomes historical, future event is now <= now3
+    const now3 = T0 + 7 * MINUTE + 500;
+    expect(
+      buildRealtimeOnlineSeries(blockCollection(tick2Blocks), now3, 10),
+    ).toEqual(buildRealtimeOnlineSeries(tick2Blocks.flat(), now3, 10));
+
+    // Late out-of-order edit to historical block b1 invalidates affected historical buckets
+    const b1Edited = [
+      event(2, "late-visitor", { eventAt: T0 + 2 * MINUTE + 9_000 }),
+      ...b1,
+    ];
+    const lateBlocks = [b3Updated, b2, b1Edited, b0];
+    expect(
+      buildRealtimeOnlineSeries(blockCollection(lateBlocks), now3, 10),
+    ).toEqual(buildRealtimeOnlineSeries(lateBlocks.flat(), now3, 10));
+  });
 });
