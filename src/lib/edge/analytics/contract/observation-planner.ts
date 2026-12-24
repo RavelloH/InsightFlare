@@ -148,6 +148,49 @@ function project(
   };
 }
 
+/** Whether a condition is about something that only events have. */
+const readsEvent = (expression: FilterExpression): boolean =>
+  expression.kind === "condition"
+    ? !conditionApplies(expression, "visit")
+    : expression.kind === "not"
+      ? readsEvent(expression.child)
+      : expression.children.some(readsEvent);
+
+/** Without the alternatives that a visit fulfils on its own. */
+function eventBranches(expression: FilterExpression): FilterExpression | null {
+  if (!readsEvent(expression)) return null;
+  if (expression.kind === "condition" || expression.kind === "not")
+    return expression;
+  const branches = expression.children.flatMap((child, index) => {
+    const branch = eventBranches(child);
+    if (!branch) return [];
+    if (expression.kind === "or") return [branch];
+    return [
+      {
+        kind: "and" as const,
+        children: expression.children.map((item, other) =>
+          other === index ? branch : item,
+        ),
+      },
+    ];
+  });
+  return branches.length === 1
+    ? branches[0]!
+    : { kind: "or", children: branches };
+}
+
+/**
+ * The events that match a filter by themselves, and not only through the
+ * values of their visit. In "this page or this event", only the event does.
+ */
+export function planOwnEvents(
+  plan: ObservationFilterPlan,
+): ObservationPredicatePlan {
+  if (plan.event.kind !== "expression") return NONE;
+  const expression = eventBranches(plan.event.expression);
+  return expression ? { kind: "expression", expression } : NONE;
+}
+
 /**
  * Projects one FilterExpression into the two observation domains. This is a
  * semantic operation; SQL compilers must consume its result instead of

@@ -1,0 +1,479 @@
+import { useCallback, useMemo } from "react";
+import { currencyExponent } from "@insightflare/sdk-core/currencies";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
+import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
+import { PageHeading } from "@insightflare/ui/page-heading";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@insightflare/ui/select";
+import { RiNodeTree } from "@remixicon/react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
+import { PageNotes } from "@/components/dashboard/common/page-notes";
+import { ResourceEmptyState } from "@/components/dashboard/common/resource-empty-state";
+import {
+  dashboardComparisonLabel,
+  useDashboardComparisonQuery,
+} from "@/components/dashboard/comparison/use-dashboard-comparison-query";
+import { useDashboardQuery } from "@/components/dashboard/site-pages/common/use-dashboard-query";
+import {
+  currencyRequest,
+  reportingNotes,
+  useReportCurrency,
+} from "@/components/dashboard/site-pages/revenue/revenue-currency";
+import { RevenueCurrencyPicker } from "@/components/dashboard/site-pages/revenue/revenue-currency-picker";
+import {
+  ATTRIBUTION_COUNTINGS,
+  ATTRIBUTION_LOOKBACKS,
+  ATTRIBUTION_MODELS,
+  type AttributionDimension,
+  type AttributionModel,
+  type AttributionReport,
+  DEFAULT_ATTRIBUTION_COUNTING,
+  DEFAULT_ATTRIBUTION_LOOKBACK,
+  parseAttributionConversion,
+} from "@/lib/attribution/report";
+import {
+  type AttributionRequest,
+  fetchAttributionReport,
+} from "@/lib/dashboard/client/data/attribution";
+import {
+  replaceUrlWithoutNavigation,
+  useLiveSearchParams,
+} from "@/lib/dashboard/client/history";
+import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
+import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
+import { numberFormat } from "@/lib/dashboard/format";
+import type { TimeWindow } from "@/lib/dashboard/query-state";
+import type { FilterDocument } from "@/lib/filter-contract";
+import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
+
+import { createAttributionMetricItems } from "./attribution-metrics";
+import { AttributionTables } from "./attribution-tables";
+import { AttributionTrendCard } from "./attribution-trend-card";
+import { ConversionPicker } from "./conversion-picker";
+import { SaveGoalButton } from "./save-goal-button";
+import { SectionSelect } from "./section-select";
+
+const PURCHASE = "purchase";
+const DEFAULT_MODEL = ATTRIBUTION_MODELS[0];
+
+interface Period {
+  readonly window: TimeWindow;
+  readonly filters: FilterDocument;
+}
+
+/** The page and its tables ask for the same reports, so they share them. */
+const attributionQuery = (
+  siteId: string,
+  { window, filters }: Period,
+  request: AttributionRequest,
+  currencyMode: string,
+) => ({
+  queryKey: [
+    "dashboard",
+    "attribution-report",
+    siteId,
+    request.conversion,
+    request.dimension,
+    request.lookback,
+    request.counting,
+    request.renewals,
+    request.trend ? window.interval : null,
+    currencyMode,
+    window.from,
+    window.to,
+    window.timeZone,
+    filterQueryKey(filters),
+  ],
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    fetchAttributionReport(siteId, window, filters, request, signal),
+});
+
+const inCurrency = (
+  report: AttributionReport | undefined,
+  currency: string | null,
+) => report?.groups.find((group) => group.currency === currency);
+
+function attributionNotes(
+  labels: AppMessages["attribution"],
+  revenueLabels: AppMessages["revenue"],
+  locale: Locale,
+  filters: FilterDocument,
+  report: AttributionReport | undefined,
+  currency: string | null,
+): string[] {
+  const reporting = report?.reporting;
+  // After a conversion, only orders without a rate keep their currency.
+  const unconverted = reporting?.currency
+    ? report!.groups
+        .filter((group) => group.currency !== reporting.currency)
+        .reduce((sum, group) => sum + group.conversions, 0)
+    : 0;
+  const refunds = inCurrency(report, currency)?.refundsMinor ?? "0";
+  return [
+    ...(reporting && !report?.groups.length ? [labels.noPurchases] : []),
+    ...reportingNotes(revenueLabels, reporting),
+    ...(unconverted
+      ? [
+          formatI18nTemplate(labels.unconvertedNotice, {
+            orders: numberFormat(locale, unconverted),
+          }),
+        ]
+      : []),
+    ...(refunds === "0" ? [] : [labels.refundNotice]),
+    ...(filters.root ? [labels.filterNotice] : []),
+  ];
+}
+
+export function AttributionClientPage({
+  locale,
+  messages,
+  siteId,
+  pathname,
+  canManage = false,
+}: {
+  readonly locale: Locale;
+  readonly messages: AppMessages;
+  readonly siteId: string;
+  readonly pathname: string;
+  /** Whether the user can save goals. */
+  readonly canManage?: boolean;
+}) {
+  const labels = messages.attribution;
+  const { window, filters, queryReady } = useDashboardQuery();
+  const comparison = useDashboardComparisonQuery(window, filters);
+  const searchParams = useLiveSearchParams();
+  const queryClient = useQueryClient();
+
+  const requestedConversion = searchParams.get("conversion") ?? "";
+  const parsedConversion = parseAttributionConversion(requestedConversion);
+  const conversion = parsedConversion ? requestedConversion : PURCHASE;
+  const condition =
+    parsedConversion?.kind === "filter" ? parsedConversion.filterDsl : null;
+  const purchases = conversion === PURCHASE;
+  const model =
+    ATTRIBUTION_MODELS.find((item) => item === searchParams.get("model")) ??
+    DEFAULT_MODEL;
+  const lookback =
+    ATTRIBUTION_LOOKBACKS.find(
+      (item) => String(item) === searchParams.get("lookback"),
+    ) ?? DEFAULT_ATTRIBUTION_LOOKBACK;
+  const counting =
+    ATTRIBUTION_COUNTINGS.find(
+      (item) => item === searchParams.get("counting"),
+    ) ?? DEFAULT_ATTRIBUTION_COUNTING;
+  const renewals = purchases && searchParams.get("renewals") === "1";
+  const currencyChoice = useMemo(
+    () => currencyRequest(searchParams),
+    [searchParams],
+  );
+  const queryFor = useCallback(
+    (dimension: AttributionDimension, period: Period) =>
+      attributionQuery(
+        siteId,
+        period,
+        {
+          conversion,
+          dimension,
+          lookback,
+          counting,
+          renewals,
+          // The channels are read once for the numbers, the chart and tables.
+          trend: dimension === "channel",
+          source: currencyChoice.source,
+        },
+        purchases ? currencyChoice.mode : "",
+      ),
+    [
+      conversion,
+      counting,
+      currencyChoice,
+      lookback,
+      purchases,
+      renewals,
+      siteId,
+    ],
+  );
+  const keep = (
+    data: AttributionReport | undefined,
+    last: { readonly queryKey: readonly unknown[] } | undefined,
+  ) =>
+    last?.queryKey[2] === siteId && last.queryKey[3] === conversion
+      ? data
+      : undefined;
+  const main = queryFor("channel", { window, filters });
+  const query = useQuery({
+    ...main,
+    placeholderData: keep,
+    enabled: queryReady,
+  });
+  const comparisonQuery = useQuery({
+    ...queryFor("channel", comparison ?? { window, filters }),
+    placeholderData: keep,
+    enabled: queryReady && comparison !== null,
+  });
+  const report = query.data;
+  // Without the rates of one period, the amounts are not comparable.
+  const comparable =
+    comparison !== null &&
+    comparisonQuery.data !== undefined &&
+    comparisonQuery.data.reporting?.currency === report?.reporting?.currency;
+  const loading =
+    query.isPending || query.isFetching || comparisonQuery.isFetching;
+
+  const currencies = useMemo(
+    () =>
+      report?.groups.flatMap((group) =>
+        group.currency === null ? [] : [group.currency],
+      ) ?? [],
+    [report],
+  );
+  const shown = useReportCurrency(
+    currencyChoice,
+    report?.reporting,
+    currencies,
+  );
+  const currency = purchases ? shown.currency : null;
+  const exponent = currencyExponent(currency ?? "") ?? 0;
+
+  const requestKey = JSON.stringify(main.queryKey);
+  const load = useCallback(
+    (dimension: AttributionDimension) =>
+      queryClient.fetchQuery(queryFor(dimension, { window, filters })),
+    [filters, queryClient, queryFor, window],
+  );
+
+  const { annotations, annotationStatus } = useSiteChartAnnotations(
+    siteId,
+    window,
+    { enabled: queryReady },
+  );
+
+  const replaceSearch = useCallback(
+    (params: URLSearchParams) => {
+      const next = serializeDashboardSearchParams(params);
+      replaceUrlWithoutNavigation(next ? `${pathname}?${next}` : pathname);
+    },
+    [pathname],
+  );
+  /** Values that are the default stay out of the address. */
+  const setParam = useCallback(
+    (name: string, value: string, fallback: string) => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (value === fallback) params.delete(name);
+      else params.set(name, value);
+      replaceSearch(params);
+    },
+    [replaceSearch, searchParams],
+  );
+  const selectModel = useCallback(
+    (value: AttributionModel) => setParam("model", value, DEFAULT_MODEL),
+    [setParam],
+  );
+
+  const canSave = canManage && condition !== null;
+  const comparisonLabel = dashboardComparisonLabel(messages, comparison);
+  const heading = (
+    <PageHeading
+      title={labels.title}
+      subtitle={labels.subtitle}
+      actions={
+        <>
+          <ConversionPicker
+            messages={messages}
+            siteId={siteId}
+            window={window}
+            value={conversion}
+            enabled={queryReady}
+            onChange={(value) => setParam("conversion", value, PURCHASE)}
+          />
+          {/* The margins take back the gap and the room for focus rings. */}
+          <AutoResizer
+            initial={false}
+            duration={0.2}
+            animateWidth
+            animateHeight={false}
+            className="-my-0.5 -mr-0.5 -ml-2"
+          >
+            <AutoTransition
+              initial={false}
+              duration={0.15}
+              transitionKey={
+                purchases ? "purchases" : canSave ? "condition" : "visitors"
+              }
+            >
+              {purchases ? (
+                <div className="flex items-center gap-2 py-0.5 pr-0.5 pl-2">
+                  <Select
+                    value={renewals ? "1" : "0"}
+                    onValueChange={(value) => setParam("renewals", value, "0")}
+                  >
+                    <SelectTrigger aria-label={labels.renewals}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">
+                        {labels.withoutRenewals}
+                      </SelectItem>
+                      <SelectItem value="1">{labels.withRenewals}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {currency && report?.reporting ? (
+                    <RevenueCurrencyPicker
+                      locale={locale}
+                      messages={messages}
+                      reporting={report.reporting}
+                      currencies={currencies}
+                      currency={currency}
+                      searchParams={searchParams}
+                      onChange={replaceSearch}
+                    />
+                  ) : null}
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 py-0.5 pr-0.5 pl-2">
+                  {canSave ? (
+                    <SaveGoalButton
+                      messages={messages}
+                      siteId={siteId}
+                      window={window}
+                      filterDsl={condition}
+                      onSaved={(goalId) =>
+                        setParam("conversion", `goal:${goalId}`, PURCHASE)
+                      }
+                    />
+                  ) : null}
+                  <SectionSelect
+                    label={labels.counting}
+                    value={counting}
+                    options={ATTRIBUTION_COUNTINGS.map(
+                      (item) => [item, labels.countings[item]] as const,
+                    )}
+                    onChange={(value) =>
+                      setParam("counting", value, DEFAULT_ATTRIBUTION_COUNTING)
+                    }
+                  />
+                </div>
+              )}
+            </AutoTransition>
+          </AutoResizer>
+          <Select
+            value={String(lookback)}
+            onValueChange={(value) =>
+              setParam("lookback", value, String(DEFAULT_ATTRIBUTION_LOOKBACK))
+            }
+          >
+            <SelectTrigger aria-label={labels.lookback}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ATTRIBUTION_LOOKBACKS.map((days) => (
+                <SelectItem key={days} value={String(days)}>
+                  {formatI18nTemplate(labels.lookbackDays, { days })}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </>
+      }
+    />
+  );
+
+  const failed = query.isError && !report;
+  return (
+    <div className="space-y-6">
+      <div>
+        {heading}
+        <PageNotes
+          notes={attributionNotes(
+            labels,
+            messages.revenue,
+            locale,
+            filters,
+            report,
+            currency,
+          )}
+        />
+      </div>
+      <AutoTransition
+        initial={false}
+        duration={0.15}
+        transitionKey={failed ? "failed" : "report"}
+      >
+        {failed ? (
+          <ResourceEmptyState
+            icon={<RiNodeTree className="size-6" />}
+            title={labels.loadFailed}
+          />
+        ) : (
+          <div className="space-y-6">
+            <MetricSummaryGrid
+              columns={purchases ? 4 : 3}
+              loading={loading}
+              items={createAttributionMetricItems({
+                locale,
+                messages,
+                purchases,
+                counting,
+                renewals,
+                current: {
+                  group: inCurrency(report, currency),
+                  visitors: report?.trend?.visitors,
+                },
+                previous: comparable
+                  ? {
+                      group: inCurrency(comparisonQuery.data, currency),
+                      visitors: comparisonQuery.data?.trend?.visitors,
+                    }
+                  : null,
+                exponent,
+                comparisonLabel,
+              })}
+            />
+            <div>
+              <AnnotationCoverageNotice
+                locale={locale}
+                status={annotationStatus}
+              />
+              <AttributionTrendCard
+                locale={locale}
+                messages={messages}
+                window={window}
+                comparison={comparable ? comparison.window : null}
+                comparisonLabel={comparisonLabel}
+                report={report}
+                previousReport={comparable ? comparisonQuery.data : undefined}
+                currency={currency}
+                exponent={exponent}
+                loading={loading}
+                model={model}
+                onModelChange={selectModel}
+                annotations={annotations}
+              />
+            </div>
+            <AttributionTables
+              locale={locale}
+              messages={messages}
+              load={load}
+              requestKey={requestKey}
+              currency={currency}
+              exponent={exponent}
+              enabled={queryReady && currency !== ""}
+              model={model}
+            />
+          </div>
+        )}
+      </AutoTransition>
+    </div>
+  );
+}

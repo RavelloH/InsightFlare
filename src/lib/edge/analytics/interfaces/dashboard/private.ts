@@ -268,6 +268,18 @@ export function executePrivateQuery(
       ),
     );
   }
+  if (input.pathname === "attribution-report") {
+    return import("./protocol/attribution").then(
+      ({ handleAttributionContract }) =>
+        handleAttributionContract(
+          input.env,
+          input.siteId,
+          input.url,
+          ctx,
+          queryContext,
+        ),
+    );
+  }
   if (input.pathname === "events-summary") {
     return import("./protocol/events").then(({ handleEventsSummaryContract }) =>
       handleEventsSummaryContract(

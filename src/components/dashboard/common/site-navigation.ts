@@ -3,7 +3,10 @@
 const SITE_NAVIGATION = [
   { key: "overview", sections: ["overview"] },
   { key: "realtime", sections: ["realtime"] },
-  { key: "traffic", sections: ["pages", "referrers", "campaigns"] },
+  {
+    key: "traffic",
+    sections: ["pages", "referrers", "campaigns", "attribution"],
+  },
   {
     key: "audience",
     sections: [

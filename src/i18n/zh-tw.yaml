@@ -41,6 +41,7 @@ navigation:
   goals: 目標
   revenue: 收入
   campaigns: 推廣
+  attribution: 歸因
   visitors: 訪客
   retention: 留存
   geo: 位置
@@ -1563,6 +1564,88 @@ funnels:
   stepConversion: 步驟轉換率
   dropOff: 流失
   updated: 更新於
+attribution:
+  title: "歸因"
+  subtitle: "根據轉換前各次工作階段的來源，分析是哪些管道帶來了轉換。"
+  loadFailed: "無法載入歸因資料。"
+  conversion: "轉換"
+  purchases: "購買"
+  goals: "目標"
+  pages: "頁面"
+  events: "事件"
+  goalFallback: "目標"
+  searchConversion: "搜尋目標、頁面和事件"
+  customCondition: "自訂條件"
+  saveAsGoal: "存為目標"
+  counting: "計數方式"
+  countings:
+    visitor: "每位訪客一次"
+    session: "每次工作階段一次"
+    every: "每次都計"
+  countingDetails:
+    visitor: "每位訪客只計一次，沒有訪客資訊的不計入"
+    session: "每次工作階段只計一次，沒有訪客資訊的不計入"
+    every: "每次符合條件都計入，沒有訪客資訊的除外"
+  lookback: "回溯期間"
+  lookbackDays: "回溯 {days} 天"
+  renewals: "續訂"
+  withoutRenewals: "不含續訂"
+  withRenewals: "包含續訂"
+  model: "歸因模型"
+  models:
+    last_non_direct: "最終非直接"
+    last: "最終接觸"
+    first: "首次接觸"
+    linear: "線性"
+  modelDescriptions:
+    last_non_direct: "轉換全部歸於最後一個非直接造訪的來源；只有直接造訪時才歸於直接造訪。"
+    last: "轉換全部歸於最後一次工作階段的來源。"
+    first: "轉換全部歸於回溯期間內第一次工作階段的來源。"
+    linear: "轉換平均分給先前的每一次工作階段。"
+  trendTitle: "轉換趨勢"
+  trendBy: "趨勢指標"
+  cumulativeConversions: "累計轉換數"
+  sourcesTitle: "來源"
+  utmTitle: "UTM 參數"
+  visitorsTitle: "訪客"
+  compareTitle: "模型比較"
+  compareDescription: "同一批轉換在各模型下的歸屬。差異大的來源，往往主要負責帶來新訪客，或主要負責促成轉換。"
+  compareBy: "比較指標"
+  conversions: "轉換數"
+  share: "占比"
+  converted: "轉換訪客"
+  convertedDetail: "至少轉換一次的訪客"
+  conversionRateDetail: "{visitors} 位訪客中有 {converted} 位轉換"
+  netDetail: "已減去退款 {refunds}"
+  averageValue: "平均轉換價值"
+  averageTouches: "平均工作階段數"
+  averageTouchesDetail: "回溯期間內，截至轉換時的工作階段"
+  averageDelay: "平均轉換時長"
+  averageDelayDetail: "從首次工作階段到轉換"
+  unattributed: "無法歸因"
+  coverage: "歸因涵蓋率"
+  coverageDetail: "{count} 個轉換無法歸因"
+  filterNotice: "篩選條件選取的是轉換，先前的工作階段無論是否符合條件都會參與歸因。"
+  refundNotice: "退款計入原訂單的來源，並包含所選時間之後發生的退款，因此淨收入可能與收入頁不同。"
+  unconvertedNotice: "另有 {orders} 個訂單沒有可用匯率，未計入。"
+  noPurchases: "此時間範圍內沒有購買。也可以選擇目標、頁面或事件作為轉換。"
+  dimensions:
+    landing: "入口頁面"
+    platform: "廣告平台"
+    source: "UTM 來源"
+    medium: "UTM 媒介"
+    term: "UTM 關鍵字"
+    content: "UTM 內容"
+  platforms:
+    google: "Google Ads"
+    microsoft: "Microsoft Ads"
+    meta: "Meta Ads"
+    tiktok: "TikTok Ads"
+    linkedin: "LinkedIn Ads"
+    x: "X Ads"
+    baidu: "百度推廣"
+    yandex: "Yandex Direct"
+    none: "非廣告點擊"
 revenue:
   title: "收入"
   subtitle: "統計伺服器回報的已確認購買與退款。為分析口徑，並非會計帳目。"

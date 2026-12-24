@@ -11,6 +11,7 @@ import {
   type FilterValue,
   type ObservationPredicatePlan,
   planObservationFilter,
+  planOwnEvents,
   type QueryOperation,
   type QueryTime,
   scopedFilterMetadata,
@@ -672,6 +673,9 @@ export function compileMarkedObservationSource(
   dataset: ScopedDatasetSql,
   filter: FilterDocument,
   includeObservedAt: boolean,
+  /** Also `visit_id`, `is_visit`, and `is_own`: whether the row matches by
+   * itself, and not as an event with the values of its visit. */
+  includeVisit = false,
 ): { readonly cte: string; readonly bindings: readonly SqlBinding[] } {
   const visitSource = safeSqlIdentifier(
     dataset.visitRelation,
@@ -689,9 +693,9 @@ export function compileMarkedObservationSource(
     predicate: ObservationPredicatePlan,
     observedAt: "started_at" | "occurred_at",
   ) => {
-    let marker = "1";
-    if (predicate.kind === "none") marker = "0";
-    else if (predicate.kind === "expression") {
+    const mark = (predicate: ObservationPredicatePlan) => {
+      if (predicate.kind === "none") return "0";
+      if (predicate.kind === "all") return "1";
       const compiled = compileFilterDocument(
         { version: 1, root: predicate.expression },
         {
@@ -705,15 +709,20 @@ export function compileMarkedObservationSource(
       const condition = compiled.clause
         ? compiled.clause.slice("WHERE ".length)
         : "1";
-      marker = `CASE WHEN (${condition}) THEN 1 ELSE 0 END`;
       bindings.push(
         ...compiled.bindings.map((value): SqlBinding => ({ value })),
       );
-    }
+      return `CASE WHEN (${condition}) THEN 1 ELSE 0 END`;
+    };
+    const marker = mark(predicate);
+    const isVisit = observedAt === "started_at";
     const timestamp = includeObservedAt
       ? `${alias}.${observedAt} AS observed_at, `
       : "";
-    return `SELECT ${marker} AS is_goal, ${alias}.site_pk, ${timestamp}${alias}.session_id, ${alias}.visitor_id
+    const visit = includeVisit
+      ? `${isVisit ? 1 : 0} AS is_visit, ${isVisit ? 1 : mark(planOwnEvents(plan))} AS is_own, ${alias}.visit_id, `
+      : "";
+    return `SELECT ${marker} AS is_goal, ${alias}.site_pk, ${timestamp}${visit}${alias}.session_id, ${alias}.visitor_id
   FROM ${source} ${alias}`;
   };
   const visits = select(
