@@ -145,14 +145,14 @@ export const toolDetails = {
       subject: "Authorized site.",
       action: "validate, normalize, convert, combine or explain.",
       filter:
-        "Use the exact filter union: dsl with expression string, inline with expression AST, or saved with id.",
+        "Use the exact filter union: dsl with expression string (recommended), inline with expression AST, or saved with id. The tool list only names the AST; detail=schema returns it in full.",
       other: "Second filter only for combine.",
       operator: "and/or only for combine.",
       scope:
         "Optional auto, event, session, or visitor. Choose an explicit scope if validation returns scope_required.",
     },
     result:
-      "validate returns valid, validated, scope, executed=false; explain returns scope, expansion, requiresRawSource, operation=overview, executed=false. normalize/combine return expression AST, scope, optional fingerprint; convert additionally returns dsl. If scope_required is returned, choose from allowedScopes and retry explicitly; no data was queried. Preserve the selected scope when reusing the expression. For other operations use query mode=validate with the real parameters.",
+      "validate returns valid, validated, scope, executed=false; explain returns scope, expansion, requiresRawSource, operation=overview, executed=false. normalize, combine and convert return dsl for reuse as {type:dsl,expression:dsl}, the equivalent expression AST, scope and an optional fingerprint. If scope_required is returned, choose from allowedScopes and retry explicitly; no data was queried. Preserve the selected scope when reusing the expression. For other operations use query mode=validate with the real parameters.",
     limitations: [
       "Saved filters require analysis:read and actual resource visibility. For Explore-specific event.key/source fields use query(type=explore,mode=validate) instead of the overview-based process_filter.",
     ],

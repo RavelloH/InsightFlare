@@ -1393,8 +1393,7 @@ export function toolsFor(
           requestedScope,
           scope,
           fingerprint: fingerprints.get(document),
-          dsl:
-            input.action === "convert" ? formatFilterDsl(document) : undefined,
+          dsl: formatFilterDsl(document),
         };
       }
       case "query_scoped_explore":
