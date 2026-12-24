@@ -20,6 +20,7 @@ import {
 import { SitePerformanceBreakdownDimensionSchema } from "@/lib/edge/analytics/contract/performance-dimensions";
 import { aggregateFields } from "@/lib/edge/auth/principal";
 
+import { attributionOptions, attributionScopes } from "./attribution";
 import { MCP_BATCH_POLICY } from "./batch-policy";
 import { queryTypes, registry } from "./query-registry";
 
@@ -76,6 +77,10 @@ export function queryScopes(value: unknown) {
     ...(q?.filter?.type === "saved" ||
     q?.params?.referenceFilter?.type === "saved"
       ? ["analysis:read"]
+      : []),
+    ...(type.success &&
+    (type.data === "attribution" || type.data === "attribution_paths")
+      ? attributionScopes(q?.params)
       : []),
     ...(type.success && type.data === "event_field_values"
       ? ["analytics_detail:read"]
@@ -179,6 +184,7 @@ export const options = {
   timeseries: z.strictObject({
     interval: z.enum(["hour", "day", "week", "month"]).default("day"),
   }),
+  ...attributionOptions,
   channels: z.strictObject({ limit: pageLimit }),
   retention: z.strictObject({
     granularity: z.enum(["day", "week", "month"]).default("day"),

@@ -1,3 +1,4 @@
+import { ATTRIBUTION_DIMENSIONS } from "@/lib/attribution/report";
 import {
   type ExploreSource,
   isEntityTimeField,
@@ -58,6 +59,8 @@ function metricMetadata(id: string) {
     "rate",
   ].includes(id);
   const average = [
+    "averageSessions",
+    "averageDelayMs",
     "avgDurationMs",
     "viewsPerSession",
     "avgEventsPerSession",
@@ -74,6 +77,9 @@ function metricMetadata(id: string) {
     "converted",
     "totalProgressions",
     "convertedProgressions",
+    "convertedVisitors",
+    "conversions",
+    "attributed",
     "dropOffCount",
     "count",
     "activeNow",
@@ -82,7 +88,10 @@ function metricMetadata(id: string) {
   ].includes(id);
   const unit = ratio
     ? "ratio"
-    : id === "cls" || id === "viewsPerSession" || id === "avgEventsPerSession"
+    : id === "cls" ||
+        id === "averageSessions" ||
+        id === "viewsPerSession" ||
+        id === "avgEventsPerSession"
       ? "decimal"
       : performance || id.endsWith("Ms")
         ? "ms"
@@ -108,6 +117,11 @@ function metricMetadata(id: string) {
               "dropOffCount",
               "totalProgressions",
               "convertedProgressions",
+              "conversions",
+              "attributed",
+              "convertedVisitors",
+              "averageSessions",
+              "averageDelayMs",
             ].some((metric) => metric === id)
           ? "conversion"
           : "traffic";
@@ -329,6 +343,31 @@ export function analyticCatalog(
       "funnel",
       "data.analysis.summary",
     );
+    for (const query of ["attribution", "attribution_paths"] as const)
+      result(
+        ["conversions", "attributed"],
+        query,
+        "data.groups[]",
+        "Conversions as params.counting counts them. Attributed ones have a known session.",
+      );
+    result(
+      ["conversions"],
+      "attribution",
+      "data.groups[].items[].credits",
+      "What a model credits to the value. The linear model gives fractions.",
+    );
+    result(
+      [
+        "convertedVisitors",
+        "conversionRate",
+        "averageSessions",
+        "averageDelayMs",
+      ],
+      "attribution",
+      "data.groups[]",
+    );
+    result(["visitors"], "attribution", "data.visitors");
+    result(["averageDelayMs"], "attribution_paths", "data.groups[].paths[]");
     result(["visitors", "rate"], "retention", "data.cohorts[].periods[]");
   } else {
     for (const query of [
@@ -344,6 +383,8 @@ export function analyticCatalog(
           : "params.dimension",
       );
     input(fields, "filter_values", "params.field");
+    for (const query of ["attribution", "attribution_paths"] as const)
+      input(ATTRIBUTION_DIMENSIONS, query, "params.dimension");
     input(
       SitePerformanceBreakdownDimensionSchema.options,
       "performance_breakdown",

@@ -333,6 +333,68 @@ export const queryDetails = {
       "largestDropOffStepIndex identifies the largest absolute dropOffCount. The largest proportional loss can be another step; compare dropOffRate separately.",
     ],
   },
+  attribution: {
+    parameters: {
+      conversion:
+        'One of {kind:"purchase",includeRenewals?}, {kind:"event",eventKey}, {kind:"page",path}, {kind:"goal",goalId} or {kind:"filter",expression}. The expression is filter DSL for single visits or events, such as event.name eq "signup" AND event.payload("/plan") eq "pro", and is not saved. A goal requires analysis:read; event.payload may require more permissions.',
+      dimension:
+        "A property of the first visit of each session: channel, referrer (host), platform (ad platform), landing (path), source/medium/campaign/term/content (UTM values), country or device; default channel.",
+      counting:
+        "visitor (once per visitor, default), session (once per session) or every (each occurrence). Purchases always count one by one.",
+      lookbackDays: "7, 30 or 90 days before each conversion; default 30.",
+      models:
+        "Any of last_non_direct (default), last, first and linear. The first one orders the items.",
+      limit:
+        "Largest values to keep, 1–100, default 20; for purchases by conversions, gross and net each. The rest is in other.",
+    },
+    resultFields: {
+      "data.visitors":
+        "All visitors under the filter in the range; null if the filter selects single events.",
+      "data.groups[]":
+        "One per currency for purchases, otherwise a single one; empty without conversions. Has conversions, convertedVisitors, conversionRate, attributed, averageSessions and averageDelayMs (first session to conversion).",
+      "data.groups[].items[]":
+        "value and credits per model, for values that a chosen model credits. An empty value means that the session has none, for example no referrer.",
+      "data.groups[].other": "Number and credits of the values beyond limit.",
+      "data.groups[].unattributed":
+        "Credits without a known session. Direct visits are attributed.",
+      "data.reporting":
+        "For purchases: whether and into which currency orders were converted.",
+    },
+    interpretation: [
+      "The filter and time range select conversions. The sessions before them count even if they do not match or began earlier.",
+      "conversionRate is convertedVisitors / visitors of the whole site. For the rate among visitors of a page or event, filter by it with scope=visitor; use a funnel if the order matters. Do not divide credits by the visitors of a channel, which are a different group.",
+      "channel and referrer can differ: a visit with utm_source=chatgpt.com and no referrer has the channel ai_assistant and an empty referrer.",
+      "Amounts are text in minor units of the currency. Refunds count for their order, whenever they happened.",
+    ],
+  },
+  attribution_paths: {
+    parameters: {
+      conversion:
+        'One of {kind:"purchase",includeRenewals?}, {kind:"event",eventKey}, {kind:"page",path}, {kind:"goal",goalId} or {kind:"filter",expression}. The expression is filter DSL for single visits or events, such as event.name eq "signup" AND event.payload("/plan") eq "pro", and is not saved. A goal requires analysis:read; event.payload may require more permissions.',
+      dimension:
+        "A property of the first visit of each session: channel, referrer (host), platform (ad platform), landing (path), source/medium/campaign/term/content (UTM values), country or device; default channel.",
+      counting:
+        "visitor (once per visitor, default), session (once per session) or every (each occurrence). Purchases always count one by one.",
+      lookbackDays: "7, 30 or 90 days before each conversion; default 30.",
+      limit:
+        "Largest paths to keep, 1–100, default 20; for purchases by conversions, gross and net each. The rest is in other.",
+    },
+    resultFields: {
+      "data.groups[].paths[]":
+        "steps are the values of the last four sessions, oldest first, the converting one last; earlier marks more sessions before them. Empty steps mean that no session is known.",
+      "data.groups[].other": "Number and totals of the paths beyond limit.",
+      "data.groups[].sessions[]":
+        "Conversions by the number of sessions. to is exclusive; null means no upper bound.",
+      "data.groups[].delays[]":
+        "Conversions by the time from the first session, in milliseconds.",
+      "data.reporting":
+        "For purchases: whether and into which currency orders were converted.",
+    },
+    interpretation: [
+      "A step is a whole session, not a page. Being on a path does not prove influence.",
+      "A few slow conversions can raise averageDelayMs far above the typical value; read delays[] as well.",
+    ],
+  },
   channels: {
     parameters: {
       limit: "Maximum rows, 1–100; default 20.",
