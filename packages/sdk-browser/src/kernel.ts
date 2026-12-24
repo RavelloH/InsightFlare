@@ -189,6 +189,21 @@ export const body = (records: CaptureRecord[]) =>
 export async function post(records: CaptureRecord[]) {
   const epoch = S.epoch_;
   const keepalive = !!S.hiding_;
+  const request = {
+    // Never send the page's cookies or HTTP credentials, even same-origin.
+    credentials: "omit",
+    // Read before filtering: a filtered batch keeps its stricter policy.
+    ...(IF_OBSERVATION
+      ? {
+          referrerPolicy:
+            IF_URL_PARAMETER_POLICY ||
+            (IF_PAGE_URL_HOOK &&
+              records.some((record) => S.pageUrlHook_!.rewritten_.has(record)))
+              ? ("no-referrer" as const)
+              : S.observation_?.referrer_(records),
+        }
+      : {}),
+  } as const;
   // Reading browser-owned signals could itself change live consent.
   const canSend = IF_OBSERVATION
     ? () =>
@@ -200,21 +215,7 @@ export async function post(records: CaptureRecord[]) {
     // Timers (Queue) reach here without capture: reread live consent.
     if (!canSend()) return false;
     const response = await fetch(endpoint, {
-      // Never send the page's cookies or HTTP credentials, even same-origin.
-      credentials: "omit",
-      // Keep the stricter policy for filtered sends of this batch.
-      ...(IF_OBSERVATION
-        ? {
-            referrerPolicy:
-              IF_URL_PARAMETER_POLICY ||
-              (IF_PAGE_URL_HOOK &&
-                records.some((record) =>
-                  S.pageUrlHook_!.rewritten_.has(record),
-                ))
-                ? ("no-referrer" as const)
-                : S.observation_?.referrer_(records),
-          }
-        : {}),
+      ...request,
       method: "POST",
       body: body(records),
       keepalive,

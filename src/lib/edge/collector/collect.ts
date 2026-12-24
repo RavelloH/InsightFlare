@@ -465,7 +465,7 @@ async function readCollectionPolicy(
   };
 }
 
-/** Batch policies are lazy, bound to the verified site and never shared
+/** Batch policies are lazy, bound to one site and never shared
  * across requests. Block decisions still use each record's own context. */
 export function collectRequestPolicy(
   env: Env,
@@ -1069,8 +1069,8 @@ export type PreparedCollectForward =
     };
 /**
  * Private collection stage shared by /collect and /submit: site settings,
- * blocking rules, bot protection and visitor-identity policy. The caller has
- * already authenticated the request and owns delivery to the Ingest DO.
+ * blocking rules, bot protection and visitor-identity policy. The caller owns
+ * delivery to the Ingest DO.
  */
 export async function prepareCollectForward(
   requestWithCf: Request,
