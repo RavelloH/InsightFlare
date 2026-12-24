@@ -18,7 +18,10 @@ import type {
 } from "@/lib/attribution/report";
 import { fetchAttributionReport } from "@/lib/dashboard/client/data/attribution";
 import { fetchGoals } from "@/lib/dashboard/client/data/goals";
-import { fetchEventTypesTab } from "@/lib/dashboard/client/data/tabs";
+import {
+  fetchEventTypesTab,
+  fetchOverviewPageCardTab,
+} from "@/lib/dashboard/client/data/tabs";
 import { getMessages } from "@/lib/i18n/messages";
 
 vi.mock("@/lib/dashboard/client/data/attribution", () => ({
@@ -28,6 +31,7 @@ vi.mock("@/lib/dashboard/client/data/goals", () => ({ fetchGoals: vi.fn() }));
 vi.mock("@/lib/dashboard/client/data/tabs", async (original) => ({
   ...(await original<object>()),
   fetchEventTypesTab: vi.fn(),
+  fetchOverviewPageCardTab: vi.fn(),
 }));
 
 const messages = getMessages("en");
@@ -178,6 +182,10 @@ describe("AttributionClientPage", () => {
       ],
       pagination: { hasMore: false, nextCursor: null },
     } as unknown as Awaited<ReturnType<typeof fetchEventTypesTab>>);
+    vi.mocked(fetchOverviewPageCardTab).mockResolvedValue({
+      items: [{ label: "/pricing" }],
+      pagination: { hasMore: false, nextCursor: null },
+    } as unknown as Awaited<ReturnType<typeof fetchOverviewPageCardTab>>);
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -276,7 +284,18 @@ describe("AttributionClientPage", () => {
     expect(container.textContent).not.toContain(labels.withoutRenewals);
   });
 
-  it("offers goals and events, and keeps the choice in the address", async () => {
+  it("names a page by its path", async () => {
+    visit("conversion=page:/thanks");
+    vi.mocked(fetchAttributionReport).mockResolvedValue({
+      reporting: null,
+      groups: [group({ currency: null, exponent: null })],
+    });
+    await render();
+    await shows("/thanks");
+    expect(requests()[0]).toMatchObject({ conversion: "page:/thanks" });
+  });
+
+  it("offers goals, pages and events, and keeps the choice in the address", async () => {
     await render();
     await shows(labels.purchases);
     expect(fetchEventTypesTab).not.toHaveBeenCalled();
@@ -295,6 +314,7 @@ describe("AttributionClientPage", () => {
       await act(async () => {});
       expect(option("download")).toBeDefined();
     });
+    expect(option("/pricing")).toBeDefined();
     expect(option("@purchase (business)")).toBeUndefined();
     expect(container.textContent).toContain(messages.revenue.gross);
     vi.mocked(fetchAttributionReport).mockResolvedValue({

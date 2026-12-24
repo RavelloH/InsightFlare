@@ -11,6 +11,7 @@ import {
   DEFAULT_ATTRIBUTION_LOOKBACK,
   parseAttributionConversion,
 } from "@/lib/attribution/report";
+import { findSiteProfile } from "@/lib/demo/data/site-profiles";
 import { fnv1a } from "@/lib/demo/generators/utils";
 import { demoBadRequest, demoNotFound } from "@/lib/demo/realtime/envelope";
 import { demoEventLinked } from "@/lib/demo/realtime/events-facts";
@@ -23,6 +24,7 @@ import {
   demoVisitValue,
 } from "@/lib/demo/realtime/revenue";
 import type { DemoVisitFact } from "@/lib/demo/realtime/types";
+import { buildDemoUtmLabelPool } from "@/lib/demo/realtime/utm-dimensions";
 import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
 import type { RevenueReporting } from "@/lib/revenue/report";
 
@@ -78,7 +80,8 @@ function demoOrders(siteId: string, params: Params): DemoConversions | null {
   };
 }
 
-/** The first time that each visitor triggers the event or reaches the goal. */
+/** The first time that each visitor views the page, triggers the event or
+ * reaches the goal. */
 function demoVisitors(
   siteId: string,
   params: Params,
@@ -96,10 +99,12 @@ function demoVisitors(
                 conversion.eventKey,
           )
           .map(({ visit, occurredAt }) => ({ visit, occurredAt }))
-      : // Demo goals are not in the demo events, so some visitors reach them.
-        source.filteredVisits
-          .filter(
-            ({ visitId }) => fnv1a(`${conversion.goalId}:${visitId}`) % 8 === 0,
+      : source.filteredVisits
+          .filter(({ visitId, pathname }) =>
+            conversion.kind === "page"
+              ? pathname === conversion.path
+              : // Demo goals are not in the demo events; some visits reach them.
+                fnv1a(`${conversion.goalId}:${visitId}`) % 8 === 0,
           )
           .map((visit) => ({ visit, occurredAt: visit.startedAt }));
   const first = new Map<string, DemoConversion>();
@@ -144,12 +149,40 @@ function demoEntries(
   return byVisitor;
 }
 
+/** Reads a dimension of a touch. Demo visits have no UTM term and content, so
+ * tagged ones get them from the values of the campaign page. */
+function demoTouchReader(siteId: string, dimension: AttributionDimension) {
+  const pool =
+    dimension === "term" || dimension === "content"
+      ? buildDemoUtmLabelPool(findSiteProfile(siteId), dimension)
+      : [];
+  return (visit: DemoVisitFact): string => {
+    switch (dimension) {
+      case "channel":
+      case "referrer":
+      case "campaign":
+        return demoVisitValue(visit, dimension);
+      case "landing":
+        return visit.pathname;
+      case "source":
+        return visit.utmSource ?? "";
+      case "medium":
+        return visit.utmMedium ?? "";
+      case "term":
+      case "content":
+        return visit.utmCampaign
+          ? pool[fnv1a(`${dimension}:${visit.sessionId}`) % pool.length]!
+          : "";
+    }
+  };
+}
+
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 type Credit = Mutable<AttributionValueCredits["models"][AttributionModel]>;
 
 function attribute(
   { conversions, visits }: DemoConversions,
-  dimension: AttributionDimension,
+  readValue: (visit: DemoVisitFact) => string,
   lookbackMs: number,
 ) {
   const totals = new Map<string | null, Mutable<AttributionTotals>>();
@@ -216,7 +249,7 @@ function attribute(
       first: 0,
     };
     touches.forEach((touch, index) => {
-      const value = touch && demoVisitValue(touch, dimension);
+      const value = touch && readValue(touch);
       const key = JSON.stringify([currency, value]);
       const row = credits.get(key) ?? {
         currency,
@@ -273,7 +306,11 @@ export function generateDemoAttributionReport(siteId: string, params: Params) {
       ? demoOrders(siteId, params)
       : demoVisitors(siteId, params, conversion);
   if (!source) return demoBadRequest("Invalid time window");
-  const { totals, credits } = attribute(source, dimension, lookback * DAY_MS);
+  const { totals, credits } = attribute(
+    source,
+    demoTouchReader(siteId, dimension),
+    lookback * DAY_MS,
+  );
   return {
     ok: true,
     data: buildAttributionReport(

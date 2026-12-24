@@ -13,7 +13,7 @@ import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { FilterDocument } from "@/lib/filter-contract";
 
 export interface AttributionRequest {
-  /** `purchase`, `event:<event key>` or `goal:<id>`. */
+  /** `purchase`, `event:<event key>`, `page:<path>` or `goal:<id>`. */
   readonly conversion: string;
   readonly dimension: AttributionDimension;
   readonly lookback: AttributionLookback;

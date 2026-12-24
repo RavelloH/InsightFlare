@@ -116,7 +116,10 @@ function CreditTable<Key extends string>({
     ATTRIBUTION_DIMENSIONS[0],
   );
   const tabs = useMemo(() => {
-    const names = revenueDimensionLabels(messages);
+    const names = {
+      ...labels.dimensions,
+      ...revenueDimensionLabels(messages),
+    };
     const tab = (value: AttributionDimension) => ({
       value,
       label: names[value],
@@ -124,8 +127,18 @@ function CreditTable<Key extends string>({
     });
     const [first, ...rest] = ATTRIBUTION_DIMENSIONS;
     return [tab(first), ...rest.map(tab)] as const;
-  }, [messages]);
-  const presentValue = useRevenueValuePresentation(dimension, locale, messages);
+  }, [labels, messages]);
+  const shared =
+    dimension === "channel" ||
+    dimension === "referrer" ||
+    dimension === "campaign"
+      ? dimension
+      : null;
+  const presentValue = useRevenueValuePresentation(
+    shared ?? "campaign",
+    locale,
+    messages,
+  );
   const present = useCallback(
     (row: CreditRow) =>
       row.otherValues !== undefined
@@ -136,8 +149,10 @@ function CreditTable<Key extends string>({
           )
         : row.value === null
           ? plainPresentation(labels.unattributed)
-          : presentValue(row.value),
-    [labels, locale, messages, presentValue],
+          : shared
+            ? presentValue(row.value)
+            : plainPresentation(row.value || messages.campaigns.notSet),
+    [labels, locale, messages, presentValue, shared],
   );
   const loader = useCallback<
     TabbedDataTableLoader<AttributionDimension, CreditRow, Key>

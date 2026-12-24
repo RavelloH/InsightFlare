@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ATTRIBUTION_DIMENSIONS,
   ATTRIBUTION_MODELS,
   type AttributionReport,
 } from "@/lib/attribution/report";
@@ -64,12 +65,25 @@ describe("demo attribution", () => {
     for (const conversion of [
       "goal:demo-goal-signup",
       "event:custom:purchase",
+      "page:/",
     ]) {
       const { groups, reporting } = read({ conversion, dimension: "referrer" });
       expect(reporting).toBeNull();
       expect(groups).toHaveLength(1);
       expect(groups[0]).toMatchObject({ currency: null, grossMinor: "0" });
       expect(groups[0]!.conversions).toBe(groups[0]!.visitors);
+    }
+  });
+
+  it("has values for every dimension", () => {
+    for (const dimension of ATTRIBUTION_DIMENSIONS) {
+      const { groups } = read({
+        conversion: "goal:demo-goal-signup",
+        dimension,
+      });
+      expect(
+        groups[0]!.items.filter((row) => row.value).length,
+      ).toBeGreaterThan(1);
     }
   });
 

@@ -80,7 +80,7 @@ function buildDemoUtmSourceEntries(
     { label: "podcast", weight: 0.03 },
   ];
 }
-function buildDemoUtmLabelPool(
+export function buildDemoUtmLabelPool(
   profile: DemoSiteProfile,
   tab: "medium" | "campaign" | "term" | "content",
 ): string[] {

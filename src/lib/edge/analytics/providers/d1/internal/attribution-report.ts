@@ -134,6 +134,22 @@ function eventConversions(
   };
 }
 
+function pageConversions(
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  path: string,
+): ConversionSource {
+  const dataset = baseGoalDataset(siteId, window, filters);
+  return {
+    cte: `WITH ${dataset.ctes.trim()},${visitorConversions(
+      `SELECT site_pk, visit_id, visitor_id, session_id, started_at AS observed_at
+      FROM ${dataset.visitRelation} WHERE pathname = ?`,
+    )}`,
+    bindings: [...dataset.bindings.map(({ value }) => value), path],
+  };
+}
+
 function goalConversions(
   siteId: string,
   window: QueryWindow,
@@ -155,7 +171,12 @@ ${goal.cte},${visitorConversions(
 const DIMENSION_SQL: Readonly<Record<AttributionDimension, string>> = {
   channel: buildTrafficChannelSqlExpression("e."),
   referrer: "TRIM(COALESCE(e.referrer_host, ''))",
+  landing: "e.pathname",
   campaign: "TRIM(COALESCE(e.utm_campaign, ''))",
+  source: "TRIM(COALESCE(e.utm_source, ''))",
+  medium: "TRIM(COALESCE(e.utm_medium, ''))",
+  term: "TRIM(COALESCE(e.utm_term, ''))",
+  content: "TRIM(COALESCE(e.utm_content, ''))",
 };
 
 const CONVERSION_COLUMNS = [
@@ -245,6 +266,7 @@ export type AttributionSource =
       readonly reporting: RevenueReporting;
     }
   | { readonly kind: "event"; readonly target: EventTargetInput }
+  | { readonly kind: "page"; readonly path: string }
   | { readonly kind: "goal"; readonly filter: FilterDocument };
 
 export async function queryAttributionReportFromD1(
@@ -270,7 +292,9 @@ export async function queryAttributionReportFromD1(
         )
       : source.kind === "event"
         ? eventConversions(siteId, window, filters, source.target)
-        : goalConversions(siteId, window, filters, source.filter);
+        : source.kind === "page"
+          ? pageConversions(siteId, window, filters, source.path)
+          : goalConversions(siteId, window, filters, source.filter);
   const lookback = options.lookbackDays * DAY_MS;
   // Every conversion has one first position, with or without a touch.
   const rows = await queryD1All<Record<string, string | number | null>>(

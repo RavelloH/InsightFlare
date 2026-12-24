@@ -7,7 +7,10 @@ import {
 } from "@/components/dashboard/common/searchable-picker";
 import { parseAttributionConversion } from "@/lib/attribution/report";
 import { fetchGoals } from "@/lib/dashboard/client/data/goals";
-import { fetchEventTypesTab } from "@/lib/dashboard/client/data/tabs";
+import {
+  fetchEventTypesTab,
+  fetchOverviewPageCardTab,
+} from "@/lib/dashboard/client/data/tabs";
 import { eventDisplayLabel } from "@/lib/dashboard/event-display";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
@@ -16,7 +19,7 @@ import type { AppMessages } from "@/lib/i18n/messages";
 /** Purchases are a choice of their own, and refunds are no conversion. */
 const ORDER_EVENTS = new Set(["system:@purchase", "system:@refund"]);
 
-/** Choose what counts as a conversion: orders, a goal or an event. */
+/** Choose what counts as a conversion: orders, a goal, a page or an event. */
 export function ConversionPicker({
   messages,
   siteId,
@@ -33,7 +36,7 @@ export function ConversionPicker({
   readonly onChange: (value: string) => void;
 }) {
   const labels = messages.attribution;
-  // Null until the picker is opened, which is when events are read.
+  // Null until the picker is opened, which is when pages and events are read.
   const [search, setSearch] = useState<string | null>(null);
   const [term, setTerm] = useState<string | null>(null);
   useEffect(() => {
@@ -45,22 +48,28 @@ export function ConversionPicker({
     queryKey: ["dashboard", "attribution-goals", siteId],
     queryFn: ({ signal }) => fetchGoals(siteId, { limit: 100, signal }),
   });
-  const events = useQuery({
+  const lists = useQuery({
     queryKey: [
       "dashboard",
-      "attribution-events",
+      "attribution-conversions",
       siteId,
       window.from,
       window.to,
       window.timeZone,
       term,
     ],
-    queryFn: ({ signal }) =>
-      fetchEventTypesTab(siteId, window, undefined, {
+    queryFn: async ({ signal }) => {
+      const options = {
         limit: 100,
         ...(term ? { search: term } : {}),
         signal,
-      }),
+      };
+      const [pages, events] = await Promise.all([
+        fetchOverviewPageCardTab(siteId, window, "path", undefined, options),
+        fetchEventTypesTab(siteId, window, undefined, options),
+      ]);
+      return { pages: pages.items, events: events.items };
+    },
     placeholderData: (data, last) =>
       last?.queryKey[2] === siteId ? data : undefined,
     enabled: enabled && term !== null,
@@ -83,7 +92,7 @@ export function ConversionPicker({
       {
         key: "events",
         label: labels.events,
-        items: (events.data?.items ?? []).flatMap(
+        items: (lists.data?.events ?? []).flatMap(
           (row): SearchablePickerItem[] =>
             row.eventKey && !ORDER_EVENTS.has(row.eventKey)
               ? [
@@ -95,19 +104,29 @@ export function ConversionPicker({
               : [],
         ),
       },
+      // Last, because there are usually the most of them.
+      {
+        key: "pages",
+        label: labels.pages,
+        items: (lists.data?.pages ?? []).flatMap(({ label }) =>
+          label.startsWith("/") ? [{ value: `page:${label}`, label }] : [],
+        ),
+      },
     ],
-    [events.data, goals.data, labels],
+    [lists.data, goals.data, labels],
   );
 
-  // A chosen event may not occur in this period, so it names itself.
+  // Pages and events may not occur in this period, so they name themselves.
   const conversion = parseAttributionConversion(value);
   const event =
     conversion?.kind === "event" ? parseEventKey(conversion.eventKey) : null;
   const display = event
     ? eventDisplayLabel(event.name, event.system ? "system" : "custom")
-    : (groups
-        .flatMap((group) => group.items)
-        .find((item) => item.value === value)?.label ?? labels.goalFallback);
+    : conversion?.kind === "page"
+      ? conversion.path
+      : (groups
+          .flatMap((group) => group.items)
+          .find((item) => item.value === value)?.label ?? labels.goalFallback);
 
   return (
     <SearchablePicker

@@ -31,6 +31,7 @@ async function readSource(
     if (!target) throw new Error("resource-not-found");
     return { kind: "event", target };
   }
+  if (conversion.kind === "page") return conversion;
   const goal = await queryGoalDefinition(
     options.env,
     options.siteId,

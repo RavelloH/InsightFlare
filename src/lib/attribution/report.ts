@@ -20,7 +20,12 @@ export type AttributionModel = (typeof ATTRIBUTION_MODELS)[number];
 export const ATTRIBUTION_DIMENSIONS = [
   "channel",
   "referrer",
+  "landing",
   "campaign",
+  "source",
+  "medium",
+  "term",
+  "content",
 ] as const;
 export type AttributionDimension = (typeof ATTRIBUTION_DIMENSIONS)[number];
 
@@ -29,15 +34,16 @@ export type AttributionLookback = (typeof ATTRIBUTION_LOOKBACKS)[number];
 export const DEFAULT_ATTRIBUTION_LOOKBACK: AttributionLookback = 30;
 
 /**
- * What counts as a conversion: each order, or each visitor who triggers an
- * event or reaches a goal, at the first time in the window.
+ * What counts as a conversion: each order, or each visitor who views a page,
+ * triggers an event or reaches a goal, at the first time in the window.
  */
 export type AttributionConversion =
   | { readonly kind: "purchase" }
   | { readonly kind: "event"; readonly eventKey: string }
+  | { readonly kind: "page"; readonly path: string }
   | { readonly kind: "goal"; readonly goalId: string };
 
-/** `purchase`, `event:<event key>` or `goal:<id>`; null if it is neither. */
+/** `purchase`, `event:<event key>`, `page:<path>` or `goal:<id>`, else null. */
 export function parseAttributionConversion(
   value: string,
 ): AttributionConversion | null {
@@ -47,6 +53,8 @@ export function parseAttributionConversion(
   if (split < 0 || !rest) return null;
   const kind = value.slice(0, split);
   if (kind === "goal") return { kind, goalId: rest };
+  if (kind === "page")
+    return rest.startsWith("/") ? { kind, path: rest } : null;
   return kind === "event" && /^(?:custom|system):./su.test(rest)
     ? { kind, eventKey: rest }
     : null;

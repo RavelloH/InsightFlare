@@ -33,21 +33,29 @@ function visit(
   visitor: string,
   session: string,
   startedAt: number,
-  source: { host?: string; medium?: string; campaign?: string } = {},
+  source: {
+    host?: string;
+    medium?: string;
+    campaign?: string;
+    path?: string;
+    content?: string;
+  } = {},
 ) {
   db.prepare(
     `INSERT INTO visits(visit_id, site_id, site_pk, visitor_id, session_id, status, started_at,
-      last_activity_at, pathname, hostname, referrer_host, utm_medium, utm_campaign)
-     VALUES (?, 'site-1', 1, ?, ?, 'finalized', ?, ?, '/', 'shop.test', ?, ?, ?)`,
+      last_activity_at, pathname, hostname, referrer_host, utm_medium, utm_campaign, utm_content)
+     VALUES (?, 'site-1', 1, ?, ?, 'finalized', ?, ?, ?, 'shop.test', ?, ?, ?, ?)`,
   ).run(
     id,
     visitor,
     session,
     startedAt,
     startedAt + 1000,
+    source.path ?? "/",
     source.host ?? "",
     source.medium ?? "",
     source.campaign ?? "",
+    source.content ?? "",
   );
 }
 
@@ -230,6 +238,54 @@ describe("attribution report", () => {
     });
   });
 
+  it("reads the landing page and every UTM value of a touch", async () => {
+    visit("a", "v", "s", FROM + 1, {
+      path: "/blog",
+      medium: "email",
+      campaign: "august",
+      content: "banner",
+    });
+    visit("b", "v", "s", FROM + 2, { path: "/pricing" });
+    purchase("1", FROM + 3, 100, { visitId: "b" });
+    for (const [dimension, value] of [
+      ["landing", "/blog"],
+      ["source", ""],
+      ["medium", "email"],
+      ["term", ""],
+      ["content", "banner"],
+    ] as const)
+      expect(credits(await read({ dimension }), "last")).toEqual({
+        [value]: [1, 100, 0],
+      });
+  });
+
+  it("counts visitors of a page, from the first view in the window", async () => {
+    journey();
+    visit("p1", "v", "s-direct", FROM + 3 * HOUR, { path: "/thanks" });
+    visit("p2", "v", "s-late", FROM + DAY, {
+      path: "/thanks",
+      host: "github.com",
+    });
+    visit("p3", "w", "s-w", FROM + HOUR, {
+      path: "/thanks",
+      host: "github.com",
+    });
+    visit("p4", "x", "s-x", FROM - HOUR, { path: "/thanks" });
+    const conversion = "page:/thanks";
+    const report = await read({ conversion });
+    expect(credits(report, "last_non_direct")).toEqual({
+      email: [1, 0, 0],
+      referral: [1, 0, 0],
+    });
+    expect(report.groups[0]).toMatchObject({ currency: null, conversions: 2 });
+    const filtered = await read(
+      { conversion },
+      'referrer.domain eq "github.com"',
+    );
+    expect(filtered.groups[0]!.conversions).toBe(2);
+    expect((await read({ conversion: "page:/thank" })).groups).toEqual([]);
+  });
+
   it("looks back from the visit that ordered", async () => {
     visit("old", "v", "s-old", FROM - 8 * DAY, { host: "www.google.com" });
     visit("x1", "v", "s-order", FROM - DAY / 2);
@@ -372,6 +428,7 @@ describe("attribution report", () => {
     const invalid: Record<string, string>[] = [
       { conversion: "event:signup" },
       { conversion: "goal:" },
+      { conversion: "page:thanks" },
       { dimension: "country" },
       { lookback: "14" },
       { currency: "dollar" },
