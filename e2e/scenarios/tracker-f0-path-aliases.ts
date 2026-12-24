@@ -422,19 +422,9 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
       const collectLegacy = (path: string) =>
         page.evaluate(
           async ({ siteId, hostname, path }) => {
-            const refresh = await fetch(
-              "/script.js?siteId=" +
-                encodeURIComponent(siteId) +
-                "&if_refresh=1",
-            );
-            const collectToken = refresh.headers.get(
-              "x-insightflare-collect-token",
-            );
-            if (!collectToken) throw Error("missing collector token");
             const visitId = crypto.randomUUID(),
               eventId = crypto.randomUUID();
             const common = {
-              collectToken,
               siteId,
               visitId,
               timestamp: Date.now(),

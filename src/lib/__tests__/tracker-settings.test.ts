@@ -38,7 +38,6 @@ describe("tracker feature settings", () => {
     const enabled = { ...base, ...outbound(...approved) };
     const common = {
       siteId: "s",
-      collectToken: "fixture",
       sessionWindowMs: 1000,
       euMode: false,
       settings,
@@ -98,7 +97,6 @@ describe("tracker feature settings", () => {
     const plan = (features: typeof defaults, pathless404: boolean) =>
       planTrackerBuild({
         siteId: "one",
-        collectToken: "synthetic",
         settings,
         features,
         euMode: false,
@@ -149,7 +147,6 @@ describe("tracker feature settings", () => {
     const common = {
       settings,
       siteId: "s",
-      collectToken: "fixture",
       sessionWindowMs: 1000,
       euMode: false,
     };
@@ -220,7 +217,6 @@ describe("tracker feature settings", () => {
       settings,
       features: { ...base, siteSearch },
       siteId: "x",
-      collectToken: "fixture",
       sessionWindowMs: 1000,
       euMode: false,
     };
@@ -296,7 +292,6 @@ describe("tracker feature settings", () => {
     const build = (pathless404: boolean) =>
       planTrackerBuild({
         siteId: "one",
-        collectToken: "safe",
         euMode: false,
         sessionWindowMs: 1000,
         settings,
@@ -364,7 +359,6 @@ describe("tracker feature settings", () => {
     expect(acceptsPlugins({ webMcp: cfg })).toBe(true);
     const input = {
       siteId: "one",
-      collectToken: "t",
       settings,
       features: { ...base, webMcp: cfg },
       euMode: false,
@@ -396,7 +390,6 @@ describe("tracker feature settings", () => {
     }
     const input = {
       siteId: "one",
-      collectToken: "t",
       settings,
       features: { ...base, htmlMedia },
       euMode: false,
@@ -431,7 +424,6 @@ describe("tracker feature settings", () => {
       expect(acceptsPlugins({ fileDownloads: bad })).toBe(false);
     const input = {
       siteId: "test",
-      collectToken: "t",
       settings,
       features: { ...features, fileDownloads },
       euMode: false,
@@ -484,7 +476,6 @@ describe("tracker feature settings", () => {
     });
     const planInput = {
       siteId: "one",
-      collectToken: "t",
       settings,
       euMode: false,
       sessionWindowMs: 1_000,
@@ -531,7 +522,6 @@ describe("tracker feature settings", () => {
     const plan = (pathless404: boolean) =>
       planTrackerBuild({
         siteId: "one",
-        collectToken: "t",
         settings: DEFAULT_SITE_SCRIPT_SETTINGS,
         euMode: false,
         sessionWindowMs: 1_000,
@@ -556,7 +546,6 @@ describe("tracker feature settings", () => {
   it("plans the delivered feature list and runtime config", () => {
     const plan = planTrackerBuild({
       siteId: "s",
-      collectToken: "t",
       settings,
       features: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, debug: true },
       euMode: false,
@@ -575,7 +564,6 @@ describe("tracker feature settings", () => {
     ]);
     expect(plan.config).toEqual({
       site: "s",
-      token: "t",
       query: true,
       hash: false,
       window: 1000,
@@ -584,7 +572,6 @@ describe("tracker feature settings", () => {
     });
     const eu = planTrackerBuild({
       siteId: "s",
-      collectToken: "t",
       settings,
       features: {
         ...DEFAULT_TRACKER_FEATURE_SETTINGS,

@@ -912,7 +912,6 @@ export function TrackerPlugins({
   // Plan the script the way the Worker does, so the sizes are the real ones.
   const plan = planTrackerBuild({
     siteId: "",
-    collectToken: "",
     settings: {
       trackQueryParams: true,
       trackHash: true,

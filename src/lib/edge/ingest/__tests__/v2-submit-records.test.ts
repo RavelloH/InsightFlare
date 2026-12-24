@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createDatabaseRuntime } from "@/lib/db";
-import { issueCollectToken } from "@/lib/edge/auth/collect-token";
 import { handleSubmitRequest } from "@/lib/edge/collector/submit";
 import { HOUR_MS } from "@/lib/edge/events/aggregation/pipeline";
 import { runEventAggregation } from "@/lib/edge/events/aggregation/task";
@@ -195,11 +194,6 @@ describe("submit records in the LogDO engine", () => {
           },
         } as unknown as Env;
         const ip = "203.0.113.5";
-        const collectToken = await issueCollectToken({
-          env,
-          siteId: "site",
-          ip,
-        });
         const send = (records: Record<string, unknown>[]) =>
           submitAndSettle(
             new Request("https://collector.example/submit", {
@@ -211,7 +205,6 @@ describe("submit records in the LogDO engine", () => {
               body: JSON.stringify({
                 version: 1,
                 siteId: "site",
-                collectToken,
                 records,
               }),
             }),
@@ -375,7 +368,6 @@ describe("submit records in the LogDO engine", () => {
           },
         } as unknown as Env;
         const ip = "203.0.113.5";
-        const token = await issueCollectToken({ env, siteId: "site", ip });
         const send = async (records: Record<string, unknown>[]) => {
           const request = new Request("https://collector.example/submit", {
             method: "POST",
@@ -383,7 +375,6 @@ describe("submit records in the LogDO engine", () => {
             body: JSON.stringify({
               version: 1,
               siteId: "site",
-              collectToken: token,
               records,
             }),
           });
@@ -553,11 +544,6 @@ describe("submit records in the LogDO engine", () => {
           },
         } as unknown as Env;
         const ip = "203.0.113.5";
-        const collectToken = await issueCollectToken({
-          env,
-          siteId: "site",
-          ip,
-        });
         const send = async (records: Record<string, unknown>[]) => {
           forwarded.length = 0;
           const request = new Request("https://collector.example/submit", {
@@ -566,7 +552,6 @@ describe("submit records in the LogDO engine", () => {
             body: JSON.stringify({
               version: 1,
               siteId: "site",
-              collectToken,
               records,
             }),
           });
@@ -898,16 +883,10 @@ describe("submit records in the LogDO engine", () => {
           },
         } as unknown as Env;
         const ip = "203.0.113.5";
-        const collectToken = await issueCollectToken({
-          env,
-          siteId: "site",
-          ip,
-        });
         const body = (id: string, at: number) =>
           JSON.stringify({
             version: 1,
             siteId: "site",
-            collectToken,
             records: [
               {
                 kind: "event",
@@ -1372,7 +1351,6 @@ describe("submit records in the LogDO engine", () => {
           context: { hostname: "example.com", pathname: "/newsletter" },
         };
         const send = async (id: string, records: (typeof record)[]) => {
-          const collectToken = await issueCollectToken({ env, siteId: id, ip });
           return submitAndSettle(
             new Request("https://collector.example/submit", {
               method: "POST",
@@ -1383,7 +1361,6 @@ describe("submit records in the LogDO engine", () => {
               body: JSON.stringify({
                 version: 1,
                 siteId: id,
-                collectToken,
                 records,
               }),
             }),

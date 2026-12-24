@@ -276,7 +276,6 @@ describe("assembly", () => {
   it("omits private configuration only for absent consumers", () => {
     const config = {
       ...BASE_CONFIG,
-      policy: "fixture-policy",
       vitals: 25,
     };
     const payload = (features: TrackerFeature[]) => {
@@ -285,10 +284,8 @@ describe("assembly", () => {
     };
     expect(payload([])).toEqual({
       site: config.site,
-      token: config.token,
       query: config.query,
       hash: config.hash,
-      policy: config.policy,
     });
     expect(payload(["spa", "vitals"])).toMatchObject({ vitals: 25 });
     expect(payload(["spa", "vitals"])).not.toHaveProperty("window");
@@ -371,7 +368,6 @@ describe("assembly", () => {
     const code = assembleTracker(TRACKER_FRAGMENTS, [], {
       ...BASE_CONFIG,
       site: hostile,
-      token: hostile,
     });
     expect(code).not.toContain("</script>");
     expect(code).not.toMatch(new RegExp(`[${SEPARATORS}]`));

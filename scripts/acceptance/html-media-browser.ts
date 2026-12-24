@@ -8,7 +8,7 @@ import { chromium } from "@playwright/test";
 
 const neutral = {
   site: "test-site",
-  token: "stub",
+
   query: false,
   hash: false,
   window: 1000,

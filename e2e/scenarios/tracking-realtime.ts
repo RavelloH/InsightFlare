@@ -4,7 +4,6 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 import { apiRequest, siteQueryPathForWindow } from "../support/api";
 import {
   collectRecords,
-  readCollectToken,
   signIn,
   waitForCollectResponse,
 } from "../support/browser";
@@ -550,12 +549,10 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
       },
     );
     expect(customBlockConfig.status).toBe(200);
-    const collectToken = await readCollectToken(page, siteA?.id || "");
     const customBlockedStatus = await page.evaluate(
-      async ({ collectToken, siteId, timestamp }) => {
+      async ({ siteId, timestamp }) => {
         const response = await fetch("/collect", {
           body: JSON.stringify({
-            collectToken,
             hostname: "127.0.0.1",
             kind: "pageview",
             pathname: "/e2e-custom-block",
@@ -568,7 +565,7 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
         });
         return response.status;
       },
-      { collectToken, siteId: siteA?.id || "", timestamp: browserNowMs() },
+      { siteId: siteA?.id || "", timestamp: browserNowMs() },
     );
     expect(customBlockedStatus).toBe(204);
     const customBlockCleared = await apiRequest<unknown>(
@@ -581,27 +578,6 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
       },
     );
     expect(customBlockCleared.status).toBe(200);
-
-    const invalidCollectStatus = await page.evaluate(
-      async ({ siteId, timestamp }) => {
-        const response = await fetch("/collect", {
-          body: JSON.stringify({
-            collectToken: "not-a-valid-e2e-collect-token",
-            hostname: "127.0.0.1",
-            kind: "pageview",
-            pathname: "/invalid-token",
-            siteId,
-            timestamp,
-            visitId: crypto.randomUUID(),
-          }),
-          headers: { "content-type": "application/json" },
-          method: "POST",
-        });
-        return response.status;
-      },
-      { siteId: siteA?.id || "", timestamp: browserNowMs() },
-    );
-    expect(invalidCollectStatus).toBe(204);
 
     await flushSite(page, siteA?.id || "");
     const after = await readSiteOverview(page, siteA?.id || "");

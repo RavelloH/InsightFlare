@@ -192,14 +192,8 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       }
 
       const legacyStatuses = await page.evaluate(async (siteId) => {
-        const fresh = await fetch(
-          "/script.js?siteId=" + encodeURIComponent(siteId) + "&if_refresh=1",
-        );
-        const collectToken = fresh.headers.get("x-insightflare-collect-token");
-        if (!collectToken) throw new Error("Missing collector token");
         const visitId = crypto.randomUUID();
         const common = {
-          collectToken,
           siteId,
           visitId,
           timestamp: Date.now(),

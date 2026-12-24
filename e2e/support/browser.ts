@@ -61,22 +61,6 @@ export function waitForCollectResponse(
   );
 }
 
-/** The signed token the served SDK renews through its script endpoint. */
-export async function readCollectToken(
-  page: Page,
-  siteId: string,
-): Promise<string> {
-  const token = await page.evaluate(async (siteId) => {
-    const response = await fetch(
-      `/script.js?siteId=${encodeURIComponent(siteId)}&if_refresh=1`,
-      { cache: "no-store" },
-    );
-    return response.headers.get("x-insightflare-collect-token") || "";
-  }, siteId);
-  expect(token).toMatch(/^eyJ/);
-  return token;
-}
-
 export async function createSiteThroughUi(
   page: Page,
   input: {

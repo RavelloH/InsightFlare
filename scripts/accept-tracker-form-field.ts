@@ -7,7 +7,7 @@ import type { CollectEventV1 } from "@insightflare/sdk-core/collect-batch-v1";
 import { chromium } from "@playwright/test";
 const cfg = {
   site: "test",
-  token: "fixture",
+
   query: true,
   hash: true,
   window: 30000,
