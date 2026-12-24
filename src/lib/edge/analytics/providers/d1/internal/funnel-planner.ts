@@ -753,13 +753,10 @@ export function buildFunnelBatchPlan(
       filters.push(filter);
     }
   }
-  const source = compileMarkedObservationSource(
-    dataset,
-    filters[0]!,
-    false,
-    filters.slice(1),
-    true,
-  );
+  const source = compileMarkedObservationSource(dataset, filters[0]!, false, {
+    extraFilters: filters.slice(1),
+    funnel: true,
+  });
   const bindings = [...dataset.bindings, ...source.bindings];
   const selects = configs.map((config, slot) => {
     const parts = buildFunnelCteParts(config, dataset, {

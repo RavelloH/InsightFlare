@@ -13,6 +13,7 @@ const ALL = pages(
   "pages",
   "referrers",
   "campaigns",
+  "attribution",
   "sessions",
   "visitors",
   "events",

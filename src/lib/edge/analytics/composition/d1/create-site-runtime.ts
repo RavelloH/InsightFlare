@@ -4,6 +4,7 @@ import { createD1ReadDiagnostics } from "@/lib/edge/analytics/providers/d1/inter
 import { d1FilterSqlHistoryMiddleware } from "@/lib/edge/analytics/providers/d1/internal/filter-sql-history";
 import { createOverviewReader } from "@/lib/edge/analytics/providers/d1/operations/overview-reader";
 
+import { registerAttributionProviders } from "./attribution";
 import { registerEventProviders } from "./events";
 import { registerExploreProviders } from "./explore";
 import { registerFunnelProvider } from "./funnels";
@@ -33,6 +34,7 @@ export function createD1SiteProviderRegistry(options: D1SiteRuntimeBindings) {
   registerEventProviders(registry, options);
   registerExploreProviders(registry, options);
   registerRevenueProviders(registry, options);
+  registerAttributionProviders(registry, options);
   registerJourneyProviders(registry, options);
   registerTechnologyProviders(registry, options);
   registerFunnelProvider(registry, options);

@@ -28,7 +28,7 @@ export interface GoalTimeseriesAggregateRow {
   readonly convertedVisitors: number;
 }
 
-function baseGoalDataset(
+export function baseGoalDataset(
   siteId: string,
   window: QueryWindow,
   globalFilters: FilterDocument,

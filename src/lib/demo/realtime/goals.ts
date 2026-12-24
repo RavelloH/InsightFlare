@@ -79,7 +79,7 @@ const demoGoals: GoalDefinition[] = [
     updatedAt: CREATED_AT - 259_200,
   },
 ];
-function siteGoals(siteId: string): GoalDefinition[] {
+export function siteGoals(siteId: string): GoalDefinition[] {
   return demoGoals
     .filter((goal) => goal.siteId === "demo-site-001")
     .map((goal) => ({ ...goal, siteId }));

@@ -61,14 +61,14 @@ const REFUND = SYSTEM_EVENT_IDS["@refund"];
 
 type Binding = string | number | null;
 
-const property = (alias: string, name: string) =>
+export const property = (alias: string, name: string) =>
   `json_extract(${alias}.properties_json, '$.${name}')`;
 
 /** The purchase `p` of a refund `r`. */
 const REFUND_PURCHASE_SQL = `p.site_pk = r.site_pk AND p.event_name_id = ${PURCHASE}
     AND ${property("p", "orderId")} = ${property("r", "orderId")}`;
 
-function isFiltered(filters: FilterDocument): boolean {
+export function isFiltered(filters: FilterDocument): boolean {
   // A session or visitor scope leaves out orders without that identity even
   // when the filter itself is empty.
   const scope = scopedFilterMetadata(filters)?.plan.scope;
@@ -76,7 +76,7 @@ function isFiltered(filters: FilterDocument): boolean {
 }
 
 /** `revenue_matches`: the purchases in the window that the filter selects. */
-function matchingOrders(
+export function matchingOrders(
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
@@ -162,7 +162,7 @@ export interface RevenueConversion {
 
 const DAY_MS = 86_400_000;
 
-const RATES_CTE = `revenue_rates AS MATERIALIZED (
+export const RATES_CTE = `revenue_rates AS MATERIALIZED (
   SELECT json_extract(value, '$[0]') AS currency, json_extract(value, '$[1]') AS day,
     json_extract(value, '$[2]') AS factor
   FROM json_each(?)
@@ -172,10 +172,10 @@ const RATES_CTE = `revenue_rates AS MATERIALIZED (
  * The rate `x` of an amount. A result beyond the exact integers of a double
  * counts as having no rate.
  */
-const rateJoin = (currency: string, orderAt: string, amount: string) =>
+export const rateJoin = (currency: string, orderAt: string, amount: string) =>
   `LEFT JOIN revenue_rates x ON x.currency = ${currency}
     AND x.day = ${orderAt} / ${DAY_MS} AND ${amount} * x.factor < ${Number.MAX_SAFE_INTEGER}`;
-const convertedSql = (amount: string) =>
+export const convertedSql = (amount: string) =>
   `CAST(round(${amount} * x.factor) AS INTEGER)`;
 
 /** Orders without a rate keep their own currency. */
@@ -298,14 +298,14 @@ const IDENTITY_SQL = `CASE
     WHEN COALESCE(ce.session_id, ce.visitor_id, ce.user_id) IS NOT NULL THEN 'direct'
     ELSE 'none' END`;
 
-const ORDER_VISIT_SQL =
+export const ORDER_VISIT_SQL =
   "LEFT JOIN visits v ON v.site_pk = ce.site_pk AND v.visit_id = ce.visit_id";
 
 /**
  * Whether the visitors under the filter can be compared with the orders. A
  * condition on events only leaves visitors who have such an event.
  */
-function countsVisitors(filters: FilterDocument): boolean {
+export function countsVisitors(filters: FilterDocument): boolean {
   const plan = scopedFilterMetadata(filters)?.plan;
   return (
     plan === undefined ||
@@ -541,7 +541,7 @@ const REFUND_STATE_SQL: Readonly<Record<RevenueRefundState, string>> = {
 };
 
 /** Sum over the refunds `r` of the order `ce` in its own currency. */
-const orderRefundsSql = (amount: string) =>
+export const orderRefundsSql = (amount: string) =>
   `COALESCE((SELECT sum(${amount}) FROM events r
       WHERE r.site_pk = ce.site_pk AND r.event_name_id = ${REFUND}
         AND ${property("r", "orderId")} = ${property("ce", "orderId")}

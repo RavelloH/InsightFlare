@@ -28,6 +28,7 @@ import {
   RiMapPin2Line,
   RiMegaphoneLine,
   RiMoneyDollarCircleLine,
+  RiNodeTree,
   RiPlugLine,
   RiPulseLine,
   RiRepeatLine,
@@ -57,6 +58,7 @@ type AnalyticsTabKey =
   | "referrers"
   | "sessions"
   | "campaigns"
+  | "attribution"
   | "events"
   | "funnels"
   | "goals"
@@ -121,6 +123,7 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "referrers") return RiShareForwardLine;
   if (key === "sessions") return RiPulseLine;
   if (key === "campaigns") return RiMegaphoneLine;
+  if (key === "attribution") return RiNodeTree;
   if (key === "events") return RiFlashlightLine;
   if (key === "funnels") return RiFilter2Line;
   if (key === "goals") return RiTargetLine;

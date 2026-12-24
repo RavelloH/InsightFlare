@@ -3,7 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 import {
+  type AdPlatformId,
+  buildAdPlatformSqlExpression,
   buildTrafficChannelSqlExpression,
+  classifyAdPlatform,
   classifyTrafficChannel,
   type TrafficChannelId,
   type TrafficChannelInput,
@@ -64,6 +67,50 @@ const CASES: ReadonlyArray<readonly [TrafficChannelInput, TrafficChannelId]> = [
   [{ referrerHost: "stripe.com" }, "referral"],
   [{ referrerHost: "paypal.com", utmMedium: "email" }, "email"],
 ];
+
+const PLATFORMS: ReadonlyArray<
+  readonly [TrafficChannelInput, AdPlatformId | ""]
+> = [
+  [{}, ""],
+  [{ utmMedium: "cpc" }, ""],
+  [{ queryString: "?gclid=a1" }, "google"],
+  [{ queryString: "?dclid=a1" }, "google"],
+  [{ queryString: "?a=1&msclkid=a1", utmMedium: "cpc" }, "microsoft"],
+  [{ queryString: "?ttclid=a1" }, "tiktok"],
+  [{ queryString: "?li_fat_id=a1" }, "linkedin"],
+  [{ queryString: "?twclid=a1" }, "x"],
+  [{ queryString: "?bd_vid=a1" }, "baidu"],
+  [{ queryString: "?yclid=a1" }, "yandex"],
+  [{ queryString: "?gclid=" }, ""],
+  // Only paid if the medium says so.
+  [{ queryString: "?fbclid=a1" }, ""],
+  [{ queryString: "?fbclid=a1", utmMedium: "social" }, ""],
+  [{ queryString: "?fbclid=a1", utmMedium: "Paid_Social" }, "meta"],
+  [{ queryString: "?fbclid=a1", utmMedium: "cpc" }, "meta"],
+];
+
+describe("ad platform rules", () => {
+  it.each(PLATFORMS)("classifies %j as %s", (visit, platform) => {
+    expect(classifyAdPlatform(visit)).toBe(platform);
+  });
+
+  it("gives the same platforms in SQL", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      const read = db.prepare(
+        `SELECT ${buildAdPlatformSqlExpression("v.")} AS platform
+         FROM (SELECT ? AS query_string, ? AS utm_medium) v`,
+      );
+      for (const [visit, platform] of PLATFORMS)
+        expect(
+          read.get(visit.queryString ?? null, visit.utmMedium ?? null)!
+            .platform,
+        ).toBe(platform);
+    } finally {
+      db.close();
+    }
+  });
+});
 
 describe("traffic channel rules", () => {
   it.each(CASES)("classifies %j as %s", (visit, channel) => {

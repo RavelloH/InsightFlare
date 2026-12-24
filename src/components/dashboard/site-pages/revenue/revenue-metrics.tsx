@@ -24,7 +24,7 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { RevenueCurrencyReport } from "@/lib/revenue/report";
 
-function change(
+export function metricChange(
   current: number,
   previous: number,
   lowerIsBetter = false,
@@ -92,7 +92,11 @@ export function createRevenueMetricItems({
       change:
         current === null || before === null
           ? undefined
-          : change(Number(current), Number(before), options.lowerIsBetter),
+          : metricChange(
+              Number(current),
+              Number(before),
+              options.lowerIsBetter,
+            ),
     };
   };
   /** Orders in relation to the traffic of the same period. */
@@ -119,7 +123,10 @@ export function createRevenueMetricItems({
       detail: `${comparisonLabel}: ${show(previous, previousVisitors)}`,
       change:
         visitors && previousVisitors
-          ? change(ratio(report, visitors), ratio(previous, previousVisitors))
+          ? metricChange(
+              ratio(report, visitors),
+              ratio(previous, previousVisitors),
+            )
           : undefined,
     };
   };

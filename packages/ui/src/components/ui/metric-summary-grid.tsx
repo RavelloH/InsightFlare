@@ -210,18 +210,31 @@ export function MetricSummaryGrid({
   return (
     <Card className={cn("min-w-0 gap-0 overflow-hidden py-0", className)}>
       <CardContent className="p-0">
-        <div
-          aria-label={ariaLabel}
-          role={ariaLabel ? "group" : undefined}
-          className={cn(
-            "grid grid-cols-1 gap-px overflow-hidden bg-border/70",
-            COLUMN_CLASSES[columns],
-          )}
-        >
-          {items.map((item) => (
-            <MetricSummaryCell key={item.id} item={item} loading={loading} />
-          ))}
-        </div>
+        {/* Values change inside their cell; this is for other metrics. */}
+        <AutoResizer initial={false} duration={0.2}>
+          <AutoTransition
+            initial={false}
+            duration={0.15}
+            transitionKey={items.map((item) => item.id).join("|")}
+          >
+            <div
+              aria-label={ariaLabel}
+              role={ariaLabel ? "group" : undefined}
+              className={cn(
+                "grid grid-cols-1 gap-px overflow-hidden bg-border/70",
+                COLUMN_CLASSES[columns],
+              )}
+            >
+              {items.map((item) => (
+                <MetricSummaryCell
+                  key={item.id}
+                  item={item}
+                  loading={loading}
+                />
+              ))}
+            </div>
+          </AutoTransition>
+        </AutoResizer>
       </CardContent>
     </Card>
   );

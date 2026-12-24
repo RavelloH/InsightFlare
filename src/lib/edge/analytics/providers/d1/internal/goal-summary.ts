@@ -90,12 +90,9 @@ const goalBatch = createConversionBatch<
     )
   )
     return "sourceFallback";
-  const source = compileMarkedObservationSource(
-    dataset,
-    filter,
-    false,
-    inputs.slice(1).map((item) => item.filter),
-  );
+  const source = compileMarkedObservationSource(dataset, filter, false, {
+    extraFilters: inputs.slice(1).map((item) => item.filter),
+  });
   // Private dashboard scope covers exactly one site. Compute both base
   // counts once, even if none of the conversion predicates match.
   const conversions = inputs.map((_, index) => {
