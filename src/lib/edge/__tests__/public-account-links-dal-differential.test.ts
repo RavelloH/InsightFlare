@@ -296,14 +296,21 @@ describe("public account links Typed DAL differential checks", () => {
         .get("invite-1"),
     );
     expect(typed.trace.batchStatements).toHaveLength(1);
-    expect(
-      (typed.trace.batchStatements?.[0] ?? []).map(tableForStatement),
-    ).toEqual(["team_members", "account_action_tokens"]);
-    expect(typed.trace.preparedSql).toHaveLength(6);
+    const batch = typed.trace.batchStatements?.[0] ?? [];
+    expect(batch.map(tableForStatement)).toEqual([
+      "account_action_tokens",
+      "team_members",
+      "account_action_tokens",
+    ]);
+    expect(batch[0]).toMatch(/expires_at["`]?\s*>\s*unixepoch\(\)/i);
+    expect(batch[1]).not.toMatch(/>\s*unixepoch\(\)/i);
+    expect(batch[2]).not.toMatch(/>\s*unixepoch\(\)/i);
+    expect(typed.trace.preparedSql).toHaveLength(7);
     expect(typed.trace.preparedSql.map(tableForStatement)).toEqual([
       "account_action_tokens",
       "teams",
       "users",
+      "account_action_tokens",
       "team_members",
       "account_action_tokens",
       "teams",
@@ -317,7 +324,7 @@ describe("public account links Typed DAL differential checks", () => {
     );
   });
 
-  it("matches new-user invite registration inside a single three-statement batch", async () => {
+  it("matches new-user invite registration inside a single four-statement batch", async () => {
     const typed = createFixture({ includeUser: false });
     const legacy = createFixture({ includeUser: false });
     for (const fixture of [typed, legacy]) {
@@ -358,18 +365,22 @@ describe("public account links Typed DAL differential checks", () => {
     });
     expect(typed.trace.batchStatements).toHaveLength(1);
     const batch = typed.trace.batchStatements?.[0] ?? [];
-    expect(batch).toHaveLength(3);
+    expect(batch).toHaveLength(4);
     expect(batch.map(tableForStatement)).toEqual([
+      "account_action_tokens",
       "users",
       "team_members",
       "account_action_tokens",
     ]);
-    const consumeSql = batch[2] ?? "";
-    expect(tableForStatement(consumeSql)).toBe("account_action_tokens");
-    expect(consumeSql).toMatch(/used_at["`]?\s+IS\s+NULL/i);
-    expect(consumeSql).toMatch(/revoked_at["`]?\s+IS\s+NULL/i);
-    expect(consumeSql).toMatch(/expires_at["`]?\s*>\s*unixepoch\(\)/i);
-    expect(typed.trace.preparedSql).toHaveLength(8);
+    const claimSql = batch[0] ?? "";
+    expect(tableForStatement(claimSql)).toBe("account_action_tokens");
+    expect(claimSql).toMatch(/used_at["`]?\s+IS\s+NULL/i);
+    expect(claimSql).toMatch(/revoked_at["`]?\s+IS\s+NULL/i);
+    expect(claimSql).toMatch(/expires_at["`]?\s*>\s*unixepoch\(\)/i);
+    expect(batch[1]).not.toMatch(/>\s*unixepoch\(\)/i);
+    expect(batch[2]).not.toMatch(/>\s*unixepoch\(\)/i);
+    expect(batch[3]).not.toMatch(/>\s*unixepoch\(\)/i);
+    expect(typed.trace.preparedSql).toHaveLength(9);
     expect(users(typed.database)).toEqual(users(legacy.database));
     expect(memberships(typed.database)).toEqual(memberships(legacy.database));
     expect(
@@ -387,7 +398,7 @@ describe("public account links Typed DAL differential checks", () => {
     );
   });
 
-  it("matches password reset inside a single two-statement batch", async () => {
+  it("matches password reset inside a single three-statement batch", async () => {
     const typed = createFixture();
     const legacy = createFixture();
     for (const fixture of [typed, legacy]) {
@@ -410,11 +421,18 @@ describe("public account links Typed DAL differential checks", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(body).toMatchObject({ ok: true, data: { reset: true } });
     expect(typed.trace.batchStatements).toHaveLength(1);
-    expect(
-      (typed.trace.batchStatements?.[0] ?? []).map(tableForStatement),
-    ).toEqual(["users", "account_action_tokens"]);
-    expect(typed.trace.preparedSql).toHaveLength(3);
+    const batch = typed.trace.batchStatements?.[0] ?? [];
+    expect(batch.map(tableForStatement)).toEqual([
+      "account_action_tokens",
+      "users",
+      "account_action_tokens",
+    ]);
+    expect(batch[0]).toMatch(/expires_at["`]?\s*>\s*unixepoch\(\)/i);
+    expect(batch[1]).not.toMatch(/>\s*unixepoch\(\)/i);
+    expect(batch[2]).not.toMatch(/>\s*unixepoch\(\)/i);
+    expect(typed.trace.preparedSql).toHaveLength(4);
     expect(typed.trace.preparedSql.map(tableForStatement)).toEqual([
+      "account_action_tokens",
       "account_action_tokens",
       "users",
       "account_action_tokens",
@@ -895,7 +913,7 @@ describe("public account links atomic claim concurrency regression tests", () =>
         beforeBatchStatement: (sql, index) => {
           if (
             !injectedFailure &&
-            index === 1 &&
+            index === 2 &&
             sql.startsWith('UPDATE "account_action_tokens"')
           ) {
             injectedFailure = true;
@@ -981,7 +999,7 @@ describe("public account links atomic claim concurrency regression tests", () =>
         beforeBatchStatement: (sql, index) => {
           if (
             !injectedFailure &&
-            index === 1 &&
+            index === 2 &&
             sql.startsWith('UPDATE "account_action_tokens"')
           ) {
             injectedFailure = true;
@@ -1071,7 +1089,7 @@ describe("public account links atomic claim concurrency regression tests", () =>
         beforeBatchStatement: (sql, index) => {
           if (
             !injectedFailure &&
-            index === 2 &&
+            index === 3 &&
             sql.startsWith('UPDATE "account_action_tokens"')
           ) {
             injectedFailure = true;
@@ -1160,5 +1178,320 @@ describe("public account links atomic claim concurrency regression tests", () =>
       asyncEnv,
     );
     expect(reuseResponse.status).toBe(400);
+  });
+
+  it("keeps response and persisted state aligned across the in-batch expiry boundary for password reset", async () => {
+    // Case 1: token is valid when the batch starts (EXPIRES_AT - 1) and unixepoch() crosses EXPIRES_AT before later statements
+    const committedFixture = createFixture();
+    let committedNow = EXPIRES_AT - 1;
+    committedFixture.database.function("unixepoch", () => committedNow);
+    const committedEnv: Env = {
+      ...committedFixture.env,
+      DB: createAsyncSqliteD1Database(committedFixture.database, {
+        beforeBatchStatement: (_sql, index) => {
+          if (index === 1) committedNow = EXPIRES_AT;
+          if (index >= 2) committedNow = EXPIRES_AT + 1;
+        },
+      }),
+    };
+    await insertToken(committedFixture, {
+      id: "reset-boundary-commit",
+      type: "password_reset",
+      userId: USER_ID,
+    });
+
+    const committedRes = await publicAccountLinkRoutes.fetch(
+      new Request("https://app.test/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          token: TOKEN,
+          password: "boundary-valid-password",
+        }),
+      }),
+      committedEnv,
+    );
+    expect(committedRes.status).toBe(200);
+    const committedUser = committedFixture.database
+      .prepare("SELECT password_hash FROM users WHERE id=?")
+      .get(USER_ID) as { password_hash: string | null };
+    expect(committedUser.password_hash).toMatch(/^argon2id\$/);
+    const committedToken = committedFixture.database
+      .prepare(
+        "SELECT used_at, used_by_user_id FROM account_action_tokens WHERE id=?",
+      )
+      .get("reset-boundary-commit") as {
+      used_at: number | null;
+      used_by_user_id: string | null;
+    };
+    expect(committedToken).toEqual({
+      used_at: EXPIRES_AT + 1,
+      used_by_user_id: USER_ID,
+    });
+    const reuseRes = await publicAccountLinkRoutes.fetch(
+      new Request("https://app.test/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          token: TOKEN,
+          password: "boundary-second-password",
+        }),
+      }),
+      committedEnv,
+    );
+    expect(reuseRes.status).toBe(400);
+
+    // Case 2: unixepoch() hits EXPIRES_AT at statement 0 -> 409, no password change, token unconsumed
+    const rejectedFixture = createFixture();
+    let rejectedNow = EXPIRES_AT - 1;
+    rejectedFixture.database.function("unixepoch", () => rejectedNow);
+    const rejectedEnv: Env = {
+      ...rejectedFixture.env,
+      DB: createAsyncSqliteD1Database(rejectedFixture.database, {
+        beforeBatchStatement: (_sql, index) => {
+          if (index === 0) rejectedNow = EXPIRES_AT;
+        },
+      }),
+    };
+    await insertToken(rejectedFixture, {
+      id: "reset-boundary-reject",
+      type: "password_reset",
+      userId: USER_ID,
+    });
+
+    const rejectedRes = await publicAccountLinkRoutes.fetch(
+      new Request("https://app.test/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          token: TOKEN,
+          password: "boundary-expired-password",
+        }),
+      }),
+      rejectedEnv,
+    );
+    expect(rejectedRes.status).toBe(409);
+    const rejectedUser = rejectedFixture.database
+      .prepare("SELECT password_hash FROM users WHERE id=?")
+      .get(USER_ID) as { password_hash: string | null };
+    expect(rejectedUser.password_hash).toBeNull();
+    const rejectedToken = rejectedFixture.database
+      .prepare(
+        "SELECT used_at, used_by_user_id FROM account_action_tokens WHERE id=?",
+      )
+      .get("reset-boundary-reject") as {
+      used_at: number | null;
+      used_by_user_id: string | null;
+    };
+    expect(rejectedToken).toEqual({ used_at: null, used_by_user_id: null });
+  });
+
+  it("keeps response and persisted state aligned across the in-batch expiry boundary for existing-user invite acceptance", async () => {
+    // Case 1: valid at statement 0, clock crosses EXPIRES_AT mid-batch -> 200, membership persisted, token consumed
+    const committedFixture = createFixture();
+    let committedNow = EXPIRES_AT - 1;
+    committedFixture.database.function("unixepoch", () => committedNow);
+    const committedEnv: Env = {
+      ...committedFixture.env,
+      DB: createAsyncSqliteD1Database(committedFixture.database, {
+        beforeBatchStatement: (_sql, index) => {
+          if (index === 1) committedNow = EXPIRES_AT;
+          if (index >= 2) committedNow = EXPIRES_AT + 1;
+        },
+      }),
+    };
+    await insertToken(committedFixture, {
+      id: "invite-existing-boundary-commit",
+      type: "team_invite",
+      teamId: "team-1",
+      email: "invitee@example.test",
+      payload: { teamRole: "admin", allowRegistration: false },
+    });
+    requireSessionMock.mockResolvedValue({ userId: USER_ID });
+
+    const committedRes = await publicAccountLinkRoutes.fetch(
+      new Request("https://app.test/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: TOKEN }),
+      }),
+      committedEnv,
+    );
+    expect(committedRes.status).toBe(200);
+    expect(memberships(committedFixture.database)).toHaveLength(1);
+    const committedToken = committedFixture.database
+      .prepare(
+        "SELECT used_at, used_by_user_id FROM account_action_tokens WHERE id=?",
+      )
+      .get("invite-existing-boundary-commit") as {
+      used_at: number | null;
+      used_by_user_id: string | null;
+    };
+    expect(committedToken).toEqual({
+      used_at: EXPIRES_AT + 1,
+      used_by_user_id: USER_ID,
+    });
+    const reuseRes = await publicAccountLinkRoutes.fetch(
+      new Request("https://app.test/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: TOKEN }),
+      }),
+      committedEnv,
+    );
+    expect(reuseRes.status).toBe(400);
+
+    // Case 2: unixepoch() hits EXPIRES_AT at statement 0 -> 409, no membership, token unconsumed
+    const rejectedFixture = createFixture();
+    let rejectedNow = EXPIRES_AT - 1;
+    rejectedFixture.database.function("unixepoch", () => rejectedNow);
+    const rejectedEnv: Env = {
+      ...rejectedFixture.env,
+      DB: createAsyncSqliteD1Database(rejectedFixture.database, {
+        beforeBatchStatement: (_sql, index) => {
+          if (index === 0) rejectedNow = EXPIRES_AT;
+        },
+      }),
+    };
+    await insertToken(rejectedFixture, {
+      id: "invite-existing-boundary-reject",
+      type: "team_invite",
+      teamId: "team-1",
+      email: "invitee@example.test",
+      payload: { teamRole: "admin", allowRegistration: false },
+    });
+
+    const rejectedRes = await publicAccountLinkRoutes.fetch(
+      new Request("https://app.test/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: TOKEN }),
+      }),
+      rejectedEnv,
+    );
+    expect(rejectedRes.status).toBe(409);
+    expect(memberships(rejectedFixture.database)).toHaveLength(0);
+    const rejectedToken = rejectedFixture.database
+      .prepare(
+        "SELECT used_at, used_by_user_id FROM account_action_tokens WHERE id=?",
+      )
+      .get("invite-existing-boundary-reject") as {
+      used_at: number | null;
+      used_by_user_id: string | null;
+    };
+    expect(rejectedToken).toEqual({ used_at: null, used_by_user_id: null });
+  });
+
+  it("keeps response and persisted state aligned across the in-batch expiry boundary for new-user invite registration", async () => {
+    // Case 1: valid at statement 0, clock crosses EXPIRES_AT before users/team_members/finalize -> 200, user & membership persisted, token consumed
+    const committedFixture = createFixture({ includeUser: false });
+    let committedNow = EXPIRES_AT - 1;
+    committedFixture.database.function("unixepoch", () => committedNow);
+    const committedEnv: Env = {
+      ...committedFixture.env,
+      DB: createAsyncSqliteD1Database(committedFixture.database, {
+        beforeBatchStatement: (_sql, index) => {
+          if (index === 1) committedNow = EXPIRES_AT;
+          if (index >= 2) committedNow = EXPIRES_AT + 1;
+        },
+      }),
+    };
+    await insertToken(committedFixture, {
+      id: "invite-register-boundary-commit",
+      type: "team_invite",
+      teamId: "team-1",
+      email: null,
+      payload: { teamRole: "member", allowRegistration: true },
+    });
+
+    const makeReq = (username: string, email: string) =>
+      new Request("https://app.test/complete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          token: TOKEN,
+          username,
+          email,
+          name: username,
+          password: "long-enough-password",
+        }),
+      });
+
+    const committedRes = await publicAccountLinkRoutes.fetch(
+      makeReq("boundary-user", "boundary@example.test"),
+      committedEnv,
+    );
+    expect(committedRes.status).toBe(200);
+    const createdUsers = committedFixture.database
+      .prepare("SELECT id, username, email FROM users WHERE id != ?")
+      .all(ADMIN_ID) as { id: string; username: string; email: string }[];
+    expect(createdUsers).toHaveLength(1);
+    expect(createdUsers[0]).toMatchObject({
+      username: "boundary-user",
+      email: "boundary@example.test",
+    });
+    const teamMembers = memberships(committedFixture.database) as {
+      user_id: string;
+    }[];
+    expect(teamMembers).toHaveLength(1);
+    expect(teamMembers[0]?.user_id).toBe(createdUsers[0]?.id);
+    const committedToken = committedFixture.database
+      .prepare(
+        "SELECT used_at, used_by_user_id FROM account_action_tokens WHERE id=?",
+      )
+      .get("invite-register-boundary-commit") as {
+      used_at: number | null;
+      used_by_user_id: string | null;
+    };
+    expect(committedToken).toEqual({
+      used_at: EXPIRES_AT + 1,
+      used_by_user_id: createdUsers[0]?.id,
+    });
+    const reuseRes = await publicAccountLinkRoutes.fetch(
+      makeReq("boundary-user-2", "boundary2@example.test"),
+      committedEnv,
+    );
+    expect(reuseRes.status).toBe(400);
+
+    // Case 2: unixepoch() hits EXPIRES_AT at statement 0 -> 409, no user or membership created, token unconsumed
+    const rejectedFixture = createFixture({ includeUser: false });
+    let rejectedNow = EXPIRES_AT - 1;
+    rejectedFixture.database.function("unixepoch", () => rejectedNow);
+    const rejectedEnv: Env = {
+      ...rejectedFixture.env,
+      DB: createAsyncSqliteD1Database(rejectedFixture.database, {
+        beforeBatchStatement: (_sql, index) => {
+          if (index === 0) rejectedNow = EXPIRES_AT;
+        },
+      }),
+    };
+    await insertToken(rejectedFixture, {
+      id: "invite-register-boundary-reject",
+      type: "team_invite",
+      teamId: "team-1",
+      email: null,
+      payload: { teamRole: "member", allowRegistration: true },
+    });
+
+    const rejectedRes = await publicAccountLinkRoutes.fetch(
+      makeReq("expired-user", "expired@example.test"),
+      rejectedEnv,
+    );
+    expect(rejectedRes.status).toBe(409);
+    expect(
+      rejectedFixture.database
+        .prepare("SELECT id FROM users WHERE id != ?")
+        .all(ADMIN_ID),
+    ).toHaveLength(0);
+    expect(memberships(rejectedFixture.database)).toHaveLength(0);
+    const rejectedToken = rejectedFixture.database
+      .prepare(
+        "SELECT used_at, used_by_user_id FROM account_action_tokens WHERE id=?",
+      )
+      .get("invite-register-boundary-reject") as {
+      used_at: number | null;
+      used_by_user_id: string | null;
+    };
+    expect(rejectedToken).toEqual({ used_at: null, used_by_user_id: null });
   });
 });

@@ -343,20 +343,40 @@ export async function getValidAccountActionToken(
   return accountActionTokenStatus(row) === "active" ? row : null;
 }
 
-export function activeAccountActionToken(tokenId: string) {
+const IN_TRANSACTION_CLAIM_SENTINEL = -1;
+
+export function compileClaimAccountActionTokenInBatch(input: {
+  tokenId: string;
+  tag?: string;
+}) {
+  return compileD1Mutation(
+    update(schema.account_action_tokens, (columns) => ({
+      set: {
+        used_at: param(IN_TRANSACTION_CLAIM_SENTINEL),
+      },
+      where: and(
+        eq(columns.id, param(input.tokenId)),
+        isNull(columns.used_at),
+        isNull(columns.revoked_at),
+        gt(columns.expires_at, unixepoch()),
+      ),
+    })),
+    { tag: input.tag ?? "auth.account_action_tokens.claim_in_batch" },
+  );
+}
+
+export function claimedAccountActionToken(tokenId: string) {
   const tokens = scan(schema.account_action_tokens);
   return filter(
     tokens,
     and(
       eq(tokens.columns.id, param(tokenId)),
-      isNull(tokens.columns.used_at),
-      isNull(tokens.columns.revoked_at),
-      gt(tokens.columns.expires_at, unixepoch()),
+      eq(tokens.columns.used_at, param(IN_TRANSACTION_CLAIM_SENTINEL)),
     ),
   );
 }
 
-export function compileConsumeAccountActionTokenMutation(input: {
+export function compileFinalizeAccountActionTokenInBatch(input: {
   tokenId: string;
   usedByUserId?: string | null;
   tag?: string;
@@ -369,12 +389,10 @@ export function compileConsumeAccountActionTokenMutation(input: {
       },
       where: and(
         eq(columns.id, param(input.tokenId)),
-        isNull(columns.used_at),
-        isNull(columns.revoked_at),
-        gt(columns.expires_at, unixepoch()),
+        eq(columns.used_at, param(IN_TRANSACTION_CLAIM_SENTINEL)),
       ),
     })),
-    { tag: input.tag ?? "auth.account_action_tokens.consume" },
+    { tag: input.tag ?? "auth.account_action_tokens.finalize_in_batch" },
   );
 }
 

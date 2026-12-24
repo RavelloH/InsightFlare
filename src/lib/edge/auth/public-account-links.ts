@@ -27,8 +27,9 @@ import {
 } from "@/lib/edge/admin/auth";
 import { jsonResponseFor, na, parseJson } from "@/lib/edge/admin/response";
 import {
-  activeAccountActionToken,
-  compileConsumeAccountActionTokenMutation,
+  claimedAccountActionToken,
+  compileClaimAccountActionTokenInBatch,
+  compileFinalizeAccountActionTokenInBatch,
   getValidAccountActionToken,
   toPublicAccountActionToken,
 } from "@/lib/edge/auth/account-action-tokens";
@@ -140,14 +141,18 @@ async function completeTeamInviteForUser(input: {
   siteIds: string[];
   userId: string;
 }) {
-  const activeToken = activeAccountActionToken(input.tokenId);
+  const claimedToken = claimedAccountActionToken(input.tokenId);
   const results = await database(input.env).batch([
+    compileClaimAccountActionTokenInBatch({
+      tokenId: input.tokenId,
+      tag: "auth.account_action_tokens.claim_accept_invite",
+    }),
     compileD1Mutation(
       onConflictDoUpdate(
         insertFromQuery(
           schema.team_members,
           ["team_id", "user_id", "role", "site_ids_json", "joined_at"],
-          project(activeToken, {
+          project(claimedToken, {
             team_id: param(input.teamId),
             user_id: param(input.userId),
             role: param(input.role),
@@ -167,13 +172,13 @@ async function completeTeamInviteForUser(input: {
       ),
       { tag: "auth.team_members.accept_invite" },
     ),
-    compileConsumeAccountActionTokenMutation({
+    compileFinalizeAccountActionTokenInBatch({
       tokenId: input.tokenId,
       usedByUserId: input.userId,
       tag: "auth.account_action_tokens.accept_invite",
     }),
   ]);
-  if (!wasTokenConsumed(results[1])) {
+  if (!wasTokenConsumed(results[0]) || !wasTokenConsumed(results[2])) {
     return fail(input.req, "Invalid or expired link", 409);
   }
   const team = await teamInfo(input.env, input.teamId);
@@ -244,8 +249,12 @@ export async function handlePublicAccountLinks(
     }
     if (!publicToken.userId) return fail(req, "User not found", 404);
     const passwordHash = await hashPassword(password);
-    const activeToken = activeAccountActionToken(publicToken.id);
+    const claimedToken = claimedAccountActionToken(publicToken.id);
     const results = await database(env).batch([
+      compileClaimAccountActionTokenInBatch({
+        tokenId: publicToken.id,
+        tag: "auth.account_action_tokens.claim_reset_password",
+      }),
       compileD1Mutation(
         update(schema.users, (columns) => ({
           set: {
@@ -256,19 +265,19 @@ export async function handlePublicAccountLinks(
             eq(columns.id, param(publicToken.userId)),
             inSubquery(
               columns.id,
-              project(activeToken, { user_id: activeToken.columns.user_id }),
+              project(claimedToken, { user_id: claimedToken.columns.user_id }),
             ),
           ),
         })),
         { tag: "auth.users.reset_password" },
       ),
-      compileConsumeAccountActionTokenMutation({
+      compileFinalizeAccountActionTokenInBatch({
         tokenId: publicToken.id,
         usedByUserId: publicToken.userId,
         tag: "auth.account_action_tokens.reset_password",
       }),
     ]);
-    if (!wasTokenConsumed(results[1])) {
+    if (!wasTokenConsumed(results[0]) || !wasTokenConsumed(results[2])) {
       return fail(req, "Invalid or expired link", 409);
     }
     return ok(req, { type: "password_reset", reset: true });
@@ -327,11 +336,15 @@ export async function handlePublicAccountLinks(
 
   const userId = crypto.randomUUID();
   const passwordHash = await hashPassword(password);
-  const activeToken = activeAccountActionToken(publicToken.id);
+  const claimedToken = claimedAccountActionToken(publicToken.id);
 
   let results: readonly D1Result[];
   try {
     results = await database(env).batch([
+      compileClaimAccountActionTokenInBatch({
+        tokenId: publicToken.id,
+        tag: "auth.account_action_tokens.claim_register_from_invite",
+      }),
       compileD1Mutation(
         insertFromQuery(
           schema.users,
@@ -345,7 +358,7 @@ export async function handlePublicAccountLinks(
             "created_at",
             "updated_at",
           ],
-          project(activeToken, {
+          project(claimedToken, {
             id: param(userId),
             username: param(username),
             email: param(email),
@@ -362,7 +375,7 @@ export async function handlePublicAccountLinks(
         insertFromQuery(
           schema.team_members,
           ["team_id", "user_id", "role", "site_ids_json", "joined_at"],
-          project(activeToken, {
+          project(claimedToken, {
             team_id: param(publicToken.teamId),
             user_id: param(userId),
             role: param(role),
@@ -374,7 +387,7 @@ export async function handlePublicAccountLinks(
         ),
         { tag: "auth.team_members.register_from_invite" },
       ),
-      compileConsumeAccountActionTokenMutation({
+      compileFinalizeAccountActionTokenInBatch({
         tokenId: publicToken.id,
         usedByUserId: userId,
         tag: "auth.account_action_tokens.register_from_invite",
@@ -390,7 +403,7 @@ export async function handlePublicAccountLinks(
     }
     throw error;
   }
-  if (!wasTokenConsumed(results[2])) {
+  if (!wasTokenConsumed(results[0]) || !wasTokenConsumed(results[3])) {
     return fail(req, "Invalid or expired link", 409);
   }
 

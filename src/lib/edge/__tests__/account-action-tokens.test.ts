@@ -4,8 +4,9 @@ import { compileD1Query, createD1DatabaseClient } from "@/lib/db";
 import {
   type AccountActionTokenRow,
   accountActionTokenStatus,
-  activeAccountActionToken,
-  compileConsumeAccountActionTokenMutation,
+  claimedAccountActionToken,
+  compileClaimAccountActionTokenInBatch,
+  compileFinalizeAccountActionTokenInBatch,
   createAccountActionToken,
   generateAccountActionToken,
   getAccountActionTokenByToken,
@@ -80,18 +81,43 @@ function createEnv() {
           });
         }
         if (
+          this.sql.includes('SET "used_at" = ?') &&
+          !this.sql.includes('"used_by_user_id"')
+        ) {
+          const row = rows.find((item) => item.id === args[1]);
+          const now = Math.floor(Date.now() / 1000);
+          if (
+            row &&
+            row.used_at === null &&
+            row.revoked_at === null &&
+            row.expires_at > now
+          ) {
+            row.used_at = Number(args[0]);
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (
+          this.sql.includes('SET "used_at"') &&
+          this.sql.includes('"used_by_user_id"') &&
+          this.sql.includes('"used_at" = ?')
+        ) {
+          const row = rows.find((item) => item.id === args[1]);
+          const now = Math.floor(Date.now() / 1000);
+          if (row && row.used_at === Number(args[2])) {
+            row.used_at = now;
+            row.used_by_user_id = args[0] ? String(args[0]) : null;
+            return { success: true, meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (
           this.sql.includes('SET "used_at"') &&
           this.sql.includes('"used_by_user_id"')
         ) {
           const row = rows.find((item) => item.id === args[1]);
           const now = Math.floor(Date.now() / 1000);
-          const checksExpiry = this.sql.includes('"expires_at" >');
-          if (
-            row &&
-            row.used_at === null &&
-            row.revoked_at === null &&
-            (!checksExpiry || row.expires_at > now)
-          ) {
+          if (row && row.used_at === null && row.revoked_at === null) {
             row.used_at = now;
             row.used_by_user_id = args[0]
               ? String(args[0])
@@ -317,7 +343,7 @@ describe("account action token utilities", () => {
     expect(prepare).toHaveBeenCalledTimes(8);
   });
 
-  it("compiles active token filter and single-use consume mutation rejecting expired or revoked tokens", async () => {
+  it("compiles single-decision transactional claim, claimed-token filter, and finalize mutations", async () => {
     const { env, rows } = createEnv();
     const db = createD1DatabaseClient(env.DB);
     const active = await createAccountActionToken(env, {
@@ -326,32 +352,49 @@ describe("account action token utilities", () => {
       expiresAt: Math.floor(Date.now() / 1000) + 3600,
     });
 
-    const activeQuery = compileD1Query(
-      activeAccountActionToken(active.record.id),
-    );
-    expect(activeQuery.bindings).toEqual([active.record.id]);
-    expect(activeQuery.sql).toMatch(/IS\s+NULL/i);
-    expect(activeQuery.sql).toMatch(/>\s*unixepoch\(\)/i);
+    const claimMutation = compileClaimAccountActionTokenInBatch({
+      tokenId: active.record.id,
+    });
+    expect(claimMutation.bindings).toEqual([-1, active.record.id]);
+    expect(claimMutation.sql).toMatch(/"used_at"\s+IS\s+NULL/i);
+    expect(claimMutation.sql).toMatch(/"revoked_at"\s+IS\s+NULL/i);
+    expect(claimMutation.sql).toMatch(/"expires_at"\s*>\s*unixepoch\(\)/i);
 
-    const consumeMutation = compileConsumeAccountActionTokenMutation({
+    const claimedQuery = compileD1Query(
+      claimedAccountActionToken(active.record.id),
+    );
+    expect(claimedQuery.bindings).toEqual([active.record.id, -1]);
+    expect(claimedQuery.sql).not.toMatch(/unixepoch\(\)/i);
+    expect(claimedQuery.sql).not.toMatch(/IS\s+NULL/i);
+
+    const finalizeMutation = compileFinalizeAccountActionTokenInBatch({
       tokenId: active.record.id,
       usedByUserId: "user-1",
     });
-    expect(consumeMutation.sql).toMatch(/"used_at"\s+IS\s+NULL/i);
-    expect(consumeMutation.sql).toMatch(/"revoked_at"\s+IS\s+NULL/i);
-    expect(consumeMutation.sql).toMatch(/"expires_at"\s*>\s*unixepoch\(\)/i);
+    expect(finalizeMutation.bindings).toEqual(["user-1", active.record.id, -1]);
+    expect(finalizeMutation.sql).not.toMatch(/expires_at/i);
 
-    const firstConsume = await db.run(consumeMutation);
-    expect(firstConsume.meta?.changes).toBe(1);
+    // Finalize without prior claim affects 0 rows
+    const prematureFinalize = await db.run(finalizeMutation);
+    expect(prematureFinalize.meta?.changes).toBe(0);
+
+    // Claim succeeds once, then finalize records user and timestamp
+    const firstClaim = await db.run(claimMutation);
+    expect(firstClaim.meta?.changes).toBe(1);
+    expect(rows[0].used_at).toBe(-1);
+
+    const firstFinalize = await db.run(finalizeMutation);
+    expect(firstFinalize.meta?.changes).toBe(1);
+    expect(rows[0].used_at).toBe(Math.floor(Date.now() / 1000));
     expect(rows[0].used_by_user_id).toBe("user-1");
 
-    const secondConsume = await db.run(
-      compileConsumeAccountActionTokenMutation({
+    // Second claim on already-consumed token affects 0 rows
+    const secondClaim = await db.run(
+      compileClaimAccountActionTokenInBatch({
         tokenId: active.record.id,
-        usedByUserId: "user-2",
       }),
     );
-    expect(secondConsume.meta?.changes).toBe(0);
+    expect(secondClaim.meta?.changes).toBe(0);
     expect(rows[0].used_by_user_id).toBe("user-1");
 
     const expired = await createAccountActionToken(env, {
@@ -359,13 +402,12 @@ describe("account action token utilities", () => {
       userId: "user-1",
       expiresAt: Math.floor(Date.now() / 1000) - 1,
     });
-    const expiredConsume = await db.run(
-      compileConsumeAccountActionTokenMutation({
+    const expiredClaim = await db.run(
+      compileClaimAccountActionTokenInBatch({
         tokenId: expired.record.id,
-        usedByUserId: "user-1",
       }),
     );
-    expect(expiredConsume.meta?.changes).toBe(0);
+    expect(expiredClaim.meta?.changes).toBe(0);
 
     const revoked = await createAccountActionToken(env, {
       type: "team_invite",
@@ -373,12 +415,11 @@ describe("account action token utilities", () => {
       expiresAt: Math.floor(Date.now() / 1000) + 3600,
     });
     await revokeAccountActionToken(env, { tokenId: revoked.record.id });
-    const revokedConsume = await db.run(
-      compileConsumeAccountActionTokenMutation({
+    const revokedClaim = await db.run(
+      compileClaimAccountActionTokenInBatch({
         tokenId: revoked.record.id,
-        usedByUserId: "user-1",
       }),
     );
-    expect(revokedConsume.meta?.changes).toBe(0);
+    expect(revokedClaim.meta?.changes).toBe(0);
   });
 });
