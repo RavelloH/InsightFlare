@@ -84,7 +84,6 @@ import {
 import {
   type DashboardCardV2,
   type DashboardConfigV2,
-  type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
   type CanvasDashboardDetail,
@@ -214,9 +213,7 @@ function errorToast(messages: AppMessages, error: unknown) {
 }
 
 /** The card's chart glyph, the same one the chart list shows. */
-function canvasHeaderIcon(
-  card: Pick<PrivateCanvasPreviewCard, "visualization">,
-) {
+function canvasHeaderIcon(card: Pick<DashboardCardV2, "visualization">) {
   const id =
     card.visualization.mode === "preset"
       ? card.visualization.presetId

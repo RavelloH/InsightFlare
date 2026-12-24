@@ -1,11 +1,6 @@
-import type { AnalyticsResult } from "@/lib/edge/analytics/contract";
 import { validateTypedQueryFilters } from "@/lib/edge/analytics/contract/filter-validation";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract/helpers";
-import type { EventExploreQuery } from "@/lib/edge/analytics/contract/operations/events";
-import type {
-  ExploreQuery,
-  ExploreResult,
-} from "@/lib/edge/analytics/contract/operations/explore";
+import type { ExploreQuery } from "@/lib/edge/analytics/contract/operations/explore";
 import {
   matchesPrivateObservedHistogramSubject,
   matchesPrivateScopedExploreSubject,
@@ -29,7 +24,6 @@ import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
 import { assertFilterAudience } from "@/lib/filter-contract/filters";
 
 import { AnalyticsProviderDomainError } from "./errors";
-import type { EventExploreExecution } from "./event-explore-policy";
 import { planQueryOperation } from "./planner";
 import type { TypedQueryProviderMiddleware } from "./provider-registry";
 export { validateTypedQueryFilters };
@@ -125,8 +119,7 @@ export function requireObservedFactReadScope<
     purpose === "private-facts"
       ? matchesPrivateScopedExploreSubject(context, subject) &&
         context.policy.allowedOperations.has("explore")
-      : purpose === "private-histogram" ||
-          purpose === "private-page-event-cohort"
+      : purpose === "private-histogram"
         ? matchesPrivateObservedHistogramSubject(context, subject)
         : (purpose === "api-histogram" ||
             purpose === "api-page-event-cohort") &&
@@ -174,58 +167,3 @@ export const requireTeamExploreDispatch: TypedQueryProviderMiddleware = async (
   }
   return next(input);
 };
-
-type PrivateEventSiteRankingQuery = Pick<
-  EventExploreQuery,
-  "context" | "time" | "eventTargets" | "page"
-> & {
-  readonly snapshot: SemanticSubjectDomain;
-  readonly authorizationFingerprint: string;
-};
-
-/** Keep the staged private site ranking's admission and closed intent in
- * the application; the supplied dispatcher only executes the agreed shape. */
-export function createPrivateEventSiteRankingExecutor(
-  execute: (
-    query: ExploreQuery,
-    execution: EventExploreExecution,
-  ) => Promise<AnalyticsResult<ExploreResult>>,
-) {
-  return async (
-    {
-      context,
-      snapshot,
-      authorizationFingerprint,
-      time,
-      eventTargets,
-      page,
-    }: PrivateEventSiteRankingQuery,
-    { signal, deadlineMs, now }: EventExploreExecution = {},
-  ): Promise<AnalyticsResult<ExploreResult>> => {
-    if (
-      !authorizationFingerprint ||
-      !matchesPrivateScopedExploreSubject(context, snapshot) ||
-      !context.policy.allowedOperations.has("explore")
-    )
-      return {
-        ok: false,
-        error: { kind: "capability-denied", capability: "explore" },
-      };
-    return execute(
-      {
-        source: "event",
-        grain: "event",
-        scopePreference: "event",
-        measures: [{ id: "events", operation: "count", entity: "event" }],
-        dimensions: [],
-        sort: { id: "events", direction: "desc" },
-        context,
-        time,
-        authorizationFingerprint,
-        eventTargets,
-        page,
-      },
-      { signal, deadlineMs, now },
-    );
-  };
-}

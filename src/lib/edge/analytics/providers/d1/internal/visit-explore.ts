@@ -93,8 +93,6 @@ import { reportSingleVisitSessionSql } from "./report-bounces";
 import { scopedDatasetFor } from "./scoped-dataset";
 import {
   createTeamExploreFactStatementBudget,
-  privateCanvasFactBudget,
-  type PrivateCanvasFactExecution,
   scopedDatasetsForSites,
   siteIdChunks,
   type TeamExploreFactStatementBudget,
@@ -502,8 +500,6 @@ export async function queryAuthorizedVisitExploreFromD1(
   env: Env,
   input: VisitExploreQuery,
   execution: EventExploreExecution,
-  pairedSide?: PrivateVisitComparisonSide,
-  scopedRequest?: PrivateCanvasFactExecution,
 ): Promise<TypedQueryProviderResult<ExploreResult>> {
   const guard = () => guardEventExploreExecution(execution);
   guard();
@@ -526,11 +522,6 @@ export async function queryAuthorizedVisitExploreFromD1(
     },
   };
   validateVisitExplore(checked);
-  if (scopedRequest && checked.time.capturedAtMs !== scopedRequest.capturedAtMs)
-    invalid("timeRange", "unsupported_private_visit_alignment");
-  const authority = checked.authorizationFingerprint;
-  if (pairedSide && (!authority || !isPrivatePairedVisitScalar(checked)))
-    invalid("comparison", "unsupported_private_visit_comparison");
   const unsupported = checked.measures.findIndex(
     (m) => m.operation === "metric" && !supportedTeamVisitMetrics.has(m.metric),
   );
@@ -545,35 +536,18 @@ export async function queryAuthorizedVisitExploreFromD1(
     guard,
     {
       prepare: (current, reference) => {
-        if (pairedSide && authority)
-          return pairedSide({
-            teamId: subject.teamId,
-            siteIds,
-            authority,
-            prepare: (budget) => {
-              guard();
-              const plan = planTeamVisitAggregates(siteIds, current, budget);
-              return (side) => readTeamVisitAggregates(env, side, plan, guard);
-            },
-          });
-        const prepare = (
-          budget: TeamExploreFactStatementBudget,
-        ): VisitExploreReader => {
-          const currentPlan = planTeamVisitAggregates(siteIds, current, budget);
-          const referencePlan = reference
-            ? planTeamVisitAggregates(siteIds, reference, budget)
-            : undefined;
-          return (side) =>
-            readTeamVisitAggregates(
-              env,
-              side,
-              side.time === reference?.time ? referencePlan : currentPlan,
-              guard,
-            );
-        };
-        return scopedRequest
-          ? privateCanvasFactBudget(scopedRequest).planAtomically(prepare)
-          : prepare(createTeamExploreFactStatementBudget());
+        const budget = createTeamExploreFactStatementBudget();
+        const currentPlan = planTeamVisitAggregates(siteIds, current, budget);
+        const referencePlan = reference
+          ? planTeamVisitAggregates(siteIds, reference, budget)
+          : undefined;
+        return (side) =>
+          readTeamVisitAggregates(
+            env,
+            side,
+            side.time === reference?.time ? referencePlan : currentPlan,
+            guard,
+          );
       },
     },
   );
@@ -615,196 +589,6 @@ export function inspectRawVisitScalar(input: VisitExploreQuery): number {
     createTeamExploreFactStatementBudget(),
   );
   return (plan?.shards.length ?? 0) * 2;
-}
-
-type ScopedAlignmentInput = {
-  // The private host builds this from the verified grant and canonical query,
-  // not from stored graph IDs or request JSON.
-  readonly key: string;
-  readonly subject: SemanticSubjectDomain;
-  readonly query: VisitExploreQuery;
-};
-
-type ScopedAlignmentRead = () => Promise<ExploreRow[]>;
-
-const scopedAlignmentReads = new WeakMap<
-  PrivateCanvasFactExecution,
-  Map<string, ScopedAlignmentRead>
->();
-
-/** This internal proof shares the ordinary 24-statement D1 meter across
- * staged graphs over one execution object. Reserve both sides atomically
- * before dispatch. Even cancelled/failed reads cannot regain that budget. */
-export function preparePrivateVisitAlignment(
-  env: Env,
-  sides: readonly [ScopedAlignmentInput, ScopedAlignmentInput?],
-  execution: PrivateCanvasFactExecution,
-) {
-  const live = sides.filter((side) => side !== undefined);
-  const guard = () => guardEventExploreExecution(execution);
-  guard();
-  const { teamId } = sides[0].subject;
-  if (
-    !teamId ||
-    live.some(
-      ({ subject, query }) =>
-        subject.teamId !== teamId ||
-        !subject.siteIds.length ||
-        !matchesPrivateScopedExploreSubject(query.context, subject) ||
-        !query.context.policy.allowedOperations.has("explore"),
-    )
-  )
-    throw new AnalyticsProviderDomainError({
-      kind: "capability-denied",
-      capability: "explore",
-    });
-  if (
-    !canRankScopedSites(
-      new Set(live.flatMap(({ subject }) => subject.siteIds)).size,
-    )
-  )
-    expensive();
-  const current = sides[0].query.time;
-  function physicalQuery(query: VisitExploreQuery): VisitExploreQuery {
-    const {
-      page,
-      scopePlan,
-      authorizationFingerprint: _fingerprint,
-      ...physical
-    } = query;
-    if (
-      page?.cursor ||
-      (scopePlan &&
-        (scopePlan.scope !== "event" ||
-          scopePlan.mode !== "observation" ||
-          scopePlan.membership.kind !== "observation" ||
-          scopePlan.membership.expression !== null ||
-          scopePlan.requiredSources.size > 0 ||
-          scopePlan.requiresRawSource)) ||
-      query.time.fullHistory ||
-      query.time.readRange ||
-      query.time.filterRange ||
-      query.time.filterRangeEmpty ||
-      query.time.range.startMs !== current.range.startMs ||
-      query.time.range.endExclusiveMs !== current.range.endExclusiveMs ||
-      query.time.reportingTimeZone !== current.reportingTimeZone ||
-      query.time.capturedAtMs !== current.capturedAtMs ||
-      query.time.capturedAtMs !== execution.capturedAtMs
-    )
-      invalid("query", "unsupported_private_visit_alignment");
-    validateRawVisitScalar(physical);
-    const [measure] = query.measures;
-    if (measure?.operation !== "metric" || measure.metric !== "views")
-      invalid("query", "unsupported_private_visit_alignment");
-    return {
-      ...physical,
-      filters: EMPTY_FILTER_DOCUMENT,
-      measures: [{ ...measure, id: "views" }],
-    };
-  }
-  // Validate both even if their exact physical keys have already settled.
-  const physical = live.map((side) => ({
-    side,
-    query: physicalQuery(side.query),
-  }));
-  const budget = privateCanvasFactBudget(execution);
-  let reads = scopedAlignmentReads.get(execution);
-  if (!reads) {
-    reads = new Map();
-    scopedAlignmentReads.set(execution, reads);
-  }
-  const admitted = reads;
-  const pending = new Map<string, ScopedAlignmentRead>();
-  let plannedFactStatements = 0;
-  const stagingBudget: TeamExploreFactStatementBudget = {
-    get maxShards() {
-      return budget.maxShards - plannedFactStatements / 2;
-    },
-    reserve(statements) {
-      // The validated, unfiltered raw Views plan uses exactly two per shard.
-      plannedFactStatements += statements;
-    },
-  };
-  function prepare(
-    { key, subject }: ScopedAlignmentInput,
-    query: VisitExploreQuery,
-  ) {
-    const existing = admitted.get(key) ?? pending.get(key);
-    if (existing) return existing;
-    const plan = planTeamVisitAggregates(
-      subject.siteIds,
-      query,
-      stagingBudget,
-      {
-        currentRawTeam: teamId,
-      },
-    );
-    let outcome: ReturnType<ScopedAlignmentRead> | undefined;
-    const read: ScopedAlignmentRead = () => {
-      guard();
-      // The physical permit belongs to the logical Request, not to an
-      // individual card's scheduler subscription or deadline.
-      return (outcome ??= (async () => {
-        const rows = await readTeamVisitAggregates(env, query, plan, guard);
-        const [row] = rows;
-        const value = row?.measures.views;
-        if (
-          rows.length !== 1 ||
-          row?.key !== "[]" ||
-          Object.keys(row.dimensions).length !== 0 ||
-          typeof value !== "number" ||
-          !Number.isSafeInteger(value) ||
-          value < 0
-        )
-          throw new AnalyticsProviderDomainError({
-            kind: "data-unavailable",
-            retryable: false,
-          });
-        return rows;
-      })());
-    };
-    pending.set(key, read);
-    return read;
-  }
-  const prepared = physical.map(({ side, query }) => prepare(side, query));
-  budget.reserve(plannedFactStatements);
-  for (const [key, read] of pending) admitted.set(key, read);
-  return {
-    queriesAdmitted: pending.size,
-    plannedFactStatements,
-    read(index: 0 | 1, subscriber: EventExploreExecution) {
-      const side = sides[index];
-      const permit = prepared[index];
-      if (!side || !permit)
-        invalid("query", "unsupported_private_visit_alignment");
-      const check = () => {
-        guard();
-        guardEventExploreExecution(subscriber);
-      };
-      check();
-      const id = side.query.measures[0]!.id;
-      return presentVisitExplore(
-        env,
-        [
-          live.length === 1
-            ? "visit-explore-team-v1"
-            : "private-visit-alignment-v1",
-          teamId,
-        ],
-        side.subject.siteIds,
-        side.query,
-        check,
-        async () => {
-          const rows = await permit();
-          check();
-          return rows.map((row) => ({
-            ...row,
-            measures: { [id]: row.measures.views! },
-          }));
-        },
-      );
-    },
-  };
 }
 
 function guardScopedApiVisitGroup(
@@ -1008,7 +792,6 @@ export async function readRawObservedVisitHoursFromD1(
   >,
   datasetId: string,
   execution: EventExploreExecution = {},
-  sharedExecution?: PrivateCanvasFactExecution,
 ): Promise<RawObservedVisitHours> {
   const now = execution.now ?? Date.now;
   const bounded = {
@@ -1021,11 +804,6 @@ export async function readRawObservedVisitHoursFromD1(
   };
   const guard = () => guardEventExploreExecution(bounded);
   guard();
-  if (
-    sharedExecution &&
-    sharedExecution.capturedAtMs !== request.time.capturedAtMs
-  )
-    invalid("timeRange", "observation_capture_mismatch");
   const { context, time, authorizationFingerprint } = request;
   const { teamId } = snapshot;
   if (
@@ -1082,18 +860,17 @@ export async function readRawObservedVisitHoursFromD1(
   } satisfies VisitExploreQuery;
   validateVisitExplore(input);
   const timeBuckets = completeVisitHourlyGrid(input);
-  const prepare = (budget: TeamExploreFactStatementBudget) => {
-    const planned = planTeamVisitAggregates(siteIds, input, budget, {
+  const plan = planTeamVisitAggregates(
+    siteIds,
+    input,
+    createTeamExploreFactStatementBudget(),
+    {
       timeBuckets,
       currentRawTeam: teamId,
       proveObservedLowerBound: true,
-    });
-    if (!planned || planned.shards.length !== 1) expensive();
-    return planned;
-  };
-  const plan = sharedExecution
-    ? privateCanvasFactBudget(sharedExecution).planAtomically(prepare)
-    : prepare(createTeamExploreFactStatementBudget());
+    },
+  );
+  if (!plan || plan.shards.length !== 1) expensive();
   const [grant] = await queryD1All<{ authorized: number; covered: number }>(
     env,
     `WITH ${observedVisitWindowCte(siteIds.length)} SELECT authorized,covered FROM observed_visit_window`,
@@ -1946,112 +1723,6 @@ function validateVisitExplore(input: VisitExploreQuery): void {
 }
 
 type ExploreReader<Q> = (side: Q) => Promise<ExploreRow[]>;
-type VisitExploreReader = ExploreReader<VisitExploreQuery>;
-
-interface PreparePrivateVisitSide {
-  readonly teamId: string;
-  readonly siteIds: readonly string[];
-  readonly authority: string;
-  readonly prepare: (
-    budget: TeamExploreFactStatementBudget,
-  ) => VisitExploreReader;
-}
-
-export type PrivateVisitComparisonSide = (
-  prepare: PreparePrivateVisitSide,
-) => Promise<VisitExploreReader>;
-
-function comparisonSlot<T>() {
-  let resolve!: (value: T) => void;
-  const value = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { value, resolve };
-}
-
-/** Run independent existing validation for both filters before admitting
- * their exact D1 plans. Reference facts still wait for successful current. */
-export function createPrivateVisitComparisonPlan(
-  scopedRequest?: PrivateCanvasFactExecution,
-) {
-  const slots = [
-    comparisonSlot<PreparePrivateVisitSide | null>(),
-    comparisonSlot<PreparePrivateVisitSide | null>(),
-  ] as const;
-  const currentSucceeded = comparisonSlot<boolean>();
-  type Planned = { reader: VisitExploreReader } | { error: unknown } | null;
-  const planned = Promise.all([slots[0].value, slots[1].value]).then(
-    ([current, reference]): readonly [Planned, Planned] => {
-      if (!current) return [null, null];
-      if (
-        reference &&
-        (reference.teamId !== current.teamId ||
-          reference.authority !== current.authority ||
-          reference.siteIds.length !== current.siteIds.length ||
-          reference.siteIds.some((id, i) => id !== current.siteIds[i]))
-      )
-        throw new AnalyticsProviderDomainError({
-          kind: "capability-denied",
-          capability: "explore",
-        });
-      const prepare = (
-        budget: TeamExploreFactStatementBudget,
-      ): readonly [Planned, Planned] => {
-        const reader = current.prepare(budget);
-        if (!reference) return [{ reader }, null];
-        try {
-          return [{ reader }, { reader: reference.prepare(budget) }];
-        } catch (error) {
-          // Only an independently invalid reference keeps a current result.
-          // Budget exhaustion/cancellation must fail shared admission.
-          if (
-            error instanceof AnalyticsProviderDomainError &&
-            error.domainError.kind === "invalid-input"
-          )
-            return [{ reader }, { error }];
-          throw error;
-        }
-      };
-      return scopedRequest
-        ? privateCanvasFactBudget(scopedRequest).planAtomically(prepare)
-        : prepare(createTeamExploreFactStatementBudget());
-    },
-  );
-  return {
-    prepare(index: 0 | 1): PrivateVisitComparisonSide {
-      return async (side) => {
-        slots[index].resolve(side);
-        const plan = (await planned)[index];
-        if (!plan || (index === 1 && !(await currentSucceeded.value)))
-          throw new AnalyticsProviderDomainError({ kind: "request-cancelled" });
-        if ("error" in plan) throw plan.error;
-        return plan.reader;
-      };
-    },
-    // Validation errors before provider entry must also release the barrier.
-    finish(index: 0 | 1, ok: boolean) {
-      slots[index].resolve(null);
-      if (index === 0) currentSucceeded.resolve(ok);
-    },
-  };
-}
-
-function isPrivatePairedVisitScalar(input: VisitExploreQuery): boolean {
-  const [measure] = input.measures;
-  return (
-    input.context.policy.audience === "private-dashboard" &&
-    input.measures.length === 1 &&
-    measure?.operation === "metric" &&
-    (measure.metric === "views" ||
-      scopedVisitDistinctSemanticType(measure.metric) !== null) &&
-    !input.dimensions?.length &&
-    !input.statistics?.length &&
-    !input.interval &&
-    !input.sort &&
-    !input.comparison &&
-    !input.page?.cursor
-  );
-}
 
 /** Paging, ordering and comparison shared by Visit, Session and Visitor. */
 export async function presentVisitExplore<

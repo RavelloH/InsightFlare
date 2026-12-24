@@ -32,7 +32,6 @@ export type ObservedFactReadPurpose =
   | "private-facts"
   | "private-histogram"
   | "api-histogram"
-  | "private-page-event-cohort"
   | "api-page-event-cohort";
 export type ObservedFactReadScope<Purpose extends ObservedFactReadPurpose> = {
   readonly [observedFactAdmission]: Purpose;

@@ -18,8 +18,6 @@ import {
 import {
   dashboardConfigV2Schema,
   migrateDashboardConfigV1,
-  PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
-  privateScopedDashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
 import {
@@ -34,7 +32,6 @@ import { createDatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import type { Env } from "@/lib/edge/types";
-import { describeMcpError } from "@/lib/mcp/errors";
 import { toolsForUser } from "@/lib/mcp/user-dispatch";
 import { GrantAccessResolver } from "@/lib/oauth/grant-access";
 import type { UserOAuthIdentity } from "@/lib/oauth/user-store";
@@ -154,12 +151,13 @@ function nativeExplore(siteId: string) {
   });
 }
 
-function scopedExplore() {
+/** What the withdrawn storage version 3 left behind. */
+function withdrawnFormat() {
   const config = nativeExplore("site-a");
   const card = config.cards[0]!;
-  return privateScopedDashboardConfigSchema.parse({
+  return {
     ...config,
-    version: PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+    version: 3,
     cards: [
       {
         ...card,
@@ -171,7 +169,7 @@ function scopedExplore() {
         ],
       },
     ],
-  });
+  };
 }
 
 function insertRow(
@@ -815,11 +813,11 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
     }
   });
 
-  it("returns only an authorized summary of a stored private shape through REST", async () => {
+  it("does not publish a stored format it cannot read through REST", async () => {
     const { database, env } = fixture();
     try {
       const id = "private-format.3";
-      insertRow(database, id, scopedExplore(), 3);
+      insertRow(database, id, withdrawnFormat(), 3);
       const before = snapshot(database, id);
       const principal: ApiKeyPrincipal = {
         keyId: "synthetic-key",
@@ -840,32 +838,15 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
           env,
           principal: auth,
         });
-      const summary = await get();
-      expect(summary.status).toBe(200);
-      const body = (await summary.json()) as { data: unknown };
-      expect(TeamDashboardDetailSchema.parse(body.data)).toMatchObject({
-        id,
-        configVersion: 3,
-        canEdit: false,
-        canDelete: false,
-        cards: [{ id: "explore", visualization: "metric" }],
-      });
-      expect(JSON.stringify(body)).not.toContain("site-b");
-      expect(body.data).not.toHaveProperty("config");
-      expect(body.data).not.toHaveProperty("card");
-      for (const [search, path] of [
-        ["?includeConfig=true", "/includeConfig"],
-        ["?cardId=explore", "/cardId"],
-        ["?configVersion=2", "/configVersion"],
+      for (const search of [
+        "",
+        "?includeConfig=true",
+        "?cardId=explore",
+        "?configVersion=2",
       ]) {
         const response = await get(search);
-        expect(response.status).toBe(400);
-        const problem = (await response.json()) as { error: unknown };
-        expect(problem.error).toMatchObject({
-          code: "validation_failed",
-          issues: [{ path, code: "unsupported_query" }],
-        });
-        expect(JSON.stringify(problem)).not.toContain("site-b");
+        expect(response.status).toBe(404);
+        expect(await response.text()).not.toContain("site-b");
       }
       const restricted = { ...principal, siteIds: ["site-a"] };
       const list = (auth: ApiKeyPrincipal) =>
@@ -880,9 +861,7 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
       const published = await list(principal);
       expect(published.status).toBe(200);
       expect(await published.json()).toMatchObject({
-        data: {
-          items: [{ id, configVersion: 3, canEdit: false, canDelete: false }],
-        },
+        data: { items: [] },
       });
       const invisible = await list(restricted);
       expect(invisible.status).toBe(200);
@@ -900,39 +879,24 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
     }
   });
 
-  it("declines unsupported MCP definitions and old writes without mutating a stored private shape", async () => {
+  it("refuses to read, write or delete a stored format it cannot read through MCP", async () => {
     const { database, execute } = fixture();
     try {
       const id = "private-format.3";
-      insertRow(database, id, scopedExplore(), 3);
+      insertRow(database, id, withdrawnFormat(), 3);
       const before = snapshot(database, id);
       const base = { subject: team, type: "dashboard", id } as const;
-      await expect(
-        execute("get_resource", { ...base, view: "definition" }),
-      ).resolves.toMatchObject({
-        version: "1",
-        data: { configVersion: 3, canEdit: false, canDelete: false },
-      });
-      try {
-        await execute("get_resource", {
-          ...base,
-          view: "definition",
-          includeConfig: true,
-        });
-        throw Error("Unexpectedly returned a full configuration");
-      } catch (error) {
-        expect(describeMcpError(error, "get_resource")).toMatchObject({
-          code: "unsupported_query",
-          issues: [{ path: ["includeConfig"], reason: "unsupported_query" }],
-        });
-      }
+      for (const extra of [{}, { includeConfig: true }, { configVersion: 2 }])
+        await expect(
+          execute("get_resource", { ...base, view: "definition", ...extra }),
+        ).rejects.toThrow("unavailable");
       await expect(
         execute("get_resource", {
           ...base,
           view: "data",
           cardId: "explore",
         }),
-      ).rejects.toThrow("unsupported_query");
+      ).rejects.toThrow("unavailable");
 
       const old = nativeExplore("site-a");
       for (const data of [
@@ -950,7 +914,7 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
               dryRun,
               data,
             }),
-          ).rejects.toThrow("unsupported_query");
+          ).rejects.toThrow("unavailable");
       }
       await expect(
         execute("delete_resource", {
@@ -958,20 +922,8 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
           expectedVersion: "1",
           confirmId: id,
         }),
-      ).rejects.toThrow("unsupported_query");
-      expect(snapshot(database, id)).toEqual(before);
-      database
-        .prepare(
-          "UPDATE team_members SET site_ids_json=? WHERE user_id='owner'",
-        )
-        .run('["site-a"]');
-      await expect(
-        execute("get_resource", {
-          ...base,
-          view: "definition",
-          includeConfig: true,
-        }),
       ).rejects.toThrow("unavailable");
+      expect(snapshot(database, id)).toEqual(before);
     } finally {
       database.close();
     }

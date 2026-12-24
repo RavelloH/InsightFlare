@@ -34,7 +34,6 @@ import {
   analyticsPageSnapshot,
   wrapAnalyticsPage,
 } from "@/lib/edge/analytics/application/page-snapshot";
-import type { createPrivateEventSiteRankingExecutor } from "@/lib/edge/analytics/application/query-validation";
 import {
   createEdgeSiteAnalyticsRuntime,
   createEdgeTeamAnalyticsRuntime,
@@ -70,7 +69,6 @@ import {
   type ExploreQuery,
   type ExploreResult,
   isEntityExplore,
-  isTargetedEventCount,
   normalizeExploreEventTarget,
   SCOPED_EVENT_HOUR,
   type VisitExploreQuery,
@@ -205,22 +203,16 @@ export function executePrivateEntitySubjectExplore(
   });
 }
 
-export type PrivateEventRankingExecutor = ReturnType<
-  typeof createPrivateEventSiteRankingExecutor
->;
-
 /** The private Canvas may dispatch an Event query over the exact verified
  * membership. Site REST/MCP continue to use the site adapter. */
 export function executePrivateEventSubjectExplore(
   options: AuthorizedExploreRequest & {
     readonly snapshot: SemanticSubjectDomain;
-    readonly rank?: PrivateEventRankingExecutor;
   },
 ): Promise<AnalyticsResult<ExploreResult>> {
   return executeExplore(options, {
     snapshot: options.snapshot,
     source: "event",
-    rank: options.rank,
   });
 }
 
@@ -229,7 +221,6 @@ async function executeExplore(
   privateSubject?: {
     readonly snapshot: SemanticSubjectDomain;
     readonly source: ExploreQuery["source"];
-    readonly rank?: PrivateEventRankingExecutor;
   },
 ): Promise<AnalyticsResult<ExploreResult>> {
   const subjectSnapshot = privateSubject?.snapshot;
@@ -277,27 +268,6 @@ async function executeExplore(
       !validExploreFactBrush(factBrush))
   )
     return invalid("filter", "invalid_fact_brush");
-  // The closed site ranking has no filter, comparison or paging surface.
-  if (privateSubject?.rank && input.source === "event") {
-    if (
-      !isTargetedEventCount(input) ||
-      input.comparison ||
-      input.page?.cursor ||
-      !canRankScopedSites(privateSubject.snapshot.siteIds.length) ||
-      input.eventTargets?.length !== 1 ||
-      input.measures[0]?.id !== "events"
-    )
-      return invalid("source", "unsupported_private_event_site_ranking");
-    const declaredScope = savedFilterScopePreferenceFromDocument(filters);
-    if (
-      factBrush ||
-      input.filter ||
-      filters.root ||
-      (input.scope && input.scope !== "auto" && input.scope !== "event") ||
-      (declaredScope && declaredScope !== "auto" && declaredScope !== "event")
-    )
-      return invalid("filter", "private_event_count_unfiltered_only");
-  }
   const denied = exploreProjectionDenied(context, input);
   if (denied)
     return {
@@ -427,20 +397,7 @@ async function executeExplore(
       now,
       capturedAtMs: snapshot.capturedAtMs,
     };
-    const result =
-      privateSubject?.rank && query.source === "event"
-        ? await privateSubject.rank(
-            {
-              snapshot: privateSubject.snapshot,
-              context,
-              time,
-              authorizationFingerprint,
-              eventTargets: query.eventTargets,
-              page: { limit: 50 },
-            },
-            execution,
-          )
-        : await executor.execute("explore", query, execution);
+    const result = await executor.execute("explore", query, execution);
     guardEventExploreExecution({ signal, deadlineMs, now });
     return result.ok
       ? { ...result, data: await wrapAnalyticsPage(result.data, snapshot) }

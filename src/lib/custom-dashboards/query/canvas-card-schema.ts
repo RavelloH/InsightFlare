@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-import { OBSERVED_FIXED_BAND_RECIPES } from "@/lib/analytics/calculation";
 import { canvasFormulaDeclarationIssue } from "@/lib/analytics/canvas-formula";
 import {
   canvasDeclaredSources,
@@ -22,48 +21,27 @@ import {
   uniqueCanvasColumns,
 } from "@/lib/analytics/canvas-transforms-support";
 import {
-  alignCanvasColumns,
   canvasAppendColumns,
   checkCanvasOtherSeriesKey,
   checkCanvasSeriesRanking,
   checkCanvasSeriesWeight,
   inferCanvasTableColumns,
   isCanvasPivotGeneratedFieldId,
-  projectCanvasColumns,
 } from "@/lib/analytics/canvas-transforms-table";
 import { gapFillColumns } from "@/lib/analytics/canvas-transforms-time";
-import {
-  coveredVisitPeriodColumns,
-  coveredVisitPrefixColumns,
-  inferCanvasWindowColumns,
-} from "@/lib/analytics/canvas-transforms-window";
+import { inferCanvasWindowColumns } from "@/lib/analytics/canvas-transforms-window";
 import {
   type ColumnRef,
   columnRefSchema,
   type DatasetColumn,
   type DatasetMetadata,
   type DatasetTable,
-  type DatasetWindow,
-  observedFixedBandColumns,
-  pageEventConversionColumns,
-  rawVisitHourColumns,
-  rawVisitPairColumns,
 } from "@/lib/analytics/dataset";
 import { parseFormula } from "@/lib/custom-dashboards/calc/formula";
-import { DASHBOARD_LIMITS } from "@/lib/custom-dashboards/contract/config";
 import {
   type DashboardCardV2,
   dashboardCardV2Schema,
   type DashboardQueryV2,
-  isPrivateCanvasConversionQuery,
-  isPrivateCanvasObservedQuery,
-  isPrivateEventRankQuery,
-  isPrivateStoredHourQuery,
-  isPrivateStoredPeriodQuery,
-  type PrivateCanvasPreviewCard,
-  privateCanvasPreviewCardSchema,
-  type PrivateCanvasQuery,
-  samePrivateCanvasSource,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { ResolvedVisualField } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
@@ -71,9 +49,7 @@ import {
   eventExploreColumns,
   visitExploreColumns,
 } from "@/lib/edge/analytics/contract/event-explore-presentation";
-import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
 import {
-  EVENT_SITE_RANKING_COLUMN,
   isEntityExplore,
   normalizeExploreEventTarget,
 } from "@/lib/edge/analytics/contract/operations/explore";
@@ -124,30 +100,11 @@ const STATIC_METADATA: DatasetMetadata = {
   provenance: "derived",
 };
 
-function queryColumns(query: PrivateCanvasQuery): {
+function queryColumns(query: DashboardQueryV2): {
   readonly kind: "table" | "funnel" | "cohort";
   readonly columns: DatasetColumn[];
   readonly grain?: string;
 } {
-  if (isPrivateCanvasConversionQuery(query))
-    return {
-      kind: "table",
-      columns: pageEventConversionColumns(),
-      grain: "report",
-    };
-  if (isPrivateCanvasObservedQuery(query)) {
-    const grain = query.definition.source;
-    return {
-      kind: "table",
-      columns: [
-        ...observedFixedBandColumns(
-          grain,
-          OBSERVED_FIXED_BAND_RECIPES[grain].fieldId,
-        ),
-      ],
-      grain: `fixed-${grain}-band`,
-    };
-  }
   if (query.kind === "explore") {
     const definition = query.definition;
     const declared = isEntityExplore(definition)
@@ -165,14 +122,10 @@ function queryColumns(query: PrivateCanvasQuery): {
       kind: "table",
       columns: canvasExploreColumns(
         definition,
-        isPrivateEventRankQuery(query)
-          ? [EVENT_SITE_RANKING_COLUMN, ...declared]
-          : declared,
+        declared,
         query.source.type !== "site",
       ).all,
-      grain: isPrivateEventRankQuery(query)
-        ? "site"
-        : (definition.interval ?? definition.grain),
+      grain: definition.interval ?? definition.grain,
     };
   }
   const dimension =
@@ -193,310 +146,6 @@ function queryColumns(query: PrivateCanvasQuery): {
     columns,
     ...(query.shape === "matrix" ? { grain: "day-of-week/hour" } : {}),
   };
-}
-
-type ScopedVisitAlignmentPlan = {
-  readonly card: PrivateCanvasPreviewCard;
-  readonly window: DatasetWindow;
-  readonly columns: ReadonlyMap<string, readonly DatasetColumn[]>;
-  readonly roots: readonly [ColumnRef, ColumnRef] | readonly [ColumnRef];
-};
-
-/** Closed, shape-only plan for two scoped Visits totals. No authority, facts,
- * read budget or proof of runtime cardinality is obtained from this result.
- * Both leaves inherit the one already-resolved report window. */
-export function compileScopedVisitAlignment(
-  candidate: PrivateCanvasPreviewCard,
-  window: DatasetWindow,
-):
-  | { ok: true; plan: ScopedVisitAlignmentPlan }
-  | { ok: false; issue: CanvasTransformIssue } {
-  if (
-    !Number.isSafeInteger(window.fromMs) ||
-    !Number.isSafeInteger(window.toMs) ||
-    new Date(window.fromMs).getTime() !== window.fromMs ||
-    new Date(window.toMs).getTime() !== window.toMs ||
-    window.fromMs >= window.toMs ||
-    !isReportingTimeZone(window.timeZone)
-  )
-    return {
-      ok: false,
-      issue: {
-        code: "unsupported_shape",
-        path: ["timeRange"],
-        message: "Expected one valid report window",
-      },
-    };
-  const shape = compileScopedVisitAlignmentGraph(candidate);
-  return shape.ok
-    ? { ok: true, plan: { ...shape.plan, window: { ...window } } }
-    : shape;
-}
-
-/** Structural admission only: no time resolution, authorization or fact reads. */
-export function compileScopedVisitAlignmentGraph(
-  candidate: PrivateCanvasPreviewCard,
-):
-  | { ok: true; plan: Omit<ScopedVisitAlignmentPlan, "window"> }
-  | { ok: false; issue: CanvasTransformIssue } {
-  try {
-    const parsed = privateCanvasPreviewCardSchema.safeParse(candidate);
-    if (!parsed.success)
-      failCanvasTransform(
-        "invalid_transform",
-        parsed.error.issues[0]?.path.map(String) ?? [],
-        "Invalid stored card graph",
-      );
-    const card = parsed.data;
-    const [firstQuery, secondQuery] = card.queries;
-    if (card.queries.length !== 2 || !firstQuery || !secondQuery)
-      failCanvasTransform(
-        "unsupported_shape",
-        ["queries"],
-        "Expected exactly two scoped Visits queries",
-      );
-    if (
-      samePrivateCanvasSource(firstQuery.source, secondQuery.source) ||
-      (firstQuery.source.type === "team" && secondQuery.source.type === "team")
-    )
-      failCanvasTransform(
-        "unsupported_shape",
-        ["queries", 1, "source"],
-        "Use two different selections within one team",
-      );
-    const knownSites = new Set(
-      card.queries.flatMap(({ source }) =>
-        source.type === "sites" ? source.siteIds : [],
-      ),
-    );
-    if (knownSites.size > DASHBOARD_LIMITS.sitesPerSource)
-      failCanvasTransform(
-        "budget",
-        ["queries"],
-        "Explicit sources exceed the combined site limit",
-      );
-    const columns = new Map<string, readonly DatasetColumn[]>();
-    const lineage = new Map<string, string>();
-    const projectedLeaves = new Set<string>();
-    let firstMetric: DatasetColumn | undefined;
-    for (const [index, query] of card.queries.entries()) {
-      if (
-        query.kind !== "explore" ||
-        query.source.type === "site" ||
-        query.definition.source !== "visit"
-      )
-        failCanvasTransform(
-          "unsupported_shape",
-          ["queries", index],
-          "Expected scoped Visit.views",
-        );
-      const { definition, context } = query;
-      const [measure] = definition.measures;
-      if (
-        definition.measures.length !== 1 ||
-        measure?.operation !== "metric" ||
-        measure.metric !== "views" ||
-        definition.dimensions.length !== 0 ||
-        definition.statistics?.length ||
-        definition.interval ||
-        definition.sort ||
-        context.filterMode !== "independent" ||
-        context.filterDsl ||
-        context.operandFilterDsl ||
-        context.scopePreference !== "auto" ||
-        context.range ||
-        context.comparison !== "never"
-      )
-        failCanvasTransform(
-          "unsupported_shape",
-          ["queries", index],
-          "Expected one unfiltered current Views scalar using the dashboard window",
-        );
-      const { columns: fields } = queryColumns(query);
-      const [field] = fields;
-      if (
-        fields.length !== 1 ||
-        !field ||
-        field.role !== "measure" ||
-        field.type !== "integer" ||
-        field.aggregation !== "views" ||
-        field.nullable ||
-        (firstMetric && firstMetric.unit !== field.unit)
-      )
-        failCanvasTransform(
-          "unsupported_shape",
-          ["queries", index, "definition", "measures"],
-          "Incompatible Views columns",
-        );
-      firstMetric ??= field;
-      columns.set(query.id, fields);
-      lineage.set(query.id, query.id);
-    }
-
-    const terminal = card.transforms.at(-1);
-    const formula = terminal?.kind === "formula" ? terminal : undefined;
-    const alignIndex = card.transforms.length - (formula ? 2 : 1);
-    const align = card.transforms[alignIndex];
-    if (!align || align.kind !== "align" || alignIndex > 2)
-      failCanvasTransform(
-        "unsupported_shape",
-        ["transforms"],
-        "Expected optional Projects followed by one scalar Align",
-      );
-    for (const [index, node] of card.transforms
-      .slice(0, alignIndex)
-      .entries()) {
-      const [input] = node.inputs;
-      const path = ["transforms", index] as const;
-      const fields = input ? columns.get(input) : undefined;
-      if (
-        node.kind !== "project" ||
-        !input ||
-        !fields ||
-        lineage.get(input) !== input ||
-        projectedLeaves.has(input) ||
-        node.params.fields.length !== 1 ||
-        !align.inputs.includes(node.id)
-      )
-        failCanvasTransform(
-          "unsupported_shape",
-          path,
-          "Expected one named field from each original query",
-        );
-      columns.set(
-        node.id,
-        projectCanvasColumns(node, { columns: fields }, { path }, true),
-      );
-      lineage.set(node.id, input);
-      projectedLeaves.add(input);
-    }
-    const [left, right] = align.inputs;
-    const leftColumns = left ? columns.get(left) : undefined;
-    const rightColumns = right ? columns.get(right) : undefined;
-    const alignPath = ["transforms", alignIndex] as const;
-    if (
-      !left ||
-      !right ||
-      !leftColumns ||
-      !rightColumns ||
-      lineage.get(left) === lineage.get(right) ||
-      align.params.broadcast !== "right" ||
-      align.params.mode !== "inner" ||
-      align.params.matchAbsent !== "never" ||
-      align.params.keys.length ||
-      align.params.rightFields?.length !== 1
-    )
-      failCanvasTransform(
-        "unsupported_shape",
-        [...alignPath, "params"],
-        "Use one explicit right scalar field and two different inputs",
-      );
-    const output = alignCanvasColumns(
-      align,
-      { columns: leftColumns },
-      { columns: rightColumns },
-      { path: alignPath },
-      true,
-    ).columns;
-    columns.set(align.id, output);
-    const visual = card.visualization;
-    if (formula) {
-      const path = ["transforms", alignIndex + 1] as const;
-      const [result] = formula.params.outputs;
-      if (
-        formula.inputs.length !== 1 ||
-        formula.inputs[0] !== align.id ||
-        formula.params.dialect !== "expr-v1" ||
-        formula.params.outputs.length !== 1 ||
-        !result ||
-        result.expression !== "a - b" ||
-        result.variables.length !== 2 ||
-        output.length !== 2 ||
-        output.some((field) => field.type !== "integer" || field.unit != null)
-      )
-        failCanvasTransform(
-          "unsupported_shape",
-          path,
-          "Expected a difference of the two aligned Views fields",
-        );
-      const operandFields = new Set<string>();
-      for (const [index, variable] of result.variables.entries()) {
-        if (
-          (variable.name !== "a" && variable.name !== "b") ||
-          variable.ref.datasetId !== align.id ||
-          !output.some((field) => field.id === variable.ref.fieldId) ||
-          operandFields.has(variable.ref.fieldId)
-        )
-          failCanvasTransform(
-            "unknown_field",
-            [...path, "params", "outputs", 0, "variables", index, "ref"],
-            "Expected two distinct aligned Views operands",
-          );
-        operandFields.add(variable.ref.fieldId);
-      }
-      const planned = planNamedCanvasFormulaOutput(output, result, 0, path);
-      const field = planned.column(false);
-      const value =
-        visual.mode === "preset" ? visual.bindings.value : undefined;
-      const root = value?.[0];
-      if (
-        visual.mode !== "preset" ||
-        visual.presetId !== "metric" ||
-        visual.overrides.length ||
-        Object.keys(visual.bindings).length !== 1 ||
-        value?.length !== 1 ||
-        !root ||
-        root.datasetId !== formula.id ||
-        root.fieldId !== field.id
-      )
-        failCanvasTransform(
-          "unsupported_shape",
-          ["visualization", "bindings"],
-          "Display the signed difference in Views",
-        );
-      columns.set(formula.id, [...output, field]);
-      return {
-        ok: true,
-        plan: { card, columns, roots: [root] },
-      };
-    }
-    const roots = visual.mode === "preset" ? visual.bindings.values : undefined;
-    const [first, second] = roots ?? [];
-    if (
-      visual.mode !== "preset" ||
-      visual.presetId !== "metric-list" ||
-      visual.overrides.length ||
-      Object.keys(visual.bindings).length !== 1 ||
-      roots?.length !== 2 ||
-      !first ||
-      !second ||
-      first.fieldId === second.fieldId
-    )
-      failCanvasTransform(
-        "unsupported_shape",
-        ["visualization", "bindings"],
-        "Display both aligned Views values separately",
-      );
-    for (const [index, ref] of [first, second].entries()) {
-      if (
-        ref.datasetId !== align.id ||
-        !output.some(({ id }) => id === ref.fieldId)
-      )
-        failCanvasTransform(
-          "unknown_field",
-          ["visualization", "bindings", "values", index],
-          "Unknown aligned Views field",
-        );
-    }
-    return {
-      ok: true,
-      plan: { card, columns, roots: [first, second] },
-    };
-  } catch (error) {
-    if (error instanceof CanvasTransformFailure)
-      return { ok: false, issue: error.issue };
-    throw error;
-  }
 }
 
 function collectDatasetRefs(value: unknown, into: Set<string>): void {
@@ -846,16 +495,12 @@ function declaredColumns(
   switch (node.kind) {
     case "fillTimeGaps":
     case "resampleTime":
-      return rawVisitHourColumns;
     case "compareStoredPeriods":
-      return coveredVisitPeriodColumns(
-        rawVisitPairColumns,
-        rawVisitPairColumns[0]!,
-      );
     case "runningHourlyMean":
-      return coveredVisitPrefixColumns(
-        rawVisitHourColumns,
-        rawVisitHourColumns.find((c) => c.id === "views")!,
+      return failCanvasTransform(
+        "unsupported_shape",
+        [...path, "inputs"],
+        "This step is not available on a dashboard card.",
       );
     case "gapFill":
       return gapFillColumns(node, inputs[0]!, { path });
@@ -1316,7 +961,7 @@ function inferDynamicCanvasColumns(
  * completeness, report window or totals. Runtime must still prove cardinality,
  * partition coverage, actual values and temporal coincidence. */
 export function inferCanvasCardSchema(
-  card: Pick<PrivateCanvasPreviewCard, "queries" | "transforms">,
+  card: Pick<DashboardCardV2, "queries" | "transforms">,
 ): Map<string, CanvasDatasetSchema> {
   const schemas = new Map<string, CanvasDatasetSchema>();
   const tables = new Map<string, StaticTable>();
@@ -1326,22 +971,7 @@ export function inferCanvasCardSchema(
     const range = JSON.stringify(query.context?.range ?? null);
     if (!ranges.includes(range)) ranges.push(range);
     try {
-      const storedRaw =
-        isPrivateStoredHourQuery(query) &&
-        card.transforms.some(
-          (t) =>
-            (t.kind === "fillTimeGaps" ||
-              t.kind === "resampleTime" ||
-              t.kind === "runningHourlyMean") &&
-            t.inputs[0] === query.id,
-        );
-      const { kind, columns, grain } = storedRaw
-        ? {
-            kind: "table" as const,
-            columns: rawVisitHourColumns,
-            grain: "visit-observation-hour",
-          }
-        : queryColumns(query);
+      const { kind, columns, grain } = queryColumns(query);
       const table = {
         id: query.id,
         columns,
@@ -1379,30 +1009,6 @@ export function inferCanvasCardSchema(
           "invalid_transform",
           [...path, "id"],
           "Duplicate dataset ID",
-        );
-      if (
-        node.kind === "compareStoredPeriods" &&
-        !isPrivateStoredPeriodQuery(
-          card.queries.find((q) => q.id === node.inputs[0]),
-        )
-      )
-        failCanvasTransform(
-          "unsupported_shape",
-          [...path, "inputs"],
-          "Select the original unfiltered scoped Visit Views scalar.",
-        );
-      if (
-        (node.kind === "fillTimeGaps" ||
-          node.kind === "resampleTime" ||
-          node.kind === "runningHourlyMean") &&
-        !isPrivateStoredHourQuery(
-          card.queries.find((q) => q.id === node.inputs[0]),
-        )
-      )
-        failCanvasTransform(
-          "unsupported_shape",
-          [...path, "inputs"],
-          "Select the original unfiltered hourly Visit Views query.",
         );
       const { ids, grainSource } = canvasDeclaredSources(node, { path });
       const blocked = ids.find((id) => !tables.has(id));
@@ -1470,17 +1076,11 @@ export function inferCanvasCardSchema(
           "Time keys require equal reporting windows, timezone and bucket grain",
         );
       const grain =
-        node.kind === "compareStoredPeriods"
-          ? "paired-visit-period"
-          : node.kind === "resampleTime"
-            ? "visit-observation-day"
-            : node.kind === "fillTimeGaps" || node.kind === "runningHourlyMean"
-              ? "visit-observation-hour"
-              : node.kind === "group" && node.params.time
-                ? node.params.time.interval
-                : grainSource
-                  ? tables.get(grainSource)?.grain
-                  : undefined;
+        node.kind === "group" && node.params.time
+          ? node.params.time.interval
+          : grainSource
+            ? tables.get(grainSource)?.grain
+            : undefined;
       const table = { id: node.id, columns, ...(grain ? { grain } : {}) };
       let firstTimeDimension: DatasetColumn | undefined;
       if (node.kind === "pivot") {

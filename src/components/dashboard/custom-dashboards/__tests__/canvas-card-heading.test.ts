@@ -15,8 +15,8 @@ import {
   type VisualizationType,
 } from "@/lib/custom-dashboards/contract/config";
 import {
+  dashboardCardV2Schema,
   migrateDashboardConfigV1,
-  privateCanvasPreviewCardSchema,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { getMessages } from "@/lib/i18n/messages";
 
@@ -96,7 +96,7 @@ describe("Canvas default titles", () => {
   ] as const)(
     "identifies scoped %s even with a custom title",
     (metric, label) => {
-      const card = privateCanvasPreviewCardSchema.parse({
+      const card = dashboardCardV2Schema.parse({
         id: "identity-count",
         title: "Traffic",
         queries: [
@@ -126,7 +126,7 @@ describe("Canvas default titles", () => {
         metric === "visitors" ? "各站独立访客数之和" : "各站独立会话数之和",
       );
       const picked = card.queries[0]!;
-      const single = privateCanvasPreviewCardSchema.parse({
+      const single = dashboardCardV2Schema.parse({
         ...card,
         queries: [{ ...picked, source: { type: "site", siteId: "a" } }],
       });

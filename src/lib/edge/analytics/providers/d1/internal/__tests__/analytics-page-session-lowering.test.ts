@@ -16,7 +16,6 @@ import {
   D1_MAX_BOUND_PARAMETERS,
   D1_MAX_SQL_UTF8_BYTES,
   eq,
-  inList,
   param,
   project,
   scan,
@@ -30,9 +29,8 @@ import { schema } from "@/lib/db/schema";
 import type { EventExploreExecution } from "@/lib/edge/analytics/application/event-explore-policy";
 import { requireObservedFactReadScope } from "@/lib/edge/analytics/application/query-validation";
 import {
-  preparePrivateCanvasObservedHistogram,
-  preparePrivateCanvasPageEventConversion,
   prepareScopedApiObservedHistogram,
+  prepareScopedApiPageEventConversion,
 } from "@/lib/edge/analytics/composition/edge-runtime";
 import { teamQueryContext } from "@/lib/edge/analytics/contract";
 import type {
@@ -6198,6 +6196,11 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
     };
   }
 
+  const apiScope = (context: QueryContext): QueryContext => ({
+    ...context,
+    policy: { ...context.policy, audience: "api-v1", cursorPagination: true },
+  });
+
   it("bounds Page/Event conversion across site shards and never substitutes a partial or revoked population", async () => {
     const db = createMigratedDatabase();
     try {
@@ -6209,9 +6212,9 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
       const make = (
         request: { capturedAtMs: number; signal?: AbortSignal },
         sel = subject,
-        auth = context,
+        auth = apiScope(context),
       ) =>
-        preparePrivateCanvasPageEventConversion(
+        prepareScopedApiPageEventConversion(
           f.env,
           sel,
           auth,
@@ -6278,13 +6281,6 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
           expect(plan).toContain("idx_events_site_name_time");
           expect(plan).not.toMatch(/SCAN e(?:\s|$)/m);
         }
-      // Each shard consumes one of the same 24 physical admissions, including this plan.
-      for (let i = 0; i < 11; i++)
-        expect(make(exec).plannedFactStatements).toBe(2);
-      await expect(
-        Promise.resolve().then(() => make(exec)),
-      ).rejects.toMatchObject({ domainError: { kind: "query-cost-exceeded" } });
-      expect(facts()).toHaveLength(2);
       const cancel = new AbortController();
       const interrupted = make({ capturedAtMs: to, signal: cancel.signal });
       cancel.abort();
@@ -6484,11 +6480,11 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
       // The unfiltered projection remains the old intent: the other Page
       // contributes Views and the other Session contributes to its Visitor.
       await expect(
-        preparePrivateCanvasObservedHistogram(
+        prepareScopedApiObservedHistogram(
           "session",
           f.env,
           subject,
-          context,
+          apiScope(context),
           time,
           {},
         ).execute(),
@@ -6498,11 +6494,11 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         buckets: { one: 3, two: 0, threeToFive: 1, sixPlus: 0 },
       });
       await expect(
-        preparePrivateCanvasObservedHistogram(
+        prepareScopedApiObservedHistogram(
           "visitor",
           f.env,
           subject,
-          context,
+          apiScope(context),
           time,
           {},
         ).execute(),
@@ -6521,14 +6517,7 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
     try {
       const f = fixture(db, 2);
       const { context, subject } = observedHistogramScope(f.ids);
-      const apiContext: QueryContext = {
-        ...context,
-        policy: {
-          ...context.policy,
-          audience: "api-v1",
-          cursorPagination: true,
-        },
-      };
+      const apiContext = apiScope(context);
       const ceiling = (from + 90 * 86_400_000) as EpochMs;
       const bounded = (end: EpochMs, evidenceStart = from) => {
         const candidate = { startMs: from, endExclusiveMs: end };
@@ -6821,14 +6810,14 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         }
       }
 
-      // The existing private result remains unchanged and does not return state.
+      // The public histogram reports the same bands and does not return state.
       const selected = observedHistogramScope(["s1", "s2", "fresh"]);
       await expect(
-        preparePrivateCanvasObservedHistogram(
+        prepareScopedApiObservedHistogram(
           "session",
           f.env,
           selected.subject,
-          selected.context,
+          apiScope(selected.context),
           time,
           {},
         ).execute(),
@@ -7111,11 +7100,11 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
 
       const active = observedHistogramScope(["s1", "s2"]);
       await expect(
-        preparePrivateCanvasObservedHistogram(
+        prepareScopedApiObservedHistogram(
           "visitor",
           f.env,
           active.subject,
-          active.context,
+          apiScope(active.context),
           time,
           {},
         ).execute(),

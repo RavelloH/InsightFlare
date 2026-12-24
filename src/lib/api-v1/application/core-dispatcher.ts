@@ -19,7 +19,6 @@ import {
 } from "@/lib/api-v1/contract/wire-helpers";
 import {
   type DashboardAccess,
-  DashboardDefinitionNotPortable,
   runDashboardResource,
 } from "@/lib/custom-dashboards/server/resource-service";
 import {
@@ -406,21 +405,6 @@ export async function dispatchApiV1CoreRoute(
       if (!("data" in result)) throw Error("internal_error");
       return jsonSuccess(result.data, { request });
     } catch (error) {
-      if (error instanceof DashboardDefinitionNotPortable)
-        return jsonError(
-          "validation_failed",
-          "This dashboard format is available here only as a summary.",
-          400,
-          undefined,
-          request,
-          [
-            {
-              path: "/" + error.field,
-              code: "unsupported_query",
-              message: "Request the summary without a full definition or card.",
-            },
-          ],
-        );
       if (
         error instanceof Error &&
         ["unavailable", "denied"].includes(error.message)

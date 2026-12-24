@@ -22,9 +22,7 @@ import {
 } from "@/lib/db/__tests__/sqlite-d1";
 import { createD1SiteQueryRuntime } from "@/lib/edge/analytics/composition/d1/create-site-runtime";
 import {
-  createD1PrivateEventSiteRankingAdapter,
   createD1TeamQueryRuntime,
-  executeD1PrivateVisitPair,
   planD1PrivateRawFixedViews,
 } from "@/lib/edge/analytics/composition/d1/create-team-runtime";
 import {
@@ -51,7 +49,6 @@ import {
   queryOverviewFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/overview";
 import {
-  privateCanvasFactBudget,
   queryTeamDimensionFromD1,
   queryTeamLatestActivityFromD1,
   queryTeamOverviewFromD1,
@@ -1457,9 +1454,6 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         zone: string,
         sites: readonly string[] = ids,
         options: {
-          sharedExecution?: Parameters<
-            typeof readRawObservedVisitHoursFromD1
-          >[5];
           stageClock?: number;
           workingEnv?: Env;
           capture?: number;
@@ -1490,7 +1484,6 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
             now: () => options.stageClock ?? end + 1,
             deadlineMs: options.deadlineMs,
           },
-          options.sharedExecution,
         );
       };
       const fill = {
@@ -1537,11 +1530,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         put.run(1, "site-1", "excluded-end", end, end);
         put.run(2, "site-2", "excluded-before", start - 1, start);
         put.run(51, "site-51", "foreign", start, start);
-        // An admitted card competes with its siblings for the same physical
-        // fact budget. A rejected read does not reserve (or issue) any SQL.
-        const sharedExecution = { capturedAtMs: end, now: () => end + 1 };
-        privateCanvasFactBudget(sharedExecution).reserve(22);
-        const proof = await read(start, end, zone, ids, { sharedExecution });
+        const proof = await read(start, end, zone);
         expect(factSql()).toHaveLength(2);
         expect(local.trace.preparedSql).toHaveLength(3); // + one zero-fact census.
         expect(factSql()[1]).toContain(
@@ -1584,12 +1573,6 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         expect(output.metadata.additivePartitionFields).toBeUndefined();
         expect(output.totals).toBeUndefined();
         expect(factSql()).toHaveLength(2);
-        await expect(
-          read(start, end, zone, ids, { sharedExecution }),
-        ).rejects.toMatchObject({
-          domainError: { kind: "query-cost-exceeded" },
-        });
-        expect(local.trace.preparedSql).toEqual([]);
         // @ts-expect-error the private operator must be rejected by both the public type and evaluator.
         const publicExecution = executeCanvasTransforms([output], [fill]);
         expect(publicExecution).toMatchObject({ ok: false });
@@ -3876,113 +3859,6 @@ describe("authorized cross-site Event Explore (migrated SQLite)", () => {
     expect(f.trace.preparedSql).toHaveLength(0);
   });
 
-  it("runs the staged private Event site ranking through the canonical application pipeline", async () => {
-    const rank = createD1PrivateEventSiteRankingAdapter({ env: f.env });
-    const snapshot = createSemanticSubjectDomain({
-      origin: "sites",
-      siteIds: selected(f.ids, 50) as SiteId[],
-      teamId: "team" as TeamId,
-    });
-    const input = {
-      snapshot,
-      context: teamQueryContext("team", "private-dashboard", snapshot.siteIds),
-      time: createQueryTime(from, twoDays.endExclusiveMs, "UTC", twoDays.nowMs),
-      authorizationFingerprint: "private-event-site-rank-fixture",
-      eventTargets: ["context"],
-      page: { limit: 1 },
-    };
-    f.trace.preparedSql.length = 0;
-    f.trace.bindings.length = 0;
-    const first = await rank(input);
-    expect(first).toMatchObject({
-      ok: true,
-      data: {
-        source: "event",
-        columns: [
-          { id: "site", role: "dimension", nullable: false },
-          { id: "events", role: "measure" },
-        ],
-        rows: [
-          {
-            key: '[{"kind":"value","value":"site-99"}]',
-            dimensions: { site: { kind: "value", value: "site-99" } },
-            measures: { events: 2 },
-          },
-        ],
-        pagination: { returned: 1, hasMore: true },
-      },
-      meta: {
-        source: "raw",
-        approximateVisitors: false,
-        filterScope: { requested: "event", resolved: "event" },
-      },
-    });
-    expect(f.trace.preparedSql).toHaveLength(4);
-    expect(
-      Math.max(...f.trace.bindings.map((args) => args.length)),
-    ).toBeLessThanOrEqual(100);
-    if (!first.ok) throw new Error("private Event ranking did not execute");
-    expect(first.data).not.toHaveProperty("comparison");
-    const second = await rank({
-      ...input,
-      page: { ...input.page, cursor: first.data.pagination.nextCursor },
-    });
-    expect(second).toMatchObject({
-      ok: true,
-      data: {
-        rows: [
-          {
-            key: '[{"kind":"value","value":"site-1"}]',
-            dimensions: { site: { kind: "value", value: "site-1" } },
-            measures: { events: 1 },
-          },
-        ],
-        pagination: { returned: 1, hasMore: false },
-      },
-    });
-    f.trace.preparedSql.length = 0;
-    for (const invalid of [
-      { ...input, authorizationFingerprint: "" },
-      {
-        ...input,
-        snapshot: { ...snapshot, teamId: "another-team" as TeamId },
-      },
-      {
-        ...input,
-        context: teamQueryContext("team", "api-v1", snapshot.siteIds),
-      },
-      {
-        ...input,
-        context: teamQueryContext("team", "private-dashboard", ["site-1"]),
-      },
-    ]) {
-      expect(await rank(invalid)).toEqual({
-        ok: false,
-        error: { kind: "capability-denied", capability: "explore" },
-      });
-    }
-    expect(await rank(input, { signal: AbortSignal.abort() })).toEqual({
-      ok: false,
-      error: { kind: "request-cancelled" },
-    });
-    expect(f.trace.preparedSql).toHaveLength(0);
-    const ordinary = createD1TeamQueryRuntime({ env: f.env });
-    const scalar = await ordinary.execute(
-      "explore",
-      teamEvent(snapshot.siteIds, {
-        eventTargets: input.eventTargets,
-        dimensions: [],
-      }),
-    );
-    expect(scalar).toMatchObject({
-      ok: true,
-      data: {
-        columns: [{ id: "n", role: "measure" }],
-        rows: [{ dimensions: {}, measures: { n: 3 } }],
-      },
-    });
-  });
-
   it("ranks after merge and follows the actual D1 bind boundary without one read per site", async () => {
     const raw = f.db
       .prepare(
@@ -5026,32 +4902,6 @@ describe("team Explore pooled physical fact budget (migrated SQLite)", () => {
       ),
     ).rejects.toMatchObject({ domainError: { kind: "query-cost-exceeded" } });
     expect(f.trace.preparedSql).toHaveLength(0);
-  });
-
-  it("does not pair independently valid private Visit requests with different membership or authority", async () => {
-    for (const [firstSize, secondSize, firstGrant, secondGrant] of [
-      [2, 3, "owner", "owner"],
-      [2, 2, "owner", "different-grant"],
-    ] as const) {
-      f.trace.preparedSql.length = 0;
-      const side = (index: 0 | 1) =>
-        visitInput(index ? secondSize : firstSize, {
-          time: index ? comparison.referenceTime : time,
-          comparison: undefined,
-          authorizationFingerprint: index ? secondGrant : firstGrant,
-        });
-      const results = await executeD1PrivateVisitPair(
-        { env: f.env },
-        (index, runtime) => runtime.execute("explore", side(index)),
-      );
-      expect(results).toEqual(
-        Array.from({ length: 2 }, () => ({
-          ok: false,
-          error: { kind: "capability-denied", capability: "explore" },
-        })),
-      );
-      expect(f.trace.preparedSql).toHaveLength(0);
-    }
   });
 
   it("uses all 24 reserved statements at the exact two-period boundary, then rejects empty over-budget ranges before any fact SQL", async () => {
