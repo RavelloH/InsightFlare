@@ -94,9 +94,13 @@ export function canvasReadyStatus(
   model: CanvasViewModel,
   datasets: readonly TypedDataset[],
 ): "ready" | "error" | "empty" {
-  if (model.issues.length) return "error";
+  const nothingRead = datasets.every(({ rows }) => !rows.length);
+  // Fields named by the data, such as pivoted series, and totals to take a
+  // share of only exist once there are rows: their absence is not a fault.
+  if (model.issues.length)
+    return datasets.length && nothingRead ? "empty" : "error";
   if (model.family === "content") return "ready";
-  return datasets.every(({ rows }) => !rows.length) ||
+  return nothingRead ||
     (METER_PRESETS.has(model.presetId ?? "") &&
       datasets.every((set) => !set.rows.length || matchedNothing(set)))
     ? "empty"

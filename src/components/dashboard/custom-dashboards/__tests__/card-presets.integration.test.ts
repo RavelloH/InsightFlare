@@ -69,6 +69,38 @@ describe("card presets over real data", () => {
   });
 });
 
+describe("card presets over a site nobody has visited", () => {
+  let blank: ReturnType<typeof openPresetDatabase>;
+  beforeAll(() => {
+    blank = openPresetDatabase();
+    blank.db.exec(
+      "PRAGMA foreign_keys=OFF; DELETE FROM events; DELETE FROM visits;",
+    );
+  });
+  afterAll(() => blank.db.close());
+
+  it.each(
+    CARD_PRESETS.filter(({ id }) => !LIVE.has(id)).map(
+      (preset) => [preset.id, preset] as const,
+    ),
+  )("%s says so rather than failing", async (_, preset) => {
+    for (const values of presetAnswers(preset)) {
+      const built = instantiateCardPreset(preset, values, { title: preset.id });
+      if (!built.ok) throw new Error(JSON.stringify(built.issues));
+      const read = await readPresetCard(blank.env, built.card, built.size);
+      const at = JSON.stringify(values);
+      expect(read.transformIssues, at).toEqual([]);
+      const model = buildCanvasViewModel(
+        built.card.visualization,
+        read.datasets,
+        read.referenceDatasets,
+        built.size,
+      );
+      expect(canvasReadyStatus(model, read.datasets), at).not.toBe("error");
+    }
+  });
+});
+
 describe("dashboard presets over real data", () => {
   it.each(DASHBOARD_PRESETS.map((preset) => [preset.id, preset] as const))(
     "%s reads and draws every card from every source",

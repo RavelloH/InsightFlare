@@ -1826,14 +1826,16 @@ export function splitCanvasSeries(
   const full = verified && numericCanvasValue(verified, meter);
   const relation = full && compareCanvasNumeric(full, total);
   checkCanvasOtherSeriesKey(series, meter);
+  // A complete table without rows has nothing left over to prove.
   if (
-    input.metadata.precision !== "exact" ||
-    !input.metadata.totalBasis ||
-    input.metadata.totalBasis === "scalar" ||
-    !input.metadata.additivePartitionFields?.includes(weight.id) ||
-    !relation ||
-    !relation.ok ||
-    relation.value !== 0
+    input.rows.length &&
+    (input.metadata.precision !== "exact" ||
+      !input.metadata.totalBasis ||
+      input.metadata.totalBasis === "scalar" ||
+      !input.metadata.additivePartitionFields?.includes(weight.id) ||
+      !relation ||
+      !relation.ok ||
+      relation.value !== 0)
   ) {
     failCanvasTransform(
       "incomplete_data",
@@ -1877,8 +1879,10 @@ export function splitCanvasSeries(
   });
   return deriveCanvasTable(node.id, input, columns, [...picked, ...remainder], {
     // Verified Other still partitions the same exhaustive nonnegative weight.
-    totals: { [weight.id]: verified! },
-    totalProof: preserveCanvasTotalProof(input, [{ fieldId: weight.id }]),
+    ...(verified && {
+      totals: { [weight.id]: verified },
+      totalProof: preserveCanvasTotalProof(input, [{ fieldId: weight.id }]),
+    }),
   });
 }
 
