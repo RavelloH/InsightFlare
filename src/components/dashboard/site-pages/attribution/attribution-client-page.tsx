@@ -249,7 +249,7 @@ export function AttributionClientPage({
     [
       ...new Set([
         conversion,
-        ...searchParams.getAll("compare").filter(parseAttributionConversion),
+        ...searchParams.getAll("versus").filter(parseAttributionConversion),
       ]),
     ].slice(0, MAX_COMPARED_CONVERSIONS),
   );
@@ -337,17 +337,22 @@ export function AttributionClientPage({
 
   const requestKey = JSON.stringify(main.queryKey);
   /** For the tables, to which the selected value applies. */
-  const load = useCallback(
-    (dimension: AttributionDimension, of?: string) =>
+  const loadIn = useCallback(
+    (period: Period, dimension: AttributionDimension, of?: string) =>
       queryClient.fetchQuery(
         attributionQuery(
           siteId,
-          { window, filters },
+          period,
           ...requestFor(dimension, of),
           matchFor(match, dimension),
         ),
       ),
-    [filters, match, queryClient, requestFor, siteId, window],
+    [match, queryClient, requestFor, siteId],
+  );
+  const load = useCallback(
+    (dimension: AttributionDimension, of?: string) =>
+      loadIn({ window, filters }, dimension, of),
+    [filters, loadIn, window],
   );
 
   const pathsKey = JSON.stringify(
@@ -401,8 +406,9 @@ export function AttributionClientPage({
   const setCompared = useCallback(
     (others: readonly string[]) => {
       const params = new URLSearchParams(searchParams.toString());
-      params.delete("compare");
-      for (const other of others) params.append("compare", other);
+      // `compare` is the comparison with another period or filter.
+      params.delete("versus");
+      for (const other of others) params.append("versus", other);
       replaceSearch(params);
     },
     [replaceSearch, searchParams],
@@ -415,6 +421,19 @@ export function AttributionClientPage({
 
   const canSave = canManage && condition !== null;
   const comparisonLabel = dashboardComparisonLabel(messages, comparison);
+  const comparedPeriod = comparable ? comparison : null;
+  const tableComparison = useMemo(
+    () =>
+      comparedPeriod && {
+        label: comparisonLabel,
+        requestKey: JSON.stringify(
+          queryFor("channel", comparedPeriod).queryKey,
+        ),
+        load: (dimension: AttributionDimension) =>
+          loadIn(comparedPeriod, dimension),
+      },
+    [comparedPeriod, comparisonLabel, loadIn, queryFor],
+  );
   const heading = (
     <PageHeading
       title={labels.title}
@@ -618,6 +637,7 @@ export function AttributionClientPage({
               <AttributionTables
                 {...tables}
                 load={load}
+                comparison={tableComparison}
                 currency={currency}
                 exponent={exponent}
                 model={model}

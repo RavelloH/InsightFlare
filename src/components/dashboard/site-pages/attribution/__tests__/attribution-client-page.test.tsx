@@ -651,6 +651,7 @@ describe("AttributionClientPage", () => {
     await click(tableRow("Email"));
     expect(globalThis.window.location.search).toBe("?credited=channel:email");
     await shows(labels.selectionNote);
+    await shows("Conversions credited to Channel");
     // Shares are based on the credited conversions, not on all of them.
     await shows("75%");
     const match = { dimension: "channel", value: "email" };
@@ -666,8 +667,39 @@ describe("AttributionClientPage", () => {
     await shows(labels.selectionHint);
   });
 
+  it("compares the tables with another period", async () => {
+    visit("compare=previous&versus=goal:g1");
+    const periods: number[] = [];
+    vi.mocked(fetchAttributionReport).mockImplementation(
+      async (_site, { from }) => {
+        periods.push(from);
+        return from === Math.max(...periods)
+          ? orders(group())
+          : orders(group({ items: [row("email", 4, 0), row("social", 2, 0)] }));
+      },
+    );
+    await render();
+    const first = () => cells(container.querySelector("table")!);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(first()).toEqual([
+        ["Email", "4", "5", "+25.0%"],
+        [labels.unattributed, "0", "2", messages.common.new],
+        ["Paid search", "0", "1", messages.common.new],
+        ["Social", "2", "0", "-100.0%"],
+      ]);
+    });
+    // The models and other conversions are only compared for this period.
+    expect(container.querySelectorAll("table")[3]!.textContent).toContain(
+      labels.models.first,
+    );
+    expect(
+      container.querySelectorAll(`[aria-label="${labels.compareBy}"]`),
+    ).toHaveLength(5);
+  });
+
   it("compares conversions by the same dimension", async () => {
-    visit("compare=event:custom:download&compare=nonsense&compare=purchase");
+    visit("versus=event:custom:download&versus=nonsense&versus=purchase");
     const counted = (...items: AttributionRow[]): AttributionReport => ({
       reporting: null,
       groups: [
@@ -735,7 +767,7 @@ describe("AttributionClientPage", () => {
     await click(
       options().find(({ textContent }) => textContent === "Signed up")!,
     );
-    expect(globalThis.window.location.search).toBe("?compare=goal:g1");
+    expect(globalThis.window.location.search).toBe("?versus=goal:g1");
     await vi.waitFor(async () => {
       await act(async () => {});
       expect(requests().map(({ conversion }) => conversion)).toContain(
