@@ -75,21 +75,21 @@ describe("the condition a filtered query may read with", () => {
   it("names every fixed dimension in the filter language", () => {
     expect(condition()).toBe('geo.country eq "US"');
     // Quotes and backslashes come back from the filter language unchanged.
-    const campaign = 'a "b" \\ c';
+    const pageTitle = 'a "b" \\ c';
     const several = condition({
       definition: {
-        dimensions: [visit("p", "pathname"), visit("c", "utmCampaign")],
+        dimensions: [visit("p", "pathname"), visit("t", "title")],
         interval: undefined,
       },
       predicates: [
-        eq("c", campaign),
+        eq("t", pageTitle),
         { fieldId: "views", operator: "gt", value: 1 },
         eq("p", "/a"),
       ],
     });
     const root = JSON.stringify(parseBindingFilter(several!)?.root);
-    expect(several).toMatch(/^page[.]path eq "[/]a" and utm[.]campaign eq "/);
-    expect(root).toContain(JSON.stringify(campaign));
+    expect(several).toMatch(/^page[.]path eq "[/]a" and page[.]title eq "/);
+    expect(root).toContain(JSON.stringify(pageTitle));
     expect(root).toContain('"/a"');
     // One condition reads the same whichever way conditions combine, and a
     // step nothing shows is no reader.
@@ -138,6 +138,36 @@ describe("the condition a filtered query may read with", () => {
     [
       "a dimension its filter reads differently",
       { definition: { dimensions: [visit("country", "referrerHost")] } },
+    ],
+    [
+      "utmSource uses session-entry attribution",
+      { definition: { dimensions: [visit("country", "utmSource")] } },
+    ],
+    [
+      "utmMedium uses session-entry attribution",
+      { definition: { dimensions: [visit("country", "utmMedium")] } },
+    ],
+    [
+      "utmCampaign uses session-entry attribution",
+      { definition: { dimensions: [visit("country", "utmCampaign")] } },
+    ],
+    [
+      "utmTerm uses session-entry attribution",
+      { definition: { dimensions: [visit("country", "utmTerm")] } },
+    ],
+    [
+      "utmContent uses session-entry attribution",
+      { definition: { dimensions: [visit("country", "utmContent")] } },
+    ],
+    [
+      "a utm dimension combined with another fixed dimension",
+      {
+        definition: {
+          dimensions: [visit("p", "pathname"), visit("u", "utmSource")],
+          interval: undefined,
+        },
+        predicates: [eq("p", "/a"), eq("u", "newsletter")],
+      },
     ],
     ["time alone", { definition: { dimensions: [visit("at", "visitedAt")] } }],
     ["time without a period", { definition: { interval: undefined } }],

@@ -7,17 +7,14 @@ type ExploreQuery = Extract<
   { kind: "explore" }
 >;
 
-/** Dimensions whose filter reads the very column they group by. A referrer is
- * left out: its filter also treats a site's own pages as direct visits. */
+/** Dimensions whose filter reads the very column they group by. All
+ * session-entry-attributed acquisition dimensions (referrer and UTM fields)
+ * are excluded because their filters read session entry rather than the raw
+ * grouped visit column. */
 const FILTER_FIELDS: Readonly<Record<string, string>> = {
   pathname: "page.path",
   title: "page.title",
   hostname: "page.hostname",
-  utmSource: "utm.source",
-  utmMedium: "utm.medium",
-  utmCampaign: "utm.campaign",
-  utmTerm: "utm.term",
-  utmContent: "utm.content",
   country: "geo.country",
   region: "geo.region",
   city: "geo.city",
