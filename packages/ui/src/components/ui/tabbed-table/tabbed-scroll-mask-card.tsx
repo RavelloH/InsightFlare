@@ -51,6 +51,8 @@ export function TabbedScrollMaskCard<T extends string = string>({
                 axis="horizontal"
                 className="min-w-0 flex-1"
                 contentClassName="w-max min-w-full"
+                showEdgeMasks
+                maskClassName="from-card via-card/80 to-transparent"
                 syncKey={value}
               >
                 <TabsList
