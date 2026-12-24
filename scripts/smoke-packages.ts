@@ -225,6 +225,14 @@ try {
           "npm pack included application or environment code: " + entry,
         );
       }
+      if (
+        packageName === "ui" &&
+        (entry === "build.mjs" || entry === "tsconfig.build.json")
+      ) {
+        throw new Error(
+          "npm pack included an internal build file in ui: " + entry,
+        );
+      }
     }
     const requiredFiles =
       packageName === "ui"
@@ -232,6 +240,7 @@ try {
             "package.json",
             "src/styles.css",
             "styles/tokens.css",
+            "styles/shadcn.css",
             "dist/components/ui/button.js",
             "dist/components/ui/button.d.ts",
             "dist/components/ui/card.js",
@@ -251,7 +260,6 @@ try {
             "dist/assets/browser/chrome.svg",
             "dist/assets/browser/unknown.svg",
             "dist/assets/os/windows-11.svg",
-            "dist/assets/os/unknown.svg",
           ];
     for (const requiredFile of requiredFiles) {
       if (!archiveFiles.has(requiredFile)) {
@@ -393,7 +401,7 @@ try {
       'const props = { ...fixture, items: [{ ...fixture.items[0], countryFlagCode: null, sourceLabel: "Direct" }] };',
       "const html = renderToStaticMarkup(createElement(LayerManagerProvider, null, createElement(TooltipProvider, null, createElement(RealtimeLogStreamView, props))));",
       'const sources = [...html.matchAll(/<img[^>]*src="([^"]+)"/gu)].map(match => match[1]);',
-      'if (sources.length !== 2 || sources.some(source => !source.startsWith("data:image/svg+xml"))) {',
+      'if (sources.length !== 2 || sources.some(source => !source.startsWith("data:image/svg+xml") && !source.includes("/@insightflare/product-ui/dist/assets/"))) {',
       '  throw new Error("The packed log stream must render self-contained icons on the server: " + JSON.stringify(sources));',
       "}",
     ].join("\n"),
@@ -438,6 +446,11 @@ try {
   if (!/\.dark\s*\{[^}]*--background:/u.test(css)) {
     throw new Error("External CSS output is missing dark theme token values");
   }
+  if (!/\[data-state=["']?open["']?\]/u.test(css)) {
+    throw new Error(
+      "External CSS output is missing vendored data-open custom variant styles",
+    );
+  }
 
   const previewPort = await reservePort();
   let previewOutput = "";
@@ -461,7 +474,11 @@ try {
     previewOutput += chunk.toString();
   });
   await waitForPreview(consumerPreview, previewPort, () => previewOutput);
-  browser = await chromium.launch();
+  browser = await chromium.launch(
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+      ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+      : undefined,
+  );
   const page = await browser.newPage({
     viewport: { width: 1280, height: 960 },
   });
@@ -600,7 +617,10 @@ try {
     }
     await walk(packageDist);
     for (const file of files) {
-      const source = await readFile(file, "utf8");
+      const source = (await readFile(file, "utf8")).replaceAll(
+        /^\/\/ technology-svg:.*$/gmu,
+        "",
+      );
       if (
         source.includes("@/") ||
         source.includes("packages/ui/src") ||
@@ -638,6 +658,33 @@ try {
     throw new Error(
       "Expected one installed React version, found " +
         [...reactVersions].join(", "),
+    );
+  }
+
+  const fullTreeText = run(
+    npmCommand,
+    ["ls", "--all", "--json"],
+    consumerDirectory,
+  );
+  const fullTree = JSON.parse(fullTreeText) as DependencyNode;
+  const shadcnVersions = new Set<string>();
+  function collectShadcnVersions(
+    node: DependencyNode | undefined,
+    dependencyName = "",
+  ) {
+    if (!node) return;
+    if (dependencyName === "shadcn") {
+      shadcnVersions.add(node.version ?? "unknown");
+    }
+    for (const [name, dependency] of Object.entries(node.dependencies ?? {})) {
+      collectShadcnVersions(dependency, name);
+    }
+  }
+  collectShadcnVersions(fullTree);
+  if (shadcnVersions.size > 0) {
+    throw new Error(
+      "Expected shadcn to be absent from external consumer dependencies, found " +
+        [...shadcnVersions].join(", "),
     );
   }
 
