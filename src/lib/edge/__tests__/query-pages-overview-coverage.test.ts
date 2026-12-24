@@ -1476,14 +1476,13 @@ describe("edge paginated page and referrer readers", () => {
         {
           rowType: "summary",
           referrer: "",
-          totalViews: 20,
+          views: 20,
           directViews: 5,
-          externalViews: 15,
           uniqueDomains: 3,
           uniqueLinks: 4,
         },
-        { rowType: "top", referrer: "google.com", views: 10, rowRank: 1 },
-        { rowType: "top", referrer: "news.example", views: 8, rowRank: 2 },
+        { rowType: "top", referrer: "google.com", views: 10 },
+        { rowType: "top", referrer: "news.example", views: 8 },
       ],
     ]);
 

@@ -102,10 +102,11 @@ export function handleBrowserVersionBreakdownContract(
     Number.isFinite(rawBrowserLimit ?? NaN) && (rawBrowserLimit ?? 0) > 0
       ? Math.max(1, Math.floor(rawBrowserLimit ?? 0))
       : 0;
+  // Like the browsers, all versions are listed with a limit of 0.
   const versionLimit = Math.min(
     8,
     Math.max(
-      1,
+      0,
       Math.floor(coerceNumber(url.searchParams.get("versionLimit"), 5) ?? 5),
     ),
   );

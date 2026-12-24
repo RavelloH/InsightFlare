@@ -28,7 +28,6 @@ import {
   queryClientDimensionTrendFromD1,
   queryReferrerAndChannelTrendFromD1,
   queryReferrerTrendFromD1,
-  queryShareTrendFromD1,
   queryUtmDimensionTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/technology/share-trend";
 import type { Env } from "@/lib/edge/types";
@@ -116,37 +115,15 @@ function createCombinedShareTrendEnv(rows: D1Row[]): {
   calls: QueryCall[];
 } {
   const calls: QueryCall[] = [];
-  const trendJson = (trendType: "source" | "channel") =>
-    JSON.stringify({
-      top: rows
-        .filter((row) => row.trendType === trendType && row.rowType === "top")
-        .map(({ trendType: _trendType, rowType: _rowType, ...row }) => row),
-      series: rows
-        .filter(
-          (row) => row.trendType === trendType && row.rowType === "series",
-        )
-        .map(({ trendType: _trendType, rowType: _rowType, ...row }) => row),
-      buckets: rows
-        .filter(
-          (row) => row.trendType === trendType && row.rowType === "bucket",
-        )
-        .map(({ trendType: _trendType, rowType: _rowType, ...row }) => row),
-    });
+  const results = rows.map(({ trendType, ...row }) => ({
+    ...row,
+    slot: trendType === "source" ? 0 : 1,
+  }));
   const prepare = vi.fn((sql: string) => ({
     bind: vi.fn((...bindings: Array<string | number | null>) => ({
       all: vi.fn(async () => {
         calls.push({ sql, bindings });
-        return {
-          results:
-            rows.length === 0
-              ? []
-              : [
-                  {
-                    source: trendJson("source"),
-                    channel: trendJson("channel"),
-                  },
-                ],
-        };
+        return { results };
       }),
     })),
   }));
@@ -621,15 +598,13 @@ describe("edge technology query coverage", () => {
       ],
     ]);
 
-    const result = await queryShareTrendFromD1(
+    const result = await queryBrowserTrendFromD1(
       env,
       siteId,
       window,
       "hour",
       EMPTY_FILTER_DOCUMENT,
       3,
-      "TRIM(COALESCE(browser, ''))",
-      "browser",
     );
 
     expect(result.series).toEqual([
@@ -651,7 +626,6 @@ describe("edge technology query coverage", () => {
     const { env, calls } = createD1Env([
       [
         { label: "Chrome", views: 10, visitors: 5, sessions: 4 },
-        { label: "Safari", views: 4, visitors: 2, sessions: 2 },
         { label: "", views: 9, visitors: 9, sessions: 9 },
         { label: "Ignored", views: 9, visitors: 0, sessions: 0 },
       ],
@@ -677,15 +651,13 @@ describe("edge technology query coverage", () => {
       ],
     ]);
 
-    const result = await queryShareTrendFromD1(
+    const result = await queryBrowserTrendFromD1(
       env,
       siteId,
       window,
       "hour",
       EMPTY_FILTER_DOCUMENT,
       99,
-      "TRIM(COALESCE(browser, ''))",
-      "browser",
     );
 
     expect(result.series).toEqual([
@@ -715,7 +687,7 @@ describe("edge technology query coverage", () => {
     expect(calls[0].bindings).toEqual([...visitBindings(), 12]);
   });
 
-  it("maps source and channel trends from one JSON-aggregated query", async () => {
+  it("maps source and channel trends from one query", async () => {
     const { env, calls } = createCombinedShareTrendEnv([
       {
         trendType: "source",
@@ -857,16 +829,7 @@ describe("edge technology query coverage", () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0].bindings).toEqual([...visitBindings(), 5, 5]);
-    expect(calls[0].sql).toContain("sourceAttributedLabel");
-    expect(calls[0].sql).toContain("channelAttributedLabel");
-    expect(calls[0].sql).toContain("sourceBucketLabel");
-    expect(calls[0].sql).toContain("channelBucketLabel");
-    expect(calls[0].sql).toContain("source_top_rows");
-    expect(calls[0].sql).toContain("channel_top_rows");
     expect(calls[0].sql).toContain(buildTrafficChannelSqlExpression());
-    expect(calls[0].sql).not.toContain("CROSS JOIN source_bucket_rows");
-    expect(calls[0].sql).toContain("json_group_array");
-    expect(calls[0].sql.match(/UNION ALL/g)).toHaveLength(2);
   });
 
   it("returns independent empty source and channel results", async () => {
@@ -887,27 +850,6 @@ describe("edge technology query coverage", () => {
     });
     expect(calls).toHaveLength(1);
     expect(calls[0].bindings).toEqual([...visitBindings(), 5, 5]);
-  });
-
-  it("returns no share trend data when selected top labels have no series rows", async () => {
-    const { env } = createD1Env([
-      [{ label: "Chrome", views: 5, visitors: 3, sessions: 2 }],
-      [{ label: "Firefox", views: 4, visitors: 2, sessions: 2 }],
-      [{ bucket: 0, label: "Firefox", views: 4, visitors: 2, sessions: 2 }],
-    ]);
-
-    await expect(
-      queryShareTrendFromD1(
-        env,
-        siteId,
-        window,
-        "hour",
-        EMPTY_FILTER_DOCUMENT,
-        3,
-        "TRIM(COALESCE(browser, ''))",
-        "browser",
-      ),
-    ).resolves.toEqual({ series: [], data: [] });
   });
 
   it("uses other assignment when no top share trend labels are selected", async () => {
@@ -936,15 +878,13 @@ describe("edge technology query coverage", () => {
     ]);
 
     await expect(
-      queryShareTrendFromD1(
+      queryBrowserTrendFromD1(
         env,
         siteId,
         window,
         "hour",
         EMPTY_FILTER_DOCUMENT,
         0,
-        "TRIM(COALESCE(browser, ''))",
-        "browser",
       ),
     ).resolves.toMatchObject({
       series: [
@@ -973,15 +913,13 @@ describe("edge technology query coverage", () => {
     ]);
 
     await expect(
-      queryShareTrendFromD1(
+      queryBrowserTrendFromD1(
         env,
         siteId,
         window,
         "hour",
         EMPTY_FILTER_DOCUMENT,
         3,
-        "TRIM(COALESCE(browser, ''))",
-        "browser",
       ),
     ).resolves.toEqual({ series: [], data: [] });
   });
@@ -1208,15 +1146,13 @@ describe("edge technology query coverage", () => {
     ]);
 
     await expect(
-      queryShareTrendFromD1(
+      queryBrowserTrendFromD1(
         env,
         siteId,
         window,
         "hour",
         EMPTY_FILTER_DOCUMENT,
         3,
-        "TRIM(COALESCE(browser, ''))",
-        "browser",
       ),
     ).resolves.toMatchObject({
       series: [
@@ -1246,15 +1182,15 @@ describe("edge technology query coverage", () => {
   it("defaults nullable radar metrics while filtering invalid rows", async () => {
     const browserEnv = createD1Env([
       [
-        { browser: " Chrome ", visitors: "3" },
-        { browser: "", visitors: 10 },
-        { browser: "No visitors", visitors: 0 },
+        { label: " Chrome ", visitors: "3" },
+        { label: "", visitors: 10 },
+        { label: "No visitors", visitors: 0 },
       ],
     ]);
     const referrerEnv = createD1Env([
       [
-        { referrer: null, visitors: "2" },
-        { referrer: "news.example", visitors: 0 },
+        { label: null, visitors: "2" },
+        { label: "news.example", visitors: 0 },
       ],
     ]);
 

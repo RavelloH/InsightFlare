@@ -67,7 +67,7 @@ export function queryBrowserEngineTrendFromD1(
   );
 }
 
-/** The versions of each browser. */
+/** The versions of each browser. A limit of 0 lists all of them. */
 export function browserVersionReport(
   browserLimit: number,
   versionLimit: number,
@@ -125,7 +125,10 @@ browser_versions_${slot} AS (
       };
     },
     read: (rows) =>
-      readBrowserVersions(rows, Math.min(Math.max(1, versionLimit), 8)),
+      readBrowserVersions(
+        rows,
+        versionLimit > 0 ? Math.min(versionLimit, 8) : Infinity,
+      ),
   };
 }
 
