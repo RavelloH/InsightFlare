@@ -43,6 +43,8 @@ export interface SankeyChartProps {
   readonly links: readonly SankeyChartLink[];
   /** Names above the columns, from left to right. */
   readonly columnLabels: readonly string[];
+  /** A second line below each of the names. */
+  readonly columnDetails?: readonly string[];
   readonly ariaLabel: string;
   /** What the width of a band stands for. */
   readonly valueLabel: string;
@@ -55,6 +57,10 @@ export interface SankeyChartProps {
 
 const NODE_WIDTH = 10;
 const HEADER = 26;
+const DETAIL_HEIGHT = 14;
+/** Room for a short label in every column, in rem. */
+const COLUMN_WIDTH = 7.5;
+const MIN_WIDTH = 40;
 const LABEL_GAP = 6;
 const LABEL_HEIGHT = 14;
 const MAX_LAST_LABEL = 160;
@@ -72,6 +78,7 @@ export const SankeyChart = memo(function SankeyChart({
   nodes,
   links,
   columnLabels,
+  columnDetails,
   ariaLabel,
   valueLabel,
   formatValue,
@@ -82,6 +89,7 @@ export const SankeyChart = memo(function SankeyChart({
 }: SankeyChartProps) {
   const { ref, box } = useSvgBox({ width: 880, height: 320 });
   const [focus, setFocus] = useState<Focus | null>(null);
+  const header = HEADER + (columnDetails ? DETAIL_HEIGHT : 0);
   const byId = useMemo(
     () => new Map(nodes.map((node) => [node.id, node])),
     [nodes],
@@ -101,6 +109,7 @@ export const SankeyChart = memo(function SankeyChart({
         Math.max(
           0,
           svgTextWidth(columnLabels[last] ?? "") - NODE_WIDTH,
+          svgTextWidth(columnDetails?.[last] ?? "") - NODE_WIDTH,
           ...nodes.flatMap(({ id, column, label }) =>
             column === last
               ? [svgTextWidth(`${label} ${formatValue(reached(id))}`)]
@@ -112,7 +121,7 @@ export const SankeyChart = memo(function SankeyChart({
     return {
       ...layoutSankey(nodes, links, {
         width,
-        height: Math.max(0, box.height - HEADER),
+        height: Math.max(0, box.height - header),
         nodeWidth: NODE_WIDTH,
         gap: 8,
         labelHeight: LABEL_HEIGHT,
@@ -121,7 +130,7 @@ export const SankeyChart = memo(function SankeyChart({
       margin,
       step: last ? (width - NODE_WIDTH) / last : width,
     };
-  }, [box, columnLabels, formatValue, links, nodes]);
+  }, [box, columnDetails, columnLabels, formatValue, header, links, nodes]);
 
   const tips = useMemo((): SvgTip[] => {
     const total = (value: number) => ({
@@ -194,7 +203,13 @@ export const SankeyChart = memo(function SankeyChart({
         className="h-full"
         contentClassName="h-full"
       >
-        <div ref={ref} className="h-full min-w-[40rem]">
+        <div
+          ref={ref}
+          className="h-full"
+          style={{
+            minWidth: `${Math.max(MIN_WIDTH, columnLabels.length * COLUMN_WIDTH)}rem`,
+          }}
+        >
           <SvgTooltipLayer tips={tips} className="h-full">
             <svg
               role="img"
@@ -213,23 +228,35 @@ export const SankeyChart = memo(function SankeyChart({
                 ? null
                 : columnLabels
                     .slice(0, layout.last + 1)
-                    .map((label, column) => (
-                      <text
-                        key={column}
-                        x={column * layout.step}
-                        y={SVG_AXIS_FONT}
-                        fontSize={SVG_AXIS_FONT}
-                        fill={SVG_AXIS_FILL}
-                      >
-                        {svgFit(
-                          label,
-                          column === layout.last
-                            ? layout.margin + NODE_WIDTH
-                            : layout.step - LABEL_GAP,
-                        )}
-                      </text>
-                    ))}
-              <g transform={`translate(0 ${HEADER})`}>
+                    .map((label, column) => {
+                      const x = column * layout.step;
+                      const room =
+                        column === layout.last
+                          ? layout.margin + NODE_WIDTH
+                          : layout.step - LABEL_GAP;
+                      const detail = columnDetails?.[column];
+                      return (
+                        <text
+                          key={column}
+                          x={x}
+                          y={SVG_AXIS_FONT}
+                          fontSize={SVG_AXIS_FONT}
+                          fill={SVG_AXIS_FILL}
+                        >
+                          {svgFit(label, room)}
+                          {detail ? (
+                            <tspan
+                              x={x}
+                              dy={DETAIL_HEIGHT}
+                              fill="var(--color-foreground)"
+                            >
+                              {svgFit(detail, room)}
+                            </tspan>
+                          ) : null}
+                        </text>
+                      );
+                    })}
+              <g transform={`translate(0 ${header})`}>
                 <g fill="none">
                   {layout.links.map((link, index) => (
                     <path

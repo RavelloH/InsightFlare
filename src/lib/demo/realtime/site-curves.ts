@@ -150,14 +150,19 @@ export function siteRatios(siteId: string): SiteMetricRatios {
   if (cached) return cached;
   const profile = findSiteProfile(siteId);
   const rng = mulberry32(fnv1a(`${siteId}:ratios`));
+  // Sessions that go on see several pages, so that paths and funnels have
+  // something to show. The others see one.
+  const pagesWithoutBounce = 4.5 + rng() * 1.5;
+  const visitorsPerSession = 0.65 + rng() * 0.25;
+  const bounceRate = sFloat(
+    rng,
+    profile.bounceRateRange[0],
+    profile.bounceRateRange[1],
+  );
   const ratios: SiteMetricRatios = {
-    sessionsPerView: 0.4 + rng() * 0.25,
-    visitorsPerSession: 0.65 + rng() * 0.25,
-    bounceRate: sFloat(
-      rng,
-      profile.bounceRateRange[0],
-      profile.bounceRateRange[1],
-    ),
+    sessionsPerView: 1 / (bounceRate + (1 - bounceRate) * pagesWithoutBounce),
+    visitorsPerSession,
+    bounceRate,
     avgDurationMs: sInt(
       rng,
       profile.avgDurationMsRange[0],

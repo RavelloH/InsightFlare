@@ -44,6 +44,7 @@ navigation:
   pages: Pages
   referrers: Referrers
   sessions: Sessions
+  paths: Paths
   events: Events
   funnels: Funnels
   goals: Goals
@@ -1690,6 +1691,69 @@ attribution:
     baidu: "Baidu Ads"
     yandex: "Yandex Direct"
     none: "No ad click"
+sessionPaths:
+  title: "Paths"
+  subtitle: "The pages and events that visitors go through in a session, in order."
+  loadFailed: "Could not load the paths."
+  nodesLabel: "Steps to show"
+  direction: "Direction"
+  steps: "Number of steps"
+  stepCount: "{count} steps"
+  ids: "IDs in addresses"
+  mergeIds: "Merge IDs in addresses"
+  keepIds: "Keep full addresses"
+  searchAnchor: "Search pages and events"
+  sessionShare: "Share of all sessions"
+  sessionShareDetail: "Of {total} sessions"
+  averageSteps: "Average steps"
+  averageStepsDetail: "Repeated steps in a row count once"
+  single: "Single step"
+  diagram: "Path diagram"
+  diagramDescription: "Wider bands stand for more sessions. Each step names its 8 most common items, and repeated steps in a row count once."
+  passiveEvents: "Events that are recorded automatically, such as time on page, impressions, media progress and network changes, are left out."
+  firstVisit: "The start and end count from the first time a session reaches them, the end after the start."
+  otherNodes: "Remaining items"
+  shareOfSessions: "Share of sessions"
+  commonPaths: "Common paths"
+  path: "Path"
+  share: "Share"
+  otherPaths: "{count} other paths"
+  filterNotice: "The filter selects sessions. Their paths show all steps."
+  eventFilterNotice: "The filter applies to events, so paths only contain matching pages and events."
+  sessionsAll: "Sessions in the selected period"
+  sessionsStart: "Sessions that reach the start"
+  sessionsEnd: "Sessions that reach the end"
+  sessionsBoth: "Sessions that reach the end after the start"
+  reached: "Reached the end"
+  reachedDetail: "Of {total} sessions that reach the start"
+  direct: "Direct"
+  directDetail: "{count} sessions have no step in between"
+  singleDetail: "{count} sessions have no other step"
+  moreSteps: "More steps"
+  noOtherStep: "No other step"
+  empty: "No session matches this start and end in the selected period."
+  nodes:
+    pages: "Pages"
+    events: "Events"
+    both: "Pages and events"
+  forward:
+    shareOfStep: "Share of the step before"
+    title: "Forward from a start"
+    end: "Exit"
+    noEvent: "No later event"
+    step: "Step {step}"
+  backward:
+    shareOfStep: "Share of the step after"
+    title: "Back from an end"
+    end: "Entry"
+    noEvent: "No earlier event"
+    step: "{step} before"
+  start:
+    anchor: "Start"
+    session: "Session start"
+  end:
+    anchor: "End"
+    session: "Session end"
 revenue:
   title: "Revenue"
   subtitle: "Confirmed purchases and refunds reported by your server. Analytics totals, not an accounting ledger."
@@ -4886,7 +4950,7 @@ customDashboards:
     today: "Today"
   templateDescriptions:
     blank: "Start from scratch"
-    traffic-overview: "Key metrics, visitor trend, top pages, referrers, countries, devices, channels and landing pages"
+    traffic-overview: "Key metrics, visitor trend, top pages, referrers, countries, channels, devices and browsers"
     content: "Top pages and how they change, entry and exit pages, and how long people read"
     acquisition: "Sources over time and how well they hold visitors, campaigns, channels and landing pages"
     audience: "Browsers by device, systems, languages and places, visit frequency and session depth"

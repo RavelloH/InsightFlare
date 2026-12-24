@@ -44,6 +44,7 @@ navigation:
   pages: 頁面
   referrers: 來源
   sessions: 工作階段
+  paths: 路徑
   events: 事件
   funnels: 漏斗
   goals: 目標
@@ -1680,6 +1681,69 @@ attribution:
     baidu: "百度推廣"
     yandex: "Yandex Direct"
     none: "非廣告點擊"
+sessionPaths:
+  title: "路徑"
+  subtitle: "查看訪客在一次工作階段中先後造訪的頁面和觸發的事件。"
+  loadFailed: "無法載入路徑資料。"
+  nodesLabel: "路徑內容"
+  direction: "方向"
+  steps: "步數"
+  stepCount: "{count} 步"
+  ids: "網址中的編號"
+  mergeIds: "合併網址編號"
+  keepIds: "保留原始網址"
+  searchAnchor: "搜尋頁面和事件"
+  sessionShare: "占全部工作階段"
+  sessionShareDetail: "共 {total} 次工作階段"
+  averageSteps: "平均步數"
+  averageStepsDetail: "連續重複的步驟只計一次"
+  single: "僅此一步"
+  diagram: "路徑圖"
+  diagramDescription: "線條越寬，工作階段越多。每步列出最常見的 8 項，連續重複的步驟只計一次。"
+  passiveEvents: "不含停留時間、元素曝光、媒體進度和網路變化等自動記錄的事件。"
+  firstVisit: "起點和終點按首次經過計算，終點須在起點之後。"
+  otherNodes: "其餘項目"
+  shareOfSessions: "占工作階段"
+  commonPaths: "常見路徑"
+  path: "路徑"
+  share: "占比"
+  otherPaths: "其他 {count} 條路徑"
+  filterNotice: "篩選條件選取的是工作階段，路徑會顯示這些工作階段的全部步驟。"
+  eventFilterNotice: "目前篩選範圍為事件，路徑只包含符合條件的頁面和事件。"
+  sessionsAll: "所選時間內的工作階段"
+  sessionsStart: "經過起點的工作階段"
+  sessionsEnd: "到達終點的工作階段"
+  sessionsBoth: "經過起點後到達終點的工作階段"
+  reached: "到達率"
+  reachedDetail: "共 {total} 次工作階段經過起點"
+  direct: "直接到達"
+  directDetail: "{count} 次工作階段中間沒有其他步驟"
+  singleDetail: "{count} 次工作階段沒有其他步驟"
+  moreSteps: "更多步驟"
+  noOtherStep: "無其他步驟"
+  empty: "所選時間內沒有符合起點和終點的工作階段。"
+  nodes:
+    pages: "頁面"
+    events: "事件"
+    both: "頁面和事件"
+  forward:
+    shareOfStep: "占前一步的工作階段"
+    title: "從起點往後"
+    end: "離開"
+    noEvent: "無後續事件"
+    step: "第 {step} 步"
+  backward:
+    shareOfStep: "占後一步的工作階段"
+    title: "從終點往前"
+    end: "進入"
+    noEvent: "無更早事件"
+    step: "往前第 {step} 步"
+  start:
+    anchor: "起點"
+    session: "工作階段開始"
+  end:
+    anchor: "終點"
+    session: "工作階段結束"
 revenue:
   title: "收入"
   subtitle: "統計伺服器回報的已確認購買與退款。為分析口徑，並非會計帳目。"
@@ -4766,7 +4830,7 @@ customDashboards:
     today: "今日"
   templateDescriptions:
     blank: "從零開始新增卡片"
-    traffic-overview: "核心指標、訪客趨勢、熱門頁面、來源、國家、裝置、管道與入口頁"
+    traffic-overview: "核心指標、訪客趨勢、熱門頁面、來源、國家、管道、裝置與瀏覽器"
     content: "熱門頁面及其變化、入口與離開頁面，以及人們閱讀了多久"
     acquisition: "來源的變化與品質、推廣活動、管道構成和到達頁"
     audience: "各裝置的瀏覽器、系統、語言與地區，以及造訪頻率和工作階段深度"

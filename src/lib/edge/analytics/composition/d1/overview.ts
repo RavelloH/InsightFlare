@@ -5,21 +5,23 @@ import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 export function overviewProvider(reader: OverviewReader) {
   return typedQueryProviderFor("overview", async (query) => {
     const filters = query.filters ?? EMPTY_FILTER_DOCUMENT;
-    const current = await reader.readOverview({
-      time: query.time,
-      filters,
-      viewsBaselineTailFromMs: query.viewsBaselineTailFromMs,
-      ...(query.viewsBaselineTailFromMs !== undefined && query.detailInterval
-        ? { detailInterval: query.detailInterval }
-        : {}),
-    });
-    const previous = query.previousTime
-      ? await reader.readOverview({
-          time: query.previousTime,
-          filters,
-        })
-      : undefined;
     const detailInterval = query.detailInterval;
+    const readCurrent = () =>
+      reader.readOverview({
+        time: query.time,
+        filters,
+        viewsBaselineTailFromMs: query.viewsBaselineTailFromMs,
+        ...(detailInterval ? { detailInterval } : {}),
+      });
+    const readPrevious = async () =>
+      query.previousTime
+        ? reader.readOverview({ time: query.previousTime, filters })
+        : undefined;
+    // Without a filter these are short reads that mostly wait for the network.
+    // With one, both scan raw records and D1 would only queue the second.
+    const [current, previous] = filters.root
+      ? [await readCurrent(), await readPrevious()]
+      : await Promise.all([readCurrent(), readPrevious()]);
     const jointDetail =
       detailInterval && current.detail?.interval === detailInterval
         ? current.detail

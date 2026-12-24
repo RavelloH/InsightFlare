@@ -48,6 +48,7 @@ import {
   generateDemoRevenueOrders,
   generateDemoRevenueReport,
 } from "@/lib/demo/realtime/revenue";
+import { generateDemoSessionPaths } from "@/lib/demo/realtime/session-paths";
 import {
   generateDemoBrowserEngineTrend,
   generateDemoBrowserTrend,
@@ -325,6 +326,8 @@ export function handleDemoAnalyticsRoutes(
       return generateDemoAttributionReport(siteId, params);
     if (path.endsWith("/attribution-paths"))
       return generateDemoAttributionPaths(siteId, params);
+    if (path.endsWith("/session-paths"))
+      return generateDemoSessionPaths(siteId, params);
     if (path.endsWith("/revenue-report"))
       return generateDemoRevenueReport(siteId, params);
     if (path.endsWith("/revenue-breakdown"))

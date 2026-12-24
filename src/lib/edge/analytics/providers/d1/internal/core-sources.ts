@@ -23,6 +23,7 @@ import {
 import {
   currentD1Operation,
   currentInvocationLogger,
+  type InvocationLogger,
   runWithD1Operation,
 } from "@/lib/edge/observability/logger";
 import {
@@ -31,6 +32,7 @@ import {
   teamSiteObservationBoundsSql,
 } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
+import { createTaskSlots } from "@/lib/task-slots";
 
 import { buildEventFilterSql, usesSessionBoundaryFilter } from "./core-filters";
 import type { FilterDocument, QueryWindow } from "./core-types";
@@ -465,7 +467,30 @@ export function visitSourceBindingsForSites(
     window.endExclusiveMs,
   ];
 }
-export async function queryD1All<T extends object>(
+// D1 serves a database one query at a time, and rejects everything that waits
+// once the queue takes too long. One page load or dashboard starts many scans,
+// so the rest of them wait here, where session checks can still get past them.
+// Hourly rollup reads do not come through here: they are short.
+const invocationSlots = new WeakMap<
+  InvocationLogger,
+  ReturnType<typeof createTaskSlots>
+>();
+function withInvocationSlot<T>(run: () => Promise<T>): Promise<T> {
+  const logger = currentInvocationLogger();
+  if (!logger) return run();
+  let slots = invocationSlots.get(logger);
+  if (!slots) {
+    slots = createTaskSlots(2);
+    invocationSlots.set(logger, slots);
+  }
+  return slots(run);
+}
+export function queryD1All<T extends object>(
+  ...input: Parameters<typeof runD1All>
+): Promise<T[]> {
+  return withInvocationSlot(() => runD1All<T>(...input));
+}
+async function runD1All<T extends object>(
   env: Env,
   sql: string,
   bindings: Array<string | number | null>,

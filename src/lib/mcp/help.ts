@@ -33,6 +33,7 @@ import {
   dashboardWriteSchemaLinks,
   dashboardWriteSchemaModule,
   dashboardWriteSchemas,
+  schemaLinks,
 } from "./dashboard-resource";
 import { describeExplore, exploreHelpParams } from "./explore-help";
 import {
@@ -152,7 +153,7 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
   return {
     ...result,
     searchIgnored:
-      "search only filters directories: the root directory, topic=skills, the query tool's query list, and dashboard definitions, visualizations or the full Canvas V2 preset catalog. Drop item, or use get_help({ search }) to search everything.",
+      "search only filters directories: the root directory, topic=skills, the query tool's query list, and dashboard card presets, definitions, visualizations or the full Canvas V2 chart catalog. Drop item, or use get_help({ search }) to search everything.",
   };
 }
 
@@ -402,7 +403,7 @@ function describeHelp(
       return {
         item,
         schema,
-        schemaModules: dashboardWriteSchemaLinks,
+        schemaModules: schemaLinks(schema),
       };
     }
     const guide = domainHelp("resources", selectedItem, detail);
@@ -414,9 +415,9 @@ function describeHelp(
         ...(detail === "schema"
           ? {
               dataSchemas: dashboardWriteSchemas(),
-              schemaModules: dashboardWriteSchemaLinks,
+              schemaModules: dashboardWriteSchemaLinks(),
               schemaUsage:
-                "V1 remains an input format and new saves return V2. Resolve Canvas V2 $ref identifiers by fetching the listed Help items and registering each schema by its $id; do not fetch the URNs over the network. Validation also applies stored-version, layout, role, authorization, and CAS checks.",
+                "A template or add_preset needs none of the referenced schemas. For cards you write yourself, resolve Canvas V2 $ref identifiers by fetching only the listed Help items you use; each lists its own references. Do not fetch the URNs over the network. V1 is still accepted as input but not described here; new saves return V2. Validation also applies stored-version, layout, role, authorization, and CAS checks.",
             }
           : {}),
       };
@@ -451,6 +452,7 @@ function describeHelp(
     if (!guide) throw Error("invalid_topic");
     if (topic === "dashboard") {
       const entries = guide as typeof guide & {
+        cardPresets?: readonly { id: string }[];
         definitions?: readonly { id: string }[];
         presets?: readonly { id: string }[];
         visualizations?: readonly { type: string }[];
@@ -458,6 +460,10 @@ function describeHelp(
       if (item === "canvas_v2" && entries.presets) {
         const { presets, ...rest } = entries;
         return { ...rest, presets: page(presets, { maxPageSize: 20 }) };
+      }
+      if (entries.cardPresets) {
+        const { cardPresets, ...rest } = entries;
+        return { ...rest, cardPresets: page(cardPresets) };
       }
       if (entries.definitions) {
         const { definitions, ...rest } = entries;

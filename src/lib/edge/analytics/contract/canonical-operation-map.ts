@@ -15,6 +15,10 @@ import type {
   RevenueRefundState,
   RevenueReport,
 } from "@/lib/revenue/report";
+import type {
+  SessionPathOptions,
+  SessionPathReport,
+} from "@/lib/session-paths/report";
 
 import type { ExploreQuery, ExploreResult } from "./operations/explore";
 import type { JourneyAnalysisContext } from "./journey-analysis";
@@ -269,6 +273,10 @@ export interface AttributionQuery extends BaseQuery {
   readonly renewals: boolean;
   /** For orders, as in `RevenueReportQuery`. */
   readonly convert?: string | null;
+  readonly limit: number;
+}
+
+export interface SessionPathQuery extends BaseQuery, SessionPathOptions {
   readonly limit: number;
 }
 
@@ -554,6 +562,10 @@ export interface CanonicalOperationMap {
   readonly "attribution-paths": {
     readonly query: Omit<AttributionQuery, "interval">;
     readonly result: AttributionPathReport;
+  };
+  readonly "session-paths": {
+    readonly query: SessionPathQuery;
+    readonly result: SessionPathReport;
   };
   readonly "event-trend": {
     readonly query: LegacyEventQuery;
