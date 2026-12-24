@@ -1,6 +1,9 @@
 import { useMemo, useState } from "react";
-import { Button } from "@insightflare/ui/button";
-import { RiBarChartBoxLine, RiLayoutMasonryLine } from "@remixicon/react";
+import {
+  RiArrowRightLine,
+  RiBarChartBoxLine,
+  RiLayoutMasonryLine,
+} from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
 import { type CanvasCardSelection } from "@/lib/custom-dashboards/client/api";
@@ -82,16 +85,25 @@ function PresetEntry({
 }) {
   const copy = messages.customDashboards.presets;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border border-border bg-muted/20 p-3">
-      <div className="min-w-0 flex-1 basis-48 space-y-0.5">
-        <p className="text-sm font-medium">{copy.open}</p>
-        <p className="text-xs text-muted-foreground">{copy.openHint}</p>
-      </div>
-      <Button type="button" size="sm" variant="outline" onClick={onBrowse}>
-        <RiLayoutMasonryLine data-icon="inline-start" />
-        {copy.browse}
-      </Button>
-    </div>
+    <button
+      type="button"
+      onClick={onBrowse}
+      className="group flex w-full items-center gap-3 border border-border bg-muted/20 p-3 text-left transition-colors hover:border-primary/50 hover:bg-primary/5 focus-visible:outline-1 focus-visible:outline-ring"
+    >
+      <span className="flex size-10 shrink-0 items-center justify-center border border-border bg-card text-muted-foreground transition-colors group-hover:border-primary/50 group-hover:text-primary">
+        <RiLayoutMasonryLine className="size-5" aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1 space-y-0.5">
+        <span className="block text-sm font-medium">{copy.open}</span>
+        <span className="block text-xs text-muted-foreground">
+          {copy.openHint}
+        </span>
+      </span>
+      <RiArrowRightLine
+        aria-hidden
+        className="size-4 shrink-0 text-muted-foreground transition-[color,translate] group-hover:translate-x-0.5 group-hover:text-primary"
+      />
+    </button>
   );
 }
 

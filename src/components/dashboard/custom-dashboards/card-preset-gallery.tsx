@@ -1,4 +1,12 @@
-import { startTransition, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type RefObject,
+  startTransition,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -9,6 +17,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@insightflare/ui/alert-dialog";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Input } from "@insightflare/ui/input";
 import {
@@ -32,6 +42,7 @@ import type { CanvasCardSelection } from "@/lib/custom-dashboards/client/api";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
+import { canvasCardSizes } from "@/lib/custom-dashboards/editor/canvas-draft";
 import { CARD_PRESETS } from "@/lib/custom-dashboards/presets/cards";
 import {
   checkPresetValues,
@@ -54,10 +65,12 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import { canvasChartLabel } from "./canvas-editor-copy";
+import { SizeChoice } from "./canvas-editor-fields";
+import { Reveal } from "./canvas-editor-motion";
 import { CanvasPresetGlyph } from "./canvas-preset-glyph";
-import { cardPreviewBox } from "./card-editor-frame";
+import { CardEditorPreview, cardPreviewBox } from "./card-editor-frame";
 import { CardPresetForm } from "./card-preset-form";
-import { CardPresetPreview } from "./card-preset-preview";
+import { CardPresetPreview, ScaledCard } from "./card-preset-preview";
 import type { SourceCatalog } from "./source-catalog";
 
 const VIEWS = ["featured", "all", ...CARD_PRESET_CATEGORIES] as const;
@@ -101,6 +114,17 @@ function findPresets(
   });
 }
 
+/** The element that scrolls what this one is in. */
+function scrollerOf(element: Element) {
+  let parent = element.parentElement;
+  while (parent && !/auto|scroll/.test(getComputedStyle(parent).overflowY))
+    parent = parent.parentElement;
+  return parent;
+}
+
+/** The widest card fills a tile, and the others keep their size next to it. */
+const FULL_WIDTH = cardPreviewBox("bigCube").width;
+
 /** True once the element has come near the visible part of its list. */
 function useSeen<T extends Element>() {
   const ref = useRef<T>(null);
@@ -118,7 +142,8 @@ function useSeen<T extends Element>() {
         if (entries.some(({ isIntersecting }) => isIntersecting))
           startTransition(() => setSeen(true));
       },
-      { rootMargin: "240px" },
+      // The margin grows only the root, which is what the list scrolls in.
+      { root: scrollerOf(element), rootMargin: "240px" },
     );
     observer.observe(element);
     return () => observer.disconnect();
@@ -147,31 +172,34 @@ function PresetTile({
     });
     return result.ok ? result : null;
   }, [preset, seen, title]);
-  const box = cardPreviewBox(preset.size);
+  const { width } = cardPreviewBox(preset.size);
   return (
     <li
       ref={ref}
       className="group relative mb-3 break-inside-avoid border border-border bg-card transition-colors focus-within:border-ring hover:border-foreground/30"
     >
       <div className="border-b border-border bg-muted/40 p-3">
-        {sample ? (
-          <CardPresetPreview
-            card={sample.card}
-            size={sample.size}
-            name={title}
-            locale={locale}
-            messages={messages}
-          />
-        ) : (
-          // Holds the card's place, so the list does not move as it loads.
-          <div
-            className="mx-auto"
-            style={{
-              width: `min(100%, ${box.width}px)`,
-              aspectRatio: `${box.width} / ${box.height}`,
-            }}
-          />
-        )}
+        <div
+          className="mx-auto"
+          style={{
+            width: `${(width / FULL_WIDTH) * 100}%`,
+            maxWidth: width,
+          }}
+        >
+          <ScaledCard size={preset.size}>
+            {sample ? (
+              <AutoTransition duration={0.2} className="size-full">
+                <CardPresetPreview
+                  card={sample.card}
+                  size={sample.size}
+                  name={title}
+                  locale={locale}
+                  messages={messages}
+                />
+              </AutoTransition>
+            ) : null}
+          </ScaledCard>
+        </div>
       </div>
       <div className="space-y-1 p-3">
         <h3 className="text-sm font-medium">
@@ -262,11 +290,12 @@ function PresetSettings({
   readonly onBack: () => void;
 }) {
   const { catalog, selection, site, replaces, locale, messages, onUse } = props;
-  const copy = messages.customDashboards.presets;
+  const { presets: copy, sizes } = messages.customDashboards;
   const { title, description } = cardPresetText(preset.id, messages);
   const [answers, setAnswers] = useState(() =>
     startingValues(preset, site, catalog),
   );
+  const [size, setSize] = useState(preset.size);
   const [confirming, setConfirming] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
@@ -277,8 +306,13 @@ function PresetSettings({
   );
   const built = useMemo(
     () =>
-      instantiateCardPreset(preset, values, { title, source: catalog.label }),
-    [catalog.label, preset, title, values],
+      instantiateCardPreset(
+        preset,
+        values,
+        { title, source: catalog.label },
+        size,
+      ),
+    [catalog.label, preset, size, title, values],
   );
   // While something is missing, a stand-in takes its place in the picture.
   const shown = useMemo(() => {
@@ -291,9 +325,17 @@ function PresetSettings({
       preset,
       { ...samplePresetAnswers(preset), ...Object.fromEntries(given) },
       { title, source: catalog.label },
+      size,
     );
     return result.ok ? result : null;
-  }, [built, catalog.label, preset, title, values]);
+  }, [built, catalog.label, preset, size, title, values]);
+  // Another choice fades to another card; a number changes it as it is typed.
+  const shownKey = JSON.stringify([
+    size,
+    ...preset.params
+      .filter(({ kind }) => kind !== "number")
+      .map(({ id }) => values[id] ?? null),
+  ]);
   const problem = built.ok ? null : issueText(built.issues, messages);
   const use = () => {
     if (built.ok) onUse(built.card, built.size);
@@ -329,11 +371,16 @@ function PresetSettings({
         </section>
         <section
           aria-label={messages.customDashboards.editor.preview}
-          className="min-w-0 space-y-2"
+          className="min-w-0 space-y-4"
         >
-          <div className="flex min-h-64 items-center justify-center border border-border bg-muted/20 p-4">
+          <CardEditorPreview
+            label={messages.customDashboards.editor.preview}
+            meta={sizes[size]}
+            size={size}
+            transitionKey={shownKey}
+          >
             {shown ? (
-              <div className="w-full">
+              <ScaledCard size={shown.size}>
                 <CardPresetPreview
                   card={shown.card}
                   size={shown.size}
@@ -342,19 +389,28 @@ function PresetSettings({
                   locale={locale}
                   messages={messages}
                 />
-              </div>
+              </ScaledCard>
             ) : null}
-          </div>
+          </CardEditorPreview>
+          {shown ? (
+            <SizeChoice
+              sizes={canvasCardSizes(shown.card)}
+              value={size}
+              labels={sizes}
+              label={messages.customDashboards.editor.size}
+              onChange={setSize}
+            />
+          ) : null}
           <p className="text-xs text-muted-foreground">{copy.sample}</p>
         </section>
       </ResponsiveDialogBody>
       <ResponsiveDialogFooter className="shrink-0 items-center border-t p-4 sm:p-6">
-        <p
+        <div
           role="status"
           className="min-w-0 text-xs text-muted-foreground sm:mr-auto"
         >
-          {problem}
-        </p>
+          <Reveal id={problem ?? "ready"}>{problem}</Reveal>
+        </div>
         <Button
           ref={confirm}
           type="button"
@@ -392,6 +448,175 @@ function PresetSettings({
   );
 }
 
+/** Where the list was when a preset was opened from it. */
+interface Place {
+  readonly id: string;
+  readonly top: number;
+}
+
+/** The tiles found. Each set starts at its top, or where it was left. */
+function PresetTiles({
+  presets,
+  place,
+  locale,
+  messages,
+  onPick,
+}: {
+  readonly presets: readonly CardPresetDefinition[];
+  readonly place: RefObject<Place | null>;
+  readonly locale: Locale;
+  readonly messages: AppMessages;
+  readonly onPick: (preset: CardPresetDefinition) => void;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const element = list.current;
+    if (!element) return;
+    const left = place.current;
+    const scroller = scrollerOf(element);
+    if (scroller) scroller.scrollTop = left?.top ?? 0;
+    if (left)
+      element
+        .querySelector<HTMLElement>(`[data-card-preset="${left.id}"]`)
+        ?.focus({ preventScroll: true });
+  }, [place]);
+  return (
+    <ul
+      ref={list}
+      className="columns-1 gap-3 sm:columns-2 lg:columns-3 xl:columns-4"
+    >
+      {presets.map((preset) => (
+        <PresetTile
+          key={preset.id}
+          preset={preset}
+          locale={locale}
+          messages={messages}
+          onPick={() => {
+            const scroller = list.current && scrollerOf(list.current);
+            place.current = { id: preset.id, top: scroller?.scrollTop ?? 0 };
+            onPick(preset);
+          }}
+        />
+      ))}
+    </ul>
+  );
+}
+
+function PresetList({
+  view,
+  search,
+  place,
+  locale,
+  messages,
+  onView,
+  onSearch,
+  onPick,
+}: {
+  readonly view: View;
+  readonly search: string;
+  readonly place: RefObject<Place | null>;
+  readonly locale: Locale;
+  readonly messages: AppMessages;
+  readonly onView: (view: View) => void;
+  readonly onSearch: (search: string) => void;
+  readonly onPick: (preset: CardPresetDefinition) => void;
+}) {
+  const copy = messages.customDashboards.presets;
+  const found = useMemo(
+    () => findPresets(view, search, locale, messages),
+    [locale, messages, search, view],
+  );
+  const searching = Boolean(search.trim());
+  const viewLabel = (id: View) =>
+    id === "featured" || id === "all" ? copy[id] : copy.categories[id];
+  const count = formatI18nTemplate(copy.count, { count: found.length });
+  return (
+    <>
+      <div className="flex shrink-0 flex-col gap-3 border-b px-4 py-3 sm:px-6 lg:flex-row lg:items-center">
+        <div className="-mx-1 min-w-0 flex-1 overflow-x-auto px-1">
+          <Tabs
+            value={searching ? "" : view}
+            onValueChange={(next) => {
+              const chosen = VIEWS.find((id) => id === next);
+              if (!chosen) return;
+              onSearch("");
+              onView(chosen);
+            }}
+          >
+            <TabsList aria-label={copy.title}>
+              {VIEWS.map((id) => (
+                <TabsTrigger key={id} value={id}>
+                  {viewLabel(id)}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        </div>
+        <div className="relative shrink-0 lg:w-56">
+          <RiSearchLine
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            type="search"
+            value={search}
+            aria-label={copy.search}
+            placeholder={copy.search}
+            className="pl-8"
+            onChange={(event) => onSearch(event.target.value)}
+          />
+        </div>
+      </div>
+      <ResponsiveDialogBody className="p-4 sm:p-6">
+        <p role="status" className="mb-3 text-xs text-muted-foreground">
+          <AutoTransition
+            as="span"
+            transitionKey={count}
+            initial={false}
+            duration={0.16}
+            className="block"
+          >
+            {count}
+          </AutoTransition>
+        </p>
+        {/* Typing on narrows the same list; only another list fades in. */}
+        <AutoResizer initial={false} duration={0.2}>
+          <AutoTransition
+            transitionKey={
+              found.length ? (searching ? "search" : view) : "none"
+            }
+            initial={false}
+            duration={0.16}
+          >
+            {found.length ? (
+              <PresetTiles
+                presets={found}
+                place={place}
+                locale={locale}
+                messages={messages}
+                onPick={onPick}
+              />
+            ) : (
+              <div className="flex flex-col items-center gap-3 py-16 text-sm text-muted-foreground">
+                <p>{copy.noResults}</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onSearch("")}
+                >
+                  {copy.clearSearch}
+                </Button>
+              </div>
+            )}
+          </AutoTransition>
+        </AutoResizer>
+      </ResponsiveDialogBody>
+    </>
+  );
+}
+
+/** The list and a picked preset's settings, one fading into the other. */
 function GalleryContent({
   picked,
   onPick,
@@ -400,108 +625,42 @@ function GalleryContent({
   readonly picked: CardPresetDefinition | null;
   readonly onPick: (preset: CardPresetDefinition | null) => void;
 }) {
-  const { locale, messages } = props;
-  const copy = messages.customDashboards.presets;
+  // Kept here, so the list comes back as it was left.
   const [view, setView] = useState<View>("featured");
   const [search, setSearch] = useState("");
-  const list = useRef<HTMLUListElement>(null);
-  const found = useMemo(
-    () => findPresets(view, search, locale, messages),
-    [locale, messages, search, view],
-  );
-  // Coming back from a preset returns to the tile it was opened from.
-  const last = useRef<string | null>(null);
-  useEffect(() => {
-    if (picked) last.current = picked.id;
-    else if (last.current)
-      list.current
-        ?.querySelector<HTMLElement>(`[data-card-preset="${last.current}"]`)
-        ?.focus();
-  }, [picked]);
-  const viewLabel = (id: View) =>
-    id === "featured" || id === "all" ? copy[id] : copy.categories[id];
+  const place = useRef<Place | null>(null);
   return (
-    <>
+    <AutoTransition
+      transitionKey={picked?.id ?? "list"}
+      initial={false}
+      duration={0.16}
+      className="flex min-h-0 flex-1 flex-col"
+    >
       {picked ? (
         <PresetSettings
-          key={picked.id}
           {...props}
           preset={picked}
           onBack={() => onPick(null)}
         />
-      ) : null}
-      {/* Kept while a preset is open, with its search and place in the list. */}
-      <div hidden={Boolean(picked)} className="contents [&[hidden]]:hidden">
-        <div className="flex shrink-0 flex-col gap-3 border-b px-4 py-3 sm:px-6 lg:flex-row lg:items-center">
-          <div className="-mx-1 min-w-0 flex-1 overflow-x-auto px-1">
-            <Tabs
-              value={search.trim() ? "" : view}
-              onValueChange={(next) => {
-                const chosen = VIEWS.find((id) => id === next);
-                if (!chosen) return;
-                setSearch("");
-                setView(chosen);
-              }}
-            >
-              <TabsList aria-label={copy.title}>
-                {VIEWS.map((id) => (
-                  <TabsTrigger key={id} value={id}>
-                    {viewLabel(id)}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-          </div>
-          <div className="relative shrink-0 lg:w-56">
-            <RiSearchLine
-              aria-hidden
-              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-            />
-            <Input
-              type="search"
-              value={search}
-              aria-label={copy.search}
-              placeholder={copy.search}
-              className="pl-8"
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </div>
-        </div>
-        <ResponsiveDialogBody className="p-4 sm:p-6">
-          <p role="status" className="mb-3 text-xs text-muted-foreground">
-            {formatI18nTemplate(copy.count, { count: found.length })}
-          </p>
-          {found.length ? (
-            <ul
-              ref={list}
-              className="columns-1 gap-3 sm:columns-2 lg:columns-3 xl:columns-4"
-            >
-              {found.map((preset) => (
-                <PresetTile
-                  key={preset.id}
-                  preset={preset}
-                  locale={locale}
-                  messages={messages}
-                  onPick={() => onPick(preset)}
-                />
-              ))}
-            </ul>
-          ) : (
-            <div className="flex flex-col items-center gap-3 py-16 text-sm text-muted-foreground">
-              <p>{copy.noResults}</p>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setSearch("")}
-              >
-                {copy.clearSearch}
-              </Button>
-            </div>
-          )}
-        </ResponsiveDialogBody>
-      </div>
-    </>
+      ) : (
+        <PresetList
+          view={view}
+          search={search}
+          place={place}
+          locale={props.locale}
+          messages={props.messages}
+          onView={(next) => {
+            place.current = null;
+            setView(next);
+          }}
+          onSearch={(next) => {
+            place.current = null;
+            setSearch(next);
+          }}
+          onPick={onPick}
+        />
+      )}
+    </AutoTransition>
   );
 }
 

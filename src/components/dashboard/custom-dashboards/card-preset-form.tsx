@@ -26,6 +26,7 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 import { canvasValueLabel } from "./canvas-editor-copy";
+import { Growing, Reveal } from "./canvas-editor-motion";
 import { Choice, type Option } from "./canvas-form-parts";
 import { SourcePicker } from "./canvas-source-picker";
 import { siteGoalsQueryOptions } from "./card-data";
@@ -167,8 +168,14 @@ function ResourceField({
     goal: copy.emptyGoals,
     funnel: copy.emptyFunnels,
   }[param.kind];
+  const state = query.isError
+    ? "failed"
+    : query.isSuccess && !options.length
+      ? "empty"
+      : "ready";
   return (
-    <div className="grid min-w-0 content-start gap-1.5">
+    // A column rather than a grid, whose gap an empty message cannot close.
+    <div className="flex min-w-0 flex-col gap-1.5">
       <Choice
         label={label}
         value={String(values[param.id] ?? "")}
@@ -176,21 +183,23 @@ function ResourceField({
         options={options}
         onChange={onChange}
       />
-      {query.isError ? (
-        <p role="alert" className="text-xs text-destructive">
-          {copy.loadFailed}{" "}
-          <Button
-            type="button"
-            variant="link"
-            size="xs"
-            onClick={() => void query.refetch()}
-          >
-            {copy.retry}
-          </Button>
-        </p>
-      ) : query.isSuccess && !options.length ? (
-        <p className="text-xs text-muted-foreground">{empty}</p>
-      ) : null}
+      <Reveal id={state} empty={state === "ready"} pull="-mt-1.5">
+        {state === "failed" ? (
+          <p role="alert" className="text-xs text-destructive">
+            {copy.loadFailed}{" "}
+            <Button
+              type="button"
+              variant="link"
+              size="xs"
+              onClick={() => void query.refetch()}
+            >
+              {copy.retry}
+            </Button>
+          </p>
+        ) : state === "empty" ? (
+          <p className="text-xs text-muted-foreground">{empty}</p>
+        ) : null}
+      </Reveal>
     </div>
   );
 }
@@ -301,7 +310,7 @@ export function CardPresetForm({
   if (!preset.params.length)
     return <p className="text-sm text-muted-foreground">{copy.noSettings}</p>;
   return (
-    <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+    <Growing className="grid min-w-0 gap-4 sm:grid-cols-2">
       {preset.params.map((param) => {
         const label = labels[param.id] ?? param.id;
         const value = values[param.id];
@@ -363,6 +372,6 @@ export function CardPresetForm({
             );
         }
       })}
-    </div>
+    </Growing>
   );
 }

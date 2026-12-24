@@ -4815,7 +4815,6 @@ customDashboards:
   presets:
     open: "Start from a preset"
     openHint: "Pick a ready-made card, then change anything you like."
-    browse: "Browse presets"
     title: "Card presets"
     description: "Choose what you want to know. The figures shown here are samples."
     search: "Search presets"

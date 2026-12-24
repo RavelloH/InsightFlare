@@ -17,6 +17,7 @@ import {
   dashboardCardV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
+import { getCanvasPreset } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
   CARD_PRESETS,
   getCardPreset,
@@ -205,6 +206,24 @@ describe("card preset gallery", () => {
     await vi.waitFor(() =>
       expect(document.activeElement).toBe(button("opener")),
     );
+  });
+
+  it("takes another size, among those the chart has", async () => {
+    const onUse = await gallery();
+    await pick("traffic-trend");
+    const { sizes } = messages.customDashboards;
+    const sizeOf = (radio: Element) => radio.closest("label")?.textContent;
+    const radios = () =>
+      Array.from(document.querySelectorAll('[role="radio"]'));
+    const { allowedSizes } = getCanvasPreset(
+      getCardPreset("traffic-trend")!.chart,
+    )!;
+    expect(radios().map(sizeOf)).toEqual(
+      allowedSizes.map((size) => sizes[size]),
+    );
+    await click(radios().find((radio) => sizeOf(radio) === sizes.bigCube));
+    await click(button(copy.use));
+    expect(onUse.mock.calls[0]![1]).toBe("bigCube");
   });
 
   it("goes back one step on Escape before it closes", async () => {

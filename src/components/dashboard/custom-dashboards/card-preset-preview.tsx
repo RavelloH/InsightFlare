@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -14,6 +14,52 @@ import { canvasDefaultTitle, canvasSeriesLabels } from "./canvas-card-heading";
 import { relabelCanvasDatasets } from "./canvas-column-labels";
 import { CanvasRender } from "./canvas-render";
 import { cardPreviewBox } from "./card-editor-frame";
+
+/**
+ * A card at its size on a dashboard, shrunk as a whole to the width it is
+ * given: its text, spacing and chart keep their proportions, where a narrower
+ * card would lay the same text out in less room. The frame takes its height
+ * from the footprint alone, so a list does not move as its cards load.
+ */
+export function ScaledCard({
+  size,
+  children,
+}: {
+  readonly size: CardSize;
+  readonly children?: ReactNode;
+}) {
+  const { width, height } = cardPreviewBox(size);
+  const frame = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  useEffect(() => {
+    const element = frame.current;
+    if (!element) return;
+    // Layout widths, which a dialog zooming in as it opens does not change.
+    const fit = (given: number) => {
+      if (given > 0) setScale(given / width);
+    };
+    fit(element.offsetWidth);
+    const observer = new ResizeObserver(([entry]) =>
+      fit(entry?.contentRect.width ?? 0),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [width]);
+  return (
+    <div
+      ref={frame}
+      className="relative w-full overflow-hidden"
+      style={{ aspectRatio: `${width} / ${height}` }}
+    >
+      <div
+        className="absolute top-0 left-0 origin-top-left"
+        style={{ width, height, transform: `scale(${scale})` }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
 
 /**
  * A preset's card drawn by the ordinary renderer over sample figures. It
@@ -35,7 +81,6 @@ export function CardPresetPreview({
   readonly locale: Locale;
   readonly messages: AppMessages;
 }) {
-  const box = cardPreviewBox(size);
   const sample = useMemo(() => {
     const { datasets, reference } = sampleCardData(card);
     return {
@@ -48,15 +93,7 @@ export function CardPresetPreview({
     [card, sourceLabel, messages, sample.datasets],
   );
   return (
-    <div
-      inert
-      aria-hidden
-      className="mx-auto"
-      style={{
-        width: `min(100%, ${box.width}px)`,
-        aspectRatio: `${box.width} / ${box.height}`,
-      }}
-    >
+    <div inert aria-hidden className="size-full">
       <CanvasRender
         visual={card.visualization}
         datasets={sample.datasets}

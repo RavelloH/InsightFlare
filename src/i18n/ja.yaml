@@ -4708,7 +4708,6 @@ customDashboards:
   presets:
     open: "プリセットから始める"
     openHint: "出来上がったカードを選び、あとは自由に変更できます。"
-    browse: "プリセットを見る"
     title: "カードのプリセット"
     description: "知りたいことを選んでください。ここに表示される数値はサンプルです。"
     search: "プリセットを検索"

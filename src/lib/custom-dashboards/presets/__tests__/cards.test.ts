@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { P3_PRESETS } from "@/lib/custom-dashboards/contract/visualization-v2";
+import {
+  getCanvasPreset,
+  P3_PRESETS,
+} from "@/lib/custom-dashboards/contract/visualization-v2";
 import { CARD_PRESETS } from "@/lib/custom-dashboards/presets/cards";
 import { instantiateCardPreset } from "@/lib/custom-dashboards/presets/instantiate";
 
@@ -18,18 +21,21 @@ describe("card presets", () => {
   });
 
   it.each(CARD_PRESETS.map((preset) => [preset.id, preset] as const))(
-    "%s builds a valid card for every answer it offers",
+    "%s builds a valid card for every answer and size it offers",
     (_, preset) => {
       const combinations = presetAnswers(preset);
       expect(combinations.length).toBeGreaterThan(0);
-      for (const values of combinations) {
-        const result = instantiateCardPreset(preset, values, names);
-        expect(result, JSON.stringify(values)).toMatchObject({
-          ok: true,
-          size: preset.size,
-          card: { visualization: { presetId: preset.chart } },
-        });
-      }
+      const { allowedSizes } = getCanvasPreset(preset.chart)!;
+      expect(allowedSizes).toContain(preset.size);
+      for (const values of combinations)
+        for (const size of allowedSizes) {
+          const result = instantiateCardPreset(preset, values, names, size);
+          expect(result, JSON.stringify([size, values])).toMatchObject({
+            ok: true,
+            size,
+            card: { visualization: { presetId: preset.chart } },
+          });
+        }
     },
   );
 });

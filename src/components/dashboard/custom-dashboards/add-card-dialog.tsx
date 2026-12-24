@@ -43,6 +43,7 @@ import { formatI18nTemplate } from "@/lib/i18n/template";
 import { navigateWithTransition } from "@/lib/page-transition";
 import { useRouter } from "@/lib/router";
 
+import { Growing, Reveal } from "./canvas-editor-motion";
 import type { SourceCatalog } from "./source-catalog";
 
 /** A new personal dashboard, among the ids of those that exist. */
@@ -223,57 +224,66 @@ export function AddCardDialog({
             </ResponsiveDialogDescription>
           </ResponsiveDialogHeader>
         </div>
-        <ResponsiveDialogBody className="space-y-4 p-4 sm:p-6">
-          {item?.name ? (
-            <p className="truncate text-sm font-medium">{item.name}</p>
-          ) : null}
-          <RadioGroup
-            aria-label={copy.title}
-            value={target ?? null}
-            onValueChange={setTarget}
-            className="gap-4"
-          >
-            {option(NEW, copy.newDashboard)}
-            {groups.map(({ teamId, name, fits, dashboards }) =>
-              dashboards.length ? (
-                <div
-                  key={teamId ?? ""}
-                  role="group"
-                  aria-label={name}
-                  className="min-w-0"
-                >
-                  <p className="text-xs text-muted-foreground">{name}</p>
-                  {fits ? null : (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {copy.outOfTeam}
-                    </p>
-                  )}
-                  {dashboards.map((dashboard) =>
-                    option(dashboard.id, dashboard.name, !fits),
-                  )}
-                </div>
-              ) : null,
-            )}
-          </RadioGroup>
-          {loading ? (
-            <p role="status" className="text-xs text-muted-foreground">
-              {messages.common.loading}
-            </p>
-          ) : null}
-          {failed.length ? (
-            <p role="alert" className="text-xs text-destructive">
-              {messages.customDashboards.presets.loadFailed}{" "}
-              <Button
-                type="button"
-                variant="link"
-                size="xs"
-                onClick={() => failed.forEach((list) => void list.refetch())}
-              >
-                {messages.customDashboards.presets.retry}
-              </Button>
-            </p>
-          ) : null}
-          <p className="text-xs text-muted-foreground">{copy.context}</p>
+        <ResponsiveDialogBody className="p-4 sm:p-6">
+          <Growing className="space-y-4">
+            {item?.name ? (
+              <p className="truncate text-sm font-medium">{item.name}</p>
+            ) : null}
+            <RadioGroup
+              aria-label={copy.title}
+              value={target ?? null}
+              onValueChange={setTarget}
+              className="gap-4"
+            >
+              {option(NEW, copy.newDashboard)}
+              {groups.map(({ teamId, name, fits, dashboards }) =>
+                dashboards.length ? (
+                  <div
+                    key={teamId ?? ""}
+                    role="group"
+                    aria-label={name}
+                    className="min-w-0"
+                  >
+                    <p className="text-xs text-muted-foreground">{name}</p>
+                    {fits ? null : (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {copy.outOfTeam}
+                      </p>
+                    )}
+                    {dashboards.map((dashboard) =>
+                      option(dashboard.id, dashboard.name, !fits),
+                    )}
+                  </div>
+                ) : null,
+              )}
+            </RadioGroup>
+            <Reveal
+              id={loading ? "loading" : failed.length ? "failed" : "ready"}
+              empty={!loading && !failed.length}
+              pull="-mt-4"
+            >
+              {loading ? (
+                <p role="status" className="text-xs text-muted-foreground">
+                  {messages.common.loading}
+                </p>
+              ) : failed.length ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {messages.customDashboards.presets.loadFailed}{" "}
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="xs"
+                    onClick={() =>
+                      failed.forEach((list) => void list.refetch())
+                    }
+                  >
+                    {messages.customDashboards.presets.retry}
+                  </Button>
+                </p>
+              ) : null}
+            </Reveal>
+            <p className="text-xs text-muted-foreground">{copy.context}</p>
+          </Growing>
         </ResponsiveDialogBody>
         <ResponsiveDialogFooter className="shrink-0 border-t p-4 sm:p-6">
           <Button

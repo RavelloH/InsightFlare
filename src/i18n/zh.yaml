@@ -4692,7 +4692,6 @@ customDashboards:
   presets:
     open: "从预设开始"
     openHint: "选一张现成的卡片，之后可以随意修改。"
-    browse: "浏览预设"
     title: "卡片预设"
     description: "选择你想了解的问题。这里显示的都是示例数据。"
     search: "搜索预设"

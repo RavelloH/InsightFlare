@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Checkbox } from "@insightflare/ui/checkbox";
 import { Label } from "@insightflare/ui/label";
 
@@ -24,7 +27,7 @@ function SiteSet({
   readonly onChange: (siteIds: readonly string[]) => void;
 }) {
   return (
-    <fieldset className="grid max-h-48 min-w-0 gap-2 overflow-auto sm:col-span-2">
+    <fieldset className="grid max-h-48 min-w-0 gap-2 overflow-auto">
       <legend className="mb-2 text-xs font-medium">{label}</legend>
       {sites.map((site) => {
         const checked = selected.includes(site.id);
@@ -88,6 +91,8 @@ export function SourcePicker({
     catalog.sites.filter((site) => site.teamId === teamId);
   const chosen = source?.type === "sites" ? source.siteIds : undefined;
   const setTeam = catalog.sites.find(({ id }) => chosen?.includes(id))?.teamId;
+  // The list of sites opens by itself; one that was there already stands still.
+  const [opensLater] = useState(!chosen);
   const options = [
     ...(accepts("site")
       ? catalog.sites.map((site) => ({
@@ -142,14 +147,26 @@ export function SourcePicker({
         }}
       />
       {chosen && setTeam ? (
-        <SiteSet
-          sites={teamSites(setTeam)}
-          selected={chosen}
-          label={canvasCopy(locale, "chosenSites")}
-          onChange={(siteIds) =>
-            onChange({ type: "sites", siteIds: [...siteIds] })
-          }
-        />
+        <AutoResizer
+          initial={opensLater}
+          duration={0.2}
+          className="min-w-0 sm:col-span-2"
+        >
+          <AutoTransition
+            transitionKey={setTeam}
+            initial={opensLater}
+            duration={0.18}
+          >
+            <SiteSet
+              sites={teamSites(setTeam)}
+              selected={chosen}
+              label={canvasCopy(locale, "chosenSites")}
+              onChange={(siteIds) =>
+                onChange({ type: "sites", siteIds: [...siteIds] })
+              }
+            />
+          </AutoTransition>
+        </AutoResizer>
       ) : null}
     </>
   );

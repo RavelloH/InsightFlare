@@ -120,7 +120,9 @@ export function registerCardPresetScenario(context: E2eContext) {
         name: "Add card",
         exact: true,
       });
-      await editor.getByRole("button", { name: "Browse presets" }).click();
+      await editor
+        .getByRole("button", { name: /^Start from a preset/u })
+        .click();
       const gallery = page.getByRole("dialog", { name: "Card presets" });
       await gallery.getByRole("searchbox").fill("key figure");
       await gallery.locator('[data-card-preset="traffic-kpi"]').click();
