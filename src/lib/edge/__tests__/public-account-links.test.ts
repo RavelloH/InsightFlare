@@ -10,31 +10,33 @@ import {
 } from "@/lib/edge/admin/auth";
 import {
   getValidAccountActionToken,
-  markAccountActionTokenUsed,
   toPublicAccountActionToken,
 } from "@/lib/edge/auth/account-action-tokens";
 import { handlePublicAccountLinks } from "@/lib/edge/auth/public-account-links";
 import { requireSession } from "@/lib/edge/auth/session-auth";
 import type { Env } from "@/lib/edge/types";
-vi.mock("@/lib/edge/auth/account-action-tokens", () => ({
-  getValidAccountActionToken: vi.fn(),
-  markAccountActionTokenUsed: vi.fn(),
-  toPublicAccountActionToken: vi.fn((row: TokenRow) => ({
-    id: row.id,
-    type: row.type,
-    teamId: row.team_id || "",
-    userId: row.user_id || "",
-    email: row.email || "",
-    payload: JSON.parse(row.payload_json || "{}") as Record<string, unknown>,
-    createdByUserId: row.created_by_user_id || "",
-    createdAt: row.created_at,
-    expiresAt: row.expires_at,
-    usedAt: row.used_at,
-    usedByUserId: row.used_by_user_id || "",
-    revokedAt: row.revoked_at,
-    status: "active",
-  })),
-}));
+vi.mock("@/lib/edge/auth/account-action-tokens", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    getValidAccountActionToken: vi.fn(),
+    toPublicAccountActionToken: vi.fn((row: TokenRow) => ({
+      id: row.id,
+      type: row.type,
+      teamId: row.team_id || "",
+      userId: row.user_id || "",
+      email: row.email || "",
+      payload: JSON.parse(row.payload_json || "{}") as Record<string, unknown>,
+      createdByUserId: row.created_by_user_id || "",
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+      usedAt: row.used_at,
+      usedByUserId: row.used_by_user_id || "",
+      revokedAt: row.revoked_at,
+      status: "active",
+    })),
+  };
+});
 vi.mock("@/lib/edge/admin/auth", () => ({
   byId: vi.fn(),
   byIdentifier: vi.fn(),
@@ -123,7 +125,6 @@ const user: UserRow = {
   updated_at: 2,
 };
 const getValidAccountActionTokenMock = vi.mocked(getValidAccountActionToken);
-const markAccountActionTokenUsedMock = vi.mocked(markAccountActionTokenUsed);
 const byIdMock = vi.mocked(byId);
 const byIdentifierMock = vi.mocked(byIdentifier);
 const hashPasswordMock = vi.mocked(hashPassword);
@@ -134,7 +135,7 @@ function statement(first: unknown = null): MockStatement {
       return this;
     }),
     first: vi.fn().mockResolvedValue(first),
-    run: vi.fn().mockResolvedValue({ success: true }),
+    run: vi.fn().mockResolvedValue({ success: true, meta: { changes: 1 } }),
   };
   return stmt;
 }
@@ -146,7 +147,9 @@ function createEnv(statements: MockStatement[] = []) {
     if (!stmt) throw new Error(`Unexpected SQL #${index}`);
     return stmt;
   });
-  const batch = vi.fn().mockResolvedValue([]);
+  const batch = vi.fn(async (items: MockStatement[]) =>
+    items.map(() => ({ success: true, meta: { changes: 1 } })),
+  );
   return {
     env: { DB: { prepare, batch } as unknown as D1Database } as Env,
     prepare,
@@ -167,7 +170,6 @@ describe("public account link handler", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getValidAccountActionTokenMock.mockResolvedValue(teamInviteRow);
-    markAccountActionTokenUsedMock.mockResolvedValue(teamInviteRow);
     byIdMock.mockResolvedValue(user);
     byIdentifierMock.mockResolvedValue(null);
     hashPasswordMock.mockResolvedValue("new-hash");
@@ -282,10 +284,14 @@ describe("public account link handler", () => {
     requireSessionMock.mockResolvedValue({ userId: "user-1" } as Awaited<
       ReturnType<typeof requireSession>
     >);
+    const claimToken = statement();
     const insertMember = statement();
-    const { env } = createEnv([
+    const finalizeToken = statement();
+    const { env, batch } = createEnv([
       statement({ id: "team-1", name: "Team", slug: "team" }),
+      claimToken,
       insertMember,
+      finalizeToken,
       statement({ id: "team-1", name: "Team", slug: "team" }),
     ]);
 
@@ -296,16 +302,22 @@ describe("public account link handler", () => {
     );
 
     expect(response.status).toBe(200);
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch).toHaveBeenCalledWith([
+      claimToken,
+      insertMember,
+      finalizeToken,
+    ]);
+    expect(claimToken.bind).toHaveBeenCalledWith(-1, "invite-1");
     expect(insertMember.bind).toHaveBeenCalledWith(
       "team-1",
       "user-1",
       "admin",
       "[]",
+      "invite-1",
+      -1,
     );
-    expect(markAccountActionTokenUsedMock).toHaveBeenCalledWith(
-      expect.anything(),
-      { tokenId: "invite-1", usedByUserId: "user-1" },
-    );
+    expect(finalizeToken.bind).toHaveBeenCalledWith("user-1", "invite-1", -1);
   });
 
   it("rejects signed-in users whose email does not match the invite", async () => {
@@ -350,14 +362,16 @@ describe("public account link handler", () => {
       email: null,
       payload_json: JSON.stringify({ teamRole: "member" }),
     });
+    const claimToken = statement();
     const insertUser = statement();
     const insertMember = statement();
-    const markUsed = statement();
+    const finalizeToken = statement();
     const { env, batch } = createEnv([
       statement({ id: "team-1", name: "Team", slug: "team" }),
+      claimToken,
       insertUser,
       insertMember,
-      markUsed,
+      finalizeToken,
     ]);
     byIdMock.mockResolvedValueOnce({
       ...user,
@@ -383,41 +397,73 @@ describe("public account link handler", () => {
 
     expect(response.status).toBe(200);
     expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch).toHaveBeenCalledWith([
+      claimToken,
+      insertUser,
+      insertMember,
+      finalizeToken,
+    ]);
+    expect(claimToken.bind).toHaveBeenCalledWith(-1, "invite-1");
     expect(insertUser.bind).toHaveBeenCalledWith(
       "00000000-0000-4000-8000-000000000123",
+      "new-user",
       "new@example.test",
       "New User",
       "new-hash",
-      "new-user",
       "user",
+      "invite-1",
+      -1,
     );
     expect(insertMember.bind).toHaveBeenCalledWith(
       "team-1",
       "00000000-0000-4000-8000-000000000123",
       "member",
       "[]",
+      "invite-1",
+      -1,
+    );
+    expect(finalizeToken.bind).toHaveBeenCalledWith(
+      "00000000-0000-4000-8000-000000000123",
+      "invite-1",
+      -1,
     );
   });
 
   it("completes password reset links", async () => {
     getValidAccountActionTokenMock.mockResolvedValue(resetRow);
+    const claimToken = statement();
     const updatePassword = statement();
+    const finalizeToken = statement();
+    const { env, batch } = createEnv([
+      claimToken,
+      updatePassword,
+      finalizeToken,
+    ]);
 
     const response = await handlePublicAccountLinks(
       request("/api/public/account-links/complete", {
         token: "plain-token",
         password: "new-password",
       }),
-      createEnv([updatePassword]).env,
+      env,
       new URL("https://app.test/api/public/account-links/complete"),
     );
 
     expect(response.status).toBe(200);
-    expect(updatePassword.bind).toHaveBeenCalledWith("new-hash", "user-1");
-    expect(markAccountActionTokenUsedMock).toHaveBeenCalledWith(
-      expect.anything(),
-      { tokenId: "reset-1", usedByUserId: "user-1" },
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch).toHaveBeenCalledWith([
+      claimToken,
+      updatePassword,
+      finalizeToken,
+    ]);
+    expect(claimToken.bind).toHaveBeenCalledWith(-1, "reset-1");
+    expect(updatePassword.bind).toHaveBeenCalledWith(
+      "new-hash",
+      "user-1",
+      "reset-1",
+      -1,
     );
+    expect(finalizeToken.bind).toHaveBeenCalledWith("user-1", "reset-1", -1);
     expect(normE(" Friend@Example.Test ")).toBe("friend@example.test");
     expect(normU(" New_User ")).toBe("new_user");
     expect(toPublicUser).toBeDefined();
@@ -457,5 +503,86 @@ describe("public account link handler", () => {
       ok: false,
       error: "User not found",
     });
+  });
+
+  it("returns 409 when the transactional batch does not consume the token", async () => {
+    getValidAccountActionTokenMock.mockResolvedValue(resetRow);
+    const claimToken = statement();
+    const updatePassword = statement();
+    const finalizeToken = statement();
+    const { env, batch } = createEnv([
+      claimToken,
+      updatePassword,
+      finalizeToken,
+    ]);
+    batch.mockResolvedValueOnce([
+      { success: true, meta: { changes: 0 } },
+      { success: true, meta: { changes: 0 } },
+      { success: true, meta: { changes: 0 } },
+    ]);
+
+    const response = await handlePublicAccountLinks(
+      request("/api/public/account-links/complete", {
+        token: "plain-token",
+        password: "new-password",
+      }),
+      env,
+      new URL("https://app.test/api/public/account-links/complete"),
+    );
+
+    expect(response.status).toBe(409);
+    await expect(jsonOf(response)).resolves.toMatchObject({
+      ok: false,
+      error: "Invalid or expired link",
+    });
+    expect(batch).toHaveBeenCalledTimes(1);
+  });
+
+  it("propagates batch failures without leaving partial token state on password reset", async () => {
+    getValidAccountActionTokenMock.mockResolvedValue(resetRow);
+    const claimToken = statement();
+    const updatePassword = statement();
+    const finalizeToken = statement();
+    const { env, batch } = createEnv([
+      claimToken,
+      updatePassword,
+      finalizeToken,
+    ]);
+    batch.mockRejectedValueOnce(new Error("D1 batch failed"));
+
+    await expect(
+      handlePublicAccountLinks(
+        request("/api/public/account-links/complete", {
+          token: "plain-token",
+          password: "new-password",
+        }),
+        env,
+        new URL("https://app.test/api/public/account-links/complete"),
+      ),
+    ).rejects.toThrow("D1 batch failed");
+  });
+
+  it("propagates batch failures without leaving partial token state on existing-user invite acceptance", async () => {
+    requireSessionMock.mockResolvedValue({ userId: "user-1" } as Awaited<
+      ReturnType<typeof requireSession>
+    >);
+    const claimToken = statement();
+    const insertMember = statement();
+    const finalizeToken = statement();
+    const { env, batch } = createEnv([
+      statement({ id: "team-1", name: "Team", slug: "team" }),
+      claimToken,
+      insertMember,
+      finalizeToken,
+    ]);
+    batch.mockRejectedValueOnce(new Error("D1 batch failed"));
+
+    await expect(
+      handlePublicAccountLinks(
+        request("/api/public/account-links/complete", { token: "plain-token" }),
+        env,
+        new URL("https://app.test/api/public/account-links/complete"),
+      ),
+    ).rejects.toThrow("D1 batch failed");
   });
 });
