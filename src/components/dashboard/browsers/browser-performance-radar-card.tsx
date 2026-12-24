@@ -1,6 +1,6 @@
 import { memo, useMemo } from "react";
 import { BrowserRadarView } from "@insightflare/product-ui/technology";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import {
   dashboardComparisonLabel,
@@ -9,6 +9,7 @@ import {
 import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
 import { fetchBrowserRadar } from "@/lib/dashboard/client/data/index";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
+import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { BrowserRadarItem } from "@/lib/dashboard-api/client/edge";
@@ -30,6 +31,62 @@ interface BrowserPerformanceRadarCardProps {
   filters: FilterDocument;
   transport?: PrivateReadTransport;
 }
+export function browserRadarQueryOptions({
+  siteId,
+  window: tw,
+  filters,
+  transport,
+  comparisonQuery,
+}: Pick<
+  BrowserPerformanceRadarCardProps,
+  "siteId" | "window" | "filters" | "transport"
+> & { comparisonQuery: DashboardComparisonQuery | null }) {
+  const filtersKey = filterQueryKey(filters);
+  const comparisonFiltersKey = comparisonQuery
+    ? filterQueryKey(comparisonQuery.filters)
+    : "none";
+  return queryOptions({
+    queryKey: [
+      "dashboard",
+      "browser-radar",
+      siteId,
+      tw.from,
+      tw.to,
+      tw.timeZone,
+      filtersKey,
+      comparisonQuery?.mode ?? "none",
+      comparisonQuery?.window.from ?? "none",
+      comparisonQuery?.window.to ?? "none",
+      comparisonQuery?.window.interval ?? "none",
+      comparisonQuery?.window.timeZone ?? "none",
+      comparisonFiltersKey,
+    ],
+    queryFn: async ({ signal }) => {
+      const fetchRadarData = (
+        requestedWindow: TimeWindow,
+        requestedFilters: FilterDocument,
+      ) =>
+        fetchBrowserRadar(siteId, requestedWindow, requestedFilters, {
+          signal,
+          ...(transport ? { transport } : {}),
+        })
+          .then((result) =>
+            Array.isArray(result.data)
+              ? result.data
+              : ([] as BrowserRadarItem[]),
+          )
+          .catch(emptyRadarUnlessAborted);
+
+      const [current, comparison] = await Promise.all([
+        fetchRadarData(tw, filters),
+        comparisonQuery
+          ? fetchRadarData(comparisonQuery.window, comparisonQuery.filters)
+          : Promise.resolve(null),
+      ]);
+      return { current, comparison };
+    },
+  });
+}
 export const BrowserPerformanceRadarCard = memo(
   function BrowserPerformanceRadarCard({
     locale,
@@ -40,53 +97,15 @@ export const BrowserPerformanceRadarCard = memo(
     transport,
   }: BrowserPerformanceRadarCardProps) {
     const queryReady = useDashboardQueryReady();
-    const filtersKey = useMemo(() => filterQueryKey(filters), [filters]);
     const comparisonQuery = useDashboardComparisonQuery(tw, filters);
-    const comparisonFiltersKey = useMemo(
-      () =>
-        comparisonQuery ? filterQueryKey(comparisonQuery.filters) : "none",
-      [comparisonQuery],
-    );
     const { data: response, isPending: loading } = useQuery({
-      queryKey: [
-        "dashboard",
-        "browser-radar",
+      ...browserRadarQueryOptions({
         siteId,
-        tw.from,
-        tw.to,
-        tw.timeZone,
-        filtersKey,
-        comparisonQuery?.mode ?? "none",
-        comparisonQuery?.window.from ?? "none",
-        comparisonQuery?.window.to ?? "none",
-        comparisonQuery?.window.interval ?? "none",
-        comparisonQuery?.window.timeZone ?? "none",
-        comparisonFiltersKey,
-      ],
-      queryFn: async ({ signal }) => {
-        const fetchRadarData = (
-          requestedWindow: TimeWindow,
-          requestedFilters: FilterDocument,
-        ) =>
-          fetchBrowserRadar(siteId, requestedWindow, requestedFilters, {
-            signal,
-            ...(transport ? { transport } : {}),
-          })
-            .then((result) =>
-              Array.isArray(result.data)
-                ? result.data
-                : ([] as BrowserRadarItem[]),
-            )
-            .catch(emptyRadarUnlessAborted);
-
-        const [current, comparison] = await Promise.all([
-          fetchRadarData(tw, filters),
-          comparisonQuery
-            ? fetchRadarData(comparisonQuery.window, comparisonQuery.filters)
-            : Promise.resolve(null),
-        ]);
-        return { current, comparison };
-      },
+        window: tw,
+        filters,
+        transport,
+        comparisonQuery,
+      }),
       enabled: queryReady,
     });
     const data = response?.current ?? [];

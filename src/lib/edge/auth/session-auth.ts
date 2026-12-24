@@ -1,7 +1,6 @@
 import { SESSION_COOKIE, SESSION_DURATION_SECONDS } from "@/lib/constants";
 import {
   compileD1Query,
-  createD1DatabaseClient,
   eq,
   filter,
   limit,
@@ -10,6 +9,7 @@ import {
   scan,
 } from "@/lib/db";
 import { schema } from "@/lib/db/schema";
+import { createAccessDatabaseClient } from "@/lib/edge/runtime/d1-overload";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import { memoizeRequestRead } from "@/lib/edge/runtime/request-read-cache";
 import type { Env } from "@/lib/edge/types";
@@ -217,7 +217,7 @@ export async function readSessionUser(
 ): Promise<SessionUserRecord | null> {
   const users = scan(schema.users);
   const matching = filter(users, eq(users.columns.id, param(userId)));
-  const row = await createD1DatabaseClient(env.DB).first(
+  const row = await createAccessDatabaseClient(env.DB).first(
     compileD1Query(
       limit(
         project(matching, {

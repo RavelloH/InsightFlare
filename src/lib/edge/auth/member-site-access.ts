@@ -1,7 +1,6 @@
 import {
   and,
   compileD1Query,
-  createD1DatabaseClient,
   eq,
   filter,
   inList,
@@ -10,13 +9,14 @@ import {
   scan,
 } from "@/lib/db";
 import { schema } from "@/lib/db/schema";
+import { createAccessDatabaseClient } from "@/lib/edge/runtime/d1-overload";
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
 
 const MAX_SITE_IDS_WITH_TEAM_BINDING = 99;
 
 function database(env: Pick<Env, "DB">) {
-  return createD1DatabaseClient(env.DB);
+  return createAccessDatabaseClient(env.DB);
 }
 
 function safeJsonArray(input: string): unknown[] {
