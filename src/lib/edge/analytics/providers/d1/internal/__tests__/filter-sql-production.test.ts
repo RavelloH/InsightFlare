@@ -67,8 +67,14 @@ import {
   buildFunnelMembershipSqlPlan,
   buildFunnelSqlPlan,
 } from "@/lib/edge/analytics/providers/d1/internal/funnel-planner";
-import { queryFunnelAnalysis } from "@/lib/edge/analytics/providers/d1/internal/funnels";
-import { queryGoalSummaryFromD1 } from "@/lib/edge/analytics/providers/d1/internal/goal-summary";
+import {
+  queryFunnelAnalysis,
+  runWithFunnelBatch,
+} from "@/lib/edge/analytics/providers/d1/internal/funnels";
+import {
+  queryGoalSummaryFromD1,
+  runWithGoalBatch,
+} from "@/lib/edge/analytics/providers/d1/internal/goal-summary";
 import { queryGoalTimeseriesFromD1 } from "@/lib/edge/analytics/providers/d1/internal/goal-timeseries";
 import {
   querySessionsFromD1,
@@ -5466,6 +5472,243 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       }
     },
   );
+  it.each(["goal", "funnel"])(
+    "merges validated private %s reads while isolating missing definitions",
+    async (kind) => {
+      const db = sqlitePayloadFixture();
+      const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+      const env = {
+        DB: createSqliteD1Database(db, trace),
+        DAILY_SALT_SECRET: "test-secret",
+      } as never;
+      try {
+        db.exec(
+          "CREATE TABLE analysis_definitions(id TEXT, site_id TEXT, kind TEXT, name TEXT, config_json TEXT, config_version INTEGER, created_at INTEGER, updated_at INTEGER, archived_at INTEGER)",
+        );
+        const pathname = kind === "goal" ? "goal-summary" : "funnels";
+        for (const id of ["first", "second"]) {
+          const filterDsl =
+            id === "first" ? 'event.name eq "signup"' : 'page.path eq "/docs"';
+          const config =
+            kind === "goal"
+              ? { filterDslVersion: 1, filterDsl }
+              : {
+                  filterDslVersion: 1,
+                  progressionScope: "session",
+                  conversionWindowMs: null,
+                  steps: [
+                    { id: "entry", filterDsl },
+                    { id: "end", filterDsl: 'event.name eq "purchase"' },
+                  ],
+                };
+          db.prepare(
+            "INSERT INTO analysis_definitions VALUES (?, 'site-a', ?, ?, ?, ?, 1,1,NULL)",
+          ).run(id, kind, id, JSON.stringify(config), kind === "goal" ? 1 : 2);
+        }
+        const read = async (id: string) => {
+          const url = new URL(
+            "https://app.test/api/private/" +
+              pathname +
+              "?siteId=site-a&from=100&to=300&timeZone=UTC&id=" +
+              id,
+          );
+          const response = await executePrivateQuery({
+            env,
+            siteId: "site-a",
+            pathname,
+            url,
+            request: new Request(url),
+            dashboardMode: true,
+            batchExecution: { capturedAtMs: 400 },
+          });
+          return {
+            status: response.status,
+            data: ((await response.json()) as { data?: unknown }).data,
+          };
+        };
+        const ids = ["first", "missing", "second"];
+        const baseline = await Promise.all(ids.map(read));
+        expect(baseline.map((item) => item.status)).toEqual([200, 404, 200]);
+        trace.preparedSql.length = 0;
+        const batch = kind === "goal" ? runWithGoalBatch : runWithFunnelBatch;
+        expect(await batch(ids, read)).toEqual(baseline);
+        expect(
+          trace.preparedSql.filter(
+            (sql) => !sql.includes("analysis_definitions"),
+          ),
+        ).toHaveLength(1);
+      } finally {
+        db.close();
+      }
+    },
+  );
+
+  it("falls back before a combined goal query exceeds the D1 binding budget", async () => {
+    const db = sqlitePayloadFixture();
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const env = { DB: createSqliteD1Database(db, trace) } as never;
+    try {
+      const filter = parseFilterDsl(
+        Array.from(
+          { length: 13 },
+          (_, i) => 'page.path contains "/p' + i + '"',
+        ).join(" AND "),
+        analyticsFilterRegistry,
+      );
+      const results = await runWithGoalBatch([0, 1, 2, 3], () =>
+        queryGoalSummaryFromD1(
+          env,
+          "site-a",
+          WINDOW,
+          EMPTY_FILTER_DOCUMENT,
+          filter,
+        ),
+      );
+      expect(trace.preparedSql).toHaveLength(4);
+      expect(
+        results.every(
+          (row) => row.totalSessions === 2 && row.convertedSessions === 0,
+        ),
+      ).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("shares conversion scans only inside one private request and one site window", async () => {
+    const db = sqlitePayloadFixture();
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const env = { DB: createSqliteD1Database(db, trace) } as never;
+    const filters = [
+      'page.path eq "/docs"',
+      'event.name eq "signup"',
+      'event.name eq "purchase"',
+      'page.path eq "/"',
+    ];
+    const funnel = (index: number, site = "site-a", window = WINDOW) =>
+      queryFunnelAnalysis(env, site, window, EMPTY_FILTER_DOCUMENT, {
+        filterDslVersion: 1,
+        progressionScope: index % 2 ? "visitor" : "session",
+        conversionWindowMs: index % 2 ? 100 : null,
+        steps: [
+          filters[index]!,
+          filters[(index + 1) % 4]!,
+          filters[(index + 2) % 4]!,
+        ].map((filterDsl, i) => ({ id: "step-" + i, filterDsl })),
+      });
+    const goal = (index: number) =>
+      queryGoalSummaryFromD1(
+        env,
+        "site-a",
+        WINDOW,
+        EMPTY_FILTER_DOCUMENT,
+        parseFilterDsl(filters[index]!, analyticsFilterRegistry),
+      );
+    try {
+      const allFunnels = () => Promise.all(filters.map((_, i) => funnel(i)));
+      const allGoals = () => Promise.all(filters.map((_, i) => goal(i)));
+      const expectedFunnels = await allFunnels();
+      const expectedGoals = await allGoals();
+      expect(trace.preparedSql).toHaveLength(8);
+      expect(await runWithFunnelBatch([0, 1, 2, 3], (i) => funnel(i))).toEqual(
+        expectedFunnels,
+      );
+      expect(await runWithGoalBatch([0, 1, 2, 3], goal)).toEqual(expectedGoals);
+      expect(trace.preparedSql).toHaveLength(10);
+      expect(trace.preparedSql[8]).toContain("batch_events AS MATERIALIZED");
+      expect(trace.preparedSql[9]).toContain("visitors_3");
+      expect(trace.preparedSql[8]).toMatch(
+        /batch_visit_1 AS .*FROM batch_visits WHERE 0/,
+      );
+      expect(trace.preparedSql[8]).toContain("batch_event_1 AS MATERIALIZED");
+      await runWithFunnelBatch(
+        [
+          () => funnel(0),
+          () => funnel(1, "site-b"),
+          () => funnel(2, "site-a", { ...WINDOW, startMs: 110 }),
+        ],
+        (read) => read(),
+      );
+      expect(trace.preparedSql).toHaveLength(13);
+      const mixed = await runWithGoalBatch([0, 1, 2], async (i) =>
+        i === 1 ? null : goal(i),
+      );
+      expect(mixed).toEqual([expectedGoals[0], null, expectedGoals[2]]);
+      expect(trace.preparedSql).toHaveLength(14);
+      db.exec("DELETE FROM events");
+      const withoutEvents = await allFunnels();
+      expect(await runWithFunnelBatch([0, 1, 2, 3], (i) => funnel(i))).toEqual(
+        withoutEvents,
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it("runs reads that cannot share one after another and records why", async () => {
+    const db = sqlitePayloadFixture();
+    const logger = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+    });
+    const collector = registerHotspotCollector(logger);
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const env = instrumentEnv(
+      { DB: createSqliteD1Database(db, trace) } as never,
+      logger,
+    );
+    const funnel = (steps: number, filters = EMPTY_FILTER_DOCUMENT) =>
+      queryFunnelAnalysis(env, "site-a", WINDOW, filters, {
+        filterDslVersion: 1,
+        progressionScope: "session",
+        conversionWindowMs: null,
+        steps: Array.from({ length: steps }, (_, i) => ({
+          id: "step-" + i,
+          filterDsl: i % 2 ? 'event.name eq "signup"' : 'page.path eq "/docs"',
+        })),
+      });
+    const filtered = parseFilterDsl(
+      'page.path eq "/docs"',
+      analyticsFilterRegistry,
+    );
+    const reads = [
+      () => funnel(6),
+      () => funnel(2),
+      () => funnel(3, filtered),
+      () => funnel(3),
+    ];
+    try {
+      const expected = await Promise.all(reads.map((read) => read()));
+      trace.preparedSql.length = 0;
+      expect(
+        await runWithInvocationLogger(logger, () =>
+          runWithFunnelBatch(reads, (read) => read()),
+        ),
+      ).toEqual(expected);
+      expect(trace.preparedSql).toHaveLength(3);
+      const snapshot = collector.snapshot();
+      expect(snapshot.conversionBatch).toEqual({
+        stepLimit: { events: 1, items: 1 },
+        filtered: { events: 1, items: 1 },
+        merged2: { events: 1, items: 2 },
+      });
+      expect(snapshot.funnelSteps).toEqual({
+        funnels: 4,
+        steps: 14,
+        maxSteps: 6,
+      });
+      expect(snapshot.queries).toContainEqual(
+        expect.objectContaining({
+          id: "analytics.funnel-analysis",
+          variant: "batch",
+          count: 1,
+        }),
+      );
+    } finally {
+      db.close();
+    }
+  });
+
   it("Funnel SQL distinguishes Event-only and expanded Session scope for signup→purchase", async () => {
     const { db, env } = runFixture();
     try {

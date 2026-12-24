@@ -52,6 +52,7 @@ type QueuedPrivateRead = {
   reject: (error: unknown) => void;
 };
 type PrivateReadGroup = {
+  conversion: boolean;
   items: QueuedPrivateRead[];
   timer?: ReturnType<typeof setTimeout>;
 };
@@ -67,23 +68,56 @@ function abortError(): Error {
   error.name = "AbortError";
   return error;
 }
-async function flushPrivateReads(
-  key: string,
-  group: PrivateReadGroup,
+/** Goal and funnel analyses scan their whole time range. */
+function isConversionRead(path: string, params?: PrivateRequestParams) {
+  return (
+    /\/(?:funnels|goal-summary|goal-timeseries)$/.test(path) &&
+    Boolean(params?.id)
+  );
+}
+// D1 serves a database one query at a time. Requests beyond this limit wait in
+// the page, where closing it or changing the range still drops them.
+const MAX_CONVERSION_REQUESTS = 2;
+let activeConversionRequests = 0;
+const waitingConversionRequests: (() => void)[] = [];
+async function withConversionSlot<T>(send: () => Promise<T>): Promise<T> {
+  if (activeConversionRequests >= MAX_CONVERSION_REQUESTS)
+    // The request that finishes hands its place over.
+    await new Promise<void>((resolve) =>
+      waitingConversionRequests.push(resolve),
+    );
+  else activeConversionRequests++;
+  try {
+    return await send();
+  } finally {
+    const next = waitingConversionRequests.shift();
+    if (next) next();
+    else activeConversionRequests--;
+  }
+}
+// One merged statement can exceed a limit of D1 that each read alone stays
+// under. After a failure, the next attempt of a definition is made alone.
+const unmergeableConversions = new Set<string>();
+function conversionIdentity(path: string, query: string): string {
+  const params = new URLSearchParams(query);
+  return [path, params.get("siteId"), params.get("id")].join(":");
+}
+// The batch endpoint is missing, or it does not accept these reads, as during
+// a rolling deployment. Both are decided before anything is read.
+const BATCH_REJECTED_STATUSES = new Set([400, 404, 405, 413, 415]);
+
+/** Returns the reads that the batch did not run and that may be sent alone. */
+async function sendPrivateBatch(
+  queued: readonly QueuedPrivateRead[],
   siteId: string,
-) {
-  if (privateReadGroups.get(key) !== group) return;
-  privateReadGroups.delete(key);
-  clearTimeout(group.timer);
-  const items = group.items.filter((item) => {
+  onFailure: (item: QueuedPrivateRead) => void,
+): Promise<readonly QueuedPrivateRead[]> {
+  const items = queued.filter((item) => {
     if (!item.signal?.aborted) return true;
     item.reject(abortError());
     return false;
   });
-  if (items.length < 2) {
-    for (const item of items) item.single().then(item.resolve, item.reject);
-    return;
-  }
+  if (items.length < 2) return items;
   const controller = new AbortController();
   const onAbort = () => {
     for (const item of items) {
@@ -107,16 +141,16 @@ async function flushPrivateReads(
         signal: controller.signal,
       },
     );
-    if (response.status === 401 || response.status === 403) {
-      for (const item of items)
-        item.reject(
-          new Error(
-            "Request failed (" + response.status + " /api/private/query-batch)",
-          ),
-        );
-      return;
-    }
-    if (!response.ok) throw new Error("Batch unavailable");
+    if (BATCH_REJECTED_STATUSES.has(response.status))
+      return items.filter((item) => {
+        if (!item.signal?.aborted) return true;
+        item.reject(abortError());
+        return false;
+      });
+    if (!response.ok)
+      throw new Error(
+        "Request failed (" + response.status + " /api/private/query-batch)",
+      );
     const payload = (await response.json()) as {
       ok?: boolean;
       items?: { status?: number; body?: unknown }[];
@@ -140,7 +174,8 @@ async function flushPrivateReads(
       if (item.signal?.aborted) item.reject(abortError());
       else if (result.status! >= 200 && result.status! < 300)
         item.resolve(result.body);
-      else
+      else {
+        onFailure(item);
         item.reject(
           new Error(
             "Request failed (" +
@@ -150,20 +185,41 @@ async function flushPrivateReads(
               ")",
           ),
         );
+      }
     });
-  } catch {
-    // Rolling deployments and transport failures may leave the batch endpoint
-    // unavailable. Only retry independent reads, never mutations.
+  } catch (error) {
+    // The server may already have run these reads. Sending them one by one
+    // would run each of them again, so the callers decide about a retry.
     for (const item of items) {
       if (item.signal?.aborted) item.reject(abortError());
-      else item.single().then(item.resolve, item.reject);
+      else {
+        onFailure(item);
+        item.reject(error);
+      }
     }
   } finally {
     for (const item of items)
       item.signal?.removeEventListener("abort", onAbort);
   }
+  return [];
 }
-function queuePrivateOverviewRead<T>(
+async function flushPrivateReads(
+  key: string,
+  group: PrivateReadGroup,
+  siteId: string,
+) {
+  if (privateReadGroups.get(key) !== group) return;
+  privateReadGroups.delete(key);
+  clearTimeout(group.timer);
+  const send = () =>
+    sendPrivateBatch(group.items, siteId, (item) => {
+      if (group.conversion)
+        unmergeableConversions.add(conversionIdentity(item.path, item.query));
+    });
+  const alone = await (group.conversion ? withConversionSlot(send) : send());
+  for (const item of alone) item.single().then(item.resolve, item.reject);
+}
+function queuePrivateRead<T>(
   path: string,
   params: PrivateRequestParams | undefined,
   options: FetchPrivateJsonOptions | undefined,
@@ -171,28 +227,37 @@ function queuePrivateOverviewRead<T>(
 ): Promise<T> | undefined {
   const endpoint = path.replace(/^\/api\/private\//, "");
   const siteId = params?.siteId;
+  const conversion =
+    endpoint !== "goal-timeseries" && isConversionRead(path, params);
   if (
     typeof window === "undefined" ||
-    !options?.batchOverview ||
+    (!conversion && !options?.batchOverview) ||
     typeof siteId !== "string" ||
     siteId.startsWith(PUBLIC_SITE_ID_PREFIX) ||
     import.meta.env.VITE_DEMO_MODE === "1" ||
-    !batchableOverviewPath(endpoint) ||
     !params ||
-    !Object.keys(params).some((key) => key.startsWith("filter[")) ||
+    (conversion
+      ? Object.keys(params).some((key) => key.startsWith("filter["))
+      : !batchableOverviewPath(endpoint) ||
+        !Object.keys(params).some((key) => key.startsWith("filter[")) ||
+        !Number.isInteger(Number(params.limit)) ||
+        Number(params.limit) < 1 ||
+        Number(params.limit) > 100) ||
     params.compare != null ||
     params.cursor ||
     params.search ||
-    !Number.isInteger(Number(params.limit)) ||
-    Number(params.limit) < 1 ||
-    Number(params.limit) > 100 ||
     params.from == null ||
     params.to == null
   )
     return undefined;
   const query = toQueryString(params);
   if (query.length > 8192) return undefined;
-  if (params.scope !== "session" && params.scope !== "visitor") {
+  if (
+    conversion &&
+    unmergeableConversions.has(conversionIdentity(endpoint, query))
+  )
+    return undefined;
+  if (!conversion && params.scope !== "session" && params.scope !== "visitor") {
     if (
       params.scope != null &&
       params.scope !== "event" &&
@@ -218,11 +283,17 @@ function queuePrivateOverviewRead<T>(
   const shared = new URLSearchParams(query);
   for (const name of ["limit", "sort", "direction"]) shared.delete(name);
   shared.sort();
-  const key = shared.toString();
+  if (conversion) {
+    shared.delete("id");
+    shared.delete("goalFingerprint");
+  }
+  const key = conversion
+    ? endpoint + ":" + shared.toString()
+    : shared.toString();
   return new Promise<T>((resolve, reject) => {
     let group = privateReadGroups.get(key);
     if (!group) {
-      group = { items: [] };
+      group = { conversion, items: [] };
       privateReadGroups.set(key, group);
       const current = group;
       current.timer = setTimeout(() => {
@@ -232,7 +303,7 @@ function queuePrivateOverviewRead<T>(
     group.items.push({
       path: endpoint,
       query,
-      signal: options.signal,
+      signal: options?.signal,
       single,
       resolve: (value) => resolve(value as T),
       reject,
@@ -352,7 +423,7 @@ export async function fetchPrivateJson<T>(
     ? (inflightPrivateRequests.get(url) as Promise<T> | undefined)
     : undefined;
   if (existing) return existing;
-  const single = async () => {
+  const send = async () => {
     if (
       import.meta.env.VITE_DEMO_MODE === "1" &&
       typeof window !== "undefined"
@@ -380,8 +451,15 @@ export async function fetchPrivateJson<T>(
     }
     return (await res.json()) as T;
   };
-  const promise =
-    queuePrivateOverviewRead(path, params, options, single) ?? single();
+  const single =
+    typeof window !== "undefined" && isConversionRead(path, params)
+      ? () =>
+          withConversionSlot(() => {
+            if (options?.signal?.aborted) throwAbortError();
+            return send();
+          })
+      : send;
+  const promise = queuePrivateRead(path, params, options, single) ?? single();
   if (shouldDedupe) {
     inflightPrivateRequests.set(url, promise);
     void promise

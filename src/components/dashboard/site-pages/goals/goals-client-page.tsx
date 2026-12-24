@@ -335,6 +335,7 @@ function GoalsClientPageContent({
             {goals.map((goal) => (
               <GoalCard
                 key={goal.id}
+                paused={Boolean(detailId)}
                 goal={goal}
                 siteId={siteId}
                 locale={locale}

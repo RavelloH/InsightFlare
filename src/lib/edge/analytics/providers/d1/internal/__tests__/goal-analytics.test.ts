@@ -536,8 +536,17 @@ describe("Goal D1 analytics", () => {
       ]);
       expect(d1.calls).toHaveLength(1);
       expect(d1.calls[0]).toContain("SELECT DISTINCT");
-      expect(d1.calls[0]).toContain("GROUP BY bucket, site_pk, session_id");
-      expect(d1.calls[0]).toContain("GROUP BY bucket, site_pk, visitor_id");
+      expect(d1.calls[0]).toContain("GROUP BY bucket, site_pk");
+      for (const identity of ["session_id", "visitor_id"]) {
+        expect(
+          d1.calls[0]?.match(
+            new RegExp(
+              `COUNT\\(DISTINCT CASE [^\\n]+THEN ${identity} END`,
+              "g",
+            ),
+          ),
+        ).toHaveLength(2);
+      }
     } finally {
       d1.database.close();
     }

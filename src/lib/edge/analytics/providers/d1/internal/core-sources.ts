@@ -1,10 +1,20 @@
-import { createDatabaseRuntime } from "@/lib/db";
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import {
+  createDatabaseRuntime,
+  D1_MAX_BOUND_PARAMETERS,
+  D1_MAX_SQL_UTF8_BYTES,
+} from "@/lib/db";
 import { scopedFilterMetadata } from "@/lib/edge/analytics/contract";
 import {
   type EventTargetInput,
   eventTargetIsSystem,
   eventTargetName,
 } from "@/lib/edge/analytics/contract/event-identity";
+import {
+  currentHotspotCollector,
+  type HotspotCollector,
+} from "@/lib/edge/analytics-engine/hotspot-collector";
 import {
   type QueryVariant,
   runWithStaticSqlTemplate,
@@ -13,6 +23,7 @@ import {
 import {
   currentD1Operation,
   currentInvocationLogger,
+  runWithD1Operation,
 } from "@/lib/edge/observability/logger";
 import {
   SITE_PK_FROM_SITE_ID_SQL,
@@ -493,4 +504,158 @@ export async function queryD1All<T extends object>(
   // defensive when a test double or a transient adapter response omits results.
   // Providers should never leak an undefined collection into map/filter code.
   return Array.isArray(result.results) ? result.results : [];
+}
+
+// The private batch route authorizes one site and caps the number of children.
+// Each child either offers its read to a group or finishes independently
+// (a cache hit, validation error or unsupported query). Wait for these decisions
+// rather than guessing when concurrent D1 definition reads will settle.
+export function createConversionBatch<Input, Output>(
+  execute: (
+    inputs: Input[],
+  ) => Promise<Output[] | "budgetFallback" | "sourceFallback">,
+) {
+  type Pending = {
+    input: Input;
+    operation: string | undefined;
+    resolve: (value: Output | undefined) => void;
+    reject: (error: unknown) => void;
+  };
+  type Scope = {
+    collector: HotspotCollector | undefined;
+    arrive: (key?: string, pending?: Pending) => void;
+    inTurn: <T>(task: () => Promise<T>) => Promise<T>;
+  };
+  const scopes = new AsyncLocalStorage<Scope>();
+  async function flush(group: Pending[], collector?: HotspotCollector) {
+    const size = group.length;
+    if (size < 2) {
+      collector?.recordConversionBatch("singleton");
+      for (const entry of group) entry.resolve(undefined);
+      return;
+    }
+    try {
+      // The last child to arrive may not have been a read at all.
+      const { operation } = group[0]!;
+      const merged = () => execute(group.map((entry) => entry.input));
+      const results = await (operation
+        ? runWithD1Operation(operation, merged)
+        : merged());
+      if (typeof results === "string") {
+        collector?.recordConversionBatch(results, size);
+        for (const entry of group) entry.resolve(undefined);
+        return;
+      }
+      collector?.recordConversionBatch(
+        size === 2 ? "merged2" : size === 3 ? "merged3" : "merged4",
+        size,
+      );
+      group.forEach((entry, index) => entry.resolve(results[index]));
+    } catch (error) {
+      collector?.recordConversionBatch("queryFailure", size);
+      // Never replay a failed D1 batch as several expensive queries.
+      for (const entry of group) entry.reject(error);
+    }
+  }
+  return {
+    run<Item, Result>(
+      items: readonly Item[],
+      read: (item: Item) => Promise<Result>,
+      signal?: AbortSignal,
+    ) {
+      if (items.length < 2 || items.length > 4)
+        return Promise.all(items.map(read));
+      const collector = currentHotspotCollector(currentInvocationLogger());
+      const groups = new Map<string, Pending[]>();
+      let remaining = items.length;
+      // Analyses of one request run one after another. D1 serves a database
+      // one query at a time, so issuing them together only makes them wait in
+      // its queue, and a cancelled request could no longer hold the rest back.
+      let last: Promise<unknown> = Promise.resolve();
+      function inTurn<T>(task: () => Promise<T>, size = 1): Promise<T> {
+        const next = last.then(() => {
+          if (signal?.aborted) {
+            collector?.recordConversionBatch("cancelled", size);
+            throw new DOMException("Aborted", "AbortError");
+          }
+          return task();
+        });
+        last = next.catch(() => undefined);
+        return next;
+      }
+      return Promise.all(
+        items.map((item) => {
+          let ready = false;
+          function arrive(key?: string, pending?: Pending) {
+            if (ready) {
+              pending?.resolve(undefined);
+              return;
+            }
+            ready = true;
+            if (key && pending) {
+              const group = groups.get(key) ?? [];
+              group.push(pending);
+              groups.set(key, group);
+            }
+            if (--remaining === 0)
+              for (const group of groups.values())
+                inTurn(() => flush(group, collector), group.length).catch(
+                  (error) => {
+                    for (const entry of group) entry.reject(error);
+                  },
+                );
+          }
+          return scopes.run({ collector, arrive, inTurn }, async () => {
+            try {
+              return await read(item);
+            } finally {
+              arrive();
+            }
+          });
+        }),
+      );
+    },
+    /** Read through the group of this request, or alone when it cannot join. */
+    async read(
+      siteId: string,
+      window: QueryWindow,
+      candidate:
+        | { readonly input: Input }
+        | { readonly skip: "filtered" | "stepLimit" | "unshareable" },
+      single: () => Promise<Output>,
+    ): Promise<Output> {
+      const scope = scopes.getStore();
+      if (!scope) return single();
+      if ("skip" in candidate) {
+        scope.collector?.recordConversionBatch(candidate.skip);
+        // Let the group go ahead instead of waiting for this read to finish.
+        scope.arrive();
+      } else {
+        const key = JSON.stringify([
+          siteId,
+          window.startMs,
+          window.endExclusiveMs,
+          window.timeZone,
+        ]);
+        const shared = await new Promise<Output | undefined>(
+          (resolve, reject) =>
+            scope.arrive(key, {
+              input: candidate.input,
+              operation: currentD1Operation(),
+              resolve,
+              reject,
+            }),
+        );
+        if (shared) return shared;
+      }
+      return scope.inTurn(single);
+    },
+  };
+}
+
+export function fitsConversionBatch(sql: string, bindingCount: number) {
+  return (
+    bindingCount <= D1_MAX_BOUND_PARAMETERS &&
+    new TextEncoder().encode(sql).length <= D1_MAX_SQL_UTF8_BYTES
+  );
 }

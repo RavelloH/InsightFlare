@@ -1540,6 +1540,7 @@ funnels:
   emptyHint: 使用页面浏览和自定义事件创建漏斗来跟踪转化。
   loadError: 无法加载漏斗。
   detailLoadError: 无法加载漏斗分析。
+  retry: 重试
   invalidFunnel: 请填写名称，并至少补全两个筛选步骤。
   created: 漏斗已创建。
   createFailed: 创建漏斗失败。
@@ -1773,6 +1774,7 @@ goals:
   emptyHint: 使用页面条件或自定义事件创建目标来跟踪转化。
   loadError: 无法加载目标。
   detailLoadError: 无法加载目标分析。
+  retry: 重试
   invalidGoal: 请填写名称，并补全转化条件。
   created: 目标已创建。
   updatedSuccess: 目标已更新。

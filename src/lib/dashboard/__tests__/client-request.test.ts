@@ -319,11 +319,65 @@ describe("batched overview reads", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     return fetchMock;
   };
+  const conversion = (path: string, id: string, signal?: AbortSignal) =>
+    fetchPrivateJson(
+      "/api/private/" + path,
+      { siteId: "site-1", from: 1, to: 2, id },
+      { dedupe: false, signal },
+    );
   const pair = (limit: number) =>
     Promise.allSettled([
       read("page-query", limit),
       read("overview-geo-country", limit),
     ]);
+
+  it.each(["funnels", "goal-summary"])(
+    "batches only same-window private %s reads and preserves IDs",
+    async (path) => {
+      const fetchMock = respond({
+        ok: true,
+        items: [
+          { status: 200, body: { id: "one" } },
+          { status: 200, body: { id: "two" } },
+        ],
+      });
+      const get = (id: string, to = 10, siteId = "site-1") =>
+        fetchPrivateJson(
+          "/api/private/" + path,
+          {
+            siteId,
+            from: 1,
+            to,
+            id,
+            ...(path === "goal-summary" ? { goalFingerprint: "fp-" + id } : {}),
+          },
+          { dedupe: false },
+        );
+      expect(
+        await Promise.all([
+          get("one"),
+          get("two"),
+          get("three", 20),
+          get("four", 10, "public:example"),
+        ]),
+      ).toEqual([
+        { id: "one" },
+        { id: "two" },
+        { single: true },
+        { single: true },
+      ]);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      const batch = vi
+        .mocked(globalThis.fetch)
+        .mock.calls.find(([url]) => String(url).includes("query-batch"));
+      const body = JSON.parse(String(batch?.[1]?.body)) as {
+        items: { query: string }[];
+      };
+      expect(
+        body.items.map((item) => new URLSearchParams(item.query).get("id")),
+      ).toEqual(["one", "two"]);
+    },
+  );
 
   it("sends full groups at once and maps each item to its caller", async () => {
     const fetchMock = respond({
@@ -360,21 +414,125 @@ describe("batched overview reads", () => {
   });
 
   it.each([
-    ["is unavailable", {}, 404, 13],
-    ["answers with the wrong shape", { ok: true, items: [] }, 200, 14],
+    ["is unavailable", 404, 13],
+    ["does not accept these reads", 400, 14],
+  ])("reads one by one when the batch %s", async (_label, status, limit) => {
+    const fetchMock = respond({}, status);
+    await expect(
+      Promise.all([
+        read("page-query", limit),
+        read("overview-geo-country", limit),
+      ]),
+    ).resolves.toEqual([{ single: true }, { single: true }]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ["fails on the server", () => new Response("{}", { status: 500 })],
+    ["answers with the wrong shape", () => Response.json({ ok: true })],
+    ["loses its connection", () => Promise.reject(new TypeError("network"))],
   ])(
-    "reads one by one when the batch %s",
-    async (_label, body, status, limit) => {
-      const fetchMock = respond(body, status);
-      await expect(
-        Promise.all([
-          read("page-query", limit),
-          read("overview-geo-country", limit),
-        ]),
-      ).resolves.toEqual([{ single: true }, { single: true }]);
-      expect(fetchMock).toHaveBeenCalledTimes(3);
+    "does not replay reads that may have run when the batch %s",
+    async (label, answer) => {
+      const fetchMock = vi.fn(async (_url: string) => answer());
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const overview = await pair(18);
+      const conversions = await Promise.allSettled([
+        conversion("funnels", "one-" + label),
+        conversion("funnels", "two-" + label),
+      ]);
+      expect(
+        [...overview, ...conversions].map((result) => result.status),
+      ).toEqual(["rejected", "rejected", "rejected", "rejected"]);
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        "/api/private/query-batch?siteId=site-1",
+        "/api/private/query-batch?siteId=site-1",
+      ]);
     },
   );
+
+  it("reads a definition alone after its batch failed", async () => {
+    const fetchMock = respond({
+      ok: true,
+      items: [
+        { status: 500, body: null },
+        { status: 200, body: { id: "f" } },
+      ],
+    });
+    const both = () =>
+      Promise.allSettled([
+        conversion("goal-summary", "e"),
+        conversion("goal-summary", "f"),
+      ]);
+    expect((await both()).map((result) => result.status)).toEqual([
+      "rejected",
+      "fulfilled",
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect((await both()).map((result) => result.status)).toEqual([
+      "fulfilled",
+      "fulfilled",
+    ]);
+    expect(
+      fetchMock.mock.calls.slice(1).every(([url]) => url.includes("id=")),
+    ).toBe(true);
+  });
+
+  it("sends at most two conversion requests at once and drops cancelled ones", async () => {
+    const answers: (() => void)[] = [];
+    const fetchMock = vi.fn(
+      (url: string) =>
+        new Promise<Response>((resolve) =>
+          answers.push(() =>
+            resolve(
+              url.includes("query-batch")
+                ? new Response("{}", { status: 404 })
+                : Response.json({ url }),
+            ),
+          ),
+        ),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const cancelled = new AbortController();
+    const reads = Promise.allSettled([
+      conversion("goal-timeseries", "a"),
+      conversion("funnels", "b"),
+      conversion("funnels", "c"),
+      conversion("goal-summary", "d", cancelled.signal),
+      // Overview reads and definition lists keep their own pace.
+      fetchPrivateJson("/api/private/funnels", { siteId: "site-1" }),
+    ]);
+    const sent = () =>
+      fetchMock.mock.calls.map(([url]) =>
+        url.replace(/\?.*?(id=\w+)?$/, " $1"),
+      );
+    await vi.waitFor(() => expect(answers).toHaveLength(3));
+    cancelled.abort();
+    expect(sent().sort()).toEqual([
+      "/api/private/funnels ",
+      "/api/private/goal-timeseries id=a",
+      "/api/private/query-batch ",
+    ]);
+    // The unavailable batch frees its place before its reads are sent alone.
+    for (let done = 0; done < 5; done++) {
+      await vi.waitFor(() => expect(answers.length).toBeGreaterThan(0));
+      answers.shift()!();
+    }
+    expect((await reads).map((result) => result.status)).toEqual([
+      "fulfilled",
+      "fulfilled",
+      "fulfilled",
+      "rejected",
+      "fulfilled",
+    ]);
+    expect(sent().sort()).toEqual([
+      "/api/private/funnels ",
+      "/api/private/funnels id=b",
+      "/api/private/funnels id=c",
+      "/api/private/goal-timeseries id=a",
+      "/api/private/query-batch ",
+    ]);
+  });
 
   it("drops a read cancelled before the group is sent", async () => {
     const fetchMock = respond({ ok: true, items: [] });

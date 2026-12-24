@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { handleFunnel } from "@/lib/edge/analytics/interfaces/dashboard/protocol/funnels";
+import { createConversionBatch } from "@/lib/edge/analytics/providers/d1/internal/core-sources";
+import { registerHotspotCollector } from "@/lib/edge/analytics-engine/hotspot-collector";
+import {
+  createInvocationLogger,
+  currentD1Operation,
+  runWithD1Operation,
+  runWithInvocationLogger,
+} from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 
 function createEnv(
@@ -171,5 +179,133 @@ describe("handleFunnel", () => {
     expect(
       (body.data.items[0]?.steps as Array<Record<string, unknown>>)[0]?.id,
     ).toBe("v1:0");
+  });
+});
+
+describe("conversion batches", () => {
+  const window = { startMs: 1, endExclusiveMs: 2, timeZone: "UTC" } as never;
+  const logged = async <T>(action: () => Promise<T>) => {
+    const logger = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+    });
+    const collector = registerHotspotCollector(logger);
+    const settled = await Promise.allSettled([
+      runWithInvocationLogger(logger, action),
+    ]);
+    return {
+      result: settled[0],
+      outcomes: collector.snapshot().conversionBatch,
+    };
+  };
+
+  it("never runs two analyses of one request at the same time", async () => {
+    const batch = createConversionBatch<number, string>(
+      async () => "budgetFallback",
+    );
+    let active = 0;
+    let most = 0;
+    const single = (id: number) => async () => {
+      most = Math.max(most, ++active);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      active--;
+      if (id === 1) throw new Error("one failed");
+      return "single-" + id;
+    };
+    const { result, outcomes } = await logged(() =>
+      batch.run([0, 1, 2, 3], (id) =>
+        batch
+          .read(
+            "site",
+            window,
+            id === 3 ? { skip: "stepLimit" } : { input: id },
+            single(id),
+          )
+          .catch((error: Error) => error.message),
+      ),
+    );
+    expect(result).toMatchObject({
+      value: ["single-0", "one failed", "single-2", "single-3"],
+    });
+    expect(most).toBe(1);
+    expect(outcomes).toEqual({
+      stepLimit: { events: 1, items: 1 },
+      budgetFallback: { events: 1, items: 3 },
+    });
+  });
+
+  it("keeps the operation of its reads when another child settles last", async () => {
+    const operations: unknown[] = [];
+    const batch = createConversionBatch<number, string>(async () => {
+      operations.push(currentD1Operation());
+      return ["a", "b"];
+    });
+    const { result } = await logged(() =>
+      batch.run([0, 1, 2], async (id) => {
+        if (id < 2)
+          return runWithD1Operation("goal-summary", () =>
+            batch.read("site", window, { input: id }, async () => "single"),
+          );
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        return "cached";
+      }),
+    );
+    expect(result).toMatchObject({ value: ["a", "b", "cached"] });
+    expect(operations).toEqual(["goal-summary"]);
+  });
+
+  it("fails the group once when its statement fails", async () => {
+    const execute = vi.fn(async () => {
+      throw new Error("D1 failed");
+    });
+    const batch = createConversionBatch<number, string>(execute);
+    const single = vi.fn(async () => "single");
+    const { result, outcomes } = await logged(() =>
+      batch.run([0, 1], (id) =>
+        batch
+          .read("site", window, { input: id }, single)
+          .catch((error: Error) => error.message),
+      ),
+    );
+    expect(result).toMatchObject({ value: ["D1 failed", "D1 failed"] });
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(single).not.toHaveBeenCalled();
+    expect(outcomes).toEqual({ queryFailure: { events: 1, items: 2 } });
+  });
+
+  it("starts nothing more for a cancelled request", async () => {
+    const controller = new AbortController();
+    const execute = vi.fn(async () => ["a", "b"]);
+    const batch = createConversionBatch<number, string>(execute);
+    const second = vi.fn(async () => "second");
+    const { result, outcomes } = await logged(() =>
+      batch.run(
+        [0, 1, 2, 3],
+        (id) =>
+          batch
+            .read(
+              "site",
+              window,
+              id < 2 ? { skip: "filtered" } : { input: id },
+              id === 0
+                ? async () => {
+                    controller.abort();
+                    return "first";
+                  }
+                : second,
+            )
+            .catch((error: Error) => error.name),
+        controller.signal,
+      ),
+    );
+    expect(result).toMatchObject({
+      value: ["first", "AbortError", "AbortError", "AbortError"],
+    });
+    expect(execute).not.toHaveBeenCalled();
+    expect(second).not.toHaveBeenCalled();
+    expect(outcomes).toEqual({
+      filtered: { events: 2, items: 2 },
+      cancelled: { events: 2, items: 3 },
+    });
   });
 });

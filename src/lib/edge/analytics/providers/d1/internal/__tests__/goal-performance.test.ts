@@ -161,6 +161,10 @@ describe("Goal D1 performance fixture", () => {
     expect(d1.calls[0]!.sql).toContain("site_counts AS (");
     expect(d1.calls[2]!.sql).toContain("bucketed_observations AS MATERIALIZED");
     expect(d1.calls[2]!.sql).toContain("entity_counts AS");
+    expect(d1.calls[2]!.sql.match(/FROM bucketed_observations/g)).toHaveLength(
+      1,
+    );
+    expect(d1.calls[2]!.sql).toContain("GROUP BY bucket, site_pk");
     expect(d1.calls[0]!.bindings.length).toBeLessThan(20);
     expect(d1.calls[1]!.bindings.length).toBeGreaterThan(
       d1.calls[0]!.bindings.length,

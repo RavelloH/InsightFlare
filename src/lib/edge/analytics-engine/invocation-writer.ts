@@ -677,12 +677,19 @@ export function encodeInvocationMetricsPointV2(
     templateStatements === metrics.queryCount;
   const diagnostics = decodeErrorDiagnostics(snapshot.errorDiagnostics);
   const budget = diagnostics ? ERROR_DETAILS_BYTES : NORMAL_DETAILS_BYTES;
-  const details = {
-    v: 2,
-    ...(diagnostics ? { errorDiagnostics: diagnostics } : {}),
+  const batchDetails = {
     ...(metrics.dimensionBatch
       ? { dimensionBatch: metrics.dimensionBatch }
       : {}),
+    ...(metrics.conversionBatch
+      ? { conversionBatch: metrics.conversionBatch }
+      : {}),
+    ...(metrics.funnelSteps ? { funnelSteps: metrics.funnelSteps } : {}),
+  };
+  const details = {
+    v: 2,
+    ...(diagnostics ? { errorDiagnostics: diagnostics } : {}),
+    ...batchDetails,
     hotBasis: hot ? basis : "unavailable",
     rankingCoverage:
       metrics.droppedQueries > 0
@@ -791,9 +798,7 @@ export function encodeInvocationMetricsPointV2(
     json = JSON.stringify({
       v: 2,
       ...(diagnostics ? { errorDiagnostics: diagnostics } : {}),
-      ...(metrics.dimensionBatch
-        ? { dimensionBatch: metrics.dimensionBatch }
-        : {}),
+      ...batchDetails,
       truncation: details.truncation,
     });
   }

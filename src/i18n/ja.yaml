@@ -1543,6 +1543,7 @@ funnels:
   emptyHint: ページビューとカスタムイベントからファネルを作成し、コンバージョンを追跡します。
   loadError: ファネルを読み込めません。
   detailLoadError: ファネル分析を読み込めません。
+  retry: 再試行
   invalidFunnel: 名前と、完全なフィルターステップを少なくとも 2 つ追加してください。
   created: ファネルを作成しました。
   createFailed: ファネルを作成できません。
@@ -1776,6 +1777,7 @@ goals:
   emptyHint: ページ条件またはカスタムイベントから目標を作成します。
   loadError: 目標を読み込めません。
   detailLoadError: 目標分析を読み込めません。
+  retry: 再試行
   invalidGoal: 名前と完全なコンバージョン条件を入力してください。
   created: 目標を作成しました。
   updatedSuccess: 目標を更新しました。

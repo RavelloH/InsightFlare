@@ -393,6 +393,16 @@ describe("AE v2 reader normalization with real coverage and trust boundaries", (
         diagnostics: { events: 1, items: "1" },
         CANARY_private_filter: { events: 1, items: 1 },
       },
+      conversionBatch: {
+        merged4: { events: 1, items: 4 },
+        queryFailure: { events: 1, items: 3 },
+        sourceFallback: { events: 1, items: 1 },
+        filtered: { events: 2, items: 2 },
+        cancelled: { events: 2, items: 3 },
+        singleton: { events: 1, items: 2 },
+        CANARY_goal: { events: 1, items: 1 },
+      },
+      funnelSteps: { funnels: 2, steps: 10, maxSteps: 7, CANARY: 1 },
       phases: [
         { id: "route.handler", count: 1, wallMs: 12 },
         { id: "private.user.data", count: 1, wallMs: 100 },
@@ -476,6 +486,17 @@ describe("AE v2 reader normalization with real coverage and trust boundaries", (
       budgetFallback: { events: 1, items: 4 },
       singleton: { events: 2, items: 2 },
     });
+    expect(parsed.details?.conversionBatch).toEqual({
+      merged4: { events: 1, items: 4 },
+      queryFailure: { events: 1, items: 3 },
+      filtered: { events: 2, items: 2 },
+      cancelled: { events: 2, items: 3 },
+    });
+    expect(parsed.details?.funnelSteps).toEqual({
+      funnels: 2,
+      steps: 10,
+      maxSteps: 7,
+    });
     expect(parsed.details?.queries).toHaveLength(2);
     expect(parsed.details?.queries[0]).toMatchObject({
       id: queryId,
@@ -489,6 +510,19 @@ describe("AE v2 reader normalization with real coverage and trust boundaries", (
       failed: false,
       coverage: { api: "unavailable" },
     });
+  });
+
+  it.each([
+    null,
+    { funnels: 1, steps: 4, maxSteps: "4" },
+    { funnels: 0, steps: 0, maxSteps: 0 },
+    { funnels: 2, steps: 3, maxSteps: 3 },
+    { funnels: 2, steps: 9, maxSteps: 4 },
+  ])("omits inconsistent funnel sizes %#", (funnelSteps) => {
+    const result = normalizeInvocationView("samples", {
+      samples: [sampleRow({ details: JSON.stringify({ v: 2, funnelSteps }) })],
+    });
+    expect(result.data.samples[0]!.details).not.toHaveProperty("funnelSteps");
   });
 
   it("treats absent flags and malformed details as unavailable instead of false measurements", () => {

@@ -1553,6 +1553,7 @@ funnels:
   emptyHint: Create a funnel from pageviews and custom events to track conversion.
   loadError: Unable to load funnels.
   detailLoadError: Unable to load funnel analysis.
+  retry: Retry
   invalidFunnel: Add a name and at least two complete filters.
   created: Funnel created.
   createFailed: Unable to create funnel.
@@ -1788,6 +1789,7 @@ goals:
   emptyHint: Create a goal from a page condition or custom event to track conversion.
   loadError: Unable to load goals.
   detailLoadError: Unable to load goal analysis.
+  retry: Retry
   invalidGoal: Add a name and a complete conversion condition.
   created: Goal created.
   updatedSuccess: Goal updated.

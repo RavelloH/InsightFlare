@@ -673,9 +673,15 @@ export function compileMarkedObservationSource(
   dataset: ScopedDatasetSql,
   filter: FilterDocument,
   includeObservedAt: boolean,
-  /** Also `visit_id`, `is_visit`, and `is_own`: whether the row matches by
-   * itself, and not as an event with the values of its visit. */
-  includeVisit = false,
+  options: {
+    /** Marks each row for these too, as `match_1`, `match_2` and so on. */
+    readonly extraFilters?: readonly FilterDocument[];
+    /** Keeps visits and events apart, with the columns that order a funnel. */
+    readonly funnel?: boolean;
+    /** Also `visit_id`, `is_visit`, and `is_own`: whether the row matches by
+     * itself, and not as an event with the values of its visit. */
+    readonly includeVisit?: boolean;
+  } = {},
 ): { readonly cte: string; readonly bindings: readonly SqlBinding[] } {
   const visitSource = safeSqlIdentifier(
     dataset.visitRelation,
@@ -685,60 +691,57 @@ export function compileMarkedObservationSource(
     dataset.eventRelation,
     "scoped event relation",
   );
-  const plan = planObservationFilter(filter.root);
+  const plans = [filter, ...(options.extraFilters ?? [])].map((item) =>
+    planObservationFilter(item.root),
+  );
   const bindings: SqlBinding[] = [];
-  const select = (
-    source: string,
-    alias: string,
-    predicate: ObservationPredicatePlan,
-    observedAt: "started_at" | "occurred_at",
-  ) => {
-    const mark = (predicate: ObservationPredicatePlan) => {
-      if (predicate.kind === "none") return "0";
-      if (predicate.kind === "all") return "1";
-      const compiled = compileFilterDocument(
-        { version: 1, root: predicate.expression },
-        {
-          alias,
-          eventAlias: alias,
-          sessionSource: visitSource,
-          sessionAttribution: true,
-        },
-      );
-      // FilterSql.clause is either empty or starts with the compiler's WHERE.
-      const condition = compiled.clause
-        ? compiled.clause.slice("WHERE ".length)
-        : "1";
-      bindings.push(
-        ...compiled.bindings.map((value): SqlBinding => ({ value })),
-      );
-      return `CASE WHEN (${condition}) THEN 1 ELSE 0 END`;
-    };
-    const marker = mark(predicate);
-    const isVisit = observedAt === "started_at";
-    const timestamp = includeObservedAt
-      ? `${alias}.${observedAt} AS observed_at, `
-      : "";
-    const visit = includeVisit
-      ? `${isVisit ? 1 : 0} AS is_visit, ${isVisit ? 1 : mark(planOwnEvents(plan))} AS is_own, ${alias}.visit_id, `
-      : "";
-    return `SELECT ${marker} AS is_goal, ${alias}.site_pk, ${timestamp}${visit}${alias}.session_id, ${alias}.visitor_id
-  FROM ${source} ${alias}`;
+  const mark = (alias: string, predicate: ObservationPredicatePlan) => {
+    if (predicate.kind === "none") return "0";
+    if (predicate.kind === "all") return "1";
+    const compiled = compileFilterDocument(
+      { version: 1, root: predicate.expression },
+      {
+        alias,
+        eventAlias: alias,
+        sessionSource: visitSource,
+        sessionAttribution: true,
+      },
+    );
+    // FilterSql.clause is either empty or starts with the compiler's WHERE.
+    const condition = compiled.clause
+      ? compiled.clause.slice("WHERE ".length)
+      : "1";
+    bindings.push(...compiled.bindings.map((value): SqlBinding => ({ value })));
+    return `CASE WHEN (${condition}) THEN 1 ELSE 0 END`;
   };
-  const visits = select(
-    visitSource,
-    "goal_visit_filter",
-    plan.visit,
-    "started_at",
-  );
-  const events = select(
-    eventSource,
-    "goal_event_filter",
-    plan.event,
-    "occurred_at",
-  );
+  const select = (domain: "visit" | "event") => {
+    const visit = domain === "visit";
+    const alias = visit ? "goal_visit_filter" : "goal_event_filter";
+    const markers = plans.map(
+      (plan, index) =>
+        `${mark(alias, plan[domain])} AS ${index === 0 ? "is_goal" : "match_" + index}`,
+    );
+    const timestamp = includeObservedAt
+      ? `${alias}.${visit ? "started_at" : "occurred_at"} AS observed_at, `
+      : "";
+    const own = options.includeVisit
+      ? `${visit ? 1 : 0} AS is_visit, ${visit ? 1 : mark(alias, planOwnEvents(plans[0]!))} AS is_own, ${alias}.visit_id, `
+      : "";
+    const witness = !options.funnel
+      ? ""
+      : visit
+        ? ", started_at, visit_id"
+        : ", occurred_at, sequence, event_id";
+    return `SELECT ${markers.join(", ")}, ${alias}.site_pk, ${timestamp}${own}${alias}.session_id, ${alias}.visitor_id${witness}
+  FROM ${visit ? visitSource : eventSource} ${alias}`;
+  };
+  const visits = select("visit");
+  const events = select("event");
   return {
-    cte: `source_observations AS (
+    cte: options.funnel
+      ? `batch_visits AS MATERIALIZED (${visits}),
+batch_events AS MATERIALIZED (${events})`
+      : `source_observations AS (
   ${visits}
   UNION ALL
   ${events}
