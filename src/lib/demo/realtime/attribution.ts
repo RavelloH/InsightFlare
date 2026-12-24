@@ -4,6 +4,15 @@ import {
   type TrafficChannelId,
 } from "@/lib/analytics/traffic-channel-rules";
 import {
+  ATTRIBUTION_PATH_STEPS,
+  type BucketTotals,
+  buildAttributionPathReport,
+  type FlowTotals,
+  PATH_DELAY_BOUNDS,
+  PATH_SESSION_BOUNDS,
+  type PathTotals,
+} from "@/lib/attribution/paths";
+import {
   ATTRIBUTION_COUNTINGS,
   ATTRIBUTION_DIMENSIONS,
   ATTRIBUTION_LOOKBACKS,
@@ -250,11 +259,74 @@ function demoTouchReader(siteId: string, dimension: AttributionDimension) {
   };
 }
 
+/**
+ * Sessions from before the window, oldest first. The demo has no visits there,
+ * so some visitors get them, with the sources of other visits in the window.
+ */
+function demoEarlierEntries(
+  visitor: DemoVisitFact,
+  visits: readonly DemoVisitFact[],
+  from: number,
+): DemoVisitFact[] {
+  const random = (name: string) => fnv1a(`${name}:${visitor.visitorId}`);
+  const chance = random("earlier") % 100;
+  const count = chance < 50 ? 0 : 1 + (random("sessions") % 6);
+  return Array.from({ length: count }, (_, index) => {
+    const { pathname, referrerHost, referrerUrl, ...source } =
+      visits[random(`source-${index}`) % visits.length]!;
+    return {
+      ...visitor,
+      pathname,
+      referrerHost,
+      referrerUrl,
+      utmSource: source.utmSource,
+      utmMedium: source.utmMedium,
+      utmCampaign: source.utmCampaign,
+      visitId: `${visitor.visitorId}:earlier-${index}`,
+      sessionId: `${visitor.visitorId}:earlier-${index}`,
+      startedAt: from - 1 - (random(`time-${index}`) % (12 * DAY_MS)),
+    };
+  }).sort((a, b) => a.startedAt - b.startedAt);
+}
+
+/** Each conversion with its touches, oldest first. */
+function demoJourneys(
+  { conversions, visits, from }: DemoConversions,
+  lookbackMs: number,
+) {
+  const entries = demoEntries(
+    visits,
+    new Set(
+      conversions.flatMap(({ visit }) => (visit ? [visit.visitorId] : [])),
+    ),
+  );
+  return conversions.map((conversion) => {
+    const { visit } = conversion;
+    const touches = visit
+      ? [
+          ...demoEarlierEntries(visit, visits, from),
+          ...(entries.get(visit.visitorId) ?? []),
+        ].filter(
+          (entry) =>
+            entry.startedAt <= visit.startedAt &&
+            (entry.sessionId === visit.sessionId ||
+              entry.startedAt >= visit.startedAt - lookbackMs),
+        )
+      : [];
+    const first = touches[0];
+    return {
+      conversion,
+      touches,
+      delayMs: first ? Math.max(0, conversion.occurredAt - first.startedAt) : 0,
+    };
+  });
+}
+
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 type Credit = Mutable<AttributionValueCredits["models"][AttributionModel]>;
 
 function attribute(
-  { conversions, visits }: DemoConversions,
+  source: DemoConversions,
   readValue: (visit: DemoVisitFact) => string,
   lookbackMs: number,
   bucketOf: (time: number) => number,
@@ -270,23 +342,10 @@ function attribute(
       models: Record<AttributionModel, Credit>;
     }
   >();
-  const entries = demoEntries(
-    visits,
-    new Set(
-      conversions.flatMap(({ visit }) => (visit ? [visit.visitorId] : [])),
-    ),
-  );
-  for (const conversion of conversions) {
+  for (const journey of demoJourneys(source, lookbackMs)) {
+    const { conversion, delayMs } = journey;
     const { visit, currency, amount, refunded } = conversion;
-    const touches: (DemoVisitFact | null)[] = visit
-      ? (entries.get(visit.visitorId) ?? []).filter(
-          (entry) =>
-            entry.startedAt <= visit.startedAt &&
-            (entry.sessionId === visit.sessionId ||
-              entry.startedAt >= visit.startedAt - lookbackMs),
-        )
-      : [];
-    const first = touches[0];
+    const touches: (DemoVisitFact | null)[] = [...journey.touches];
     const total = totals.get(currency) ?? {
       currency,
       conversions: 0,
@@ -306,10 +365,10 @@ function attribute(
       visitorsOf.set(currency, visitors.add(visit.visitorId));
       total.visitors = visitors.size;
     }
-    if (first) {
+    if (touches.length) {
       total.attributed += 1;
       total.touches += touches.length;
-      total.delayMs += Math.max(0, conversion.occurredAt - first.startedAt);
+      total.delayMs += delayMs;
     } else touches.push(null);
 
     const bucket = bucketOf(conversion.occurredAt);
@@ -359,8 +418,124 @@ function attribute(
   return { totals: [...totals.values()], credits: [...credits.values()] };
 }
 
-/** The demo knows no visits before the window, so journeys start in it. */
-export function generateDemoAttributionReport(siteId: string, params: Params) {
+/** Paths beyond the limit in every order are added up. */
+function limitPaths(paths: readonly PathTotals[], limit: number): PathTotals[] {
+  const currencies = new Set(paths.map(({ currency }) => currency));
+  return [...currencies].flatMap((currency) => {
+    const own = paths.filter((path) => path.currency === currency);
+    const known = own.filter(({ steps }) => steps?.length);
+    const sizes: ((path: PathTotals) => number)[] = [
+      ({ conversions }) => conversions,
+      ({ gross }) => Number(gross),
+      ({ gross, refunds }) => Number(gross - refunds),
+    ];
+    const kept = new Set(
+      sizes.flatMap((size) =>
+        [...known].sort((a, b) => size(b) - size(a)).slice(0, limit),
+      ),
+    );
+    const rest = known.filter((path) => !kept.has(path));
+    const other = rest.reduce<PathTotals | null>(
+      (sum, path) => ({
+        currency,
+        steps: null,
+        earlier: false,
+        paths: (sum?.paths ?? 0) + 1,
+        conversions: (sum?.conversions ?? 0) + path.conversions,
+        gross: (sum?.gross ?? 0n) + path.gross,
+        refunds: (sum?.refunds ?? 0n) + path.refunds,
+        delayMs: (sum?.delayMs ?? 0) + path.delayMs,
+      }),
+      null,
+    );
+    return [
+      ...own.filter((path) => !path.steps?.length || kept.has(path)),
+      ...(other ? [other] : []),
+    ];
+  });
+}
+
+/** Counts the last touches before each conversion, in order. */
+function demoPaths(
+  source: DemoConversions,
+  readValue: (visit: DemoVisitFact) => string,
+  lookbackMs: number,
+) {
+  const paths = new Map<string, Mutable<PathTotals>>();
+  const flows = new Map<string, Mutable<FlowTotals>>();
+  const buckets = new Map<string, Mutable<BucketTotals>>();
+  /** The totals of a key, which start with these values. */
+  const at = <Total>(
+    totals: Map<string, Total>,
+    key: readonly unknown[],
+    empty: Total,
+  ): Total => {
+    const id = JSON.stringify(key);
+    const known = totals.get(id);
+    if (known) return known;
+    totals.set(id, empty);
+    return empty;
+  };
+  for (const { conversion, touches, delayMs } of demoJourneys(
+    source,
+    lookbackMs,
+  )) {
+    const { currency } = conversion;
+    const amount = BigInt(conversion.amount);
+    const steps = touches.slice(-ATTRIBUTION_PATH_STEPS).map(readValue);
+    const earlier = touches.length > ATTRIBUTION_PATH_STEPS;
+    const path = at(paths, [currency, steps, earlier], {
+      currency,
+      steps,
+      earlier,
+      paths: 1,
+      conversions: 0,
+      gross: 0n,
+      refunds: 0n,
+      delayMs: 0,
+    });
+    path.conversions += 1;
+    path.gross += amount;
+    path.refunds += BigInt(conversion.refunded);
+    path.delayMs += delayMs;
+    if (!touches.length) continue;
+    const named = [...(earlier ? [null] : []), ...steps];
+    named.forEach((from, index) => {
+      const position = named.length - index;
+      const target = named[index + 1] ?? null;
+      const flow = at(flows, [currency, position, from, target], {
+        currency,
+        position,
+        source: from,
+        target,
+        conversions: 0,
+        gross: 0n,
+      });
+      flow.conversions += 1;
+      flow.gross += amount;
+    });
+    for (const [kind, bounds, value] of [
+      ["sessions", PATH_SESSION_BOUNDS, touches.length],
+      ["delays", PATH_DELAY_BOUNDS, delayMs],
+    ] as const) {
+      const index = bounds.filter((bound) => bound <= value).length - 1;
+      at(buckets, [currency, kind, index], {
+        currency,
+        kind,
+        index,
+        conversions: 0,
+      }).conversions += 1;
+    }
+  }
+  return {
+    paths: [...paths.values()],
+    flows: [...flows.values()],
+    buckets: [...buckets.values()],
+  };
+}
+
+/** What both reports are about, or a response that says what is wrong. */
+function readDemoRequest(siteId: string, params: Params) {
   const conversion = parseAttributionConversion(
     String(params.conversion ?? "purchase"),
   );
@@ -387,12 +562,42 @@ export function generateDemoAttributionReport(siteId: string, params: Params) {
       ? demoOrders(siteId, params)
       : demoVisitors(siteId, params, conversion, counting);
   if (!source) return demoBadRequest("Invalid time window");
+  return {
+    source,
+    dimension,
+    readValue: demoTouchReader(siteId, dimension),
+    lookbackMs: lookback * DAY_MS,
+    limit: parseDemoLimit(params.limit, 200, 1, 200),
+  };
+}
+
+export function generateDemoAttributionPaths(siteId: string, params: Params) {
+  const request = readDemoRequest(siteId, params);
+  if (!("source" in request)) return request;
+  const { source, readValue, lookbackMs } = request;
+  const { paths, buckets, flows } = demoPaths(source, readValue, lookbackMs);
+  return {
+    ok: true,
+    data: buildAttributionPathReport(
+      limitPaths(paths, request.limit),
+      buckets,
+      request.dimension === "channel" ? flows : null,
+      source.reporting,
+      lookbackMs,
+    ),
+  };
+}
+
+export function generateDemoAttributionReport(siteId: string, params: Params) {
+  const request = readDemoRequest(siteId, params);
+  if (!("source" in request)) return request;
+  const { source, readValue, lookbackMs, limit } = request;
   const buckets =
     params.interval === undefined ? null : demoRevenueBuckets(source, params);
   const { totals, credits } = attribute(
     source,
-    demoTouchReader(siteId, dimension),
-    lookback * DAY_MS,
+    readValue,
+    lookbackMs,
     buckets ? buckets.bucketOf : () => 0,
   );
   return {
@@ -401,7 +606,7 @@ export function generateDemoAttributionReport(siteId: string, params: Params) {
       totals,
       credits,
       source.reporting,
-      parseDemoLimit(params.limit, 200, 1, 200),
+      limit,
       buckets
         ? {
             timestamps: buckets.timestamps,

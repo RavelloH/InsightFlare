@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 
+import type { AttributionPathReport } from "@/lib/attribution/paths";
 import {
   ATTRIBUTION_DIMENSIONS,
   ATTRIBUTION_MODELS,
   type AttributionReport,
 } from "@/lib/attribution/report";
-import { generateDemoAttributionReport } from "@/lib/demo/realtime/attribution";
+import {
+  generateDemoAttributionPaths,
+  generateDemoAttributionReport,
+} from "@/lib/demo/realtime/attribution";
 import { generateDemoRevenueReport } from "@/lib/demo/realtime/revenue";
 import type { RevenueReport } from "@/lib/revenue/report";
 
@@ -21,6 +25,66 @@ const read = (extra: Record<string, string | number> = {}) => {
   expect(response.ok).toBe(true);
   return response.data;
 };
+
+describe("demo conversion paths", () => {
+  const readPaths = (extra: Record<string, string | number> = {}) =>
+    (
+      generateDemoAttributionPaths(SITE, { ...params, ...extra }) as {
+        data: AttributionPathReport;
+      }
+    ).data;
+
+  it("has the conversions of the attribution report", () => {
+    const { groups } = readPaths();
+    expect(groups.length).toBeGreaterThan(0);
+    for (const own of read().groups) {
+      const group = groups.find(({ currency }) => currency === own.currency)!;
+      expect(group).toMatchObject({
+        conversions: own.conversions,
+        attributed: own.attributed,
+      });
+      for (const buckets of [group.sessions, group.delays])
+        expect(buckets.reduce((sum, row) => sum + row.conversions, 0)).toBe(
+          own.attributed,
+        );
+      // Every known journey ends in the conversion.
+      expect(
+        group.flows!.reduce(
+          (sum, flow) => sum + (flow.position === 1 ? flow.conversions : 0),
+          0,
+        ),
+      ).toBe(own.attributed);
+      const paths = [...group.paths, ...(group.other ? [group.other] : [])];
+      expect(
+        String(paths.reduce((sum, row) => sum + BigInt(row.netMinor), 0n)),
+      ).toBe(own.netMinor);
+    }
+    expect(
+      groups.some(({ paths }) => paths.some(({ steps }) => steps.length > 2)),
+    ).toBe(true);
+  });
+
+  it("adds up the paths beyond the limit", () => {
+    const full = readPaths({ conversion: "page:/", dimension: "landing" })
+      .groups[0]!;
+    const short = readPaths({
+      conversion: "page:/",
+      dimension: "landing",
+      limit: 1,
+    }).groups[0]!;
+    expect(full.flows).toBeNull();
+    expect(short.conversions).toBe(full.conversions);
+    expect(short.other!.paths).toBe(
+      full.paths.length + (full.other?.paths ?? 0) - short.paths.length,
+    );
+  });
+
+  it("rejects what the attribution report rejects", () => {
+    expect(
+      generateDemoAttributionPaths(SITE, { ...params, lookback: 14 }),
+    ).toMatchObject({ ok: false });
+  });
+});
 
 describe("demo attribution", () => {
   it("credits every order of the revenue page once under each model", () => {

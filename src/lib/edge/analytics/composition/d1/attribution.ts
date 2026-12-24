@@ -9,6 +9,7 @@ import {
 import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity";
 import {
   type AttributionSource,
+  queryAttributionPathsFromD1,
   queryAttributionReportFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/attribution-report";
 import { queryGoalDefinition } from "@/lib/edge/analytics/providers/d1/internal/goals";
@@ -18,7 +19,7 @@ import { type D1SiteRuntimeBindings, measured, timeWindow } from "./shared";
 
 async function readSource(
   options: D1SiteRuntimeBindings,
-  input: AttributionQuery,
+  input: Omit<AttributionQuery, "interval">,
 ): Promise<AttributionSource> {
   const { conversion, counting } = input;
   if (conversion.kind === "purchase")
@@ -63,6 +64,24 @@ export function registerAttributionProviders(
         const source = await readSource(options, input);
         return exact(() =>
           queryAttributionReportFromD1(
+            options.env,
+            options.siteId,
+            timeWindow(input.time),
+            input.filters ?? EMPTY_FILTER_DOCUMENT,
+            source,
+            input,
+          ),
+        );
+      }),
+    ),
+  );
+  registry.register(
+    "attribution-paths",
+    typedQueryProviderFor("attribution-paths", (input) =>
+      measured("attribution-paths", async () => {
+        const source = await readSource(options, input);
+        return exact(() =>
+          queryAttributionPathsFromD1(
             options.env,
             options.siteId,
             timeWindow(input.time),

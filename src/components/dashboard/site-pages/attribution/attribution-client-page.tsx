@@ -29,12 +29,12 @@ import {
   useReportCurrency,
 } from "@/components/dashboard/site-pages/revenue/revenue-currency";
 import { RevenueCurrencyPicker } from "@/components/dashboard/site-pages/revenue/revenue-currency-picker";
+import { compositionColors } from "@/components/dashboard/site-pages/revenue/revenue-trend";
 import {
   ATTRIBUTION_COUNTINGS,
   ATTRIBUTION_LOOKBACKS,
   ATTRIBUTION_MODELS,
   type AttributionDimension,
-  type AttributionModel,
   type AttributionReport,
   DEFAULT_ATTRIBUTION_COUNTING,
   DEFAULT_ATTRIBUTION_LOOKBACK,
@@ -42,6 +42,7 @@ import {
 } from "@/lib/attribution/report";
 import {
   type AttributionRequest,
+  fetchAttributionPaths,
   fetchAttributionReport,
 } from "@/lib/dashboard/client/data/attribution";
 import {
@@ -58,6 +59,7 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import { createAttributionMetricItems } from "./attribution-metrics";
+import { AttributionPaths } from "./attribution-paths";
 import { AttributionTables } from "./attribution-tables";
 import { AttributionTrendCard } from "./attribution-trend-card";
 import { ConversionPicker } from "./conversion-picker";
@@ -72,31 +74,76 @@ interface Period {
   readonly filters: FilterDocument;
 }
 
-/** The page and its tables ask for the same reports, so they share them. */
-const attributionQuery = (
+const reportKey = (
+  name: "attribution-report" | "attribution-paths",
   siteId: string,
   { window, filters }: Period,
   request: AttributionRequest,
   currencyMode: string,
-) => ({
-  queryKey: [
+) =>
+  [
     "dashboard",
-    "attribution-report",
+    name,
     siteId,
     request.conversion,
     request.dimension,
     request.lookback,
     request.counting,
     request.renewals,
-    request.trend ? window.interval : null,
     currencyMode,
     window.from,
     window.to,
     window.timeZone,
     filterQueryKey(filters),
-  ],
+  ] as const;
+
+/** The page and its tables ask for the same reports, so they share them. */
+const attributionQuery = (
+  siteId: string,
+  period: Period,
+  request: AttributionRequest,
+  currencyMode: string,
+) => {
+  const { window, filters } = period;
+  // The channels are read once for the numbers, the chart and the tables.
+  const trend = request.dimension === "channel";
+  return {
+    queryKey: [
+      ...reportKey("attribution-report", siteId, period, request, currencyMode),
+      trend ? window.interval : null,
+    ],
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      fetchAttributionReport(
+        siteId,
+        window,
+        filters,
+        { ...request, trend },
+        signal,
+      ),
+  };
+};
+
+const pathsQuery = (
+  siteId: string,
+  period: Period,
+  request: AttributionRequest,
+  currencyMode: string,
+) => ({
+  queryKey: reportKey(
+    "attribution-paths",
+    siteId,
+    period,
+    request,
+    currencyMode,
+  ),
   queryFn: ({ signal }: { signal: AbortSignal }) =>
-    fetchAttributionReport(siteId, window, filters, request, signal),
+    fetchAttributionPaths(
+      siteId,
+      period.window,
+      period.filters,
+      request,
+      signal,
+    ),
 });
 
 const inCurrency = (
@@ -177,35 +224,33 @@ export function AttributionClientPage({
     () => currencyRequest(searchParams),
     [searchParams],
   );
-  const queryFor = useCallback(
-    (dimension: AttributionDimension, period: Period) =>
-      attributionQuery(
-        siteId,
-        period,
+  const requestFor = useCallback(
+    (dimension: AttributionDimension) =>
+      [
         {
           conversion,
           dimension,
           lookback,
           counting,
           renewals,
-          // The channels are read once for the numbers, the chart and tables.
-          trend: dimension === "channel",
           source: currencyChoice.source,
         },
         purchases ? currencyChoice.mode : "",
-      ),
-    [
-      conversion,
-      counting,
-      currencyChoice,
-      lookback,
-      purchases,
-      renewals,
-      siteId,
-    ],
+      ] as const,
+    [conversion, counting, currencyChoice, lookback, purchases, renewals],
   );
-  const keep = (
-    data: AttributionReport | undefined,
+  const queryFor = useCallback(
+    (dimension: AttributionDimension, period: Period) =>
+      attributionQuery(siteId, period, ...requestFor(dimension)),
+    [requestFor, siteId],
+  );
+  const pathsFor = useCallback(
+    (dimension: AttributionDimension, period: Period) =>
+      pathsQuery(siteId, period, ...requestFor(dimension)),
+    [requestFor, siteId],
+  );
+  const keep = <Report,>(
+    data: Report | undefined,
     last: { readonly queryKey: readonly unknown[] } | undefined,
   ) =>
     last?.queryKey[2] === siteId && last.queryKey[3] === conversion
@@ -219,6 +264,16 @@ export function AttributionClientPage({
   });
   const comparisonQuery = useQuery({
     ...queryFor("channel", comparison ?? { window, filters }),
+    placeholderData: keep,
+    enabled: queryReady && comparison !== null,
+  });
+  const paths = useQuery({
+    ...pathsFor("channel", { window, filters }),
+    placeholderData: keep,
+    enabled: queryReady,
+  });
+  const comparisonPaths = useQuery({
+    ...pathsFor("channel", comparison ?? { window, filters }),
     placeholderData: keep,
     enabled: queryReady && comparison !== null,
   });
@@ -253,6 +308,25 @@ export function AttributionClientPage({
     [filters, queryClient, queryFor, window],
   );
 
+  const pathsKey = JSON.stringify(
+    pathsFor("channel", { window, filters }).queryKey,
+  );
+  const loadPaths = useCallback(
+    (dimension: AttributionDimension) =>
+      queryClient.fetchQuery(pathsFor(dimension, { window, filters })),
+    [filters, pathsFor, queryClient, window],
+  );
+  const previousReport = comparable ? comparisonQuery.data : undefined;
+  // A channel has the same colour in all charts of the page.
+  const colors = useMemo(
+    () =>
+      compositionColors(
+        inCurrency(report, currency)?.items,
+        inCurrency(previousReport, currency)?.items,
+      ),
+    [currency, previousReport, report],
+  );
+
   const { annotations, annotationStatus } = useSiteChartAnnotations(
     siteId,
     window,
@@ -275,10 +349,6 @@ export function AttributionClientPage({
       replaceSearch(params);
     },
     [replaceSearch, searchParams],
-  );
-  const selectModel = useCallback(
-    (value: AttributionModel) => setParam("model", value, DEFAULT_MODEL),
-    [setParam],
   );
 
   const canSave = canManage && condition !== null;
@@ -367,6 +437,14 @@ export function AttributionClientPage({
               )}
             </AutoTransition>
           </AutoResizer>
+          <SectionSelect
+            label={labels.model}
+            value={model}
+            options={ATTRIBUTION_MODELS.map(
+              (item) => [item, labels.models[item]] as const,
+            )}
+            onChange={(value) => setParam("model", value, DEFAULT_MODEL)}
+          />
           <Select
             value={String(lookback)}
             onValueChange={(value) =>
@@ -452,12 +530,11 @@ export function AttributionClientPage({
                 comparison={comparable ? comparison.window : null}
                 comparisonLabel={comparisonLabel}
                 report={report}
-                previousReport={comparable ? comparisonQuery.data : undefined}
+                previousReport={previousReport}
                 currency={currency}
                 exponent={exponent}
                 loading={loading}
                 model={model}
-                onModelChange={selectModel}
                 annotations={annotations}
               />
             </div>
@@ -470,6 +547,21 @@ export function AttributionClientPage({
               exponent={exponent}
               enabled={queryReady && currency !== ""}
               model={model}
+            />
+            <AttributionPaths
+              locale={locale}
+              messages={messages}
+              report={paths.data}
+              previousReport={comparable ? comparisonPaths.data : undefined}
+              comparisonLabel={comparisonLabel}
+              loading={paths.isFetching || query.isPending}
+              failed={paths.isError}
+              colors={colors}
+              load={loadPaths}
+              requestKey={pathsKey}
+              currency={currency}
+              exponent={exponent}
+              enabled={queryReady && currency !== ""}
             />
           </div>
         )}

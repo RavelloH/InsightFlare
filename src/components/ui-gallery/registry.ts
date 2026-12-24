@@ -17,6 +17,7 @@ import {
   performanceRadarChartContract,
   performanceTrendChartContract,
   revenueTrendChartContract,
+  sankeyChartContract,
   shareTrendAreaChartContract,
   sitePulseHeatmapContract,
   siteTrafficStackChartContract,
@@ -2103,6 +2104,14 @@ const galleryContracts = {
       propValue("empty"),
     ]),
   ]),
+  sankeyChart: registerPropCards(sankeyChartContract, [
+    propCard("locale", [propValue("en-US"), propValue("zh-CN")]),
+    propCard("scenario", [
+      propValue("default"),
+      propValue("showcase"),
+      propValue("empty"),
+    ]),
+  ]),
   trafficPairBarChart: registerPropCards(trafficPairBarChartContract, [
     propCard("locale", [propValue("en-US"), propValue("zh-CN")]),
     propCard("comparison", [propValue(false), propValue(true)]),
@@ -2869,6 +2878,14 @@ export const uiGalleryRegistry: readonly UiGalleryEntry[] = [
     maxValuesPerRow: 3,
     previewAlignment: "start",
     contract: galleryContracts.changeQuadrantChart,
+  },
+  {
+    slug: "sankey-chart",
+    packageType: "product-ui",
+    apiEntry: "@insightflare/product-ui/charts",
+    maxValuesPerRow: 1,
+    previewAlignment: "start",
+    contract: galleryContracts.sankeyChart,
   },
   {
     slug: "traffic-pair-bar-chart",

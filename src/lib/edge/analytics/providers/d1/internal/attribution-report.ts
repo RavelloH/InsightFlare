@@ -5,6 +5,13 @@ import {
   buildTrafficChannelSqlExpression,
 } from "@/lib/analytics/traffic-channel-rules";
 import {
+  ATTRIBUTION_PATH_STEPS,
+  type AttributionPathReport,
+  buildAttributionPathReport,
+  PATH_DELAY_BOUNDS,
+  PATH_SESSION_BOUNDS,
+} from "@/lib/attribution/paths";
+import {
   ATTRIBUTION_MODELS,
   type AttributionCounting,
   type AttributionDimension,
@@ -236,10 +243,16 @@ const GROUP = "visitor_id, currency, bucket";
 /** Follows the time and session in a packed touch. */
 const SEPARATOR = "char(31)";
 
+/** The converting session counts even if it began before the lookback. */
+const ownTouchSql = (lookbackMs: number) =>
+  `CASE WHEN s.visitor_id != '' AND s.entered_at < s.at - ${lookbackMs} THEN s.touch END`;
+const touchesWindow = (lookbackMs: number) =>
+  `touches AS (PARTITION BY ${GROUP} ORDER BY s.at
+      RANGE BETWEEN ${lookbackMs} PRECEDING AND CURRENT ROW)`;
+
 /**
- * `attribution_touched`: each conversion with its number of touches, and the
- * ones that the models credit. `attribution_shares`: what the linear model
- * gives to each touch.
+ * `attribution_stream`: the conversions (with an ID) and the touches around
+ * them (without one).
  *
  * A touch is packed as its time, session and value, so that texts compare in
  * the order of touches. Entries of sessions and conversions form one stream
@@ -250,7 +263,7 @@ const SEPARATOR = "char(31)";
  *
  * Buckets only divide the stream. They have no influence on the touches.
  */
-const touchesCte = (
+const streamCte = (
   dimension: AttributionDimension,
   lookbackMs: number,
   bucketSql: (column: string) => string,
@@ -280,7 +293,14 @@ attribution_stream AS MATERIALIZED (
     ON e.rowid = (SELECT f.rowid FROM visits f
       WHERE f.site_pk = k.site_pk AND f.session_id = NULLIF(k.session_id, '')
       ORDER BY f.started_at, f.rowid LIMIT 1)
-),
+)`;
+
+/**
+ * `attribution_touched`: each conversion with its number of touches, and the
+ * ones that the models credit. `attribution_shares`: what the linear model
+ * gives to each touch.
+ */
+const touchesCte = (lookbackMs: number) => `
 attribution_touched AS MATERIALIZED (
   SELECT ${GROUP}, id, at, occurred_at, amount, refunded, own,
     known + (own IS NOT NULL) AS touches,
@@ -289,15 +309,13 @@ attribution_touched AS MATERIALIZED (
     COALESCE(last_indirect, CASE WHEN direct = 0 THEN own END, last_known, own) AS indirect_touch
   FROM (
     SELECT s.*,
-      -- The converting session counts even if it began before the lookback.
-      CASE WHEN s.visitor_id != '' AND s.entered_at < s.at - ${lookbackMs} THEN s.touch END AS own,
+      ${ownTouchSql(lookbackMs)} AS own,
       count(CASE WHEN s.id IS NULL THEN 1 END) OVER touches AS known,
       min(CASE WHEN s.id IS NULL THEN s.touch END) OVER touches AS first_known,
       max(CASE WHEN s.id IS NULL THEN s.touch END) OVER touches AS last_known,
       max(CASE WHEN s.id IS NULL AND s.direct = 0 THEN s.touch END) OVER touches AS last_indirect
     FROM attribution_stream s
-    WINDOW touches AS (PARTITION BY ${GROUP} ORDER BY s.at
-      RANGE BETWEEN ${lookbackMs} PRECEDING AND CURRENT ROW)
+    WINDOW ${touchesWindow(lookbackMs)}
   )
   WHERE id IS NOT NULL
 ),
@@ -348,6 +366,106 @@ const creditSql = (model: AttributionModel) => {
     CAST(${sum("refunded")} AS TEXT) AS ${model}_refunds`;
 };
 
+const STEPS = Array.from(
+  { length: ATTRIBUTION_PATH_STEPS },
+  (_, index) => index + 1,
+);
+const STEP_COLUMNS = STEPS.map((step) => `step${step}`).join(", ");
+
+/** A step of a path, counted back from the conversion. A converting session
+ * that began before the lookback comes before all others. */
+const stepSql = (step: number) => `CASE
+      WHEN known >= ${step} THEN json_extract(recent, '$[${step - 1}]')
+      WHEN known = ${step - 1} THEN substr(own, instr(own, ${SEPARATOR}) + 1) END`;
+
+/**
+ * `attribution_paths`: conversions by the last touches before them. Each touch
+ * carries the values of the ones before it, so the last touch in the window of
+ * a conversion holds the path. The number of touches in the window tells how
+ * much of it belongs to the conversion.
+ */
+const pathsCte = (lookbackMs: number) => `
+attribution_chained AS (
+  SELECT s.*, CASE WHEN id IS NULL THEN substr(touch, 1, instr(touch, ${SEPARATOR})) || json_array(
+      ${STEPS.map((step) =>
+        step === 1
+          ? "value"
+          : `lag(value, ${step - 1}) OVER (PARTITION BY ${GROUP}, id IS NULL ORDER BY touch)`,
+      ).join(",\n      ")}
+    ) END AS chain
+  FROM (
+    SELECT *, substr(touch, instr(touch, ${SEPARATOR}) + 1) AS value FROM attribution_stream
+  ) s
+),
+attribution_journeys AS MATERIALIZED (
+  SELECT currency, amount, refunded, known + (own IS NOT NULL) AS touches,
+    max(0, occurred_at - CAST(substr(COALESCE(own, first_known), 1, 15) AS INTEGER)) AS delay,
+    ${STEPS.map((step) => `${stepSql(step)} AS step${step}`).join(",\n    ")}
+  FROM (
+    SELECT *, substr(last_chain, instr(last_chain, ${SEPARATOR}) + 1) AS recent FROM (
+      SELECT s.*, ${ownTouchSql(lookbackMs)} AS own,
+        count(CASE WHEN s.id IS NULL THEN 1 END) OVER touches AS known,
+        min(CASE WHEN s.id IS NULL THEN s.touch END) OVER touches AS first_known,
+        max(s.chain) OVER touches AS last_chain
+      FROM attribution_chained s
+      WINDOW ${touchesWindow(lookbackMs)}
+    )
+    WHERE id IS NOT NULL
+  )
+),
+attribution_paths AS MATERIALIZED (
+  SELECT currency, ${STEP_COLUMNS}, touches > ${ATTRIBUTION_PATH_STEPS} AS earlier,
+    count(*) AS conversions, sum(amount) AS gross, sum(refunded) AS refunds,
+    COALESCE(sum(delay), 0) AS delay
+  FROM attribution_journeys GROUP BY currency, ${STEP_COLUMNS}, earlier
+)`;
+
+const boundSql = (value: string, bounds: readonly number[]) =>
+  `CASE ${bounds
+    .map((bound, index) => `WHEN ${value} >= ${bound} THEN ${index}`)
+    .reverse()
+    .join(" ")} END`;
+
+/** Everything in rows with the same columns, so that one query reads it. */
+const pathRowsSql = (limit: number, flows: boolean) => {
+  // The path without a known session does not take the place of another one.
+  const listed = ["conversions", "gross", "gross - refunds"]
+    .map(
+      (size) => `row_number() OVER (PARTITION BY currency, step1 IS NULL
+    ORDER BY ${size} DESC, ${STEP_COLUMNS}, earlier) <= ${limit}`,
+    )
+    .join(" OR ");
+  const last = ATTRIBUTION_PATH_STEPS + 1;
+  const stepAt = (offset: number) =>
+    `CASE n.value ${STEPS.map(
+      (step) => `WHEN ${step + offset} THEN step${step}`,
+    ).join(" ")} END`;
+  return `
+SELECT 'path' AS section, currency, listed AS position,
+  ${STEPS.map((step) => `CASE WHEN listed THEN step${step} END AS step${step}`).join(", ")},
+  listed AND earlier AS earlier, count(*) AS paths, sum(conversions) AS conversions,
+  CAST(sum(gross) AS TEXT) AS gross, CAST(sum(refunds) AS TEXT) AS refunds, sum(delay) AS delay
+FROM (SELECT *, ${listed} AS listed FROM attribution_paths)
+GROUP BY 2, 3, 4, 5, 6, 7, 8
+UNION ALL
+SELECT b.value, currency, CASE b.value
+    WHEN 'sessions' THEN ${boundSql("touches", PATH_SESSION_BOUNDS)}
+    ELSE ${boundSql("delay", PATH_DELAY_BOUNDS)} END,
+  NULL, NULL, NULL, NULL, 0, 0, count(*), '0', '0', 0
+FROM attribution_journeys CROSS JOIN json_each('["sessions","delays"]') b
+WHERE touches > 0 GROUP BY 1, 2, 3${
+    flows
+      ? `
+UNION ALL
+SELECT 'flow', currency, n.value, ${stepAt(0)}, ${stepAt(1)},
+  NULL, NULL, 0, 0, sum(conversions), CAST(sum(gross) AS TEXT), '0', 0
+FROM attribution_paths CROSS JOIN json_each('${JSON.stringify([...STEPS, last])}') n
+WHERE CASE n.value WHEN ${last} THEN earlier ELSE ${stepAt(0)} IS NOT NULL END
+GROUP BY 1, 2, 3, 4, 5`
+      : ""
+  }`;
+};
+
 export type AttributionSource =
   | {
       readonly kind: "purchase";
@@ -360,6 +478,113 @@ export type AttributionSource =
       | { readonly kind: "page"; readonly path: string }
       | { readonly kind: "goal"; readonly filter: FilterDocument }
     ) & { readonly counting: AttributionCounting });
+
+function conversionSource(
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  source: AttributionSource,
+): ConversionSource {
+  switch (source.kind) {
+    case "purchase":
+      return orderConversions(
+        siteId,
+        window,
+        filters,
+        source.renewals,
+        source.conversion,
+      );
+    case "event":
+      return eventConversions(
+        siteId,
+        window,
+        filters,
+        source.target,
+        source.counting,
+      );
+    case "page":
+      return pageConversions(
+        siteId,
+        window,
+        filters,
+        source.path,
+        source.counting,
+      );
+    case "goal":
+      return goalConversions(
+        siteId,
+        window,
+        filters,
+        source.filter,
+        source.counting,
+      );
+  }
+}
+
+type Row = Record<string, string | number | null>;
+const text = (value: string | number | null | undefined) =>
+  value === null || value === undefined ? null : String(value);
+
+/** The last sessions before the conversions, in order. */
+export async function queryAttributionPathsFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  source: AttributionSource,
+  options: {
+    readonly dimension: AttributionDimension;
+    readonly lookbackDays: number;
+    readonly limit: number;
+  },
+): Promise<AttributionPathReport> {
+  const conversions = conversionSource(siteId, window, filters, source);
+  const lookbackMs = options.lookbackDays * DAY_MS;
+  const flows = options.dimension === "channel";
+  const rows = await queryD1All<Row>(
+    env,
+    `${conversions.cte},${streamCte(options.dimension, lookbackMs, () => "0")},${pathsCte(
+      lookbackMs,
+    )}${pathRowsSql(options.limit, flows)}`,
+    [...conversions.bindings],
+  );
+  const section = (name: string) => rows.filter((row) => row.section === name);
+  const amounts = (row: Row) => ({
+    currency: text(row.currency),
+    conversions: Number(row.conversions),
+    gross: BigInt(row.gross!),
+  });
+  return buildAttributionPathReport(
+    section("path").map((row) => ({
+      ...amounts(row),
+      steps: row.position
+        ? STEPS.flatMap((step) => text(row[`step${step}`]) ?? []).reverse()
+        : null,
+      earlier: Boolean(row.earlier),
+      paths: Number(row.paths),
+      refunds: BigInt(row.refunds!),
+      delayMs: Number(row.delay),
+    })),
+    (["sessions", "delays"] as const).flatMap((kind) =>
+      section(kind).map((row) => ({
+        currency: text(row.currency),
+        kind,
+        index: Number(row.position),
+        conversions: Number(row.conversions),
+      })),
+    ),
+    flows
+      ? section("flow").map((row) => ({
+          ...amounts(row),
+          position: Number(row.position),
+          source: text(row.step1),
+          target: text(row.step2),
+        }))
+      : null,
+    source.kind === "purchase" ? source.reporting : null,
+    lookbackMs,
+  );
+}
 
 export async function queryAttributionReportFromD1(
   env: Env,
@@ -382,51 +607,21 @@ export async function queryAttributionReportFromD1(
     buckets
       ? timeBucketCase(buckets, column, { compactUniform: true }).sql
       : "0";
-  const conversions =
-    source.kind === "purchase"
-      ? orderConversions(
-          siteId,
-          window,
-          filters,
-          source.renewals,
-          source.conversion,
-        )
-      : source.kind === "event"
-        ? eventConversions(
-            siteId,
-            window,
-            filters,
-            source.target,
-            source.counting,
-          )
-        : source.kind === "page"
-          ? pageConversions(
-              siteId,
-              window,
-              filters,
-              source.path,
-              source.counting,
-            )
-          : goalConversions(
-              siteId,
-              window,
-              filters,
-              source.filter,
-              source.counting,
-            );
+  const conversions = conversionSource(siteId, window, filters, source);
+  const lookbackMs = options.lookbackDays * DAY_MS;
   const readVisitors = async () =>
     buckets && countsVisitors(filters)
       ? (await queryOverviewAggregate(env, siteId, window, filters)).value
           .visitors
       : null;
   const readRows = () =>
-    queryD1All<Record<string, string | number | null>>(
+    queryD1All<Row>(
       env,
-      `${conversions.cte},${touchesCte(
+      `${conversions.cte},${streamCte(
         options.dimension,
-        options.lookbackDays * DAY_MS,
+        lookbackMs,
         bucketSql,
-      )},
+      )},${touchesCte(lookbackMs)},
 attribution_totals AS (
   SELECT currency, count(*) AS conversions,
     count(DISTINCT NULLIF(visitor_id, '')) AS visitors,
@@ -446,8 +641,6 @@ FROM attribution_credits c INNER JOIN attribution_totals t ON t.currency IS c.cu
       [...conversions.bindings],
     );
   const [rows, visitors] = await Promise.all([readRows(), readVisitors()]);
-  const text = (value: string | number | null | undefined) =>
-    value === null || value === undefined ? null : String(value);
   const totals = new Map(
     rows.map((row) => [
       text(row.currency),

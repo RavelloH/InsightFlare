@@ -46,10 +46,12 @@ function hasValidCondition(conversion: AttributionConversion): boolean {
   }
 }
 
-/** Private dashboard attribution: conversions credited to their sources. */
+/** Private dashboard attribution: conversions credited to their sources, or
+ * the sessions that led to them. */
 export async function handleAttributionContract(
   env: Env,
   siteId: string,
+  operation: "attribution-report" | "attribution-paths",
   url: URL,
   ctx?: ResponseContext,
   queryContext = siteQueryContext(siteId, "private-dashboard"),
@@ -86,7 +88,7 @@ export async function handleAttributionContract(
   )
     return badRequest("Invalid currency");
   const runtime = createEdgeSiteAnalyticsRuntime({ env, siteId });
-  const result = await runtime.execute("attribution-report", {
+  const query = {
     context: queryContext,
     time: queryWindowToTime(window),
     filters: parseFilterUrlForAudience(queryContext.policy.audience, url),
@@ -94,11 +96,17 @@ export async function handleAttributionContract(
     dimension,
     lookbackDays,
     counting,
-    interval: params.has("interval") ? parseInterval(url) : undefined,
     renewals: params.get("renewals") === "1",
     convert: target ?? (original === null ? undefined : null),
     limit: parseLimit(url, 200, 200),
-  });
+  };
+  const result =
+    operation === "attribution-paths"
+      ? await runtime.execute(operation, query)
+      : await runtime.execute(operation, {
+          ...query,
+          interval: params.has("interval") ? parseInterval(url) : undefined,
+        });
   if (!result.ok) return queryErrorResponse(result.error);
   return jsonResponseWith(ctx!, { ok: true, data: result.data });
 }

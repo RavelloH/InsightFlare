@@ -81,6 +81,13 @@ export type {
 export { RevenueTrendChart } from "./revenue-trend-chart";
 export { revenueTrendChartContract } from "./revenue-trend-chart.contract";
 export type {
+  SankeyChartLink,
+  SankeyChartNode,
+  SankeyChartProps,
+} from "./sankey-chart";
+export { SankeyChart } from "./sankey-chart";
+export { sankeyChartContract } from "./sankey-chart.contract";
+export type {
   ShareTrendAreaChartProps,
   ShareTrendAreaPoint,
   ShareTrendAreaSeries,
