@@ -4,6 +4,9 @@ import {
   DIMENSION_BATCH_OUTCOMES,
   type DimensionBatchSummary,
   type FunnelStepSummary,
+  SITE_META_OUTCOMES,
+  type SiteMetaOutcome,
+  type SiteMetaSummary,
 } from "@/lib/edge/analytics-engine/hotspot-collector";
 import { isInvocationRouteKey } from "@/lib/edge/analytics-engine/invocation-schema";
 import {
@@ -156,6 +159,7 @@ export interface InvocationSafeDetails {
   dimensionBatch?: DimensionBatchSummary;
   conversionBatch?: ConversionBatchSummary;
   funnelSteps?: FunnelStepSummary;
+  siteMeta?: SiteMetaSummary;
   phases: Array<{ id: InvocationSafePhase; count: number; wallMs: number }>;
   queries: Array<{
     id: string;
@@ -568,6 +572,17 @@ function safeFunnelSteps(value: unknown): FunnelStepSummary | undefined {
     return undefined;
   return { funnels, steps, maxSteps };
 }
+function safeSiteMeta(value: unknown): SiteMetaSummary | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return undefined;
+  const { outcome, cached } = value as Record<string, unknown>;
+  if (
+    !SITE_META_OUTCOMES.includes(outcome as SiteMetaOutcome) ||
+    typeof cached !== "boolean"
+  )
+    return undefined;
+  return { outcome: outcome as SiteMetaOutcome, cached };
+}
 function safeDetails(value: unknown): InvocationSafeDetails | null {
   if (
     typeof value !== "string" ||
@@ -708,12 +723,14 @@ function safeDetails(value: unknown): InvocationSafeDetails | null {
     CONVERSION_BATCH_OUTCOMES,
   );
   const funnelSteps = safeFunnelSteps(input.funnelSteps);
+  const siteMeta = safeSiteMeta(input.siteMeta);
   const output: InvocationSafeDetails = {
     version: 2,
     ...(errorDiagnostics ? { errorDiagnostics } : {}),
     ...(dimensionBatch ? { dimensionBatch } : {}),
     ...(conversionBatch ? { conversionBatch } : {}),
     ...(funnelSteps ? { funnelSteps } : {}),
+    ...(siteMeta ? { siteMeta } : {}),
     phases,
     queries,
     coverage,
