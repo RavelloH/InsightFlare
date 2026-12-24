@@ -111,7 +111,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
     notes: [
       "Dry run validates without writing. Execute create with a unique idempotencyKey. Update requires id and expectedVersion from get_resource.",
       "Dashboard preview returns actual 2/4/6-column placements, utilization and changed card IDs; dataExecution=not_run means card queries have not been executed. A preview does not reserve a version.",
-      "Read back the returned resource ID and version after mutation. For dashboard updates, use cardEdits when preserving unrelated cards; never combine cardEdits and config.",
+      "Read back the returned resource ID and version after mutation. For dashboard updates, use cardEdits and defaults when preserving unrelated cards; never combine them with config.",
     ],
   },
   delete_resource: {

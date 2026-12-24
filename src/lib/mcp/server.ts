@@ -275,6 +275,25 @@ export async function mcp(
                     ? boundedMcpCanvasCardReceipt(result, limit - 1024)
                     : null;
                 if (compact) return compact;
+                // The text repeats the structured content. A long dashboard
+                // is worth sending once rather than not at all.
+                const once = {
+                  content: [
+                    {
+                      type: "text" as const,
+                      text: JSON.stringify({
+                        type: "dashboard_reference",
+                        resultAt: "structuredContent",
+                      }),
+                    },
+                  ],
+                  structuredContent: result,
+                };
+                if (
+                  isDashboardResourceCall(name, args) &&
+                  serializedUtf8ByteLength(once) <= limit - 1024
+                )
+                  return once;
                 throw Error("response_too_large");
               }
               return output;
