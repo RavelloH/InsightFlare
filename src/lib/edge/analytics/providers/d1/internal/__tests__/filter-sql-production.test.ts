@@ -5645,6 +5645,66 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
     }
   });
 
+  it("runs reads that cannot share one after another and records why", async () => {
+    const db = sqlitePayloadFixture();
+    const logger = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+    });
+    const collector = registerHotspotCollector(logger);
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const env = instrumentEnv(
+      { DB: createSqliteD1Database(db, trace) } as never,
+      logger,
+    );
+    const funnel = (steps: number, filters = EMPTY_FILTER_DOCUMENT) =>
+      queryFunnelAnalysis(env, "site-a", WINDOW, filters, {
+        filterDslVersion: 1,
+        progressionScope: "session",
+        conversionWindowMs: null,
+        steps: Array.from({ length: steps }, (_, i) => ({
+          id: "step-" + i,
+          filterDsl: i % 2 ? 'event.name eq "signup"' : 'page.path eq "/docs"',
+        })),
+      });
+    const filtered = parseFilterDsl(
+      'page.path eq "/docs"',
+      analyticsFilterRegistry,
+    );
+    const reads = [
+      () => funnel(6),
+      () => funnel(2),
+      () => funnel(3, filtered),
+      () => funnel(3),
+    ];
+    try {
+      const expected = await Promise.all(reads.map((read) => read()));
+      trace.preparedSql.length = 0;
+      expect(
+        await runWithInvocationLogger(logger, () =>
+          runWithFunnelBatch(reads, (read) => read()),
+        ),
+      ).toEqual(expected);
+      expect(trace.preparedSql).toHaveLength(3);
+      const snapshot = collector.snapshot();
+      expect(snapshot.conversionBatch).toEqual({
+        stepLimit: { events: 1, items: 1 },
+        filtered: { events: 1, items: 1 },
+        merged2: { events: 1, items: 2 },
+      });
+      expect(snapshot.funnelSteps).toEqual({
+        funnels: 4,
+        steps: 14,
+        maxSteps: 6,
+      });
+      expect(snapshot.queries.map((query) => query.id)).toContain(
+        "analytics.funnel-analysis.batch",
+      );
+    } finally {
+      db.close();
+    }
+  });
+
   it("Funnel SQL distinguishes Event-only and expanded Session scope for signup→purchase", async () => {
     const { db, env } = runFixture();
     try {

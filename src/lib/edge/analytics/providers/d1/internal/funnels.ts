@@ -12,6 +12,8 @@ import {
   decodeFunnelConfig,
   funnelSemanticFingerprint,
 } from "@/lib/edge/analytics/contract/funnel-config";
+import { currentHotspotCollector } from "@/lib/edge/analytics-engine/hotspot-collector";
+import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 
 import { queryD1All } from "./core";
@@ -225,6 +227,7 @@ function analysisFromRows(
     },
   };
 }
+const MAX_BATCHED_FUNNEL_STEPS = 5;
 const funnelBatch = createConversionBatch<
   {
     env: Env;
@@ -243,16 +246,19 @@ const funnelBatch = createConversionBatch<
           JSON.stringify(dataset.bindings),
     )
   )
-    return undefined;
+    return "sourceFallback";
   const plan = buildFunnelBatchPlan(
     inputs.map((item) => item.config),
     dataset,
   );
-  if (!fitsConversionBatch(plan.sql, plan.bindings.length)) return undefined;
+  if (!fitsConversionBatch(plan.sql, plan.bindings.length))
+    return "budgetFallback";
   const rows = await queryD1All<FunnelCountRow & { slot: number }>(
     env,
     plan.sql,
     plan.bindings.map((b) => b.value),
+    undefined,
+    { id: "analytics.funnel-analysis.batch", variant: "raw.unfiltered" },
   );
   return inputs.map(({ config }, slot) =>
     analysisFromRows(
@@ -274,24 +280,29 @@ export async function queryFunnelAnalysis(
   const plan = buildFunnelSqlPlan(config, dataset, {
     allowHistoricalOverLimit: true,
   });
-  if (
-    !filters.root &&
-    dataset.uniqueObservationIds &&
-    config.steps.length <= 5
-  ) {
-    const shared = await funnelBatch.enqueue(siteId, window, {
-      env,
-      config,
-      dataset,
-    });
-    if (shared) return shared;
-  }
-  const rows = await queryD1All<FunnelCountRow>(
-    env,
-    plan.sql,
-    plan.bindings.map((binding) => binding.value),
+  currentHotspotCollector(currentInvocationLogger())?.recordFunnelSteps(
+    config.steps.length,
   );
-  return analysisFromRows(config, rows);
+  return funnelBatch.read(
+    siteId,
+    window,
+    filters.root
+      ? { skip: "filtered" }
+      : config.steps.length > MAX_BATCHED_FUNNEL_STEPS
+        ? { skip: "stepLimit" }
+        : dataset.uniqueObservationIds
+          ? { input: { env, config, dataset } }
+          : { skip: "unshareable" },
+    async () =>
+      analysisFromRows(
+        config,
+        await queryD1All<FunnelCountRow>(
+          env,
+          plan.sql,
+          plan.bindings.map((binding) => binding.value),
+        ),
+      ),
+  );
 }
 export async function createFunnelDefinition(
   env: Env,

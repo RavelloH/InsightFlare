@@ -379,9 +379,9 @@ privateQueryRoutes.post(
       }
     };
     const results = await (firstPath === FUNNEL_PATH
-      ? runWithFunnelBatch(items, read)
+      ? runWithFunnelBatch(items, read, request.signal)
       : firstPath === "goal-summary"
-        ? runWithGoalBatch(items, read)
+        ? runWithGoalBatch(items, read, request.signal)
         : runWithDimensionPageBatch(
             () => Promise.all(items.map(read)),
             "private-dashboard",

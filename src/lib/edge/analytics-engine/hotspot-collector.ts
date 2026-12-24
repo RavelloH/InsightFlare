@@ -65,6 +65,30 @@ export type DimensionBatchSummary = Partial<
     }
   >
 >;
+/** How the goal and funnel reads of one private batch were executed. */
+export const CONVERSION_BATCH_OUTCOMES = [
+  "merged2",
+  "merged3",
+  "merged4",
+  "budgetFallback",
+  "sourceFallback",
+  "queryFailure",
+  "singleton",
+  "cancelled",
+  "filtered",
+  "stepLimit",
+  "unshareable",
+] as const;
+export type ConversionBatchOutcome = (typeof CONVERSION_BATCH_OUTCOMES)[number];
+export type ConversionBatchSummary = Partial<
+  Record<ConversionBatchOutcome, { events: number; items: number }>
+>;
+/** Sizes of the funnels analysed by one invocation, batched or not. */
+export type FunnelStepSummary = {
+  funnels: number;
+  steps: number;
+  maxSteps: number;
+};
 export type InvocationHotspots = {
   readonly queries: readonly QueryHotspotSummary[];
   readonly queryCount: number;
@@ -75,6 +99,8 @@ export type InvocationHotspots = {
   readonly filter?: SafeFilterShape;
   readonly filterAmbiguous: boolean;
   readonly dimensionBatch?: DimensionBatchSummary;
+  readonly conversionBatch?: ConversionBatchSummary;
+  readonly funnelSteps?: FunnelStepSummary;
 };
 
 const collectors = new WeakMap<InvocationLogger, HotspotCollector>();
@@ -98,6 +124,8 @@ export class HotspotCollector {
   private filter?: SafeFilterShape;
   private filterAmbiguous = false;
   private dimensionBatch?: DimensionBatchSummary;
+  private conversionBatch?: ConversionBatchSummary;
+  private funnelSteps?: FunnelStepSummary;
 
   setFilter(shape: SafeFilterShape): void {
     if (this.filterAmbiguous) return;
@@ -190,6 +218,34 @@ export class HotspotCollector {
     counter.events++;
     counter.items += items;
   }
+
+  /** One decision per group or per read that could not join a group. */
+  recordConversionBatch(outcome: ConversionBatchOutcome, items = 1): void {
+    if (
+      !CONVERSION_BATCH_OUTCOMES.includes(outcome) ||
+      !Number.isInteger(items) ||
+      items < 1 ||
+      items > 4
+    )
+      return;
+    const summary = (this.conversionBatch ??= {});
+    const counter = (summary[outcome] ??= { events: 0, items: 0 });
+    counter.events++;
+    counter.items += items;
+  }
+
+  recordFunnelSteps(steps: number): void {
+    if (!Number.isInteger(steps) || steps < 1) return;
+    const summary = (this.funnelSteps ??= {
+      funnels: 0,
+      steps: 0,
+      maxSteps: 0,
+    });
+    summary.funnels++;
+    summary.steps += steps;
+    summary.maxSteps = Math.max(summary.maxSteps, steps);
+  }
+
   snapshot(): InvocationHotspots {
     return {
       queries: [...this.queries.values()].map((q) => ({
@@ -203,6 +259,10 @@ export class HotspotCollector {
       ...(this.dimensionBatch
         ? { dimensionBatch: structuredClone(this.dimensionBatch) }
         : {}),
+      ...(this.conversionBatch
+        ? { conversionBatch: structuredClone(this.conversionBatch) }
+        : {}),
+      ...(this.funnelSteps ? { funnelSteps: { ...this.funnelSteps } } : {}),
       d1ApiWallSumMs: this.apiWall,
       d1ApiCallCount: this.apiCalls,
       ...(this.filter ? { filter: this.filter } : {}),

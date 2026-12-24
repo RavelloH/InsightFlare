@@ -89,7 +89,7 @@ const goalBatch = createConversionBatch<
           JSON.stringify(dataset.bindings),
     )
   )
-    return undefined;
+    return "sourceFallback";
   const source = compileMarkedObservationSource(
     dataset,
     filter,
@@ -111,8 +111,14 @@ FROM source_observations WHERE site_pk IS NOT NULL`;
   const bindings = [...dataset.bindings, ...source.bindings].map(
     (b) => b.value,
   );
-  if (!fitsConversionBatch(sql, bindings.length)) return undefined;
-  const [row] = await queryD1All<Record<string, unknown>>(env, sql, bindings);
+  if (!fitsConversionBatch(sql, bindings.length)) return "budgetFallback";
+  const [row] = await queryD1All<Record<string, unknown>>(
+    env,
+    sql,
+    bindings,
+    undefined,
+    { id: "analytics.goal-summary.batch", variant: "raw.unfiltered" },
+  );
   return inputs.map((_, index) => ({
     totalSessions: countValue(row?.totalSessions),
     totalVisitors: countValue(row?.totalVisitors),
@@ -142,14 +148,23 @@ export async function queryGoalSummaryFromD1(
     globalFilters,
     preparedDataset,
   );
-  if (!globalFilters.root && !preparedDataset) {
-    const shared = await goalBatch.enqueue(siteId, window, {
-      env,
-      dataset,
-      filter: goalFilter,
-    });
-    if (shared) return shared;
-  }
+  return goalBatch.read(
+    siteId,
+    window,
+    globalFilters.root
+      ? { skip: "filtered" }
+      : preparedDataset
+        ? { skip: "unshareable" }
+        : { input: { env, dataset, filter: goalFilter } },
+    () => readGoalSummary(env, dataset, goalFilter),
+  );
+}
+
+async function readGoalSummary(
+  env: Env,
+  dataset: ScopedDatasetSql,
+  goalFilter: FilterDocument,
+): Promise<GoalSummaryAggregateRow> {
   const goal = compileMarkedObservationSource(dataset, goalFilter, false);
   const rows = await queryD1All<Record<string, unknown>>(
     env,

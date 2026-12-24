@@ -14,13 +14,17 @@ function createQueryClient(): QueryClient {
     },
   });
   // Cards and their drawers share expensive, versioned conversion queries.
-  // Keep explicit invalidation and manual refresh effective.
+  // Keep explicit invalidation and manual refresh effective. A failed read may
+  // have scanned its whole range already, so it is not repeated by itself.
   for (const operation of [
     "funnel-detail",
     "goal-summary",
     "goal-timeseries",
   ]) {
-    client.setQueryDefaults(["dashboard", operation], { staleTime: 60_000 });
+    client.setQueryDefaults(["dashboard", operation], {
+      staleTime: 60_000,
+      retry: false,
+    });
   }
   return client;
 }

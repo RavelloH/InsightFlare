@@ -215,6 +215,7 @@ describe("Goal dashboard components", () => {
       ];
       const queryFn = vi.fn(async () => "refreshed");
       try {
+        expect(client.getQueryDefaults(queryKey).retry).toBe(false);
         client.setQueryData(queryKey, "recent", {
           updatedAt: Date.now() - 30_000,
         });
