@@ -9,6 +9,7 @@ import { OverlayFrame, useOverlayStackState } from "./layer/layer-manager";
 import { LayerPortal } from "./layer/layer-portal";
 import { AppOverlay } from "./app-overlay";
 import { Button } from "./button";
+import { useUiLabels } from "./ui-labels";
 
 const DialogOpenContext = React.createContext(false);
 const DialogOnOpenChangeContext = React.createContext<
@@ -90,6 +91,7 @@ function DialogContentFrame({
     onPointerDownOutside: onPointerDownOutsideProp,
     ...contentProps
   } = props;
+  const labels = useUiLabels();
 
   const guardNonTopmost = (event: Event) => {
     if (isTopmost) return;
@@ -185,7 +187,7 @@ function DialogContentFrame({
                 size="icon-sm"
               >
                 <RiCloseLine />
-                <span className="sr-only">Close</span>
+                <span className="sr-only">{labels.close}</span>
               </Button>
             </DialogPrimitive.Close>
           )}
@@ -243,6 +245,8 @@ function DialogFooter({
 }: React.ComponentProps<"div"> & {
   showCloseButton?: boolean;
 }) {
+  const labels = useUiLabels();
+
   return (
     <div
       data-slot="dialog-footer"
@@ -257,7 +261,7 @@ function DialogFooter({
         <DialogPrimitive.Close asChild>
           <Button variant="outline">
             <RiCloseLine data-icon="inline-start" />
-            <span>Close</span>
+            <span>{labels.close}</span>
           </Button>
         </DialogPrimitive.Close>
       )}

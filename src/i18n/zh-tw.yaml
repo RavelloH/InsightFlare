@@ -1,4 +1,12 @@
 appName: InsightFlare
+uiPrimitives:
+  sidebarTitle: 側邊欄
+  sidebarMobileDescription: 顯示行動端側邊欄。
+  toggleSidebar: 切換側邊欄
+  close: 關閉
+  loading: 載入中
+  breadcrumb: 麵包屑導航
+  more: 更多
 uiGallery:
   searchLabel: 搜尋 UI 元件
   searchPlaceholder: 搜尋元件
