@@ -1,14 +1,13 @@
 import {
   and,
-  coalesce,
   compileD1Mutation,
   compileD1Query,
   createD1DatabaseClient,
   eq,
   excluded,
   filter,
-  insert,
-  isNull,
+  insertFromQuery,
+  inSubquery,
   limit,
   onConflictDoUpdate,
   param,
@@ -28,8 +27,10 @@ import {
 } from "@/lib/edge/admin/auth";
 import { jsonResponseFor, na, parseJson } from "@/lib/edge/admin/response";
 import {
+  claimedAccountActionToken,
+  compileClaimAccountActionTokenInBatch,
+  compileFinalizeAccountActionTokenInBatch,
   getValidAccountActionToken,
-  markAccountActionTokenUsed,
   toPublicAccountActionToken,
 } from "@/lib/edge/auth/account-action-tokens";
 import { requireSession } from "@/lib/edge/auth/session-auth";
@@ -108,6 +109,29 @@ async function teamInfo(
   if (team.id === null) throw new Error("team_row_missing_id");
   return { id: team.id, name: team.name, slug: team.slug };
 }
+function uniqueConstraintField(error: unknown): "email" | "username" | null {
+  const messages: string[] = [];
+  if (error instanceof Error) {
+    messages.push(error.message);
+    if (error.cause instanceof Error) messages.push(error.cause.message);
+    else if (typeof error.cause === "string") messages.push(error.cause);
+  } else if (typeof error === "string") {
+    messages.push(error);
+  }
+  const combined = messages.join(" ");
+  if (/unique constraint failed:\s*users\.email\b/i.test(combined)) {
+    return "email";
+  }
+  if (/unique constraint failed:\s*users\.username\b/i.test(combined)) {
+    return "username";
+  }
+  return null;
+}
+
+function wasTokenConsumed(result: D1Result | undefined): boolean {
+  return Number(result?.meta?.changes ?? 0) === 1;
+}
+
 async function completeTeamInviteForUser(input: {
   env: Env;
   req: Request;
@@ -117,18 +141,29 @@ async function completeTeamInviteForUser(input: {
   siteIds: string[];
   userId: string;
 }) {
-  await database(input.env).run(
+  const claimedToken = claimedAccountActionToken(input.tokenId);
+  const results = await database(input.env).batch([
+    compileClaimAccountActionTokenInBatch({
+      tokenId: input.tokenId,
+      tag: "auth.account_action_tokens.claim_accept_invite",
+    }),
     compileD1Mutation(
       onConflictDoUpdate(
-        insert(schema.team_members, {
-          team_id: input.teamId,
-          user_id: input.userId,
-          role: input.role,
-          site_ids_json: serializeMemberSiteIds(
-            input.role === "member" ? input.siteIds : [],
-          ),
-          joined_at: unixepoch(),
-        }),
+        insertFromQuery(
+          schema.team_members,
+          ["team_id", "user_id", "role", "site_ids_json", "joined_at"],
+          project(claimedToken, {
+            team_id: param(input.teamId),
+            user_id: param(input.userId),
+            role: param(input.role),
+            site_ids_json: param(
+              serializeMemberSiteIds(
+                input.role === "member" ? input.siteIds : [],
+              ),
+            ),
+            joined_at: unixepoch(),
+          }),
+        ),
         ["team_id", "user_id"],
         {
           role: excluded(schema.team_members.columns.role),
@@ -137,11 +172,15 @@ async function completeTeamInviteForUser(input: {
       ),
       { tag: "auth.team_members.accept_invite" },
     ),
-  );
-  await markAccountActionTokenUsed(input.env, {
-    tokenId: input.tokenId,
-    usedByUserId: input.userId,
-  });
+    compileFinalizeAccountActionTokenInBatch({
+      tokenId: input.tokenId,
+      usedByUserId: input.userId,
+      tag: "auth.account_action_tokens.accept_invite",
+    }),
+  ]);
+  if (!wasTokenConsumed(results[0]) || !wasTokenConsumed(results[2])) {
+    return fail(input.req, "Invalid or expired link", 409);
+  }
   const team = await teamInfo(input.env, input.teamId);
   return ok(input.req, {
     type: "team_invite",
@@ -210,22 +249,37 @@ export async function handlePublicAccountLinks(
     }
     if (!publicToken.userId) return fail(req, "User not found", 404);
     const passwordHash = await hashPassword(password);
-    await database(env).run(
+    const claimedToken = claimedAccountActionToken(publicToken.id);
+    const results = await database(env).batch([
+      compileClaimAccountActionTokenInBatch({
+        tokenId: publicToken.id,
+        tag: "auth.account_action_tokens.claim_reset_password",
+      }),
       compileD1Mutation(
         update(schema.users, (columns) => ({
           set: {
             password_hash: passwordHash,
             updated_at: unixepoch(),
           },
-          where: eq(columns.id, param(publicToken.userId)),
+          where: and(
+            eq(columns.id, param(publicToken.userId)),
+            inSubquery(
+              columns.id,
+              project(claimedToken, { user_id: claimedToken.columns.user_id }),
+            ),
+          ),
         })),
         { tag: "auth.users.reset_password" },
       ),
-    );
-    await markAccountActionTokenUsed(env, {
-      tokenId: publicToken.id,
-      usedByUserId: publicToken.userId,
-    });
+      compileFinalizeAccountActionTokenInBatch({
+        tokenId: publicToken.id,
+        usedByUserId: publicToken.userId,
+        tag: "auth.account_action_tokens.reset_password",
+      }),
+    ]);
+    if (!wasTokenConsumed(results[0]) || !wasTokenConsumed(results[2])) {
+      return fail(req, "Invalid or expired link", 409);
+    }
     return ok(req, { type: "password_reset", reset: true });
   }
 
@@ -282,45 +336,76 @@ export async function handlePublicAccountLinks(
 
   const userId = crypto.randomUUID();
   const passwordHash = await hashPassword(password);
-  await database(env).batch([
-    compileD1Mutation(
-      insert(schema.users, {
-        id: userId,
-        username,
-        email,
-        name,
-        password_hash: passwordHash,
-        system_role: "user",
-        created_at: unixepoch(),
-        updated_at: unixepoch(),
+  const claimedToken = claimedAccountActionToken(publicToken.id);
+
+  let results: readonly D1Result[];
+  try {
+    results = await database(env).batch([
+      compileClaimAccountActionTokenInBatch({
+        tokenId: publicToken.id,
+        tag: "auth.account_action_tokens.claim_register_from_invite",
       }),
-      { tag: "auth.users.register_from_invite" },
-    ),
-    compileD1Mutation(
-      insert(schema.team_members, {
-        team_id: publicToken.teamId,
-        user_id: userId,
-        role,
-        site_ids_json: serializeMemberSiteIds(role === "member" ? siteIds : []),
-        joined_at: unixepoch(),
-      }),
-      { tag: "auth.team_members.register_from_invite" },
-    ),
-    compileD1Mutation(
-      update(schema.account_action_tokens, (columns) => ({
-        set: {
-          used_at: coalesce(columns.used_at, unixepoch()),
-          used_by_user_id: coalesce(columns.used_by_user_id, param(userId)),
-        },
-        where: and(
-          eq(columns.id, param(publicToken.id)),
-          isNull(columns.used_at),
-          isNull(columns.revoked_at),
+      compileD1Mutation(
+        insertFromQuery(
+          schema.users,
+          [
+            "id",
+            "username",
+            "email",
+            "name",
+            "password_hash",
+            "system_role",
+            "created_at",
+            "updated_at",
+          ],
+          project(claimedToken, {
+            id: param(userId),
+            username: param(username),
+            email: param(email),
+            name: param(name),
+            password_hash: param(passwordHash),
+            system_role: param("user"),
+            created_at: unixepoch(),
+            updated_at: unixepoch(),
+          }),
         ),
-      })),
-      { tag: "auth.account_action_tokens.use_invite" },
-    ),
-  ]);
+        { tag: "auth.users.register_from_invite" },
+      ),
+      compileD1Mutation(
+        insertFromQuery(
+          schema.team_members,
+          ["team_id", "user_id", "role", "site_ids_json", "joined_at"],
+          project(claimedToken, {
+            team_id: param(publicToken.teamId),
+            user_id: param(userId),
+            role: param(role),
+            site_ids_json: param(
+              serializeMemberSiteIds(role === "member" ? siteIds : []),
+            ),
+            joined_at: unixepoch(),
+          }),
+        ),
+        { tag: "auth.team_members.register_from_invite" },
+      ),
+      compileFinalizeAccountActionTokenInBatch({
+        tokenId: publicToken.id,
+        usedByUserId: userId,
+        tag: "auth.account_action_tokens.register_from_invite",
+      }),
+    ]);
+  } catch (error) {
+    const conflictField = uniqueConstraintField(error);
+    if (conflictField === "email") {
+      return fail(req, "Account already exists; sign in to accept invite", 409);
+    }
+    if (conflictField === "username") {
+      return fail(req, "Username already exists", 409);
+    }
+    throw error;
+  }
+  if (!wasTokenConsumed(results[0]) || !wasTokenConsumed(results[3])) {
+    return fail(req, "Invalid or expired link", 409);
+  }
 
   const createdUser = await byId(env, userId);
   return ok(req, {
