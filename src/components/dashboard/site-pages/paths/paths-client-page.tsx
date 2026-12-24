@@ -44,6 +44,7 @@ import {
   SESSION_PATH_NODES,
   SESSION_PATH_STEPS,
   type SessionPathOptions,
+  sessionPathTarget,
 } from "@/lib/session-paths/report";
 
 import { PathAnchorPicker, pathNodeLabel } from "./path-anchor-picker";
@@ -163,29 +164,21 @@ export function PathsClientPage({
     (value: number) => numberFormat(locale, value),
     [locale],
   );
-  // The chosen node at the other side is the last step. Nobody leaves there.
-  const bounded = (direction === "forward" ? end : start) !== null;
-  const flows = useMemo(
-    () =>
-      report?.flows.filter(
-        ({ step, target }) => !bounded || target !== null || step === 1,
-      ),
-    [bounded, report],
-  );
+  const target = sessionPathTarget(options);
   const sessions = report?.sessions ?? 0;
   const diagram = useMemo(
     () =>
       createPathDiagram(
-        flows ?? [],
+        report?.flows ?? [],
         direction,
         {
           node: pathNodeLabel,
           other: labels.otherNodes,
-          end: bounded
-            ? labels.noOtherStep
-            : nodes === "events"
-              ? side.noEvent
-              : side.end,
+          end: nodes === "events" ? side.noEvent : side.end,
+          more: labels.moreSteps,
+          single: labels.noOtherStep,
+          target:
+            direction === "forward" ? labels.end.anchor : labels.start.anchor,
           step: (step) =>
             step === 1 && direction === "backward"
               ? labels.end.anchor
@@ -201,8 +194,11 @@ export function PathsClientPage({
             value: formatRatio(sessions ? value / sessions : 0, locale),
           },
         ],
+        target === null || !report
+          ? null
+          : { node: target, single: report.single },
       ),
-    [bounded, direction, flows, labels, locale, nodes, sessions, side, start],
+    [direction, labels, locale, nodes, report, sessions, side, start, target],
   );
 
   const scope = filterScopePreferenceFromDocument(filters);
@@ -361,6 +357,7 @@ export function PathsClientPage({
               locale={locale}
               messages={messages}
               direction={direction}
+              bounded={target !== null}
               load={load}
               requestKey={JSON.stringify(main.queryKey)}
               enabled={queryReady}

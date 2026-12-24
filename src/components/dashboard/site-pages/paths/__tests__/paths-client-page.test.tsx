@@ -15,7 +15,7 @@ import {
   fetchOverviewPageCardTab,
 } from "@/lib/dashboard/client/data/tabs";
 import { getMessages } from "@/lib/i18n/messages";
-import type { SessionPathReport } from "@/lib/session-paths/report";
+import { MORE_STEPS, type SessionPathReport } from "@/lib/session-paths/report";
 
 vi.mock("@/lib/dashboard/client/data/session-paths", () => ({
   fetchSessionPaths: vi.fn(),
@@ -212,6 +212,9 @@ describe("paths page", () => {
 
 describe("path diagram", () => {
   const names = {
+    more: "more",
+    single: "single",
+    target: "target",
     node: (node: string) => node,
     other: "others",
     end: "end",
@@ -254,6 +257,55 @@ describe("path diagram", () => {
     ]);
     expect(step(0)[0]!.color).toBe(step(1)[0]!.color);
     expect(step(0)[0]!.color).not.toBe(step(0)[1]!.color);
+  });
+
+  it("puts a chosen end only into the last column", () => {
+    const flows = [
+      { step: 1, source: "a", target: "b", sessions: 5 },
+      { step: 1, source: "a", target: null, sessions: 4 },
+      { step: 2, source: "b", target: MORE_STEPS, sessions: 2 },
+      { step: 2, source: "b", target: null, sessions: 3 },
+    ];
+    const target = { node: "goal", single: 1 };
+    const forward = createPathDiagram(
+      flows,
+      "forward",
+      names,
+      () => [],
+      target,
+    );
+    expect(forward.columnLabels).toEqual(["1", "2", "", "target"]);
+    const placed = (diagram: typeof forward) =>
+      diagram.nodes.map(({ label, column }) => [label, column]);
+    expect(placed(forward)).toEqual([
+      ["a", 0],
+      ["b", 1],
+      ["single", 0],
+      ["more", 2],
+      ["goal", 3],
+    ]);
+    const reached = forward.links.filter(({ target }) => target === "target");
+    expect(reached.reduce((sum, { value }) => sum + value, 0)).toBe(10);
+    // Without longer paths, there is no column for them.
+    expect(
+      createPathDiagram(flows.slice(0, 2), "forward", names, () => [], target)
+        .columnLabels,
+    ).toEqual(["1", "target"]);
+    const backward = createPathDiagram(
+      flows,
+      "backward",
+      names,
+      () => [],
+      target,
+    );
+    expect(backward.columnLabels).toEqual(["target", "", "2", "1"]);
+    expect(placed(backward).at(-1)).toEqual(["goal", 0]);
+    expect(
+      createPathDiagram([], "forward", names, () => [], {
+        node: "goal",
+        single: 0,
+      }).nodes,
+    ).toEqual([]);
   });
 
   it("is empty without paths", () => {

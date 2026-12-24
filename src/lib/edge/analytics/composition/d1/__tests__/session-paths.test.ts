@@ -14,6 +14,7 @@ import {
 } from "@/lib/filter-contract/index";
 import {
   mergePathIds,
+  MORE_STEPS,
   type SessionPathReport,
 } from "@/lib/session-paths/report";
 
@@ -216,6 +217,26 @@ describe("session paths", () => {
       });
       expect(paths(report)).toEqual({ "/ > /x > /y > /end": 1, "/ > /end": 1 });
     }
+    // The end is no step of its own, and stays if the path is too long.
+    const short = await read({ start: "page:/", end: "page:/end", steps: "3" });
+    expect(short.paths[0]).toEqual({
+      steps: ["page:/", "page:/end"],
+      more: false,
+      sessions: 1,
+    });
+    expect(short.paths[1]).toEqual({
+      steps: ["page:/", "page:/x", "page:/end"],
+      more: true,
+      sessions: 1,
+    });
+    expect(short.flows).toHaveLength(3);
+    expect(short.flows).toEqual(
+      expect.arrayContaining([
+        { step: 1, source: "page:/", target: null, sessions: 1 },
+        { step: 1, source: "page:/", target: "page:/x", sessions: 1 },
+        { step: 2, source: "page:/x", target: MORE_STEPS, sessions: 1 },
+      ]),
+    );
     const end = await read({ end: "page:/end" });
     expect(end).toMatchObject({ total: 4, started: 4, sessions: 3, single: 2 });
     expect(paths(end)).toEqual({ "/end": 2, "/ > /end": 1 });
@@ -409,10 +430,20 @@ describe("session paths", () => {
               (name, index) => name !== kept[index - 1],
             );
             if (!steps.length) continue;
-            const shown =
-              direction === "forward" ? steps.slice(0, 5) : steps.slice(-5);
-            const key =
-              shown.join(" > ") + (steps.length > shown.length ? " …" : "");
+            const cut = steps.length > 5;
+            const forward = direction === "forward";
+            const bounded = (forward ? end : start) !== null;
+            // The chosen step at the other side always stays.
+            const shown = !cut
+              ? steps
+              : forward
+                ? bounded
+                  ? [...steps.slice(0, 4), steps.at(-1)!]
+                  : steps.slice(0, 5)
+                : bounded
+                  ? [steps[0]!, ...steps.slice(-4)]
+                  : steps.slice(-5);
+            const key = shown.join(" > ") + (cut ? " …" : "");
             expected.set(key, (expected.get(key) ?? 0) + 1);
           }
           const anchor = (name: string) =>
@@ -426,17 +457,23 @@ describe("session paths", () => {
           if (start && end) expect(report.started).toBe(started);
           expect(paths(report)).toEqual(Object.fromEntries(expected));
           // Everything that reaches a step leaves it, or ends there.
-          for (const step of [2, 3, 4]) {
-            const sum = (rows: SessionPathReport["flows"]) =>
-              rows.reduce((total, row) => total + row.sessions, 0);
+          const count = (rows: SessionPathReport["flows"]) =>
+            rows.reduce((total, row) => total + row.sessions, 0);
+          const goesOn = ({ target }: { target: string | null }) =>
+            target !== null && target !== MORE_STEPS;
+          for (const step of [2, 3, 4])
             expect(
-              sum(
+              count(
                 report.flows.filter(
-                  (row) => row.step === step - 1 && row.target !== null,
+                  (row) => row.step === step - 1 && goesOn(row),
                 ),
               ),
-            ).toBe(sum(report.flows.filter((row) => row.step === step)));
-          }
+            ).toBe(count(report.flows.filter((row) => row.step === step)));
+          // All paths reach the chosen step at the other side.
+          if ((direction === "forward" ? end : start) !== null)
+            expect(
+              report.single + count(report.flows.filter((row) => !goesOn(row))),
+            ).toBe(report.sessions);
         }
   });
 

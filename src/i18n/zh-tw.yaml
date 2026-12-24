@@ -1710,6 +1710,7 @@ sessionPaths:
   direct: "直接到達"
   directDetail: "{count} 次工作階段中間沒有其他步驟"
   singleDetail: "{count} 次工作階段沒有其他步驟"
+  moreSteps: "更多步驟"
   noOtherStep: "無其他步驟"
   empty: "所選時間內沒有符合起點和終點的工作階段。"
   nodes:

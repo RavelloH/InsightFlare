@@ -5,6 +5,7 @@ import type {
 
 import { compositionColors } from "@/components/dashboard/site-pages/revenue/revenue-trend";
 import {
+  MORE_STEPS,
   OTHER_NODE,
   type SessionPathDirection,
   type SessionPathFlow,
@@ -16,15 +17,21 @@ export interface PathDiagramLabels {
   readonly other: string;
   /** There is no other step. */
   readonly end: string;
+  /** Steps that do not fit before the target. */
+  readonly more: string;
+  /** Paths that only consist of the target. */
+  readonly single: string;
   /** The heading of a step, counted in the direction. */
   readonly step: (step: number) => string;
+  readonly target: string;
 }
 
 const muted = (percent: number) =>
   `color-mix(in oklab, var(--muted-foreground) ${percent}%, transparent)`;
 
 /**
- * One column for each step. Paths that lead to an end have it on the right.
+ * One column for each step, and a last one for the target if there is one:
+ * all paths reach it, after however many steps.
  * The most common pages and events have the same colour in every column.
  */
 export function createPathDiagram(
@@ -32,16 +39,42 @@ export function createPathDiagram(
   direction: SessionPathDirection,
   labels: PathDiagramLabels,
   describe: (sessions: number) => SankeyChartLink["details"],
+  target: {
+    readonly node: string;
+    /** Sessions with no other step. */
+    readonly single: number;
+  } | null = null,
 ): {
   readonly nodes: readonly SankeyChartNode[];
   readonly links: readonly SankeyChartLink[];
   readonly columnLabels: readonly string[];
 } {
-  const last = Math.max(0, ...flows.map(({ step }) => step + 1));
+  const inner = Math.max(
+    target?.single ? 1 : 0,
+    ...flows.map(({ step }) => (target ? step : step + 1)),
+  );
+  const hidden = flows
+    .filter((flow) => target && flow.target === MORE_STEPS)
+    .reduce((sum, { sessions }) => sum + sessions, 0);
+  const moreStep = inner + 1;
+  const targetStep = inner + (hidden ? 2 : 1);
+  const last = target && inner ? targetStep : inner;
   const columnOf = (step: number) =>
     direction === "forward" ? step - 1 : last - step;
   const id = (step: number, node: string | null) =>
     node === null ? `${step}:end` : `${step}:node:${node}`;
+
+  const MORE = "more";
+  const TARGET = "target";
+  const SINGLE = "single";
+  const idAfter = (step: number, node: string | null) =>
+    !target
+      ? id(step + 1, node)
+      : node === null
+        ? TARGET
+        : node === MORE_STEPS
+          ? MORE
+          : id(step + 1, node);
 
   const nodes = new Map<
     string,
@@ -53,10 +86,11 @@ export function createPathDiagram(
     if (known) known.sessions += sessions;
     else nodes.set(key, { step, node, sessions });
   };
-  for (const { step, source, target, sessions } of flows) {
-    // Later sources are the targets of the step before them.
+  for (const { step, source, target: next, sessions } of flows) {
+    // Later sources are what comes next in the step before them.
     if (step === 1) add(step, source, sessions);
-    add(step + 1, target, sessions);
+    if (!target || (next !== null && next !== MORE_STEPS))
+      add(step + 1, next, sessions);
   }
   const sums = new Map<string, number>();
   for (const { node, sessions } of nodes.values())
@@ -67,41 +101,67 @@ export function createPathDiagram(
 
   const rank = (node: string | null) =>
     node === null ? 2 : node === OTHER_NODE ? 1 : 0;
+  const extra = (key: string, step: number, label: string, color: string) => ({
+    id: key,
+    column: columnOf(step),
+    label,
+    color,
+  });
+  const link = (near: string, far: string, sessions: number) => ({
+    ...(direction === "forward"
+      ? { source: near, target: far }
+      : { source: far, target: near }),
+    value: sessions,
+    details: describe(sessions),
+  });
+  const shown = [...nodes]
+    .sort(
+      ([, a], [, b]) =>
+        a.step - b.step ||
+        rank(a.node) - rank(b.node) ||
+        b.sessions - a.sessions,
+    )
+    .map(([key, { step, node }]) => ({
+      id: key,
+      column: columnOf(step),
+      label:
+        node === null
+          ? labels.end
+          : node === OTHER_NODE
+            ? labels.other
+            : labels.node(node),
+      color:
+        node === null
+          ? muted(30)
+          : (colors.get(node) ?? muted(node === OTHER_NODE ? 55 : 85)),
+    }));
   return {
-    nodes: [...nodes]
-      .sort(
-        ([, a], [, b]) =>
-          a.step - b.step ||
-          rank(a.node) - rank(b.node) ||
-          b.sessions - a.sessions,
-      )
-      .map(([key, { step, node }]) => ({
-        id: key,
-        column: columnOf(step),
-        label:
-          node === null
-            ? labels.end
-            : node === OTHER_NODE
-              ? labels.other
-              : labels.node(node),
-        color:
-          node === null
-            ? muted(30)
-            : (colors.get(node) ?? muted(node === OTHER_NODE ? 55 : 85)),
-      })),
-    links: flows.map(({ step, source, target, sessions }) => {
-      const near = id(step, source);
-      const far = id(step + 1, target);
-      return {
-        ...(direction === "forward"
-          ? { source: near, target: far }
-          : { source: far, target: near }),
-        value: sessions,
-        details: describe(sessions),
-      };
+    nodes: [
+      ...shown,
+      ...(target?.single ? [extra(SINGLE, 1, labels.single, muted(30))] : []),
+      ...(hidden ? [extra(MORE, moreStep, labels.more, muted(55))] : []),
+      ...(target && last
+        ? [
+            extra(
+              TARGET,
+              targetStep,
+              labels.node(target.node),
+              "var(--color-foreground)",
+            ),
+          ]
+        : []),
+    ],
+    links: [
+      ...flows.map(({ step, source, target: next, sessions }) =>
+        link(id(step, source), idAfter(step, next), sessions),
+      ),
+      ...(target?.single ? [link(SINGLE, TARGET, target.single)] : []),
+      ...(hidden ? [link(MORE, TARGET, hidden)] : []),
+    ],
+    columnLabels: Array.from({ length: last }, (_, column) => {
+      const step = direction === "forward" ? column + 1 : last - column;
+      if (!target || step <= inner) return labels.step(step);
+      return step === targetStep ? labels.target : "";
     }),
-    columnLabels: Array.from({ length: last }, (_, column) =>
-      labels.step(direction === "forward" ? column + 1 : last - column),
-    ),
   };
 }

@@ -37,6 +37,7 @@ export const PathTable = memo(function PathTable({
   locale,
   messages,
   direction,
+  bounded,
   load,
   requestKey,
   enabled,
@@ -44,6 +45,8 @@ export const PathTable = memo(function PathTable({
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly direction: SessionPathDirection;
+  /** The step at the other side is chosen, so it is always there. */
+  readonly bounded: boolean;
   /** The page may already have the report. */
   readonly load: () => Promise<SessionPathReport>;
   /** Changes with everything that the report depends on. */
@@ -75,14 +78,16 @@ export const PathTable = memo(function PathTable({
     ],
     [labels, locale, messages],
   );
-  /** With a mark where the session goes on. */
+  /** With a mark where steps are left out. */
   const stepsOf = useCallback(
     ({ steps, more }: SessionPath) => {
       const names = steps.map(pathNodeLabel);
       if (!more) return names;
-      return direction === "forward" ? [...names, "…"] : ["…", ...names];
+      const at = bounded ? 1 : 0;
+      names.splice(direction === "forward" ? names.length - at : at, 0, "…");
+      return names;
     },
-    [direction],
+    [bounded, direction],
   );
   /** The whole path as text, for the search and exports. */
   const describe = useCallback(

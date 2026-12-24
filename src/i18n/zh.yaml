@@ -1707,6 +1707,7 @@ sessionPaths:
   direct: "直接到达"
   directDetail: "{count} 次会话中间没有其他步骤"
   singleDetail: "{count} 次会话没有其他步骤"
+  moreSteps: "更多步骤"
   noOtherStep: "无其他步骤"
   empty: "所选时间内没有符合起点和终点的会话。"
   nodes:

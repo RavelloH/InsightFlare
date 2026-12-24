@@ -49,13 +49,29 @@ export interface SessionPathOptions {
 /** Added up from the pages and events that a step does not name. */
 export const OTHER_NODE = "";
 
+/** Steps that do not fit between the shown ones and the last one. */
+export const MORE_STEPS = "more";
+
+/**
+ * The page or event that every path reaches at the side where steps do not
+ * count from; null if none is chosen. It is always the last step, however long
+ * the path is, so flows leave it out.
+ */
+export const sessionPathTarget = ({
+  direction,
+  start,
+  end,
+}: Pick<SessionPathOptions, "direction" | "start" | "end">) =>
+  direction === "forward" ? end : start;
+
 /** Sessions that went from one step to the next one. */
 export interface SessionPathFlow {
   /** Counted from 1, in the direction of the report. */
   readonly step: number;
   /** As in `SessionPathOptions.start`, or `OTHER_NODE`. */
   readonly source: string;
-  /** The next step in this direction; null if there is none. */
+  /** The next step in this direction, or `MORE_STEPS` before the target of the
+   * report. Null if the target or nothing comes next. */
   readonly target: string | null;
   readonly sessions: number;
 }
@@ -63,7 +79,8 @@ export interface SessionPathFlow {
 export interface SessionPath {
   /** In the order in which they happened. */
   readonly steps: readonly string[];
-  /** The path has more steps than it shows. */
+  /** The path has more steps than it shows. They come before the target, or
+   * after the last step if there is none. */
   readonly more: boolean;
   readonly sessions: number;
 }
@@ -81,7 +98,8 @@ export interface SessionPathReport {
   readonly single: number;
   /** Sessions with two steps, so nothing between the start and the end. */
   readonly direct: number;
-  /** From all paths, not only the listed ones. */
+  /** From all paths, not only the listed ones. Paths that only consist of the
+   * target have none. */
   readonly flows: readonly SessionPathFlow[];
   /** Most sessions first. */
   readonly paths: readonly SessionPath[];

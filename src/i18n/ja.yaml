@@ -1710,6 +1710,7 @@ sessionPaths:
   direct: "直接到達"
   directDetail: "{count} セッションは途中にステップがありません"
   singleDetail: "{count} セッションにはほかのステップがありません"
+  moreSteps: "その他のステップ"
   noOtherStep: "ほかのステップなし"
   empty: "選択した期間に、この始点と終点に一致するセッションはありません。"
   nodes:

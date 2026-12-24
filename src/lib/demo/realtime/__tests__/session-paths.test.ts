@@ -70,10 +70,16 @@ describe("demo session paths", () => {
     expect(report.sessions).toBeLessThan(report.started);
     expect(report.started).toBe(read({ start }).sessions);
     expect(report.single).toBe(0);
-    for (const { steps, more } of report.paths) {
+    for (const { steps } of report.paths) {
       expect(steps[0]).toBe(start);
-      if (!more) expect(steps.indexOf(end)).toBe(steps.length - 1);
+      expect(steps.indexOf(end)).toBe(steps.length - 1);
     }
+    // The end is only what all paths reach.
+    expect(
+      report.flows.some(
+        ({ source, target }) => source === end || target === end,
+      ),
+    ).toBe(false);
     expect(read({ start, end, direction: "backward" }).sessions).toBe(
       report.sessions,
     );

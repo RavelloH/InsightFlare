@@ -1720,6 +1720,7 @@ sessionPaths:
   direct: "Direct"
   directDetail: "{count} sessions have no step in between"
   singleDetail: "{count} sessions have no other step"
+  moreSteps: "More steps"
   noOtherStep: "No other step"
   empty: "No session matches this start and end in the selected period."
   nodes:

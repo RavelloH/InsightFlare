@@ -5,6 +5,7 @@ import { demoSiteEvents } from "@/lib/demo/realtime/revenue";
 import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
 import {
   mergePathIds,
+  MORE_STEPS,
   normalizeSessionPathAnchor,
   OTHER_NODE,
   PASSIVE_EVENT_KEYS,
@@ -13,6 +14,7 @@ import {
   type SessionPath,
   type SessionPathFlow,
   type SessionPathReport,
+  sessionPathTarget,
 } from "@/lib/session-paths/report";
 
 const PASSIVE = new Set(PASSIVE_EVENT_KEYS.map((key) => `event:${key}`));
@@ -32,7 +34,16 @@ function ranked(rows: Iterable<readonly [string, number]>) {
 }
 
 /** `paths` have their steps in the direction of the report. */
-function flowsOf(paths: readonly SessionPath[], length: number) {
+function flowsOf(
+  all: readonly SessionPath[],
+  length: number,
+  target: string | null,
+) {
+  // The target is always the last step.
+  const paths =
+    target === null
+      ? all
+      : all.map((path) => ({ ...path, steps: path.steps.slice(0, -1) }));
   const named = Array.from(
     { length },
     (_, index) =>
@@ -52,7 +63,7 @@ function flowsOf(paths: readonly SessionPath[], length: number) {
     return named[index]!.has(node) ? node : OTHER_NODE;
   };
   return ranked(
-    paths.flatMap(({ steps, sessions }) =>
+    paths.flatMap(({ steps, more, sessions }) =>
       steps
         .slice(0, length - 1)
         .map(
@@ -61,7 +72,9 @@ function flowsOf(paths: readonly SessionPath[], length: number) {
               JSON.stringify([
                 index + 1,
                 nodeAt(steps, index),
-                nodeAt(steps, index + 1),
+                target !== null && more && index === length - 2
+                  ? MORE_STEPS
+                  : nodeAt(steps, index + 1),
               ]),
               sessions,
             ] as const,
@@ -93,6 +106,11 @@ export function generateDemoSessionPaths(
   const backward = options.direction === "backward";
   const start = normalizeSessionPathAnchor(options.start, mergeIds);
   const end = normalizeSessionPathAnchor(options.end, mergeIds);
+  const target = sessionPathTarget({
+    direction: options.direction,
+    start,
+    end,
+  });
 
   const sessions = new Map<string, Observation[]>();
   const add = (sessionId: string, observation: Observation) => {
@@ -151,7 +169,11 @@ export function generateDemoSessionPaths(
     if (backward) steps.reverse();
     lengths.push(steps.length);
     keys.push([
-      JSON.stringify([steps.slice(0, length), steps.length > length]),
+      JSON.stringify(
+        target !== null && steps.length > length
+          ? [[...steps.slice(0, length - 1), target], true]
+          : [steps.slice(0, length), steps.length > length],
+      ),
       1,
     ]);
   }
@@ -170,7 +192,7 @@ export function generateDemoSessionPaths(
       : null,
     single: lengths.filter((value) => value === 1).length,
     direct: lengths.filter((value) => value === 2).length,
-    flows: flowsOf(paths, length),
+    flows: flowsOf(paths, length, target),
     paths: paths
       .slice(0, limit)
       .map((path) =>
