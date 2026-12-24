@@ -1,0 +1,258 @@
+import { eventKeySql } from "@/lib/edge/analytics/contract/event-identity";
+import type { Env } from "@/lib/edge/types";
+import {
+  MORE_STEPS,
+  normalizeSessionPathAnchor,
+  OTHER_NODE,
+  PASSIVE_EVENT_KEYS,
+  SESSION_PATH_NODE_LIMIT,
+  type SessionPathOptions,
+  type SessionPathReport,
+  sessionPathTarget,
+} from "@/lib/session-paths/report";
+
+import type { FilterDocument, QueryWindow } from "./core";
+import { queryD1All } from "./core";
+import { baseGoalDataset } from "./goal-timeseries";
+
+/** `mergePathIds` in SQL. Most addresses have no such segment, and the first
+ * condition is quick to check. */
+const mergedPathSql = (path: string) => `CASE
+    WHEN ${path} GLOB '*/[0-9]*' OR ${path} GLOB '*-*-*-*-*' THEN (
+      SELECT group_concat(CASE
+        WHEN part.value != '' AND part.value NOT GLOB '*[^0-9]*' THEN ':id'
+        WHEN length(part.value) = 36
+          AND substr(part.value, 9, 1) || substr(part.value, 14, 1)
+            || substr(part.value, 19, 1) || substr(part.value, 24, 1) = '----'
+          AND length(replace(part.value, '-', '')) = 32
+          AND replace(part.value, '-', '') NOT GLOB '*[^0-9a-fA-F]*' THEN ':id'
+        ELSE part.value END, '/')
+      FROM json_each('[' || replace(json_quote(${path}), '/', '","') || ']') part)
+    ELSE ${path} END`;
+
+type Row = Record<string, string | number | null>;
+
+/**
+ * The paths of the sessions that the filter selects.
+ *
+ * Window functions number the steps of each session, so the work grows with
+ * the pages and events, not with their pairs. Equal paths are then added up
+ * before anything else is counted.
+ */
+export async function querySessionPathsFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  options: SessionPathOptions & { readonly limit: number },
+): Promise<SessionPathReport> {
+  const dataset = baseGoalDataset(siteId, window, filters);
+  const { nodes, steps: length, mergeIds } = options;
+  const backward = options.direction === "backward";
+  const start = normalizeSessionPathAnchor(options.start, mergeIds);
+  const end = normalizeSessionPathAnchor(options.end, mergeIds);
+  const anchored = (kind: string) =>
+    [start, end].some((anchor) => anchor?.startsWith(kind));
+  const target = sessionPathTarget({
+    direction: options.direction,
+    start,
+    end,
+  });
+  // A page can start or end a path of events, and the other way round. It is
+  // no other step then.
+  const showsPages = nodes !== "events";
+  const showsEvents = nodes !== "pages";
+  const hasSession = "TRIM(COALESCE(o.session_id, '')) != ''";
+  const passive = PASSIVE_EVENT_KEYS.map((key) => `'event:${key}'`).join(", ");
+  const observations = [
+    ...(showsPages || anchored("page:")
+      ? [
+          `SELECT o.session_id, o.started_at AS at, 0 AS kind, 0 AS sequence, o.visit_id AS id,
+    'page:' || ${mergeIds ? mergedPathSql("o.pathname") : "o.pathname"} AS node,
+    ${Number(showsPages)} AS shown
+  FROM ${dataset.visitRelation} o WHERE ${hasSession}`,
+        ]
+      : []),
+    ...(showsEvents || anchored("event:")
+      ? [
+          `SELECT session_id, at, kind, sequence, id, node,
+    ${showsEvents ? `node NOT IN (${passive})` : "0"} AS shown
+  FROM (
+    SELECT o.session_id, o.occurred_at AS at, 1 AS kind, COALESCE(o.sequence, 0) AS sequence,
+      o.event_id AS id, 'event:' || ${eventKeySql("o")} AS node
+    FROM ${dataset.eventRelation} o WHERE ${hasSession}
+  )`,
+        ]
+      : []),
+  ].join("\n  UNION ALL\n  ");
+  const indexes = Array.from({ length }, (_, index) => index + 1);
+  const columns = indexes.map((step) => `step${step}`).join(", ");
+  const noColumns = indexes.map(() => "NULL").join(", ");
+
+  const rows = await queryD1All<Row>(
+    env,
+    `WITH ${dataset.ctes.trim()},
+path_observations AS (
+  ${observations}
+),
+path_numbered AS (
+  SELECT session_id, node, shown, node = ? AS is_start, node = ? AS is_end,
+    row_number() OVER (PARTITION BY session_id ORDER BY at, kind, sequence, id) AS position
+  FROM path_observations
+),
+path_started AS ${start && end ? "MATERIALIZED " : ""}(
+  SELECT *, lag(node) OVER (PARTITION BY session_id ORDER BY position) AS previous, ${
+    start === null
+      ? "0"
+      : "min(CASE WHEN is_start = 1 THEN position END) OVER (PARTITION BY session_id)"
+  } AS start_at
+  FROM path_numbered WHERE shown = 1 OR is_start = 1 OR is_end = 1
+),
+path_bounded AS (
+  SELECT *, ${
+    end === null
+      ? `${Number.MAX_SAFE_INTEGER}`
+      : // To see the same page again is not to come back to it.
+        `min(CASE WHEN is_end = 1 AND previous IS NOT node AND position > start_at
+      THEN position END) OVER (PARTITION BY session_id)`
+  } AS end_at
+  FROM path_started
+),
+path_distinct AS (
+  SELECT session_id, node, position,
+    lag(node) OVER (PARTITION BY session_id ORDER BY position) AS previous
+  FROM path_bounded
+  WHERE (shown = 1 OR position = start_at OR position = end_at)
+    AND position >= start_at AND position <= end_at
+),
+path_steps AS (
+  SELECT session_id, node, row_number() OVER (
+    PARTITION BY session_id ORDER BY position ${backward ? "DESC" : "ASC"}
+  ) AS step
+  FROM path_distinct WHERE previous IS NOT node
+),
+path_sessions AS MATERIALIZED (
+  SELECT session_id, count(*) AS length,
+    ${indexes
+      .map((step) => {
+        const node = `max(CASE WHEN step = ${step} THEN node END)`;
+        // The last place belongs to the target, even if the path is too long.
+        return target !== null && step === length
+          ? `CASE WHEN count(*) > ${length} THEN ? ELSE ${node} END AS step${step}`
+          : `${node} AS step${step}`;
+      })
+      .join(",\n    ")}
+  FROM path_steps GROUP BY session_id
+),
+path_groups AS MATERIALIZED (
+  SELECT row_number() OVER (ORDER BY count(*) DESC, ${columns}, length > ${length}) AS id,
+    ${columns}, length > ${length} AS more, count(*) AS sessions, sum(length) AS steps
+  FROM path_sessions GROUP BY ${columns}, length > ${length}
+),
+path_nodes AS (
+  SELECT g.id, g.sessions, g.more, n.value AS step,
+    CASE n.value ${indexes
+      .map((step) => {
+        if (target === null) return `WHEN ${step} THEN g.step${step}`;
+        // The step before nothing is the target.
+        return step < length
+          ? `WHEN ${step} THEN CASE WHEN g.step${step + 1} IS NOT NULL THEN g.step${step} END`
+          : "";
+      })
+      .join(" ")} END AS node
+  FROM path_groups g CROSS JOIN json_each('${JSON.stringify(indexes)}') n
+),
+path_weighed AS (
+  SELECT *, sum(sessions) OVER (PARTITION BY step, node) AS weight
+  FROM path_nodes WHERE node IS NOT NULL
+),
+path_ranked AS (
+  SELECT *, dense_rank() OVER (PARTITION BY step ORDER BY weight DESC, node) AS place
+  FROM path_weighed
+),
+path_named AS (
+  SELECT id, step, sessions, more,
+    CASE WHEN place <= ${SESSION_PATH_NODE_LIMIT} THEN node ELSE '${OTHER_NODE}' END AS node
+  FROM path_ranked
+),
+path_flows AS (
+  SELECT step, node, sessions, ${
+    target === null
+      ? ""
+      : `CASE WHEN more AND step = ${length - 1} THEN '${MORE_STEPS}' ELSE `
+  }lead(node) OVER (PARTITION BY id ORDER BY step)${target === null ? "" : " END"} AS target
+  FROM path_named
+)
+SELECT 'total' AS section, count(*) AS sessions, 0 AS steps, 0 AS more, 0 AS paths,
+  ${indexes.map((step) => `NULL AS step${step}`).join(", ")}
+FROM (
+  SELECT o.session_id FROM ${dataset.visitRelation} o WHERE ${hasSession}
+  UNION SELECT session_id FROM path_sessions
+)
+${
+  start && end
+    ? `UNION ALL
+SELECT 'started', count(DISTINCT session_id), 0, 0, 0, ${noColumns}
+FROM path_started WHERE start_at IS NOT NULL
+`
+    : ""
+}UNION ALL
+SELECT 'path', sessions, steps, more, 1, ${columns}
+FROM path_groups WHERE id <= ${options.limit}
+UNION ALL
+SELECT 'other', sum(sessions), sum(steps), 0, count(*), ${noColumns}
+FROM path_groups WHERE id > ${options.limit}
+UNION ALL
+SELECT 'single', sum(sessions), 0, 0, 0, ${noColumns}
+FROM path_groups WHERE step2 IS NULL
+UNION ALL
+SELECT 'direct', sum(sessions), 0, 0, 0, ${noColumns}
+FROM path_groups WHERE step2 IS NOT NULL AND step3 IS NULL
+UNION ALL
+SELECT 'flow', sum(sessions), step, 0, 0, node, target${", NULL".repeat(length - 2)}
+FROM path_flows WHERE step < ${length} GROUP BY step, node, target`,
+    [
+      ...dataset.bindings.map(({ value }) => value),
+      start,
+      end,
+      ...(target === null ? [] : [target]),
+    ],
+  );
+  const section = (name: string) => rows.filter((row) => row.section === name);
+  const sum = (name: string, key = "sessions") =>
+    section(name).reduce((total, row) => total + Number(row[key]), 0);
+  const sessions = sum("path") + sum("other");
+  const otherPaths = sum("other", "paths");
+  return {
+    total: sum("total"),
+    started: start === null ? sum("total") : end ? sum("started") : sessions,
+    sessions,
+    averageSteps: sessions
+      ? (sum("path", "steps") + sum("other", "steps")) / sessions
+      : null,
+    single: sum("single"),
+    direct: sum("direct"),
+    flows: section("flow")
+      .map((row) => ({
+        step: Number(row.steps),
+        source: String(row.step1),
+        target: row.step2 === null ? null : String(row.step2),
+        sessions: Number(row.sessions),
+      }))
+      .sort((a, b) => a.step - b.step || b.sessions - a.sessions),
+    paths: section("path")
+      .map((row) => {
+        const steps = indexes.flatMap((step) => {
+          const node = row[`step${step}`];
+          return typeof node === "string" ? [node] : [];
+        });
+        return {
+          steps: backward ? steps.reverse() : steps,
+          more: Boolean(row.more),
+          sessions: Number(row.sessions),
+        };
+      })
+      .sort((a, b) => b.sessions - a.sessions),
+    other: otherPaths ? { paths: otherPaths, sessions: sum("other") } : null,
+  };
+}

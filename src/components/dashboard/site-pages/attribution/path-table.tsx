@@ -34,6 +34,7 @@ import {
 
 const DIMENSIONS: Dimensions = [
   "channel",
+  "referrer_site",
   "referrer",
   "platform",
   "landing",

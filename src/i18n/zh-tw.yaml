@@ -1,4 +1,12 @@
 appName: InsightFlare
+uiPrimitives:
+  sidebarTitle: 側邊欄
+  sidebarMobileDescription: 顯示行動端側邊欄。
+  toggleSidebar: 切換側邊欄
+  close: 關閉
+  loading: 載入中
+  breadcrumb: 麵包屑導航
+  more: 更多
 uiGallery:
   searchLabel: 搜尋 UI 元件
   searchPlaceholder: 搜尋元件
@@ -36,6 +44,7 @@ navigation:
   pages: 頁面
   referrers: 來源
   sessions: 工作階段
+  paths: 路徑
   events: 事件
   funnels: 漏斗
   goals: 目標
@@ -1272,7 +1281,7 @@ overview:
   sourceLinkColumn: 來源連結
   channelTab: 管道
   channelColumn: 管道
-  direct: 直接造訪
+  direct: 無引薦來源
   channelLabels:
     direct: 直接造訪
     organic_search: 自然搜尋
@@ -1322,9 +1331,9 @@ referrers:
   radarLoyalty: 回訪率
   radarFrequency: 造訪頻次
   radarTraffic: 流量佔比
-  directSourceNote: 這部分流量沒有外部來源站點，屬於直接造訪。
+  directSourceNote: 這部分造訪沒有引薦來源，可能是直接造訪，也可能來自未傳遞來源的應用程式或連結。
   breakdownTitle: 來源明細
-  directViews: 直接造訪量
+  directViews: 無引薦來源的瀏覽量
   uniqueDomains: 來源網域數
   uniqueLinks: 來源連結數
   topSource: 主要外部來源
@@ -1612,6 +1621,16 @@ attribution:
   compareTitle: "模型比較"
   compareDescription: "同一批轉換在不同模型下的分配結果。首次與末次觸點的差異，可以協助了解管道多出現在轉換前的哪個階段。"
   compareBy: "比較指標"
+  selectionTitle: "歸因於{dimension} {value} 的轉換"
+  selectionHint: "點擊表格中的一列，查看歸因於它的轉換在其他表格中的分布。全域篩選不會改變。"
+  selectionNote: "其他表格的數字和占比只計這些轉換。指標卡、趨勢圖和轉換路徑仍為全部轉換。"
+  clearSelection: "取消選擇"
+  restValues: "其餘"
+  notListed: "該項在此轉換中排名較後，已計入「其餘」。"
+  conversionsTitle: "轉換比較"
+  conversionsDescription: "在相同的歸因模型和回溯期間下，並排比較不同轉換的來源，最多 4 個。購買按訂單計，其他轉換按「{counting}」計。"
+  addConversion: "新增轉換"
+  removeConversion: "移除 {name}"
   conversions: "轉換數"
   share: "占比"
   converted: "轉換訪客"
@@ -1627,6 +1646,7 @@ attribution:
   coverage: "歸因涵蓋率"
   coverageDetail: "{count} 個轉換無法歸因"
   filterNotice: "篩選條件選取的是轉換，先前的工作階段無論是否符合條件都會參與歸因。"
+  rateNotice: "轉換率的分母是符合篩選條件的訪客。例如要看瀏覽過某頁的訪客有多少轉換，請依該頁篩選，並將篩選範圍設為「訪客」。"
   refundNotice: "退款計入原訂單的來源，並包含所選時間之後發生的退款，因此淨收入可能與收入頁不同。"
   unconvertedNotice: "另有 {orders} 個訂單沒有可用匯率，未計入。"
   noPurchases: "此時間範圍內沒有購買。也可以選擇目標、頁面或事件作為轉換。"
@@ -1656,6 +1676,8 @@ attribution:
     fourth: "倒數第 4 次"
     earlier: "更早的工作階段"
   dimensions:
+    referrer_site: "來源網站"
+    referrer: "來源網域"
     landing: "入口頁面"
     platform: "廣告平台"
     source: "UTM 來源"
@@ -1672,6 +1694,69 @@ attribution:
     baidu: "百度推廣"
     yandex: "Yandex Direct"
     none: "非廣告點擊"
+sessionPaths:
+  title: "路徑"
+  subtitle: "查看訪客在一次工作階段中先後造訪的頁面和觸發的事件。"
+  loadFailed: "無法載入路徑資料。"
+  nodesLabel: "路徑內容"
+  direction: "方向"
+  steps: "步數"
+  stepCount: "{count} 步"
+  ids: "網址中的編號"
+  mergeIds: "合併網址編號"
+  keepIds: "保留原始網址"
+  searchAnchor: "搜尋頁面和事件"
+  sessionShare: "占全部工作階段"
+  sessionShareDetail: "共 {total} 次工作階段"
+  averageSteps: "平均步數"
+  averageStepsDetail: "連續重複的步驟只計一次"
+  single: "僅此一步"
+  diagram: "路徑圖"
+  diagramDescription: "線條越寬，工作階段越多。每步列出最常見的 8 項，連續重複的步驟只計一次。"
+  passiveEvents: "不含停留時間、元素曝光、媒體進度和網路變化等自動記錄的事件。"
+  firstVisit: "起點和終點按首次經過計算，終點須在起點之後。"
+  otherNodes: "其餘項目"
+  shareOfSessions: "占工作階段"
+  commonPaths: "常見路徑"
+  path: "路徑"
+  share: "占比"
+  otherPaths: "其他 {count} 條路徑"
+  filterNotice: "篩選條件選取的是工作階段，路徑會顯示這些工作階段的全部步驟。"
+  eventFilterNotice: "目前篩選範圍為事件，路徑只包含符合條件的頁面和事件。"
+  sessionsAll: "所選時間內的工作階段"
+  sessionsStart: "經過起點的工作階段"
+  sessionsEnd: "到達終點的工作階段"
+  sessionsBoth: "經過起點後到達終點的工作階段"
+  reached: "到達率"
+  reachedDetail: "共 {total} 次工作階段經過起點"
+  direct: "直接到達"
+  directDetail: "{count} 次工作階段中間沒有其他步驟"
+  singleDetail: "{count} 次工作階段沒有其他步驟"
+  moreSteps: "更多步驟"
+  noOtherStep: "無其他步驟"
+  empty: "所選時間內沒有符合起點和終點的工作階段。"
+  nodes:
+    pages: "頁面"
+    events: "事件"
+    both: "頁面和事件"
+  forward:
+    shareOfStep: "占前一步的工作階段"
+    title: "從起點往後"
+    end: "離開"
+    noEvent: "無後續事件"
+    step: "第 {step} 步"
+  backward:
+    shareOfStep: "占後一步的工作階段"
+    title: "從終點往前"
+    end: "進入"
+    noEvent: "無更早事件"
+    step: "往前第 {step} 步"
+  start:
+    anchor: "起點"
+    session: "工作階段開始"
+  end:
+    anchor: "終點"
+    session: "工作階段結束"
 revenue:
   title: "收入"
   subtitle: "統計伺服器回報的已確認購買與退款。為分析口徑，並非會計帳目。"
@@ -3130,7 +3215,7 @@ notificationEmail:
     sessions: 工作階段數
     visits: 次造訪
     viewsUnit: 次瀏覽
-    direct: 直接造訪
+    direct: 無引薦來源
     metric: 指標
     window: 時間視窗
     currentValue: 目前值
@@ -4758,7 +4843,7 @@ customDashboards:
     today: "今日"
   templateDescriptions:
     blank: "從零開始新增卡片"
-    traffic-overview: "核心指標、訪客趨勢、熱門頁面、來源、國家、裝置、管道與入口頁"
+    traffic-overview: "核心指標、訪客趨勢、熱門頁面、來源、國家、管道、裝置與瀏覽器"
     content: "熱門頁面及其變化、入口與離開頁面，以及人們閱讀了多久"
     acquisition: "來源的變化與品質、推廣活動、管道構成和到達頁"
     audience: "各裝置的瀏覽器、系統、語言與地區，以及造訪頻率和工作階段深度"
@@ -5598,10 +5683,6 @@ customDashboards:
       about:
         gapFill: "為沒有資料的小時、天或其他時段補上一列。請直接用在帶有時間欄位的查詢之後。計數與總和在這些時段為 0，平均值保持空白；其餘選項均為估算。"
         union: "將兩份資料上下串接，左側在前。兩側的時段、欄位和單位必須一致。同一查詢的兩個分支可以直接串接；不同的查詢需要為每一側命名。重疊的資料列保留兩次，不能作為母體總計。"
-        fillTimeGaps: "僅統計已儲存的造訪紀錄。請選擇已結束的完整當地小時，最多 100 個；按日彙總還需包含完整當地日。此計算不支援篩選或比較。"
-        compareStoredPeriods: "比較已儲存造訪與等長的前期，不等同於前一自然日。前期為零時不計算相對變化與指數。不疊加篩選或其他比較。"
-        runningHourlyMean: "從所選期間開始，將已儲存造訪的累計數除以實際完成的小時數。確認無紀錄的小時也計入分母；夏令時間重複的小時分別計算。"
-        resampleTime: "僅統計已儲存的造訪紀錄。請選擇已結束的完整當地小時，最多 100 個；按日彙總還需包含完整當地日。此計算不支援篩選或比較。"
         cast: "新增轉換後的欄位，保留原欄位。預覽時會檢查每個值能否精確轉換。"
         formula: "以變數參照欄位，計算出新欄位，例如轉換率 = 轉換 / 訪客 × 100。"
         filter: "只保留符合條件的列。"

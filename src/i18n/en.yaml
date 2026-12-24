@@ -1,4 +1,12 @@
 appName: InsightFlare
+uiPrimitives:
+  sidebarTitle: Sidebar
+  sidebarMobileDescription: Displays the mobile sidebar.
+  toggleSidebar: Toggle Sidebar
+  close: Close
+  loading: Loading
+  breadcrumb: breadcrumb
+  more: More
 uiGallery:
   searchLabel: Search UI components
   searchPlaceholder: Search components
@@ -36,6 +44,7 @@ navigation:
   pages: Pages
   referrers: Referrers
   sessions: Sessions
+  paths: Paths
   events: Events
   funnels: Funnels
   goals: Goals
@@ -1273,7 +1282,7 @@ overview:
   sourceLinkColumn: Source Link
   channelTab: Channel
   channelColumn: Channel
-  direct: Direct
+  direct: No referrer
   channelLabels:
     direct: Direct
     organic_search: Organic search
@@ -1323,9 +1332,9 @@ referrers:
   radarLoyalty: Loyalty
   radarFrequency: Frequency
   radarTraffic: Traffic
-  directSourceNote: This traffic arrived without an external referring website.
+  directSourceNote: These visits have no referrer. They can be direct visits, or come from apps and links that do not pass on a source.
   breakdownTitle: Source Breakdown
-  directViews: Direct Views
+  directViews: Views without a referrer
   uniqueDomains: Unique Domains
   uniqueLinks: Unique Links
   topSource: Primary External Source
@@ -1622,6 +1631,16 @@ attribution:
   compareTitle: "Model comparison"
   compareDescription: "How each model divides the same conversions. The difference between first and last touch hints at the stage where a channel tends to appear."
   compareBy: "Compared value"
+  selectionTitle: "Conversions credited to {dimension} {value}"
+  selectionHint: "Select a row of a table to see how the conversions credited to it are divided in the other tables. The page filter does not change."
+  selectionNote: "Numbers and shares in the other tables only count these conversions. The metrics, trend and paths still show all of them."
+  clearSelection: "Clear selection"
+  restValues: "Others"
+  notListed: "Not among the top values of this conversion, so it is part of “Others”."
+  conversionsTitle: "Conversion comparison"
+  conversionsDescription: "Where up to 4 conversions come from, side by side, with the same model and lookback. Purchases count per order, all others: {counting}."
+  addConversion: "Add conversion"
+  removeConversion: "Remove {name}"
   conversions: "Conversions"
   share: "Share"
   converted: "Converted visitors"
@@ -1637,6 +1656,7 @@ attribution:
   coverage: "Attribution coverage"
   coverageDetail: "{count} not attributable"
   filterNotice: "The filter selects conversions. Their earlier sessions count whether or not they match it."
+  rateNotice: "The conversion rate is based on the visitors that match the filter. To see how many visitors of a page convert, filter by the page and set the filter scope to visitor."
   refundNotice: "Refunds count for the source of their order, including refunds after the selected period, so net can differ from the revenue page."
   unconvertedNotice: "Orders without an exchange rate, not included: {orders}."
   noPurchases: "There are no purchases in this period. You can also choose a goal, a page or an event as the conversion."
@@ -1666,6 +1686,8 @@ attribution:
     fourth: "4th to last"
     earlier: "Earlier sessions"
   dimensions:
+    referrer_site: "Site"
+    referrer: "Domain"
     landing: "Entry page"
     platform: "Ad platform"
     source: "UTM source"
@@ -1682,6 +1704,69 @@ attribution:
     baidu: "Baidu Ads"
     yandex: "Yandex Direct"
     none: "No ad click"
+sessionPaths:
+  title: "Paths"
+  subtitle: "The pages and events that visitors go through in a session, in order."
+  loadFailed: "Could not load the paths."
+  nodesLabel: "Steps to show"
+  direction: "Direction"
+  steps: "Number of steps"
+  stepCount: "{count} steps"
+  ids: "IDs in addresses"
+  mergeIds: "Merge IDs in addresses"
+  keepIds: "Keep full addresses"
+  searchAnchor: "Search pages and events"
+  sessionShare: "Share of all sessions"
+  sessionShareDetail: "Of {total} sessions"
+  averageSteps: "Average steps"
+  averageStepsDetail: "Repeated steps in a row count once"
+  single: "Single step"
+  diagram: "Path diagram"
+  diagramDescription: "Wider bands stand for more sessions. Each step names its 8 most common items, and repeated steps in a row count once."
+  passiveEvents: "Events that are recorded automatically, such as time on page, impressions, media progress and network changes, are left out."
+  firstVisit: "The start and end count from the first time a session reaches them, the end after the start."
+  otherNodes: "Remaining items"
+  shareOfSessions: "Share of sessions"
+  commonPaths: "Common paths"
+  path: "Path"
+  share: "Share"
+  otherPaths: "{count} other paths"
+  filterNotice: "The filter selects sessions. Their paths show all steps."
+  eventFilterNotice: "The filter applies to events, so paths only contain matching pages and events."
+  sessionsAll: "Sessions in the selected period"
+  sessionsStart: "Sessions that reach the start"
+  sessionsEnd: "Sessions that reach the end"
+  sessionsBoth: "Sessions that reach the end after the start"
+  reached: "Reached the end"
+  reachedDetail: "Of {total} sessions that reach the start"
+  direct: "Direct"
+  directDetail: "{count} sessions have no step in between"
+  singleDetail: "{count} sessions have no other step"
+  moreSteps: "More steps"
+  noOtherStep: "No other step"
+  empty: "No session matches this start and end in the selected period."
+  nodes:
+    pages: "Pages"
+    events: "Events"
+    both: "Pages and events"
+  forward:
+    shareOfStep: "Share of the step before"
+    title: "Forward from a start"
+    end: "Exit"
+    noEvent: "No later event"
+    step: "Step {step}"
+  backward:
+    shareOfStep: "Share of the step after"
+    title: "Back from an end"
+    end: "Entry"
+    noEvent: "No earlier event"
+    step: "{step} before"
+  start:
+    anchor: "Start"
+    session: "Session start"
+  end:
+    anchor: "End"
+    session: "Session end"
 revenue:
   title: "Revenue"
   subtitle: "Confirmed purchases and refunds reported by your server. Analytics totals, not an accounting ledger."
@@ -3196,7 +3281,7 @@ notificationEmail:
     sessions: sessions
     visits: visits
     viewsUnit: views
-    direct: Direct
+    direct: No referrer
     metric: Metric
     window: Window
     currentValue: Current value
@@ -4878,7 +4963,7 @@ customDashboards:
     today: "Today"
   templateDescriptions:
     blank: "Start from scratch"
-    traffic-overview: "Key metrics, visitor trend, top pages, referrers, countries, devices, channels and landing pages"
+    traffic-overview: "Key metrics, visitor trend, top pages, referrers, countries, channels, devices and browsers"
     content: "Top pages and how they change, entry and exit pages, and how long people read"
     acquisition: "Sources over time and how well they hold visitors, campaigns, channels and landing pages"
     audience: "Browsers by device, systems, languages and places, visit frequency and session depth"
@@ -5718,10 +5803,6 @@ customDashboards:
       about:
         gapFill: "Add a row for each hour, day or other period that has no data. Use it directly after a query with a time field. Counts and sums are 0 there and averages stay empty; the other choices are estimates."
         union: "Stack two data sets, left first. Use matching fields and units from the same period. Two branches of one query can be stacked as they are; for separate queries, name each one. Overlapping rows appear twice; this does not give a population total."
-        fillTimeGaps: "Counts stored visits, not guaranteed traffic. Choose a closed window of up to 100 complete local hours; daily totals also require whole local days. Filters and comparisons are not supported."
-        compareStoredPeriods: "Compares stored views with the existing previous window of equal elapsed time. A zero baseline has no percentage change or index. Additional comparisons or filters are not supported."
-        runningHourlyMean: "Divides cumulative stored views by actual completed hours in this window. Confirmed empty hours count; repeated hours count separately."
-        resampleTime: "Counts stored visits, not guaranteed traffic. Choose a closed window of up to 100 complete local hours; daily totals also require whole local days. Filters and comparisons are not supported."
         cast: "Add a converted field without changing the original. Preview checks that each value can be converted exactly."
         formula: "Compute new fields from variables, e.g. conversion rate = conversions / visitors × 100."
         filter: "Keep only the rows that match the conditions."

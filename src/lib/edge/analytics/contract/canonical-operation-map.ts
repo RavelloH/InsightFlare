@@ -4,6 +4,7 @@ import type {
   AttributionCounting,
   AttributionDimension,
   AttributionLookback,
+  AttributionMatch,
   AttributionReport,
 } from "@/lib/attribution/report";
 import type { PageRequest, PaginationMeta } from "@/lib/pagination";
@@ -15,6 +16,10 @@ import type {
   RevenueRefundState,
   RevenueReport,
 } from "@/lib/revenue/report";
+import type {
+  SessionPathOptions,
+  SessionPathReport,
+} from "@/lib/session-paths/report";
 
 import type { ExploreQuery, ExploreResult } from "./operations/explore";
 import type { JourneyAnalysisContext } from "./journey-analysis";
@@ -263,12 +268,18 @@ export interface AttributionQuery extends BaseQuery {
   readonly lookbackDays: AttributionLookback;
   /** For everything but orders. */
   readonly counting: AttributionCounting;
+  /** Only what the models credit to these sessions. */
+  readonly match?: AttributionMatch;
   /** Also read the trend and the visitors under the filter. */
   readonly interval?: Interval;
   /** Also count orders of the kind `renewal`. */
   readonly renewals: boolean;
   /** For orders, as in `RevenueReportQuery`. */
   readonly convert?: string | null;
+  readonly limit: number;
+}
+
+export interface SessionPathQuery extends BaseQuery, SessionPathOptions {
   readonly limit: number;
 }
 
@@ -552,8 +563,12 @@ export interface CanonicalOperationMap {
     readonly result: AttributionReport;
   };
   readonly "attribution-paths": {
-    readonly query: Omit<AttributionQuery, "interval">;
+    readonly query: Omit<AttributionQuery, "interval" | "match">;
     readonly result: AttributionPathReport;
+  };
+  readonly "session-paths": {
+    readonly query: SessionPathQuery;
+    readonly result: SessionPathReport;
   };
   readonly "event-trend": {
     readonly query: LegacyEventQuery;

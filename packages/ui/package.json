@@ -267,6 +267,11 @@
       "development": "./src/components/ui/tooltip.tsx",
       "import": "./dist/components/ui/tooltip.js"
     },
+    "./ui-labels": {
+      "types": "./dist/components/ui/ui-labels.d.ts",
+      "development": "./src/components/ui/ui-labels.tsx",
+      "import": "./dist/components/ui/ui-labels.js"
+    },
     "./use-mobile": {
       "types": "./dist/hooks/use-mobile.d.ts",
       "development": "./src/hooks/use-mobile.ts",

@@ -10,6 +10,7 @@ import {
   filterDocumentHasSimpleEventFacts,
   parseFilterParams,
 } from "@/lib/filter-contract";
+import { createTaskSlots } from "@/lib/task-slots";
 // Concurrent identical GET requests share a single in-flight promise so a
 // dashboard page mounting many cards at once does not fan out into multiple
 // fetches for the same URL. The map is cleared as soon as the request
@@ -68,32 +69,33 @@ function abortError(): Error {
   error.name = "AbortError";
   return error;
 }
-/** Goal and funnel analyses scan their whole time range. */
+/** One goal or funnel analysis, not the list of definitions. */
 function isConversionRead(path: string, params?: PrivateRequestParams) {
   return (
     /\/(?:funnels|goal-summary|goal-timeseries)$/.test(path) &&
     Boolean(params?.id)
   );
 }
-// D1 serves a database one query at a time. Requests beyond this limit wait in
-// the page, where closing it or changing the range still drops them.
-const MAX_CONVERSION_REQUESTS = 2;
-let activeConversionRequests = 0;
-const waitingConversionRequests: (() => void)[] = [];
-async function withConversionSlot<T>(send: () => Promise<T>): Promise<T> {
-  if (activeConversionRequests >= MAX_CONVERSION_REQUESTS)
-    // The request that finishes hands its place over.
-    await new Promise<void>((resolve) =>
-      waitingConversionRequests.push(resolve),
-    );
-  else activeConversionRequests++;
-  try {
-    return await send();
-  } finally {
-    const next = waitingConversionRequests.shift();
-    if (next) next();
-    else activeConversionRequests--;
-  }
+/** The expensive reads: several raw scans, or one that a filter slows down. */
+function isScanRead(path: string, params?: PrivateRequestParams): boolean {
+  return (
+    isConversionRead(path, params) ||
+    /\/(?:performance|retention|visitors|sessions|pages-dashboard|events-summary|events-records|attribution-report|attribution-paths|[a-z-]+-(?:trend|radar|breakdown))$/.test(
+      path,
+    ) ||
+    Object.keys(params ?? {}).some((key) => key.startsWith("filter["))
+  );
+}
+// D1 serves a database one query at a time, and rejects everything that waits
+// once the queue takes too long. Reads beyond these limits wait in the page,
+// where cancelling still drops them. Cheaper reports have their own places, so
+// they never wait for an expensive one.
+const withScanSlot = createTaskSlots(2);
+const withReportSlot = createTaskSlots(4);
+function readSlot(path: string, params?: PrivateRequestParams) {
+  if (typeof window === "undefined") return null;
+  if (isScanRead(path, params)) return withScanSlot;
+  return params?.from === undefined ? null : withReportSlot;
 }
 // One merged statement can exceed a limit of D1 that each read alone stays
 // under. After a failure, the next attempt of a definition is made alone.
@@ -216,7 +218,8 @@ async function flushPrivateReads(
       if (group.conversion)
         unmergeableConversions.add(conversionIdentity(item.path, item.query));
     });
-  const alone = await (group.conversion ? withConversionSlot(send) : send());
+  // Overview groups only hold filtered reads, so every group is a scan.
+  const alone = await withScanSlot(send);
   for (const item of alone) item.single().then(item.resolve, item.reject);
 }
 function queuePrivateRead<T>(
@@ -451,14 +454,14 @@ export async function fetchPrivateJson<T>(
     }
     return (await res.json()) as T;
   };
-  const single =
-    typeof window !== "undefined" && isConversionRead(path, params)
-      ? () =>
-          withConversionSlot(() => {
-            if (options?.signal?.aborted) throwAbortError();
-            return send();
-          })
-      : send;
+  const withSlot = readSlot(path, params);
+  const single = withSlot
+    ? () =>
+        withSlot(async () => {
+          if (options?.signal?.aborted) throwAbortError();
+          return send();
+        })
+    : send;
   const promise = queuePrivateRead(path, params, options, single) ?? single();
   if (shouldDedupe) {
     inflightPrivateRequests.set(url, promise);

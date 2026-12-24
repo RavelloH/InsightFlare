@@ -34,6 +34,7 @@ const PROVIDER_OPERATIONS = [
   "revenue-orders",
   "attribution-report",
   "attribution-paths",
+  "session-paths",
   "event-trend",
   "event-types",
   "event-type-detail",

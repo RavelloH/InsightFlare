@@ -1,5 +1,6 @@
 import {
   type AdPlatformId,
+  classifyReferrerSite,
   classifyTrafficChannel,
   type TrafficChannelId,
 } from "@/lib/analytics/traffic-channel-rules";
@@ -27,6 +28,7 @@ import {
   DEFAULT_ATTRIBUTION_COUNTING,
   DEFAULT_ATTRIBUTION_LOOKBACK,
   parseAttributionConversion,
+  parseAttributionMatch,
 } from "@/lib/attribution/report";
 import { findSiteProfile } from "@/lib/demo/data/site-profiles";
 import { fnv1a } from "@/lib/demo/generators/utils";
@@ -242,6 +244,8 @@ function demoTouchReader(siteId: string, dimension: AttributionDimension) {
       case "country":
       case "device":
         return demoVisitValue(visit, dimension);
+      case "referrer_site":
+        return classifyReferrerSite(demoVisitValue(visit, "referrer"));
       case "platform":
         return demoAdPlatform(visit);
       case "landing":
@@ -330,6 +334,8 @@ function attribute(
   readValue: (visit: DemoVisitFact) => string,
   lookbackMs: number,
   bucketOf: (time: number) => number,
+  /** The touches whose credits count. The others still take part. */
+  matches: ((visit: DemoVisitFact) => boolean) | null,
 ) {
   const totals = new Map<string | null, Mutable<AttributionTotals>>();
   const visitorsOf = new Map<string | null, Set<string>>();
@@ -384,6 +390,7 @@ function attribute(
       first: 0,
     };
     touches.forEach((touch, index) => {
+      if (matches && !(touch && matches(touch))) return;
       const value = touch && readValue(touch);
       const key = JSON.stringify([currency, value, bucket]);
       const row = credits.get(key) ?? {
@@ -592,6 +599,12 @@ export function generateDemoAttributionReport(siteId: string, params: Params) {
   const request = readDemoRequest(siteId, params);
   if (!("source" in request)) return request;
   const { source, readValue, lookbackMs, limit } = request;
+  const match =
+    params.credited === undefined
+      ? undefined
+      : parseAttributionMatch(String(params.credited));
+  if (match === null) return demoBadRequest("Invalid credited sessions");
+  const readMatched = match && demoTouchReader(siteId, match.dimension);
   const buckets =
     params.interval === undefined ? null : demoRevenueBuckets(source, params);
   const { totals, credits } = attribute(
@@ -599,6 +612,7 @@ export function generateDemoAttributionReport(siteId: string, params: Params) {
     readValue,
     lookbackMs,
     buckets ? buckets.bucketOf : () => 0,
+    readMatched ? (visit) => readMatched(visit) === match.value : null,
   );
   return {
     ok: true,

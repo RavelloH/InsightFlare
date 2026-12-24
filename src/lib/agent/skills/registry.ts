@@ -127,11 +127,19 @@ const additional: SharedSkill[] = [
     result: "Report conversion basis, rates, step drop-off and evidence.",
     mcp: {
       tools: ["discover", "get_resource", "query"],
-      queries: ["event_types", "goal_summary", "goal_timeseries", "funnel"],
+      queries: [
+        "event_types",
+        "goal_summary",
+        "goal_timeseries",
+        "funnel",
+        "attribution",
+        "attribution_paths",
+      ],
       steps: [
         "Discover actual events and existing goals/funnels. Do not invent an event name.",
         "Read definitions, goal basis and funnel window. Compare matching scopes and time ranges.",
         "Query summary, trend and funnel; report denominators and observed drop-off. Distinguish site-wide goal conversion from ordered funnel conversion; report absolute loss and largest relative drop-off separately.",
+        "To find the sources of conversions, query attribution and attribution_paths. Both accept an unsaved condition instead of a goal. Keep counting and lookback the same when comparing conversions.",
         "Use the same eligible cohort and conversion window when comparing periods. Do not infer that a traffic segment caused a conversion change without a matched analysis.",
       ],
     },
@@ -147,8 +155,8 @@ const additional: SharedSkill[] = [
       queries: ["event_types", "explore"],
       steps: [
         "Discover accessible data sources, existing goals/funnels and observed event names; select metrics that answer the requested question.",
-        "Read dashboard/canvas_v2, layout, definitions and examples. Use allowed fixed definitions or a validated Explore query. Address a real output field by datasetId and fieldId; respect the four allowed sizes.",
-        "Arrange the base layout and consider 2/4-column overrides. Validate the complete config with dryRun.",
+        "Start from dashboard/templates and dashboard/card_presets: create with data.template, then add cards with add_preset. Only for a question no preset answers, read dashboard/canvas_v2, layout, definitions and examples, use allowed fixed definitions or a validated Explore query, address a real output field by datasetId and fieldId; respect the four allowed sizes.",
+        "Arrange the base layout with move and resize edits and consider the 2 and 4-column layouts. Preview every write with dryRun, and check new cards with previewCard.",
         "Execute with a unique idempotencyKey, read includeConfig=true with configVersion=2 and compare the config. Read each selected card with get_resource(view=data,cardId,configVersion=2). Inspect actual query/transform status and dataset completeness; report unavailable/partial separately from verified data and browser rendering.",
       ],
     },
@@ -163,8 +171,8 @@ const additional: SharedSkill[] = [
     mcp: {
       tools: ["get_resource", "save_resource", "get_help"],
       steps: [
-        "Read includeConfig=true with configVersion=2 and identify the cards to change. Compare storedConfigVersion when supplied; read-only normalization does not persist migration.",
-        "Consult dashboard/editing and layout; use cardEdits for targeted updates, size for new cards, and expectedVersion from the latest read. Do not overwrite stored V2 with a V1 card or use configVersion as the revision.",
+        "Read the dashboard for its cards and layout, then each card to change with cardId and configVersion=2. Compare storedConfigVersion when supplied; read-only normalization does not persist migration.",
+        "Consult dashboard/editing and layout; use cardEdits for targeted updates, add_preset for common new cards, and expectedVersion from the latest read. Do not overwrite stored V2 with a V1 card or use configVersion as the revision.",
         "Preview, execute, then read back. On conflict, reread and reconcile rather than blindly overwrite.",
       ],
     },

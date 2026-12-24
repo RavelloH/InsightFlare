@@ -116,6 +116,24 @@ export const queryGuides = {
     { funnelId: "<funnel id>" },
     "Read the funnel definition for steps, matching rules and conversion window before interpreting drop-off.",
   ),
+  attribution: guide(
+    "Credit conversions to the traffic sources, landing pages, countries or devices of the sessions before them.",
+    {
+      conversion: {
+        kind: "filter",
+        expression: 'event.name eq "signup"',
+      },
+      dimension: "channel",
+      models: ["last_non_direct", "first"],
+    },
+    "A conversion is a purchase, event, page, goal or an unsaved condition in filter DSL. Do not create a goal only to analyze it.",
+    "Every model hands out each conversion once. Credit that moves between sources is not a new conversion, and credit does not prove a cause.",
+  ),
+  attribution_paths: guide(
+    "List the sessions that led to conversions, in order, with their number and the time they took.",
+    { conversion: { kind: "purchase" }, dimension: "channel" },
+    "Use the conversion, counting and lookback of the attribution query to compare both. Paths do not depend on a model.",
+  ),
   channels: guide(
     "Inspect traffic channel distribution.",
     { limit: 20 },
