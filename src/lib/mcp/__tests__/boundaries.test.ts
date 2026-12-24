@@ -21,13 +21,14 @@ import {
   analyticsFilterRegistry,
   assertFilterAudience,
 } from "@/lib/filter-contract";
+import { toolsFor } from "@/lib/mcp/analytics";
 import { runAnnotation } from "@/lib/mcp/annotation-resource";
 import {
   describeMcpError,
   mcpErrorCode,
   throwMcpAnalyticsError,
 } from "@/lib/mcp/errors";
-import { runExtra } from "@/lib/mcp/operations";
+import { resourceOperationScope, runExtra } from "@/lib/mcp/operations";
 import {
   projectComparisonBreakdown,
   projectQueryResult,
@@ -1241,6 +1242,47 @@ describe("MCP site resource operations", () => {
       run("get_system_detail", { type: "task_run", id: "none" }),
     ).rejects.toThrow("unavailable");
     expect(await run("query_system", { type: "tasks" })).toHaveProperty("data");
+  });
+
+  it("gives team keys site and project definitions only with site:read", async () => {
+    const { env } = harness();
+    const as = (...scopes: string[]) =>
+      toolsFor(
+        env,
+        { kind: "apiKey", keyId: "k", teamId: "t", siteIds: [], scopes },
+        new AbortController().signal,
+      );
+    const site = { subject, type: "site", id: "s" };
+    const project = { subject, type: "project", id: "s" };
+    const reader = as("analytics:read", "site:read");
+    expect(await reader("discover", { type: "project" })).toMatchObject({
+      items: [expect.objectContaining({ id: "s" })],
+    });
+    for (const args of [site, project])
+      expect(await reader("get_resource", args)).toMatchObject({
+        data: { id: "s" },
+      });
+    await expect(
+      reader("get_resource", { subject, type: "goal", id: "g" }),
+    ).rejects.toThrow("denied");
+
+    const analyst = as("analytics:read", "analysis:read");
+    // A site ID is where every query starts, so listing sites stays open.
+    expect(await analyst("discover", { type: "site" })).toMatchObject({
+      sites: [expect.objectContaining({ id: "s" })],
+    });
+    await expect(analyst("discover", { type: "project" })).rejects.toThrow(
+      "denied",
+    );
+    for (const args of [
+      site,
+      project,
+      { ...site, view: "both", timeRange: { preset: "last_7_days" } },
+    ])
+      await expect(analyst("get_resource", args)).rejects.toThrow("denied");
+    expect(
+      resourceOperationScope("get_resource", { ...site, view: "data" }),
+    ).toBe("analytics:read");
   });
 
   it("lists and reads journey records without private fields", async () => {

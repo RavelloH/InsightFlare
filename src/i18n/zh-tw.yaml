@@ -3635,6 +3635,8 @@ teamManagement:
   apiKeys:
     title: API 金鑰
     subtitle: 管理目前團隊用於介面存取的金鑰。
+    mcpHint: "這些金鑰可用於 REST API 和 MCP。連線 MCP 需要分析讀取權限，且只能讀取；如需透過 MCP 編輯，請使用 OAuth 連線。"
+    mcpLink: "連線 MCP"
     empty: 目前團隊還沒有 API 金鑰。
     create: 建立金鑰
     creating: 建立中...
@@ -3643,7 +3645,7 @@ teamManagement:
     nameLabel: 金鑰名稱
     namePlaceholder: 生產同步任務
     scopesTitle: 權限
-    scopesDescription: API 金鑰永遠不能管理成員、使用者、所有權或其他金鑰。
+    scopesDescription: API 金鑰永遠不能管理成員、使用者、所有權或其他金鑰。寫入權限僅對 REST API 生效。
     siteScopeTitle: "專案範圍"
     siteScopeDescription: "不選擇專案表示目前團隊所有現有和未來專案。"
     allSites: "全部專案"
@@ -4820,7 +4822,7 @@ customDashboards:
     today: "今日"
   templateDescriptions:
     blank: "從零開始新增卡片"
-    traffic-overview: "核心指標、訪客趨勢、熱門頁面、來源、國家、裝置、管道與入口頁"
+    traffic-overview: "核心指標、訪客趨勢、熱門頁面、來源、國家、管道、裝置與瀏覽器"
     content: "熱門頁面及其變化、入口與離開頁面，以及人們閱讀了多久"
     acquisition: "來源的變化與品質、推廣活動、管道構成和到達頁"
     audience: "各裝置的瀏覽器、系統、語言與地區，以及造訪頻率和工作階段深度"
@@ -6086,7 +6088,7 @@ integrations:
   grantLegacyTitle: "更新此現有連線的授權模式？"
   grantLegacyHint: "確認後，此連線的現有憑據可使用你現在儲存及日後在授權管理中調整的權限；舊憑據的歷史 Scope 限制可能被取代；新系統記錄的明確降權限制仍然有效。不會建立新的 OAuth 連線。"
   previewConsent: "預覽授權頁面"
-  grantsHint: "此處管理個人授予應用程式的 MCP 或 REST API 存取權限。團隊 API 金鑰在團隊管理中設定。"
+  grantsHint: "此處管理個人授予應用程式的 MCP 存取權限。REST API 只接受團隊 API 金鑰，請在團隊管理中設定。"
   grantsTab: "授權管理"
   oauthReady: "OAuth 已設定"
   oauthDisabled: "OAuth 未啟用"
@@ -6134,7 +6136,7 @@ integrations:
   connect: "連接應用程式"
   server: "MCP 伺服器"
   addressHint: "將此位址加入支援 Streamable HTTP 的用戶端。"
-  keyHint: "使用具分析讀取權限的團隊金鑰作為 Bearer 權杖。"
+  keyHint: "使用具分析讀取權限的團隊 API 金鑰作為 Bearer 權杖。它與 REST API 使用同一個金鑰，團隊和專案範圍相同，但在 MCP 中只能讀取。如需編輯資源，或讀取個人儀表板、事件明細和訪客旅程，請使用 OAuth 連線。"
   askTeam: "請聯絡團隊管理員取得 API 金鑰。"
   demo: "示範資料，操作僅在本頁生效。"
   domain: "請在公開位址管理 OAuth 授權。"

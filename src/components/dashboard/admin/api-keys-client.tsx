@@ -78,6 +78,7 @@ import type {
 } from "@/lib/dashboard-api/contract/types/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import Link from "@/lib/router";
 interface ApiKeysClientProps {
   locale: Locale;
   messages: AppMessages;
@@ -376,6 +377,15 @@ function ApiKeysClientContent({
             <RiKey2Line className="size-4" />
             {copy.title}
           </CardTitle>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {copy.mcpHint}{" "}
+            <Link
+              href={`/${locale}/app/integrations`}
+              className="text-foreground underline underline-offset-4"
+            >
+              {copy.mcpLink}
+            </Link>
+          </p>
         </CardHeader>
         <CardContent>
           <AutoResizer initial={false}>

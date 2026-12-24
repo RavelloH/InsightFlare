@@ -86,7 +86,7 @@ export const extra = {
   get_resource: {
     scope: "analysis:read",
     description:
-      "Read a definition, data or both. For dashboards, cardId selects one card for data/both; configVersion=2 selects Canvas V2 even for a stored V1 dashboard without writing. Use a matching site ID for a site overview or Project definition, includeConfig=true for site management metadata, or tracking_settings for the current tracking configuration.",
+      "Read a definition, data or both. For dashboards, cardId selects one card for data/both; configVersion=2 selects Canvas V2 even for a stored V1 dashboard without writing. Use a matching site ID for a site overview (view=data) or a site or Project definition (site:read), includeConfig=true for site management metadata, or tracking_settings for the current tracking configuration.",
     schema: z
       .strictObject({
         subject: resourceSubject,
@@ -313,6 +313,7 @@ export type Extra = keyof typeof extra;
 export function resourceOperationScope(name: Extra, args: unknown): string {
   const input = args as {
     type?: unknown;
+    view?: unknown;
     includeConfig?: unknown;
     funnelStage?: unknown;
   } | null;
@@ -320,10 +321,21 @@ export function resourceOperationScope(name: Extra, args: unknown): string {
     return "analysis:read";
   if (name === "get_resource") {
     if (input?.type === "tracking_settings") return "tracking:read";
-    if (input?.type === "site" && input.includeConfig === true)
-      return "site:read";
+    // A definition is what the REST API gives out for site:read. The data of a
+    // site is its overview, which any connection can query.
+    if (input?.type === "project") return "site:read";
+    if (input?.type === "site")
+      return input.view === "data" && !input.includeConfig
+        ? "analytics:read"
+        : "site:read";
   }
   return extra[name].scope;
+}
+/** What discover needs beyond analytics:read. Listing sites needs nothing
+ * more: every query starts from a site ID. */
+export function discoveryScopes(type: unknown): string[] {
+  if (type === "resource") return ["analysis:read"];
+  return type === "project" ? ["site:read"] : [];
 }
 
 export function canUse(
@@ -333,10 +345,10 @@ export function canUse(
   return (
     (principal.kind === "oauth" || name === "get_resource") &&
     (principal.scopes.includes(extra[name].scope) ||
-      (principal.kind === "oauth" &&
-        name === "get_resource" &&
+      (name === "get_resource" &&
         (principal.scopes.includes("site:read") ||
-          principal.scopes.includes("tracking:read"))))
+          (principal.kind === "oauth" &&
+            principal.scopes.includes("tracking:read")))))
   );
 }
 export async function runExtra(

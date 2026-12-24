@@ -145,14 +145,14 @@ export const toolDetails = {
       subject: "Authorized site.",
       action: "validate, normalize, convert, combine or explain.",
       filter:
-        "Use the exact filter union: dsl with expression string, inline with expression AST, or saved with id.",
+        "Use the exact filter union: dsl with expression string (recommended), inline with expression AST, or saved with id. The tool list only names the AST; detail=schema returns it in full.",
       other: "Second filter only for combine.",
       operator: "and/or only for combine.",
       scope:
         "Optional auto, event, session, or visitor. Choose an explicit scope if validation returns scope_required.",
     },
     result:
-      "validate returns valid, validated, scope, executed=false; explain returns scope, expansion, requiresRawSource, operation=overview, executed=false. normalize/combine return expression AST, scope, optional fingerprint; convert additionally returns dsl. If scope_required is returned, choose from allowedScopes and retry explicitly; no data was queried. Preserve the selected scope when reusing the expression. For other operations use query mode=validate with the real parameters.",
+      "validate returns valid, validated, scope, executed=false; explain returns scope, expansion, requiresRawSource, operation=overview, executed=false. normalize, combine and convert return dsl for reuse as {type:dsl,expression:dsl}, the equivalent expression AST, scope and an optional fingerprint. If scope_required is returned, choose from allowedScopes and retry explicitly; no data was queried. Preserve the selected scope when reusing the expression. For other operations use query mode=validate with the real parameters.",
     limitations: [
       "Saved filters require analysis:read and actual resource visibility. For Explore-specific event.key/source fields use query(type=explore,mode=validate) instead of the overview-based process_filter.",
     ],
@@ -179,7 +179,7 @@ export const toolDetails = {
     result:
       "Most analysis definition reads return data and version; project definition returns data (type, slug, domain) only. Use site metadata for the edit version. Dashboard summaries provide card IDs, revision and edit/delete indicators. Tracking settings contain tracking/privacy/blocking and one shared version.",
     limitations: [
-      "Dashboard data/both requires cardId, no includeConfig. V1 returns binding results. V2 MCP responses use typed-dataset-refs-v1: resolve each query's datasetId/referenceDatasetId in datasets/referenceDatasets. If MCP text is a canvas_card_data_reference receipt, read the full result in structuredContent.data. See dashboard/data for limits and statuses.",
+      "Dashboard data/both requires cardId, no includeConfig. V1 returns binding results. V2 MCP responses use typed-dataset-refs-v1: resolve each query's datasetId/referenceDatasetId in datasets/referenceDatasets. If MCP text is a canvas_card_data_reference receipt, read the full result in structuredContent.data. If it is a dashboard_reference, a long dashboard was sent once: read structuredContent. See dashboard/data for limits and statuses.",
     ],
   },
   save_resource: {
@@ -190,7 +190,7 @@ export const toolDetails = {
       subject: "Match resource ownership.",
       type: "Select the resource contract via get_help(topic=save_resource,item=type,detail=schema).",
       action: "create or update.",
-      data: "Resource-specific fields. For dashboard updates use config or cardEdits, not both.",
+      data: "Resource-specific fields. For dashboard updates use cardEdits (add_preset, upsert, remove, move, resize, reset_layout) and defaults, or config, not both.",
       id: "Required for update; omit on create.",
       expectedVersion: "Current resource version, required on update.",
       idempotencyKey: "Required for actual create; reuse on exact retry.",
