@@ -553,7 +553,8 @@ export function createConversionBatch<Input, Output>(
   };
   const scopes = new AsyncLocalStorage<Scope>();
   async function flush(group: Pending[], collector?: HotspotCollector) {
-    const size = group.length;
+    // The metrics know groups of up to four.
+    const size = Math.min(group.length, 4);
     if (size < 2) {
       collector?.recordConversionBatch("singleton");
       for (const entry of group) entry.resolve(undefined);
@@ -588,8 +589,7 @@ export function createConversionBatch<Input, Output>(
       read: (item: Item) => Promise<Result>,
       signal?: AbortSignal,
     ) {
-      if (items.length < 2 || items.length > 4)
-        return Promise.all(items.map(read));
+      if (items.length < 2) return Promise.all(items.map(read));
       const collector = currentHotspotCollector(currentInvocationLogger());
       const groups = new Map<string, Pending[]>();
       let remaining = items.length;
@@ -600,7 +600,7 @@ export function createConversionBatch<Input, Output>(
       function inTurn<T>(task: () => Promise<T>, size = 1): Promise<T> {
         const next = last.then(() => {
           if (signal?.aborted) {
-            collector?.recordConversionBatch("cancelled", size);
+            collector?.recordConversionBatch("cancelled", Math.min(size, 4));
             throw new DOMException("Aborted", "AbortError");
           }
           return task();
@@ -645,7 +645,11 @@ export function createConversionBatch<Input, Output>(
       siteId: string,
       window: QueryWindow,
       candidate:
-        | { readonly input: Input }
+        | {
+            readonly input: Input;
+            /** Only reads of the same group can share a statement. */
+            readonly group?: string;
+          }
         | { readonly skip: "filtered" | "stepLimit" | "unshareable" },
       single: () => Promise<Output>,
     ): Promise<Output> {
@@ -661,6 +665,7 @@ export function createConversionBatch<Input, Output>(
           window.startMs,
           window.endExclusiveMs,
           window.timeZone,
+          candidate.group,
         ]);
         const shared = await new Promise<Output | undefined>(
           (resolve, reject) =>

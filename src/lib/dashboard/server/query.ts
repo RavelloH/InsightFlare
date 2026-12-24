@@ -26,7 +26,10 @@ import type { ManagementJsonValue } from "@/lib/dashboard/management-data";
 import { readReportingTimeZoneFromCookie } from "@/lib/dashboard/query-preferences";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { TeamDashboardData } from "@/lib/dashboard/team-dashboard-query";
-import { runWithDimensionPageBatch } from "@/lib/edge/analytics/composition";
+import {
+  runWithDimensionPageBatch,
+  runWithVisitReportBatch,
+} from "@/lib/edge/analytics/composition";
 import { withDashboardCache } from "@/lib/edge/analytics/composition/dashboard-cache";
 import {
   resolveDashboardSession,
@@ -385,6 +388,14 @@ export async function startSiteAnalyticsStream(input: {
       window,
       new URLSearchParams(search),
       transport,
+      (technologyReads) => {
+        const batch = runWithVisitReportBatch(
+          technologyReads,
+          (read) => read().catch(() => undefined),
+          request.signal,
+        );
+        return logger ? logger.track(batch) : batch;
+      },
     );
     return reads;
   }
