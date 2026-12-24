@@ -46,12 +46,10 @@ import { compileMarkedObservationSource } from "./scoped-dataset";
 const DAY_MS = 86_400_000;
 
 type Binding = string | number | null;
-/** The bucket of the time in this column. */
-type BucketSql = (column: string) => string;
 
 /**
  * The start of a statement that ends with `attribution_conversions`: one row
- * per conversion, or per `weight` equal ones. `anchor_at` is the visit that
+ * per conversion. `anchor_at` is the visit that
  * converted, if it is known, so a payment that arrives days later does not
  * count the sessions in between.
  */
@@ -59,6 +57,13 @@ interface ConversionSource {
   readonly cte: string;
   readonly bindings: readonly Binding[];
 }
+
+/** Start of the last visit of a known session, for a conversion without one. */
+const sessionVisitSql = (alias: string, at: string) => `(
+      SELECT max(own.started_at) FROM visits own
+      WHERE own.site_pk = ${alias}.site_pk
+        AND own.session_id = NULLIF(${alias}.session_id, '')
+        AND own.started_at <= ${at})`;
 
 function orderConversions(
   siteId: string,
@@ -87,8 +92,8 @@ attribution_conversions AS MATERIALIZED (
       WHERE owner.site_pk = ce.site_pk AND owner.session_id = NULLIF(ce.session_id, '')
       ORDER BY owner.started_at, owner.rowid LIMIT 1) END, '') AS visitor_id,
     ${EVENT_SESSION_ID_SQL} AS session_id,
-    COALESCE(v.started_at, ce.occurred_at) AS anchor_at, ce.occurred_at,
-    1 AS weight, ${converted(currency, "?")} AS currency,
+    COALESCE(v.started_at, ${sessionVisitSql("ce", "ce.occurred_at")}, ce.occurred_at) AS anchor_at, ce.occurred_at,
+    ${converted(currency, "?")} AS currency,
     ${converted(amount, convertedSql(amount))} AS amount,
     ${converted(
       orderRefundsSql(property("r", "amountMinor")),
@@ -112,44 +117,37 @@ attribution_conversions AS MATERIALIZED (
   };
 }
 
-/**
- * The observations that count, by visitor. Without a visitor, none does.
- *
- * Conversions of one session have the same touches, so `every` keeps one row
- * for each session and bucket, with their number and their average time. The
- * touches of thousands of views by one visitor would not be affordable.
- */
-function visitorConversions(
+const FIRST_OF: Readonly<Record<AttributionCounting, string | null>> = {
+  visitor: "s.visitor_id",
+  // Observations without a session count like one more session.
+  session: "s.visitor_id, COALESCE(s.session_id, '')",
+  every: null,
+};
+
+/** The observations that count. Without a visitor, none does. */
+const visitorConversions = (
   observations: string,
   counting: AttributionCounting,
-  bucketSql: BucketSql,
-): string {
-  const session = "s.visitor_id, COALESCE(s.session_id, '')";
-  const group = {
-    visitor: "s.visitor_id",
-    session,
-    every: `${session}, ${bucketSql("s.observed_at")}`,
-  }[counting];
-  const every = counting === "every";
-  return `
+) => `
 attribution_conversions AS MATERIALIZED (
   SELECT row_number() OVER () AS id, o.site_pk, o.visitor_id, o.session_id,
     COALESCE((SELECT v.started_at FROM visits v
-      WHERE v.visit_id = o.visit_id AND v.site_pk = o.site_pk), o.observed_at) AS anchor_at,
-    o.occurred_at, o.weight, NULL AS currency, 0 AS amount, 0 AS refunded
+      WHERE v.visit_id = o.visit_id AND v.site_pk = o.site_pk),
+      ${sessionVisitSql("o", "o.observed_at")}, o.observed_at) AS anchor_at,
+    o.observed_at AS occurred_at, NULL AS currency, 0 AS amount, 0 AS refunded
   FROM (
-    SELECT s.*,
-      ${every ? `CAST(avg(s.observed_at) OVER (PARTITION BY ${group}) AS INTEGER)` : "s.observed_at"} AS occurred_at,
-      ${every ? `count(*) OVER (PARTITION BY ${group})` : "1"} AS weight,
-      row_number() OVER (
-        PARTITION BY ${group} ORDER BY s.observed_at, s.session_id
-      ) AS observation
+    SELECT s.*, ${
+      FIRST_OF[counting]
+        ? `row_number() OVER (
+      PARTITION BY ${FIRST_OF[counting]} ORDER BY s.observed_at, s.session_id
+    )`
+        : "1"
+    } AS observation
     FROM (${observations}) s
     WHERE COALESCE(s.visitor_id, '') != ''
   ) o
   WHERE o.observation = 1
 )`;
-}
 
 function eventConversions(
   siteId: string,
@@ -157,7 +155,6 @@ function eventConversions(
   filters: FilterDocument,
   target: EventTargetInput,
   counting: AttributionCounting,
-  bucketSql: BucketSql,
 ): ConversionSource {
   const source = buildEventFilteredSourceCte(siteId, window, filters, target);
   return {
@@ -165,7 +162,6 @@ function eventConversions(
       `SELECT site_pk, visit_id, visitor_id, session_id, occurred_at AS observed_at
       FROM filtered_events`,
       counting,
-      bucketSql,
     )}`,
     bindings: source.bindings,
   };
@@ -177,7 +173,6 @@ function pageConversions(
   filters: FilterDocument,
   path: string,
   counting: AttributionCounting,
-  bucketSql: BucketSql,
 ): ConversionSource {
   const dataset = baseGoalDataset(siteId, window, filters);
   return {
@@ -185,7 +180,6 @@ function pageConversions(
       `SELECT site_pk, visit_id, visitor_id, session_id, started_at AS observed_at
       FROM ${dataset.visitRelation} WHERE pathname = ?`,
       counting,
-      bucketSql,
     )}`,
     bindings: [...dataset.bindings.map(({ value }) => value), path],
   };
@@ -197,23 +191,26 @@ function goalConversions(
   filters: FilterDocument,
   goalFilter: FilterDocument,
   counting: AttributionCounting,
-  bucketSql: BucketSql,
 ): ConversionSource {
   const dataset = baseGoalDataset(siteId, window, filters);
   const goal = compileMarkedObservationSource(dataset, goalFilter, true, true);
   return {
     cte: `WITH ${dataset.ctes.trim()},
 ${goal.cte},${visitorConversions(
-      // An event also has the values of its visit, which must not count twice.
+      // An event also has the values of its visit. It is an occurrence of its
+      // own only if the condition is about events. Otherwise it stands for a
+      // visit that began before the window, once.
       counting === "every"
         ? `SELECT * FROM (
-        SELECT g.*, max(g.is_visit) OVER (PARTITION BY g.visit_id) AS has_visit
+        SELECT g.*, max(g.is_visit) OVER (PARTITION BY g.visit_id) AS has_visit,
+          row_number() OVER (
+            PARTITION BY g.visit_id, g.is_own ORDER BY g.observed_at
+          ) AS occurrence
         FROM source_observations g WHERE g.is_goal = 1
-      ) WHERE is_visit = 1 OR has_visit = 0 OR visit_id IS NULL`
+      ) WHERE is_own = 1 OR visit_id IS NULL OR (has_visit = 0 AND occurrence = 1)`
         : `SELECT site_pk, visit_id, visitor_id, session_id, observed_at
       FROM source_observations WHERE is_goal = 1`,
       counting,
-      bucketSql,
     )}`,
     bindings: [...dataset.bindings, ...goal.bindings].map(({ value }) => value),
   };
@@ -223,7 +220,7 @@ const DIMENSION_SQL: Readonly<Record<AttributionDimension, string>> = {
   channel: buildTrafficChannelSqlExpression("e."),
   referrer: "TRIM(COALESCE(e.referrer_host, ''))",
   platform: buildAdPlatformSqlExpression("e."),
-  landing: "e.pathname",
+  landing: "COALESCE(e.pathname, '')",
   campaign: "TRIM(COALESCE(e.utm_campaign, ''))",
   source: "TRIM(COALESCE(e.utm_source, ''))",
   medium: "TRIM(COALESCE(e.utm_medium, ''))",
@@ -233,101 +230,121 @@ const DIMENSION_SQL: Readonly<Record<AttributionDimension, string>> = {
   device: "TRIM(COALESCE(e.device_type, ''))",
 };
 
-const CONVERSION_COLUMNS = [
-  "id",
-  "site_pk",
-  "visitor_id",
-  "session_id",
-  "anchor_at",
-  "occurred_at",
-  "weight",
-  "currency",
-  "amount",
-  "refunded",
-];
-const conversionColumns = (alias: string) =>
-  CONVERSION_COLUMNS.map((column) => `${alias}.${column}`).join(", ");
+const GROUP = "visitor_id, currency, bucket";
+/** Follows the time and session in a packed touch. */
+const SEPARATOR = "char(31)";
 
 /**
- * How many visits before a conversion are searched for touches, if a visitor
- * can convert many times. Otherwise the work for one visitor who never leaves
- * the site, such as a monitor, grows with the square of their sessions.
- */
-const MAX_VISITS = 500;
-
-/**
- * `attribution_touches`: the touches of each conversion in order, with their
- * number. A conversion without any has one row whose value is null.
+ * `attribution_touched`: each conversion with its number of touches, and the
+ * ones that the models credit. `attribution_shares`: what the linear model
+ * gives to each touch.
  *
- * Nothing here joins two intermediate results: SQLite has no statistics about
- * them and may compare every row with every other one.
+ * A touch is packed as its time, session and value, so that texts compare in
+ * the order of touches. Entries of sessions and conversions form one stream
+ * for each visitor. Window frames then find the touches of a conversion, and
+ * the conversions of a touch, so the work does not grow with the number of
+ * pairs. Nothing joins two intermediate results: SQLite has no statistics
+ * about them and may compare every row with every other one.
+ *
+ * Buckets only divide the stream. They have no influence on the touches.
  */
-const TOUCHES_CTE = (dimension: AttributionDimension, capped: boolean) => `
-attribution_sessions AS MATERIALIZED (
-  SELECT DISTINCT ${conversionColumns("c")}, h.session_id AS touch_session
-  FROM attribution_conversions c CROSS JOIN visits h
-    ON h.site_pk = c.site_pk AND h.visitor_id = c.visitor_id
-    AND h.started_at >= ${
-      capped
-        ? `max(c.anchor_at - ?, COALESCE((
-      SELECT l.started_at FROM visits l
-      WHERE l.site_pk = c.site_pk AND l.visitor_id = c.visitor_id
-        AND l.started_at <= c.anchor_at
-      ORDER BY l.started_at DESC LIMIT 1 OFFSET ${MAX_VISITS - 1}), 0))`
-        : "c.anchor_at - ?"
-    }
-    AND h.started_at <= c.anchor_at
-  WHERE c.visitor_id != '' AND h.session_id != ''
+const touchesCte = (
+  dimension: AttributionDimension,
+  lookbackMs: number,
+  bucketSql: (column: string) => string,
+) => `
+attribution_keyed AS MATERIALIZED (
+  SELECT c.*, ${bucketSql("c.occurred_at")} AS bucket FROM attribution_conversions c
 ),
-attribution_candidates AS (
-  SELECT ${conversionColumns("s")}, s.touch_session, e.started_at AS touched_at,
-    ${DIMENSION_SQL.channel} = 'direct' AS direct, ${DIMENSION_SQL[dimension]} AS value
-  FROM attribution_sessions s CROSS JOIN visits e
-    ON e.rowid = (SELECT f.rowid FROM visits f
-      WHERE f.site_pk = s.site_pk AND f.session_id = s.touch_session
-      ORDER BY f.started_at, f.rowid LIMIT 1)
-  WHERE e.started_at >= s.anchor_at - ? OR s.touch_session = s.session_id
-  UNION ALL
-  SELECT ${conversionColumns("c")}, NULL, NULL, NULL, NULL
-  FROM attribution_conversions c
-),
-attribution_positions AS (
-  SELECT k.*, max(1, k.known) AS touches,
-    row_number() OVER (PARTITION BY k.id ORDER BY k.touched_at, k.touch_session) AS position
+attribution_lookups AS (
+  SELECT DISTINCT g.site_pk, g.visitor_id, g.currency, g.bucket, h.session_id,
+    NULL AS id, NULL AS anchor_at, NULL AS occurred_at, NULL AS amount, NULL AS refunded
   FROM (
-    SELECT a.*, count(a.value) OVER (PARTITION BY a.id) AS known
-    FROM attribution_candidates a
-  ) k
-  WHERE k.value IS NOT NULL OR k.known = 0
+    SELECT site_pk, ${GROUP}, min(anchor_at) - ${lookbackMs} AS since_at, max(anchor_at) AS until_at
+    FROM attribution_keyed WHERE visitor_id != '' GROUP BY site_pk, ${GROUP}
+  ) g CROSS JOIN visits h
+    ON h.site_pk = g.site_pk AND h.visitor_id = g.visitor_id
+    AND h.started_at >= g.since_at AND h.started_at <= g.until_at
+  WHERE h.session_id != ''
+  UNION ALL
+  SELECT site_pk, ${GROUP}, session_id, id, anchor_at, occurred_at, amount, refunded
+  FROM attribution_keyed
 ),
-attribution_touches AS MATERIALIZED (
-  SELECT p.*, COALESCE(max(CASE WHEN p.direct = 0 THEN p.position END)
-    OVER (PARTITION BY p.id), p.touches) AS last_non_direct
-  FROM attribution_positions p
+attribution_stream AS MATERIALIZED (
+  SELECT k.*, COALESCE(k.anchor_at, e.started_at) AS at, e.started_at AS entered_at,
+    printf('%015d', e.started_at) || e.session_id || ${SEPARATOR} || ${DIMENSION_SQL[dimension]} AS touch,
+    ${DIMENSION_SQL.channel} = 'direct' AS direct
+  FROM attribution_lookups k LEFT JOIN visits e
+    ON e.rowid = (SELECT f.rowid FROM visits f
+      WHERE f.site_pk = k.site_pk AND f.session_id = NULLIF(k.session_id, '')
+      ORDER BY f.started_at, f.rowid LIMIT 1)
+),
+attribution_touched AS MATERIALIZED (
+  SELECT ${GROUP}, id, at, occurred_at, amount, refunded, own,
+    known + (own IS NOT NULL) AS touches,
+    COALESCE(own, first_known) AS first_touch,
+    COALESCE(last_known, own) AS last_touch,
+    COALESCE(last_indirect, CASE WHEN direct = 0 THEN own END, last_known, own) AS indirect_touch
+  FROM (
+    SELECT s.*,
+      -- The converting session counts even if it began before the lookback.
+      CASE WHEN s.visitor_id != '' AND s.entered_at < s.at - ${lookbackMs} THEN s.touch END AS own,
+      count(CASE WHEN s.id IS NULL THEN 1 END) OVER touches AS known,
+      min(CASE WHEN s.id IS NULL THEN s.touch END) OVER touches AS first_known,
+      max(CASE WHEN s.id IS NULL THEN s.touch END) OVER touches AS last_known,
+      max(CASE WHEN s.id IS NULL AND s.direct = 0 THEN s.touch END) OVER touches AS last_indirect
+    FROM attribution_stream s
+    WINDOW touches AS (PARTITION BY ${GROUP} ORDER BY s.at
+      RANGE BETWEEN ${lookbackMs} PRECEDING AND CURRENT ROW)
+  )
+  WHERE id IS NOT NULL
+),
+attribution_shares AS (
+  SELECT currency, bucket, touch,
+    count(share) OVER conversions AS shares, sum(share) OVER conversions AS share,
+    sum(amount) OVER conversions AS amount, sum(refunded) OVER conversions AS refunded
+  FROM (
+    SELECT ${GROUP}, at, touch, NULL AS share, NULL AS amount, NULL AS refunded
+    FROM attribution_stream WHERE id IS NULL
+    UNION ALL
+    SELECT ${GROUP}, at, NULL, 1.0 / touches, amount / touches, refunded / touches
+    FROM attribution_touched WHERE touches > 0
+  )
+  WINDOW conversions AS (PARTITION BY ${GROUP} ORDER BY at
+    RANGE BETWEEN CURRENT ROW AND ${lookbackMs} FOLLOWING)
 )`;
 
-const CREDITED: Readonly<Record<Exclude<AttributionModel, "linear">, string>> =
-  {
-    last_non_direct: "position = last_non_direct",
-    last: "position = touches",
-    first: "position = 1",
-  };
+/**
+ * One row per credit. The linear model gives every touch the same share of an
+ * amount, and what is left over to the first one.
+ */
+const CREDITS_SQL = `
+  SELECT t.currency, t.bucket,
+    CASE WHEN m.value IN ('rest', 'own') THEN 'linear' ELSE m.value END AS model,
+    CASE m.value WHEN 'last_non_direct' THEN t.indirect_touch WHEN 'last' THEN t.last_touch
+      WHEN 'own' THEN t.own ELSE t.first_touch END AS touch,
+    CASE m.value WHEN 'rest' THEN t.touches = 0 WHEN 'own' THEN 1.0 / t.touches ELSE 1 END AS conversions,
+    ${["amount", "refunded"]
+      .map(
+        (amount) => `CASE
+      WHEN m.value = 'rest' AND t.touches > 0 THEN t.${amount} % t.touches
+      WHEN m.value = 'own' THEN t.${amount} / t.touches ELSE t.${amount} END AS ${amount}`,
+      )
+      .join(",\n    ")}
+  FROM attribution_touched t
+    CROSS JOIN json_each('["last_non_direct","last","first","rest","own"]') m
+  WHERE m.value != 'own' OR t.own IS NOT NULL
+  UNION ALL
+  SELECT currency, bucket, 'linear', touch, share, amount, refunded
+  FROM attribution_shares WHERE touch IS NOT NULL AND shares > 0`;
 
-/** The first touches share what an amount leaves over, one unit each. */
-const shareSql = (amount: string) =>
-  `${amount} / touches + (position <= ${amount} % touches)`;
-
-function creditSql(model: AttributionModel): string {
-  const sums =
-    model === "linear"
-      ? ["1.0 * weight / touches", shareSql("amount"), shareSql("refunded")]
-      : ["weight", "amount", "refunded"].map(
-          (value) => `CASE WHEN ${CREDITED[model]} THEN ${value} ELSE 0 END`,
-        );
-  return `sum(${sums[0]}) AS ${model}_conversions,
-    CAST(sum(${sums[1]}) AS TEXT) AS ${model}_gross,
-    CAST(sum(${sums[2]}) AS TEXT) AS ${model}_refunds`;
-}
+const creditSql = (model: AttributionModel) => {
+  const sum = (value: string) =>
+    `sum(CASE WHEN model = '${model}' THEN ${value} ELSE 0 END)`;
+  return `${sum("conversions")} AS ${model}_conversions,
+    CAST(${sum("amount")} AS TEXT) AS ${model}_gross,
+    CAST(${sum("refunded")} AS TEXT) AS ${model}_refunds`;
+};
 
 export type AttributionSource =
   | {
@@ -379,7 +396,6 @@ export async function queryAttributionReportFromD1(
             filters,
             source.target,
             source.counting,
-            bucketSql,
           )
         : source.kind === "page"
           ? pageConversions(
@@ -388,7 +404,6 @@ export async function queryAttributionReportFromD1(
               filters,
               source.path,
               source.counting,
-              bucketSql,
             )
           : goalConversions(
               siteId,
@@ -396,39 +411,37 @@ export async function queryAttributionReportFromD1(
               filters,
               source.filter,
               source.counting,
-              bucketSql,
             );
-  const lookback = options.lookbackDays * DAY_MS;
   const readVisitors = async () =>
     buckets && countsVisitors(filters)
       ? (await queryOverviewAggregate(env, siteId, window, filters)).value
           .visitors
       : null;
-  // Every conversion has one first position, with or without a touch.
   const readRows = () =>
     queryD1All<Record<string, string | number | null>>(
       env,
-      `${conversions.cte},${TOUCHES_CTE(
+      `${conversions.cte},${touchesCte(
         options.dimension,
-        source.kind !== "purchase" && source.counting !== "visitor",
+        options.lookbackDays * DAY_MS,
+        bucketSql,
       )},
 attribution_totals AS (
-  SELECT currency, sum(weight) AS conversions,
+  SELECT currency, count(*) AS conversions,
     count(DISTINCT NULLIF(visitor_id, '')) AS visitors,
-    sum(CASE WHEN value IS NULL THEN 0 ELSE weight END) AS attributed, CAST(sum(amount) AS TEXT) AS gross,
-    CAST(sum(refunded) AS TEXT) AS refunds,
-    sum(CASE WHEN value IS NULL THEN 0 ELSE weight * touches END) AS touches,
-    sum(CASE WHEN value IS NULL THEN 0 ELSE weight * max(0, occurred_at - touched_at) END) AS delay
-  FROM attribution_touches WHERE position = 1 GROUP BY currency
+    sum(touches > 0) AS attributed, CAST(sum(amount) AS TEXT) AS gross,
+    CAST(sum(refunded) AS TEXT) AS refunds, sum(touches) AS touches,
+    sum(CASE WHEN touches > 0 THEN max(0,
+      occurred_at - CAST(substr(first_touch, 1, 15) AS INTEGER)) ELSE 0 END) AS delay
+  FROM attribution_touched GROUP BY currency
 ),
 attribution_credits AS (
-  SELECT currency, value, ${bucketSql("occurred_at")} AS bucket,
+  SELECT currency, substr(touch, instr(touch, ${SEPARATOR}) + 1) AS value, bucket,
     ${ATTRIBUTION_MODELS.map(creditSql).join(",\n    ")}
-  FROM attribution_touches GROUP BY 1, 2, 3
+  FROM (${CREDITS_SQL}) GROUP BY 1, 2, 3
 )
 SELECT c.*, t.conversions, t.visitors, t.attributed, t.gross, t.refunds, t.touches, t.delay
 FROM attribution_credits c INNER JOIN attribution_totals t ON t.currency IS c.currency`,
-      [...conversions.bindings, lookback, lookback],
+      [...conversions.bindings],
     );
   const [rows, visitors] = await Promise.all([readRows(), readVisitors()]);
   const text = (value: string | number | null | undefined) =>

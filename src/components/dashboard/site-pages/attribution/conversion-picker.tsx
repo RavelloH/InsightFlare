@@ -52,32 +52,43 @@ export function ConversionPicker({
     queryKey: ["dashboard", "attribution-goals", siteId],
     queryFn: ({ signal }) => fetchGoals(siteId, { limit: 100, signal }),
   });
-  const lists = useQuery({
+  // One list is still useful if the other one cannot be read.
+  const list = <Row,>(
+    kind: "pages" | "events",
+    read: (options: {
+      limit: number;
+      search?: string;
+      signal: AbortSignal;
+    }) => Promise<{ items: Row[] }>,
+  ) => ({
     queryKey: [
       "dashboard",
-      "attribution-conversions",
+      `attribution-${kind}`,
       siteId,
       window.from,
       window.to,
       window.timeZone,
       term,
     ],
-    queryFn: async ({ signal }) => {
-      const options = {
-        limit: 100,
-        ...(term ? { search: term } : {}),
-        signal,
-      };
-      const [pages, events] = await Promise.all([
-        fetchOverviewPageCardTab(siteId, window, "path", undefined, options),
-        fetchEventTypesTab(siteId, window, undefined, options),
-      ]);
-      return { pages: pages.items, events: events.items };
-    },
-    placeholderData: (data, last) =>
-      last?.queryKey[2] === siteId ? data : undefined,
+    queryFn: async ({ signal }: { signal: AbortSignal }) =>
+      (await read({ limit: 100, ...(term ? { search: term } : {}), signal }))
+        .items,
+    placeholderData: (
+      data: Row[] | undefined,
+      last: { readonly queryKey: readonly unknown[] } | undefined,
+    ) => (last?.queryKey[2] === siteId ? data : undefined),
     enabled: enabled && term !== null,
   });
+  const pages = useQuery(
+    list("pages", (options) =>
+      fetchOverviewPageCardTab(siteId, window, "path", undefined, options),
+    ),
+  );
+  const events = useQuery(
+    list("events", (options) =>
+      fetchEventTypesTab(siteId, window, undefined, options),
+    ),
+  );
 
   const groups = useMemo(
     () => [
@@ -96,28 +107,27 @@ export function ConversionPicker({
       {
         key: "events",
         label: labels.events,
-        items: (lists.data?.events ?? []).flatMap(
-          (row): SearchablePickerItem[] =>
-            row.eventKey && !ORDER_EVENTS.has(row.eventKey)
-              ? [
-                  {
-                    value: `event:${row.eventKey}`,
-                    label: eventDisplayLabel(row.label, row.kind),
-                  },
-                ]
-              : [],
+        items: (events.data ?? []).flatMap((row): SearchablePickerItem[] =>
+          row.eventKey && !ORDER_EVENTS.has(row.eventKey)
+            ? [
+                {
+                  value: `event:${row.eventKey}`,
+                  label: eventDisplayLabel(row.label, row.kind),
+                },
+              ]
+            : [],
         ),
       },
       // Last, because there are usually the most of them.
       {
         key: "pages",
         label: labels.pages,
-        items: (lists.data?.pages ?? []).flatMap(({ label }) =>
+        items: (pages.data ?? []).flatMap(({ label }) =>
           label.startsWith("/") ? [{ value: `page:${label}`, label }] : [],
         ),
       },
     ],
-    [lists.data, goals.data, labels],
+    [pages.data, events.data, goals.data, labels],
   );
 
   // Pages and events may not occur in this period, so they name themselves.

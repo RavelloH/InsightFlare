@@ -212,8 +212,11 @@ function CreditTable<Key extends string>({
       const term = search.trim().toLowerCase();
       return {
         items: term
-          ? rows.filter((row) =>
-              present(row).label.toLowerCase().includes(term),
+          ? rows.filter(
+              (row) =>
+                // May hold a match, because it adds up values by total only.
+                row.otherValues !== undefined ||
+                present(row).label.toLowerCase().includes(term),
             )
           : rows,
         pagination: { hasMore: false, nextCursor: null },

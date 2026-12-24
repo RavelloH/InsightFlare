@@ -384,6 +384,23 @@ describe("AttributionClientPage", () => {
     });
   });
 
+  it("still offers events if the pages cannot be read", async () => {
+    vi.mocked(fetchOverviewPageCardTab).mockRejectedValue(new Error("offline"));
+    await render();
+    await shows(labels.purchases);
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>(
+          `[aria-label="${labels.conversion}: ${labels.purchases}"]`,
+        )!
+        .click(),
+    );
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(document.body.textContent).toContain("download");
+    });
+  });
+
   it("saves a custom condition as a goal", async () => {
     const filterDsl = 'page.path eq "/thanks"';
     visit(`conversion=${encodeURIComponent(`filter:${filterDsl}`)}`);

@@ -117,7 +117,8 @@ export interface AttributionGroup {
   readonly averageTouches: number | null;
   /** From the first touch to the conversion. */
   readonly averageDelayMs: number | null;
-  /** Most conversions first; the row without a touch comes last. */
+  /** Most conversions first; the row without a touch comes last. Holds the
+   * largest values by conversions, by gross and by net, under any model. */
   readonly items: readonly AttributionRow[];
   /** The values that did not fit, added up. */
   readonly other: (AttributionRow & { readonly values: number }) | null;
@@ -212,6 +213,18 @@ function creditsOf(
   ) as Record<AttributionModel, AttributionCredit>;
 }
 
+/** The most that any model credits, which only serves to order values. */
+function sizesOf(members: readonly AttributionValueCredits[]) {
+  const credits = Object.values(creditsOf(members));
+  const most = (read: (credit: AttributionCredit) => string | number) =>
+    Math.max(...credits.map((credit) => Number(read(credit))));
+  return {
+    conversions: most((credit) => credit.conversions),
+    gross: most((credit) => credit.grossMinor),
+    net: most((credit) => credit.netMinor),
+  };
+}
+
 const pointsOf = (
   rows: readonly AttributionValueCredits[],
 ): AttributionPoint[] =>
@@ -257,21 +270,17 @@ export function buildAttributionReport(
           (credit) => credit.value,
         );
         const unknown = values.get(null);
-        const known = [...values]
-          .flatMap(([value, members]) => {
-            if (value === null) return [];
-            const weight = Math.max(
-              ...ATTRIBUTION_MODELS.map((model) =>
-                members.reduce(
-                  (sum, { models }) => sum + models[model].conversions,
-                  0,
-                ),
-              ),
-            );
-            return [{ value, members, weight }];
-          })
-          .sort((a, b) => b.weight - a.weight || byText(a.value, b.value));
-        const rest = known.slice(limit);
+        const known = [...values].flatMap(([value, members]) =>
+          value === null ? [] : [{ value, members, sizes: sizesOf(members) }],
+        );
+        const largest = (["net", "gross", "conversions"] as const).map((key) =>
+          [...known].sort(
+            (a, b) => b.sizes[key] - a.sizes[key] || byText(a.value, b.value),
+          ),
+        );
+        const kept = new Set(largest.flatMap((order) => order.slice(0, limit)));
+        const byConversions = largest.at(-1)!;
+        const rest = byConversions.filter((item) => !kept.has(item));
         return {
           currency: total.currency,
           exponent:
@@ -289,8 +298,8 @@ export function buildAttributionReport(
             ? total.delayMs / total.attributed
             : null,
           items: [
-            ...known
-              .slice(0, limit)
+            ...byConversions
+              .filter((item) => kept.has(item))
               .map(({ value, members }) => row(value, members)),
             ...(unknown ? [row(null, unknown)] : []),
           ],

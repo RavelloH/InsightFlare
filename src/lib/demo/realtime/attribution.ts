@@ -339,9 +339,9 @@ function attribute(
         ) as Record<AttributionModel, Credit>,
       };
       credits.set(key, row);
-      // The first touches share what an amount leaves over.
+      // The first touch gets what an amount leaves over.
       const share = (sum: number) =>
-        BigInt(Math.floor(sum / count) + (index < sum % count ? 1 : 0));
+        BigInt(Math.floor(sum / count) + (index ? 0 : sum % count));
       for (const model of ATTRIBUTION_MODELS) {
         const credit = row.models[model];
         if (model === "linear") {

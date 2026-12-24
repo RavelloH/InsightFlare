@@ -208,7 +208,7 @@ describe("attribution report", () => {
     expect(credits(report, "last_non_direct")).toEqual({
       email: [1, 1000, 100],
     });
-    // The first touches get what is left over of an amount.
+    // The first touch gets what is left over of an amount.
     expect(credits(report, "linear")).toEqual({
       organic_search: [0.333333, 334, 34],
       email: [0.333333, 333, 33],
@@ -314,6 +314,173 @@ describe("attribution report", () => {
     expect(month.groups[0]!.averageTouches).toBe(2);
   });
 
+  it("looks back from the session that ordered, without a visit", async () => {
+    visit("x1", "v", "s-order", FROM + HOUR, { host: "www.google.com" });
+    visit("late", "v", "s-late", FROM + DAY, { host: "github.com" });
+    purchase("1", FROM + 2 * DAY, 100, { sessionId: "s-order" });
+    const report = await read();
+    for (const model of ATTRIBUTION_MODELS)
+      expect(credits(report, model)).toEqual({ organic_search: [1, 100, 0] });
+  });
+
+  it("counts every touch of a session with very many visits", async () => {
+    visit("a", "v", "s-search", FROM - DAY, { host: "www.google.com" });
+    for (let index = 0; index <= 501; index += 1)
+      visit(`d${index}`, "v", "s-direct", FROM + index);
+    event("e", 7, FROM + 502, {}, { visitId: "d501" });
+    for (const counting of ["visitor", "session", "every"]) {
+      const report = await read({
+        conversion: "event:custom:signup",
+        counting,
+      });
+      expect(credits(report, "first")).toEqual({ organic_search: [1, 0, 0] });
+      expect(credits(report, "last")).toEqual({ direct: [1, 0, 0] });
+    }
+  });
+
+  it("gives each conversion its own journey, whatever the interval", async () => {
+    visit("a", "v", "s-a", FROM + HOUR, { host: "www.google.com" });
+    event("e1", 7, FROM + 2 * HOUR, {}, { visitorId: "v" });
+    visit("b", "v", "s-b", FROM + 3 * HOUR, { host: "github.com" });
+    event("e2", 7, FROM + 4 * HOUR, {}, { visitorId: "v" });
+    visit("c", "v", "s-c", FROM + DAY, { medium: "email" });
+    event("e3", 7, FROM + DAY + HOUR, {}, { visitorId: "v" });
+    const query = { conversion: "event:custom:signup", counting: "every" };
+    const expected = await read(query);
+    expect(credits(expected, "last")).toEqual({
+      organic_search: [1, 0, 0],
+      referral: [1, 0, 0],
+      email: [1, 0, 0],
+    });
+    expect(credits(expected, "linear")).toEqual({
+      organic_search: [1.833333, 0, 0],
+      referral: [0.833333, 0, 0],
+      email: [0.333333, 0, 0],
+    });
+    for (const interval of ["hour", "day", "week"]) {
+      const report = await read({ ...query, interval });
+      for (const model of ATTRIBUTION_MODELS)
+        expect(credits(report, model)).toEqual(credits(expected, model));
+      expect(report.groups[0]!.averageTouches).toBe(2);
+    }
+  });
+
+  it("credits what a direct calculation does", async () => {
+    let seed = 7;
+    const random = (limit: number) => {
+      seed = (seed * 16_807) % 2_147_483_647;
+      return seed % limit;
+    };
+    const hosts = ["", "www.google.com", "github.com", "x.com"];
+    const channels = ["direct", "organic_search", "referral", "social"];
+    const visits = Array.from({ length: 160 }, (_, index) => {
+      const session = random(70);
+      const source = random(hosts.length);
+      const at = FROM - 9 * DAY + random(12 * 24) * HOUR;
+      const visitor = `v${session % 5}`;
+      visit(`x${index}`, visitor, `s${session}`, at, { host: hosts[source] });
+      return { id: index, visitor, session: `s${session}`, at, source };
+    });
+    const entries = new Map<string, (typeof visits)[number]>();
+    for (const item of visits) {
+      const known = entries.get(item.session);
+      if (!known || item.at < known.at) entries.set(item.session, item);
+    }
+    const expected = Object.fromEntries(
+      ATTRIBUTION_MODELS.map((model) => [
+        model,
+        {} as Record<string, [number, number, number]>,
+      ]),
+    ) as Record<AttributionModel, Record<string, [number, number, number]>>;
+    visits
+      .filter(({ at }) => at >= FROM)
+      .forEach((own, index) => {
+        const amount = 100 + random(900);
+        const refunded = random(100);
+        purchase(String(index), own.at, amount, { visitId: `x${own.id}` });
+        refund(String(index), own.at + 1, refunded);
+        const touches = [...entries.values()]
+          .filter(
+            ({ visitor, session, at }) =>
+              visitor === own.visitor &&
+              at <= own.at &&
+              (at >= own.at - 7 * DAY || session === own.session),
+          )
+          .sort(
+            (a, b) =>
+              a.at - b.at || (a.session < b.session ? -1 : Number(a !== b)),
+          );
+        const count = touches.length;
+        const indirect = touches.reduce(
+          (found, { source }, position) => (source ? position : found),
+          -1,
+        );
+        const credited = {
+          last_non_direct: indirect < 0 ? count - 1 : indirect,
+          last: count - 1,
+          first: 0,
+        };
+        touches.forEach(({ source }, position) => {
+          const add = (
+            model: AttributionModel,
+            values: readonly [number, number, number],
+          ) => {
+            const row = (expected[model][channels[source]!] ??= [0, 0, 0]);
+            values.forEach((value, column) => (row[column]! += value));
+          };
+          const share = (sum: number) =>
+            Math.floor(sum / count) + (position ? 0 : sum % count);
+          add("linear", [1 / count, share(amount), share(refunded)]);
+          for (const model of ["last_non_direct", "last", "first"] as const)
+            if (credited[model] === position) add(model, [1, amount, refunded]);
+        });
+      });
+    for (const interval of ["day", ""]) {
+      const report = await read({
+        lookback: "7",
+        ...(interval && { interval }),
+      });
+      for (const model of ATTRIBUTION_MODELS) {
+        const actual = credits(report, model);
+        expect(Object.keys(actual).sort()).toEqual(
+          Object.keys(expected[model]).sort(),
+        );
+        for (const [channel, values] of Object.entries(expected[model]))
+          values.forEach((value, column) =>
+            expect(actual[channel]![column]).toBeCloseTo(value, 4),
+          );
+      }
+    }
+  });
+
+  it("counts an event next to a page that also matches", async () => {
+    visit("a", "v", "s", FROM + 1, { path: "/pricing" });
+    event("e1", 7, FROM + 2, {}, { visitId: "a" });
+    event("e2", 7, FROM + 3, {}, { visitId: "a" });
+    event("e3", -10, FROM + 4, {}, { visitId: "a" });
+    const page = 'page.path eq "/pricing"';
+    const signup = 'event.name eq "signup"';
+    const count = async (filter: string) =>
+      (await read({ conversion: `filter:${filter}`, counting: "every" }))
+        .groups[0]?.conversions ?? 0;
+    expect(await count(page)).toBe(1);
+    expect(await count(signup)).toBe(2);
+    expect(await count(`${page} OR ${signup}`)).toBe(3);
+    expect(await count(`${page} AND ${signup}`)).toBe(2);
+    expect(await count(`${page} AND (${page} OR ${signup})`)).toBe(3);
+  });
+
+  it("counts a visit from before the window once by its events", async () => {
+    visit("a", "v", "s", FROM - 1, { path: "/pricing" });
+    event("e1", 7, FROM + 2, {}, { visitId: "a" });
+    event("e2", 7, FROM + 3, {}, { visitId: "a" });
+    const { groups } = await read({
+      conversion: 'filter:page.path eq "/pricing"',
+      counting: "every",
+    });
+    expect(groups[0]!.conversions).toBe(1);
+  });
+
   it("keeps a session that began before the lookback and still converts", async () => {
     visit("a", "v", "s", FROM - 7 * DAY, { host: "www.google.com" });
     visit("b", "v", "s", FROM + HOUR);
@@ -346,6 +513,24 @@ describe("attribution report", () => {
       expect(rows.reduce((sum, [, gross]) => sum + gross!, 0)).toBe(1600);
       expect(rows.reduce((sum, [count]) => sum + count!, 0)).toBeCloseTo(4, 5);
     }
+  });
+
+  it("keeps values with few but large orders", async () => {
+    const order = (campaign: string, amount: number, index: number) => {
+      const id = `${campaign}-${index}`;
+      visit(id, id, id, FROM + index, { campaign });
+      purchase(id, FROM + index, amount, { visitId: id });
+    };
+    ["a", "a", "a", "b", "b", "large"].forEach((campaign, index) =>
+      order(campaign, campaign === "large" ? 9000 : 10, index),
+    );
+    const group = (await read({ dimension: "campaign", limit: "1" }))
+      .groups[0]!;
+    expect(group.items.map((row) => row.value)).toEqual(["a", "large"]);
+    expect(group.other).toMatchObject({
+      values: 1,
+      models: { last: { conversions: 2, grossMinor: "20" } },
+    });
   });
 
   it("leaves out renewals unless they are wanted", async () => {
