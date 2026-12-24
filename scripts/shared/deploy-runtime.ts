@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
+import { experimental_readRawConfig } from "wrangler";
+
 import { createScriptLogger } from "./logger";
 import { LOGS_DIR, ROOT_DIR } from "./paths";
 
@@ -10,12 +12,16 @@ export type DeployTarget = "cf" | "demo" | "local";
 
 export interface CommonOptions {
   config: string;
-  database: string;
+  database?: string;
   dryRun: boolean;
   envName?: string;
   skipPrebuild: boolean;
   skipSdk: boolean;
   target: DeployTarget;
+}
+
+export interface RunCommandOptions {
+  interactive?: boolean;
 }
 
 export interface StageResult {
@@ -27,6 +33,113 @@ export interface ExecutionEnvironment {
   details: string[];
   isCloudflare: boolean;
   kind: "cf" | "local";
+}
+
+const LOCAL_CLOUDFLARE_SCRIPTS = new Set([
+  "build",
+  "db",
+  "deploy",
+  "ops",
+  "prebuild",
+  "publish",
+]);
+
+const D1_NAME_ENV_KEYS = [
+  "INSIGHTFLARE_D1_DATABASE",
+  "INSIGHTFLARE_D1_DATABASE_NAME",
+  "D1_DATABASE_NAME",
+];
+
+function d1EnvOverride(
+  env: NodeJS.ProcessEnv,
+  envName?: string,
+): string | undefined {
+  const candidates = envName
+    ? [
+        ...D1_NAME_ENV_KEYS.map(
+          (name) =>
+            `${envName.replace(/[^A-Za-z0-9]+/g, "_").toUpperCase()}_${name}`,
+        ),
+        ...D1_NAME_ENV_KEYS,
+      ]
+    : D1_NAME_ENV_KEYS;
+  for (const key of candidates) {
+    const value = env[key]?.trim();
+    if (value) return value;
+  }
+  return undefined;
+}
+
+function findUniqueDbBinding(
+  configPath: string,
+  envName?: string,
+): { binding: string; database_name?: string; database_id?: string } | null {
+  const { rawConfig } = experimental_readRawConfig({
+    config: configPath,
+  });
+  const selected = envName ? rawConfig.env?.[envName] : rawConfig;
+  if (!selected) {
+    throw new Error(
+      `Wrangler environment "${envName}" was not found in ${configPath}.`,
+    );
+  }
+  const databases: Array<{
+    binding: string;
+    database_name?: string;
+    database_id?: string;
+  }> = selected.d1_databases ?? [];
+  const matches = databases.filter(
+    (entry) => entry.binding === "DB" || entry.database_name === "DB",
+  );
+  if (matches.length === 0) return null;
+  const db = matches[0];
+  if (matches.length !== 1 || db?.binding !== "DB") {
+    throw new Error(
+      "Cannot identify a unique Worker DB binding in Wrangler config.",
+    );
+  }
+  return db;
+}
+
+export function resolveD1DatabaseTarget(
+  configPath: string,
+  envName?: string,
+  explicitDatabase?: string,
+): string {
+  const explicit = explicitDatabase?.trim();
+  if (explicit) return explicit;
+
+  const db = findUniqueDbBinding(configPath, envName);
+  if (!db) {
+    throw new Error(
+      "Cannot identify a unique Worker DB binding in Wrangler config.",
+    );
+  }
+  return db.database_name?.trim() || "DB";
+}
+
+export function resolveD1CreateName(options: {
+  configPath: string;
+  env?: NodeJS.ProcessEnv;
+  envName?: string;
+  explicitDatabase?: string;
+  explicitName?: string;
+}): string {
+  const explicitName = options.explicitName?.trim();
+  if (explicitName) return explicitName;
+
+  const explicitDatabase = options.explicitDatabase?.trim();
+  if (explicitDatabase) return explicitDatabase;
+
+  if (fs.existsSync(options.configPath)) {
+    const db = findUniqueDbBinding(options.configPath, options.envName);
+    const configuredName = db?.database_name?.trim();
+    if (configuredName) return configuredName;
+  }
+
+  return (
+    d1EnvOverride(options.env ?? process.env, options.envName) ?? "insightflare"
+  );
 }
 
 export function readOption(argv: string[], name: string): string | undefined {
@@ -75,10 +188,7 @@ export function parseCommonOptions(argv: string[]): CommonOptions {
 
   return {
     config,
-    database:
-      readOption(argv, "database") ??
-      process.env.INSIGHTFLARE_D1_DATABASE ??
-      "insightflare",
+    database: readOption(argv, "database"),
     dryRun: hasFlag(argv, "dry-run"),
     envName: readOption(argv, "env") ?? process.env.INSIGHTFLARE_ENV,
     skipPrebuild: hasFlag(argv, "skip-prebuild"),
@@ -202,23 +312,26 @@ export function createRuntime(scriptName: string, title: string) {
     env: NodeJS.ProcessEnv = process.env,
     cwd = ROOT_DIR,
     displayCommand = commandLine(command, args),
+    options: RunCommandOptions = {},
   ): Promise<void> {
     rlog.info(`$ ${displayCommand}`);
     return new Promise((resolve, reject) => {
       const child = spawn(command, args, {
         cwd,
         env: normalizeEnv(env),
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: options.interactive ? "inherit" : ["ignore", "pipe", "pipe"],
       });
 
-      child.stdout.on("data", (chunk: Buffer) => {
-        process.stdout.write(chunk);
-        appendLog(chunk);
-      });
-      child.stderr.on("data", (chunk: Buffer) => {
-        process.stderr.write(chunk);
-        appendLog(chunk);
-      });
+      if (!options.interactive) {
+        child.stdout?.on("data", (chunk: Buffer) => {
+          process.stdout.write(chunk);
+          appendLog(chunk);
+        });
+        child.stderr?.on("data", (chunk: Buffer) => {
+          process.stderr.write(chunk);
+          appendLog(chunk);
+        });
+      }
       child.on("error", reject);
       child.on("close", (code, signal) => {
         if (code === 0) {
@@ -266,12 +379,26 @@ export function createRuntime(scriptName: string, title: string) {
 
   function assertEnvironment(options: CommonOptions): void {
     const environment = detectExecutionEnvironment();
+    const allowLocalCloudflare = LOCAL_CLOUDFLARE_SCRIPTS.has(scriptName);
     const wrongCloudflareTarget =
-      options.target === "cf" && !environment.isCloudflare;
+      options.target === "cf" &&
+      !environment.isCloudflare &&
+      !allowLocalCloudflare;
     const wrongLocalTarget =
       options.target === "local" && environment.isCloudflare;
 
-    if (!wrongCloudflareTarget && !wrongLocalTarget) return;
+    if (!wrongCloudflareTarget && !wrongLocalTarget) {
+      if (
+        options.target === "cf" &&
+        !environment.isCloudflare &&
+        allowLocalCloudflare
+      ) {
+        rlog.info(
+          "Running Cloudflare target locally using existing Wrangler credentials.",
+        );
+      }
+      return;
+    }
 
     rlog.error("Target/environment mismatch.");
     rlog.error(`Target: ${options.target}`);

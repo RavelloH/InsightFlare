@@ -184,7 +184,7 @@
   "cloudflare": {
     "bindings": {
       "MAIN_SECRET": {
-        "description": "Enter a random string longer than 16 characters. InsightFlare derives visitor privacy salts, dashboard session signing keys, and API key hashing keys from this root secret. Generate one by visiting [https://random.ravelloh.com/str/32](https://random.ravelloh.com/str/32) and copy-pasting the result here."
+        "description": "Enter a high-entropy random string of at least 32 characters. InsightFlare derives visitor privacy salts, dashboard session signing keys, and API key hashing keys from this root secret. Generate one by visiting [https://random.ravelloh.com/str/32](https://random.ravelloh.com/str/32) and copy-pasting the result here."
       },
       "BOOTSTRAP_ADMIN_PASSWORD": {
         "description": "Password for the default admin account. The default username is `admin`."

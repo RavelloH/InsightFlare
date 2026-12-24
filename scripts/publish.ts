@@ -2,18 +2,22 @@
 
 import path from "node:path";
 import process from "node:process";
+import { pathToFileURL } from "node:url";
 
 import {
   type CommonOptions,
   createRuntime,
   localCli,
   parseCommonOptions,
+  readOption,
   type StageResult,
   targetEnv,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 
-function buildArgs(options: CommonOptions): string[] {
+type PublishRuntime = ReturnType<typeof createRuntime>;
+
+export function buildArgs(options: CommonOptions): string[] {
   const args = [
     localCli(ROOT_DIR, "tsx", path.join("dist", "cli.mjs")),
     path.join(ROOT_DIR, "scripts", "build.ts"),
@@ -21,24 +25,39 @@ function buildArgs(options: CommonOptions): string[] {
     options.target,
     "--config",
     options.config,
-    "--database",
-    options.database,
   ];
+  if (options.database) {
+    args.push("--database", options.database);
+  }
   if (options.envName) {
     args.push("--env", options.envName);
   }
   return args;
 }
 
-function deployArgs(options: CommonOptions): string[] {
+export function deployArgs(
+  options: CommonOptions,
+  argv: string[] = [],
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
   const args = [
     localCli(ROOT_DIR, "tsx", path.join("dist", "cli.mjs")),
     path.join(ROOT_DIR, "scripts", "deploy.ts"),
     "--target",
     options.target,
-    "--config",
-    options.config,
   ];
+  const explicitConfig =
+    readOption(argv, "config") ?? env.INSIGHTFLARE_WRANGLER_CONFIG;
+  if (explicitConfig !== undefined) {
+    args.push("--config", explicitConfig);
+  }
+  const explicitDatabase =
+    options.database ??
+    readOption(argv, "database") ??
+    env.INSIGHTFLARE_D1_DATABASE;
+  if (explicitDatabase !== undefined) {
+    args.push("--database", explicitDatabase);
+  }
   if (options.envName) {
     args.push("--env", options.envName);
   }
@@ -48,7 +67,10 @@ function deployArgs(options: CommonOptions): string[] {
   return args;
 }
 
-async function runBuild(options: CommonOptions): Promise<void> {
+async function runBuild(
+  runtime: PublishRuntime,
+  options: CommonOptions,
+): Promise<void> {
   await runtime.runCommand(
     process.execPath,
     buildArgs(options),
@@ -56,18 +78,21 @@ async function runBuild(options: CommonOptions): Promise<void> {
   );
 }
 
-async function runDeploy(options: CommonOptions): Promise<void> {
+async function runDeploy(
+  runtime: PublishRuntime,
+  options: CommonOptions,
+  argv: string[],
+): Promise<void> {
   await runtime.runCommand(
     process.execPath,
-    deployArgs(options),
+    deployArgs(options, argv),
     targetEnv(options.target),
   );
 }
 
-const runtime = createRuntime("publish", "Publish");
-
-async function main(): Promise<void> {
-  const options = parseCommonOptions(process.argv.slice(2));
+async function main(runtime: PublishRuntime): Promise<void> {
+  const argv = process.argv.slice(2);
+  const options = parseCommonOptions(argv);
   const startedAt = Date.now();
   const stages: StageResult[] = [];
 
@@ -79,20 +104,28 @@ async function main(): Promise<void> {
   runtime.assertEnvironment(options);
   stages.push(
     await runtime.runStage(1, 2, "Building release artifacts", () =>
-      runBuild(options),
+      runBuild(runtime, options),
     ),
   );
   stages.push(
-    await runtime.runStage(2, 2, "Publishing Worker", () => runDeploy(options)),
+    await runtime.runStage(2, 2, "Publishing Worker", () =>
+      runDeploy(runtime, options, argv),
+    ),
   );
   runtime.logSummary(stages, startedAt);
   runtime.rlog.success("InsightFlare publish completed successfully.");
 }
 
-main().catch((error: unknown) => {
-  runtime.rlog.log();
-  runtime.rlog.error("InsightFlare publish failed");
-  runtime.rlog.error(error instanceof Error ? error.message : String(error));
-  runtime.rlog.error(`Full log: ${runtime.logFilePath}`);
-  process.exitCode = 1;
-});
+if (
+  process.argv[1] &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
+) {
+  const runtime = createRuntime("publish", "Publish");
+  main(runtime).catch((error: unknown) => {
+    runtime.rlog.log();
+    runtime.rlog.error("InsightFlare publish failed");
+    runtime.rlog.error(error instanceof Error ? error.message : String(error));
+    runtime.rlog.error(`Full log: ${runtime.logFilePath}`);
+    process.exitCode = 1;
+  });
+}

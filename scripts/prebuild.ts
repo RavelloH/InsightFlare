@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { pathToFileURL } from "node:url";
 
 import {
   type CommonOptions,
@@ -11,11 +12,14 @@ import {
   localCli,
   parseCommonOptions,
   resolveConfigPath,
+  resolveD1DatabaseTarget,
   targetEnv,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 import { checkEnvironmentVariables } from "./check-env";
 import { applyWranglerEnvOverrides } from "./wrangler-env-overrides";
+
+type PrebuildRuntime = ReturnType<typeof createRuntime>;
 
 function migrationMode(target: DeployTarget): "local" | "none" | "remote" {
   if (target === "local") return "local";
@@ -23,11 +27,11 @@ function migrationMode(target: DeployTarget): "local" | "none" | "remote" {
   return "none";
 }
 
-function shouldPrecheck(target: DeployTarget): boolean {
-  return target === "local";
+export function shouldPrecheck(target: DeployTarget): boolean {
+  return target === "local" || target === "cf";
 }
 
-function runtimeSecretsAvailable(target: DeployTarget): boolean {
+export function runtimeSecretsAvailable(target: DeployTarget): boolean {
   return target === "local";
 }
 
@@ -45,16 +49,24 @@ function wranglerCli(rootDir: string, configPath: string): string {
   );
 }
 
-function migrationArgs(options: CommonOptions, configPath: string): string[] {
+export function migrationArgs(
+  options: CommonOptions,
+  configPath: string,
+): string[] {
   const mode = migrationMode(options.target);
   if (mode === "none") return [];
 
+  const databaseTarget = resolveD1DatabaseTarget(
+    configPath,
+    options.envName,
+    options.database,
+  );
   const args = [
     wranglerCli(ROOT_DIR, configPath),
     "d1",
     "migrations",
     "apply",
-    options.database,
+    databaseTarget,
     "--config",
     configPath,
     mode === "remote" ? "--remote" : "--local",
@@ -67,7 +79,10 @@ function migrationArgs(options: CommonOptions, configPath: string): string[] {
   return args;
 }
 
-async function runPrecheck(options: CommonOptions): Promise<void> {
+async function runPrecheck(
+  runtime: PrebuildRuntime,
+  options: CommonOptions,
+): Promise<void> {
   if (!shouldPrecheck(options.target)) {
     runtime.rlog.info("Precheck skipped for this target.");
     return;
@@ -79,7 +94,10 @@ async function runPrecheck(options: CommonOptions): Promise<void> {
   });
 }
 
-async function applyConfigOverrides(options: CommonOptions): Promise<string> {
+async function applyConfigOverrides(
+  runtime: PrebuildRuntime,
+  options: CommonOptions,
+): Promise<string> {
   const configPath = resolveConfigPath(options.config);
   if (!fs.existsSync(configPath)) {
     throw new Error(`Missing wrangler config: ${configPath}`);
@@ -101,6 +119,7 @@ async function applyConfigOverrides(options: CommonOptions): Promise<string> {
 }
 
 async function runMigration(
+  runtime: PrebuildRuntime,
   options: CommonOptions,
   configPath: string,
 ): Promise<void> {
@@ -116,7 +135,10 @@ async function runMigration(
   );
 }
 
-async function buildTrackerSdk(options: CommonOptions): Promise<void> {
+async function buildTrackerSdk(
+  runtime: PrebuildRuntime,
+  options: CommonOptions,
+): Promise<void> {
   if (options.skipSdk) {
     runtime.rlog.info("Tracker SDK build skipped.");
     return;
@@ -149,9 +171,7 @@ async function writeBuildMeta(options: CommonOptions): Promise<void> {
   );
 }
 
-const runtime = createRuntime("prebuild", "Prebuild");
-
-async function main(): Promise<void> {
+async function main(runtime: PrebuildRuntime): Promise<void> {
   const options = parseCommonOptions(process.argv.slice(2));
   const startedAt = Date.now();
   const stages = [];
@@ -161,23 +181,23 @@ async function main(): Promise<void> {
 
   stages.push(
     await runtime.runStage(1, 4, "Checking environment", () =>
-      runPrecheck(options),
+      runPrecheck(runtime, options),
     ),
   );
   let configPath = "";
   stages.push(
     await runtime.runStage(2, 4, "Preparing Wrangler config", async () => {
-      configPath = await applyConfigOverrides(options);
+      configPath = await applyConfigOverrides(runtime, options);
     }),
   );
   stages.push(
     await runtime.runStage(3, 4, "Applying D1 migrations", () =>
-      runMigration(options, configPath),
+      runMigration(runtime, options, configPath),
     ),
   );
   stages.push(
     await runtime.runStage(4, 4, "Building tracker SDK", () =>
-      buildTrackerSdk(options),
+      buildTrackerSdk(runtime, options),
     ),
   );
   await writeBuildMeta(options);
@@ -186,10 +206,16 @@ async function main(): Promise<void> {
   runtime.rlog.success("InsightFlare prebuild completed successfully.");
 }
 
-main().catch((error: unknown) => {
-  runtime.rlog.log();
-  runtime.rlog.error("InsightFlare prebuild failed");
-  runtime.rlog.error(error instanceof Error ? error.message : String(error));
-  runtime.rlog.error(`Full log: ${runtime.logFilePath}`);
-  process.exitCode = 1;
-});
+if (
+  process.argv[1] &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
+) {
+  const runtime = createRuntime("prebuild", "Prebuild");
+  main(runtime).catch((error: unknown) => {
+    runtime.rlog.log();
+    runtime.rlog.error("InsightFlare prebuild failed");
+    runtime.rlog.error(error instanceof Error ? error.message : String(error));
+    runtime.rlog.error(`Full log: ${runtime.logFilePath}`);
+    process.exitCode = 1;
+  });
+}
