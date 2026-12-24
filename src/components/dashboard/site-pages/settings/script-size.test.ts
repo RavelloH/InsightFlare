@@ -21,7 +21,6 @@ const media = {
 const plan = (features: Partial<TrackerFeatureSettings> = {}) =>
   planTrackerBuild({
     siteId: "",
-    collectToken: "",
     settings: {
       trackQueryParams: true,
       trackHash: true,

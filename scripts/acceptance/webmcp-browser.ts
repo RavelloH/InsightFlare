@@ -8,7 +8,7 @@ import { chromium } from "@playwright/test";
 
 const config = {
   site: "test-site",
-  token: "synthetic-token",
+
   query: false,
   hash: false,
   window: 1000,

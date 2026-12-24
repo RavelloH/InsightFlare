@@ -11,7 +11,6 @@ export const SECRET_PURPOSES = {
     "insightflare:analytics-engine-secret-encryption:v1",
   legacyBotAnalyticsSecretEncryption:
     "insightflare:bot-analytics-secret-encryption:v1",
-  collectTokenSigning: "insightflare:collect-token-signing:v1",
   teamInviteTokenEncryption: "insightflare:team-invite-token-encryption:v1",
 } as const;
 
@@ -118,14 +117,5 @@ export async function visitorDailySaltSecret(
   const root = rootSecret(source);
   return root
     ? cachedDerivedSecret(root, SECRET_PURPOSES.visitorDailySalt)
-    : null;
-}
-
-export async function collectTokenSigningSecret(
-  source: SecretSource,
-): Promise<string | null> {
-  const root = rootSecret(source);
-  return root
-    ? cachedDerivedSecret(root, SECRET_PURPOSES.collectTokenSigning)
     : null;
 }

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { apiRequest, apiV1Request } from "../support/api";
-import { readCollectToken, signIn } from "../support/browser";
+import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
 
 type SavedFilter = {
@@ -146,13 +146,10 @@ export function registerNonFunnelCoverageScenarios(context: E2eContext) {
     expect(siteA).toBeDefined();
 
     await signIn(page, "owner-a", ownerAPassword);
-    const collectToken = await readCollectToken(page, siteA?.id || "");
-
     const before = await context.readSiteOverview(page, siteA?.id || "");
     const now = browserNowMs();
     const visitId = `e2e-dedupe-visit-${context.runId}`;
     const common = {
-      collectToken,
       hostname: "127.0.0.1",
       siteId: siteA?.id || "",
       timestamp: now,

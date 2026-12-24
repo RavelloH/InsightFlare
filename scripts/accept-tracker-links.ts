@@ -7,7 +7,7 @@ import { chromium } from "@playwright/test";
 async function main() {
   const config = {
     site: "test",
-    token: "test",
+
     query: true,
     hash: true,
     window: 30000,

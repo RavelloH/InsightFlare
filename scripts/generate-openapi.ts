@@ -4606,7 +4606,7 @@ function mergeProjectOperations(spec: OpenAPISpec): void {
           content: { "text/plain": { schema: { type: "string" } } },
         },
         "500": {
-          description: "Tracker configuration or token issuance failed.",
+          description: "Tracker configuration or assembly failed.",
           content: { "text/plain": { schema: { type: "string" } } },
         },
       },

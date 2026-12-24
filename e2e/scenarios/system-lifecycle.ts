@@ -1,19 +1,12 @@
 import { expect, test } from "@playwright/test";
 
 import { apiRequest } from "../support/api";
-import { readCollectToken, signIn } from "../support/browser";
+import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
 
 export function registerSystemLifecycleScenarios(context: E2eContext) {
-  const {
-    adminPassword,
-    advanceE2eClock,
-    e2eControlRequest,
-    e2eNowMs,
-    flushSite,
-    readSiteOverview,
-    seed,
-  } = context;
+  const { adminPassword, advanceE2eClock, e2eControlRequest, e2eNowMs, seed } =
+    context;
   test("24a. Automatic issue feedback settings preserve permission and simplify daily schedule controls", async ({
     page,
   }) => {
@@ -134,44 +127,8 @@ export function registerSystemLifecycleScenarios(context: E2eContext) {
       throw new Error("E2E clock did not return a timestamp.");
     }
 
-    const collectToken = await readCollectToken(page, siteA?.id || "");
-
-    const analyticsBeforeExpiredToken = await readSiteOverview(
-      page,
-      siteA?.id || "",
-    );
-    const tokenExpiredAt = await advanceE2eClock(page, 13 * 60 * 60 * 1000);
-    expect(tokenExpiredAt).toBe(beforeNowMs + 13 * 60 * 60 * 1000);
-
-    const expiredCollectStatus = await page.evaluate(
-      async ({ collectToken, siteId, timestamp }) => {
-        const response = await fetch("/collect", {
-          body: JSON.stringify({
-            collectToken,
-            hostname: "history.e2e.test",
-            kind: "pageview",
-            pathname: "/expired-token",
-            siteId,
-            timestamp,
-            visitId: crypto.randomUUID(),
-          }),
-          headers: { "content-type": "application/json" },
-          method: "POST",
-        });
-        return response.status;
-      },
-      { collectToken, siteId: siteA?.id || "", timestamp: e2eNowMs },
-    );
-    expect(expiredCollectStatus).toBe(204);
-    await flushSite(page, siteA?.id || "");
-    expect(await readSiteOverview(page, siteA?.id || "")).toEqual(
-      analyticsBeforeExpiredToken,
-    );
-
     const advanced = await advanceE2eClock(page, 31 * 24 * 60 * 60 * 1000);
-    expect(advanced).toBe(
-      beforeNowMs + 13 * 60 * 60 * 1000 + 31 * 24 * 60 * 60 * 1000,
-    );
+    expect(advanced).toBe(beforeNowMs + 31 * 24 * 60 * 60 * 1000);
 
     const expired = await apiRequest<unknown>(
       page,

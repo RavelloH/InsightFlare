@@ -13,7 +13,7 @@ async function main() {
   const markers = [{ key: "pro_cta", group: "plans" }, { key: "later" }];
   const config: RuntimeConfig = {
     site: "demo",
-    token: "fixture",
+
     window: 60000,
     respectPrivacySignals: false,
     query: true,

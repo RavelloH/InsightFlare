@@ -19,7 +19,6 @@ it("validates only an explicit provider", () => {
   expect(acceptsPlugins(config)).toBe(true);
   const input = {
     siteId: "x",
-    collectToken: "t",
     sessionWindowMs: 42,
     euMode: false,
     settings: {

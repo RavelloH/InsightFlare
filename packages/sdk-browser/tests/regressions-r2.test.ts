@@ -13,7 +13,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const POLICY = "policy-v7";
 const utf8 = (text: string) => new TextEncoder().encode(text).length;
 const names = (records: Array<Record<string, any>>) =>
   records.map((record) => record.name ?? record.kind);
@@ -188,27 +187,12 @@ describe("R08 Queue isolates unsendable records at hide", () => {
 });
 
 describe("R09 collector requests omit credentials", () => {
-  it("omits credentials on POST, keepalive POST, retry and renewal", async () => {
-    const t = load(["pageview", "lifecycle"], {
-      config: { policy: POLICY },
-      status: (call) => (call == 1 ? 401 : 204),
-      refresh: () =>
-        new Response(null, {
-          headers: {
-            "x-insightflare-collect-token": "renewed",
-            "x-insightflare-tracker-policy": POLICY,
-          },
-        }),
-    });
+  it("omits credentials on POST and keepalive POST", async () => {
+    const t = load(["pageview", "lifecycle"]);
     t.pagehide();
     await t.settle();
     const calls = t.fetch.mock.calls;
-    expect(calls.map(([url]) => String(url).includes("if_refresh"))).toEqual([
-      false,
-      false,
-      true,
-      false,
-    ]);
+    expect(calls).toHaveLength(2);
     for (const [, init] of calls)
       expect(init).toMatchObject({ credentials: "omit" });
     expect(inits(t)[1].keepalive).toBe(true);
