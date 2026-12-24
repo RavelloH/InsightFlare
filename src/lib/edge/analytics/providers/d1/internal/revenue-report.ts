@@ -314,19 +314,11 @@ function countsVisitors(filters: FilterDocument): boolean {
   );
 }
 
-const CHANNEL_SQL = (table: string) =>
-  buildTrafficChannelSqlExpression({
-    referrerHost: `${table}referrer_host`,
-    utmSource: `${table}utm_source`,
-    utmMedium: `${table}utm_medium`,
-    utmCampaign: `${table}utm_campaign`,
-  });
-
 /** The dimensions of `dimensionSql` on a visit instead of an order. */
 const VISIT_VALUE_SQL: Readonly<
   Record<Exclude<RevenueDimension, "kind">, string>
 > = {
-  channel: CHANNEL_SQL(""),
+  channel: buildTrafficChannelSqlExpression(),
   referrer: "TRIM(COALESCE(referrer_host, ''))",
   campaign: "TRIM(COALESCE(utm_campaign, ''))",
   country: "TRIM(COALESCE(country, ''))",
@@ -387,7 +379,7 @@ const visitColumn = (column: string) =>
 function dimensionSql(dimension: RevenueDimension): string {
   switch (dimension) {
     case "channel":
-      return entryValue(CHANNEL_SQL("attribution_entry."));
+      return entryValue(buildTrafficChannelSqlExpression("attribution_entry."));
     case "referrer":
       return entryColumn("referrer_host");
     case "campaign":

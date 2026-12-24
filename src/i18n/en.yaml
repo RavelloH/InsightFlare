@@ -1276,6 +1276,7 @@ overview:
   channelLabels:
     direct: Direct
     organic_search: Organic search
+    ai_assistant: AI assistants
     social: Social
     paid_search: Paid search
     paid_social: Paid social

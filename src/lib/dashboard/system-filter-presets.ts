@@ -5,10 +5,6 @@
  */
 
 import {
-  buildCombinedDiscoveryFilterDsl,
-  buildDomainDiscoveryFilterDsl,
-} from "@/lib/analytics/traffic-channel-rules";
-import {
   analyticsFilterRegistry,
   assertFilterAudience,
   type FilterScope,
@@ -144,13 +140,13 @@ export const SYSTEM_FILTER_PRESETS: readonly SystemFilterPreset[] = [
   preset(
     "organicSearchDiscovery",
     "acquisition",
-    buildDomainDiscoveryFilterDsl("organic_search"),
+    'traffic.channel eq "organic_search"',
     "preserve",
   ),
   preset(
     "organicSocialDiscovery",
     "acquisition",
-    buildDomainDiscoveryFilterDsl("social"),
+    'traffic.channel eq "social"',
     "preserve",
   ),
   preset("campaignTaggedTraffic", "acquisition", TAGGED, "preserve"),
@@ -257,7 +253,7 @@ export const SYSTEM_FILTER_PRESETS: readonly SystemFilterPreset[] = [
   preset(
     "organicSearchVisitors",
     "visitorBehavior",
-    buildDomainDiscoveryFilterDsl("organic_search"),
+    'traffic.channel eq "organic_search"',
     "visitor",
   ),
 
@@ -300,7 +296,7 @@ const LEGACY_SYSTEM_FILTER_PRESETS: readonly SystemFilterPreset[] = [
   preset(
     "mobileOrganicDiscovery",
     "acquisition",
-    `client.deviceType eq "mobile" AND ${buildCombinedDiscoveryFilterDsl(["organic_search", "social"])}`,
+    'client.deviceType eq "mobile" AND traffic.channel in ["organic_search", "social"]',
     "preserve",
   ),
   preset(

@@ -3,10 +3,6 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  buildDomainDiscoverySqlPredicate,
-  buildUtmMediumSqlPredicate,
-} from "@/lib/analytics/traffic-channel-rules";
-import {
   buildTrafficChannelCaseSql,
   queryChannelsFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/channels";
@@ -24,7 +20,7 @@ describe("channel aggregate query", () => {
       db.exec(`
         CREATE TABLE visits (
           site_pk INTEGER, session_id TEXT, visitor_id TEXT, started_at INTEGER,
-          pathname TEXT, referrer_host TEXT, referrer_url TEXT,
+          pathname TEXT, query_string TEXT DEFAULT '', referrer_host TEXT, referrer_url TEXT,
           utm_source TEXT DEFAULT '', utm_medium TEXT DEFAULT '', utm_campaign TEXT DEFAULT '',
           utm_term TEXT DEFAULT '', utm_content TEXT DEFAULT ''
         );
@@ -95,20 +91,6 @@ describe("channel aggregate query", () => {
     } finally {
       db.close();
     }
-  });
-
-  it("classifies discovery before tagged and referral traffic using shared SQL", () => {
-    const sql = buildTrafficChannelCaseSql();
-    const organic = buildDomainDiscoverySqlPredicate("organic_search");
-    const social = buildDomainDiscoverySqlPredicate("social");
-    const paidSearch = buildUtmMediumSqlPredicate("paid_search");
-
-    expect(sql.indexOf(organic)).toBeGreaterThanOrEqual(0);
-    expect(sql.indexOf(social)).toBeGreaterThan(sql.indexOf(organic));
-    expect(sql.indexOf(paidSearch)).toBeGreaterThan(sql.indexOf(social));
-    expect(sql).toContain("THEN 'campaign'");
-    expect(sql).toContain("THEN 'referral'");
-    expect(sql).toContain("THEN 'direct'");
   });
 
   it("uses visit_source/filter bindings and stable metric ordering", async () => {

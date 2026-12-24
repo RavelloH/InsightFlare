@@ -25964,6 +25964,7 @@ paths:
                               enum:
                                 - direct
                                 - organic_search
+                                - ai_assistant
                                 - social
                                 - paid_search
                                 - paid_social
