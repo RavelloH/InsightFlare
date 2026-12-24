@@ -26,7 +26,6 @@ export const COLLECT_BATCH_VERSION = 1 as const;
 export const COLLECT_BATCH_LIMITS = {
   maxBodyBytes: 48 * 1024,
   maxRecords: 20,
-  maxTokenLength: 4096,
   maxIdLength: 128,
   maxNameLength: 120,
   maxPropertiesBytes: 8 * 1024,
@@ -139,7 +138,6 @@ export type CollectRecordV1 =
 export interface CollectBatchV1 {
   version: typeof COLLECT_BATCH_VERSION;
   siteId: string;
-  collectToken: string;
   records: CollectRecordV1[];
 }
 export type CollectPublicIssue = {
@@ -155,7 +153,6 @@ export type CollectPublicIssue = {
 };
 export type CollectPublicError =
   | { status: 400; code: "invalid_envelope" | "unsupported_version" }
-  | { status: 401; code: "invalid_collect_token" }
   | { status: 413; code: "batch_too_large" }
   | { status: 422; code: "invalid_records"; issues: CollectPublicIssue[] }
   | { status: 429; code: "rate_limited" }
@@ -402,6 +399,7 @@ export function validateCollectBatchV1(
     ok: false,
     error,
   });
+  // `collectToken` is unused; scripts already running on pages still send it.
   if (
     !object(raw) ||
     !only(raw, ["version", "siteId", "collectToken", "records"]) ||
@@ -411,8 +409,6 @@ export function validateCollectBatchV1(
     return fail({ status: 400, code: "invalid_envelope" });
   if (raw.version !== COLLECT_BATCH_VERSION)
     return fail({ status: 400, code: "unsupported_version" });
-  if (!text(raw.collectToken, L.maxTokenLength, true))
-    return fail({ status: 401, code: "invalid_collect_token" });
   if (!raw.records.length)
     return fail({ status: 400, code: "invalid_envelope" });
   if (raw.records.length > L.maxRecords)

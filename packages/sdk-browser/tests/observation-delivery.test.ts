@@ -4,15 +4,6 @@ import { TRACKER_FRAGMENTS } from "../src/fragments.generated";
 import { load } from "./harness";
 
 const url = "https://example.com/missing";
-const policy = "test-policy";
-const refreshed = () =>
-  new Response(null, {
-    headers: {
-      "X-InsightFlare-Collect-Token": "replacement",
-      "X-InsightFlare-Tracker-Policy": policy,
-    },
-  });
-
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 });
@@ -137,109 +128,23 @@ describe("projected observation delivery permission", () => {
     }
   });
 
-  it("does not renew an all-revoked direct 401", async () => {
-    let finish!: (status: number) => void;
-    const refresh = vi.fn(refreshed);
-    const options = { disable: [] as string[] };
-    const t = load(["notFound"], {
-      url,
-      options,
-      config: { policy },
-      status: () => new Promise((resolve) => (finish = resolve)),
-      refresh,
-    });
-    try {
-      expect(t.api().reportNotFound()).toBe(true);
-      const [first] = await t.records();
-      expect(Object.keys(first).sort()).toEqual(
-        [
-          "kind",
-          "name",
-          "identity",
-          "properties",
-          "recordId",
-          "occurredAt",
-          "context",
-        ].sort(),
-      );
-      options.disable = ["notFound"];
-      finish(401);
-      await t.settle();
-      expect(refresh).not.toHaveBeenCalled();
-      expect(t.sent).toHaveLength(1);
-    } finally {
-      t.win.close();
-    }
-  });
-
   it.each([false, true])(
-    "preserves changed-policy refusal and adds no-referrer only for an observation (%s)",
+    "adds no-referrer only for an observation (%s)",
     async (observed) => {
-      const refresh = vi.fn(
-        (_url: string, _init: RequestInit) =>
-          new Response(null, {
-            headers: {
-              "X-InsightFlare-Collect-Token": "replacement",
-              "X-InsightFlare-Tracker-Policy": "different-policy",
-            },
-          }),
-      );
-      const t = load(observed ? ["notFound"] : [], {
-        url,
-        config: { policy },
-        status: () => 401,
-        refresh,
-      });
+      const t = load(observed ? ["notFound"] : [], { url });
       try {
         if (observed) expect(t.api().reportNotFound()).toBe(true);
         else t.api().track("ordinary");
         await t.settle();
-        const expected = observed ? "no-referrer" : undefined;
         expect(t.sent).toHaveLength(1);
-        expect(t.sent[0].init?.referrerPolicy).toBe(expected);
-        expect(refresh).toHaveBeenCalledTimes(1);
-        expect(refresh.mock.calls[0][1]?.referrerPolicy).toBe(expected);
+        expect(t.sent[0].init?.referrerPolicy).toBe(
+          observed ? "no-referrer" : undefined,
+        );
       } finally {
         t.win.close();
       }
     },
   );
-
-  it("rechecks GPC after an in-progress renewal and retries nothing", async () => {
-    let finish!: (response: Response) => void;
-    const refresh = vi.fn(
-      () => new Promise<Response>((resolve) => (finish = resolve)),
-    );
-    const t = load(["notFound", "queue"], {
-      url,
-      config: { policy },
-      status: (n) => (n === 0 ? 401 : 204),
-      refresh,
-    });
-    try {
-      expect(t.api().reportNotFound()).toBe(true);
-      t.api().track("ordinary", { keep: 1 });
-      t.api().flush();
-      await t.settle();
-      expect(refresh).toHaveBeenCalledTimes(1);
-      expect(refresh).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.objectContaining({ referrerPolicy: "no-referrer" }),
-      );
-      expect(t.sent[0].body.records.map(({ name }) => name)).toEqual([
-        "#404",
-        "ordinary",
-      ]);
-      Object.defineProperty(t.win.navigator, "globalPrivacyControl", {
-        value: true,
-      });
-      finish(refreshed());
-      await t.settle();
-      expect(t.sent).toHaveLength(1);
-    } finally {
-      t.win.close();
-    }
-  });
 
   it("does not resurrect denied observations across queue backoff", async () => {
     const options = { disable: [] as string[] };

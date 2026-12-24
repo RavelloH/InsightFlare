@@ -22,7 +22,6 @@ import {
 import { parseStrictJsonObject } from "@insightflare/sdk-core/strict-json";
 
 import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
-import { requestIp, verifyCollectToken } from "@/lib/edge/auth/collect-token";
 import {
   collectCorsHeaders,
   collectNoContent,
@@ -49,7 +48,7 @@ import { visitorDailySaltSecret } from "@/lib/secrets";
  * POST /submit: browser CollectBatch V1 ingestion adapter.
  *
  * Stage 1 (public) validates the whole batch: size, UTF-8, strict JSON,
- * contract and collect token. Any failure rejects every record. Stage 2
+ * contract. Any failure rejects every record. Stage 2
  * (private) applies site settings, blocking rules, bot protection and the
  * tracking-strength policy per record through the same code as /collect and
  * delivers the surviving records to the site's Ingest Durable Object.
@@ -370,18 +369,6 @@ export async function handleSubmitRequest(
   }
   const batch = read.batch;
   const siteId = normalizeSiteSettingsKey(batch.siteId);
-  const verification = await verifyCollectToken({
-    env,
-    token: batch.collectToken,
-    siteId,
-    ip: requestIp(request),
-  });
-  if (!verification.ok) {
-    // The precise reason (signature, expiry, IP, site) is never disclosed.
-    logger?.warn(`submit.rejected.${verification.reason}`);
-    return publicError(origin, { status: 401, code: "invalid_collect_token" });
-  }
-  // Site selection is public only to the holder of a valid site token.
   const dataIssues: CollectPublicIssue[] = [];
   batch.records.forEach((record, index) => {
     if (record.kind !== "event") return;

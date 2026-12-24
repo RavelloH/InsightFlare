@@ -25,7 +25,7 @@ const customDom = {
 };
 const config = {
   site: "local",
-  token: "synthetic",
+
   query: false,
   hash: false,
   respectPrivacySignals: false,

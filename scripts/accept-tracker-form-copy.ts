@@ -14,7 +14,7 @@ async function main() {
     ["formInteraction", "clipboard"],
     {
       site: "test",
-      token: "fixture",
+
       hash: true,
       query: true,
       respectPrivacySignals: false,

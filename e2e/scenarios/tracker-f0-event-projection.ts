@@ -268,20 +268,12 @@ export function registerTrackerF0EventProjection(x: E2eContext) {
       const replay = (siteId: string, row: WireRecord) =>
         page.evaluate(
           async ({ id, record }) => {
-            const reply = await fetch(
-              "/script.js?siteId=" + encodeURIComponent(id) + "&if_refresh=1",
-            );
-            const collectToken = reply.headers.get(
-              "x-insightflare-collect-token",
-            );
-            if (!collectToken) throw new Error("Missing local collector token");
             const response = await fetch("/submit", {
               method: "POST",
               headers: { "content-type": "application/json" },
               body: JSON.stringify({
                 version: 1,
                 siteId: id,
-                collectToken,
                 records: [record],
               }),
             });

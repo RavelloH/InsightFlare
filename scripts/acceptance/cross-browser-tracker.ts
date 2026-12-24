@@ -40,7 +40,7 @@ const features = [
 ] as const satisfies readonly TrackerFeature[];
 const config: RuntimeConfig = {
   site: "fixture",
-  token: "fixture",
+
   query: true,
   hash: true,
   window: 30000,
