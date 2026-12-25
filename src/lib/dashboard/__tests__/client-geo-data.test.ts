@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   fetchOverviewGeoDimensionTab,
   fetchOverviewGeoPoints,
+  resolveGeoPageRequest,
 } from "@/lib/dashboard/client/data/geo";
 import { dashboardFilterDocumentFromPresentation } from "@/lib/dashboard/filter-state";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
@@ -308,5 +309,36 @@ describe("dashboard client geo data helpers", () => {
     await expect(
       fetchOverviewGeoDimensionTab("geo-legacy", window, "country"),
     ).rejects.toThrow("pagination_contract_violation");
+  });
+
+  it("keeps public share geo requests at country level when sub-country drilldown is disabled", () => {
+    const filters = dashboardFilterDocumentFromPresentation({});
+
+    const privateCountry = resolveGeoPageRequest(filters, null, "US");
+    expect(privateCountry.location?.canonical).toBe("US");
+    expect(privateCountry.statsTab).toBe("region");
+
+    const privateRegion = resolveGeoPageRequest(
+      filters,
+      null,
+      "US::CA::California",
+    );
+    expect(privateRegion.location?.canonical).toBe("US::CA::California");
+    expect(privateRegion.statsTab).toBe("city");
+
+    const publicCountry = resolveGeoPageRequest(filters, null, "US", {
+      allowSubCountryDrilldown: false,
+    });
+    expect(publicCountry.location).toBeNull();
+    expect(publicCountry.statsTab).toBe("country");
+
+    const publicRegion = resolveGeoPageRequest(
+      filters,
+      null,
+      "US::CA::California",
+      { allowSubCountryDrilldown: false },
+    );
+    expect(publicRegion.location).toBeNull();
+    expect(publicRegion.statsTab).toBe("country");
   });
 });

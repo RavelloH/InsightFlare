@@ -337,6 +337,37 @@ describe("mock UTM and fact branch coverage", () => {
     expect(result.cityCounts).toEqual([]);
   });
 
+  it("projects demo geo points to country-only counts for public-share audience", () => {
+    setFacts([makeVisit()]);
+
+    const publicResult = generateDemoGeoPoints(
+      "demo-site-001",
+      {
+        from: BASE_TIME,
+        to: BASE_TIME + 3_600_000,
+        applyGeoFilter: "true",
+        geo: "US",
+        liveGeoCut: 1,
+      },
+      true,
+      "public-share",
+    ) as {
+      ok: boolean;
+      data: unknown[];
+      countryCounts: Array<{ country: string }>;
+      regionCounts: unknown[];
+      cityCounts: unknown[];
+    };
+
+    expect(publicResult).not.toHaveProperty("liveCutMs");
+    expect(publicResult.data).toEqual([]);
+    expect(publicResult.regionCounts).toEqual([]);
+    expect(publicResult.cityCounts).toEqual([]);
+    expect(publicResult.countryCounts).toEqual([
+      expect.objectContaining({ country: "US" }),
+    ]);
+  });
+
   it("aggregates geo points and drilldown buckets for matching coordinates", () => {
     setFacts([
       makeVisit({

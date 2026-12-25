@@ -272,8 +272,12 @@ export function resolveGeoPageRequest(
   filters: FilterDocument,
   comparison: DashboardComparisonQuery | null,
   locationValue: string | null,
+  options?: { allowSubCountryDrilldown?: boolean },
 ) {
-  const location = parseGeoLocationValue(locationValue);
+  const allowSubCountryDrilldown = options?.allowSubCountryDrilldown ?? true;
+  const location = allowSubCountryDrilldown
+    ? parseGeoLocationValue(locationValue)
+    : null;
   const applyLocation = (document: FilterDocument) =>
     location
       ? setDashboardFilterValue(document, "geo", location.canonical)

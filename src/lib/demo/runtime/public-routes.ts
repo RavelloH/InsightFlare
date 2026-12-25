@@ -88,7 +88,7 @@ export function handleDemoPublicRoutes(
     if (subPath === "filter-values")
       return generateDemoFilterValues(siteId, params, "public-share");
     if (subPath === "overview-geo-points")
-      return generateDemoGeoPoints(siteId, params);
+      return generateDemoGeoPoints(siteId, params, false, "public-share");
     if (subPath.startsWith("overview-client-")) {
       if (subPath === "overview-client-browser") {
         return generateDemoOverviewClientTab(siteId, params, "browser");

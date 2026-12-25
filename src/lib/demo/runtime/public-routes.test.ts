@@ -197,6 +197,12 @@ describe("demo public route dispatch", () => {
       "countries",
       baseContext.params,
     );
+    expect(mocks.generateDemoGeoPoints).toHaveBeenCalledWith(
+      "site-1",
+      baseContext.params,
+      false,
+      "public-share",
+    );
     expect(mocks.generateDemoOverviewClientTab).toHaveBeenCalledTimes(5);
     expect(mocks.generateDemoOverviewGeoTab).toHaveBeenCalledTimes(3);
     expect(mocks.paginateDemoEnvelope).toHaveBeenCalledTimes(3);

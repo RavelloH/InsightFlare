@@ -63,7 +63,7 @@ export interface GeoClientMapStageProps {
   viewsLabel: string;
   visitorsLabel: string;
   sessionsLabel: string;
-  onSelectLocation: (nextLocation: string) => void;
+  onSelectLocation?: ((nextLocation: string) => void) | undefined;
 }
 interface ClusteredGeoPoint {
   id: string;
@@ -652,6 +652,7 @@ export const GeoClientMapStage = memo(function GeoClientMapStage({
             );
           },
           onClick: (info) => {
+            if (!onSelectLocation) return;
             const feature = (info.object as CountryFeature | undefined) ?? null;
             const nextCode = resolveCountryCodeFromFeature(feature);
             if (!nextCode) return;
