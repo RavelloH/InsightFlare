@@ -775,4 +775,408 @@ describe("D1 SQL vs TypeScript reference evaluator differential parity", () => {
       "WHERE (NOT (COALESCE((vs.perf_lcp_ms > ?), 0)))",
     );
   });
+
+  it("maintains SQLite/TS parity for non-ASCII cities, projected reducers, string min/max ordering, NULL, NOT, and case-sensitive fields", () => {
+    interface ExtendedVisitFixture {
+      readonly visit_id: string;
+      readonly session_id: string;
+      readonly visitor_id: string;
+      readonly pathname: string;
+      readonly country: string | null;
+      readonly region: string | null;
+      readonly city: string | null;
+      readonly referrer_host: string | null;
+      readonly user_id: string | null;
+      readonly user_name: string | null;
+      readonly perf_lcp_ms: number | null;
+      readonly started_at: number;
+      readonly duration_ms: number | null;
+    }
+
+    const visits: readonly ExtendedVisitFixture[] = [
+      // s_evry: 'Évry' + 'London' (BINARY: 'London' < 'Évry'; localeCompare would invert)
+      {
+        visit_id: "ve1",
+        session_id: "s_evry",
+        visitor_id: "u_evry",
+        pathname: "/Landing",
+        country: "FR",
+        region: "Île-de-France",
+        city: "Évry",
+        referrer_host: "",
+        user_id: "usr-Élodie",
+        user_name: "Élodie",
+        perf_lcp_ms: 1500,
+        started_at: 10,
+        duration_ms: 100,
+      },
+      {
+        visit_id: "ve2",
+        session_id: "s_evry",
+        visitor_id: "u_evry",
+        pathname: "/Pricing",
+        country: "GB",
+        region: "England",
+        city: "London",
+        referrer_host: "Example.COM",
+        user_id: "usr-alice",
+        user_name: "alice",
+        perf_lcp_ms: null,
+        started_at: 20,
+        duration_ms: 200,
+      },
+      // s_evry_upper: padded/ASCII-upper '  ÉVRY  ' vs case-sensitive '/landing' & 'ÉLODIE'
+      {
+        visit_id: "ve3",
+        session_id: "s_evry_upper",
+        visitor_id: "u_evry_upper",
+        pathname: "/landing",
+        country: "fr",
+        region: "  ÎLE-DE-FRANCE  ",
+        city: "  ÉVRY  ",
+        referrer_host: "",
+        user_id: "USR-ÉLODIE",
+        user_name: "ÉLODIE",
+        perf_lcp_ms: null,
+        started_at: 30,
+        duration_ms: 120,
+      },
+      // s_munchen: mixed-case ASCII + non-ASCII ('Berlin' < 'München' < 'amsterdam' in BINARY)
+      {
+        visit_id: "ve4",
+        session_id: "s_munchen",
+        visitor_id: "u_munchen",
+        pathname: "/Checkout",
+        country: "DE",
+        region: "Baden-Württemberg",
+        city: "Berlin",
+        referrer_host: "google.com",
+        user_id: "bob",
+        user_name: "bob",
+        perf_lcp_ms: 900,
+        started_at: 40,
+        duration_ms: 150,
+      },
+      {
+        visit_id: "ve5",
+        session_id: "s_munchen",
+        visitor_id: "u_munchen",
+        pathname: "/alpha",
+        country: "NL",
+        region: "Noord-Holland",
+        city: "amsterdam",
+        referrer_host: "google.com",
+        user_id: "Bob",
+        user_name: "Bob",
+        perf_lcp_ms: 2200,
+        started_at: 50,
+        duration_ms: 180,
+      },
+      {
+        visit_id: "ve6",
+        session_id: "s_munchen",
+        visitor_id: "u_munchen",
+        pathname: "/Zebra",
+        country: "DE",
+        region: "Bayern",
+        city: "München",
+        referrer_host: "",
+        user_id: "änne",
+        user_name: "Änne",
+        perf_lcp_ms: 3100,
+        started_at: 60,
+        duration_ms: 210,
+      },
+      // s_null_then_evry: first page NULL, second page 'Évry'
+      {
+        visit_id: "ve7",
+        session_id: "s_null_then_evry",
+        visitor_id: "u_null_then_evry",
+        pathname: "/step1",
+        country: null,
+        region: null,
+        city: null,
+        referrer_host: null,
+        user_id: null,
+        user_name: null,
+        perf_lcp_ms: null,
+        started_at: 70,
+        duration_ms: null,
+      },
+      {
+        visit_id: "ve8",
+        session_id: "s_null_then_evry",
+        visitor_id: "u_null_then_evry",
+        pathname: "/step2",
+        country: "FR",
+        region: "Île-de-France",
+        city: "Évry",
+        referrer_host: "",
+        user_id: "usr-Élodie",
+        user_name: "Élodie",
+        perf_lcp_ms: 1400,
+        started_at: 80,
+        duration_ms: 90,
+      },
+      // s_all_null: all nullable fields NULL
+      {
+        visit_id: "ve9",
+        session_id: "s_all_null",
+        visitor_id: "u_all_null",
+        pathname: "/anon",
+        country: null,
+        region: null,
+        city: null,
+        referrer_host: null,
+        user_id: null,
+        user_name: null,
+        perf_lcp_ms: null,
+        started_at: 85,
+        duration_ms: null,
+      },
+    ];
+
+    const db = new DatabaseSync(":memory:");
+    db.exec(`
+      CREATE TABLE visits (
+        site_pk INTEGER NOT NULL,
+        site_id TEXT NOT NULL,
+        visit_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        visitor_id TEXT NOT NULL,
+        pathname TEXT NOT NULL,
+        country TEXT,
+        region TEXT,
+        city TEXT,
+        referrer_host TEXT,
+        user_id TEXT,
+        user_name TEXT,
+        perf_lcp_ms REAL,
+        started_at INTEGER NOT NULL,
+        duration_ms INTEGER
+      );
+      CREATE TABLE events (
+        site_pk INTEGER NOT NULL,
+        site_id TEXT NOT NULL,
+        event_pk INTEGER PRIMARY KEY,
+        event_id TEXT NOT NULL,
+        visit_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        visitor_id TEXT NOT NULL,
+        pathname TEXT NOT NULL,
+        country TEXT,
+        region TEXT,
+        city TEXT,
+        referrer_host TEXT,
+        user_id TEXT,
+        user_name TEXT,
+        perf_lcp_ms REAL,
+        event_name TEXT NOT NULL,
+        event_system INTEGER NOT NULL,
+        event_source TEXT NOT NULL,
+        properties_json TEXT NOT NULL,
+        occurred_at INTEGER NOT NULL
+      );
+    `);
+    const insertVisit = db.prepare(`
+      INSERT INTO visits VALUES (1, 'site-a', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const v of visits) {
+      insertVisit.run(
+        v.visit_id,
+        v.session_id,
+        v.visitor_id,
+        v.pathname,
+        v.country,
+        v.region,
+        v.city,
+        v.referrer_host,
+        v.user_id,
+        v.user_name,
+        v.perf_lcp_ms,
+        v.started_at,
+        v.duration_ms,
+      );
+    }
+
+    const dataset: FilterEvaluationDataset = {
+      pages: visits.map((v) => ({
+        kind: "page" as const,
+        id: v.visit_id,
+        visitId: v.visit_id,
+        sessionId: v.session_id,
+        visitorId: v.visitor_id,
+        time: v.started_at,
+        fields: {
+          "page.path": v.pathname,
+          "geo.country": v.country,
+          "geo.region": v.region,
+          "geo.city": v.city,
+          "referrer.domain": v.referrer_host,
+          "user.id": v.user_id,
+          "user.name": v.user_name,
+          "performance.lcpMs": v.perf_lcp_ms,
+          "page.durationMs": v.duration_ms,
+        },
+      })),
+      events: [],
+      coverageRange: { startMs: 0, endExclusiveMs: 100 },
+    };
+
+    try {
+      // Direct visit differential checks for non-ASCII city/region, OR vectorization, NOT, and case-sensitive fields
+      const directExpressions = [
+        'geo.city eq "Évry"',
+        'geo.city eq "ÉVRY"',
+        'geo.city eq "évry"',
+        'geo.city neq "Évry"',
+        'geo.city in ["Évry", "münchen"]',
+        'geo.city notIn ["Évry"]',
+        'geo.city contains "Év"',
+        'geo.city startsWith "ÉV"',
+        'geo.city endsWith "VRY"',
+        'geo.city eq "Évry" OR geo.city eq "München"',
+        'geo.region eq "Île-de-France"',
+        'geo.region eq "ÎLE-DE-FRANCE"',
+        'geo.region eq "île-de-france"',
+        'geo.region eq "Baden-Württemberg"',
+        'NOT (geo.city eq "Évry")',
+        'NOT (geo.city eq "évry")',
+        'page.path eq "/Landing"',
+        'page.path eq "/landing"',
+        'NOT (page.path eq "/Landing")',
+        'user.name eq "Élodie"',
+        'user.name eq "ÉLODIE"',
+        'user.name eq "élodie"',
+        'NOT (user.name eq "Élodie")',
+      ];
+      for (const dsl of directExpressions) {
+        const doc = parseFilterDsl(dsl, analyticsFilterRegistry);
+        const ts = evaluateFilterDocument(doc, dataset, {
+          ...EVAL_BASE_OPTIONS,
+          scope: "event",
+        });
+        const compiled = compileFilterDocument(doc, {
+          alias: "v",
+          eventAlias: "v",
+        });
+        const sqlIds = db
+          .prepare(
+            `SELECT visit_id AS id FROM visits v ${compiled.clause} ORDER BY id`,
+          )
+          .all(...compiled.bindings)
+          .map((row) => String((row as { id: string }).id));
+        expect(sqlIds, `direct-visit non-ASCII parity for: ${dsl}`).toEqual(
+          [...ts.matchingVisitIds].sort(),
+        );
+      }
+
+      // Exact regression check: 'Évry' must match both 'Évry' and '  ÉVRY  '
+      expect(
+        runSessionDifferential(
+          db,
+          dataset,
+          'first(PAGE -> geo.city) eq "Évry"',
+        ),
+      ).toEqual(["s_evry", "s_evry_upper", "s_null_then_evry"]);
+      expect(
+        runSessionDifferential(db, dataset, 'first(PAGE).geo.city eq "Évry"'),
+      ).toEqual(["s_evry", "s_evry_upper"]);
+      expect(
+        runSessionDifferential(
+          db,
+          dataset,
+          'first(PAGE -> geo.city) eq "évry"',
+        ),
+      ).toEqual([]);
+
+      // String min/max ordering parity (SQLite BINARY order vs TS)
+      expect(
+        runSessionDifferential(
+          db,
+          dataset,
+          'min(PAGE -> geo.city) eq "London"',
+        ),
+      ).toEqual(["s_evry"]);
+      expect(
+        runSessionDifferential(db, dataset, 'max(PAGE -> geo.city) eq "Évry"'),
+      ).toEqual(["s_evry", "s_evry_upper", "s_null_then_evry"]);
+      expect(
+        runSessionDifferential(
+          db,
+          dataset,
+          'min(PAGE -> geo.city) eq "Berlin"',
+        ),
+      ).toEqual(["s_munchen"]);
+      expect(
+        runSessionDifferential(
+          db,
+          dataset,
+          'max(PAGE -> geo.city) eq "amsterdam"',
+        ),
+      ).toEqual(["s_munchen"]);
+      expect(
+        runSessionDifferential(db, dataset, 'min(PAGE -> path) eq "/Checkout"'),
+      ).toEqual(["s_munchen"]);
+      expect(
+        runSessionDifferential(db, dataset, 'max(PAGE -> path) eq "/alpha"'),
+      ).toEqual(["s_munchen"]);
+
+      // Comprehensive session & visitor differential checks
+      const entityExpressions = [
+        // Non-ASCII projected and member reducers
+        'first(PAGE -> geo.city) eq "ÉVRY"',
+        'first(PAGE -> geo.city) neq "Évry"',
+        'first(PAGE -> geo.city) in ["Évry", "berlin"]',
+        'first(PAGE -> geo.city) notIn ["Évry"]',
+        'first(PAGE -> geo.city) contains "Év"',
+        'first(PAGE -> geo.city) startsWith "ÉV"',
+        'first(PAGE -> geo.city) endsWith "VRY"',
+        'last(PAGE -> geo.city) eq "münchen"',
+        'last(PAGE -> geo.city) eq "Évry"',
+        'nth(PAGE -> geo.city, 2) eq "amsterdam"',
+        'first(PAGE -> geo.region) eq "ÎLE-DE-FRANCE"',
+        'first(PAGE -> geo.region) eq "île-de-france"',
+        // Projected NULL handling
+        "first(PAGE -> geo.city) isNull",
+        "first(PAGE -> geo.city) notNull",
+        "first(PAGE -> geo.city) exists",
+        "first(PAGE -> geo.city) notExists",
+        "first(PAGE).geo.city isNull",
+        "count(PAGE -> geo.city) eq 1",
+        "count(PAGE -> geo.city) eq 0",
+        "min(PAGE -> geo.city) isNull",
+        "max(PAGE -> geo.city) isNull",
+        // String min/max ordering & comparisons
+        'min(PAGE -> geo.city) eq "berlin"',
+        'max(PAGE -> geo.city) eq "ÉVRY"',
+        'min(PAGE -> geo.region) eq "Baden-Württemberg"',
+        'max(PAGE -> geo.region) eq "Île-de-France"',
+        // Case-sensitive fields in projected & member reducers
+        'first(PAGE -> path) eq "/Landing"',
+        'first(PAGE -> path) eq "/landing"',
+        'first(PAGE).path eq "/Landing"',
+        'first(PAGE -> user.name) eq "Élodie"',
+        'first(PAGE -> user.name) eq "ÉLODIE"',
+        'first(PAGE -> user.name) eq "élodie"',
+        'min(PAGE -> user.name) eq "Bob"',
+        'max(PAGE -> user.name) eq "Élodie"',
+        // NOT with non-ASCII, projected reducers, NULL, and case-sensitive fields
+        'NOT (first(PAGE -> geo.city) eq "Évry")',
+        'NOT (first(PAGE -> geo.city) eq "évry")',
+        'NOT (first(PAGE).geo.city eq "Évry")',
+        'NOT (max(PAGE -> geo.city) eq "Évry")',
+        'NOT (min(PAGE -> geo.city) eq "Berlin")',
+        'NOT (first(PAGE -> path) eq "/Landing")',
+        'NOT (first(PAGE -> user.name) eq "Élodie")',
+        'NOT (first(PAGE -> geo.city) eq "Évry" AND first(PAGE -> path) eq "/Landing")',
+      ];
+      for (const dsl of entityExpressions) {
+        runSessionDifferential(db, dataset, dsl);
+        runVisitorDifferential(db, dataset, dsl);
+      }
+    } finally {
+      db.close();
+    }
+  });
 });

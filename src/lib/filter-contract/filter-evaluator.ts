@@ -29,6 +29,7 @@ import {
   validateFilterRelationDomains,
 } from "./filter-types";
 import {
+  compareBinaryStrings,
   compareFilterValues,
   filterPresenceMatches,
   filterValueInSet,
@@ -959,6 +960,7 @@ function targetValue(
       return values.filter(
         (value) =>
           !isMissing(value) &&
+          (target.member === "payload" || value !== null) &&
           (expected === undefined || payloadValueMatchesType(value, expected)),
       );
     }
@@ -1237,7 +1239,7 @@ function compareScalar(
   right: string | number | boolean,
 ): number {
   if (typeof left === "string" && typeof right === "string")
-    return left.localeCompare(right);
+    return compareBinaryStrings(left, right);
   if (typeof left === "boolean" && typeof right === "boolean")
     return Number(left) - Number(right);
   return Number(left) - Number(right);
