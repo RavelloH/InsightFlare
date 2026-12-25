@@ -1571,6 +1571,8 @@ funnels:
   visitors: 访客
   conversion: 转化率
   pathsAfterStep: "后续路径"
+  pathsOfDropOff: "流失去向"
+  pathsOfDropOffHint: "查看同一次会话中经过这一步、但之后没有到达下一步的会话。不检查更早的步骤，所以数量可能与漏斗的流失不同。"
   stepConversion: 步骤转化率
   dropOff: 流失
   updated: 更新于
@@ -1704,7 +1706,11 @@ sessionPaths:
   stepCount: "{count} 步"
   ids: "网址中的编号"
   mergeIds: "合并网址编号"
-  keepIds: "保留原始网址"
+  keepIds: "不合并网址编号"
+  directories: "目录"
+  keepDirectories: "不合并目录"
+  mergeDirectories: "合并到 {count} 级目录"
+  directoriesNotice: "带 * 的步骤包含该目录下的全部页面，连续浏览其中多个页面只计一次。"
   searchAnchor: "搜索页面和事件"
   sessionShare: "占全部会话"
   sessionShareDetail: "共 {total} 次会话"
@@ -1727,8 +1733,13 @@ sessionPaths:
   sessionsStart: "经过起点的会话"
   sessionsEnd: "到达终点的会话"
   sessionsBoth: "经过起点后到达终点的会话"
+  sessionsStartMissed: "经过起点但未到达终点的会话"
   reached: "到达率"
   reachedDetail: "共 {total} 次会话经过起点"
+  outcome: "是否到达终点"
+  missedEnd: "未到达终点的会话"
+  missedRate: "未到达率"
+  missedNotice: "只含未到达终点的会话，显示到会话的最后一步。"
   direct: "直接到达"
   directDetail: "{count} 次会话中间没有其他步骤"
   singleDetail: "{count} 次会话没有其他步骤"

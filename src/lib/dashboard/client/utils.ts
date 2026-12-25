@@ -20,7 +20,7 @@ import {
 } from "@/lib/filter-contract";
 import {
   sessionPathParams,
-  sessionPathPositionParams,
+  sessionPathSelectionParams,
 } from "@/lib/session-paths/report";
 /** Selects the visitors or sessions behind a number of another report. */
 export function journeyAnalysisParams(
@@ -32,7 +32,7 @@ export function journeyAnalysisParams(
     return {
       analysisType: "path",
       ...sessionPathParams(context.options),
-      ...sessionPathPositionParams(context.position),
+      ...sessionPathSelectionParams(context.selection),
     };
   return {
     analysisType: "funnel",

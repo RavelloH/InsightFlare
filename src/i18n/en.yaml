@@ -1584,6 +1584,8 @@ funnels:
   visitors: Visitors
   conversion: Conversion
   pathsAfterStep: "Paths after this"
+  pathsOfDropOff: "Where drop-offs go"
+  pathsOfDropOffHint: "Sessions that have this step but do not reach the next one after it. Earlier steps are not checked, so the number can differ from the drop-off of the funnel."
   stepConversion: Step conversion rate
   dropOff: Drop-off
   updated: Updated
@@ -1717,7 +1719,11 @@ sessionPaths:
   stepCount: "{count} steps"
   ids: "IDs in addresses"
   mergeIds: "Merge IDs in addresses"
-  keepIds: "Keep full addresses"
+  keepIds: "Keep IDs in addresses"
+  directories: "Directories"
+  keepDirectories: "Do not merge directories"
+  mergeDirectories: "Merge by directory, level {count}"
+  directoriesNotice: "A step with * stands for all pages in that directory. Several of them in a row count once."
   searchAnchor: "Search pages and events"
   sessionShare: "Share of all sessions"
   sessionShareDetail: "Of {total} sessions"
@@ -1740,8 +1746,13 @@ sessionPaths:
   sessionsStart: "Sessions that reach the start"
   sessionsEnd: "Sessions that reach the end"
   sessionsBoth: "Sessions that reach the end after the start"
+  sessionsStartMissed: "Sessions that reach the start but not the end"
   reached: "Reached the end"
   reachedDetail: "Of {total} sessions that reach the start"
+  outcome: "Whether the end is reached"
+  missedEnd: "Sessions that miss the end"
+  missedRate: "Missed the end"
+  missedNotice: "Only sessions that do not reach the end, up to their last step."
   direct: "Direct"
   directDetail: "{count} sessions have no step in between"
   singleDetail: "{count} sessions have no other step"
