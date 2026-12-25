@@ -158,14 +158,17 @@ function trendFacts(
   input: ChartExplainInput,
   trend: Trend,
   formatDate: (at: number) => string,
+  end: number,
 ): Fact {
-  const points = [...trend.points].sort((left, right) => left.at - right.at);
+  const sorted = [...trend.points].sort((left, right) => left.at - right.at);
+  // A period may reach into the future, where every value is still zero.
+  const started = sorted.filter((point) => point.at <= end);
+  const points = started.length > 0 ? started : sorted;
   const last = points.at(-1)!;
   // A bucket still being filled is not a drop.
   const unfinished =
     points.length > 1 &&
-    addZonedInterval(last.at, trend.interval, input.timeZone) >
-      input.period.to + 1;
+    addZonedInterval(last.at, trend.interval, input.timeZone) > end + 1;
   const complete = unfinished ? points.slice(0, -1) : points;
   const half = Math.floor(complete.length / 2);
   const series = trend.series.map((metric, index) => {
@@ -235,7 +238,11 @@ function trendFacts(
  * out here because small models get arithmetic and calendars wrong.
  * Throws RangeError for an unknown time zone.
  */
-export function buildChartFacts(input: ChartExplainInput): string {
+export function buildChartFacts(
+  input: ChartExplainInput,
+  now = Date.now(),
+): string {
+  const end = Math.max(input.period.from, Math.min(input.period.to, now));
   const day = dateFormatter(input.timeZone, false);
   const withTime =
     input.trend?.interval === "hour" || input.trend?.interval === "minute";
@@ -245,7 +252,7 @@ export function buildChartFacts(input: ChartExplainInput): string {
   });
   return JSON.stringify({
     chart: cleanName(input.title),
-    period: range(input.period),
+    period: range({ from: input.period.from, to: end }),
     ...(input.comparison ? { previousPeriod: range(input.comparison) } : {}),
     ...(input.filtered
       ? { note: "Filters are active: this is only part of the traffic." }
@@ -264,6 +271,7 @@ export function buildChartFacts(input: ChartExplainInput): string {
             input,
             input.trend,
             dateFormatter(input.timeZone, withTime),
+            end,
           ),
         }
       : {}),

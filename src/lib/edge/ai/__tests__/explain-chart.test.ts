@@ -208,6 +208,21 @@ describe("chart facts", () => {
     expect(facts.trend.points[0]).toBe("2026-12-17 | 10");
   });
 
+  it("leaves today and later days out when the period ends in the future", () => {
+    const input = trend([10, 30, 20, 40, 2, 0]);
+    input.period.to = FROM + 6 * DAY - 1;
+    const facts = JSON.parse(
+      buildChartFacts(input, FROM + 4 * DAY + 3_600_000),
+    );
+    expect(facts.period).toEqual({ from: "2026-12-17", to: "2026-12-21" });
+    expect(facts.trend.unfinishedInterval).toContain("2026-12-21");
+    expect(facts.trend.points).toHaveLength(5);
+    expect(facts.trend.series[0]).toMatchObject({
+      lowest: { time: "2026-12-17", value: 10 },
+      secondHalfComparedWithFirstHalf: { changeAmount: 20 },
+    });
+  });
+
   it("compares trend totals and leaves unique counts unsummed", () => {
     const facts = JSON.parse(
       buildChartFacts(
@@ -243,9 +258,9 @@ describe("chart facts", () => {
   });
 
   it("lists only a summary for a long trend", () => {
-    const facts = JSON.parse(
-      buildChartFacts(trend(Array.from({ length: 200 }, (_, i) => i))),
-    );
+    const input = trend(Array.from({ length: 200 }, (_, i) => i));
+    input.period.to = FROM + 200 * DAY - 1;
+    const facts = JSON.parse(buildChartFacts(input, input.period.to));
     expect(facts.trend.points).toBeUndefined();
     expect(facts.trend.series[0].total).toBe(19_900);
   });
