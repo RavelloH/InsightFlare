@@ -1,11 +1,9 @@
 import {
   addCalendarDays,
   addCalendarMonths,
-  addZonedInterval,
   startOfZonedDay,
   startOfZonedMonth,
   startOfZonedWeek,
-  type ZonedInterval,
   zonedParts,
   zonedTimeToUtcMs,
 } from "@/lib/analytics/time-zone";
@@ -124,183 +122,20 @@ export function resolveApiV1ComparisonDatasetTimeRange(
     capturedAtMs,
   );
 }
-function calendarDayDifference(
-  start: {
-    readonly year: number;
-    readonly month: number;
-    readonly day: number;
-  },
-  end: { readonly year: number; readonly month: number; readonly day: number },
-): number {
-  return Math.round(
-    (Date.UTC(end.year, end.month - 1, end.day) -
-      Date.UTC(start.year, start.month - 1, start.day)) /
-      86_400_000,
-  );
-}
-function hasSameWallClockTime(
-  start: ReturnType<typeof zonedParts>,
-  end: ReturnType<typeof zonedParts>,
-): boolean {
-  return (
-    start.hour === end.hour &&
-    start.minute === end.minute &&
-    start.second === end.second &&
-    start.millisecond === end.millisecond
-  );
-}
-/**
- * Derive the immediately preceding comparison interval.
- *
- * By default (summary-only, breakdown, or sub-day `minute`/`hour` trends),
- * preserves the released API v1 contract of an equal-length immediately
- * preceding period (`startMs - durationMs`). When a calendar trend
- * `granularity` (`day`, `week`, `month`) is requested, aligns boundary-anchored
- * ranges on local calendar boundaries in `current.timeZone` so bucket counts
- * stay aligned across DST transitions and calendar months.
- */
+/** Derive the legacy-compatible preceding interval with identical milliseconds. */
 export function resolveApiV1PreviousPeriod(
   current: ResolvedApiV1TimeRange,
-  granularity?: ZonedInterval,
 ): ResolvedApiV1ComparisonTimeRanges | null {
-  if (!isReportingTimeZone(current.timeZone)) return null;
   const startMs = Date.parse(current.from);
   const endMs = Date.parse(current.to);
   if (!Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs))
     return null;
   const durationMs = endMs - startMs;
-  if (durationMs <= 0) return null;
-
-  const { timeZone } = current;
-  let previousStartMs = startMs - durationMs;
-
+  const previousStartMs = startMs - durationMs;
   if (
-    granularity === "day" ||
-    granularity === "week" ||
-    granularity === "month"
-  ) {
-    const startParts = zonedParts(startMs, timeZone);
-    const endParts = zonedParts(endMs, timeZone);
-    const startDayStart = startOfZonedDay(startMs, timeZone);
-    const endDayStart = startOfZonedDay(endMs, timeZone);
-    const isStartDayBoundary = startMs === startDayStart;
-    const isEndDayBoundary = endMs === endDayStart;
-    const dayDiff = calendarDayDifference(startParts, endParts);
-
-    if (granularity === "month") {
-      const startMonthStart = startOfZonedMonth(startMs, timeZone);
-      const endMonthStart = startOfZonedMonth(endMs, timeZone);
-      const isStartMonthBoundary = startMs === startMonthStart;
-      const isEndMonthBoundary = endMs === endMonthStart;
-      const startMonthParts = zonedParts(startMonthStart, timeZone);
-      const endMonthParts = zonedParts(endMonthStart, timeZone);
-      const monthDiff =
-        (endMonthParts.year - startMonthParts.year) * 12 +
-        (endMonthParts.month - startMonthParts.month);
-      if (isStartMonthBoundary && isEndMonthBoundary && monthDiff >= 1) {
-        previousStartMs = addZonedInterval(
-          startMs,
-          "month",
-          timeZone,
-          -monthDiff,
-        );
-      } else if (
-        isStartMonthBoundary &&
-        !isEndMonthBoundary &&
-        monthDiff >= 0
-      ) {
-        const prevFullStart =
-          monthDiff === 0
-            ? startMs
-            : addZonedInterval(startMs, "month", timeZone, -monthDiff);
-        const prevLeadingMonthStart = addZonedInterval(
-          startMs,
-          "month",
-          timeZone,
-          -(monthDiff + 1),
-        );
-        const elapsedInEndMonth = endMs - endMonthStart;
-        previousStartMs = Math.max(
-          prevLeadingMonthStart,
-          prevFullStart - elapsedInEndMonth,
-        );
-      }
-    } else if (granularity === "week") {
-      const startWeekStart = startOfZonedWeek(startMs, timeZone);
-      const endWeekStart = startOfZonedWeek(endMs, timeZone);
-      const isStartWeekBoundary = startMs === startWeekStart;
-      const isEndWeekBoundary = endMs === endWeekStart;
-      const weekDiff = Math.round(
-        calendarDayDifference(
-          zonedParts(startWeekStart, timeZone),
-          zonedParts(endWeekStart, timeZone),
-        ) / 7,
-      );
-      if (isStartWeekBoundary && isEndWeekBoundary && weekDiff >= 1) {
-        previousStartMs = addZonedInterval(
-          startMs,
-          "week",
-          timeZone,
-          -weekDiff,
-        );
-      } else if (isStartWeekBoundary && !isEndWeekBoundary && weekDiff >= 0) {
-        const prevFullStart =
-          weekDiff === 0
-            ? startMs
-            : addZonedInterval(startMs, "week", timeZone, -weekDiff);
-        const prevLeadingWeekStart = addZonedInterval(
-          startMs,
-          "week",
-          timeZone,
-          -(weekDiff + 1),
-        );
-        const elapsedInEndWeek = endMs - endWeekStart;
-        previousStartMs = Math.max(
-          prevLeadingWeekStart,
-          prevFullStart - elapsedInEndWeek,
-        );
-      } else if (
-        isStartDayBoundary &&
-        isEndDayBoundary &&
-        dayDiff >= 1 &&
-        dayDiff % 7 === 0
-      ) {
-        previousStartMs = addZonedInterval(startMs, "day", timeZone, -dayDiff);
-      }
-    } else {
-      // granularity === "day"
-      if (isStartDayBoundary && isEndDayBoundary && dayDiff >= 1) {
-        previousStartMs = addZonedInterval(startMs, "day", timeZone, -dayDiff);
-      } else if (isStartDayBoundary && !isEndDayBoundary && dayDiff >= 0) {
-        const prevFullStart =
-          dayDiff === 0
-            ? startMs
-            : addZonedInterval(startMs, "day", timeZone, -dayDiff);
-        const prevLeadingDayStart = addZonedInterval(
-          startMs,
-          "day",
-          timeZone,
-          -(dayDiff + 1),
-        );
-        const elapsedInEndDay = endMs - endDayStart;
-        previousStartMs = Math.max(
-          prevLeadingDayStart,
-          prevFullStart - elapsedInEndDay,
-        );
-      } else if (
-        !isStartDayBoundary &&
-        dayDiff >= 1 &&
-        hasSameWallClockTime(startParts, endParts)
-      ) {
-        previousStartMs = addZonedInterval(startMs, "day", timeZone, -dayDiff);
-      }
-    }
-  }
-
-  if (
+    durationMs <= 0 ||
     !Number.isSafeInteger(previousStartMs) ||
-    previousStartMs < 0 ||
-    previousStartMs >= startMs
+    previousStartMs < 0
   ) {
     return null;
   }
@@ -309,7 +144,7 @@ export function resolveApiV1PreviousPeriod(
     b: {
       from: new Date(previousStartMs).toISOString(),
       to: new Date(startMs).toISOString(),
-      timeZone,
+      timeZone: current.timeZone,
     },
   };
 }
