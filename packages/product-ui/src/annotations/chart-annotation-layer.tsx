@@ -133,14 +133,14 @@ export const ChartAnnotationLayer = memo(function ChartAnnotationLayer({
                   strokeDasharray="3 4"
                   pointerEvents="none"
                 />
-                {/* Narrow invisible hit target; preserve surrounding plot interactions. */}
+                {/* Invisible hit target; wide enough for touch taps while preserving plot interactions. */}
                 <line
                   x1={mark.x}
                   x2={mark.x}
                   y1={offset.top}
                   y2={offset.top + offset.height}
                   stroke="transparent"
-                  strokeWidth={6}
+                  strokeWidth={12}
                   pointerEvents="stroke"
                 />
                 {maxCharacters >= 4 && showLabel ? (
