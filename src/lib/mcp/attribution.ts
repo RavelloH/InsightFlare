@@ -62,7 +62,7 @@ const shared = {
   limit: z.number().int().min(1).max(100).default(20),
 };
 export const attributionOptions = {
-  attribution: z.strictObject({
+  "attribution.report": z.strictObject({
     ...shared,
     models: z
       .array(z.enum(ATTRIBUTION_MODELS))
@@ -80,36 +80,34 @@ export const attributionOptions = {
       })
       .optional(),
   }),
-  attribution_paths: z.strictObject(shared),
+  "attribution.paths": z.strictObject(shared),
 };
-type AttributionParams = z.output<typeof attributionOptions.attribution_paths>;
+type AttributionParams = z.output<
+  (typeof attributionOptions)["attribution.paths"]
+>;
 
 interface AttributionPrincipal {
   readonly kind: "oauth" | "apiKey";
   readonly scopes: readonly string[];
 }
 
-/** Permissions beyond the one of the query type, before anything is checked. */
-export const attributionScopes = (params: unknown): string[] =>
-  (params as { conversion?: { kind?: unknown } } | null | undefined)?.conversion
-    ?.kind === "goal"
-    ? ["analysis:read"]
-    : [];
+/** A saved goal, which is a definition that not every connection may read. */
+function assertSavedGoal(principal: AttributionPrincipal) {
+  if (!principal.scopes.includes("analysis:read")) throw Error("denied");
+}
 
-function conversionOf(
-  input: AttributionParams["conversion"],
+/** What a goal can use, with the fields that this connection may read. */
+function assertCondition(
+  expression: string,
   principal: AttributionPrincipal,
-): AttributionConversion {
-  if (input.kind === "purchase") return { kind: input.kind };
-  if (input.kind === "goal" && !principal.scopes.includes("analysis:read"))
-    throw Error("denied");
-  if (input.kind !== "filter") return input;
-  // What a goal can use, with the fields that this connection may read.
+  path: string[],
+  item: string,
+) {
   try {
     assertAnalyticsFilterAccess(
       parseGoalFilter({
         filterDslVersion: GOAL_FILTER_DSL_VERSION,
-        filterDsl: input.expression,
+        filterDsl: expression,
       }),
       principal,
     );
@@ -117,7 +115,7 @@ function conversionOf(
     throw new AgentValidationError(
       [
         {
-          path: ["params", "conversion", "expression"],
+          path,
           reason: "invalid_filter",
           suggestion:
             error instanceof GoalConfigValidationError
@@ -125,9 +123,54 @@ function conversionOf(
               : "Discover filter_field for the fields that this connection may use.",
         },
       ],
-      { topic: "query", item: "attribution" },
+      { topic: "query", item },
     );
   }
+}
+
+/** The saved goal or the condition whose conversions are counted. */
+export function goalTarget(
+  { goalId, expression }: { goalId?: string; expression?: string },
+  principal: AttributionPrincipal,
+) {
+  if ((goalId === undefined) === (expression === undefined))
+    throw new AgentValidationError(
+      [
+        {
+          path: ["params"],
+          reason: "invalid_goal",
+          suggestion:
+            "Use either goalId from discover(resourceType=goal) or expression with a condition that is not saved.",
+        },
+      ],
+      { topic: "query", item: "goal.summary" },
+    );
+  if (expression === undefined) {
+    assertSavedGoal(principal);
+    return { goalId };
+  }
+  assertCondition(
+    expression,
+    principal,
+    ["params", "expression"],
+    "goal.summary",
+  );
+  return { condition: expression };
+}
+
+function conversionOf(
+  input: AttributionParams["conversion"],
+  principal: AttributionPrincipal,
+): AttributionConversion {
+  if (input.kind === "purchase") return { kind: input.kind };
+  if (input.kind === "goal") assertSavedGoal(principal);
+  if (input.kind !== "filter") return input;
+  assertCondition(
+    input.expression,
+    principal,
+    ["params", "conversion", "expression"],
+    "attribution.report",
+  );
   return { kind: "filter", filterDsl: input.expression };
 }
 

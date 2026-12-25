@@ -4,9 +4,24 @@ type QueryDetail = {
   parameters: Record<string, string>;
   resultFields: Record<string, string>;
   interpretation: string[];
+  withCompareTo?: Omit<QueryDetail, "withCompareTo">;
 };
+const COMPARED_METRICS =
+  "1–6 metrics: views, visitors, sessions, events, bounceRate, avgDurationMs.";
+const COMPARED_FIELDS = {
+  "data.current": "Selected metric values of timeRange.",
+  "data.reference": "Selected metric values of compareTo.",
+  "data.change": "Per metric absolute and relative deltas.",
+  "meta.referenceRange": "Actual reference time window.",
+};
+const COMPARED_NOTES = [
+  "Relative change is a ratio; +0.2 means +20%. Nonzero current over zero reference has undefined relative change (null). Do not describe growth from zero as infinite.",
+  "Rates are ratios, average duration is ms. Compare same filters and scope when investigating time changes.",
+];
+const GOAL_EXPRESSION =
+  'Instead of goalId: filter DSL for single visits or events, such as event.name eq "signup". It is not saved; event.payload may require more permissions.';
 export const queryDetails = {
-  overview: {
+  "traffic.summary": {
     parameters: {},
     resultFields: {
       "data.current":
@@ -16,8 +31,13 @@ export const queryDetails = {
       "Compute bounce rate as bounces/sessions, duration per session as totalDurationMs/sessions, and pages per session as views/sessions. When sessions is zero, these ratios are undefined, not zero.",
       "Team counts sum site-level distinct counts. Check meta.approximateVisitors rather than assuming exact UV.",
     ],
+    withCompareTo: {
+      parameters: { metrics: COMPARED_METRICS },
+      resultFields: COMPARED_FIELDS,
+      interpretation: COMPARED_NOTES,
+    },
   },
-  timeseries: {
+  "traffic.timeseries": {
     parameters: {
       interval:
         "hour/day/week/month; default day. Hour requires a range of at most 31 days.",
@@ -28,10 +48,22 @@ export const queryDetails = {
         "Bucket, timestampMs (epoch milliseconds), and raw aggregate counts/duration.",
     },
     interpretation: [
-      "Distinct sessions and visitors across buckets can overlap; query overview for the whole-range total.",
+      "Distinct sessions and visitors across buckets can overlap; query traffic.summary for the whole-range total.",
     ],
+    withCompareTo: {
+      parameters: {
+        metrics: COMPARED_METRICS,
+        interval: "hour/day/week/month; default day.",
+      },
+      resultFields: {
+        ...COMPARED_FIELDS,
+        "data.trend":
+          "Interval and aligned points. Each side includes calendar bounds, clipped effectiveFromMs/effectiveToMs, and partial.",
+      },
+      interpretation: COMPARED_NOTES,
+    },
   },
-  team_sites: {
+  "traffic.sites": {
     parameters: {
       limit: "Page size, 1–100; default 20.",
       cursor: "Use the previous page's nextCursor with unchanged query inputs.",
@@ -46,54 +78,7 @@ export const queryDetails = {
       "A site absent from the current page may be on a later page; do not equate the page with the complete team.",
     ],
   },
-  comparison: {
-    parameters: {
-      reference:
-        "Required reference range. Use a comparable duration or explicitly explain different calendar lengths.",
-      referenceFilter:
-        "Omit to reuse current filter, null for unfiltered reference, or supply separate filter.",
-      metrics:
-        "1–6 metrics: views, visitors, sessions, events, bounceRate, avgDurationMs.",
-      interval: "Optional bucket interval for aligned comparison trend.",
-    },
-    resultFields: {
-      "data.current": "Selected metric values for current range.",
-      "data.reference": "Selected reference values.",
-      "data.change": "Per metric absolute and relative deltas.",
-      "data.trend":
-        "Optional interval and aligned points. Each side includes calendar bounds, clipped effectiveFromMs/effectiveToMs, and partial.",
-      "meta.referenceRange": "Actual reference time window.",
-    },
-    interpretation: [
-      "Relative change is a ratio; +0.2 means +20%. Nonzero current over zero reference has undefined relative change (null). Do not describe growth from zero as infinite.",
-      "Rates are ratios, average duration is ms. Compare same filters and scope when investigating time changes.",
-    ],
-  },
-  comparison_breakdown: {
-    parameters: {
-      reference: "Required reference range.",
-      referenceFilter:
-        "Omit to reuse current filter, null for unfiltered reference, or supply separate filter.",
-      metrics:
-        "Only views, sessions and visitors are supported; rows contain the selected counts. Use comparison with a segment filter or Explore for other metrics.",
-      dimension: "Supported dimension; discover and use the actual field ID.",
-      sort: "Optional {by, direction}. Sort by current/reference counts, absolute/relative change, or key; default current.views descending.",
-      limit: "Page size, default 20.",
-      cursor: "Continue unchanged query.",
-    },
-    resultFields: {
-      "data.items[]":
-        "Stable key, label, current/reference metric projections and per-metric change.",
-      "data.complete":
-        "Whether the underlying computation is complete; pagination.hasMore may still be true.",
-      "data.pagination": "Continuation where supplied.",
-    },
-    interpretation: [
-      "Choose change.<metric>.absolute or change.<metric>.relative to rank changes. Null sort values stay last in either direction. A limited page is not exhaustive.",
-      "Do not sum UV/session distinct counts or infer causality.",
-    ],
-  },
-  performance_breakdown: {
+  "performance.breakdown": {
     parameters: {
       dimension: "geo.country or page.path.",
       metric: "ttfb/fcp/lcp/cls/inp.",
@@ -110,7 +95,7 @@ export const queryDetails = {
       "Compare p75 with p75, not mean or p95. CLS is unitless; other vitals use ms. Low samples make rankings unstable. Null means no statistic, not good performance.",
     ],
   },
-  pages: {
+  "traffic.pages": {
     parameters: {
       limit: "Page size, default 20.",
       cursor: "Continue using the original range/filter.",
@@ -124,7 +109,7 @@ export const queryDetails = {
       "Use pathname to compare page paths. Do not assume a full URL, unique visitors or dwell time is returned.",
     ],
   },
-  referrers: {
+  "traffic.referrers": {
     parameters: {
       sort: "views or visitors; default views.",
       direction: "asc or desc; default desc.",
@@ -201,7 +186,7 @@ export const queryDetails = {
       "For event.key/source filters use Explore's validate mode rather than generic process_filter. Discover the target capability first. Read filter/event_identity for identity mapping and nested selectors.",
     ],
   },
-  event_trend: {
+  "events.timeseries": {
     parameters: {
       interval: "hour/day/week/month; default day.",
     },
@@ -216,9 +201,9 @@ export const queryDetails = {
       "Use totalEvents for total activity; do not double count Other. Events are occurrences, not conversions or visitors.",
     ],
   },
-  event_detail: {
+  "events.detail": {
     parameters: {
-      eventName: "Observed event name obtained from event_types.",
+      eventName: "Observed event name obtained from events.types.",
       interval: "hour/day/week/month; default day.",
     },
     resultFields: {
@@ -231,7 +216,7 @@ export const queryDetails = {
       "MCP omits context and breakdowns. Share is a ratio within the returned event population; do not assume a session conversion rate.",
     ],
   },
-  event_types: {
+  "events.types": {
     parameters: {
       limit: "Page size, default 20.",
       cursor: "Continuation for the same range and filters.",
@@ -245,7 +230,7 @@ export const queryDetails = {
       "Do not merge rows with equal labels but different eventKey. Use the observed eventKey for Explore eventTargets; name-only detail/schema queries have a different contract. An absent event may simply not have occurred in the selected range.",
     ],
   },
-  event_fields: {
+  "events.fields": {
     parameters: {
       eventName:
         "Optional event name; omit for permitted schema across events.",
@@ -260,11 +245,11 @@ export const queryDetails = {
       "Field paths and types are metadata; this response intentionally omits example values and seen-at timestamps.",
     ],
   },
-  event_field_values: {
+  "events.field_values": {
     parameters: {
       eventName: "Actual observed event name.",
       fieldPath: "Exact discovered field path.",
-      fieldValueType: "Type reported by event_fields and accepted by schema.",
+      fieldValueType: "Type reported by events.fields and accepted by schema.",
       search: "Optional candidate search.",
       limit: "Page size, default 20.",
       cursor: "Same event, field, type and search continuation.",
@@ -289,31 +274,42 @@ export const queryDetails = {
       "Do not supply a filter or explicit non-auto scope. Realtime ignores timeRange in all modes. observationWindowMs gives the active-visitor lookback, not the age of the underlying data. resolvedRange is intentionally omitted.",
     ],
   },
-  goal_summary: {
+  "goal.summary": {
     parameters: {
-      goalId: "ID from discover(resourceType=goal).",
+      goalId: "ID from discover(resourceType=goal); requires analysis:read.",
+      expression: GOAL_EXPRESSION,
     },
     resultFields: {
-      "data.goal": "Goal definition.",
+      "data.goal": "Goal definition; null for an expression.",
       "data.summary.sessions": "total, converted, conversionRate for sessions.",
       "data.summary.visitors": "Same metrics for visitors.",
     },
     interpretation: [
       "Choose a denominator explicitly. Rate is 0–1; zero total is no eligible denominator even if the raw rate is 0. A missing/archived goal is not zero conversions.",
     ],
+    withCompareTo: {
+      parameters: {},
+      resultFields: {
+        "data.current / data.reference": "The result of each range.",
+        "data.change":
+          "Absolute and relative deltas of each metric, for sessions and visitors.",
+      },
+      interpretation: COMPARED_NOTES.slice(0, 1),
+    },
   },
-  goal_timeseries: {
+  "goal.timeseries": {
     parameters: {
-      goalId: "Existing visible goal ID.",
+      goalId: "Existing visible goal ID; requires analysis:read.",
+      expression: GOAL_EXPRESSION,
       interval: "hour/day/week/month; default day.",
     },
     resultFields: {
-      "data.goal": "Goal definition.",
+      "data.goal": "Goal definition; null for an expression.",
       "data.interval": "Bucket interval.",
       "data.timeseries[]": "timestampMs, sessions and visitors metric triples.",
     },
     interpretation: [
-      "Avoid averaging bucket conversion rates without considering denominators; query goal_summary for overall rate.",
+      "Avoid averaging bucket conversion rates without considering denominators; query goal.summary for overall rate.",
     ],
   },
   funnel: {
@@ -333,7 +329,7 @@ export const queryDetails = {
       "largestDropOffStepIndex identifies the largest absolute dropOffCount. The largest proportional loss can be another step; compare dropOffRate separately.",
     ],
   },
-  attribution: {
+  "attribution.report": {
     parameters: {
       conversion:
         'One of {kind:"purchase",includeRenewals?}, {kind:"event",eventKey}, {kind:"page",path}, {kind:"goal",goalId} or {kind:"filter",expression}. The expression is filter DSL for single visits or events, such as event.name eq "signup" AND event.payload("/plan") eq "pro", and is not saved. A goal requires analysis:read; event.payload may require more permissions.',
@@ -368,8 +364,19 @@ export const queryDetails = {
       "channel and referrer can differ: a visit with utm_source=chatgpt.com and no referrer has the channel ai_assistant and an empty referrer.",
       "Amounts are text in minor units of the currency. Refunds count for their order, whenever they happened.",
     ],
+    withCompareTo: {
+      parameters: {},
+      resultFields: {
+        "data.current / data.reference": "The result of each range.",
+        "data.change":
+          "Absolute and relative deltas of the visitors and of the totals of each group, not of its items. Absolute amounts are text in minor units.",
+      },
+      interpretation: [
+        "Each range lists its own largest values: a value that one side does not list may be in its other rather than absent.",
+      ],
+    },
   },
-  attribution_paths: {
+  "attribution.paths": {
     parameters: {
       conversion:
         'One of {kind:"purchase",includeRenewals?}, {kind:"event",eventKey}, {kind:"page",path}, {kind:"goal",goalId} or {kind:"filter",expression}. The expression is filter DSL for single visits or events, such as event.name eq "signup" AND event.payload("/plan") eq "pro", and is not saved. A goal requires analysis:read; event.payload may require more permissions.',
@@ -397,7 +404,7 @@ export const queryDetails = {
       "A few slow conversions can raise averageDelayMs far above the typical value; read delays[] as well.",
     ],
   },
-  channels: {
+  "traffic.channels": {
     parameters: {
       limit: "Maximum rows, 1–100; default 20.",
     },
@@ -423,22 +430,27 @@ export const queryDetails = {
       "A missing period inside completePeriods means no observed returns, not missing data. Do not read partialPeriods or unobserved future periods as complete. Rate uses cohort denominator.",
     ],
   },
-  performance: {
-    parameters: {
-      mode: "summary (default) or timeseries; MCP timeseries uses day buckets.",
-    },
+  "performance.summary": {
+    parameters: {},
     resultFields: {
-      "data.metrics":
-        "Summary mode: metric keys mapped to avg/p50/p75/p95/samples.",
+      "data.metrics": "Metric keys mapped to avg/p50/p75/p95/samples.",
+    },
+    interpretation: [
+      "Use sample counts and the same statistic. Latency metrics are ms and CLS is dimensionless. Missing sample statistic is null.",
+    ],
+  },
+  "performance.timeseries": {
+    parameters: { interval: "hour/day/week/month; default day." },
+    resultFields: {
       "data.series":
-        "Timeseries mode: metric keys mapped to timestamp and statistic/sample rows.",
+        "Metric keys mapped to timestamp and statistic/sample rows.",
       "data.interval": "Actual trend interval.",
     },
     interpretation: [
       "Use sample counts and the same statistic. Latency metrics are ms and CLS is dimensionless. Missing sample statistic is null.",
     ],
   },
-  events: {
+  "events.summary": {
     parameters: {},
     resultFields: {
       "data.events": "Event occurrence count.",
@@ -448,10 +460,10 @@ export const queryDetails = {
       "data.avgEventsPerSession": "Mean events per event session.",
     },
     interpretation: [
-      "This is a summary projection, not raw event rows. Use event_types for names and event_detail for one event.",
+      "This is a summary projection, not raw event rows. Use events.types for names and events.detail for one event.",
     ],
   },
-  breakdown: {
+  "traffic.breakdown": {
     parameters: {
       dimension:
         "Supported field ID; discover dimension and check target availability.",
@@ -465,8 +477,25 @@ export const queryDetails = {
     interpretation: [
       "Use keys for matching; display labels need not be unique. Counts may overlap; a top-N breakdown is not automatically a complete distribution.",
     ],
+    withCompareTo: {
+      parameters: {
+        metrics:
+          "views, sessions and visitors only; rows contain the selected counts.",
+        sort: "Optional {by, direction}. Sort by current/reference counts, absolute/relative change, or key; default current.views descending.",
+      },
+      resultFields: {
+        "data.items[]":
+          "Stable key, label, current/reference metric projections and per-metric change.",
+        "data.complete":
+          "Whether the underlying computation is complete; pagination.hasMore may still be true.",
+      },
+      interpretation: [
+        "Choose change.<metric>.absolute or change.<metric>.relative to rank changes. Null sort values stay last in either direction. A limited page is not exhaustive.",
+        "Do not sum UV/session distinct counts or infer causality.",
+      ],
+    },
   },
-  cross_breakdown: {
+  "traffic.cross_breakdown": {
     parameters: {
       primaryDimension: "First supported dimension.",
       secondaryDimension: "Different second supported dimension.",

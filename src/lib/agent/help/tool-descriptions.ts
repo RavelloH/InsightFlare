@@ -8,7 +8,7 @@ export const toolDescriptions = {
   get_help:
     "Discover documentation, exact contracts, domain rules, usage examples and task-oriented skills.",
   query:
-    "Query aggregate site or team analytics, including traffic, events, conversions and performance. Use get_help for query-specific guidance.",
+    "Query aggregate site or team analytics: traffic, events, performance, goals, funnels, attribution, retention and more, also compared between two ranges. params lists the parameters of each view; get_help has the details.",
   query_scoped_explore:
     "Read exact raw counts, site rankings, hourly views, or observed Session and Visitor histograms. Use get_help for the contract.",
   query_batch:

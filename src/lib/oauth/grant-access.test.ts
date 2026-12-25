@@ -1461,7 +1461,7 @@ describe("V2 user-owned token exchange", () => {
       hasMore: false,
     });
     const query = (id: string, type: "site" | "team" = "site") => ({
-      type: "overview",
+      type: "traffic",
       mode: "validate",
       subject: { type, id },
     });
@@ -1475,7 +1475,7 @@ describe("V2 user-owned token exchange", () => {
     expect((await call("query", query("c1"))).body.result?.isError).toBe(true);
     const metricCatalog = await call("discover", {
       type: "metric",
-      queryType: "comparison_breakdown",
+      queryType: "traffic.breakdown",
       subject: { type: "site", id: "a1" },
     });
     expect(metricCatalog.body.result?.structuredContent).toMatchObject({
@@ -1483,7 +1483,7 @@ describe("V2 user-owned token exchange", () => {
     });
     const teamMetrics = await call("discover", {
       type: "metric",
-      queryType: "performance",
+      queryType: "performance.summary",
       subject: { type: "team", id: "a" },
     });
     expect(teamMetrics.body.result?.structuredContent).toMatchObject({
@@ -1500,11 +1500,12 @@ describe("V2 user-owned token exchange", () => {
       ).body.result?.isError,
     ).toBe(true);
     const breakdown = {
-      type: "comparison_breakdown",
+      type: "traffic",
+      view: "breakdown",
       subject: { type: "site", id: "a1" },
       mode: "validate",
+      compareTo: { timeRange: { kind: "preset", preset: "last_7_days" } },
       params: {
-        reference: { kind: "preset", preset: "last_7_days" },
         dimension: "geo.country",
         metrics: ["views", "sessions", "visitors"],
       },
@@ -1575,7 +1576,8 @@ describe("V2 user-owned token exchange", () => {
     });
     expect(realtime.body.result?.structuredContent).not.toHaveProperty("range");
     const missingDimension = await call("query", {
-      type: "breakdown",
+      type: "traffic",
+      view: "breakdown",
       subject: { type: "site", id: "a1" },
       mode: "validate",
     });
@@ -1618,13 +1620,14 @@ describe("V2 user-owned token exchange", () => {
           id: "bad",
           ok: false,
           error: "invalid_params",
-          help: { topic: "query", item: "overview", detail: "schema" },
+          help: { topic: "query", item: "traffic.summary", detail: "schema" },
         },
         { id: "denied", ok: false, error: "unavailable" },
       ],
     });
     const teamSitesQuery = {
-      type: "team_sites",
+      type: "traffic",
+      view: "sites",
       mode: "validate",
       subject: { type: "team", id: "a" },
     };
@@ -1659,7 +1662,8 @@ describe("V2 user-owned token exchange", () => {
       teams: [{ id: "empty" }],
     });
     const empty = await call("query", {
-      type: "team_sites",
+      type: "traffic",
+      view: "sites",
       subject: { type: "team", id: "empty" },
     });
     expect(empty.body.result?.structuredContent).toMatchObject({
@@ -1668,7 +1672,8 @@ describe("V2 user-owned token exchange", () => {
     // Every comparison costs four units; across two teams the fourth is rejected.
     const heavy = [0, 1, 2, 3].map((i) => ({
       id: "q" + i,
-      type: "team_sites",
+      type: "traffic",
+      view: "sites",
       mode: "validate",
       subject: { type: "team", id: i % 2 ? "b" : "a" },
     }));
