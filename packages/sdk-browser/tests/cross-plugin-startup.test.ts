@@ -1,0 +1,388 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { validateCollectBatchV1 } from "@insightflare/sdk-core/collect-batch-v1";
+import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
+import { load } from "./harness";
+
+const DIRECT_COMBINED: TrackerFeature[] = [
+  "hints",
+  "pageview",
+  "spa",
+  "lifecycle",
+  "vitals",
+];
+
+const QUEUE_COMBINED: TrackerFeature[] = [...DIRECT_COMBINED, "queue"];
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  vi.setSystemTime(new Date("2026-12-24T12:00:00Z"));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+async function allValid(t: ReturnType<typeof load>) {
+  await t.settle();
+  for (const entry of t.sent) {
+    const result = validateCollectBatchV1(entry.body, Date.now());
+    expect(result, JSON.stringify(entry.body)).toMatchObject({ ok: true });
+  }
+}
+
+function withDelayedHints() {
+  let resolveHints!: (value: Record<string, unknown>) => void;
+  const before = (win: ReturnType<typeof load>["win"]) => {
+    Object.defineProperty(win.navigator, "userAgentData", {
+      configurable: true,
+      value: {
+        mobile: false,
+        platform: "macOS",
+        getHighEntropyValues: () =>
+          new Promise((resolve) => {
+            resolveHints = resolve;
+          }),
+      },
+    });
+  };
+  return { before, resolve: (v: Record<string, unknown>) => resolveHints(v) };
+}
+
+describe("combined cross-plugin startup, SPA, pagehide, and consent behavior", () => {
+  it.each([
+    ["Direct", DIRECT_COMBINED],
+    ["Queue", QUEUE_COMBINED],
+  ] as const)(
+    "%s: preserves delayed SPA route past 300ms timer when Vitals is installed and attaches Vitals to initial visit",
+    async (_mode, features) => {
+      const hints = withDelayedHints();
+      const t = load(features, { before: hints.before });
+
+      // Navigate to /dashboard while initial visit is still waiting on hints.
+      vi.advanceTimersByTime(20);
+      t.win.history.pushState({}, "", "/dashboard");
+
+      // Wall-clock advances past the 300ms SPA settle window before hints resolve.
+      vi.setSystemTime(Date.now() + 400);
+      hints.resolve({
+        mobile: false,
+        platform: "macOS",
+        platformVersion: "15.0",
+      });
+      await t.settle();
+
+      // Emit a web vital measurement (FCP) and unload to flush vitals & queue.
+      t.observers
+        .find((entry) => entry.type === "paint")
+        ?.emit([{ name: "first-contentful-paint", startTime: 180 }]);
+      t.pagehide();
+      await t.settle();
+
+      const records = await t.records();
+      const pageviews = records.filter((r) => r.kind === "pageview");
+      const leaves = records.filter((r) => r.kind === "leave");
+      const perf = records.filter((r) => r.kind === "performance");
+
+      expect(pageviews).toHaveLength(2);
+      expect(pageviews[0]).toMatchObject({
+        navigation: "initial",
+        context: {
+          pathname: "/start",
+          uaClientHints: { platform: "macOS", platformVersion: "15.0" },
+        },
+      });
+      expect(pageviews[1]).toMatchObject({
+        navigation: "route",
+        previousVisitId: pageviews[0].visitId,
+        context: {
+          pathname: "/dashboard",
+          referrerUrl: "https://example.com/start?x=1#top",
+        },
+      });
+      expect(leaves).toHaveLength(1);
+      expect(leaves[0]).toMatchObject({
+        reason: "pagehide",
+        visitId: pageviews[1].visitId,
+      });
+      expect(perf).toHaveLength(1);
+      expect(perf[0]).toMatchObject({
+        visitId: pageviews[0].visitId,
+        metrics: { ttfb: 120.5, fcp: 180 },
+      });
+      await allValid(t);
+    },
+  );
+
+  it.each([
+    ["Direct", DIRECT_COMBINED],
+    ["Queue", QUEUE_COMBINED],
+  ] as const)(
+    "%s: A awaiting hints -> B navigation -> immediate pagehide emits A, B, leave(B), perf(A) in order with keepalive",
+    async (_mode, features) => {
+      const hints = withDelayedHints();
+      const t = load(features, { before: hints.before });
+
+      vi.advanceTimersByTime(30);
+      t.win.history.pushState({}, "", "/checkout");
+      vi.advanceTimersByTime(20);
+      // Immediate pagehide at 50ms: before 200ms hints timeout and before 300ms SPA timer.
+      t.pagehide();
+      await t.settle();
+
+      expect(t.sent.length).toBeGreaterThan(0);
+      expect(t.sent.every((entry) => entry.init?.keepalive === true)).toBe(
+        true,
+      );
+
+      const records = await t.records();
+      expect(records.map((r) => r.kind)).toEqual([
+        "pageview",
+        "pageview",
+        "leave",
+        "performance",
+      ]);
+      expect(records[0]).toMatchObject({
+        kind: "pageview",
+        navigation: "initial",
+        context: { pathname: "/start" },
+      });
+      expect(records[1]).toMatchObject({
+        kind: "pageview",
+        navigation: "route",
+        previousVisitId: records[0].visitId,
+        context: {
+          pathname: "/checkout",
+          referrerUrl: "https://example.com/start?x=1#top",
+        },
+      });
+      expect(records[2]).toMatchObject({
+        kind: "leave",
+        reason: "pagehide",
+        visitId: records[1].visitId,
+        durationMs: 20,
+      });
+      expect(records[3]).toMatchObject({
+        kind: "performance",
+        visitId: records[0].visitId,
+      });
+
+      // Late hints resolution and timers must not duplicate any records.
+      hints.resolve({
+        mobile: false,
+        platform: "macOS",
+        platformVersion: "15.0",
+      });
+      vi.advanceTimersByTime(500);
+      await t.settle();
+      expect(await t.records()).toHaveLength(4);
+      await allValid(t);
+    },
+  );
+
+  it.each([
+    ["Direct", DIRECT_COMBINED],
+    ["Queue", QUEUE_COMBINED],
+  ] as const)(
+    "%s: before DOMContentLoaded -> B navigation -> immediate pagehide emits A, B, leave(B) with keepalive and no later duplicates",
+    async (_mode, features) => {
+      const hints = withDelayedHints();
+      const t = load(features, {
+        readyState: "loading",
+        before: hints.before,
+      });
+
+      vi.advanceTimersByTime(15);
+      t.win.history.pushState({}, "", "/pricing");
+      vi.advanceTimersByTime(25);
+      t.pagehide();
+      await t.settle();
+
+      expect(t.sent.length).toBeGreaterThan(0);
+      expect(t.sent.every((entry) => entry.init?.keepalive === true)).toBe(
+        true,
+      );
+
+      const records = await t.records();
+      expect(records.map((r) => r.kind)).toEqual([
+        "pageview",
+        "pageview",
+        "leave",
+        "performance",
+      ]);
+      expect(records[0]).toMatchObject({
+        navigation: "initial",
+        context: { pathname: "/start" },
+      });
+      expect(records[1]).toMatchObject({
+        navigation: "route",
+        previousVisitId: records[0].visitId,
+        context: { pathname: "/pricing" },
+      });
+      expect(records[2]).toMatchObject({
+        kind: "leave",
+        reason: "pagehide",
+        visitId: records[1].visitId,
+        durationMs: 25,
+      });
+
+      // Late DOMContentLoaded and hints resolution must not emit duplicates.
+      t.domReady();
+      hints.resolve({
+        mobile: false,
+        platform: "macOS",
+        platformVersion: "15.0",
+      });
+      vi.advanceTimersByTime(500);
+      await t.settle();
+      expect(await t.records()).toHaveLength(4);
+      await allValid(t);
+    },
+  );
+
+  it("before DOMContentLoaded normal flow: preserves initial URL, reads parsed title, waits for hints, then settles SPA route", async () => {
+    const hints = withDelayedHints();
+    const t = load(DIRECT_COMBINED, {
+      readyState: "loading",
+      before: hints.before,
+    });
+
+    vi.advanceTimersByTime(20);
+    t.win.history.pushState({}, "", "/app");
+    t.doc.title = "Parsed Title";
+    t.domReady();
+    await t.settle();
+    // Still waiting on high-entropy hints.
+    expect(await t.records()).toEqual([]);
+
+    vi.advanceTimersByTime(50);
+    hints.resolve({
+      mobile: false,
+      platform: "macOS",
+      platformVersion: "15.0",
+    });
+    await t.settle();
+    vi.advanceTimersByTime(300);
+    await t.settle();
+
+    const pageviews = (await t.records()).filter((r) => r.kind === "pageview");
+    expect(pageviews).toHaveLength(2);
+    expect(pageviews[0]).toMatchObject({
+      navigation: "initial",
+      context: {
+        pathname: "/start",
+        title: "Parsed Title",
+        uaClientHints: { platformVersion: "15.0" },
+      },
+    });
+    expect(pageviews[1]).toMatchObject({
+      navigation: "route",
+      previousVisitId: pageviews[0].visitId,
+      context: { pathname: "/app" },
+    });
+    await allValid(t);
+  });
+
+  it("handles excluded initial route with eligible pending SPA route on immediate pagehide", async () => {
+    const hints = withDelayedHints();
+    const t = load(QUEUE_COMBINED, {
+      config: { allowPageUrlHook: true },
+      options: {
+        transformUrl: (url: URL) =>
+          url.pathname === "/start" ? null : url.pathname,
+      },
+      before: hints.before,
+    });
+
+    vi.advanceTimersByTime(25);
+    t.win.history.pushState({}, "", "/public");
+    vi.advanceTimersByTime(15);
+    t.pagehide();
+    await t.settle();
+
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0].init?.keepalive).toBe(true);
+    const records = await t.records();
+    expect(records.map((r) => r.kind)).toEqual([
+      "pageview",
+      "leave",
+      "performance",
+    ]);
+    expect(records[0]).toMatchObject({
+      navigation: "route",
+      context: { pathname: "/public" },
+    });
+    expect(records[1]).toMatchObject({
+      reason: "pagehide",
+      visitId: records[0].visitId,
+      durationMs: 15,
+    });
+    expect(records[2]).toMatchObject({
+      kind: "performance",
+      visitId: records[0].visitId,
+    });
+    await allValid(t);
+  });
+
+  it("privacy/consent: revoking before DOMContentLoaded or refusing deferred consent emits zero records on pagehide", async () => {
+    const hints = withDelayedHints();
+    const revoked = load([...QUEUE_COMBINED, "deferred"], {
+      readyState: "loading",
+      before: hints.before,
+    });
+    revoked.win.history.pushState({}, "", "/secret");
+    revoked.api().setMode("disabled");
+    revoked.pagehide();
+    revoked.domReady();
+    hints.resolve({ mobile: false, platform: "macOS" });
+    vi.advanceTimersByTime(500);
+    await revoked.settle();
+    expect(revoked.sent).toEqual([]);
+
+    // Deferred pending mode: buffers rewritten routes without transmitting,
+    // drops everything if refused, or replays in order when granted.
+    const deferredRefused = load([...QUEUE_COMBINED, "deferred"], {
+      readyState: "loading",
+      config: { allowPageUrlHook: true },
+      options: {
+        mode: "pending",
+        transformUrl: (url: URL) =>
+          url.pathname.replace(/\/users\/\d+/, "/users/:id"),
+      },
+    });
+    deferredRefused.win.history.pushState({}, "", "/users/42");
+    deferredRefused.pagehide();
+    await deferredRefused.settle();
+    expect(deferredRefused.sent).toEqual([]);
+    deferredRefused.api().setMode("disabled");
+    await deferredRefused.settle();
+    expect(deferredRefused.sent).toEqual([]);
+
+    const deferredGranted = load([...QUEUE_COMBINED, "deferred"], {
+      readyState: "loading",
+      config: { allowPageUrlHook: true },
+      options: {
+        mode: "pending",
+        transformUrl: (url: URL) =>
+          url.pathname.replace(/\/users\/\d+/, "/users/:id"),
+      },
+    });
+    deferredGranted.win.history.pushState({}, "", "/users/99");
+    deferredGranted.domReady();
+    vi.advanceTimersByTime(350);
+    await deferredGranted.settle();
+    // Still pending consent: zero network requests.
+    expect(deferredGranted.sent).toEqual([]);
+
+    deferredGranted.api().setMode("active");
+    deferredGranted.api().flush();
+    await deferredGranted.settle();
+    const records = await deferredGranted.records();
+    const pageviews = records.filter((r) => r.kind === "pageview");
+    expect(pageviews.map((r) => r.context.pathname)).toEqual([
+      "/start",
+      "/users/:id",
+    ]);
+    await allValid(deferredGranted);
+  });
+});

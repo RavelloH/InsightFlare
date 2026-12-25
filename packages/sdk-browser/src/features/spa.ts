@@ -40,7 +40,7 @@ S.onVisit_ = (visit) => {
   if (next) {
     clearTimeout(timer);
     const wait = 300 - (Date.now() - next[1]);
-    if (wait > 0) timer = setTimeout(commit, wait);
+    if (wait > 0 && !S.hiding_) timer = setTimeout(commit, wait);
     else commit();
   }
 };

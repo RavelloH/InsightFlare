@@ -29,24 +29,12 @@ const REQUIRED_CONFIG = {
   siteSearch: { searchKeys: [], routes: [], terms: [] },
 } satisfies Partial<RuntimeConfig>;
 
-/** Stand-ins as long, and as hard to compress, as the values really sent. */
-function sampleIdentity() {
-  const siteId = "3f0c9a52-7be1-4d86-a2f4-91c5d07e6b38";
-  const signature = Array.from({ length: 32 }, (_, i) =>
-    String.fromCharCode((i * i * 37 + i * 101 + 59) % 256),
-  ).join("");
-  const token = [
-    JSON.stringify({ alg: "HS256", typ: "JWT", kid: "sample" }),
-    JSON.stringify({
-      aud: "sample",
-      siteId,
-      ip: "203.0.113.42",
-      iat: 1_800_000_000,
-      exp: 1_800_086_400,
-    }),
-    signature,
-  ].map((part) => btoa(part));
-  return { site: siteId, token: token.join("."), policy: "9b41e07d5ac2f836" };
+/** Stand-ins for request-time Worker fields when omitted from the plan. */
+function sampleIdentity(): Pick<RuntimeConfig, "site" | "endpoint"> {
+  return {
+    site: "3f0c9a52-7be1-4d86-a2f4-91c5d07e6b38",
+    endpoint: "https://analytics.example.com/submit",
+  };
 }
 
 async function gzipSize(bytes: Uint8Array<ArrayBuffer>) {
@@ -83,10 +71,12 @@ export async function measureScript(
         ? (plan.config[name as keyof typeof REQUIRED_CONFIG] ?? fallback)
         : undefined,
     ]);
+    const { site, endpoint, ...rest } = plan.config;
     const config: RuntimeConfig = {
-      ...plan.config,
+      site: site || identity.site,
+      endpoint: endpoint || identity.endpoint,
+      ...rest,
       ...Object.fromEntries(required),
-      ...identity,
     };
     return new TextEncoder().encode(
       assembleTracker(TRACKER_FRAGMENTS, features, config),

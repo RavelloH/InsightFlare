@@ -93,7 +93,11 @@ const report = (end?: unknown) => {
   }
   if (end) stop();
 };
-S.onVisit_ = begin;
+const onVisit = S.onVisit_;
+S.onVisit_ = (started) => {
+  begin(started);
+  onVisit?.(started);
+};
 // Deferred consent measures the already open Visit once it is granted;
 // nothing measured before a revocation is sent afterwards.
 S.modes_.push((mode) => (mode == "active" ? begin(S.visit_) : stop()));
