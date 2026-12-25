@@ -4183,7 +4183,56 @@ requestObservation:
     eventAt: Event time
     receivedAt: Received at
     continent: Continent
+aiCharts:
+  action: "Explain this chart"
+  loading: "Reading the chart…"
+  retry: "Try again"
+  sourceData: "Data used"
+  time: "Time"
+  previousPeriod: "Previous period"
+  unnamed: "(no name)"
+  notice: "Written by AI from the data in this chart. It may miss things."
+  demoNotice: "This is a preset demo answer. No AI model was called."
+  errors:
+    disabled: "AI features are turned off."
+    daily_limit: "Today's AI limit has been reached. It resets at 00:00 UTC."
+    user_limit: "You have reached your AI limit for today. It resets at 00:00 UTC."
+    provider_exhausted: "The Cloudflare account has used up its free AI allowance for today. It resets at 00:00 UTC."
+    timeout: "The AI model took too long to answer."
+    failed: "The chart could not be explained."
+    unreliable: "The answer quoted numbers that are not in the data, so it was discarded."
+  demo:
+    first: "{name} ranks first with {metric}: {value}."
+    second: "{name} comes next with {metric}: {value}."
+    peak: "{name} peaked at {value} on {time}."
 systemSettings:
+  ai:
+    title: "AI features"
+    description: "Explains charts with Cloudflare Workers AI."
+    enabled: "Turn on AI features"
+    enabledHint: "Only the data shown in the chart is sent to Workers AI in your own Cloudflare account."
+    bindingMissing: "This deployment has no Workers AI binding, so AI features are unavailable. Upgrade InsightFlare with the deployment tool to add it."
+    dailyLimit: "Daily limit (neurons)"
+    userDailyLimit: "Daily limit per user (neurons)"
+    model: "Model"
+    modelHint: "Gemma 4 is the default. gpt-oss is the alternative and uses about 3 times as many neurons."
+    cost: "Cloudflare includes 10,000 neurons per day, shared by the whole account and reset at 00:00 UTC. Other projects on the account also use them."
+    costHigh: "This is above the default of 8,000. Cloudflare includes 10,000 neurons per day for the whole account. Beyond that, the free plan returns errors and the paid plan charges $0.011 per 1,000 neurons."
+    modelUnavailable: "Cloudflare no longer lists this model. Requests switch to the next available model."
+    saved: "AI settings saved."
+    saveFailed: "Could not save the AI settings."
+    loadFailed: "Could not load the AI settings."
+    usageTitle: "Usage today"
+    usageTotal: "{used} / {limit} neurons"
+    usageEmpty: "No AI usage today."
+    usageFailed: "Could not load today's usage."
+    providerExhausted: "Cloudflare reported that the account's AI allowance is used up. Requests stop until 00:00 UTC."
+    user: "User"
+    feature: "Feature"
+    requests: "Requests"
+    neurons: "Neurons"
+    features:
+      chart_explanation: "Chart explanations"
   automaticIssueFeedback:
     title: "Automatic issue feedback"
     description: "Automatically share anonymized instance performance and error diagnostics to help us improve InsightFlare"

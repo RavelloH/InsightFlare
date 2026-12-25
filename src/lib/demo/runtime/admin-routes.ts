@@ -2,6 +2,14 @@ import {
   parseAccountPreferencesPatch,
   readAccountPreferences,
 } from "@/lib/account-preferences";
+import { AI_CHART_FEATURE } from "@/lib/ai/chart-explanation";
+import {
+  AI_MODELS,
+  type AiConfig,
+  defaultAiConfig,
+  parseAiConfigUpdate,
+  type PublicAiConfig,
+} from "@/lib/ai/config";
 import {
   defaultAnalyticsEngineConfig,
   redactAnalyticsEngineConfig,
@@ -66,6 +74,28 @@ import {
   demoLoginTurnstileConfig,
   demoNotificationPreferences,
 } from "./shared";
+function demoAiConfig(changes: Partial<AiConfig> = {}): PublicAiConfig {
+  const config = { ...defaultAiConfig(), ...changes };
+  const entry = {
+    userId: getDemoUser().id,
+    feature: AI_CHART_FEATURE,
+    model: AI_MODELS[0].id,
+    neurons: 262.4,
+    requests: 23,
+  };
+  return {
+    ...config,
+    bindingAvailable: true,
+    models: AI_MODELS.map(({ id, label }) => ({ id, label, available: true })),
+    usage: {
+      day: new Date().toISOString().slice(0, 10),
+      usedNeurons: entry.neurons,
+      reservedNeurons: 0,
+      providerExhausted: false,
+      entries: [entry],
+    },
+  };
+}
 export function handleDemoAdminRoutes(
   context: DemoRuntimeContext,
 ): unknown | undefined {
@@ -109,6 +139,14 @@ export function handleDemoAdminRoutes(
         retentionDays: bodyRecord.retentionDays,
       });
       return { ok: true, data: generateDemoScheduledTasks(params) };
+    }
+    if (path.includes("/admin/ai-config")) {
+      const update = parseAiConfigUpdate(bodyRecord);
+      if (!update.ok) return demoBadRequest(update.message);
+      return {
+        ok: true,
+        data: demoAiConfig({ ...update.input, updatedAt: Date.now() }),
+      };
     }
     if (path.includes("/admin/analytics-engine-config")) {
       const body = bodyRecord as {
@@ -583,6 +621,9 @@ export function handleDemoAdminRoutes(
   if (path.includes("/admin/api-keys")) {
     const tid = teamId || getDemoTeams()[0].id;
     return { ok: true, data: generateDemoApiKeys(tid) };
+  }
+  if (path.includes("/admin/ai-config")) {
+    return { ok: true, data: demoAiConfig() };
   }
   if (path.includes("/admin/analytics-engine-config")) {
     const config = defaultAnalyticsEngineConfig();

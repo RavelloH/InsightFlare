@@ -15,8 +15,10 @@ import {
 import { RiLineChartLine } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
+import { ExplainChartButton } from "@/components/dashboard/ai/chart-explainer";
 import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
 import { SiteAnnotationManager } from "@/components/dashboard/annotations/annotation-manager";
+import { trafficTrendInput } from "@/lib/ai/chart-input";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import {
   durationFormat,
@@ -484,17 +486,42 @@ export function OverviewTrendSection({
           <RiLineChartLine className="size-4" />
           {messages.overview.trendTitle}
         </CardTitle>
-        {annotationsAccess && !siteId.startsWith("public:") ? (
-          <SiteAnnotationManager
-            key={annotationsAccess.userId + ":" + siteId}
-            {...annotationsAccess}
-            siteId={siteId}
-            range={{ from: window.from, to: window.to }}
-            timeZone={window.timeZone}
-            locale={locale}
-            messages={messages}
+        <div className="inline-flex items-center gap-1">
+          <ExplainChartButton
+            disabled={!hasTrendData || loading}
+            getInput={() =>
+              trafficTrendInput(
+                {
+                  locale,
+                  title: messages.overview.trendTitle,
+                  window: dataWindow,
+                  filters,
+                  comparisonWindow: comparisonQuery?.window,
+                },
+                {
+                  points: trendDisplayData,
+                  previousViews: comparisonTrendDisplayData?.reduce(
+                    (sum, point) => sum + point.views,
+                    0,
+                  ),
+                  viewsLabel: messages.common.views,
+                  visitorsLabel: messages.common.visitors,
+                },
+              )
+            }
           />
-        ) : null}
+          {annotationsAccess && !siteId.startsWith("public:") ? (
+            <SiteAnnotationManager
+              key={annotationsAccess.userId + ":" + siteId}
+              {...annotationsAccess}
+              siteId={siteId}
+              range={{ from: window.from, to: window.to }}
+              timeZone={window.timeZone}
+              locale={locale}
+              messages={messages}
+            />
+          ) : null}
+        </div>
       </CardHeader>
       <CardContent>
         {annotationsAccess ? (
