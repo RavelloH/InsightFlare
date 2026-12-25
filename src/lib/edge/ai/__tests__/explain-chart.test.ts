@@ -369,6 +369,7 @@ describe("answer checks", () => {
     for (const finding of [
       "On December 17, 2,000 views came from Google.",
       "On 17 December 2,000 views came from Google.",
+      "December 17,2026 had 2,000 views.",
       `On 17 December, 2${String.fromCharCode(0x202f)}000 views came in.`,
       "12月17日，2,000 次浏览。",
     ])

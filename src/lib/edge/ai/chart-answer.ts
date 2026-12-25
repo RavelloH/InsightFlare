@@ -82,7 +82,7 @@ function readQuoted(source: string): Quoted {
     )
     .replace(
       new RegExp(
-        `\\b${MONTH_NAME}\\s+(\\d{1,2})(?!,\\d{3})(?:st|nd|rd|th)?\\b${YEAR}`,
+        `\\b${MONTH_NAME}\\s+(\\d{1,2})(?!,\\d{3}(?!\\d))(?:st|nd|rd|th)?\\b${YEAR}`,
         "gi",
       ),
       (_, name: string, d, y) => day(y, month(name.toLowerCase()), d),
