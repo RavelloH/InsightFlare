@@ -26,16 +26,15 @@ import {
   RiExternalLinkLine,
   RiInformationLine,
 } from "@remixicon/react";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
 import {
   caniuseVersionStatus,
   findCaniuseBrowser,
 } from "@/lib/dashboard/caniuse-support";
-import { fetchBrowserVersionBreakdown } from "@/lib/dashboard/client/data/index";
+import { caniuseBrowsersQueryOptions } from "@/lib/dashboard/client/data/browser";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
-import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { numberFormat, percentFormat } from "@/lib/dashboard/format";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { BrowserVersionBreakdownData } from "@/lib/dashboard-api/client/edge";
@@ -160,41 +159,6 @@ interface CanIUseCompatCardProps {
   window: TimeWindow;
   filters: FilterDocument;
   transport?: PrivateReadTransport;
-}
-export function caniuseBrowsersQueryOptions({
-  siteId,
-  window: tw,
-  filters,
-  transport,
-}: Pick<
-  CanIUseCompatCardProps,
-  "siteId" | "window" | "filters" | "transport"
->) {
-  return queryOptions({
-    queryKey: [
-      "dashboard",
-      "caniuse-browser-versions",
-      siteId,
-      tw.from,
-      tw.to,
-      tw.timeZone,
-      filterQueryKey(filters),
-    ],
-    queryFn: async ({ signal }) => {
-      try {
-        return await fetchBrowserVersionBreakdown(siteId, tw, filters, {
-          browserLimit: 0,
-          versionLimit: 0,
-          minorVersions: true,
-          signal,
-          ...(transport ? { transport } : {}),
-        });
-      } catch (error) {
-        if (error instanceof Error && error.name === "AbortError") throw error;
-        return emptyBreakdown();
-      }
-    },
-  });
 }
 export const CanIUseCompatCard = memo(function CanIUseCompatCard({
   locale,

@@ -49,10 +49,8 @@ vi.mock("@/lib/dashboard/client/data/index", () => ({
   fetchTrend: mocks.fetchTrend,
 }));
 import { usePostCutReport } from "@/components/dashboard/site-pages/common/use-post-cut-report";
-import {
-  overviewSummaryQueryOptions,
-  useOverviewLiveReport,
-} from "@/components/dashboard/site-pages/overview/metrics-data";
+import { useOverviewLiveReport } from "@/components/dashboard/site-pages/overview/metrics-data";
+import { overviewSummaryQueryOptions } from "@/lib/dashboard/client/data/overview-query";
 import { EMPTY_DASHBOARD_FILTER_DOCUMENT } from "@/lib/dashboard/filter-state";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

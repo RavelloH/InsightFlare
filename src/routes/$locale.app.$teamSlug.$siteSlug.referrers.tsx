@@ -1,10 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { referrerRadarQueryOptions } from "@/components/dashboard/referrers/referrer-performance-radar-card";
-import { referrerTrendQueryOptions } from "@/components/dashboard/referrers/referrer-share-trend-card";
-import { referrerSummaryQueryOptions } from "@/components/dashboard/site-pages/referrers/referrers-client-page";
 import { ReferrersClientPage } from "@/components/dashboard/site-pages/referrers/referrers-client-page";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
+import {
+  referrerRadarQueryOptions,
+  referrerSummaryQueryOptions,
+  referrerTrendQueryOptions,
+} from "@/lib/dashboard/client/data/referrers";
 import { buildSitePath } from "@/lib/dashboard/paths";
 import { analyticsNavigationInput } from "@/lib/dashboard/query-preferences";
 import { loadSiteAnalyticsStream } from "@/lib/dashboard/route-data";

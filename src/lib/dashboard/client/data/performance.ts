@@ -1,3 +1,5 @@
+import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+
 import { emptyPerformance } from "@/lib/dashboard/client/data/empty";
 import type {
   PrivateReadTransport,
@@ -5,7 +7,11 @@ import type {
 } from "@/lib/dashboard/client/data/types";
 import { fetchPrivateJson } from "@/lib/dashboard/client/request";
 import { withFilters } from "@/lib/dashboard/client/utils";
-import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
+import {
+  type DashboardComparisonQuery,
+  resolveDashboardComparisonQuery,
+} from "@/lib/dashboard/comparison-query";
+import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import {
   parseFilterDocumentFromSearchParams,
   type TimeWindow,
@@ -109,4 +115,83 @@ export function startPerformanceInitialReads(
     void fetchPerformance(siteId, comparison.window, comparison.filters, {
       transport,
     }).catch(() => undefined);
+}
+
+export function performanceQueryOptions(input: {
+  siteId: string;
+  window: TimeWindow;
+  filters: FilterDocument;
+  comparisonQuery: DashboardComparisonQuery | null;
+  transport?: PrivateReadTransport;
+  enabled?: boolean;
+}) {
+  const {
+    siteId,
+    window: timeWindow,
+    filters,
+    comparisonQuery,
+    transport,
+    enabled: queryReady = true,
+  } = input;
+  const filtersKey = filterQueryKey(filters);
+  const comparisonFiltersKey = comparisonQuery
+    ? filterQueryKey(comparisonQuery.filters)
+    : null;
+  return queryOptions({
+    queryKey: [
+      "dashboard",
+      "performance",
+      siteId,
+      timeWindow.from,
+      timeWindow.to,
+      timeWindow.interval,
+      timeWindow.timeZone,
+      filtersKey,
+      comparisonQuery?.mode ?? null,
+      comparisonQuery?.window.from ?? null,
+      comparisonQuery?.window.to ?? null,
+      comparisonQuery?.window.interval ?? null,
+      comparisonQuery?.window.timeZone ?? null,
+      comparisonFiltersKey,
+    ],
+    queryFn: async ({ signal }) => {
+      const currentPromise = fetchPerformance(siteId, timeWindow, filters, {
+        signal,
+        ...(transport ? { transport } : {}),
+      });
+      const comparisonPromise = comparisonQuery
+        ? fetchPerformance(
+            siteId,
+            comparisonQuery.window,
+            comparisonQuery.filters,
+            { signal, ...(transport ? { transport } : {}) },
+          )
+        : Promise.resolve(null);
+      const [performanceData, comparisonData] = await Promise.all([
+        currentPromise,
+        comparisonPromise,
+      ]);
+
+      return {
+        performanceData,
+        comparisonData,
+        dataWindow: {
+          from: timeWindow.from,
+          to: timeWindow.to,
+          interval: timeWindow.interval,
+          timeZone: timeWindow.timeZone,
+        },
+        comparisonDataWindow: comparisonQuery
+          ? {
+              from: comparisonQuery.window.from,
+              to: comparisonQuery.window.to,
+              interval: comparisonQuery.window.interval,
+              timeZone: comparisonQuery.window.timeZone,
+            }
+          : null,
+      };
+    },
+    placeholderData: keepPreviousData,
+    enabled: queryReady,
+  });
 }

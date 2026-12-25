@@ -5,10 +5,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import {
-  managementQueryOptions,
-  type SiteSettingsInitialData,
-} from "@/lib/dashboard/management-data";
-import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
+  siteConfigQueryOptions,
+  siteSnippetQueryOptions,
+} from "@/lib/dashboard/management-query-options";
 import type { SiteData } from "@/lib/dashboard-api/client/edge";
 import { navigateWithTransition } from "@/lib/page-transition";
 import { normalizeWebDomain } from "@/lib/project-type";
@@ -54,47 +53,6 @@ import { TrackerPlugins } from "./tracker-plugins";
 
 const BASIC_FORM_ID = "site-settings-basic";
 
-export function siteConfigQueryOptions(
-  userId: string,
-  siteId: string,
-  deferred?: SiteSettingsClientPageProps["deferredConfig"],
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    ["dashboard", "site-config", siteId, userId],
-    (signal) =>
-      requestAdminService<SiteSettingsConfig>("site-config", {
-        params: { siteId },
-        signal,
-      }),
-    (snapshot: Pick<SiteSettingsInitialData, "config" | "fetchedAt">) =>
-      snapshot.config,
-    deferred,
-    retainInFlight,
-  );
-}
-export function siteSnippetQueryOptions(
-  userId: string,
-  siteId: string,
-  deferred?: SiteSettingsClientPageProps["deferredSnippet"],
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    ["dashboard", "site-script-snippet", siteId, userId],
-    async (signal) =>
-      (
-        await requestAdminService<{
-          siteId: string;
-          src: string;
-          snippet: string;
-        }>("script-snippet", { params: { siteId }, signal })
-      ).snippet,
-    (snapshot: Pick<SiteSettingsInitialData, "scriptSnippet" | "fetchedAt">) =>
-      snapshot.scriptSnippet,
-    deferred,
-    retainInFlight,
-  );
-}
 function resolveCollectorEndpoint(
   snippet: string | undefined,
   origin: string,

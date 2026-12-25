@@ -64,6 +64,7 @@ vi.mock("@/lib/realtime/client", () => ({
   beginObservedOverviewViews: mocks.beginObservedOverviewViews,
 }));
 
+import { overviewSummaryQueryOptions } from "@/lib/dashboard/client/data/overview-query";
 import { EMPTY_DASHBOARD_FILTER_DOCUMENT } from "@/lib/dashboard/filter-state";
 import {
   resolveTimeWindow,
@@ -72,7 +73,6 @@ import {
 
 import {
   isOverviewObservationEligible,
-  overviewSummaryQueryOptions,
   resolveObservedOverviewEnd,
   useOverviewComparisonQuery,
   useOverviewRealtimeViews,

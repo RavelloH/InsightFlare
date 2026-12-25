@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { DetailModal } from "@insightflare/product-ui/detail-drawer";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
 import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
@@ -21,36 +21,24 @@ import { parseOverviewCardFilters } from "@/components/dashboard/site-pages/over
 import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview/pages-section";
 import { type OverviewPagesSectionCardData } from "@/components/dashboard/site-pages/overview/types";
 import {
-  EVENT_INITIAL_TREND_LIMIT,
+  eventsAnalyticsQueryOptions,
   fetchEventComparisonTab,
 } from "@/lib/dashboard/client/data/events";
-import {
-  fetchEventsSummary,
-  fetchEventsTrend,
-} from "@/lib/dashboard/client/data/index";
-import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import {
   pushUrlWithoutNavigation,
   replaceUrlWithoutNavigation,
   useLiveSearchParams,
 } from "@/lib/dashboard/client/history";
 import { type DeferredPrivateReads } from "@/lib/dashboard/client/request";
-import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
-import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type {
   EventsSummaryData,
   EventsTrendData,
 } from "@/lib/dashboard-api/client/edge";
-import type { FilterDocument } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import {
-  capturePerceptionGuard,
-  observeLoadedDimension,
-} from "@/lib/perception-search/runtime";
 interface EventsClientPageProps {
   locale: Locale;
   messages: AppMessages;
@@ -174,100 +162,6 @@ function comparisonLabelForEvents(
     : messages.dashboardHeader.compareButton;
 }
 const EMPTY_EVENT_COMPARISON_CARDS = buildEventCardDataOverride([]);
-export function eventsAnalyticsQueryOptions(input: {
-  siteId: string;
-  window: TimeWindow;
-  filters: FilterDocument;
-  comparisonQuery: DashboardComparisonQuery | null;
-  transport?: PrivateReadTransport;
-  enabled?: boolean;
-}) {
-  const {
-    siteId,
-    window: timeWindow,
-    filters,
-    comparisonQuery,
-    transport,
-    enabled: queryReady = true,
-  } = input;
-  const filtersKey = filterQueryKey(filters);
-  const comparisonFiltersKey = comparisonQuery
-    ? filterQueryKey(comparisonQuery.filters)
-    : "none";
-  const baseKey = [
-    siteId,
-    timeWindow.from,
-    timeWindow.to,
-    timeWindow.interval,
-    timeWindow.timeZone,
-    filtersKey,
-    comparisonQuery?.mode ?? "none",
-    comparisonQuery?.window.from ?? "none",
-    comparisonQuery?.window.to ?? "none",
-    comparisonQuery?.window.interval ?? "none",
-    comparisonQuery?.window.timeZone ?? "none",
-    comparisonFiltersKey,
-  ];
-  const summary = queryOptions({
-    queryKey: ["dashboard", "events-summary", ...baseKey],
-    queryFn: async ({ signal }) => {
-      const observationGuard = capturePerceptionGuard(siteId);
-      const options = { signal, ...(transport ? { transport } : {}) };
-      const [summary, comparisonSummary] = await Promise.all([
-        fetchEventsSummary(siteId, timeWindow, filters, options).then(
-          (summary) => {
-            if (!signal.aborted)
-              observeLoadedDimension(
-                siteId,
-                "event.name",
-                // `event.name` filters address ordinary names only.
-                summary.cards.event.name
-                  .filter((row) => !row.kind || row.kind === "custom")
-                  .map((row) => row.label),
-                observationGuard,
-              );
-            return summary;
-          },
-        ),
-        comparisonQuery
-          ? fetchEventsSummary(
-              siteId,
-              comparisonQuery.window,
-              comparisonQuery.filters,
-              options,
-            )
-          : Promise.resolve(undefined),
-      ]);
-      return { summary, comparisonSummary };
-    },
-    enabled: queryReady,
-  });
-  const trend = queryOptions({
-    queryKey: ["dashboard", "events-trend", ...baseKey],
-    queryFn: async ({ signal }) => {
-      const options = {
-        limit: EVENT_INITIAL_TREND_LIMIT,
-        signal,
-        ...(transport ? { transport } : {}),
-      };
-      const [trend, comparisonTrend] = await Promise.all([
-        fetchEventsTrend(siteId, timeWindow, filters, options),
-        comparisonQuery
-          ? fetchEventsTrend(
-              siteId,
-              comparisonQuery.window,
-              comparisonQuery.filters,
-              options,
-            )
-          : Promise.resolve(undefined),
-      ]);
-      return { trend, comparisonTrend };
-    },
-    enabled: queryReady,
-  });
-
-  return { summary, trend };
-}
 export function EventsClientPage({
   locale,
   messages,

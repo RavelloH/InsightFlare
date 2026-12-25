@@ -1,9 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { eventsAnalyticsQueryOptions } from "@/components/dashboard/site-pages/events/events-client-page";
 import { EventsClientPage } from "@/components/dashboard/site-pages/events/events-client-page";
-import { eventRecordsQueryOptions } from "@/components/dashboard/site-pages/events/records-section";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
+import {
+  eventRecordsQueryOptions,
+  eventsAnalyticsQueryOptions,
+} from "@/lib/dashboard/client/data/events";
 import { buildSitePath } from "@/lib/dashboard/paths";
 import { analyticsNavigationInput } from "@/lib/dashboard/query-preferences";
 import { loadSiteAnalyticsStream } from "@/lib/dashboard/route-data";

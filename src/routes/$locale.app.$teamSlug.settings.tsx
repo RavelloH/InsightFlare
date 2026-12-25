@@ -1,8 +1,8 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 
-import { teamManagementQueryOptions } from "@/components/dashboard/admin/team-management/use-team-management";
 import { TeamManagementClient } from "@/components/dashboard/admin/team-management-client";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
+import { teamManagementQueryOptions } from "@/lib/dashboard/management-query-options";
 import { canManageTeam } from "@/lib/dashboard/permissions";
 import { loadTeamManagementInitialData } from "@/lib/dashboard/route-data";
 import { dashboardPageTitle } from "@/lib/page-title";

@@ -1,9 +1,5 @@
 import { memo, useMemo } from "react";
-import {
-  keepPreviousData,
-  queryOptions,
-  useQuery,
-} from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import {
@@ -14,11 +10,8 @@ import { DIRECT_REFERRER_FILTER_VALUE } from "@/components/dashboard/referrers/r
 import { ShareTrendChartCard } from "@/components/dashboard/sharing/share-trend-card";
 import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
 import type { TrafficChannelId } from "@/lib/analytics/traffic-channel-rules";
-import { fetchReferrerAndChannelTrend } from "@/lib/dashboard/client/data/referrers";
-import { REFERRER_TREND_LIMIT } from "@/lib/dashboard/client/data/referrers";
+import { referrerTrendQueryOptions } from "@/lib/dashboard/client/data/referrers";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
-import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
-import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type {
   BrowserTrendData,
@@ -51,10 +44,6 @@ function emptyReferrerTrendData(interval: TimeWindow["interval"]) {
     channel: emptyTrendData(interval),
   };
 }
-function fallbackUnlessAborted<T>(error: unknown, fallback: () => T): T {
-  if (error instanceof Error && error.name === "AbortError") throw error;
-  return fallback();
-}
 function asBrowserTrendData(
   interval: BrowserTrendData["interval"],
   dimension: Pick<BrowserTrendData, "series" | "data">,
@@ -64,94 +53,6 @@ function asBrowserTrendData(
     interval,
     ...dimension,
   };
-}
-export function referrerTrendQueryOptions(input: {
-  siteId: string;
-  window: TimeWindow;
-  filters: FilterDocument;
-  comparisonQuery: DashboardComparisonQuery | null;
-  transport?: PrivateReadTransport;
-  enabled?: boolean;
-}) {
-  const {
-    siteId,
-    window,
-    filters,
-    comparisonQuery,
-    transport,
-    enabled: queryReady = true,
-  } = input;
-  const filtersKey = filterQueryKey(filters);
-  const comparisonFiltersKey = comparisonQuery
-    ? filterQueryKey(comparisonQuery.filters)
-    : "none";
-  const currentDataWindow = {
-    from: window.from,
-    to: window.to,
-    interval: window.interval,
-    timeZone: window.timeZone,
-  };
-  const comparisonDataWindow = comparisonQuery
-    ? {
-        from: comparisonQuery.window.from,
-        to: comparisonQuery.window.to,
-        interval: comparisonQuery.window.interval,
-        timeZone: comparisonQuery.window.timeZone,
-      }
-    : null;
-  return queryOptions({
-    queryKey: [
-      "dashboard",
-      "referrer-channel-trend",
-      siteId,
-      window.from,
-      window.to,
-      window.interval,
-      window.timeZone,
-      filtersKey,
-      comparisonQuery?.mode ?? "none",
-      comparisonQuery?.window.from ?? "none",
-      comparisonQuery?.window.to ?? "none",
-      comparisonQuery?.window.interval ?? "none",
-      comparisonQuery?.window.timeZone ?? "none",
-      comparisonFiltersKey,
-      REFERRER_TREND_LIMIT,
-    ],
-    queryFn: async ({ signal }) => {
-      const fetchTrendData = (
-        requestedWindow: TimeWindow,
-        requestedFilters: FilterDocument,
-      ) =>
-        fetchReferrerAndChannelTrend(
-          siteId,
-          requestedWindow,
-          requestedFilters,
-          {
-            limit: REFERRER_TREND_LIMIT,
-            signal,
-            ...(transport ? { transport } : {}),
-          },
-        ).catch((error) =>
-          fallbackUnlessAborted(error, () =>
-            emptyReferrerTrendData(requestedWindow.interval),
-          ),
-        );
-      const [trendData, comparisonTrendData] = await Promise.all([
-        fetchTrendData(window, filters),
-        comparisonQuery
-          ? fetchTrendData(comparisonQuery.window, comparisonQuery.filters)
-          : Promise.resolve(null),
-      ]);
-      return {
-        trendData,
-        comparisonTrendData,
-        dataWindow: currentDataWindow,
-        comparisonDataWindow,
-      };
-    },
-    enabled: queryReady,
-    placeholderData: keepPreviousData,
-  });
 }
 function ReferrerTrendPanel({
   locale,

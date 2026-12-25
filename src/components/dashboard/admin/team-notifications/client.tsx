@@ -52,21 +52,15 @@ import {
   ResourceEmptyPreview,
   ResourceEmptyState,
 } from "@/components/dashboard/common/resource-empty-state";
-import {
-  managementQueryOptions,
-  type TeamNotificationsInitialData,
-} from "@/lib/dashboard/management-data";
+import { teamNotificationsQueryOptions } from "@/lib/dashboard/management-query-options";
 import { onboardingPreview } from "@/lib/dashboard/onboarding-preview";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import {
-  type MemberData,
   type NotificationRuleData,
   type NotificationRuleEvaluationData,
   type NotificationRuleRunData,
-  type SiteData,
 } from "@/lib/dashboard-api/client/edge";
 import { formatI18nTemplate } from "@/lib/i18n/template";
-import type { PublicNotificationEmailConfig } from "@/lib/notifications/email-config";
 import Link from "@/lib/router";
 
 import {
@@ -89,56 +83,6 @@ import {
   type TeamNotificationsClientProps,
 } from "./model";
 import { RuleFormFields } from "./rule-form";
-export function teamNotificationsQueryOptions(
-  userId: string,
-  teamId: string,
-  deferred?: Promise<TeamNotificationsInitialData | null> | null,
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    ["dashboard", "team-notification-rules", teamId, userId],
-    async (signal) => {
-      const [rules, sites, members, emailConfig] = await Promise.all([
-        requestAdminService<NotificationRuleData[]>("notification-rules", {
-          params: { teamId },
-          signal,
-        }),
-        requestAdminService<SiteData[]>("sites", {
-          params: { teamId },
-          signal,
-        }),
-        requestAdminService<MemberData[]>("members", {
-          params: { teamId },
-          signal,
-        }),
-        requestAdminService<PublicNotificationEmailConfig>(
-          "notification-email",
-          { signal },
-        ).catch(() => null),
-      ]);
-      return {
-        rules,
-        sites,
-        members,
-        emailConfigured: Boolean(
-          emailConfig?.enabled &&
-          emailConfig.provider === "resend" &&
-          emailConfig.fromEmail &&
-          emailConfig.resend.configured,
-        ),
-      };
-    },
-    (snapshot: TeamNotificationsInitialData) => ({
-      rules: snapshot.rules as NotificationRuleData[],
-      sites: snapshot.sites,
-      members: snapshot.members,
-      emailConfigured: snapshot.emailConfigured,
-    }),
-    deferred,
-    retainInFlight,
-  );
-}
-
 export function TeamNotificationsClient(props: TeamNotificationsClientProps) {
   const copy = props.messages.teamManagement.notifications;
   if (onboardingPreview("resources"))
