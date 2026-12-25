@@ -10,6 +10,10 @@ import { ONE_HOUR_MS } from "@/lib/edge/utils";
 
 import type { ScheduledTaskLogger, ScheduledTaskOutcome } from "./runner";
 const ROLLUP_MAX_HOURS_PER_SITE = 24 * 7;
+// Active visits ('open' and 'hidden_pending') remain mutable until finalized and
+// must hold back safeEndHour. Previously sealed visit_hourly_rollups rows are not
+// retroactively backfilled unless visit_hourly_aggregation_state is reset for
+// affected hours.
 const ACTIVE_VISIT_STATUS_SQL = "('open', 'hidden_pending')";
 interface HourlyAggregationOptions {
   logger?: ScheduledTaskLogger;

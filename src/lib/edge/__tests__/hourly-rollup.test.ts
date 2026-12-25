@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -129,9 +131,18 @@ function createEnv() {
 
     CREATE INDEX idx_visits_site_pk_started_at
       ON visits(site_pk, started_at);
+    CREATE INDEX idx_visits_open_last_activity
+      ON visits(last_activity_at)
+      WHERE status = 'open';
     CREATE INDEX idx_visits_open_site_pk_started_at
       ON visits(site_pk, started_at)
       WHERE status = 'open';
+    CREATE INDEX idx_visits_active_last_activity
+      ON visits(last_activity_at)
+      WHERE status IN ('open', 'hidden_pending');
+    CREATE INDEX idx_visits_active_site_pk_started_at
+      ON visits(site_pk, started_at, status)
+      WHERE status IN ('open', 'hidden_pending');
     CREATE INDEX idx_visit_hourly_rollups_site_pk_hour
       ON visit_hourly_rollups(site_pk, hour_bucket);
     CREATE INDEX idx_visit_hourly_aggregation_state_site_pk
@@ -1089,5 +1100,136 @@ describe("hourly visit rollups", () => {
       { hourBucket: firstHour + 2, durationMsSum: 2_000, durationMsCount: 1 },
     ]);
     d1.close();
+  });
+
+  it("uses active-visit partial indexes for stale finalization and first-active lookup on representative data", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      const schemaSql = readFileSync(
+        resolve(process.cwd(), "docs/schema.sql"),
+        "utf8",
+      );
+      db.exec(schemaSql);
+
+      // Seed representative data: 5 sites, 2,500 closed visits, 20 open, 15 hidden_pending.
+      db.exec("BEGIN");
+      for (let sitePk = 1; sitePk <= 5; sitePk += 1) {
+        db.prepare(
+          "INSERT INTO site_identities (site_pk, site_id) VALUES (?, ?)",
+        ).run(sitePk, `site-${sitePk}`);
+      }
+      const insert = db.prepare(`
+        INSERT INTO visits (
+          visit_id, site_id, site_pk, visitor_id, session_id, pathname, hostname,
+          status, started_at, last_activity_at, duration_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const base = Date.UTC(2026, 4, 1, 0);
+      for (let i = 0; i < 2_500; i += 1) {
+        const sitePk = (i % 5) + 1;
+        const startedAt = base + i * 60_000;
+        insert.run(
+          `closed-${i}`,
+          `site-${sitePk}`,
+          sitePk,
+          `v-${i % 250}`,
+          `s-${i % 500}`,
+          "/",
+          "example.com",
+          "complete",
+          startedAt,
+          startedAt + 10_000,
+          10_000,
+        );
+      }
+      for (let i = 0; i < 20; i += 1) {
+        const sitePk = (i % 5) + 1;
+        const startedAt = base + 2_500 * 60_000 + i * 60_000;
+        insert.run(
+          `open-${i}`,
+          `site-${sitePk}`,
+          sitePk,
+          `vo-${i}`,
+          `so-${i}`,
+          "/",
+          "example.com",
+          "open",
+          startedAt,
+          startedAt + 5_000,
+          null,
+        );
+      }
+      for (let i = 0; i < 15; i += 1) {
+        const sitePk = (i % 5) + 1;
+        const startedAt = base + 2_500 * 60_000 + (20 + i) * 60_000;
+        insert.run(
+          `hp-${i}`,
+          `site-${sitePk}`,
+          sitePk,
+          `vh-${i}`,
+          `sh-${i}`,
+          "/",
+          "example.com",
+          "hidden_pending",
+          startedAt,
+          startedAt + 5_000,
+          null,
+        );
+      }
+      db.exec("COMMIT");
+
+      const staleUpdateSql = `
+        UPDATE visits
+        SET status = 'timeout',
+            last_activity_at = ?,
+            ended_at = ?,
+            finalized_at = ?,
+            duration_ms = NULL,
+            duration_source = 'timeout'
+        WHERE status IN ('open', 'hidden_pending')
+          AND last_activity_at < ?
+      `;
+      const firstActiveSql = `
+        SELECT CAST(started_at / ? AS INTEGER) AS hourBucket
+        FROM visits
+        WHERE site_pk = ?
+          AND status IN ('open', 'hidden_pending')
+          AND started_at < ?
+        ORDER BY started_at ASC
+        LIMIT 1
+      `;
+
+      const assertPlans = () => {
+        const stalePlan = (
+          db.prepare(`EXPLAIN QUERY PLAN ${staleUpdateSql}`).all() as {
+            detail: string;
+          }[]
+        )
+          .map((row) => row.detail)
+          .join("\n");
+        expect(stalePlan).toContain(
+          "SEARCH visits USING INDEX idx_visits_active_last_activity",
+        );
+        expect(stalePlan).not.toContain("SCAN visits");
+
+        const firstActivePlan = (
+          db.prepare(`EXPLAIN QUERY PLAN ${firstActiveSql}`).all() as {
+            detail: string;
+          }[]
+        )
+          .map((row) => row.detail)
+          .join("\n");
+        expect(firstActivePlan).toContain(
+          "SEARCH visits USING COVERING INDEX idx_visits_active_site_pk_started_at",
+        );
+      };
+
+      // Verify plans both before and after ANALYZE (fresh D1 vs analyzed D1).
+      assertPlans();
+      db.exec("ANALYZE");
+      assertPlans();
+    } finally {
+      db.close();
+    }
   });
 });
