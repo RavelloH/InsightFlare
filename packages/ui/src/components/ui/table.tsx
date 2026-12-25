@@ -3,13 +3,24 @@ import type * as React from "react";
 import { cn } from "../../lib/utils";
 import { OverlayScrollbar } from "./overlay-scrollbar";
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+function Table({
+  className,
+  containerProps,
+  ...props
+}: React.ComponentProps<"table"> & {
+  /** To also scroll vertically within a limited height. */
+  containerProps?: {
+    axis?: "horizontal" | "both";
+    viewportClassName?: string;
+  };
+}) {
   return (
     <OverlayScrollbar
       data-slot="table-container"
       className="relative w-full"
       maskClassName="from-card via-card/80 to-transparent"
       showEdgeMasks
+      {...containerProps}
     >
       <table
         data-slot="table"

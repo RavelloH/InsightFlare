@@ -91,6 +91,7 @@ export function RevenueIssues({
       </h2>
       <AnalyticsDataTable<RevenueIssue>
         minTableWidth="40rem"
+        maxHeightClassName="max-h-96"
         tableClassName="min-w-[40rem]"
         header={
           <TableRow>
