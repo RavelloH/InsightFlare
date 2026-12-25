@@ -3,8 +3,14 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 import type { FunnelConfigV2 } from "@/lib/edge/analytics/contract";
-import { buildFunnelSqlPlan } from "@/lib/edge/analytics/providers/d1/internal/funnel-planner";
-import { buildFunnelTrailPlan } from "@/lib/edge/analytics/providers/d1/internal/funnel-trails";
+import {
+  buildFunnelMembershipSqlPlan,
+  buildFunnelSqlPlan,
+} from "@/lib/edge/analytics/providers/d1/internal/funnel-planner";
+import {
+  buildFunnelTrailMembership,
+  buildFunnelTrailPlan,
+} from "@/lib/edge/analytics/providers/d1/internal/funnel-trails";
 import type { ScopedDatasetSql } from "@/lib/edge/analytics/providers/d1/internal/scoped-dataset";
 
 type Value = string | number | null;
@@ -77,6 +83,33 @@ function stepCounts(config: FunnelConfigV2, source: ScopedDatasetSql) {
   );
 }
 
+/** Who reached a step or left before it, by the plan that `build` makes. */
+function members(
+  build: typeof buildFunnelTrailMembership,
+  source: ScopedDatasetSql,
+  ...[config, step, outcome]: [
+    FunnelConfigV2,
+    number,
+    ("converted" | "dropoff")?,
+  ]
+) {
+  const plan = build(config, source, step, outcome)!;
+  return withDatabase((database) =>
+    database
+      .prepare(
+        `WITH ${source.ctes}, ${plan.ctes}
+SELECT site_pk, ${plan.identity} AS id FROM ${plan.relation} ORDER BY 1, 2`,
+      )
+      .all(...plan.bindings.map((b) => b.value)),
+  );
+}
+const stepMembers: typeof buildFunnelTrailMembership = (
+  config,
+  source,
+  step,
+  outcome,
+) => buildFunnelMembershipSqlPlan(config, source, step, { outcome });
+
 const PAGE_A = 'page.path eq "/a"';
 const PAGE_AB = 'page.path startsWith "/a" OR page.path startsWith "/b"';
 const GO = 'event.name eq "go"';
@@ -102,6 +135,7 @@ describe("funnel trails", () => {
     ];
     let converted = 0;
     let shared = 0;
+    let left = 0;
     for (let round = 0; round < 60; round += 1) {
       // Few times, sessions and visitors, so that many rows tie, sessions have
       // several visitors, and some rows lack an identity.
@@ -132,6 +166,14 @@ describe("funnel trails", () => {
       );
       const expected = configs.map((config) => stepCounts(config, source));
       expect(trailCounts(configs, source)).toEqual(expected);
+      const config = pick(configs);
+      const step = random(config.steps.length);
+      for (const outcome of ["converted", "dropoff"] as const) {
+        const listed = [source, config, step, outcome] as const;
+        const rows = members(stepMembers, ...listed);
+        expect(members(buildFunnelTrailMembership, ...listed)).toEqual(rows);
+        if (outcome === "dropoff") left += rows.length;
+      }
       converted += expected.filter(
         (rows) => rows.length > 1 && Number(rows.at(-1)!.visitors) > 0,
       ).length;
@@ -144,6 +186,32 @@ describe("funnel trails", () => {
     }
     expect(converted).toBeGreaterThan(20);
     expect(shared).toBeGreaterThan(20);
+    expect(left).toBeGreaterThan(20);
+  });
+
+  it("lists who reached a step without reading for the steps after it", () => {
+    const source = dataset(
+      [
+        [1, "one", "v1", 100, "visit-1", "/a"],
+        [1, "two", "v2", 100, "visit-2", "/a"],
+      ],
+      [[1, "one", "v1", 200, "event-1", "/b", 1, "go"]],
+    );
+    const config = funnel([PAGE_A, GO, 'event.name eq "never"']);
+    const listed = (step: number, outcome?: "converted" | "dropoff") =>
+      members(buildFunnelTrailMembership, source, config, step, outcome).map(
+        (row) => row.id,
+      );
+    expect(listed(0)).toEqual(["one", "two"]);
+    expect(listed(0, "dropoff")).toEqual([]);
+    expect(listed(1)).toEqual(["one"]);
+    expect(listed(1, "dropoff")).toEqual(["two"]);
+    expect(listed(2, "dropoff")).toEqual(["one"]);
+    const plan = buildFunnelTrailMembership(config, source, 1)!;
+    expect(plan.bindings.map((b) => b.value)).not.toContain("never");
+    expect(() => buildFunnelTrailMembership(config, source, 3)).toThrow(
+      "funnel_step_not_found",
+    );
   });
 
   it("needs a later row for each step, also when one row matches several", () => {
@@ -256,6 +324,9 @@ describe("funnel trails", () => {
     // D1 reads patterns of up to 50 characters, which is twelve steps.
     expect(buildFunnelTrailPlan([funnel(steps(12))], source)).not.toBeNull();
     expect(buildFunnelTrailPlan([funnel(steps(13))], source)).toBeNull();
+    const long = funnel(steps(13));
+    expect(buildFunnelTrailMembership(long, source, 11)).not.toBeNull();
+    expect(buildFunnelTrailMembership(long, source, 12)).toBeNull();
     const tens = (count: number) =>
       Array.from({ length: count }, (_, index) =>
         funnel(steps(10, String.fromCharCode(97 + index))),
