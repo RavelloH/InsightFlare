@@ -194,7 +194,9 @@ const lastThirtyMinutes = {
 const blogFilter = { type: "dsl", expression: 'page.path startsWith "/blog"' };
 
 /** Matches the range of `last7Days` in the other examples. */
-const revenueExampleMeta = (currencyConversion?: Record<string, unknown>) => ({
+const last7DaysExampleMeta = (
+  currencyConversion?: Record<string, unknown>,
+) => ({
   requestId: "req_01J7EXAMPLE",
   generatedAt: "2026-11-22T08:30:12Z",
   timeRange: {
@@ -759,7 +761,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
           overRefundedOrders: 0,
         },
       },
-      meta: revenueExampleMeta({
+      meta: last7DaysExampleMeta({
         convertedTo: "USD",
         originalCurrencies: ["EUR", "USD"],
         provisionalRates: false,
@@ -807,7 +809,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
           },
         ],
       },
-      meta: revenueExampleMeta({
+      meta: last7DaysExampleMeta({
         convertedTo: "USD",
         originalCurrencies: ["EUR", "USD"],
         provisionalRates: false,
@@ -870,7 +872,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
           },
         ],
       },
-      meta: revenueExampleMeta({
+      meta: last7DaysExampleMeta({
         convertedTo: "USD",
         originalCurrencies: ["EUR", "USD"],
         provisionalRates: false,
@@ -929,7 +931,80 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
           nextCursor: null,
         },
       },
-      meta: revenueExampleMeta({ convertedTo: null }),
+      meta: last7DaysExampleMeta({ convertedTo: null }),
+    },
+  },
+  "site.analytics.sessionPaths": {
+    summary: "List the paths of sessions",
+    description:
+      'Returns the most common sequences of pages and events within a session, from a start to an end. Steps are written as `page:/path` or `event:<event key>`, such as `event:custom:signup`, in the request and in the result. Only what happened in the range counts, and a step that repeats the one before it is not a new step. A filter selects whole sessions by default. `sessions` has the sessions with a path; divided by `startedSessions` it is the rate that gets from the start to the end, or with `missed` the rate that does not. `flows` counts how sessions go from each step to the next one in the direction of the report, over all paths: `next` is null if the path is over, "other" adds up what a step does not name, and "more" stands for steps left out before the end.',
+    fields: {
+      nodes: "What the steps are: pages (default), events or both.",
+      direction:
+        "Which side steps are counted and long paths are kept from: forward (default) from the start, or backward from the end.",
+      start:
+        "Paths start at the first occurrence of this page or event in the session. Without it, at the first step.",
+      end: "Paths end at its first occurrence after the start, and sessions without it have no path. Without it, at the last step.",
+      missed:
+        "Return the sessions that do not get from the start to the end instead, up to their last step. Needs end.",
+      steps: "Steps to show: 3, 5 (default) or 7.",
+      mergeIds:
+        "Count paths that only differ in numbers and UUIDs as one page, /orders/:id. Default true.",
+      directories:
+        "1 or 2 to count all pages below the same directories of this depth as one, such as /blog/*. Default 0 for none.",
+      exclude:
+        "Pages and events that are no steps. What is before and after them follows each other.",
+      through:
+        "Only sessions at all of these places, at most one for each step. Steps count from 1 in the direction of the report; a null node stands for a path that is over before the step.",
+      limit:
+        "Paths to list, 1–200. The rest is added up in `other`; flows and counts include it.",
+    },
+    requestExample: {
+      timeRange: last7Days,
+      start: "page:/pricing",
+      steps: 3,
+      limit: 10,
+    },
+    responseExample: {
+      data: {
+        totalSessions: 5230,
+        startedSessions: 1000,
+        sessions: 1000,
+        averageSteps: 2.1,
+        singleStepSessions: 320,
+        twoStepSessions: 410,
+        paths: [
+          { steps: ["page:/pricing"], more: false, sessions: 320 },
+          {
+            steps: ["page:/pricing", "page:/signup"],
+            more: false,
+            sessions: 410,
+          },
+          {
+            steps: ["page:/pricing", "page:/docs", "page:/signup"],
+            more: false,
+            sessions: 150,
+          },
+        ],
+        other: { paths: 14, sessions: 120 },
+        flows: [
+          {
+            step: 1,
+            node: "page:/pricing",
+            next: "page:/signup",
+            sessions: 410,
+          },
+          { step: 1, node: "page:/pricing", next: null, sessions: 320 },
+          { step: 1, node: "page:/pricing", next: "page:/docs", sessions: 270 },
+          { step: 2, node: "page:/signup", next: null, sessions: 410 },
+          { step: 2, node: "page:/docs", next: "page:/signup", sessions: 150 },
+          { step: 2, node: "page:/docs", next: "other", sessions: 120 },
+        ],
+      },
+      meta: {
+        ...last7DaysExampleMeta(),
+        filterScope: { requested: "auto", resolved: "session" },
+      },
     },
   },
   "site.analytics.attributionReport": {
@@ -1034,7 +1109,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
           },
         ],
       },
-      meta: revenueExampleMeta({
+      meta: last7DaysExampleMeta({
         convertedTo: "USD",
         originalCurrencies: ["EUR", "USD"],
         provisionalRates: false,
@@ -1105,7 +1180,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
           },
         ],
       },
-      meta: revenueExampleMeta(),
+      meta: last7DaysExampleMeta(),
     },
   },
   "site.analytics.eventsTimeseries": {

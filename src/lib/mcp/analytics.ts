@@ -68,6 +68,10 @@ import {
   projectRevenueTimeseries,
   type RevenueResult,
 } from "@/lib/revenue/results";
+import {
+  projectSessionPaths,
+  sessionPathOptions,
+} from "@/lib/session-paths/results";
 
 import { checkedAttributionQuery, goalTarget } from "./attribution";
 import { MCP_BATCH_POLICY, mcpBatchWeight } from "./batch-policy";
@@ -1001,6 +1005,21 @@ export function toolsFor(
             },
             execution,
           );
+        case "session-paths": {
+          const { includeFlows, limit, ...request } =
+            options.session_paths.parse(params);
+          const result = await runtime.execute(
+            op,
+            { ...baseQuery, ...sessionPathOptions(request), limit },
+            execution,
+          );
+          if (!result.ok) return result;
+          const { flows, ...data } = projectSessionPaths(result.data, request);
+          return {
+            ...result,
+            data: includeFlows ? { ...data, flows } : data,
+          };
+        }
         case "funnel-analysis":
           return runtime.execute(
             op,

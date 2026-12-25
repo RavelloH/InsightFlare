@@ -133,6 +133,14 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
     ],
     queries: ["attribution.report", "attribution.paths"],
   },
+  path_analysis: {
+    tools: ["query"],
+    steps: [
+      "Query session_paths. Set start to see where visitors go next, direction=backward with end to see what comes before, and both for the ways between them; missed shows the sessions that do not arrive.",
+      "If most paths differ, merge pages with directories or leave out steps with exclude. Use a funnel for fixed steps in order. Report the share of sessions with its denominator, and the paths within other.",
+    ],
+    queries: ["session_paths", "traffic.pages", "events.types"],
+  },
   event_schema_exploration: {
     tools: ["query"],
     steps: [

@@ -22,6 +22,7 @@ export {
   handlePlannedSiteRevenueSummary,
   handlePlannedSiteRevenueTimeseries,
 } from "./analytics/revenue";
+export { handlePlannedSiteSessionPaths } from "./analytics/session-paths";
 export { handlePlannedSiteBreakdown } from "./analytics/site-breakdown";
 export { handlePlannedSiteCrossBreakdown } from "./analytics/site-cross-breakdown";
 export {

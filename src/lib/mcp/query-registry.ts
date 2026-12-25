@@ -137,6 +137,12 @@ export const registry = {
     subject: "site",
     scope: "analytics:read",
   },
+  session_paths: {
+    operation: "session-paths",
+    subject: "site",
+    scope: "analytics:read",
+    compare: "separate",
+  },
   funnel: {
     operation: "funnel-analysis",
     subject: "site",

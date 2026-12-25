@@ -86,6 +86,7 @@ export function querySignatures() {
           : "")
       );
     }),
+    "Steps of session_paths are page:/path or event:custom:name.",
     "goal takes either goalId or expression, an unsaved condition in filter DSL.",
   ].join("\n"));
 }

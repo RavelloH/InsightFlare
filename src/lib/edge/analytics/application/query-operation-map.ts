@@ -48,6 +48,7 @@ export const API_V1_QUERY_OPERATION_MAP = {
   "site.analytics.revenueOrdersSearch": "revenue-orders",
   "site.analytics.attributionReport": "attribution-report",
   "site.analytics.attributionPaths": "attribution-paths",
+  "site.analytics.sessionPaths": "session-paths",
   "site.analytics.eventsTimeseries": "event-trend",
   "site.analytics.eventsSearch": "event-records",
   "site.analytics.eventDetail": "event-record-detail",

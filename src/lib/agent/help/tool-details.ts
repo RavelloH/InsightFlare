@@ -74,7 +74,7 @@ export const toolDetails = {
     parameters: {
       subject:
         "Use a discovered site or team ID. Not all query types support teams.",
-      type: "What the query is about: traffic, events, performance, revenue, goal, attribution, funnel, retention, realtime, explore or filter_values.",
+      type: "What the query is about: traffic, events, performance, revenue, goal, attribution, session_paths, funnel, retention, realtime, explore or filter_values.",
       view: "How to look at it, for a type with views. The default is the first view in get_help(topic=query,item=<type>).",
       mode: "execute returns results; validate/explain do not execute analytics.",
       timeRange:
@@ -85,7 +85,7 @@ export const toolDetails = {
       params:
         "Inputs of the type and view, listed in the tool description; item=<type>.<view> with detail=schema has the exact schema.",
       compareTo:
-        "Optional {timeRange, filter?} to answer with current, reference and change. Omit its filter to use the same one, null for none. Supported by traffic.summary, traffic.timeseries and traffic.breakdown, which then take other params, and by the revenue views, goal.summary and attribution.report.",
+        "Optional {timeRange, filter?} to answer with current, reference and change. Omit its filter to use the same one, null for none. Supported by traffic.summary, traffic.timeseries and traffic.breakdown, which then take other params, and by the revenue views, goal.summary, attribution.report and session_paths.",
       resultFields:
         "Optional array of up to 16 unique exact top-level data field names from the executed response; [] omits data fields except pagination. Not JSON paths or wildcards. Omit for the full result. Selection happens after authorization and query execution, not in the provider. Pagination and meta are retained; unknown fields fail on execution.",
     },

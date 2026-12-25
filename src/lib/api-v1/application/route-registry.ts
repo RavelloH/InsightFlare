@@ -69,6 +69,7 @@ import {
   ScopedExploreRequestSchema,
   SiteExploreQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/explore";
+import { SiteSessionPathsQueryDtoSchema } from "@/lib/api-v1/contract/dto/session-paths";
 import {
   AnnotationResourcePageSchema,
   AnnotationResourceSchema,
@@ -156,6 +157,7 @@ import {
   AnalyticsRevenueTimeseriesResponseSchema,
   AnalyticsSchemaResponseSchema,
   AnalyticsSessionDetailResponseSchema,
+  AnalyticsSessionPathsResponseSchema,
   AnalyticsSessionsSearchResponseSchema,
   AnalyticsTimeseriesResponseSchema,
   AnalyticsVisitorDetailResponseSchema,
@@ -193,6 +195,7 @@ import type {
   ApiV1AnalyticsRetentionRouteDescriptor,
   ApiV1AnalyticsRevenueRouteDescriptor,
   ApiV1AnalyticsSchemaRouteDescriptor,
+  ApiV1AnalyticsSessionPathsRouteDescriptor,
   ApiV1AnalyticsTeamBreakdownRouteDescriptor,
   ApiV1AnalyticsTeamSitesRouteDescriptor,
   ApiV1AnalyticsTimeseriesRouteDescriptor,
@@ -1036,6 +1039,37 @@ export const apiV1AnalyticsAttributionRouteRegistry = [
     ],
   },
 ] as const satisfies readonly ApiV1AnalyticsAttributionRouteDescriptor<string>[];
+/** The pages and events of sessions, in order. */
+export const apiV1AnalyticsSessionPathsRouteRegistry = [
+  {
+    id: "site.analytics.sessionPaths",
+    lifecycle: "exposed",
+    method: "POST",
+    path: "/api/v1/sites/{siteId}/analytics/session-paths",
+    operationId: "site.analytics.sessionPaths",
+    scopes: ["analytics:read"],
+    conditionalScopes: [
+      {
+        when: "filter.type=saved",
+        scopes: ["analytics:read", "analysis:read"],
+      },
+    ],
+    requestSchema: SiteSessionPathsQueryDtoSchema,
+    responseSchema: AnalyticsSessionPathsResponseSchema,
+    declaredErrors: [
+      "validation_failed",
+      "missing_scope",
+      "resource_not_found",
+      "deadline_exceeded",
+      "data_unavailable",
+      "internal_error",
+      "method_not_allowed",
+      "not_acceptable",
+      "unsupported_media_type",
+      "unsupported_query",
+    ],
+  },
+] as const satisfies readonly ApiV1AnalyticsSessionPathsRouteDescriptor<string>[];
 export const apiV1AnalyticsEventsRouteRegistry = [
   {
     id: "site.analytics.explore",
@@ -2168,6 +2202,7 @@ export const apiV1BatchEligibleRouteIds = [
   "site.analytics.revenueOrdersSearch",
   "site.analytics.attributionReport",
   "site.analytics.attributionPaths",
+  "site.analytics.sessionPaths",
   "site.analytics.eventsSearch",
   "site.analytics.eventDetail",
   "site.analytics.journeyEventDetail",
@@ -2234,6 +2269,7 @@ export const apiV1RouteRegistry = [
   ...apiV1AnalyticsEventsRouteRegistry,
   ...apiV1AnalyticsRevenueRouteRegistry,
   ...apiV1AnalyticsAttributionRouteRegistry,
+  ...apiV1AnalyticsSessionPathsRouteRegistry,
   ...apiV1AnalyticsEventRecordsRouteRegistry,
   ...apiV1AnalyticsEventTypesRouteRegistry,
   ...apiV1AnalyticsJourneyDetailsRouteRegistry,

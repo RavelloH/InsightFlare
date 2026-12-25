@@ -41,6 +41,7 @@ import {
   handlePlannedSiteRevenueTimeseries,
   handlePlannedSiteSessionDetail,
   handlePlannedSiteSessionEvents,
+  handlePlannedSiteSessionPaths,
   handlePlannedSiteSessionsSearch,
   handlePlannedSiteTimeseries,
   handlePlannedSiteVisitorDetail,
@@ -438,6 +439,18 @@ export function registerV1SiteAnalyticsRoutes(
     const siteId = c.req.param("siteId");
     if (!siteId) return deps.resourceNotFound(c);
     return handlePlannedSiteAttributionPaths(
+      c.req.raw,
+      deps.resolvePrincipal(c),
+      siteId,
+      queryExecutor(c, siteId),
+      queryExecution(c),
+      createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
+    );
+  });
+  routes.post("/sites/:siteId/analytics/session-paths", (c) => {
+    const siteId = c.req.param("siteId");
+    if (!siteId) return deps.resourceNotFound(c);
+    return handlePlannedSiteSessionPaths(
       c.req.raw,
       deps.resolvePrincipal(c),
       siteId,

@@ -22,8 +22,8 @@ const SHARED_FIELDS = [
  * list before the first call and it has to fit into one response, so parts
  * that several tools would repeat are described instead of written out: the
  * filter syntax tree, the pattern of a timestamp and the range and filter of a
- * comparison. Calls are validated
- * against the complete schema, which get_help returns.
+ * comparison. The lengths of texts are left out. Calls are validated against
+ * the complete schema, which get_help returns.
  */
 export function advertisedInput(name: Tool) {
   const schema = schemas[name];
@@ -51,6 +51,11 @@ export function advertisedInput(name: Tool) {
               }) {
                 if (jsonSchema.format === "date-time")
                   delete jsonSchema.pattern;
+                // A call beyond these limits is answered with them.
+                if (jsonSchema.type === "string") {
+                  delete jsonSchema.minLength;
+                  delete jsonSchema.maxLength;
+                }
                 if (zodSchema === batchQuery)
                   jsonSchema.properties = {
                     ...(jsonSchema.properties as object),

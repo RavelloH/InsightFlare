@@ -312,6 +312,61 @@ export const queryDetails = {
       "Avoid averaging bucket conversion rates without considering denominators; query goal.summary for overall rate.",
     ],
   },
+  session_paths: {
+    parameters: {
+      nodes:
+        "What the steps are: pages (default), events or both. Events that are recorded without an action, such as #engagement, are no steps.",
+      start:
+        "page:/path or event:<event key>, such as event:custom:signup. Paths start at its first occurrence in the session; without it, at the first step.",
+      end: "Written like start. Paths end at its first occurrence after the start, and sessions without it have no path; without end, they go to the last step.",
+      missed:
+        "true: the sessions that do not get from the start to the end instead, up to their last step. Needs end.",
+      direction:
+        "Which side steps are counted and long paths are kept from: forward (default) from the start, backward from the end. Use backward to see what comes before an end.",
+      steps: "Steps to show, 3, 5 (default) or 7.",
+      mergeIds:
+        "true (default): numbers and UUIDs in paths count as the same page, /orders/:id. false keeps the paths.",
+      directories:
+        "0 (default), or 1 or 2 to count all pages below the same directories as one: with 1, /blog/a and /blog/b/c are /blog/*.",
+      exclude:
+        "Up to 20 pages or events that are no steps; what is around them follows each other. Written like start.",
+      through:
+        "Only sessions at all of these places: [{step,node}], at most one for each step, counted from 1 in the direction. node null: the path is over before this step.",
+      limit: "Paths to list, 1–100, default 20. The rest is in other.",
+      includeFlows:
+        "true: also return the flows from each step to the next one, which can be long.",
+    },
+    resultFields: {
+      "data.totalSessions": "All sessions under the filter.",
+      "data.startedSessions":
+        "Sessions with the start, whatever comes after it; all sessions without a start.",
+      "data.sessions":
+        "Sessions with a path. With start and end, sessions / startedSessions is the rate that gets there, or with missed the rate that does not.",
+      "data.averageSteps / singleStepSessions / twoStepSessions":
+        "Steps per path including those not shown, and paths of one step or of two, which have nothing between start and end.",
+      "data.paths[]":
+        "steps in the order they happened, more (steps are left out: before the last one if the paths end there, otherwise after it) and sessions. Most sessions first.",
+      "data.other": "Number of paths beyond limit and their sessions.",
+      "data.flows[]":
+        'step, node, next and sessions, over all paths. next is the following step in the direction, null if the path is over. "other" adds up what a step does not name, "more" stands for steps left out before the end.',
+    },
+    interpretation: [
+      "Only what happened in the range counts, so a session across its border has a shorter path. A page seen twice in a row is one step.",
+      "The filter selects whole sessions by default. scope=event leaves out the steps that do not match.",
+      "A path shows order, not intent or cause.",
+    ],
+    withCompareTo: {
+      parameters: {},
+      resultFields: {
+        "data.current / data.reference": "The result of each range.",
+        "data.change":
+          "Absolute and relative deltas of the session counts and averageSteps, not of the paths.",
+      },
+      interpretation: [
+        "A path that one side does not list may be in its other rather than absent.",
+      ],
+    },
+  },
   funnel: {
     parameters: {
       funnelId: "Existing visible funnel ID.",

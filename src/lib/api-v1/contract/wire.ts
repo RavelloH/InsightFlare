@@ -1329,6 +1329,58 @@ export const AnalyticsAttributionPathsResponseSchema =
     AnalyticsAttributionPathsDataSchema,
     ApiV1AttributionResponseMetaSchema,
   );
+/** `page:/path` or `event:<event key>`. */
+const SessionPathStepSchema = z.string();
+export const AnalyticsSessionPathsDataSchema = z
+  .object({
+    /** All sessions that the filter selects. */
+    totalSessions: z.number().int().nonnegative(),
+    /** Sessions with the start; all sessions if none is chosen. */
+    startedSessions: z.number().int().nonnegative(),
+    /** Sessions with a path; the other numbers are about these. */
+    sessions: z.number().int().nonnegative(),
+    averageSteps: z.number().nonnegative().nullable(),
+    singleStepSessions: z.number().int().nonnegative(),
+    twoStepSessions: z.number().int().nonnegative(),
+    paths: z.array(
+      z
+        .object({
+          /** In the order in which they happened. */
+          steps: z.array(SessionPathStepSchema),
+          /** The path has more steps than it shows. */
+          more: z.boolean(),
+          sessions: z.number().int().positive(),
+        })
+        .strict(),
+    ),
+    /** The paths beyond the limit, added up. */
+    other: z
+      .object({
+        paths: z.number().int().positive(),
+        sessions: z.number().int().positive(),
+      })
+      .strict()
+      .nullable(),
+    /** From one step to the next one, over all paths. */
+    flows: z.array(
+      z
+        .object({
+          step: z.number().int().positive(),
+          /** A page or event, or "other" for those a step does not name. */
+          node: SessionPathStepSchema,
+          /** Also "more" for steps left out before the last one. Null if the
+           * path is over. */
+          next: SessionPathStepSchema.nullable(),
+          sessions: z.number().int().positive(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export const AnalyticsSessionPathsResponseSchema = apiV1SuccessEnvelopeSchema(
+  AnalyticsSessionPathsDataSchema,
+  ApiV1AnalyticsResponseMetaSchema,
+);
 export const AnalyticsEventsSummaryDataSchema = z
   .object({
     summary: z
