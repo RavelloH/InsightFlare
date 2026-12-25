@@ -1,10 +1,14 @@
-import type { ChartExplainInput } from "@/lib/ai/chart-explanation";
+import type {
+  ChartExplainInput,
+  ChartRowKind,
+} from "@/lib/ai/chart-explanation";
 import { addZonedInterval } from "@/lib/analytics/time-zone";
 
 /** Longer trends are described by their summary only. */
 const MAX_LISTED_VALUES = 130;
 
 type Trend = NonNullable<ChartExplainInput["trend"]>;
+type Row = ChartExplainInput["rows"][number];
 type Fact = Record<string, unknown>;
 
 function round(value: number, digits = 2): number {
@@ -76,9 +80,11 @@ function rowFacts(input: ChartExplainInput): Fact[] {
       ? input.rows.reduce((sum, row) => sum + row.values[index]!.value, 0)
       : null,
   );
-  return input.rows.map((row, position) => ({
-    position: position + 1,
-    name: cleanName(row.label),
+  let position = 0;
+  return input.rows.map((row) => ({
+    // A row without a real name takes no place in the ranking.
+    ...(row.kind ? {} : { position: (position += 1) }),
+    ...rowName(row),
     ...Object.fromEntries(
       row.values.map((cell, index) => {
         const total = totals[index];
@@ -97,21 +103,43 @@ function rowFacts(input: ChartExplainInput): Fact[] {
   }));
 }
 
+const KIND_MEANING: Record<ChartRowKind, string> = {
+  direct:
+    "visits without a recorded source, such as typed addresses, bookmarks and apps; not a source",
+  unknown: "visits for which this could not be determined; not a name",
+  other: "all remaining names together; not one name",
+};
+
+function rowName(row: Row): Fact {
+  return {
+    name: cleanName(row.label),
+    ...(row.kind ? { meaning: KIND_MEANING[row.kind] } : {}),
+  };
+}
+
+/** "1.3 times" is easily told as "1.3 times more", so small gaps are a percentage. */
+function gap(first: number, second: number): Fact {
+  if (first < second * 1.05) return { gap: "nearly equal" };
+  return first < second * 2
+    ? { higherBy: percent(first - second, second) }
+    : { timesAsMany: round(first / second, 1) };
+}
+
 /** The comparisons worth mentioning, so that the model need not search. */
 function rowHighlights(input: ChartExplainInput): Fact[] {
   if (input.rows.length < 2) return [];
   return input.metrics.flatMap((metric, index) => {
     const cells = input.rows
-      .map((row) => ({ name: cleanName(row.label), ...row.values[index]! }))
+      .map((row) => ({ row, ...row.values[index]! }))
       .filter((cell) => cell.text !== "—");
     if (cells.length < 2) return [];
-    const ranked = [...cells].sort((left, right) => right.value - left.value);
-    const [first, second] = ranked as [
-      (typeof cells)[number],
-      (typeof cells)[number],
-    ];
+    // "No source" or "unknown" can be the largest row but is never the best.
+    const ranked = cells
+      .filter((cell) => !cell.row.kind)
+      .sort((left, right) => right.value - left.value);
+    const [first, second] = ranked;
     const show = (cell: (typeof cells)[number]) => ({
-      name: cell.name,
+      ...rowName(cell.row),
       value: cell.text ?? round(cell.value),
     });
     const moved = cells
@@ -130,25 +158,34 @@ function rowHighlights(input: ChartExplainInput): Fact[] {
     const sum = (values: readonly number[]) =>
       values.reduce((result, value) => result + value, 0);
     const total = sum(cells.map((cell) => cell.value));
+    const unnamed = cells.filter((cell) => cell.row.kind && cell.value > 0);
     // Two of four rows, three of more.
-    const top = ranked.slice(0, cells.length > 4 ? 3 : 2);
+    const top = ranked.slice(0, ranked.length > 4 ? 3 : 2);
     return {
       metric: cleanName(metric.label),
-      highest: show(first),
-      ...(second.value > 0
+      ...(first ? { highest: show(first) } : {}),
+      ...(first && second && second.value > 0
         ? {
             highestComparedWithSecond: {
               second: show(second),
-              ...(first.value < second.value * 1.05
-                ? { gap: "nearly equal" }
-                : { multiple: round(first.value / second.value, 1) }),
+              ...gap(first.value, second.value),
             },
           }
         : {}),
-      ...(metric.additive && !input.truncated && cells.length > 3 && total > 0
+      ...(unnamed.length > 0
+        ? {
+            withoutRealName: unnamed.map((cell) => ({
+              ...show(cell),
+              ...(metric.additive && !input.truncated
+                ? { share: percent(cell.value, total) }
+                : {}),
+            })),
+          }
+        : {}),
+      ...(metric.additive && !input.truncated && ranked.length > 3 && total > 0
         ? {
             topRowsTogether: {
-              names: top.map((cell) => cell.name),
+              names: top.map((cell) => cleanName(cell.row.label)),
               share: percent(sum(top.map((cell) => cell.value)), total),
             },
           }
@@ -204,7 +241,11 @@ function trendFacts(
       highest: {
         ...describe(highest),
         ...(at(highest) >= average * 1.5 && average > 0
-          ? { timesTheAverage: round(at(highest) / average, 1) }
+          ? at(highest) < average * 2
+            ? {
+                higherThanAverageBy: percent(at(highest) - average, average),
+              }
+            : { timesTheAverage: round(at(highest) / average, 1) }
           : {}),
       },
       averagePerInterval: round(average, 1),

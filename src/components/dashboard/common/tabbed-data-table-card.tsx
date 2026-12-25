@@ -21,7 +21,8 @@ import {
 } from "@/components/dashboard/ai/chart-explainer";
 import { useDashboardComparisonQuery } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
 import { useDashboardQuery } from "@/components/dashboard/shell/dashboard-query-provider";
-import { tableChartInput } from "@/lib/ai/chart-input";
+import { EXPLAIN_MAX_ROWS } from "@/lib/ai/chart-explanation";
+import { placeholderRowKind, tableChartInput } from "@/lib/ai/chart-input";
 
 export type * from "@insightflare/product-ui/tabbed-table";
 
@@ -57,8 +58,14 @@ function ExplainTableButton<
   return (
     <ExplainChartButton
       disabled={view.loading || view.rows.length === 0}
-      getInput={() =>
-        tableChartInput(
+      getInput={async () => {
+        const rows = view.rows.slice(0, EXPLAIN_MAX_ROWS);
+        // Names of regions and cities may still be on their way.
+        const labels = await Promise.all(
+          rows.map((row) => view.getRowLabel(row, view.tab.value)),
+        );
+        const labelOf = new Map(rows.map((row, index) => [row, labels[index]]));
+        return tableChartInput(
           {
             locale: explainer.locale,
             title: view.tab.label,
@@ -71,12 +78,14 @@ function ExplainTableButton<
             dimension: view.dimensionLabel,
             columns: view.columns,
             rows: view.rows,
-            getRowLabel: view.getRowLabel,
+            getRowLabel: (row) => labelOf.get(row) ?? "",
+            getRowKind: (label) =>
+              placeholderRowKind(label, explainer.messages),
             hasMore: view.hasMore,
             unnamedLabel: explainer.messages.aiCharts.unnamed,
           },
-        )
-      }
+        );
+      }}
     />
   );
 }

@@ -9,9 +9,11 @@ import type {
 } from "@/lib/dashboard-api/client/edge";
 import type { FilterDocument } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
 
 import {
   type ChartExplainInput,
+  type ChartRowKind,
   EXPLAIN_MAX_LABEL,
   EXPLAIN_MAX_METRICS,
   EXPLAIN_MAX_POINTS,
@@ -50,6 +52,42 @@ function nodeText(node: ReactNode): string | null {
     : null;
 }
 
+/**
+ * Recognizes a row that stands for "no source", "unknown" or "the rest" by
+ * the text the cards use for it. Such a row must not be called the best one.
+ */
+export function placeholderRowKind(
+  label: string,
+  messages: AppMessages,
+): ChartRowKind | undefined {
+  const { overview, common, campaigns, aiCharts, attribution, revenue } =
+    messages;
+  const is = (names: readonly string[]) => names.includes(label);
+  if (is([overview.direct, overview.channelLabels.direct])) return "direct";
+  if (
+    is([
+      common.unknown,
+      campaigns.notSet,
+      aiCharts.unnamed,
+      attribution.unattributed,
+      revenue.unattributed,
+      revenue.unclassified,
+      messages.pages.untitled,
+    ]) ||
+    // An unknown region of a known country.
+    label.startsWith(`${common.unknown} (`)
+  )
+    return "unknown";
+  return is([
+    overview.channelLabels.other,
+    messages.browsers.otherLabel,
+    messages.devices.otherLabel,
+    attribution.restValues,
+  ])
+    ? "other"
+    : undefined;
+}
+
 function base(context: ChartInputContext) {
   const { locale, title, window, filters, comparisonWindow } = context;
   return {
@@ -66,6 +104,14 @@ function base(context: ChartInputContext) {
 
 const MISSING = "—";
 
+function named(
+  label: string,
+  getKind?: (label: string) => ChartRowKind | undefined,
+) {
+  const kind = getKind?.(label);
+  return kind ? { label, kind } : { label };
+}
+
 /** Null when the table has nothing to explain. */
 export function tableChartInput<
   TRow extends { key?: string },
@@ -79,6 +125,7 @@ export function tableChartInput<
     columns: readonly TabbedDataTableColumn<TRow, TKey, TTab>[];
     rows: readonly TRow[];
     getRowLabel: (row: TRow, tab: TTab) => string;
+    getRowKind?: (label: string) => ChartRowKind | undefined;
     hasMore: boolean;
     unnamedLabel: string;
   },
@@ -123,7 +170,10 @@ export function tableChartInput<
       additive: column.key === "views",
     })),
     rows: rows.map((row) => ({
-      label: clip(table.getRowLabel(row, tab), table.unnamedLabel),
+      ...named(
+        clip(table.getRowLabel(row, tab), table.unnamedLabel),
+        table.getRowKind,
+      ),
       values: columns.map((column) => {
         const cell = readCell(column, row);
         if (!cell) return { value: 0, text: MISSING };
@@ -190,6 +240,7 @@ export function shareTrendInput(
     /** False when one visitor can count for several names, such as sources. */
     visitorsAddUp: boolean;
     formatSeriesLabel?: (series: BrowserTrendSeries) => string;
+    getRowKind?: (label: string) => ChartRowKind | undefined;
   },
 ): ChartExplainInput | null {
   const series = share.trendData.series.slice(0, EXPLAIN_MAX_SERIES);
@@ -220,7 +271,10 @@ export function shareTrendInput(
             (candidate) => !candidate.isOther && candidate.label === item.label,
           );
       return {
-        label: labels[index]!,
+        ...named(
+          labels[index]!,
+          item.isOther ? () => "other" : share.getRowKind,
+        ),
         values: [
           {
             value: item.visitors,

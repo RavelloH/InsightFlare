@@ -44,6 +44,7 @@ import {
 } from "@/lib/dashboard/filter-state";
 import { numberFormat } from "@/lib/dashboard/format";
 import { normalizePagePath } from "@/lib/dashboard/page-detail";
+import { localizedPlaceLabel } from "@/lib/dashboard/place-label";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import {
   type FilterScope,
@@ -1573,6 +1574,7 @@ export function OverviewPagesSection({
         ),
       getSearchText: (row) => row.label,
       getExportLabel: (row) => row.label,
+      getDisplayLabel: (row) => row.displayLabel ?? row.label,
       getActive: (row, tab) =>
         pageCardFilterValue(tab) === (row.filterValue ?? row.label),
       getInteractive: (row, tab) =>
@@ -1703,6 +1705,7 @@ export function OverviewPagesSection({
       },
       getSearchText: (row) => row.label,
       getExportLabel: (row) => row.label,
+      getDisplayLabel: (row) => row.displayLabel ?? row.label,
       getActive: (row, tab) =>
         sourceCardFilterValue(tab) !== null &&
         sourceCardFilterValue(tab) === row.filterValue,
@@ -1753,6 +1756,7 @@ export function OverviewPagesSection({
         ),
       getSearchText: (row) => row.rawLabel?.trim() || row.label,
       getExportLabel: (row) => row.rawLabel?.trim() || row.label,
+      getDisplayLabel: (row) => row.label,
       getActive: (row, tab) =>
         clientDimensionCardFilterValue(tab) === (row.filterValue ?? row.label),
       getInteractive: () => true,
@@ -1839,6 +1843,15 @@ export function OverviewPagesSection({
       },
       getSearchText: (row) => row.rawLabel?.trim() || row.label,
       getExportLabel: (row) => row.rawLabel?.trim() || row.label,
+      getDisplayLabel: (row, tab) => {
+        const place =
+          tab === "region"
+            ? row.regionBreadcrumb
+            : tab === "city"
+              ? row.cityBreadcrumb
+              : undefined;
+        return place ? localizedPlaceLabel(locale, place) : row.label;
+      },
       getActive: (row, tab) => {
         const filterValue = geoDimensionCardFilterValue(tab);
         const activeGeoHighlightValue = isGeoLocationTab(tab)

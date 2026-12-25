@@ -450,6 +450,7 @@ function ScreenValueListCard({
       ),
       getSearchText: (item: ScreenListItem) => item.label,
       getExportLabel: (item: ScreenListItem) => item.label,
+      getDisplayLabel: (item: ScreenListItem) => item.displayLabel,
       getClassName: () => "hover:brightness-95",
     }),
     [],

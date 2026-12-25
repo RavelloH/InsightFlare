@@ -158,7 +158,7 @@ export interface TabbedDataTableActionView<
   dimensionLabel: string;
   columns: readonly TabbedDataTableColumn<TRow, TKey, TTab>[];
   rows: readonly TRow[];
-  getRowLabel: (row: TRow, tab: TTab) => string;
+  getRowLabel: (row: TRow, tab: TTab) => string | Promise<string>;
   hasMore: boolean;
   loading: boolean;
 }
