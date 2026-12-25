@@ -96,6 +96,9 @@ wellKnownRoutes.on(
 );
 
 wellKnownRoutes.get("/.well-known/openapi.json", async (c) => {
+  if (c.req.raw.method === "HEAD") {
+    return new Response(null, { status: 200, headers: JSON_HEADERS });
+  }
   const { spec } = await loadOpenApiState();
   const baseUrl = getBaseUrl(c.req.raw);
   const dynamicSpec = {
