@@ -87,6 +87,25 @@ const siteSettingsDataSchemas = {
     )
     .refine((value) => Object.keys(value).length > 0),
 } as const;
+const querySystemStatus = z.enum([
+  "running",
+  "success",
+  "partial",
+  "failed",
+  "skipped",
+]);
+const querySystemLimit = z.number().int().min(1).max(100);
+const querySystemCursor = z.string().max(12288);
+const querySystemDetailSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("tasks") }),
+  z.strictObject({
+    type: z.literal("task_runs"),
+    taskKey: id.optional(),
+    status: querySystemStatus.optional(),
+    limit: querySystemLimit.default(20),
+    cursor: querySystemCursor.optional(),
+  }),
+]);
 const event = {
   subject,
   type: z.enum(["event", "visitor", "session"]),
@@ -268,17 +287,11 @@ export const extra = {
       .strictObject({
         type: z.enum(["tasks", "task_runs"]),
         taskKey: id.optional(),
-        status: z
-          .enum(["running", "success", "partial", "failed", "skipped"])
-          .optional(),
-        limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(100)
+        status: querySystemStatus.optional(),
+        limit: querySystemLimit
           .optional()
           .describe("task_runs only. Defaults to 20."),
-        cursor: z.string().max(12288).optional(),
+        cursor: querySystemCursor.optional(),
       })
       .superRefine((value, ctx) => {
         if (value.type === "tasks") {
@@ -330,6 +343,9 @@ export function siteSettingsWriteSchemas() {
     privacy: z.toJSONSchema(siteSettingsDataSchemas.privacy, { io: "input" }),
     blocking: z.toJSONSchema(siteSettingsDataSchemas.blocking, { io: "input" }),
   };
+}
+export function querySystemHelpSchema() {
+  return z.toJSONSchema(querySystemDetailSchema, { io: "input" });
 }
 export function requiredScopes(scope: string) {
   return [

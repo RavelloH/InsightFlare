@@ -1444,4 +1444,19 @@ it("enforces variant rules and issue paths on flattened update_site_settings and
     type: "task_runs",
     limit: 20,
   });
+  expect(
+    extra.query_system.schema.parse({
+      type: "task_runs",
+      taskKey: "visit_hourly_rollup",
+      status: "failed",
+      limit: 10,
+      cursor: "opaque",
+    }),
+  ).toEqual({
+    type: "task_runs",
+    taskKey: "visit_hourly_rollup",
+    status: "failed",
+    limit: 10,
+    cursor: "opaque",
+  });
 });

@@ -36,6 +36,7 @@ import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filte
 import { normalizeExploreEventTarget } from "@/lib/edge/analytics/contract/operations/explore";
 import { SCHEDULED_TASKS } from "@/lib/edge/scheduled-tasks/registry";
 import { FILTER_DSL_SYNTAX } from "@/lib/filter-contract/filter-dsl";
+import { advertisedInput } from "@/lib/mcp/advertised-input";
 import {
   describeMcpDiscovery,
   describeMcpTool,
@@ -928,15 +929,38 @@ it("returns complete detail=schema documentation for update_site_settings, query
 
   const systemHelp = help({ topic: "query_system", detail: "schema" });
   expect(systemHelp.schema).toMatchObject({
-    type: "object",
-    properties: {
-      type: expect.objectContaining({ enum: ["tasks", "task_runs"] }),
-      taskKey: expect.any(Object),
-      status: expect.any(Object),
-      limit: expect.any(Object),
-      cursor: expect.any(Object),
-    },
+    oneOf: [
+      {
+        type: "object",
+        properties: {
+          type: { type: "string", const: "tasks" },
+        },
+        required: ["type"],
+        additionalProperties: false,
+      },
+      {
+        type: "object",
+        properties: {
+          type: { type: "string", const: "task_runs" },
+          taskKey: expect.objectContaining({ type: "string" }),
+          status: expect.objectContaining({
+            type: "string",
+            enum: ["running", "success", "partial", "failed", "skipped"],
+          }),
+          limit: expect.objectContaining({
+            type: "integer",
+            minimum: 1,
+            maximum: 100,
+            default: 20,
+          }),
+          cursor: expect.objectContaining({ type: "string" }),
+        },
+        required: ["type"],
+        additionalProperties: false,
+      },
+    ],
   });
+  expect(Object.keys(systemHelp.schema.oneOf[0].properties)).toEqual(["type"]);
 
   const scopedHelp = help({ topic: "query_scoped_explore", detail: "schema" });
   expect(scopedHelp.schema).toMatchObject({
@@ -958,4 +982,168 @@ it("returns complete detail=schema documentation for update_site_settings, query
   expect(
     scopedHelp.schema.properties.request.properties.query.oneOf.length,
   ).toBeGreaterThanOrEqual(5);
+});
+
+it("keeps query_system detailed help JSON Schema and execution validation in agreement", async () => {
+  const systemHelpSchema = help({
+    topic: "query_system",
+    detail: "schema",
+  }).schema as {
+    oneOf: Array<{
+      type: "object";
+      properties: Record<
+        string,
+        {
+          type?: string;
+          const?: unknown;
+          enum?: unknown[];
+          minLength?: number;
+          maxLength?: number;
+          minimum?: number;
+          maximum?: number;
+        }
+      >;
+      required?: string[];
+      additionalProperties?: boolean;
+    }>;
+  };
+
+  function matchesProperty(
+    value: unknown,
+    prop: (typeof systemHelpSchema.oneOf)[number]["properties"][string],
+  ): boolean {
+    if ("const" in prop && value !== prop.const) return false;
+    if (prop.enum && !prop.enum.includes(value)) return false;
+    if (prop.type === "string") {
+      if (typeof value !== "string") return false;
+      if (prop.minLength !== undefined && value.length < prop.minLength)
+        return false;
+      if (prop.maxLength !== undefined && value.length > prop.maxLength)
+        return false;
+    } else if (prop.type === "integer") {
+      if (typeof value !== "number" || !Number.isInteger(value)) return false;
+      if (prop.minimum !== undefined && value < prop.minimum) return false;
+      if (prop.maximum !== undefined && value > prop.maximum) return false;
+    }
+    return true;
+  }
+
+  function matchesHelpSchema(input: Record<string, unknown>): boolean {
+    const matched = systemHelpSchema.oneOf.filter((variant) => {
+      for (const req of variant.required ?? []) {
+        if (!(req in input)) return false;
+      }
+      for (const [key, val] of Object.entries(input)) {
+        const prop = variant.properties[key];
+        if (!prop) {
+          if (variant.additionalProperties === false) return false;
+          continue;
+        }
+        if (!matchesProperty(val, prop)) return false;
+      }
+      return true;
+    });
+    return matched.length === 1;
+  }
+
+  // Advertised tools/list schema remains flat while help schema is a strict discriminated union.
+  const advertised = advertisedInput("query_system")[
+    "~standard"
+  ].jsonSchema.input({
+    target: "draft-2020-12",
+  }) as Record<string, unknown>;
+  expect(advertised.type).toBe("object");
+  expect(advertised).not.toHaveProperty("oneOf");
+  expect(systemHelpSchema.oneOf).toHaveLength(2);
+
+  const cases: Array<{
+    label: string;
+    input: Record<string, unknown>;
+    expected: boolean;
+  }> = [
+    { label: "tasks bare", input: { type: "tasks" }, expected: true },
+    {
+      label: "tasks rejects taskKey",
+      input: { type: "tasks", taskKey: "visit_hourly_rollup" },
+      expected: false,
+    },
+    {
+      label: "tasks rejects status",
+      input: { type: "tasks", status: "failed" },
+      expected: false,
+    },
+    {
+      label: "tasks rejects limit",
+      input: { type: "tasks", limit: 10 },
+      expected: false,
+    },
+    {
+      label: "tasks rejects cursor",
+      input: { type: "tasks", cursor: "opaque" },
+      expected: false,
+    },
+    {
+      label: "tasks rejects unknown key",
+      input: { type: "tasks", extra: true },
+      expected: false,
+    },
+    { label: "task_runs bare", input: { type: "task_runs" }, expected: true },
+    {
+      label: "task_runs accepts taskKey",
+      input: { type: "task_runs", taskKey: "visit_hourly_rollup" },
+      expected: true,
+    },
+    {
+      label: "task_runs accepts status",
+      input: { type: "task_runs", status: "failed" },
+      expected: true,
+    },
+    {
+      label: "task_runs accepts limit",
+      input: { type: "task_runs", limit: 10 },
+      expected: true,
+    },
+    {
+      label: "task_runs accepts cursor",
+      input: { type: "task_runs", cursor: "opaque" },
+      expected: true,
+    },
+    {
+      label: "task_runs accepts all legal options",
+      input: {
+        type: "task_runs",
+        taskKey: "visit_hourly_rollup",
+        status: "partial",
+        limit: 50,
+        cursor: "opaque",
+      },
+      expected: true,
+    },
+    {
+      label: "task_runs rejects invalid status",
+      input: { type: "task_runs", status: "unknown" },
+      expected: false,
+    },
+    {
+      label: "task_runs rejects out-of-range limit",
+      input: { type: "task_runs", limit: 101 },
+      expected: false,
+    },
+    {
+      label: "task_runs rejects unknown key",
+      input: { type: "task_runs", extra: true },
+      expected: false,
+    },
+  ];
+
+  for (const { label, input, expected } of cases) {
+    const helpValid = matchesHelpSchema(input);
+    const executeValid = schemas.query_system.safeParse(input).success;
+    const standardResult =
+      await advertisedInput("query_system")["~standard"].validate(input);
+    const advertisedValid = !("issues" in standardResult);
+    expect(helpValid, `help schema: ${label}`).toBe(expected);
+    expect(executeValid, `execute schema: ${label}`).toBe(expected);
+    expect(advertisedValid, `advertised validate: ${label}`).toBe(expected);
+  }
 });

@@ -40,6 +40,7 @@ import {
   type Extra,
   extra,
   goalWriteSchemas,
+  querySystemHelpSchema,
   requiredScopes,
   siteSettingsWriteSchemas,
 } from "./operations";
@@ -553,7 +554,10 @@ function describeHelp(
       : {}),
     ...(detail === "schema"
       ? {
-          schema: z.toJSONSchema(schemas[tool], { io: "input" }),
+          schema:
+            tool === "query_system"
+              ? querySystemHelpSchema()
+              : z.toJSONSchema(schemas[tool], { io: "input" }),
           ...(tool === "save_resource"
             ? { dataSchemas: goalWriteSchemas() }
             : tool === "update_site_settings"
