@@ -142,7 +142,8 @@ function rowHighlights(input: ChartExplainInput): Fact[] {
       ...rowName(cell.row),
       value: cell.text ?? round(cell.value),
     });
-    const moved = cells
+    // Like the ranking, movements are about real names only.
+    const moved = ranked
       .flatMap((cell) =>
         cell.previous === undefined
           ? []
@@ -191,11 +192,13 @@ function rowHighlights(input: ChartExplainInput): Fact[] {
           }
         : {}),
       // Without a comparison the total only repeats what the card shows.
-      ...(metric.additive && !input.truncated && moved.length === cells.length
+      ...(metric.additive &&
+      !input.truncated &&
+      cells.every((cell) => cell.previous !== undefined)
         ? {
             allRowsTogether: {
               value: round(total),
-              ...change(total, sum(moved.map((move) => move.previous))),
+              ...change(total, sum(cells.map((cell) => cell.previous ?? 0))),
             },
           }
         : {}),

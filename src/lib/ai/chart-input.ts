@@ -59,7 +59,9 @@ function nodeText(node: ReactNode): string | null {
 export function placeholderRowKind(
   label: string,
   messages: AppMessages,
+  known?: ChartRowKind | "named",
 ): ChartRowKind | undefined {
+  if (known) return known === "named" ? undefined : known;
   const { overview, common, campaigns, aiCharts, attribution, revenue } =
     messages;
   const is = (names: readonly string[]) => names.includes(label);
@@ -72,6 +74,7 @@ export function placeholderRowKind(
       attribution.unattributed,
       revenue.unattributed,
       revenue.unclassified,
+      revenue.noCampaign,
       messages.pages.untitled,
     ]) ||
     // An unknown region of a known country.
@@ -125,7 +128,7 @@ export function tableChartInput<
     columns: readonly TabbedDataTableColumn<TRow, TKey, TTab>[];
     rows: readonly TRow[];
     getRowLabel: (row: TRow, tab: TTab) => string;
-    getRowKind?: (label: string) => ChartRowKind | undefined;
+    getRowKind?: (label: string, row: TRow) => ChartRowKind | undefined;
     hasMore: boolean;
     unnamedLabel: string;
   },
@@ -170,9 +173,8 @@ export function tableChartInput<
       additive: column.key === "views",
     })),
     rows: rows.map((row) => ({
-      ...named(
-        clip(table.getRowLabel(row, tab), table.unnamedLabel),
-        table.getRowKind,
+      ...named(clip(table.getRowLabel(row, tab), table.unnamedLabel), (label) =>
+        table.getRowKind?.(label, row),
       ),
       values: columns.map((column) => {
         const cell = readCell(column, row);

@@ -89,7 +89,10 @@ const button = (label: string) =>
   Array.from(document.querySelectorAll("button")).find((item) =>
     item.textContent?.includes(label),
   );
-const explained = (getInput = () => input as ChartExplainInput | null) => (
+const explained = (
+  getInput: () =>
+    ChartExplainInput | null | Promise<ChartExplainInput | null> = () => input,
+) => (
   <ChartExplainerProvider siteId="site-a" locale="en" messages={messages}>
     <ExplainChartButton getInput={getInput} />
   </ChartExplainerProvider>
@@ -170,6 +173,25 @@ describe("chart explanations", () => {
     expect(document.body.textContent).toContain(copy.errors.unreliable);
     await click(button(copy.retry));
     expect(fetcher).toHaveBeenCalledTimes(4);
+  });
+
+  it("opens for the latest click when names arrive out of order", async () => {
+    fetcher.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? json({ status: "ok", findings: ["Fine."] })
+        : json({ available: true }),
+    );
+    const finish: Array<(value: ChartExplainInput) => void> = [];
+    await render(
+      explained(() => new Promise((resolve) => finish.push(resolve))),
+    );
+    await click(icon());
+    await click(icon());
+    await act(async () => finish[1]!({ ...input, title: "Countries" }));
+    await act(async () => finish[0]!({ ...input, title: "Regions" }));
+    await settle();
+    expect(document.body.textContent).toContain("Countries");
+    expect(document.body.textContent).not.toContain("Regions");
   });
 
   it("does not open without data", async () => {

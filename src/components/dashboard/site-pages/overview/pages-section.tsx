@@ -1575,6 +1575,7 @@ export function OverviewPagesSection({
       getSearchText: (row) => row.label,
       getExportLabel: (row) => row.label,
       getDisplayLabel: (row) => row.displayLabel ?? row.label,
+      getLabelKind: (row) => (row.hasTitle ? "named" : undefined),
       getActive: (row, tab) =>
         pageCardFilterValue(tab) === (row.filterValue ?? row.label),
       getInteractive: (row, tab) =>
@@ -1850,7 +1851,9 @@ export function OverviewPagesSection({
             : tab === "city"
               ? row.cityBreadcrumb
               : undefined;
-        return place ? localizedPlaceLabel(locale, place) : row.label;
+        return place
+          ? localizedPlaceLabel(locale, place, messages.common.unknown)
+          : row.label;
       },
       getActive: (row, tab) => {
         const filterValue = geoDimensionCardFilterValue(tab);
@@ -1873,6 +1876,7 @@ export function OverviewPagesSection({
       geoDimensionCardFilterValue,
       locale,
       messages.common.search,
+      messages.common.unknown,
       openGeoDimensionLocationTarget,
       setGeoDimensionCardFilter,
     ],

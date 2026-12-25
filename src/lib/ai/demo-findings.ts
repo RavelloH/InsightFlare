@@ -14,7 +14,7 @@ export function demoChartFindings(
   const findings: string[] = [];
   const metric = metrics[0]?.label ?? "";
   const names = rows.filter((row) => !row.kind);
-  (names.length > 0 ? names : rows).slice(0, 2).forEach((row, index) => {
+  names.slice(0, 2).forEach((row, index) => {
     const cell = row.values[0];
     if (!cell) return;
     findings.push(

@@ -1095,6 +1095,7 @@ function TabbedDataTableCardDataControllerImpl<
           rows: activeRows,
           getRowLabel: (row, tab) =>
             rowAdapter?.getDisplayLabel?.(row, tab) ?? rowLabel(row, tab),
+          getLabelKind: (row, tab) => rowAdapter?.getLabelKind?.(row, tab),
           hasMore: activeHasMore,
           // Kept rows of the previous request do not match the current filters.
           loading:

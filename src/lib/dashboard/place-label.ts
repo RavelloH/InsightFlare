@@ -29,6 +29,7 @@ const TRANSLATION_WAIT_MS = 1_500;
 export async function localizedPlaceLabel(
   locale: Locale,
   place: PlaceParts,
+  unknownLabel: string,
 ): Promise<string> {
   const { countryLabel, regionLabel, cityLabel = "" } = place;
   const cityNameDefault = place.cityNameDefault ?? cityLabel;
@@ -53,7 +54,13 @@ export async function localizedPlaceLabel(
   const city =
     resolveLocalizedCityName(translation?.bundle ?? null, cityNameDefault) ||
     cityLabel;
+  // The lists show only the country for these, which would read as its total.
+  const isUnknown =
+    place.cityLabel === undefined
+      ? place.hideRegion
+      : cityLabel === "" || cityLabel === unknownLabel;
   const names = [
+    ...(isUnknown ? [unknownLabel] : []),
     ...(showCity && !translation?.localityMatchesCountry ? [city] : []),
     ...(place.hideRegion || translation?.regionMatchesCountry ? [] : [region]),
     countryLabel,

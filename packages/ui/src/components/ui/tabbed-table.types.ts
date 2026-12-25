@@ -50,6 +50,9 @@ export interface TabbedDataTableRowContext<
   source: "card" | "search";
 }
 
+/** "named" is a real name, even when it reads like "Unknown". */
+export type TabbedDataTableLabelKind = "named" | "direct" | "unknown" | "other";
+
 export interface TabbedDataTableRowAdapter<
   TRow extends TabbedDataTableRowBase,
   TTab extends string,
@@ -63,6 +66,8 @@ export interface TabbedDataTableRowAdapter<
   getExportLabel?: (row: TRow, tab: TTab) => string;
   /** The name as readers see it. Exports keep the raw value. */
   getDisplayLabel?: (row: TRow, tab: TTab) => string | Promise<string>;
+  /** Set where the label alone cannot tell a real name from a placeholder. */
+  getLabelKind?: (row: TRow, tab: TTab) => TabbedDataTableLabelKind | undefined;
   getKey?: (row: TRow, tab: TTab) => string;
   getActive?: (row: TRow, tab: TTab) => boolean;
   getInteractive?: (row: TRow, tab: TTab) => boolean;

@@ -3,6 +3,7 @@ import {
   type ReactNode,
   useContext,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
@@ -329,6 +330,7 @@ export function ExplainChartButton({
   disabled?: boolean;
 }) {
   const explainer = useChartExplainer();
+  const latestClick = useRef(0);
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState<ChartExplainInput | null>(null);
   if (!explainer) return null;
@@ -343,8 +345,9 @@ export function ExplainChartButton({
             aria-label={t.action}
             disabled={disabled}
             onClick={async () => {
+              const click = (latestClick.current += 1);
               const next = await getInput();
-              if (!next) return;
+              if (!next || click !== latestClick.current) return;
               setInput(next);
               setOpen(true);
             }}

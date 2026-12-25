@@ -162,7 +162,12 @@ export function findUnknownNumbers(
   const unknown = new Set<string>();
   for (const finding of findings) {
     const quoted = readQuoted(finding);
-    for (const date of quoted.dates) if (!dates.has(date)) unknown.add(date);
+    for (const date of quoted.dates) {
+      // "On December 17, 2000 views": the year is a value of the data.
+      const [, count = "", day = ""] = /^(\d{4})-(.+)$/.exec(date) ?? [];
+      if (!dates.has(date) && !(dates.has(day) && numbers.has(count)))
+        unknown.add(date);
+    }
     for (const time of quoted.times) if (!times.has(time)) unknown.add(time);
     for (const number of quoted.numbers) {
       const isCount = /^[1-9]\d*$/.test(number) && Number(number) <= rowCount;
