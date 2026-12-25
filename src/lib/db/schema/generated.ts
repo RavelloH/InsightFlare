@@ -5163,9 +5163,28 @@ export const schema = {
         hidden: 0,
         generated: false,
       },
+      dismissed_at: {
+        kind: "column",
+        table: "revenue_conflicts",
+        sqlName: "dismissed_at",
+        propertyName: "dismissed_at",
+        declaredType: "INTEGER",
+        affinity: "integer",
+        nullable: true,
+        primaryKeyPosition: 0,
+        defaultSql: null,
+        hidden: 0,
+        generated: false,
+      },
     },
     primaryKey: ["site_pk", "event_id"],
     indexes: [
+      {
+        name: "idx_revenue_conflicts_order",
+        unique: false,
+        columns: ["site_pk", "order_id"],
+        partial: false,
+      },
       {
         name: "idx_revenue_conflicts_time",
         unique: false,

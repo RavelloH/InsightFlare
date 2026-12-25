@@ -61,6 +61,7 @@ async function queryConflictingReports(
     currency: string;
     amount: string;
     occurredAt: number;
+    rejectedEventId: string;
     recordedCurrency: string | null;
     recordedAmount: string | null;
   }>({
@@ -70,6 +71,7 @@ async function queryConflictingReports(
           THEN ${recorded("event_id")} END AS eventId,
         c.order_id AS orderId, c.currency,
         CAST(c.amount_minor AS TEXT) AS amount, c.occurred_at AS occurredAt,
+        c.event_id AS rejectedEventId,
         json_extract(${recorded("properties_json")}, '$.currency') AS recordedCurrency,
         CAST(json_extract(${recorded("properties_json")}, '$.amountMinor') AS TEXT) AS recordedAmount
       FROM revenue_conflicts c
@@ -82,6 +84,7 @@ async function queryConflictingReports(
         AND f.event_name_id = ${refund}
         AND json_extract(f.properties_json, '$.refundId') = c.refund_id
       WHERE c.site_pk = ? AND c.occurred_at >= ? AND c.occurred_at < ?
+        AND c.dismissed_at IS NULL
         ${window.currency ? "AND c.currency = ?" : ""}
       ORDER BY c.occurred_at DESC, c.event_id LIMIT ${REFUND_ISSUE_LIMIT}`,
     bindings: [
@@ -233,9 +236,31 @@ export async function queryRevenueDiagnostics(
         exponent: currencyExponent(row.currency),
         amountMinor: amount,
         recorded: null,
+        rejectedEventId: null,
       }))
       .concat(conflicts.items)
       .sort((a, b) => b.occurredAt - a.occurredAt)
       .slice(0, REFUND_ISSUE_LIMIT),
   };
+}
+
+/** Ignores a rejected report together with those of the same content. */
+export async function dismissRevenueConflict(
+  db: DatabaseRuntime,
+  siteId: string,
+  rejectedEventId: string,
+  now: number,
+): Promise<void> {
+  await db.run({
+    sql: `UPDATE revenue_conflicts AS c SET dismissed_at = ?1
+      WHERE c.site_pk = (SELECT site_pk FROM site_identities WHERE site_id = ?2)
+        AND c.dismissed_at IS NULL AND EXISTS (
+          SELECT 1 FROM revenue_conflicts t
+          WHERE t.site_pk = c.site_pk AND t.event_id = ?3
+            AND t.event_name_id = c.event_name_id AND t.order_id = c.order_id
+            AND t.refund_id IS c.refund_id AND t.currency = c.currency
+            AND t.amount_minor = c.amount_minor)`,
+    bindings: [now, siteId, rejectedEventId],
+    tag: "events.revenue.dismiss_conflict",
+  });
 }

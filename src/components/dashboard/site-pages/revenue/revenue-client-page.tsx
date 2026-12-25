@@ -119,11 +119,13 @@ export function RevenueClientPage({
   messages,
   siteId,
   pathname,
+  canManage,
 }: {
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly siteId: string;
   readonly pathname: string;
+  readonly canManage: boolean;
 }) {
   const labels = messages.revenue;
   const { window, filters, queryReady } = useDashboardQuery();
@@ -361,6 +363,7 @@ export function RevenueClientPage({
         locale={locale}
         messages={messages}
         siteId={siteId}
+        canManage={canManage}
         pathname={pathname}
         window={window}
         filters={filters}

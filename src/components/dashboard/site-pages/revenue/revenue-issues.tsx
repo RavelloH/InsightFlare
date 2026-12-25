@@ -1,5 +1,29 @@
+import { useState } from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@insightflare/ui/alert-dialog";
+import { Clickable } from "@insightflare/ui/clickable";
+import { Spinner } from "@insightflare/ui/spinner";
 import { TableCell, TableHead, TableRow } from "@insightflare/ui/table";
-import { RiErrorWarningLine } from "@remixicon/react";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@insightflare/ui/tooltip";
+import {
+  RiCloseLine,
+  RiErrorWarningLine,
+  RiEyeOffLine,
+} from "@remixicon/react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 
 import {
   AnalyticsDetailsTooltipTarget,
@@ -7,6 +31,7 @@ import {
 } from "@/components/dashboard/analytics-time-tooltip";
 import { AnalyticsDataTable } from "@/components/dashboard/common/analytics-data-table";
 import { RelativeTimeValue } from "@/components/dashboard/journeys/journey-display";
+import { dismissRevenueConflict } from "@/lib/dashboard/client/data/revenue";
 import { numberFormat } from "@/lib/dashboard/format";
 import { formatMinorAmount } from "@/lib/dashboard-api/client/revenue-format";
 import type { Locale } from "@/lib/i18n/config";
@@ -21,6 +46,8 @@ export function RevenueIssues({
   issues,
   total,
   onOpen,
+  siteId,
+  canManage,
 }: {
   readonly locale: Locale;
   readonly messages: AppMessages;
@@ -28,8 +55,23 @@ export function RevenueIssues({
   /** Of everything with an issue, also what is not listed. */
   readonly total: number;
   readonly onOpen: (eventId: string) => void;
+  readonly siteId: string;
+  /** May ignore rejected reports. */
+  readonly canManage: boolean;
 }) {
   const labels = messages.revenue;
+  const queryClient = useQueryClient();
+  const [target, setTarget] = useState<string | null>(null);
+  const dismiss = useMutation({
+    mutationFn: (eventId: string) => dismissRevenueConflict(siteId, eventId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["dashboard", "revenue-report", siteId],
+      });
+      setTarget(null);
+    },
+    onError: () => toast.error(labels.dismissFailed),
+  });
   if (!issues.length) return null;
   const names: Readonly<Record<RevenueIssueKind, string>> = {
     unmatched: labels.issueUnmatched,
@@ -37,6 +79,8 @@ export function RevenueIssues({
     over_refunded: labels.issueOverRefunded,
     conflicting_report: labels.issueConflictingReport,
   };
+  const dismissible =
+    canManage && issues.some((row) => row.rejectedEventId !== null);
   const money = (value: NonNullable<RevenueIssue["recorded"]>) =>
     `${formatMinorAmount(value.amountMinor, value.exponent, locale)} ${value.currency}`;
   return (
@@ -54,6 +98,7 @@ export function RevenueIssues({
             <TableHead>{labels.orderId}</TableHead>
             <TableHead className="text-right">{labels.amount}</TableHead>
             <TableHead className="text-center">{labels.time}</TableHead>
+            {dismissible ? <TableHead className="w-10" /> : null}
           </TableRow>
         }
         rows={issues}
@@ -110,6 +155,30 @@ export function RevenueIssues({
                   />
                 </AnalyticsTimeTooltipTarget>
               </TableCell>
+              {dismissible ? (
+                <TableCell
+                  adjustCheckboxPadding={false}
+                  className="text-center"
+                >
+                  {row.rejectedEventId !== null ? (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Clickable
+                          className="size-6 text-muted-foreground transition-colors hover:text-foreground"
+                          aria-label={`${labels.dismissIssue}: ${row.orderId}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setTarget(row.rejectedEventId);
+                          }}
+                        >
+                          <RiEyeOffLine className="size-4" />
+                        </Clickable>
+                      </TooltipTrigger>
+                      <TooltipContent>{labels.dismissIssue}</TooltipContent>
+                    </Tooltip>
+                  ) : null}
+                </TableCell>
+              ) : null}
             </>
           ),
           // A rejected report may have no recorded order to open.
@@ -123,6 +192,7 @@ export function RevenueIssues({
                     "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70",
                   onClick: () => onOpen(row.eventId!),
                   onKeyDown: (event) => {
+                    if (event.target !== event.currentTarget) return;
                     if (event.key !== "Enter" && event.key !== " ") return;
                     event.preventDefault();
                     onOpen(row.eventId!);
@@ -131,7 +201,7 @@ export function RevenueIssues({
         })}
         renderSkeletonRow={() => null}
         skeletonRows={0}
-        columnCount={4}
+        columnCount={dismissible ? 5 : 4}
         errorContent={labels.loadFailed}
         emptyContent={labels.ordersEmpty}
         enableTimeTooltips
@@ -144,6 +214,38 @@ export function RevenueIssues({
           })}
         </p>
       ) : null}
+      <AlertDialog
+        open={target !== null}
+        onOpenChange={(open) => {
+          if (!open && !dismiss.isPending) setTarget(null);
+        }}
+      >
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle icon={RiEyeOffLine}>
+              {labels.dismissTitle}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {labels.dismissDescription}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={dismiss.isPending}>
+              <RiCloseLine /> {labels.cancel}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={dismiss.isPending}
+              onClick={(event) => {
+                event.preventDefault();
+                if (target !== null) dismiss.mutate(target);
+              }}
+            >
+              {dismiss.isPending ? <Spinner /> : <RiEyeOffLine />}{" "}
+              {labels.dismissIssue}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

@@ -428,6 +428,7 @@ describe("RevenueClientPage", () => {
                   messages={messages}
                   siteId="site-1"
                   pathname="/en/app/t/s/revenue"
+                  canManage
                 />
               </TooltipProvider>
             </LayerManagerProvider>

@@ -37499,6 +37499,12 @@
                                           "null"
                                         ]
                                       },
+                                      "rejectedEventId": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
                                       "recorded": {
                                         "anyOf": [
                                           {
@@ -37563,6 +37569,7 @@
                                     "required": [
                                       "issue",
                                       "eventId",
+                                      "rejectedEventId",
                                       "recorded",
                                       "orderId",
                                       "currency",

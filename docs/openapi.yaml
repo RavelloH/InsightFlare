@@ -26812,6 +26812,10 @@ paths:
                                       type:
                                         - string
                                         - "null"
+                                    rejectedEventId:
+                                      type:
+                                        - string
+                                        - "null"
                                     recorded:
                                       anyOf:
                                         - type: object
@@ -26849,6 +26853,7 @@ paths:
                                   required:
                                     - issue
                                     - eventId
+                                    - rejectedEventId
                                     - recorded
                                     - orderId
                                     - currency

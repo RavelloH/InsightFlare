@@ -34,8 +34,12 @@ export async function noteRevenueConflicts(
     return [
       {
         sql: `INSERT OR REPLACE INTO revenue_conflicts
-            (site_pk, event_id, event_name_id, order_id, refund_id, currency, amount_minor, occurred_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            (site_pk, event_id, event_name_id, order_id, refund_id, currency, amount_minor, occurred_at, dismissed_at)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, (
+            SELECT max(dismissed_at) FROM revenue_conflicts
+            WHERE site_pk = ?1 AND order_id = ?4 AND event_name_id = ?3
+              AND refund_id IS ?5 AND currency = ?6 AND amount_minor = ?7
+          ))`,
         bindings: [
           sitePk,
           record.eventId,

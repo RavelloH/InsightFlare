@@ -7,6 +7,7 @@ import {
   isErrorEnvelope,
 } from "@/lib/demo/realtime/envelope";
 import { DemoInvalidCursorError } from "@/lib/demo/realtime/pagination";
+import { dismissDemoRevenueConflict } from "@/lib/demo/realtime/revenue";
 import { handleDemoSavedFilters } from "@/lib/demo/realtime/saved-filters";
 
 import { handleDemoAdminRoutes } from "./runtime/admin-routes";
@@ -50,6 +51,9 @@ function handleDemoRequestInner(options: DemoRequestOptions): unknown {
     locale,
     publicSiteProfile,
   };
+
+  if (path === "/api/private/revenue-conflicts" && method === "DELETE")
+    return dismissDemoRevenueConflict(String(params.eventId));
 
   if (path.startsWith("/api/private/saved-filters")) {
     return handleDemoSavedFilters({

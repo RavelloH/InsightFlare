@@ -5,9 +5,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createDatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import {
+  dismissRevenueConflict,
   queryRevenueDiagnostics,
   RevenueAmountOverflowError,
 } from "@/lib/edge/events/revenue";
+import { noteRevenueConflicts } from "@/lib/edge/ingest/v2/revenue-conflicts";
+import type { M3EventRecord } from "@/lib/edge/ingest/v2/writers/event-writer";
 
 import { createMigratedDatabase } from "./database";
 
@@ -135,6 +138,28 @@ describe("revenue diagnostics", () => {
       (await queryRevenueDiagnostics(runtime, { ...window, currency: "EUR" }))
         .conflictingReports,
     ).toBe(1);
+  });
+
+  it("keeps ignored content ignored when it is reported again", async () => {
+    const { db, runtime } = database();
+    const window = { sitePk: 1, fromMs: H, toMs: 4 * H };
+    const add = (eventId: string, amount: number) =>
+      noteRevenueConflicts(runtime, 1, [
+        {
+          eventId,
+          systemId: -1,
+          occurredAt: 2 * H,
+          eventDataJson: JSON.stringify(purchase("o1", amount)),
+        } as M3EventRecord,
+      ]);
+    await add("first", 700);
+    await dismissRevenueConflict(runtime, "one", "first", 3 * H);
+    await add("first", 700);
+    await add("retry", 700);
+    await add("other", 800);
+
+    const found = await queryRevenueDiagnostics(runtime, window);
+    expect(found.issues.map((item) => item.rejectedEventId)).toEqual(["other"]);
   });
 
   it("compares a rejected refund with the refund of the same ID", async () => {

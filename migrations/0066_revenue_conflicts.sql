@@ -10,6 +10,9 @@ CREATE TABLE revenue_conflicts (
   currency TEXT NOT NULL,
   amount_minor INTEGER NOT NULL,
   occurred_at INTEGER NOT NULL,
+  -- Set once a manager ignores it; the same content stays ignored.
+  dismissed_at INTEGER,
   PRIMARY KEY (site_pk, event_id)
 );
 CREATE INDEX idx_revenue_conflicts_time ON revenue_conflicts(site_pk, occurred_at);
+CREATE INDEX idx_revenue_conflicts_order ON revenue_conflicts(site_pk, order_id);

@@ -1,5 +1,8 @@
 import type { PrivateRequestParams } from "@/lib/dashboard/client/data/types";
-import { fetchPrivateJson } from "@/lib/dashboard/client/request";
+import {
+  fetchPrivateJson,
+  fetchPrivateJsonMutate,
+} from "@/lib/dashboard/client/request";
 import { withFilters } from "@/lib/dashboard/client/utils";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { FilterDocument } from "@/lib/filter-contract";
@@ -141,4 +144,14 @@ export function fetchRevenueOrders(
     },
     signal,
   );
+}
+
+export async function dismissRevenueConflict(
+  siteId: string,
+  eventId: string,
+): Promise<void> {
+  await fetchPrivateJsonMutate("/api/private/revenue-conflicts", "DELETE", {
+    siteId,
+    eventId,
+  });
 }

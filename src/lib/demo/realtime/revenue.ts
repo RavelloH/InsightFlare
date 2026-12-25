@@ -198,6 +198,7 @@ function demoRefundIssues(facts: readonly DemoRevenueFact[]): RevenueIssue[] {
         amountMinor: String(amount),
         occurredAt: event.occurredAt,
         recorded: null,
+        rejectedEventId: null,
       });
       const price = paid.get(orderId);
       if (price === undefined)
@@ -359,6 +360,13 @@ export function demoRevenueBuckets(
   };
 }
 
+const dismissedConflicts = new Set<string>();
+
+export function dismissDemoRevenueConflict(eventId: string) {
+  dismissedConflicts.add(eventId);
+  return { ok: true, dismissed: true };
+}
+
 export function generateDemoRevenueReport(siteId: string, params: Params) {
   const source = demoRevenueFacts(siteId, params);
   if (!source) return demoBadRequest("Invalid time window");
@@ -376,13 +384,16 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
   };
   const refunds = source.filtered ? [] : demoRefundIssues(source.facts);
   // One order reported again with another amount, as a retry might.
-  const retried = source.filtered
+  const found = source.filtered
     ? undefined
     : source.facts.find((item) => item.fact === "purchase");
+  const retried =
+    found && !dismissedConflicts.has(found.event.eventId) ? found : undefined;
   const conflicts: RevenueIssue[] = retried
     ? [
         {
           issue: "conflicting_report",
+          rejectedEventId: retried.event.eventId,
           eventId: retried.event.eventId,
           orderId: retried.orderId,
           currency: retried.currency,

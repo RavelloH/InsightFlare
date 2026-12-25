@@ -54,6 +54,8 @@ export interface RevenueIssue {
    * report the event recorded before it, if that is in the range.
    */
   readonly eventId: string | null;
+  /** Identifies a rejected report, to ignore it; null for every other issue. */
+  readonly rejectedEventId: string | null;
   /** What a rejected report differs from; null for every other issue. */
   readonly recorded: {
     readonly currency: string;
