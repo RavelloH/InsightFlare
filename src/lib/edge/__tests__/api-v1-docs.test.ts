@@ -468,7 +468,7 @@ describe("api v1 public docs", () => {
     }
   });
 
-  it("publishes the Goal resource/analytics contract without a multi-Goal batch escape hatch", () => {
+  it("publishes the Goal resource/analytics contract, also for batches", () => {
     const spec = readJson<OpenApiSpec>("docs/openapi.json");
     const goals = spec.paths["/api/v1/sites/{siteId}/goals"];
     const goal = spec.paths["/api/v1/sites/{siteId}/goals/{goalId}"];
@@ -490,8 +490,8 @@ describe("api v1 public docs", () => {
     expect(
       timeseries?.requestBody?.content?.["application/json"]?.schema,
     ).toBeDefined();
-    expect(summary?.["x-api-v1-batch-eligible"]).not.toBe(true);
-    expect(timeseries?.["x-api-v1-batch-eligible"]).not.toBe(true);
+    expect(summary?.["x-api-v1-batch-eligible"]).toBe(true);
+    expect(timeseries?.["x-api-v1-batch-eligible"]).toBe(true);
   });
 
   it("covers public operations with operationId-based recipes", () => {

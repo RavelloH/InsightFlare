@@ -162,8 +162,9 @@ function GoalsClientPageContent({
       ? null
       : analysisReadKey(window, filterKey, comparisonQuery),
     queryKey: ["dashboard", "goal-summary", siteId],
-    // The server merges only reads without filters.
-    mergeable: !filters.root,
+    // The server merges only reads without filters, and the cards also read the
+    // comparison, which can have its own.
+    mergeable: !filters.root && !comparisonQuery?.filters.root,
   });
   const selected = goals.find((goal) => goal.id === detailId);
   const detailDefinition = useQuery({

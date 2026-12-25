@@ -634,15 +634,25 @@ export const SiteFunnelAnalysisQueryDtoSchema =
     funnelId: z.string().min(1).max(512),
   }).strict();
 
-export const SiteGoalSummaryQueryDtoSchema =
-  SiteAnalyticsQueryBaseDtoSchema.extend({
-    goalId: z.string().min(1).max(512),
-  }).strict();
+/** Either a saved goal, or a condition that is not saved. */
+const SiteGoalQueryDtoSchema = SiteAnalyticsQueryBaseDtoSchema.extend({
+  goalId: z.string().min(1).max(512).optional(),
+  expression: z.string().trim().min(1).max(16_384).optional(),
+}).strict();
+const oneGoalTarget = [
+  ({ goalId, expression }: { goalId?: string; expression?: string }) =>
+    (goalId === undefined) !== (expression === undefined),
+  { path: ["goalId"], message: "Use either goalId or expression" },
+] satisfies [unknown, unknown];
+export const SiteGoalSummaryQueryDtoSchema = SiteGoalQueryDtoSchema.refine(
+  ...oneGoalTarget,
+);
 
-export const SiteGoalTimeseriesQueryDtoSchema =
-  SiteGoalSummaryQueryDtoSchema.extend({
-    interval: z.enum(["minute", "hour", "day", "week", "month"]),
-  }).strict();
+export const SiteGoalTimeseriesQueryDtoSchema = SiteGoalQueryDtoSchema.extend({
+  interval: z.enum(["minute", "hour", "day", "week", "month"]),
+})
+  .strict()
+  .refine(...oneGoalTarget);
 
 export const SitePerformanceSummaryQueryDtoSchema =
   SiteAnalyticsQueryBaseDtoSchema;

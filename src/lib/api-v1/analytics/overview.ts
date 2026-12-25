@@ -14,6 +14,7 @@ import {
   SiteOverviewQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
 import { fromInputIssues, fromZodIssues } from "@/lib/api-v1/contract/errors";
+import type { AnalyticsOverviewData } from "@/lib/api-v1/contract/wire";
 import {
   createOperationCacheKey,
   OperationResultCache,
@@ -102,6 +103,29 @@ export async function aggregateCacheKey(input: {
       extra: input.extra ?? null,
     },
   });
+}
+/** The traffic totals, and the other metrics that were asked for. */
+export function projectOverview(
+  { current, events }: Pick<OverviewResult, "current" | "events">,
+  approximateVisitors: boolean,
+  metrics: SiteOverviewQueryDto["metrics"] = [],
+): AnalyticsOverviewData {
+  const { views, sessions, visitors, bounces, totalDurationMs } = current;
+  const perSession = (value: number) => (sessions > 0 ? value / sessions : 0);
+  return {
+    views,
+    sessions,
+    visitors,
+    bounces,
+    totalDurationMs,
+    avgDurationMs: Math.round(perSession(totalDurationMs)),
+    bounceRate: perSession(bounces),
+    approximateVisitors,
+    ...(metrics.includes("viewsPerSession")
+      ? { viewsPerSession: perSession(views) }
+      : {}),
+    ...(events === undefined ? {} : { events }),
+  };
 }
 export type ApiV1OverviewInputError =
   | {
@@ -367,6 +391,7 @@ export async function executeApiV1SiteOverview(
   )
     return { ok: false, error: { kind: "missing_scope" } };
   const metricCount = parsed.value.metrics?.length ?? 3;
+  const includeEvents = parsed.value.metrics?.includes("events") ?? false;
 
   return {
     ok: true,
@@ -379,6 +404,7 @@ export async function executeApiV1SiteOverview(
           time: time.value,
           filters: filter.value,
           scopePreference: parsed.value.scope ?? "auto",
+          ...(includeEvents ? { includeEvents } : {}),
         },
         executor,
         cache: {
@@ -388,6 +414,7 @@ export async function executeApiV1SiteOverview(
             time: time.value,
             filters: filter.value,
             scopePreference: parsed.value.scope ?? "auto",
+            ...(includeEvents ? { extra: { includeEvents } } : {}),
           }),
           policy: aggregateCachePolicy,
           isCacheable: () => true,
