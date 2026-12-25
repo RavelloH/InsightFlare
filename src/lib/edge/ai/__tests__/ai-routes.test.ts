@@ -1,0 +1,215 @@
+import { Hono } from "hono";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AI_MODELS } from "@/lib/ai/config";
+import { handleAiConfigAdmin } from "@/lib/edge/admin/ai/config";
+import { requireActor } from "@/lib/edge/admin/auth";
+import { explainChart } from "@/lib/edge/ai/explain-chart";
+import { resolvePrivateSiteForSession } from "@/lib/edge/auth/site-access";
+import { readConfig, upsertConfig } from "@/lib/edge/system-config";
+import type { Env } from "@/lib/edge/types";
+import { privateAiRoutes } from "@/lib/hono/routes/private/ai";
+import type { AppEnv } from "@/lib/hono/types";
+
+vi.mock("@/lib/edge/admin/auth", () => ({ requireActor: vi.fn() }));
+vi.mock("@/lib/edge/ai/explain-chart", () => ({ explainChart: vi.fn() }));
+vi.mock("@/lib/edge/auth/site-access", () => ({
+  resolvePrivateSiteForSession: vi.fn(),
+  fetchPublicSite: vi.fn(),
+}));
+vi.mock("@/lib/edge/system-config", () => ({
+  readConfig: vi.fn(),
+  upsertConfig: vi.fn(),
+}));
+
+const usage = {
+  day: "2026-12-24",
+  usedNeurons: 11,
+  reservedNeurons: 0,
+  providerExhausted: false,
+  entries: [],
+};
+const models = vi.fn();
+const today = vi.fn();
+const env = {
+  AI: { models },
+  AI_LEDGER_DO: { idFromName: (name: string) => name, get: () => ({ today }) },
+} as unknown as Env;
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(readConfig).mockResolvedValue(null);
+  models.mockResolvedValue([{ name: AI_MODELS[0].id }]);
+  today.mockResolvedValue(usage);
+});
+
+describe("AI settings", () => {
+  const call = async (method: string, body?: unknown, target = env) => {
+    const response = await handleAiConfigAdmin(
+      new Request("https://app.test/api/private/admin/ai-config", {
+        method,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+      target,
+    );
+    return {
+      status: response.status,
+      body: (await response.json()) as { data: Record<string, unknown> },
+    };
+  };
+  const asAdmin = (isAdmin: boolean) =>
+    vi
+      .mocked(requireActor)
+      .mockResolvedValue({ user: { id: "u" }, isAdmin } as never);
+
+  it("is limited to system administrators", async () => {
+    asAdmin(false);
+    expect((await call("GET")).status).toBe(403);
+    expect((await call("PATCH", { dailyLimit: 1 })).status).toBe(403);
+    vi.mocked(requireActor).mockResolvedValue(
+      new Response("{}", { status: 401 }) as never,
+    );
+    expect((await call("GET")).status).toBe(401);
+    expect(upsertConfig).not.toHaveBeenCalled();
+  });
+
+  it("returns the defaults, today's usage and model availability", async () => {
+    asAdmin(true);
+    expect((await call("GET")).body.data).toEqual({
+      enabled: true,
+      dailyLimit: 8000,
+      userDailyLimit: 2000,
+      model: AI_MODELS[0].id,
+      updatedAt: 0,
+      bindingAvailable: true,
+      models: AI_MODELS.map(({ id, label }, index) => ({
+        id,
+        label,
+        available: index === 0,
+      })),
+      usage,
+    });
+  });
+
+  it("still loads when Cloudflare or the ledger cannot answer", async () => {
+    asAdmin(true);
+    models.mockRejectedValue(new Error("offline"));
+    today.mockRejectedValue(new Error("offline"));
+    expect((await call("GET")).body.data).toMatchObject({
+      bindingAvailable: true,
+      models: [{ available: null }, { available: null }],
+      usage: null,
+    });
+    expect((await call("GET", undefined, {} as Env)).body.data).toMatchObject({
+      bindingAvailable: false,
+      usage: null,
+    });
+  });
+
+  it("saves valid changes only", async () => {
+    asAdmin(true);
+    vi.mocked(readConfig).mockResolvedValue({
+      dailyLimit: 5000,
+      model: "gone",
+    });
+    const saved = await call("PATCH", { enabled: false, userDailyLimit: 10 });
+    expect(saved.status).toBe(200);
+    expect(vi.mocked(upsertConfig).mock.calls[0]![2]).toMatchObject({
+      enabled: false,
+      dailyLimit: 5000,
+      userDailyLimit: 10,
+      model: AI_MODELS[0].id,
+    });
+    for (const bad of [
+      { enabled: "yes" },
+      { dailyLimit: -1 },
+      { dailyLimit: 1.5 },
+      { userDailyLimit: 1e9 },
+      { model: "@cf/unknown" },
+      [],
+    ])
+      expect((await call("PATCH", bad)).status).toBe(400);
+    expect((await call("DELETE")).status).toBe(405);
+    expect(upsertConfig).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("chart explanation route", () => {
+  const app = new Hono<AppEnv>();
+  app.use("*", async (c, next) => {
+    c.set("session", { userId: "alice" } as never);
+    await next();
+  });
+  app.route("/ai", privateAiRoutes);
+  const input = {
+    locale: "en",
+    title: "Sources",
+    timeZone: "UTC",
+    period: { from: 1, to: 2 },
+    filtered: false,
+    metrics: [{ label: "Views", additive: true }],
+    rows: [{ label: "Google", values: [{ value: 1 }] }],
+    truncated: false,
+  };
+  const call = (init?: RequestInit) =>
+    app.request("https://app.test/ai/explain-chart?siteId=s", init, env);
+  const post = (body: string, type = "application/json; charset=utf-8") =>
+    call({ method: "POST", headers: { "content-type": type }, body });
+
+  beforeEach(() => {
+    vi.mocked(resolvePrivateSiteForSession).mockResolvedValue({
+      id: "s",
+      name: "S",
+      domain: "s.test",
+    });
+    vi.mocked(explainChart).mockResolvedValue({
+      status: "ok",
+      findings: ["One."],
+    });
+  });
+
+  it("needs access to the site", async () => {
+    vi.mocked(resolvePrivateSiteForSession).mockResolvedValue(
+      new Response("{}", { status: 404 }),
+    );
+    expect((await call()).status).toBe(404);
+    expect((await post(JSON.stringify(input))).status).toBe(404);
+    expect(explainChart).not.toHaveBeenCalled();
+  });
+
+  it("reports whether charts can be explained", async () => {
+    expect(await (await call()).json()).toMatchObject({
+      data: { available: true },
+    });
+    vi.mocked(readConfig).mockResolvedValue({ enabled: false });
+    expect(await (await call()).json()).toMatchObject({
+      data: { available: false },
+    });
+  });
+
+  it("explains the submitted chart for the signed-in user", async () => {
+    const response = await post(JSON.stringify(input));
+    expect(await response.json()).toMatchObject({
+      data: { status: "ok", findings: ["One."] },
+    });
+    expect(vi.mocked(explainChart).mock.calls[0]!.slice(1)).toEqual([
+      "alice",
+      input,
+    ]);
+  });
+
+  it("rejects anything that is not a chart", async () => {
+    expect((await post("{")).status).toBe(400);
+    expect((await post(JSON.stringify({ ...input, rows: [] }))).status).toBe(
+      400,
+    );
+    expect((await post(JSON.stringify(input), "text/plain")).status).toBe(400);
+    expect((await call({ method: "DELETE" })).status).toBe(405);
+    expect(explainChart).not.toHaveBeenCalled();
+
+    vi.mocked(explainChart).mockRejectedValue(new RangeError("time zone"));
+    expect((await post(JSON.stringify(input))).status).toBe(400);
+    vi.mocked(explainChart).mockRejectedValue(new Error("broken"));
+    expect((await post(JSON.stringify(input))).status).toBe(500);
+  });
+});
