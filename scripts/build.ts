@@ -6,6 +6,7 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 
 import {
+  assertBuildConfigAllowed,
   type CommonOptions,
   createRuntime,
   hasFlag,
@@ -15,7 +16,6 @@ import {
   resolveViteBuildMode,
   type StageResult,
   targetEnv,
-  validateEffectiveWranglerEnv,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 
@@ -166,6 +166,7 @@ export async function buildWorker(
   argv: string[],
   runtime: BuildRuntime,
   env: NodeJS.ProcessEnv = process.env,
+  root = ROOT_DIR,
 ): Promise<void> {
   const options = parseCommonOptions(argv, env);
   const startedAt = Date.now();
@@ -173,9 +174,10 @@ export async function buildWorker(
 
   runtime.logHeader(options);
   runtime.assertEnvironment(options);
-  validateEffectiveWranglerEnv(
-    resolveConfigPath(options.config),
+  assertBuildConfigAllowed(
+    resolveConfigPath(options.config, root),
     options.envName,
+    root,
   );
 
   stages.push(

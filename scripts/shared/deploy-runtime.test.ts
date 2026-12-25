@@ -1,4 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -6,6 +13,8 @@ import { loadEnv } from "vite";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  assertBuildConfigAllowed,
+  assertConfigNotInBuildOutput,
   createRuntime,
   parseCommonOptions,
   resolveD1CreateName,
@@ -293,10 +302,50 @@ describe("D1 target resolution", () => {
       ).toEqual({
         effectiveEnvName: undefined,
         flattenedGeneratedEnv: true,
+        isFlattenedArtifact: true,
       });
       expect(resolveD1DatabaseTarget(flattenedStagingPath, "staging")).toBe(
         "staging-db",
       );
+
+      // Build/publish guards reject dist/ configs (including symlinks) and flattened artifacts
+      const distArtifact = join(dir, "dist", "server", "wrangler.json");
+      const distLink = join(dir, "linked-dist-wrangler.json");
+      const siblingDistOther = join(dir, "dist-other", "wrangler.toml");
+      mkdirSync(join(dir, "dist", "server"), { recursive: true });
+      mkdirSync(join(dir, "dist-other"), { recursive: true });
+      writeFileSync(distArtifact, readFileSync(flattenedStagingPath, "utf8"));
+      symlinkSync(distArtifact, distLink);
+      writeFileSync(siblingDistOther, 'name = "sibling"\n');
+
+      expect(() =>
+        assertConfigNotInBuildOutput("dist/server/wrangler.json", dir),
+      ).toThrow(/cleaned build output directory.*pnpm run deploy/);
+      expect(() =>
+        assertConfigNotInBuildOutput("dist/custom.toml", dir),
+      ).toThrow(/cleaned build output directory/);
+      expect(() => assertConfigNotInBuildOutput(distLink, dir)).toThrow(
+        /cleaned build output directory/,
+      );
+      expect(() =>
+        assertConfigNotInBuildOutput(siblingDistOther, dir),
+      ).not.toThrow();
+      expect(() =>
+        assertBuildConfigAllowed(distArtifact, "staging", dir),
+      ).toThrow(/cleaned build output directory.*pnpm run deploy/);
+      expect(() =>
+        assertBuildConfigAllowed(flattenedStagingPath, "staging", dir),
+      ).toThrow(/flattened generated Wrangler artifact.*pnpm run deploy/);
+      expect(() =>
+        assertBuildConfigAllowed(flattenedStagingPath, undefined, dir),
+      ).toThrow(/environment "staging", not the default environment/);
+      expect(
+        assertBuildConfigAllowed(siblingDistOther, undefined, dir),
+      ).toEqual({
+        effectiveEnvName: undefined,
+        flattenedGeneratedEnv: false,
+        isFlattenedArtifact: false,
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

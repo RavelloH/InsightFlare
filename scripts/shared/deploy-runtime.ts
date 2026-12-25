@@ -93,6 +93,7 @@ export interface FlattenedArtifactConfigShape {
 export interface ResolvedEffectiveEnv {
   effectiveEnvName: string | undefined;
   flattenedGeneratedEnv: boolean;
+  isFlattenedArtifact: boolean;
 }
 
 export function resolveEffectiveEnvName(
@@ -148,12 +149,21 @@ export function resolveEffectiveEnvName(
     return {
       effectiveEnvName: undefined,
       flattenedGeneratedEnv: envName !== undefined,
+      isFlattenedArtifact: true,
     };
   }
   if (envName && rawConfig.env && Object.hasOwn(rawConfig.env, envName)) {
-    return { effectiveEnvName: envName, flattenedGeneratedEnv: false };
+    return {
+      effectiveEnvName: envName,
+      flattenedGeneratedEnv: false,
+      isFlattenedArtifact: false,
+    };
   }
-  return { effectiveEnvName: envName, flattenedGeneratedEnv: false };
+  return {
+    effectiveEnvName: envName,
+    flattenedGeneratedEnv: false,
+    isFlattenedArtifact: false,
+  };
 }
 
 export function validateEffectiveWranglerEnv(
@@ -161,7 +171,11 @@ export function validateEffectiveWranglerEnv(
   envName: string | undefined,
 ): ResolvedEffectiveEnv {
   if (!fs.existsSync(configPath)) {
-    return { effectiveEnvName: envName, flattenedGeneratedEnv: false };
+    return {
+      effectiveEnvName: envName,
+      flattenedGeneratedEnv: false,
+      isFlattenedArtifact: false,
+    };
   }
   const { rawConfig } = experimental_readRawConfig({
     config: configPath,
@@ -171,6 +185,70 @@ export function validateEffectiveWranglerEnv(
     rawConfig as FlattenedArtifactConfigShape,
     envName,
   );
+}
+
+function canonicalPath(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  if (fs.existsSync(resolved)) {
+    return fs.realpathSync(resolved);
+  }
+  const missingSegments: string[] = [];
+  let current = resolved;
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return resolved;
+    }
+    missingSegments.unshift(path.basename(current));
+    current = parent;
+  }
+  return path.join(fs.realpathSync(current), ...missingSegments);
+}
+
+function isPathInsideDirectory(
+  parentDir: string,
+  candidatePath: string,
+): boolean {
+  const rel = path.relative(parentDir, candidatePath);
+  return (
+    rel === "" ||
+    (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+  );
+}
+
+export function assertConfigNotInBuildOutput(
+  configPath: string,
+  rootDir = ROOT_DIR,
+): void {
+  const distDir = path.resolve(rootDir, "dist");
+  const resolvedConfig = resolveConfigPath(configPath, rootDir);
+  const realDistDir = canonicalPath(distDir);
+  const realConfigPath = canonicalPath(resolvedConfig);
+
+  if (
+    isPathInsideDirectory(distDir, resolvedConfig) ||
+    isPathInsideDirectory(realDistDir, realConfigPath)
+  ) {
+    throw new Error(
+      `Refusing to use Wrangler config inside the cleaned build output directory (${distDir}): ${resolvedConfig}. Build and publish remove dist/ before running Vite; use a source config (e.g. wrangler.toml) to build, or run \`pnpm run deploy\` directly for built artifacts.`,
+    );
+  }
+}
+
+export function assertBuildConfigAllowed(
+  configPath: string,
+  envName: string | undefined,
+  rootDir = ROOT_DIR,
+): ResolvedEffectiveEnv {
+  const resolvedConfig = resolveConfigPath(configPath, rootDir);
+  assertConfigNotInBuildOutput(resolvedConfig, rootDir);
+  const resolvedEnv = validateEffectiveWranglerEnv(resolvedConfig, envName);
+  if (resolvedEnv.isFlattenedArtifact) {
+    throw new Error(
+      `Refusing to use flattened generated Wrangler artifact ${resolvedConfig} as a build or publish input. Use a source config (e.g. wrangler.toml) to build, or run \`pnpm run deploy\` directly to deploy a built artifact.`,
+    );
+  }
+  return resolvedEnv;
 }
 
 interface D1DatabaseEntry {
@@ -440,8 +518,8 @@ export function targetEnv(
   return env;
 }
 
-export function resolveConfigPath(config: string): string {
-  return path.isAbsolute(config) ? config : path.resolve(ROOT_DIR, config);
+export function resolveConfigPath(config: string, rootDir = ROOT_DIR): string {
+  return path.isAbsolute(config) ? config : path.resolve(rootDir, config);
 }
 
 export function quoteArg(value: string): string {

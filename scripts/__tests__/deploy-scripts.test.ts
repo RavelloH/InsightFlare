@@ -1569,6 +1569,268 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
     }
   }, 60_000);
 
+  it("rejects matching-env dist/ and flattened configs in build/publish and non-TOML overrides in prebuild with zero remote commands and intact artifacts", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-dist-guard-"),
+    );
+    try {
+      const distServerDir = path.join(root, "dist", "server");
+      const distArtifact = path.join(distServerDir, "wrangler.json");
+      const distBundle = path.join(distServerDir, "index.js");
+      const externalArtifactDir = path.join(root, "release", "server");
+      const externalArtifact = path.join(externalArtifactDir, "wrangler.json");
+      const mockWranglerLog = path.join(root, "mock-wrangler-calls.log");
+
+      const artifactJson = `${JSON.stringify(
+        {
+          d1_databases: [
+            {
+              binding: "DB",
+              database_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+              database_name: "staging-db",
+            },
+          ],
+          definedEnvironments: ["staging", "preview"],
+          main: "./index.js",
+          no_bundle: true,
+          routes: [{ custom_domain: true, pattern: "staging.example.org" }],
+          targetEnvironment: "staging",
+          topLevelName: "insightflare",
+        },
+        null,
+        2,
+      )}\n`;
+      const bundleContent =
+        'export default { fetch() { return new Response("ok"); } };\n';
+
+      for (const dir of [distServerDir, externalArtifactDir]) {
+        const mockWranglerBin = path.join(
+          dir,
+          "node_modules",
+          "wrangler",
+          "bin",
+          "wrangler.js",
+        );
+        fs.mkdirSync(path.dirname(mockWranglerBin), { recursive: true });
+        fs.writeFileSync(
+          mockWranglerBin,
+          [
+            'import fs from "node:fs";',
+            `fs.appendFileSync(${JSON.stringify(mockWranglerLog)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
+            "",
+          ].join("\n"),
+        );
+      }
+      fs.writeFileSync(distArtifact, artifactJson);
+      fs.writeFileSync(distBundle, bundleContent);
+      fs.writeFileSync(externalArtifact, artifactJson);
+
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "WORKERS_CI",
+        "CLOUDFLARE_ENV",
+        "INSIGHTFLARE_ENV",
+        "INSIGHTFLARE_WRANGLER_CONFIG",
+        "INSIGHTFLARE_D1_DATABASE",
+        "INSIGHTFLARE_D1_DATABASE_NAME",
+        "INSIGHTFLARE_STAGING_D1_DATABASE",
+        "INSIGHTFLARE_STAGING_D1_DATABASE_NAME",
+        "D1_DATABASE_NAME",
+        "MAIN_SECRET",
+        "DAILY_SALT_SECRET",
+        "DEMO_MODE",
+        "SESSION_WINDOW_MINUTES",
+        "INSIGHTFLARE_WORKER_NAME",
+      ]);
+      const baseCleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+      const readMockWranglerCalls = () =>
+        fs.existsSync(mockWranglerLog)
+          ? fs
+              .readFileSync(mockWranglerLog, "utf8")
+              .trim()
+              .split("\n")
+              .filter(Boolean)
+          : [];
+
+      // 1. Matching named-env generated artifact inside dist/server/wrangler.json MUST be rejected by publish and build
+      //    (both --config and INSIGHTFLARE_WRANGLER_CONFIG, even with --allow-remote and override env vars set).
+      for (const selector of ["cli", "env"] as const) {
+        const selectorEnv: NodeJS.ProcessEnv = {
+          ...baseCleanEnv,
+          SESSION_WINDOW_MINUTES: "45",
+          ...(selector === "env"
+            ? { INSIGHTFLARE_WRANGLER_CONFIG: "dist/server/wrangler.json" }
+            : {}),
+        };
+        const configFlags =
+          selector === "cli" ? ["--config", "dist/server/wrangler.json"] : [];
+
+        // In-process publishWorker & buildWorker
+        const publishCalls: string[][] = [];
+        await expect(
+          publishWorker(
+            [
+              "--target",
+              "cf",
+              ...configFlags,
+              "--env",
+              "staging",
+              "--allow-remote",
+            ],
+            {
+              ...createRuntime("publish", "Publish"),
+              runCommand: async (_cmd: string, args: string[]) => {
+                publishCalls.push(args);
+              },
+            },
+            selectorEnv,
+            root,
+          ),
+        ).rejects.toThrow(/cleaned build output directory.*pnpm run deploy/);
+        expect(publishCalls).toHaveLength(0);
+
+        const buildCalls: string[][] = [];
+        await expect(
+          buildWorker(
+            [
+              "--target",
+              "cf",
+              ...configFlags,
+              "--env",
+              "staging",
+              "--allow-remote",
+            ],
+            {
+              ...createRuntime("build", "Build"),
+              runCommand: async (_cmd: string, args: string[]) => {
+                buildCalls.push(args);
+              },
+            },
+            selectorEnv,
+            root,
+          ),
+        ).rejects.toThrow(/cleaned build output directory.*pnpm run deploy/);
+        expect(buildCalls).toHaveLength(0);
+
+        // Real spawned publish.ts and build.ts CLIs with cwd=root
+        for (const [scriptName, extraArgs] of [
+          ["publish.ts", ["--env", "staging", "--allow-remote"]],
+          [
+            "build.ts",
+            ["--env", "staging", "--allow-remote", "--skip-packages"],
+          ],
+        ] as const) {
+          const res = spawnSync(
+            process.execPath,
+            [
+              tsxCli,
+              path.join(ROOT_DIR, "scripts", scriptName),
+              "--target",
+              "cf",
+              ...configFlags,
+              ...extraArgs,
+            ],
+            {
+              cwd: root,
+              encoding: "utf8",
+              env: selectorEnv,
+            },
+          );
+          expect(res.status, `${selector}/${scriptName}`).not.toBe(0);
+          expect(res.stdout + res.stderr).toContain(
+            "cleaned build output directory",
+          );
+          expect(res.stdout + res.stderr).toContain("pnpm run deploy");
+        }
+      }
+
+      // Verify zero remote commands ran and dist/ artifacts are completely intact
+      expect(readMockWranglerCalls()).toHaveLength(0);
+      expect(fs.readFileSync(distArtifact, "utf8")).toBe(artifactJson);
+      expect(fs.readFileSync(distBundle, "utf8")).toBe(bundleContent);
+
+      // 2. Matching named-env flattened artifact outside dist/ MUST also be rejected by publish and build
+      const externalPublishRes = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "publish.ts"),
+          "--target",
+          "cf",
+          "--config",
+          externalArtifact,
+          "--env",
+          "staging",
+          "--allow-remote",
+        ],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: baseCleanEnv,
+        },
+      );
+      expect(externalPublishRes.status).not.toBe(0);
+      expect(externalPublishRes.stdout + externalPublishRes.stderr).toContain(
+        "flattened generated Wrangler artifact",
+      );
+      expect(externalPublishRes.stdout + externalPublishRes.stderr).toContain(
+        "pnpm run deploy",
+      );
+      expect(readMockWranglerCalls()).toHaveLength(0);
+      expect(fs.readFileSync(externalArtifact, "utf8")).toBe(artifactJson);
+
+      // 3. prebuild.ts MUST reject applying TOML env overrides to a JSON artifact without mutating it or running remote D1 migrations
+      const prebuildOverrideRes = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "cf",
+          "--config",
+          externalArtifact,
+          "--env",
+          "staging",
+          "--allow-remote",
+          "--skip-sdk",
+        ],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...baseCleanEnv,
+            INSIGHTFLARE_WORKER_NAME: "overridden-worker",
+            SESSION_WINDOW_MINUTES: "45",
+          },
+        },
+      );
+      expect(prebuildOverrideRes.status).not.toBe(0);
+      expect(prebuildOverrideRes.stdout + prebuildOverrideRes.stderr).toContain(
+        "non-TOML config",
+      );
+      expect(readMockWranglerCalls()).toHaveLength(0);
+      expect(fs.readFileSync(externalArtifact, "utf8")).toBe(artifactJson);
+      expect(() =>
+        JSON.parse(fs.readFileSync(externalArtifact, "utf8")),
+      ).not.toThrow();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("forwards --config and --database in publish.ts deployArgs when explicitly supplied via CLI or env", () => {
     const cliArgv = [
       "--target",

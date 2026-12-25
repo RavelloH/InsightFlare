@@ -120,6 +120,11 @@ async function applyConfigOverrides(
     options.envName,
   );
   if (overrideResult.applied.length > 0) {
+    if (path.extname(configPath).toLowerCase() !== ".toml") {
+      throw new Error(
+        `Cannot apply TOML Wrangler environment overrides (${overrideResult.applied.join(", ")}) to non-TOML config ${configPath}. Use a .toml source config (e.g. wrangler.toml) or unset the override environment variables.`,
+      );
+    }
     fs.writeFileSync(configPath, overrideResult.content);
     runtime.rlog.success(
       `Applied Wrangler config overrides: ${overrideResult.applied.join(", ")}`,
