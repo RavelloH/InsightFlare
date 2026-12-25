@@ -118,6 +118,7 @@ function sanitizedConfig(config) {
     analyticsEngine: (config.analytics_engine_datasets ?? []).map(
       ({ binding, dataset }) => ({ binding, dataset }),
     ),
+    ai: config.ai?.binding ? [config.ai.binding] : [],
   };
   assert(
     bindings.durableObjects.some(

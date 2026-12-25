@@ -4079,7 +4079,56 @@ requestObservation:
     eventAt: 事件时间
     receivedAt: 接收时间
     continent: 大洲
+aiCharts:
+  action: "解读图表"
+  loading: "正在解读图表…"
+  retry: "重试"
+  sourceData: "依据的数据"
+  time: "时间"
+  previousPeriod: "对比时段"
+  unnamed: "（无名称）"
+  notice: "由 AI 根据图表中的数据生成，可能有遗漏。"
+  demoNotice: "这是演示用的预设回答，没有调用 AI 模型。"
+  errors:
+    disabled: "AI 功能已关闭。"
+    daily_limit: "今天的 AI 用量已达上限，UTC 0 点重置。"
+    user_limit: "你今天的 AI 用量已达上限，UTC 0 点重置。"
+    provider_exhausted: "Cloudflare 账户今天的免费 AI 额度已用完，UTC 0 点重置。"
+    timeout: "AI 模型响应超时。"
+    failed: "未能解读这张图表。"
+    unreliable: "回答中有数据里不存在的数字，已丢弃。"
+  demo:
+    first: "{name} 排在第一，{metric}为 {value}。"
+    second: "{name} 排在其后，{metric}为 {value}。"
+    peak: "{name}在 {time} 达到最高，为 {value}。"
 systemSettings:
+  ai:
+    title: "AI 功能"
+    description: "使用 Cloudflare Workers AI 解读图表。"
+    enabled: "启用 AI 功能"
+    enabledHint: "只会把图表中显示的数据发送给你自己的 Cloudflare 账户中的 Workers AI。"
+    bindingMissing: "当前部署没有 Workers AI 绑定，无法使用 AI 功能。请用部署工具升级 InsightFlare 以添加绑定。"
+    dailyLimit: "每日上限（神经元）"
+    userDailyLimit: "每人每日上限（神经元）"
+    model: "模型"
+    modelHint: "默认使用 Gemma 4。也可以选择 gpt-oss，用量约为 3 倍。"
+    cost: "Cloudflare 每天免费提供 10,000 神经元，由整个账户共用，UTC 0 点重置。账户中的其他项目也会占用这份额度。"
+    costHigh: "已高于默认的 8,000。Cloudflare 每天免费提供 10,000 神经元，由整个账户共用。超出后，免费版会报错，付费版按每 1,000 神经元 0.011 美元收费。"
+    modelUnavailable: "Cloudflare 的模型目录中已没有这个模型，请求会改用下一个可用模型。"
+    saved: "AI 设置已保存。"
+    saveFailed: "保存 AI 设置失败。"
+    loadFailed: "读取 AI 设置失败。"
+    usageTitle: "今日用量"
+    usageTotal: "{used} / {limit} 神经元"
+    usageEmpty: "今天还没有使用 AI。"
+    usageFailed: "读取今日用量失败。"
+    providerExhausted: "Cloudflare 提示账户的 AI 额度已用完，UTC 0 点前不再发送请求。"
+    user: "用户"
+    feature: "功能"
+    requests: "请求数"
+    neurons: "神经元"
+    features:
+      chart_explanation: "图表解读"
   automaticIssueFeedback:
     title: "自动问题反馈"
     description: "自动反馈匿名化的实例性能与错误诊断信息，帮助我们改进 InsightFlare"

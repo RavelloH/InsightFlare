@@ -262,6 +262,27 @@ describe("safe invocation error diagnostics", () => {
     ["database is locked " + secret, "Database busy or locked"],
     ["fetch failed " + secret, "Connection or network failure"],
     ["Cannot read properties of " + secret, "Invalid property access"],
+    [
+      "Expression tree is too large (maximum depth 100) " + secret,
+      "SQL statement too large or complex",
+    ],
+    [
+      "too many terms in ORDER BY clause " + secret,
+      "SQL statement too large or complex",
+    ],
+    ["bad JSON path: " + secret, "Malformed JSON in SQL"],
+    ["integer overflow " + secret, "Integer overflow"],
+    ["string or blob too big " + secret, "Database value too large"],
+    [
+      "D1_TYPE_ERROR: not supported for value " + secret,
+      "Database type mismatch",
+    ],
+    ["ambiguous column name: " + secret, "Ambiguous database column"],
+    ["no such function: " + secret, "Invalid SQL function call"],
+    ["disk I/O error " + secret, "Database storage failure"],
+    [secret + ": SQLITE_AUTH", "SQLITE_AUTH"],
+    [secret + ": SQLITE_READONLY_DBMOVED", "SQLITE_READONLY"],
+    [secret + ": SQLITE_MADEUP", null],
     ["operation aborted " + secret, "Operation aborted"],
     ["syntax error near " + secret, "SQL syntax error"],
     [secret, null],
@@ -270,6 +291,22 @@ describe("safe invocation error diagnostics", () => {
     expect(value.message).toBe(expected);
     expect(value.code).toBe("unclassified_logged_error");
     expect(JSON.stringify(value)).not.toContain(secret);
+  });
+
+  it("never leaves a database failure without a message", () => {
+    const value = state();
+    const error = captureErrorDiagnostic(d1, { errorMessage: secret });
+    expect(error.message).toBe("Unrecognized database error");
+    appendErrorDiagnostic(value, error);
+    expect(decodeErrorDiagnostics(value)).toEqual(value);
+    expect(JSON.stringify(value)).not.toContain(secret);
+    // A known cause already explains it.
+    expect(
+      captureErrorDiagnostic(d1, {
+        errorMessage: secret,
+        errorCause: "SQLITE_CORRUPT",
+      }),
+    ).toMatchObject({ message: null, causes: ["SQLITE_CORRUPT"] });
   });
 
   it("bounds distinct errors and preserves trusted failures instead of unknown noise", () => {

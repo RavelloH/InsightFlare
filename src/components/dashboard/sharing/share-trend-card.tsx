@@ -9,6 +9,7 @@ import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import {
   Card,
+  CardAction,
   CardContent,
   CardHeader,
   CardTitle,
@@ -21,6 +22,10 @@ import {
 } from "@tanstack/react-query";
 
 import {
+  ExplainChartButton,
+  useChartExplainer,
+} from "@/components/dashboard/ai/chart-explainer";
+import {
   AnnotationCoverageNotice,
   type AnnotationCoverageStatus,
 } from "@/components/dashboard/annotations/annotation-coverage-notice";
@@ -29,7 +34,11 @@ import {
   dashboardComparisonLabel,
   useDashboardComparisonQuery,
 } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
-import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
+import {
+  useDashboardQuery,
+  useDashboardQueryReady,
+} from "@/components/dashboard/shell/dashboard-query-provider";
+import { shareTrendInput } from "@/lib/ai/chart-input";
 import {
   addZonedInterval,
   startOfZonedInterval,
@@ -315,6 +324,57 @@ function ShareTrendPeriodLabel({ label }: { label: string }) {
     <div className="text-xs font-medium text-muted-foreground">{label}</div>
   );
 }
+function ShareTrendExplainAction({
+  locale,
+  title,
+  trendData,
+  dataWindow,
+  comparisonTrendData,
+  comparisonDataWindow,
+  disabled,
+  otherLabel,
+  formatSeriesLabel,
+}: Pick<
+  ShareTrendChartCardProps,
+  | "locale"
+  | "title"
+  | "trendData"
+  | "dataWindow"
+  | "comparisonTrendData"
+  | "comparisonDataWindow"
+  | "formatSeriesLabel"
+> & { disabled: boolean; otherLabel: string }) {
+  const explainer = useChartExplainer();
+  const { filters } = useDashboardQuery();
+  if (!explainer) return null;
+  const { messages } = explainer;
+  return (
+    <CardAction>
+      <ExplainChartButton
+        disabled={disabled}
+        getInput={() =>
+          shareTrendInput(
+            {
+              locale,
+              title,
+              window: dataWindow,
+              filters,
+              comparisonWindow: comparisonDataWindow,
+            },
+            {
+              trendData,
+              comparisonTrendData,
+              visitorsLabel: messages.common.visitors,
+              otherLabel,
+              unnamedLabel: messages.aiCharts.unnamed,
+              formatSeriesLabel,
+            },
+          )
+        }
+      />
+    </CardAction>
+  );
+}
 export interface ShareTrendChartCardProps {
   annotations?: readonly Annotation[];
   annotationStatus?: AnnotationCoverageStatus;
@@ -427,6 +487,17 @@ export const ShareTrendChartCard = memo(function ShareTrendChartCard({
           <RiLineChartLine className="size-4" />
           {title}
         </CardTitle>
+        <ShareTrendExplainAction
+          locale={locale}
+          title={title}
+          trendData={trendData}
+          dataWindow={dataWindow}
+          comparisonTrendData={comparisonTrendData}
+          comparisonDataWindow={comparisonDataWindow}
+          disabled={loading || !hydrated || !hasContent}
+          otherLabel={otherLabel}
+          formatSeriesLabel={formatSeriesLabel}
+        />
         {headerBelow ? <div>{headerBelow}</div> : null}
       </CardHeader>
       <CardContent>
