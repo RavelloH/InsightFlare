@@ -367,6 +367,7 @@ export function RevenueClientPage({
         converted={converted}
         exponent={exponent}
         enabled={queryReady && Boolean(currency)}
+        diagnostics={report?.diagnostics}
       />
       {guide}
     </div>

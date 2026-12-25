@@ -139,10 +139,11 @@ export function handlePlannedSiteRevenueOrdersSearch(
     {},
     {},
     {
-      query: ({ currency, convertTo, refundStatus }) => ({
+      query: ({ currency, convertTo, refundStatus, link }) => ({
         currency: convertTo ?? currency,
         convert: convertTo !== undefined,
         refund: refundStatus,
+        link,
       }),
       result: (value, { convertTo }) =>
         response(projectRevenueOrders(value as RevenueOrdersPage, convertTo)),

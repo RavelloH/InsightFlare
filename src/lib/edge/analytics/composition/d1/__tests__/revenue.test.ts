@@ -219,6 +219,7 @@ describe("revenue summary of API v1", () => {
         unmatchedRefunds: 0,
         currencyMismatchedRefunds: 0,
         overRefundedOrders: 0,
+        refundIssues: [],
       },
     });
     expect(meta.currencyConversion).toEqual({ convertedTo: null });

@@ -111,6 +111,7 @@ const report = (
   currencies,
   diagnostics: {
     unmatchedRefunds,
+    refundIssues: [],
     currencyMismatchedRefunds: 0,
     overRefundedOrders: 0,
   },

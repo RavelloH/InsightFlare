@@ -670,7 +670,7 @@ export async function runExtra(
     const runtime = createEdgeSiteAnalyticsRuntime({ env, siteId });
     const execution = { signal, capturedAtMs: now };
     if (order) {
-      const { currency, convertTo, refundStatus, search } = order;
+      const { currency, convertTo, refundStatus, link, search } = order;
       const result = revenueResult(
         await runtime.execute(
           "revenue-orders",
@@ -681,6 +681,7 @@ export async function runExtra(
             currency: convertTo ?? currency,
             convert: convertTo !== undefined,
             refund: refundStatus,
+            link,
             search,
             ...(recordFilter ? { filters: recordFilter } : {}),
           },

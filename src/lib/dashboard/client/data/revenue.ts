@@ -7,6 +7,7 @@ import type {
   RevenueBreakdown,
   RevenueBreakdownTrend,
   RevenueDimension,
+  RevenueIdentity,
   RevenueOrdersPage,
   RevenueRefundState,
   RevenueReport,
@@ -120,11 +121,12 @@ export function fetchRevenueOrders(
   options: RevenueCurrencySource & {
     readonly search?: string;
     readonly refund?: RevenueRefundState;
+    readonly link?: RevenueIdentity;
     readonly cursor?: string | null;
     readonly signal?: AbortSignal;
   },
 ): Promise<RevenueOrdersPage> {
-  const { search, refund, cursor, signal } = options;
+  const { search, refund, link, cursor, signal } = options;
   return read(
     "revenue-orders",
     siteId,
@@ -134,6 +136,7 @@ export function fetchRevenueOrders(
       ...currencyParams(options),
       ...(search ? { search } : {}),
       ...(refund ? { refund } : {}),
+      ...(link ? { link } : {}),
       ...(cursor ? { cursor } : {}),
     },
     signal,

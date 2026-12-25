@@ -26792,10 +26792,47 @@ paths:
                                 type: integer
                                 minimum: 0
                                 maximum: 9007199254740991
+                              refundIssues:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    issue:
+                                      type: string
+                                      enum:
+                                        - unmatched
+                                        - currency_mismatch
+                                        - over_refunded
+                                    eventId:
+                                      type: string
+                                    orderId:
+                                      type: string
+                                    currency:
+                                      type: string
+                                    exponent:
+                                      anyOf:
+                                        - type: integer
+                                          minimum: 0
+                                          maximum: 9007199254740991
+                                        - type: "null"
+                                    amountMinor:
+                                      type: string
+                                    occurredAt:
+                                      type: string
+                                  required:
+                                    - issue
+                                    - eventId
+                                    - orderId
+                                    - currency
+                                    - exponent
+                                    - amountMinor
+                                    - occurredAt
+                                  additionalProperties: false
                             required:
                               - unmatchedRefunds
                               - currencyMismatchedRefunds
                               - overRefundedOrders
+                              - refundIssues
                             additionalProperties: false
                           - type: "null"
                     required:
@@ -26833,6 +26870,7 @@ paths:
                     unmatchedRefunds: 0
                     currencyMismatchedRefunds: 0
                     overRefundedOrders: 0
+                    refundIssues: []
                 meta:
                   requestId: req_01J7EXAMPLE
                   generatedAt: 2026-11-22T08:30:12Z
@@ -29035,6 +29073,15 @@ paths:
                     - partial
                     - full
                   description: Only orders that were not, partly, or fully refunded.
+                link:
+                  type: string
+                  enum:
+                    - visit
+                    - direct
+                    - missing
+                    - none
+                  description: Only orders connected to a visitor through a visit, an ID alone, a
+                    visit ID that was never recorded, or not at all.
                 search:
                   type: string
                   minLength: 1

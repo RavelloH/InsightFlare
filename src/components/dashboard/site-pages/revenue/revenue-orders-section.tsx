@@ -64,13 +64,17 @@ import type { FilterDocument } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import {
+  REVENUE_IDENTITIES,
   REVENUE_REFUND_STATES,
+  type RevenueDiagnosticCounts,
+  type RevenueIdentity,
   type RevenueOrder,
   type RevenueRefundState,
 } from "@/lib/revenue/report";
 import { cn } from "@/lib/utils";
 
 import { revenueKindLabel } from "./revenue-kinds";
+import { RevenueRefundIssues } from "./revenue-refund-issues";
 
 const SEARCH_DELAY_MS = 300;
 const SKELETON_ROWS = 8;
@@ -164,6 +168,7 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
   converted,
   exponent,
   enabled,
+  diagnostics,
 }: {
   readonly locale: Locale;
   readonly messages: AppMessages;
@@ -176,6 +181,8 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
   readonly converted: boolean;
   readonly exponent: number;
   readonly enabled: boolean;
+  /** Absent under a filter, which cannot select refunds without an order. */
+  readonly diagnostics?: RevenueDiagnosticCounts | null;
 }) {
   const labels = messages.revenue;
   const refundLabels = useMemo<Record<RevenueRefundState, string>>(
@@ -189,6 +196,13 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [refund, setRefund] = useState<RevenueRefundState | "all">("all");
+  const [link, setLink] = useState<RevenueIdentity | "all">("all");
+  const linkLabels: Readonly<Record<RevenueIdentity, string>> = {
+    visit: labels.linkVisit,
+    direct: labels.linkDirect,
+    missing: labels.visitNotFound,
+    none: labels.noIdentity,
+  };
   useEffect(() => {
     const timer = setTimeout(() => setSearch(query.trim()), SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
@@ -291,6 +305,7 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
       converted,
       search,
       refund,
+      link,
     ],
     queryFn: ({ pageParam, signal }) =>
       fetchRevenueOrders(siteId, timeWindow, filters, {
@@ -298,6 +313,7 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
         converted,
         search,
         refund: refund === "all" ? undefined : refund,
+        link: link === "all" ? undefined : link,
         cursor: pageParam,
         signal,
       }),
@@ -661,178 +677,213 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
   };
 
   return (
-    <section className="space-y-3">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="inline-flex items-center gap-2 text-sm font-medium">
-            <RiFileList3Line className="size-4 shrink-0" />
-            {labels.ordersTitle}
-          </h2>
-        </div>
-        <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
-          <div className="relative min-w-0 flex-1 sm:w-80 sm:flex-none">
-            <RiSearchLine className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={labels.searchOrders}
-              aria-label={labels.searchOrders}
-              className="pl-8"
-            />
-          </div>
-          <Select
-            value={refund}
-            onValueChange={(value) =>
-              setRefund(value as RevenueRefundState | "all")
-            }
-          >
-            <SelectTrigger aria-label={labels.refundStatus}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{labels.allRefundStates}</SelectItem>
-              {REVENUE_REFUND_STATES.map((state) => (
-                <SelectItem key={state} value={state}>
-                  {refundLabels[state]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <AnalyticsTableColumnSettings
-            columns={columnDefinitions}
-            orderedIds={columns.orderedIds}
-            visibleIds={columns.visibleIds}
-            onOrderChange={columns.setOrder}
-            onVisibilityChange={columns.setVisible}
-            onReset={columns.reset}
-            labels={messages.common.tableColumns}
-          />
-        </div>
-      </div>
-
-      <AnalyticsDataTable<RevenueOrder>
-        minTableWidth="80rem"
-        tableClassName="min-w-[80rem]"
-        header={
-          <TableRow>
-            {columns.visibleIds.map((id) => (
-              <Fragment key={id}>
-                {header(columnDefinitions.find((column) => column.id === id)!)}
-              </Fragment>
-            ))}
-          </TableRow>
-        }
-        rows={rows}
-        getRowKey={(order) => order.eventId}
-        renderRow={(order) => ({
-          children: columns.visibleIds.map((column) => (
-            <Fragment key={column}>{renderCell(order, column)}</Fragment>
-          )),
-          props: {
-            role: "button",
-            tabIndex: 0,
-            className:
-              "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70",
-            onClick: () => openDetail("event", order.eventId),
-            onKeyDown: (event) => {
-              if (event.key !== "Enter" && event.key !== " ") return;
-              event.preventDefault();
-              openDetail("event", order.eventId);
-            },
-          },
-        })}
-        renderSkeletonRow={(index) =>
-          columns.visibleIds.map((column) => (
-            <TableCell
-              adjustCheckboxPadding={false}
-              key={`${index}-${column}`}
-              className={column === "orderId" ? "pl-4" : undefined}
-            >
-              <div className={cn(ROW_CONTENT, "gap-2")}>
-                {column === "visitor" ? (
-                  <Skeleton className="size-6 shrink-0 rounded-full" />
-                ) : null}
-                <Skeleton className={cn("h-4", SKELETON_WIDTHS[column])} />
-              </div>
-            </TableCell>
-          ))
-        }
-        skeletonRows={SKELETON_ROWS}
-        columnCount={columns.visibleIds.length}
-        loading={
-          !enabled ||
-          orders.isPending ||
-          (isFetching && !orders.isFetchingNextPage)
-        }
-        loadingMore={orders.isFetchingNextPage}
-        error={orders.isError && rows.length === 0}
-        errorContent={labels.loadFailed}
-        emptyContent={labels.ordersEmpty}
-        appendError={isFetchNextPageError}
-        appendErrorContent={labels.loadFailed}
-        hasMore={hasNextPage}
-        onLoadMore={loadMore}
-        enableTimeTooltips
-        messages={messages}
-      />
-
-      <EventDetailDrawer
+    <>
+      <RevenueRefundIssues
         locale={locale}
         messages={messages}
-        labels={messages.events}
-        siteId={siteId}
-        pathname={pathname}
-        open={Boolean(eventId)}
-        onOpenChange={(open) => {
-          if (!open) closeDetail();
-        }}
-        detail={event}
-        loading={eventDetail.isPending && !event}
-        error={eventDetail.isError && !event}
-        eventKind="custom"
-        expectsOrder
+        issues={diagnostics?.refundIssues ?? []}
+        total={
+          diagnostics
+            ? diagnostics.unmatchedRefunds +
+              diagnostics.currencyMismatchedRefunds +
+              diagnostics.overRefundedOrders
+            : 0
+        }
+        onOpen={(id) => openDetail("event", id)}
       />
+      <section className="space-y-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="inline-flex items-center gap-2 text-sm font-medium">
+              <RiFileList3Line className="size-4 shrink-0" />
+              {labels.ordersTitle}
+            </h2>
+          </div>
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
+            <div className="relative min-w-0 flex-1 sm:w-80 sm:flex-none">
+              <RiSearchLine className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={labels.searchOrders}
+                aria-label={labels.searchOrders}
+                className="pl-8"
+              />
+            </div>
+            <Select
+              value={refund}
+              onValueChange={(value) =>
+                setRefund(value as RevenueRefundState | "all")
+              }
+            >
+              <SelectTrigger aria-label={labels.refundStatus}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{labels.allRefundStates}</SelectItem>
+                {REVENUE_REFUND_STATES.map((state) => (
+                  <SelectItem key={state} value={state}>
+                    {refundLabels[state]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={link}
+              onValueChange={(value) =>
+                setLink(value as RevenueIdentity | "all")
+              }
+            >
+              <SelectTrigger aria-label={labels.linkStatus}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{labels.allLinkStates}</SelectItem>
+                {REVENUE_IDENTITIES.map((status) => (
+                  <SelectItem key={status} value={status}>
+                    {linkLabels[status]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <AnalyticsTableColumnSettings
+              columns={columnDefinitions}
+              orderedIds={columns.orderedIds}
+              visibleIds={columns.visibleIds}
+              onOrderChange={columns.setOrder}
+              onVisibilityChange={columns.setVisible}
+              onReset={columns.reset}
+              labels={messages.common.tableColumns}
+            />
+          </div>
+        </div>
 
-      {(detail?.kind === "visitor"
-        ? [{ kind: detail.kind, id: detail.id }, ...nested]
-        : []
-      ).map(({ kind, id }, index) => (
-        <DetailDrawer
-          key={`${index}:${kind}:${id}`}
-          ariaLabel={
-            kind === "visitor"
-              ? messages.visitors.title
-              : messages.sessionDetail.visitDetailsTitle
+        <AnalyticsDataTable<RevenueOrder>
+          minTableWidth="80rem"
+          tableClassName="min-w-[80rem]"
+          header={
+            <TableRow>
+              {columns.visibleIds.map((id) => (
+                <Fragment key={id}>
+                  {header(
+                    columnDefinitions.find((column) => column.id === id)!,
+                  )}
+                </Fragment>
+              ))}
+            </TableRow>
           }
-          drawerKey={`${index}:${kind}:${id}`}
-          open
+          rows={rows}
+          getRowKey={(order) => order.eventId}
+          renderRow={(order) => ({
+            children: columns.visibleIds.map((column) => (
+              <Fragment key={column}>{renderCell(order, column)}</Fragment>
+            )),
+            props: {
+              role: "button",
+              tabIndex: 0,
+              className:
+                "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70",
+              onClick: () => openDetail("event", order.eventId),
+              onKeyDown: (event) => {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                openDetail("event", order.eventId);
+              },
+            },
+          })}
+          renderSkeletonRow={(index) =>
+            columns.visibleIds.map((column) => (
+              <TableCell
+                adjustCheckboxPadding={false}
+                key={`${index}-${column}`}
+                className={column === "orderId" ? "pl-4" : undefined}
+              >
+                <div className={cn(ROW_CONTENT, "gap-2")}>
+                  {column === "visitor" ? (
+                    <Skeleton className="size-6 shrink-0 rounded-full" />
+                  ) : null}
+                  <Skeleton className={cn("h-4", SKELETON_WIDTHS[column])} />
+                </div>
+              </TableCell>
+            ))
+          }
+          skeletonRows={SKELETON_ROWS}
+          columnCount={columns.visibleIds.length}
+          loading={
+            !enabled ||
+            orders.isPending ||
+            (isFetching && !orders.isFetchingNextPage)
+          }
+          loadingMore={orders.isFetchingNextPage}
+          error={orders.isError && rows.length === 0}
+          errorContent={labels.loadFailed}
+          emptyContent={labels.ordersEmpty}
+          appendError={isFetchNextPageError}
+          appendErrorContent={labels.loadFailed}
+          hasMore={hasNextPage}
+          onLoadMore={loadMore}
+          enableTimeTooltips
+          messages={messages}
+        />
+
+        <EventDetailDrawer
+          locale={locale}
+          messages={messages}
+          labels={messages.events}
+          siteId={siteId}
+          pathname={pathname}
+          open={Boolean(eventId)}
           onOpenChange={(open) => {
-            if (open) return;
-            if (index === 0) closeDetail();
-            else setNested((current) => current.slice(0, index - 1));
+            if (!open) closeDetail();
           }}
-        >
-          {kind === "visitor" ? (
-            <VisitorDetailClientPage
-              locale={locale}
-              messages={messages}
-              siteId={siteId}
-              pathname={pathname.replace(/\/revenue$/, "/visitors")}
-              visitorId={id}
-              onOpenSession={(next) => openNested("session", next)}
-            />
-          ) : (
-            <SessionDetailClientPage
-              locale={locale}
-              messages={messages}
-              siteId={siteId}
-              pathname={pathname.replace(/\/revenue$/, "/sessions")}
-              sessionId={id}
-              onOpenVisitor={(next) => openNested("visitor", next)}
-            />
-          )}
-        </DetailDrawer>
-      ))}
-    </section>
+          detail={event}
+          loading={eventDetail.isPending && !event}
+          error={eventDetail.isError && !event}
+          eventKind="custom"
+          expectsOrder
+        />
+
+        {(detail?.kind === "visitor"
+          ? [{ kind: detail.kind, id: detail.id }, ...nested]
+          : []
+        ).map(({ kind, id }, index) => (
+          <DetailDrawer
+            key={`${index}:${kind}:${id}`}
+            ariaLabel={
+              kind === "visitor"
+                ? messages.visitors.title
+                : messages.sessionDetail.visitDetailsTitle
+            }
+            drawerKey={`${index}:${kind}:${id}`}
+            open
+            onOpenChange={(open) => {
+              if (open) return;
+              if (index === 0) closeDetail();
+              else setNested((current) => current.slice(0, index - 1));
+            }}
+          >
+            {kind === "visitor" ? (
+              <VisitorDetailClientPage
+                locale={locale}
+                messages={messages}
+                siteId={siteId}
+                pathname={pathname.replace(/\/revenue$/, "/visitors")}
+                visitorId={id}
+                onOpenSession={(next) => openNested("session", next)}
+              />
+            ) : (
+              <SessionDetailClientPage
+                locale={locale}
+                messages={messages}
+                siteId={siteId}
+                pathname={pathname.replace(/\/revenue$/, "/sessions")}
+                sessionId={id}
+                onOpenVisitor={(next) => openNested("visitor", next)}
+              />
+            )}
+          </DetailDrawer>
+        ))}
+      </section>
+    </>
   );
 });

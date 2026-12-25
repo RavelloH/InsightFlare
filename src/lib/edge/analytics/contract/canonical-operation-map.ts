@@ -13,6 +13,7 @@ import type {
   RevenueBreakdownTrend,
   RevenueCurrencyBreakdown,
   RevenueDimension,
+  RevenueIdentity,
   RevenueOrdersPage,
   RevenueRefundState,
   RevenueReport,
@@ -268,6 +269,7 @@ export interface RevenueOrdersQuery extends BaseQuery {
   readonly convert: boolean;
   readonly search?: string;
   readonly refund?: RevenueRefundState;
+  readonly link?: RevenueIdentity;
   readonly page: PageRequest;
 }
 

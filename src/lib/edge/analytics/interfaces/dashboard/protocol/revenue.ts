@@ -21,6 +21,7 @@ import {
 import type { Env } from "@/lib/edge/types";
 import {
   REVENUE_DIMENSIONS,
+  REVENUE_IDENTITIES,
   REVENUE_REFUND_STATES,
 } from "@/lib/revenue/report";
 
@@ -82,11 +83,15 @@ export async function handleRevenueContract(
   const requested = url.searchParams.get("refund");
   const refund = REVENUE_REFUND_STATES.find((item) => item === requested);
   if (requested !== null && !refund) return badRequest("Invalid refund state");
+  const status = url.searchParams.get("link");
+  const link = REVENUE_IDENTITIES.find((item) => item === status);
+  if (status !== null && !link) return badRequest("Invalid link status");
   const result = await runtime.execute(operation, {
     ...base,
     currency,
     convert,
     refund,
+    link,
     search: parseListSearch(url),
     page: {
       limit: parseLimit(url, 50, 200),

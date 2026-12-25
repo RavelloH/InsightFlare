@@ -293,6 +293,7 @@ export const toolDetails = {
       convertTo:
         "Orders only: also return each amount converted to this ISO 4217 currency.",
       refundStatus: "Orders only: none, partial or full.",
+      link: "Orders only: visit, direct, missing or none, as in the link of an order.",
       search: "Orders only: part of the order ID.",
       filter:
         "Optional shared DSL, inline or saved filter for orders, standalone event search or sessionPath, where it selects whole sessions. Applied before pagination. Saved filters require analysis:read; payload predicates require event_schema:read as well as analytics_detail:read.",
