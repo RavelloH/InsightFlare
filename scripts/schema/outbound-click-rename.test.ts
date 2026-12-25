@@ -12,7 +12,7 @@ import {
 import { loadMigrations } from "./database";
 
 const HOUR = 3_600_000;
-const FIRST_HOUR = 500_000;
+const FIRST_HOUR = 400_000;
 const OLD = 10;
 
 function database(): DatabaseSync {
@@ -38,6 +38,7 @@ function addEvent(
     domain: "example.com",
   },
   source = "browser",
+  receivedAt?: number,
 ): number {
   sequence += 1;
   const at = (FIRST_HOUR + hour) * HOUR + sequence;
@@ -47,8 +48,13 @@ function addEvent(
         `INSERT INTO events(site_pk, event_id, event_name_id, occurred_at, received_at, source,
           properties_json, node_count, payload_bytes) VALUES (1, ?, ${OLD}, ?, ?, ?, ?, 3, 2)`,
       )
-      .run(`e${sequence}`, at, at, source, JSON.stringify(properties))
-      .lastInsertRowid,
+      .run(
+        `e${sequence}`,
+        at,
+        receivedAt ?? at,
+        source,
+        JSON.stringify(properties),
+      ).lastInsertRowid,
   );
 }
 
@@ -104,6 +110,10 @@ describe("outbound click history rename", () => {
           domain: "example.com",
         }),
         addEvent(db, 0, undefined, "server"),
+        addEvent(db, 0, {
+          url: "https://example.com:pw@evil.test/",
+          domain: "example.com",
+        }),
       ];
       await finish(db);
       for (const pk of moved) expect(nameOf(db, pk)).toBe(-100);
@@ -118,7 +128,7 @@ describe("outbound click history rename", () => {
     try {
       const events = [0, 0, 0, 1, 2].map((hour) => addEvent(db, hour));
       expect(await run(db, 2)).toEqual({ renamed: 3, done: false });
-      const later = addEvent(db, 2);
+      const later = addEvent(db, 2, undefined, "browser", Date.now() + HOUR);
       expect(await run(db, 2)).toEqual({ renamed: 2, done: false });
       await finish(db, 2);
       for (const pk of events) expect(nameOf(db, pk)).toBe(-100);

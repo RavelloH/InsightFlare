@@ -16,7 +16,8 @@ const HOUR_MS = 3_600_000;
 
 interface RenameState {
   done: boolean;
-  maxEventPk: number;
+  /** Events received after the first run are not history. */
+  cutoffMs: number;
   /** Position: the old name being moved and the first hour not yet visited. */
   nameId: number;
   fromMs: number;
@@ -25,17 +26,23 @@ interface RenameState {
 /** Null once there is nothing left to do. */
 export type OutboundRenameOutcome = { renamed: number; done: boolean } | null;
 
+const URL_VALUE = "json_extract(properties_json, '$.url')";
+const DOMAIN = "json_extract(properties_json, '$.domain')";
+const AFTER_SCHEME = `substr(${URL_VALUE}, instr(${URL_VALUE}, '://') + 3)`;
+/** Everything between the scheme and the path, userinfo and port included. */
+const AUTHORITY = `substr(${AFTER_SCHEME}, 1, instr(${AFTER_SCHEME}, '/') - 1)`;
+
 /** Exactly what the old tracker sent: the link and its host, nothing else. */
 const OLD_TRACKER_EVENT = `source IN ('browser', 'unknown')
   AND json_type(properties_json, '$.url') IS 'text'
   AND json_type(properties_json, '$.domain') IS 'text'
   AND (SELECT count(*) FROM json_each(properties_json)) = 2
-  AND length(json_extract(properties_json, '$.url')) <= 2048
-  AND length(json_extract(properties_json, '$.domain')) BETWEEN 1 AND 253
-  AND (instr(json_extract(properties_json, '$.url'), 'https://' || json_extract(properties_json, '$.domain') || '/') = 1
-    OR instr(json_extract(properties_json, '$.url'), 'http://' || json_extract(properties_json, '$.domain') || '/') = 1
-    OR instr(json_extract(properties_json, '$.url'), 'https://' || json_extract(properties_json, '$.domain') || ':') = 1
-    OR instr(json_extract(properties_json, '$.url'), 'http://' || json_extract(properties_json, '$.domain') || ':') = 1)`;
+  AND length(${URL_VALUE}) <= 2048
+  AND length(${DOMAIN}) BETWEEN 1 AND 253
+  AND (instr(${URL_VALUE}, 'https://') = 1 OR instr(${URL_VALUE}, 'http://') = 1)
+  AND (${AUTHORITY} = ${DOMAIN}
+    OR (instr(${AUTHORITY}, ${DOMAIN} || ':') = 1
+      AND rtrim(substr(${AUTHORITY}, length(${DOMAIN}) + 2), '0123456789') = ''))`;
 
 async function loadState(db: DatabaseRuntime): Promise<RenameState> {
   const stored = await db.first<{ value_json: string }>({
@@ -44,11 +51,7 @@ async function loadState(db: DatabaseRuntime): Promise<RenameState> {
     tag: "events.outbound_rename.state",
   });
   if (stored) return JSON.parse(stored.value_json) as RenameState;
-  const latest = await db.first<{ pk: number | null }>({
-    sql: "SELECT max(event_pk) AS pk FROM events",
-    tag: "events.outbound_rename.snapshot",
-  });
-  return { done: false, maxEventPk: latest?.pk ?? 0, nameId: 0, fromMs: 0 };
+  return { done: false, cutoffMs: Date.now(), nameId: 0, fromMs: 0 };
 }
 
 function saveState(state: RenameState) {
@@ -110,9 +113,9 @@ export async function runOutboundRename(
     sql: `SELECT max(occurred_at) AS t FROM (
         SELECT occurred_at FROM events
         WHERE site_pk = ? AND event_name_id = ? AND occurred_at >= ?
-          AND event_pk <= ? AND ${OLD_TRACKER_EVENT}
+          AND received_at <= ? AND ${OLD_TRACKER_EVENT}
         ORDER BY occurred_at LIMIT ?)`,
-    bindings: [name.site_pk, name.id, fromMs, state.maxEventPk, batchEvents],
+    bindings: [name.site_pk, name.id, fromMs, state.cutoffMs, batchEvents],
     tag: "events.outbound_rename.batch",
   });
   if (last?.t === null || last?.t === undefined) {
@@ -132,8 +135,8 @@ export async function runOutboundRename(
     {
       sql: `UPDATE events SET event_name_id = ${OUTBOUND_EVENT_ID}
         WHERE site_pk = ? AND event_name_id = ? AND occurred_at >= ? AND occurred_at < ?
-          AND event_pk <= ? AND ${OLD_TRACKER_EVENT}`,
-      bindings: [name.site_pk, name.id, fromMs, endMs, state.maxEventPk],
+          AND received_at <= ? AND ${OLD_TRACKER_EVENT}`,
+      bindings: [name.site_pk, name.id, fromMs, endMs, state.cutoffMs],
       tag: "events.outbound_rename.events",
     },
     {
