@@ -236,6 +236,24 @@ describe("M3 D1 pre-flight classification", () => {
         (await preflightEvents(db, 1, planned(purchase("p1", "o1"))))
           .duplicates,
       ).toEqual([1]);
+      // Unless it says the same thing: a redelivery may carry a later time.
+      const replayed = await preflightEvents(
+        db,
+        1,
+        planned(
+          { ...purchase("p1", "o1"), occurredAt: 9 },
+          { ...purchase("p1", "o1", 5), occurredAt: 9 },
+        ),
+      );
+      expect(replayed.duplicates).toEqual([1]);
+      expect(replayed.conflicts).toEqual([
+        {
+          seq: 2,
+          eventId: "p1",
+          error: "conflicting_event_id",
+          recordedEventId: "p1",
+        },
+      ]);
     } finally {
       d1.close();
     }
@@ -601,6 +619,7 @@ function engineFixture() {
     storage,
     d1,
     db,
+    host,
     writeDataPoint,
     engine: new LogDoEngine(host),
     close() {
@@ -728,6 +747,58 @@ describe("LogDO authorized server events", () => {
           amount: null,
         },
       ]);
+    } finally {
+      f.close();
+    }
+  });
+});
+
+describe("LogDO replayed revenue events", () => {
+  const payment = (amountMinor: number, occurredAt = now - 1_000) =>
+    envelope({
+      eventId: "pay-1",
+      name: "@purchase",
+      systemId: -1,
+      properties: JSON.stringify({
+        orderId: "o1",
+        amountMinor,
+        currency: "USD",
+      }),
+      nodeCount: 4,
+      occurredAt,
+    });
+
+  it("notes a replay that changes the amount, but not one that only moves in time", async () => {
+    const f = engineFixture();
+    try {
+      const send = async (event: EventEnvelopeV1) =>
+        (
+          await f.engine.ingestEvents(
+            events({ siteId: "site", events: [event] }),
+          )
+        ).status;
+      const noted = () =>
+        f.d1.db
+          .prepare(
+            "SELECT order_id, amount_minor, recorded_event_id FROM revenue_conflicts",
+          )
+          .all();
+
+      await send(payment(100));
+      await send(payment(100));
+      await send(payment(100, now - 500));
+      expect(noted()).toEqual([]);
+
+      expect(await send(payment(120))).toBe(202);
+      await send(payment(120));
+      expect(noted()).toEqual([
+        { order_id: "o1", amount_minor: 120, recorded_event_id: "pay-1" },
+      ]);
+
+      // The note is best effort: the replay is still accepted without it.
+      vi.mocked(f.host.resolveDatabase).mockRejectedValueOnce(new Error("d1"));
+      expect(await send(payment(130))).toBe(202);
+      expect(noted()).toHaveLength(1);
     } finally {
       f.close();
     }

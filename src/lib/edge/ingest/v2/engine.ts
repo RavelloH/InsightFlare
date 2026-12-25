@@ -3,7 +3,10 @@ import {
   isEventEnvelopeV1,
   SERVER_EVENT_LIMITS,
 } from "@insightflare/sdk-core/protocol";
-import { resolveEventName } from "@insightflare/sdk-core/registry";
+import {
+  businessFingerprint,
+  resolveEventName,
+} from "@insightflare/sdk-core/registry";
 
 import type { DatabaseRuntime } from "@/lib/db";
 import { ACTIVE_NOW_WINDOW_MS } from "@/lib/edge/ingest/constants";
@@ -30,6 +33,10 @@ import { LogDoEffects } from "./effects";
 import { type CoreInput, LogDoStorageEngine } from "./engine-storage";
 import { LogDoMaintenance } from "./maintenance";
 import { canApplyVisibility, canBufferSubmitLifecycle } from "./reducer";
+import {
+  noteRevenueConflicts,
+  type RejectedRevenueReport,
+} from "./revenue-conflicts";
 import type { AlarmStorage } from "./scheduler";
 import { peekLiveWalMeta, type WalStorage } from "./wal";
 
@@ -209,9 +216,29 @@ export class LogDoEngine {
       const engine = this.storageEngine;
       const completions: Promise<unknown>[] = [];
       let duplicate = false;
+      const changed: RejectedRevenueReport[] = [];
       const results = envelopes.flatMap((envelope) => {
-        if (engine.state.events.has(envelope.eventId)) {
+        const known = engine.state.events.get(envelope.eventId);
+        if (known) {
           duplicate = true;
+          // It never reaches the D1 check, so a changed amount is noted here.
+          if (
+            known.business !== undefined &&
+            envelope.systemId !== null &&
+            known.business !==
+              businessFingerprint(
+                envelope.systemId,
+                JSON.parse(envelope.properties),
+              )
+          )
+            changed.push({
+              record: {
+                systemId: envelope.systemId,
+                eventDataJson: envelope.properties,
+                occurredAt: envelope.occurredAt,
+              },
+              recordedEventId: envelope.eventId,
+            });
           return [{ eventId: envelope.eventId, durable: "wal" as const }];
         }
         // The synchronous prefix of maintenance.ingest appends before yielding.
@@ -251,16 +278,31 @@ export class LogDoEngine {
       });
       // A retried event may still be confirming its original append.
       if (duplicate) completions.push(this.reconcile());
-      return { results, completion: Promise.all(completions) };
+      return { results, changed, completion: Promise.all(completions) };
     });
     this.ingress = operation.then(
       () => {},
       () => {},
     );
-    const { results, completion } = await operation;
+    const { results, changed, completion } = await operation;
     await completion;
+    if (changed.length) await this.noteChangedReplays(changed);
     logger?.info("do.ingest.events_accepted", { events: results.length });
     return jsonResponse({ ok: true, results }, 202);
+  }
+
+  /** Best effort, like the note itself: the events are already accepted. */
+  private async noteChangedReplays(
+    changed: readonly RejectedRevenueReport[],
+  ): Promise<void> {
+    try {
+      const { db, sitePk } = await this.host.resolveDatabase();
+      await noteRevenueConflicts(db, sitePk, changed);
+    } catch {
+      currentInvocationLogger()?.warn("do.logdo.revenue_conflict_not_noted", {
+        conflicts: changed.length,
+      });
+    }
   }
 
   private async ingestRequest(request: Request): Promise<Response> {

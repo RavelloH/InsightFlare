@@ -10,6 +10,15 @@ const SYSTEM_IDS: readonly number[] = [
   SYSTEM_EVENT_IDS["@refund"],
 ];
 
+export interface RejectedRevenueReport {
+  readonly record: Pick<
+    M3EventRecord,
+    "systemId" | "eventDataJson" | "occurredAt"
+  >;
+  /** The purchase or refund it was rejected for, if it was one. */
+  readonly recordedEventId: string | null;
+}
+
 /**
  * Keeps what the revenue page shows of rejected purchases and refunds. Call it
  * before quarantining them. A failure only loses this note: it must never stall
@@ -18,11 +27,7 @@ const SYSTEM_IDS: readonly number[] = [
 export async function noteRevenueConflicts(
   db: DatabaseRuntime,
   sitePk: number,
-  rejected: readonly {
-    readonly record: M3EventRecord;
-    /** The purchase or refund it was rejected for, if it was one. */
-    readonly recordedEventId: string | null;
-  }[],
+  rejected: readonly RejectedRevenueReport[],
 ): Promise<void> {
   const statements = rejected.flatMap(({ record, recordedEventId }) => {
     if (record.systemId === null || !SYSTEM_IDS.includes(record.systemId))
