@@ -51,7 +51,7 @@ async function readTrend(
   try {
     const { aiUsageDays } = await readRetentionConfig(env);
     const days = Math.min(aiUsageDays, AI_USAGE_TREND_DAYS);
-    return { days, points: await aiLedger(env).history("neurons", days) };
+    return { days, ...(await aiLedger(env).history("neurons", days)) };
   } catch {
     return null;
   }

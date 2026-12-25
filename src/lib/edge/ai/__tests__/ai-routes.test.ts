@@ -45,7 +45,7 @@ beforeEach(() => {
   vi.mocked(readConfig).mockResolvedValue(null);
   models.mockResolvedValue([{ name: AI_MODELS[0].id }]);
   today.mockResolvedValue(usage);
-  history.mockResolvedValue([]);
+  history.mockResolvedValue({ today: "2026-12-24", points: [] });
 });
 
 describe("AI settings", () => {
@@ -93,21 +93,24 @@ describe("AI settings", () => {
         available: index === 0,
       })),
       usage,
-      trend: { days: 30, points: [] },
+      trend: { days: 30, today: "2026-12-24", points: [] },
     });
   });
 
   it("shows the trend of the days that are kept, up to 90", async () => {
     asAdmin(true);
-    const points = [{ day: "2026-12-24", neurons: 11, requests: 1 }];
-    history.mockResolvedValue(points);
+    const shown = {
+      today: "2026-12-24",
+      points: [{ day: "2026-12-24", neurons: 11, requests: 1 }],
+    };
+    history.mockResolvedValue(shown);
     const kept = async (aiUsageDays: number) => {
       vi.mocked(readConfig).mockResolvedValue({ aiUsageDays });
       return (await call("GET")).body.data.trend;
     };
-    expect(await kept(7)).toEqual({ days: 7, points });
+    expect(await kept(7)).toEqual({ days: 7, ...shown });
     expect(history).toHaveBeenLastCalledWith("neurons", 7);
-    expect(await kept(365)).toEqual({ days: 90, points });
+    expect(await kept(365)).toEqual({ days: 90, ...shown });
   });
 
   it("still loads when Cloudflare or the ledger cannot answer", async () => {

@@ -174,7 +174,7 @@ function UsageTrend({
     const used = new Map(
       trend.points.map((point) => [Date.parse(point.day), point.neurons]),
     );
-    const today = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+    const today = Date.parse(trend.today);
     return Array.from({ length: trend.days }, (_, index) => {
       const timestampMs = today - (trend.days - 1 - index) * DAY_MS;
       return { timestampMs, value: used.get(timestampMs) ?? 0 };

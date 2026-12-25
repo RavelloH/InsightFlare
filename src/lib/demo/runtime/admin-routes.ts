@@ -99,6 +99,7 @@ function demoAiConfig(): PublicAiConfig {
     },
     trend: {
       days: 30,
+      today: new Date().toISOString().slice(0, 10),
       points: Array.from({ length: 30 }, (_, index) => {
         const requests = index === 29 ? entry.requests : 9 + ((index * 7) % 23);
         return {

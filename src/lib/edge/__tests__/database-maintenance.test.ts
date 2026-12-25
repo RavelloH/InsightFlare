@@ -4,7 +4,13 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 
 import { runDatabaseMaintenance } from "@/lib/edge/scheduled-tasks/database-maintenance";
+import { readConfig } from "@/lib/edge/system-config";
 import { DEFAULT_RETENTION_CONFIG } from "@/lib/retention";
+
+vi.mock("@/lib/edge/system-config", () => ({
+  readConfig: vi.fn(),
+  upsertConfig: vi.fn(),
+}));
 
 class FakeD1Database {
   readonly db = new DatabaseSync(":memory:");
@@ -43,7 +49,7 @@ function context(d1: FakeD1Database, prune?: (days: number) => unknown) {
         ? { AI_LEDGER_DO: { idFromName: String, get: () => ({ prune }) } }
         : {}),
     },
-    retention: { ...DEFAULT_RETENTION_CONFIG, aiUsageDays: 7 },
+    retention: DEFAULT_RETENTION_CONFIG,
     runId: "maintenance-run",
     invocationId: "maintenance-invocation",
     scheduledTime: Date.now(),
@@ -141,6 +147,12 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
 
     expect(result.summary).not.toHaveProperty("aiUsageDaysDeleted");
     const prune = vi.fn().mockResolvedValue(3);
+    // The defaults must not delete what a longer retention keeps.
+    vi.mocked(readConfig).mockRejectedValueOnce(new Error("offline"));
+    const skipped = await runDatabaseMaintenance(context(d1, prune));
+    expect(skipped.status).toBe("success");
+    expect(prune).not.toHaveBeenCalled();
+    vi.mocked(readConfig).mockResolvedValue({ aiUsageDays: 7 });
     expect(await runDatabaseMaintenance(context(d1, prune))).toMatchObject({
       status: "success",
       summary: { aiUsageDaysDeleted: 3 },

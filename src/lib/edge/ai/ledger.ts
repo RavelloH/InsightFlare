@@ -182,17 +182,21 @@ export class AiUsageLedger extends DurableObject<Env> {
   }
 
   /** Settled totals of today and the days before it, oldest first. */
-  async history(unit: AiUnit, days: number): Promise<AiUsagePoint[]> {
+  async history(
+    unit: AiUnit,
+    days: number,
+  ): Promise<{ today: string; points: AiUsagePoint[] }> {
     const now = Date.now();
     return this.storage.transactionSync(() => {
       this.expire(now);
-      return this.storage.sql
+      const points = this.storage.sql
         .exec<{ day: string; neurons: number; requests: number }>(
           "SELECT day, SUM(amount) AS neurons, SUM(requests) AS requests FROM usage WHERE day > ? AND unit = ? GROUP BY day ORDER BY day",
           utcDay(now - days * DAY_MS),
           unit,
         )
         .toArray();
+      return { today: utcDay(now), points };
     });
   }
 

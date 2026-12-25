@@ -2,7 +2,7 @@ import { createDatabaseRuntime } from "@/lib/db";
 import { aiLedger } from "@/lib/edge/ai/workers-ai";
 import { cleanupOAuth } from "@/lib/oauth/maintenance";
 
-import { readRetentionConfig } from "./retention-config";
+import { loadRetentionConfig } from "./retention-config";
 import type { ScheduledTaskContext, ScheduledTaskOutcome } from "./runner";
 
 const DELETE_BATCH_SIZE = 100;
@@ -41,11 +41,11 @@ async function deleteExpiredInBatches(
 async function deleteOldAiUsage({
   env,
   logger,
-  retention,
 }: ScheduledTaskContext): Promise<number | null> {
   if (!env.AI_LEDGER_DO) return null;
   try {
-    const { aiUsageDays } = retention ?? (await readRetentionConfig(env));
+    // Not the retention of the context: it holds defaults after a failed read.
+    const { aiUsageDays } = await loadRetentionConfig(env);
     return await aiLedger({ AI_LEDGER_DO: env.AI_LEDGER_DO }).prune(
       aiUsageDays,
     );

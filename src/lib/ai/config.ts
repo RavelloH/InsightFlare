@@ -82,7 +82,12 @@ export interface PublicAiConfig extends AiConfig {
   }>;
   usage: AiUsageDay | null;
   /** Null when the ledger could not be read. */
-  trend: { days: number; points: AiUsagePoint[] } | null;
+  trend: {
+    days: number;
+    /** The last UTC day of the trend, by the clock of the server. */
+    today: string;
+    points: AiUsagePoint[];
+  } | null;
 }
 
 export type AiConfigUpdate = Partial<

@@ -134,10 +134,11 @@ describe("AI usage ledger", () => {
     await spend(0, "today", 4);
     await spend(0, "again", 5);
     const days = async (range: number) =>
-      (await ledger.history("neurons", range)).map((point) => point.day);
-    expect(await ledger.history("neurons", 1)).toEqual([
-      { day: "2026-12-24", neurons: 9, requests: 2 },
-    ]);
+      (await ledger.history("neurons", range)).points.map((point) => point.day);
+    expect(await ledger.history("neurons", 1)).toEqual({
+      today: "2026-12-24",
+      points: [{ day: "2026-12-24", neurons: 9, requests: 2 }],
+    });
     expect(await days(30)).toEqual(["2026-11-25", "2026-12-24"]);
     expect(await days(400)).toHaveLength(4);
 

@@ -226,10 +226,12 @@ describe("AI settings card", () => {
     },
     trend: {
       days: 30,
+      // Not the day of the browser: the server decides which days are shown.
+      today: "2026-12-24",
       points: [
         { day: "2026-12-01", neurons: 0, requests: 1 },
         {
-          day: new Date().toISOString().slice(0, 10),
+          day: "2026-12-24",
           neurons: 1200.44,
           requests: 9,
         },
