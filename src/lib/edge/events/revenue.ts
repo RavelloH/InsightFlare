@@ -5,8 +5,8 @@ import type { DatabaseRuntime } from "@/lib/db";
 import {
   REFUND_ISSUE_LIMIT,
   type RevenueDiagnosticCounts,
-  type RevenueRefundIssue,
-  type RevenueRefundIssueKind,
+  type RevenueIssue,
+  type RevenueIssueKind,
 } from "@/lib/revenue/report";
 
 export interface RevenueWindow {
@@ -43,6 +43,73 @@ export async function guardOverflow<T>(work: () => Promise<T>): Promise<T> {
       throw new RevenueAmountOverflowError();
     throw error;
   }
+}
+
+/** Rejected reports of the window, with what was recorded before each. */
+async function queryConflictingReports(
+  db: DatabaseRuntime,
+  window: RevenueWindow,
+): Promise<{ total: number; items: RevenueIssue[] }> {
+  const rows = await db.all<{
+    total: number;
+    conflictId: number;
+    eventId: string | null;
+    orderId: string;
+    currency: string;
+    amount: string;
+    occurredAt: number;
+    recordedCurrency: string | null;
+    recordedAmount: string | null;
+  }>({
+    sql: `SELECT count(*) OVER () AS total, c.id AS conflictId,
+        CASE WHEN r.occurred_at >= ? AND r.occurred_at < ?
+          THEN r.event_id END AS eventId,
+        c.order_id AS orderId, c.currency,
+        CAST(c.amount_minor AS TEXT) AS amount, c.occurred_at AS occurredAt,
+        json_extract(r.properties_json, '$.currency') AS recordedCurrency,
+        CAST(json_extract(r.properties_json, '$.amountMinor') AS TEXT) AS recordedAmount
+      FROM revenue_conflicts c LEFT JOIN events r ON r.site_pk = c.site_pk
+        AND r.event_id = c.recorded_event_id
+      WHERE c.site_pk = ? AND c.occurred_at >= ? AND c.occurred_at < ?
+        AND c.dismissed_at IS NULL
+        ${window.currency ? "AND c.currency = ?" : ""}
+      ORDER BY c.occurred_at DESC, c.id LIMIT ${REFUND_ISSUE_LIMIT}`,
+    bindings: [
+      window.fromMs,
+      window.toMs,
+      window.sitePk,
+      window.fromMs,
+      window.toMs,
+      ...(window.currency ? [window.currency] : []),
+    ],
+    tag: "events.revenue.conflicts",
+  });
+  const results = rows.results ?? [];
+  return {
+    total: Number(results[0]?.total ?? 0),
+    items: results.map(
+      ({
+        total: _total,
+        amount,
+        recordedCurrency,
+        recordedAmount,
+        ...row
+      }) => ({
+        issue: "conflicting_report",
+        ...row,
+        exponent: currencyExponent(row.currency),
+        amountMinor: amount,
+        recorded:
+          recordedCurrency !== null && recordedAmount !== null
+            ? {
+                currency: recordedCurrency,
+                exponent: currencyExponent(recordedCurrency),
+                amountMinor: recordedAmount,
+              }
+            : null,
+      }),
+    ),
+  };
 }
 
 /**
@@ -118,11 +185,13 @@ export async function queryRevenueDiagnostics(
     currencyMismatchedRefunds: Number(counts?.mismatched ?? 0),
     overRefundedOrders: Number(counts?.over ?? 0),
   };
+  const conflicts = await queryConflictingReports(db, window);
+  const found = { ...result, conflictingReports: conflicts.total };
   if (!Object.values(result).some(Boolean))
-    return { ...result, refundIssues: [] };
+    return { ...found, issues: conflicts.items };
   const rows = await guardOverflow(() =>
     db.all<{
-      issue: RevenueRefundIssueKind;
+      issue: RevenueIssueKind;
       eventId: string;
       orderId: string;
       currency: string;
@@ -147,13 +216,33 @@ export async function queryRevenueDiagnostics(
     }),
   );
   return {
-    ...result,
-    refundIssues: (rows.results ?? []).map(
-      ({ amount, ...row }): RevenueRefundIssue => ({
+    ...found,
+    issues: (rows.results ?? [])
+      .map(({ amount, ...row }): RevenueIssue => ({
         ...row,
         exponent: currencyExponent(row.currency),
         amountMinor: amount,
-      }),
-    ),
+        recorded: null,
+        conflictId: null,
+      }))
+      .concat(conflicts.items)
+      .sort((a, b) => b.occurredAt - a.occurredAt)
+      .slice(0, REFUND_ISSUE_LIMIT),
   };
+}
+
+/** Ignores a rejected report; retries of its content stay ignored. */
+export async function dismissRevenueConflict(
+  db: DatabaseRuntime,
+  siteId: string,
+  conflictId: number,
+  now: number,
+): Promise<void> {
+  await db.run({
+    sql: `UPDATE revenue_conflicts SET dismissed_at = ?
+      WHERE id = ? AND dismissed_at IS NULL
+        AND site_pk = (SELECT site_pk FROM site_identities WHERE site_id = ?)`,
+    bindings: [now, conflictId, siteId],
+    tag: "events.revenue.dismiss_conflict",
+  });
 }

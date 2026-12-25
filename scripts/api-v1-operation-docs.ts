@@ -776,7 +776,8 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
           unmatchedRefunds: 0,
           currencyMismatchedRefunds: 0,
           overRefundedOrders: 0,
-          refundIssues: [],
+          conflictingReports: 0,
+          issues: [],
         },
       },
       meta: last7DaysExampleMeta({

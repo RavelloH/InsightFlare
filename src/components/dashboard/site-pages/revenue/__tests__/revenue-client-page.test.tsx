@@ -111,7 +111,8 @@ const report = (
   currencies,
   diagnostics: {
     unmatchedRefunds,
-    refundIssues: [],
+    conflictingReports: 0,
+    issues: [],
     currencyMismatchedRefunds: 0,
     overRefundedOrders: 0,
   },
@@ -427,6 +428,7 @@ describe("RevenueClientPage", () => {
                   messages={messages}
                   siteId="site-1"
                   pathname="/en/app/t/s/revenue"
+                  canManage
                 />
               </TooltipProvider>
             </LayerManagerProvider>

@@ -73,8 +73,8 @@ import {
 } from "@/lib/revenue/report";
 import { cn } from "@/lib/utils";
 
+import { RevenueIssues } from "./revenue-issues";
 import { revenueKindLabel } from "./revenue-kinds";
-import { RevenueRefundIssues } from "./revenue-refund-issues";
 
 const SEARCH_DELAY_MS = 300;
 const SKELETON_ROWS = 8;
@@ -161,6 +161,7 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
   locale,
   messages,
   siteId,
+  canManage,
   pathname,
   window: timeWindow,
   filters,
@@ -173,6 +174,7 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly siteId: string;
+  readonly canManage: boolean;
   readonly pathname: string;
   readonly window: TimeWindow;
   readonly filters: FilterDocument;
@@ -678,18 +680,21 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
 
   return (
     <>
-      <RevenueRefundIssues
+      <RevenueIssues
         locale={locale}
         messages={messages}
-        issues={diagnostics?.refundIssues ?? []}
+        issues={diagnostics?.issues ?? []}
         total={
           diagnostics
             ? diagnostics.unmatchedRefunds +
               diagnostics.currencyMismatchedRefunds +
-              diagnostics.overRefundedOrders
+              diagnostics.overRefundedOrders +
+              diagnostics.conflictingReports
             : 0
         }
         onOpen={(id) => openDetail("event", id)}
+        siteId={siteId}
+        canManage={canManage}
       />
       <section className="space-y-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

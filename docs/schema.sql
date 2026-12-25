@@ -553,6 +553,25 @@ CREATE TABLE oauth_limits (
 
 CREATE INDEX oauth_limits_expiry ON oauth_limits(expires_at);
 
+CREATE TABLE revenue_conflicts (
+  id INTEGER PRIMARY KEY,
+  site_pk INTEGER NOT NULL REFERENCES site_identities(site_pk) CHECK (site_pk > 0),
+  event_name_id INTEGER NOT NULL CHECK (event_name_id IN (-1, -2)),
+  order_id TEXT NOT NULL,
+  -- Empty for purchases.
+  refund_id TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  amount_minor INTEGER NOT NULL,
+  occurred_at INTEGER NOT NULL,
+  -- The purchase or refund it was rejected for; NULL if it was another event.
+  recorded_event_id TEXT,
+  -- Set once a manager ignores it.
+  dismissed_at INTEGER,
+  UNIQUE (site_pk, order_id, event_name_id, refund_id, currency, amount_minor)
+);
+
+CREATE INDEX idx_revenue_conflicts_time ON revenue_conflicts(site_pk, occurred_at);
+
 CREATE TABLE saved_filters (
   id TEXT PRIMARY KEY,
   site_id TEXT NOT NULL,
@@ -929,4 +948,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0062_project_model.sql'),
   ('0063_tracker_observation_events.sql'),
   ('0064_refund_order_index.sql'),
-  ('0065_visit_active_partial_indexes.sql');
+  ('0065_visit_active_partial_indexes.sql'),
+  ('0066_revenue_conflicts.sql');

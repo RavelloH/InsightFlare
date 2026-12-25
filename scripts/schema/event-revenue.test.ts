@@ -5,9 +5,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createDatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import {
+  dismissRevenueConflict,
   queryRevenueDiagnostics,
   RevenueAmountOverflowError,
 } from "@/lib/edge/events/revenue";
+import { noteRevenueConflicts } from "@/lib/edge/ingest/v2/revenue-conflicts";
+import type { M3EventRecord } from "@/lib/edge/ingest/v2/writers/event-writer";
 
 import { createMigratedDatabase } from "./database";
 
@@ -82,7 +85,8 @@ describe("revenue diagnostics", () => {
       unmatchedRefunds: 1,
       currencyMismatchedRefunds: 1,
       overRefundedOrders: 1,
-      refundIssues: [
+      conflictingReports: 0,
+      issues: [
         expect.objectContaining({
           issue: "over_refunded",
           orderId: "o1",
@@ -102,7 +106,88 @@ describe("revenue diagnostics", () => {
       unmatchedRefunds: 0,
       currencyMismatchedRefunds: 0,
       overRefundedOrders: 0,
-      refundIssues: [],
+      conflictingReports: 0,
+      issues: [],
+    });
+  });
+
+  it("lists rejected reports with the recorded order in the range", async () => {
+    const { db, insert, runtime } = database();
+    insert(1, -1, H, purchase("o1", 1000));
+    const add = db.prepare(
+      `INSERT INTO revenue_conflicts
+        (site_pk, recorded_event_id, event_name_id, order_id, refund_id, currency, amount_minor, occurred_at)
+        VALUES (1, ?, -1, ?, '', ?, ?, ?)`,
+    );
+    add.run("e1", "o1", "USD", 1500, 2 * H);
+    add.run(null, "o2", "EUR", 7, H);
+    add.run("e1", "o1", "USD", 1, 100 * H);
+    const window = { sitePk: 1, fromMs: H, toMs: 4 * H };
+
+    const found = await queryRevenueDiagnostics(runtime, window);
+    expect(found.conflictingReports).toBe(2);
+    expect(found.issues).toEqual([
+      expect.objectContaining({
+        orderId: "o1",
+        eventId: "e1",
+        recorded: { currency: "USD", exponent: 2, amountMinor: "1000" },
+      }),
+      expect.objectContaining({ orderId: "o2", eventId: null, recorded: null }),
+    ]);
+    expect(
+      (await queryRevenueDiagnostics(runtime, { ...window, currency: "EUR" }))
+        .conflictingReports,
+    ).toBe(1);
+  });
+
+  it("keeps one row per rejected content, ignored once dismissed", async () => {
+    const { runtime } = database();
+    const window = { sitePk: 1, fromMs: H, toMs: 4 * H };
+    const add = (eventId: string, amount: number) =>
+      noteRevenueConflicts(runtime, 1, [
+        {
+          record: {
+            eventId,
+            systemId: -1,
+            occurredAt: 2 * H,
+            eventDataJson: JSON.stringify(purchase("o1", amount)),
+          } as M3EventRecord,
+          recordedEventId: null,
+        },
+      ]);
+    const listed = async () =>
+      (await queryRevenueDiagnostics(runtime, window)).issues;
+
+    await add("a", 700);
+    await add("b", 700);
+    const [first, ...rest] = await listed();
+    expect(rest).toEqual([]);
+    await dismissRevenueConflict(runtime, "two", first!.conflictId!, 3 * H);
+    expect(await listed()).toHaveLength(1);
+    await dismissRevenueConflict(runtime, "one", first!.conflictId!, 3 * H);
+    // The same event ID with other content neither replaces nor revives it.
+    await add("a", 800);
+    await add("c", 700);
+    expect((await listed()).map((item) => item.amountMinor)).toEqual(["800"]);
+  });
+
+  it("compares a rejected refund with the refund it was rejected for", async () => {
+    const { db, insert, runtime } = database();
+    const window = { sitePk: 1, fromMs: H, toMs: 4 * H };
+    insert(1, -2, H, refund("r1", "o1", 300));
+    db.prepare(
+      `INSERT INTO revenue_conflicts
+        (site_pk, recorded_event_id, event_name_id, order_id, refund_id, currency, amount_minor, occurred_at)
+        VALUES (1, 'e1', -2, 'o1', 'r1', 'USD', 500, ?)`,
+    ).run(2 * H);
+
+    const found = await queryRevenueDiagnostics(runtime, window);
+    expect(
+      found.issues.find((item) => item.issue === "conflicting_report"),
+    ).toMatchObject({
+      eventId: "e1",
+      amountMinor: "500",
+      recorded: { currency: "USD", amountMinor: "300" },
     });
   });
 
