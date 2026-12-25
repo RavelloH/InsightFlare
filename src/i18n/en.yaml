@@ -144,6 +144,7 @@ common:
     fileNameLabel: File name
     download: Export CSV
     empty: No rows available to export.
+    budgetExceeded: Export limit reached. Narrow the time range or add filters and try again.
   tableColumns:
     action: Columns
     title: Configure columns
@@ -3369,6 +3370,8 @@ errorPage:
   homeAction: Return home
   reportAction: Report on GitHub
   reportHint: The report opens a pre-filled GitHub issue. Review it before submitting.
+  defaultErrorName: Error
+  defaultErrorMessage: Unexpected application error
 actions:
   logout: Logout
   switchToEnglish: English
@@ -3860,6 +3863,7 @@ managementPages:
     commitCount: Commits
     source: Data source
     loadFailed: Failed to load the release index.
+    unknownError: Unknown error
     unknown: Unknown
     oneClickUpdate: One-click update
     oneClickUpdateHint: Update to the latest official build via InsightFlare Deploy
@@ -6300,6 +6304,7 @@ integrations:
   instanceTitle: "Instance information"
   manualRegister: "Register manually"
   manualRegisterHint: "Apps that register automatically need no manual setup. Use this only when a client requires pre-registration."
+  clientId: "Client ID"
   manualClientIdHint: "Generated automatically and editable. Use the full Client ID in the client, including the manual: prefix."
   manualRedirectHint: "Enter the OAuth callback URL provided by the client."
   manualScopeHint: "Choose which permissions the client may request. Actual access still requires user consent and is limited by their role."

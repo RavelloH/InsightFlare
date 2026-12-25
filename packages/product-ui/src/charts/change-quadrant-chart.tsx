@@ -19,7 +19,7 @@ import {
 
 import { cn } from "../utils/cn";
 import { CHART_GRID, CHART_TICK, chartPlotMargin } from "./chart-chrome";
-import { numberFormat } from "./chart-format";
+import { intlLocale, numberFormat } from "./chart-format";
 import type { ChartLocale } from "./types";
 
 export interface ChangeQuadrantPoint {
@@ -171,7 +171,7 @@ export const ChangeQuadrantChart = memo(function ChangeQuadrantChart({
   ].filter((value) => value >= xMin && value <= xMax);
   const clippedUpper = plot.some((point) => point.change > Y_LIMIT);
   const compactFormatter = useMemo(
-    () => new Intl.NumberFormat(locale, { notation: "compact" }),
+    () => new Intl.NumberFormat(intlLocale(locale), { notation: "compact" }),
     [locale],
   );
   const config = useMemo<ChartConfig>(

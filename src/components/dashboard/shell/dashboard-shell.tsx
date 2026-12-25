@@ -1182,6 +1182,7 @@ export function DashboardShell({
                               <SidebarGroupContent>
                                 <SidebarSiteDetails
                                   locale={locale}
+                                  messages={messages}
                                   teamId={activeTeamId}
                                   teamSlug={liveActiveTeamSlug || ""}
                                   activeSiteSlug={resolvedActiveSiteSlug}

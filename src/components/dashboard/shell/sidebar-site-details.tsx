@@ -25,6 +25,7 @@ import {
   type TeamTrafficPoint,
 } from "@/lib/dashboard/team-dashboard-query";
 import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
 import type { ProjectType } from "@/lib/project-type";
 import Link from "@/lib/router";
 
@@ -39,6 +40,7 @@ interface SidebarSiteSummary {
 }
 interface SidebarSiteDetailsProps {
   locale: Locale;
+  messages: AppMessages;
   teamId: string;
   teamSlug: string;
   activeSiteSlug?: string;
@@ -210,6 +212,7 @@ const SidebarSiteRow = memo(function SidebarSiteRow({
 });
 export const SidebarSiteDetails = memo(function SidebarSiteDetails({
   locale,
+  messages,
   teamId,
   teamSlug,
   activeSiteSlug,
@@ -342,7 +345,7 @@ export const SidebarSiteDetails = memo(function SidebarSiteDetails({
   return isMobile ? (
     menu
   ) : (
-    <AnalyticsTimeTooltipProvider retentionMode="target">
+    <AnalyticsTimeTooltipProvider retentionMode="target" messages={messages}>
       {menu}
     </AnalyticsTimeTooltipProvider>
   );

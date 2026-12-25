@@ -144,6 +144,7 @@ common:
     fileNameLabel: 文件名
     download: 导出 CSV
     empty: 当前没有可导出的行。
+    budgetExceeded: 已达到导出上限，请缩小时间范围或添加筛选条件后重试。
   tableColumns:
     action: 列设置
     title: 配置表格列
@@ -3287,6 +3288,8 @@ errorPage:
   homeAction: 返回首页
   reportAction: 在 GitHub 反馈
   reportHint: 将打开一个已预填内容的 GitHub Issue，提交前请先检查信息。
+  defaultErrorName: 错误
+  defaultErrorMessage: 发生意外的应用程序错误
 actions:
   logout: 退出登录
   switchToEnglish: English
@@ -3772,6 +3775,7 @@ managementPages:
     unknown: 未知
     oneClickUpdate: 一键更新
     oneClickUpdateHint: 通过 InsightFlare Deploy 更新至最新官方构建
+    unknownError: 未知错误
   scheduledTasks:
     subtitle: 查看和管理系统定时任务。
     empty: 暂无定时任务。
@@ -6177,6 +6181,7 @@ integrations:
   instanceTitle: "实例信息"
   manualRegister: "手动注册"
   manualRegisterHint: "支持自动注册的应用无需手动配置。仅在客户端要求预注册时使用。"
+  clientId: "客户端 ID"
   manualClientIdHint: "已自动生成，可修改。客户端需使用完整的 Client ID（包括 manual: 前缀）。"
   manualRedirectHint: "填写客户端提供的 OAuth 回调地址。"
   manualScopeHint: "选择客户端允许申请的权限。实际访问范围仍需用户授权，并受其角色限制。"

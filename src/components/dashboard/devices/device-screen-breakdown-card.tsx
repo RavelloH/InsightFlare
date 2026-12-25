@@ -485,6 +485,7 @@ function ScreenValueListCard({
       }
       loadingLabel={messages.common.loading}
       emptyLabel={messages.common.noData}
+      export={{ labels: messages.common.tableExport }}
       headerHidden={!comparisonQuery}
       className="h-full"
       search={false}
