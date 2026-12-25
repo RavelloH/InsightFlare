@@ -66,7 +66,9 @@ export function buildFunnelTrailPlan(
     const patterns = steps.map(
       (_, index) => `*${steps.slice(0, index + 1).join("*|*")}*`,
     );
-    return { config, slot, steps, patterns, first: steps[0]! };
+    // Names in SQL ignore case, so a letter cannot tell two of them apart.
+    const visitor = `visitor_${LETTERS.indexOf(steps[0]!)}`;
+    return { config, slot, steps, patterns, first: steps[0]!, visitor };
   });
   if (
     filters.length > LETTERS.length ||
@@ -90,11 +92,14 @@ export function buildFunnelTrailPlan(
     )
     .join(" || ");
   // The OFFSET keeps SQLite from evaluating the filters again for the WHERE.
+  // A row without any identity counts nowhere. Together these rows would form
+  // one trail, which could outgrow the longest text that D1 accepts.
   const observations = (relation: string, columns: string) =>
     `SELECT * FROM (
     SELECT site_pk, session_id, visitor_id, ${columns}, ${steps} AS steps
     FROM ${relation} LIMIT -1 OFFSET 0
-  ) WHERE steps != '' AND site_pk IS NOT NULL`;
+  ) WHERE steps != '' AND site_pk IS NOT NULL
+    AND (${filled("session_id")} OR ${filled("visitor_id")})`;
   const usable = `(observed_at IS NOT NULL AND ${filled("source_id")})`;
   const ctes = [
     dataset.ctes.trim(),
@@ -150,7 +155,9 @@ export function buildFunnelTrailPlan(
     // Progress in a session belongs to the visitor who took the first step.
     // Nearly all sessions have one visitor, so their trail is already whole.
     // Only the others are put together again, if there are any.
-    const firsts = [...new Set(bySession.map(({ first }) => first))];
+    const visitors = [
+      ...new Map(bySession.map(({ visitor, first }) => [visitor, first])),
+    ];
     ctes.push(
       `funnel_shared_sessions AS MATERIALIZED (
   SELECT site_pk, session_id FROM funnel_trails
@@ -158,14 +165,14 @@ export function buildFunnelTrailPlan(
   GROUP BY site_pk, session_id HAVING COUNT(*) > 1
 )`,
       `funnel_session_trails AS (
-  SELECT site_pk, MAX(trail) AS trail, ${firsts.map((first) => `MAX(visitor_id) AS visitor_${first}`).join(", ")}
+  SELECT site_pk, MAX(trail) AS trail, ${visitors.map(([visitor]) => `MAX(visitor_id) AS ${visitor}`).join(", ")}
   FROM funnel_trails
   WHERE usable AND ${filled("session_id")}
   GROUP BY site_pk, session_id HAVING COUNT(*) = 1
   UNION ALL
-  SELECT site_pk, GROUP_CONCAT(steps, '|' ${ORDERED}), ${firsts
+  SELECT site_pk, GROUP_CONCAT(steps, '|' ${ORDERED}), ${visitors
     .map(
-      (first) =>
+      ([, first]) =>
         `JSON_GROUP_ARRAY(visitor_id ${ORDERED}) FILTER (WHERE ${has(first)}) ->> '$[0]'`,
     )
     .join(", ")}
@@ -177,13 +184,13 @@ export function buildFunnelTrailPlan(
     );
     count(
       `(SELECT site_pk, ${[
-        ...firsts.map((first) => `visitor_${first}`),
+        ...visitors.map(([visitor]) => visitor),
         ...bySession.map(
           ({ slot, patterns }) => `${reached(patterns)} AS reached_${slot}`,
         ),
       ].join(", ")} FROM funnel_session_trails LIMIT -1 OFFSET 0)`,
       Object.fromEntries(
-        bySession.flatMap(({ slot, steps: own, first }) =>
+        bySession.flatMap(({ slot, steps: own, visitor }) =>
           own.slice(1).flatMap((_, index) => [
             [
               `sessions_${slot}_${index + 1}`,
@@ -191,7 +198,7 @@ export function buildFunnelTrailPlan(
             ],
             [
               `visitors_${slot}_${index + 1}`,
-              `COUNT(DISTINCT CASE WHEN reached_${slot} > ${index} AND ${filled(`visitor_${first}`)} THEN visitor_${first} END)`,
+              `COUNT(DISTINCT CASE WHEN reached_${slot} > ${index} AND ${filled(visitor)} THEN ${visitor} END)`,
             ],
           ]),
         ),

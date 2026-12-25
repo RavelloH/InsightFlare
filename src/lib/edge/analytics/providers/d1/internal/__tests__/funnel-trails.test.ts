@@ -180,6 +180,38 @@ describe("funnel trails", () => {
     ]);
   });
 
+  it("keeps the first steps of funnels with many filters apart", () => {
+    // SQLite reads "a" and "A", the first and the 27th letter, as one name.
+    const source = dataset(
+      [
+        [1, "s", "early", 100, "visit-1", "/early"],
+        [1, "s", "late", 200, "visit-2", "/late"],
+        [1, "s2", "early", 100, "visit-3", "/early"],
+        [1, "s2", "other", 200, "visit-4", "/late"],
+      ],
+      [
+        [1, "s", "late", 300, "event-1", "/b", 1, "go"],
+        [1, "s2", "late", 300, "event-2", "/b", 1, "go"],
+      ],
+    );
+    const filler = (from: number, count: number) =>
+      Array.from(
+        { length: count },
+        (_, index) => `page.path eq "/none${from + index}"`,
+      );
+    const configs = [
+      funnel(['page.path eq "/early"', GO, ...filler(0, 7)]),
+      funnel(filler(10, 9)),
+      funnel(filler(20, 8)),
+      funnel(['page.path eq "/late"', GO]),
+    ];
+    const plan = buildFunnelTrailPlan(configs, source)!;
+    expect(plan.sql).toContain("GLOB '*A*|*b*'");
+    expect(trailCounts(configs, source)).toEqual(
+      configs.map((config) => stepCounts(config, source)),
+    );
+  });
+
   it("returns zeros without any row", () => {
     const source = dataset(
       [[1, "s", "v", 100, "visit-1", "/c"]],
