@@ -41,28 +41,43 @@ jobs:
           archive_hash="sha256:$(sha256sum "$archive" | cut -d' ' -f1)"
           digest="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).artifactDigest' "$manifest")"
 
-          current="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
-          if [[ "$sha" != "$current" ]]; then
-            echo "Main moved to $current; do not roll nightly backwards."
-            exit 0
+          # Main may have moved on during CI, so any verified commit after the
+          # published one counts. The concurrency group keeps the pointer from
+          # changing between this check and the update below.
+          exists=false
+          if gh release view nightly >/dev/null 2>&1; then
+            exists=true
+            gh api "repos/$GH_REPO/releases/tags/nightly" > "$RUNNER_TEMP/before.json"
+            jq -e '.tag_name == "nightly" and .draft == false and .prerelease == true and .immutable == false
+                    and (.body | contains("insightflare-deploy-nightly-v1"))' "$RUNNER_TEMP/before.json" >/dev/null
+            published="$(jq -er '.body | capture("insightflare-deploy-nightly-v1 [{]\"sha\":\"(?<sha>[0-9a-f]{40})\"").sha' "$RUNNER_TEMP/before.json")"
+            order="$(gh api "repos/$GH_REPO/compare/$published...$sha" --jq .status)"
+            case "$order" in
+              ahead | identical) ;;
+              behind)
+                echo "::notice::Nightly already contains $sha (published: $published)."
+                exit 0
+                ;;
+              *)
+                echo "Nightly $published and $sha are not on the same line: $order" >&2
+                exit 1
+                ;;
+            esac
           fi
 
           {
             printf '# InsightFlare nightly\n\n'
-            printf 'Rolling CI build of the latest official main commit; not a formal release.\n\n'
+            printf 'Rolling CI build of a verified official main commit; not a formal release.\n\n'
             printf '<!-- insightflare-deploy-nightly-v1 {"sha":"%s","artifactDigest":"%s","archive":"%s"} -->\n\n' "$sha" "$digest" "$name"
             printf 'Source commit: %s\n' "$sha"
           } > "$RUNNER_TEMP/nightly-notes.md"
 
-          if ! gh release view nightly >/dev/null 2>&1; then
+          if [[ "$exists" == false ]]; then
             gh release create nightly "$archive" --target "$sha" \
               --title "Nightly (rolling main builds)" \
               --notes-file "$RUNNER_TEMP/nightly-notes.md" \
               --prerelease --latest=false
           else
-            gh api "repos/$GH_REPO/releases/tags/nightly" > "$RUNNER_TEMP/before.json"
-            jq -e '.tag_name == "nightly" and .draft == false and .prerelease == true and .immutable == false
-                    and (.body | contains("insightflare-deploy-nightly-v1"))' "$RUNNER_TEMP/before.json" >/dev/null
             existing="$(jq -r --arg name "$name" '[.assets[] | select(.name == $name) | .digest] | first // empty' "$RUNNER_TEMP/before.json")"
             if [[ -n "$existing" ]]; then
               [[ "$existing" == "$archive_hash" ]] || { echo "Same SHA has different bytes" >&2; exit 1; }
@@ -74,12 +89,6 @@ jobs:
           gh api "repos/$GH_REPO/releases/tags/nightly" > "$RUNNER_TEMP/uploaded.json"
           jq -e --arg name "$name" --arg digest "$archive_hash" \
             'any(.assets[]; .name == $name and .digest == $digest)' "$RUNNER_TEMP/uploaded.json" >/dev/null
-          current="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
-          if [[ "$sha" != "$current" ]]; then
-            echo "Main changed during upload; leave previous pointer intact."
-            exit 0
-          fi
-
           gh release edit nightly --notes-file "$RUNNER_TEMP/nightly-notes.md" --prerelease --latest=false
 
           # Delete old SHA archives and legacy JSON sidecars only after the
