@@ -80,8 +80,9 @@ function insightNotes(
   copy: AppMessages["insights"],
 ): string[] {
   if (!settings.enabled) return [copy.offNote];
-  if (settings.pending === "history") return [copy.preparing];
   const { failed, historyDays } = settings;
+  if (settings.pending === "history")
+    return [failed ? copy.failed : copy.preparing];
   const missing = MIN_INSIGHT_DAYS - (historyDays ?? 0);
   return [
     ...(failed ? [copy.failed] : []),
@@ -186,7 +187,9 @@ export function InsightsClientPage({
     [router, setCustomRange, sitePath],
   );
   const sentinel = useInfiniteTableSentinel({
-    enabled: Boolean(list.hasNextPage && !list.isFetchingNextPage),
+    enabled: Boolean(
+      list.hasNextPage && !list.isFetching && !list.isFetchNextPageError,
+    ),
     onReachEnd: () => void list.fetchNextPage(),
   });
 
@@ -381,6 +384,20 @@ export function InsightsClientPage({
                 )}
               </AutoTransition>
             </AutoResizer>
+            {list.isFetchNextPageError ? (
+              <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-muted-foreground">
+                <p role="alert">{copy.loadFailed}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={list.isFetchingNextPage}
+                  onClick={() => void list.fetchNextPage()}
+                >
+                  {messages.notificationCenter.refresh}
+                </Button>
+              </div>
+            ) : null}
             {settings && !isOff && settings.lastDay !== null ? (
               <p className="text-xs text-muted-foreground">
                 {formatI18nTemplate(copy.schedule, {

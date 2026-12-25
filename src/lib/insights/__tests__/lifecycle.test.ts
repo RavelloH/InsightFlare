@@ -159,6 +159,35 @@ describe("analyzeInsightDays", () => {
     expect(insights.every(({ status }) => status !== "recovered")).toBe(true);
   });
 
+  it("tells a small change that stays from one that went back", () => {
+    const rate = (length: number, bounces: (fromEnd: number) => number) =>
+      follow(
+        site(length, (fromEnd) => ({
+          visitors: 1000,
+          bounces: bounces(fromEnd) + ((fromEnd * 7) % 11),
+        })),
+      ).insights.filter(({ family }) => family === "quality");
+    // From 60 to 71 percent, for good.
+    const [stays] = rate(100, (fromEnd) => (fromEnd < 20 ? 710 : 600));
+    expect(stays).toMatchObject({ status: "level" });
+    const [back] = rate(100, (fromEnd) =>
+      fromEnd < 20 && fromEnd > 16 ? 710 : 600,
+    );
+    expect(back).toMatchObject({ status: "recovered" });
+  });
+
+  it("scales only the days before a level when a second one follows", () => {
+    const steady = (value: number, length: number) =>
+      Array.from({ length }, (_, index) => value + (index % 5));
+    const { levels } = follow(then([...steady(300, 45), ...steady(1200, 20)]));
+    const factors = levels
+      .filter(({ metric }) => metric === "visitors")
+      .map(({ factor }) => factor);
+    expect(factors).toHaveLength(2);
+    expect(factors[1]).toBeGreaterThan(3.8);
+    expect(factors[1]).toBeLessThan(4.2);
+  });
+
   it("follows events of a steady rise as well", () => {
     const days = site(110, (fromEnd) =>
       fromEnd < 25 ? { counts: { event: { signup: 90 } } } : undefined,

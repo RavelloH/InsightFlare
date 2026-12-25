@@ -1829,7 +1829,7 @@ insights:
     open: "Ongoing"
     recovered: "Back to usual"
     level: "New normal"
-    stopped: "Still no data"
+    stopped: "Still almost no data"
   lasted: "For {count} days"
   mainSource: "Main source: {name}"
   filters:
@@ -1895,7 +1895,7 @@ insights:
     returned: "Seen again"
     recovered: "Back to usual"
     level: "Did not go back and is the new normal"
-    stopped: "Still no data; not reported again"
+    stopped: "Still almost no data; not reported again"
   settings:
     enable: "Turn on automatic insights"
     enableHint: "The past 30 days are looked at when they are first turned on."

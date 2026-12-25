@@ -201,7 +201,8 @@ export function insightDayValue(
 /**
  * Whether a change that is no longer unusual is still there. After about ten
  * days the usual level has followed it, although nothing went back. A quarter
- * of the change has to be left, or it has gone back for the most part.
+ * of a large change has to be left, and half of a small one, which is not
+ * easy to tell from the usual ups and downs.
  */
 function isStillThere(
   days: readonly InsightDay[],
@@ -212,7 +213,7 @@ function isStillThere(
     ({ day }) => day >= record.startDay - 28 && day < record.startDay,
   );
   if (before.length < 7) return true;
-  const least = perDay(lead) / 4;
+  const size = perDay(lead);
   // Now, and not only for a day or two of the last week.
   return [2, 7].every((length) => {
     const now = days.slice(-length);
@@ -223,7 +224,8 @@ function isStillThere(
     );
     const change =
       (measure(now, lead) - usual) * (lead.value > lead.expected ? 1 : -1);
-    return change > 0 && change >= Math.max(least, 0.25 * usual);
+    const least = Math.min(Math.max(size, usual) / 4, size / 2);
+    return change > 0 && change >= least;
   });
 }
 
@@ -277,12 +279,18 @@ function steadyLevels(
   if (before.length === 0) return [];
   return [...names.values()].flatMap(([metric, name]) => {
     const now = steadyMiddle(recent, metric, name);
-    const usual = levels
-      .filter((level) => level.metric === metric && level.name === name)
-      .reduce(
-        (value, level) => value * level.factor,
-        median(before.map((day) => countOf(day, metric, name))),
-      );
+    const moved = levels.filter(
+      (level) => level.metric === metric && level.name === name,
+    );
+    const usual = median(
+      before.map((day) =>
+        moved.reduce(
+          (value, level) =>
+            day.day < level.since ? value * level.factor : value,
+          countOf(day, metric, name),
+        ),
+      ),
+    );
     if (now === null || now < 3 || usual < 3) return [];
     const factor = now / usual;
     return factor > 0.8 && factor < 1.25

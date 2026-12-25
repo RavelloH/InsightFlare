@@ -126,13 +126,15 @@ export async function requestInsightRun(
   return Number(result.meta.changes) > 0;
 }
 
+/** Says nothing about settings that were changed in the meantime. */
 export async function markInsightFailure(
   env: DatabaseEnv,
-  siteId: string,
+  { siteId, timeZone, lastDay }: InsightSettingsRow,
 ): Promise<void> {
   await createDatabaseRuntime(env.DB).run({
-    sql: "UPDATE site_insight_settings SET failed_at = ? WHERE site_id = ?",
-    bindings: [Date.now(), siteId],
+    sql: `UPDATE site_insight_settings SET failed_at = ?
+      WHERE site_id = ? AND enabled = 1 AND time_zone = ? AND last_day IS ?`,
+    bindings: [Date.now(), siteId, timeZone, lastDay],
     tag: "insights.settings.fail",
   });
 }
@@ -191,6 +193,7 @@ export async function readRecentInsights(
 
 /**
  * Stores what one analysis found and that these days are done, all or nothing.
+ * An insight keeps the time zone in which it was found.
  * Nothing is stored when the settings changed in the meantime. The result of
  * the last statement tells whether it was.
  */
@@ -229,8 +232,7 @@ export async function storeInsightAnalysis(
         FROM json_each(?5) WHERE ${unchanged}
         ON CONFLICT(id) DO UPDATE SET status = excluded.status,
           important = excluded.important, last_day = excluded.last_day,
-          time_zone = excluded.time_zone, data_json = excluded.data_json,
-          updated_at = excluded.updated_at`,
+          data_json = excluded.data_json, updated_at = excluded.updated_at`,
       bindings: [
         ...guard,
         now,

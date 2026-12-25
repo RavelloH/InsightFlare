@@ -156,13 +156,13 @@ privateInsightRoutes.get("/:insightId", async (c) => {
   }
   const insight = await readInsight(c.env, siteId, id);
   if (!insight) return nf("Insight not found", undefined, c.req.raw);
-  const { startDay, lastDay, timeZone, family } = insight;
+  const { startDay, lastDay, family } = insight;
   const lead = insight.signals[0]!;
   const [changes, days] = await Promise.all([
     readInsightChanges(c.env, id),
+    // Counted again for another time zone, the days still show the course.
     readInsightDays(c.env, {
       siteId,
-      timeZone,
       firstDay: startDay - (family === "trend" ? 2 : 1) * DAYS_BEFORE,
       lastDay: lastDay + DAYS_AFTER,
     }),

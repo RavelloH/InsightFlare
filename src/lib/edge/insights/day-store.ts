@@ -412,20 +412,24 @@ export async function findMissingInsightDays(
   return { missing, outdated };
 }
 
+type StoredDayRange = Omit<InsightDayRange, "timeZone"> &
+  Partial<Pick<InsightDayRange, "timeZone">>;
+
 async function readStoredDays<Row extends object>(
   env: Env,
-  range: InsightDayRange,
+  range: StoredDayRange,
   columns: string,
 ): Promise<Row[]> {
   const { results } = await createDatabaseRuntime(env.DB).all<Row>({
     sql: `SELECT ${columns} FROM site_insight_days
-      WHERE site_id = ? AND day BETWEEN ? AND ? AND time_zone = ?
-        AND schema_version = ? ORDER BY day`,
+      WHERE site_id = ? AND day BETWEEN ? AND ?
+        AND time_zone = COALESCE(?, time_zone) AND schema_version = ?
+      ORDER BY day`,
     bindings: [
       range.siteId,
       range.firstDay,
       range.lastDay,
-      range.timeZone,
+      range.timeZone ?? null,
       INSIGHT_DAY_VERSION,
     ],
     tag: "insights.days.read",
@@ -434,12 +438,13 @@ async function readStoredDays<Row extends object>(
 }
 
 /**
- * The stored days of a range in order. Days counted for another time zone or
- * by an older version are left out, and so are goals whose condition changed.
+ * The stored days of a range in order. Days counted for another time zone than
+ * a given one or by an older version are left out, and so are goals whose
+ * condition changed.
  */
 export async function readInsightDays(
   env: Env,
-  range: InsightDayRange,
+  range: StoredDayRange,
 ): Promise<InsightDay[]> {
   const [stored, goals] = await Promise.all([
     readStoredDays<{ day: number; data: string; goals: string }>(

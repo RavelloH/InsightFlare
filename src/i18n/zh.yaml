@@ -1816,7 +1816,7 @@ insights:
     open: "进行中"
     recovered: "已恢复"
     level: "已成为新的常态"
-    stopped: "仍没有数据"
+    stopped: "仍几乎没有数据"
   lasted: "持续 {count} 天"
   mainSource: "主要来源：{name}"
   filters:
@@ -1882,7 +1882,7 @@ insights:
     returned: "再次出现"
     recovered: "恢复到往常水平"
     level: "没有回落，已成为新的常态"
-    stopped: "仍没有数据，不再重复提示"
+    stopped: "仍几乎没有数据，不再重复提示"
   settings:
     enable: "开启自动洞察"
     enableHint: "首次开启时会补看过去 30 天。"

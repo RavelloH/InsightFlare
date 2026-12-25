@@ -284,10 +284,18 @@ export function saveDemoInsightSettings(
     timeZone: input.timeZone,
     runSlot: input.runSlot ?? before?.runSlot ?? 7,
     pending: null,
-    lastDay: insightDayAt(Date.now(), input.timeZone) - 1,
-    lastRunAt: before?.lastRunAt ?? Date.now(),
+    ...(input.enabled
+      ? {
+          lastDay: insightDayAt(Date.now(), input.timeZone) - 1,
+          lastRunAt: before?.lastRunAt ?? Date.now(),
+          historyDays: 180,
+        }
+      : {
+          lastDay: before?.lastDay ?? null,
+          lastRunAt: before?.lastRunAt ?? null,
+          historyDays: before?.historyDays ?? null,
+        }),
     failed: false,
-    historyDays: 180,
   };
   settingsBySite.set(siteId, settings);
   return settings;

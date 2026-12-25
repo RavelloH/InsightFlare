@@ -292,7 +292,7 @@ describe("the insight task", () => {
   });
 
   it("counts the days again for another time zone", async () => {
-    history(60);
+    history(60, { 0: 200 });
     await enable({});
     await run();
     await enable({ timeZone: "Asia/Tokyo" });
@@ -306,6 +306,27 @@ describe("the insight task", () => {
       .prepare("SELECT DISTINCT time_zone FROM site_insight_days")
       .all();
     expect(zones).toEqual([{ time_zone: "Asia/Tokyo" }]);
+
+    // What was found belongs to the days as they were then.
+    visitors(-1, 20);
+    visitors(-2, 20);
+    tomorrow(2);
+    await run();
+    expect(await insights()).toMatchObject([
+      { status: "recovered", timeZone: TIME_ZONE },
+    ]);
+  });
+
+  it("does not blame new settings for a failure of the old ones", async () => {
+    history(60);
+    await enable({});
+    db.exec("UPDATE site_insight_settings SET levels_json = '{}'");
+    errors.mockImplementationOnce(() => enable({ timeZone: "Asia/Tokyo" }));
+    await expect(run()).resolves.toMatchObject({ summary: { failed: 1 } });
+    expect(await settings()).toMatchObject({
+      timeZone: "Asia/Tokyo",
+      failed: false,
+    });
   });
 
   it("counts a new goal for the days before it", async () => {

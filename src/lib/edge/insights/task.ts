@@ -277,7 +277,7 @@ export async function runInsightTask(
         siteId,
         error: error instanceof Error ? error.message.slice(0, 500) : "unknown",
       });
-      await markInsightFailure(env, siteId);
+      await markInsightFailure(env, next.settings);
     }
     stopped = stopReason();
   }

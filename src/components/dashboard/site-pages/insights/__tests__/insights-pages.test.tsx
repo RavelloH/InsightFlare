@@ -207,6 +207,8 @@ describe("the insights page", () => {
   });
 
   it("offers to turn insights on, but only to managers", async () => {
+    // Other settings alone do not find anything.
+    saveDemoInsightSettings(OFF_SITE, { enabled: false, timeZone: "UTC" });
     await page(OFF_SITE, false);
     await shows(copy.offManagers);
     expect(button(copy.turnOn)).toBeUndefined();
@@ -234,6 +236,7 @@ describe("the insights page", () => {
   it.each([
     [{ pending: "history", lastDay: null }, copy.preparing],
     [{ failed: true }, copy.failed],
+    [{ failed: true, pending: "history", lastDay: null }, copy.failed],
     [{ historyDays: 30 }, "About 5 more days of data"],
     [{ historyDays: 40 }, copy.short],
     [{ historyDays: 40 }, copy.empty],
@@ -258,6 +261,45 @@ describe("the insights page", () => {
     await shows(copy.offNote);
     await shows("Visitors: clearly up");
     expect(button(copy.turnOn)).toBeDefined();
+  });
+
+  it("waits for a click after a further page has failed", async () => {
+    const { items } = demoInsightPage(SITE, {});
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private readonly notify: (entries: object[]) => void) {}
+        observe() {
+          this.notify([{ isIntersecting: true }]);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    let isDown = true;
+    vi.mocked(fetchInsights).mockImplementation(
+      async (_site, _filters, { cursor } = {}) => {
+        if (cursor && isDown) throw new Error("down");
+        return {
+          settings: settings({}),
+          items: cursor ? items.slice(1, 2) : items.slice(0, 1),
+          goals: {},
+          next: cursor ? null : "next",
+        };
+      },
+    );
+    await page();
+    await shows(copy.loadFailed);
+    const calls = vi.mocked(fetchInsights).mock.calls.length;
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(fetchInsights).toHaveBeenCalledTimes(calls);
+    isDown = false;
+    await act(async () => button(messages.notificationCenter.refresh).click());
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.textContent).not.toContain(copy.loadFailed);
+    });
+    expect(fetchInsights).toHaveBeenCalledTimes(calls + 1);
   });
 
   it("can be read again after a failure", async () => {

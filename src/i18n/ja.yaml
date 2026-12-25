@@ -1820,7 +1820,7 @@ insights:
     open: "継続中"
     recovered: "普段の水準に回復"
     level: "新しい通常水準"
-    stopped: "引き続きデータなし"
+    stopped: "引き続きデータがほとんどなし"
   lasted: "{count}日間継続"
   mainSource: "主な参照元：{name}"
   filters:
@@ -1886,7 +1886,7 @@ insights:
     returned: "再び検出"
     recovered: "普段の水準に回復"
     level: "元に戻らず、新しい通常水準に"
-    stopped: "引き続きデータなし、再通知なし"
+    stopped: "引き続きデータがほとんどなし、再通知なし"
   settings:
     enable: "自動インサイトを有効にする"
     enableHint: "初めて有効にすると、過去30日間も確認します。"
