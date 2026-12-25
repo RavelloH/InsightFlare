@@ -3,7 +3,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 
+import { type Locale, SUPPORTED_LOCALES } from "../src/lib/i18n/config";
 import {
   type CommonOptions,
   createRuntime,
@@ -61,8 +63,14 @@ function prebuildArgs(options: CommonOptions): string[] {
   return args;
 }
 
+let buildRuntime: ReturnType<typeof createRuntime> | undefined;
+
+function getRuntime(): ReturnType<typeof createRuntime> {
+  return (buildRuntime ??= createRuntime("build", "Build"));
+}
+
 async function verifySkillsManifest(options: CommonOptions): Promise<void> {
-  await runtime.runCommand(
+  await getRuntime().runCommand(
     process.execPath,
     [
       localCli(ROOT_DIR, "tsx", path.join("dist", "cli.mjs")),
@@ -77,14 +85,14 @@ async function verifySkillsManifest(options: CommonOptions): Promise<void> {
 async function buildPackages(options: CommonOptions): Promise<void> {
   const packageRoot = path.join(ROOT_DIR, "packages");
 
-  await runtime.runCommand(
+  await getRuntime().runCommand(
     process.execPath,
     ["build.mjs"],
     targetEnv(options.target),
     path.join(packageRoot, "ui"),
     "node packages/ui/build.mjs",
   );
-  await runtime.runCommand(
+  await getRuntime().runCommand(
     process.execPath,
     ["build.mjs"],
     targetEnv(options.target),
@@ -95,17 +103,64 @@ async function buildPackages(options: CommonOptions): Promise<void> {
 
 async function runPrebuild(options: CommonOptions): Promise<void> {
   if (options.skipPrebuild) {
-    runtime.rlog.info("Prebuild skipped.");
+    getRuntime().rlog.info("Prebuild skipped.");
     return;
   }
-  await runtime.runCommand(
+  await getRuntime().runCommand(
     process.execPath,
     prebuildArgs(options),
     targetEnv(options.target),
   );
 }
 
+export function verifyClientLocaleChunks(
+  clientAssetsDir = path.join(ROOT_DIR, "dist", "client", "assets"),
+): Record<Locale, string> {
+  if (!fs.existsSync(clientAssetsDir)) {
+    throw new Error(
+      `Client build assets directory is missing: ${clientAssetsDir}`,
+    );
+  }
+
+  const jsFiles = fs
+    .readdirSync(clientAssetsDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".js"))
+    .map((entry) => entry.name)
+    .sort();
+
+  const matched = {} as Record<Locale, string>;
+  const missing: Locale[] = [];
+
+  for (const locale of SUPPORTED_LOCALES) {
+    const prefix = `locale-${locale}-`;
+    const longerLocalePrefixes = SUPPORTED_LOCALES.filter(
+      (other) => other !== locale && other.startsWith(`${locale}-`),
+    ).map((other) => `locale-${other}-`);
+
+    const chunk = jsFiles.find(
+      (name) =>
+        name.startsWith(prefix) &&
+        !longerLocalePrefixes.some((longer) => name.startsWith(longer)),
+    );
+
+    if (chunk) {
+      matched[locale] = chunk;
+    } else {
+      missing.push(locale);
+    }
+  }
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing per-locale client chunks in ${clientAssetsDir} for: ${missing.join(", ")}. Ensure runtime code loads translations via @/lib/i18n/runtime-messages instead of @/lib/i18n/messages.`,
+    );
+  }
+
+  return matched;
+}
+
 async function runViteBuild(options: CommonOptions): Promise<void> {
+  const runtime = getRuntime();
   const mode = resolveViteBuildMode(options.target);
   fs.rmSync(path.join(ROOT_DIR, "dist"), { recursive: true, force: true });
   await runtime.runCommand(
@@ -137,11 +192,14 @@ async function runViteBuild(options: CommonOptions): Promise<void> {
     ROOT_DIR,
     "prune unreachable server modules",
   );
+  const localeChunks = verifyClientLocaleChunks();
+  runtime.rlog.info(
+    `Verified per-locale client chunks: ${Object.values(localeChunks).join(", ")}`,
+  );
 }
 
-const runtime = createRuntime("build", "Build");
-
 async function main(): Promise<void> {
+  const runtime = getRuntime();
   const options = parseCommonOptions(process.argv.slice(2));
   const startedAt = Date.now();
   const stages: StageResult[] = [];
@@ -181,10 +239,14 @@ async function main(): Promise<void> {
   runtime.rlog.success("InsightFlare build completed successfully.");
 }
 
-main().catch((error: unknown) => {
-  runtime.rlog.log();
-  runtime.rlog.error("InsightFlare build failed");
-  runtime.rlog.error(error instanceof Error ? error.message : String(error));
-  runtime.rlog.error(`Full log: ${runtime.logFilePath}`);
-  process.exitCode = 1;
-});
+const entry = process.argv[1] ? path.resolve(process.argv[1]) : "";
+if (entry && fileURLToPath(import.meta.url) === entry) {
+  main().catch((error: unknown) => {
+    const runtime = getRuntime();
+    runtime.rlog.log();
+    runtime.rlog.error("InsightFlare build failed");
+    runtime.rlog.error(error instanceof Error ? error.message : String(error));
+    runtime.rlog.error(`Full log: ${runtime.logFilePath}`);
+    process.exitCode = 1;
+  });
+}
