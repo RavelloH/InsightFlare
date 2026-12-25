@@ -86,7 +86,9 @@ type TeamBreakdownInput = TeamComparisonBreakdownV2QueryDto;
 type SiteComparisonBaseInput = Pick<
   SiteReportInput,
   "current" | "reference" | "timeZone" | "scope"
->;
+> & {
+  readonly select?: SiteReportInput["select"];
+};
 type ResolvedSide = {
   readonly time: ReturnType<typeof createQueryTime>;
   readonly filters: FilterDocument;
@@ -274,13 +276,14 @@ function resolveSides(
     readonly reference: FilterDocument;
   },
   capturedAtMs: number,
+  granularity?: ComparisonTrendQuery["interval"],
 ) {
   if (!isReportingTimeZone(input.timeZone)) return null;
   const currentRange = sideRange(input.current, input.timeZone, capturedAtMs);
   if (!currentRange) return null;
   const referenceRange =
     input.reference.timeRange.kind === "previous_period"
-      ? resolveApiV1PreviousPeriod(currentRange)?.b
+      ? resolveApiV1PreviousPeriod(currentRange, granularity)?.b
       : sideRange(
           { timeRange: input.reference.timeRange },
           input.timeZone,
@@ -694,6 +697,7 @@ async function prepareSiteReport(
       reference: filters[1] as FilterDocument,
     },
     executionContext.capturedAtMs ?? Date.now(),
+    input.select?.trend?.interval,
   );
   if (!sides) {
     return {
@@ -742,6 +746,7 @@ function prepareTeamSides(
     input,
     filters,
     executionContext.capturedAtMs ?? Date.now(),
+    "select" in input ? trendInterval(input) : undefined,
   );
   if (!sides) {
     return {

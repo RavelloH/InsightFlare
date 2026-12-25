@@ -105,13 +105,73 @@ describe("API v1 typed time ranges", () => {
     });
   });
 
-  it("aligns multi-day previous periods on calendar boundaries across DST spring-forward", () => {
+  it("derives previous period from exact milliseconds, including DST windows", () => {
     const current = {
       from: "2026-03-08T05:00:00.000Z",
       to: "2026-03-10T04:00:00.000Z",
       timeZone: "America/New_York",
     };
-    const resolved = resolveApiV1PreviousPeriod(current);
+    expect(resolveApiV1PreviousPeriod(current)).toEqual({
+      a: current,
+      b: {
+        from: "2026-03-06T06:00:00.000Z",
+        to: "2026-03-08T05:00:00.000Z",
+        timeZone: "America/New_York",
+      },
+    });
+  });
+
+  it("derives UTC unequal-month previous_period using the requested granularity", () => {
+    const marchUtc = {
+      from: "2026-03-01T00:00:00.000Z",
+      to: "2026-04-01T00:00:00.000Z",
+      timeZone: "UTC",
+    };
+    // Default (summary-only / no granularity): equal-length 31-day preceding period
+    expect(resolveApiV1PreviousPeriod(marchUtc)).toEqual({
+      a: marchUtc,
+      b: {
+        from: "2026-01-29T00:00:00.000Z",
+        to: "2026-03-01T00:00:00.000Z",
+        timeZone: "UTC",
+      },
+    });
+    // Hourly trend: equal-length 744 hours (31 days)
+    expect(resolveApiV1PreviousPeriod(marchUtc, "hour")).toEqual({
+      a: marchUtc,
+      b: {
+        from: "2026-01-29T00:00:00.000Z",
+        to: "2026-03-01T00:00:00.000Z",
+        timeZone: "UTC",
+      },
+    });
+    // Daily trend: 31 calendar days (not 28-day February)
+    expect(resolveApiV1PreviousPeriod(marchUtc, "day")).toEqual({
+      a: marchUtc,
+      b: {
+        from: "2026-01-29T00:00:00.000Z",
+        to: "2026-03-01T00:00:00.000Z",
+        timeZone: "UTC",
+      },
+    });
+    // Monthly trend: preceding calendar month (February, 1 monthly bucket)
+    expect(resolveApiV1PreviousPeriod(marchUtc, "month")).toEqual({
+      a: marchUtc,
+      b: {
+        from: "2026-02-01T00:00:00.000Z",
+        to: "2026-03-01T00:00:00.000Z",
+        timeZone: "UTC",
+      },
+    });
+  });
+
+  it("aligns multi-day previous periods on calendar boundaries when day granularity is requested", () => {
+    const current = {
+      from: "2026-03-08T05:00:00.000Z",
+      to: "2026-03-10T04:00:00.000Z",
+      timeZone: "America/New_York",
+    };
+    const resolved = resolveApiV1PreviousPeriod(current, "day");
     expect(resolved).toEqual({
       a: current,
       b: {
@@ -142,7 +202,8 @@ describe("API v1 typed time ranges", () => {
 
   it.each([
     {
-      label: "23-hour spring-forward day (America/New_York)",
+      label:
+        "23-hour spring-forward day with day granularity (America/New_York)",
       current: {
         from: "2026-03-08T05:00:00.000Z",
         to: "2026-03-09T04:00:00.000Z",
@@ -153,7 +214,19 @@ describe("API v1 typed time ranges", () => {
       expectedBuckets: 1,
     },
     {
-      label: "25-hour fall-back day (America/New_York)",
+      label:
+        "23-hour spring-forward day with hour granularity (America/New_York)",
+      current: {
+        from: "2026-03-08T05:00:00.000Z",
+        to: "2026-03-09T04:00:00.000Z",
+        timeZone: "America/New_York",
+      },
+      expectedFrom: "2026-03-07T06:00:00.000Z",
+      granularity: "hour" as const,
+      expectedBuckets: 23,
+    },
+    {
+      label: "25-hour fall-back day with day granularity (America/New_York)",
       current: {
         from: "2026-11-01T04:00:00.000Z",
         to: "2026-11-02T05:00:00.000Z",
@@ -162,6 +235,17 @@ describe("API v1 typed time ranges", () => {
       expectedFrom: "2026-10-31T04:00:00.000Z",
       granularity: "day" as const,
       expectedBuckets: 1,
+    },
+    {
+      label: "25-hour fall-back day with hour granularity (America/New_York)",
+      current: {
+        from: "2026-11-01T04:00:00.000Z",
+        to: "2026-11-02T05:00:00.000Z",
+        timeZone: "America/New_York",
+      },
+      expectedFrom: "2026-10-31T03:00:00.000Z",
+      granularity: "hour" as const,
+      expectedBuckets: 25,
     },
     {
       label: "23-hour positive-offset spring-forward day (Europe/Berlin)",
@@ -230,7 +314,8 @@ describe("API v1 typed time ranges", () => {
       expectedBuckets: 1,
     },
     {
-      label: "month spanning spring-forward (America/New_York)",
+      label:
+        "month spanning spring-forward with month granularity (America/New_York)",
       current: {
         from: "2026-03-01T05:00:00.000Z",
         to: "2026-04-01T04:00:00.000Z",
@@ -239,6 +324,18 @@ describe("API v1 typed time ranges", () => {
       expectedFrom: "2026-02-01T05:00:00.000Z",
       granularity: "month" as const,
       expectedBuckets: 1,
+    },
+    {
+      label:
+        "month spanning spring-forward with day granularity (America/New_York)",
+      current: {
+        from: "2026-03-01T05:00:00.000Z",
+        to: "2026-04-01T04:00:00.000Z",
+        timeZone: "America/New_York",
+      },
+      expectedFrom: "2026-01-29T05:00:00.000Z",
+      granularity: "day" as const,
+      expectedBuckets: 31,
     },
     {
       label: "non-DST zone (Asia/Shanghai)",
@@ -254,7 +351,7 @@ describe("API v1 typed time ranges", () => {
   ])(
     "aligns previous period with equal bucket counts for $label",
     ({ current, expectedFrom, granularity, expectedBuckets }) => {
-      const resolved = resolveApiV1PreviousPeriod(current);
+      const resolved = resolveApiV1PreviousPeriod(current, granularity);
       expect(resolved).toEqual({
         a: current,
         b: {
@@ -347,7 +444,7 @@ describe("API v1 typed time ranges", () => {
         testCase.nowMs,
       );
       expect(current).not.toBeNull();
-      const previous = resolveApiV1PreviousPeriod(current!);
+      const previous = resolveApiV1PreviousPeriod(current!, "day");
       expect(previous).not.toBeNull();
 
       const reportingTimeZone = normalizeReportingTimeZone(testCase.timeZone);
@@ -376,7 +473,7 @@ describe("API v1 typed time ranges", () => {
       { kind: "preset", preset: "last_7_days", timeZone: "UTC" },
       capturedAtMs,
     )!;
-    const utcPrev = resolveApiV1PreviousPeriod(utcRolling)!;
+    const utcPrev = resolveApiV1PreviousPeriod(utcRolling, "day")!;
     expect(Date.parse(utcPrev.b.to) - Date.parse(utcPrev.b.from)).toBe(
       Date.parse(utcRolling.to) - Date.parse(utcRolling.from),
     );
@@ -396,12 +493,20 @@ describe("API v1 typed time ranges", () => {
         timeZone: "America/New_York",
       },
     });
+    expect(resolveApiV1PreviousPeriod(subDay, "hour")).toEqual({
+      a: subDay,
+      b: {
+        from: "2026-03-08T05:30:00.000Z",
+        to: "2026-03-08T10:00:00.000Z",
+        timeZone: "America/New_York",
+      },
+    });
 
     const today = resolveApiV1TimeRange(
       { kind: "preset", preset: "today", timeZone: "America/New_York" },
       Date.parse("2026-03-08T14:30:00.000Z"),
     )!;
-    const prevToday = resolveApiV1PreviousPeriod(today)!;
+    const prevToday = resolveApiV1PreviousPeriod(today, "day")!;
     expect(Date.parse(prevToday.b.to) - Date.parse(prevToday.b.from)).toBe(
       Date.parse(today.to) - Date.parse(today.from),
     );
