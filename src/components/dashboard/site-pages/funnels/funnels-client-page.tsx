@@ -38,6 +38,10 @@ import {
   useDashboardComparisonQuery,
 } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
 import { DETAIL_QUERY_PARAM } from "@/components/dashboard/site-pages/common/detail-query-param";
+import {
+  analysisReadKey,
+  useCardReadGroups,
+} from "@/components/dashboard/site-pages/common/use-card-read-groups";
 import { useDashboardQuery } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import {
   createFunnel,
@@ -283,6 +287,16 @@ function FunnelsClientPageContent({
         : undefined,
   });
   const funnels = list.data?.pages.flatMap((page) => page.data.items) ?? [];
+  const cardReads = useCardReadGroups({
+    ids: funnels.map((funnel) => funnel.id),
+    // A drawer reads its own analysis, so the cards behind it wait.
+    readKey: detailId
+      ? null
+      : analysisReadKey(timeWindow, filterKey, comparisonQuery),
+    queryKey: ["dashboard", "funnel-detail", siteId],
+    // The server merges only reads without filters.
+    mergeable: !filters.root,
+  });
   const selected = funnels.find((funnel) => funnel.id === detailId);
   const { fetchNextPage, hasNextPage, isFetchingNextPage } = list;
   const loadMore = useCallback(() => {
@@ -446,11 +460,14 @@ function FunnelsClientPageContent({
             onCreate={canManage ? openCreate : undefined}
           />
         ) : (
-          <div className="grid min-w-0 items-stretch gap-4 md:grid-cols-2">
+          <div
+            ref={cardReads.gridRef}
+            className="grid min-w-0 items-stretch gap-4 md:grid-cols-2"
+          >
             {funnels.map((funnel) => (
               <FunnelCard
                 key={funnel.id}
-                paused={Boolean(detailId)}
+                active={cardReads.isActive(funnel.id)}
                 locale={locale}
                 labels={labels}
                 descriptionMessages={messages}
