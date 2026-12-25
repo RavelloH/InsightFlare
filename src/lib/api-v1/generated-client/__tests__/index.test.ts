@@ -1,6 +1,8 @@
+import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 
 import { AnalyticsTimeseriesResponseSchema } from "@/lib/api-v1/contract/wire";
+import { jsonError, jsonSuccess } from "@/lib/api-v1/contract/wire-helpers";
 import {
   ApiV1GeneratedAbortError,
   ApiV1GeneratedContractError,
@@ -11,6 +13,7 @@ import {
   buildSiteAnalyticsSchema,
   buildTeamAnalyticsSchema,
 } from "@/lib/api-v1/schema/analytics";
+import { v1Routes } from "@/lib/hono/routes/v1";
 const overviewInput = {
   timeRange: {
     kind: "absolute" as const,
@@ -1960,5 +1963,166 @@ describe("API v1 generated client", () => {
       "https://api.test/api/v1/sites/site-1",
       expect.objectContaining({ method: "DELETE" }),
     );
+  });
+
+  it("parses real jsonSuccess and jsonError wire responses without contract errors", async () => {
+    const rootData = {
+      version: "1.0.0",
+      service: "insightflare",
+      links: {
+        openapi: "/.well-known/openapi.json",
+        skills: "/.well-known/skills.json",
+        token: "/api/v1/token",
+        capabilities: "/api/v1/capabilities",
+        team: "/api/v1/team",
+        sites: "/api/v1/sites",
+        batch: "/api/v1/batch",
+      },
+    };
+
+    const successClient = createApiV1GeneratedClient({
+      baseUrl: "https://api.test",
+      fetch: vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(jsonSuccess(rootData))
+        .mockResolvedValueOnce(
+          jsonSuccess(rootData, { includeGeneratedAt: false }),
+        ),
+    });
+
+    const withGeneratedAt = await successClient.getRoot();
+    expect(withGeneratedAt).toMatchObject({
+      ok: true,
+      status: 200,
+      data: rootData,
+      meta: {
+        requestId: expect.any(String),
+        generatedAt: expect.any(String),
+      },
+    });
+
+    const withoutGeneratedAt = await successClient.getRoot();
+    expect(withoutGeneratedAt).toMatchObject({
+      ok: true,
+      status: 200,
+      data: rootData,
+      meta: {
+        requestId: expect.any(String),
+      },
+    });
+    expect(withoutGeneratedAt.meta.generatedAt).toBeUndefined();
+
+    const errorClient = createApiV1GeneratedClient({
+      baseUrl: "https://api.test",
+      fetch: vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          jsonError(
+            "missing_scope",
+            "The API key lacks the required scope.",
+            403,
+            { requiredScope: "analytics:read" },
+          ),
+        )
+        .mockResolvedValueOnce(
+          jsonError("resource_not_found", "Resource not found.", 404),
+        )
+        .mockResolvedValueOnce(
+          jsonError(
+            "missing_scope",
+            "The API key lacks the required scope.",
+            403,
+            {
+              requiredScope: "site:write",
+            },
+          ),
+        ),
+    });
+
+    const detailedError = await errorClient.getRoot();
+    expect(detailedError).toMatchObject({
+      ok: false,
+      status: 403,
+      error: {
+        code: "missing_scope",
+        message: "The API key lacks the required scope.",
+        details: { requiredScope: "analytics:read" },
+      },
+      meta: {
+        requestId: expect.any(String),
+        generatedAt: expect.any(String),
+      },
+    });
+
+    const plainError = await errorClient.getRoot();
+    expect(plainError).toMatchObject({
+      ok: false,
+      status: 404,
+      error: {
+        code: "resource_not_found",
+        message: "Resource not found.",
+      },
+      meta: {
+        requestId: expect.any(String),
+        generatedAt: expect.any(String),
+      },
+    });
+    if (!plainError.ok) {
+      expect(plainError.error.details).toBeUndefined();
+    }
+
+    const deleteError = await errorClient.deleteSite("site-1");
+    expect(deleteError).toMatchObject({
+      ok: false,
+      status: 403,
+      error: {
+        code: "missing_scope",
+        details: { requiredScope: "site:write" },
+      },
+      meta: {
+        requestId: expect.any(String),
+        generatedAt: expect.any(String),
+      },
+    });
+  });
+
+  it("parses live Hono v1Routes success and error responses through createApiV1GeneratedClient", async () => {
+    const app = new Hono().route("/api/v1", v1Routes);
+    const executionCtx = {
+      waitUntil: () => {},
+      passThroughOnException: () => {},
+    };
+    const client = createApiV1GeneratedClient({
+      baseUrl: "https://api.test",
+      fetch: async (input, init) =>
+        app.fetch(new Request(input, init), {} as never, executionCtx as never),
+    });
+
+    const root = await client.getRoot();
+    expect(root).toMatchObject({
+      ok: true,
+      status: 200,
+      data: {
+        service: "insightflare",
+      },
+      meta: {
+        requestId: expect.any(String),
+        generatedAt: expect.any(String),
+      },
+    });
+
+    const unauthenticated = await client.getToken();
+    expect(unauthenticated).toMatchObject({
+      ok: false,
+      status: 401,
+      error: {
+        code: expect.any(String),
+        message: expect.any(String),
+      },
+      meta: {
+        requestId: expect.any(String),
+        generatedAt: expect.any(String),
+      },
+    });
   });
 });
