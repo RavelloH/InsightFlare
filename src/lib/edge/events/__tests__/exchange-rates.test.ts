@@ -88,78 +88,34 @@ describe("readRateHistories", () => {
     expect(request).toHaveBeenCalledTimes(30);
   });
 
-  it("coalesces concurrent cold misses into a single upstream fetch", async () => {
-    let resolveFetch: ((response: Response) => void) | undefined;
+  it("keeps requests isolated so an aborted or failed request does not strand concurrent callers", async () => {
+    let call = 0;
     request.mockImplementation(
       () =>
-        new Promise<Response>((resolve) => {
-          resolveFetch = resolve;
-        }),
-    );
-    const pending = Promise.all([
-      readRateHistories({}, ["EUR"]),
-      readRateHistories({}, ["EUR"]),
-      readRateHistories({}, ["EUR"]),
-    ]);
-    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
-    resolveFetch!(Response.json(file("EUR")));
-    const results = await pending;
-    expect(request).toHaveBeenCalledTimes(1);
-    for (const result of results) {
-      expect(result.get("EUR")).toEqual({ "2026-08-01": 1.5 });
-    }
-  });
-
-  it("coalesces post-TTL refreshes and falls back to stale rates for all waiters", async () => {
-    request.mockImplementationOnce(async () => Response.json(file("EUR")));
-    const initial = await readRateHistories({}, ["EUR"]);
-    expect(request).toHaveBeenCalledTimes(1);
-
-    vi.advanceTimersByTime(2 * 60 * 60 * 1000);
-    let rejectFetch: ((reason?: unknown) => void) | undefined;
-    request.mockImplementationOnce(
-      () =>
-        new Promise<Response>((_resolve, reject) => {
-          rejectFetch = reject;
-        }),
-    );
-
-    const pending = Promise.all([
-      readRateHistories({}, ["EUR"]),
-      readRateHistories({}, ["EUR"]),
-      readRateHistories({}, ["EUR"]),
-    ]);
-    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
-    rejectFetch!(new Error("upstream_down"));
-
-    const results = await pending;
-    expect(request).toHaveBeenCalledTimes(2);
-    for (const result of results) {
-      expect(result).toEqual(initial);
-    }
-  });
-
-  it("clears in-flight entries on rejection so subsequent calls retry", async () => {
-    let rejectFetch: ((reason?: unknown) => void) | undefined;
-    request.mockImplementationOnce(
-      () =>
-        new Promise<Response>((_resolve, reject) => {
-          rejectFetch = reject;
+        new Promise<Response>((resolve, reject) => {
+          call += 1;
+          if (call === 1) {
+            setTimeout(() => reject(new Error("request_aborted")), 10);
+          } else {
+            setTimeout(() => resolve(Response.json(file("EUR"))), 20);
+          }
         }),
     );
 
     const first = readRateHistories({}, ["EUR"]);
     const second = readRateHistories({}, ["EUR"]);
-    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
-    rejectFetch!(new Error("temporary_outage"));
-
-    await expect(first).rejects.toBeInstanceOf(ExchangeRatesUnavailableError);
-    await expect(second).rejects.toBeInstanceOf(ExchangeRatesUnavailableError);
-
-    request.mockImplementationOnce(async () => Response.json(file("EUR")));
-    const recovered = await readRateHistories({}, ["EUR"]);
+    const firstExpectation = expect(first).rejects.toBeInstanceOf(
+      ExchangeRatesUnavailableError,
+    );
+    await vi.advanceTimersByTimeAsync(20);
+    await firstExpectation;
+    expect((await second).get("EUR")).toEqual({ "2026-08-01": 1.5 });
     expect(request).toHaveBeenCalledTimes(2);
-    expect(recovered.get("EUR")).toEqual({ "2026-08-01": 1.5 });
+
+    // Subsequent call hits in-memory cache populated by the successful request.
+    const third = await readRateHistories({}, ["EUR"]);
+    expect(third.get("EUR")).toEqual({ "2026-08-01": 1.5 });
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   describe("Cloudflare Cache API backing", () => {
@@ -194,10 +150,11 @@ describe("readRateHistories", () => {
       return { store, match, put };
     }
 
-    it("stores validated upstream responses and serves cold isolates from caches.default", async () => {
+    it("stores validated upstream responses with freshness headers and serves cold isolates from caches.default", async () => {
       const { store, match, put } = stubEdgeCache();
       request.mockImplementation(async () => Response.json(file("EUR")));
 
+      const fetchedAt = Date.now();
       const first = await readRateHistories({}, ["EUR"]);
       expect(request).toHaveBeenCalledTimes(1);
       expect(put).toHaveBeenCalledTimes(1);
@@ -205,9 +162,10 @@ describe("readRateHistories", () => {
         "https://rates.insightflare.net/v1/revenue/history/EUR.json",
       );
       expect(stored?.status).toBe(200);
-      expect(new Headers(stored?.headers).get("cache-control")).toBe(
-        "public, max-age=3600",
-      );
+      const headers = new Headers(stored?.headers);
+      expect(headers.get("cache-control")).toBe("public, max-age=3600");
+      expect(headers.get("x-rates-fetched-at")).toBe(String(fetchedAt));
+      expect(headers.get("date")).toBe(new Date(fetchedAt).toUTCString());
 
       // Simulate a fresh Worker isolate with empty in-memory cache.
       clearExchangeRates();
@@ -217,12 +175,144 @@ describe("readRateHistories", () => {
       expect(match).toHaveBeenCalledTimes(2);
     });
 
+    it("preserves original absolute freshness across cache layers so a 59-minute-old edge cache hit expires at 60 minutes", async () => {
+      const { match } = stubEdgeCache();
+      request.mockImplementationOnce(async () =>
+        Response.json(file("EUR", { rates: { "2026-08-01": 1.5 } })),
+      );
+      const initial = await readRateHistories({}, ["EUR"]);
+      expect(initial.get("EUR")).toEqual({ "2026-08-01": 1.5 });
+      expect(request).toHaveBeenCalledTimes(1);
+
+      // 59 minutes later, a cold isolate reads from caches.default.
+      vi.advanceTimersByTime(59 * 60 * 1000);
+      clearExchangeRates();
+      const fromEdge = await readRateHistories({}, ["EUR"]);
+      expect(fromEdge.get("EUR")).toEqual({ "2026-08-01": 1.5 });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(match).toHaveBeenCalledTimes(2);
+
+      // 30 seconds later (59m30s total), still fresh in memory without touching caches.default.
+      vi.advanceTimersByTime(30 * 1000);
+      expect((await readRateHistories({}, ["EUR"])).get("EUR")).toEqual({
+        "2026-08-01": 1.5,
+      });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(match).toHaveBeenCalledTimes(2);
+
+      // 30 seconds later (60m total), original 1-hour TTL has elapsed -> must refresh upstream.
+      vi.advanceTimersByTime(30 * 1000);
+      request.mockImplementationOnce(async () =>
+        Response.json(file("EUR", { rates: { "2026-08-01": 1.6 } })),
+      );
+      const refreshed = await readRateHistories({}, ["EUR"]);
+      expect(refreshed.get("EUR")).toEqual({ "2026-08-01": 1.6 });
+      expect(request).toHaveBeenCalledTimes(2);
+    });
+
+    it("falls back to stale in-memory rates when an expired edge cache entry and upstream both fail", async () => {
+      stubEdgeCache();
+      request.mockImplementationOnce(async () => Response.json(file("EUR")));
+      const initial = await readRateHistories({}, ["EUR"]);
+
+      vi.advanceTimersByTime(60 * 60 * 1000);
+      request.mockRejectedValueOnce(new Error("offline"));
+      expect(await readRateHistories({}, ["EUR"])).toEqual(initial);
+      expect(request).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ["Age header", () => [["age", "3540"] as [string, string]]],
+      [
+        "Date header",
+        () => [
+          ["date", new Date(Date.now() - 59 * 60 * 1000).toUTCString()] as [
+            string,
+            string,
+          ],
+        ],
+      ],
+    ])(
+      "preserves remaining TTL using %s when x-rates-fetched-at is absent",
+      async (_name, buildHeaders) => {
+        const { store } = stubEdgeCache();
+        store.set(
+          "https://rates.insightflare.net/v1/revenue/history/EUR.json",
+          {
+            body: JSON.stringify(file("EUR", { rates: { "2026-08-01": 1.5 } })),
+            status: 200,
+            headers: [["content-type", "application/json"], ...buildHeaders()],
+          },
+        );
+
+        const fromEdge = await readRateHistories({}, ["EUR"]);
+        expect(fromEdge.get("EUR")).toEqual({ "2026-08-01": 1.5 });
+        expect(request).toHaveBeenCalledTimes(0);
+
+        // 1 minute later (60m total age) -> memory expires and refreshes upstream.
+        vi.advanceTimersByTime(60 * 1000);
+        store.clear();
+        request.mockImplementationOnce(async () =>
+          Response.json(file("EUR", { rates: { "2026-08-01": 1.7 } })),
+        );
+        const refreshed = await readRateHistories({}, ["EUR"]);
+        expect(refreshed.get("EUR")).toEqual({ "2026-08-01": 1.7 });
+        expect(request).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("clamps future freshness timestamps to now so memory TTL never exceeds one hour", async () => {
+      const { store } = stubEdgeCache();
+      store.set("https://rates.insightflare.net/v1/revenue/history/EUR.json", {
+        body: JSON.stringify(file("EUR", { rates: { "2026-08-01": 1.5 } })),
+        status: 200,
+        headers: [
+          ["content-type", "application/json"],
+          ["x-rates-fetched-at", String(Date.now() + 10 * 60 * 60 * 1000)],
+        ],
+      });
+
+      expect((await readRateHistories({}, ["EUR"])).get("EUR")).toEqual({
+        "2026-08-01": 1.5,
+      });
+      expect(request).toHaveBeenCalledTimes(0);
+
+      vi.advanceTimersByTime(60 * 60 * 1000);
+      store.clear();
+      request.mockImplementationOnce(async () =>
+        Response.json(file("EUR", { rates: { "2026-08-01": 1.8 } })),
+      );
+      expect((await readRateHistories({}, ["EUR"])).get("EUR")).toEqual({
+        "2026-08-01": 1.8,
+      });
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it("ignores edge-cache entries without freshness metadata and falls through to upstream", async () => {
+      const { store } = stubEdgeCache();
+      store.set("https://rates.insightflare.net/v1/revenue/history/EUR.json", {
+        body: JSON.stringify(file("EUR", { rates: { "2026-08-01": 1.2 } })),
+        status: 200,
+        headers: [["content-type", "application/json"]],
+      });
+      request.mockImplementation(async () =>
+        Response.json(file("EUR", { rates: { "2026-08-01": 1.5 } })),
+      );
+
+      const histories = await readRateHistories({}, ["EUR"]);
+      expect(histories.get("EUR")).toEqual({ "2026-08-01": 1.5 });
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
     it("ignores corrupt edge-cache entries and falls through to upstream fetch", async () => {
       const { store } = stubEdgeCache();
       store.set("https://rates.insightflare.net/v1/revenue/history/EUR.json", {
         body: JSON.stringify(file("JPY")),
         status: 200,
-        headers: [["content-type", "application/json"]],
+        headers: [
+          ["content-type", "application/json"],
+          ["x-rates-fetched-at", String(Date.now())],
+        ],
       });
       request.mockImplementation(async () => Response.json(file("EUR")));
 
@@ -268,7 +358,7 @@ describe("readRateHistories", () => {
       expect(request).toHaveBeenCalledTimes(2);
     });
 
-    it("coalesces 20 concurrent calls across 10 currencies on cold miss and warm edge-cache hit", async () => {
+    it("serves 20 concurrent calls across 10 currencies from warm caches.default with 0 upstream fetches", async () => {
       const { store } = stubEdgeCache();
       const currencies = [
         "EUR",
@@ -282,21 +372,13 @@ describe("readRateHistories", () => {
         "NOK",
         "NZD",
       ];
-      request.mockImplementation(
-        (url) =>
-          new Promise<Response>((resolve) => {
-            const code = /(\w+)\.json$/.exec(String(url))![1]!;
-            setTimeout(() => resolve(Response.json(file(code))), 100);
-          }),
-      );
+      request.mockImplementation(async (url) => {
+        const code = /(\w+)\.json$/.exec(String(url))![1]!;
+        return Response.json(file(code));
+      });
 
-      // Cold miss: 20 concurrent callers across 10 currencies -> 10 upstream fetches.
-      const coldPromise = Promise.all(
-        Array.from({ length: 20 }, () => readRateHistories({}, currencies)),
-      );
-      await vi.advanceTimersByTimeAsync(100);
-      const coldResults = await coldPromise;
-      expect(coldResults).toHaveLength(20);
+      // Warm caches.default once.
+      await readRateHistories({}, currencies);
       expect(request).toHaveBeenCalledTimes(10);
       expect(store.size).toBe(10);
 

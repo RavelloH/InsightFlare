@@ -16,6 +16,7 @@ const TIMEOUT_MS = 4000;
 const MAX_BYTES = 512 * 1024;
 const TTL_MS = 60 * 60 * 1000;
 const TTL_SECONDS = TTL_MS / 1000;
+const FETCHED_AT_HEADER = "x-rates-fetched-at";
 /** New files per request. They are kept, so the next request gets further. */
 const MAX_NEW_FILES = 40;
 
@@ -27,17 +28,36 @@ export class ExchangeRatesUnavailableError extends Error {
 
 /** At most one entry per supported currency. */
 const cache = new Map<string, { readAt: number; history: RateHistory }>();
-const inFlight = new Map<string, Promise<RateHistory>>();
 
 export function clearExchangeRates(): void {
   cache.clear();
-  inFlight.clear();
 }
 
 function getEdgeCache(): Cache | undefined {
   return typeof caches !== "undefined"
     ? (caches as CacheStorage & { default?: Cache }).default
     : undefined;
+}
+
+function parseNonNegativeNumber(value: string | null): number | null {
+  if (value === null || value.trim() === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function resolveCachedReadAt(response: Response, now: number): number | null {
+  const fetchedAt = parseNonNegativeNumber(
+    response.headers.get(FETCHED_AT_HEADER),
+  );
+  if (fetchedAt !== null) return Math.min(fetchedAt, now);
+  const ageSeconds = parseNonNegativeNumber(response.headers.get("age"));
+  if (ageSeconds !== null) return now - ageSeconds * 1000;
+  const dateHeader = response.headers.get("date");
+  if (dateHeader !== null) {
+    const parsedDate = Date.parse(dateHeader);
+    if (Number.isFinite(parsedDate)) return Math.min(parsedDate, now);
+  }
+  return null;
 }
 
 function parseHistory(value: unknown, currency: string): RateHistory {
@@ -76,20 +96,26 @@ async function decodeHistoryResponse(
   return { history, text };
 }
 
-async function loadHistory(
+async function readHistory(
   url: string,
   currency: string,
-  known: { readAt: number; history: RateHistory } | undefined,
 ): Promise<RateHistory> {
+  const known = cache.get(url);
+  if (known && Date.now() - known.readAt < TTL_MS) return known.history;
   const edgeCache = getEdgeCache();
   const cacheKey = edgeCache ? new Request(url, { method: "GET" }) : undefined;
   if (edgeCache && cacheKey) {
     try {
       const cached = await edgeCache.match(cacheKey);
       if (cached) {
-        const { history } = await decodeHistoryResponse(cached, currency);
-        cache.set(url, { readAt: Date.now(), history });
-        return history;
+        const now = Date.now();
+        const readAt = resolveCachedReadAt(cached, now);
+        if (readAt !== null && now - readAt < TTL_MS) {
+          const { history } = await decodeHistoryResponse(cached, currency);
+          cache.set(url, { readAt, history });
+          return history;
+        }
+        await cached.body?.cancel();
       }
     } catch {
       /* Cache API is optional; ignore errors and corrupt entries. */
@@ -102,7 +128,8 @@ async function loadHistory(
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const { history, text } = await decodeHistoryResponse(response, currency);
-    cache.set(url, { readAt: Date.now(), history });
+    const fetchedAt = Date.now();
+    cache.set(url, { readAt: fetchedAt, history });
     if (edgeCache && cacheKey) {
       try {
         await edgeCache.put(
@@ -112,6 +139,8 @@ async function loadHistory(
             headers: {
               "content-type": "application/json; charset=utf-8",
               "cache-control": `public, max-age=${TTL_SECONDS}`,
+              date: new Date(fetchedAt).toUTCString(),
+              [FETCHED_AT_HEADER]: String(fetchedAt),
             },
           }),
         );
@@ -125,21 +154,6 @@ async function loadHistory(
     if (known) return known.history;
     throw error;
   }
-}
-
-async function readHistory(
-  url: string,
-  currency: string,
-): Promise<RateHistory> {
-  const known = cache.get(url);
-  if (known && Date.now() - known.readAt < TTL_MS) return known.history;
-  const active = inFlight.get(url);
-  if (active) return active;
-  const loader = loadHistory(url, currency, known).finally(() => {
-    if (inFlight.get(url) === loader) inFlight.delete(url);
-  });
-  inFlight.set(url, loader);
-  return loader;
 }
 
 /** All of them or none: a total must not lack a currency without a word. */
