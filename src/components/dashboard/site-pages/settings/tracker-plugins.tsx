@@ -753,6 +753,8 @@ function PluginDocumentation({
 }
 
 export function TrackerPlugins({
+  siteId,
+  endpoint,
   value,
   saved,
   issues = {},
@@ -765,6 +767,8 @@ export function TrackerPlugins({
   locale = DEFAULT_LOCALE,
   copy,
 }: {
+  siteId?: string;
+  endpoint?: string;
   value: PluginSettings;
   saved: PluginSettings;
   issues?: PluginIssues;
@@ -812,9 +816,12 @@ export function TrackerPlugins({
   ) as unknown as TrackerFeatureSettings;
   const features = Object.values(pluginGroups).flat();
   const selected = features.filter((feature) => value[feature].enabled);
-  // Plan the script the way the Worker does, so the sizes are the real ones.
+  // Plan the script the way the Worker does using the real site ID and
+  // collector endpoint when available (falling back to representative
+  // stand-in estimates in measureScript otherwise).
   const plan = planTrackerBuild({
-    siteId: "",
+    siteId: siteId ?? "",
+    ...(endpoint ? { endpoint } : {}),
     settings: {
       trackQueryParams: true,
       trackHash: true,

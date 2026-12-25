@@ -127,6 +127,14 @@ export async function handleAuthLoginAdmin(
   env: Env,
 ): Promise<Response> {
   if (req.method !== "POST") return na(req);
+  const body = await parseJson(req);
+  const identifier = clampString(
+    String(body.username || body.email || ""),
+    200,
+  );
+  const password = String(body.password || "");
+  if (identifier.length < 3 || !password)
+    return bad("username/email and password are required", undefined, req);
   try {
     await ensureBootstrapAdmin(env);
   } catch (error) {
@@ -137,14 +145,6 @@ export async function handleAuthLoginAdmin(
       500,
     );
   }
-  const body = await parseJson(req);
-  const identifier = clampString(
-    String(body.username || body.email || ""),
-    200,
-  );
-  const password = String(body.password || "");
-  if (identifier.length < 3 || !password)
-    return bad("username/email and password are required", undefined, req);
   const user = await byIdentifier(env, identifier);
   if (!user) return una("Invalid credentials", undefined, req);
   const verified = await verifyPassword(password, user.password_hash);

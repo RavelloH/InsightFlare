@@ -13,6 +13,7 @@ import {
   eq as queryEq,
   filter,
   insert,
+  insertOrIgnore,
   inSubquery,
   join,
   limit,
@@ -320,35 +321,51 @@ export async function byIdentifier(
   return result ? requireUserRow(result) : null;
 }
 
-export async function ensureDefaultTeam(
+async function findOwnedTeamId(
   env: Env,
-  user: UserRow,
-): Promise<void> {
+  userId: string,
+): Promise<string | null> {
   const teams = scan(schema.teams);
   const ownedTeams = filter(
     teams,
-    queryEq(teams.columns.owner_user_id, param(user.id)),
+    queryEq(teams.columns.owner_user_id, param(userId)),
   );
   const selectedTeams = project(ownedTeams, { id: ownedTeams.columns.id });
   const owned = await database(env).first(
     compileD1Query(limit(selectedTeams, 1), { tag: "admin.teams.first" }),
   );
-  if (owned?.id) {
-    await database(env).run(
-      compileD1Mutation(
-        onConflictDoUpdate(
-          insert(schema.team_members, {
-            team_id: owned.id,
-            user_id: user.id,
-            role: "owner",
-            joined_at: unixepoch(),
-          }),
-          ["team_id", "user_id"],
-          { role: "owner" },
-        ),
-        { tag: "admin.team_members.ensure_owner" },
+  return owned?.id ?? null;
+}
+
+async function upsertTeamOwnerMembership(
+  env: Env,
+  teamId: string,
+  userId: string,
+): Promise<void> {
+  await database(env).run(
+    compileD1Mutation(
+      onConflictDoUpdate(
+        insert(schema.team_members, {
+          team_id: teamId,
+          user_id: userId,
+          role: "owner",
+          joined_at: unixepoch(),
+        }),
+        ["team_id", "user_id"],
+        { role: "owner" },
       ),
-    );
+      { tag: "admin.team_members.ensure_owner" },
+    ),
+  );
+}
+
+export async function ensureDefaultTeam(
+  env: Env,
+  user: UserRow,
+): Promise<void> {
+  const ownedId = await findOwnedTeamId(env, user.id);
+  if (ownedId) {
+    await upsertTeamOwnerMembership(env, ownedId, user.id);
     return;
   }
   const teamId = crypto.randomUUID();
@@ -357,9 +374,16 @@ export async function ensureDefaultTeam(
     120,
   );
   const slug = await uniqueTeamSlug(env, `${user.username}-team`);
-  await database(env).run(
+  if (/-\d+$/.test(slug)) {
+    const racedOwnedId = await findOwnedTeamId(env, user.id);
+    if (racedOwnedId) {
+      await upsertTeamOwnerMembership(env, racedOwnedId, user.id);
+      return;
+    }
+  }
+  const insertResult = await database(env).run(
     compileD1Mutation(
-      insert(schema.teams, {
+      insertOrIgnore(schema.teams, {
         id: teamId,
         name: `${displayName}'s team`,
         slug,
@@ -370,9 +394,17 @@ export async function ensureDefaultTeam(
       { tag: "admin.teams.create_default" },
     ),
   );
+  if (insertResult.meta?.changes === 0) {
+    const existingTeamId = await findOwnedTeamId(env, user.id);
+    if (existingTeamId) {
+      await upsertTeamOwnerMembership(env, existingTeamId, user.id);
+      return;
+    }
+    throw new Error("default team create failed");
+  }
   await database(env).run(
     compileD1Mutation(
-      insert(schema.team_members, {
+      insertOrIgnore(schema.team_members, {
         team_id: teamId,
         user_id: user.id,
         role: "owner",
@@ -383,7 +415,7 @@ export async function ensureDefaultTeam(
   );
 }
 
-export async function ensureBootstrapAdmin(env: Env): Promise<UserRow> {
+async function findFirstAdmin(env: Env): Promise<UserRow | null> {
   const users = userQuery();
   const admins = filter(
     users,
@@ -395,19 +427,71 @@ export async function ensureBootstrapAdmin(env: Env): Promise<UserRow> {
   const adminResult = await database(env).first(
     compileD1Query(limit(firstAdmin, 1), { tag: "admin.users.first" }),
   );
-  const admin = adminResult ? requireUserRow(adminResult) : null;
+  return adminResult ? requireUserRow(adminResult) : null;
+}
+
+async function findBootstrapCandidates(
+  env: Env,
+  username: string,
+  defaultEmail: string,
+): Promise<{ byUsername: UserRow | null; byEmail: UserRow | null }> {
+  const loweredUsername = normU(username);
+  const loweredEmail = normE(defaultEmail);
+  const users = userQuery();
+  const matching = filter(
+    users,
+    or(
+      queryEq(
+        callFunction("lower", users.columns.username),
+        param(loweredUsername),
+      ),
+      queryEq(
+        callFunction("lower", users.columns.email),
+        param(loweredUsername),
+      ),
+      queryEq(
+        callFunction("lower", users.columns.username),
+        param(loweredEmail),
+      ),
+      queryEq(callFunction("lower", users.columns.email), param(loweredEmail)),
+    ),
+  );
+  const result = await database(env).all(
+    compileD1Query(limit(matching, 4), { tag: "admin.users.all" }),
+  );
+  const rows = result.results.map(requireUserRow);
+  const byUsername =
+    rows.find(
+      (row) =>
+        normU(row.username) === loweredUsername ||
+        normU(row.email) === loweredUsername,
+    ) ?? null;
+  const byEmail =
+    rows.find(
+      (row) =>
+        normU(row.username) === loweredEmail ||
+        normE(row.email) === loweredEmail,
+    ) ?? null;
+  return { byUsername, byEmail };
+}
+
+export async function ensureBootstrapAdmin(env: Env): Promise<UserRow> {
+  const admin = await findFirstAdmin(env);
   if (admin) {
     await ensureDefaultTeam(env, admin);
     return admin;
   }
   const username = "admin";
-  const email = normE(`${username}@insightflare.local`);
+  const defaultEmail = normE(`${username}@insightflare.local`);
   const name = "Administrator";
   const passHash = await hashPassword(
     String(env.BOOTSTRAP_ADMIN_PASSWORD || "insightflare"),
   );
-  const found = await byIdentifier(env, username);
+  const { byUsername: found, byEmail: emailOwner } =
+    await findBootstrapCandidates(env, username, defaultEmail);
   if (found) {
+    const email =
+      emailOwner && emailOwner.id !== found.id ? found.email : defaultEmail;
     await database(env).run(
       compileD1Mutation(
         update(schema.users, (columns) => ({
@@ -430,9 +514,13 @@ export async function ensureBootstrapAdmin(env: Env): Promise<UserRow> {
     return promoted;
   }
   const id = crypto.randomUUID();
+  const shortId = id.replace(/-/g, "").slice(0, 8);
+  const email = emailOwner
+    ? normE(`${username}+${shortId}@insightflare.local`)
+    : defaultEmail;
   await database(env).run(
     compileD1Mutation(
-      insert(schema.users, {
+      insertOrIgnore(schema.users, {
         id,
         username,
         email,
@@ -445,7 +533,7 @@ export async function ensureBootstrapAdmin(env: Env): Promise<UserRow> {
       { tag: "admin.users.create_bootstrap" },
     ),
   );
-  const created = await byId(env, id);
+  const created = (await byId(env, id)) ?? (await findFirstAdmin(env));
   if (!created) throw new Error("bootstrap admin create failed");
   await ensureDefaultTeam(env, created);
   return created;

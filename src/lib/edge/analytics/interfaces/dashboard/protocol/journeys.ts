@@ -23,7 +23,7 @@ import {
 import type { Env } from "@/lib/edge/types";
 import {
   readSessionPathOptions,
-  readSessionPathPosition,
+  readSessionPathSelection,
 } from "@/lib/session-paths/report";
 type JourneyCollectionPath =
   "visitor-events" | "visitor-sessions" | "session-events";
@@ -35,8 +35,8 @@ function parseJourneyAnalysisContext(
     const read = (name: string) => url.searchParams.get(name);
     const options = readSessionPathOptions(read);
     if (typeof options === "string") return null;
-    const position = readSessionPathPosition(read, options);
-    return typeof position === "string" ? null : { type, options, position };
+    const selection = readSessionPathSelection(read, options);
+    return typeof selection === "string" ? null : { type, options, selection };
   }
   const id = url.searchParams.get("analysisId")?.trim();
   const stepId = url.searchParams.get("analysisStepId")?.trim();

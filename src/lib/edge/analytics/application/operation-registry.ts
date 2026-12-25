@@ -1,3 +1,5 @@
+import type { AttributionPathReport } from "@/lib/attribution/paths";
+import type { AttributionReport } from "@/lib/attribution/report";
 import type {
   AnalyticsResult,
   BreakdownResult,
@@ -21,6 +23,12 @@ import {
   FILTER_SCOPE_CAPABILITIES,
   type FilterScopeCapability,
 } from "@/lib/edge/analytics/contract/scoped-filter";
+import type {
+  RevenueCurrencyBreakdown,
+  RevenueOrdersPage,
+  RevenueReport,
+} from "@/lib/revenue/report";
+import type { SessionPathReport } from "@/lib/session-paths/report";
 
 import { API_V1_QUERY_OPERATION_MAP } from "./query-operation-map";
 export interface TeamSitesResult {
@@ -326,11 +334,63 @@ export const analyticsOperationRegistry = [
     subjectKinds: ["site"],
     audiences: ["api-v1", "private-dashboard"],
     cache: "aggregate",
+    operationRevision: "2",
+    schema: { metrics: ANALYTICS_METRICS, dimensions: ANALYTICS_DIMENSIONS },
+    result: (_result: AnalyticsResult<RevenueReport>) => undefined,
+  }),
+  operation({
+    id: "site.analytics.revenueTimeseries",
+    subjectKinds: ["site"],
+    audiences: ["api-v1", "private-dashboard"],
+    cache: "aggregate",
     operationRevision: "1",
     schema: { metrics: ANALYTICS_METRICS, dimensions: ANALYTICS_DIMENSIONS },
-    result: (
-      _result: AnalyticsResult<{ currencies: unknown; diagnostics: unknown }>,
-    ) => undefined,
+    result: (_result: AnalyticsResult<RevenueReport>) => undefined,
+  }),
+  operation({
+    id: "site.analytics.revenueBreakdown",
+    subjectKinds: ["site"],
+    audiences: ["api-v1", "private-dashboard"],
+    cache: "aggregate",
+    operationRevision: "1",
+    schema: { metrics: ANALYTICS_METRICS, dimensions: ANALYTICS_DIMENSIONS },
+    result: (_result: AnalyticsResult<RevenueCurrencyBreakdown>) => undefined,
+  }),
+  operation({
+    id: "site.analytics.revenueOrdersSearch",
+    subjectKinds: ["site"],
+    audiences: ["api-v1", "private-dashboard"],
+    cache: "aggregate",
+    operationRevision: "1",
+    schema: { metrics: ANALYTICS_METRICS, dimensions: ANALYTICS_DIMENSIONS },
+    result: (_result: AnalyticsResult<RevenueOrdersPage>) => undefined,
+  }),
+  operation({
+    id: "site.analytics.attributionReport",
+    subjectKinds: ["site"],
+    audiences: ["api-v1", "private-dashboard"],
+    cache: "aggregate",
+    operationRevision: "1",
+    schema: { metrics: ANALYTICS_METRICS, dimensions: ANALYTICS_DIMENSIONS },
+    result: (_result: AnalyticsResult<AttributionReport>) => undefined,
+  }),
+  operation({
+    id: "site.analytics.attributionPaths",
+    subjectKinds: ["site"],
+    audiences: ["api-v1", "private-dashboard"],
+    cache: "aggregate",
+    operationRevision: "1",
+    schema: { metrics: ANALYTICS_METRICS, dimensions: ANALYTICS_DIMENSIONS },
+    result: (_result: AnalyticsResult<AttributionPathReport>) => undefined,
+  }),
+  operation({
+    id: "site.analytics.sessionPaths",
+    subjectKinds: ["site"],
+    audiences: ["api-v1", "private-dashboard"],
+    cache: "aggregate",
+    operationRevision: "1",
+    schema: { metrics: ANALYTICS_METRICS, dimensions: ANALYTICS_DIMENSIONS },
+    result: (_result: AnalyticsResult<SessionPathReport>) => undefined,
   }),
   operation({
     id: "site.analytics.eventsTimeseries",

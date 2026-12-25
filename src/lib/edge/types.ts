@@ -1,13 +1,16 @@
 import type { AiUsageLedger } from "@/lib/edge/ai/ledger";
 import type { AggregationStepBinding } from "@/lib/edge/events/aggregation/loopback";
+import type { TaskRunner } from "@/lib/edge/scheduled-tasks/task-runner";
 
 export interface Env {
   DB: D1Database;
-  /** Same-Worker loopback (`ctx.exports`), injected for Cron only; absent elsewhere. */
+  /** Same-Worker loopback (`ctx.exports`), injected for scheduled tasks only. */
   EVENT_AGGREGATION_STEPS?: AggregationStepBinding;
   /** Set to 0 to force in-process aggregation steps (A/B drills, rollback). */
   EVENT_AGGREGATION_LOOPBACK?: string;
   INGEST_DO: DurableObjectNamespace;
+  /** One instance per scheduled task. */
+  TASK_RUNNER_DO?: DurableObjectNamespace<TaskRunner>;
   /** Workers AI; absent locally, in the demo and on older installations. */
   AI?: Ai;
   AI_LEDGER_DO?: DurableObjectNamespace<AiUsageLedger>;

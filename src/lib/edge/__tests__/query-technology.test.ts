@@ -352,7 +352,7 @@ describe("edge query technology D1 mapping", () => {
         pick(["", "s1", "s2", "s3", "s4", "s5"]),
         Date.UTC(2026, 0, 1, 0, pick(minutes)),
         pick(["Chrome", "Safari", "Edge", "Firefox", ""]),
-        pick(["124.0", "123.1", "17", ""]),
+        pick(["124.0", "123.1", "17", "17.4.1", ""]),
         pick(["Windows", "macOS", "iOS", "Linux", ""]),
         pick(["desktop", "mobile", "tablet", ""]),
         pick([390, 1440, 1920, null]),
@@ -366,7 +366,7 @@ describe("edge query technology D1 mapping", () => {
         () => queryBrowserEngineTrendFromD1(...read, "hour", filters, 2),
         () => queryBrowserRadarFromD1(...read, filters),
         () => queryBrowserVersionBreakdownFromD1(...read, filters, 0, 2),
-        () => queryBrowserVersionBreakdownFromD1(...read, filters, 0, 1),
+        () => queryBrowserVersionBreakdownFromD1(...read, filters, 0, 0, true),
         () => queryBrowserCrossBreakdownFromD1(...read, filters, 2, 2, 1),
       ];
     };
@@ -1904,6 +1904,67 @@ describe("edge query technology D1 mapping", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].bindings).toEqual([...visitBindings(siteId, window), 2]);
     expect(calls[0].sql).toContain(BROWSER_VERSION_UNKNOWN_TOKEN);
+  });
+
+  it("splits only the versions of Safari into minors when asked to", async () => {
+    const { env, d1 } = createSqliteTrendEnv();
+    const insert = d1.database.prepare(
+      "INSERT INTO visits(visit_id,site_id,visitor_id,session_id,started_at,browser,browser_version) VALUES(?,'site-1',?,?,?,?,?)",
+    );
+    const visits: [string, string][] = [
+      ["Safari", "17.4.1"],
+      ["Safari", "17.4"],
+      ["Safari", "17.10"],
+      ["Safari", "17"],
+      ["Safari", ""],
+      ["Mobile Safari", "18.5"],
+      ["Mobile Safari", "18.6.2"],
+      ["Chrome", "140.0.0.0"],
+      ["Chrome", "140.1.0.0"],
+    ];
+    visits.forEach(([browser, version], id) =>
+      insert.run(
+        `visit-${id}`,
+        `visitor-${id}`,
+        `session-${id}`,
+        Date.UTC(2026, 0, 1, 0, 10),
+        browser,
+        version,
+      ),
+    );
+    const versions = async (minorVersions?: boolean) =>
+      Object.fromEntries(
+        (
+          await queryBrowserVersionBreakdownFromD1(
+            env,
+            "site-1",
+            queryWindow(),
+            EMPTY_FILTER_DOCUMENT,
+            0,
+            0,
+            minorVersions,
+          )
+        ).map((row) => [
+          row.browser,
+          Object.fromEntries(
+            row.versions.map((version) => [version.label, version.visitors]),
+          ),
+        ]),
+      );
+    try {
+      expect(await versions()).toEqual({
+        Safari: { "17": 4, Unknown: 1 },
+        "Mobile Safari": { "18": 2 },
+        Chrome: { "140": 2 },
+      });
+      expect(await versions(true)).toEqual({
+        Safari: { "17": 1, "17.4": 2, "17.10": 1, Unknown: 1 },
+        "Mobile Safari": { "18.5": 1, "18.6": 1 },
+        Chrome: { "140": 2 },
+      });
+    } finally {
+      d1.close();
+    }
   });
 
   it("lists all versions of a browser with a limit of 0", async () => {

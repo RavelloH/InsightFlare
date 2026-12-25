@@ -84,6 +84,7 @@ const REPORT_PARAMS = [
   "topN",
   "browserLimit",
   "versionLimit",
+  "minorVersions",
   "osLimit",
   "deviceTypeLimit",
   "primaryDimension",

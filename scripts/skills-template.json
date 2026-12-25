@@ -439,19 +439,66 @@
     },
     {
       "id": "revenue_analysis",
-      "intent": "Report revenue, refunds, net revenue, orders, average order value, and refund rate from trusted purchase and refund events.",
+      "intent": "Report revenue, refunds, net revenue, orders, average order value, and conversion from trusted purchase and refund events, over time and by source.",
       "scope": "site",
       "requiredContext": [
         "site identifier",
         "time range when not using the default",
-        "currency when the user asks about one currency"
+        "currency when the user asks about one currency, or wants everything in one"
       ],
       "preparation": ["site.analytics.schema"],
-      "operations": ["site.analytics.revenueSummary"],
+      "operations": [
+        "site.analytics.revenueSummary",
+        "site.analytics.revenueTimeseries",
+        "site.analytics.revenueBreakdown",
+        "site.analytics.revenueOrdersSearch"
+      ],
       "decisionBranches": [
-        "Report each currency separately and never add or convert amounts across currencies; mention non-zero diagnostics such as unmatched or over-refunded orders."
+        "Report each currency separately and never add amounts across currencies yourself. When one total is wanted, set convertTo and state from meta.currencyConversion that the amounts were converted.",
+        "Use the time series for a trend, a breakdown to explain it by channel, referrer, campaign, country, device or order type, and the order search only when single orders are asked for.",
+        "Mention non-zero diagnostics such as unmatched or over-refunded orders."
       ],
       "result": "Report per-currency amounts formatted with the currency exponent, the order count, and any data-quality diagnostics."
+    },
+    {
+      "id": "attribution_analysis",
+      "intent": "Find which channels, referrers, campaigns, landing pages, countries, or devices led to conversions, and through how many sessions.",
+      "scope": "site",
+      "requiredContext": [
+        "site identifier",
+        "what counts as a conversion: orders, an event, a page, a goal, or a condition",
+        "time range when not using the default"
+      ],
+      "preparation": ["site.analytics.schema"],
+      "operations": [
+        "site.analytics.attributionReport",
+        "site.analytics.attributionPaths"
+      ],
+      "decisionBranches": [
+        "Use an unsaved condition instead of creating a goal only to analyze it. A saved goal requires analysis:read.",
+        "Start with last_non_direct and channel; add models to see how the credit depends on them, and creditedTo to look into one source by another dimension.",
+        "Read the paths for the order, number, and delay of sessions. Keep conversion, counting, and lookbackDays the same to compare both results.",
+        "Credit is not proof of a cause, and credit that moves between sources is not a new conversion."
+      ],
+      "result": "Report conversions by source with the model, counting, and lookback used, and how many conversions could not be attributed."
+    },
+    {
+      "id": "path_analysis",
+      "intent": "Follow the pages and events of sessions in order: where visitors go after a page, what comes before an event, and where they leave.",
+      "scope": "site",
+      "requiredContext": [
+        "site identifier",
+        "a start or end when the question is about one page or event",
+        "time range when not using the default"
+      ],
+      "preparation": ["site.analytics.schema"],
+      "operations": ["site.analytics.sessionPaths"],
+      "decisionBranches": [
+        "Set start to see what comes next, direction backward with end to see what comes before, and both for the ways between them. missed shows the sessions that do not arrive.",
+        "If most paths differ, merge pages with directories or leave out steps with exclude.",
+        "Use a funnel instead for fixed steps in order or for steps across sessions."
+      ],
+      "result": "Report the most common paths with their share of sessions, name the denominator, and mention how many sessions are in paths that are not listed."
     },
     {
       "id": "event_schema_exploration",
@@ -497,7 +544,7 @@
     },
     {
       "id": "goal_analysis_and_management",
-      "intent": "Analyze a saved goal or create, update, delete, list, and inspect goal definitions.",
+      "intent": "Analyze a saved goal or an unsaved condition, or create, update, delete, list, and inspect goal definitions.",
       "scope": "site",
       "requiredContext": [
         "site identifier",
@@ -514,7 +561,8 @@
         "goals.delete"
       ],
       "decisionBranches": [
-        "For analysis, read the goal definition before running summary or timeseries analytics.",
+        "For analysis of a saved goal, read the goal definition before running summary or timeseries analytics.",
+        "Pass expression instead of goalId for a condition that is not saved. Do not create a goal only to analyze it.",
         "For a mutation, preview the exact goal name and raw filter DSL or change set before confirmation."
       ],
       "requiresConfirmation": true,

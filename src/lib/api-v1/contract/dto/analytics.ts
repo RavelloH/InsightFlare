@@ -8,6 +8,10 @@ import type {
   FilterTargetExpression,
 } from "@/lib/filter-contract/filters";
 import type { FilterScopePreference } from "@/lib/filter-contract/scope-preference";
+import {
+  REVENUE_DIMENSIONS,
+  REVENUE_REFUND_STATES,
+} from "@/lib/revenue/report";
 
 const rfc3339 = z.string().datetime({ offset: true }).max(64);
 const timeZone = z.string().min(1).max(80);
@@ -630,15 +634,25 @@ export const SiteFunnelAnalysisQueryDtoSchema =
     funnelId: z.string().min(1).max(512),
   }).strict();
 
-export const SiteGoalSummaryQueryDtoSchema =
-  SiteAnalyticsQueryBaseDtoSchema.extend({
-    goalId: z.string().min(1).max(512),
-  }).strict();
+/** Either a saved goal, or a condition that is not saved. */
+const SiteGoalQueryDtoSchema = SiteAnalyticsQueryBaseDtoSchema.extend({
+  goalId: z.string().min(1).max(512).optional(),
+  expression: z.string().trim().min(1).max(16_384).optional(),
+}).strict();
+const oneGoalTarget = [
+  ({ goalId, expression }: { goalId?: string; expression?: string }) =>
+    (goalId === undefined) !== (expression === undefined),
+  { path: ["goalId"], message: "Use either goalId or expression" },
+] satisfies [unknown, unknown];
+export const SiteGoalSummaryQueryDtoSchema = SiteGoalQueryDtoSchema.refine(
+  ...oneGoalTarget,
+);
 
-export const SiteGoalTimeseriesQueryDtoSchema =
-  SiteGoalSummaryQueryDtoSchema.extend({
-    interval: z.enum(["minute", "hour", "day", "week", "month"]),
-  }).strict();
+export const SiteGoalTimeseriesQueryDtoSchema = SiteGoalQueryDtoSchema.extend({
+  interval: z.enum(["minute", "hour", "day", "week", "month"]),
+})
+  .strict()
+  .refine(...oneGoalTarget);
 
 export const SitePerformanceSummaryQueryDtoSchema =
   SiteAnalyticsQueryBaseDtoSchema;
@@ -664,16 +678,56 @@ export const SitePerformanceBreakdownQueryDtoSchema =
   }).strict();
 
 export const SiteEventsSummaryQueryDtoSchema = SiteAnalyticsQueryBaseDtoSchema;
-/** Revenue reads trusted system facts only; filters are not accepted. */
-export const SiteRevenueSummaryQueryDtoSchema = z
-  .object({
-    timeRange: AnalyticsTimeRangeInputDtoSchema,
-    currency: z
-      .string()
-      .refine(isRevenueCurrency, "Expected a supported ISO 4217 currency code")
-      .optional(),
+const revenueCurrency = z
+  .string()
+  .refine(isRevenueCurrency, "Expected a supported ISO 4217 currency code");
+/** Either only the orders in one currency, or all of them converted to one. */
+export const revenueCurrencyShape = {
+  currency: revenueCurrency.optional(),
+  convertTo: revenueCurrency.optional(),
+};
+export const oneRevenueCurrency = [
+  ({ currency, convertTo }: { currency?: string; convertTo?: string }) =>
+    currency === undefined || convertTo === undefined,
+  {
+    path: ["convertTo"],
+    message: "Use either currency or convertTo, not both",
+  },
+] satisfies [unknown, unknown];
+const SiteRevenueQueryDtoSchema =
+  SiteAnalyticsQueryBaseDtoSchema.extend(revenueCurrencyShape).strict();
+export const SiteRevenueSummaryQueryDtoSchema =
+  SiteRevenueQueryDtoSchema.refine(...oneRevenueCurrency);
+export const SiteRevenueTimeseriesQueryDtoSchema =
+  SiteRevenueQueryDtoSchema.extend({
+    interval: z.enum(["minute", "hour", "day", "week", "month"]),
   })
-  .strict();
+    .strict()
+    .refine(...oneRevenueCurrency);
+export const SiteRevenueBreakdownDimensionSchema = z.enum(REVENUE_DIMENSIONS);
+export const SiteRevenueBreakdownQueryDtoSchema =
+  SiteRevenueQueryDtoSchema.extend({
+    limit: z.number().int().min(1).max(200).default(20),
+  })
+    .strict()
+    .refine(...oneRevenueCurrency);
+export const revenueOrderShape = {
+  refundStatus: z.enum(REVENUE_REFUND_STATES).optional(),
+  search: z.string().trim().min(1).max(160).optional(),
+};
+export const SiteRevenueOrdersSearchQueryDtoSchema =
+  SiteRevenueQueryDtoSchema.extend({
+    ...revenueOrderShape,
+    page: z
+      .object({
+        limit: z.number().int().min(1).max(200).default(50),
+        cursor: z.string().min(1).max(12_288).nullable().optional(),
+      })
+      .strict()
+      .default({ limit: 50 }),
+  })
+    .strict()
+    .refine(...oneRevenueCurrency);
 export const SiteEventsTimeseriesQueryDtoSchema =
   SiteAnalyticsQueryBaseDtoSchema.extend({
     interval: z.enum(["minute", "hour", "day", "week", "month"]),
@@ -989,6 +1043,15 @@ export type SitePerformanceBreakdownQueryDtoInput = z.input<
 >;
 export type SiteRevenueSummaryQueryDto = z.infer<
   typeof SiteRevenueSummaryQueryDtoSchema
+>;
+export type SiteRevenueTimeseriesQueryDto = z.infer<
+  typeof SiteRevenueTimeseriesQueryDtoSchema
+>;
+export type SiteRevenueBreakdownQueryDto = z.infer<
+  typeof SiteRevenueBreakdownQueryDtoSchema
+>;
+export type SiteRevenueOrdersSearchQueryDto = z.infer<
+  typeof SiteRevenueOrdersSearchQueryDtoSchema
 >;
 export type SiteEventsSummaryQueryDto = z.infer<
   typeof SiteEventsSummaryQueryDtoSchema

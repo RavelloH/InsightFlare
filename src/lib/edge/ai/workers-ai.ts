@@ -61,11 +61,14 @@ export function isAiUsable(env: Env, config: AiConfig): boolean {
   );
 }
 
-/** An upper bound: about 3 ASCII characters or one other character per token. */
+/**
+ * A cautious estimate: 3 letters or spaces per token, and one token for every
+ * digit, punctuation mark or other character.
+ */
 export function estimateInputTokens(messages: readonly AiMessage[]): number {
   let tokens = 0;
   for (const { content } of messages) {
-    const other = content.replace(/\p{ASCII}/gu, "").length;
+    const other = content.replace(/[a-z\s]/gi, "").length;
     tokens += Math.ceil((content.length - other) / 3) + other + 16;
   }
   return tokens;
@@ -140,8 +143,9 @@ async function callModel(
 }
 
 /**
- * One metered Workers AI call. The worst-case cost is reserved first, so a
- * request that would pass a limit never reaches the model.
+ * One metered Workers AI call. The estimated cost is reserved first, so a
+ * request that would pass a limit never reaches the model. Cloudflare decides
+ * the real cost, which the ledger records afterwards.
  */
 export async function askWorkersAi(
   env: Env,

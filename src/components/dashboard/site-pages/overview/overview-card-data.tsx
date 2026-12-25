@@ -203,6 +203,7 @@ export function buildPageCardExportRows(
       reference: item.reference,
       change: item.change,
       mono: tab !== "title",
+      ...(tab === "title" && rawLabel ? { hasTitle: true } : {}),
       filterValue: rawLabel || label,
     };
   });

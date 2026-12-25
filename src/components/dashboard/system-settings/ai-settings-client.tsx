@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
+import { MetricAreaChart } from "@insightflare/product-ui/charts";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
@@ -20,6 +21,14 @@ import {
 } from "@insightflare/ui/select";
 import { Spinner } from "@insightflare/ui/spinner";
 import { Switch } from "@insightflare/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@insightflare/ui/table";
 import { RiSave3Line, RiSparkling2Line } from "@remixicon/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -87,7 +96,7 @@ function UsageToday({
   };
   const features: Record<string, string> = t.features;
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-medium">{t.usageTitle}</h3>
         <p className="text-xs tabular-nums text-muted-foreground">
@@ -107,51 +116,95 @@ function UsageToday({
           {t.usageEmpty}
         </p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b text-muted-foreground">
-                <th className="py-1.5 pe-3 text-start font-medium">{t.user}</th>
-                <th className="py-1.5 pe-3 text-start font-medium">
-                  {t.feature}
-                </th>
-                <th className="py-1.5 pe-3 text-start font-medium">
-                  {t.model}
-                </th>
-                <th className="py-1.5 pe-3 text-end font-medium">
-                  {t.requests}
-                </th>
-                <th className="py-1.5 text-end font-medium">{t.neurons}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {usage.entries.map((entry) => (
-                <tr
-                  key={`${entry.userId}:${entry.feature}:${entry.model}`}
-                  className="border-b last:border-b-0"
-                >
-                  <td className="break-all py-1.5 pe-3">
-                    <bdi>{userName(entry.userId)}</bdi>
-                  </td>
-                  <td className="py-1.5 pe-3">
-                    {features[entry.feature] ?? entry.feature}
-                  </td>
-                  <td className="py-1.5 pe-3">
-                    {config.models.find((model) => model.id === entry.model)
-                      ?.label ?? entry.model}
-                  </td>
-                  <td className="py-1.5 pe-3 text-end tabular-nums">
-                    {numberFormat(locale, entry.requests)}
-                  </td>
-                  <td className="py-1.5 text-end tabular-nums">
-                    {amount(entry.neurons)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t.user}</TableHead>
+              <TableHead>{t.feature}</TableHead>
+              <TableHead>{t.model}</TableHead>
+              <TableHead className="text-right">{t.requests}</TableHead>
+              <TableHead className="text-right">{t.neurons}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {usage.entries.map((entry) => (
+              <TableRow key={`${entry.userId}:${entry.feature}:${entry.model}`}>
+                <TableCell className="font-medium">
+                  <bdi>{userName(entry.userId)}</bdi>
+                </TableCell>
+                <TableCell>
+                  {features[entry.feature] ?? entry.feature}
+                </TableCell>
+                <TableCell>
+                  {config.models.find((model) => model.id === entry.model)
+                    ?.label ?? entry.model}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {numberFormat(locale, entry.requests)}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {amount(entry.neurons)}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       )}
+    </div>
+  );
+}
+
+const DAY_MS = 86_400_000;
+
+/** One bar per UTC day, because the limits reset at 00:00 UTC. */
+function UsageTrend({
+  trend,
+  locale,
+  messages,
+}: {
+  trend: NonNullable<PublicAiConfig["trend"]>;
+  locale: Locale;
+  messages: AppMessages;
+}) {
+  const t = messages.systemSettings.ai;
+  const points = useMemo(() => {
+    const used = new Map(
+      trend.points.map((point) => [Date.parse(point.day), point.neurons]),
+    );
+    const today = Date.parse(trend.today);
+    return Array.from({ length: trend.days }, (_, index) => {
+      const timestampMs = today - (trend.days - 1 - index) * DAY_MS;
+      return { timestampMs, value: used.get(timestampMs) ?? 0 };
+    });
+  }, [trend]);
+  const total = points.reduce((sum, { value }) => sum + value, 0);
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-sm font-medium">{t.trendTitle}</h3>
+        <p className="text-xs tabular-nums text-muted-foreground">
+          {formatI18nTemplate(t.trendTotal, {
+            days: numberFormat(locale, trend.days),
+            used: numberFormat(locale, Math.round(total)),
+          })}
+        </p>
+      </div>
+      <div className="h-44">
+        <MetricAreaChart
+          points={points}
+          color="var(--color-chart-1)"
+          locale={locale}
+          timeZone="UTC"
+          interval="day"
+          label={t.neurons}
+          formatValue={(value) =>
+            numberFormat(locale, Math.round(value * 10) / 10)
+          }
+          animationKey="ai-usage"
+          mark="bar"
+          showAxes
+        />
+      </div>
     </div>
   );
 }
@@ -175,21 +228,19 @@ export function AiSettingsClient({
     enabled: typeof window !== "undefined",
   });
   const config = query.data;
-  const [draft, setDraft] = useState<Draft | null>(null);
+  // Only edited fields are kept, so the others follow the saved settings and
+  // saving does not undo what another administrator changed.
+  const [edits, setEdits] = useState<Partial<Draft>>({});
   const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    if (config) setDraft((current) => current ?? draftOf(config));
-  }, [config]);
+  const saved = config ? draftOf(config) : null;
+  const draft = saved ? { ...saved, ...edits } : null;
+  const edit = (change: Partial<Draft>) =>
+    setEdits((current) => ({ ...current, ...change }));
 
   const dailyLimit = draft ? limitOf(draft.dailyLimit) : null;
   const userDailyLimit = draft ? limitOf(draft.userDailyLimit) : null;
-  const saved = config ? draftOf(config) : null;
-  const changed =
-    draft !== null &&
-    saved !== null &&
-    (Object.keys(draft) as Array<keyof Draft>).some(
-      (key) => draft[key] !== saved[key],
-    );
+  const differs = (key: keyof Draft) => draft?.[key] !== saved?.[key];
+  const changed = (Object.keys(edits) as Array<keyof Draft>).some(differs);
   const valid = dailyLimit !== null && userDailyLimit !== null;
 
   async function save() {
@@ -198,17 +249,17 @@ export function AiSettingsClient({
     setSaving(true);
     try {
       const body: AiConfigUpdate = {
-        enabled: draft.enabled,
-        dailyLimit,
-        userDailyLimit,
-        model: draft.model,
+        ...(differs("enabled") ? { enabled: draft.enabled } : {}),
+        ...(differs("dailyLimit") ? { dailyLimit } : {}),
+        ...(differs("userDailyLimit") ? { userDailyLimit } : {}),
+        ...(differs("model") ? { model: draft.model } : {}),
       };
       const next = await requestAdminService<PublicAiConfig>("ai-config", {
         method: "PATCH",
         body,
       });
       queryClient.setQueryData(queryKey, next);
-      setDraft(draftOf(next));
+      setEdits({});
       void queryClient.invalidateQueries({
         queryKey: ["dashboard", "ai-chart-status"],
       });
@@ -255,9 +306,7 @@ export function AiSettingsClient({
                     id="ai-enabled"
                     checked={draft.enabled}
                     disabled={saving}
-                    onCheckedChange={(enabled) =>
-                      setDraft({ ...draft, enabled })
-                    }
+                    onCheckedChange={(enabled) => edit({ enabled })}
                   />
                 </div>
                 <div className="grid gap-4 sm:grid-cols-3">
@@ -272,7 +321,7 @@ export function AiSettingsClient({
                       aria-invalid={dailyLimit === null}
                       value={draft.dailyLimit}
                       onChange={(event) =>
-                        setDraft({ ...draft, dailyLimit: event.target.value })
+                        edit({ dailyLimit: event.target.value })
                       }
                     />
                   </div>
@@ -287,10 +336,7 @@ export function AiSettingsClient({
                       aria-invalid={userDailyLimit === null}
                       value={draft.userDailyLimit}
                       onChange={(event) =>
-                        setDraft({
-                          ...draft,
-                          userDailyLimit: event.target.value,
-                        })
+                        edit({ userDailyLimit: event.target.value })
                       }
                     />
                   </div>
@@ -299,7 +345,7 @@ export function AiSettingsClient({
                     <Select
                       value={draft.model}
                       disabled={saving}
-                      onValueChange={(model) => setDraft({ ...draft, model })}
+                      onValueChange={(model) => edit({ model })}
                     >
                       <SelectTrigger id="ai-model" className="w-full">
                         <SelectValue />
@@ -339,13 +385,20 @@ export function AiSettingsClient({
                     : messages.systemSettings.save}
                 </Button>
                 {config.bindingAvailable ? (
-                  <div className="border-t pt-4">
+                  <div className="space-y-6 border-t pt-4">
                     <UsageToday
                       config={config}
                       locale={locale}
                       messages={messages}
                       userId={userId}
                     />
+                    {config.trend ? (
+                      <UsageTrend
+                        trend={config.trend}
+                        locale={locale}
+                        messages={messages}
+                      />
+                    ) : null}
                   </div>
                 ) : null}
               </div>
