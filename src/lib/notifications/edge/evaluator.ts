@@ -476,11 +476,15 @@ async function evaluateMetricRule(
 
   const afterRecovery = condition.repeat === "after_recovery";
   if (!triggered) {
-    // Too little traffic says nothing about whether the problem is over.
+    // Too little traffic says nothing about whether the problem is over. With
+    // "all", one condition that clearly fails is enough to say so.
+    const enough = (item: MetricConditionEvaluation) => !item.sampleTooSmall;
     const recovered =
       afterRecovery &&
       section.active === true &&
-      !evaluations.some((item) => item.sampleTooSmall);
+      (condition.combinator === "all"
+        ? evaluations.some((item) => enough(item) && !item.triggered)
+        : evaluations.every(enough));
     return quiet(
       "did not match",
       recovered ? { state: nextState({ active: false }) } : {},
@@ -575,11 +579,18 @@ async function evaluateMilestoneRule(
     ? (milestoneState[metric] as Record<string, unknown>)
     : {};
   // The first check only records where the total stands: a site that passed
-  // the milestone long ago has nothing new to report.
-  const firstCheck = metricState.lastBucket === undefined;
+  // the milestone long ago has nothing new to report. Older versions saved
+  // nothing until the first milestone, so a rule they already checked without
+  // leaving a milestone state has not reached one yet.
+  const unrecorded = metricState.lastBucket === undefined;
+  const firstCheck =
+    unrecorded &&
+    (rule.lastCheckedAt === null || rule.state.milestone !== undefined);
   const lastBucket = firstCheck
     ? bucket
-    : Math.trunc(Number(metricState.lastBucket));
+    : unrecorded
+      ? 0
+      : Math.trunc(Number(metricState.lastBucket));
   const triggered = bucket > 0 && bucket > lastBucket;
   const nextState = {
     ...rule.state,

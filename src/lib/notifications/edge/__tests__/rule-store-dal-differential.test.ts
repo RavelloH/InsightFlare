@@ -509,6 +509,21 @@ describe("notification rule Typed DAL differential checks", () => {
     expect(persisted?.cooldownUntil).toBe(8_000);
     expect(persisted?.stateJson).toBe(JSON.stringify({ advanced: true }));
 
+    // Somebody saved the rule while it was being checked.
+    for (const save of [
+      advanceNotificationRuleSchedule,
+      applyNotificationRuleManualRunResult,
+    ]) {
+      await save(env, {
+        rule: { ...ruleForSchedule, updatedAt: 1 },
+        checkedAt: 2_000,
+        state: { stale: true },
+      });
+      expect(legacyGet(database, updateRow.id)?.stateJson).toBe(
+        JSON.stringify({ advanced: true }),
+      );
+    }
+
     const expiredCooldownRule = await getNotificationRule(env, updateRow.id);
     if (!expiredCooldownRule) throw new Error("missing_expired_cooldown_rule");
     database

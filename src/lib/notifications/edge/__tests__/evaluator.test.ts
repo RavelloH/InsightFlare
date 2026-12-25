@@ -655,6 +655,30 @@ describe("notification evaluator", () => {
       });
     });
 
+    it("lets one clear miss end an incident only when all conditions are needed", async () => {
+      const two = (combinator: string) => {
+        const base = v2({}, { combinator });
+        return {
+          ...base,
+          conditions: [base.conditions[0], base.conditions[0]],
+        };
+      };
+      // The first condition clearly does not match, the second has no traffic.
+      const read = () => {
+        for (const value of [90, 100, 1, 2]) {
+          loadConditionMetric.mockResolvedValueOnce(reading(value));
+        }
+      };
+      const active = { change: { active: true, notifiedAt: 1 } };
+      read();
+      await expect(check(two("all"), active)).resolves.toMatchObject({
+        status: "checked",
+        state: { change: { active: false } },
+      });
+      read();
+      expect(await check(two("any"), active)).not.toHaveProperty("state");
+    });
+
     it("counts a start from zero as a rise of 100 percent", async () => {
       loadConditionMetric
         .mockResolvedValueOnce(reading(500))
@@ -735,6 +759,29 @@ describe("notification evaluator", () => {
     expect(first).toMatchObject({
       status: "checked",
       state: { milestone: { visitors: { lastBucket: 2000 } } },
+    });
+  });
+
+  it("reports the first milestone of a rule an older version already checked", async () => {
+    loadCumulativeMetricValue.mockResolvedValue(1100);
+    const check = (state: Record<string, unknown>) =>
+      evaluateNotificationRule(
+        {} as never,
+        rule({
+          type: "milestone",
+          condition: { metric: "visitors", step: 1000 },
+          lastCheckedAt: 500,
+          state,
+        }),
+        1000,
+      );
+    await expect(check({})).resolves.toMatchObject({
+      status: "triggered",
+      state: { milestone: { visitors: { lastBucket: 1000 } } },
+    });
+    // The state of a rule whose condition was just edited.
+    await expect(check({ milestone: {} })).resolves.toMatchObject({
+      status: "checked",
     });
   });
 });

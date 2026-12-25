@@ -242,6 +242,7 @@ describe("notification rule store", () => {
       1000,
       1000,
       expect.any(Number),
+      1,
       "{}",
       2000,
       2000,
@@ -277,6 +278,7 @@ describe("notification rule store", () => {
       1000,
       1000,
       expect.any(Number),
+      1,
       JSON.stringify({ threshold: { lastTriggerKey: "key-1" } }),
       2000,
       2000,
@@ -292,6 +294,7 @@ describe("notification rule store", () => {
       1000,
       null,
       3000,
+      1,
       "{}",
       null,
       null,
@@ -913,6 +916,32 @@ describe("notification rule store", () => {
     expect(calls[1][9]).toBe(stateJson);
     expect(calls[1][10]).toBe(1_800_020_000);
     expect(calls[1][11]).not.toBe(1_800_010_000);
+
+    // A time zone moves calendar windows, but not the last 24 hours.
+    const daily = (timezone: string) => ({
+      kind: "daily" as const,
+      time: "08:00",
+      timezone,
+    });
+    for (const [window, state] of [
+      ["last_24h", stateJson],
+      ["yesterday", "{}"],
+    ]) {
+      Object.assign(currentRow, {
+        scheduleJson: JSON.stringify(daily("UTC")),
+        conditionJson: JSON.stringify({
+          metric: "visitors",
+          operator: ">",
+          value: 10,
+          window,
+        }),
+      });
+      await updateNotificationRule(env as never, actor, {
+        ruleId: "rule-1",
+        schedule: daily("Asia/Tokyo"),
+      });
+      expect(calls.at(-1)?.[9]).toBe(state);
+    }
   });
 });
 

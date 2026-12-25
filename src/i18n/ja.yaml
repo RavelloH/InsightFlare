@@ -3492,6 +3492,7 @@ teamManagement:
     conditionFiltered: "{metric}（フィルター適用）"
     conditionLastWeek: "{condition}（先週の同じ時間帯と比較）"
     conditionSeconds: "{value} 秒"
+    conditionPercentagePoints: "{value} ポイント"
     conditionInvalid: 実行できません
     conditionInvalidHint: 保存された条件は無効になりました。ルールを編集して修正してください。
     conditionKept: この条件はまだここでは編集できません。そのまま保持されます。

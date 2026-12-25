@@ -111,7 +111,12 @@ export function zonedTimeToUtcMs(input: {
     input.second ?? 0,
   );
   const firstGuess = localAsUtc - timezoneOffsetMs(localAsUtc, input.timeZone);
-  return localAsUtc - timezoneOffsetMs(firstGuess, input.timeZone);
+  const result = localAsUtc - timezoneOffsetMs(firstGuess, input.timeZone);
+  // Where clocks skip this local time (midnight, in some zones), one of the two
+  // lies before the gap. Take the later one, so a day never starts early.
+  return result + timezoneOffsetMs(result, input.timeZone) === localAsUtc
+    ? result
+    : Math.max(firstGuess, result);
 }
 export function cleanTimezone(value: unknown): string {
   const timeZone =

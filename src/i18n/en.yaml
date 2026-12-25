@@ -3566,6 +3566,7 @@ teamManagement:
     conditionFiltered: "{metric} (filtered)"
     conditionLastWeek: "{condition}, compared with the same time last week"
     conditionSeconds: "{value} seconds"
+    conditionPercentagePoints: "{value} percentage points"
     conditionInvalid: Can't run
     conditionInvalidHint: The saved condition is no longer valid. Edit the rule to fix it.
     conditionKept: This condition can't be edited here yet. It is kept as it is.

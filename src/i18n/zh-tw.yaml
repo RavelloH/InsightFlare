@@ -3483,6 +3483,7 @@ teamManagement:
     conditionFiltered: "{metric}（已篩選）"
     conditionLastWeek: "{condition}（與上週同一時段相比）"
     conditionSeconds: "{value} 秒"
+    conditionPercentagePoints: "{value} 個百分點"
     conditionInvalid: 無法執行
     conditionInvalidHint: 儲存的條件已失效，請編輯規則進行修正。
     conditionKept: 此條件暫時無法在這裡編輯，會原樣保留。

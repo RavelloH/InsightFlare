@@ -419,6 +419,40 @@ describe("notification task", () => {
     expect(createNotificationMessage).not.toHaveBeenCalled();
   });
 
+  it("does not remember an alert nobody received", async () => {
+    evaluateNotificationRule.mockResolvedValue({
+      status: "triggered",
+      cooldownUntil: 9000,
+      state: { change: { active: true } },
+      message: {
+        type: "change",
+        severity: "warning",
+        requiresAttention: true,
+        title: "Change",
+        summary: "Change",
+        bodyText: "Change",
+      },
+    });
+    resolveNotificationRecipients.mockResolvedValue([]);
+    listDueNotificationRules.mockResolvedValue([rule()]);
+    await runNotificationTick(context());
+    await runNotificationRuleManually({
+      env: {} as never,
+      context: context(),
+      rule: rule(),
+    });
+    for (const save of [
+      advanceNotificationRuleSchedule,
+      applyNotificationRuleManualRunResult,
+    ]) {
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(Object.keys(save.mock.calls[0]?.[1] as object).sort()).toEqual([
+        "checkedAt",
+        "rule",
+      ]);
+    }
+  });
+
   it("collects delivery stats across sent, failed, and system skipped email results", async () => {
     evaluateNotificationRule.mockResolvedValue({
       status: "triggered",

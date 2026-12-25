@@ -381,7 +381,7 @@ export async function createNotificationRule(
         schedule_json: safeJsonStringify(schedule),
         condition_json: safeJsonStringify(condition),
         recipient_json: safeJsonStringify(recipient),
-        state_json: safeJsonStringify({}),
+        state_json: safeJsonStringify(initialRuleState(type)),
         next_run_at: nextRunAt,
         created_by_user_id: actor.user.id,
         created_at: now,
@@ -452,6 +452,13 @@ export async function listNotificationRules(
     mapNotificationRule(requireNotificationRuleRow(row)),
   );
 }
+/**
+ * Tells the first check of a milestone rule from one an older version already
+ * checked: those left no milestone state behind.
+ */
+function initialRuleState(type: string): Record<string, unknown> {
+  return type === "milestone" ? { milestone: {} } : {};
+}
 /** Saving a rule in the current version is not a change of its condition. */
 function comparableCondition(
   type: string,
@@ -465,7 +472,18 @@ function comparableCondition(
       raw,
       "timezone" in schedule ? schedule.timezone : undefined,
     );
-    if (read.ok) return safeJsonStringify(read.condition);
+    if (read.ok) {
+      // The time zone does not matter to windows that only count hours back.
+      const usesTimezone = read.condition.conditions.some(
+        (item) =>
+          item.window.kind !== "rolling" ||
+          item.compare === "same_period_last_week" ||
+          item.filter,
+      );
+      return safeJsonStringify(
+        usesTimezone ? read.condition : { ...read.condition, timezone: "UTC" },
+      );
+    }
   }
   return safeJsonStringify(raw);
 }
@@ -547,7 +565,9 @@ export async function updateNotificationRule(
     siteId !== current.siteId ||
     comparableCondition(nextType, nextCondition, schedule) !==
       comparableCondition(current.type, current.condition, current.schedule);
-  const nextState = stateShouldReset ? {} : current.state;
+  const nextState = stateShouldReset
+    ? initialRuleState(nextType)
+    : current.state;
   const nextCooldownUntil = stateShouldReset ? null : current.cooldownUntil;
   await notificationRuleDatabase(env).run(
     compileD1Mutation(
@@ -661,7 +681,16 @@ export async function advanceNotificationRuleSchedule(
             columns.last_triggered_at,
           ),
           next_run_at: nextRunAt,
-          state_json: safeJsonStringify(input.state ?? input.rule.state),
+          // A rule edited while it was being checked keeps its fresh state.
+          state_json: caseWhen(
+            [
+              {
+                when: eq(columns.updated_at, param(input.rule.updatedAt)),
+                then: param(safeJsonStringify(input.state ?? input.rule.state)),
+              },
+            ],
+            columns.state_json,
+          ),
           cooldown_until: caseWhen(
             [
               {
@@ -712,7 +741,16 @@ export async function applyNotificationRuleManualRunResult(
             columns.last_triggered_at,
           ),
           next_run_at: nextRunAt,
-          state_json: safeJsonStringify(input.state ?? input.rule.state),
+          // A rule edited while it was being checked keeps its fresh state.
+          state_json: caseWhen(
+            [
+              {
+                when: eq(columns.updated_at, param(input.rule.updatedAt)),
+                then: param(safeJsonStringify(input.state ?? input.rule.state)),
+              },
+            ],
+            columns.state_json,
+          ),
           cooldown_until: caseWhen(
             [
               {

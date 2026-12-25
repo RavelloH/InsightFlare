@@ -242,6 +242,7 @@ function readCondition(type: MetricRuleType, value: unknown): MetricCondition {
 function readCurrent(
   type: MetricRuleType,
   raw: Record<string, unknown>,
+  scheduleTimezone: unknown,
 ): MetricRuleCondition {
   if (!isTimeZone(raw.timezone)) return fail("invalid_timezone");
   if (raw.combinator !== "all" && raw.combinator !== "any") {
@@ -267,7 +268,8 @@ function readCurrent(
   }
   return {
     version: NOTIFICATION_CONDITION_VERSION,
-    timezone: raw.timezone,
+    // Only rules that run at an interval need a time zone of their own.
+    timezone: isTimeZone(scheduleTimezone) ? scheduleTimezone : raw.timezone,
     combinator: raw.combinator,
     conditions: raw.conditions.map((item) => readCondition(type, item)),
     repeat,
@@ -276,8 +278,13 @@ function readCurrent(
 }
 
 function legacyNumber(value: unknown): number | null {
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
+  try {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  } catch {
+    // Older versions saved anything, and some objects cannot become a number.
+    return null;
+  }
 }
 
 function legacyString(value: unknown): string {
@@ -348,7 +355,7 @@ export function readMetricRuleCondition(
   try {
     if (raw.version !== undefined) {
       return raw.version === NOTIFICATION_CONDITION_VERSION
-        ? { ok: true, condition: readCurrent(type, raw) }
+        ? { ok: true, condition: readCurrent(type, raw, scheduleTimezone) }
         : { ok: false, reason: "invalid_condition" };
     }
     return { ok: true, condition: readLegacy(type, raw, scheduleTimezone) };

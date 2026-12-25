@@ -46,6 +46,19 @@ describe("metric windows", () => {
     ).toEqual(["2026-06-10T00:00:30.000Z", "2026-06-10T06:00:30.000Z"]);
   });
 
+  it("starts a day without a midnight at its first moment", () => {
+    // Santiago skipped from 00:00 to 01:00 on 2026-09-06, Beirut on 2026-03-29.
+    const day = { kind: "previous", unit: "day" } as const;
+    expect(read(day, "2026-09-07T12:00:00Z", "America/Santiago")).toEqual([
+      "2026-09-06T04:00:00.000Z",
+      "2026-09-07T03:00:00.000Z",
+    ]);
+    expect(read(day, "2026-03-30T12:00:00Z", "Asia/Beirut")).toEqual([
+      "2026-03-28T22:00:00.000Z",
+      "2026-03-29T21:00:00.000Z",
+    ]);
+  });
+
   it("keeps calendar windows on local midnights when clocks change", () => {
     // Berlin moved to summer time on 2026-03-29, a day of 23 hours.
     const now = "2026-03-30T10:00:00Z";

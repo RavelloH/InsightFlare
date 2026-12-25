@@ -84,7 +84,11 @@ function valueLabel(
   if (type === "change" && condition.changeMode !== "absolute") {
     return value;
   }
-  if (condition.metric === "bounceRate") return `${value}%`;
+  if (condition.metric === "bounceRate") {
+    return type === "change"
+      ? formatI18nTemplate(copy.conditionPercentagePoints, { value })
+      : `${value}%`;
+  }
   return condition.metric === "avgDuration"
     ? formatI18nTemplate(copy.conditionSeconds, { value })
     : value;

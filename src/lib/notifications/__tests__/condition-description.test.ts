@@ -27,6 +27,7 @@ const copy = {
   conditionFiltered: "{metric} (filtered)",
   conditionLastWeek: "{condition}, compared with last week",
   conditionSeconds: "{value} seconds",
+  conditionPercentagePoints: "{value} percentage points",
   summaryConditionThreshold: "{window} {metric} {operator} {value}",
   summaryConditionChange: "{window} {metric} {mode} change {operator} {value}",
   conditionReport: "{period} report",
@@ -153,5 +154,17 @@ describe("notification condition descriptions", () => {
     ).toBe(
       "last 2 days signup events percent change <= -30, compared with last week",
     );
+    expect(
+      describe2("change", [
+        {
+          metric: "bounceRate",
+          window: rolling(6),
+          compare: "previous_period",
+          mode: "absolute",
+          operator: ">=",
+          value: 5,
+        },
+      ]),
+    ).toContain(">= 5 percentage points");
   });
 });

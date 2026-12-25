@@ -103,6 +103,36 @@ describe("metric rule conditions", () => {
     expect(reason(legacy, "change")).toBe("invalid_compare");
   });
 
+  it("survives saved values that cannot become a number", () => {
+    const odd = { toString: null, valueOf: null };
+    const legacy = {
+      metric: "views",
+      window: "last_1h",
+      operator: ">",
+      value: 5,
+    };
+    expect(reason({ ...legacy, value: odd }, "threshold")).toBe(
+      "invalid_value",
+    );
+    expect(reason({ ...legacy, value: [odd] }, "threshold")).toBe(
+      "invalid_value",
+    );
+    expect(reason({ ...legacy, cooldownMinutes: odd }, "threshold")).toBe("ok");
+  });
+
+  it("follows the time zone of the schedule when there is one", () => {
+    const timezone = (schedule?: string) => {
+      const result = readMetricRuleCondition(
+        "threshold",
+        root([item]),
+        schedule,
+      );
+      return result.ok ? result.condition.timezone : result.reason;
+    };
+    expect(timezone("Europe/Berlin")).toBe("Europe/Berlin");
+    expect(timezone()).toBe("Asia/Shanghai");
+  });
+
   it("fills in the defaults of a new rule", () => {
     expect(readMetricRuleCondition("change", root([changeItem]))).toEqual({
       ok: true,

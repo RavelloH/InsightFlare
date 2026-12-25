@@ -295,7 +295,7 @@ export async function runNotificationTick(
       }
 
       summary.rulesTriggered += 1;
-      await createAndDeliverMessages({
+      const messages = await createAndDeliverMessages({
         env,
         context,
         rule,
@@ -305,6 +305,11 @@ export async function runNotificationTick(
         cache,
         retention,
       });
+      if (messages.length === 0) {
+        // Nobody was told, so the rule must not remember having reported it.
+        await advanceNotificationRuleSchedule(env, { rule, checkedAt });
+        continue;
+      }
 
       await advanceNotificationRuleSchedule(env, {
         rule,
@@ -430,13 +435,18 @@ export async function runNotificationRuleManually(input: {
     cache,
     retention,
   });
-  await applyNotificationRuleManualRunResult(env, {
-    rule,
-    checkedAt,
-    triggeredAt: checkedAt,
-    cooldownUntil: evaluation.cooldownUntil ?? null,
-    state: evaluation.state ?? rule.state,
-  });
+  await applyNotificationRuleManualRunResult(
+    env,
+    messages.length === 0
+      ? { rule, checkedAt }
+      : {
+          rule,
+          checkedAt,
+          triggeredAt: checkedAt,
+          cooldownUntil: evaluation.cooldownUntil ?? null,
+          state: evaluation.state ?? rule.state,
+        },
+  );
   summary.durationMs = Date.now() - context.startedAt;
   return {
     evaluation,
