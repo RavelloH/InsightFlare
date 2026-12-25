@@ -1,5 +1,5 @@
 // Automatic initial pageview, once per collection lifetime.
-import { allowed, off, S, settle, startVisit, syncMode } from "../kernel";
+import { allowed, off, S, startVisit, syncMode } from "../kernel";
 import { hideHooks } from "./hide";
 
 S.auto_ = true;
@@ -29,10 +29,7 @@ const start = () => {
   } else flush(epoch);
 };
 hideHooks.push((unload) => {
-  if (unload) {
-    flush();
-    settle();
-  }
+  if (unload) flush();
 });
 S.modes_.push(() => {
   if (!ok()) {

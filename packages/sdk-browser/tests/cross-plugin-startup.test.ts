@@ -324,6 +324,127 @@ describe("combined cross-plugin startup, SPA, pagehide, and consent behavior", (
     await allValid(t);
   });
 
+  it.each([
+    ["Direct", DIRECT_COMBINED],
+    ["Queue", QUEUE_COMBINED],
+  ] as const)(
+    "%s: excluded A at startup -> B at 20ms -> SPA timer at 320ms -> DCL at 500ms sends B normally without extra event or pagehide (with Hints/SPA/Vitals)",
+    async (mode, features) => {
+      const hints = withDelayedHints();
+      const t = load(features, {
+        readyState: "loading",
+        config: { allowPageUrlHook: true },
+        options: {
+          transformUrl: (url: URL) =>
+            url.pathname === "/start" ? null : url.pathname,
+        },
+        before: hints.before,
+      });
+
+      // Navigate to eligible B at 20ms while document is still loading.
+      vi.advanceTimersByTime(20);
+      t.win.history.pushState({}, "", "/public");
+
+      // High-entropy UA Client Hints resolve at 100ms (within the 200ms cap)
+      // while document is still loading.
+      vi.advanceTimersByTime(80);
+      hints.resolve({
+        mobile: false,
+        platform: "macOS",
+        platformVersion: "15.0",
+      });
+      await t.settle();
+      expect(t.sent).toEqual([]);
+
+      // SPA 300ms debounce timer fires at 320ms while initial pageview is still pending.
+      vi.advanceTimersByTime(220);
+      await t.settle();
+      expect(t.sent).toEqual([]);
+
+      // DOMContentLoaded arrives at 500ms (after the 300ms SPA debounce window);
+      // initial A is excluded, so B must settle automatically with no extra event
+      // and no pagehide.
+      vi.advanceTimersByTime(180);
+      t.domReady();
+      await t.settle();
+
+      if (mode === "Queue") {
+        // Queue flushes on its normal wait timer without needing pagehide.
+        vi.advanceTimersByTime(1000);
+        await t.settle();
+      }
+
+      // Advance to 2s total to confirm no duplicate sends occur.
+      vi.advanceTimersByTime(500);
+      await t.settle();
+
+      expect(t.sent).toHaveLength(1);
+      expect(t.sent[0].init?.keepalive).not.toBe(true);
+      const records = await t.records();
+      expect(records).toHaveLength(1);
+      expect(records[0]).toMatchObject({
+        kind: "pageview",
+        navigation: "route",
+        context: {
+          pathname: "/public",
+          uaClientHints: { platform: "macOS", platformVersion: "15.0" },
+        },
+      });
+      expect(records[0]).not.toHaveProperty("previousVisitId");
+
+      // Confirm Vitals attached to B (the first collected visit).
+      t.observers
+        .find((entry) => entry.type === "paint")
+        ?.emit([{ name: "first-contentful-paint", startTime: 210 }]);
+      t.hide();
+      await t.settle();
+      const perf = (await t.records()).filter((r) => r.kind === "performance");
+      expect(perf).toHaveLength(1);
+      expect(perf[0]).toMatchObject({
+        visitId: records[0].visitId,
+        metrics: { ttfb: 120.5, fcp: 210 },
+      });
+      await allValid(t);
+    },
+  );
+
+  it("excluded A at startup with DCL before 300ms debounce rearms remaining delay instead of prematurely committing B", async () => {
+    const t = load(["pageview", "spa", "lifecycle", "vitals"], {
+      readyState: "loading",
+      config: { allowPageUrlHook: true },
+      options: {
+        transformUrl: (url: URL) =>
+          url.pathname === "/start" ? null : url.pathname,
+      },
+    });
+
+    vi.advanceTimersByTime(20);
+    t.win.history.pushState({}, "", "/intermediate");
+
+    // DCL arrives at 100ms (220ms remaining in the 300ms SPA debounce window).
+    vi.advanceTimersByTime(80);
+    t.domReady();
+    await t.settle();
+    expect(t.sent).toEqual([]);
+
+    // Navigating to /final at 180ms debounces /intermediate away.
+    vi.advanceTimersByTime(80);
+    t.win.history.pushState({}, "", "/final");
+    vi.advanceTimersByTime(300);
+    await t.settle();
+
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0].init?.keepalive).not.toBe(true);
+    const records = await t.records();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      kind: "pageview",
+      navigation: "route",
+      context: { pathname: "/final" },
+    });
+    await allValid(t);
+  });
+
   it("privacy/consent: revoking before DOMContentLoaded or refusing deferred consent emits zero records on pagehide", async () => {
     const hints = withDelayedHints();
     const revoked = load([...QUEUE_COMBINED, "deferred"], {

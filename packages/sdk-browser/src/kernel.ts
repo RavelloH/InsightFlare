@@ -128,7 +128,7 @@ export const S: {
   /** Undefined if the page keeps this address out of the record. */
   target_?: (url: URL, type: TargetType) => URL | undefined;
   urlProject?: ReturnType<typeof compileUrlParameterProjection>;
-  pre_?: () => void;
+  pre_?: (defer?: boolean) => void;
   /** every settled SPA route, with or without a new visit */
   route_?: (href: string) => void;
   /** auto-pageview installed: it opens the first Visit */
@@ -490,6 +490,7 @@ export function startVisit(
     // Visit's URL/identity. Observe later routes without inventing a Visit.
     S.visit_ = null;
     S.hadVisit_ = true;
+    S.pre_?.(true);
   }
 }
 
