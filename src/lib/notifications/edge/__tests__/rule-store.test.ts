@@ -50,6 +50,28 @@ function rule(input: Partial<NotificationRule> = {}): NotificationRule {
   };
 }
 
+const toCamelCase = (column: string) =>
+  column.replace(/_(\w)/g, (_, letter: string) => letter.toUpperCase());
+
+/**
+ * The values a rule has after an update: what was bound, or the value of the
+ * row where the statement keeps the column as it is.
+ */
+function savedValues(
+  sql: string,
+  args: readonly unknown[],
+  row: Record<string, unknown>,
+): unknown[] {
+  const set = /\bSET\b([\s\S]*?)\bWHERE\b/i.exec(sql)?.[1] ?? "";
+  const bound = [...args];
+  return set.split(",").map((assignment) => {
+    const [column = "", value = ""] = assignment
+      .split("=")
+      .map((part) => part.replace(/[\s"]/g, ""));
+    return value.endsWith(column) ? row[toCamelCase(column)] : bound.shift();
+  });
+}
+
 describe("notification rule store", () => {
   it("normalizes recipient configs and maps nullable rule rows", () => {
     expect(
@@ -238,13 +260,21 @@ describe("notification rule store", () => {
       cooldownUntil: 2000,
     });
 
+    // The time of the check is also compared with that of the last one.
     expect(bind).toHaveBeenCalledWith(
       1000,
       1000,
-      expect.any(Number),
+      1000,
+      1000,
       1,
-      "{}",
+      JSON.stringify({ kind: "interval", everyMinutes: 60 }),
+      expect.any(Number),
       2000,
+      1000,
+      1,
+      "threshold",
+      "site-1",
+      "{}",
       2000,
       1000,
       null,
@@ -277,10 +307,23 @@ describe("notification rule store", () => {
       1,
       1000,
       1000,
-      expect.any(Number),
+      1000,
+      1000,
       1,
+      JSON.stringify({ kind: "interval", everyMinutes: 60 }),
+      expect.any(Number),
+      1000,
+      1,
+      "threshold",
+      "site-1",
+      "{}",
       JSON.stringify({ threshold: { lastTriggerKey: "key-1" } }),
       2000,
+      1000,
+      1,
+      "threshold",
+      "site-1",
+      "{}",
       2000,
       1000,
       null,
@@ -288,15 +331,22 @@ describe("notification rule store", () => {
       "rule-1",
     );
     const calls = bind.mock.calls as unknown[][];
-    expect(calls[0][2]).toBeGreaterThan(1000);
+    expect(calls[0][6]).toBeGreaterThan(1000);
     expect(bind).toHaveBeenNthCalledWith(
       2,
       1000,
+      1000,
       null,
-      3000,
+      1000,
       1,
-      "{}",
+      JSON.stringify({ kind: "interval", everyMinutes: 60 }),
+      3000,
       null,
+      1000,
+      1,
+      "threshold",
+      "site-1",
+      "{}",
       null,
       1000,
       null,
@@ -588,19 +638,9 @@ describe("notification rule store", () => {
       { ruleId: "rule-1", enabled: false },
     );
 
+    // Everything else stays as it is in the row.
     expect(updateBind).toHaveBeenCalledWith(
-      "team-1",
-      "site-1",
-      "Daily report",
-      "Original",
-      "report",
       0,
-      currentRow.scheduleJson,
-      currentRow.conditionJson,
-      currentRow.recipientJson,
-      "{}",
-      null,
-      1_800_010_000,
       1_800_000_000,
       "rule-1",
       "team-1",
@@ -636,7 +676,7 @@ describe("notification rule store", () => {
           if (/UPDATE\s+"?notification_rules"?/i.test(sql)) {
             return {
               bind: vi.fn((...args: unknown[]) => {
-                calls.push(args);
+                calls.push(savedValues(sql, args, currentRow));
                 return { run: vi.fn(() => Promise.resolve()) };
               }),
             };
@@ -723,7 +763,7 @@ describe("notification rule store", () => {
           if (/UPDATE\s+"?notification_rules"?/i.test(sql)) {
             return {
               bind: vi.fn((...args: unknown[]) => {
-                calls.push(args);
+                calls.push(savedValues(sql, args, currentRow));
                 return { run: vi.fn(() => Promise.resolve()) };
               }),
             };
@@ -876,7 +916,7 @@ describe("notification rule store", () => {
           if (/UPDATE\s+"?notification_rules"?/i.test(sql)) {
             return {
               bind: vi.fn((...args: unknown[]) => {
-                calls.push(args);
+                calls.push(savedValues(sql, args, currentRow));
                 return { run: vi.fn(() => Promise.resolve()) };
               }),
             };

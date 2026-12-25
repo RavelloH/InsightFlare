@@ -253,7 +253,7 @@ describe("condition metrics", () => {
     expect(error('geo.country eq "JP"')).toBeNull();
     expect(error('session.entryPath eq "/"')).toBeNull();
     expect(error("count(EVENT) gte 3")).toBeNull();
-    expect(error("time(first(PAGE)) lt @now-30d")).toBe("invalid_filter");
+    expect(error("time(first(PAGE)) lt @now-30d")).toBe("filter_full_history");
     expect(error("nothing eq")).toBe("invalid_filter");
     expect(
       notificationConditionError(
