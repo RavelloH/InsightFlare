@@ -111,6 +111,8 @@ function renderThresholdText(input: RenderNotificationEmailTextInput): string {
   return [
     input.content.title,
     "",
+    input.content.summary,
+    "",
     `${messages.common.metric}${colon}${separator}${notificationMetricLabel(input.locale, data.metric, data)}`,
     `${messages.common.window}${colon}${separator}${notificationWindowLabel(input.locale, data.window)}`,
     `${messages.common.currentValue}${colon}${separator}${formatNotificationMetricValue(data.metric, data.value, input.locale)}`,

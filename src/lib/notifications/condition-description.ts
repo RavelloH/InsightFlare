@@ -45,7 +45,7 @@ function metricKey(value: unknown): RuleMetric {
   return RULE_METRICS.find((metric) => metric === value) ?? "visitors";
 }
 
-function windowLabel(copy: NotificationCopy, value: string): string {
+export function windowLabel(copy: NotificationCopy, value: string): string {
   if (
     value === "last_24h" ||
     value === "yesterday" ||

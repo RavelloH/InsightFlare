@@ -3,14 +3,18 @@ import { describe, expect, it } from "vitest";
 import {
   browserDefaultTimeZone,
   buildRulePayload,
+  conditionErrorText,
+  conditionForMetric,
   conditionLabel,
   conditionsForType,
+  conditionUnit,
   cooldownLabel,
   defaultMetricCondition,
   defaultName,
   defaultRecipientUserIds,
   EMPTY_FORM,
   formatRunAt,
+  formConditionError,
   inferFormFromRule,
   isCoolingDown,
   isReportType,
@@ -21,6 +25,7 @@ import {
   previewSummary,
   recipientLabel,
   recipientTextFromForm,
+  refusedConditionText,
   REPORT_TYPES,
   ruleSummaryLines,
   ruleSummaryTitle,
@@ -30,6 +35,7 @@ import {
   scheduleTextFromForm,
   siteLabel,
   TIME_OPTIONS,
+  usesTimezone,
   WEEK_DAY_INDEXES,
 } from "@/components/dashboard/admin/team-notifications/model";
 import type {
@@ -103,6 +109,8 @@ const copy = {
   conditionReport: "{period} report",
   summaryMilestoneCondition: "{metric} every {step}",
   summaryHealthCondition: "No data for {hours} hours",
+  conditionInvalidHint: "Check the condition",
+  conditionErrors: { invalid_value: "Enter a number" },
 } as unknown as AppMessages["teamManagement"]["notifications"];
 
 const terms = {
@@ -142,7 +150,7 @@ describe("team notification rule model", () => {
       id: "condition-1",
       metric: "visitors",
     });
-    expect(defaultMetricCondition("c2").id).toBe("c2");
+    expect(defaultMetricCondition("change", "c2").id).toBe("c2");
     expect(nextConditionId([])).toMatch(/^condition-\d+-1$/);
     expect(TIME_OPTIONS).toHaveLength(48);
     expect(WEEK_DAY_INDEXES).toEqual([0, 1, 2, 3, 4, 5, 6]);
@@ -262,21 +270,21 @@ describe("team notification rule model", () => {
     );
     expect(siteLabel(new Map(), "s2")).toBe("s2");
     expect(siteLabel(new Map(), null)).toBe("-");
-    expect(previewSummary(null)).toBe("");
+    expect(previewSummary(copy, null)).toBe("");
     expect(
-      previewSummary({
+      previewSummary(copy, {
         status: "triggered",
         message: { summary: "hit" },
       } as NotificationRuleEvaluationData),
     ).toBe("hit");
     expect(
-      previewSummary({
+      previewSummary(copy, {
         status: "checked",
         summary: "checked",
       } as NotificationRuleEvaluationData),
     ).toBe("checked");
     expect(
-      previewSummary({
+      previewSummary(copy, {
         status: "skipped",
         reason: "quiet",
       } as NotificationRuleEvaluationData),
@@ -391,7 +399,7 @@ describe("team notification rule model", () => {
           ...base,
           type,
           scheduleKind,
-          conditions: [defaultMetricCondition("c1")],
+          conditions: [defaultMetricCondition("threshold", "c1")],
           cooldownValue: "2",
           cooldownUnit: "hours" as const,
         };
@@ -437,8 +445,8 @@ describe("team notification rule model", () => {
     );
   });
 
-  it("saves conditions it cannot show exactly as they were", () => {
-    const kept = {
+  it("saves every condition exactly as it was", () => {
+    const filtered = {
       metric: "bounceRate",
       window: { kind: "rolling", hours: 72 },
       compare: "same_period_last_week",
@@ -447,6 +455,17 @@ describe("team notification rule model", () => {
       value: 5,
       minSample: 50,
       filter: { filterDslVersion: 1, filterDsl: 'page.path eq "/a"' },
+    };
+    const custom = {
+      metric: "events",
+      eventName: "@purchase",
+      eventSystem: true,
+      window: { kind: "rolling", hours: 100 },
+      compare: "previous_period",
+      mode: "absolute",
+      operator: "<",
+      value: -5,
+      minSample: 0,
     };
     const shown = {
       metric: "views",
@@ -461,7 +480,7 @@ describe("team notification rule model", () => {
       version: 2,
       timezone: "Asia/Tokyo",
       combinator: "any",
-      conditions: [kept, shown],
+      conditions: [filtered, custom, shown],
       repeat: "after_recovery",
       cooldownMinutes: 90,
     };
@@ -474,9 +493,103 @@ describe("team notification rule model", () => {
     );
     expect(form).toMatchObject({ timezone: "Asia/Tokyo", combinator: "any" });
     expect(buildRulePayload(copy, form, sites).condition).toEqual(condition);
-    expect(conditionsForType(form.conditions).map((item) => item.kept)).toEqual(
-      [undefined, undefined],
+    expect(form.conditions[1]).toMatchObject({
+      eventKey: "system:@purchase",
+      window: "custom",
+      windowHours: "100",
+    });
+  });
+
+  it("starts the number over when it would mean something else", () => {
+    const views = {
+      ...defaultMetricCondition("threshold"),
+      metric: "views" as const,
+      value: "9",
+    };
+    expect(conditionForMetric("threshold", views, "events").value).toBe("9");
+    expect(conditionForMetric("threshold", views, "bounceRate").value).toBe(
+      "70",
     );
+    expect(conditionForMetric("threshold", views, "avgDuration").value).toBe(
+      "60",
+    );
+    // A change in percent means the same for every metric.
+    expect(conditionForMetric("change", views, "bounceRate").value).toBe("9");
+    expect(conditionsForType("change", [views])[0]?.value).toBe("50");
+    expect(conditionsForType("report", [views])[0]?.value).toBe("9");
+
+    const bounce = { ...views, metric: "bounceRate" as const };
+    expect(conditionUnit("threshold", views)).toBeNull();
+    expect(conditionUnit("threshold", bounce)).toBe("percent");
+    expect(conditionUnit("change", views)).toBe("percent");
+    expect(conditionUnit("change", { ...bounce, changeMode: "absolute" })).toBe(
+      "percentagePoints",
+    );
+    expect(
+      conditionUnit("threshold", { ...views, metric: "avgDuration" }),
+    ).toBe("seconds");
+  });
+
+  it("finds what is wrong with a form before it is saved", () => {
+    const form = (
+      condition: Partial<ReturnType<typeof defaultMetricCondition>>,
+      patch: Partial<typeof EMPTY_FORM> = {},
+    ) => ({
+      ...EMPTY_FORM,
+      type: "change" as const,
+      scheduleKind: "interval" as const,
+      conditions: [{ ...defaultMetricCondition("change"), ...condition }],
+      ...patch,
+    });
+    expect(formConditionError(form({}))).toBeNull();
+    expect(formConditionError(form({ value: " " }))).toBe("invalid_value");
+    expect(formConditionError(form({ minSample: "1.5" }))).toBe(
+      "invalid_min_sample",
+    );
+    expect(formConditionError(form({ minSample: "" }))).toBe(
+      "invalid_min_sample",
+    );
+    expect(formConditionError(form({ minSample: "0" }))).toBeNull();
+    expect(
+      formConditionError(form({ window: "custom", windowHours: "" })),
+    ).toBe("invalid_window");
+    const filterDsl = 'page.path eq "/a"';
+    expect(formConditionError(form({ filterDsl }))).toBeNull();
+    expect(
+      formConditionError(form({ filterDsl }, { everyMinutes: "30" })),
+    ).toBe("filter_interval_too_short");
+    expect(
+      formConditionError(form({ value: "" }, { type: "report" })),
+    ).toBeNull();
+
+    // A window that no longer fits in a week is not compared with last week.
+    const week = form({
+      compare: "same_period_last_week",
+      window: "last_168h",
+    });
+    expect(formConditionError(week)).toBeNull();
+    expect(usesTimezone(week)).toBe(false);
+    expect(
+      usesTimezone(
+        form({ compare: "same_period_last_week", window: "last_6h" }),
+      ),
+    ).toBe(true);
+    expect(usesTimezone(form({ window: "previous_week" }))).toBe(true);
+
+    expect(conditionErrorText(copy, "invalid_value")).toBe("Enter a number");
+    expect(conditionErrorText(copy, "invalid_metric")).toBe(
+      "Check the condition",
+    );
+    expect(conditionErrorText(copy, "site_not_found")).toBeNull();
+    expect(
+      refusedConditionText(
+        copy,
+        new Error(
+          'Edge API failed (400): {"message":"Invalid notification condition: invalid_value"}',
+        ),
+      ),
+    ).toBe("Enter a number");
+    expect(refusedConditionText(copy, new Error("Forbidden"))).toBeNull();
   });
 
   it("rewrites an older condition without changing its meaning", () => {

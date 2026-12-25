@@ -59,6 +59,7 @@ import {
   siteAccess,
 } from "@/lib/edge/auth/principal";
 import { ACTIVE_NOW_WINDOW_MS } from "@/lib/edge/ingest/constants";
+import { repeatRefusedReads } from "@/lib/edge/runtime/d1-overload";
 import type { readEventProducerSelection } from "@/lib/edge/sites/event-producer-selection";
 import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
@@ -302,6 +303,7 @@ export function toolsFor(
   const canReadDefinitions = principal.scopes.includes("analysis:read");
   const allowedTypes = allowedQueryTypes(principal);
   const db = createDatabaseRuntime(env.DB);
+  const accessDb = repeatRefusedReads(db);
   const now = capturedAtMs;
   const actorUserId = principal.kind === "oauth" ? principal.userId : undefined;
   const definitions = createAnalysisDefinitionReader(
@@ -316,7 +318,7 @@ export function toolsFor(
     if (!sites.has(id))
       sites.set(
         id,
-        db.first({
+        accessDb.first({
           sql: "SELECT id FROM sites WHERE team_id=? AND id=?",
           bindings: [teamId, id],
         }),
@@ -458,7 +460,7 @@ export function toolsFor(
     const allowedSiteIds =
       team && all
         ? (
-            await db.all<{ id: string }>({
+            await accessDb.all<{ id: string }>({
               sql: "SELECT id FROM sites WHERE team_id=? ORDER BY id",
               bindings: [teamId],
             })
@@ -1263,7 +1265,7 @@ export function toolsFor(
     signal,
     resolveTeam: async (id) => {
       if (id !== teamId) return null;
-      const rows = await db.all<{ id: string }>({
+      const rows = await accessDb.all<{ id: string }>({
         sql: "SELECT id FROM sites WHERE team_id=?",
         bindings: [teamId],
       });

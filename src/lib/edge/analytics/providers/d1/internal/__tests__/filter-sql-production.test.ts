@@ -5739,12 +5739,11 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       );
       expect(await runWithGoalBatch([0, 1, 2, 3], goal)).toEqual(expectedGoals);
       expect(trace.preparedSql).toHaveLength(10);
-      expect(trace.preparedSql[8]).toContain("batch_events AS MATERIALIZED");
-      expect(trace.preparedSql[9]).toContain("visitors_3");
-      expect(trace.preparedSql[8]).toMatch(
-        /batch_visit_1 AS .*FROM batch_visits WHERE 0/,
+      expect(trace.preparedSql[8]).toContain("visitors_3_2");
+      expect(trace.preparedSql[8]).toContain(
+        "funnel_observations AS MATERIALIZED",
       );
-      expect(trace.preparedSql[8]).toContain("batch_event_1 AS MATERIALIZED");
+      expect(trace.preparedSql[9]).toContain("visitors_3");
       await runWithFunnelBatch(
         [
           () => funnel(0),

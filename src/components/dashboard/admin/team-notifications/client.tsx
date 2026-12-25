@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Badge } from "@insightflare/ui/badge";
@@ -52,8 +52,10 @@ import {
   ResourceEmptyPreview,
   ResourceEmptyState,
 } from "@/components/dashboard/common/resource-empty-state";
+import { GoalFilterDialog } from "@/components/dashboard/site-pages/goals/goal-filter-dialog";
 import { teamNotificationsQueryOptions } from "@/lib/dashboard/management-query-options";
 import { onboardingPreview } from "@/lib/dashboard/onboarding-preview";
+import { resolveTimeWindow } from "@/lib/dashboard/query-state";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import {
   type NotificationRuleData,
@@ -66,15 +68,18 @@ import Link from "@/lib/router";
 import {
   browserDefaultTimeZone,
   buildRulePayload,
+  conditionErrorText,
   conditionLabel,
   defaultRecipientUserIds,
   EMPTY_FORM,
   formatRunAt,
+  formConditionError,
   inferFormFromRule,
   isCoolingDown,
   nextRunLabel,
   previewSummary,
   recipientLabel,
+  refusedConditionText,
   type RuleFormState,
   type RuleFormType,
   ruleTypeLabel,
@@ -123,6 +128,25 @@ function TeamNotificationsClientContent({
   const [previewResult, setPreviewResult] =
     useState<NotificationRuleEvaluationData | null>(null);
   const [form, setForm] = useState<RuleFormState>(EMPTY_FORM);
+  // The condition whose filter is being edited. The filter dialog sits next to
+  // the form in a portal, so opening or leaving it reaches the form as a click
+  // outside; the ref already knows when that happens.
+  const [filterConditionId, setFilterConditionId] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterOpenRef = useRef(false);
+  const editFilter = (conditionId: string) => {
+    filterOpenRef.current = true;
+    setFilterConditionId(conditionId);
+    setFilterOpen(true);
+  };
+  const closeFilter = () => {
+    filterOpenRef.current = false;
+    setFilterOpen(false);
+  };
+  const filterWindow = useMemo(
+    () => resolveTimeWindow("30d", undefined, { timeZone: form.timezone }),
+    [form.timezone],
+  );
   const nowSeconds = Math.floor(Date.now() / 1000);
   const rulesQueryKey = [
     "dashboard",
@@ -206,6 +230,11 @@ function TeamNotificationsClientContent({
       toast.error(copy.pleaseChooseRecipients);
       return;
     }
+    const reason = formConditionError(form);
+    if (reason) {
+      toast.error(conditionErrorText(copy, reason) ?? copy.updateRuleFailed);
+      return;
+    }
     setSaving(true);
     try {
       const payload = buildRulePayload(copy, form, sites);
@@ -218,8 +247,11 @@ function TeamNotificationsClientContent({
       await queryClient.invalidateQueries({ queryKey: rulesQueryKey });
       setDialogOpen(false);
       toast.success(form.id ? copy.ruleUpdated : copy.ruleCreated);
-    } catch {
-      toast.error(form.id ? copy.updateRuleFailed : copy.createRuleFailed);
+    } catch (error) {
+      toast.error(
+        refusedConditionText(copy, error) ??
+          (form.id ? copy.updateRuleFailed : copy.createRuleFailed),
+      );
     } finally {
       setSaving(false);
     }
@@ -498,7 +530,12 @@ function TeamNotificationsClientContent({
                             {rule.conditionError ? (
                               <Badge
                                 variant="destructive"
-                                title={copy.conditionInvalidHint}
+                                title={
+                                  conditionErrorText(
+                                    copy,
+                                    rule.conditionError,
+                                  ) ?? copy.conditionInvalidHint
+                                }
                               >
                                 {copy.conditionInvalid}
                               </Badge>
@@ -656,7 +693,8 @@ function TeamNotificationsClientContent({
           <ResponsiveDialogBody className="space-y-5">
             {previewRule?.conditionError ? (
               <p className="text-sm text-destructive">
-                {copy.conditionInvalidHint}
+                {conditionErrorText(copy, previewRule.conditionError) ??
+                  copy.conditionInvalidHint}
               </p>
             ) : null}
             {previewRule ? (
@@ -778,7 +816,7 @@ function TeamNotificationsClientContent({
                           {copy.previewFields.summary}
                         </p>
                         <p className="break-words">
-                          {previewSummary(previewResult)}
+                          {previewSummary(copy, previewResult)}
                         </p>
                       </div>
                     </div>
@@ -864,7 +902,12 @@ function TeamNotificationsClientContent({
         </ResponsiveDialogContent>
       </ResponsiveDialog>
 
-      <ResponsiveDialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <ResponsiveDialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          if (open || !filterOpenRef.current) setDialogOpen(open);
+        }}
+      >
         <ResponsiveDialogContent
           className="flex flex-col overflow-hidden p-0"
           desktopClassName="max-h-[min(860px,calc(100vh-1rem))] max-w-6xl"
@@ -882,8 +925,7 @@ function TeamNotificationsClientContent({
           </div>
           <ResponsiveDialogBody className="flex-1 p-4 sm:p-6">
             <RuleFormFields
-              copy={copy}
-              terms={messages.conditionDescription}
+              messages={messages}
               locale={locale}
               form={form}
               sites={sites}
@@ -895,6 +937,7 @@ function TeamNotificationsClientContent({
                   ...patch,
                 }))
               }
+              onEditFilter={editFilter}
             />
           </ResponsiveDialogBody>
           <ResponsiveDialogFooter className="border-t p-4 sm:p-6">
@@ -918,6 +961,31 @@ function TeamNotificationsClientContent({
           </ResponsiveDialogFooter>
         </ResponsiveDialogContent>
       </ResponsiveDialog>
+
+      <GoalFilterDialog
+        open={filterOpen}
+        filterDsl={
+          form.conditions.find((item) => item.id === filterConditionId)
+            ?.filterDsl ?? ""
+        }
+        labels={messages.goals}
+        messages={messages}
+        siteId={form.siteId}
+        window={filterWindow}
+        observationOnly={false}
+        onOpenChange={(open) => {
+          if (!open) closeFilter();
+        }}
+        onApply={(filterDsl) => {
+          setForm((current) => ({
+            ...current,
+            conditions: current.conditions.map((item) =>
+              item.id === filterConditionId ? { ...item, filterDsl } : item,
+            ),
+          }));
+          closeFilter();
+        }}
+      />
     </div>
   );
 }
