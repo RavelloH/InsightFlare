@@ -25,42 +25,42 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
   site_traffic_overview: {
     tools: ["query"],
     steps: [
-      "Discover site; query overview and timeseries with the same range and filter.",
+      "Discover site; query traffic.summary and traffic.timeseries with the same range and filter.",
     ],
-    queries: ["overview", "timeseries"],
+    queries: ["traffic.summary", "traffic.timeseries"],
   },
   team_traffic_overview: {
     tools: ["query"],
     steps: [
-      "Discover team; query overview, timeseries and team_sites. Team distinct counts are sums of per-site distinct counts.",
+      "Discover team; query traffic.summary, traffic.timeseries and traffic.sites. Team distinct counts are sums of per-site distinct counts.",
     ],
-    queries: ["overview", "timeseries", "team_sites"],
+    queries: ["traffic.summary", "traffic.timeseries", "traffic.sites"],
   },
   site_traffic_comparison: {
     tools: ["query"],
     steps: [
-      "Compare current and reference ranges; use comparison_breakdown to investigate changes.",
+      "Compare current and reference ranges with compareTo; use it with traffic.breakdown to investigate changes.",
     ],
-    queries: ["comparison", "comparison_breakdown"],
+    queries: ["traffic.summary", "traffic.timeseries", "traffic.breakdown"],
   },
   team_traffic_comparison: {
     tools: ["query"],
     steps: [
-      "Compare aggregate team ranges; use team_sites or per-site comparison for site contributions. Team comparison_breakdown is not available through MCP.",
+      "Compare aggregate team ranges with compareTo; use traffic.sites or compare single sites for site contributions. A team breakdown does not support compareTo.",
     ],
-    queries: ["comparison", "team_sites"],
+    queries: ["traffic.summary", "traffic.sites"],
   },
   site_traffic_segmentation: {
     tools: ["discover", "query"],
     steps: [
-      "Discover dimensions; run breakdown or cross_breakdown for standard metrics. For custom Visit dimensions and measures read query/explore, use source=visit and validate the intended query before executing. Do not add distinct counts or average group ratios.",
+      "Discover dimensions; run traffic.breakdown or traffic.cross_breakdown for standard metrics. For custom Visit dimensions and measures read query/explore, use source=visit and validate the intended query before executing. Do not add distinct counts or average group ratios.",
     ],
-    queries: ["breakdown", "cross_breakdown", "explore"],
+    queries: ["traffic.breakdown", "traffic.cross_breakdown", "explore"],
   },
   team_traffic_segmentation: {
     tools: ["discover", "query"],
-    steps: ["Discover supported team dimensions; run breakdown."],
-    queries: ["breakdown"],
+    steps: ["Discover supported team dimensions; run traffic.breakdown."],
+    queries: ["traffic.breakdown"],
   },
   scoped_visit_scalars: {
     tools: ["discover", "get_help", "query_scoped_explore"],
@@ -77,37 +77,76 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
   page_referrer_and_filter_exploration: {
     tools: ["discover", "query", "process_filter"],
     steps: [
-      "Use pages, channels and referrers; use filter_values to find candidates and process_filter to validate a filter.",
+      "Use traffic.pages, traffic.channels and traffic.referrers; use filter_values to find candidates and process_filter to validate a filter.",
     ],
-    queries: ["pages", "channels", "referrers", "filter_values"],
+    queries: [
+      "traffic.pages",
+      "traffic.channels",
+      "traffic.referrers",
+      "filter_values",
+    ],
   },
   performance_analysis: {
     tools: ["query"],
     steps: [
-      "Run performance summary or timeseries; performance_breakdown supports geo.country. Do not assume page-level performance breakdown is available.",
+      "Run performance.summary or performance.timeseries; performance.breakdown supports geo.country and page.path.",
     ],
-    queries: ["performance", "performance_breakdown"],
+    queries: [
+      "performance.summary",
+      "performance.timeseries",
+      "performance.breakdown",
+    ],
   },
   event_analysis: {
     tools: ["query", "search_records", "get_record"],
     steps: [
-      "Start with events, event_trend and event_types. Preserve eventKey rather than merging equal display names. Use query event_detail for an ordinary observed name; for system identity or custom aggregate dimensions/measures use Explore with observed eventTargets.",
+      "Start with events.summary, events.timeseries and events.types. Preserve eventKey rather than merging equal display names. Use events.detail for an ordinary observed name; for system identity or custom aggregate dimensions/measures use Explore with observed eventTargets.",
       "Read query/explore and filter/event_identity. Select source and grain deliberately; validate via query(mode=validate) when filtering on event.key/source. Discover event fields before using payload, and use search_records/get_record only for permitted detail questions.",
     ],
     queries: [
-      "events",
-      "event_trend",
-      "event_types",
-      "event_detail",
+      "events.summary",
+      "events.timeseries",
+      "events.types",
+      "events.detail",
       "explore",
     ],
+  },
+  revenue_analysis: {
+    tools: ["query", "search_records"],
+    steps: [
+      "Query revenue.summary; use convertTo when one total over several currencies is wanted, and compareTo for a change between two ranges.",
+      "Explain it with revenue.timeseries and revenue.breakdown; use attribution.report to credit the sessions before the order as well.",
+      "List single orders with search_records(type=order) only when they are asked for. Report amounts with the exponent of their currency, never add currencies, and mention non-zero diagnostics and orders without a link.",
+    ],
+    queries: [
+      "revenue.summary",
+      "revenue.timeseries",
+      "revenue.breakdown",
+      "attribution.report",
+    ],
+  },
+  attribution_analysis: {
+    tools: ["query"],
+    steps: [
+      "Query attribution.report for the conversion in question: a purchase, event, page, goal or an unsaved condition. Start with last_non_direct and channel; add models to see how the credit depends on them, and creditedTo to look into one source by another dimension.",
+      "Query attribution.paths with the same conversion, counting and lookbackDays for the order, number and delay of sessions. Report the model and lookback, and how many conversions could not be attributed. Credit does not prove a cause.",
+    ],
+    queries: ["attribution.report", "attribution.paths"],
+  },
+  path_analysis: {
+    tools: ["query"],
+    steps: [
+      "Query session_paths. Set start to see where visitors go next, direction=backward with end to see what comes before, and both for the ways between them; missed shows the sessions that do not arrive.",
+      "If most paths differ, merge pages with directories or leave out steps with exclude. Use a funnel for fixed steps in order. Report the share of sessions with its denominator, and the paths within other.",
+    ],
+    queries: ["session_paths", "traffic.pages", "events.types"],
   },
   event_schema_exploration: {
     tools: ["query"],
     steps: [
-      "Discover event_types, then event_fields, then event_field_values using the actual path and type. Additional schema/detail permission is required.",
+      "Query events.types, then events.fields, then events.field_values using the actual path and type. Additional schema/detail permission is required.",
     ],
-    queries: ["event_types", "event_fields", "event_field_values"],
+    queries: ["events.types", "events.fields", "events.field_values"],
   },
   funnel_analysis_and_management: {
     tools: [
@@ -132,9 +171,9 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
       "process_filter",
     ],
     steps: [
-      "Discover goals and validate the conversion definition. Query goal_summary or goal_timeseries. For requested changes, preview, execute and read back; delete only with exact ID/version confirmation.",
+      "Discover goals and validate the conversion definition. Query goal.summary or goal.timeseries; for a question about a condition nobody saved, use expression instead of creating a goal. For requested changes, preview, execute and read back; delete only with exact ID/version confirmation.",
     ],
-    queries: ["goal_summary", "goal_timeseries"],
+    queries: ["goal.summary", "goal.timeseries"],
   },
   site_annotation_management: {
     tools: ["discover", "get_resource", "save_resource", "delete_resource"],

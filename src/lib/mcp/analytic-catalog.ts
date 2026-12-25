@@ -5,10 +5,11 @@ import {
 } from "@/lib/edge/analytics/contract/operations/explore";
 import { SitePerformanceBreakdownDimensionSchema } from "@/lib/edge/analytics/contract/performance-dimensions";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
+import { REVENUE_DIMENSIONS } from "@/lib/revenue/report";
 
 import {
   comparisonBreakdownMetric,
-  comparisonParams,
+  comparisonMetric,
   fields,
   performanceMetric,
   type QueryType,
@@ -56,14 +57,17 @@ function metricMetadata(id: string) {
     "overallConversionRate",
     "dropOffRate",
     "shareOfAllEvents",
+    "refundRate",
     "rate",
   ].includes(id);
+  const amount = id.endsWith("Minor");
   const average = [
     "averageSessions",
     "averageDelayMs",
     "avgDurationMs",
     "viewsPerSession",
     "avgEventsPerSession",
+    "averageOrderValueMinor",
   ].includes(id);
   const performance = (performanceMetric.options as readonly string[]).includes(
     id,
@@ -78,6 +82,7 @@ function metricMetadata(id: string) {
     "totalProgressions",
     "convertedProgressions",
     "convertedVisitors",
+    "buyers",
     "conversions",
     "attributed",
     "dropOffCount",
@@ -88,47 +93,55 @@ function metricMetadata(id: string) {
   ].includes(id);
   const unit = ratio
     ? "ratio"
-    : id === "cls" ||
-        id === "averageSessions" ||
-        id === "viewsPerSession" ||
-        id === "avgEventsPerSession"
-      ? "decimal"
-      : performance || id.endsWith("Ms")
-        ? "ms"
-        : "count";
+    : amount
+      ? "currency-minor"
+      : id === "cls" ||
+          id === "averageSessions" ||
+          id === "viewsPerSession" ||
+          id === "avgEventsPerSession"
+        ? "decimal"
+        : performance || id.endsWith("Ms")
+          ? "ms"
+          : "count";
   const category = performance
     ? "performance"
-    : id === "activeNow"
-      ? "realtime"
-      : [
-            "events",
-            "eventTypes",
-            "avgEventsPerSession",
-            "shareOfAllEvents",
-            "totalEvents",
-            "occurrences",
-          ].includes(id)
-        ? "event"
+    : amount || ["orders", "refunds", "refundRate", "buyers"].includes(id)
+      ? "revenue"
+      : id === "activeNow"
+        ? "realtime"
         : [
-              ...conversionMetrics,
-              "stepConversionRate",
-              "overallConversionRate",
-              "dropOffRate",
-              "dropOffCount",
-              "totalProgressions",
-              "convertedProgressions",
-              "conversions",
-              "attributed",
-              "convertedVisitors",
-              "averageSessions",
-              "averageDelayMs",
-            ].some((metric) => metric === id)
-          ? "conversion"
-          : "traffic";
+              "events",
+              "eventTypes",
+              "avgEventsPerSession",
+              "shareOfAllEvents",
+              "totalEvents",
+              "occurrences",
+            ].includes(id)
+          ? "event"
+          : [
+                ...conversionMetrics,
+                "stepConversionRate",
+                "overallConversionRate",
+                "dropOffRate",
+                "dropOffCount",
+                "totalProgressions",
+                "convertedProgressions",
+                "conversions",
+                "attributed",
+                "convertedVisitors",
+                "averageSessions",
+                "averageDelayMs",
+              ].some((metric) => metric === id)
+            ? "conversion"
+            : "traffic";
   return {
     category,
     unit,
-    valueType: ratio || average || performance ? "decimal" : "integer",
+    valueType: amount
+      ? "string"
+      : ratio || average || performance
+        ? "decimal"
+        : "integer",
     aggregation: ratio
       ? "ratio"
       : average
@@ -168,6 +181,8 @@ function dimensionMetadata(id: string) {
   };
 }
 
+const COMPARED = "With compareTo.";
+
 export function analyticCatalog(
   type: "metric" | "dimension",
   principal: ScopePrincipal,
@@ -201,8 +216,18 @@ export function analyticCatalog(
         });
     }
   };
-  const input = (ids: readonly string[], queryType: QueryType, path?: string) =>
-    add(ids, { queryType, role: "input", ...(path ? { path } : {}) });
+  const input = (
+    ids: readonly string[],
+    queryType: QueryType,
+    path?: string,
+    meaning?: string,
+  ) =>
+    add(ids, {
+      queryType,
+      role: "input",
+      ...(path ? { path } : {}),
+      ...(meaning ? { meaning } : {}),
+    });
   const result = (
     ids: readonly string[],
     queryType: QueryType,
@@ -216,51 +241,52 @@ export function analyticCatalog(
       ...(meaning ? { meaning } : {}),
     });
   if (type === "metric") {
-    input(
-      comparisonParams.shape.metrics.unwrap().element.options,
-      "comparison",
-      "params.metrics[]",
-    );
-    result(
-      comparisonParams.shape.metrics.unwrap().element.options,
-      "comparison",
-      "data.current / data.reference",
-    );
+    for (const query of ["traffic.summary", "traffic.timeseries"] as const) {
+      input(comparisonMetric.options, query, "params.metrics[]", COMPARED);
+      result(
+        comparisonMetric.options,
+        query,
+        "data.current / data.reference",
+        COMPARED,
+      );
+    }
     input(
       comparisonBreakdownMetric.options,
-      "comparison_breakdown",
+      "traffic.breakdown",
       "params.metrics[]",
+      COMPARED,
     );
     result(
       comparisonBreakdownMetric.options,
-      "comparison_breakdown",
+      "traffic.breakdown",
       "data.items[].current / reference",
+      COMPARED,
     );
-    input(performanceMetric.options, "performance_breakdown", "params.metric");
-    result(
-      performanceMetric.options,
-      "performance",
-      "data.metrics / data.series",
-      "Selected vital has avg, p50, p75, p95 and samples; statistic can be null.",
-    );
-    result(
-      ["samples"],
-      "performance",
-      "data.metrics / data.series",
-      "Web vital sample count, per metric and bucket.",
-    );
-    result(["views", "samples"], "performance_breakdown", "data.items[]");
-    result(rawTraffic, "overview", "data.current");
-    result(rawTraffic, "timeseries", "data.points[]");
-    result(rawTraffic, "team_sites", "data.items[].metrics");
+    input(performanceMetric.options, "performance.breakdown", "params.metric");
+    for (const [query, path] of [
+      ["performance.summary", "data.metrics"],
+      ["performance.timeseries", "data.series"],
+    ] as const) {
+      result(
+        performanceMetric.options,
+        query,
+        path,
+        "Selected vital has avg, p50, p75, p95 and samples; statistic can be null.",
+      );
+      result(["samples"], query, path, "Web vital sample count, per metric.");
+    }
+    result(["views", "samples"], "performance.breakdown", "data.items[]");
+    result(rawTraffic, "traffic.summary", "data.current");
+    result(rawTraffic, "traffic.timeseries", "data.points[]");
+    result(rawTraffic, "traffic.sites", "data.items[].metrics");
     for (const query of [
-      "breakdown",
-      "cross_breakdown",
-      "channels",
-      "referrers",
+      "traffic.breakdown",
+      "traffic.cross_breakdown",
+      "traffic.channels",
+      "traffic.referrers",
     ] as const)
       result(trafficCounts, query);
-    result(["views", "sessions"], "pages", "data.items[]");
+    result(["views", "sessions"], "traffic.pages", "data.items[]");
     result(
       ["occurrences"],
       "filter_values",
@@ -269,19 +295,23 @@ export function analyticCatalog(
     );
     result(
       ["views"],
-      "event_types",
+      "events.types",
       "data.items[]",
       "Event occurrences, not page views.",
     );
     result(
       ["sessions", "visitors"],
-      "event_types",
+      "events.types",
       "data.items[]",
       "Sessions and visitors containing the event.",
     );
-    result(["events", "sessions", "visitors"], "event_trend", "data.series[]");
-    result(["totalEvents"], "event_trend", "data.data[]");
-    for (const query of ["event_fields", "event_field_values"] as const) {
+    result(
+      ["events", "sessions", "visitors"],
+      "events.timeseries",
+      "data.series[]",
+    );
+    result(["totalEvents"], "events.timeseries", "data.data[]");
+    for (const query of ["events.fields", "events.field_values"] as const) {
       result(
         ["events"],
         query,
@@ -303,7 +333,7 @@ export function analyticCatalog(
     );
     result(
       ["events", "eventTypes", "sessions", "visitors", "avgEventsPerSession"],
-      "events",
+      "events.summary",
     );
     result(
       [
@@ -314,15 +344,15 @@ export function analyticCatalog(
         "avgEventsPerSession",
         "shareOfAllEvents",
       ],
-      "event_detail",
+      "events.detail",
       "data.summary",
     );
-    for (const query of ["goal_summary", "goal_timeseries"] as const) {
+    for (const query of ["goal.summary", "goal.timeseries"] as const) {
       for (const basis of ["sessions", "visitors"])
         result(
           conversionMetrics,
           query,
-          query === "goal_summary"
+          query === "goal.summary"
             ? "data.summary." + basis
             : "data.timeseries[]." + basis,
         );
@@ -343,7 +373,31 @@ export function analyticCatalog(
       "funnel",
       "data.analysis.summary",
     );
-    for (const query of ["attribution", "attribution_paths"] as const)
+    for (const [query, path] of [
+      ["revenue.summary", "data.currencies[]"],
+      ["revenue.timeseries", "data.currencies[] and its points[]"],
+      ["revenue.breakdown", "data.currencies[].items[]"],
+    ] as const)
+      result(
+        ["grossMinor", "refundsMinor", "netMinor", "orders"],
+        query,
+        path,
+        "Per currency; amounts are text in minor units.",
+      );
+    result(
+      [
+        "averageOrderValueMinor",
+        "refunds",
+        "refundRate",
+        "buyers",
+        "conversionRate",
+      ],
+      "revenue.summary",
+      "data.currencies[]",
+    );
+    result(["visitors"], "revenue.summary", "data.visitors");
+    result(["visitors"], "revenue.breakdown", "data.currencies[].items[]");
+    for (const query of ["attribution.report", "attribution.paths"] as const)
       result(
         ["conversions", "attributed"],
         query,
@@ -352,7 +406,7 @@ export function analyticCatalog(
       );
     result(
       ["conversions"],
-      "attribution",
+      "attribution.report",
       "data.groups[].items[].credits",
       "What a model credits to the value. The linear model gives fractions.",
     );
@@ -363,41 +417,47 @@ export function analyticCatalog(
         "averageSessions",
         "averageDelayMs",
       ],
-      "attribution",
+      "attribution.report",
       "data.groups[]",
     );
-    result(["visitors"], "attribution", "data.visitors");
-    result(["averageDelayMs"], "attribution_paths", "data.groups[].paths[]");
+    result(["visitors"], "attribution.report", "data.visitors");
+    result(["averageDelayMs"], "attribution.paths", "data.groups[].paths[]");
     result(["visitors", "rate"], "retention", "data.cohorts[].periods[]");
+    result(
+      ["sessions"],
+      "session_paths",
+      "data and data.paths[]",
+      "Sessions with a path from the start to the end, and those with each path.",
+    );
   } else {
     for (const query of [
-      "breakdown",
-      "cross_breakdown",
-      "comparison_breakdown",
+      "traffic.breakdown",
+      "traffic.cross_breakdown",
     ] as const)
       input(
         fields,
         query,
-        query === "cross_breakdown"
+        query === "traffic.cross_breakdown"
           ? "params.primaryDimension / secondaryDimension"
           : "params.dimension",
       );
     input(fields, "filter_values", "params.field");
-    for (const query of ["attribution", "attribution_paths"] as const)
+    input(REVENUE_DIMENSIONS, "revenue.breakdown", "params.dimension");
+    for (const query of ["attribution.report", "attribution.paths"] as const)
       input(ATTRIBUTION_DIMENSIONS, query, "params.dimension");
     input(
       SitePerformanceBreakdownDimensionSchema.options,
-      "performance_breakdown",
+      "performance.breakdown",
       "params.dimension",
     );
-    result(["siteId"], "team_sites", "data.items[]");
-    result(["pathname"], "pages", "data.items[]");
-    result(["channel"], "channels", "data.items[]");
-    result(["eventKey", "kind"], "event_types", "data.items[]");
-    result(["path", "valueType"], "event_fields", "data.items[]");
+    result(["siteId"], "traffic.sites", "data.items[]");
+    result(["pathname"], "traffic.pages", "data.items[]");
+    result(["channel"], "traffic.channels", "data.items[]");
+    result(["eventKey", "kind"], "events.types", "data.items[]");
+    result(["path", "valueType"], "events.fields", "data.items[]");
     result(
       ["value"],
-      "event_field_values",
+      "events.field_values",
       "data.items[]",
       "Typed scalar value or null; actual type is selected by fieldValueType.",
     );

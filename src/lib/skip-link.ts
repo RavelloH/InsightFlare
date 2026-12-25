@@ -1,7 +1,8 @@
 import type { MouseEvent } from "react";
 
+// The whole path: a team may also be called "invite" (/en/app/invite).
 const TOKEN_FRAGMENT_AUTH_ROUTE_RE =
-  /(?:^|\/)(?:invite|reset-password)(?:\/|$)/;
+  /^(?:\/[^/]+)?\/(?:invite|reset-password)\/?$/;
 
 export const MAIN_CONTENT_ID = "main-content";
 

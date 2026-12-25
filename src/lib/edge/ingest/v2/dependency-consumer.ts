@@ -1,5 +1,6 @@
 import type { DatabaseRuntime, DatabaseStatement } from "@/lib/db";
 import { ORPHAN_CUSTOM_EVENT_TIMEOUT_MS } from "@/lib/edge/ingest/constants";
+import { visitIdentityBindings } from "@/lib/edge/ingest/sql";
 import { toUnixSeconds } from "@/lib/edge/ingest/time";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 
@@ -413,12 +414,7 @@ export async function consumeDependencies(input: {
         business = [
           {
             sql: "UPDATE visits SET user_id = ?, user_name = ? WHERE site_pk = ? AND visit_id = ?",
-            bindings: [
-              patch.userId,
-              patch.userName || null,
-              sitePk,
-              dep.visitId,
-            ],
+            bindings: [...visitIdentityBindings(patch), sitePk, dep.visitId],
             tag: "ingest.v2.dependency.identify",
           },
         ];

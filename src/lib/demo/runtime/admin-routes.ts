@@ -23,6 +23,7 @@ import {
   generateDemoNotificationTest,
 } from "@/lib/demo/admin/notifications";
 import {
+  controlDemoScheduledTask,
   generateDemoScheduledTasks,
   updateDemoScheduledTasks,
 } from "@/lib/demo/admin/scheduled-tasks";
@@ -74,13 +75,16 @@ import {
   demoLoginTurnstileConfig,
   demoNotificationPreferences,
 } from "./shared";
-function demoAiConfig(changes: Partial<AiConfig> = {}): PublicAiConfig {
-  const config = { ...defaultAiConfig(), ...changes };
+/** Kept until the page reloads, as each save sends only what was edited. */
+let demoAiChanges: Partial<AiConfig> = {};
+
+function demoAiConfig(): PublicAiConfig {
+  const config = { ...defaultAiConfig(), ...demoAiChanges };
   const entry = {
     userId: getDemoUser().id,
     feature: AI_CHART_FEATURE,
     model: AI_MODELS[0].id,
-    neurons: 262.4,
+    neurons: 262.2,
     requests: 23,
   };
   return {
@@ -93,6 +97,20 @@ function demoAiConfig(changes: Partial<AiConfig> = {}): PublicAiConfig {
       reservedNeurons: 0,
       providerExhausted: false,
       entries: [entry],
+    },
+    trend: {
+      days: 30,
+      today: new Date().toISOString().slice(0, 10),
+      points: Array.from({ length: 30 }, (_, index) => {
+        const requests = index === 29 ? entry.requests : 9 + ((index * 7) % 23);
+        return {
+          day: new Date(Date.now() - (29 - index) * 86_400_000)
+            .toISOString()
+            .slice(0, 10),
+          requests,
+          neurons: requests * 11.4,
+        };
+      }),
     },
   };
 }
@@ -121,6 +139,11 @@ export function handleDemoAdminRoutes(
     method === "DELETE"
   ) {
     if (path.includes("/admin/scheduled-tasks")) {
+      if (
+        bodyRecord.action !== undefined &&
+        !controlDemoScheduledTask(bodyRecord.taskKey, bodyRecord.action)
+      )
+        return demoBadRequest("The task cannot do this now");
       const retentionPatch =
         bodyRecord.retention &&
         typeof bodyRecord.retention === "object" &&
@@ -143,10 +166,12 @@ export function handleDemoAdminRoutes(
     if (path.includes("/admin/ai-config")) {
       const update = parseAiConfigUpdate(bodyRecord);
       if (!update.ok) return demoBadRequest(update.message);
-      return {
-        ok: true,
-        data: demoAiConfig({ ...update.input, updatedAt: Date.now() }),
+      demoAiChanges = {
+        ...demoAiChanges,
+        ...update.input,
+        updatedAt: Date.now(),
       };
+      return { ok: true, data: demoAiConfig() };
     }
     if (path.includes("/admin/analytics-engine-config")) {
       const body = bodyRecord as {

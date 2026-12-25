@@ -11,6 +11,7 @@ import {
 } from "./chart-explanation";
 import {
   type ChartInputContext,
+  placeholderRowKind,
   shareTrendInput,
   tableChartInput,
   trafficTrendInput,
@@ -80,6 +81,35 @@ describe("table charts", () => {
       { label: "Score", additive: false },
     ]);
     expect(input).toMatchObject({ truncated: false, filtered: false });
+  });
+
+  it("marks rows that only collect visits without a name", () => {
+    const messages = getMessages("zh");
+    const kindOf = (label: string) => placeholderRowKind(label, messages);
+    expect(kindOf(messages.overview.direct)).toBe("direct");
+    expect(kindOf(messages.common.unknown)).toBe("unknown");
+    expect(kindOf(`${messages.common.unknown} (中国)`)).toBe("unknown");
+    expect(kindOf(messages.browsers.otherLabel)).toBe("other");
+    expect(kindOf("cn.bing.com")).toBeUndefined();
+    // A campaign may be called "Unknown".
+    expect(
+      placeholderRowKind(messages.common.unknown, messages, "named"),
+    ).toBeUndefined();
+    expect(placeholderRowKind("其余 3 项", messages, "other")).toBe("other");
+    const input = valid(
+      tableChartInput(context, {
+        ...table,
+        columns: [
+          { key: "views", label: "Views", getValue: (row) => row.views },
+        ],
+        getRowKind: (label) => (label === "(no name)" ? "unknown" : undefined),
+      }),
+    );
+    expect(input.rows.map((row) => row.kind)).toEqual([undefined, "unknown"]);
+    expect(demoChartFindings(input, messages)).toHaveLength(1);
+    expect(
+      demoChartFindings({ ...input, rows: input.rows.slice(1) }, messages),
+    ).toEqual([]);
   });
 
   it("pairs the columns of a comparison table", () => {
@@ -269,12 +299,13 @@ describe("trend charts", () => {
         visitorsLabel: "Visitors",
         otherLabel: "Other",
         unnamedLabel: "(no name)",
+        visitorsAddUp: true,
         formatSeriesLabel: (series) => series.label.toUpperCase(),
       }),
     );
     expect(input.rows).toEqual([
       { label: "CHROME", values: [{ value: 12, previous: 10 }] },
-      { label: "Other", values: [{ value: 5 }] },
+      { label: "Other", kind: "other", values: [{ value: 5 }] },
     ]);
     expect(input.trend!.points[0]!.values).toEqual([12, 0]);
     expect(
@@ -283,8 +314,40 @@ describe("trend charts", () => {
         visitorsLabel: "Visitors",
         otherLabel: "Other",
         unnamedLabel: "-",
+        visitorsAddUp: true,
       }),
     ).toBeNull();
+  });
+
+  it("matches periods by name, and adds up visitors only when it can", () => {
+    const campaigns = (first: string, second: string): BrowserTrendData => ({
+      ...share(12),
+      series: [
+        { key: "campaign", label: first, views: 0, visitors: 9, sessions: 0 },
+        {
+          key: "campaign-2",
+          label: second,
+          views: 0,
+          visitors: 4,
+          sessions: 0,
+        },
+      ],
+    });
+    const input = valid(
+      shareTrendInput(context, {
+        trendData: campaigns("夏季", "冬季"),
+        comparisonTrendData: campaigns("冬季", "春季"),
+        visitorsLabel: "Visitors",
+        otherLabel: "Other",
+        unnamedLabel: "-",
+        visitorsAddUp: false,
+      }),
+    );
+    expect(input.rows).toEqual([
+      { label: "夏季", values: [{ value: 9 }] },
+      { label: "冬季", values: [{ value: 4, previous: 9 }] },
+    ]);
+    expect(input.metrics).toEqual([{ label: "Visitors", additive: false }]);
   });
 
   it("fills in the preset demo sentences", () => {
@@ -298,10 +361,10 @@ describe("trend charts", () => {
       visitorsLabel: "Visitors",
       otherLabel: "Other",
       unnamedLabel: "-",
+      visitorsAddUp: true,
     })!;
     expect(demoChartFindings(table, messages)).toEqual([
       "chrome ranks first with Visitors: 12.",
-      "Other comes next with Visitors: 5.",
       "chrome peaked at 12 on Jan 1, 1970.",
     ]);
   });

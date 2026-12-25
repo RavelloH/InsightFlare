@@ -12,6 +12,7 @@ import {
   skillMatchesSearch,
   textMatchesSearch,
 } from "@/lib/agent/skills/registry";
+import { AgentValidationError } from "@/lib/agent/validation/issues";
 import {
   SCHEDULED_TASKS,
   type ScheduledTaskKey,
@@ -20,13 +21,18 @@ import {
 import { MCP_BATCH_POLICY, mcpQueryExecution } from "./batch-policy";
 import {
   allowedQueryTypes,
+  compareOptions,
   filterFields,
   options,
+  paramsSchema,
+  type QueryType,
   queryTypes,
   registry,
   schemas,
   type ScopePrincipal,
   type Tool,
+  typeScopes,
+  usesSavedGoal,
   visible,
 } from "./contract";
 import {
@@ -42,13 +48,14 @@ import {
   goalWriteSchemas,
   requiredScopes,
 } from "./operations";
+import { renamedQuery } from "./query-registry";
 
 const queryCommonHelp = {
   result_envelope: {
     summary: "Interpret and select query response data.",
     notes: [
       "Execute returns data and meta, including queryType, operation, subject, plannedScope, resolvedRange (except realtime), and provider metadata.",
-      'Optional resultFields selects exact top-level data keys after execution and authorization. Pagination and meta are preserved. For example, comparison accepts ["current"], not ["data.current.views"]. Empty [] keeps metadata and pagination. Unknown keys fail at execution. Selection does not reduce provider work.',
+      'Optional resultFields selects exact top-level data keys after execution and authorization. Pagination and meta are preserved. For example, with compareTo use ["change"], not ["data.change.views"]. Empty [] keeps metadata and pagination. Unknown keys fail at execution. Selection does not reduce provider work.',
       "Validate/explain do not read observed data or verify projected keys. For numerical results use execute.",
     ],
   },
@@ -119,14 +126,10 @@ export function mcpAuthorizationHints() {
     queryScopes: Object.fromEntries(
       queryTypes.options.map((t) => [
         t,
-        [
-          ...new Set([
-            ...requiredScopes(registry[t].scope),
-            ...(t === "event_field_values" ? ["analytics_detail:read"] : []),
-          ]),
-        ],
+        [...new Set(typeScopes(t).flatMap(requiredScopes))],
       ]),
     ),
+    goalIdScopes: requiredScopes("analysis:read"),
     journeyScopes: requiredScopes("journey:read"),
     resourceScopes: {
       "discover.project": requiredScopes("site:read"),
@@ -213,6 +216,15 @@ function describeHelp(
       cursor: hasMore ? selected.at(-1)?.id : null,
     };
   }
+  const queryEntry = (id: QueryType) => ({
+    id,
+    summary: queryGuides[id].summary,
+    help: {
+      topic: "query",
+      item: id,
+      ...(detail === "schema" ? { detail: "schema" } : {}),
+    },
+  });
   const mcpSkills = () =>
     skillDirectory("mcp").filter((entry) => entry.interfaces.mcp);
   const rootSearchMatches = (search: string) => {
@@ -326,27 +338,72 @@ function describeHelp(
     return queryCommonHelp[selectedItem as keyof typeof queryCommonHelp];
   }
   if (topic === "query" && selectedItem) {
+    const views = allowedTypes.filter((id) =>
+      id.startsWith(selectedItem + "."),
+    );
+    if (views.length)
+      return {
+        item,
+        usage: "Choose one of these views, the first being the default.",
+        views: views.map(queryEntry),
+      };
     const parsed = queryTypes.safeParse(selectedItem);
-    if (!parsed.success) throw Error("invalid_topic");
+    if (!parsed.success) {
+      const suggestion = renamedQuery(selectedItem);
+      if (!suggestion) throw Error("invalid_topic");
+      throw new AgentValidationError(
+        [{ path: ["item"], reason: "renamed_query", suggestion }],
+        { topic: "query" },
+      );
+    }
     const key = parsed.data;
     const guide = queryGuides[key];
+    const [type, view] = key.split(".");
+    const subject =
+      registry[key].subject === "team"
+        ? { type: "team", id: "<team id>" }
+        : { type: "site", id: "<site id>" };
+    const example = {
+      type,
+      ...(view ? { view } : {}),
+      subject,
+      params: guide.params,
+    };
+    const compare =
+      "compare" in guide
+        ? {
+            params: guide.compare,
+            compareTo: {
+              timeRange: {
+                kind: "preset",
+                preset: "last_month",
+                timeZone: "UTC",
+              },
+            },
+          }
+        : undefined;
     return {
       item,
       operation: registry[key].operation,
       available: allowedTypes.includes(key),
       subject: registry[key].subject,
-      requiredScopes: [
-        ...new Set([
-          ...requiredScopes(registry[key].scope),
-          ...(key === "event_field_values" ? ["analytics_detail:read"] : []),
-        ]),
-      ],
+      requiredScopes: [...new Set(typeScopes(key).flatMap(requiredScopes))],
+      ...(usesSavedGoal(key)
+        ? { goalIdScopes: requiredScopes("analysis:read") }
+        : {}),
       ...(detail === "schema"
         ? {
             params:
               key === "explore"
                 ? exploreHelpParams(principal)
                 : z.toJSONSchema(options[key], { io: "input" }),
+            ...(compare && Object.hasOwn(compareOptions, key)
+              ? {
+                  paramsWithCompareTo: z.toJSONSchema(paramsSchema(key, true), {
+                    io: "input",
+                  }),
+                }
+              : {}),
           }
         : {}),
       scope: registry[key].scope,
@@ -355,28 +412,15 @@ function describeHelp(
       ...(key === "explore" && detail === "full"
         ? { capabilities: describeExplore(principal) }
         : {}),
-      example: {
-        type: key,
-        subject:
-          registry[key].subject === "team"
-            ? { type: "team", id: "<team id>" }
-            : { type: "site", id: "<site id>" },
-        params: guide.params,
-        mode: "validate",
-      },
+      example: { ...example, mode: "validate" },
+      ...(compare
+        ? { compareExample: { ...example, ...compare, mode: "execute" } }
+        : {}),
       ...(detail === "full"
         ? {
             notes: guide.notes,
             ...queryDetails[key],
-            executeExample: {
-              type: key,
-              subject:
-                registry[key].subject === "team"
-                  ? { type: "team", id: "<team id>" }
-                  : { type: "site", id: "<site id>" },
-              params: guide.params,
-              mode: "execute",
-            },
+            executeExample: { ...example, mode: "execute" },
             resultEnvelope:
               "Execute returns data and meta. Use resultFields to select top-level keys; pagination and meta are retained. Validate/explain do not execute.",
             related: [
@@ -387,7 +431,7 @@ function describeHelp(
               { topic: "filter" },
             ],
           }
-        : key === "team_sites"
+        : key === "traffic.sites"
           ? {
               notes: [
                 "Trends are omitted unless interval is explicitly provided.",
@@ -497,8 +541,9 @@ function describeHelp(
               ? {
                   conditionalPrerequisites: {
                     saved_filter: requiredScopes("analysis:read"),
-                    event_fields: requiredScopes("event_schema:read"),
-                    event_field_values: [
+                    saved_goal: requiredScopes("analysis:read"),
+                    "events.fields": requiredScopes("event_schema:read"),
+                    "events.field_values": [
                       ...requiredScopes("event_schema:read"),
                       "analytics_detail:read",
                     ],
@@ -535,19 +580,9 @@ function describeHelp(
               }
             : {
                 paramsUsage:
-                  "This schema describes the shared query envelope. Follow a query's help link to obtain its exact params schema; continue the directory with the same detail and cursor.",
+                  "This schema describes the shared query envelope. An ID is a type and, after a dot, its view. Follow a query's help link to obtain its exact params schema; continue the directory with the same detail and cursor.",
               }),
-          queries: page(
-            allowedTypes.map((id) => ({
-              id,
-              summary: queryGuides[id].summary,
-              help: {
-                topic: "query",
-                item: id,
-                ...(detail === "schema" ? { detail: "schema" } : {}),
-              },
-            })),
-          ),
+          queries: page(allowedTypes.map(queryEntry)),
         }
       : {}),
     ...(detail === "schema"

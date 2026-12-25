@@ -441,7 +441,7 @@ function analysisDatasetFor(
         siteId,
         base,
         analysis.options,
-        analysis.position,
+        analysis.selection,
       ),
     );
 

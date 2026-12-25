@@ -110,6 +110,7 @@ export function registerTechnologyProviders(
                 filters,
                 request.browserLimit ?? 0,
                 request.versionLimit ?? 5,
+                request.minorVersions,
               )
             : request.variant === "referrer"
               ? await queryReferrerRadarFromD1(

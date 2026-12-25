@@ -246,7 +246,7 @@ describe("edge query technology handlers", () => {
     const allResponse = await handleBrowserVersionBreakdown(
       env,
       siteId,
-      testUrl({ browserLimit: "-2", versionLimit: "0" }),
+      testUrl({ browserLimit: "-2", versionLimit: "0", minorVersions: "1" }),
     );
 
     expect(await responseJson(cappedResponse)).toEqual({ ok: true, data });
@@ -261,6 +261,7 @@ describe("edge query technology handlers", () => {
       expect.any(Object),
       2,
       8,
+      undefined,
     );
     expect(
       queryMocks.queryBrowserVersionBreakdownFromD1,
@@ -272,6 +273,7 @@ describe("edge query technology handlers", () => {
       expect.any(Object),
       0,
       0,
+      true,
     );
   });
 

@@ -371,21 +371,27 @@ describe("Hono API v1 routes", () => {
     expect(handlePlannedSiteOverview).not.toHaveBeenCalled();
   });
 
-  it("returns a typed validation error for an unsupported performance dimension", async () => {
-    const response = await createApp().fetch(
-      request(
-        "/api/v1/sites/site-1/analytics/performance/breakdowns/geo.region",
-        { method: "POST" },
-      ),
-      env as never,
-      ctx,
-    );
+  it.each([
+    ["performance", "geo.region"],
+    ["revenue", "geo.country"],
+  ])(
+    "returns a typed validation error for an unsupported %s dimension",
+    async (family, dimension) => {
+      const response = await createApp().fetch(
+        request(
+          `/api/v1/sites/site-1/analytics/${family}/breakdowns/${dimension}`,
+          { method: "POST" },
+        ),
+        env as never,
+        ctx,
+      );
 
-    expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toMatchObject({
-      error: { code: "validation_failed" },
-    });
-  });
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({
+        error: { code: "validation_failed" },
+      });
+    },
+  );
 
   it("includes path, code, and message for a Zod-invalid site-list body", async () => {
     const response = await createApp().fetch(

@@ -1,15 +1,14 @@
-import type { GoalDefinition } from "@/lib/edge/analytics/contract";
-import {
-  type FilterDocument,
-  parseGoalFilter,
+import type {
+  FilterDocument,
+  GoalDefinition,
 } from "@/lib/edge/analytics/contract";
 import type { QueryWindow } from "@/lib/edge/analytics/providers/d1/internal/core-types";
 import {
   type GoalSummaryAggregateRow,
   queryGoalSummaryFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/goal-summary";
-import { queryGoalDefinition } from "@/lib/edge/analytics/providers/d1/internal/goals";
 import type { ScopedDatasetSql } from "@/lib/edge/analytics/providers/d1/internal/scoped-dataset";
+import { readGoalCondition } from "@/lib/edge/analytics/providers/d1/operations/goal-condition";
 import type { Env } from "@/lib/edge/types";
 
 export interface GoalMetricSummary {
@@ -22,13 +21,14 @@ export interface SiteGoalSummaryInput {
   readonly env: Env;
   readonly siteId: string;
   readonly goalId: string;
+  readonly condition?: string;
   readonly window: QueryWindow;
   readonly filters: FilterDocument;
   readonly scopedDataset?: ScopedDatasetSql;
 }
 
 export interface SiteGoalSummaryResult {
-  readonly goal: GoalDefinition;
+  readonly goal: GoalDefinition | null;
   readonly summary: {
     readonly sessions: GoalMetricSummary;
     readonly visitors: GoalMetricSummary;
@@ -49,7 +49,7 @@ function metric(total: number, converted: number): GoalMetricSummary {
 }
 
 function summary(
-  goal: GoalDefinition,
+  goal: GoalDefinition | null,
   row: GoalSummaryAggregateRow,
 ): SiteGoalSummaryResult {
   return {
@@ -65,15 +65,15 @@ function summary(
 export async function readSiteGoalSummary(
   input: SiteGoalSummaryInput,
 ): Promise<SiteGoalSummaryResult | null> {
-  const goal = await queryGoalDefinition(input.env, input.siteId, input.goalId);
-  if (!goal) return null;
+  const target = await readGoalCondition(input);
+  if (!target) return null;
   const aggregate = await queryGoalSummaryFromD1(
     input.env,
     input.siteId,
     input.window,
     input.filters,
-    parseGoalFilter(goal),
+    target.filter,
     input.scopedDataset,
   );
-  return summary(goal, aggregate);
+  return summary(target.goal, aggregate);
 }

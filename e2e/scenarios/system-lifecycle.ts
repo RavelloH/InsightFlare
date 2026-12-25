@@ -76,6 +76,34 @@ export function registerSystemLifecycleScenarios(context: E2eContext) {
       await expect(scheduleCell).toContainText(/\d{2}:\d{2} UTC/);
       await expect(scheduleCell).not.toContainText("每日");
     }
+
+    // A manual run passes through the TaskRunner Durable Object and its alarm.
+    const maintenance = page
+      .getByRole("row")
+      .filter({ hasText: "数据库优化" })
+      .first();
+    const runButton = maintenance.getByLabel("立即运行: 数据库优化");
+    await runButton.click();
+    await expect
+      .poll(async () => {
+        const { payload } = await apiRequest<{
+          tasks: Array<{
+            key: string;
+            active: boolean;
+            lastRun: { triggerType: string; status: string } | null;
+          }>;
+        }>(page, "GET", "/api/private/admin/scheduled-tasks");
+        const task = payload.tasks?.find(
+          ({ key }) => key === "database_maintenance",
+        );
+        return [
+          task?.active,
+          task?.lastRun?.triggerType,
+          task?.lastRun?.status,
+        ];
+      })
+      .toEqual([false, "manual", "success"]);
+    await expect(runButton).toBeVisible();
   });
   test("24. E2E clock is token-protected and can expire an existing session", async ({
     page,

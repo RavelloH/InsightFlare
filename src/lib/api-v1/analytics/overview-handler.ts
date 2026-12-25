@@ -1,8 +1,10 @@
 import {
   type AnalysisDefinitionReader,
   executeApiV1SiteOverview,
+  projectOverview,
 } from "@/lib/api-v1/analytics/overview";
 import { readBoundedJson } from "@/lib/api-v1/application/request-budget";
+import type { SiteOverviewQueryDto } from "@/lib/api-v1/contract/dto/analytics";
 import {
   type ApiV1ErrorIssue,
   apiV1ErrorRegistry,
@@ -219,24 +221,15 @@ export async function handlePlannedSiteOverview(
   const analyticsResult = serviceResult.value;
   if (!analyticsResult.ok)
     return serviceErrorResponse(request, analyticsResult.error);
-  const metrics = analyticsResult.data.current;
   const serialized = serializeAnalyticsResult(
     {
       ok: true,
-      data: {
-        views: metrics.views,
-        sessions: metrics.sessions,
-        visitors: metrics.visitors,
-        bounces: metrics.bounces,
-        totalDurationMs: metrics.totalDurationMs,
-        avgDurationMs:
-          metrics.sessions > 0
-            ? Math.round(metrics.totalDurationMs / metrics.sessions)
-            : 0,
-        bounceRate:
-          metrics.sessions > 0 ? metrics.bounces / metrics.sessions : 0,
-        approximateVisitors: analyticsResult.meta.approximateVisitors,
-      },
+      data: projectOverview(
+        analyticsResult.data,
+        analyticsResult.meta.approximateVisitors,
+        // Valid, or there would be no result.
+        (input as SiteOverviewQueryDto).metrics,
+      ),
       meta: analyticsResult.meta,
     },
     getServerRequestId(),
