@@ -47,13 +47,24 @@ const tools = (
     new AbortController().signal,
     FROM + 3 * DAY,
   );
+/** The type and view of a key such as traffic.pages. */
+const queryOf = (key: string) => {
+  const [type, view] = key.split(".");
+  return { type, ...(view ? { view } : {}) };
+};
 const read = async (
   type: string,
   params: object,
   more: object = {},
   call = tools(),
 ) =>
-  (await call("query", { type, subject, timeRange, params, ...more })) as {
+  (await call("query", {
+    ...queryOf(type),
+    subject,
+    timeRange,
+    params,
+    ...more,
+  })) as {
     data: Record<string, unknown> & {
       groups: Record<string, unknown>[];
     };
@@ -120,7 +131,7 @@ afterEach(() => db.close());
 describe("attribution over MCP", () => {
   it("credits an unsaved condition by the chosen models", async () => {
     const conversion = { kind: "filter", expression: PRO };
-    const { data } = await read("attribution", {
+    const { data } = await read("attribution.report", {
       conversion,
       models: ["last_non_direct", "last"],
     });
@@ -162,7 +173,10 @@ describe("attribution over MCP", () => {
       },
     ]);
     // Only what the chosen model credits.
-    const last = await read("attribution", { conversion, models: ["last"] });
+    const last = await read("attribution.report", {
+      conversion,
+      models: ["last"],
+    });
     const items = last.data.groups[0]!.items as { value: string }[];
     expect(items.map(({ value }) => value).sort()).toEqual([
       "ai_assistant",
@@ -170,7 +184,7 @@ describe("attribution over MCP", () => {
     ]);
 
     // Where the visitors from a search entered.
-    const entries = await read("attribution", {
+    const entries = await read("attribution.report", {
       conversion,
       dimension: "landing",
       creditedTo: { dimension: "referrer_site", value: "google.com" },
@@ -180,7 +194,7 @@ describe("attribution over MCP", () => {
       items: [{ value: "/", credits: { last_non_direct: { conversions: 1 } } }],
     });
 
-    const paths = await read("attribution_paths", { conversion });
+    const paths = await read("attribution.paths", { conversion });
     expect(paths.data.groups[0]).toMatchObject({
       conversions: 2,
       attributed: 2,
@@ -203,7 +217,7 @@ describe("attribution over MCP", () => {
 
   it("takes the rate among the visitors that the filter selects", async () => {
     const { data } = await read(
-      "attribution",
+      "attribution.report",
       { conversion: { kind: "event", eventKey: "custom:signup" } },
       {
         filter: { type: "dsl", expression: 'page.path eq "/plans"' },
@@ -223,7 +237,7 @@ describe("attribution over MCP", () => {
       currency: "USD",
     });
     const conversion = { kind: "purchase" };
-    const { data } = await read("attribution", { conversion });
+    const { data } = await read("attribution.report", { conversion });
     expect(data.groups[0]).toMatchObject({
       currency: "USD",
       exponent: 2,
@@ -242,12 +256,12 @@ describe("attribution over MCP", () => {
         },
       ],
     });
-    const paths = await read("attribution_paths", { conversion });
+    const paths = await read("attribution.paths", { conversion });
     expect(paths.data.groups[0]!.paths).toEqual([
       expect.objectContaining({ grossMinor: "1250" }),
     ]);
     const page = { kind: "page", path: "/plans" };
-    const views = await read("attribution", { conversion: page });
+    const views = await read("attribution.report", { conversion: page });
     expect(JSON.stringify(views)).not.toContain("Minor");
   });
 
@@ -262,12 +276,12 @@ describe("attribution over MCP", () => {
     ).run(JSON.stringify({ filterDslVersion: 1, filterDsl: PRO }));
     const basic = tools(["analytics:read"]);
     for (const mode of ["execute", "validate"]) {
-      await expect(read("attribution", goal, { mode }, basic)).rejects.toThrow(
-        "denied",
-      );
+      await expect(
+        read("attribution.report", goal, { mode }, basic),
+      ).rejects.toThrow("denied");
       await expect(
         read(
-          "attribution_paths",
+          "attribution.paths",
           { conversion: { kind: "filter", expression: PRO } },
           { mode },
           basic,
@@ -280,11 +294,11 @@ describe("attribution over MCP", () => {
         ],
       });
     }
-    await expect(read("attribution", goal)).resolves.toMatchObject({
+    await expect(read("attribution.report", goal)).resolves.toMatchObject({
       data: { groups: [{ conversions: 2 }] },
     });
     await expect(
-      read("attribution", goal, {}, tools(ALL, "apiKey")),
+      read("attribution.report", goal, {}, tools(ALL, "apiKey")),
     ).resolves.toMatchObject({ data: { groups: [{ conversions: 2 }] } });
   });
 
@@ -296,12 +310,14 @@ describe("attribution over MCP", () => {
       { kind: "purchase", orderId: "o1" },
       { kind: "goal", goalId: "missing" },
     ])
-      await expect(read("attribution", { conversion })).rejects.toThrow();
-    await expect(read("attribution", {})).rejects.toThrow();
+      await expect(
+        read("attribution.report", { conversion }),
+      ).rejects.toThrow();
+    await expect(read("attribution.report", {})).rejects.toThrow();
     // Without conversions, there is still the number of visitors to compare.
     const none = { kind: "page", path: "/none" };
-    expect((await read("attribution", { conversion: none })).data).toEqual(
-      expect.objectContaining({ groups: [] }),
-    );
+    expect(
+      (await read("attribution.report", { conversion: none })).data,
+    ).toEqual(expect.objectContaining({ groups: [] }));
   });
 });

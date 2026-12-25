@@ -1,7 +1,6 @@
-import type { GoalDefinition } from "@/lib/edge/analytics/contract";
-import {
-  type FilterDocument,
-  parseGoalFilter,
+import type {
+  FilterDocument,
+  GoalDefinition,
 } from "@/lib/edge/analytics/contract";
 import { buildTimeBuckets } from "@/lib/edge/analytics/providers/d1/internal/core-time";
 import type {
@@ -10,14 +9,15 @@ import type {
 } from "@/lib/edge/analytics/providers/d1/internal/core-types";
 import type { GoalTimeseriesAggregateRow } from "@/lib/edge/analytics/providers/d1/internal/goal-timeseries";
 import { queryGoalTimeseriesFromD1 } from "@/lib/edge/analytics/providers/d1/internal/goal-timeseries";
-import { queryGoalDefinition } from "@/lib/edge/analytics/providers/d1/internal/goals";
 import type { ScopedDatasetSql } from "@/lib/edge/analytics/providers/d1/internal/scoped-dataset";
+import { readGoalCondition } from "@/lib/edge/analytics/providers/d1/operations/goal-condition";
 import type { Env } from "@/lib/edge/types";
 
 export interface SiteGoalTimeseriesInput {
   readonly env: Env;
   readonly siteId: string;
   readonly goalId: string;
+  readonly condition?: string;
   readonly interval: Interval;
   readonly window: QueryWindow;
   readonly filters: FilterDocument;
@@ -39,7 +39,7 @@ export interface SiteGoalTimeseriesPoint {
 }
 
 export interface SiteGoalTimeseriesResult {
-  readonly goal: GoalDefinition;
+  readonly goal: GoalDefinition | null;
   readonly interval: Interval;
   readonly timeseries: readonly SiteGoalTimeseriesPoint[];
 }
@@ -61,15 +61,15 @@ function metric(total: number, converted: number) {
 export async function readSiteGoalTimeseries(
   input: SiteGoalTimeseriesInput,
 ): Promise<SiteGoalTimeseriesResult | null> {
-  const goal = await queryGoalDefinition(input.env, input.siteId, input.goalId);
-  if (!goal) return null;
+  const target = await readGoalCondition(input);
+  if (!target) return null;
   const rows = await queryGoalTimeseriesFromD1(
     input.env,
     input.siteId,
     input.window,
     input.interval,
     input.filters,
-    parseGoalFilter(goal),
+    target.filter,
     input.scopedDataset,
   );
   const rowsByBucket = new Map<number, GoalTimeseriesAggregateRow>(
@@ -85,5 +85,5 @@ export async function readSiteGoalTimeseries(
       };
     },
   );
-  return { goal, interval: input.interval, timeseries };
+  return { goal: target.goal, interval: input.interval, timeseries };
 }

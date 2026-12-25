@@ -220,7 +220,7 @@ export async function queryWidgetData(
       interval: "day",
       goalId: config.goalId,
     });
-    if (!result.ok || !result.data) {
+    if (!result.ok || !result.data?.goal) {
       throw new Error("Widget goal query failed");
     }
     const points = result.data.timeseries.map((point) => ({

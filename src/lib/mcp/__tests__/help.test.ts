@@ -44,6 +44,7 @@ import {
   visible,
 } from "@/lib/mcp/analytics";
 import { MCP_BATCH_POLICY, mcpQueryExecution } from "@/lib/mcp/batch-policy";
+import { isComparable, queryTypes } from "@/lib/mcp/query-registry";
 import {
   createSavedFilterSchema,
   updateSavedFilterSchema,
@@ -252,13 +253,13 @@ describe("agent help contracts", () => {
         root.queries.items.map((entry: { id: string }) => entry.id),
       );
       expect(seen).toContain("explore");
-      expect(seen.includes("event_field_values")).toBe(
+      expect(seen.includes("events.field_values")).toBe(
         p.kind === "oauth" && p.scopes.includes("analytics_detail:read"),
       );
     }
   });
   it("covers every query with required parameter examples", () => {
-    const types = schemas.query.shape.type.options;
+    const types = queryTypes.options;
     expect(Object.keys(queryGuides).sort()).toEqual([...types].sort());
     for (const item of types) {
       const h = help({ topic: "query", item, detail: "full" });
@@ -280,25 +281,53 @@ describe("agent help contracts", () => {
       // Required input fields must be present even before business validation.
       for (const key of schema.required ?? [])
         expect(h.example.params, item).toHaveProperty(key);
+      if (!isComparable(item)) {
+        expect(h.compareExample, item).toBeUndefined();
+        expect(h.withCompareTo, item).toBeUndefined();
+        continue;
+      }
+      expect(schemas.query.safeParse(h.compareExample).success, item).toBe(
+        true,
+      );
+      expect(
+        validateQueryHelpParams(item, h.compareExample.params, true),
+        item,
+      ).toBe(true);
+      const { paramsWithCompareTo = schema } = help({
+        topic: "query",
+        item,
+        detail: "schema",
+      });
+      expect(
+        [
+          ...new Set([
+            ...Object.keys(h.parameters),
+            ...Object.keys(h.withCompareTo.parameters),
+          ]),
+        ].sort(),
+        item,
+      ).toEqual(schemaKeys(paramsWithCompareTo));
     }
   });
   it("rejects unsupported comparison breakdown metrics rather than silently losing them", () => {
-    const reference = { kind: "preset", preset: "last_7_days" };
     for (const metric of ["events", "bounceRate", "avgDurationMs"]) {
-      const params = { reference, dimension: "geo.country", metrics: [metric] };
-      expect(validateQueryHelpParams("comparison_breakdown", params)).toBe(
+      const params = { dimension: "geo.country", metrics: [metric] };
+      expect(validateQueryHelpParams("traffic.breakdown", params, true)).toBe(
         false,
       );
       expect(
-        validateQueryHelpParams("comparison", { reference, metrics: [metric] }),
+        validateQueryHelpParams("traffic.summary", { metrics: [metric] }, true),
       ).toBe(true);
     }
     expect(
-      validateQueryHelpParams("comparison_breakdown", {
-        reference,
-        dimension: "geo.country",
-        metrics: ["views", "visitors", "sessions"],
-      }),
+      validateQueryHelpParams(
+        "traffic.breakdown",
+        {
+          dimension: "geo.country",
+          metrics: ["views", "visitors", "sessions"],
+        },
+        true,
+      ),
     ).toBe(true);
   });
   it("documents Explore examples, tagged identities and operation-specific filter access", () => {
@@ -481,7 +510,7 @@ describe("agent help contracts", () => {
       "invalid_topic",
     );
     expect(
-      help({ topic: "query", item: "event_fields" }, basic).available,
+      help({ topic: "query", item: "events.fields" }, basic).available,
     ).toBe(false);
     const first = help({ limit: 2 }).topics;
     const next = help({ limit: 2, cursor: first.cursor }).topics;
@@ -499,7 +528,7 @@ describe("agent help contracts", () => {
       group?.items.map((entry) => entry.id) ?? [];
     const performance = help({ search: "performance" });
     expect(ids(performance.matches.skills)).toContain("performance_analysis");
-    expect(ids(performance.matches.queries)).toContain("performance");
+    expect(ids(performance.matches.queries)).toContain("performance.summary");
     expect(
       performance.matches.tools.map((entry: { id: string }) => entry.id),
     ).toContain("query_system");
@@ -530,7 +559,7 @@ describe("agent help contracts", () => {
       help({ topic: "query", search: "web vitals" }).queries.items.map(
         (entry: { id: string }) => entry.id,
       ),
-    ).toContain("performance");
+    ).toContain("performance.summary");
   });
   it("says when search does not apply to the requested help", () => {
     expect(help({ topic: "system", search: "failure" }).searchIgnored).toEqual(
@@ -590,9 +619,7 @@ describe("shared agent skills", () => {
       for (const tool of skill.mcp?.tools ?? [])
         expect(schemas[tool], skill.id).toBeTruthy();
       for (const query of skill.mcp?.queries ?? [])
-        expect(schemas.query.shape.type.options.includes(query), skill.id).toBe(
-          true,
-        );
+        expect(queryTypes.options.includes(query), skill.id).toBe(true);
       if (skill.api) expect(readAgentSkill(skill.id, "api")).toBeTruthy();
     }
     expect(
@@ -705,7 +732,7 @@ describe("runtime capability discovery", () => {
       type: string,
       input: Parameters<typeof describeMcpDiscovery>[2] = {},
     ) => catalog(type, input).items.map((entry: { id: string }) => entry.id);
-    expect(ids("metric", { queryType: "comparison_breakdown" })).toEqual([
+    expect(ids("metric", { queryType: "traffic.breakdown" })).toEqual([
       "views",
       "sessions",
       "visitors",
@@ -727,7 +754,7 @@ describe("runtime capability discovery", () => {
       ids("dimension", { queryType: "explore", source: "visit" }),
     ).not.toContain("geo.country");
     expect(
-      ids("dimension", { queryType: "performance_breakdown" }).sort(),
+      ids("dimension", { queryType: "performance.breakdown" }).sort(),
     ).toEqual(["geo.country", "page.path"]);
     expect(ids("metric", { subject: { type: "team", id: "t" } })).not.toContain(
       "lcp",
@@ -735,18 +762,18 @@ describe("runtime capability discovery", () => {
     expect(
       ids("metric", {
         subject: { type: "team", id: "t" },
-        queryType: "performance",
+        queryType: "performance.summary",
       }),
     ).toEqual([]);
-    expect(ids("metric", { queryType: "goal_summary" })).toContain(
+    expect(ids("metric", { queryType: "goal.summary" })).toContain(
       "conversionRate",
     );
-    for (const queryType of schemas.query.shape.type.options) {
+    for (const queryType of queryTypes.options) {
       if (queryType === "explore") continue;
       expect(ids("metric", { queryType }), queryType).not.toEqual([]);
     }
     expect(
-      catalog("metric", { queryType: "event_types" }).items.find(
+      catalog("metric", { queryType: "events.types" }).items.find(
         (entry: { id: string }) => entry.id === "views",
       ),
     ).toMatchObject({
@@ -801,7 +828,7 @@ describe("runtime capability discovery", () => {
       "invalid_input",
     );
     expect(
-      catalog("metric", { queryType: "comparison" }).items.find(
+      catalog("metric", { queryType: "traffic.summary" }).items.find(
         (x: { id: string }) => x.id === "bounceRate",
       ),
     ).toMatchObject({ unit: "ratio", additive: false });
@@ -830,7 +857,7 @@ describe("runtime capability discovery", () => {
     expect(
       listed.items.find((item: { id: string }) => item.id === "explore"),
     ).not.toHaveProperty("capabilities");
-    for (const type of schemas.query.shape.type.options) {
+    for (const type of queryTypes.options) {
       expect(
         listed.items.find((item: { id: string }) => item.id === type).execution,
       ).toEqual(mcpQueryExecution(type));
@@ -861,8 +888,8 @@ describe("runtime capability discovery", () => {
       limit: 100,
     }) as Record<string, any>;
     const ids = target.items.map((x: { id: string }) => x.id);
-    expect(ids).not.toContain("team_sites");
-    expect(ids).not.toContain("event_field_values");
+    expect(ids).not.toContain("traffic.sites");
+    expect(ids).not.toContain("events.field_values");
     expect(target.queries).toBeUndefined();
     expect(target.effectiveQueries).toBeUndefined();
   });

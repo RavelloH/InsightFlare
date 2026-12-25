@@ -416,14 +416,15 @@ export interface CanonicalGoalMetricSummary {
   readonly conversionRate: number;
 }
 export interface CanonicalGoalSummaryResult {
-  readonly goal: GoalDefinition;
+  /** Null for a condition that is not saved. */
+  readonly goal: GoalDefinition | null;
   readonly summary: {
     readonly sessions: CanonicalGoalMetricSummary;
     readonly visitors: CanonicalGoalMetricSummary;
   };
 }
 export interface CanonicalGoalTimeseriesResult {
-  readonly goal: GoalDefinition;
+  readonly goal: GoalDefinition | null;
   readonly interval: Interval;
   readonly timeseries: readonly {
     readonly timestampMs: number;
