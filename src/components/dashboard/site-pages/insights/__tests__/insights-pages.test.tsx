@@ -172,6 +172,24 @@ describe("the insights page", () => {
     await shows(copy.detail.loadFailed);
   });
 
+  it("reads an open insight again when an analysis has changed it", async () => {
+    const [first] = demoInsightPage(SITE, { category: "traffic" }).items;
+    answer({ items: [first!] });
+    await page();
+    await shows("Visitors: clearly up");
+    await act(async () => button("Visitors: clearly up").click());
+    await shows(copy.detail.course);
+    expect(fetchInsightDetail).toHaveBeenCalledTimes(1);
+    answer({ items: [{ ...first!, status: "recovered" }] });
+    await act(async () => client.refetchQueries({ stale: true }));
+    await shows(copy.status.recovered);
+    await vi.waitFor(() =>
+      expect(vi.mocked(fetchInsightDetail).mock.calls.length).toBeGreaterThan(
+        1,
+      ),
+    );
+  });
+
   it("reads its filters from the address", async () => {
     globalThis.window.history.replaceState(
       null,

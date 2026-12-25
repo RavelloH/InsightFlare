@@ -17,7 +17,7 @@ import {
   RiArrowRightUpLine,
   RiArrowUpLine,
 } from "@remixicon/react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import {
@@ -137,8 +137,9 @@ function InsightDetails({
   const copy = messages.insights.detail;
   const { timeZone } = item;
   const detail = useQuery({
-    queryKey: insightKeys.detail(siteId, item.id),
+    queryKey: insightKeys.detail(siteId, item),
     queryFn: ({ signal }) => fetchInsightDetail(siteId, item.id, signal),
+    placeholderData: keepPreviousData,
   });
   const { annotations } = useSiteChartAnnotations(siteId, {
     from: insightDayStartMs(item.startDay - 1, timeZone),
@@ -261,12 +262,12 @@ function InsightChart({
   const copy = messages.insights.detail;
   const lead = item.signals[0]!;
   const subject = insightSubject(lead, text);
-  const points = series.flatMap(({ day, value }) =>
-    value === null
-      ? []
-      : [{ timestampMs: insightDayStartMs(day, item.timeZone), value }],
-  );
-  if (points.length < 2) return <p>{copy.noChart}</p>;
+  const points = series.map(({ day, value }) => ({
+    timestampMs: insightDayStartMs(day, item.timeZone),
+    value,
+  }));
+  if (points.filter(({ value }) => value !== null).length < 2)
+    return <p>{copy.noChart}</p>;
   return (
     <DetailSection title={formatI18nTemplate(copy.chart, { subject })}>
       <div className="h-40">

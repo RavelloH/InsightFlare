@@ -5,6 +5,7 @@ import {
 import type {
   InsightDetail,
   InsightFilters,
+  InsightItem,
   InsightPage,
   InsightSettings,
 } from "@/lib/insights/api";
@@ -17,8 +18,16 @@ export const insightKeys = {
     [...insightKeys.site(siteId), "settings"] as const,
   list: (siteId: string, filters: InsightFilters) =>
     [...insightKeys.site(siteId), "list", filters] as const,
-  detail: (siteId: string, insightId: string) =>
-    [...insightKeys.site(siteId), "detail", insightId] as const,
+  /** Read again when an analysis has changed the insight. */
+  detail: (siteId: string, { id, status, lastDay, important }: InsightItem) =>
+    [
+      ...insightKeys.site(siteId),
+      "detail",
+      id,
+      status,
+      lastDay,
+      important,
+    ] as const,
 };
 
 export function fetchInsights(

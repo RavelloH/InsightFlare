@@ -49,4 +49,5 @@ export function nextInsightRunMs(
 }
 
 /** Between 02:00 and 07:30, so sites do not all start at the same time. */
-export const randomInsightSlot = () => 4 + Math.floor(Math.random() * 12);
+export const randomInsightSlot = () =>
+  4 + (crypto.getRandomValues(new Uint32Array(1))[0]! % 12);
