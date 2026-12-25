@@ -262,15 +262,18 @@ describe("delivery queue", () => {
     expect(names(await t.records())).toEqual(["old"]);
   });
 
-  it("uses keepalive only for requests started while hiding", async () => {
+  it("uses keepalive for a pageview and for requests started while hiding", async () => {
     const t = load(["pageview", "lifecycle"]);
-    expect(t.sent[0].init?.keepalive).toBe(false);
+    expect(t.sent[0].init?.keepalive).toBe(true);
+    t.api().track("first");
+    expect(t.sent[1].init?.keepalive).toBe(false);
     t.hide();
-    expect(t.sent[1].init?.keepalive).toBe(true);
+    expect(t.sent[2].init?.keepalive).toBe(true);
     t.api().track("later");
-    expect(t.sent[2].init?.keepalive).toBe(false);
+    expect(t.sent[3].init?.keepalive).toBe(false);
     expect(names(await t.records())).toEqual([
       "pageview",
+      "first",
       "visibility",
       "later",
     ]);

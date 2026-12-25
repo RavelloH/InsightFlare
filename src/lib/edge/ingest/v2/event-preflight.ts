@@ -18,8 +18,9 @@ import { revenueEventId } from "./revenue-conflicts";
  * guards and UNIQUE indexes remain the database-level backstop.
  *
  * - duplicate: the same transport fact (site, eventId) or the same business
- *   fact (orderId / refundId with identical immutable attributes) already
- *   exists — acknowledge without a write, a new dirty hour or a revision.
+ *   fact (orderId / refundId with identical immutable attributes, under this or
+ *   another eventId) already exists — acknowledge without a write, a new dirty
+ *   hour or a revision.
  * - conflict: the identifier exists with different content — a permanent,
  *   deterministic rejection that is quarantined so it never stalls the WAL.
  *
@@ -104,6 +105,23 @@ export function sameTransportFact(
   );
 }
 
+/** A purchase or refund sent again with only its time or extensions changed. */
+function sameBusinessFact(
+  row: ExistingEventFact,
+  record: M3EventRecord,
+): boolean {
+  if (row.event_name_id !== record.systemId) return false;
+  const fingerprint = businessFingerprint(
+    record.systemId,
+    JSON.parse(record.eventDataJson),
+  );
+  return (
+    fingerprint !== null &&
+    fingerprint ===
+      businessFingerprint(record.systemId, JSON.parse(row.properties_json))
+  );
+}
+
 function chunks<T>(items: readonly T[]): T[][] {
   const out: T[][] = [];
   for (let offset = 0; offset < items.length; offset += CHUNK)
@@ -181,7 +199,8 @@ export async function preflightEvents(
   for (const { seq, record } of events) {
     const row = existing.get(record.eventId);
     if (row) {
-      if (sameTransportFact(row, record)) result.duplicates.push(seq);
+      if (sameTransportFact(row, record) || sameBusinessFact(row, record))
+        result.duplicates.push(seq);
       else
         result.conflicts.push({
           seq,

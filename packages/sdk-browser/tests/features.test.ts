@@ -211,9 +211,9 @@ describe("visit lifecycle", () => {
       ["leave", "pagehide", 3],
     ]);
     expect(records[3].durationMs).toBe(3000);
-    // Only requests started while hiding must outlive the page.
+    // The pageview and requests started while hiding must outlive the page.
     expect(t.sent.map((entry) => entry.init?.keepalive)).toEqual([
-      false,
+      true,
       true,
       false,
       true,

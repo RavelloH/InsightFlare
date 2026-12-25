@@ -190,11 +190,13 @@ export const body = (records: CaptureRecord[]) =>
 
 /** One POST, never retried here. Resolves false for a terminal privacy drop
  * or undefined on network failure. Requests started while the page is being
- * hidden use keepalive so they survive unload. */
+ * hidden use keepalive so they survive unload, and so does a lone pageview:
+ * a visitor may leave before it arrives, and later records depend on it. */
 export async function post(records: CaptureRecord[]) {
   if (!endpoint) return false;
   const epoch = S.epoch_;
-  const keepalive = !!S.hiding_;
+  const keepalive =
+    !!S.hiding_ || (records[0]?.kind == "pageview" && !records[1]);
   const request = {
     // Never send the page's cookies or HTTP credentials, even same-origin.
     credentials: "omit",
