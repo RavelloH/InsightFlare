@@ -79,6 +79,10 @@ function pathRows(
   return { rows, empty };
 }
 
+/** Not for several paths in one, nor for one that only the other period has. */
+const hasSessions = (row: Row) =>
+  row.otherValues === undefined && row.sessions > 0;
+
 /** The most common paths, now and before. */
 export const PathTable = memo(function PathTable({
   locale,
@@ -89,6 +93,7 @@ export const PathTable = memo(function PathTable({
   comparison,
   requestKey,
   enabled,
+  onSelect,
   onSaveAsFunnel,
 }: {
   readonly locale: Locale;
@@ -107,6 +112,8 @@ export const PathTable = memo(function PathTable({
   /** Changes with everything that the report depends on. */
   readonly requestKey: string;
   readonly enabled: boolean;
+  /** A path that sessions have now, with its description. */
+  readonly onSelect: (path: SessionPath, label: string) => void;
   /** Only for those who can create funnels. */
   readonly onSaveAsFunnel?: (steps: readonly string[]) => void;
 }) {
@@ -258,7 +265,11 @@ export const PathTable = memo(function PathTable({
                   <Clickable
                     className="size-6 text-muted-foreground hover:text-foreground"
                     aria-label={`${labels.saveAsFunnel}: ${describe(row)}`}
-                    onClick={() => onSaveAsFunnel(row.steps)}
+                    onClick={(event) => {
+                      // The row has an action of its own.
+                      event.stopPropagation();
+                      onSaveAsFunnel(row.steps);
+                    }}
                   >
                     <RiFilterLine className="size-4" />
                   </Clickable>
@@ -271,8 +282,10 @@ export const PathTable = memo(function PathTable({
         getKey: (row) => row.key,
         getSearchText: describe,
         getExportLabel: describe,
-        // A path is not a condition of the filter.
-        getInteractive: () => false,
+        getInteractive: hasSessions,
+      }}
+      onRowClick={(row) => {
+        if (hasSessions(row)) onSelect(row, describe(row));
       }}
       sortActionLabel={(label) =>
         formatI18nTemplate(messages.common.sortBy, { label })

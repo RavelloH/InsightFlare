@@ -1,4 +1,5 @@
 appName: InsightFlare
+appDescription: InsightFlare analytics dashboard
 uiPrimitives:
   sidebarTitle: Sidebar
   sidebarMobileDescription: Displays the mobile sidebar.
@@ -215,8 +216,8 @@ dashboardHeader:
   rangeGroupAdvanced: Advanced
   intervalDisabledMinute: Minute interval is only available within 1 hour.
   intervalDisabledHour: Hour interval is only available within 7 days.
-  intervalDisabledDay: Day interval is only available within the last 90 days.
-  intervalDisabledWeek: Week interval is only available within the last 12 months.
+  intervalDisabledDay: Day interval is only available for ranges up to 90 days.
+  intervalDisabledWeek: Week interval is only available for ranges up to 12 months.
   filterTitle: Filters
   filterSubtitle: Create and save filters, or use your personal and team saved filters.
   filterDisabledRealtime: Filtering is unavailable on the real-time page.
@@ -1584,6 +1585,8 @@ funnels:
   visitors: Visitors
   conversion: Conversion
   pathsAfterStep: "Paths after this"
+  pathsOfDropOff: "Where drop-offs go"
+  pathsOfDropOffHint: "Sessions that have this step but do not reach the next one after it. Earlier steps are not checked, so the number can differ from the drop-off of the funnel."
   stepConversion: Step conversion rate
   dropOff: Drop-off
   updated: Updated
@@ -1717,7 +1720,11 @@ sessionPaths:
   stepCount: "{count} steps"
   ids: "IDs in addresses"
   mergeIds: "Merge IDs in addresses"
-  keepIds: "Keep full addresses"
+  keepIds: "Keep IDs in addresses"
+  directories: "Directories"
+  keepDirectories: "Do not merge directories"
+  mergeDirectories: "Merge by directory, level {count}"
+  directoriesNotice: "A step with * stands for all pages in that directory. Several of them in a row count once."
   searchAnchor: "Search pages and events"
   sessionShare: "Share of all sessions"
   sessionShareDetail: "Of {total} sessions"
@@ -1740,8 +1747,13 @@ sessionPaths:
   sessionsStart: "Sessions that reach the start"
   sessionsEnd: "Sessions that reach the end"
   sessionsBoth: "Sessions that reach the end after the start"
+  sessionsStartMissed: "Sessions that reach the start but not the end"
   reached: "Reached the end"
   reachedDetail: "Of {total} sessions that reach the start"
+  outcome: "Whether the end is reached"
+  missedEnd: "Sessions that miss the end"
+  missedRate: "Missed the end"
+  missedNotice: "Only sessions that do not reach the end, up to their last step."
   direct: "Direct"
   directDetail: "{count} sessions have no step in between"
   singleDetail: "{count} sessions have no other step"
@@ -1840,6 +1852,23 @@ revenue:
   refundFull: "Refunded"
   visitNotFound: "Visit not found"
   noIdentity: "No identity"
+  linkStatus: "Link status"
+  allLinkStates: "All link states"
+  linkVisit: "Linked to a visit"
+  linkDirect: "Identity only"
+  issuesTitle: "Records to check"
+  refundIssue: "Problem"
+  issueUnmatched: "No matching purchase"
+  issueCurrencyMismatch: "Different currency"
+  issueOverRefunded: "Refunded too much"
+  issueConflictingReport: "Reported again with other content (not counted)"
+  conflictingReports: "Rejected reports that differ from what is recorded"
+  cancel: "Cancel"
+  dismissIssue: "Ignore"
+  dismissTitle: "Ignore this report?"
+  dismissDescription: "What is recorded stays as it is. Reports with the same content are no longer listed. This cannot be undone."
+  dismissFailed: "Could not ignore the report"
+  issuesLimited: "Only the latest {count} are listed."
   orderDetails: "Order details"
   paid: "Paid"
   purchase: "Purchase"
@@ -3265,10 +3294,20 @@ notificationEmail:
       views: views
       visitors: visitors
       sessions: sessions
+      bounceRate: bounce rate
+      avgDuration: average visit duration
+      events: events
     windows:
       last_1h: Last 1 hour
       last_24h: Last 24 hours
       yesterday: Yesterday
+      last_hours: Last {hours} hours
+      last_days: Last {days} days
+      previous_week: Last week
+      previous_month: Last month
+    namedEvent: "{event} events"
+    filtered: "{metric} (filtered)"
+    percentagePoints: "{value} percentage points"
   health:
     subject: "{site} has not received traffic data for {hours} hours"
     title: "{site} has not received traffic data for {hours} hours"
@@ -3279,6 +3318,7 @@ notificationEmail:
     subject: "{site} traffic change alert"
     title: "{site} traffic change alert"
     summary: "{metric} for {window} changed by {change}."
+    summaryLastWeek: "{metric} for {window} changed by {change} compared with the same time last week."
 runtimeConfigError:
   title: Runtime configuration required
   eyebrow: Deployment paused
@@ -3540,6 +3580,45 @@ teamManagement:
     summaryWhenSingleCondition: "When this condition matches, send a {type} notification:"
     summaryConditionThreshold: "{window} {metric} {operator} {value}"
     summaryConditionChange: "{window} {metric} {mode} change {operator} {value}"
+    conditionNamedEvent: "{event} events"
+    conditionFiltered: "{metric} (filtered)"
+    conditionLastWeek: "{condition}, compared with the same time last week"
+    conditionSeconds: "{value} seconds"
+    conditionPercentagePoints: "{value} percentage points"
+    conditionInvalid: Can't run
+    conditionInvalidHint: The saved condition is no longer valid. Edit the rule to fix it.
+    valueWithUnit: "{label} ({unit})"
+    eventLabel: "Event"
+    allEvents: "All events"
+    customWindow: "Custom"
+    windowHoursLabel: "Hours"
+    compareLabel: "Compare with"
+    comparePrevious: "Previous period"
+    compareLastWeek: "Same time last week"
+    minSampleLabel: "Minimum data"
+    minSampleCountHint: "No alert while both periods are below this number."
+    minSampleVisitsHint: "No alert while there are fewer visits than this."
+    filterLabel: "Filter"
+    filterCount: "Conditions: {count}"
+    filterNone: "No filter"
+    repeatLabel: "Repeat alerts"
+    cooldownAfterRecovery: "After a recovery, the next alert waits until this much time has passed since the last one."
+    valueUnits:
+      percent: "%"
+      percentagePoints: "percentage points"
+      seconds: "seconds"
+    repeatModes:
+      after_recovery: "Once, until it recovers"
+      cooldown: "Again after the cooldown"
+    conditionErrors:
+      invalid_event: "Choose an event again."
+      invalid_filter: "A filter is not valid. Open it and check its conditions."
+      filter_full_history: "A filter needs the full history of each visitor. Rules can only filter by what happened inside the time window."
+      invalid_window: "The time window must be a whole number from 1 to 744 hours."
+      invalid_value: "Enter a number in every condition."
+      invalid_min_sample: "The minimum data must be a whole number, 0 or more."
+      invalid_repeat: "The cooldown can be 366 days at most."
+      filter_interval_too_short: "Rules with a filter can run once an hour at most. Choose a longer interval."
     summaryReportSchedule: "{period}: {schedule}"
     summaryMilestoneCondition: "{metric} reaches every {step}"
     summaryHealthCondition: No data for {hours} hours
@@ -3638,10 +3717,17 @@ teamManagement:
       views: Views
       visitors: Visitors
       sessions: Sessions
+      bounceRate: Bounce rate
+      avgDuration: Average visit duration
+      events: Events
     windows:
       last_1h: Last 1h
       last_24h: Last 24h
       yesterday: Yesterday
+      last_hours: Last {hours}h
+      last_days: Last {days} days
+      previous_week: Last week
+      previous_month: Last month
     emailPreviewPage:
       title: Notification email preview
       subtitle: Render notification emails without creating messages or sending
@@ -3897,6 +3983,23 @@ managementPages:
     defaultExecutionTime: Default
     taskStateSaved: Task state updated.
     taskStateSaveFailed: Failed to update task state.
+    actions: "Actions"
+    runNow: "Run now"
+    stopRun: "Stop this run"
+    runStarted: "Task started."
+    stopRequested: "The task stops after its current batch."
+    actionFailed: "The action failed."
+    disable: "Disable"
+    disableTitle: "Disable this task?"
+    disableWarnings:
+      visit_hourly_rollup: "New hours are no longer aggregated, so dashboards read more raw data and slow down as visits grow."
+      event_hourly_rollup: "New hours are no longer aggregated, so event reports read more raw data and new event fields are not cataloged."
+      database_maintenance: "Expired logs, notifications and AI usage are no longer deleted, so the database keeps growing."
+      notification_tick: "Notification rules are no longer checked and no reports or alerts are sent."
+    triggers:
+      cron: "Schedule"
+      manual: "Manual"
+      retry: "Retry"
     lastStatus: Last status
     runs30d: 30d runs
     successRate30d: 30d success rate
@@ -4207,12 +4310,12 @@ aiCharts:
   time: "Time"
   previousPeriod: "Previous period"
   unnamed: "(no name)"
-  notice: "Written by AI from the data in this chart. It may miss things."
+  notice: "Written by AI from the data in this chart. It may contain mistakes, so check it against the data used."
   demoNotice: "This is a preset demo answer. No AI model was called."
   errors:
     disabled: "AI features are turned off."
-    daily_limit: "Today's AI limit has been reached. It resets at 00:00 UTC."
-    user_limit: "You have reached your AI limit for today. It resets at 00:00 UTC."
+    daily_limit: "Not enough of today's AI limit is left to explain this chart. It resets at 00:00 UTC. If this keeps happening, an administrator can raise the limit."
+    user_limit: "Not enough of your AI limit for today is left to explain this chart. It resets at 00:00 UTC. If this keeps happening, ask an administrator to raise it."
     provider_exhausted: "The Cloudflare account has used up its free AI allowance for today. It resets at 00:00 UTC."
     timeout: "The AI model took too long to answer."
     failed: "The chart could not be explained."
@@ -4227,7 +4330,7 @@ systemSettings:
     description: "Explains charts with Cloudflare Workers AI."
     enabled: "Turn on AI features"
     enabledHint: "Only the data shown in the chart is sent to Workers AI in your own Cloudflare account."
-    bindingMissing: "This deployment has no Workers AI binding, so AI features are unavailable. Upgrade InsightFlare with the deployment tool to add it."
+    bindingMissing: "This deployment is missing a binding that AI features need (AI or AI_LEDGER_DO). Upgrade InsightFlare with the deployment tool to add it."
     dailyLimit: "Daily limit (neurons)"
     userDailyLimit: "Daily limit per user (neurons)"
     model: "Model"
@@ -4238,6 +4341,8 @@ systemSettings:
     saved: "AI settings saved."
     saveFailed: "Could not save the AI settings."
     loadFailed: "Could not load the AI settings."
+    trendTitle: "Usage trend"
+    trendTotal: "{used} neurons in the last {days} days"
     usageTitle: "Usage today"
     usageTotal: "{used} / {limit} neurons"
     usageEmpty: "No AI usage today."
@@ -4267,8 +4372,8 @@ systemSettings:
   guide: Guide
   analyticsEngineTitle: Analytics Engine
   analyticsEngineDescription: Configure the Cloudflare credentials used to read
-    Analytics Engine data for request observation and future traffic and event
-    analytics.
+    Analytics Engine data for request observation, System Performance, and
+    future traffic and event analytics.
   analyticsEngineAccountIdLabel: Cloudflare Account ID
   analyticsEngineApiTokenLabel: Cloudflare API token
   analyticsEngineApiTokenPlaceholder: View the guide to get a Cloudflare API token
@@ -4295,8 +4400,9 @@ systemSettings:
   analyticsEngineGuideSteps:
     - Open the Cloudflare Dashboard, enter the target account, and copy the
       Account ID.
-    - Enable Analytics Engine under Workers & Pages; the Request, Traffic, and
-      Event datasets are created and bound automatically during deployment.
+    - Enable Analytics Engine under Workers & Pages; the four datasets (Request,
+      Traffic, Event, and Invocation Metrics) are created and bound
+      automatically during deployment.
     - Go to My Profile → API Tokens and create a Custom token.
     - Grant the token Account Analytics read access and scope it to the current
       account.
@@ -4316,13 +4422,12 @@ systemSettings:
     - Enter the sender name, sender email, Reply-To, and Resend API key here.
     - Save the configuration, then send a test email to confirm delivery works.
   retentionTitle: Operational data retention
-  retentionDescription:
-    Configure how long task runs, task logs, and notification
-    messages remain available. Changes affect new records only.
+  retentionDescription: "Set how long task runs, task logs, notification messages and AI usage are kept. Changes apply to new records only, except for AI usage: the next daily maintenance deletes all older days."
   scheduledTaskLogsDaysLabel: Scheduled task logs and runs (days)
   notificationTestDaysLabel: Test notifications (days)
   notificationAttentionDaysLabel: Warning and critical notifications (days)
   notificationDefaultDaysLabel: Other notifications (days)
+  aiUsageDaysLabel: "AI usage (days)"
   retentionRangeHint: Enter an integer from 1 to 3650 days.
   retentionSave: "Save configuration"
   retentionSaving: Saving...

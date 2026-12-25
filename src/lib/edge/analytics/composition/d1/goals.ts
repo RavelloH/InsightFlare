@@ -35,6 +35,7 @@ export function registerGoalProviders(
         env: options.env,
         siteId: options.siteId,
         goalId: request.goalId ?? "",
+        condition: request.condition,
         window: {
           startMs: request.time.range.startMs,
           endExclusiveMs: request.time.range.endExclusiveMs,
@@ -55,6 +56,7 @@ export function registerGoalProviders(
         env: options.env,
         siteId: options.siteId,
         goalId: request.goalId ?? "",
+        condition: request.condition,
         interval: request.interval ?? "day",
         window: {
           startMs: request.time.range.startMs,

@@ -17,7 +17,8 @@ import {
 } from "@/lib/edge/analytics/contract/event-identity";
 import type { AppMessages } from "@/lib/i18n/messages";
 import {
-  mergePathIds,
+  mergePath,
+  type SessionPathGrouping,
   type SessionPathNodes,
 } from "@/lib/session-paths/report";
 
@@ -34,7 +35,7 @@ interface PathNodePickerProps {
   readonly messages: AppMessages;
   readonly siteId: string;
   readonly window: TimeWindow;
-  readonly mergeIds: boolean;
+  readonly grouping: SessionPathGrouping;
   readonly enabled: boolean;
   readonly onChange: (value: string) => void;
 }
@@ -50,9 +51,10 @@ export function PathNodePicker({
   emptyOption,
   nodes = "both",
   hidden,
-  mergeIds,
+  grouping,
   enabled,
   disabled,
+  className = "max-w-64",
   onChange,
 }: PathNodePickerProps & {
   readonly label: string;
@@ -64,6 +66,7 @@ export function PathNodePicker({
   /** Not offered. */
   readonly hidden?: readonly string[];
   readonly disabled?: boolean;
+  readonly className?: string;
 }) {
   const labels = messages.sessionPaths;
   // Null until the picker is opened, which is when the lists are read.
@@ -119,7 +122,7 @@ export function PathNodePicker({
     // A search for one of the numbers still finds its page.
     const names = new Map<string, string>();
     for (const path of paths) {
-      const merged = mergeIds ? mergePathIds(path) : path;
+      const merged = mergePath(path, grouping);
       if (!names.has(merged)) names.set(merged, path);
     }
     const typed = search?.toLowerCase() ?? "";
@@ -154,7 +157,7 @@ export function PathNodePicker({
         ...group,
         items: group.items.filter((item) => !hidden?.includes(item.value)),
       }));
-  }, [events.data, hidden, labels, mergeIds, nodes, pages.data, search]);
+  }, [events.data, grouping, hidden, labels, nodes, pages.data, search]);
 
   return (
     <SearchablePicker
@@ -166,7 +169,7 @@ export function PathNodePicker({
       disabled={disabled}
       searchPlaceholder={labels.searchAnchor}
       emptyLabel={messages.common.noData}
-      className="max-w-64"
+      className={className}
       onChange={onChange}
       onSearch={setSearch}
     />

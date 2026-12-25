@@ -1,61 +1,39 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { handlePlannedSiteRevenueSummary } from "@/lib/api-v1/analytics/site-list";
-import { AnalyticsRevenueSummaryResponseSchema } from "@/lib/api-v1/contract/wire";
+import {
+  handlePlannedSiteRevenueBreakdown,
+  handlePlannedSiteRevenueOrdersSearch,
+  handlePlannedSiteRevenueSummary,
+  handlePlannedSiteRevenueTimeseries,
+} from "@/lib/api-v1/analytics/revenue";
+import {
+  AnalyticsRevenueBreakdownResponseSchema,
+  AnalyticsRevenueOrdersSearchResponseSchema,
+  AnalyticsRevenueSummaryResponseSchema,
+  AnalyticsRevenueTimeseriesResponseSchema,
+} from "@/lib/api-v1/contract/wire";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition";
-import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
+import { clearExchangeRates } from "@/lib/edge/events/exchange-rates";
 import type { Env } from "@/lib/edge/types";
+import type { RevenueDimension } from "@/lib/revenue/report";
 
-const FROM = Date.parse("2026-08-01T00:00:00.000Z");
-const TO = Date.parse("2026-08-02T00:00:00.000Z");
-const databases: DatabaseSync[] = [];
+const DAY = 86_400_000;
+const FROM = Date.parse("2026-08-10T00:00:00.000Z");
+const iso = (at: number) => new Date(at).toISOString();
+const timeRange = {
+  kind: "absolute" as const,
+  from: iso(FROM),
+  to: iso(FROM + 3 * DAY),
+};
+const JP = { type: "dsl", expression: 'geo.country eq "JP"' };
 
-afterEach(() => {
-  for (const db of databases.splice(0)) db.close();
-});
-
-function environment(amount = 1999): Env {
-  const db = new DatabaseSync(":memory:");
-  databases.push(db);
-  db.exec(readFileSync("docs/schema.sql", "utf8"));
-  db.exec("INSERT INTO site_identities(site_pk, site_id) VALUES (1, 'site-1')");
-  const insert = db.prepare(
-    `INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,
-      properties_json,node_count,payload_bytes) VALUES (1,?,?,?,?,'server',?,4,40)`,
-  );
-  insert.run(
-    "p1",
-    -1,
-    FROM + 1000,
-    FROM + 1000,
-    JSON.stringify({ orderId: "o1", amountMinor: amount, currency: "USD" }),
-  );
-  insert.run(
-    "p2",
-    -1,
-    FROM + 2000,
-    FROM + 2000,
-    JSON.stringify({ orderId: "o2", amountMinor: 500, currency: "JPY" }),
-  );
-  insert.run(
-    "r1",
-    -2,
-    FROM + 3000,
-    FROM + 3000,
-    JSON.stringify({
-      refundId: "r1",
-      orderId: "o1",
-      amountMinor: 999,
-      currency: "USD",
-    }),
-  );
-  return { DB: createSqliteD1Database(db) } as unknown as Env;
-}
+let db: DatabaseSync;
+let env: Env;
 
 const principal: ApiKeyPrincipal = {
   keyId: "key-1",
@@ -66,153 +44,444 @@ const principal: ApiKeyPrincipal = {
   siteIds: ["site-1"],
 };
 
-function apiRequest(body: unknown): Request {
-  return new Request(
-    "https://app.test/api/v1/sites/site-1/analytics/revenue/summary",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    },
+function visit(id: string, country: string, referrer: string) {
+  db.prepare(
+    `INSERT INTO visits(visit_id, site_id, site_pk, visitor_id, session_id, status, started_at,
+      last_activity_at, pathname, hostname, country, referrer_host)
+     VALUES (?, 'site-1', 1, ?, ?, 'finalized', ?, ?, '/', 'shop.test', ?, ?)`,
+  ).run(
+    id,
+    `visitor-${id}`,
+    `session-${id}`,
+    FROM,
+    FROM + 1,
+    country,
+    referrer,
+  );
+}
+function event(
+  id: string,
+  name: "purchase" | "refund",
+  at: number,
+  properties: object,
+  visitId: string | null = null,
+) {
+  db.prepare(
+    `INSERT INTO events(site_pk, event_id, event_name_id, occurred_at, received_at, source,
+      visit_id, properties_json, node_count, payload_bytes)
+     VALUES (1, ?, ?, ?, ?, 'server', ?, ?, 4, 40)`,
+  ).run(
+    id,
+    name === "purchase" ? -1 : -2,
+    at,
+    at,
+    visitId,
+    JSON.stringify({ currency: "USD", refundId: id, ...properties }),
   );
 }
 
-const timeRange = {
-  kind: "absolute" as const,
-  from: new Date(FROM).toISOString(),
-  to: new Date(TO).toISOString(),
-};
-
-const usd = {
-  currency: "USD",
-  exponent: 2,
-  grossMinor: "1999",
-  refundsMinor: "999",
-  netMinor: "1000",
-  orders: 1,
-  refunds: 1,
-  averageOrderValueMinor: "1999",
-  refundRateSameWindow: 0.499749,
-};
-
-describe("revenue-summary operation", () => {
-  it("runs through the shared runtime with exact per-currency amounts", async () => {
-    const env = environment();
-    const runtime = createEdgeSiteAnalyticsRuntime({ env, siteId: "site-1" });
-    const time = {
-      range: { startMs: FROM, endExclusiveMs: TO },
-      reportingTimeZone: "UTC",
-      capturedAtMs: TO,
-    };
-    const result = await runtime.execute("revenue-summary", {
-      context: siteQueryContext("site-1", "private-dashboard"),
-      time,
-    } as never);
-    expect(result).toMatchObject({
-      ok: true,
-      data: {
-        currencies: [
-          expect.objectContaining({ currency: "JPY", grossMinor: "500" }),
-          usd,
-        ],
-        diagnostics: {
-          unmatchedRefunds: 0,
-          currencyMismatchedRefunds: 0,
-          overRefundedOrders: 0,
-        },
-      },
+beforeEach(() => {
+  db = new DatabaseSync(":memory:");
+  db.exec(readFileSync("docs/schema.sql", "utf8"));
+  db.exec(`INSERT INTO site_identities(site_pk, site_id) VALUES (1, 'site-1');
+    PRAGMA foreign_keys = OFF;
+    INSERT INTO sites(id, team_id, name, domain, created_at)
+      VALUES ('site-1', 'team-1', 'Shop', 'shop.test', ${FROM / 1000 - 3_000_000});`);
+  env = {
+    DB: createSqliteD1Database(db),
+    DAILY_SALT_SECRET: "test-secret",
+    MAIN_SECRET: "test-secret",
+    // The API must not follow this currency by itself.
+    SITE_SETTINGS_KV: {
+      get: async () => JSON.stringify({ revenueReportCurrency: "EUR" }),
+    },
+  } as unknown as Env;
+  visit("a", "JP", "www.google.com");
+  visit("b", "US", "");
+  visit("c", "US", "");
+  visit("d", "JP", "github.com");
+  event("p1", "purchase", FROM + 1, { orderId: "o-1", amountMinor: 1999 }, "a");
+  event(
+    "p2",
+    "purchase",
+    FROM + DAY,
+    { orderId: "o-2", amountMinor: 1001, kind: "renewal" },
+    "b",
+  );
+  event("p3", "purchase", FROM + 2, { orderId: "x-3", amountMinor: 600 });
+  event(
+    "p4",
+    "purchase",
+    FROM + 3,
+    { orderId: "o-4", amountMinor: 500, currency: "JPY" },
+    "d",
+  );
+  event("r1", "refund", FROM + 2 * DAY, { orderId: "o-1", amountMinor: 999 });
+  clearExchangeRates();
+  // 100 yen or half a euro to the dollar.
+  vi.stubGlobal("fetch", async (url: string) => {
+    const currency = /history\/(\w+)\.json$/.exec(url)![1]!;
+    const rate = { JPY: 100, EUR: 0.5 }[currency]!;
+    return Response.json({
+      schema: 1,
+      base: "USD",
+      currency,
+      rates: { "2026-08-10": rate, "2026-08-11": rate, "2026-08-12": rate },
     });
-    const missing = createEdgeSiteAnalyticsRuntime({
-      env,
-      siteId: "unknown-site",
-    });
-    const absent = await missing.execute("revenue-summary", {
-      context: siteQueryContext("unknown-site", "private-dashboard"),
-      time,
-    } as never);
-    expect(absent.ok).toBe(false);
-    // Other D1 failures propagate as query errors, not as empty revenue.
-    const broken = new DatabaseSync(":memory:");
-    databases.push(broken);
-    broken.exec(
-      "CREATE TABLE site_identities(site_pk INTEGER PRIMARY KEY, site_id TEXT); INSERT INTO site_identities VALUES (1, 'site-1')",
-    );
-    const failing = await createEdgeSiteAnalyticsRuntime({
-      env: { DB: createSqliteD1Database(broken) } as unknown as Env,
-      siteId: "site-1",
-    }).execute("revenue-summary", {
-      context: siteQueryContext("site-1", "private-dashboard"),
-      time,
-    } as never);
-    expect(failing.ok).toBe(false);
   });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  db.close();
+});
 
-  it("serves the API route with the declared response schema", async () => {
-    const env = environment();
-    const executor = createEdgeSiteAnalyticsRuntime({ env, siteId: "site-1" });
-    const ok = await handlePlannedSiteRevenueSummary(
-      apiRequest({ timeRange, currency: "USD" }),
-      principal,
-      "site-1",
+type Handler = typeof handlePlannedSiteRevenueSummary;
+const breakdownBy =
+  (dimension: RevenueDimension): Handler =>
+  (request, user, site, executor, execution, definitions) =>
+    handlePlannedSiteRevenueBreakdown(
+      request,
+      user,
+      site,
       executor,
+      execution,
+      definitions,
+      dimension,
     );
-    expect(ok.status).toBe(200);
-    const body = await ok.json();
-    expect(AnalyticsRevenueSummaryResponseSchema.safeParse(body).success).toBe(
-      true,
-    );
-    expect((body as { data: unknown }).data).toEqual({
-      currencies: [usd],
+const post = (
+  handler: Handler,
+  body: object = {},
+  user: ApiKeyPrincipal = principal,
+) =>
+  handler(
+    new Request("https://app.test/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ timeRange, ...body }),
+    }),
+    user,
+    "site-1",
+    createEdgeSiteAnalyticsRuntime({ env, siteId: "site-1" }),
+    { paginationSecrets: env, capturedAtMs: FROM + 10 * DAY },
+  );
+async function read<Body>(
+  schema: { parse: (value: unknown) => Body },
+  handler: Handler,
+  body?: object,
+): Promise<Body> {
+  const response = await post(handler, body);
+  const value = await response.json();
+  expect(response.status, JSON.stringify(value)).toBe(200);
+  return schema.parse(value);
+}
+const summary = (body?: object) =>
+  read(
+    AnalyticsRevenueSummaryResponseSchema,
+    handlePlannedSiteRevenueSummary,
+    body,
+  );
+const orders = (body?: object) =>
+  read(
+    AnalyticsRevenueOrdersSearchResponseSchema,
+    handlePlannedSiteRevenueOrdersSearch,
+    body,
+  );
+
+describe("revenue summary of API v1", () => {
+  it("reports each currency on its own, whatever the site reports in", async () => {
+    const { data, meta } = await summary();
+    expect(data).toEqual({
+      visitors: 4,
+      currencies: [
+        {
+          currency: "USD",
+          exponent: 2,
+          grossMinor: "3600",
+          refundsMinor: "999",
+          netMinor: "2601",
+          orders: 3,
+          refunds: 1,
+          averageOrderValueMinor: "1200",
+          refundRate: 0.2775,
+          buyers: 2,
+          conversionRate: 0.5,
+          orderLinks: { visit: 2, direct: 0, missing: 0, none: 1 },
+        },
+        expect.objectContaining({
+          currency: "JPY",
+          exponent: 0,
+          grossMinor: "500",
+          buyers: 1,
+          refundRate: 0,
+        }),
+      ],
       diagnostics: {
         unmatchedRefunds: 0,
         currencyMismatchedRefunds: 0,
         overRefundedOrders: 0,
+        conflictingReports: 0,
+        issues: [],
       },
     });
+    expect(meta.currencyConversion).toEqual({ convertedTo: null });
+  });
 
-    for (const [input, user, status] of [
-      [{ timeRange, filter: { type: "inline", root: null } }, principal, 400],
-      [{ timeRange, currency: "RMB" }, principal, 400],
-      [{ timeRange }, { ...principal, scopes: [] }, 403],
-      [{ timeRange }, { ...principal, siteIds: ["other"] }, 404],
-    ] as const) {
-      const response = await handlePlannedSiteRevenueSummary(
-        apiRequest(input),
-        user as ApiKeyPrincipal,
-        "site-1",
-        executor,
-      );
-      expect(response.status).toBe(status);
+  it("selects one currency, or converts all orders to one", async () => {
+    event("r2", "refund", FROM + DAY, { orderId: "gone", amountMinor: 5 });
+    const jpy = await summary({ currency: "JPY" });
+    expect(jpy.data.currencies.map(({ currency }) => currency)).toEqual([
+      "JPY",
+    ]);
+    expect(jpy.data.diagnostics?.unmatchedRefunds).toBe(0);
+    const usd = await summary({ currency: "USD" });
+    expect(usd.data.diagnostics?.unmatchedRefunds).toBe(1);
+
+    const converted = await summary({ convertTo: "JPY" });
+    // 19.99, 10.01 and 6.00 dollars, and 500 yen.
+    expect(converted.data.currencies).toEqual([
+      expect.objectContaining({
+        currency: "JPY",
+        grossMinor: "4100",
+        orders: 4,
+        buyers: 3,
+      }),
+    ]);
+    expect(converted.meta.currencyConversion).toEqual({
+      convertedTo: "JPY",
+      originalCurrencies: ["JPY", "USD"],
+      provisionalRates: false,
+    });
+  });
+
+  it("selects orders with a filter", async () => {
+    const { data, meta } = await summary({ filter: JP });
+    expect(data.visitors).toBe(2);
+    expect(data.diagnostics).toBeNull();
+    expect(
+      data.currencies.map(({ currency, grossMinor, refundsMinor }) => [
+        currency,
+        grossMinor,
+        refundsMinor,
+      ]),
+    ).toEqual([
+      ["JPY", "500", "0"],
+      ["USD", "1999", "999"],
+    ]);
+    expect(meta.filterScope).toBeDefined();
+    const events = await summary({
+      filter: {
+        type: "dsl",
+        expression: 'event.payload("/kind") eq "renewal"',
+      },
+    });
+    // Only visitors with such an event are left, who are no basis for a rate.
+    expect(events.data).toMatchObject({
+      visitors: null,
+      currencies: [{ orders: 1, conversionRate: null }],
+    });
+  });
+
+  it("never answers with other amounts than those asked for", async () => {
+    vi.stubGlobal("fetch", async () => new Response("", { status: 503 }));
+    for (const handler of [
+      handlePlannedSiteRevenueSummary,
+      breakdownBy("channel"),
+      handlePlannedSiteRevenueOrdersSearch,
+    ]) {
+      const response = await post(handler, { convertTo: "EUR" });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({
+        error: { code: "data_unavailable" },
+      });
+      expect((await post(handler)).status).toBe(200);
     }
   });
 
   it("reports an amount overflow as data unavailable, never a rounded sum", async () => {
-    const env = environment(9007199254740991);
-    const raw = databases[0]!;
-    const insert = raw.prepare(
-      `INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,
-        properties_json,node_count,payload_bytes) VALUES (1,?,-1,?,?,'server',?,4,40)`,
-    );
-    for (let i = 0; i < 1100; i += 1)
-      insert.run(
-        `big-${i}`,
-        FROM + 10 + i,
-        FROM + 10 + i,
-        JSON.stringify({
+    // Each amount is a safe integer; the sum of the first ones is not.
+    const add = (from: number, to: number) => {
+      for (let i = from; i < to; i += 1)
+        event(`big-${i}`, "purchase", FROM + 10, {
           orderId: `big-${i}`,
-          amountMinor: 9007199254740991,
-          currency: "USD",
-        }),
-      );
-    const response = await handlePlannedSiteRevenueSummary(
-      apiRequest({ timeRange }),
-      principal,
-      "site-1",
-      createEdgeSiteAnalyticsRuntime({ env, siteId: "site-1" }),
+          amountMinor: Number.MAX_SAFE_INTEGER,
+        });
+    };
+    add(0, 2);
+    expect((await summary()).data.currencies[0]!.grossMinor).toBe(
+      String(2n * BigInt(Number.MAX_SAFE_INTEGER) + 3600n),
     );
+    add(2, 1100);
+    const response = await post(handlePlannedSiteRevenueSummary);
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({
       error: { code: "data_unavailable" },
     });
+  });
+
+  it("rejects invalid requests and foreign sites", async () => {
+    for (const [body, user, status] of [
+      [{ currency: "USD", convertTo: "EUR" }, {}, 400],
+      [{ currency: "RMB" }, {}, 400],
+      [{ convertTo: "usd" }, {}, 400],
+      [{ filter: { type: "saved", id: "f" } }, {}, 403],
+      [{}, { scopes: [] }, 403],
+      [{}, { siteIds: ["other"] }, 404],
+    ] as const)
+      expect(
+        (
+          await post(handlePlannedSiteRevenueSummary, body, {
+            ...principal,
+            ...user,
+          } as ApiKeyPrincipal)
+        ).status,
+        JSON.stringify([body, user]),
+      ).toBe(status);
+  });
+});
+
+describe("the other revenue endpoints of API v1", () => {
+  it("lists every bucket of a trend", async () => {
+    const { data } = await read(
+      AnalyticsRevenueTimeseriesResponseSchema,
+      handlePlannedSiteRevenueTimeseries as Handler,
+      { interval: "day", currency: "USD" },
+    );
+    expect(data).toEqual({
+      interval: "day",
+      currencies: [
+        {
+          currency: "USD",
+          exponent: 2,
+          grossMinor: "3600",
+          refundsMinor: "999",
+          netMinor: "2601",
+          orders: 3,
+          points: [
+            ["2599", "0", "2599", 2],
+            ["1001", "0", "1001", 1],
+            ["0", "999", "-999", 0],
+          ].map(([grossMinor, refundsMinor, netMinor, count], day) => ({
+            timestamp: iso(FROM + day * DAY),
+            grossMinor,
+            refundsMinor,
+            netMinor,
+            orders: count,
+          })),
+        },
+      ],
+    });
+  });
+
+  it("breaks down each currency", async () => {
+    const byCountry = (body?: object) =>
+      read(
+        AnalyticsRevenueBreakdownResponseSchema,
+        breakdownBy("country"),
+        body,
+      );
+    const { data } = await byCountry();
+    const none = { refundsMinor: "0" };
+    expect(data).toEqual({
+      dimension: "country",
+      currencies: [
+        {
+          currency: "USD",
+          exponent: 2,
+          items: [
+            {
+              value: "JP",
+              grossMinor: "1999",
+              refundsMinor: "999",
+              netMinor: "1000",
+              orders: 1,
+              visitors: 2,
+            },
+            {
+              value: "US",
+              grossMinor: "1001",
+              netMinor: "1001",
+              ...none,
+              orders: 1,
+              visitors: 2,
+            },
+          ],
+          other: null,
+          unknown: { grossMinor: "600", netMinor: "600", ...none, orders: 1 },
+        },
+        expect.objectContaining({
+          currency: "JPY",
+          items: [expect.objectContaining({ value: "JP", grossMinor: "500" })],
+          unknown: null,
+        }),
+      ],
+    });
+    const { data: converted, meta } = await byCountry({
+      convertTo: "JPY",
+      limit: 1,
+    });
+    expect(converted.currencies).toMatchObject([
+      {
+        currency: "JPY",
+        items: [{ value: "JP", grossMinor: "2499", orders: 2 }],
+        other: { values: 1, grossMinor: "1001" },
+      },
+    ]);
+    expect(meta.currencyConversion.convertedTo).toBe("JPY");
+    const kinds = await read(
+      AnalyticsRevenueBreakdownResponseSchema,
+      breakdownBy("kind"),
+      { currency: "USD" },
+    );
+    expect(
+      kinds.data.currencies[0]!.items.map(({ value, visitors }) => [
+        value,
+        visitors,
+      ]),
+    ).toEqual([
+      ["", null],
+      ["renewal", null],
+    ]);
+  });
+
+  it("pages through the orders of every currency", async () => {
+    const ids = async (body: object) =>
+      (await orders(body)).data.items.map(({ orderId }) => orderId);
+    const page = { limit: 3 };
+    const first = await orders({ page });
+    expect(first.data.items.map(({ orderId }) => orderId)).toEqual([
+      "o-2",
+      "o-4",
+      "x-3",
+    ]);
+    expect(first.data.items[1]).toMatchObject({
+      occurredAt: iso(FROM + 3),
+      currency: "JPY",
+      link: "visit",
+      converted: null,
+      referrer: "github.com",
+      country: "JP",
+    });
+    const cursor = first.data.pagination.nextCursor!;
+    expect(await ids({ page: { ...page, cursor } })).toEqual(["o-1"]);
+    // A cursor belongs to its query.
+    const other = await post(handlePlannedSiteRevenueOrdersSearch, {
+      page: { ...page, cursor },
+      currency: "USD",
+    });
+    expect(await other.json()).toMatchObject({
+      error: { code: "invalid_cursor" },
+    });
+
+    expect(await ids({ currency: "JPY" })).toEqual(["o-4"]);
+    expect(await ids({ refundStatus: "partial" })).toEqual(["o-1"]);
+    expect(await ids({ search: "X-" })).toEqual(["x-3"]);
+    expect(await ids({ filter: JP })).toEqual(["o-4", "o-1"]);
+    const { data, meta } = await orders({ convertTo: "EUR", search: "o-1" });
+    expect(data.items[0]).toMatchObject({
+      currency: "USD",
+      amountMinor: "1999",
+      converted: { amountMinor: "1000", refundedMinor: "500" },
+    });
+    expect(meta.currencyConversion.originalCurrencies).toEqual(["JPY", "USD"]);
   });
 });

@@ -15,6 +15,7 @@ describe("typed site deletion statements", () => {
       "admin.sites.delete.event_dirty_hours",
       "admin.sites.delete.event_hourly_aggregation_state",
       "admin.sites.delete.event_payload_indexes",
+      "admin.sites.delete.revenue_conflicts",
       "admin.sites.delete.events",
       "admin.sites.delete.event_names",
       "admin.sites.delete_visits",
@@ -24,9 +25,9 @@ describe("typed site deletion statements", () => {
     ]);
     expect(mutations.map(({ bindings }) => bindings)).toEqual([
       ["site:site-a"],
-      ...Array.from({ length: 13 }, () => ["site-a"]),
+      ...Array.from({ length: 14 }, () => ["site-a"]),
     ]);
-    expect(mutations[8]?.sql).toContain(" IN (SELECT ");
+    expect(mutations[9]?.sql).toContain(" IN (SELECT ");
     expect(mutations.every(({ kind }) => kind === "mutation")).toBe(true);
   });
 });

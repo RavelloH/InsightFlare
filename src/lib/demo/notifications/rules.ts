@@ -21,6 +21,10 @@ import type {
   NotificationMessageType,
   NotificationSeverity,
 } from "@/lib/notifications/message-types";
+import {
+  metricWindowKey,
+  readMetricRuleCondition,
+} from "@/lib/notifications/metric-condition";
 export function nowSeconds(): number {
   return Math.floor(Date.now() / 1000);
 }
@@ -222,16 +226,18 @@ function demoRuleEvaluation(
   }
 
   if (rule.type === "threshold") {
-    const target = Number(condition.value || 120);
-    const currentValue =
-      condition.operator === "<" || condition.operator === "<=" ? 84 : 1428;
-    const severity = condition.operator === "<" ? "critical" : "warning";
+    const read = readMetricRuleCondition("threshold", condition);
+    const first = read.ok ? read.condition.conditions[0] : undefined;
+    const target = first?.value ?? 120;
+    const operator = first?.operator ?? "<";
+    const currentValue = operator === "<" || operator === "<=" ? 84 : 1428;
+    const severity = operator === "<" ? "critical" : "warning";
     const data = {
       ruleId: rule.id,
       siteDomain,
-      metric: condition.metric || "sessions",
-      window: condition.window || "last_1h",
-      operator: condition.operator || "<",
+      metric: first?.metric ?? "sessions",
+      window: first ? metricWindowKey(first.window) : "last_1h",
+      operator,
       value: currentValue,
       target,
     };

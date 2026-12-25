@@ -1,8 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { geoAnalyticsQueryOptions } from "@/components/dashboard/site-pages/geo/geo-client-page";
 import { GeoClientPage } from "@/components/dashboard/site-pages/geo/geo-client-page";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
+import { geoAnalyticsQueryOptions } from "@/lib/dashboard/client/data/geo";
 import { analyticsNavigationInput } from "@/lib/dashboard/query-preferences";
 import { loadSiteAnalyticsStream } from "@/lib/dashboard/route-data";
 import { dashboardPageTitle } from "@/lib/page-title";

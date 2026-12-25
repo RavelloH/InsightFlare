@@ -25,6 +25,8 @@ import {
 
 export const HOUR_MS = 3_600_000;
 export const LEASE_MS = 2 * 60 * 1000;
+export const INITIAL_BACKOFF_MS = HOUR_MS;
+export const MAX_BACKOFF_MS = 24 * HOUR_MS;
 
 // A small final catalog page can publish in the same guarded transaction.
 // Keep this below the usual catalog budget and exclude count-overflow scans.
@@ -57,6 +59,11 @@ interface StateRow {
   backoff_until: number | null;
 }
 
+export interface MalformedPayloadReport {
+  hour: number;
+  count: number;
+}
+
 export interface StepContext {
   db: DatabaseRuntime;
   sitePk: number;
@@ -64,6 +71,7 @@ export interface StepContext {
   /** Claim tokens owned by this run, by site. */
   tokens: Map<number, string>;
   newToken?: () => string;
+  onMalformedPayloads?: (report: MalformedPayloadReport) => void;
 }
 
 class StaleClaimError extends Error {
@@ -334,6 +342,7 @@ async function compute(
     chosen.length === 1 &&
     (chosen[0]!.node_count > AGGREGATION_LIMITS.sliceNodes ||
       chosen[0]!.payload_bytes > AGGREGATION_LIMITS.sliceBytes);
+  let malformedPayloads = 0;
   if (chosen.length) {
     // Force the bounded rowid lookup: otherwise ORDER BY can make SQLite
     // choose the site/time index and scan every fact of this site.
@@ -349,14 +358,20 @@ async function compute(
       tag: "events.aggregation.slice_facts",
     });
     for (const fact of facts.results ?? []) {
-      if (fact.properties_json === null)
+      if (fact.properties_json === null) {
         addCountOnly(checkpoint, fact.event_name_id);
-      else
-        addEvent(
-          checkpoint,
-          fact.event_name_id,
-          JSON.parse(fact.properties_json),
-        );
+        continue;
+      }
+      let properties: unknown;
+      try {
+        properties = JSON.parse(fact.properties_json);
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        malformedPayloads += 1;
+        addCountOnly(checkpoint, fact.event_name_id);
+        continue;
+      }
+      addEvent(checkpoint, fact.event_name_id, properties);
     }
   }
   const last = chosen[chosen.length - 1];
@@ -373,6 +388,9 @@ async function compute(
           : after,
     }),
   ]);
+  if (malformedPayloads > 0) {
+    ctx.onMalformedPayloads?.({ hour, count: malformedPayloads });
+  }
   return "computed";
 }
 
@@ -661,22 +679,39 @@ export async function runAggregationStep(
   }
 }
 
-/** Record a failure with bounded exponential backoff; the claim is kept. */
+/** Record a failure with bounded cross-tick exponential backoff; the claim is kept. */
 export async function recordAggregationFailure(
   database: DatabaseRuntime,
   sitePk: number,
   now: number,
   error: unknown,
-  attempt: number,
 ): Promise<void> {
-  const delay = Math.min(60 * 60 * 1000, 60_000 * 2 ** Math.max(0, attempt));
+  const message = String(error instanceof Error ? error.message : error).slice(
+    0,
+    400,
+  );
   await database.run({
-    sql: `UPDATE event_hourly_aggregation_state SET last_error = ?, backoff_until = ?
-      WHERE site_pk = ?`,
+    sql: `INSERT INTO event_hourly_aggregation_state(site_pk, last_run_at, last_error, backoff_until)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(site_pk) DO UPDATE SET
+        backoff_until = excluded.last_run_at + CASE
+          WHEN event_hourly_aggregation_state.last_error IS NOT NULL
+            AND event_hourly_aggregation_state.backoff_until IS NOT NULL
+            AND event_hourly_aggregation_state.last_run_at IS NOT NULL
+            AND event_hourly_aggregation_state.backoff_until > event_hourly_aggregation_state.last_run_at
+          THEN min(?, max(?, (event_hourly_aggregation_state.backoff_until - event_hourly_aggregation_state.last_run_at) * 2))
+          ELSE ?
+        END,
+        last_run_at = excluded.last_run_at,
+        last_error = excluded.last_error`,
     bindings: [
-      String(error instanceof Error ? error.message : error).slice(0, 400),
-      now + delay,
       sitePk,
+      now,
+      message,
+      now + INITIAL_BACKOFF_MS,
+      MAX_BACKOFF_MS,
+      INITIAL_BACKOFF_MS,
+      INITIAL_BACKOFF_MS,
     ],
     tag: "events.aggregation.failure",
   });

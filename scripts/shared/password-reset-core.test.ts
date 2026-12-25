@@ -1,17 +1,27 @@
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import { verifyPassword } from "@/lib/edge/admin/auth";
+import { sessionCredentialVersion } from "@/lib/edge/auth/session-auth";
 
 import {
   hashResetPassword,
   lookupUserSql,
   parseD1Rows,
   parseResetPasswordOptions,
+  PASSWORD_RESET_HELP,
+  PASSWORD_RESET_POST_RESET_NOTICE,
+  PASSWORD_RESET_PRE_CONFIRMATION_NOTICE,
   resetUserSql,
   verifyUserSql,
 } from "./password-reset-core";
 
 const CF_DATABASE_ID = "12345678-1234-1234-1234-1234567890ab";
+const ROOT_DIR = fileURLToPath(new URL("../../", import.meta.url));
 
 describe("password reset CLI options", () => {
   it("defaults to Wrangler and its configured D1 binding", () => {
@@ -225,5 +235,81 @@ describe("password hashing", () => {
     await expect(verifyPassword("wrong-password", first)).resolves.toBe(false);
     expect(() => hashResetPassword("short")).toThrow("8-1024");
     expect(() => hashResetPassword("x".repeat(1025))).toThrow("8-1024");
+  });
+
+  it("changes sessionCredentialVersion for the target user without affecting other users", async () => {
+    const previousHash = hashResetPassword("Previous-Password-2026");
+    const nextHash = hashResetPassword("Replacement-Password-2026");
+    const otherUserHash = hashResetPassword("Other-User-Password-2026");
+
+    const before = await sessionCredentialVersion("user-admin", previousHash);
+    const after = await sessionCredentialVersion("user-admin", nextHash);
+    const otherBefore = await sessionCredentialVersion(
+      "user-other",
+      otherUserHash,
+    );
+    const otherAfter = await sessionCredentialVersion(
+      "user-other",
+      otherUserHash,
+    );
+
+    expect(after).not.toBe(before);
+    expect(otherAfter).toBe(otherBefore);
+  });
+});
+
+describe("password reset operator messages", () => {
+  it("documents immediate session revocation for the selected user and omits outdated claims", () => {
+    const messages = [
+      PASSWORD_RESET_HELP,
+      PASSWORD_RESET_PRE_CONFIRMATION_NOTICE,
+      PASSWORD_RESET_POST_RESET_NOTICE,
+    ];
+    for (const message of messages) {
+      expect(message).not.toMatch(/does NOT revoke/i);
+      expect(message).not.toMatch(/remain valid/i);
+    }
+
+    expect(PASSWORD_RESET_HELP).toMatch(
+      /immediately invalidates existing dashboard sessions for that user/i,
+    );
+    expect(PASSWORD_RESET_HELP).toMatch(
+      /other users' sessions are unaffected/i,
+    );
+
+    expect(PASSWORD_RESET_PRE_CONFIRMATION_NOTICE).toMatch(
+      /existing dashboard sessions for this user will be revoked immediately/i,
+    );
+    expect(PASSWORD_RESET_PRE_CONFIRMATION_NOTICE).toMatch(
+      /other users' sessions are unaffected/i,
+    );
+
+    expect(PASSWORD_RESET_POST_RESET_NOTICE).toMatch(
+      /prior session tokens for this user are now invalid/i,
+    );
+    expect(PASSWORD_RESET_POST_RESET_NOTICE).toMatch(/must sign in again/i);
+  });
+
+  it("prints the updated help notice from the live CLI entrypoint", () => {
+    const tsxEntrypoint = path.join(
+      ROOT_DIR,
+      "node_modules",
+      "tsx",
+      "dist",
+      "cli.mjs",
+    );
+    const resetScript = path.join(ROOT_DIR, "scripts", "reset-password.ts");
+    const stdout = execFileSync(
+      process.execPath,
+      [tsxEntrypoint, resetScript, "--help"],
+      {
+        cwd: ROOT_DIR,
+        encoding: "utf8",
+      },
+    );
+
+    expect(stdout.trim()).toBe(PASSWORD_RESET_HELP);
+    expect(stdout).not.toMatch(/does NOT revoke/i);
+    expect(stdout).not.toMatch(/remain valid/i);
   });
 });

@@ -1,10 +1,8 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 
-import {
-  ApiKeysClient,
-  apiKeysQueryOptions,
-} from "@/components/dashboard/admin/api-keys-client";
+import { ApiKeysClient } from "@/components/dashboard/admin/api-keys-client";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
+import { apiKeysQueryOptions } from "@/lib/dashboard/management-query-options";
 import { onboardingPreview } from "@/lib/dashboard/onboarding-preview";
 import { canManageTeam } from "@/lib/dashboard/permissions";
 import { loadApiKeysInitialData } from "@/lib/dashboard/route-data";

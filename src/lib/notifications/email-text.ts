@@ -1,9 +1,14 @@
 import type { Locale } from "@/lib/i18n/config";
 
 import type { NotificationContent } from "./content";
-import { notificationMetricLabel, notificationWindowLabel } from "./content";
+import {
+  notificationChangeLabel,
+  notificationMetricLabel,
+  notificationWindowLabel,
+} from "./content";
 import {
   formatNotificationDateTime,
+  formatNotificationMetricValue,
   formatNotificationNumber,
 } from "./email-format";
 import { NOTIFICATION_EMAIL_MESSAGES } from "./email-i18n";
@@ -106,10 +111,12 @@ function renderThresholdText(input: RenderNotificationEmailTextInput): string {
   return [
     input.content.title,
     "",
-    `${messages.common.metric}${colon}${separator}${notificationMetricLabel(input.locale, data.metric)}`,
+    input.content.summary,
+    "",
+    `${messages.common.metric}${colon}${separator}${notificationMetricLabel(input.locale, data.metric, data)}`,
     `${messages.common.window}${colon}${separator}${notificationWindowLabel(input.locale, data.window)}`,
-    `${messages.common.currentValue}${colon}${separator}${formatNotificationNumber(data.value, input.locale)}`,
-    `${messages.common.threshold}${colon}${separator}${operator} ${formatNotificationNumber(data.target, input.locale)}`,
+    `${messages.common.currentValue}${colon}${separator}${formatNotificationMetricValue(data.metric, data.value, input.locale)}`,
+    `${messages.common.threshold}${colon}${separator}${operator} ${formatNotificationMetricValue(data.metric, data.target, input.locale)}`,
   ].join("\n");
 }
 
@@ -134,7 +141,6 @@ function renderChangeText(input: RenderNotificationEmailTextInput): string {
   const data = input.message.data;
   const colon = usesFullwidthPunctuation(input.locale) ? "：" : ":";
   const separator = usesFullwidthPunctuation(input.locale) ? "" : " ";
-  const suffix = data.mode === "percent" ? "%" : "";
   const mode =
     data.mode === "percent"
       ? "percent"
@@ -146,11 +152,11 @@ function renderChangeText(input: RenderNotificationEmailTextInput): string {
     "",
     input.content.summary,
     "",
-    `${messages.common.metric}${colon}${separator}${notificationMetricLabel(input.locale, data.metric)}`,
+    `${messages.common.metric}${colon}${separator}${notificationMetricLabel(input.locale, data.metric, data)}`,
     `${messages.common.window}${colon}${separator}${notificationWindowLabel(input.locale, data.window)}`,
-    `${messages.common.previousValue}${colon}${separator}${formatNotificationNumber(data.previous, input.locale)}`,
-    `${messages.common.currentValue}${colon}${separator}${formatNotificationNumber(data.current, input.locale)}`,
-    `${messages.common.change}${colon}${separator}${formatNotificationNumber(data.change, input.locale)}${suffix}`,
+    `${messages.common.previousValue}${colon}${separator}${formatNotificationMetricValue(data.metric, data.previous, input.locale)}`,
+    `${messages.common.currentValue}${colon}${separator}${formatNotificationMetricValue(data.metric, data.current, input.locale)}`,
+    `${messages.common.change}${colon}${separator}${notificationChangeLabel(input.locale, data)}`,
     `${messages.common.mode}${colon}${separator}${mode}`,
   ].join("\n");
 }

@@ -1,7 +1,7 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 
 import { CustomDashboardPage } from "@/components/dashboard/custom-dashboards/dashboard-page";
-import { loadDashboardRoute } from "@/components/dashboard/custom-dashboards/route-loader";
+import { loadDashboardRoute } from "@/lib/custom-dashboards/route-loader";
 import { dashboardPageTitle } from "@/lib/page-title";
 
 export const Route = createFileRoute("/$locale/app/dashboards/$dashboardId")({

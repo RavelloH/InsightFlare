@@ -164,8 +164,18 @@ describe("M3 D1 pre-flight classification", () => {
       );
       expect(result.duplicates).toEqual([1, 2]);
       expect(result.conflicts).toEqual([
-        { seq: 3, eventId: "changed", error: "conflicting_event_id" },
-        { seq: 5, eventId: "live", error: "conflicting_event_id" },
+        {
+          seq: 3,
+          eventId: "changed",
+          error: "conflicting_event_id",
+          recordedEventId: null,
+        },
+        {
+          seq: 5,
+          eventId: "live",
+          error: "conflicting_event_id",
+          recordedEventId: null,
+        },
       ]);
       expect(await preflightEvents(db, 1, [])).toEqual({
         duplicates: [],
@@ -202,15 +212,48 @@ describe("M3 D1 pre-flight classification", () => {
       );
       expect(result.duplicates).toEqual([1, 4, 6]);
       expect(result.conflicts).toEqual([
-        { seq: 2, eventId: "p3", error: "conflicting_business_event" },
-        { seq: 5, eventId: "p6", error: "conflicting_business_event" },
-        { seq: 7, eventId: "r3", error: "conflicting_business_event" },
+        {
+          seq: 2,
+          eventId: "p3",
+          error: "conflicting_business_event",
+          recordedEventId: "p1",
+        },
+        {
+          seq: 5,
+          eventId: "p6",
+          error: "conflicting_business_event",
+          recordedEventId: "p4",
+        },
+        {
+          seq: 7,
+          eventId: "r3",
+          error: "conflicting_business_event",
+          recordedEventId: "r1",
+        },
       ]);
       // An existing eventId is decided by transport identity alone.
       expect(
         (await preflightEvents(db, 1, planned(purchase("p1", "o1"))))
           .duplicates,
       ).toEqual([1]);
+      // Unless it says the same thing: a redelivery may carry a later time.
+      const replayed = await preflightEvents(
+        db,
+        1,
+        planned(
+          { ...purchase("p1", "o1"), occurredAt: 9 },
+          { ...purchase("p1", "o1", 5), occurredAt: 9 },
+        ),
+      );
+      expect(replayed.duplicates).toEqual([1]);
+      expect(replayed.conflicts).toEqual([
+        {
+          seq: 2,
+          eventId: "p1",
+          error: "conflicting_event_id",
+          recordedEventId: "p1",
+        },
+      ]);
     } finally {
       d1.close();
     }
@@ -311,72 +354,86 @@ function storageFixture() {
 }
 
 describe("M3 flush pre-flight loop", () => {
-  it("skips proven duplicates without dirty hours and quarantines conflicts without stalling", async () => {
-    const { storage, engine } = storageFixture();
-    const { d1, db } = database();
-    try {
-      d1.db.exec(
-        "INSERT INTO event_hourly_aggregation_state(site_pk,aggregated_until_hour) VALUES (1,100)",
-      );
-      insertFact(d1, purchase("seen", "o1"));
-      engine.append({
-        k: "pv",
-        t: 1_050,
-        r: pageview("visit"),
-        w: 30 * 60_000,
-      });
-      engine.append({ k: "ev", t: 2_000, r: serverPurchase("retry", "o1") });
-      const conflict = engine.append({
-        k: "ev",
-        t: 2_000,
-        r: serverPurchase("other", "o1", 7),
-      }).line;
-      engine.append({
-        k: "ev",
-        t: 2_000,
-        r: v4("linked", { visitId: "visit", sessionId: null }),
-      });
-      engine.append({ k: "ev", t: 2_000, r: serverPurchase("new", "o2") });
-      const confirmEpoch = vi.fn(async () => {});
-      const result = await new D1FlushCoordinator().flush({
-        db,
-        storage,
-        engine,
-        sitePk: 1,
-        now: () => 3_000,
-        confirmEpoch,
-      });
-      expect(result.pending).toBe(false);
-      expect(engine.state.cursor).toBeGreaterThan(conflict.s + 2);
-      expect(engine.state.quarantined.get(conflict.s)).toBe(
-        "conflicting_business_event",
-      );
-      expect(
-        d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
-      ).toEqual([
-        { event_id: "linked" },
-        { event_id: "new" },
-        { event_id: "seen" },
-      ]);
-      // Only the hour of genuinely new facts is invalidated (hour 0).
-      expect(
-        d1.db.prepare("SELECT hour_bucket FROM event_dirty_hours").all(),
-      ).toEqual([{ hour_bucket: 0 }]);
-      expect(d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
-        { visit_id: "visit" },
-      ]);
-      const row = storage.db
-        .prepare("SELECT err FROM quarantine WHERE s=?")
-        .get(conflict.s);
-      expect(row).toEqual({ err: "conflicting_business_event" });
-      // The conflicting fact survives a restart as quarantined.
-      const recovered = new LogDoStorageEngine(storage.restart(), () => {});
-      expect(recovered.state.quarantined.has(conflict.s)).toBe(true);
-    } finally {
-      storage.close();
-      d1.close();
-    }
-  });
+  it.each([true, false])(
+    "skips proven duplicates without dirty hours and quarantines conflicts without stalling (conflict noted: %s)",
+    async (noted) => {
+      const { storage, engine } = storageFixture();
+      const { d1, db } = database();
+      try {
+        d1.db.exec(
+          "INSERT INTO event_hourly_aggregation_state(site_pk,aggregated_until_hour) VALUES (1,100)",
+        );
+        insertFact(d1, purchase("seen", "o1"));
+        if (!noted) d1.db.exec("DROP TABLE revenue_conflicts");
+        engine.append({
+          k: "pv",
+          t: 1_050,
+          r: pageview("visit"),
+          w: 30 * 60_000,
+        });
+        engine.append({ k: "ev", t: 2_000, r: serverPurchase("retry", "o1") });
+        const conflict = engine.append({
+          k: "ev",
+          t: 2_000,
+          r: serverPurchase("other", "o1", 7),
+        }).line;
+        engine.append({
+          k: "ev",
+          t: 2_000,
+          r: v4("linked", { visitId: "visit", sessionId: null }),
+        });
+        engine.append({ k: "ev", t: 2_000, r: serverPurchase("new", "o2") });
+        const confirmEpoch = vi.fn(async () => {});
+        const result = await new D1FlushCoordinator().flush({
+          db,
+          storage,
+          engine,
+          sitePk: 1,
+          now: () => 3_000,
+          confirmEpoch,
+        });
+        expect(result.pending).toBe(false);
+        expect(engine.state.cursor).toBeGreaterThan(conflict.s + 2);
+        expect(engine.state.quarantined.get(conflict.s)).toBe(
+          "conflicting_business_event",
+        );
+        expect(
+          d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
+        ).toEqual([
+          { event_id: "linked" },
+          { event_id: "new" },
+          { event_id: "seen" },
+        ]);
+        // Only the hour of genuinely new facts is invalidated (hour 0).
+        expect(
+          d1.db.prepare("SELECT hour_bucket FROM event_dirty_hours").all(),
+        ).toEqual([{ hour_bucket: 0 }]);
+        expect(d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
+          { visit_id: "visit" },
+        ]);
+        const row = storage.db
+          .prepare("SELECT err FROM quarantine WHERE s=?")
+          .get(conflict.s);
+        expect(row).toEqual({ err: "conflicting_business_event" });
+        if (noted)
+          expect(
+            d1.db
+              .prepare(
+                "SELECT recorded_event_id, order_id, amount_minor FROM revenue_conflicts",
+              )
+              .all(),
+          ).toEqual([
+            { recorded_event_id: "seen", order_id: "o1", amount_minor: 7 },
+          ]);
+        // The conflicting fact survives a restart as quarantined.
+        const recovered = new LogDoStorageEngine(storage.restart(), () => {});
+        expect(recovered.state.quarantined.has(conflict.s)).toBe(true);
+      } finally {
+        storage.close();
+        d1.close();
+      }
+    },
+  );
 
   it("does not extend a preflighted prefix when duplicate removal frees batch capacity", async () => {
     const { storage, engine } = storageFixture();
@@ -562,6 +619,7 @@ function engineFixture() {
     storage,
     d1,
     db,
+    host,
     writeDataPoint,
     engine: new LogDoEngine(host),
     close() {
@@ -689,6 +747,58 @@ describe("LogDO authorized server events", () => {
           amount: null,
         },
       ]);
+    } finally {
+      f.close();
+    }
+  });
+});
+
+describe("LogDO replayed revenue events", () => {
+  const payment = (amountMinor: number, occurredAt = now - 1_000) =>
+    envelope({
+      eventId: "pay-1",
+      name: "@purchase",
+      systemId: -1,
+      properties: JSON.stringify({
+        orderId: "o1",
+        amountMinor,
+        currency: "USD",
+      }),
+      nodeCount: 4,
+      occurredAt,
+    });
+
+  it("notes a replay that changes the amount, but not one that only moves in time", async () => {
+    const f = engineFixture();
+    try {
+      const send = async (event: EventEnvelopeV1) =>
+        (
+          await f.engine.ingestEvents(
+            events({ siteId: "site", events: [event] }),
+          )
+        ).status;
+      const noted = () =>
+        f.d1.db
+          .prepare(
+            "SELECT order_id, amount_minor, recorded_event_id FROM revenue_conflicts",
+          )
+          .all();
+
+      await send(payment(100));
+      await send(payment(100));
+      await send(payment(100, now - 500));
+      expect(noted()).toEqual([]);
+
+      expect(await send(payment(120))).toBe(202);
+      await send(payment(120));
+      expect(noted()).toEqual([
+        { order_id: "o1", amount_minor: 120, recorded_event_id: "pay-1" },
+      ]);
+
+      // The note is best effort: the replay is still accepted without it.
+      vi.mocked(f.host.resolveDatabase).mockRejectedValueOnce(new Error("d1"));
+      expect(await send(payment(130))).toBe(202);
+      expect(noted()).toHaveLength(1);
     } finally {
       f.close();
     }

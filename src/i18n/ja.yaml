@@ -1,4 +1,5 @@
 appName: InsightFlare
+appDescription: InsightFlare アナリティクスダッシュボード
 uiPrimitives:
   sidebarTitle: サイドバー
   sidebarMobileDescription: モバイル用サイドバーを表示します。
@@ -215,8 +216,8 @@ dashboardHeader:
   rangeGroupAdvanced: 詳細
   intervalDisabledMinute: 分単位の間隔は 1 時間以内でのみ利用できます。
   intervalDisabledHour: 時間単位の間隔は 7 日以内でのみ利用できます。
-  intervalDisabledDay: 日単位の間隔は過去 90 日以内でのみ利用できます。
-  intervalDisabledWeek: 週単位の間隔は過去 12 か月以内でのみ利用できます。
+  intervalDisabledDay: 日単位の間隔は 90 日以内の期間でのみ利用できます。
+  intervalDisabledWeek: 週単位の間隔は 12 か月以内の期間でのみ利用できます。
   filterTitle: フィルター
   filterSubtitle: フィルターを新規作成・保存するか、個人またはチームで保存したフィルターを使用します。
   filterDisabledRealtime: リアルタイムページではフィルタリングを利用できません。
@@ -1575,6 +1576,8 @@ funnels:
   visitors: 訪問者
   conversion: コンバージョン
   pathsAfterStep: "この後の経路"
+  pathsOfDropOff: "離脱後の経路"
+  pathsOfDropOffHint: "同じセッションでこのステップを通過し、その後次のステップに到達しなかったセッションを表示します。前のステップは確認しないため、ファネルの離脱数と異なる場合があります。"
   stepConversion: ステップコンバージョン率
   dropOff: 離脱
   updated: 更新
@@ -1708,7 +1711,11 @@ sessionPaths:
   stepCount: "{count} ステップ"
   ids: "URL 内の ID"
   mergeIds: "URL 内の ID をまとめる"
-  keepIds: "元の URL を保持"
+  keepIds: "URL 内の ID をまとめない"
+  directories: "ディレクトリ"
+  keepDirectories: "ディレクトリをまとめない"
+  mergeDirectories: "{count} 階層目のディレクトリでまとめる"
+  directoriesNotice: "* の付いたステップは、そのディレクトリ内のすべてのページを含みます。連続して閲覧した場合は 1 回と数えます。"
   searchAnchor: "ページとイベントを検索"
   sessionShare: "全セッションに占める割合"
   sessionShareDetail: "全 {total} セッション"
@@ -1731,8 +1738,13 @@ sessionPaths:
   sessionsStart: "始点を通ったセッション"
   sessionsEnd: "終点に到達したセッション"
   sessionsBoth: "始点の後に終点へ到達したセッション"
+  sessionsStartMissed: "始点を通り、終点に到達しなかったセッション"
   reached: "到達率"
   reachedDetail: "始点を通った {total} セッションのうち"
+  outcome: "終点への到達"
+  missedEnd: "終点に到達しなかったセッション"
+  missedRate: "未到達率"
+  missedNotice: "終点に到達しなかったセッションのみを、最後のステップまで表示します。"
   direct: "直接到達"
   directDetail: "{count} セッションは途中にステップがありません"
   singleDetail: "{count} セッションにはほかのステップがありません"
@@ -1831,6 +1843,23 @@ revenue:
   refundFull: "返金済み"
   visitNotFound: "訪問が見つかりません"
   noIdentity: "識別情報なし"
+  linkStatus: "紐付け状態"
+  allLinkStates: "すべての紐付け状態"
+  linkVisit: "訪問に紐付け済み"
+  linkDirect: "識別子のみ"
+  issuesTitle: "確認が必要な記録"
+  refundIssue: "問題"
+  issueUnmatched: "対応する購入がない"
+  issueCurrencyMismatch: "通貨が購入と異なる"
+  issueOverRefunded: "返金が購入額を超過"
+  issueConflictingReport: "異なる内容で再送（未計上）"
+  conflictingReports: "記録済みの内容と異なるため拒否された送信"
+  cancel: "キャンセル"
+  dismissIssue: "無視"
+  dismissTitle: "この送信を無視しますか？"
+  dismissDescription: "記録済みの内容は変わりません。同じ内容の送信は一覧に表示されなくなります。この操作は元に戻せません。"
+  dismissFailed: "無視できませんでした"
+  issuesLimited: "最新の {count} 件のみ表示しています。"
   orderDetails: "注文の詳細"
   paid: "支払額"
   purchase: "購入"
@@ -3203,10 +3232,20 @@ notificationEmail:
       views: 表示回数
       visitors: 訪問者数
       sessions: セッション数
+      bounceRate: 直帰率
+      avgDuration: 平均滞在時間
+      events: イベント数
     windows:
       last_1h: 過去 1 時間
       last_24h: 過去 24 時間
       yesterday: 昨日
+      last_hours: "過去 {hours} 時間"
+      last_days: "過去 {days} 日間"
+      previous_week: 先週
+      previous_month: 先月
+    namedEvent: "「{event}」イベント数"
+    filtered: "{metric}（フィルター適用）"
+    percentagePoints: "{value} ポイント"
   health:
     subject: "{site} は {hours} 時間データを受信していません"
     title: "{site} は {hours} 時間データを受信していません"
@@ -3215,6 +3254,7 @@ notificationEmail:
     subject: "{site} のトラフィック変化を検出しました"
     title: "{site} のトラフィック変化を検出しました"
     summary: "{window}の{metric}が {change} 変化しました。"
+    summaryLastWeek: "{window}の{metric}は先週の同じ時間帯と比べて {change} 変化しました。"
 runtimeConfigError:
   title: ランタイム設定が必要です
   eyebrow: デプロイを一時停止中
@@ -3466,6 +3506,45 @@ teamManagement:
     summaryWhenSingleCondition: "この条件が一致したら、{type} 通知を送信します："
     summaryConditionThreshold: "{window} {metric} {operator} {value}"
     summaryConditionChange: "{window} {metric} {mode} 変化 {operator} {value}"
+    conditionNamedEvent: "「{event}」イベント数"
+    conditionFiltered: "{metric}（フィルター適用）"
+    conditionLastWeek: "{condition}（先週の同じ時間帯と比較）"
+    conditionSeconds: "{value} 秒"
+    conditionPercentagePoints: "{value} ポイント"
+    conditionInvalid: 実行できません
+    conditionInvalidHint: 保存された条件は無効になりました。ルールを編集して修正してください。
+    valueWithUnit: "{label}（{unit}）"
+    eventLabel: "イベント"
+    allEvents: "すべてのイベント"
+    customWindow: "カスタム"
+    windowHoursLabel: "時間数"
+    compareLabel: "比較対象"
+    comparePrevious: "前の期間"
+    compareLastWeek: "先週の同じ時間帯"
+    minSampleLabel: "最小データ数"
+    minSampleCountHint: "両方の期間がこの値を下回る間は通知しません。"
+    minSampleVisitsHint: "訪問数がこの値を下回る間は通知しません。"
+    filterLabel: "フィルター"
+    filterCount: "{count} 件の条件"
+    filterNone: "フィルターなし"
+    repeatLabel: "通知の繰り返し"
+    cooldownAfterRecovery: "回復後も、前回の通知からこの時間が経過するまで次の通知を送信しません。"
+    valueUnits:
+      percent: "%"
+      percentagePoints: "ポイント"
+      seconds: "秒"
+    repeatModes:
+      after_recovery: "1 回通知し、回復後に再び通知"
+      cooldown: "クールダウン後に再び通知"
+    conditionErrors:
+      invalid_event: "イベントを選択し直してください。"
+      invalid_filter: "無効なフィルターがあります。開いて条件を確認してください。"
+      filter_full_history: "訪問者の全履歴が必要なフィルターがあります。ルールでは、期間内に起きたことだけで絞り込めます。"
+      invalid_window: "期間は 1～744 時間の整数で指定してください。"
+      invalid_value: "すべての条件に数値を入力してください。"
+      invalid_min_sample: "最小データ数は 0 以上の整数で指定してください。"
+      invalid_repeat: "クールダウンは最長 366 日です。"
+      filter_interval_too_short: "フィルター付きのルールは 1 時間に 1 回までです。より長い間隔を選択してください。"
     summaryReportSchedule: "{period}：{schedule}"
     summaryMilestoneCondition: "{metric} が {step} ごとに到達"
     summaryHealthCondition: "{hours} 時間データなし"
@@ -3564,10 +3643,17 @@ teamManagement:
       views: 表示回数
       visitors: 訪問者
       sessions: セッション
+      bounceRate: 直帰率
+      avgDuration: 平均滞在時間
+      events: イベント数
     windows:
       last_1h: 直近 1 時間
       last_24h: 直近 24 時間
       yesterday: 昨日
+      last_hours: "直近 {hours} 時間"
+      last_days: "直近 {days} 日間"
+      previous_week: 先週
+      previous_month: 先月
     emailPreviewPage:
       title: 通知メールプレビュー
       subtitle: メッセージ作成や Resend 送信を行わずに通知メールをレンダリングします。
@@ -3818,6 +3904,23 @@ managementPages:
     defaultExecutionTime: 既定
     taskStateSaved: タスク状態を更新しました。
     taskStateSaveFailed: タスク状態を更新できません。
+    actions: "操作"
+    runNow: "今すぐ実行"
+    stopRun: "この実行を停止"
+    runStarted: "タスクを開始しました。"
+    stopRequested: "現在のバッチの処理後に停止します。"
+    actionFailed: "操作に失敗しました。"
+    disable: "無効にする"
+    disableTitle: "このタスクを無効にしますか？"
+    disableWarnings:
+      visit_hourly_rollup: "新しい時間帯が集計されなくなり、ダッシュボードが読み取る生データが増えて、訪問数の増加とともに遅くなります。"
+      event_hourly_rollup: "新しい時間帯が集計されなくなり、イベントレポートが読み取る生データが増え、新しいイベントフィールドも登録されません。"
+      database_maintenance: "期限切れのログ、通知、AI 使用量が削除されなくなり、データベースが大きくなり続けます。"
+      notification_tick: "通知ルールが確認されなくなり、レポートやアラートは送信されません。"
+    triggers:
+      cron: "定期"
+      manual: "手動"
+      retry: "再試行"
     lastStatus: 最終ステータス
     runs30d: 30日実行
     successRate30d: 30日成功率
@@ -4117,12 +4220,12 @@ aiCharts:
   time: "時刻"
   previousPeriod: "比較期間"
   unnamed: "（名前なし）"
-  notice: "グラフのデータをもとに AI が作成しました。見落としがある場合があります。"
+  notice: "グラフのデータをもとに AI が作成しました。誤りを含む場合があるため、使用したデータと照らし合わせてください。"
   demoNotice: "デモ用の定型回答です。AI モデルは呼び出していません。"
   errors:
     disabled: "AI 機能は無効になっています。"
-    daily_limit: "本日の AI 使用量が上限に達しました。UTC 0 時にリセットされます。"
-    user_limit: "あなたの本日の AI 使用量が上限に達しました。UTC 0 時にリセットされます。"
+    daily_limit: "本日の AI 使用量の残りが、このグラフの解説には足りません。UTC 0 時にリセットされます。頻繁に発生する場合は、管理者が上限を引き上げられます。"
+    user_limit: "あなたの本日の AI 使用量の残りが、このグラフの解説には足りません。UTC 0 時にリセットされます。頻繁に発生する場合は、管理者に上限の引き上げを依頼してください。"
     provider_exhausted: "Cloudflare アカウントの本日の無料 AI 枠を使い切りました。UTC 0 時にリセットされます。"
     timeout: "AI モデルの応答がタイムアウトしました。"
     failed: "グラフを解説できませんでした。"
@@ -4137,7 +4240,7 @@ systemSettings:
     description: "Cloudflare Workers AI でグラフを解説します。"
     enabled: "AI 機能を有効にする"
     enabledHint: "グラフに表示中のデータだけを、ご自身の Cloudflare アカウントの Workers AI に送信します。"
-    bindingMissing: "このデプロイには Workers AI のバインディングがないため、AI 機能を利用できません。デプロイツールで InsightFlare をアップグレードすると追加されます。"
+    bindingMissing: "このデプロイには AI 機能に必要なバインディング（AI または AI_LEDGER_DO）がありません。デプロイツールで InsightFlare をアップグレードすると追加されます。"
     dailyLimit: "1 日の上限（ニューロン）"
     userDailyLimit: "1 人あたりの 1 日の上限（ニューロン）"
     model: "モデル"
@@ -4148,6 +4251,8 @@ systemSettings:
     saved: "AI 設定を保存しました。"
     saveFailed: "AI 設定を保存できませんでした。"
     loadFailed: "AI 設定を読み込めませんでした。"
+    trendTitle: "使用量の推移"
+    trendTotal: "直近 {days} 日間で {used} ニューロン"
     usageTitle: "本日の使用量"
     usageTotal: "{used} / {limit} ニューロン"
     usageEmpty: "本日の AI 使用はありません。"
@@ -4176,7 +4281,7 @@ systemSettings:
   subtitle: この InsightFlare デプロイ全体の設定を管理します。
   guide: ガイド
   analyticsEngineTitle: Analytics Engine
-  analyticsEngineDescription: リクエスト監視と将来のトラフィック・イベント分析で使用する Analytics Engine の Cloudflare 認証情報を設定します。
+  analyticsEngineDescription: リクエスト監視、システムパフォーマンス、および将来のトラフィック・イベント分析で使用する Analytics Engine の Cloudflare 認証情報を設定します。
   analyticsEngineAccountIdLabel: Cloudflare Account ID
   analyticsEngineApiTokenLabel: Cloudflare API トークン
   analyticsEngineApiTokenPlaceholder: ガイドを見て Cloudflare API トークンを取得
@@ -4198,8 +4303,7 @@ systemSettings:
     アカウント情報と、Analytics Engine データを読み取れる API トークンが必要です。
   analyticsEngineGuideSteps:
     - Cloudflare Dashboard を開き、対象アカウントに入り、Account ID をコピーします。
-    - Workers & Pages で Analytics Engine を有効化します。Request、Traffic、Event の 3
-      データセットはデプロイ時に自動作成・バインドされます。
+    - Workers & Pages で Analytics Engine を有効化します。Request、Traffic、Event、Invocation Metrics の 4 データセットはデプロイ時に自動作成・バインドされます。
     - My Profile → API Tokens に移動し、Custom token を作成します。
     - トークンに Account Analytics の読み取り権限を付与し、現在のアカウントにスコープします。
     - トークンをコピーし、ここに Account ID と API トークンを入力します。
@@ -4214,11 +4318,12 @@ systemSettings:
     - ここに送信者名、送信者メール、Reply-To、Resend API キーを入力します。
     - 設定を保存し、テストメールを送信して配信を確認します。
   retentionTitle: 運用データの保持期間
-  retentionDescription: タスク実行、タスクログ、通知メッセージの保持期間を設定します。変更は新しいレコードにのみ適用されます。
+  retentionDescription: "タスク実行、タスクログ、通知メッセージ、AI 使用量の保持期間を設定します。変更は新しいレコードにのみ適用されます。ただし AI 使用量は、期間を過ぎた日の分が次回の日次メンテナンスで削除されます。"
   scheduledTaskLogsDaysLabel: スケジュールタスクの実行とログ（日）
   notificationTestDaysLabel: テスト通知（日）
   notificationAttentionDaysLabel: 警告・重大通知（日）
   notificationDefaultDaysLabel: その他の通知（日）
+  aiUsageDaysLabel: "AI 使用量（日）"
   retentionRangeHint: 1〜3650 の整数日を入力してください。
   retentionSave: "設定を保存"
   retentionSaving: 保存中...

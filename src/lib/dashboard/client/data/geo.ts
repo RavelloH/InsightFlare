@@ -1,3 +1,5 @@
+import { queryOptions } from "@tanstack/react-query";
+
 import { parseGeoLocationValue } from "@/lib/analytics/geo-location";
 import {
   emptyOverviewGeoPoints,
@@ -19,6 +21,7 @@ import {
   type DashboardComparisonQuery,
   resolveDashboardComparisonQuery,
 } from "@/lib/dashboard/comparison-query";
+import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { setDashboardFilterValue } from "@/lib/dashboard/filter-state";
 import {
   parseFilterDocumentFromSearchParams,
@@ -359,4 +362,121 @@ export function startGeoInitialReads(
       transport,
     },
   ).catch(() => undefined);
+}
+
+export function geoAnalyticsQueryOptions(input: {
+  siteId: string;
+  window: TimeWindow;
+  filters: FilterDocument;
+  comparisonQuery: DashboardComparisonQuery | null;
+  locationValue: string | null;
+  transport?: PrivateReadTransport;
+  enabled?: boolean;
+  realtime?: boolean;
+  allowSubCountryDrilldown?: boolean;
+}) {
+  const {
+    siteId,
+    window,
+    filters,
+    comparisonQuery,
+    locationValue,
+    transport,
+    enabled: queryReady = true,
+    realtime = false,
+    allowSubCountryDrilldown = true,
+  } = input;
+  const {
+    location: activeLocation,
+    filters: requestFilters,
+    statsTab,
+    comparison: comparisonRequest,
+  } = resolveGeoPageRequest(filters, comparisonQuery, locationValue, {
+    allowSubCountryDrilldown,
+  });
+  const locationKey = activeLocation?.canonical ?? "";
+  const requestFiltersKey = filterQueryKey(requestFilters);
+  const comparisonFiltersKey = comparisonRequest
+    ? filterQueryKey(comparisonRequest.filters)
+    : "none";
+  const baseKey = [
+    siteId,
+    window.from,
+    window.to,
+    window.interval,
+    window.timeZone,
+    locationKey,
+    requestFiltersKey,
+  ];
+  const liveBaseline = shouldUseGeoLiveBaseline(
+    siteId,
+    window,
+    filters,
+    comparisonQuery,
+    locationValue,
+    realtime,
+  );
+  const points = queryOptions({
+    queryKey: [
+      "dashboard",
+      "geo-points",
+      ...baseKey,
+      ...(liveBaseline ? ["live-cut"] : []),
+    ],
+    queryFn: async ({ signal }) => ({
+      siteId,
+      locationKey,
+      value: await fetchOverviewGeoPoints(siteId, window, requestFilters, {
+        limit: GEO_PAGE_POINT_LIMIT,
+        applyGeoFilter: Boolean(activeLocation),
+        liveGeoCut: liveBaseline,
+        signal,
+        ...(transport ? { transport } : {}),
+      }),
+    }),
+    placeholderData: (previous) =>
+      previous?.siteId === siteId && previous.locationKey === locationKey
+        ? previous
+        : undefined,
+    enabled: queryReady,
+  });
+  const stats = queryOptions({
+    queryKey: [
+      "dashboard",
+      "geo-stats",
+      ...baseKey,
+      statsTab,
+      comparisonRequest?.mode ?? "none",
+      comparisonRequest?.window.from ?? "none",
+      comparisonRequest?.window.to ?? "none",
+      comparisonRequest?.window.interval ?? "none",
+      comparisonRequest?.window.timeZone ?? "none",
+      comparisonFiltersKey,
+    ],
+    queryFn: async ({ signal }) => ({
+      siteId,
+      locationKey,
+      value: await fetchOverviewGeoDimensionTab(
+        siteId,
+        window,
+        statsTab,
+        requestFilters,
+        {
+          limit: geoPageStatsLimit(statsTab),
+          comparison: comparisonRequest,
+          comparisonMetric: "views",
+          comparisonSortBy: "current",
+          signal,
+          ...(transport ? { transport } : {}),
+        },
+      ),
+    }),
+    placeholderData: (previous) =>
+      previous?.siteId === siteId && previous.locationKey === locationKey
+        ? previous
+        : undefined,
+    enabled: queryReady && !liveBaseline,
+  });
+
+  return { points, stats, liveBaseline };
 }

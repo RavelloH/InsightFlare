@@ -26,10 +26,8 @@ import { toast } from "sonner";
 
 import { useDashboardTimeZone } from "@/components/dashboard/shell/dashboard-query-provider";
 import { shortDateTime } from "@/lib/dashboard/format";
-import {
-  type AdminTeamsInitialData,
-  managementQueryOptions,
-} from "@/lib/dashboard/management-data";
+import { type AdminTeamsInitialData } from "@/lib/dashboard/management-data";
+import { adminTeamsQueryOptions } from "@/lib/dashboard/management-query-options";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { TeamData } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
@@ -42,22 +40,6 @@ interface AdminTeamsManagementClientProps {
   userId: string;
   initialData?: AdminTeamsInitialData | null;
   deferredData?: Promise<AdminTeamsInitialData | null> | null;
-}
-async function fetchTeams(signal?: AbortSignal): Promise<TeamData[]> {
-  return requestAdminService<TeamData[]>("teams", { signal });
-}
-export function adminTeamsQueryOptions(
-  userId: string,
-  deferred?: Promise<AdminTeamsInitialData | null> | null,
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    ["dashboard", "admin-teams", userId],
-    fetchTeams,
-    (snapshot: AdminTeamsInitialData) => snapshot.teams,
-    deferred,
-    retainInFlight,
-  );
 }
 export function AdminTeamsManagementClient({
   locale,

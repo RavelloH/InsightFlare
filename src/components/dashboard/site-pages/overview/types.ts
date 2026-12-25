@@ -159,6 +159,8 @@ export interface PageCardRow {
   key: string;
   label: string;
   displayLabel?: string;
+  /** A real title, which may read like the text for a missing one. */
+  hasTitle?: boolean;
   rawLabel?: string;
   views: number;
   visitors: number;

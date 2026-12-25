@@ -231,6 +231,30 @@ describe("notification email content", () => {
         mode: "percent",
       },
     });
+    const thresholdMessage = {
+      type: "threshold" as const,
+      data: {
+        ruleName: "Traffic peak",
+        siteName: "Demo",
+        metric: "views",
+        window: "last_1h",
+        operator: ">",
+        value: 12,
+        target: 10,
+      },
+    };
+    expect(
+      renderNotificationEmailText({
+        message: message(thresholdMessage),
+        content: buildNotificationContent({
+          ...thresholdMessage,
+          severity: "warning",
+          locale: "en",
+        }),
+        locale: "en",
+      }),
+    ).toContain("Traffic peak: views for Last 1 hour is 12");
+
     const changeText = renderNotificationEmailText({
       content: changeContent,
       locale: "en",
@@ -274,5 +298,83 @@ describe("notification email content", () => {
         message: message({ type: "system", data: {} }),
       }),
     ).toBe("T\n\nB");
+  });
+
+  it("names newer metrics, windows and comparisons with their units", () => {
+    const threshold = (data: Record<string, unknown>) =>
+      buildNotificationContent({
+        type: "threshold",
+        severity: "warning",
+        locale: "en",
+        data: { siteDomain: "a.test", operator: ">", ...data },
+      }).summary;
+    expect(
+      threshold({
+        metric: "bounceRate",
+        window: "last_6h",
+        value: 72.46,
+        target: 60,
+      }),
+    ).toBe("bounce rate for Last 6 hours is 72.5%, matching threshold > 60%.");
+    expect(
+      threshold({
+        metric: "avgDuration",
+        window: "previous_week",
+        value: 95,
+        target: 60,
+        filtered: true,
+      }),
+    ).toBe(
+      "average visit duration (filtered) for Last week is 1m 35s, matching threshold > 1m.",
+    );
+    expect(
+      threshold({
+        metric: "events",
+        eventName: "signup",
+        window: "last_72h",
+        value: 1200,
+        target: 1000,
+      }),
+    ).toBe(
+      "signup events for Last 3 days is 1,200, matching threshold > 1,000.",
+    );
+
+    // Which of the rules of a site it was.
+    expect(
+      threshold({
+        ruleName: "Traffic peak",
+        metric: "views",
+        window: "last_1h",
+        value: 12,
+        target: 10,
+      }),
+    ).toBe(
+      "Traffic peak: views for Last 1 hour is 12, matching threshold > 10.",
+    );
+
+    const change = (data: Record<string, unknown>) =>
+      buildNotificationContent({
+        type: "change",
+        severity: "warning",
+        locale: "en",
+        data: { siteDomain: "a.test", window: "previous_month", ...data },
+      }).summary;
+    expect(
+      change({ metric: "bounceRate", mode: "absolute", change: -5.25 }),
+    ).toBe("bounce rate for Last month changed by -5.3 percentage points.");
+    expect(
+      change({ metric: "avgDuration", mode: "absolute", change: -95 }),
+    ).toBe("average visit duration for Last month changed by -1m 35s.");
+    expect(
+      change({
+        metric: "views",
+        mode: "percent",
+        change: 40,
+        window: "last_1h",
+        compare: "same_period_last_week",
+      }),
+    ).toBe(
+      "views for Last 1 hour changed by 40% compared with the same time last week.",
+    );
   });
 });

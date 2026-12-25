@@ -199,4 +199,36 @@ describe("Select floating layer", () => {
       },
     });
   });
+
+  it("applies width clamping and single-line truncation classes on SelectTrigger", async () => {
+    await render(
+      <LayerManagerProvider>
+        <Select defaultValue="long">
+          <SelectTrigger className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="long">
+              UTC-03:00 — America/Argentina/Buenos_Aires
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </LayerManagerProvider>,
+    );
+
+    const trigger = document.querySelector<HTMLButtonElement>(
+      '[data-slot="select-trigger"]',
+    );
+    expect(trigger).not.toBeNull();
+    expect(trigger?.className).toContain("min-w-0");
+    expect(trigger?.className).toContain("max-w-full");
+    expect(trigger?.className).toContain("overflow-hidden");
+    expect(trigger?.className).toContain("*:data-[slot=select-value]:min-w-0");
+    expect(trigger?.className).toContain("*:data-[slot=select-value]:truncate");
+    expect(trigger?.className).not.toContain("line-clamp-1");
+
+    const chevron = trigger?.querySelector("svg");
+    expect(chevron).not.toBeNull();
+    expect(chevron?.getAttribute("class")).toContain("shrink-0");
+  });
 });

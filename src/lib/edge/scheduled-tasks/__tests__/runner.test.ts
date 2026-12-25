@@ -398,4 +398,55 @@ describe("runScheduledTask", () => {
       )?.data,
     ).toBeUndefined();
   });
+
+  it("records who asked for a run and that it was stopped", async () => {
+    const insertStmt = statement();
+    const env = createEnv([statement({ first: null }), insertStmt]);
+    const shouldStop = () => "requested" as const;
+    const outcome = await runScheduledTask(
+      env,
+      {
+        ...definition,
+        triggerType: "manual",
+        runId: "run-1",
+        requestedBy: "admin-1",
+      },
+      undefined,
+      async (context) => ({
+        status: "success",
+        summary: { sites: 2 },
+        stopped: context.shouldStop?.() ?? undefined,
+      }),
+      undefined,
+      shouldStop,
+    );
+    expect(outcome.stopped).toBe("requested");
+    expect(insertStmt.bind.mock.calls[0]).toEqual(
+      expect.arrayContaining(["run-1", '{"requestedBy":"admin-1"}']),
+    );
+    const update = vi
+      .mocked(env.DB.prepare)
+      .mock.results.map((result) => result.value as unknown as MockStatement)
+      .find((stmt) => /^\s*update\W+scheduled_task_runs/i.test(stmt.sql))!;
+    expect(update.bind.mock.calls[0]).toEqual(
+      expect.arrayContaining([
+        "partial",
+        '{"sites":2,"requestedBy":"admin-1","stopped":"requested"}',
+      ]),
+    );
+  });
+
+  it("keeps the status of a run that is continued later", async () => {
+    const env = createEnv();
+    await runScheduledTask(env, definition, 1000, async () => ({
+      stopped: "time_limit",
+    }));
+    const update = vi
+      .mocked(env.DB.prepare)
+      .mock.results.map((result) => result.value as unknown as MockStatement)
+      .find((stmt) => /^\s*update\W+scheduled_task_runs/i.test(stmt.sql))!;
+    expect(update.bind.mock.calls[0]).toEqual(
+      expect.arrayContaining(["success", '{"stopped":"time_limit"}']),
+    );
+  });
 });

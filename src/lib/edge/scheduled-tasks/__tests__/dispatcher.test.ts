@@ -1,14 +1,15 @@
-import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeD1Database, FakeTaskRunners } from "./task-harness";
 
 const runScheduledTask = vi.hoisted(() => vi.fn());
 const runHourlyAggregation = vi.hoisted(() => vi.fn());
 const runNotificationTick = vi.hoisted(() => vi.fn());
 const runDatabaseMaintenance = vi.hoisted(() => vi.fn());
 
+const failInterruptedRun = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/edge/scheduled-tasks/runner", () => ({
-  STALE_RUNNING_MS: 6 * 60 * 60 * 1000,
+  failInterruptedRun,
   runScheduledTask,
 }));
 vi.mock("@/lib/edge/scheduled-tasks/hourly-rollup", () => ({
@@ -23,62 +24,8 @@ vi.mock("@/lib/edge/scheduled-tasks/database-maintenance", () => ({
 
 const { dispatchInternalScheduledTasks } =
   await import("@/lib/edge/scheduled-tasks/dispatcher");
-
-class FakeD1Database {
-  readonly db = new DatabaseSync(":memory:");
-  readonly calls: Array<{ method: "all" | "run"; sql: string }> = [];
-  failNextUpdate = false;
-
-  constructor() {
-    this.db.exec(`
-      CREATE TABLE scheduled_task_schedule_state (
-        task_key TEXT PRIMARY KEY,
-        enabled INTEGER NOT NULL DEFAULT 1,
-        next_run_at INTEGER NOT NULL,
-        schedule_json TEXT NOT NULL DEFAULT '{}',
-        schedule_anchor_at INTEGER NOT NULL DEFAULT 0,
-        last_run_at INTEGER,
-        claim_token TEXT,
-        claim_expires_at INTEGER,
-        last_error TEXT,
-        updated_at INTEGER NOT NULL DEFAULT (unixepoch())
-      );
-    `);
-  }
-
-  prepare(sql: string) {
-    const database = this.db;
-    return {
-      bind: (...bindings: Array<string | number | null>) => ({
-        all: async <T>() => {
-          this.calls.push({ method: "all", sql });
-          return {
-            results: database
-              .prepare(sql)
-              .all(...bindings)
-              .map((row) => ({ ...row }) as T),
-          };
-        },
-        run: async () => {
-          this.calls.push({ method: "run", sql });
-          if (this.failNextUpdate && sql.includes("UPDATE")) {
-            this.failNextUpdate = false;
-            throw new Error("database unavailable");
-          }
-          return {
-            meta: {
-              changes: Number(database.prepare(sql).run(...bindings).changes),
-            },
-          };
-        },
-      }),
-    };
-  }
-
-  close() {
-    this.db.close();
-  }
-}
+const { TaskRunner } = await import("@/lib/edge/scheduled-tasks/task-runner");
+const { SCHEDULED_TASKS } = await import("@/lib/edge/scheduled-tasks/registry");
 
 function observability() {
   return {
@@ -90,21 +37,38 @@ function observability() {
 }
 
 function seed(d1: FakeD1Database, key: string, nextRunAt: number, enabled = 1) {
-  d1.db
-    .prepare(
-      "INSERT INTO scheduled_task_schedule_state (task_key, enabled, next_run_at) VALUES (?, ?, ?)",
-    )
-    .run(key, enabled, nextRunAt);
+  d1.seed(key, nextRunAt, enabled);
 }
 
+const runnersByDatabase = new WeakMap<FakeD1Database, FakeTaskRunners>();
 function createEnv(d1: FakeD1Database) {
-  return { DB: d1 as unknown as D1Database } as never;
+  let runners = runnersByDatabase.get(d1);
+  if (!runners) {
+    runners = new FakeTaskRunners(TaskRunner);
+    runnersByDatabase.set(d1, runners);
+  }
+  return runners.attach(d1);
+}
+
+/** One Cron tick, followed by the alarms of the task runners it started. */
+async function tick(d1: FakeD1Database, now: number) {
+  vi.setSystemTime(now);
+  await dispatchInternalScheduledTasks(createEnv(d1), now, observability());
+  await runnersByDatabase.get(d1)!.settle();
 }
 
 describe("internal scheduled task dispatcher", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    runScheduledTask.mockResolvedValue(undefined);
+    runScheduledTask.mockResolvedValue({});
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it("starts sweep and releases its diagnostic decision even when the schedule read stalls", async () => {
@@ -117,15 +81,10 @@ describe("internal scheduled task dispatcher", () => {
     d1.prepare = (sql: string) => {
       const statement = original(sql);
       return {
-        bind: (...bindings: Array<string | number | null>) => {
-          const bound = statement.bind(...bindings);
-          return {
-            ...bound,
-            all: async <T>() => {
-              await blocked;
-              return bound.all<T>();
-            },
-          };
+        ...statement,
+        all: async <T>() => {
+          await blocked;
+          return statement.all<T>();
         },
       };
     };
@@ -179,7 +138,7 @@ describe("internal scheduled task dispatcher", () => {
     seed(d1, "visit_hourly_rollup", nowSeconds + 1);
     seed(d1, "database_maintenance", nowSeconds + 1);
 
-    await dispatchInternalScheduledTasks(createEnv(d1), now, observability());
+    await tick(d1, now);
 
     expect(runScheduledTask).toHaveBeenCalledTimes(1);
     expect(runScheduledTask.mock.calls[0]?.[1].key).toBe("notification_tick");
@@ -194,7 +153,7 @@ describe("internal scheduled task dispatcher", () => {
     seed(d1, "visit_hourly_rollup", 0);
     seed(d1, "database_maintenance", 0);
 
-    await dispatchInternalScheduledTasks(createEnv(d1), now, observability());
+    await tick(d1, now);
 
     expect(runScheduledTask.mock.calls.map((call) => call[1].key)).toEqual([
       "notification_tick",
@@ -204,7 +163,7 @@ describe("internal scheduled task dispatcher", () => {
     expect(
       d1.db
         .prepare(
-          "SELECT task_key, next_run_at AS nextRunAt FROM scheduled_task_schedule_state ORDER BY task_key",
+          "SELECT task_key, next_run_at AS nextRunAt FROM scheduled_task_schedule_state WHERE last_run_at IS NOT NULL ORDER BY task_key",
         )
         .all(),
     ).toEqual([
@@ -215,19 +174,19 @@ describe("internal scheduled task dispatcher", () => {
       { task_key: "notification_tick", nextRunAt: nowSeconds + 1800 },
       { task_key: "visit_hourly_rollup", nextRunAt: nowSeconds + 3600 },
     ]);
-    expect(d1.calls.filter(({ method }) => method === "run")).toHaveLength(6);
+    expect(d1.updates()).toHaveLength(6);
     expect(
       d1.calls.filter(({ method }) => method === "all")[0]?.sql,
     ).not.toMatch(/ORDER BY/i);
     d1.close();
   });
 
-  it("registers background upgrades before Event aggregation and honours disable", async () => {
+  it("runs background upgrades like other tasks and honours disable", async () => {
     const d1 = new FakeD1Database();
     const now = Date.UTC(2026, 7, 31, 10, 30);
     seed(d1, "background_upgrade", 0, 0);
     seed(d1, "event_hourly_rollup", 0);
-    await dispatchInternalScheduledTasks(createEnv(d1), now, observability());
+    await tick(d1, now);
     expect(runScheduledTask.mock.calls.map((call) => call[1].key)).toEqual([
       "event_hourly_rollup",
     ]);
@@ -236,17 +195,12 @@ describe("internal scheduled task dispatcher", () => {
     );
     runScheduledTask.mockClear();
     d1.db.exec(
-      "UPDATE scheduled_task_schedule_state SET enabled=1, next_run_at=0",
+      "UPDATE scheduled_task_schedule_state SET enabled=1, next_run_at=0 WHERE task_key IN ('background_upgrade', 'event_hourly_rollup')",
     );
-    await dispatchInternalScheduledTasks(
-      createEnv(d1),
-      now + 1800000,
-      observability(),
+    await tick(d1, now + 1800000);
+    expect(runScheduledTask.mock.calls.map((call) => call[1].key)).toEqual(
+      expect.arrayContaining(["background_upgrade", "event_hourly_rollup"]),
     );
-    expect(runScheduledTask.mock.calls.map((call) => call[1].key)).toEqual([
-      "background_upgrade",
-      "event_hourly_rollup",
-    ]);
     d1.close();
   });
 
@@ -254,6 +208,10 @@ describe("internal scheduled task dispatcher", () => {
     const d1 = new FakeD1Database();
     const now = Date.UTC(2026, 7, 31, 10, 30);
     seed(d1, "background_upgrade", 0);
+    d1.db.exec(`
+      CREATE TABLE configs (config_key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+      INSERT INTO configs VALUES ('upgrade.outbound_click_rename', '{"done":true}');
+    `);
     const logger = { info: vi.fn(), warn: vi.fn() };
     runScheduledTask.mockImplementationOnce(
       async (env, _definition, scheduledTime, handler) => {
@@ -263,9 +221,10 @@ describe("internal scheduled task dispatcher", () => {
           status: "skipped",
           summary: { status: "absent" },
         });
+        return {};
       },
     );
-    await dispatchInternalScheduledTasks(createEnv(d1), now, observability());
+    await tick(d1, now);
     expect(logger.info).toHaveBeenCalledWith(
       "background_upgrade_checked",
       "Background upgrade checked",
@@ -283,10 +242,19 @@ describe("internal scheduled task dispatcher", () => {
     const now = Date.UTC(2026, 7, 31, 10, 30);
     seed(d1, "notification_tick", 0);
 
-    await Promise.all([
-      dispatchInternalScheduledTasks(createEnv(d1), now, observability()),
-      dispatchInternalScheduledTasks(createEnv(d1), now, observability()),
-    ]);
+    vi.setSystemTime(now);
+    // Two separate sets of runners, as with two live Worker versions.
+    const sets = [1, 2].map(() => new FakeTaskRunners(TaskRunner));
+    await Promise.all(
+      sets.map(async (runners) => {
+        await dispatchInternalScheduledTasks(
+          runners.attach(d1),
+          now,
+          observability(),
+        );
+        await runners.settle();
+      }),
+    );
 
     expect(runScheduledTask).toHaveBeenCalledTimes(1);
     const attemptedClaims = d1.calls.filter(
@@ -322,10 +290,11 @@ describe("internal scheduled task dispatcher", () => {
         claim_expires_at: number;
       };
       expect(row.claim_token).not.toBe("expired-token");
-      expect(row.claim_expires_at).toBe(nowSeconds + 6 * 60 * 60);
+      expect(row.claim_expires_at).toBe(nowSeconds + 10 * 60);
+      return {};
     });
 
-    await dispatchInternalScheduledTasks(createEnv(d1), now, observability());
+    await tick(d1, now);
 
     const claimUpdates = d1.calls.filter(
       ({ method, sql }) =>
@@ -345,7 +314,7 @@ describe("internal scheduled task dispatcher", () => {
     seed(d1, "notification_tick", 0);
     d1.failNextUpdate = true;
 
-    await dispatchInternalScheduledTasks(createEnv(d1), now, observability());
+    await tick(d1, now);
 
     expect(runScheduledTask).not.toHaveBeenCalled();
     expect(
@@ -366,9 +335,10 @@ describe("internal scheduled task dispatcher", () => {
           "UPDATE scheduled_task_schedule_state SET claim_token = ? WHERE task_key = ?",
         )
         .run("replacement-owner", "notification_tick");
+      return {};
     });
 
-    await dispatchInternalScheduledTasks(createEnv(d1), now, observability());
+    await tick(d1, now);
 
     expect(
       d1.db
@@ -396,32 +366,28 @@ describe("internal scheduled task dispatcher", () => {
         JSON.stringify({ kind: "daily", timezone: "UTC", time: "14:30" }),
         "database_maintenance",
       );
-    await dispatchInternalScheduledTasks(
-      createEnv(d1),
-      Date.UTC(2026, 7, 31, 17, 0),
-      observability(),
-    );
-    expect(runScheduledTask).toHaveBeenCalledTimes(1);
+    const maintenanceRuns = () =>
+      runScheduledTask.mock.calls.filter(
+        (call) => call[1].key === "database_maintenance",
+      );
+    await tick(d1, Date.UTC(2026, 7, 31, 17, 0));
+    expect(maintenanceRuns()).toHaveLength(1);
     expect(
       d1.db
-        .prepare("SELECT next_run_at FROM scheduled_task_schedule_state")
+        .prepare(
+          "SELECT next_run_at FROM scheduled_task_schedule_state WHERE task_key = 'database_maintenance'",
+        )
         .get()?.next_run_at,
     ).toBe(Date.UTC(2026, 8, 1, 14, 30) / 1000);
-    await dispatchInternalScheduledTasks(
-      createEnv(d1),
-      Date.UTC(2026, 8, 1, 0, 0),
-      observability(),
-    );
-    expect(runScheduledTask).toHaveBeenCalledTimes(1);
-    await dispatchInternalScheduledTasks(
-      createEnv(d1),
-      Date.UTC(2026, 8, 1, 14, 30),
-      observability(),
-    );
-    expect(runScheduledTask).toHaveBeenCalledTimes(2);
+    await tick(d1, Date.UTC(2026, 8, 1, 0, 0));
+    expect(maintenanceRuns()).toHaveLength(1);
+    await tick(d1, Date.UTC(2026, 8, 1, 14, 30));
+    expect(maintenanceRuns()).toHaveLength(2);
     expect(
       d1.db
-        .prepare("SELECT next_run_at FROM scheduled_task_schedule_state")
+        .prepare(
+          "SELECT next_run_at FROM scheduled_task_schedule_state WHERE task_key = 'database_maintenance'",
+        )
         .get()?.next_run_at,
     ).toBe(Date.UTC(2026, 8, 2, 14, 30) / 1000);
     d1.close();
@@ -441,12 +407,9 @@ describe("internal scheduled task dispatcher", () => {
           Date.UTC(2026, 7, 31, 15, 30) / 1000,
           "database_maintenance",
         );
+      return {};
     });
-    await dispatchInternalScheduledTasks(
-      createEnv(d1),
-      Date.UTC(2026, 7, 31, 14, 30),
-      observability(),
-    );
+    await tick(d1, Date.UTC(2026, 7, 31, 14, 30));
     expect(runScheduledTask).toHaveBeenCalledTimes(1);
     expect(
       d1.db
@@ -463,10 +426,10 @@ describe("internal scheduled task dispatcher", () => {
     const now = Date.UTC(2026, 7, 31, 10, 30);
     seed(d1, "notification_tick", 0, 0);
 
-    await dispatchInternalScheduledTasks(createEnv(d1), now, observability());
+    await tick(d1, now);
 
     expect(runScheduledTask).not.toHaveBeenCalled();
-    expect(d1.calls.filter(({ method }) => method === "run")).toHaveLength(0);
+    expect(d1.updates()).toHaveLength(0);
     d1.close();
   });
 
@@ -475,10 +438,81 @@ describe("internal scheduled task dispatcher", () => {
     const now = Date.UTC(2026, 7, 31, 10, 30);
     seed(d1, "notification_tick", now / 1000 + 1);
 
-    await dispatchInternalScheduledTasks(createEnv(d1), now, observability());
+    await tick(d1, now);
 
     expect(runScheduledTask).not.toHaveBeenCalled();
-    expect(d1.calls.filter(({ method }) => method === "run")).toHaveLength(0);
+    expect(d1.updates()).toHaveLength(0);
+    d1.close();
+  });
+
+  it("adds tasks that a release introduced at their next regular time", async () => {
+    const d1 = new FakeD1Database();
+    const now = Date.UTC(2026, 7, 31, 10, 30);
+    seed(d1, "notification_tick", now / 1000 + 1800, 0);
+    await tick(d1, now);
+    expect(runScheduledTask).not.toHaveBeenCalled();
+    const rows = d1.db
+      .prepare(
+        "SELECT task_key, enabled, next_run_at FROM scheduled_task_schedule_state",
+      )
+      .all();
+    expect(rows).toHaveLength(SCHEDULED_TASKS.length);
+    expect(d1.state("notification_tick").enabled).toBe(0);
+    expect(d1.state("visit_hourly_rollup")).toMatchObject({
+      enabled: 1,
+      next_run_at: Date.UTC(2026, 7, 31, 11) / 1000,
+    });
+    expect(d1.state("database_maintenance")).toMatchObject({
+      next_run_at: Date.UTC(2026, 8, 1) / 1000,
+    });
+    const inserts = () =>
+      d1.calls.filter(({ sql }) => sql.includes("INSERT")).length;
+    const before = inserts();
+    await tick(d1, now + 60_000);
+    expect(inserts()).toBe(before);
+    d1.close();
+  });
+
+  it("starts the other tasks when one runner is unavailable", async () => {
+    const d1 = new FakeD1Database();
+    const now = Date.UTC(2026, 7, 31, 10, 0);
+    seed(d1, "notification_tick", 0);
+    seed(d1, "visit_hourly_rollup", 0);
+    const env = createEnv(d1);
+    const namespace = env.TASK_RUNNER_DO!;
+    env.TASK_RUNNER_DO = {
+      ...namespace,
+      get: (id: DurableObjectId) => {
+        if (String(id) === "notification_tick") throw new Error("overloaded");
+        return namespace.get(id);
+      },
+    } as typeof namespace;
+    const logger = observability() as { error: ReturnType<typeof vi.fn> };
+    vi.setSystemTime(now);
+    await dispatchInternalScheduledTasks(env, now, logger as never);
+    await runnersByDatabase.get(d1)!.settle();
+    expect(logger.error).toHaveBeenCalledWith("scheduled_task.start_failed");
+    expect(runScheduledTask.mock.calls.map((call) => call[1].key)).toEqual([
+      "visit_hourly_rollup",
+    ]);
+    expect(d1.state("notification_tick").next_run_at).toBe(0);
+    d1.close();
+  });
+
+  it("runs the issue feedback inside the Cron invocation", async () => {
+    const d1 = new FakeD1Database();
+    const now = Date.UTC(2026, 7, 31, 10, 0);
+    seed(d1, "performance_report", 0);
+    const env = createEnv(d1);
+    vi.setSystemTime(now);
+    await dispatchInternalScheduledTasks(env, now, observability());
+    expect(runScheduledTask.mock.calls.map((call) => call[1].key)).toEqual([
+      "performance_report",
+    ]);
+    expect(d1.state("performance_report")).toMatchObject({
+      last_run_at: now / 1000,
+      claim_token: null,
+    });
     d1.close();
   });
 });

@@ -16,10 +16,8 @@ import { RiDatabase2Line, RiSave3Line } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import {
-  managementQueryOptions,
-  type SystemSettingsInitialData,
-} from "@/lib/dashboard/management-data";
+import { type SystemSettingsInitialData } from "@/lib/dashboard/management-data";
+import { retentionSettingsQueryOptions } from "@/lib/dashboard/management-query-options";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { AppMessages } from "@/lib/i18n/messages";
 import type {
@@ -41,7 +39,8 @@ const FIELDS: Array<{
     | "scheduledTaskLogsDaysLabel"
     | "notificationTestDaysLabel"
     | "notificationAttentionDaysLabel"
-    | "notificationDefaultDaysLabel";
+    | "notificationDefaultDaysLabel"
+    | "aiUsageDaysLabel";
 }> = [
   { key: "scheduledTaskLogsDays", label: "scheduledTaskLogsDaysLabel" },
   { key: "notificationTestDays", label: "notificationTestDaysLabel" },
@@ -53,40 +52,15 @@ const FIELDS: Array<{
     key: "notificationDefaultDays",
     label: "notificationDefaultDaysLabel",
   },
+  { key: "aiUsageDays", label: "aiUsageDaysLabel" },
 ];
 const DEFAULTS: ScheduledTaskRetentionConfig = {
   scheduledTaskLogsDays: 30,
   notificationTestDays: 30,
   notificationAttentionDays: 180,
   notificationDefaultDays: 120,
+  aiUsageDays: 30,
 };
-export function retentionSettingsQueryOptions(
-  userId: string,
-  deferred?: Promise<Pick<
-    SystemSettingsInitialData,
-    "scheduledTaskRetention" | "fetchedAt"
-  > | null> | null,
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    ["dashboard", "scheduled-task-retention", userId],
-    async (signal) =>
-      (
-        await requestAdminService<ScheduledTasksData>("scheduled-tasks", {
-          params: { limit: 1 },
-          signal,
-        })
-      ).retention,
-    (
-      snapshot: Pick<
-        SystemSettingsInitialData,
-        "scheduledTaskRetention" | "fetchedAt"
-      >,
-    ) => snapshot.scheduledTaskRetention,
-    deferred,
-    retainInFlight,
-  );
-}
 export function ScheduledTaskRetentionSettingsClient({
   messages,
   initialData = null,

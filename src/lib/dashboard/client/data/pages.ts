@@ -1,3 +1,5 @@
+import { infiniteQueryOptions } from "@tanstack/react-query";
+
 import { fetchTrend } from "@/lib/dashboard/client/data/core";
 import {
   emptyPageCardTabs,
@@ -16,7 +18,11 @@ import {
   withFilters,
   withPagination,
 } from "@/lib/dashboard/client/utils";
-import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
+import {
+  type DashboardComparisonQuery,
+  resolveDashboardComparisonQuery,
+} from "@/lib/dashboard/comparison-query";
+import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import {
   parseFilterDocumentFromSearchParams,
   type TimeWindow,
@@ -24,12 +30,17 @@ import {
 import type {
   BrowserTrendData,
   PagesDashboardData,
+  PagesDashboardMetric,
   PagesData,
 } from "@/lib/dashboard-api/client/edge";
 import {
   attachFilterScopePreference,
   type FilterDocument,
 } from "@/lib/filter-contract";
+import {
+  capturePerceptionGuard,
+  observeLoadedDimension,
+} from "@/lib/perception-search/runtime";
 function fallbackUnlessAborted<T>(error: unknown, fallback: () => T): T {
   if (error instanceof Error && error.name === "AbortError") throw error;
   return fallback();
@@ -294,4 +305,83 @@ export function startPagesInitialReads(
   };
   startTrendReads(window, filters);
   if (comparison) startTrendReads(comparison.window, comparison.filters);
+}
+
+export type PagesSortState = {
+  key: PagesDashboardMetric;
+  direction: "asc" | "desc";
+};
+
+export function pagesListQueryOptions(input: {
+  siteId: string;
+  window: TimeWindow;
+  filters: FilterDocument;
+  search?: string;
+  sort?: PagesSortState;
+  comparisonQuery: DashboardComparisonQuery | null;
+  transport?: PrivateReadTransport;
+  enabled?: boolean;
+}) {
+  const {
+    siteId,
+    window,
+    filters,
+    search = "",
+    sort = { key: "views", direction: "desc" },
+    comparisonQuery,
+    transport,
+  } = input;
+  const filtersKey = filterQueryKey(filters);
+  const comparisonFiltersKey = comparisonQuery
+    ? filterQueryKey(comparisonQuery.filters)
+    : "no-comparison";
+  return infiniteQueryOptions({
+    queryKey: [
+      "dashboard",
+      "pages-list",
+      siteId,
+      window.from,
+      window.to,
+      window.interval,
+      window.timeZone,
+      filtersKey,
+      search,
+      sort.key,
+      sort.direction,
+      comparisonQuery?.mode ?? "none",
+      comparisonQuery?.window.from ?? null,
+      comparisonQuery?.window.to ?? null,
+      comparisonFiltersKey,
+    ],
+    queryFn: async ({ pageParam, signal }) => {
+      const guard = capturePerceptionGuard(siteId);
+      const page = await fetchPagesDashboard(siteId, window, filters, {
+        cursor: pageParam,
+        limit: PAGE_LIST_PAGE_SIZE,
+        search,
+        sort: sort.key,
+        direction: sort.direction,
+        comparison: comparisonQuery,
+        comparisonMetric: sort.key,
+        comparisonSortBy: "current",
+        signal,
+        ...(transport ? { transport } : {}),
+      });
+      if (!signal.aborted) {
+        observeLoadedDimension(
+          siteId,
+          "page.path",
+          page.data.items.map((row) => row.pathname),
+          guard,
+        );
+      }
+      return page;
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) =>
+      lastPage.data.pagination.hasMore
+        ? lastPage.data.pagination.nextCursor
+        : undefined,
+    enabled: input.enabled ?? true,
+  });
 }

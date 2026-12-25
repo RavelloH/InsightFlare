@@ -61,6 +61,16 @@ export interface AiUsageDay {
   entries: AiUsageEntry[];
 }
 
+/** Longest range of the usage trend, however long usage is kept. */
+export const AI_USAGE_TREND_DAYS = 90;
+
+/** Settled usage of one UTC day. Days without a request are left out. */
+export interface AiUsagePoint {
+  day: string;
+  neurons: number;
+  requests: number;
+}
+
 export interface PublicAiConfig extends AiConfig {
   /** False when the deployment has no AI or ledger binding. */
   bindingAvailable: boolean;
@@ -71,6 +81,13 @@ export interface PublicAiConfig extends AiConfig {
     available: boolean | null;
   }>;
   usage: AiUsageDay | null;
+  /** Null when the ledger could not be read. */
+  trend: {
+    days: number;
+    /** The last UTC day of the trend, by the clock of the server. */
+    today: string;
+    points: AiUsagePoint[];
+  } | null;
 }
 
 export type AiConfigUpdate = Partial<
@@ -142,5 +159,7 @@ export function parseAiConfigUpdate(
       return { ok: false, message: "Unknown AI model" };
     input.model = body.model;
   }
+  if (Object.keys(input).length === 0)
+    return { ok: false, message: "No AI setting to change" };
   return { ok: true, input };
 }

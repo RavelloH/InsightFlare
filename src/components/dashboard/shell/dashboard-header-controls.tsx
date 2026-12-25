@@ -15,14 +15,6 @@ import { Button } from "@insightflare/ui/button";
 import { ButtonGroup } from "@insightflare/ui/button-group";
 import { Calendar } from "@insightflare/ui/calendar";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@insightflare/ui/dialog";
-import {
   Drawer,
   DrawerClose,
   DrawerContent,
@@ -44,6 +36,15 @@ import {
   DropdownMenuTrigger,
 } from "@insightflare/ui/dropdown-menu";
 import { Label } from "@insightflare/ui/label";
+import {
+  ResponsiveDialog,
+  ResponsiveDialogBody,
+  ResponsiveDialogContent,
+  ResponsiveDialogDescription,
+  ResponsiveDialogFooter,
+  ResponsiveDialogHeader,
+  ResponsiveDialogTitle,
+} from "@insightflare/ui/responsive-dialog";
 import {
   Sheet,
   SheetContent,
@@ -77,6 +78,7 @@ import { FilterActiveCountBadge } from "@/components/dashboard/filters/filter-ac
 import { FilterPanel } from "@/components/dashboard/filters/filter-panel";
 import { useDashboardQueryControls } from "@/components/dashboard/shell/dashboard-query-provider";
 import { isLiveListWindow } from "@/components/dashboard/site-pages/common/use-dashboard-query";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useRealtimeChannelSelector } from "@/hooks/use-realtime-channel";
 import {
   replaceUrlWithoutNavigation,
@@ -320,6 +322,7 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
 }: DashboardHeaderControlsProps) {
   const searchParams = useLiveSearchParams();
   const livePathname = usePathname() || "/";
+  const isMobile = useIsMobile();
   const {
     range,
     window,
@@ -918,7 +921,7 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
 
                 <div className="space-y-2">
                   <Label>{messages.dashboardHeader.interval}</Label>
-                  <div className="grid grid-cols-5 gap-1">
+                  <div className="grid grid-cols-3 gap-2">
                     {INTERVAL_ORDER.map((item) => {
                       const enabled = orderedAllowedIntervals.includes(item);
                       const disabledReason = enabled
@@ -927,17 +930,15 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
                       const intervalButton = (
                         <Button
                           type="button"
-                          size="sm"
                           variant={
                             window.interval === item ? "default" : "outline"
                           }
-                          className="w-full justify-center overflow-hidden px-1"
+                          className="w-full justify-center overflow-hidden px-2"
                           disabled={!enabled}
                           onClick={() => {
                             handleIntervalValueChange(item);
                           }}
                         >
-                          <RiTimeLine data-icon="inline-start" />
                           <span className="min-w-0 truncate">
                             {intervalLabel(messages, item)}
                           </span>
@@ -1261,34 +1262,47 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
         </div>
       </div>
 
-      <Dialog open={customDialogOpen} onOpenChange={setCustomDialogOpen}>
-        <DialogContent className="w-fit">
-          <DialogHeader>
-            <DialogTitle icon={RiCalendarLine}>
+      <ResponsiveDialog
+        open={customDialogOpen}
+        onOpenChange={setCustomDialogOpen}
+      >
+        <ResponsiveDialogContent desktopClassName="w-fit">
+          <ResponsiveDialogHeader>
+            <ResponsiveDialogTitle icon={RiCalendarLine}>
               {messages.ranges.custom}
-            </DialogTitle>
-            <DialogDescription>
+            </ResponsiveDialogTitle>
+            <ResponsiveDialogDescription>
               {formatDateSpan(
                 locale,
                 timeZone,
                 customRange?.from,
                 customRange?.to,
               ) || messages.dashboardHeader.customRange}
-            </DialogDescription>
-          </DialogHeader>
-          <Calendar
-            mode="range"
-            captionLayout="dropdown"
-            numberOfMonths={2}
-            selected={pendingCustomRange}
-            onSelect={(value) => {
-              setPendingCustomRange(value);
-            }}
-          />
-          <p className="px-1 text-xs text-muted-foreground">
-            {naturalSelectionText}
-          </p>
-          <DialogFooter>
+            </ResponsiveDialogDescription>
+          </ResponsiveDialogHeader>
+          <ResponsiveDialogBody
+            className={cn("flex flex-col gap-3", isMobile && "items-center")}
+          >
+            <Calendar
+              mode="range"
+              captionLayout="dropdown"
+              numberOfMonths={isMobile ? 1 : 2}
+              className={cn(isMobile && "mx-auto")}
+              selected={pendingCustomRange}
+              onSelect={(value) => {
+                setPendingCustomRange(value);
+              }}
+            />
+            <p
+              className={cn(
+                "px-1 text-xs text-muted-foreground",
+                isMobile && "text-center",
+              )}
+            >
+              {naturalSelectionText}
+            </p>
+          </ResponsiveDialogBody>
+          <ResponsiveDialogFooter showCloseButton={isMobile}>
             <Button
               onClick={() => {
                 if (!pendingNormalized) return;
@@ -1301,9 +1315,9 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
               <RiCheckLine data-icon="inline-start" />
               <span>{messages.dashboardHeader.customApply}</span>
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </ResponsiveDialogFooter>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>
     </>
   );
 });

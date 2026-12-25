@@ -2,12 +2,12 @@ import { memo, useMemo } from "react";
 import { TechnologyShareOverviewView } from "@insightflare/product-ui/technology";
 import { useQuery } from "@tanstack/react-query";
 
-import { shareTrendQueryOptions } from "@/components/dashboard/sharing/share-trend-card";
 import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
 import {
   fetchBrowserEngineTrend,
   fetchBrowserTrend,
 } from "@/lib/dashboard/client/data/index";
+import { shareTrendQueryOptions } from "@/lib/dashboard/client/data/share-trend";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import type { TimeWindow } from "@/lib/dashboard/query-state";

@@ -1,4 +1,11 @@
-import { type ReactElement, useState } from "react";
+import {
+  type PointerEvent as ReactPointerEvent,
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   Tooltip,
   TooltipContent,
@@ -8,6 +15,10 @@ import {
 import type { ChartAnnotation } from "./annotation-layout";
 
 const MAX_DETAILS = 12;
+
+function isTouchLikePointer(pointerType: string | null): boolean {
+  return pointerType === "touch" || pointerType === "pen";
+}
 
 /** Shared native UI tooltip for SVG markers and HTML cohort labels. */
 export function AnnotationTooltip({
@@ -23,19 +34,100 @@ export function AnnotationTooltip({
 }) {
   // Do not allocate portal subscriptions or detail trees for untouched marks.
   const [hasOpened, setHasOpened] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [pinnedByTouch, setPinnedByTouch] = useState(false);
+  const pinnedByTouchRef = useRef(false);
+  const lastPointerTypeRef = useRef<string | null>(null);
+  const triggerRef = useRef<Element | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+
+  const dismissTouchTooltip = useCallback(() => {
+    pinnedByTouchRef.current = false;
+    setPinnedByTouch(false);
+    setOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (!pinnedByTouch) return;
+
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        (triggerRef.current?.contains(target) ||
+          contentRef.current?.contains(target))
+      ) {
+        return;
+      }
+      dismissTouchTooltip();
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        dismissTouchTooltip();
+      }
+    };
+
+    document.addEventListener("pointerdown", handleOutsidePointerDown, true);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener(
+        "pointerdown",
+        handleOutsidePointerDown,
+        true,
+      );
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [pinnedByTouch, dismissTouchTooltip]);
+
+  const handleOpenChange = useCallback((nextOpen: boolean) => {
+    if (nextOpen) {
+      setHasOpened(true);
+      setOpen(true);
+      return;
+    }
+    if (pinnedByTouchRef.current) return;
+    setOpen(false);
+  }, []);
+
+  const handlePointerDown = useCallback((event: ReactPointerEvent) => {
+    lastPointerTypeRef.current = event.pointerType;
+  }, []);
+
+  const handleTouchStart = useCallback(() => {
+    lastPointerTypeRef.current = "touch";
+  }, []);
+
+  const handleClick = useCallback(() => {
+    if (!isTouchLikePointer(lastPointerTypeRef.current)) return;
+    const nextOpen = !pinnedByTouchRef.current;
+    pinnedByTouchRef.current = nextOpen;
+    setPinnedByTouch(nextOpen);
+    if (nextOpen) setHasOpened(true);
+    setOpen(nextOpen);
+  }, []);
+
   return (
-    <Tooltip
-      onOpenChange={(open) => {
-        if (open) setHasOpened(true);
-      }}
-    >
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
+    <Tooltip open={open} onOpenChange={handleOpenChange}>
+      <TooltipTrigger
+        asChild
+        ref={(node) => {
+          triggerRef.current = node;
+        }}
+        onPointerDown={handlePointerDown}
+        onTouchStart={handleTouchStart}
+        onClick={handleClick}
+      >
+        {children}
+      </TooltipTrigger>
       {hasOpened ? (
         <TooltipContent
+          ref={contentRef}
           side={side}
           align="start"
           sideOffset={8}
           collisionPadding={8}
+          onEscapeKeyDown={dismissTouchTooltip}
           className="max-w-[min(20rem,85vw)] break-words"
         >
           <div

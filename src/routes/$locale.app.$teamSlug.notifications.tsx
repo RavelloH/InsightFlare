@@ -7,11 +7,9 @@ import {
 import { RiNotification3Line } from "@remixicon/react";
 import { createFileRoute } from "@tanstack/react-router";
 
-import {
-  TeamNotificationsClient,
-  teamNotificationsQueryOptions,
-} from "@/components/dashboard/admin/team-notifications/client";
+import { TeamNotificationsClient } from "@/components/dashboard/admin/team-notifications/client";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
+import { teamNotificationsQueryOptions } from "@/lib/dashboard/management-query-options";
 import { onboardingPreview } from "@/lib/dashboard/onboarding-preview";
 import { canManageTeam } from "@/lib/dashboard/permissions";
 import { loadTeamNotificationsInitialData } from "@/lib/dashboard/route-data";

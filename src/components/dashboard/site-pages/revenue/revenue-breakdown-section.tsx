@@ -303,6 +303,14 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
         getKey: (row) => row.key,
         getSearchText: (row) => present(row).label,
         getExportLabel: (row) => present(row).label,
+        getLabelKind: (row, tab) =>
+          row.otherValues !== undefined
+            ? "other"
+            : row.value === null
+              ? "unknown"
+              : tab === "campaign" && row.value
+                ? "named"
+                : undefined,
         getActive: (row, tab) =>
           selectable(row) && revenueRowActive(filters, tab, row.value!),
         getInteractive: selectable,

@@ -117,7 +117,14 @@ export function handleBrowserVersionBreakdownContract(
     url,
     ctx,
     queryContext,
-    { variant: "version", browserLimit, versionLimit },
+    {
+      variant: "version",
+      browserLimit,
+      versionLimit,
+      ...(url.searchParams.get("minorVersions") === "1"
+        ? { minorVersions: true }
+        : {}),
+    },
     (data) => ({ data }),
   );
 }

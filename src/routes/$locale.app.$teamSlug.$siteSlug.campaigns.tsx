@@ -1,12 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { shareTrendQueryOptions } from "@/components/dashboard/sharing/share-trend-card";
 import { CampaignsClientPage } from "@/components/dashboard/site-pages/campaigns/campaigns-client-page";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
 import {
   CAMPAIGN_TREND_LIMIT,
   fetchUtmTrend,
 } from "@/lib/dashboard/client/data/referrers";
+import { shareTrendQueryOptions } from "@/lib/dashboard/client/data/share-trend";
 import { buildSitePath } from "@/lib/dashboard/paths";
 import { analyticsNavigationInput } from "@/lib/dashboard/query-preferences";
 import { loadSiteAnalyticsStream } from "@/lib/dashboard/route-data";

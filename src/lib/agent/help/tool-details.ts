@@ -74,19 +74,23 @@ export const toolDetails = {
     parameters: {
       subject:
         "Use a discovered site or team ID. Not all query types support teams.",
-      type: "Choose an available query type; read its individual help before constructing params.",
+      type: "What the query is about: traffic, events, performance, revenue, goal, attribution, session_paths, funnel, retention, realtime, explore or filter_values.",
+      view: "How to look at it, for a type with views. The default is the first view in get_help(topic=query,item=<type>).",
       mode: "execute returns results; validate/explain do not execute analytics.",
       timeRange:
         "Preset or absolute range; absolute end exclusive; default last_7_days.",
       filter:
         "Optional discriminated filter: {type:dsl,expression:string}, {type:inline,expression:expression AST}, or {type:saved,id}. Saved filters require analysis:read; team queries do not support saved filters.",
       scope: "auto/event/session/visitor; affects which observations match.",
-      params: "Type-specific inputs; use query/item schema.",
+      params:
+        "Inputs of the type and view, listed in the tool description; item=<type>.<view> with detail=schema has the exact schema.",
+      compareTo:
+        "Optional {timeRange, filter?} to answer with current, reference and change. Omit its filter to use the same one, null for none. Supported by traffic.summary, traffic.timeseries and traffic.breakdown, which then take other params, and by the revenue views, goal.summary, attribution.report and session_paths.",
       resultFields:
         "Optional array of up to 16 unique exact top-level data field names from the executed response; [] omits data fields except pagination. Not JSON paths or wildcards. Omit for the full result. Selection happens after authorization and query execution, not in the provider. Pagination and meta are retained; unknown fields fail on execution.",
     },
     result:
-      "data contains operation-specific results. meta includes queryType, operation, subject, requestedScope, plannedScope, filterApplied, resolvedRange, provider metadata and referenceRange if applicable. plannedScope is the logical plan, not a guarantee about physical execution. Realtime omits resolvedRange. resultFields is echoed if supplied. Non-execution modes return validated params and logical plan information; selection keys are checked only on execution.",
+      "data contains operation-specific results. meta includes queryType (type and view), operation, subject, requestedScope, plannedScope, filterApplied, resolvedRange, provider metadata and referenceRange if applicable. plannedScope is the logical plan, not a guarantee about physical execution. Realtime omits resolvedRange. resultFields is echoed if supplied. Non-execution modes return validated params and logical plan information; selection keys are checked only on execution.",
     limitations: [
       "Do not infer causation from a breakdown or sum distinct counts across buckets.",
     ],
@@ -154,7 +158,7 @@ export const toolDetails = {
     result:
       "validate returns valid, validated, scope, executed=false; explain returns scope, expansion, requiresRawSource, operation=overview, executed=false. normalize, combine and convert return dsl for reuse as {type:dsl,expression:dsl}, the equivalent expression AST, scope and an optional fingerprint. If scope_required is returned, choose from allowedScopes and retry explicitly; no data was queried. Preserve the selected scope when reusing the expression. For other operations use query mode=validate with the real parameters.",
     limitations: [
-      "Saved filters require analysis:read and actual resource visibility. For Explore-specific event.key/source fields use query(type=explore,mode=validate) instead of the overview-based process_filter.",
+      "Saved filters require analysis:read and actual resource visibility. For Explore-specific event.key/source fields use query(type=explore,mode=validate) instead of process_filter, which validates traffic queries.",
     ],
   },
   get_resource: {
@@ -279,26 +283,36 @@ export const toolDetails = {
   },
   search_records: {
     useCases: [
-      "Find permitted event, visitor or session records for a specific investigation.",
+      "Find permitted event, order, visitor or session records for a specific investigation.",
     ],
     parameters: {
       subject: "Authorized site.",
-      type: "event, visitor or session.",
+      type: "event, order, visitor or session.",
+      currency:
+        "Orders only: those in one ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Orders only: also return each amount converted to this ISO 4217 currency.",
+      refundStatus: "Orders only: none, partial or full.",
+      link: "Orders only: visit, direct, missing or none, as in the link of an order.",
+      search: "Orders only: part of the order ID.",
       filter:
-        "Optional shared DSL, inline or saved filter for standalone event search. Applied before pagination. Saved filters require analysis:read; payload predicates require event_schema:read as well as analytics_detail:read.",
+        "Optional shared DSL, inline or saved filter for orders, standalone event search or sessionPath, where it selects whole sessions. Applied before pagination. Saved filters require analysis:read; payload predicates require event_schema:read as well as analytics_detail:read.",
       eventKey:
         "Optional stable custom:<name> or system:<name> selector for standalone event search.",
       includeRelated:
         "Optional. With journey:read, return authorized anonymous relationship IDs; absent relationships are null.",
       funnelStage:
         "For a visitor or session list, use {funnelId, stepId, outcome: reached|unconverted_in_range}. Requires analysis:read, journey:read and analytics_detail:read. The record type must match the funnel progression scope.",
-      timeRange: "Required; maximum seven days.",
+      sessionPath:
+        "Sessions only: those behind a session_paths report. Its params without limit and includeFlows, and optionally at:{step,node} for one place as in flows (node null: the path is over before the step) or path:{steps,more} for exactly one of its paths. Use the timeRange and filter of the report. Not together with relatedTo or funnelStage.",
+      timeRange:
+        "Required; maximum seven days, or 366 for orders and with sessionPath.",
       relatedTo:
         "Optional {type:visitor|session,id}. Use only visitor→session, visitor→event, or session→event; other combinations are rejected.",
       page: "page.limit 1–100 (default 20) and page.cursor from pagination.nextCursor.",
     },
     result:
-      "data array, pagination and range. Standalone event rows expose eventId/eventName/occurredAt; related events expose id/kind/occurredAt. Visitors expose visitorId/firstSeenAt/lastSeenAt/sessions/views; sessions expose sessionId/startedAt/endedAt/durationMs/views/events. Use actual returned IDs and range.",
+      "data array, pagination and range. Standalone event rows expose eventId/eventName/occurredAt; related events expose id/kind/occurredAt. Visitors expose visitorId/firstSeenAt/lastSeenAt/sessions/views; sessions expose sessionId/startedAt/endedAt/durationMs/views/events. Orders, newest first, expose eventId/orderId/occurredAt/currency/exponent/amountMinor/refundedMinor (all refunds so far)/kind/link/channel/referrer/campaign/device and, with convertTo, converted (null without a rate); amounts are text in minor units. Use actual returned IDs and range.",
     limitations: [
       "Visitor/session/related activity requires journey:read. Record identities are pseudonymous. Funnel stages use ordered progression. unconverted_in_range means the preceding step was reached but this step was not reached in the report; it does not distinguish expired from still-pending journeys.",
     ],

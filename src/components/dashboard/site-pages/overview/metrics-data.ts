@@ -1,5 +1,4 @@
 import {
-  GROWING_PRESETS,
   isReportObservationEligible as isOverviewObservationEligible,
   resolveObservedOverviewEnd,
 } from "@/lib/realtime/report-window";
@@ -9,15 +8,13 @@ export {
 } from "@/lib/realtime/report-window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type MetricAreaPoint } from "@insightflare/product-ui/charts";
-import {
-  keepPreviousData,
-  queryOptions,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useRealtimeChannelSelector } from "@/hooks/use-realtime-channel";
-import { fetchOverview, fetchTrend } from "@/lib/dashboard/client/data/index";
+import {
+  type OverviewBaselineIntent,
+  overviewSummaryQueryOptions,
+} from "@/lib/dashboard/client/data/overview-query";
 import { useLiveSearchParams } from "@/lib/dashboard/client/history";
 import {
   type DashboardComparisonQuery,
@@ -49,15 +46,7 @@ import {
   REALTIME_BASELINE_TAIL_MAX_MS,
 } from "@/lib/realtime/types";
 
-import {
-  emptyOverviewData,
-  emptyTrendData,
-  fallbackUnlessAborted,
-} from "./overview-model";
-import {
-  type OverviewDataSectionProps,
-  type OverviewMetricSeries,
-} from "./types";
+import { type OverviewMetricSeries } from "./types";
 // SQL detail trends are sparse. Live projections are dense, including empty
 // buckets before the site's first activity. Keep the same display semantics
 // for both sources without dropping real zeroes after activity has begun.
@@ -209,263 +198,7 @@ function useStableObservationWindow({
     [preset, from, to, interval, timeZone],
   );
 }
-export type OverviewBaselineIntent = {
-  tailFromMs: number;
-  isCurrent: () => boolean;
-  consume: (baseline: RealtimeViewsBaseline | null) => void;
-  createMockBaseline?: (
-    views: number,
-    template?: RealtimeViewsBaseline,
-    summary?: Pick<OverviewData, "data" | "detail">,
-  ) => RealtimeViewsBaseline | null;
-};
-function stripViewsBaseline(response: OverviewData): OverviewData {
-  if (!("viewsBaseline" in response)) return response;
-  const { viewsBaseline: _baseline, ...ordinary } = response;
-  return ordinary;
-}
-export function overviewSummaryQueryOptions({
-  siteId,
-  window: timeWindow,
-  filters,
-  comparisonQuery,
-  transport,
-  queryEnabled = true,
-  takeBaselineIntent,
-}: Pick<
-  OverviewDataSectionProps,
-  "siteId" | "window" | "filters" | "transport" | "queryEnabled"
-> & {
-  comparisonQuery: DashboardComparisonQuery | null;
-  takeBaselineIntent?: () => OverviewBaselineIntent | undefined;
-}) {
-  const filtersKey = filterQueryKey(filters);
-  const comparisonFiltersKey = comparisonQuery
-    ? filterQueryKey(comparisonQuery.filters)
-    : "none";
-  const comparisonKey = comparisonQuery
-    ? [
-        comparisonQuery.mode,
-        comparisonQuery.window.from,
-        comparisonQuery.window.to,
-        comparisonQuery.window.interval,
-        comparisonQuery.window.timeZone,
-        comparisonFiltersKey,
-      ]
-    : ["none"];
-
-  const resolveTrendData = async (
-    overview: OverviewData,
-    trendWindow: TimeWindow,
-    trendFilters: FilterDocument,
-    signal: AbortSignal,
-  ): Promise<TrendData> => {
-    if (overview.detail) {
-      return {
-        ok: overview.ok,
-        interval: overview.detail.interval,
-        data: overview.detail.data,
-      };
-    }
-
-    return fetchTrend(siteId, trendWindow, trendFilters, {
-      signal,
-      ...(transport ? { transport } : {}),
-    }).catch((error) =>
-      fallbackUnlessAborted(error, () => emptyTrendData(trendWindow.interval)),
-    );
-  };
-
-  return queryOptions({
-    queryKey: [
-      "dashboard",
-      "overview-summary",
-      siteId,
-      timeWindow.from,
-      timeWindow.to,
-      timeWindow.interval,
-      timeWindow.timeZone,
-      filtersKey,
-      "comparison",
-      ...comparisonKey,
-    ],
-    queryFn: async ({ signal }) => {
-      if (comparisonQuery) {
-        const [currentResponse, comparisonResponse] = await Promise.all([
-          fetchOverview(siteId, timeWindow, filters, {
-            includeChange: false,
-            includeDetail: true,
-            signal,
-            ...(transport ? { transport } : {}),
-          }).catch((error) => fallbackUnlessAborted(error, emptyOverviewData)),
-          fetchOverview(
-            siteId,
-            comparisonQuery.window,
-            comparisonQuery.filters,
-            {
-              includeChange: false,
-              includeDetail: true,
-              signal,
-              ...(transport ? { transport } : {}),
-            },
-          ).catch((error) => fallbackUnlessAborted(error, emptyOverviewData)),
-        ]);
-        const current = stripViewsBaseline(currentResponse);
-        const comparison = stripViewsBaseline(comparisonResponse);
-        const [trend, comparisonTrend] = await Promise.all([
-          resolveTrendData(current, timeWindow, filters, signal),
-          resolveTrendData(
-            comparison,
-            comparisonQuery.window,
-            comparisonQuery.filters,
-            signal,
-          ),
-        ]);
-
-        return {
-          overview: current,
-          previousOverview: emptyOverviewData(),
-          trendData: trend,
-          comparisonOverview: comparison,
-          comparisonTrendData: comparisonTrend,
-          dataWindow: {
-            from: timeWindow.from,
-            to: timeWindow.to,
-            interval: timeWindow.interval,
-            timeZone: timeWindow.timeZone,
-          },
-        };
-      }
-
-      // Do not intercept SSR/deferred reads, comparisons, filtered reads or
-      // fixed/sliding windows. Only a real query execution may claim an intent.
-      const intent =
-        typeof window !== "undefined" &&
-        queryEnabled &&
-        !transport &&
-        !signal.aborted &&
-        !siteId.startsWith("public:") &&
-        filters.root === null &&
-        GROWING_PRESETS.includes(timeWindow.preset)
-          ? takeBaselineIntent?.()
-          : undefined;
-      const now = Date.now();
-      const capture =
-        intent &&
-        intent.isCurrent() &&
-        Number.isSafeInteger(intent.tailFromMs) &&
-        intent.tailFromMs >= timeWindow.from &&
-        intent.tailFromMs < timeWindow.to &&
-        timeWindow.to - intent.tailFromMs <= REALTIME_BASELINE_TAIL_MAX_MS &&
-        Math.abs(timeWindow.to - now) <= 60_000;
-      let settled = false;
-      const settleCapture = (baseline: RealtimeViewsBaseline | null) => {
-        if (settled) return;
-        settled = true;
-        if (intent?.isCurrent()) intent.consume(baseline);
-      };
-      const cancelCapture = () => settleCapture(null);
-      if (intent) {
-        signal.addEventListener("abort", cancelCapture, { once: true });
-        if (signal.aborted) cancelCapture();
-      }
-      const response = await fetchOverview(siteId, timeWindow, filters, {
-        includeChange: true,
-        includeDetail: true,
-        signal,
-        ...(capture
-          ? {
-              includeViewsBaseline: true,
-              viewsBaselineTailFromMs: intent.tailFromMs,
-            }
-          : transport
-            ? { transport }
-            : {}),
-      })
-        .catch((error) => {
-          if (
-            signal.aborted ||
-            (error instanceof Error && error.name === "AbortError")
-          ) {
-            cancelCapture();
-            throw error;
-          }
-          return emptyOverviewData();
-        })
-        .finally(() => {
-          if (intent) signal.removeEventListener("abort", cancelCapture);
-        });
-      // Identity-bearing responses must never be returned into Query Cache.
-      const current = stripViewsBaseline(response);
-      const viewsBaseline = response.viewsBaseline;
-      if (intent)
-        settleCapture(
-          !signal.aborted && capture && response.ok
-            ? intent.createMockBaseline
-              ? intent.createMockBaseline(
-                  response.data.views,
-                  viewsBaseline,
-                  response,
-                )
-              : (viewsBaseline ?? null)
-            : null,
-        );
-      const previousTo = Math.max(timeWindow.from - 1, 0);
-      const previousFrom = Math.max(
-        previousTo - (timeWindow.to - timeWindow.from),
-        0,
-      );
-      const previousWindow: TimeWindow = {
-        ...timeWindow,
-        from: previousFrom,
-        to: previousTo,
-      };
-      const [previous, trend] = await Promise.all([
-        current.previousData
-          ? Promise.resolve({
-              ok: current.ok,
-              data: current.previousData,
-            } as OverviewData)
-          : fetchOverview(siteId, previousWindow, filters, {
-              signal,
-              ...(transport ? { transport } : {}),
-            })
-              .then(stripViewsBaseline)
-              .catch((error) =>
-                fallbackUnlessAborted(error, emptyOverviewData),
-              ),
-        current.detail
-          ? Promise.resolve({
-              ok: current.ok,
-              interval: current.detail.interval,
-              data: current.detail.data,
-            } as TrendData)
-          : fetchTrend(siteId, timeWindow, filters, {
-              signal,
-              ...(transport ? { transport } : {}),
-            }).catch((error) =>
-              fallbackUnlessAborted(error, () =>
-                emptyTrendData(timeWindow.interval),
-              ),
-            ),
-      ]);
-
-      return {
-        overview: current,
-        previousOverview: previous,
-        trendData: trend,
-        dataWindow: {
-          from: timeWindow.from,
-          to: timeWindow.to,
-          interval: timeWindow.interval,
-          timeZone: timeWindow.timeZone,
-        },
-      };
-    },
-    enabled: typeof window !== "undefined" && queryEnabled,
-    placeholderData: keepPreviousData,
-  });
-}
+export type { OverviewBaselineIntent };
 
 export function useOverviewSummaryQuery(
   input: Parameters<typeof overviewSummaryQueryOptions>[0],

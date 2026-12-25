@@ -1,12 +1,11 @@
 import type {
   SessionPathOptions,
-  SessionPathPosition,
+  SessionPathSelection,
 } from "@/lib/session-paths/report";
 
 /**
- * Optional analysis context used by journey list queries.  This is an
- * internal dashboard capability; it is intentionally not part of the public
- * API v1 filter contract.
+ * Optional analysis context used by journey list queries. API v1 and MCP offer
+ * it as named parameters such as sessionPath, not as part of a filter.
  */
 export type JourneyAnalysisContext =
   | {
@@ -25,5 +24,5 @@ export type JourneyAnalysisContext =
       readonly type: "path";
       readonly options: SessionPathOptions;
       /** Null for all sessions with a path. */
-      readonly position: SessionPathPosition | null;
+      readonly selection: SessionPathSelection | null;
     };

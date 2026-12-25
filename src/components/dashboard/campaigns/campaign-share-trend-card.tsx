@@ -139,6 +139,7 @@ function CampaignTrendPanel({
       title={title}
       fetchTrend={fetchTrend}
       otherLabel={messages.browsers.otherLabel}
+      freeNames
     />
   );
 }

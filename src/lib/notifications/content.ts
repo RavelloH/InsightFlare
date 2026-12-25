@@ -1,11 +1,16 @@
 import type { Locale } from "@/lib/i18n/config";
 
-import { formatNotificationNumber } from "./email-format";
+import {
+  formatNotificationDecimal,
+  formatNotificationMetricValue,
+  formatNotificationNumber,
+} from "./email-format";
 import { NOTIFICATION_EMAIL_MESSAGES } from "./email-i18n";
 import type {
   NotificationMessageType,
   NotificationSeverity,
 } from "./message-types";
+import { rollingHoursFromKey, RULE_METRICS } from "./metric-condition";
 
 export { formatNotificationNumber } from "./email-format";
 
@@ -26,9 +31,6 @@ export interface NotificationContent {
   bodyText: string;
 }
 
-type MetricKey = "views" | "visitors" | "sessions";
-type WindowKey = "last_1h" | "last_24h" | "yesterday";
-
 function format(template: string, values: Record<string, string>): string {
   return template.replace(
     /\{([a-zA-Z0-9_]+)\}/g,
@@ -44,30 +46,66 @@ export function notificationSiteName(data: Record<string, unknown>): string {
   return "Site";
 }
 
+/** Name of the metric a message is about, with its event and filter. */
 export function notificationMetricLabel(
   locale: Locale,
   value: unknown,
+  data: Record<string, unknown> = {},
 ): string {
-  const key =
-    value === "views" || value === "visitors" || value === "sessions"
-      ? value
-      : "views";
-  return NOTIFICATION_EMAIL_MESSAGES[locale].threshold.metricLabels[
-    key as MetricKey
-  ];
+  const messages = NOTIFICATION_EMAIL_MESSAGES[locale].threshold;
+  const metric =
+    RULE_METRICS.find((candidate) => candidate === value) ?? "views";
+  const label =
+    metric === "events" && typeof data.eventName === "string" && data.eventName
+      ? format(messages.namedEvent, { event: data.eventName })
+      : messages.metricLabels[metric];
+  return data.filtered === true
+    ? format(messages.filtered, { metric: label })
+    : label;
 }
 
 export function notificationWindowLabel(
   locale: Locale,
   value: unknown,
 ): string {
-  const key =
-    value === "last_1h" || value === "last_24h" || value === "yesterday"
-      ? value
-      : "last_1h";
-  return NOTIFICATION_EMAIL_MESSAGES[locale].threshold.windows[
-    key as WindowKey
-  ];
+  const { windows } = NOTIFICATION_EMAIL_MESSAGES[locale].threshold;
+  if (
+    value === "last_24h" ||
+    value === "yesterday" ||
+    value === "previous_week" ||
+    value === "previous_month"
+  ) {
+    return windows[value];
+  }
+  const hours = rollingHoursFromKey(value) ?? 1;
+  if (hours === 1) return windows.last_1h;
+  return hours % 24 === 0
+    ? format(windows.last_days, { days: String(hours / 24) })
+    : format(windows.last_hours, { hours: String(hours) });
+}
+
+/** How far a metric moved, in percent or in the unit of the metric. */
+export function notificationChangeLabel(
+  locale: Locale,
+  data: Record<string, unknown>,
+): string {
+  const change = Number(data.change);
+  if (data.mode === "percent" || !Number.isFinite(change)) {
+    return `${formatNotificationNumber(change, locale)}${data.mode === "percent" ? "%" : ""}`;
+  }
+  if (data.metric === "bounceRate") {
+    return format(
+      NOTIFICATION_EMAIL_MESSAGES[locale].threshold.percentagePoints,
+      { value: formatNotificationDecimal(change, locale) },
+    );
+  }
+  // Durations have no negative form of their own.
+  const negative = change < 0 && data.metric === "avgDuration";
+  return `${negative ? "-" : ""}${formatNotificationMetricValue(
+    data.metric,
+    negative ? -change : change,
+    locale,
+  )}`;
 }
 
 function reportContent(input: NotificationContentInput): NotificationContent {
@@ -105,25 +143,50 @@ function reportContent(input: NotificationContentInput): NotificationContent {
   };
 }
 
+/** Several rules can watch one site, so say which of them this is about. */
+function withRuleName(
+  input: NotificationContentInput,
+  summary: string,
+): string {
+  const { ruleName } = input.data;
+  if (typeof ruleName !== "string" || !ruleName.trim()) return summary;
+  return `${ruleName.trim()}${input.locale === "en" ? ": " : "："}${summary}`;
+}
+
 function thresholdContent(
   input: NotificationContentInput,
 ): NotificationContent {
   const messages = NOTIFICATION_EMAIL_MESSAGES[input.locale];
   const site = notificationSiteName(input.data);
-  const metric = notificationMetricLabel(input.locale, input.data.metric);
+  const metric = notificationMetricLabel(
+    input.locale,
+    input.data.metric,
+    input.data,
+  );
   const window = notificationWindowLabel(input.locale, input.data.window);
   const operator =
     typeof input.data.operator === "string" ? input.data.operator : ">=";
-  const value = formatNotificationNumber(input.data.value, input.locale);
-  const target = formatNotificationNumber(input.data.target, input.locale);
+  const value = formatNotificationMetricValue(
+    input.data.metric,
+    input.data.value,
+    input.locale,
+  );
+  const target = formatNotificationMetricValue(
+    input.data.metric,
+    input.data.target,
+    input.locale,
+  );
   const subject = format(messages.threshold.subject, { site });
-  const summary = format(messages.threshold.summary, {
-    window,
-    metric,
-    value,
-    operator,
-    target,
-  });
+  const summary = withRuleName(
+    input,
+    format(messages.threshold.summary, {
+      window,
+      metric,
+      value,
+      operator,
+      target,
+    }),
+  );
   return {
     subject,
     title: format(messages.threshold.title, { site }),
@@ -169,17 +232,27 @@ function milestoneContent(
 function changeContent(input: NotificationContentInput): NotificationContent {
   const messages = NOTIFICATION_EMAIL_MESSAGES[input.locale];
   const site = notificationSiteName(input.data);
-  const metric = notificationMetricLabel(input.locale, input.data.metric);
+  const metric = notificationMetricLabel(
+    input.locale,
+    input.data.metric,
+    input.data,
+  );
   const window = notificationWindowLabel(input.locale, input.data.window);
-  const change = `${formatNotificationNumber(input.data.change, input.locale)}${
-    input.data.mode === "percent" ? "%" : ""
-  }`;
+  const change = notificationChangeLabel(input.locale, input.data);
   const subject = format(messages.change.subject, { site });
-  const summary = format(messages.change.summary, {
-    window,
-    metric,
-    change,
-  });
+  const summary = withRuleName(
+    input,
+    format(
+      input.data.compare === "same_period_last_week"
+        ? messages.change.summaryLastWeek
+        : messages.change.summary,
+      {
+        window,
+        metric,
+        change,
+      },
+    ),
+  );
   return {
     subject,
     title: format(messages.change.title, { site }),

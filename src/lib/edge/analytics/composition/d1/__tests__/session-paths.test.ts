@@ -18,11 +18,12 @@ import {
   serializeFilterParams,
 } from "@/lib/filter-contract/index";
 import {
+  mergePath,
   mergePathIds,
   MORE_STEPS,
-  type SessionPathPosition,
-  sessionPathPositionParams,
   type SessionPathReport,
+  type SessionPathSelection,
+  sessionPathSelectionParams,
   sessionPathTarget,
 } from "@/lib/session-paths/report";
 
@@ -112,7 +113,7 @@ const read = (params: Record<string, string> = {}, filter?: string) =>
 /** The sessions that the list shows for a place in the paths, page by page. */
 async function listed(
   params: Record<string, string>,
-  position: SessionPathPosition | null = null,
+  selection: SessionPathSelection | null = null,
   filter?: string,
 ) {
   const found: string[] = [];
@@ -127,7 +128,7 @@ async function listed(
         analysisType: "path",
         limit: "40",
         ...params,
-        ...sessionPathPositionParams(position),
+        ...sessionPathSelectionParams(selection),
         ...(cursor ? { cursor } : {}),
       },
       filter,
@@ -443,6 +444,109 @@ describe("session paths", () => {
     ).toBe(0);
   });
 
+  it("cuts addresses off after some directories like the interface", async () => {
+    const addresses = [
+      "/",
+      "/blog",
+      "/blog/",
+      "/blog/a",
+      "/blog/a/",
+      "/blog/2026/a",
+      "/blog/2026/b/c",
+      "/orders/12/items",
+      "/orders/12",
+      "//a/b",
+      "/blog//x",
+      "/ünï/ä/b",
+      '/q/"x"/y',
+      "blog/a/b/c",
+      "",
+    ];
+    addresses.forEach((address, index) => {
+      db.prepare(
+        `INSERT INTO visits(visit_id, site_id, site_pk, visitor_id, session_id, status, started_at,
+          last_activity_at, pathname, hostname)
+         VALUES (?, 'site-1', 1, 'x', ?, 'finalized', ?, ?, ?, 'shop.test')`,
+      ).run(`m${index}`, `m${index}`, FROM, FROM, address);
+    });
+    for (const directories of [1, 2] as const)
+      for (const mergeIds of [true, false]) {
+        const { paths } = await read({
+          directories: String(directories),
+          ...(mergeIds ? {} : { ids: "keep" }),
+        });
+        expect(
+          paths
+            .flatMap(({ steps, sessions }) =>
+              Array.from({ length: sessions }, () => steps[0]),
+            )
+            .sort(),
+        ).toEqual(
+          addresses
+            .map(
+              (address) =>
+                `page:${mergePath(address, { mergeIds, directories })}`,
+            )
+            .sort(),
+        );
+      }
+    const merged = (address: string, directories: 1 | 2) =>
+      mergePath(address, { mergeIds: true, directories });
+    expect(merged("/blog/2026/a", 1)).toBe("/blog/*");
+    expect(merged("/blog/2026/a", 2)).toBe("/blog/:id/*");
+    // The directory itself is a page of its own.
+    expect(merged("/blog/", 1)).toBe("/blog/");
+    // Any address of the directory stands for it.
+    for (const start of ["page:/blog/none", "page:/blog/*"])
+      expect((await read({ start, directories: "1" })).sessions).toBe(5);
+    expect(
+      await listed({ directories: "1" }, { step: 1, node: "page:/orders/*" }),
+    ).toHaveLength(2);
+  });
+
+  it("shows where sessions go that miss the end", async () => {
+    session("a", "/", "/pricing", "/signup");
+    session("b", "/", "/pricing", "/docs");
+    session("c", "/signup", "/", "/blog");
+    session("d", "/blog");
+    session("e", "/");
+    const params = { start: "page:/", end: "page:/signup", missed: "1" };
+    const report = await read(params);
+    expect(report).toMatchObject({
+      total: 5,
+      started: 4,
+      sessions: 3,
+      single: 1,
+    });
+    expect(paths(report)).toEqual({
+      "/ > /pricing > /docs": 1,
+      "/ > /blog": 1,
+      "/": 1,
+    });
+    // They are over after their last step.
+    expect(flows(report)["2: /blog > end"]).toBe(1);
+    expect(await listed(params)).toEqual(["b", "c", "e"]);
+    expect(await listed(params, { step: 2, node: null })).toEqual(["e"]);
+    expect(
+      paths(await read({ ...params, direction: "backward", steps: "3" })),
+    ).toEqual(paths(report));
+    // Without a start, the end is nowhere in the session.
+    expect(await listed({ end: "page:/signup", missed: "1" })).toEqual([
+      "b",
+      "d",
+      "e",
+    ]);
+    // The end can be something that is no step.
+    record("b", "signup", 9);
+    expect(
+      await listed({
+        start: "page:/",
+        end: "event:custom:signup",
+        missed: "1",
+      }),
+    ).toEqual(["a", "c", "e"]);
+  });
+
   it("selects whole sessions with the filter", async () => {
     session("a", "/", "/pricing", "/signup");
     session("b", "/", "/blog");
@@ -575,6 +679,14 @@ describe("session paths", () => {
           };
           const report = await read(params);
           const [next, count2] = [...second][0] ?? ["/none", 0];
+          if (end) {
+            const missed = await read({ ...params, missed: "1" });
+            // Those without any step have no path.
+            const reached = report.sessions + missed.sessions;
+            expect(missed.total).toBe(report.total);
+            if (start) expect(reached).toBe(started);
+            else expect(reached).toBeLessThanOrEqual(started);
+          }
           expect(
             (
               await read({
@@ -604,7 +716,7 @@ describe("session paths", () => {
               report.single + count(report.flows.filter((row) => !goesOn(row))),
             ).toBe(report.sessions);
         }
-  });
+  }, 30_000);
 
   it("lists the sessions of a step", async () => {
     session("a", "/", "/pricing", "/signup");
@@ -627,6 +739,13 @@ describe("session paths", () => {
       { analysisStep: "1" },
       { analysisStep: "2", analysisNode: "" },
       { analysisNode: "page:/" },
+      { analysisPath: "page:/" },
+      { analysisPath: "[[],false]" },
+      { analysisPath: '[["/"],false]' },
+      { analysisPath: '[["page:/"],1]' },
+      { analysisPath: '[["page:/"],true]' },
+      { analysisPath: '[["page:/"],false]', analysisStep: "2" },
+      { analysisPath: '[["page:/","page:/a"],false]', steps: "1" },
       { nodes: "sessions" },
     ] as Record<string, string>[])
       await expect(listed(params)).rejects.toThrow("400");
@@ -658,6 +777,16 @@ describe("session paths", () => {
       { nodes: "both", steps: "3", end: "event:custom:signup" },
       { start: "page:/p/:id", end: "page:/a", direction: "backward" },
       { start: "page:/p/1", ids: "keep" },
+      { directories: "1", start: "page:/p/*" },
+      { nodes: "both", start: "page:/a", end: "page:/b", missed: "1" },
+      {
+        nodes: "both",
+        steps: "3",
+        direction: "backward",
+        start: "page:/a",
+        end: "event:custom:play",
+        missed: "1",
+      },
       {
         nodes: "both",
         exclude: '["page:/b","event:custom:play"]',
@@ -671,7 +800,13 @@ describe("session paths", () => {
         direction,
         start: params.start ?? null,
         end: params.end ?? null,
+        missed: params.missed === "1",
       });
+      for (const path of report.paths.slice(0, 12))
+        expect(
+          await listed(params, path),
+          `${JSON.stringify(params)} ${JSON.stringify(path)}`,
+        ).toHaveLength(path.sessions);
       const diagram = createPathDiagram(
         report.flows,
         direction,
@@ -706,6 +841,9 @@ describe("session paths", () => {
 
   it("rejects unknown options", async () => {
     const invalid: Record<string, string>[] = [
+      { missed: "1" },
+      { end: "page:/", missed: "0" },
+      { directories: "3" },
       { nodes: "sessions" },
       { direction: "up" },
       { steps: "4" },

@@ -1,4 +1,5 @@
 appName: InsightFlare
+appDescription: InsightFlare 分析儀表板
 uiPrimitives:
   sidebarTitle: 側邊欄
   sidebarMobileDescription: 顯示行動裝置側邊欄。
@@ -215,8 +216,8 @@ dashboardHeader:
   rangeGroupAdvanced: 高階
   intervalDisabledMinute: 僅在 1 小時內可選分鐘間隔。
   intervalDisabledHour: 僅在 7 天內可選小時間隔。
-  intervalDisabledDay: 僅在最近 90 天內可選日間隔。
-  intervalDisabledWeek: 僅在最近 12 個月內可選周間隔。
+  intervalDisabledDay: 僅在 90 天以內的時間範圍可選日間隔。
+  intervalDisabledWeek: 僅在 12 個月以內的時間範圍可選週間隔。
   filterTitle: 篩選條件
   filterSubtitle: 建立、儲存篩選條件，或者使用個人/團隊儲存的篩選條件。
   filterDisabledRealtime: 即時頁面中篩選不可用。
@@ -1574,6 +1575,8 @@ funnels:
   visitors: 訪客
   conversion: 轉換率
   pathsAfterStep: "後續路徑"
+  pathsOfDropOff: "流失去向"
+  pathsOfDropOffHint: "查看同一次工作階段中經過這一步、但之後沒有到達下一步的工作階段。不檢查更早的步驟，所以數量可能與漏斗的流失不同。"
   stepConversion: 步驟轉換率
   dropOff: 流失
   updated: 更新於
@@ -1707,7 +1710,11 @@ sessionPaths:
   stepCount: "{count} 步"
   ids: "網址中的編號"
   mergeIds: "合併網址編號"
-  keepIds: "保留原始網址"
+  keepIds: "不合併網址編號"
+  directories: "目錄"
+  keepDirectories: "不合併目錄"
+  mergeDirectories: "合併到 {count} 級目錄"
+  directoriesNotice: "帶 * 的步驟包含該目錄下的全部頁面，連續瀏覽其中多個頁面只計一次。"
   searchAnchor: "搜尋頁面和事件"
   sessionShare: "占全部工作階段"
   sessionShareDetail: "共 {total} 次工作階段"
@@ -1730,8 +1737,13 @@ sessionPaths:
   sessionsStart: "經過起點的工作階段"
   sessionsEnd: "到達終點的工作階段"
   sessionsBoth: "經過起點後到達終點的工作階段"
+  sessionsStartMissed: "經過起點但未到達終點的工作階段"
   reached: "到達率"
   reachedDetail: "共 {total} 次工作階段經過起點"
+  outcome: "是否到達終點"
+  missedEnd: "未到達終點的工作階段"
+  missedRate: "未到達率"
+  missedNotice: "只含未到達終點的工作階段，顯示到工作階段的最後一步。"
   direct: "直接到達"
   directDetail: "{count} 次工作階段中間沒有其他步驟"
   singleDetail: "{count} 次工作階段沒有其他步驟"
@@ -1830,6 +1842,23 @@ revenue:
   refundFull: "已退款"
   visitNotFound: "未找到造訪"
   noIdentity: "未提供訪客資訊"
+  linkStatus: "關聯狀態"
+  allLinkStates: "全部關聯狀態"
+  linkVisit: "已關聯造訪"
+  linkDirect: "僅有訪客識別"
+  issuesTitle: "需要檢查的訂單記錄"
+  refundIssue: "問題"
+  issueUnmatched: "沒有對應的購買"
+  issueCurrencyMismatch: "幣種與購買不同"
+  issueOverRefunded: "退款超過購買金額"
+  issueConflictingReport: "重複上報且內容不同（未計入）"
+  conflictingReports: "與已記錄內容不同而被拒絕的上報"
+  cancel: "取消"
+  dismissIssue: "忽略"
+  dismissTitle: "忽略這筆上報？"
+  dismissDescription: "已記錄的內容維持不變，內容相同的上報不再列出。此操作無法復原。"
+  dismissFailed: "忽略失敗"
+  issuesLimited: "僅列出最近 {count} 筆。"
   orderDetails: "訂單詳情"
   paid: "實付"
   purchase: "購買"
@@ -3196,10 +3225,20 @@ notificationEmail:
       views: 瀏覽量
       visitors: 訪客數
       sessions: 工作階段數
+      bounceRate: 跳出率
+      avgDuration: 平均造訪時長
+      events: 事件數
     windows:
       last_1h: 過去 1 小時
       last_24h: 過去 24 小時
       yesterday: 昨天
+      last_hours: "過去 {hours} 小時"
+      last_days: "過去 {days} 天"
+      previous_week: 上週
+      previous_month: 上個月
+    namedEvent: "「{event}」事件數"
+    filtered: "{metric}（已篩選）"
+    percentagePoints: "{value} 個百分點"
   health:
     subject: "{site} 已超過 {hours} 小時沒有收到造訪資料"
     title: "{site} 已超過 {hours} 小時沒有收到造訪資料"
@@ -3208,6 +3247,7 @@ notificationEmail:
     subject: "{site} 流量變化提醒"
     title: "{site} 流量變化提醒"
     summary: "{window}的{metric}變化了 {change}。"
+    summaryLastWeek: "{window}的{metric}與上週同一時段相比變化了 {change}。"
 runtimeConfigError:
   title: 需要執行時設定
   eyebrow: 部署已暫停
@@ -3457,6 +3497,45 @@ teamManagement:
     summaryWhenSingleCondition: "當滿足此條件時，傳送{type}通知："
     summaryConditionThreshold: "{window}{metric}{operator}{value}"
     summaryConditionChange: "{window}{metric}{mode}變化{operator}{value}"
+    conditionNamedEvent: "「{event}」事件數"
+    conditionFiltered: "{metric}（已篩選）"
+    conditionLastWeek: "{condition}（與上週同一時段相比）"
+    conditionSeconds: "{value} 秒"
+    conditionPercentagePoints: "{value} 個百分點"
+    conditionInvalid: 無法執行
+    conditionInvalidHint: 儲存的條件已失效，請編輯規則進行修正。
+    valueWithUnit: "{label}（{unit}）"
+    eventLabel: "事件"
+    allEvents: "全部事件"
+    customWindow: "自訂"
+    windowHoursLabel: "小時數"
+    compareLabel: "對比"
+    comparePrevious: "上一週期"
+    compareLastWeek: "上週同一時段"
+    minSampleLabel: "最小資料量"
+    minSampleCountHint: "兩個時段都低於此數值時不提醒。"
+    minSampleVisitsHint: "造訪次數低於此數值時不提醒。"
+    filterLabel: "篩選"
+    filterCount: "{count} 個條件"
+    filterNone: "未篩選"
+    repeatLabel: "重複提醒"
+    cooldownAfterRecovery: "恢復後，距離上次提醒滿這段時間才會再次提醒。"
+    valueUnits:
+      percent: "%"
+      percentagePoints: "百分點"
+      seconds: "秒"
+    repeatModes:
+      after_recovery: "提醒一次，恢復後再提醒"
+      cooldown: "冷卻時間過後再次提醒"
+    conditionErrors:
+      invalid_event: "請重新選擇事件。"
+      invalid_filter: "有篩選條件無效，請開啟篩選檢查。"
+      filter_full_history: "有篩選需要讀取訪客的全部歷史。規則只能按時間視窗內發生的內容篩選。"
+      invalid_window: "時間視窗須為 1 到 744 之間的整數小時。"
+      invalid_value: "請為每個條件填寫數值。"
+      invalid_min_sample: "最小資料量須為不小於 0 的整數。"
+      invalid_repeat: "冷卻時間最長為 366 天。"
+      filter_interval_too_short: "帶篩選的規則最多每小時檢查一次，請選擇更長的間隔。"
     summaryReportSchedule: "{period}：{schedule}"
     summaryMilestoneCondition: "{metric} 每達到 {step} 觸發"
     summaryHealthCondition: "{hours} 小時無資料"
@@ -3555,10 +3634,17 @@ teamManagement:
       views: 瀏覽量
       visitors: 訪客
       sessions: 工作階段
+      bounceRate: 跳出率
+      avgDuration: 平均造訪時長
+      events: 事件數
     windows:
       last_1h: 最近 1 小時
       last_24h: 最近 24 小時
       yesterday: 昨天
+      last_hours: "最近 {hours} 小時"
+      last_days: "最近 {days} 天"
+      previous_week: 上週
+      previous_month: 上個月
     emailPreviewPage:
       title: 通知郵件預覽
       subtitle: 不建立訊息、不呼叫 Resend，直接渲染通知郵件。
@@ -3809,6 +3895,23 @@ managementPages:
     defaultExecutionTime: 預設
     taskStateSaved: 任務狀態已更新。
     taskStateSaveFailed: 更新任務狀態失敗。
+    actions: "操作"
+    runNow: "立即執行"
+    stopRun: "停止本次執行"
+    runStarted: "任務已開始執行。"
+    stopRequested: "任務會在處理完目前批次後停止。"
+    actionFailed: "操作失敗。"
+    disable: "停用"
+    disableTitle: "停用此任務？"
+    disableWarnings:
+      visit_hourly_rollup: "新的小時資料將不再彙總，儀表板需要讀取更多原始資料，造訪量增長後會變慢。"
+      event_hourly_rollup: "新的小時資料將不再彙總，事件報告需要讀取更多原始資料，新的事件欄位也不會收錄。"
+      database_maintenance: "過期的記錄、通知和 AI 用量將不再刪除，資料庫會持續增大。"
+      notification_tick: "通知規則將不再檢查，也不會傳送報告或提醒。"
+    triggers:
+      cron: "排程"
+      manual: "手動"
+      retry: "重試"
     lastStatus: 最近狀態
     runs30d: 30 天執行
     successRate30d: 30 天成功率
@@ -4106,12 +4209,12 @@ aiCharts:
   time: "時間"
   previousPeriod: "對比時段"
   unnamed: "（無名稱）"
-  notice: "由 AI 根據圖表中的資料產生，可能有遺漏。"
+  notice: "由 AI 根據圖表中的資料產生，可能有錯誤，請對照依據的資料核實。"
   demoNotice: "這是展示用的預設回答，沒有呼叫 AI 模型。"
   errors:
     disabled: "AI 功能已關閉。"
-    daily_limit: "今天的 AI 用量已達上限，UTC 0 點重置。"
-    user_limit: "你今天的 AI 用量已達上限，UTC 0 點重置。"
+    daily_limit: "今天剩餘的 AI 用量不足以解讀這張圖表，UTC 0 點重置。如果經常出現，可由管理員調高上限。"
+    user_limit: "你今天剩餘的 AI 用量不足以解讀這張圖表，UTC 0 點重置。如果經常出現，請聯絡管理員調高上限。"
     provider_exhausted: "Cloudflare 帳戶今天的免費 AI 額度已用完，UTC 0 點重置。"
     timeout: "AI 模型回應逾時。"
     failed: "未能解讀這張圖表。"
@@ -4126,7 +4229,7 @@ systemSettings:
     description: "使用 Cloudflare Workers AI 解讀圖表。"
     enabled: "啟用 AI 功能"
     enabledHint: "只會把圖表中顯示的資料傳送給你自己的 Cloudflare 帳戶中的 Workers AI。"
-    bindingMissing: "目前部署沒有 Workers AI 綁定，無法使用 AI 功能。請用部署工具升級 InsightFlare 以新增綁定。"
+    bindingMissing: "目前部署缺少 AI 功能所需的綁定（AI 或 AI_LEDGER_DO）。請用部署工具升級 InsightFlare 以新增綁定。"
     dailyLimit: "每日上限（神經元）"
     userDailyLimit: "每人每日上限（神經元）"
     model: "模型"
@@ -4137,6 +4240,8 @@ systemSettings:
     saved: "AI 設定已儲存。"
     saveFailed: "儲存 AI 設定失敗。"
     loadFailed: "讀取 AI 設定失敗。"
+    trendTitle: "用量趨勢"
+    trendTotal: "最近 {days} 天共 {used} 神經元"
     usageTitle: "今日用量"
     usageTotal: "{used} / {limit} 神經元"
     usageEmpty: "今天還沒有使用 AI。"
@@ -4165,7 +4270,7 @@ systemSettings:
   subtitle: 管理目前 InsightFlare 例項的全站設定。
   guide: 教程
   analyticsEngineTitle: 分析引擎
-  analyticsEngineDescription: 設定用於讀取請求觀測以及未來流量和事件分析資料的 Cloudflare 憑據。
+  analyticsEngineDescription: 設定用於讀取請求觀測、系統效能以及未來流量與事件分析資料的 Cloudflare 憑證。
   analyticsEngineAccountIdLabel: Cloudflare Account ID
   analyticsEngineApiTokenLabel: Cloudflare API Token
   analyticsEngineApiTokenPlaceholder: 檢視教程以取得 Cloudflare API Token
@@ -4187,8 +4292,7 @@ systemSettings:
   analyticsEngineGuideDescription: 分析引擎需要 Cloudflare 帳號資訊和一個可讀取 Analytics Engine 的 API Token。
   analyticsEngineGuideSteps:
     - 開啟 Cloudflare Dashboard，進入目標帳號並複製 Account ID。
-    - 在 Workers & Pages 中啟用 Analytics Engine；Request、Traffic 和 Event
-      三個資料集會隨部署自動建立並繫結。
+    - 在 Workers & Pages 中啟用 Analytics Engine；請求、流量、事件與呼叫指標（Invocation Metrics）四個資料集會隨部署自動建立並繫結。
     - 前往 My Profile → API Tokens，建立 Custom token。
     - 為 Token 新增 Account Analytics 讀取權限，並限制到目前帳號。
     - 儲存後複製 Token，回到這裡填寫 Account ID 和 API Token。
@@ -4203,11 +4307,12 @@ systemSettings:
     - 回到這裡填寫發件人名稱、發件電子郵件、Reply-To 和 Resend API Key。
     - 儲存後使用測試收件人傳送一封測試郵件，確認投遞鏈路正常。
   retentionTitle: 執行資料保留期
-  retentionDescription: 設定任務執行記錄、輸出記錄和通知訊息的保留時間。修改只影響新增記錄。
+  retentionDescription: "設定任務執行記錄、輸出記錄、通知訊息和 AI 用量的保留時間。修改只影響新增記錄，但 AI 用量除外：超出天數的用量會在下一次每日維護時刪除。"
   scheduledTaskLogsDaysLabel: 排程任務執行與輸出記錄（天）
   notificationTestDaysLabel: 測試通知（天）
   notificationAttentionDaysLabel: 警告和嚴重通知（天）
   notificationDefaultDaysLabel: 其他通知（天）
+  aiUsageDaysLabel: "AI 用量（天）"
   retentionRangeHint: 請輸入 1 到 3650 之間的整數天數。
   retentionSave: "儲存設定"
   retentionSaving: 儲存中...

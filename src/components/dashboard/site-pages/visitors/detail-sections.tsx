@@ -354,6 +354,13 @@ const VisitorEventCard = memo(function VisitorEventCard({
   const sessionHref = `${siteBasePath}/sessions?detail=${encodeURIComponent(
     sessionId,
   )}`;
+  const sincePreviousText =
+    deltaMs !== null && deltaMs > 0
+      ? `${labels.sincePrevious}: ${formatDuration(locale, deltaMs)}`
+      : null;
+  const sessionIdText = sessionId
+    ? `${labels.sessionId}: ${event.sessionId}`
+    : null;
 
   return (
     <Clickable
@@ -384,20 +391,24 @@ const VisitorEventCard = memo(function VisitorEventCard({
                   </span>
                 </div>
               </div>
-              <div className="flex h-[34px] min-w-0 w-[42%] shrink-0 flex-col items-end justify-between text-right sm:w-auto sm:max-w-[24rem]">
-                <p className="font-mono text-[11px] leading-[14px] text-foreground">
+              <div className="flex min-h-[34px] min-w-0 max-w-full w-[42%] shrink-0 flex-col items-end justify-between gap-0.5 text-right sm:w-auto sm:max-w-[24rem]">
+                <p className="max-w-full font-mono text-[11px] leading-[14px] text-foreground">
                   {formatShortDateTime(locale, event.occurredAt, timeZone)}
                 </p>
-                <div className="max-w-full truncate font-mono text-[10px] leading-[13px] text-muted-foreground">
-                  {deltaMs !== null && deltaMs > 0 ? (
-                    <span>
-                      {labels.sincePrevious}: {formatDuration(locale, deltaMs)}
+                <div className="w-full max-w-full min-w-0 font-mono text-[10px] leading-[13px] text-muted-foreground">
+                  {sincePreviousText ? (
+                    <span
+                      title={sincePreviousText}
+                      className="block ml-auto max-w-full min-w-0 truncate text-right"
+                    >
+                      {sincePreviousText}
                     </span>
-                  ) : sessionId ? (
+                  ) : sessionIdText ? (
                     onOpenSession ? (
                       <button
                         type="button"
-                        className="bg-transparent p-0 text-left hover:text-foreground hover:underline"
+                        title={sessionIdText}
+                        className="block ml-auto max-w-full min-w-0 truncate bg-transparent p-0 text-right hover:text-foreground hover:underline"
                         onClick={(clickEvent) => {
                           clickEvent.stopPropagation();
                           onOpenSession(sessionId);
@@ -406,19 +417,20 @@ const VisitorEventCard = memo(function VisitorEventCard({
                           keyboardEvent.stopPropagation()
                         }
                       >
-                        {labels.sessionId}: {event.sessionId}
+                        {sessionIdText}
                       </button>
                     ) : (
                       <Link
                         href={sessionHref}
+                        title={sessionIdText}
                         data-skip-page-transition=""
-                        className="hover:text-foreground hover:underline"
+                        className="block ml-auto max-w-full min-w-0 truncate text-right hover:text-foreground hover:underline"
                         onClick={(clickEvent) => clickEvent.stopPropagation()}
                         onKeyDown={(keyboardEvent) =>
                           keyboardEvent.stopPropagation()
                         }
                       >
-                        {labels.sessionId}: {event.sessionId}
+                        {sessionIdText}
                       </Link>
                     )
                   ) : (
@@ -444,7 +456,7 @@ function VisitorEventSkeletonCard() {
               <Skeleton className="h-5 w-[min(26rem,80%)]" />
               <Skeleton className="h-[14px] w-[min(18rem,68%)]" />
             </div>
-            <div className="flex h-[34px] min-w-0 w-[42%] shrink-0 flex-col items-end justify-between text-right sm:w-auto sm:max-w-[24rem]">
+            <div className="flex min-h-[34px] min-w-0 max-w-full w-[42%] shrink-0 flex-col items-end justify-between gap-0.5 text-right sm:w-auto sm:max-w-[24rem]">
               <Skeleton className="ml-auto h-[14px] w-24" />
               <Skeleton className="ml-auto h-[13px] w-20" />
             </div>

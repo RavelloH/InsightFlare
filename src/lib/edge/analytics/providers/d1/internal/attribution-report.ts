@@ -83,6 +83,8 @@ function orderConversions(
   filters: FilterDocument,
   renewals: boolean,
   conversion: RevenueConversion | null,
+  /** Only the orders that were paid in it. */
+  selected: string | undefined,
 ): ConversionSource {
   const matches = isFiltered(filters)
     ? matchingOrders(siteId, window, filters)
@@ -118,6 +120,7 @@ attribution_conversions AS MATERIALIZED (
     AND ce.occurred_at >= ? AND ce.occurred_at < ?
     ${matches ? "AND ce.event_id IN (SELECT event_id FROM revenue_matches)" : ""}
     ${renewals ? "" : `AND COALESCE(${property("ce", "kind")}, '') != 'renewal'`}
+    ${selected === undefined ? "" : `AND ${currency} = ?`}
 )`,
     bindings: [
       ...(matches?.bindings ?? []),
@@ -125,6 +128,7 @@ attribution_conversions AS MATERIALIZED (
       siteId,
       window.startMs,
       window.endExclusiveMs,
+      ...(selected === undefined ? [] : [selected]),
     ],
   };
 }
@@ -467,10 +471,12 @@ const PATH_COLUMNS = [
 /** Everything in rows with the same columns, so that one query reads it. */
 const pathRowsSql = (limit: number, flows: boolean) => {
   // The path without a known session does not take the place of another one.
+  // Without an amount, an order by it would only be an order by steps.
   const listed = ["conversions", "gross", "gross - refunds"]
     .map(
-      (size) => `row_number() OVER (PARTITION BY currency, step1 IS NULL
-    ORDER BY ${size} DESC, ${STEP_COLUMNS}, earlier) <= ${limit}`,
+      (size) => `(${size} > 0 AND row_number() OVER (
+    PARTITION BY currency, step1 IS NULL
+    ORDER BY ${size} DESC, ${STEP_COLUMNS}, earlier) <= ${limit})`,
     )
     .join(" OR ");
   const last = ATTRIBUTION_PATH_STEPS + 1;
@@ -508,6 +514,7 @@ export type AttributionSource =
   | {
       readonly kind: "purchase";
       readonly renewals: boolean;
+      readonly currency?: string;
       readonly conversion: RevenueConversion | null;
       readonly reporting: RevenueReporting;
     }
@@ -531,6 +538,7 @@ function conversionSource(
         filters,
         source.renewals,
         source.conversion,
+        source.currency,
       );
     case "event":
       return eventConversions(
@@ -829,13 +837,15 @@ export async function queryAttributionReportFromD1(
     readonly match?: AttributionMatch;
     /** Also read the trend and the visitors under the filter. */
     readonly interval?: Interval;
+    /** Read these visitors without a trend. */
+    readonly visitors?: boolean;
   },
 ): Promise<AttributionReport> {
   const buckets = options.interval
     ? buildTimeBuckets(window, options.interval)
     : null;
   const readVisitors = async () =>
-    buckets && countsVisitors(filters)
+    (buckets || options.visitors) && countsVisitors(filters)
       ? (await queryOverviewAggregate(env, siteId, window, filters)).value
           .visitors
       : null;
@@ -870,7 +880,7 @@ export async function queryAttributionReportFromD1(
   const credited = match
     ? rows.filter(({ value }) => value !== null && value !== UNMATCHED)
     : rows;
-  return buildAttributionReport(
+  const report = buildAttributionReport(
     [...totals.values()],
     credited.map((row) => ({
       currency: text(row.currency),
@@ -893,4 +903,5 @@ export async function queryAttributionReportFromD1(
       ? { timestamps: buckets.map((item) => item.timestampMs), visitors }
       : undefined,
   );
+  return options.visitors ? { ...report, visitors } : report;
 }

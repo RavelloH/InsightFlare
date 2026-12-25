@@ -46,10 +46,20 @@ import {
   type NotificationRuleType,
 } from "@/lib/notifications/message-types";
 import {
+  isMetricRuleType,
+  readMetricRuleCondition,
+} from "@/lib/notifications/metric-condition";
+import {
   computeNextNotificationRunAt,
   normalizeNotificationSchedule,
   type NotificationScheduleConfig,
 } from "@/lib/notifications/schedule";
+
+import {
+  NotificationConditionError,
+  notificationConditionError,
+  notificationConditionForWrite,
+} from "./metric-filter";
 export type NotificationRecipientConfig =
   | { mode: "creator" }
   | { mode: "team_admins" }
@@ -343,6 +353,11 @@ export async function createNotificationRule(
   const schedule = normalizeNotificationSchedule(input.schedule);
   const nextRunAt = computeNextNotificationRunAt(schedule, now);
   const type = normalizeNotificationRuleType(input.type ?? "test");
+  const condition = notificationConditionForWrite(
+    type,
+    input.condition ?? {},
+    schedule,
+  );
   const recipient = normalizeNotificationRecipientConfig(
     input.recipient ?? { mode: "creator" },
   );
@@ -364,9 +379,9 @@ export async function createNotificationRule(
         type,
         enabled: input.enabled === false ? 0 : 1,
         schedule_json: safeJsonStringify(schedule),
-        condition_json: safeJsonStringify(input.condition ?? {}),
+        condition_json: safeJsonStringify(condition),
         recipient_json: safeJsonStringify(recipient),
-        state_json: safeJsonStringify({}),
+        state_json: safeJsonStringify(initialRuleState(type)),
         next_run_at: nextRunAt,
         created_by_user_id: actor.user.id,
         created_at: now,
@@ -437,6 +452,167 @@ export async function listNotificationRules(
     mapNotificationRule(requireNotificationRuleRow(row)),
   );
 }
+/**
+ * Tells the first check of a milestone rule from one an older version already
+ * checked: those left no milestone state behind.
+ */
+function initialRuleState(type: string): Record<string, unknown> {
+  return type === "milestone" ? { milestone: {} } : {};
+}
+type RuleColumns = Parameters<
+  Parameters<typeof update<typeof schema.notification_rules>>[1]
+>[0];
+/** Whether no later check of the rule has been saved. */
+function isLatestCheck(columns: RuleColumns, checkedAt: number) {
+  return or(
+    isNull(columns.last_checked_at),
+    lte(columns.last_checked_at, param(checkedAt)),
+  );
+}
+/**
+ * Whether a rule still asks what a check answered. Renaming it or changing its
+ * recipients does not matter. The time covers rows whose JSON was written
+ * differently; every save and every check moves it.
+ */
+function stillEvaluates(
+  columns: RuleColumns,
+  rule: NotificationRule,
+  checkedAt: number,
+) {
+  // The schedule has the time zone some conditions are read in.
+  const schedule = conditionUsesTimezone(
+    rule.type,
+    rule.condition,
+    rule.schedule,
+  )
+    ? [eq(columns.schedule_json, param(safeJsonStringify(rule.schedule)))]
+    : [];
+  return and(
+    isLatestCheck(columns, checkedAt),
+    or(
+      eq(columns.updated_at, param(rule.updatedAt)),
+      and(
+        eq(columns.type, param(rule.type)),
+        rule.siteId === null
+          ? isNull(columns.site_id)
+          : eq(columns.site_id, param(rule.siteId)),
+        eq(columns.condition_json, param(safeJsonStringify(rule.condition))),
+        ...schedule,
+      ),
+    ),
+  );
+}
+/** What a finished check may write to a rule somebody could have edited. */
+function checkedRuleValues(
+  columns: RuleColumns,
+  input: {
+    rule: NotificationRule;
+    checkedAt: number;
+    triggeredAt?: number | null;
+    cooldownUntil?: number | null;
+    state?: Record<string, unknown>;
+  },
+  nextRunAt: number | null,
+) {
+  const { rule, checkedAt } = input;
+  return {
+    last_checked_at: caseWhen(
+      [{ when: isLatestCheck(columns, checkedAt), then: param(checkedAt) }],
+      columns.last_checked_at,
+    ),
+    last_triggered_at: coalesce(
+      param(input.triggeredAt ?? null),
+      columns.last_triggered_at,
+    ),
+    next_run_at: caseWhen(
+      [
+        {
+          when: and(
+            isLatestCheck(columns, checkedAt),
+            or(
+              eq(columns.updated_at, param(rule.updatedAt)),
+              eq(
+                columns.schedule_json,
+                param(safeJsonStringify(rule.schedule)),
+              ),
+            ),
+          ),
+          then: param(nextRunAt),
+        },
+      ],
+      columns.next_run_at,
+    ),
+    state_json: input.state
+      ? caseWhen(
+          [
+            {
+              when: stillEvaluates(columns, rule, checkedAt),
+              then: param(safeJsonStringify(input.state)),
+            },
+          ],
+          columns.state_json,
+        )
+      : columns.state_json,
+    cooldown_until: caseWhen(
+      [
+        {
+          when: and(
+            isNotNull(param(input.cooldownUntil ?? null)),
+            stillEvaluates(columns, rule, checkedAt),
+          ),
+          then: param(input.cooldownUntil ?? null),
+        },
+        {
+          when: and(
+            isNotNull(columns.cooldown_until),
+            lte(columns.cooldown_until, param(checkedAt)),
+          ),
+          then: param(null),
+        },
+      ],
+      columns.cooldown_until,
+    ),
+    updated_at: checkedAt,
+  };
+}
+function readCondition(
+  type: string,
+  condition: object,
+  schedule: NotificationScheduleConfig,
+) {
+  if (!isMetricRuleType(type)) return null;
+  const read = readMetricRuleCondition(
+    type,
+    condition as Record<string, unknown>,
+    "timezone" in schedule ? schedule.timezone : undefined,
+  );
+  return read.ok ? read.condition : null;
+}
+/** The time zone does not matter to windows that only count hours back. */
+function conditionUsesTimezone(
+  ...rule: Parameters<typeof readCondition>
+): boolean {
+  return (
+    readCondition(...rule)?.conditions.some(
+      (item) =>
+        item.window.kind !== "rolling" ||
+        item.compare === "same_period_last_week" ||
+        item.filter !== undefined,
+    ) ?? false
+  );
+}
+/** Saving a rule in the current version is not a change of its condition. */
+function comparableCondition(
+  ...rule: Parameters<typeof readCondition>
+): string {
+  const condition = readCondition(...rule);
+  if (!condition) return safeJsonStringify(rule[1]);
+  return safeJsonStringify(
+    conditionUsesTimezone(...rule)
+      ? condition
+      : { ...condition, timezone: "UTC" },
+  );
+}
 export async function updateNotificationRule(
   env: Env,
   actor: Actor,
@@ -471,16 +647,32 @@ export async function updateNotificationRule(
     input.type !== undefined
       ? normalizeNotificationRuleType(input.type)
       : current.type;
-  const nextCondition =
-    input.condition !== undefined ? input.condition : current.condition;
   const schedule =
     input.schedule !== undefined
       ? normalizeNotificationSchedule(input.schedule)
       : current.schedule;
-  const nextRunAt =
-    input.schedule !== undefined
-      ? computeNextNotificationRunAt(schedule, now)
-      : current.nextRunAt;
+  if (
+    input.schedule !== undefined &&
+    input.condition === undefined &&
+    notificationConditionError(nextType, current.condition, schedule) ===
+      "filter_interval_too_short"
+  ) {
+    throw new NotificationConditionError("filter_interval_too_short");
+  }
+  // What belongs together is written together, and the rest stays as it is in
+  // the row, where another edit may have changed it since it was read.
+  const writesScope =
+    input.teamId !== undefined ||
+    Object.prototype.hasOwnProperty.call(input, "siteId");
+  const writesCondition =
+    input.condition !== undefined || nextType !== current.type;
+  const nextCondition = writesCondition
+    ? notificationConditionForWrite(
+        nextType,
+        input.condition ?? current.condition,
+        schedule,
+      )
+    : current.condition;
   const recipient =
     input.recipient !== undefined
       ? normalizeNotificationRecipientConfig(input.recipient)
@@ -499,28 +691,47 @@ export async function updateNotificationRule(
   const stateShouldReset =
     nextType !== current.type ||
     siteId !== current.siteId ||
-    safeJsonStringify(nextCondition) !== safeJsonStringify(current.condition);
-  const nextState = stateShouldReset ? {} : current.state;
-  const nextCooldownUntil = stateShouldReset ? null : current.cooldownUntil;
+    comparableCondition(nextType, nextCondition, schedule) !==
+      comparableCondition(current.type, current.condition, current.schedule);
   await notificationRuleDatabase(env).run(
     compileD1Mutation(
       update(schema.notification_rules, (columns) => ({
         set: {
-          team_id: teamId,
-          site_id: siteId,
-          name: clampString((input.name ?? current.name).trim(), 160),
-          description: clampString(
-            (input.description ?? current.description).trim(),
-            1000,
-          ),
-          type: nextType,
-          enabled: (input.enabled ?? current.enabled) ? 1 : 0,
-          schedule_json: safeJsonStringify(schedule),
-          condition_json: safeJsonStringify(nextCondition),
-          recipient_json: safeJsonStringify(recipient),
-          state_json: safeJsonStringify(nextState),
-          cooldown_until: nextCooldownUntil,
-          next_run_at: nextRunAt,
+          team_id: writesScope ? teamId : columns.team_id,
+          site_id: writesScope ? siteId : columns.site_id,
+          name:
+            input.name !== undefined
+              ? clampString(input.name.trim(), 160)
+              : columns.name,
+          description:
+            input.description !== undefined
+              ? clampString(input.description.trim(), 1000)
+              : columns.description,
+          type: writesCondition ? nextType : columns.type,
+          enabled:
+            input.enabled !== undefined
+              ? Number(input.enabled)
+              : columns.enabled,
+          schedule_json:
+            input.schedule !== undefined
+              ? safeJsonStringify(schedule)
+              : columns.schedule_json,
+          condition_json: writesCondition
+            ? safeJsonStringify(nextCondition)
+            : columns.condition_json,
+          recipient_json:
+            input.recipient !== undefined
+              ? safeJsonStringify(recipient)
+              : columns.recipient_json,
+          // A check may have written these since the rule was read.
+          state_json: stateShouldReset
+            ? safeJsonStringify(initialRuleState(nextType))
+            : columns.state_json,
+          cooldown_until: stateShouldReset ? null : columns.cooldown_until,
+          next_run_at:
+            input.schedule !== undefined
+              ? computeNextNotificationRunAt(schedule, now)
+              : columns.next_run_at,
           updated_at: now,
         },
         where: and(
@@ -607,32 +818,7 @@ export async function advanceNotificationRuleSchedule(
   await notificationRuleDatabase(env).run(
     compileD1Mutation(
       update(schema.notification_rules, (columns) => ({
-        set: {
-          last_checked_at: input.checkedAt,
-          last_triggered_at: coalesce(
-            param(input.triggeredAt ?? null),
-            columns.last_triggered_at,
-          ),
-          next_run_at: nextRunAt,
-          state_json: safeJsonStringify(input.state ?? input.rule.state),
-          cooldown_until: caseWhen(
-            [
-              {
-                when: isNotNull(param(input.cooldownUntil ?? null)),
-                then: param(input.cooldownUntil ?? null),
-              },
-              {
-                when: and(
-                  isNotNull(columns.cooldown_until),
-                  lte(columns.cooldown_until, param(input.checkedAt)),
-                ),
-                then: param(null),
-              },
-            ],
-            columns.cooldown_until,
-          ),
-          updated_at: input.checkedAt,
-        },
+        set: checkedRuleValues(columns, input, nextRunAt),
         where: eq(columns.id, param(input.rule.id)),
       })),
       { tag: "notifications.rules.advance_schedule" },
@@ -658,32 +844,7 @@ export async function applyNotificationRuleManualRunResult(
   await notificationRuleDatabase(env).run(
     compileD1Mutation(
       update(schema.notification_rules, (columns) => ({
-        set: {
-          last_checked_at: input.checkedAt,
-          last_triggered_at: coalesce(
-            param(input.triggeredAt ?? null),
-            columns.last_triggered_at,
-          ),
-          next_run_at: nextRunAt,
-          state_json: safeJsonStringify(input.state ?? input.rule.state),
-          cooldown_until: caseWhen(
-            [
-              {
-                when: isNotNull(param(input.cooldownUntil ?? null)),
-                then: param(input.cooldownUntil ?? null),
-              },
-              {
-                when: and(
-                  isNotNull(columns.cooldown_until),
-                  lte(columns.cooldown_until, param(input.checkedAt)),
-                ),
-                then: param(null),
-              },
-            ],
-            columns.cooldown_until,
-          ),
-          updated_at: input.checkedAt,
-        },
+        set: checkedRuleValues(columns, input, nextRunAt),
         where: eq(columns.id, param(input.rule.id)),
       })),
       { tag: "notifications.rules.apply_manual_run" },

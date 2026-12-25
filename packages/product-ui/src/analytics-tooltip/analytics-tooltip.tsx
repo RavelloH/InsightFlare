@@ -1,4 +1,4 @@
-import type { CSSProperties, MouseEvent, ReactNode } from "react";
+import type { CSSProperties, FocusEvent, MouseEvent, ReactNode } from "react";
 import {
   createContext,
   useCallback,
@@ -30,9 +30,12 @@ interface TooltipRect {
   width: number;
 }
 
+type TooltipActivationMode = "hover" | "tap" | "focus";
+
 interface ActiveTooltip {
   content: ReactNode;
   contentKey?: string;
+  mode: TooltipActivationMode;
   rect: TooltipRect;
   side: TooltipSide;
   target: HTMLElement;
@@ -47,6 +50,18 @@ interface AnalyticsTooltipContextValue {
     clientX: number,
   ) => void;
   move: AnalyticsTooltipContextValue["show"];
+  toggle: (
+    target: HTMLElement,
+    content: ReactNode,
+    contentKey: string | undefined,
+    clientX: number,
+  ) => void;
+  focus: (
+    target: HTMLElement,
+    content: ReactNode,
+    contentKey: string | undefined,
+  ) => void;
+  blur: (target: HTMLElement) => void;
   hide: () => void;
   cancelHide: () => void;
 }
@@ -116,16 +131,18 @@ export function AnalyticsTooltipProvider({
       target: HTMLElement,
       nextContent: ReactNode,
       contentKey: string | undefined,
-      clientX: number,
+      clientX: number | undefined,
+      mode: TooltipActivationMode,
     ) => {
       const rect = getTooltipRect(target);
       if (!rect) return;
-      const nextSide = getTooltipSide(clientX);
+      const nextSide = getTooltipSide(clientX ?? rect.left + rect.width / 2);
       const current = activeRef.current;
       if (
         current?.target === target &&
         current.contentKey === contentKey &&
         current.content === nextContent &&
+        current.mode === mode &&
         current.side === nextSide &&
         areRectsEqual(current.rect, rect)
       ) {
@@ -135,6 +152,7 @@ export function AnalyticsTooltipProvider({
       const next = {
         content: nextContent,
         contentKey,
+        mode,
         rect,
         side: nextSide,
         target,
@@ -188,9 +206,60 @@ export function AnalyticsTooltipProvider({
     ) => {
       cancelTargetMove();
       cancelHide();
-      updateActive(target, nextContent, contentKey, clientX);
+      const current = activeRef.current;
+      if (current?.target === target && current.mode === "tap") {
+        updateActive(target, nextContent, contentKey, clientX, "tap");
+        return;
+      }
+      updateActive(target, nextContent, contentKey, clientX, "hover");
     },
     [cancelTargetMove, cancelHide, updateActive],
+  );
+
+  const toggle = useCallback(
+    (
+      target: HTMLElement,
+      nextContent: ReactNode,
+      contentKey: string | undefined,
+      clientX: number,
+    ) => {
+      const current = activeRef.current;
+      if (current?.target === target && current.mode === "tap") {
+        hide();
+        return;
+      }
+      cancelTargetMove();
+      cancelHide();
+      updateActive(target, nextContent, contentKey, clientX, "tap");
+    },
+    [cancelHide, cancelTargetMove, hide, updateActive],
+  );
+
+  const focus = useCallback(
+    (
+      target: HTMLElement,
+      nextContent: ReactNode,
+      contentKey: string | undefined,
+    ) => {
+      cancelTargetMove();
+      cancelHide();
+      const current = activeRef.current;
+      if (current?.target === target && current.mode === "tap") {
+        return;
+      }
+      updateActive(target, nextContent, contentKey, undefined, "focus");
+    },
+    [cancelHide, cancelTargetMove, updateActive],
+  );
+
+  const blur = useCallback(
+    (target: HTMLElement) => {
+      const current = activeRef.current;
+      if (current?.target === target && current.mode === "focus") {
+        hide();
+      }
+    },
+    [hide],
   );
 
   // Entering a different target is immediate. Repeated moves inside the
@@ -198,10 +267,12 @@ export function AnalyticsTooltipProvider({
   const move = useCallback<AnalyticsTooltipContextValue["move"]>(
     (...args) => {
       if (activeRef.current?.target !== args[0]) {
+        if (activeRef.current?.mode === "tap") return;
         show(...args);
         return;
       }
       cancelHide();
+      const mode = activeRef.current.mode;
       latestTargetMoveRef.current = args;
       if (targetMoveFrameRef.current !== null) return;
       targetMoveFrameRef.current = window.requestAnimationFrame(() => {
@@ -209,7 +280,7 @@ export function AnalyticsTooltipProvider({
         const latest = latestTargetMoveRef.current;
         latestTargetMoveRef.current = null;
         if (latest && activeRef.current?.target === latest[0]) {
-          updateActive(...latest);
+          updateActive(...latest, mode);
         }
       });
     },
@@ -272,6 +343,7 @@ export function AnalyticsTooltipProvider({
     };
 
     const handlePointerMove = (event: PointerEvent) => {
+      if (activeRef.current?.mode !== "hover") return;
       if (
         isElement(event.target) &&
         (event.target.closest(`[data-analytics-tooltip-group="${groupId}"]`) ||
@@ -292,16 +364,44 @@ export function AnalyticsTooltipProvider({
         window.requestAnimationFrame(processPointerMove);
     };
 
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        isElement(event.target) &&
+        (event.target.closest(`[data-analytics-tooltip-group="${groupId}"]`) ||
+          event.target.closest("[data-analytics-tooltip-content]"))
+      ) {
+        return;
+      }
+      hide();
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        hide();
+      }
+    };
+
     document.addEventListener("pointermove", handlePointerMove, true);
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    document.addEventListener("keydown", handleKeyDown, true);
     return () => {
       document.removeEventListener("pointermove", handlePointerMove, true);
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+      document.removeEventListener("keydown", handleKeyDown, true);
       latestPointerMoveRef.current = null;
       if (pointerMoveFrameRef.current !== null) {
         window.cancelAnimationFrame(pointerMoveFrameRef.current);
         pointerMoveFrameRef.current = null;
       }
     };
-  }, [cancelHide, groupId, isActive, isWithinRetentionZone, scheduleHide]);
+  }, [
+    cancelHide,
+    groupId,
+    hide,
+    isActive,
+    isWithinRetentionZone,
+    scheduleHide,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -314,13 +414,20 @@ export function AnalyticsTooltipProvider({
 
   const contextValue = useMemo<AnalyticsTooltipContextValue>(
     () => ({
+      blur,
       cancelHide,
+      focus,
       groupId,
-      hide: scheduleHide,
+      hide: () => {
+        if (activeRef.current?.mode === "hover") {
+          scheduleHide();
+        }
+      },
       move,
       show,
+      toggle,
     }),
-    [cancelHide, groupId, move, scheduleHide, show],
+    [blur, cancelHide, focus, groupId, move, scheduleHide, show, toggle],
   );
 
   const anchor = active ?? content;
@@ -348,7 +455,11 @@ export function AnalyticsTooltipProvider({
         {children}
         <Tooltip
           open={active !== null}
-          onOpenChange={(open) => !open && scheduleHide()}
+          onOpenChange={(open) => {
+            if (!open && activeRef.current?.mode === "hover") {
+              scheduleHide();
+            }
+          }}
         >
           <LayerPortal slot="floating">
             <TooltipTrigger asChild>
@@ -368,7 +479,11 @@ export function AnalyticsTooltipProvider({
               align="center"
               data-analytics-tooltip-content=""
               onPointerEnter={cancelHide}
-              onPointerLeave={scheduleHide}
+              onPointerLeave={() => {
+                if (activeRef.current?.mode === "hover") {
+                  scheduleHide();
+                }
+              }}
               updatePositionStrategy="always"
             >
               <AutoResizer animateWidth className="min-w-0" duration={0.16}>
@@ -387,11 +502,13 @@ export function AnalyticsTooltipTarget({
   className,
   content,
   contentKey,
+  tabIndex,
 }: {
   children: ReactNode;
   className?: string;
   content: ReactNode;
   contentKey?: string;
+  tabIndex?: number;
 }) {
   const context = useContext(AnalyticsTooltipContext);
 
@@ -419,15 +536,40 @@ export function AnalyticsTooltipTarget({
     context.hide();
   };
 
+  const handleClick = (event: MouseEvent<HTMLSpanElement>) => {
+    context.toggle(event.currentTarget, content, contentKey, event.clientX);
+  };
+
+  const handleFocus = (event: FocusEvent<HTMLSpanElement>) => {
+    context.focus(event.currentTarget, content, contentKey);
+  };
+
+  const handleBlur = (event: FocusEvent<HTMLSpanElement>) => {
+    const relatedTarget = event.relatedTarget;
+    if (
+      relatedTarget instanceof Node &&
+      (event.currentTarget.contains(relatedTarget) ||
+        (relatedTarget instanceof Element &&
+          relatedTarget.closest("[data-analytics-tooltip-content]")))
+    ) {
+      return;
+    }
+    context.blur(event.currentTarget);
+  };
+
   return (
     <span
       className={cn(className)}
       data-analytics-tooltip-group={context.groupId}
+      tabIndex={tabIndex}
       onMouseEnter={handleEnter}
       onMouseLeave={handleLeave}
       onMouseMove={(event) =>
         context.move(event.currentTarget, content, contentKey, event.clientX)
       }
+      onClick={handleClick}
+      onFocus={handleFocus}
+      onBlur={handleBlur}
     >
       {children}
     </span>

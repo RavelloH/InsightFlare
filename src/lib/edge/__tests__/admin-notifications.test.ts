@@ -156,6 +156,25 @@ describe("admin notification handlers", () => {
     );
   });
 
+  it("marks listed rules whose condition can no longer run", async () => {
+    const schedule = { kind: "interval", everyMinutes: 60 };
+    listNotificationRules.mockResolvedValue([
+      { ...rule(), schedule, condition: {} },
+      { ...rule(), type: "threshold", schedule, condition: { version: 9 } },
+    ]);
+    const url = new URL(
+      "https://edge.test/api/private/admin/notification-rules",
+    );
+    const response = await handleNotificationRulesAdmin(
+      getRequest(url.pathname),
+      {} as never,
+      url,
+    );
+    await expect(response.json()).resolves.toMatchObject({
+      data: [{ conditionError: null }, { conditionError: "invalid_condition" }],
+    });
+  });
+
   it("lists, creates, and deletes notification rules", async () => {
     const url = new URL(
       "https://edge.test/api/private/admin/notification-rules?teamId=team-1&siteId=site-1",

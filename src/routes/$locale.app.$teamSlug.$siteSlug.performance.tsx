@@ -1,8 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { performanceQueryOptions } from "@/components/dashboard/site-pages/performance/performance-client-page";
 import { PerformanceClientPage } from "@/components/dashboard/site-pages/performance/performance-client-page";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
+import { performanceQueryOptions } from "@/lib/dashboard/client/data/performance";
 import { analyticsNavigationInput } from "@/lib/dashboard/query-preferences";
 import { loadSiteAnalyticsStream } from "@/lib/dashboard/route-data";
 import { dashboardPageTitle } from "@/lib/page-title";
