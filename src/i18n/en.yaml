@@ -4238,6 +4238,8 @@ systemSettings:
     saved: "AI settings saved."
     saveFailed: "Could not save the AI settings."
     loadFailed: "Could not load the AI settings."
+    trendTitle: "Usage trend"
+    trendTotal: "{used} neurons in the last {days} days"
     usageTitle: "Usage today"
     usageTotal: "{used} / {limit} neurons"
     usageEmpty: "No AI usage today."
@@ -4316,13 +4318,12 @@ systemSettings:
     - Enter the sender name, sender email, Reply-To, and Resend API key here.
     - Save the configuration, then send a test email to confirm delivery works.
   retentionTitle: Operational data retention
-  retentionDescription:
-    Configure how long task runs, task logs, and notification
-    messages remain available. Changes affect new records only.
+  retentionDescription: "Set how long task runs, task logs, notification messages and AI usage are kept. Changes apply to new records only, except for AI usage: the next daily maintenance deletes all older days."
   scheduledTaskLogsDaysLabel: Scheduled task logs and runs (days)
   notificationTestDaysLabel: Test notifications (days)
   notificationAttentionDaysLabel: Warning and critical notifications (days)
   notificationDefaultDaysLabel: Other notifications (days)
+  aiUsageDaysLabel: "AI usage (days)"
   retentionRangeHint: Enter an integer from 1 to 3650 days.
   retentionSave: "Save configuration"
   retentionSaving: Saving...

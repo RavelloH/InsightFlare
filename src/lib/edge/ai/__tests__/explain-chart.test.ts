@@ -450,6 +450,9 @@ describe("answer checks", () => {
       "12月17日，2,000 次浏览。",
     ])
       expect(findUnknownNumbers([finding], busy)).toEqual([]);
+    // Other ways to write a date leave no doubt about the year.
+    for (const finding of ["2000-12-17 was the peak.", "2000年12月17日最高。"])
+      expect(findUnknownNumbers([finding], busy)).toEqual(["2000-12-17"]);
     expect(findUnknownNumbers(["On December 17, 2025."], busy)).toEqual([
       "2025-12-17",
     ]);

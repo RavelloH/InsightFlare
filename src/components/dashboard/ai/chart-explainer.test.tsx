@@ -224,6 +224,19 @@ describe("AI settings card", () => {
         },
       ],
     },
+    trend: {
+      days: 30,
+      // Not the day of the browser: the server decides which days are shown.
+      today: "2026-12-24",
+      points: [
+        { day: "2026-12-01", neurons: 0, requests: 1 },
+        {
+          day: "2026-12-24",
+          neurons: 1200.44,
+          requests: 9,
+        },
+      ],
+    },
   };
   const settings = (
     <AiSettingsClient locale="en" messages={messages} userId="admin" />
@@ -255,6 +268,7 @@ describe("AI settings card", () => {
     expect(text).toContain(t.features.chart_explanation);
     expect(text).toContain(t.providerExhausted);
     expect(text).toContain(t.modelUnavailable);
+    expect(text).toContain("1,200 neurons in the last 30 days");
 
     const save = () => button(messages.systemSettings.save)!;
     expect(save().disabled).toBe(true);
@@ -302,10 +316,12 @@ describe("AI settings card", () => {
       ...config,
       bindingAvailable: false,
       usage: null,
+      trend: null,
     });
     await render(settings);
     expect(document.body.textContent).toContain(t.bindingMissing);
     expect(document.body.textContent).not.toContain(t.usageTitle);
+    expect(document.body.textContent).not.toContain(t.trendTitle);
 
     client.clear();
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -83,7 +83,7 @@ function demoAiConfig(): PublicAiConfig {
     userId: getDemoUser().id,
     feature: AI_CHART_FEATURE,
     model: AI_MODELS[0].id,
-    neurons: 262.4,
+    neurons: 262.2,
     requests: 23,
   };
   return {
@@ -96,6 +96,20 @@ function demoAiConfig(): PublicAiConfig {
       reservedNeurons: 0,
       providerExhausted: false,
       entries: [entry],
+    },
+    trend: {
+      days: 30,
+      today: new Date().toISOString().slice(0, 10),
+      points: Array.from({ length: 30 }, (_, index) => {
+        const requests = index === 29 ? entry.requests : 9 + ((index * 7) % 23);
+        return {
+          day: new Date(Date.now() - (29 - index) * 86_400_000)
+            .toISOString()
+            .slice(0, 10),
+          requests,
+          neurons: requests * 11.4,
+        };
+      }),
     },
   };
 }
