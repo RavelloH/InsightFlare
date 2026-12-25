@@ -20,6 +20,7 @@ function Page() {
       siteDomain={c.site.domain}
       pathname={sharePath(locale, slug)}
       showSourceLinkTab={false}
+      showPrivateGeoTabs={false}
     />
   );
 }

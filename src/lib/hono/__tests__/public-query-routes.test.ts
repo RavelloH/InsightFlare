@@ -195,13 +195,24 @@ describe("Hono public query routes", () => {
     );
     const app = createApp();
 
-    const response = await app.fetch(
-      request("/api/public/share/demo/events-records"),
-      env as never,
-      ctx,
-    );
-
-    expect(response.status).toBe(404);
+    for (const path of [
+      "/api/public/share/demo/events-records",
+      "/api/public/share/demo/overview-geo-region",
+      "/api/public/share/demo/overview-geo-city",
+      "/api/public/share/demo/overview-geo-organization",
+      "/api/public/share/demo/client-cross-breakdown?primaryDimension=user.id&secondaryDimension=browser",
+      "/api/public/share/demo/client-cross-breakdown?primaryDimension=browser&secondaryDimension=user.name",
+      "/api/public/share/demo/client-cross-breakdown?primaryDimension=geo.region&secondaryDimension=browser",
+      "/api/public/share/demo/client-cross-breakdown?primaryDimension=geo.city&secondaryDimension=browser",
+      "/api/public/share/demo/client-cross-breakdown?primaryDimension=geo.organization&secondaryDimension=browser",
+      "/api/public/share/demo/client-cross-breakdown?primaryDimension=page.query&secondaryDimension=browser",
+      "/api/public/share/demo/client-cross-breakdown?primaryDimension=page.hash&secondaryDimension=browser",
+      "/api/public/share/demo/client-cross-breakdown?primaryDimension=referrer.url&secondaryDimension=browser",
+      "/api/public/share/demo/client-cross-breakdown?primaryDimension=USER.ID&secondaryDimension=Geo.City",
+    ]) {
+      const response = await app.fetch(request(path), env as never, ctx);
+      expect(response.status, path).toBe(404);
+    }
     expect(dispatchQueryRoute).not.toHaveBeenCalled();
   });
 

@@ -2422,11 +2422,8 @@ describe("mock — handleDemoRequest", () => {
       "overview-client-language",
       "overview-client-screen-size",
       "overview-geo-country",
-      "overview-geo-region",
-      "overview-geo-city",
       "overview-geo-continent",
       "overview-geo-timezone",
-      "overview-geo-organization",
       "browser-trend",
       "browser-engine-trend",
       "browser-version-breakdown",
@@ -2451,6 +2448,23 @@ describe("mock — handleDemoRequest", () => {
 
       expect(res).toBeDefined();
       expect(ok(res).ok).toBe(true);
+    });
+
+    it.each([
+      "overview-geo-region",
+      "overview-geo-city",
+      "overview-geo-organization",
+    ])("rejects private geo route %s on public shares", (subPath) => {
+      const res = ok(
+        handleDemoRequest({
+          path: `/api/public/share/some-token/${subPath}`,
+          params,
+        }),
+      );
+      expect(res.ok).toBe(false);
+      expect(res).toMatchObject({
+        error: { code: "not_found", message: "Not Found" },
+      });
     });
 
     it("falls back for unsupported public client and geo tabs", () => {

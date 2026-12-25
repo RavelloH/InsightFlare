@@ -119,6 +119,12 @@ import {
   type SourceCardTab,
 } from "./types";
 
+const PRIVATE_GEO_DIMENSION_CARD_TABS = new Set<GeoDimensionCardTab>([
+  "region",
+  "city",
+  "organization",
+]);
+
 let nextLazyOverrideFallbackId = 0;
 const lazyOverrideFallbackIds = new WeakMap<
   OverviewPagesSectionLazyCardData,
@@ -161,6 +167,7 @@ export function OverviewPagesSection({
   pageCardRequestNamespace,
   visibleCards,
   showSourceLinkTab = true,
+  showPrivateGeoTabs = true,
   pageCardTabs,
   pageCardTabMetaOverride,
   pageCardFilterEnabledOverride,
@@ -958,7 +965,12 @@ export function OverviewPagesSection({
   );
   const geoDimensionCardTableTabs = useMemo(
     () =>
-      GEO_DIMENSION_CARD_TABS.map((tab) => ({
+      (showPrivateGeoTabs
+        ? GEO_DIMENSION_CARD_TABS
+        : GEO_DIMENSION_CARD_TABS.filter(
+            (tab) => !PRIVATE_GEO_DIMENSION_CARD_TABS.has(tab),
+          )
+      ).map((tab) => ({
         value: tab,
         label: geoDimensionCardTabMeta[tab].label,
         columnLabel: geoDimensionCardTabMeta[tab].columnLabel,
@@ -966,7 +978,7 @@ export function OverviewPagesSection({
         TabbedDataTableTab<GeoDimensionCardTab>,
         ...TabbedDataTableTab<GeoDimensionCardTab>[],
       ],
-    [geoDimensionCardTabMeta],
+    [geoDimensionCardTabMeta, showPrivateGeoTabs],
   );
   const sourceCardDirectLabel = messages.overview.direct;
   const pageCardLoader = useCallback<

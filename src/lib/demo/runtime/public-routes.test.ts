@@ -151,11 +151,8 @@ describe("demo public route dispatch", () => {
       "overview-client-language",
       "overview-client-screen-size",
       "overview-geo-country",
-      "overview-geo-region",
-      "overview-geo-city",
       "overview-geo-continent",
       "overview-geo-timezone",
-      "overview-geo-organization",
       "browser-trend",
       "browser-engine-trend",
       "browser-version-breakdown",
@@ -201,10 +198,62 @@ describe("demo public route dispatch", () => {
       baseContext.params,
     );
     expect(mocks.generateDemoOverviewClientTab).toHaveBeenCalledTimes(5);
-    expect(mocks.generateDemoOverviewGeoTab).toHaveBeenCalledTimes(6);
-    expect(mocks.paginateDemoEnvelope).toHaveBeenCalledTimes(6);
+    expect(mocks.generateDemoOverviewGeoTab).toHaveBeenCalledTimes(3);
+    expect(mocks.paginateDemoEnvelope).toHaveBeenCalledTimes(3);
     expect(mocks.generateDemoReferrerTrend).toHaveBeenCalledTimes(2);
     expect(mocks.demoShareTrendDimension).toHaveBeenCalledTimes(2);
+
+    for (const privateGeoRoute of [
+      "overview-geo-region",
+      "overview-geo-city",
+      "overview-geo-organization",
+    ]) {
+      expect(
+        handleDemoPublicRoutes({
+          ...baseContext,
+          path: `/api/public/share/public-one/${privateGeoRoute}`,
+        }),
+        privateGeoRoute,
+      ).toMatchObject({ ok: false, status: 404 });
+    }
+
+    for (const privateDimension of [
+      "user.id",
+      "user.name",
+      "geo.region",
+      "geo.city",
+      "geo.organization",
+      "page.query",
+      "page.hash",
+      "referrer.url",
+      "USER.ID",
+      "Geo.City",
+    ]) {
+      expect(
+        handleDemoPublicRoutes({
+          ...baseContext,
+          path: "/api/public/share/public-one/client-cross-breakdown",
+          params: {
+            ...baseContext.params,
+            primaryDimension: privateDimension,
+            secondaryDimension: "browser",
+          },
+        }),
+        `primary ${privateDimension}`,
+      ).toMatchObject({ ok: false, status: 404 });
+      expect(
+        handleDemoPublicRoutes({
+          ...baseContext,
+          path: "/api/public/share/public-one/client-cross-breakdown",
+          params: {
+            ...baseContext.params,
+            primaryDimension: "browser",
+            secondaryDimension: privateDimension,
+          },
+        }),
+        `secondary ${privateDimension}`,
+      ).toMatchObject({ ok: false, status: 404 });
+    }
 
     expect(
       handleDemoPublicRoutes({

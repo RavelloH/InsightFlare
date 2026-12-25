@@ -1,6 +1,6 @@
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition";
 import {
-  isCrossBreakdownDimension,
+  isCrossBreakdownDimensionAllowedForAudience,
   parseFilterUrlForAudience,
   type QueryContext,
   siteQueryContext,
@@ -336,9 +336,19 @@ export function handleCrossBreakdownContract(
 ) {
   const primaryRaw = url.searchParams.get("primaryDimension") || "";
   const secondaryRaw = url.searchParams.get("secondaryDimension") || "";
-  if (!isCrossBreakdownDimension(primaryRaw))
+  if (
+    !isCrossBreakdownDimensionAllowedForAudience(
+      primaryRaw,
+      queryContext.policy.audience,
+    )
+  )
     return Promise.resolve(badRequest("Unsupported primary dimension"));
-  if (!isCrossBreakdownDimension(secondaryRaw))
+  if (
+    !isCrossBreakdownDimensionAllowedForAudience(
+      secondaryRaw,
+      queryContext.policy.audience,
+    )
+  )
     return Promise.resolve(badRequest("Unsupported secondary dimension"));
   if (primaryRaw === secondaryRaw)
     return Promise.resolve(
