@@ -23,19 +23,25 @@ export async function noteRevenueConflicts(
   const statements = rejected.flatMap((record) => {
     if (record.systemId === null || !SYSTEM_IDS.includes(record.systemId))
       return [];
-    const { orderId, currency, amountMinor } = JSON.parse(
+    const { orderId, refundId, currency, amountMinor } = JSON.parse(
       record.eventDataJson,
-    ) as { orderId: string; currency: string; amountMinor: number };
+    ) as {
+      orderId: string;
+      refundId?: string;
+      currency: string;
+      amountMinor: number;
+    };
     return [
       {
         sql: `INSERT OR REPLACE INTO revenue_conflicts
-            (site_pk, event_id, event_name_id, order_id, currency, amount_minor, occurred_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            (site_pk, event_id, event_name_id, order_id, refund_id, currency, amount_minor, occurred_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         bindings: [
           sitePk,
           record.eventId,
           record.systemId,
           orderId,
+          refundId ?? null,
           currency,
           amountMinor,
           record.occurredAt,

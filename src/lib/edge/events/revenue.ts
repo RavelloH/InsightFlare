@@ -45,11 +45,15 @@ export async function guardOverflow<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Rejected reports of the window, with the recorded purchase of each. */
+/** Rejected reports of the window, with what was recorded before each. */
 async function queryConflictingReports(
   db: DatabaseRuntime,
   window: RevenueWindow,
 ): Promise<{ total: number; items: RevenueIssue[] }> {
+  const purchase = SYSTEM_EVENT_IDS["@purchase"];
+  const refund = SYSTEM_EVENT_IDS["@refund"];
+  const recorded = (column: string) =>
+    `COALESCE(s.${column}, p.${column}, f.${column})`;
   const rows = await db.all<{
     total: number;
     eventId: string | null;
@@ -57,14 +61,26 @@ async function queryConflictingReports(
     currency: string;
     amount: string;
     occurredAt: number;
+    recordedCurrency: string | null;
+    recordedAmount: string | null;
   }>({
-    sql: `SELECT count(*) OVER () AS total, p.event_id AS eventId,
+    // The event with the same ID wins over the one with the same business key.
+    sql: `SELECT count(*) OVER () AS total,
+        CASE WHEN ${recorded("occurred_at")} >= ? AND ${recorded("occurred_at")} < ?
+          THEN ${recorded("event_id")} END AS eventId,
         c.order_id AS orderId, c.currency,
-        CAST(c.amount_minor AS TEXT) AS amount, c.occurred_at AS occurredAt
-      FROM revenue_conflicts c LEFT JOIN events p ON p.site_pk = c.site_pk
-        AND p.event_name_id = ${SYSTEM_EVENT_IDS["@purchase"]}
+        CAST(c.amount_minor AS TEXT) AS amount, c.occurred_at AS occurredAt,
+        json_extract(${recorded("properties_json")}, '$.currency') AS recordedCurrency,
+        CAST(json_extract(${recorded("properties_json")}, '$.amountMinor') AS TEXT) AS recordedAmount
+      FROM revenue_conflicts c
+      LEFT JOIN events s ON s.site_pk = c.site_pk AND s.event_id = c.event_id
+        AND s.event_name_id IN (${purchase}, ${refund})
+      LEFT JOIN events p ON c.event_name_id = ${purchase} AND p.site_pk = c.site_pk
+        AND p.event_name_id = ${purchase}
         AND json_extract(p.properties_json, '$.orderId') = c.order_id
-        AND p.occurred_at >= ? AND p.occurred_at < ?
+      LEFT JOIN events f ON c.event_name_id = ${refund} AND f.site_pk = c.site_pk
+        AND f.event_name_id = ${refund}
+        AND json_extract(f.properties_json, '$.refundId') = c.refund_id
       WHERE c.site_pk = ? AND c.occurred_at >= ? AND c.occurred_at < ?
         ${window.currency ? "AND c.currency = ?" : ""}
       ORDER BY c.occurred_at DESC, c.event_id LIMIT ${REFUND_ISSUE_LIMIT}`,
@@ -81,12 +97,28 @@ async function queryConflictingReports(
   const results = rows.results ?? [];
   return {
     total: Number(results[0]?.total ?? 0),
-    items: results.map(({ total: _total, amount, ...row }) => ({
-      issue: "conflicting_report",
-      ...row,
-      exponent: currencyExponent(row.currency),
-      amountMinor: amount,
-    })),
+    items: results.map(
+      ({
+        total: _total,
+        amount,
+        recordedCurrency,
+        recordedAmount,
+        ...row
+      }) => ({
+        issue: "conflicting_report",
+        ...row,
+        exponent: currencyExponent(row.currency),
+        amountMinor: amount,
+        recorded:
+          recordedCurrency !== null && recordedAmount !== null
+            ? {
+                currency: recordedCurrency,
+                exponent: currencyExponent(recordedCurrency),
+                amountMinor: recordedAmount,
+              }
+            : null,
+      }),
+    ),
   };
 }
 
@@ -200,6 +232,7 @@ export async function queryRevenueDiagnostics(
         ...row,
         exponent: currencyExponent(row.currency),
         amountMinor: amount,
+        recorded: null,
       }))
       .concat(conflicts.items)
       .sort((a, b) => b.occurredAt - a.occurredAt)

@@ -112,7 +112,9 @@ describe("revenue diagnostics", () => {
     const { db, insert, runtime } = database();
     insert(1, -1, H, purchase("o1", 1000));
     const add = db.prepare(
-      `INSERT INTO revenue_conflicts VALUES (1, ?, -1, ?, ?, ?, ?)`,
+      `INSERT INTO revenue_conflicts
+        (site_pk, event_id, event_name_id, order_id, currency, amount_minor, occurred_at)
+        VALUES (1, ?, -1, ?, ?, ?, ?)`,
     );
     add.run("again", "o1", "USD", 1500, 2 * H);
     add.run("lost", "o2", "EUR", 7, H);
@@ -122,13 +124,37 @@ describe("revenue diagnostics", () => {
     const found = await queryRevenueDiagnostics(runtime, window);
     expect(found.conflictingReports).toBe(2);
     expect(found.issues).toEqual([
-      expect.objectContaining({ orderId: "o1", eventId: "e1" }),
-      expect.objectContaining({ orderId: "o2", eventId: null }),
+      expect.objectContaining({
+        orderId: "o1",
+        eventId: "e1",
+        recorded: { currency: "USD", exponent: 2, amountMinor: "1000" },
+      }),
+      expect.objectContaining({ orderId: "o2", eventId: null, recorded: null }),
     ]);
     expect(
       (await queryRevenueDiagnostics(runtime, { ...window, currency: "EUR" }))
         .conflictingReports,
     ).toBe(1);
+  });
+
+  it("compares a rejected refund with the refund of the same ID", async () => {
+    const { db, insert, runtime } = database();
+    const window = { sitePk: 1, fromMs: H, toMs: 4 * H };
+    insert(1, -2, H, refund("r1", "o1", 300));
+    db.prepare(
+      `INSERT INTO revenue_conflicts
+        (site_pk, event_id, event_name_id, order_id, refund_id, currency, amount_minor, occurred_at)
+        VALUES (1, 'again', -2, 'o1', 'r1', 'USD', 500, ?)`,
+    ).run(2 * H);
+
+    const found = await queryRevenueDiagnostics(runtime, window);
+    expect(
+      found.issues.find((item) => item.issue === "conflicting_report"),
+    ).toMatchObject({
+      eventId: "e1",
+      amountMinor: "500",
+      recorded: { currency: "USD", amountMinor: "300" },
+    });
   });
 
   it("reports integer overflow explicitly and validates the window", async () => {

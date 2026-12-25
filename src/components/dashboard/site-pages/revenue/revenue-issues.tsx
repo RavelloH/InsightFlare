@@ -37,6 +37,8 @@ export function RevenueIssues({
     over_refunded: labels.issueOverRefunded,
     conflicting_report: labels.issueConflictingReport,
   };
+  const money = (value: NonNullable<RevenueIssue["recorded"]>) =>
+    `${formatMinorAmount(value.amountMinor, value.exponent, locale)} ${value.currency}`;
   return (
     <section className="space-y-3">
       <h2 className="inline-flex items-center gap-2 text-sm font-medium">
@@ -86,8 +88,12 @@ export function RevenueIssues({
                 adjustCheckboxPadding={false}
                 className="text-right font-mono tabular-nums"
               >
-                {formatMinorAmount(row.amountMinor, row.exponent, locale)}{" "}
-                {row.currency}
+                {row.recorded && money(row.recorded) !== money(row) ? (
+                  <span className="text-muted-foreground">
+                    {money(row.recorded)} →{" "}
+                  </span>
+                ) : null}
+                {money(row)}
               </TableCell>
               <TableCell
                 adjustCheckboxPadding={false}

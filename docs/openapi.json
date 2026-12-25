@@ -37499,6 +37499,42 @@
                                           "null"
                                         ]
                                       },
+                                      "recorded": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "currency": {
+                                                "type": "string"
+                                              },
+                                              "exponent": {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "integer",
+                                                    "minimum": 0,
+                                                    "maximum": 9007199254740991
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ]
+                                              },
+                                              "amountMinor": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "currency",
+                                              "exponent",
+                                              "amountMinor"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
                                       "orderId": {
                                         "type": "string"
                                       },
@@ -37527,6 +37563,7 @@
                                     "required": [
                                       "issue",
                                       "eventId",
+                                      "recorded",
                                       "orderId",
                                       "currency",
                                       "exponent",

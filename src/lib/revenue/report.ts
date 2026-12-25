@@ -51,9 +51,15 @@ export interface RevenueIssue {
   readonly issue: RevenueIssueKind;
   /**
    * The refund, or the latest one of an over-refunded order. For a rejected
-   * report the recorded purchase of its order, if that is in the range.
+   * report the event recorded before it, if that is in the range.
    */
   readonly eventId: string | null;
+  /** What a rejected report differs from; null for every other issue. */
+  readonly recorded: {
+    readonly currency: string;
+    readonly exponent: number | null;
+    readonly amountMinor: string;
+  } | null;
   readonly orderId: string;
   readonly currency: string;
   readonly exponent: number | null;

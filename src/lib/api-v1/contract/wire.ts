@@ -1098,6 +1098,14 @@ export const AnalyticsRevenueSummaryDataSchema = z
                 "conflicting_report",
               ]),
               eventId: z.string().nullable(),
+              recorded: z
+                .object({
+                  currency: z.string(),
+                  exponent: z.number().int().nonnegative().nullable(),
+                  amountMinor: z.string(),
+                })
+                .strict()
+                .nullable(),
               orderId: z.string(),
               currency: z.string(),
               exponent: z.number().int().nonnegative().nullable(),

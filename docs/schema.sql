@@ -558,6 +558,8 @@ CREATE TABLE revenue_conflicts (
   event_id TEXT NOT NULL,
   event_name_id INTEGER NOT NULL CHECK (event_name_id IN (-1, -2)),
   order_id TEXT NOT NULL,
+  -- Only refunds have one; it identifies the refund recorded before.
+  refund_id TEXT,
   currency TEXT NOT NULL,
   amount_minor INTEGER NOT NULL,
   occurred_at INTEGER NOT NULL,

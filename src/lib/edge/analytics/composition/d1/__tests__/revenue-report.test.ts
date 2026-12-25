@@ -259,6 +259,7 @@ describe("revenue report", () => {
           exponent: 2,
           amountMinor: "50",
           occurredAt: expect.any(Number),
+          recorded: null,
         },
       ],
     });

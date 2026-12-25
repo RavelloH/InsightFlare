@@ -197,6 +197,7 @@ function demoRefundIssues(facts: readonly DemoRevenueFact[]): RevenueIssue[] {
         exponent: currencyExponent(currency),
         amountMinor: String(amount),
         occurredAt: event.occurredAt,
+        recorded: null,
       });
       const price = paid.get(orderId);
       if (price === undefined)
@@ -388,6 +389,11 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
           exponent: currencyExponent(retried.currency),
           amountMinor: String(retried.amount + 100),
           occurredAt: retried.event.occurredAt,
+          recorded: {
+            currency: retried.currency,
+            exponent: currencyExponent(retried.currency),
+            amountMinor: String(retried.amount),
+          },
         },
       ]
     : [];
