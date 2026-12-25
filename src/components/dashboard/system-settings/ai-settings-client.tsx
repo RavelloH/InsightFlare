@@ -21,6 +21,14 @@ import {
 } from "@insightflare/ui/select";
 import { Spinner } from "@insightflare/ui/spinner";
 import { Switch } from "@insightflare/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@insightflare/ui/table";
 import { RiSave3Line, RiSparkling2Line } from "@remixicon/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -108,50 +116,39 @@ function UsageToday({
           {t.usageEmpty}
         </p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b text-muted-foreground">
-                <th className="py-2.5 pe-6 text-start font-medium">{t.user}</th>
-                <th className="py-2.5 pe-6 text-start font-medium">
-                  {t.feature}
-                </th>
-                <th className="py-2.5 pe-6 text-start font-medium">
-                  {t.model}
-                </th>
-                <th className="py-2.5 pe-6 text-end font-medium">
-                  {t.requests}
-                </th>
-                <th className="py-2.5 text-end font-medium">{t.neurons}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {usage.entries.map((entry) => (
-                <tr
-                  key={`${entry.userId}:${entry.feature}:${entry.model}`}
-                  className="border-b last:border-b-0"
-                >
-                  <td className="break-all py-2.5 pe-6">
-                    <bdi>{userName(entry.userId)}</bdi>
-                  </td>
-                  <td className="py-2.5 pe-6">
-                    {features[entry.feature] ?? entry.feature}
-                  </td>
-                  <td className="py-2.5 pe-6">
-                    {config.models.find((model) => model.id === entry.model)
-                      ?.label ?? entry.model}
-                  </td>
-                  <td className="py-2.5 pe-6 text-end tabular-nums">
-                    {numberFormat(locale, entry.requests)}
-                  </td>
-                  <td className="py-2.5 text-end tabular-nums">
-                    {amount(entry.neurons)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t.user}</TableHead>
+              <TableHead>{t.feature}</TableHead>
+              <TableHead>{t.model}</TableHead>
+              <TableHead className="text-right">{t.requests}</TableHead>
+              <TableHead className="text-right">{t.neurons}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {usage.entries.map((entry) => (
+              <TableRow key={`${entry.userId}:${entry.feature}:${entry.model}`}>
+                <TableCell className="font-medium">
+                  <bdi>{userName(entry.userId)}</bdi>
+                </TableCell>
+                <TableCell>
+                  {features[entry.feature] ?? entry.feature}
+                </TableCell>
+                <TableCell>
+                  {config.models.find((model) => model.id === entry.model)
+                    ?.label ?? entry.model}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {numberFormat(locale, entry.requests)}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {amount(entry.neurons)}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       )}
     </div>
   );
