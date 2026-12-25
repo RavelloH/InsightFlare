@@ -1,5 +1,6 @@
 import type { projectAttributionReport } from "@/lib/attribution/results";
 import { comparisonMetricDelta } from "@/lib/edge/analytics/contract/comparison-metrics";
+import type { projectSessionPaths } from "@/lib/session-paths/results";
 
 type AttributionData = ReturnType<typeof projectAttributionReport>["data"];
 type AttributionGroup = AttributionData["groups"][number];
@@ -186,6 +187,27 @@ function revenueChange(current: RevenueData, reference: RevenueData) {
   };
 }
 
+type SessionPathData = Omit<ReturnType<typeof projectSessionPaths>, "flows">;
+const SESSION_PATH_COUNTS = [
+  "totalSessions",
+  "startedSessions",
+  "sessions",
+  "averageSteps",
+  "singleStepSessions",
+  "twoStepSessions",
+] as const;
+/** Not of the paths: one that a side does not list can be in its other. */
+const sessionPathChange = (
+  current: SessionPathData,
+  reference: SessionPathData,
+) =>
+  Object.fromEntries(
+    SESSION_PATH_COUNTS.map((key) => [
+      key,
+      comparisonMetricDelta(current[key], reference[key]),
+    ]),
+  );
+
 /**
  * Two results of the same query, one for each range. Values that one side
  * does not list can be outside its limit, so they are not compared.
@@ -201,15 +223,20 @@ export function compareSeparateResults(current: unknown, reference: unknown) {
               current as AttributionData,
               reference as AttributionData,
             )
-          : {
-              sessions: goalChange(
-                (current as GoalData).summary.sessions,
-                (reference as GoalData).summary.sessions,
-              ),
-              visitors: goalChange(
-                (current as GoalData).summary.visitors,
-                (reference as GoalData).summary.visitors,
-              ),
-            };
+          : "totalSessions" in (current as object)
+            ? sessionPathChange(
+                current as SessionPathData,
+                reference as SessionPathData,
+              )
+            : {
+                sessions: goalChange(
+                  (current as GoalData).summary.sessions,
+                  (reference as GoalData).summary.sessions,
+                ),
+                visitors: goalChange(
+                  (current as GoalData).summary.visitors,
+                  (reference as GoalData).summary.visitors,
+                ),
+              };
   return { current, reference, change };
 }

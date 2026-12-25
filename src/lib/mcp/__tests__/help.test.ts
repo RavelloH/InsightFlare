@@ -606,7 +606,7 @@ describe("shared agent skills", () => {
     const api = skillDirectory().filter((x) => x.interfaces.api);
     expect(api.map(({ id }) => id)).toContain("scoped_visit_scalars");
     expect(api.filter(({ id }) => id !== "scoped_visit_scalars")).toHaveLength(
-      28,
+      29,
     );
     expect(readAgentSkill("scoped_visit_scalars", "mcp")).toMatchObject({
       mcp: { tools: ["discover", "get_help", "query_scoped_explore"] },

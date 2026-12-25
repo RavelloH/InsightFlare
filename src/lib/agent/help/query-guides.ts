@@ -113,6 +113,15 @@ export const queryGuides = {
     { goalId: "<goal id>", interval: "day" },
     "Keep the goal definition and conversion basis consistent when comparing buckets.",
   ),
+  session_paths: {
+    ...guide(
+      "List the pages and events of sessions in order: where visitors go after a page, before an event, or instead of an end.",
+      { start: "page:/pricing", steps: 5 },
+      "A path can take any way between its start and end. For fixed steps in order, or steps in several sessions, use a funnel.",
+      "Take pages from traffic.pages and event keys from events.types.",
+    ),
+    compare: { start: "page:/pricing" },
+  },
   funnel: guide(
     "Analyze ordered conversion steps for an existing funnel.",
     { funnelId: "<funnel id>" },

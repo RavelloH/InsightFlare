@@ -13,6 +13,7 @@ const heavyQueries = new Set<QueryType>([
   "funnel",
   "attribution.report",
   "attribution.paths",
+  "session_paths",
   "traffic.sites",
 ]);
 

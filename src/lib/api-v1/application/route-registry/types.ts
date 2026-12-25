@@ -63,6 +63,7 @@ import type {
   ServerEventsRequestSchema,
   ServerEventsResponseSchema,
 } from "@/lib/api-v1/contract/dto/events";
+import type { SiteSessionPathsQueryDtoSchema } from "@/lib/api-v1/contract/dto/session-paths";
 import type { ApiV1ErrorCode } from "@/lib/api-v1/contract/errors";
 import type {
   AnalyticsAttributionPathsResponseSchema,
@@ -105,6 +106,7 @@ import type {
   AnalyticsRevenueTimeseriesResponseSchema,
   AnalyticsSchemaResponseSchema,
   AnalyticsSessionDetailResponseSchema,
+  AnalyticsSessionPathsResponseSchema,
   AnalyticsSessionsSearchResponseSchema,
   AnalyticsTimeseriesResponseSchema,
   AnalyticsVisitorDetailResponseSchema,
@@ -398,6 +400,18 @@ export interface ApiV1AnalyticsAttributionRouteDescriptor<Id extends string> {
   readonly responseSchema:
     | typeof AnalyticsAttributionReportResponseSchema
     | typeof AnalyticsAttributionPathsResponseSchema;
+  readonly declaredErrors: readonly string[];
+}
+export interface ApiV1AnalyticsSessionPathsRouteDescriptor<Id extends string> {
+  readonly id: Id;
+  readonly lifecycle: ApiV1RouteLifecycle;
+  readonly method: "POST";
+  readonly path: string;
+  readonly operationId: "site.analytics.sessionPaths";
+  readonly scopes: readonly string[];
+  readonly conditionalScopes?: ApiV1AnalyticsRouteDescriptor<string>["conditionalScopes"];
+  readonly requestSchema: typeof SiteSessionPathsQueryDtoSchema;
+  readonly responseSchema: typeof AnalyticsSessionPathsResponseSchema;
   readonly declaredErrors: readonly string[];
 }
 export interface ApiV1AnalyticsEventRecordsRouteDescriptor<Id extends string> {

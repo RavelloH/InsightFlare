@@ -28,6 +28,7 @@ import type {
   RevenueOrdersPage,
   RevenueReport,
 } from "@/lib/revenue/report";
+import type { SessionPathReport } from "@/lib/session-paths/report";
 
 import { API_V1_QUERY_OPERATION_MAP } from "./query-operation-map";
 export interface TeamSitesResult {
@@ -381,6 +382,15 @@ export const analyticsOperationRegistry = [
     operationRevision: "1",
     schema: { metrics: ANALYTICS_METRICS, dimensions: ANALYTICS_DIMENSIONS },
     result: (_result: AnalyticsResult<AttributionPathReport>) => undefined,
+  }),
+  operation({
+    id: "site.analytics.sessionPaths",
+    subjectKinds: ["site"],
+    audiences: ["api-v1", "private-dashboard"],
+    cache: "aggregate",
+    operationRevision: "1",
+    schema: { metrics: ANALYTICS_METRICS, dimensions: ANALYTICS_DIMENSIONS },
+    result: (_result: AnalyticsResult<SessionPathReport>) => undefined,
   }),
   operation({
     id: "site.analytics.eventsTimeseries",

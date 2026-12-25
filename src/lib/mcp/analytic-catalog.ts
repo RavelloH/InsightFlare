@@ -423,6 +423,12 @@ export function analyticCatalog(
     result(["visitors"], "attribution.report", "data.visitors");
     result(["averageDelayMs"], "attribution.paths", "data.groups[].paths[]");
     result(["visitors", "rate"], "retention", "data.cohorts[].periods[]");
+    result(
+      ["sessions"],
+      "session_paths",
+      "data and data.paths[]",
+      "Sessions with a path from the start to the end, and those with each path.",
+    );
   } else {
     for (const query of [
       "traffic.breakdown",

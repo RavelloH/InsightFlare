@@ -12,6 +12,10 @@ import {
   type ScopedExploreRequest,
   ScopedExploreSubjectSchema,
 } from "@/lib/api-v1/contract/dto/explore";
+import {
+  checkSessionPathInput,
+  sessionPathShape,
+} from "@/lib/api-v1/contract/dto/session-paths";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
 import {
   EXPLORE_SOURCES,
@@ -214,6 +218,13 @@ export const options = {
   "goal.timeseries": z.strictObject({ ...goal, interval }),
   ...revenueOptions,
   ...attributionOptions,
+  session_paths: z
+    .strictObject({
+      ...sessionPathShape,
+      limit: z.number().int().min(1).max(100).default(20),
+      includeFlows: z.boolean().default(false),
+    })
+    .superRefine(checkSessionPathInput),
   funnel: z.strictObject({ funnelId: resourceId }),
   retention: z.strictObject({
     granularity: z.enum(["day", "week", "month"]).default("day"),
