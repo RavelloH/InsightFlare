@@ -46,10 +46,20 @@ import {
   type NotificationRuleType,
 } from "@/lib/notifications/message-types";
 import {
+  isMetricRuleType,
+  readMetricRuleCondition,
+} from "@/lib/notifications/metric-condition";
+import {
   computeNextNotificationRunAt,
   normalizeNotificationSchedule,
   type NotificationScheduleConfig,
 } from "@/lib/notifications/schedule";
+
+import {
+  NotificationConditionError,
+  notificationConditionError,
+  notificationConditionForWrite,
+} from "./metric-filter";
 export type NotificationRecipientConfig =
   | { mode: "creator" }
   | { mode: "team_admins" }
@@ -343,6 +353,11 @@ export async function createNotificationRule(
   const schedule = normalizeNotificationSchedule(input.schedule);
   const nextRunAt = computeNextNotificationRunAt(schedule, now);
   const type = normalizeNotificationRuleType(input.type ?? "test");
+  const condition = notificationConditionForWrite(
+    type,
+    input.condition ?? {},
+    schedule,
+  );
   const recipient = normalizeNotificationRecipientConfig(
     input.recipient ?? { mode: "creator" },
   );
@@ -364,9 +379,9 @@ export async function createNotificationRule(
         type,
         enabled: input.enabled === false ? 0 : 1,
         schedule_json: safeJsonStringify(schedule),
-        condition_json: safeJsonStringify(input.condition ?? {}),
+        condition_json: safeJsonStringify(condition),
         recipient_json: safeJsonStringify(recipient),
-        state_json: safeJsonStringify({}),
+        state_json: safeJsonStringify(initialRuleState(type)),
         next_run_at: nextRunAt,
         created_by_user_id: actor.user.id,
         created_at: now,
@@ -437,6 +452,41 @@ export async function listNotificationRules(
     mapNotificationRule(requireNotificationRuleRow(row)),
   );
 }
+/**
+ * Tells the first check of a milestone rule from one an older version already
+ * checked: those left no milestone state behind.
+ */
+function initialRuleState(type: string): Record<string, unknown> {
+  return type === "milestone" ? { milestone: {} } : {};
+}
+/** Saving a rule in the current version is not a change of its condition. */
+function comparableCondition(
+  type: string,
+  condition: object,
+  schedule: NotificationScheduleConfig,
+): string {
+  const raw = condition as Record<string, unknown>;
+  if (isMetricRuleType(type)) {
+    const read = readMetricRuleCondition(
+      type,
+      raw,
+      "timezone" in schedule ? schedule.timezone : undefined,
+    );
+    if (read.ok) {
+      // The time zone does not matter to windows that only count hours back.
+      const usesTimezone = read.condition.conditions.some(
+        (item) =>
+          item.window.kind !== "rolling" ||
+          item.compare === "same_period_last_week" ||
+          item.filter,
+      );
+      return safeJsonStringify(
+        usesTimezone ? read.condition : { ...read.condition, timezone: "UTC" },
+      );
+    }
+  }
+  return safeJsonStringify(raw);
+}
 export async function updateNotificationRule(
   env: Env,
   actor: Actor,
@@ -471,12 +521,26 @@ export async function updateNotificationRule(
     input.type !== undefined
       ? normalizeNotificationRuleType(input.type)
       : current.type;
-  const nextCondition =
-    input.condition !== undefined ? input.condition : current.condition;
   const schedule =
     input.schedule !== undefined
       ? normalizeNotificationSchedule(input.schedule)
       : current.schedule;
+  if (
+    input.schedule !== undefined &&
+    input.condition === undefined &&
+    notificationConditionError(nextType, current.condition, schedule) ===
+      "filter_interval_too_short"
+  ) {
+    throw new NotificationConditionError("filter_interval_too_short");
+  }
+  const nextCondition =
+    input.condition !== undefined || nextType !== current.type
+      ? notificationConditionForWrite(
+          nextType,
+          input.condition ?? current.condition,
+          schedule,
+        )
+      : current.condition;
   const nextRunAt =
     input.schedule !== undefined
       ? computeNextNotificationRunAt(schedule, now)
@@ -499,8 +563,11 @@ export async function updateNotificationRule(
   const stateShouldReset =
     nextType !== current.type ||
     siteId !== current.siteId ||
-    safeJsonStringify(nextCondition) !== safeJsonStringify(current.condition);
-  const nextState = stateShouldReset ? {} : current.state;
+    comparableCondition(nextType, nextCondition, schedule) !==
+      comparableCondition(current.type, current.condition, current.schedule);
+  const nextState = stateShouldReset
+    ? initialRuleState(nextType)
+    : current.state;
   const nextCooldownUntil = stateShouldReset ? null : current.cooldownUntil;
   await notificationRuleDatabase(env).run(
     compileD1Mutation(
@@ -614,7 +681,16 @@ export async function advanceNotificationRuleSchedule(
             columns.last_triggered_at,
           ),
           next_run_at: nextRunAt,
-          state_json: safeJsonStringify(input.state ?? input.rule.state),
+          // A rule edited while it was being checked keeps its fresh state.
+          state_json: caseWhen(
+            [
+              {
+                when: eq(columns.updated_at, param(input.rule.updatedAt)),
+                then: param(safeJsonStringify(input.state ?? input.rule.state)),
+              },
+            ],
+            columns.state_json,
+          ),
           cooldown_until: caseWhen(
             [
               {
@@ -665,7 +741,16 @@ export async function applyNotificationRuleManualRunResult(
             columns.last_triggered_at,
           ),
           next_run_at: nextRunAt,
-          state_json: safeJsonStringify(input.state ?? input.rule.state),
+          // A rule edited while it was being checked keeps its fresh state.
+          state_json: caseWhen(
+            [
+              {
+                when: eq(columns.updated_at, param(input.rule.updatedAt)),
+                then: param(safeJsonStringify(input.state ?? input.rule.state)),
+              },
+            ],
+            columns.state_json,
+          ),
           cooldown_until: caseWhen(
             [
               {

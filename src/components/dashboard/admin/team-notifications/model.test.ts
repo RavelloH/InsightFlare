@@ -4,6 +4,7 @@ import {
   browserDefaultTimeZone,
   buildRulePayload,
   conditionLabel,
+  conditionsForType,
   cooldownLabel,
   defaultMetricCondition,
   defaultName,
@@ -38,6 +39,7 @@ import type {
   SiteData,
 } from "@/lib/dashboard-api/client/edge";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { readMetricRuleCondition } from "@/lib/notifications/metric-condition";
 
 const copy = {
   nextRunStates: {
@@ -316,7 +318,6 @@ describe("team notification rule model", () => {
           metric: "views",
           window: "yesterday",
           operator: "<",
-          changeMode: "absolute",
         },
       ],
     });
@@ -433,6 +434,77 @@ describe("team notification rule model", () => {
     );
     expect(ruleSummaryTitle(copy, { ...form, type: "milestone" }, 0)).toBe(
       "Milestone",
+    );
+  });
+
+  it("saves conditions it cannot show exactly as they were", () => {
+    const kept = {
+      metric: "bounceRate",
+      window: { kind: "rolling", hours: 72 },
+      compare: "same_period_last_week",
+      mode: "absolute",
+      operator: ">",
+      value: 5,
+      minSample: 50,
+      filter: { filterDslVersion: 1, filterDsl: 'page.path eq "/a"' },
+    };
+    const shown = {
+      metric: "views",
+      window: { kind: "previous", unit: "day" },
+      compare: "previous_period",
+      mode: "percent",
+      operator: "<=",
+      value: -30,
+      minSample: 20,
+    };
+    const condition = {
+      version: 2,
+      timezone: "Asia/Tokyo",
+      combinator: "any",
+      conditions: [kept, shown],
+      repeat: "after_recovery",
+      cooldownMinutes: 90,
+    };
+    const form = inferFormFromRule(
+      rule({
+        type: "change",
+        schedule: { kind: "interval", everyMinutes: 60 },
+        condition,
+      }),
+    );
+    expect(form).toMatchObject({ timezone: "Asia/Tokyo", combinator: "any" });
+    expect(buildRulePayload(copy, form, sites).condition).toEqual(condition);
+    expect(conditionsForType(form.conditions).map((item) => item.kept)).toEqual(
+      [undefined, undefined],
+    );
+  });
+
+  it("rewrites an older condition without changing its meaning", () => {
+    const older = {
+      any: [
+        {
+          metric: "sessions",
+          window: "last_24h",
+          operator: ">",
+          value: 5,
+          mode: "percent",
+        },
+      ],
+      cooldownMinutes: 2880,
+    };
+    const saved = buildRulePayload(
+      copy,
+      inferFormFromRule(
+        rule({
+          type: "change",
+          schedule: { kind: "interval", everyMinutes: 60 },
+          condition: older,
+        }),
+      ),
+      sites,
+    ).condition;
+    expect({ ok: true, condition: saved }).toEqual(
+      readMetricRuleCondition("change", older),
     );
   });
 });

@@ -3276,10 +3276,20 @@ notificationEmail:
       views: views
       visitors: visitors
       sessions: sessions
+      bounceRate: bounce rate
+      avgDuration: average visit duration
+      events: events
     windows:
       last_1h: Last 1 hour
       last_24h: Last 24 hours
       yesterday: Yesterday
+      last_hours: Last {hours} hours
+      last_days: Last {days} days
+      previous_week: Last week
+      previous_month: Last month
+    namedEvent: "{event} events"
+    filtered: "{metric} (filtered)"
+    percentagePoints: "{value} percentage points"
   health:
     subject: "{site} has not received traffic data for {hours} hours"
     title: "{site} has not received traffic data for {hours} hours"
@@ -3290,6 +3300,7 @@ notificationEmail:
     subject: "{site} traffic change alert"
     title: "{site} traffic change alert"
     summary: "{metric} for {window} changed by {change}."
+    summaryLastWeek: "{metric} for {window} changed by {change} compared with the same time last week."
 runtimeConfigError:
   title: Runtime configuration required
   eyebrow: Deployment paused
@@ -3551,6 +3562,14 @@ teamManagement:
     summaryWhenSingleCondition: "When this condition matches, send a {type} notification:"
     summaryConditionThreshold: "{window} {metric} {operator} {value}"
     summaryConditionChange: "{window} {metric} {mode} change {operator} {value}"
+    conditionNamedEvent: "{event} events"
+    conditionFiltered: "{metric} (filtered)"
+    conditionLastWeek: "{condition}, compared with the same time last week"
+    conditionSeconds: "{value} seconds"
+    conditionPercentagePoints: "{value} percentage points"
+    conditionInvalid: Can't run
+    conditionInvalidHint: The saved condition is no longer valid. Edit the rule to fix it.
+    conditionKept: This condition can't be edited here yet. It is kept as it is.
     summaryReportSchedule: "{period}: {schedule}"
     summaryMilestoneCondition: "{metric} reaches every {step}"
     summaryHealthCondition: No data for {hours} hours
@@ -3649,10 +3668,17 @@ teamManagement:
       views: Views
       visitors: Visitors
       sessions: Sessions
+      bounceRate: Bounce rate
+      avgDuration: Average visit duration
+      events: Events
     windows:
       last_1h: Last 1h
       last_24h: Last 24h
       yesterday: Yesterday
+      last_hours: Last {hours}h
+      last_days: Last {days} days
+      previous_week: Last week
+      previous_month: Last month
     emailPreviewPage:
       title: Notification email preview
       subtitle: Render notification emails without creating messages or sending

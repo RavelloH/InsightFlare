@@ -3204,10 +3204,20 @@ notificationEmail:
       views: 浏览量
       visitors: 访客数
       sessions: 会话数
+      bounceRate: 跳出率
+      avgDuration: 平均访问时长
+      events: 事件数
     windows:
       last_1h: 过去 1 小时
       last_24h: 过去 24 小时
       yesterday: 昨天
+      last_hours: "过去 {hours} 小时"
+      last_days: "过去 {days} 天"
+      previous_week: 上周
+      previous_month: 上个月
+    namedEvent: "“{event}”事件数"
+    filtered: "{metric}（已筛选）"
+    percentagePoints: "{value} 个百分点"
   health:
     subject: "{site} 已超过 {hours} 小时没有收到访问数据"
     title: "{site} 已超过 {hours} 小时没有收到访问数据"
@@ -3216,6 +3226,7 @@ notificationEmail:
     subject: "{site} 流量变化提醒"
     title: "{site} 流量变化提醒"
     summary: "{window}的{metric}变化了 {change}。"
+    summaryLastWeek: "{window}的{metric}与上周同一时段相比变化了 {change}。"
 runtimeConfigError:
   title: 需要运行时配置
   eyebrow: 部署已暂停
@@ -3465,6 +3476,14 @@ teamManagement:
     summaryWhenSingleCondition: "当满足此条件时，发送{type}通知："
     summaryConditionThreshold: "{window}{metric}{operator}{value}"
     summaryConditionChange: "{window}{metric}{mode}变化{operator}{value}"
+    conditionNamedEvent: "“{event}”事件数"
+    conditionFiltered: "{metric}（已筛选）"
+    conditionLastWeek: "{condition}（与上周同一时段相比）"
+    conditionSeconds: "{value} 秒"
+    conditionPercentagePoints: "{value} 个百分点"
+    conditionInvalid: 无法运行
+    conditionInvalidHint: 保存的条件已失效，请编辑规则进行修正。
+    conditionKept: 此条件暂时无法在这里编辑，会原样保留。
     summaryReportSchedule: "{period}：{schedule}"
     summaryMilestoneCondition: "{metric} 每达到 {step} 触发"
     summaryHealthCondition: "{hours} 小时无数据"
@@ -3563,10 +3582,17 @@ teamManagement:
       views: 浏览量
       visitors: 访客
       sessions: 会话
+      bounceRate: 跳出率
+      avgDuration: 平均访问时长
+      events: 事件数
     windows:
       last_1h: 最近 1 小时
       last_24h: 最近 24 小时
       yesterday: 昨天
+      last_hours: "最近 {hours} 小时"
+      last_days: "最近 {days} 天"
+      previous_week: 上周
+      previous_month: 上个月
     emailPreviewPage:
       title: 通知邮件预览
       subtitle: 不创建消息、不调用 Resend，直接渲染通知邮件。

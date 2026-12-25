@@ -5,6 +5,15 @@ import {
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
+import {
+  type MetricCondition,
+  metricWindowKey,
+  readMetricRuleCondition,
+  rollingHoursFromKey,
+  RULE_METRICS,
+  type RuleMetric,
+} from "./metric-condition";
+
 type NotificationCopy = AppMessages["teamManagement"]["notifications"];
 type DescriptionTerms = AppMessages["conditionDescription"];
 type NotificationRuleType =
@@ -16,6 +25,10 @@ export interface NotificationMetricConditionDescriptionInput {
   readonly operator: string;
   readonly value: string | number;
   readonly changeMode?: string;
+  readonly eventName?: string;
+  /** The filter itself is never spelled out. */
+  readonly filtered?: boolean;
+  readonly lastWeek?: boolean;
 }
 
 export interface NotificationFormDescriptionInput {
@@ -28,12 +41,57 @@ export interface NotificationFormDescriptionInput {
   readonly hours: string | number;
 }
 
-function metricKey(value: unknown): "views" | "visitors" | "sessions" {
-  return value === "views" || value === "sessions" ? value : "visitors";
+function metricKey(value: unknown): RuleMetric {
+  return RULE_METRICS.find((metric) => metric === value) ?? "visitors";
 }
 
-function windowKey(value: unknown): "last_1h" | "last_24h" | "yesterday" {
-  return value === "last_24h" || value === "yesterday" ? value : "last_1h";
+function windowLabel(copy: NotificationCopy, value: string): string {
+  if (
+    value === "last_24h" ||
+    value === "yesterday" ||
+    value === "previous_week" ||
+    value === "previous_month"
+  ) {
+    return copy.windows[value];
+  }
+  const hours = rollingHoursFromKey(value) ?? 1;
+  if (hours === 1) return copy.windows.last_1h;
+  return hours % 24 === 0
+    ? formatI18nTemplate(copy.windows.last_days, { days: String(hours / 24) })
+    : formatI18nTemplate(copy.windows.last_hours, { hours: String(hours) });
+}
+
+function metricLabel(
+  copy: NotificationCopy,
+  condition: NotificationMetricConditionDescriptionInput,
+): string {
+  const label = condition.eventName
+    ? formatI18nTemplate(copy.conditionNamedEvent, {
+        event: condition.eventName,
+      })
+    : copy.metrics[metricKey(condition.metric)];
+  return condition.filtered
+    ? formatI18nTemplate(copy.conditionFiltered, { metric: label })
+    : label;
+}
+
+function valueLabel(
+  copy: NotificationCopy,
+  condition: NotificationMetricConditionDescriptionInput,
+  type: "threshold" | "change",
+): string {
+  const value = String(condition.value);
+  if (type === "change" && condition.changeMode !== "absolute") {
+    return value;
+  }
+  if (condition.metric === "bounceRate") {
+    return type === "change"
+      ? formatI18nTemplate(copy.conditionPercentagePoints, { value })
+      : `${value}%`;
+  }
+  return condition.metric === "avgDuration"
+    ? formatI18nTemplate(copy.conditionSeconds, { value })
+    : value;
 }
 
 function operator(value: unknown): ">" | ">=" | "<" | "<=" {
@@ -58,22 +116,40 @@ function metricConditionDescription(
   condition: NotificationMetricConditionDescriptionInput,
   type: "threshold" | "change",
 ): string {
-  const metric = copy.metrics[metricKey(condition.metric)];
-  const window = copy.windows[windowKey(condition.window)];
+  const metric = metricLabel(copy, condition);
+  const window = windowLabel(copy, condition.window);
   const template =
     type === "change"
       ? copy.summaryConditionChange
       : copy.summaryConditionThreshold;
-  return formatI18nTemplate(template, {
+  const description = formatI18nTemplate(template, {
     metric,
     window,
     operator: operator(condition.operator),
-    value: String(condition.value),
+    value: valueLabel(copy, condition, type),
     mode:
       condition.changeMode === "absolute"
         ? copy.changeModeAbsolute
         : copy.changeModePercent,
   });
+  return condition.lastWeek
+    ? formatI18nTemplate(copy.conditionLastWeek, { condition: description })
+    : description;
+}
+
+export function describeMetricCondition(
+  condition: MetricCondition,
+): NotificationMetricConditionDescriptionInput {
+  return {
+    metric: condition.metric,
+    window: metricWindowKey(condition.window),
+    operator: condition.operator,
+    value: condition.value,
+    changeMode: condition.mode,
+    eventName: condition.eventName,
+    filtered: Boolean(condition.filter),
+    lastWeek: condition.compare === "same_period_last_week",
+  };
 }
 
 function describeTextTree(
@@ -205,6 +281,16 @@ export function describeNotificationRuleCondition(
     return terms.emptyConditions;
   }
 
+  const read = readMetricRuleCondition(type, condition);
+  if (read.ok) {
+    return metricTree(
+      copy,
+      terms,
+      type,
+      read.condition.combinator,
+      read.condition.conditions.map(describeMetricCondition),
+    );
+  }
   return metricTree(
     copy,
     terms,

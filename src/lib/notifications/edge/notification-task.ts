@@ -254,12 +254,9 @@ export async function runNotificationTick(
           type: rule.type,
         },
       );
-      const evaluation = await evaluateNotificationRule(
-        env,
-        rule,
-        checkedAt,
-        cache,
-      );
+      // Every rule of a run looks at the same moment, so equal windows are
+      // read only once.
+      const evaluation = await evaluateNotificationRule(env, rule, now, cache);
       summary.rulesChecked += 1;
 
       if (evaluation.status === "skipped") {
@@ -289,12 +286,16 @@ export async function runNotificationTick(
             ...(evaluation.data ?? {}),
           },
         );
-        await advanceNotificationRuleSchedule(env, { rule, checkedAt });
+        await advanceNotificationRuleSchedule(env, {
+          rule,
+          checkedAt,
+          state: evaluation.state,
+        });
         continue;
       }
 
       summary.rulesTriggered += 1;
-      await createAndDeliverMessages({
+      const messages = await createAndDeliverMessages({
         env,
         context,
         rule,
@@ -304,6 +305,11 @@ export async function runNotificationTick(
         cache,
         retention,
       });
+      if (messages.length === 0) {
+        // Nobody was told, so the rule must not remember having reported it.
+        await advanceNotificationRuleSchedule(env, { rule, checkedAt });
+        continue;
+      }
 
       await advanceNotificationRuleSchedule(env, {
         rule,
@@ -409,7 +415,11 @@ export async function runNotificationRuleManually(input: {
         ...(evaluation.data ?? {}),
       },
     );
-    await applyNotificationRuleManualRunResult(env, { rule, checkedAt });
+    await applyNotificationRuleManualRunResult(env, {
+      rule,
+      checkedAt,
+      state: evaluation.state,
+    });
     summary.durationMs = Date.now() - context.startedAt;
     return { evaluation, messages: [], messageCount: 0, summary };
   }
@@ -425,13 +435,18 @@ export async function runNotificationRuleManually(input: {
     cache,
     retention,
   });
-  await applyNotificationRuleManualRunResult(env, {
-    rule,
-    checkedAt,
-    triggeredAt: checkedAt,
-    cooldownUntil: evaluation.cooldownUntil ?? null,
-    state: evaluation.state ?? rule.state,
-  });
+  await applyNotificationRuleManualRunResult(
+    env,
+    messages.length === 0
+      ? { rule, checkedAt }
+      : {
+          rule,
+          checkedAt,
+          triggeredAt: checkedAt,
+          cooldownUntil: evaluation.cooldownUntil ?? null,
+          state: evaluation.state ?? rule.state,
+        },
+  );
   summary.durationMs = Date.now() - context.startedAt;
   return {
     evaluation,

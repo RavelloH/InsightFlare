@@ -25,6 +25,7 @@ import {
   markAllNotificationMessagesRead,
   markNotificationMessageRead,
 } from "@/lib/notifications/edge/message-store";
+import { notificationConditionError } from "@/lib/notifications/edge/metric-filter";
 import {
   createManualTestNotification,
   createNotificationRulePreview,
@@ -111,7 +112,17 @@ export async function handleNotificationRulesAdmin(
       const teamId = url.searchParams.get("teamId")?.trim() || undefined;
       const siteId = url.searchParams.get("siteId")?.trim() || undefined;
       const rules = await listNotificationRules(env, actor, { teamId, siteId });
-      return jsonResponseFor(req, { ok: true, data: rules });
+      return jsonResponseFor(req, {
+        ok: true,
+        data: rules.map((rule) => ({
+          ...rule,
+          conditionError: notificationConditionError(
+            rule.type,
+            rule.condition,
+            rule.schedule,
+          ),
+        })),
+      });
     }
 
     if (req.method === "POST") {

@@ -15,9 +15,20 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import {
+  describeMetricCondition,
   describeNotificationFormConditions,
   describeNotificationRuleCondition,
 } from "@/lib/notifications/condition-description";
+import {
+  isMetricRuleType,
+  type MetricCondition,
+  type MetricRuleCondition,
+  type MetricRuleType,
+  metricWindowKey,
+  NOTIFICATION_CONDITION_VERSION,
+  readMetricRuleCondition,
+  type RepeatPolicy,
+} from "@/lib/notifications/metric-condition";
 export interface TeamNotificationsClientProps {
   locale: Locale;
   messages: AppMessages;
@@ -47,6 +58,10 @@ export interface MetricConditionForm {
   operator: ThresholdOperator;
   value: string;
   changeMode: ChangeMode;
+  /** Not shown by this form; saved again as it was. */
+  minSample?: number;
+  /** A condition this form cannot edit. */
+  kept?: MetricCondition;
 }
 export interface RuleFormState {
   id: string;
@@ -71,6 +86,8 @@ export interface RuleFormState {
   milestoneStep: string;
   cooldownValue: string;
   cooldownUnit: CooldownUnit;
+  /** Not shown by this form; saved again as it was. */
+  repeat: RepeatPolicy;
   hours: string;
 }
 export function defaultMetricCondition(
@@ -108,6 +125,7 @@ export const EMPTY_FORM: RuleFormState = {
   milestoneStep: "1000",
   cooldownValue: "6",
   cooldownUnit: "hours",
+  repeat: "cooldown",
   hours: "12",
 };
 export const TIME_OPTIONS = Array.from({ length: 48 }, (_, index) => {
@@ -167,40 +185,61 @@ function firstCondition(
     ? (first as Record<string, unknown>)
     : condition;
 }
-function conditionRecords(
-  condition: Record<string, unknown>,
-): Record<string, unknown>[] {
-  const candidates = [condition.conditions, condition.all, condition.any].find(
-    Array.isArray,
-  );
-  if (!Array.isArray(candidates)) return [condition];
-  return candidates.filter((item): item is Record<string, unknown> =>
-    Boolean(item && typeof item === "object" && !Array.isArray(item)),
-  );
-}
-function metricConditionFromRecord(
-  condition: Record<string, unknown>,
+/**
+ * This form offers three metrics, three windows and the previous period. Any
+ * other condition is kept untouched instead of being replaced by a default.
+ */
+function metricConditionForm(
+  condition: MetricCondition,
   index: number,
 ): MetricConditionForm {
+  const id = `condition-${index + 1}`;
+  const window = metricWindowKey(condition.window);
+  const { metric } = condition;
+  if (
+    (metric !== "views" && metric !== "visitors" && metric !== "sessions") ||
+    (window !== "last_1h" && window !== "last_24h" && window !== "yesterday") ||
+    condition.filter ||
+    condition.compare === "same_period_last_week"
+  ) {
+    return { ...defaultMetricCondition(id), kept: condition };
+  }
   return {
-    id: `condition-${index + 1}`,
-    metric:
-      condition.metric === "views" || condition.metric === "sessions"
-        ? condition.metric
-        : "visitors",
-    window:
-      condition.window === "last_24h" || condition.window === "yesterday"
-        ? condition.window
-        : "last_1h",
-    operator:
-      condition.operator === ">" ||
-      condition.operator === "<" ||
-      condition.operator === "<="
-        ? condition.operator
-        : ">=",
-    value: String(condition.value ?? "1000"),
-    changeMode: condition.mode === "absolute" ? "absolute" : "percent",
+    id,
+    metric,
+    window,
+    operator: condition.operator,
+    value: String(condition.value),
+    changeMode: condition.mode ?? "percent",
+    minSample: condition.minSample,
   };
+}
+function metricConditionPayload(
+  type: MetricRuleType,
+  form: MetricConditionForm,
+): MetricCondition {
+  if (form.kept) return form.kept;
+  return {
+    metric: form.metric,
+    window:
+      form.window === "yesterday"
+        ? { kind: "previous", unit: "day" }
+        : { kind: "rolling", hours: form.window === "last_1h" ? 1 : 24 },
+    ...(type === "change"
+      ? { compare: "previous_period" as const, mode: form.changeMode }
+      : { compare: "value" as const }),
+    operator: form.operator,
+    value: Number(form.value || 0),
+    minSample: type === "change" ? (form.minSample ?? 0) : 0,
+  };
+}
+/** A kept condition belongs to its rule type, so another type starts over. */
+export function conditionsForType(
+  conditions: MetricConditionForm[],
+): MetricConditionForm[] {
+  return conditions.map((condition) =>
+    condition.kept ? defaultMetricCondition(condition.id) : condition,
+  );
 }
 export function nextConditionId(conditions: MetricConditionForm[]): string {
   return `condition-${Date.now()}-${conditions.length + 1}`;
@@ -393,9 +432,11 @@ export function inferFormFromRule(rule: NotificationRuleData): RuleFormState {
     ? rule.schedule.kind
     : "interval";
   const primaryCondition = firstCondition(rule.condition);
-  const conditions = conditionRecords(rule.condition).map(
-    metricConditionFromRecord,
-  );
+  const saved = isMetricRuleType(rule.type)
+    ? readMetricRuleCondition(rule.type, rule.condition, rule.schedule.timezone)
+    : null;
+  const metricRule = saved?.ok ? saved.condition : null;
+  const conditions = metricRule?.conditions.map(metricConditionForm) ?? [];
   const reportType = isReportType(rule.condition.reportType)
     ? rule.condition.reportType
     : scheduleKind !== "interval" && isReportType(scheduleKind)
@@ -421,12 +462,12 @@ export function inferFormFromRule(rule: NotificationRuleData): RuleFormState {
     scheduleKind,
     reportType,
     time: String(rule.schedule.time ?? "08:00"),
-    timezone: String(rule.schedule.timezone ?? "UTC"),
+    timezone: String(rule.schedule.timezone ?? metricRule?.timezone ?? "UTC"),
     dayOfWeek: String(rule.schedule.dayOfWeek ?? "1"),
     dayOfMonth: String(rule.schedule.dayOfMonth ?? "1"),
     month: String(rule.schedule.month ?? "1"),
     everyMinutes: String(rule.schedule.everyMinutes ?? 60),
-    combinator: Array.isArray(rule.condition.any) ? "any" : "all",
+    combinator: metricRule?.combinator ?? "all",
     conditions: conditions.length > 0 ? conditions : [defaultMetricCondition()],
     metric:
       primaryCondition.metric === "views" ||
@@ -441,6 +482,7 @@ export function inferFormFromRule(rule: NotificationRuleData): RuleFormState {
     ),
     cooldownValue: cooldown.value,
     cooldownUnit: cooldown.unit,
+    repeat: metricRule?.repeat ?? "cooldown",
     hours: String(rule.condition.hours ?? "12"),
   };
 }
@@ -497,6 +539,21 @@ export function scheduleTextFromForm(
     minutes: form.everyMinutes || "60",
   });
 }
+function metricRuleCondition(
+  type: MetricRuleType,
+  form: RuleFormState,
+): MetricRuleCondition {
+  return {
+    version: NOTIFICATION_CONDITION_VERSION,
+    timezone: form.timezone || "UTC",
+    combinator: form.combinator,
+    conditions: form.conditions.map((item) =>
+      metricConditionPayload(type, item),
+    ),
+    repeat: form.repeat,
+    cooldownMinutes: cooldownMinutesFromForm(form),
+  };
+}
 export function buildRulePayload(
   copy: AppMessages["teamManagement"]["notifications"],
   form: RuleFormState,
@@ -528,12 +585,6 @@ export function buildRulePayload(
               }
             : {}),
         };
-  const metricConditions = form.conditions.map((condition) => ({
-    metric: condition.metric,
-    window: condition.window,
-    operator: condition.operator,
-    value: Number(condition.value || 0),
-  }));
   const condition =
     form.type === "report"
       ? { reportType: form.reportType }
@@ -542,28 +593,13 @@ export function buildRulePayload(
             metric: form.metric,
             step: Number(form.milestoneStep || 0),
           }
-        : form.type === "threshold"
-          ? {
-              [form.combinator]: metricConditions,
+        : form.type === "threshold" || form.type === "change"
+          ? metricRuleCondition(form.type, form)
+          : {
+              check: "no_data",
+              hours: Number(form.hours || 0),
               cooldownMinutes: cooldownMinutesFromForm(form),
-            }
-          : form.type === "change"
-            ? {
-                [form.combinator]: form.conditions.map((condition) => ({
-                  metric: condition.metric,
-                  window: condition.window,
-                  operator: condition.operator,
-                  value: Number(condition.value || 0),
-                  mode: condition.changeMode,
-                  compareTo: "previous_period",
-                })),
-                cooldownMinutes: cooldownMinutesFromForm(form),
-              }
-            : {
-                check: "no_data",
-                hours: Number(form.hours || 0),
-                cooldownMinutes: cooldownMinutesFromForm(form),
-              };
+            };
   return {
     name,
     siteId: form.siteId || null,
@@ -586,13 +622,17 @@ export function ruleSummaryLines(
     describeNotificationFormConditions(copy, terms, {
       type: form.type,
       combinator: form.combinator,
-      conditions: form.conditions.map((condition) => ({
-        metric: condition.metric,
-        window: condition.window,
-        operator: condition.operator,
-        value: condition.value || "0",
-        changeMode: condition.changeMode,
-      })),
+      conditions: form.conditions.map((condition) =>
+        condition.kept
+          ? describeMetricCondition(condition.kept)
+          : {
+              metric: condition.metric,
+              window: condition.window,
+              operator: condition.operator,
+              value: condition.value || "0",
+              changeMode: condition.changeMode,
+            },
+      ),
       reportType: form.reportType,
       metric: form.metric,
       milestoneStep: form.milestoneStep,
