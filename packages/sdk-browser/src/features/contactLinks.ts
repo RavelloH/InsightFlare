@@ -1,30 +1,34 @@
-import { listen } from "./listen";
-import "./observation";
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { onActivation, emitLink, markedKey } from "./linkActivation";
+import { nameOf } from "./elements";
+import { onLink } from "./linkActivation";
+import { messenger } from "./messengerLinks";
+import { record } from "./record";
+
 declare const cfg: RuntimeConfig;
-const p = cfg.contactLinks!;
-onActivation(listen, 2, "contactLinks", (el) => {
-  const a = el.closest<HTMLAnchorElement>("a[href]"),
-    m = el.closest("[data-insightflare-contact]");
-  const channel =
-    m?.getAttribute("data-insightflare-contact") ??
-    (a?.protocol === "mailto:"
-      ? "email"
-      : a?.protocol === "tel:"
-        ? "phone"
-        : a?.protocol === "sms:"
-          ? "sms"
-          : a?.protocol === "https:" && a.hostname === "wa.me"
-            ? "whatsapp"
-            : a?.protocol === "https:" && a.hostname === "t.me"
-              ? "telegram"
-              : "");
-  if (!channel || !p.channels.includes(channel) || !(m || a)) return;
-  emitLink("contactLinks", "#contact_click", {
-    channel,
-    method: m ? "app" : "link",
-    ...markedKey((m ?? a)!, "data-insightflare-key", p.keys, "elementKey"),
-  });
+const MARK = "data-insightflare-contact";
+const SCHEMES: Record<string, string> = {
+  "mailto:": "email",
+  "tel:": "phone",
+  "sms:": "sms",
+};
+const KNOWN = "email phone sms whatsapp telegram".split(" ");
+
+// The text of these links is often the address itself, so it is never read.
+onLink("contactLinks", ({ path_, link_, url_ }) => {
+  const marked = path_.find((element) => element.hasAttribute(MARK));
+  let channel: string | undefined;
+  if (marked) {
+    channel = marked.getAttribute(MARK)!;
+    if (!KNOWN.includes(channel)) channel = "other";
+  } else if (url_) {
+    const chat = messenger(url_);
+    channel = chat ? (chat[1] ? undefined : chat[0]) : SCHEMES[url_.protocol];
+  }
+  if (!channel) return;
+  if (cfg.contactLinks!.channels.includes(channel))
+    record("contactLinks", "#contact_click", {
+      channel,
+      name: nameOf((marked || link_)!),
+    });
   return true;
 });

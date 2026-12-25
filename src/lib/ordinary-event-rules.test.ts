@@ -1,11 +1,5 @@
-import {
-  type CommerceConfig,
-  validCommerce,
-} from "@insightflare/sdk-config/commerce-bridge";
-import { validCustomDom } from "@insightflare/sdk-config/custom-dom";
-import { validDataLayer } from "@insightflare/sdk-config/data-layer";
+import { DEFAULT_DATA_LAYER } from "@insightflare/sdk-config/layer-plugins";
 import { activePlugins } from "@insightflare/sdk-config/plugin-settings";
-import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
 import { describe, expect, it } from "vitest";
 
 import { pluginSettings } from "@/test/plugins";
@@ -110,45 +104,41 @@ describe("ordinary event projection", () => {
       );
   });
 
-  it("prevents overlap with normalized commerce, Data Layer and Custom DOM namespace settings", () => {
-    const commerce = (targets: CommerceConfig["targets"]): CommerceConfig => ({
-      targets,
-      itemKeys: ["album"],
-      categories: ["docs"],
-      maxPerMinute: 10,
-      quoteCurrency: false,
-    });
-    const dataLayer = (source: string, target: string) => ({
-      maxPerMinute: 10,
+  it("leaves the names that plugins use to them", () => {
+    const rules = (source: string, target: string) => ({
       rules: [{ source, target, fields: [] }],
     });
-    const featureSets: Partial<TrackerFeatureSettings>[] = [
-      { commerce: commerce({ add_to_cart: "cta" }) },
-      { commerce: commerce({ view_item: "cta_public" }) },
-      { dataLayer: dataLayer("cta", "product") },
-      { dataLayer: dataLayer("view_cart", "cta_public") },
-      { customDom: dataLayer("if:analytics:bookmark", "cta_public") },
-    ];
-    for (const raw of featureSets) {
-      if (raw.commerce) expect(validCommerce(raw.commerce)).toBe(true);
-      if (raw.dataLayer) expect(validDataLayer(raw.dataLayer)).toBe(true);
-      if (raw.customDom) expect(validCustomDom(raw.customDom)).toBe(true);
-      const normalized = activePlugins(pluginSettings(raw));
-      expect(() =>
-        compileOrdinaryEventRules({ rules: [one] }, normalized),
-      ).toThrow(OrdinaryEventRulesValidationError);
-    }
-    expect(
+    const mapped = (source: string, target: string) => ({
+      dataLayer: {
+        ...DEFAULT_DATA_LAYER,
+        mode: "mapped" as const,
+        ...rules(source, target),
+      },
+    });
+    const compile = (from: string, to: string, plugins: object) =>
       compileOrdinaryEventRules(
-        { rules: [one] },
-        activePlugins(
-          pluginSettings({
-            commerce: commerce({ add_to_cart: "commerce_product" }),
-            dataLayer: dataLayer("view_cart", "bridge_product"),
-            customDom: dataLayer("if:analytics:bookmark", "cms_product"),
-          }),
-        ),
-      ).isBridgeOwned("bridge_product"),
+        { rules: [{ from, to, fields: [] }] },
+        activePlugins(pluginSettings(plugins)),
+      );
+    const commerce = { layerName: "dataLayer", recordValue: true };
+    for (const plugins of [
+      { commerce },
+      mapped("add_to_cart", "product"),
+      mapped("view", "cart"),
+      { customDom: rules("if:analytics:bookmark", "cart") },
+    ])
+      expect(() => compile("add_to_cart", "cart", plugins)).toThrow(
+        OrdinaryEventRulesValidationError,
+      );
+    // The rules of a mode that is not in use claim nothing.
+    const { dataLayer } = mapped("add_to_cart", "cart");
+    expect(() =>
+      compile("add_to_cart", "cart", {
+        dataLayer: { ...dataLayer, mode: "auto" },
+      }),
+    ).not.toThrow();
+    expect(
+      compile("cta", "cta_public", { commerce }).isBridgeOwned("purchase"),
     ).toBe(true);
   });
 });

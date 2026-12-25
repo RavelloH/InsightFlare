@@ -20,8 +20,10 @@ const commit = () => {
   clearTimeout(timer);
   const pending = next;
   next = undefined;
-  if (pending && changed(pending[0]))
+  if (!pending) return;
+  if (changed(pending[0]))
     startVisit("route", undefined, pending[1], pending[0]);
+  S.route_?.(pending[0]);
 };
 // The settled route is compared with the Visit at commit: A -> B -> A opens
 // nothing.

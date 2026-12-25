@@ -1,108 +1,133 @@
-/** Shared player event contracts; no SDK or provider implementation is imported. */
-export const MEDIA_EVENT_IDS = {
-  "#media_start": -110,
-  "#media_pause": -111,
-  "#media_progress": -112,
-  "#media_end": -113,
-  "#media_error": -114,
+/** Playback of videos and audio on a page. */
+import {
+  duration,
+  identifier,
+  integer,
+  matches,
+  oneOf,
+  string,
+} from "./event-fields";
+import { PAGE_TEXT_MAX_LENGTH } from "./privacy";
+import type { SystemEventDefinition } from "./registry";
+
+export const MEDIA_START = "#media_start";
+export const MEDIA_END = "#media_end";
+export const MEDIA_ERROR = "#media_error";
+
+export const MEDIA_TYPES = ["video", "audio"] as const;
+export type MediaType = (typeof MEDIA_TYPES)[number];
+
+export const MEDIA_ERRORS = [
+  "aborted",
+  "network",
+  "decode",
+  "unsupported",
+  /** Removed, or never there. */
+  "unavailable",
+  /** Not allowed on this page, or only with a password. */
+  "blocked",
+  "unknown",
+] as const;
+export type MediaError = (typeof MEDIA_ERRORS)[number];
+
+/** They look generated, but are public: part of the player's address. */
+const VIDEO_IDS: Record<string, RegExp | undefined> = {
+  youtube: /^[\w-]{11}$/,
+  vimeo: /^\d{1,12}$/,
+};
+
+const automatic = {
+  kind: "observation",
+  allowedSources: ["browser"],
+  schemaVersion: 2,
+  automatic: true,
 } as const;
 
-export type MediaEventName = keyof typeof MEDIA_EVENT_IDS;
+const media = {
+  ...automatic,
+  browserProducers: ["htmlMedia", "youtube", "vimeo"],
+} as const;
 
-export type MediaType = "audio" | "video";
+const fields = {
+  provider: "fact",
+  type: "fact",
+  name: "identifier",
+  src: "url",
+  videoId: "fact",
+  title: "pageText",
+  durationMs: "fact",
+} as const;
 
-export type RemoteMediaProvider = "youtube" | "vimeo";
+type Checks = Parameters<typeof matches>[1];
 
-export const REMOTE_MEDIA = ["youtube", "vimeo"] as const;
-
-export type Milestone = 25 | 50 | 75 | 100;
-
-export type MediaErrorCode =
-  "aborted" | "network" | "decode" | "unsupported" | "provider" | "unknown";
-
-export const MEDIA_WITHHELD_PATH = "/__insightflare_path_withheld__";
-
-const timing = (x: unknown): x is number =>
-  Number.isSafeInteger(x) && (x as number) >= 0 && (x as number) <= 86_400_000;
-
-export const owns = (o: object, key: string) =>
-  Object.prototype.hasOwnProperty.call(o, key);
-
-export const mediaKey = (v: unknown): v is string =>
-  typeof v === "string" &&
-  v.length <= 64 &&
-  /^[a-zA-Z][a-zA-Z0-9_-]*$/u.test(v) &&
-  !/\s/u.test(v) &&
-  v !== "constructor" &&
-  v !== "prototype";
-
-export const mediaType = (v: unknown): v is MediaType =>
-  v === "audio" || v === "video";
-
-export const milestone = (v: unknown): v is Milestone =>
-  v === 25 || v === 50 || v === 75 || v === 100;
-
-export function isMediaEventName(name: unknown): name is MediaEventName {
-  return typeof name === "string" && owns(MEDIA_EVENT_IDS, name);
-}
-
-const fields = [
-  "provider",
-  "mediaType",
-  "mediaKey",
-  "durationMs",
-  "positionMs",
-];
-
-export function mediaProperties(
-  name: MediaEventName,
+const valid = (
   p: Record<string, unknown>,
-): boolean {
-  const extras =
-    name === "#media_start"
-      ? ["autoplay"]
-      : name === "#media_progress"
-        ? ["milestone", "playedMs"]
-        : name === "#media_error"
-          ? ["errorCode"]
-          : ["playedMs"];
-  if (
-    !Object.keys(p).every((k) => fields.includes(k) || extras.includes(k)) ||
-    !fields.slice(0, 3).every((k) => owns(p, k)) ||
-    !mediaType(p.mediaType) ||
-    !mediaKey(p.mediaKey) ||
-    !["html5", "youtube", "vimeo"].some((value) => value === p.provider) ||
-    (p.provider !== "html5" && p.mediaType !== "video") ||
-    ["durationMs", "positionMs", "playedMs"].some(
-      (k) => owns(p, k) && !timing(p[k]),
-    ) ||
-    (timing(p.durationMs) &&
-      timing(p.positionMs) &&
-      p.positionMs > p.durationMs)
-  )
-    return false;
-  if (name === "#media_start")
-    return !owns(p, "autoplay") || typeof p.autoplay === "boolean";
-  if (name === "#media_progress")
-    return (
-      owns(p, "milestone") &&
-      milestone(p.milestone) &&
-      timing(p.durationMs) &&
-      p.durationMs > 0 &&
-      timing(p.positionMs) &&
-      p.positionMs * 100 >= p.durationMs * p.milestone
-    );
-  if (name === "#media_error")
-    return (
-      owns(p, "errorCode") &&
-      [
-        "aborted",
-        "network",
-        "decode",
-        "unsupported",
-        "provider",
-        "unknown",
-      ].some((code) => code === p.errorCode)
-    );
-  return true;
-}
+  required?: Checks,
+  optional?: Checks,
+) =>
+  matches(
+    p,
+    {
+      provider: oneOf(["html5", "youtube", "vimeo"]),
+      type: oneOf(p.provider === "html5" ? MEDIA_TYPES : ["video"]),
+      ...required,
+    },
+    {
+      name: identifier,
+      title: string(PAGE_TEXT_MAX_LENGTH),
+      durationMs: duration,
+      ...(p.provider === "html5"
+        ? { src: string(500) }
+        : {
+            videoId: (id) =>
+              typeof id === "string" &&
+              !!VIDEO_IDS[p.provider as string]?.test(id),
+          }),
+      ...optional,
+    },
+  );
+
+/** Previews recorded these. Their IDs stay taken, but nothing new comes in. */
+const retired = {
+  ...automatic,
+  browserProducers: [],
+  fields: {},
+  validate: () => false,
+} as const;
+
+export const mediaDefinitions = [
+  {
+    ...media,
+    name: MEDIA_START,
+    id: -110,
+    fields,
+    validate: (p: Record<string, unknown>) => valid(p),
+  },
+  { ...retired, name: "#media_pause", id: -111 },
+  { ...retired, name: "#media_progress", id: -112 },
+  {
+    ...media,
+    name: MEDIA_END,
+    id: -113,
+    fields: {
+      ...fields,
+      playedMs: "fact",
+      watchedPercent: "fact",
+      completed: "fact",
+    },
+    validate: (p: Record<string, unknown>) =>
+      valid(
+        p,
+        { playedMs: duration, completed: oneOf([true, false]) },
+        { watchedPercent: integer(0, 100) },
+      ),
+  },
+  {
+    ...media,
+    name: MEDIA_ERROR,
+    id: -114,
+    fields: { ...fields, error: "fact" },
+    validate: (p: Record<string, unknown>) =>
+      valid(p, { error: oneOf(MEDIA_ERRORS) }),
+  },
+] as const satisfies readonly SystemEventDefinition[];

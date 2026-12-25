@@ -1,6 +1,3 @@
-import { COMMERCE_PATH } from "@insightflare/sdk-config/commerce-bridge";
-import { CUSTOM_DOM_PATH } from "@insightflare/sdk-config/custom-dom";
-import { DATA_LAYER_PATH } from "@insightflare/sdk-config/data-layer";
 import {
   COLLECT_BATCH_LIMITS,
   type CollectBatchV1,
@@ -16,7 +13,6 @@ import {
 } from "@insightflare/sdk-core/protocol";
 import {
   isReservedEventName,
-  OUTBOUND_EVENT_NAME,
   resolveEventName,
 } from "@insightflare/sdk-core/registry";
 import { parseStrictJsonObject } from "@insightflare/sdk-core/strict-json";
@@ -440,34 +436,6 @@ async function processBatch(
     if (!matchesOrigin(record)) {
       logger?.warn("submit.filtered.origin_mismatch");
       return;
-    }
-    if (
-      record.kind === "event" &&
-      record.bridge &&
-      (record.context.pathname !==
-        (record.bridge === "commerce"
-          ? COMMERCE_PATH
-          : record.bridge === "customDom"
-            ? CUSTOM_DOM_PATH
-            : DATA_LAYER_PATH) ||
-        record.identity.kind !== "standalone" ||
-        Object.keys(record.identity).length !== 1 ||
-        Object.keys(record.context).some(
-          (k) => k !== "hostname" && k !== "pathname",
-        ))
-    )
-      return;
-    // Only strict sites use projected outbound records. Keep the public
-    // Registry contract and non-opted-in browser records compatible.
-    if (record.kind === "event" && record.name === OUTBOUND_EVENT_NAME) {
-      const targets = (await policy(siteId))?.outboundUrlHookTargets;
-      if (
-        targets?.length &&
-        (Object.keys(record.context).length !== 2 ||
-          Object.keys(record.identity).length !==
-            (record.identity.kind === "visit" ? 2 : 1))
-      )
-        return;
     }
     const prepared = await prepareCollectForward(
       request,

@@ -1,50 +1,49 @@
-/**
- * #webmcp_call tracks an explicitly instrumented, application-owned handler.
- * Never accept arbitrary result, input, exception, principal or URL fields.
- */
-export const WEBMCP_EVENT_NAME = "#webmcp_call";
+/** Calls of tools that a site offers to agents. Never what went in, what came
+ * out or who asked. */
+import { duration, matches, oneOf } from "./event-fields";
+import type { SystemEventDefinition } from "./registry";
 
-export const WEBMCP_EVENT_ID = -109;
+export const WEBMCP_CALL = "#webmcp_call";
 
-export const WEBMCP_WITHHELD_PATH = "/__insightflare_path_withheld__";
+export const isToolKey = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(value) &&
+  !["constructor", "prototype"].includes(value);
 
-export function safeToolKey(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length <= 64 &&
-    /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(value) &&
-    !/\s/.test(value) &&
-    !["constructor", "prototype"].includes(value)
-  );
-}
-
-export function bounded(n: unknown, min: number, max: number): n is number {
-  return (
-    typeof n === "number" && Number.isSafeInteger(n) && n >= min && n <= max
-  );
-}
-
-export function webMcpProperties(p: Record<string, unknown>): boolean {
-  return (
-    Object.keys(p).every((k) =>
-      ["toolKey", "outcome", "durationMs", "errorCode", "invocation"].includes(
-        k,
-      ),
+export const webMcpDefinition = {
+  name: WEBMCP_CALL,
+  id: -109,
+  kind: "observation",
+  allowedSources: ["browser"],
+  browserProducers: ["webMcp"],
+  schemaVersion: 1,
+  automatic: true,
+  fields: {
+    // One of the names in the site's settings.
+    toolKey: "fact",
+    outcome: "fact",
+    invocation: "fact",
+    durationMs: "fact",
+    errorCode: "fact",
+  },
+  validate: (p: Record<string, unknown>) =>
+    matches(
+      p,
+      {
+        toolKey: isToolKey,
+        outcome: oneOf(["success", "failure", "cancelled", "unknown"]),
+        invocation: oneOf(["app_adapter", "webmcp"]),
+      },
+      {
+        durationMs: duration,
+        errorCode: oneOf([
+          "validation",
+          "permission",
+          "timeout",
+          "execution",
+          "unknown",
+        ]),
+      },
     ) &&
-    ["toolKey", "outcome", "invocation"].every((k) =>
-      Object.prototype.hasOwnProperty.call(p, k),
-    ) &&
-    safeToolKey(p.toolKey) &&
-    ["success", "failure", "cancelled", "unknown"].some(
-      (v) => v === p.outcome,
-    ) &&
-    (p.invocation === "app_adapter" || p.invocation === "webmcp") &&
-    (!Object.prototype.hasOwnProperty.call(p, "durationMs") ||
-      bounded(p.durationMs, 0, 86_400_000)) &&
-    (!Object.prototype.hasOwnProperty.call(p, "errorCode") ||
-      (p.outcome === "failure" &&
-        ["validation", "permission", "timeout", "execution", "unknown"].some(
-          (v) => v === p.errorCode,
-        )))
-  );
-}
+    (p.errorCode === undefined || p.outcome === "failure"),
+} as const satisfies SystemEventDefinition;

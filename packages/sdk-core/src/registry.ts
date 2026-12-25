@@ -1,4 +1,3 @@
-import { anchorUiDefinitions } from "./anchor-ui";
 /**
  * System event registry — the single source of truth for event names with
  * product semantics. Pure TypeScript (no DOM, Worker or D1 dependency) so the
@@ -19,31 +18,21 @@ import { anchorUiDefinitions } from "./anchor-ui";
  * ordinary meaning; they are never converted into system facts.
  */
 import { isRevenueCurrency } from "./currencies";
-import { elementDefinitions } from "./element-observations";
-import {
-  ENGAGEMENT_EVENT_ID,
-  ENGAGEMENT_EVENT_NAME,
-  engagementProperties,
-} from "./engagement";
-import {
-  FILE_DOWNLOAD_ID,
-  FILE_DOWNLOAD_NAME,
-  fileDownloadProperties,
-} from "./file-download";
-import { FILE_SELECTION_EVENT } from "./file-selection";
-import { FORM_COPY_EVENTS } from "./form-copy-observations";
-import { LINK_EVENTS } from "./link-observations";
-import type { MediaEventName } from "./media";
-import { MEDIA_EVENT_IDS, mediaProperties, REMOTE_MEDIA } from "./media";
-import { printNetworkDefinitions } from "./print-network";
+import { formDefinitions } from "./form-events";
+import { linkDefinitions } from "./link-events";
+import { mediaDefinitions } from "./media";
+import { pageDefinitions } from "./page-events";
+import type { FieldPrivacy } from "./privacy";
+import { cleanField } from "./privacy";
 import { pwaDefinitions } from "./pwa";
 import {
   SITE_SEARCH_EVENT_ID,
   SITE_SEARCH_EVENT_NAME,
+  SITE_SEARCH_FIELDS,
   siteSearchProperties,
 } from "./site-search";
 import { isLosslessSafeIntegerToken } from "./strict-json";
-import { WEBMCP_EVENT_ID, WEBMCP_EVENT_NAME, webMcpProperties } from "./webmcp";
+import { webMcpDefinition } from "./webmcp";
 
 export type EventNamespace = "custom" | "observation" | "business";
 export type SystemEventKind = Exclude<EventNamespace, "custom">;
@@ -75,6 +64,11 @@ export interface SystemEventDefinition {
   /** Browser plugin identifiers, owned and checked by the config package. */
   readonly browserProducers?: readonly string[];
   readonly schemaVersion: number;
+  /** How each field is cleaned; required for observations. */
+  readonly fields?: Readonly<Record<string, FieldPrivacy | undefined>>;
+  /** Found by the tracker itself: sent with the real page and visit, and its
+   * fields are cleaned again on arrival. */
+  readonly automatic?: true;
   /**
    * Business idempotency: the property holding the business key and the
    * immutable properties that make two facts the same business fact.
@@ -119,147 +113,24 @@ function minorAmount(
   );
 }
 
-export const NOT_FOUND_EVENT_NAME = "#404";
-export const NOT_FOUND_EVENT_ID = -102;
-
-/** Canonical, absolute local path without query, fragment or encoded data. */
-export function isObservationPath(path: unknown): path is string {
-  return (
-    typeof path === "string" &&
-    path.length <= 512 &&
-    path === path.trim() &&
-    /^\/(?:[A-Za-z0-9._~:-]+\/)*[A-Za-z0-9._~:-]*$/u.test(path) &&
-    !path.split("/").some((part) => part === "." || part === "..")
-  );
-}
-
-function notFoundProperties(properties: Record<string, unknown>): boolean {
-  const { status, detection, requestedPath } = properties;
-  if (
-    !Object.keys(properties).every(
-      (key) =>
-        key === "status" || key === "detection" || key === "requestedPath",
-    )
-  )
-    return false;
-  return (
-    Object.prototype.hasOwnProperty.call(properties, "status") &&
-    status === 404 &&
-    Object.prototype.hasOwnProperty.call(properties, "detection") &&
-    (detection === "http_status" ||
-      detection === "router" ||
-      detection === "marker" ||
-      detection === "configured_path") &&
-    (!Object.prototype.hasOwnProperty.call(properties, "requestedPath") ||
-      ((detection === "router" || detection === "marker") &&
-        isObservationPath(requestedPath) &&
-        requestedPath.length <= 500))
-  );
-}
-
-export const OUTBOUND_EVENT_NAME = "#outbound_click";
-export const OUTBOUND_EVENT_ID = -100;
-
-function outboundProperties(properties: Record<string, unknown>): boolean {
-  const { url, domain } = properties;
-  if (
-    typeof url !== "string" ||
-    typeof domain !== "string" ||
-    url.trim() !== url ||
-    url.length > 2048 ||
-    domain.length > 253
-  )
-    return false;
-  try {
-    const parsed = new URL(url);
-    return (
-      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-      !parsed.username &&
-      !parsed.password &&
-      parsed.hostname === domain
-    );
-  } catch {
-    return false;
-  }
-}
-
-const MEDIA_EVENTS = (Object.keys(MEDIA_EVENT_IDS) as MediaEventName[]).map(
-  (name) =>
-    ({
-      name,
-      id: MEDIA_EVENT_IDS[name],
-      browserProducers: ["htmlMedia", ...REMOTE_MEDIA],
-      kind: "observation",
-      allowedSources: ["browser"],
-      schemaVersion: 1,
-      validate: (properties: Record<string, unknown>) =>
-        mediaProperties(name, properties),
-    }) as const,
-);
-
 export const SYSTEM_EVENTS = [
-  ...MEDIA_EVENTS,
+  ...mediaDefinitions,
   ...pwaDefinitions,
-  ...printNetworkDefinitions,
-  {
-    name: ENGAGEMENT_EVENT_NAME,
-    browserProducers: ["engagement"],
-    id: ENGAGEMENT_EVENT_ID,
-    kind: "observation",
-    allowedSources: ["browser"],
-    schemaVersion: 1,
-    validate: engagementProperties,
-  },
-  {
-    name: WEBMCP_EVENT_NAME,
-    browserProducers: ["webMcp"],
-    id: WEBMCP_EVENT_ID,
-    kind: "observation",
-    allowedSources: ["browser"],
-    schemaVersion: 1,
-    validate: webMcpProperties,
-  },
+  ...pageDefinitions,
+  ...formDefinitions,
+  ...linkDefinitions,
+  webMcpDefinition,
   {
     name: SITE_SEARCH_EVENT_NAME,
     browserProducers: ["siteSearch"],
     id: SITE_SEARCH_EVENT_ID,
     kind: "observation",
     allowedSources: ["browser"],
-    schemaVersion: 1,
+    schemaVersion: 2,
+    fields: SITE_SEARCH_FIELDS,
+    automatic: true,
     validate: siteSearchProperties,
   },
-  {
-    name: OUTBOUND_EVENT_NAME,
-    browserProducers: ["outbound"],
-    id: OUTBOUND_EVENT_ID,
-    kind: "observation",
-    allowedSources: ["browser", "server"],
-    schemaVersion: 1,
-    validate: outboundProperties,
-  },
-  {
-    name: FILE_DOWNLOAD_NAME,
-    browserProducers: ["fileDownloads"],
-    id: FILE_DOWNLOAD_ID,
-    kind: "observation",
-    allowedSources: ["browser"],
-    schemaVersion: 1,
-    validate: fileDownloadProperties,
-  },
-  {
-    name: NOT_FOUND_EVENT_NAME,
-    browserProducers: ["notFound"],
-    id: NOT_FOUND_EVENT_ID,
-    kind: "observation",
-    allowedSources: ["browser"],
-    schemaVersion: 1,
-    validate: notFoundProperties,
-  },
-  ...elementDefinitions,
-  ...LINK_EVENTS,
-  ...anchorUiDefinitions,
-  ...FORM_COPY_EVENTS,
-  FILE_SELECTION_EVENT,
   {
     name: "@purchase",
     id: -1,
@@ -311,6 +182,8 @@ export class SystemEventRegistry {
         !Number.isSafeInteger(definition.id) ||
         definition.id >= 0 ||
         !definition.allowedSources.length ||
+        // Fields nobody classified must not be collected.
+        (definition.kind === "observation" && !definition.fields) ||
         (definition.kind === "business" &&
           definition.allowedSources.some((source) => source !== "server")) ||
         this.byName.has(definition.name) ||
@@ -332,6 +205,21 @@ export class SystemEventRegistry {
 }
 
 export const systemEventRegistry = new SystemEventRegistry(SYSTEM_EVENTS);
+
+/** Clean every field of an automatic event by its class. A field that is not
+ * declared or not acceptable is left out; without a required one there is no
+ * event. */
+export function cleanSystemEvent(
+  definition: SystemEventDefinition,
+  properties: Record<string, unknown>,
+): Record<string, unknown> | null {
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, privacy] of Object.entries(definition.fields ?? {})) {
+    const value = privacy && cleanField(privacy, properties[key]);
+    if (value !== undefined) cleaned[key] = value;
+  }
+  return definition.validate(cleaned, () => undefined) ? cleaned : null;
+}
 
 /** Namespace implied by the name prefix (authorization uses the registry). */
 export function eventNamespace(name: string): EventNamespace {

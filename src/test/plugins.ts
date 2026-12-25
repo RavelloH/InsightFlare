@@ -9,12 +9,17 @@ type Selection = Partial<Record<TrackerFeature, unknown>>;
 /** What the settings API takes to switch plugins, or to enable them with a
  * configuration. */
 export function pluginPatch(selection: Selection) {
+  const current = readPlugins({});
   return Object.fromEntries(
     Object.entries(selection).map(([feature, value]) => [
       feature,
       typeof value === "boolean"
         ? { enabled: value }
-        : { version: 1, enabled: true, config: value },
+        : {
+            version: current[feature as TrackerFeature].version,
+            enabled: true,
+            config: value,
+          },
     ]),
   );
 }
