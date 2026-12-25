@@ -118,7 +118,7 @@ export const queryGuides = {
       "List the pages and events of sessions in order: where visitors go after a page, before an event, or instead of an end.",
       { start: "page:/pricing", steps: 5 },
       "A path can take any way between its start and end. For fixed steps in order, or steps in several sessions, use a funnel.",
-      "Take pages from traffic.pages and event keys from events.types.",
+      "Take pages from traffic.pages and event keys from events.types. For the sessions behind a number, use search_records with sessionPath.",
     ),
     compare: { start: "page:/pricing" },
   },

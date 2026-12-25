@@ -295,14 +295,17 @@ export const toolDetails = {
       refundStatus: "Orders only: none, partial or full.",
       search: "Orders only: part of the order ID.",
       filter:
-        "Optional shared DSL, inline or saved filter for orders or standalone event search. Applied before pagination. Saved filters require analysis:read; payload predicates require event_schema:read as well as analytics_detail:read.",
+        "Optional shared DSL, inline or saved filter for orders, standalone event search or sessionPath, where it selects whole sessions. Applied before pagination. Saved filters require analysis:read; payload predicates require event_schema:read as well as analytics_detail:read.",
       eventKey:
         "Optional stable custom:<name> or system:<name> selector for standalone event search.",
       includeRelated:
         "Optional. With journey:read, return authorized anonymous relationship IDs; absent relationships are null.",
       funnelStage:
         "For a visitor or session list, use {funnelId, stepId, outcome: reached|unconverted_in_range}. Requires analysis:read, journey:read and analytics_detail:read. The record type must match the funnel progression scope.",
-      timeRange: "Required; maximum seven days, or 366 for orders.",
+      sessionPath:
+        "Sessions only: those behind a session_paths report. Its params without limit and includeFlows, and optionally at:{step,node} for one place as in flows (node null: the path is over before the step) or path:{steps,more} for exactly one of its paths. Use the timeRange and filter of the report. Not together with relatedTo or funnelStage.",
+      timeRange:
+        "Required; maximum seven days, or 366 for orders and with sessionPath.",
       relatedTo:
         "Optional {type:visitor|session,id}. Use only visitor→session, visitor→event, or session→event; other combinations are rejected.",
       page: "page.limit 1–100 (default 20) and page.cursor from pagination.nextCursor.",

@@ -7,6 +7,7 @@ import {
   revenueOrderShape,
   SiteQueryFilterDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
+import { SessionPathSearchDtoSchema } from "@/lib/api-v1/contract/dto/session-path-options";
 import {
   CreateAnnotationBodySchema,
   CreateFunnelBodySchema,
@@ -59,6 +60,7 @@ import {
 } from "@/lib/resources/mutation/preview";
 import { assertExpectedVersion } from "@/lib/resources/mutation/version";
 import { projectRevenueOrders } from "@/lib/revenue/results";
+import { sessionPathContext } from "@/lib/session-paths/results";
 
 import { runAnnotation } from "./annotation-resource";
 import { throwMcpAnalyticsError } from "./errors";
@@ -231,7 +233,7 @@ export const extra = {
   search_records: {
     scope: "analytics_detail:read",
     description:
-      "List events for up to seven days, or orders for up to a year. With journey:read list visitors, sessions or related events using relatedTo.",
+      "List events for up to seven days, or orders for up to a year. With journey:read list visitors, sessions or related events using relatedTo, or the sessions behind session_paths with sessionPath for up to a year.",
     schema: z.strictObject({
       ...event,
       type: z.enum(["event", "order", "visitor", "session"]),
@@ -251,6 +253,7 @@ export const extra = {
           outcome: z.enum(["reached", "unconverted_in_range"]),
         })
         .optional(),
+      sessionPath: SessionPathSearchDtoSchema.optional(),
       relatedTo: z
         .strictObject({ type: z.enum(["visitor", "session"]), id })
         .optional(),
@@ -520,10 +523,15 @@ export async function runExtra(
     if (includeRelated && !scopes.includes("journey:read"))
       throw Error("denied");
     const order = parsed.type === "order" ? orderSearch(parsed) : undefined;
+    const sessionPath =
+      "sessionPath" in parsed ? parsed.sessionPath : undefined;
+    if (sessionPath && (parsed.type !== "session" || related || eventKey))
+      throw Error("invalid_input");
     if (
       order
         ? related || eventKey
-        : ((filter || eventKey) && (parsed.type !== "event" || related)) ||
+        : (((filter && !sessionPath) || eventKey) &&
+            (parsed.type !== "event" || related)) ||
           Object.keys(orderFields).some((key) => Object.hasOwn(parsed, key))
     )
       throw Error("invalid_input");
@@ -534,9 +542,16 @@ export async function runExtra(
     if (filter && !recordFilter) throw Error("invalid_filter");
     const funnelStage =
       "funnelStage" in parsed ? parsed.funnelStage : undefined;
-    let analysisContext: JourneyAnalysisContext | undefined;
+    let analysisContext: JourneyAnalysisContext | undefined =
+      (sessionPath && sessionPathContext(sessionPath)) || undefined;
     if (funnelStage) {
-      if (parsed.type === "event" || order || related || includeRelated)
+      if (
+        parsed.type === "event" ||
+        order ||
+        related ||
+        includeRelated ||
+        sessionPath
+      )
         throw Error("invalid_input");
       if (
         !["analysis:read", "journey:read", "analytics_detail:read"].every(
@@ -612,7 +627,7 @@ export async function runExtra(
     if (
       !range ||
       Date.parse(range.to) - Date.parse(range.from) >
-        (order ? 366 : 7) * 86400000
+        (order || sessionPath ? 366 : 7) * 86400000
     )
       throw Error("invalid_range");
     const time = createQueryTime(
@@ -749,6 +764,7 @@ export async function runExtra(
         time,
         page: pageRequest,
         ...(analysisContext ? { analysisContext } : {}),
+        ...(recordFilter ? { filters: recordFilter } : {}),
       };
       if (parsed.type === "visitor" && !related) {
         const r = await runtime.execute("visitors", query, execution);

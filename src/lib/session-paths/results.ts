@@ -1,10 +1,13 @@
 import {
   normalizeSessionPathAnchor,
   OTHER_NODE,
+  readSessionPathSelection,
+  type SessionPath,
   type SessionPathGrouping,
   type SessionPathOptions,
   type SessionPathPosition,
   type SessionPathReport,
+  sessionPathSelectionParams,
   sessionPathTarget,
 } from "./report";
 
@@ -54,6 +57,28 @@ export function sessionPathOptions({
       }))
       .sort((a, b) => a.step - b.step),
   };
+}
+
+export type SessionPathSearch = SessionPathRequest & {
+  readonly at?: SessionPathPosition;
+  readonly path?: Pick<SessionPath, "steps" | "more">;
+};
+
+/** Which sessions to list. Null if the report cannot have such a place or path. */
+export function sessionPathContext({
+  at,
+  path,
+  ...request
+}: SessionPathSearch) {
+  const options = sessionPathOptions(request);
+  const params = sessionPathSelectionParams(at ?? path ?? null);
+  const selection = readSessionPathSelection(
+    (name) => params[name] ?? null,
+    options,
+  );
+  return typeof selection === "string"
+    ? null
+    : { type: "path" as const, options, selection };
 }
 
 export function projectSessionPaths(
