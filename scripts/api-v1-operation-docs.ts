@@ -1304,9 +1304,20 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.sessionsSearch": {
     summary: "Search sessions",
     description:
-      "Lists sessions in the range with their entry page, duration, and views.",
+      "Lists sessions in the range with their entry page, duration, and views. With `sessionPath`, only the sessions behind a report of session paths: use the time range, filter and options of that report to get the sessions it counts.",
+    fields: {
+      sessionPath:
+        "The options of the session path report, without `limit`. Lists all its sessions, or those at the place `at`, or those with exactly the path in `path`; not both.",
+      "sessionPath.at":
+        "A step and node as in `flows`. A null node stands for paths that are over before the step.",
+      "sessionPath.path": "`steps` and `more` of an item of `paths`.",
+    },
     requestExample: {
       timeRange: last7Days,
+      sessionPath: {
+        start: "page:/pricing",
+        at: { step: 2, node: "page:/signup" },
+      },
       sort: { field: "durationMs", direction: "desc" },
       page: { limit: 50 },
     },

@@ -186,7 +186,8 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
       page: { limit: 20 },
     },
     notes: [
-      "Maximum seven days, or 366 for orders. Visitor/session and related events require journey:read. Pass pagination.nextCursor unchanged for the next page.",
+      "Maximum seven days, or 366 for orders and with sessionPath. Visitor/session and related events require journey:read. Pass pagination.nextCursor unchanged for the next page.",
+      "To read a session of a longer list with get_record or relatedTo, use a range of up to seven days around its startedAt and endedAt.",
     ],
   },
   get_record: {

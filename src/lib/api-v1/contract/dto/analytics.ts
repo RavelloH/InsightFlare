@@ -13,6 +13,8 @@ import {
   REVENUE_REFUND_STATES,
 } from "@/lib/revenue/report";
 
+import { SessionPathSearchDtoSchema } from "./session-path-options";
+
 const rfc3339 = z.string().datetime({ offset: true }).max(64);
 const timeZone = z.string().min(1).max(80);
 
@@ -855,6 +857,7 @@ export const SiteVisitorsSearchQueryDtoSchema =
 
 export const SiteSessionsSearchQueryDtoSchema =
   SiteAnalyticsQueryBaseDtoSchema.extend({
+    sessionPath: SessionPathSearchDtoSchema.optional(),
     search: z.string().min(1).max(160).optional(),
     sort: z
       .object({

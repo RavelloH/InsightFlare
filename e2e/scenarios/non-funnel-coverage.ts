@@ -845,4 +845,138 @@ export function registerNonFunnelCoverageScenarios(context: E2eContext) {
     );
     expect(deleted.status).toBe(200);
   });
+
+  test("33. mobile time drawer keeps interval labels untruncated and custom date picker within viewport", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const teamA = seed.teams.teamA;
+    expect(teamA).toBeDefined();
+
+    await signIn(page, "owner-a", ownerAPassword);
+    const route = `/en/app/${teamA?.slug}/e2e-site-a`;
+    await page.goto(route, { waitUntil: "load" });
+
+    const mobileViewports = [
+      { width: 320, height: 568 },
+      { width: 375, height: 667 },
+      { width: 390, height: 844 },
+    ];
+    const intervalLabels = ["Minute", "Hour", "Day", "Week", "Month"];
+
+    for (const viewport of mobileViewports) {
+      await page.setViewportSize(viewport);
+      const timeButton = page.getByRole("button", {
+        name: "Time",
+        exact: true,
+      });
+      await expect(timeButton).toBeVisible();
+
+      const pageOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      );
+      expect(
+        pageOverflow,
+        `page overflow at ${viewport.width}x${viewport.height}`,
+      ).toBe(true);
+
+      await timeButton.click();
+      const timeDrawer = page.locator('[data-slot="drawer-content"]').filter({
+        has: page.getByRole("button", { name: "Custom Range", exact: true }),
+      });
+      await expect(timeDrawer).toBeVisible();
+
+      for (const label of intervalLabels) {
+        const labelSpan = timeDrawer
+          .getByRole("button", { name: label, exact: true })
+          .locator("span")
+          .first();
+        await expect(labelSpan).toBeVisible();
+        const fits = await labelSpan.evaluate(
+          (el) => el.scrollWidth <= el.clientWidth,
+        );
+        expect(
+          fits,
+          `interval "${label}" truncated at ${viewport.width}x${viewport.height}`,
+        ).toBe(true);
+      }
+
+      await timeDrawer
+        .getByRole("button", { name: "Custom Range", exact: true })
+        .click();
+
+      const customDrawer = page.locator('[data-slot="drawer-content"]').filter({
+        has: page.getByRole("button", {
+          name: "Apply date range",
+          exact: true,
+        }),
+      });
+      await expect(customDrawer).toBeVisible();
+      await expect(
+        customDrawer.locator('[data-slot="calendar"] table'),
+      ).toHaveCount(1);
+
+      const applyButton = customDrawer.getByRole("button", {
+        name: "Apply date range",
+        exact: true,
+      });
+      const closeButton = customDrawer.getByRole("button", {
+        name: "Close",
+        exact: true,
+      });
+      await expect(applyButton).toBeVisible();
+      await expect(closeButton).toBeVisible();
+
+      for (const [name, locator] of [
+        ["customDrawer", customDrawer],
+        ["applyButton", applyButton],
+        ["closeButton", closeButton],
+      ] as const) {
+        const box = await locator.boundingBox();
+        expect(
+          box,
+          `${name} boundingBox at ${viewport.width}x${viewport.height}`,
+        ).not.toBeNull();
+        if (!box) continue;
+        expect(box.x, `${name}.x`).toBeGreaterThanOrEqual(-1);
+        expect(box.y, `${name}.y`).toBeGreaterThanOrEqual(-1);
+        expect(box.x + box.width, `${name}.right`).toBeLessThanOrEqual(
+          viewport.width + 1,
+        );
+        expect(box.y + box.height, `${name}.bottom`).toBeLessThanOrEqual(
+          viewport.height + 1,
+        );
+      }
+
+      await closeButton.click();
+      await expect(customDrawer).toBeHidden();
+    }
+
+    await page.setViewportSize({ width: 1024, height: 768 });
+    const desktopRangeTrigger = page
+      .locator('button[aria-haspopup="menu"]')
+      .filter({
+        hasText:
+          /30m|1h|Today|Yesterday|This Week|This Month|This Year|Last 24 hours|Last 7 days|Last 30 days|Last 90 days|Last 6 months|Last 12 months|Custom Range/,
+      })
+      .first();
+    await expect(desktopRangeTrigger).toBeVisible();
+    await desktopRangeTrigger.click();
+    await page
+      .getByRole("menuitemradio", { name: "Custom Range", exact: true })
+      .click();
+
+    const customDialog = page.locator('[data-slot="dialog-content"]').filter({
+      has: page.getByRole("button", {
+        name: "Apply date range",
+        exact: true,
+      }),
+    });
+    await expect(customDialog).toBeVisible();
+    await expect(
+      customDialog.locator('[data-slot="calendar"] table'),
+    ).toHaveCount(2);
+    await page.keyboard.press("Escape");
+    await expect(customDialog).toBeHidden();
+  });
 }

@@ -713,29 +713,31 @@ export function RequestObservationClient({
       </motion.div>
       <div className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-gradient-to-b from-background via-background/65 to-transparent" />
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-48 bg-gradient-to-t from-background via-background/70 to-transparent" />
-      <div className="pointer-events-none absolute left-4 top-4 z-10 max-w-2xl md:left-6 md:top-6">
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-          {copy.title}
-        </h1>
-        <p className="mt-1 max-w-prose text-sm text-foreground/75">
-          {ui.pageSubtitle}
-        </p>
-      </div>
-      <div className="absolute right-4 top-4 z-10 md:right-6 md:top-6">
-        <Button
-          type="button"
-          variant="outline"
-          className="bg-background/90 backdrop-blur"
-          onClick={() => void observationQuery.refetch()}
-          disabled={loading || refreshing}
-        >
-          {refreshing ? (
-            <Spinner data-icon="inline-start" />
-          ) : (
-            <RiRefreshLine data-icon="inline-start" />
-          )}
-          {copy.refresh}
-        </Button>
+      <div className="pointer-events-none absolute inset-x-4 top-4 z-10 flex flex-wrap items-start justify-between gap-2 md:inset-x-6 md:top-6">
+        <div className="min-w-0 flex-1 max-w-2xl">
+          <h1 className="break-words text-2xl font-semibold tracking-tight text-foreground">
+            {copy.title}
+          </h1>
+          <p className="mt-1 max-w-prose text-sm text-foreground/75">
+            {ui.pageSubtitle}
+          </p>
+        </div>
+        <div className="pointer-events-auto shrink-0">
+          <Button
+            type="button"
+            variant="outline"
+            className="bg-background/90 backdrop-blur"
+            onClick={() => void observationQuery.refetch()}
+            disabled={loading || refreshing}
+          >
+            {refreshing ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <RiRefreshLine data-icon="inline-start" />
+            )}
+            {copy.refresh}
+          </Button>
+        </div>
       </div>
     </div>
   );

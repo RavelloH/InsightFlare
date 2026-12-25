@@ -1407,6 +1407,8 @@ export function OverviewPagesSection({
     }),
     [messages.common.search, messages.overview.searchInTab],
   );
+  const rowActionClassName =
+    "inline-flex shrink-0 items-center justify-center rounded-sm min-h-6 min-w-6 p-1 -my-0.5 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-within:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 pointer-coarse:min-h-8 pointer-coarse:min-w-8 pointer-coarse:p-1.5 pointer-coarse:-my-1.5 hover:text-foreground";
   const pageCardLabel = useCallback(
     (item: PageCardRow, tab: PageCardTab) => {
       const displayLabel = item.displayLabel ?? item.label;
@@ -1449,7 +1451,7 @@ export function OverviewPagesSection({
       return (
         <span
           className={cn(
-            "inline-flex items-center gap-2 break-words",
+            "inline-flex items-center gap-1.5 break-words pointer-coarse:gap-1",
             meta.mono && "font-mono",
           )}
         >
@@ -1462,7 +1464,7 @@ export function OverviewPagesSection({
             <Tooltip>
               <TooltipTrigger asChild>
                 <Clickable
-                  className="inline-flex text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-foreground"
+                  className={rowActionClassName}
                   onClick={(event) =>
                     openPageCardRowTarget(rowTargetUrl, event)
                   }
@@ -1480,7 +1482,7 @@ export function OverviewPagesSection({
             <Tooltip>
               <TooltipTrigger asChild>
                 <Clickable
-                  className="inline-flex text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-foreground"
+                  className={rowActionClassName}
                   onClick={(event) =>
                     openPageCardRowDetailAction(
                       rowDetailAction,
@@ -1499,7 +1501,7 @@ export function OverviewPagesSection({
             <Tooltip>
               <TooltipTrigger asChild>
                 <Clickable
-                  className="inline-flex text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-foreground"
+                  className={rowActionClassName}
                   onClick={(event) =>
                     openPageCardRowDetail(rowDetailPath, event)
                   }
@@ -1725,7 +1727,7 @@ export function OverviewPagesSection({
         return (
           <span
             className={cn(
-              "inline-flex items-center gap-2 break-words",
+              "inline-flex items-center gap-1.5 break-words pointer-coarse:gap-1",
               row.mono && "font-mono",
             )}
           >
@@ -1736,7 +1738,7 @@ export function OverviewPagesSection({
             />
             {source !== "search" && row.targetUrl ? (
               <Clickable
-                className="inline-flex text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-foreground"
+                className={rowActionClassName}
                 onClick={(event) =>
                   openPageCardRowTarget(row.targetUrl!, event)
                 }
@@ -1832,7 +1834,7 @@ export function OverviewPagesSection({
         return (
           <span
             className={cn(
-              "inline-flex items-center gap-2 break-words",
+              "inline-flex items-center gap-1.5 break-words pointer-coarse:gap-1",
               row.mono && "font-mono",
             )}
           >
@@ -1871,7 +1873,7 @@ export function OverviewPagesSection({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Clickable
-                    className="inline-flex text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-foreground"
+                    className={rowActionClassName}
                     onClick={(event) =>
                       openGeoDimensionLocationTarget(rowLocationTarget, event)
                     }

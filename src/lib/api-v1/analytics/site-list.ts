@@ -100,6 +100,7 @@ import {
 } from "@/lib/edge/auth/principal";
 import type { PageRequest } from "@/lib/pagination";
 import type { SecretSource } from "@/lib/secrets";
+import { sessionPathContext } from "@/lib/session-paths/results";
 
 import {
   executeAuthorizedExplore,
@@ -1089,6 +1090,12 @@ export function handlePlannedSiteSessionsSearch(
     executor,
     execution,
     definitions,
+    {},
+    {},
+    {
+      query: ({ sessionPath }) =>
+        sessionPath ? { analysisContext: sessionPathContext(sessionPath) } : {},
+    },
   );
 }
 /** Planned visitor event trajectory; Hono registration remains rollout-gated. */
