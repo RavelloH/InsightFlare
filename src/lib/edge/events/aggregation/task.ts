@@ -112,6 +112,15 @@ async function candidateSites(
   return candidates;
 }
 
+export interface AggregationSiteFailure {
+  sitePk: number;
+  error: string;
+}
+
+function truncateErrorMessage(error: unknown): string {
+  return String(error instanceof Error ? error.message : error).slice(0, 400);
+}
+
 export async function runEventAggregation(input: {
   db: DatabaseRuntime;
   now: number;
@@ -120,6 +129,10 @@ export async function runEventAggregation(input: {
   runner?: AggregationStepRunner;
   /** Wall clock, injectable for tests. */
   clock?: () => number;
+  onSiteFailure?: (failure: AggregationSiteFailure) => void | Promise<void>;
+  onFailureRecordError?: (
+    failure: AggregationSiteFailure,
+  ) => void | Promise<void>;
 }): Promise<AggregationRunSummary> {
   const clock = input.clock ?? Date.now;
   const runner =
@@ -162,9 +175,9 @@ export async function runEventAggregation(input: {
   let active = await candidateSites(coordinator.db, input.now);
   summary.sites = active.length;
   const tokens = new Map<number, string>();
-  const failures = new Map<number, number>();
+  let budgetSteps = 0;
   const outOfBudget = () =>
-    summary.steps >= steps || clock() - startedAt >= timeBudget;
+    budgetSteps >= steps || clock() - startedAt >= timeBudget;
   while (active.length) {
     if (outOfBudget()) {
       summary.budgetExhausted = 1;
@@ -185,7 +198,7 @@ export async function runEventAggregation(input: {
           sitePk,
           now: input.now,
           token: tokens.get(sitePk) ?? null,
-          steps: Math.max(1, Math.min(perCall, steps - summary.steps)),
+          steps: Math.max(1, Math.min(perCall, steps - budgetSteps)),
         });
         if (response.token) tokens.set(sitePk, response.token);
         else tokens.delete(sitePk);
@@ -198,6 +211,7 @@ export async function runEventAggregation(input: {
           response.metrics.durationMs,
         );
         summary.steps += response.results.length;
+        budgetSteps += response.results.length;
         for (const result of response.results) {
           if (result === "published") summary.published += 1;
           if (result === "skipped") summary.skipped += 1;
@@ -205,29 +219,37 @@ export async function runEventAggregation(input: {
           last = result;
         }
         if (response.error !== undefined) {
-          summary.steps += 1;
+          budgetSteps += 1;
           failure = new Error(response.error);
         }
       } catch (error) {
         // A rejected RPC (platform limit, crash) is isolated like a step error.
         summary.unmeteredCalls += 1;
-        summary.steps += 1;
+        budgetSteps += 1;
         failure = error;
       }
       if (failure !== undefined) {
         summary.failed += 1;
-        const attempt = (failures.get(sitePk) ?? 0) + 1;
-        failures.set(sitePk, attempt);
+        const message = truncateErrorMessage(failure);
+        await input.onSiteFailure?.({ sitePk, error: message });
         try {
           await recordAggregationFailure(
             coordinator.db,
             sitePk,
             input.now,
             failure,
-            attempt,
           );
-        } catch {
+        } catch (recordError) {
           // Backoff is best effort; the claim lease still bounds retries.
+          const recordMessage = truncateErrorMessage(recordError);
+          currentInvocationLogger()?.warn(
+            "event_aggregation.failure_record_failed",
+            { sitePk, error: recordMessage },
+          );
+          await input.onFailureRecordError?.({
+            sitePk,
+            error: recordMessage,
+          });
         }
         continue;
       }
@@ -255,19 +277,72 @@ export async function runEventAggregationTask(
   >,
 ): Promise<ScheduledTaskOutcome> {
   const db = createDatabaseRuntime(context.env.DB);
+  const siteFailures = new Map<number, string>();
+  const failureRecordErrors = new Map<number, string>();
   const summary = await runEventAggregation({
     db,
     now: context.scheduledTime ?? context.startedAt,
     runner: resolveStepRunner(context.env, db),
+    onSiteFailure: ({ sitePk, error }) => {
+      if (
+        !siteFailures.has(sitePk) &&
+        siteFailures.size < AGGREGATION_RUN_LIMITS.sites
+      ) {
+        siteFailures.set(sitePk, error);
+      }
+    },
+    onFailureRecordError: ({ sitePk, error }) => {
+      if (
+        !failureRecordErrors.has(sitePk) &&
+        failureRecordErrors.size < AGGREGATION_RUN_LIMITS.sites
+      ) {
+        failureRecordErrors.set(sitePk, error);
+      }
+    },
   });
-  currentInvocationLogger()?.info("event_aggregation.run", { ...summary });
+  for (const [sitePk, error] of siteFailures) {
+    await context.logger.error?.(
+      "event_aggregation_site_failed",
+      "Event hourly aggregation site failed",
+      { sitePk, error },
+    );
+  }
+  for (const [sitePk, error] of failureRecordErrors) {
+    await context.logger.warn?.(
+      "event_aggregation_failure_record_failed",
+      "Failed to record event hourly aggregation failure",
+      { sitePk, error },
+    );
+  }
+  currentInvocationLogger()?.info("event_aggregation.run", {
+    sites: summary.sites,
+    steps: summary.steps,
+    published: summary.published,
+    failed: summary.failed,
+    calls: summary.calls,
+    statements: summary.statements,
+    rowsRead: summary.rowsRead,
+    rowsWritten: summary.rowsWritten,
+    unmeteredCalls: summary.unmeteredCalls,
+    durationMs: summary.durationMs,
+    maxCallMs: summary.maxCallMs,
+    budgetExhausted: summary.budgetExhausted,
+  });
   await context.logger.info(
     "event_aggregation_completed",
     "Event hourly aggregation completed",
     { ...summary },
   );
+  const status: ScheduledTaskOutcome["status"] =
+    summary.failed > 0
+      ? summary.steps > 0
+        ? "partial"
+        : "failed"
+      : summary.steps === 0
+        ? "skipped"
+        : "success";
   return {
-    status: summary.steps === 0 ? "skipped" : "success",
+    status,
     summary: { ...summary },
   };
 }

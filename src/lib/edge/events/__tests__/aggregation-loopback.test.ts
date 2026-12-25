@@ -14,12 +14,21 @@ import {
   meterDatabase,
   resolveStepRunner,
 } from "@/lib/edge/events/aggregation/loopback";
-import { HOUR_MS } from "@/lib/edge/events/aggregation/pipeline";
+import {
+  HOUR_MS,
+  INITIAL_BACKOFF_MS,
+  MAX_BACKOFF_MS,
+  recordAggregationFailure,
+} from "@/lib/edge/events/aggregation/pipeline";
 import { EventAggregationStep } from "@/lib/edge/events/aggregation/step-entrypoint";
 import {
   runEventAggregation,
   runEventAggregationTask,
 } from "@/lib/edge/events/aggregation/task";
+import {
+  createInvocationLogger,
+  runWithInvocationLogger,
+} from "@/lib/edge/observability/logger";
 
 const H = HOUR_MS;
 const NOW = 30 * H + 1;
@@ -426,5 +435,369 @@ describe("Event aggregation loopback runner", () => {
     });
     expect(logs[0]).toHaveProperty("rowsRead");
     expect(logs[0]).toHaveProperty("durationMs");
+  });
+
+  it("returns failed status and emits error logs when all attempted steps fail", async () => {
+    const { d1 } = setup([1, 2]);
+    const infoLogs: unknown[] = [];
+    const errorLogs: Array<{ event: string; message: string; data: unknown }> =
+      [];
+    const longError = `boom-${"x".repeat(500)}`;
+    const context = {
+      env: {
+        DB: d1,
+        EVENT_AGGREGATION_STEPS: {
+          runSteps: async () => {
+            throw new Error(longError);
+          },
+        },
+      },
+      scheduledTime: NOW,
+      startedAt: NOW,
+      logger: {
+        info: async (_event: string, _message: string, data: unknown) => {
+          infoLogs.push(data);
+        },
+        warn: async () => {},
+        error: async (event: string, message: string, data: unknown) => {
+          errorLogs.push({ event, message, data });
+        },
+      },
+    } as unknown as Parameters<typeof runEventAggregationTask>[0];
+
+    const outcome = await runEventAggregationTask(context);
+
+    expect(outcome.status).toBe("failed");
+    expect(outcome.status).not.toBe("success");
+    expect(outcome.summary).toMatchObject({ steps: 0, failed: 2 });
+    expect(errorLogs).toHaveLength(2);
+    for (const entry of errorLogs) {
+      const payload = entry.data as { sitePk: number; error: string };
+      expect([1, 2]).toContain(payload.sitePk);
+      expect(payload.error.length).toBeLessThanOrEqual(400);
+      expect(payload.error.startsWith("boom-")).toBe(true);
+    }
+    expect(infoLogs).toHaveLength(1);
+  });
+
+  it("returns partial status when one site fails and another site advances in the same tick", async () => {
+    const { db, d1 } = setup([1, 2]);
+    const entry = new EventAggregationStep({} as never, { DB: d1 } as never);
+    const errorLogs: Array<{ sitePk: number; error: string }> = [];
+    const context = {
+      env: {
+        DB: d1,
+        EVENT_AGGREGATION_STEPS: {
+          runSteps: async (request: AggregationStepRequest) => {
+            if (request.sitePk === 1) {
+              throw new Error("site 1 failed");
+            }
+            return entry.runSteps(request);
+          },
+        },
+      },
+      scheduledTime: NOW,
+      startedAt: NOW,
+      logger: {
+        info: async () => {},
+        warn: async () => {},
+        error: async (_event: string, _message: string, data: unknown) => {
+          errorLogs.push(data as { sitePk: number; error: string });
+        },
+      },
+    } as unknown as Parameters<typeof runEventAggregationTask>[0];
+
+    const outcome = await runEventAggregationTask(context);
+
+    expect(outcome.status).toBe("partial");
+    expect(outcome.summary).toMatchObject({ failed: 1 });
+    expect(Number(outcome.summary?.steps)).toBeGreaterThan(0);
+    expect(errorLogs).toEqual([{ sitePk: 1, error: "site 1 failed" }]);
+    expect(state(db, 1)).toMatchObject({
+      last_error: "site 1 failed",
+      backoff_until: NOW + INITIAL_BACKOFF_MS,
+    });
+    expect(state(db, 2)).toMatchObject({
+      aggregated_until_hour: 17,
+      last_error: null,
+    });
+  });
+
+  it("persists cross-tick backoff across 30m ticks and doubles delay up to 24h", async () => {
+    const { db, d1, runtime } = setup([1]);
+    const M = 60_000;
+    const T0 = NOW;
+    const failingContext = (scheduledTime: number) =>
+      ({
+        env: {
+          DB: d1,
+          EVENT_AGGREGATION_STEPS: {
+            runSteps: async () => {
+              throw new Error("persistent failure");
+            },
+          },
+        },
+        scheduledTime,
+        startedAt: scheduledTime,
+        logger: {
+          info: async () => {},
+          warn: async () => {},
+          error: async () => {},
+        },
+      }) as unknown as Parameters<typeof runEventAggregationTask>[0];
+
+    // Tick at T0: first failure sets backoff_until to T0 + 60m.
+    const tick0 = await runEventAggregationTask(failingContext(T0));
+    expect(tick0.status).toBe("failed");
+    expect(state(db, 1)).toMatchObject({
+      last_run_at: T0,
+      last_error: "persistent failure",
+      backoff_until: T0 + 60 * M,
+    });
+
+    // Tick at T0 + 30m: site is in backoff and skipped.
+    const tick30 = await runEventAggregationTask(failingContext(T0 + 30 * M));
+    expect(tick30.status).toBe("skipped");
+    expect(tick30.summary).toMatchObject({ sites: 0, calls: 0, failed: 0 });
+    expect(state(db, 1)?.backoff_until).toBe(T0 + 60 * M);
+
+    // Tick at T0 + 60m: backoff expired, fails again -> 120m delay (T0 + 180m).
+    const tick60 = await runEventAggregationTask(failingContext(T0 + 60 * M));
+    expect(tick60.status).toBe("failed");
+    expect(state(db, 1)).toMatchObject({
+      last_run_at: T0 + 60 * M,
+      backoff_until: T0 + 180 * M,
+    });
+
+    // Tick at T0 + 180m: fails again -> 240m delay (T0 + 420m).
+    const tick180 = await runEventAggregationTask(failingContext(T0 + 180 * M));
+    expect(tick180.status).toBe("failed");
+    expect(state(db, 1)).toMatchObject({
+      last_run_at: T0 + 180 * M,
+      backoff_until: T0 + 420 * M,
+    });
+
+    // Verify 24-hour cap on repeated consecutive failures.
+    let now = T0 + 420 * M;
+    for (let i = 0; i < 6; i += 1) {
+      await recordAggregationFailure(runtime, 1, now, new Error("still down"));
+      const row = state(db, 1)!;
+      const delay = Number(row.backoff_until) - now;
+      expect(delay).toBeLessThanOrEqual(MAX_BACKOFF_MS);
+      now = Number(row.backoff_until);
+    }
+    const capped = state(db, 1)!;
+    expect(Number(capped.backoff_until) - Number(capped.last_run_at)).toBe(
+      MAX_BACKOFF_MS,
+    );
+  });
+
+  it("upserts aggregation state with backoff when initialize() fails before any state row exists", async () => {
+    const { db, runtime } = setup([1]);
+    expect(state(db, 1)).toBeUndefined();
+
+    const failingRunner = {
+      mode: "in_process" as const,
+      run: async (request: AggregationStepRequest) =>
+        executeAggregationSteps(
+          {
+            ...runtime,
+            run: async (statement) => {
+              if (statement.tag === "events.aggregation.init") {
+                throw new Error("init failed");
+              }
+              return runtime.run(statement);
+            },
+          },
+          request,
+        ),
+    };
+
+    const summary = await runEventAggregation({
+      db: runtime,
+      now: NOW,
+      runner: failingRunner,
+    });
+
+    expect(summary.failed).toBe(1);
+    expect(summary.steps).toBe(0);
+    expect(state(db, 1)).toMatchObject({
+      site_pk: 1,
+      last_run_at: NOW,
+      last_error: "init failed",
+      backoff_until: NOW + INITIAL_BACKOFF_MS,
+    });
+  });
+
+  it("counts corrupt properties_json via addCountOnly, logs one warning per step, and advances watermark", async () => {
+    const { db, runtime } = setup([1]);
+    const nameId = Number(
+      (
+        db
+          .prepare("SELECT id FROM event_names WHERE site_pk = 1 LIMIT 1")
+          .get() as { id: number }
+      ).id,
+    );
+    db.exec("PRAGMA ignore_check_constraints = ON");
+    db.prepare(
+      `INSERT INTO events(site_pk, event_id, event_name_id, occurred_at, received_at, source,
+        properties_json, node_count, payload_bytes) VALUES (?,?,?,?,?,'server',?,1,12)`,
+    ).run(1, "corrupt-1", nameId, 10 * H + 1000, 10 * H + 1000, "{not-json");
+    db.prepare(
+      `INSERT INTO events(site_pk, event_id, event_name_id, occurred_at, received_at, source,
+        properties_json, node_count, payload_bytes) VALUES (?,?,?,?,?,'server',?,1,12)`,
+    ).run(1, "corrupt-2", nameId, 10 * H + 2000, 10 * H + 2000, "[broken");
+    db.exec("PRAGMA ignore_check_constraints = OFF");
+
+    const observability = createInvocationLogger({
+      source: "worker",
+      trigger: "scheduled",
+    });
+
+    const summary = await runWithInvocationLogger(observability, () =>
+      runEventAggregation({
+        db: runtime,
+        now: NOW,
+        limits: { steps: 16 },
+      }),
+    );
+
+    expect(summary.failed).toBe(0);
+    expect(summary.published).toBe(1);
+    expect(state(db, 1)).toMatchObject({
+      aggregated_until_hour: 17,
+      last_error: null,
+    });
+
+    const rollup = db
+      .prepare(
+        `SELECT event_count, count_complete, field_stats_complete
+         FROM event_hourly_rollups WHERE site_pk = 1 AND hour_bucket = 10`,
+      )
+      .get() as {
+      event_count: number;
+      count_complete: number;
+      field_stats_complete: number;
+    };
+    expect(rollup).toEqual({
+      event_count: 3,
+      count_complete: 1,
+      field_stats_complete: 0,
+    });
+
+    const warnings = observability
+      .build()
+      .logs.filter(
+        (entry) =>
+          entry.level === "warn" &&
+          entry.message === "event_aggregation.malformed_payload",
+      );
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.data).toEqual({
+      sitePk: 1,
+      hour: 10,
+      malformedPayloads: 2,
+    });
+  });
+
+  it("logs event_aggregation.run within the 12-key cap without truncating trailing metrics", async () => {
+    const { d1 } = setup([1]);
+    const entry = new EventAggregationStep({} as never, { DB: d1 } as never);
+    const observability = createInvocationLogger({
+      source: "worker",
+      trigger: "scheduled",
+    });
+    const context = {
+      env: {
+        DB: d1,
+        EVENT_AGGREGATION_STEPS: {
+          runSteps: (request: AggregationStepRequest) =>
+            entry.runSteps(request),
+        },
+      },
+      scheduledTime: NOW,
+      startedAt: NOW,
+      logger: {
+        info: async () => {},
+        warn: async () => {},
+        error: async () => {},
+      },
+    } as unknown as Parameters<typeof runEventAggregationTask>[0];
+
+    await runWithInvocationLogger(observability, () =>
+      runEventAggregationTask(context),
+    );
+
+    const runLog = observability
+      .build()
+      .logs.find((log) => log.message === "event_aggregation.run");
+    expect(runLog).toBeDefined();
+    const keys = Object.keys(runLog?.data ?? {});
+    expect(keys.length).toBeLessThanOrEqual(12);
+    expect(runLog?.data).toMatchObject({
+      sites: expect.any(Number),
+      steps: expect.any(Number),
+      published: expect.any(Number),
+      failed: expect.any(Number),
+      calls: expect.any(Number),
+      statements: expect.any(Number),
+      rowsRead: expect.any(Number),
+      rowsWritten: expect.any(Number),
+      unmeteredCalls: expect.any(Number),
+      durationMs: expect.any(Number),
+      maxCallMs: expect.any(Number),
+      budgetExhausted: expect.any(Number),
+    });
+  });
+
+  it("logs a warning when recordAggregationFailure itself throws", async () => {
+    const { runtime } = setup([1]);
+    const observability = createInvocationLogger({
+      source: "worker",
+      trigger: "scheduled",
+    });
+    const brokenRuntime = {
+      ...runtime,
+      run: async (statement: Parameters<typeof runtime.run>[0]) => {
+        if (statement.tag === "events.aggregation.failure") {
+          throw new Error("d1 write unavailable");
+        }
+        return runtime.run(statement);
+      },
+    };
+    const recordErrors: Array<{ sitePk: number; error: string }> = [];
+
+    const summary = await runWithInvocationLogger(observability, () =>
+      runEventAggregation({
+        db: brokenRuntime,
+        now: NOW,
+        runner: {
+          mode: "loopback",
+          run: async () => {
+            throw new Error("step crashed");
+          },
+        },
+        onFailureRecordError: (failure) => {
+          recordErrors.push(failure);
+        },
+      }),
+    );
+
+    expect(summary.failed).toBe(1);
+    expect(recordErrors).toEqual([
+      { sitePk: 1, error: "d1 write unavailable" },
+    ]);
+    const warnings = observability
+      .build()
+      .logs.filter(
+        (entry) =>
+          entry.level === "warn" &&
+          entry.message === "event_aggregation.failure_record_failed",
+      );
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.data).toEqual({
+      sitePk: 1,
+      error: "d1 write unavailable",
+    });
   });
 });
