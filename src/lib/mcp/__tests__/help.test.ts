@@ -580,7 +580,7 @@ describe("agent help contracts", () => {
         .map((entry) => entry.id)
         .sort(),
     );
-    expect(listed).not.toContain("revenue_analysis");
+    expect(listed).toContain("revenue_analysis");
   });
   it("derives system help from the scheduled task registry", () => {
     const brief = help({ topic: "system" });
@@ -625,7 +625,7 @@ describe("shared agent skills", () => {
     expect(
       help({ topic: "skills", item: "revenue_analysis", detail: "full" })
         .interfaces.mcp,
-    ).toBe(false);
+    ).toBe(true);
     expect(readAgentSkill("dashboard_creation", "api")).toBeUndefined();
   });
   it("supports progressive reading and shows connection permission limitations", () => {

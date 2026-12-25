@@ -32,7 +32,9 @@ function choices(property: Property): string {
   return values.length <= LONG_ENUM ? values.join("|") : "";
 }
 
-function parameters(schema: z.ZodType) {
+const LONG_CHOICES = 20;
+/** `written` has the choices of earlier lines, which are not repeated. */
+function parameters(schema: z.ZodType, written: Set<string>) {
   const { properties = {}, required = [] } = z.toJSONSchema(schema, {
     io: "input",
     // Filter trees and cursors are not needed to name a parameter.
@@ -42,7 +44,10 @@ function parameters(schema: z.ZodType) {
     Object.entries(properties)
       .filter(([name]) => name !== "cursor")
       .map(([name, property]) => {
-        const values = name === "interval" ? "" : choices(property);
+        let values = name === "interval" ? "" : choices(property);
+        const key = `${name}:${values}`;
+        if (written.has(key)) values = "as above";
+        else if (values.length >= LONG_CHOICES) written.add(key);
         return [
           name,
           name +
@@ -59,13 +64,17 @@ let signatures: string | undefined;
  * the help first. They are made from the schemas that check the parameters.
  */
 export function querySignatures() {
+  const written = new Set<string>();
   return (signatures ??= [
     "By type.view; ? is optional. interval is hour|day|week|month. Lists also take cursor.",
     ...(Object.keys(registry) as QueryType[]).map((type) => {
       if (type === "explore") return "explore: see get_help first";
-      const own = parameters(options[type]);
+      const own = parameters(options[type], written);
       const compared = Object.hasOwn(compareOptions, type)
-        ? parameters(compareOptions[type as keyof typeof compareOptions])
+        ? parameters(
+            compareOptions[type as keyof typeof compareOptions],
+            written,
+          )
         : {};
       const more = Object.entries(compared)
         .filter(([name]) => !Object.hasOwn(own, name))

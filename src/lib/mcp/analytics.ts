@@ -58,6 +58,12 @@ import { ACTIVE_NOW_WINDOW_MS } from "@/lib/edge/ingest/constants";
 import type { readEventProducerSelection } from "@/lib/edge/sites/event-producer-selection";
 import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
+import {
+  projectRevenueBreakdown,
+  projectRevenueSummary,
+  projectRevenueTimeseries,
+  type RevenueResult,
+} from "@/lib/revenue/results";
 
 import {
   attributionQuery,
@@ -114,6 +120,11 @@ import {
   projectQueryResult,
   projectRetentionObservation,
 } from "./query-result";
+import {
+  assertOneRevenueCurrency,
+  type RevenueCurrencies,
+  revenueResult,
+} from "./revenue";
 
 export {
   type Principal,
@@ -394,6 +405,9 @@ export function toolsFor(
     ]);
     if (!result.meta || !reference.meta) return { ...result, reference };
     const { resolvedRange, filterApplied, plannedScope } = reference.meta;
+    const { currencyConversion } = reference.meta as {
+      currencyConversion?: unknown;
+    };
     return {
       data: projectQueryResult(
         compareSeparateResults(result.data, reference.data),
@@ -403,7 +417,11 @@ export function toolsFor(
         ...result.meta,
         ...(resultFields === undefined ? {} : { resultFields }),
         referenceRange: resolvedRange,
-        reference: { filterApplied, plannedScope },
+        reference: {
+          filterApplied,
+          plannedScope,
+          ...(currencyConversion ? { currencyConversion } : {}),
+        },
       },
     };
   }
@@ -677,6 +695,11 @@ export function toolsFor(
       type === "goal.summary" || type === "goal.timeseries"
         ? goalTarget(parseQueryParams(type, params), principal)
         : null;
+    if (type.startsWith("revenue."))
+      assertOneRevenueCurrency(validated as RevenueCurrencies, ["params"], {
+        topic: "query",
+        item: type,
+      });
     const base = team
       ? teamQueryContext(teamId, "api-v1", allowedSiteIds)
       : siteQueryContext(siteId, "api-v1");
@@ -985,6 +1008,43 @@ export function toolsFor(
             { ...baseQuery, ...options.funnel.parse(params) },
             execution,
           );
+        case "revenue-report": {
+          const { currency, convertTo, interval } =
+            type === "revenue.timeseries"
+              ? parseQueryParams(type, params)
+              : {
+                  ...parseQueryParams("revenue.summary", params),
+                  interval: undefined,
+                };
+          return revenueResult(
+            await runtime.execute(
+              op,
+              { ...baseQuery, interval, currency, convert: convertTo ?? null },
+              execution,
+            ),
+            convertTo,
+            (report): RevenueResult<unknown> =>
+              interval
+                ? projectRevenueTimeseries(report, interval)
+                : projectRevenueSummary(report),
+          );
+        }
+        case "revenue-currency-breakdown": {
+          const { convertTo, ...breakdown } = parseQueryParams(
+            "revenue.breakdown",
+            params,
+          );
+          return revenueResult(
+            await runtime.execute(
+              op,
+              { ...baseQuery, ...breakdown, convert: convertTo },
+              execution,
+            ),
+            convertTo,
+            (result) =>
+              projectRevenueBreakdown(result, breakdown.dimension, convertTo),
+          );
+        }
         case "attribution-report": {
           const result = await runtime.execute(
             op,

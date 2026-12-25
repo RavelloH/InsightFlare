@@ -193,6 +193,21 @@ const lastThirtyMinutes = {
 };
 const blogFilter = { type: "dsl", expression: 'page.path startsWith "/blog"' };
 
+/** Matches the range of `last7Days` in the other examples. */
+const revenueExampleMeta = (currencyConversion: Record<string, unknown>) => ({
+  requestId: "req_01J7EXAMPLE",
+  generatedAt: "2026-11-22T08:30:12Z",
+  timeRange: {
+    from: "2026-11-15T00:00:00Z",
+    to: "2026-11-22T00:00:00Z",
+    timeZone: "UTC",
+  },
+  source: "raw",
+  accuracy: "exact",
+  filterScope: { requested: "auto", resolved: "event" },
+  currencyConversion,
+});
+
 /* ---------- Operations ---------- */
 
 export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
@@ -711,9 +726,211 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.revenueSummary": {
     summary: "Get revenue summary",
     description:
-      "Returns revenue from trusted server-side @purchase and @refund system events, grouped by currency (currencies are never mixed or converted). Amounts are exact decimal strings in integer minor units of each currency; `exponent` gives the currency's minor-unit digits. grossMinor and refundsMinor are the confirmed purchase and refund amounts whose occurredAt falls in the range; netMinor is their difference (analytic net, not accounting revenue). averageOrderValueMinor is rounded half up to a minor unit. refundRateSameWindow divides same-range refunds by same-range purchases and can exceed 1. Ordinary events named like system events are never counted. Filters are not supported.",
-    fields: { currency: "Only this ISO 4217 currency code." },
-    requestExample: { timeRange: last7Days, currency: "USD" },
+      "Returns revenue from trusted server-side @purchase and @refund system events for each currency. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done. After a conversion, orders without an exchange rate stay in their own currency. grossMinor and refundsMinor are the purchases and refunds in the range, and netMinor is their difference (analytic net, not accounting revenue). refundRate divides refunds by purchases of the same range and can exceed 1. buyers are visitors with an order, and conversionRate divides them by `visitors`, which is null if the filter selects single events. orderLinks counts orders by their link to a visitor: a recorded visit, only another ID (direct), a visit that was never recorded (missing), or none. A filter selects orders, and refunds follow their order; diagnostics is null with a filter.",
+    fields: {
+      currency:
+        "Only orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Convert every order to this ISO 4217 currency with the exchange rate of its day. Not together with currency.",
+    },
+    requestExample: { timeRange: last7Days, convertTo: "USD" },
+    responseExample: {
+      data: {
+        visitors: 3980,
+        currencies: [
+          {
+            currency: "USD",
+            exponent: 2,
+            grossMinor: "1299000",
+            refundsMinor: "45900",
+            netMinor: "1253100",
+            orders: 150,
+            refunds: 5,
+            averageOrderValueMinor: "8660",
+            refundRate: 0.03533487297921478,
+            buyers: 139,
+            conversionRate: 0.03492462311557789,
+            orderLinks: { visit: 141, direct: 6, missing: 1, none: 2 },
+          },
+        ],
+        diagnostics: {
+          unmatchedRefunds: 0,
+          currencyMismatchedRefunds: 0,
+          overRefundedOrders: 0,
+        },
+      },
+      meta: revenueExampleMeta({
+        convertedTo: "USD",
+        originalCurrencies: ["EUR", "USD"],
+        provisionalRates: false,
+      }),
+    },
+  },
+  "site.analytics.revenueTimeseries": {
+    summary: "Get revenue time series",
+    description:
+      "Returns purchases, refunds and orders over time for each currency, with the totals of the range. Buckets without orders are included. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
+    fields: {
+      currency:
+        "Only orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Convert every order to this ISO 4217 currency with the exchange rate of its day. Not together with currency.",
+    },
+    requestExample: { timeRange: last7Days, interval: "day", convertTo: "USD" },
+    responseExample: {
+      data: {
+        interval: "day",
+        currencies: [
+          {
+            currency: "USD",
+            exponent: 2,
+            grossMinor: "1299000",
+            refundsMinor: "45900",
+            netMinor: "1253100",
+            orders: 150,
+            points: [
+              {
+                timestamp: "2026-11-15T00:00:00Z",
+                grossMinor: "171000",
+                refundsMinor: "0",
+                netMinor: "171000",
+                orders: 20,
+              },
+              {
+                timestamp: "2026-11-16T00:00:00Z",
+                grossMinor: "194500",
+                refundsMinor: "12900",
+                netMinor: "181600",
+                orders: 23,
+              },
+            ],
+          },
+        ],
+      },
+      meta: revenueExampleMeta({
+        convertedTo: "USD",
+        originalCurrencies: ["EUR", "USD"],
+        provisionalRates: false,
+      }),
+    },
+  },
+  "site.analytics.revenueBreakdown": {
+    summary: "Break down revenue by a dimension",
+    description:
+      "Returns the values with the highest gross revenue for each currency. channel, referrer and campaign are those of the session that ordered, country and device those of its visit, and kind is the order type sent with the purchase. An empty value means that the session or order has none; `unknown` has the orders without a recorded session or visit and refunds without a purchase, and `other` adds up the values beyond `limit`. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
+    fields: {
+      limit: "Values to list for each currency, 1–200.",
+      currency:
+        "Only orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Convert every order to this ISO 4217 currency with the exchange rate of its day. Not together with currency.",
+    },
+    pathParameters: {
+      dimension: { description: "What to group the orders by." },
+    },
+    requestExample: { timeRange: last7Days, limit: 10, convertTo: "USD" },
+    responseExample: {
+      data: {
+        dimension: "channel",
+        currencies: [
+          {
+            currency: "USD",
+            exponent: 2,
+            items: [
+              {
+                value: "organic_search",
+                grossMinor: "612000",
+                refundsMinor: "21900",
+                netMinor: "590100",
+                orders: 71,
+                visitors: 1672,
+              },
+              {
+                value: "direct",
+                grossMinor: "451000",
+                refundsMinor: "24000",
+                netMinor: "427000",
+                orders: 52,
+                visitors: 1075,
+              },
+            ],
+            other: {
+              values: 3,
+              grossMinor: "218500",
+              refundsMinor: "0",
+              netMinor: "218500",
+              orders: 25,
+            },
+            unknown: {
+              grossMinor: "17500",
+              refundsMinor: "0",
+              netMinor: "17500",
+              orders: 2,
+            },
+          },
+        ],
+      },
+      meta: revenueExampleMeta({
+        convertedTo: "USD",
+        originalCurrencies: ["EUR", "USD"],
+        provisionalRates: false,
+      }),
+    },
+  },
+  "site.analytics.revenueOrdersSearch": {
+    summary: "Search orders",
+    description:
+      "Lists orders in the range, newest first. refundedMinor has all refunds of the order so far, also those outside the range. With `convertTo`, `converted` has the same amounts in that currency, or null without an exchange rate; the original amounts stay. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
+    fields: {
+      search: "Only orders whose order ID contains this text.",
+      refundStatus: "Only orders that were not, partly, or fully refunded.",
+      currency:
+        "Only orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Convert every order to this ISO 4217 currency with the exchange rate of its day. Not together with currency.",
+    },
+    requestExample: {
+      timeRange: last7Days,
+      refundStatus: "none",
+      page: { limit: 50 },
+    },
+    responseExample: {
+      data: {
+        items: [
+          {
+            eventId: "purchase:1042",
+            orderId: "1042",
+            occurredAt: "2026-11-22T08:04:27Z",
+            currency: "EUR",
+            exponent: 2,
+            amountMinor: "4900",
+            refundedMinor: "0",
+            converted: null,
+            kind: "subscription",
+            link: "visit",
+            sessionId: "ses_71c49127",
+            visitorId: "vis_5a9618f1",
+            userId: null,
+            channel: "organic_search",
+            referrer: "google.com",
+            campaign: "",
+            pathname: "/pricing",
+            country: "DE",
+            region: "Berlin",
+            device: "desktop",
+            browser: "Chrome",
+            os: "Windows",
+          },
+        ],
+        pagination: {
+          limit: 50,
+          returned: 1,
+          hasMore: false,
+          nextCursor: null,
+        },
+      },
+      meta: revenueExampleMeta({ convertedTo: null }),
+    },
   },
   "site.analytics.eventsTimeseries": {
     summary: "Get events time series",

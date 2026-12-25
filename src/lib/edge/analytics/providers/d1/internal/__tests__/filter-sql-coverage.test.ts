@@ -89,7 +89,7 @@ const CASES: readonly [string, "event" | "session" | "visitor"][] = [
   ],
 ];
 
-describe("P5 41 scoped QueryOperation SQL integration contract", () => {
+describe("P5 42 scoped QueryOperation SQL integration contract", () => {
   const scopedOperations = Object.entries(FILTER_SCOPE_CAPABILITIES).filter(
     ([, value]) => value.kind === "scoped",
   );
@@ -97,13 +97,9 @@ describe("P5 41 scoped QueryOperation SQL integration contract", () => {
     ([, value]) => value.kind === "none",
   );
 
-  it("enumerates exactly 41 scoped and six intentionally unsupported operations", () => {
-    expect(scopedOperations).toHaveLength(41);
-    // revenue-summary reads trusted system facts and rejects filters.
-    expect(unscopedOperations).toHaveLength(6);
-    expect(unscopedOperations.map(([operation]) => operation)).toContain(
-      "revenue-summary",
-    );
+  it("enumerates exactly 42 scoped and five intentionally unsupported operations", () => {
+    expect(scopedOperations).toHaveLength(42);
+    expect(unscopedOperations).toHaveLength(5);
     const advanced = parseFilterDsl(
       'count(EVENT { $.name eq "purchase" }) gte 1',
       analyticsFilterRegistry,
@@ -201,7 +197,7 @@ describe("P5 actual production provider wiring for every declared scoped operati
     const scoped = Object.entries(FILTER_SCOPE_CAPABILITIES)
       .filter(([, capability]) => capability.kind === "scoped")
       .map(([operation]) => operation);
-    expect(scoped).toHaveLength(41);
+    expect(scoped).toHaveLength(42);
     expect(site.resolve("explore")).toBeDefined();
     expect(team.resolve("explore")).toBeDefined();
     for (const operation of scoped.filter(

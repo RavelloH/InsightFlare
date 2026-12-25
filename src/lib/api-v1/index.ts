@@ -12,6 +12,12 @@ export {
   handlePlannedSiteGoalTimeseries,
 } from "./analytics/goal-analysis";
 export { handlePlannedSiteOverview } from "./analytics/overview-handler";
+export {
+  handlePlannedSiteRevenueBreakdown,
+  handlePlannedSiteRevenueOrdersSearch,
+  handlePlannedSiteRevenueSummary,
+  handlePlannedSiteRevenueTimeseries,
+} from "./analytics/revenue";
 export { handlePlannedSiteBreakdown } from "./analytics/site-breakdown";
 export { handlePlannedSiteCrossBreakdown } from "./analytics/site-cross-breakdown";
 export {
@@ -36,7 +42,6 @@ export {
   handlePlannedSiteRealtimeSnapshot,
   handlePlannedSiteReferrers,
   handlePlannedSiteRetention,
-  handlePlannedSiteRevenueSummary,
   handlePlannedSiteSessionDetail,
   handlePlannedSiteSessionEvents,
   handlePlannedSiteSessionsSearch,
@@ -61,7 +66,10 @@ export {
   serializedUtf8ByteLength,
 } from "./application/request-budget";
 export { executeTypedBatch, TypedBatchValidationError } from "./batch/handler";
-export { SitePerformanceBreakdownDimensionSchema } from "./contract/dto/analytics";
+export {
+  SitePerformanceBreakdownDimensionSchema,
+  SiteRevenueBreakdownDimensionSchema,
+} from "./contract/dto/analytics";
 export { TypedBatchRequestSchema } from "./contract/dto/batch";
 export { fromRequestBodyError, fromZodIssues } from "./contract/errors";
 export {

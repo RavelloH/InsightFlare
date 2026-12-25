@@ -186,7 +186,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
       page: { limit: 20 },
     },
     notes: [
-      "Maximum seven days. Visitor/session and related events require journey:read. Pass pagination.nextCursor unchanged for the next page.",
+      "Maximum seven days, or 366 for orders. Visitor/session and related events require journey:read. Pass pagination.nextCursor unchanged for the next page.",
     ],
   },
   get_record: {
