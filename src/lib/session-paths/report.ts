@@ -21,6 +21,9 @@ export const DEFAULT_SESSION_PATH_STEPS: SessionPathSteps = 5;
 /** How many pages and events a step names. The others are added up. */
 export const SESSION_PATH_NODE_LIMIT = 8;
 
+/** How many pages and events can be left out. */
+export const SESSION_PATH_EXCLUDE_LIMIT = 20;
+
 /** Recorded without an action of the visitor. They would fill most paths, so
  * they only count if a path starts or ends with them. */
 export const PASSIVE_EVENT_KEYS = [
@@ -44,6 +47,11 @@ export interface SessionPathOptions {
   readonly steps: SessionPathSteps;
   /** Numbers and UUIDs in addresses count as the same page. */
   readonly mergeIds: boolean;
+  /** Pages and events, as in `start`, that are no steps. What is before and
+   * after them follows each other. They can still start or end a path. */
+  readonly exclude: readonly string[];
+  /** Only sessions at all of these places, at most one for each step. */
+  readonly through: readonly SessionPathPosition[];
 }
 
 /** Added up from the pages and events that a step does not name. */
@@ -88,7 +96,8 @@ export interface SessionPath {
 export interface SessionPathReport {
   /** All sessions that the filter selects. */
   readonly total: number;
-  /** Sessions with the start; all sessions if none is chosen. */
+  /** Sessions with the start, whatever comes after it; all sessions if none is
+   * chosen. */
   readonly started: number;
   /** Sessions with a path; the other numbers are about these. */
   readonly sessions: number;
@@ -136,14 +145,73 @@ export function readSessionPathPosition(
   const node = read("analysisNode");
   const value = read("analysisStep");
   if (value === null) return node === null ? null : "Invalid step";
-  const step = Number(value);
-  if (!Number.isInteger(step) || step < 1 || step > steps)
-    return "Invalid step";
-  // Every path has a first step.
-  if (node === null ? step === 1 : !parseSessionPathAnchor(node))
-    return "Invalid node";
-  return { step, node: normalizeSessionPathAnchor(node, mergeIds) };
+  return (
+    parsePosition(Number(value), node, { steps, mergeIds }) ?? "Invalid step"
+  );
 }
+
+function parsePosition(
+  step: unknown,
+  node: unknown,
+  { steps, mergeIds }: Pick<SessionPathOptions, "steps" | "mergeIds">,
+): SessionPathPosition | null {
+  if (
+    typeof step !== "number" ||
+    !Number.isInteger(step) ||
+    step < 1 ||
+    step > steps
+  )
+    return null;
+  // Every path has a first step.
+  if (node === null) return step === 1 ? null : { step, node };
+  return typeof node === "string" && parseSessionPathAnchor(node)
+    ? { step, node: normalizeSessionPathAnchor(node, mergeIds) }
+    : null;
+}
+
+function parseList(value: string | null): unknown[] | null {
+  if (value === null) return [];
+  try {
+    const list: unknown = JSON.parse(value);
+    return Array.isArray(list) ? list : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Reads `exclude`: a JSON list. Null if it is not valid. */
+export function parseExcludedNodes(
+  value: string | null,
+  mergeIds: boolean,
+): readonly string[] | null {
+  const nodes = parseList(value)?.map((node) =>
+    typeof node === "string" && parseSessionPathAnchor(node)
+      ? normalizeSessionPathAnchor(node, mergeIds)!
+      : null,
+  );
+  if (!nodes || nodes.length > SESSION_PATH_EXCLUDE_LIMIT) return null;
+  return nodes.includes(null) ? null : [...new Set(nodes as readonly string[])];
+}
+
+/** Reads `through`: a JSON list of `[step, node]`. Null if it is not valid. */
+export function parsePathsThrough(
+  value: string | null,
+  options: Pick<SessionPathOptions, "steps" | "mergeIds">,
+): readonly SessionPathPosition[] | null {
+  const positions = parseList(value)?.map((item) =>
+    Array.isArray(item) && item.length === 2
+      ? parsePosition(item[0], item[1], options)
+      : null,
+  );
+  if (!positions || positions.includes(null)) return null;
+  const valid = positions as SessionPathPosition[];
+  return new Set(valid.map(({ step }) => step)).size === valid.length
+    ? valid.sort((a, b) => a.step - b.step)
+    : null;
+}
+
+export const formatPathsThrough = (positions: readonly SessionPathPosition[]) =>
+  JSON.stringify(positions.map(({ step, node }) => [step, node]));
 
 /** Null if paths cannot start or end with this. */
 export function parseSessionPathAnchor(value: string) {
@@ -185,6 +253,8 @@ export const sessionPathParams = ({
   end,
   steps,
   mergeIds,
+  exclude,
+  through,
 }: SessionPathOptions): Record<string, string> => ({
   nodes,
   direction,
@@ -192,6 +262,8 @@ export const sessionPathParams = ({
   ...(start === null ? {} : { start }),
   ...(end === null ? {} : { end }),
   ...(mergeIds ? {} : { ids: "keep" }),
+  ...(exclude.length ? { exclude: JSON.stringify(exclude) } : {}),
+  ...(through.length ? { through: formatPathsThrough(through) } : {}),
 });
 
 /** Reads the parameters, or says what is wrong with them. */
@@ -217,5 +289,10 @@ export function readSessionPathOptions(
   if (end !== null && !parseSessionPathAnchor(end)) return "Invalid end";
   const ids = read("ids");
   if (ids !== null && ids !== "keep") return "Invalid ids";
-  return { nodes, direction, steps, start, end, mergeIds: ids === null };
+  const mergeIds = ids === null;
+  const exclude = parseExcludedNodes(read("exclude"), mergeIds);
+  if (!exclude) return "Invalid exclude";
+  const through = parsePathsThrough(read("through"), { steps, mergeIds });
+  if (!through) return "Invalid through";
+  return { nodes, direction, steps, start, end, mergeIds, exclude, through };
 }
