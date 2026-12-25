@@ -325,7 +325,7 @@ export function ExplainChartButton({
   getInput,
   disabled = false,
 }: {
-  getInput: () => ChartExplainInput | null;
+  getInput: () => ChartExplainInput | null | Promise<ChartExplainInput | null>;
   disabled?: boolean;
 }) {
   const explainer = useChartExplainer();
@@ -342,8 +342,8 @@ export function ExplainChartButton({
             className="size-6 text-muted-foreground hover:text-foreground"
             aria-label={t.action}
             disabled={disabled}
-            onClick={() => {
-              const next = getInput();
+            onClick={async () => {
+              const next = await getInput();
               if (!next) return;
               setInput(next);
               setOpen(true);

@@ -38,7 +38,7 @@ import {
   useDashboardQuery,
   useDashboardQueryReady,
 } from "@/components/dashboard/shell/dashboard-query-provider";
-import { shareTrendInput } from "@/lib/ai/chart-input";
+import { placeholderRowKind, shareTrendInput } from "@/lib/ai/chart-input";
 import {
   addZonedInterval,
   startOfZonedInterval,
@@ -373,6 +373,7 @@ function ShareTrendExplainAction({
               unnamedLabel: messages.aiCharts.unnamed,
               formatSeriesLabel,
               visitorsAddUp,
+              getRowKind: (label) => placeholderRowKind(label, messages),
             },
           )
         }

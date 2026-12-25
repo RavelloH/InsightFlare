@@ -61,6 +61,8 @@ export interface TabbedDataTableRowAdapter<
   ) => ReactNode;
   getSearchText?: (row: TRow, tab: TTab) => string;
   getExportLabel?: (row: TRow, tab: TTab) => string;
+  /** The name as readers see it. Exports keep the raw value. */
+  getDisplayLabel?: (row: TRow, tab: TTab) => string | Promise<string>;
   getKey?: (row: TRow, tab: TTab) => string;
   getActive?: (row: TRow, tab: TTab) => boolean;
   getInteractive?: (row: TRow, tab: TTab) => boolean;

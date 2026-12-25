@@ -248,7 +248,13 @@ describe("TabbedDataTableCard loader contract", () => {
           finish.push(resolve);
         }),
     );
-    let view: { loading: boolean; rows: readonly TestRow[] } | undefined;
+    let view:
+      | {
+          loading: boolean;
+          rows: readonly TestRow[];
+          getRowLabel: (row: TestRow, tab: TestTab) => string | Promise<string>;
+        }
+      | undefined;
     const show = (requestKey: string) =>
       act(() =>
         root!.render(
@@ -262,6 +268,11 @@ describe("TabbedDataTableCard loader contract", () => {
               emptyLabel="Empty"
               search={false}
               export={false}
+              rowAdapter={{
+                getExportLabel: (row) => `raw ${row.key}`,
+                getDisplayLabel: (row) =>
+                  row.key === "new" ? "Shown name" : `shown ${row.key}`,
+              }}
               renderAction={(current) => {
                 view = current;
                 return null;
@@ -285,6 +296,8 @@ describe("TabbedDataTableCard loader contract", () => {
     finish[1]!(page([{ key: "new", value: 2 }]));
     await waitForTable(() => expect(view!.loading).toBe(false));
     expect(view!.rows.map((row) => row.key)).toEqual(["new"]);
+    // Actions get the name on screen, not the raw value of an export.
+    expect(view!.getRowLabel(view!.rows[0]!, tabs[0].value)).toBe("Shown name");
   });
 
   it("sorts locally after the complete result has loaded", async () => {

@@ -98,7 +98,7 @@ describe("chart facts", () => {
         highest: { name: "Google", value: 1834 },
         highestComparedWithSecond: {
           second: { name: "Hacker News", value: 96 },
-          multiple: 19.1,
+          timesAsMany: 19.1,
         },
         allRowsTogether: expect.objectContaining({
           value: 1930,
@@ -154,6 +154,59 @@ describe("chart facts", () => {
     expect(
       highlights({ rows: [{ label: "A", values: [{ value: 5 }] }] }),
     ).toEqual([]);
+  });
+
+  it("never ranks a row without a real name", () => {
+    const facts = JSON.parse(
+      buildChartFacts(
+        table({
+          rows: [
+            { label: "No referrer", kind: "direct", values: [{ value: 50 }] },
+            { label: "Bing", values: [{ value: 26 }] },
+            { label: "Google", values: [{ value: 20 }] },
+            { label: "Other", kind: "other", values: [{ value: 4 }] },
+          ],
+        }),
+      ),
+    );
+    expect(facts.highlights).toEqual([
+      {
+        metric: "Views",
+        highest: { name: "Bing", value: 26 },
+        highestComparedWithSecond: {
+          second: { name: "Google", value: 20 },
+          higherBy: "30%",
+        },
+        withoutRealName: [
+          expect.objectContaining({
+            name: "No referrer",
+            meaning: expect.stringContaining("without a recorded source"),
+            share: "50%",
+          }),
+          expect.objectContaining({ name: "Other", share: "4%" }),
+        ],
+      },
+    ]);
+    expect(
+      facts.rows.map((row: { position?: number }) => row.position),
+    ).toEqual([undefined, 1, 2, undefined]);
+    // Shares still count every visit.
+    expect(facts.rows[1].Views.share).toBe("26%");
+  });
+
+  it("names no best row when no row has a real name", () => {
+    const [highlight] = JSON.parse(
+      buildChartFacts(
+        table({
+          rows: [
+            { label: "Unknown", kind: "unknown", values: [{ value: 5 }] },
+            { label: "Other", kind: "other", values: [{ value: 4 }] },
+          ],
+        }),
+      ),
+    ).highlights;
+    expect(highlight).not.toHaveProperty("highest");
+    expect(highlight.withoutRealName).toHaveLength(2);
   });
 
   it("compares money without quoting its raw unit", () => {
@@ -223,7 +276,7 @@ describe("chart facts", () => {
     const facts = JSON.parse(buildChartFacts(input));
     expect(facts.trend.unfinishedInterval).toContain("2026-12-21");
     expect(facts.trend.series[0]).toMatchObject({
-      highest: { time: "2026-12-20", value: 40, timesTheAverage: 1.6 },
+      highest: { time: "2026-12-20", value: 40, higherThanAverageBy: "60%" },
       averagePerInterval: 25,
       secondHalfComparedWithFirstHalf: {
         changeAmount: 20,
