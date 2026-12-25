@@ -366,4 +366,85 @@ describe("thin Hono route modules", () => {
     expect(health.status).toBe(302);
     expect(publicMiss.status).toBe(404);
   });
+
+  it("preserves OpenAPI well-known headers, non-.json 404s, and dynamic server URLs with lazy loading", async () => {
+    const expectedJsonHeaders = {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "public, max-age=3600, s-maxage=3600",
+      "access-control-allow-origin": "*",
+    };
+
+    const headResponse = await wellKnownRoutes.fetch(
+      request("/.well-known/openapi.json", { method: "HEAD" }),
+      env as never,
+    );
+    expect(headResponse.status).toBe(200);
+    expect(await headResponse.text()).toBe("");
+    for (const [header, value] of Object.entries(expectedJsonHeaders)) {
+      expect(headResponse.headers.get(header)).toBe(value);
+    }
+
+    const nonJsonResponses = await Promise.all([
+      wellKnownRoutes.fetch(
+        request("/.well-known/api-operations/site.analytics.overview"),
+        env as never,
+      ),
+      wellKnownRoutes.fetch(
+        request("/.well-known/api-operations/site.analytics.overview.txt"),
+        env as never,
+      ),
+    ]);
+    for (const response of nonJsonResponses) {
+      expect(response.status).toBe(404);
+    }
+
+    const [specResponse, indexResponse, operationResponse] = await Promise.all([
+      wellKnownRoutes.fetch(
+        request("/.well-known/openapi.json", {
+          headers: {
+            "x-forwarded-host": "lazy.example.test",
+            "x-forwarded-proto": "http",
+          },
+        }),
+        env as never,
+      ),
+      wellKnownRoutes.fetch(
+        request("/.well-known/api-operations.json"),
+        env as never,
+      ),
+      wellKnownRoutes.fetch(
+        request("/.well-known/api-operations/site.analytics.overview.json", {
+          headers: {
+            "x-forwarded-host": "ops.example.test",
+            "x-forwarded-proto": "https",
+          },
+        }),
+        env as never,
+      ),
+    ]);
+
+    for (const response of [specResponse, indexResponse, operationResponse]) {
+      expect(response.status).toBe(200);
+      for (const [header, value] of Object.entries(expectedJsonHeaders)) {
+        expect(response.headers.get(header)).toBe(value);
+      }
+    }
+
+    const specBody = (await specResponse.json()) as {
+      servers: Array<{ url: string }>;
+    };
+    expect(specBody.servers[0]?.url).toBe("http://lazy.example.test");
+
+    const indexBody = (await indexResponse.json()) as {
+      operations: Array<{ id: string }>;
+    };
+    expect(
+      indexBody.operations.some((op) => op.id === "site.analytics.overview"),
+    ).toBe(true);
+
+    const operationBody = (await operationResponse.json()) as {
+      servers: Array<{ url: string }>;
+    };
+    expect(operationBody.servers[0]?.url).toBe("https://ops.example.test");
+  });
 });
