@@ -502,7 +502,7 @@ export function AnalyticsTooltipTarget({
   className,
   content,
   contentKey,
-  tabIndex = 0,
+  tabIndex,
 }: {
   children: ReactNode;
   className?: string;

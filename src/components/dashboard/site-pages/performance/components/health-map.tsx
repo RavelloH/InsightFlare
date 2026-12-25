@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlagIcon } from "@insightflare/product-ui/flag-icon";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
@@ -39,7 +39,6 @@ import {
 } from "@/components/dashboard/site-pages/performance/model";
 import {
   type CountriesFeatureCollection,
-  type CountryFeature,
   countryFillOpacity,
   geometryToPath,
   normalizeCountryCode,
@@ -355,26 +354,80 @@ const PerformanceHealthMapVisual = memo(function PerformanceHealthMapVisual({
   countryMap: Map<string, CountryHealthRow>;
   loading?: boolean;
 }) {
-  const [hoveredCountry, setHoveredCountry] = useState<CountryMapHover | null>(
-    null,
-  );
-  const [focusedCountry, setFocusedCountry] = useState<CountryMapHover | null>(
-    null,
-  );
-  const [selectedCountry, setSelectedCountry] =
-    useState<CountryMapHover | null>(null);
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [storedRovingKey, setStoredRovingKey] = useState<string | null>(null);
+  const pathRefs = useRef<Map<string, SVGPathElement>>(new Map());
 
   const clearActiveCountry = useCallback(() => {
-    setHoveredCountry(null);
-    setFocusedCountry(null);
-    setSelectedCountry(null);
+    setHoveredKey(null);
+    setFocusedKey(null);
+    setSelectedKey(null);
   }, []);
 
   useEffect(() => {
     clearActiveCountry();
   }, [activePanel, clearActiveCountry]);
 
-  const activeCountry = hoveredCountry ?? focusedCountry ?? selectedCountry;
+  const mapFeatureByKey = useMemo(() => {
+    const map = new Map<string, PerformanceMapFeature>();
+    for (const entry of mapFeatures) {
+      map.set(entry.hoverKey, entry);
+    }
+    return map;
+  }, [mapFeatures]);
+
+  const navigableKeys = useMemo(() => {
+    const withData: string[] = [];
+    for (const entry of mapFeatures) {
+      if (entry.code && countryMap.has(entry.code)) {
+        withData.push(entry.hoverKey);
+      }
+    }
+    if (withData.length > 0) return withData;
+    return mapFeatures.map((entry) => entry.hoverKey);
+  }, [countryMap, mapFeatures]);
+
+  const activeKey = hoveredKey ?? focusedKey ?? selectedKey;
+
+  const rovingKey = useMemo(() => {
+    if (focusedKey && mapFeatureByKey.has(focusedKey)) return focusedKey;
+    if (selectedKey && mapFeatureByKey.has(selectedKey)) return selectedKey;
+    if (storedRovingKey && mapFeatureByKey.has(storedRovingKey)) {
+      return storedRovingKey;
+    }
+    return navigableKeys[0] ?? mapFeatures[0]?.hoverKey ?? null;
+  }, [
+    focusedKey,
+    mapFeatureByKey,
+    mapFeatures,
+    navigableKeys,
+    selectedKey,
+    storedRovingKey,
+  ]);
+
+  const activeCountry = useMemo<CountryMapHover | null>(() => {
+    if (!activeKey) return null;
+    const entry = mapFeatureByKey.get(activeKey);
+    if (!entry) return null;
+    const country = entry.code ? (countryMap.get(entry.code) ?? null) : null;
+    const status = country?.status ?? "none";
+    return {
+      key: entry.hoverKey,
+      label:
+        country?.label ??
+        resolveCountryLabelFromFeature(
+          entry.feature,
+          entry.code,
+          locale,
+          messages.common.unknown,
+        ),
+      samples: country?.samples ?? 0,
+      score: country?.score ?? null,
+      status,
+    };
+  }, [activeKey, countryMap, locale, mapFeatureByKey, messages.common.unknown]);
 
   useEffect(() => {
     if (!activeCountry) return;
@@ -389,66 +442,52 @@ const PerformanceHealthMapVisual = memo(function PerformanceHealthMapVisual({
     };
   }, [activeCountry, clearActiveCountry]);
 
-  const buildCountryHover = (
-    hoverKey: string,
-    feature: CountryFeature,
-    code: string | null,
-    country: CountryHealthRow | null,
-    status: PerformanceStatus,
-  ): CountryMapHover => ({
-    key: hoverKey,
-    label:
-      country?.label ??
-      resolveCountryLabelFromFeature(
-        feature,
-        code,
-        locale,
-        messages.common.unknown,
-      ),
-    samples: country?.samples ?? 0,
-    score: country?.score ?? null,
-    status,
-  });
+  const toggleCountrySelection = useCallback(
+    (hoverKey: string) => {
+      if (selectedKey === hoverKey) {
+        clearActiveCountry();
+        return;
+      }
+      setHoveredKey(null);
+      setFocusedKey(null);
+      setSelectedKey(hoverKey);
+      setStoredRovingKey(hoverKey);
+    },
+    [clearActiveCountry, selectedKey],
+  );
 
-  const isSameCountryHover = (
-    current: CountryMapHover | null,
-    next: CountryMapHover,
-  ) =>
-    current?.key === next.key &&
-    current.label === next.label &&
-    current.samples === next.samples &&
-    current.score === next.score &&
-    current.status === next.status;
+  const moveFocusByOffset = useCallback(
+    (currentKey: string, delta: number) => {
+      if (navigableKeys.length === 0) return;
+      const currentIndex = navigableKeys.indexOf(currentKey);
+      const nextIndex =
+        currentIndex === -1
+          ? delta > 0
+            ? 0
+            : navigableKeys.length - 1
+          : (currentIndex + delta + navigableKeys.length) %
+            navigableKeys.length;
+      const nextKey = navigableKeys[nextIndex];
+      if (!nextKey) return;
+      setStoredRovingKey(nextKey);
+      pathRefs.current.get(nextKey)?.focus();
+    },
+    [navigableKeys],
+  );
 
-  const updateCountryHover = (
-    hoverKey: string,
-    feature: CountryFeature,
-    code: string | null,
-    country: CountryHealthRow | null,
-    status: PerformanceStatus,
-  ) => {
-    const next = buildCountryHover(hoverKey, feature, code, country, status);
-    setHoveredCountry((current) =>
-      isSameCountryHover(current, next) ? current : next,
-    );
-  };
-
-  const toggleCountrySelection = (
-    hoverKey: string,
-    feature: CountryFeature,
-    code: string | null,
-    country: CountryHealthRow | null,
-    status: PerformanceStatus,
-  ) => {
-    if (selectedCountry?.key === hoverKey) {
-      clearActiveCountry();
-      return;
-    }
-    const next = buildCountryHover(hoverKey, feature, code, country, status);
-    setHoveredCountry(null);
-    setFocusedCountry(null);
-    setSelectedCountry(next);
-  };
+  const moveFocusToBoundary = useCallback(
+    (edge: "start" | "end") => {
+      if (navigableKeys.length === 0) return;
+      const nextKey =
+        edge === "start"
+          ? navigableKeys[0]
+          : navigableKeys[navigableKeys.length - 1];
+      if (!nextKey) return;
+      setStoredRovingKey(nextKey);
+      pathRefs.current.get(nextKey)?.focus();
+    },
+    [navigableKeys],
+  );
 
   const activeScore = roundedScore(activeCountry?.score);
   const activeSamplesText = numberFormat(locale, activeCountry?.samples ?? 0);
@@ -475,11 +514,11 @@ const PerformanceHealthMapVisual = memo(function PerformanceHealthMapVisual({
             <div
               key={`map-${activePanel}`}
               className="relative mx-auto aspect-[960/500] w-full"
-              onMouseLeave={() => setHoveredCountry(null)}
+              onMouseLeave={() => setHoveredKey(null)}
               onClick={clearActiveCountry}
             >
               <svg
-                role="img"
+                role="group"
                 aria-label={messages.performance.countryHealthTitle}
                 className="block h-full w-full"
                 viewBox={`0 0 ${WORLD_MAP_WIDTH} ${WORLD_MAP_HEIGHT}`}
@@ -494,7 +533,8 @@ const PerformanceHealthMapVisual = memo(function PerformanceHealthMapVisual({
                   const country = code ? countryMap.get(code) : null;
                   const status = country?.status ?? "none";
                   const isActive = activeCountry?.key === hoverKey;
-                  const isSelected = selectedCountry?.key === hoverKey;
+                  const isSelected = selectedKey === hoverKey;
+                  const isRovingTarget = rovingKey === hoverKey;
                   const countryLabel =
                     country?.label ??
                     resolveCountryLabelFromFeature(
@@ -506,8 +546,15 @@ const PerformanceHealthMapVisual = memo(function PerformanceHealthMapVisual({
                   return (
                     <path
                       key={hoverKey}
+                      ref={(node) => {
+                        if (node) {
+                          pathRefs.current.set(hoverKey, node);
+                        } else {
+                          pathRefs.current.delete(hoverKey);
+                        }
+                      }}
                       d={path}
-                      tabIndex={0}
+                      tabIndex={isRovingTarget ? 0 : -1}
                       role="button"
                       aria-label={countryLabel}
                       aria-pressed={isSelected}
@@ -529,62 +576,48 @@ const PerformanceHealthMapVisual = memo(function PerformanceHealthMapVisual({
                       strokeWidth={isActive ? 1 : 0.65}
                       vectorEffect="non-scaling-stroke"
                       className="cursor-pointer outline-none transition-[fill-opacity,stroke,stroke-opacity] duration-150"
-                      onMouseEnter={() =>
-                        updateCountryHover(
-                          hoverKey,
-                          feature,
-                          code,
-                          country ?? null,
-                          status,
-                        )
-                      }
-                      onMouseMove={() =>
-                        updateCountryHover(
-                          hoverKey,
-                          feature,
-                          code,
-                          country ?? null,
-                          status,
-                        )
-                      }
+                      onMouseEnter={() => setHoveredKey(hoverKey)}
+                      onMouseMove={() => setHoveredKey(hoverKey)}
                       onClick={(event) => {
                         event.stopPropagation();
-                        toggleCountrySelection(
-                          hoverKey,
-                          feature,
-                          code,
-                          country ?? null,
-                          status,
-                        );
+                        toggleCountrySelection(hoverKey);
                       }}
                       onFocus={() => {
-                        const next = buildCountryHover(
-                          hoverKey,
-                          feature,
-                          code,
-                          country ?? null,
-                          status,
-                        );
-                        setFocusedCountry((current) =>
-                          isSameCountryHover(current, next) ? current : next,
-                        );
+                        setFocusedKey(hoverKey);
+                        setStoredRovingKey(hoverKey);
                       }}
                       onBlur={() => {
-                        setFocusedCountry((current) =>
-                          current?.key === hoverKey ? null : current,
+                        setFocusedKey((current) =>
+                          current === hoverKey ? null : current,
                         );
                       }}
                       onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === " ") {
                           event.preventDefault();
                           event.stopPropagation();
-                          toggleCountrySelection(
-                            hoverKey,
-                            feature,
-                            code,
-                            country ?? null,
-                            status,
-                          );
+                          toggleCountrySelection(hoverKey);
+                        } else if (
+                          event.key === "ArrowRight" ||
+                          event.key === "ArrowDown"
+                        ) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          moveFocusByOffset(hoverKey, 1);
+                        } else if (
+                          event.key === "ArrowLeft" ||
+                          event.key === "ArrowUp"
+                        ) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          moveFocusByOffset(hoverKey, -1);
+                        } else if (event.key === "Home") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          moveFocusToBoundary("start");
+                        } else if (event.key === "End") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          moveFocusToBoundary("end");
                         }
                       }}
                     />
@@ -692,7 +725,7 @@ const PerformanceHealthMapVisual = memo(function PerformanceHealthMapVisual({
                           </AutoTransition>
                         </AutoResizer>
                       </span>
-                      {selectedCountry ? (
+                      {selectedKey ? (
                         <button
                           type="button"
                           aria-label={messages.common.close}

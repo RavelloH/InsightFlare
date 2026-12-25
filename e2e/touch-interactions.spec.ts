@@ -171,7 +171,7 @@ test.describe("Touch row actions, health map, and analytics tooltips", () => {
     }
   });
 
-  test("touch (375x667): Performance health map supports country tap, background dismiss, and Escape dismiss", async ({
+  test("touch (375x667) & keyboard: Performance health map uses role=group with roving tabindex, tap/keyboard controls, and refreshes selected country on range change", async ({
     browser,
   }) => {
     test.setTimeout(90_000);
@@ -185,10 +185,16 @@ test.describe("Touch row actions, health map, and analytics tooltips", () => {
 
     try {
       await openDemoSiteSection(page, "performance");
-      const mapSvg = page.locator('svg[role="img"]').first();
+      const mapSvg = page
+        .getByRole("group", { name: /Country and Region Health/i })
+        .first();
       await expect(mapSvg).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator('svg[role="img"]')).toHaveCount(0);
 
-      const countryPaths = mapSvg.locator('path[role="button"][tabindex="0"]');
+      // Roving tabindex: exactly one country path is in the Tab sequence
+      const rovingStops = mapSvg.locator('path[role="button"][tabindex="0"]');
+      await expect(rovingStops).toHaveCount(1, { timeout: 30_000 });
+      const countryPaths = mapSvg.locator('path[role="button"]');
       await expect(countryPaths.first()).toBeVisible({ timeout: 30_000 });
 
       // Scroll map into view and locate a country <path> with an interior hit-test point
@@ -227,9 +233,64 @@ test.describe("Touch row actions, health map, and analytics tooltips", () => {
       await page.touchscreen.tap(mapBox!.x + 4, mapBox!.y + 4);
       await expect(toolbar).toHaveCount(0, { timeout: 10_000 });
 
-      // Tap country again, then dismiss with Escape
-      await page.touchscreen.tap(hitTarget!.x, hitTarget!.y);
+      // Keyboard: focus the roving target, ArrowRight to another country, Enter to select, Tab to Close, Escape to dismiss
+      const initialStop = rovingStops.first();
+      await initialStop.focus();
+      const firstLabel = await initialStop.getAttribute("aria-label");
+      expect(firstLabel).toBeTruthy();
       await expect(toolbar).toBeVisible({ timeout: 10_000 });
+      await expect(toolbar).toContainText(firstLabel!);
+
+      await page.keyboard.press("ArrowRight");
+      const focusedAfterArrow = await page.evaluate(() => ({
+        tag: document.activeElement?.tagName.toLowerCase() ?? "",
+        role: document.activeElement?.getAttribute("role") ?? "",
+        label: document.activeElement?.getAttribute("aria-label") ?? "",
+      }));
+      expect(focusedAfterArrow.tag).toBe("path");
+      expect(focusedAfterArrow.role).toBe("button");
+      expect(focusedAfterArrow.label).toBeTruthy();
+      expect(focusedAfterArrow.label).not.toBe(firstLabel);
+      await expect(toolbar).toContainText(focusedAfterArrow.label);
+
+      // Pin selection with Enter and verify Tab moves to the toolbar Close button
+      await page.keyboard.press("Enter");
+      const selectedPath = mapSvg.locator(
+        `path[role="button"][aria-label="${focusedAfterArrow.label}"]`,
+      );
+      await expect(selectedPath).toHaveAttribute("aria-pressed", "true");
+
+      await page.keyboard.press("Tab");
+      const activeAfterTab = await page.evaluate(() => ({
+        tag: document.activeElement?.tagName.toLowerCase() ?? "",
+        label: document.activeElement?.getAttribute("aria-label") ?? "",
+      }));
+      expect(activeAfterTab.tag).toBe("button");
+      expect(activeAfterTab.label).toMatch(/close/i);
+
+      // Keep the country selected while changing the time range via the Time picker so countryMap refreshes
+      const toolbarTextBeforeRefresh = await toolbar.innerText();
+      const timeButton = page.getByRole("button", { name: /^Time$/i }).first();
+      await timeButton.click();
+      const last24HoursOption = page
+        .getByRole("menuitem", { name: /Last 24 hours|24 hours/i })
+        .or(page.getByRole("button", { name: /Last 24 hours|24 hours/i }))
+        .or(page.getByRole("option", { name: /Last 24 hours|24 hours/i }))
+        .first();
+      await expect(last24HoursOption).toBeVisible({ timeout: 10_000 });
+      await last24HoursOption.click();
+
+      // Wait for refreshed map and verify the selected country stays selected with updated derived data
+      await expect(selectedPath).toHaveAttribute("aria-pressed", "true", {
+        timeout: 15_000,
+      });
+      await expect(toolbar).toBeVisible({ timeout: 10_000 });
+      await expect(toolbar).toContainText(focusedAfterArrow.label);
+      await expect
+        .poll(() => toolbar.innerText(), { timeout: 15_000 })
+        .not.toBe(toolbarTextBeforeRefresh);
+
+      // Escape dismisses the pinned selection
       await page.keyboard.press("Escape");
       await expect(toolbar).toHaveCount(0, { timeout: 10_000 });
     } finally {
@@ -237,7 +298,7 @@ test.describe("Touch row actions, health map, and analytics tooltips", () => {
     }
   });
 
-  test("touch (375x667) & keyboard: AnalyticsTooltipTarget opens on tap/focus and closes on outside tap or Escape", async ({
+  test("touch (375x667) & keyboard: AnalyticsTooltipTarget preserves interactive child focus and supports Tab, keyboard, and pointer flows", async ({
     browser,
   }) => {
     test.setTimeout(90_000);
@@ -250,41 +311,134 @@ test.describe("Touch row actions, health map, and analytics tooltips", () => {
     const page = await context.newPage();
 
     try {
+      // 1. Plain-text focusable targets on /en/ui/analytics-tooltip: tap, outside tap, toggle, genuine Tab sequence, Escape
       await page.goto("/en/ui/analytics-tooltip", {
         waitUntil: "domcontentloaded",
       });
       await expect(
         page.locator('[data-ui-preview-ready="true"]').first(),
       ).toBeVisible({ timeout: 30_000 });
-      const target = page.locator("[data-analytics-tooltip-group]").first();
-      await expect(target).toBeVisible({ timeout: 30_000 });
+      const targets = page.locator("[data-analytics-tooltip-group]");
+      const firstTarget = targets.first();
+      await expect(firstTarget).toBeVisible({ timeout: 30_000 });
       const tooltipContent = page
         .locator("[data-analytics-tooltip-content]")
         .first();
 
       // Tap to open
-      await target.tap();
+      await firstTarget.tap();
       await expect(tooltipContent).toBeVisible({ timeout: 10_000 });
-      await expect(tooltipContent).toContainText("sample analytics detail");
+      await expect(tooltipContent).toContainText("14:32:08.221");
 
       // Tap outside (on the page heading, away from the header menu button) to close
       await page.getByRole("heading", { name: "Analytics tooltip" }).tap();
       await expect(tooltipContent).not.toBeVisible({ timeout: 10_000 });
 
       // Tap to open again, then tap the same target to toggle closed
-      await target.tap();
+      await firstTarget.tap();
       await expect(tooltipContent).toBeVisible({ timeout: 10_000 });
-      await target.tap();
+      await firstTarget.tap();
       await expect(tooltipContent).not.toBeVisible({ timeout: 10_000 });
 
-      // Focus a target to open, Escape to close
-      const secondTarget = page
-        .locator("[data-analytics-tooltip-group]")
-        .nth(1);
-      await secondTarget.focus();
+      // Move focus off firstTarget, then verify genuine Tab sequence across plain-text focusable targets
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+      });
+      await firstTarget.focus();
       await expect(tooltipContent).toBeVisible({ timeout: 10_000 });
+      await expect(tooltipContent).toContainText("14:32:08.221");
+
+      await page.keyboard.press("Tab");
+      const secondFocusedText = await page.evaluate(
+        () => document.activeElement?.textContent?.trim() ?? "",
+      );
+      expect(secondFocusedText).toBe("GET /pricing");
+      await expect(tooltipContent).toBeVisible({ timeout: 10_000 });
+      await expect(tooltipContent).toContainText("GET /pricing");
+
+      await page.keyboard.press("Tab");
+      const thirdFocusedText = await page.evaluate(
+        () => document.activeElement?.textContent?.trim() ?? "",
+      );
+      expect(thirdFocusedText).toBe("visitor-1042");
+      await expect(tooltipContent).toContainText("visitor-1042");
+
       await page.keyboard.press("Escape");
       await expect(tooltipContent).not.toBeVisible({ timeout: 10_000 });
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("desktop keyboard & pointer (1280x800): RetentionMatrix keeps focus on cell buttons without redundant wrapper stops", async ({
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const context = await browser.newContext({
+      hasTouch: false,
+      isMobile: false,
+      locale: "en-US",
+      viewport: DESKTOP_VIEWPORT,
+    });
+    const page = await context.newPage();
+
+    try {
+      await page.goto("/en/ui/retention", {
+        waitUntil: "domcontentloaded",
+      });
+      await expect(
+        page.locator('[data-ui-preview-ready="true"]').first(),
+      ).toBeVisible({ timeout: 30_000 });
+
+      const retentionSection = page
+        .locator('[data-ui-preview-ready="true"]')
+        .first();
+      // Wrapper spans around retention cells must NOT carry tabindex
+      await expect(
+        retentionSection.locator("[data-analytics-tooltip-group][tabindex]"),
+      ).toHaveCount(0);
+
+      const cellButtons = retentionSection.locator("tbody td button");
+      await expect(cellButtons.first()).toBeVisible({ timeout: 15_000 });
+
+      // Focus first cell button and Tab through consecutive cells: every stop must be a named <button>
+      await cellButtons.first().focus();
+      const retentionTooltip = page
+        .locator("[data-analytics-tooltip-content]")
+        .first();
+      await expect(retentionTooltip).toBeVisible({ timeout: 10_000 });
+
+      const firstStop = await page.evaluate(() => ({
+        tag: document.activeElement?.tagName.toLowerCase() ?? "",
+        label: document.activeElement?.getAttribute("aria-label") ?? "",
+      }));
+      expect(firstStop.tag).toBe("button");
+      expect(firstStop.label.length).toBeGreaterThan(0);
+
+      await page.keyboard.press("Tab");
+      const secondStop = await page.evaluate(() => ({
+        tag: document.activeElement?.tagName.toLowerCase() ?? "",
+        label: document.activeElement?.getAttribute("aria-label") ?? "",
+      }));
+      expect(secondStop.tag).toBe("button");
+      expect(secondStop.label.length).toBeGreaterThan(0);
+      expect(secondStop.label).not.toBe(firstStop.label);
+      await expect(retentionTooltip).toBeVisible({ timeout: 10_000 });
+
+      await page.keyboard.press("Escape");
+      await expect(retentionTooltip).not.toBeVisible({ timeout: 10_000 });
+
+      // Pointer hover opens tooltip, pointer click pins/toggles it closed
+      const targetCell = cellButtons.nth(1);
+      await targetCell.scrollIntoViewIfNeeded();
+      await targetCell.hover();
+      await expect(retentionTooltip).toBeVisible({ timeout: 10_000 });
+      await targetCell.click();
+      await expect(retentionTooltip).toBeVisible({ timeout: 10_000 });
+      await targetCell.click();
+      await expect(retentionTooltip).not.toBeVisible({ timeout: 10_000 });
     } finally {
       await context.close();
     }
