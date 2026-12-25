@@ -28,7 +28,7 @@ import {
   mcpErrorCode,
   throwMcpAnalyticsError,
 } from "@/lib/mcp/errors";
-import { resourceOperationScope, runExtra } from "@/lib/mcp/operations";
+import { extra, resourceOperationScope, runExtra } from "@/lib/mcp/operations";
 import {
   projectComparisonBreakdown,
   projectQueryResult,
@@ -1377,4 +1377,71 @@ it("identifies an invalid result projection by index without echoing it", () => 
     });
     expect(JSON.stringify(description)).not.toContain("unknown_private_key");
   }
+});
+
+it("enforces variant rules and issue paths on flattened update_site_settings and query_system schemas", () => {
+  const baseSettings = {
+    subject: { type: "site", id: "s" },
+    id: "s",
+    expectedVersion: "v1",
+  };
+  const mismatched = extra.update_site_settings.schema.safeParse({
+    ...baseSettings,
+    type: "tracking",
+    data: { euMode: true },
+  });
+  expect(mismatched.success).toBe(false);
+  if (!mismatched.success) {
+    expect(
+      describeMcpError(mismatched.error, "update_site_settings"),
+    ).toMatchObject({
+      code: "invalid_params",
+      issues: expect.arrayContaining([
+        { path: ["data"], reason: "unrecognized_keys" },
+      ]),
+    });
+  }
+
+  const unknownTop = extra.update_site_settings.schema.safeParse({
+    ...baseSettings,
+    type: "privacy",
+    data: { euMode: true },
+    unexpected: true,
+  });
+  expect(unknownTop.success).toBe(false);
+
+  const invalidBlocking = extra.update_site_settings.schema.safeParse({
+    ...baseSettings,
+    type: "blocking",
+    data: { notAField: ["x"] },
+  });
+  expect(invalidBlocking.success).toBe(false);
+
+  for (const field of [
+    { taskKey: "visit_hourly_rollup" },
+    { status: "failed" },
+    { limit: 10 },
+    { cursor: "opaque" },
+  ] as const) {
+    const key = Object.keys(field)[0]!;
+    const invalid = extra.query_system.schema.safeParse({
+      type: "tasks",
+      ...field,
+    });
+    expect(invalid.success, key).toBe(false);
+    if (!invalid.success) {
+      expect(describeMcpError(invalid.error, "query_system")).toMatchObject({
+        code: "invalid_params",
+        issues: [{ path: [key], reason: "custom" }],
+      });
+    }
+  }
+
+  expect(extra.query_system.schema.parse({ type: "tasks" })).toEqual({
+    type: "tasks",
+  });
+  expect(extra.query_system.schema.parse({ type: "task_runs" })).toEqual({
+    type: "task_runs",
+    limit: 20,
+  });
 });

@@ -41,6 +41,7 @@ import {
   extra,
   goalWriteSchemas,
   requiredScopes,
+  siteSettingsWriteSchemas,
 } from "./operations";
 
 const queryCommonHelp = {
@@ -555,7 +556,9 @@ function describeHelp(
           schema: z.toJSONSchema(schemas[tool], { io: "input" }),
           ...(tool === "save_resource"
             ? { dataSchemas: goalWriteSchemas() }
-            : {}),
+            : tool === "update_site_settings"
+              ? { dataSchemas: siteSettingsWriteSchemas() }
+              : {}),
         }
       : {}),
   };

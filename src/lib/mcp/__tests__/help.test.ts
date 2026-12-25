@@ -888,3 +888,74 @@ it("keeps API project deletion out of the MCP skill intent", () => {
   ).not.toMatch(/delete/i);
   expect(readAgentSkill(id, "api")?.intent).toMatch(/delete/i);
 });
+
+it("returns complete detail=schema documentation for update_site_settings, query_system, and query_scoped_explore", () => {
+  const settingsHelp = help({
+    topic: "update_site_settings",
+    detail: "schema",
+  });
+  expect(settingsHelp.schema).toMatchObject({
+    type: "object",
+    properties: {
+      subject: expect.any(Object),
+      id: expect.any(Object),
+      expectedVersion: expect.any(Object),
+      dryRun: expect.any(Object),
+      type: expect.objectContaining({
+        enum: ["tracking", "privacy", "blocking"],
+      }),
+      data: expect.any(Object),
+    },
+  });
+  expect(settingsHelp.dataSchemas).toMatchObject({
+    tracking: expect.objectContaining({
+      type: "object",
+      properties: expect.objectContaining({
+        trackQuery: expect.any(Object),
+      }),
+    }),
+    privacy: expect.objectContaining({
+      type: "object",
+      properties: expect.objectContaining({
+        euMode: expect.any(Object),
+        respectDoNotTrack: expect.any(Object),
+      }),
+    }),
+    blocking: expect.objectContaining({
+      type: "object",
+    }),
+  });
+
+  const systemHelp = help({ topic: "query_system", detail: "schema" });
+  expect(systemHelp.schema).toMatchObject({
+    type: "object",
+    properties: {
+      type: expect.objectContaining({ enum: ["tasks", "task_runs"] }),
+      taskKey: expect.any(Object),
+      status: expect.any(Object),
+      limit: expect.any(Object),
+      cursor: expect.any(Object),
+    },
+  });
+
+  const scopedHelp = help({ topic: "query_scoped_explore", detail: "schema" });
+  expect(scopedHelp.schema).toMatchObject({
+    type: "object",
+    properties: {
+      request: expect.objectContaining({
+        type: "object",
+        properties: expect.objectContaining({
+          mode: expect.any(Object),
+          subject: expect.any(Object),
+          query: expect.objectContaining({
+            oneOf: expect.any(Array),
+          }),
+        }),
+      }),
+      teamId: expect.any(Object),
+    },
+  });
+  expect(
+    scopedHelp.schema.properties.request.properties.query.oneOf.length,
+  ).toBeGreaterThanOrEqual(5);
+});

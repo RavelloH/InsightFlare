@@ -77,6 +77,16 @@ const writableResource = {
   subject: resourceSubject,
   type: z.enum(["goal", "funnel", "saved_filter", "annotation", "dashboard"]),
 };
+const siteSettingsDataSchemas = {
+  tracking: UpdateTrackingSettingsBodySchema,
+  privacy: UpdatePrivacySettingsBodySchema,
+  blocking: z
+    .partialRecord(
+      z.enum(BLOCKING_FIELD_IDS),
+      z.array(z.string().max(1024)).max(200),
+    )
+    .refine((value) => Object.keys(value).length > 0),
+} as const;
 const event = {
   subject,
   type: z.enum(["event", "visitor", "session"]),
@@ -169,37 +179,32 @@ export const extra = {
     scope: "tracking:write",
     description:
       "Update tracking, privacy or blocking rules with the current version returned by get_resource(type=tracking_settings). KV version checks are best-effort, not atomic CAS.",
-    schema: z.discriminatedUnion("type", [
-      z.strictObject({
+    schema: z
+      .strictObject({
         subject,
         id,
         expectedVersion: id,
         dryRun: z.boolean().default(true),
-        type: z.literal("tracking"),
-        data: UpdateTrackingSettingsBodySchema,
-      }),
-      z.strictObject({
-        subject,
-        id,
-        expectedVersion: id,
-        dryRun: z.boolean().default(true),
-        type: z.literal("privacy"),
-        data: UpdatePrivacySettingsBodySchema,
-      }),
-      z.strictObject({
-        subject,
-        id,
-        expectedVersion: id,
-        dryRun: z.boolean().default(true),
-        type: z.literal("blocking"),
+        type: z.enum(["tracking", "privacy", "blocking"]),
         data: z
-          .partialRecord(
-            z.enum(BLOCKING_FIELD_IDS),
-            z.array(z.string().max(1024)).max(200),
-          )
-          .refine((value) => Object.keys(value).length > 0),
+          .record(z.string(), z.unknown())
+          .describe(
+            'Settings payload for the selected type. See get_help({topic:"update_site_settings",detail:"schema"}) for per-type dataSchemas.',
+          ),
+      })
+      .superRefine((value, ctx) => {
+        const parsed = siteSettingsDataSchemas[value.type].safeParse(
+          value.data,
+        );
+        if (!parsed.success) {
+          for (const issue of parsed.error.issues) {
+            ctx.addIssue({
+              ...issue,
+              path: ["data", ...issue.path],
+            });
+          }
+        }
       }),
-    ]),
   },
   get_tracking_setup: {
     scope: "tracking:read",
@@ -259,18 +264,40 @@ export const extra = {
     scope: "system:read",
     description:
       "Summarize system task performance, or list recent system task runs to discover IDs for get_system_detail.",
-    schema: z.discriminatedUnion("type", [
-      z.strictObject({ type: z.literal("tasks") }),
-      z.strictObject({
-        type: z.literal("task_runs"),
+    schema: z
+      .strictObject({
+        type: z.enum(["tasks", "task_runs"]),
         taskKey: id.optional(),
         status: z
           .enum(["running", "success", "partial", "failed", "skipped"])
           .optional(),
-        limit: z.number().int().min(1).max(100).default(20),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("task_runs only. Defaults to 20."),
         cursor: z.string().max(12288).optional(),
-      }),
-    ]),
+      })
+      .superRefine((value, ctx) => {
+        if (value.type === "tasks") {
+          for (const key of ["taskKey", "status", "limit", "cursor"] as const) {
+            if (value[key] !== undefined) {
+              ctx.addIssue({
+                code: "custom",
+                path: [key],
+                message: `${key} is only supported when type is task_runs`,
+              });
+            }
+          }
+        }
+      })
+      .transform((value) =>
+        value.type === "task_runs"
+          ? { ...value, limit: value.limit ?? 20 }
+          : { type: "tasks" as const },
+      ),
   },
   get_system_detail: {
     scope: "system:read",
@@ -295,6 +322,13 @@ export function goalWriteSchemas() {
       create: z.toJSONSchema(CreateFunnelBodySchema, { io: "input" }),
       update: z.toJSONSchema(UpdateFunnelBodySchema, { io: "input" }),
     },
+  };
+}
+export function siteSettingsWriteSchemas() {
+  return {
+    tracking: z.toJSONSchema(siteSettingsDataSchemas.tracking, { io: "input" }),
+    privacy: z.toJSONSchema(siteSettingsDataSchemas.privacy, { io: "input" }),
+    blocking: z.toJSONSchema(siteSettingsDataSchemas.blocking, { io: "input" }),
   };
 }
 export function requiredScopes(scope: string) {
