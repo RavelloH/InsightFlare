@@ -56,6 +56,10 @@ import {
   TeamSitesQueryDtoSchema,
   TeamTimeseriesQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
+import {
+  SiteAttributionPathsQueryDtoSchema,
+  SiteAttributionReportQueryDtoSchema,
+} from "@/lib/api-v1/contract/dto/attribution";
 import { TypedBatchRequestSchema } from "@/lib/api-v1/contract/dto/batch";
 import {
   ServerEventsRequestSchema,
@@ -112,6 +116,8 @@ import {
   UpdateTrackingSettingsInputSchema,
 } from "@/lib/api-v1/contract/resources";
 import {
+  AnalyticsAttributionPathsResponseSchema,
+  AnalyticsAttributionReportResponseSchema,
   AnalyticsBreakdownResponseSchema,
   AnalyticsChannelsResponseSchema,
   AnalyticsComparisonBreakdownV2ResponseSchema,
@@ -168,6 +174,7 @@ import {
  * consumer and rollout gates recorded in the migration matrix are satisfied.
  */
 import type {
+  ApiV1AnalyticsAttributionRouteDescriptor,
   ApiV1AnalyticsBreakdownRouteDescriptor,
   ApiV1AnalyticsComparisonRouteDescriptor,
   ApiV1AnalyticsCrossBreakdownRouteDescriptor,
@@ -962,6 +969,73 @@ export const apiV1AnalyticsRevenueRouteRegistry = [
     ],
   },
 ] as const satisfies readonly ApiV1AnalyticsRevenueRouteDescriptor<string>[];
+/** Conversions and the sessions that led to them. */
+export const apiV1AnalyticsAttributionRouteRegistry = [
+  {
+    id: "site.analytics.attributionReport",
+    lifecycle: "exposed",
+    method: "POST",
+    path: "/api/v1/sites/{siteId}/analytics/attribution/report",
+    operationId: "site.analytics.attributionReport",
+    scopes: ["analytics:read"],
+    conditionalScopes: [
+      {
+        when: "filter.type=saved",
+        scopes: ["analytics:read", "analysis:read"],
+      },
+      {
+        when: "conversion.kind=goal",
+        scopes: ["analytics:read", "analysis:read"],
+      },
+    ],
+    requestSchema: SiteAttributionReportQueryDtoSchema,
+    responseSchema: AnalyticsAttributionReportResponseSchema,
+    declaredErrors: [
+      "validation_failed",
+      "missing_scope",
+      "resource_not_found",
+      "deadline_exceeded",
+      "data_unavailable",
+      "internal_error",
+      "method_not_allowed",
+      "not_acceptable",
+      "unsupported_media_type",
+      "unsupported_query",
+    ],
+  },
+  {
+    id: "site.analytics.attributionPaths",
+    lifecycle: "exposed",
+    method: "POST",
+    path: "/api/v1/sites/{siteId}/analytics/attribution/paths",
+    operationId: "site.analytics.attributionPaths",
+    scopes: ["analytics:read"],
+    conditionalScopes: [
+      {
+        when: "filter.type=saved",
+        scopes: ["analytics:read", "analysis:read"],
+      },
+      {
+        when: "conversion.kind=goal",
+        scopes: ["analytics:read", "analysis:read"],
+      },
+    ],
+    requestSchema: SiteAttributionPathsQueryDtoSchema,
+    responseSchema: AnalyticsAttributionPathsResponseSchema,
+    declaredErrors: [
+      "validation_failed",
+      "missing_scope",
+      "resource_not_found",
+      "deadline_exceeded",
+      "data_unavailable",
+      "internal_error",
+      "method_not_allowed",
+      "not_acceptable",
+      "unsupported_media_type",
+      "unsupported_query",
+    ],
+  },
+] as const satisfies readonly ApiV1AnalyticsAttributionRouteDescriptor<string>[];
 export const apiV1AnalyticsEventsRouteRegistry = [
   {
     id: "site.analytics.explore",
@@ -2092,6 +2166,8 @@ export const apiV1BatchEligibleRouteIds = [
   "site.analytics.revenueTimeseries",
   "site.analytics.revenueBreakdown",
   "site.analytics.revenueOrdersSearch",
+  "site.analytics.attributionReport",
+  "site.analytics.attributionPaths",
   "site.analytics.eventsSearch",
   "site.analytics.eventDetail",
   "site.analytics.journeyEventDetail",
@@ -2157,6 +2233,7 @@ export const apiV1RouteRegistry = [
   ...apiV1AnalyticsPerformanceRouteRegistry,
   ...apiV1AnalyticsEventsRouteRegistry,
   ...apiV1AnalyticsRevenueRouteRegistry,
+  ...apiV1AnalyticsAttributionRouteRegistry,
   ...apiV1AnalyticsEventRecordsRouteRegistry,
   ...apiV1AnalyticsEventTypesRouteRegistry,
   ...apiV1AnalyticsJourneyDetailsRouteRegistry,

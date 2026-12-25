@@ -47,13 +47,15 @@ export function assertOneRevenueCurrency(
 }
 
 /**
- * The data of a revenue query, with its conversion in meta. The rates are the
+ * The data of a query about orders, with its conversion in meta. The rates are the
  * only reason why a conversion alone can fail.
  */
 export function revenueResult<Value, Data>(
   result: AnalyticsResult<Value>,
   convertTo: string | undefined,
-  project: (value: Value) => RevenueResult<Data>,
+  project: (
+    value: Value,
+  ) => Pick<RevenueResult<Data>, "data"> & Partial<RevenueResult<Data>>,
 ) {
   if (!result.ok) {
     if (convertTo !== undefined && result.error.kind === "internal")
@@ -62,7 +64,14 @@ export function revenueResult<Value, Data>(
   }
   try {
     const { data, currencyConversion } = project(result.data);
-    return { ...result, data, meta: { ...result.meta, currencyConversion } };
+    return {
+      ...result,
+      data,
+      meta: {
+        ...result.meta,
+        ...(currencyConversion && { currencyConversion }),
+      },
+    };
   } catch (error) {
     if (error instanceof Error && error.message === "data-unavailable")
       throw Error("data_unavailable", { cause: error });

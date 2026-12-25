@@ -444,6 +444,10 @@ export const queryDetails = {
       counting:
         "visitor (once per visitor, default), session (once per session) or every (each occurrence). Purchases always count one by one.",
       lookbackDays: "7, 30 or 90 days before each conversion; default 30.",
+      currency:
+        "Purchases only: orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Purchases only: convert every order to this ISO 4217 currency with the rate of its day. Without it, there is a group for each currency, whatever currency the site reports in.",
       models:
         "Any of last_non_direct (default), last, first and linear. The first one orders the items.",
       creditedTo:
@@ -461,8 +465,8 @@ export const queryDetails = {
       "data.groups[].other": "Number and credits of the values beyond limit.",
       "data.groups[].unattributed":
         "Credits without a known session. Direct visits are attributed.",
-      "data.reporting":
-        "For purchases: whether and into which currency orders were converted.",
+      "meta.currencyConversion":
+        "For purchases: convertedTo, originalCurrencies and provisionalRates, as in revenue.summary.",
     },
     interpretation: [
       "The filter and time range select conversions. The sessions before them count even if they do not match or began earlier.",
@@ -491,6 +495,10 @@ export const queryDetails = {
       counting:
         "visitor (once per visitor, default), session (once per session) or every (each occurrence). Purchases always count one by one.",
       lookbackDays: "7, 30 or 90 days before each conversion; default 30.",
+      currency:
+        "Purchases only: orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Purchases only: convert every order to this ISO 4217 currency with the rate of its day. Without it, there is a group for each currency, whatever currency the site reports in.",
       limit:
         "Largest paths to keep, 1–100, default 20; for purchases by conversions, gross and net each. The rest is in other.",
     },
@@ -502,8 +510,8 @@ export const queryDetails = {
         "Conversions by the number of sessions. to is exclusive; null means no upper bound.",
       "data.groups[].delays[]":
         "Conversions by the time from the first session, in milliseconds.",
-      "data.reporting":
-        "For purchases: whether and into which currency orders were converted.",
+      "meta.currencyConversion":
+        "For purchases: convertedTo, originalCurrencies and provisionalRates, as in revenue.summary.",
     },
     interpretation: [
       "A step is a whole session, not a page. Being on a path does not prove influence.",

@@ -1,6 +1,10 @@
 // Public entry point for the versioned HTTP API.
 export { createAnalysisDefinitionReader } from "./analytics/analysis-definition-reader";
 export {
+  handlePlannedSiteAttributionPaths,
+  handlePlannedSiteAttributionReport,
+} from "./analytics/attribution";
+export {
   handleSiteComparison,
   handleSiteComparisonBreakdown,
   handleTeamComparison,

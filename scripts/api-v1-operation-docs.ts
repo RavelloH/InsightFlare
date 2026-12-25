@@ -194,7 +194,7 @@ const lastThirtyMinutes = {
 const blogFilter = { type: "dsl", expression: 'page.path startsWith "/blog"' };
 
 /** Matches the range of `last7Days` in the other examples. */
-const revenueExampleMeta = (currencyConversion: Record<string, unknown>) => ({
+const revenueExampleMeta = (currencyConversion?: Record<string, unknown>) => ({
   requestId: "req_01J7EXAMPLE",
   generatedAt: "2026-11-22T08:30:12Z",
   timeRange: {
@@ -205,7 +205,7 @@ const revenueExampleMeta = (currencyConversion: Record<string, unknown>) => ({
   source: "raw",
   accuracy: "exact",
   filterScope: { requested: "auto", resolved: "event" },
-  currencyConversion,
+  ...(currencyConversion && { currencyConversion }),
 });
 
 /* ---------- Operations ---------- */
@@ -930,6 +930,182 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
         },
       },
       meta: revenueExampleMeta({ convertedTo: null }),
+    },
+  },
+  "site.analytics.attributionReport": {
+    summary: "Credit conversions to their sources",
+    description:
+      "Credits conversions to the sessions before them, by one or more models. Every model hands out each conversion exactly once: last_non_direct to the last session that was not direct, last and first to that session, and linear in equal parts to all. Conversions are orders, an event, views of a page, a saved goal or an unsaved condition in filter DSL. The filter and the range select conversions; the sessions of the same visitor in the `lookbackDays` before them count even if they do not match or began earlier. `dimension` is a property of the first visit of a session; an empty value means that it has none. `unattributed` has conversions without a known session. conversionRate is convertedVisitors / visitors; visitors is null if the filter selects single events. Purchases have one group for each currency, with amounts as exact decimal strings in integer minor units; other conversions have a single group without amounts. All refunds of an order so far count for it. Without `convertTo`, each currency is reported on its own, whatever currency the site reports in; for purchases, `meta.currencyConversion` states what was done.",
+    fields: {
+      conversion:
+        'What to count: {kind:"purchase",includeRenewals?}, {kind:"event",eventKey}, such as custom:signup, {kind:"page",path}, {kind:"goal",goalId}, which also requires analysis:read, or {kind:"filter",expression} for single visits or events.',
+      dimension:
+        "channel (default), referrer_site (the domains of a known site in one), referrer (host), platform (ad platform), landing (path), source, medium, campaign, term, content (UTM values), country or device.",
+      counting:
+        "Count a visitor once (default), once per session, or every time. Orders always count one by one.",
+      lookbackDays: "7, 30 (default) or 90 days before each conversion.",
+      currency:
+        "Purchases only: orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Purchases only: convert every order to this ISO 4217 currency with the exchange rate of its day. Not together with currency.",
+      models:
+        "last_non_direct (default), last, first and linear. The first one orders the items.",
+      creditedTo:
+        "Only what the models credit to sessions with this value, to combine two dimensions. The totals of a group still cover all conversions.",
+      limit:
+        "Largest values to keep, 1–200; for purchases by conversions, gross and net each. The rest is added up in `other`.",
+    },
+    requestExample: {
+      timeRange: last7Days,
+      conversion: { kind: "purchase" },
+      dimension: "channel",
+      models: ["last_non_direct", "first"],
+      convertTo: "USD",
+    },
+    responseExample: {
+      data: {
+        visitors: 3980,
+        groups: [
+          {
+            currency: "USD",
+            exponent: 2,
+            conversions: 150,
+            convertedVisitors: 139,
+            conversionRate: 0.03492462311557789,
+            attributed: 148,
+            grossMinor: "1299000",
+            refundsMinor: "45900",
+            netMinor: "1253100",
+            averageSessions: 2.4,
+            averageDelayMs: 302400000,
+            items: [
+              {
+                value: "organic_search",
+                credits: {
+                  last_non_direct: {
+                    conversions: 88,
+                    grossMinor: "760000",
+                    refundsMinor: "24900",
+                    netMinor: "735100",
+                  },
+                  first: {
+                    conversions: 93,
+                    grossMinor: "801500",
+                    refundsMinor: "24900",
+                    netMinor: "776600",
+                  },
+                },
+              },
+              {
+                value: "email",
+                credits: {
+                  last_non_direct: {
+                    conversions: 60,
+                    grossMinor: "521500",
+                    refundsMinor: "21000",
+                    netMinor: "500500",
+                  },
+                  first: {
+                    conversions: 55,
+                    grossMinor: "480000",
+                    refundsMinor: "21000",
+                    netMinor: "459000",
+                  },
+                },
+              },
+            ],
+            other: null,
+            unattributed: {
+              credits: {
+                last_non_direct: {
+                  conversions: 2,
+                  grossMinor: "17500",
+                  refundsMinor: "0",
+                  netMinor: "17500",
+                },
+                first: {
+                  conversions: 2,
+                  grossMinor: "17500",
+                  refundsMinor: "0",
+                  netMinor: "17500",
+                },
+              },
+            },
+          },
+        ],
+      },
+      meta: revenueExampleMeta({
+        convertedTo: "USD",
+        originalCurrencies: ["EUR", "USD"],
+        provisionalRates: false,
+      }),
+    },
+  },
+  "site.analytics.attributionPaths": {
+    summary: "List the sessions before conversions",
+    description:
+      "Lists the most common sequences of sessions that led to a conversion, and how conversions are distributed over the number of sessions and the time since the first one. A path names up to four sessions, oldest first and the converting one last; `earlier` marks more sessions before them, and empty `steps` that no session is known. Conversions are orders, an event, views of a page, a saved goal or an unsaved condition in filter DSL. The filter and the range select conversions; the sessions of the same visitor in the `lookbackDays` before them count even if they do not match or began earlier. `dimension` is a property of the first visit of a session; an empty value means that it has none. In `sessions` and `delays`, the upper bounds are exclusive, and null means that there is none. Purchases have one group for each currency, with amounts as exact decimal strings in integer minor units; other conversions have a single group without amounts. All refunds of an order so far count for it. Without `convertTo`, each currency is reported on its own, whatever currency the site reports in; for purchases, `meta.currencyConversion` states what was done.",
+    fields: {
+      conversion:
+        'What to count: {kind:"purchase",includeRenewals?}, {kind:"event",eventKey}, such as custom:signup, {kind:"page",path}, {kind:"goal",goalId}, which also requires analysis:read, or {kind:"filter",expression} for single visits or events.',
+      dimension:
+        "channel (default), referrer_site (the domains of a known site in one), referrer (host), platform (ad platform), landing (path), source, medium, campaign, term, content (UTM values), country or device.",
+      counting:
+        "Count a visitor once (default), once per session, or every time. Orders always count one by one.",
+      lookbackDays: "7, 30 (default) or 90 days before each conversion.",
+      currency:
+        "Purchases only: orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Purchases only: convert every order to this ISO 4217 currency with the exchange rate of its day. Not together with currency.",
+      limit:
+        "Largest paths to keep, 1–200; for purchases by conversions, gross and net each. The rest is added up in `other`.",
+    },
+    requestExample: {
+      timeRange: last7Days,
+      conversion: { kind: "event", eventKey: "custom:signup" },
+      dimension: "channel",
+      limit: 10,
+    },
+    responseExample: {
+      data: {
+        groups: [
+          {
+            conversions: 210,
+            attributed: 210,
+            paths: [
+              {
+                steps: ["organic_search"],
+                earlier: false,
+                conversions: 121,
+                averageDelayMs: 540000,
+              },
+              {
+                steps: ["organic_search", "direct"],
+                earlier: false,
+                conversions: 64,
+                averageDelayMs: 172800000,
+              },
+            ],
+            other: { paths: 9, conversions: 25, averageDelayMs: 432000000 },
+            sessions: [
+              { from: 1, to: 2, conversions: 130 },
+              { from: 2, to: 3, conversions: 66 },
+              { from: 3, to: 4, conversions: 9 },
+              { from: 4, to: 5, conversions: 3 },
+              { from: 5, to: 10, conversions: 2 },
+              { from: 10, to: null, conversions: 0 },
+            ],
+            delays: [
+              { fromMs: 0, toMs: 3600000, conversions: 126 },
+              { fromMs: 3600000, toMs: 86400000, conversions: 21 },
+              { fromMs: 86400000, toMs: 259200000, conversions: 38 },
+              { fromMs: 259200000, toMs: 604800000, conversions: 16 },
+              { fromMs: 604800000, toMs: 2592000000, conversions: 9 },
+            ],
+          },
+        ],
+      },
+      meta: revenueExampleMeta(),
     },
   },
   "site.analytics.eventsTimeseries": {

@@ -285,6 +285,9 @@ export interface AttributionQuery extends BaseQuery {
   readonly renewals: boolean;
   /** For orders, as in `RevenueReportQuery`. */
   readonly convert?: string | null;
+  readonly currency?: string;
+  /** Read the visitors under the filter without a trend. */
+  readonly visitors?: boolean;
   readonly limit: number;
 }
 
@@ -575,7 +578,7 @@ export interface CanonicalOperationMap {
     readonly result: AttributionReport;
   };
   readonly "attribution-paths": {
-    readonly query: Omit<AttributionQuery, "interval" | "match">;
+    readonly query: Omit<AttributionQuery, "interval" | "match" | "visitors">;
     readonly result: AttributionPathReport;
   };
   readonly "session-paths": {

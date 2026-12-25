@@ -12,6 +12,7 @@ import {
   isApiV1RouteVariantId,
 } from "@/lib/api-v1/application/route-lookups";
 import {
+  apiV1AnalyticsAttributionRouteRegistry,
   apiV1AnalyticsBreakdownRouteRegistry,
   apiV1AnalyticsComparisonRouteRegistry,
   apiV1AnalyticsCrossBreakdownRouteRegistry,
@@ -453,6 +454,7 @@ describe("target API v1 route registry", () => {
         ...apiV1AnalyticsPerformanceRouteRegistry,
         ...apiV1AnalyticsEventsRouteRegistry,
         ...apiV1AnalyticsRevenueRouteRegistry,
+        ...apiV1AnalyticsAttributionRouteRegistry,
         ...apiV1AnalyticsEventRecordsRouteRegistry,
         ...apiV1AnalyticsEventTypesRouteRegistry,
         ...apiV1AnalyticsJourneyDetailsRouteRegistry,
@@ -483,7 +485,7 @@ describe("target API v1 route registry", () => {
 
   it("includes planned saved-filter collection and item contracts", () => {
     expect(apiV1ApplicationRouteRegistry).toHaveLength(34);
-    expect(apiV1RouteRegistry).toHaveLength(95);
+    expect(apiV1RouteRegistry).toHaveLength(97);
     expect(apiV1AnalyticsRouteById("team.analytics.explore")).toMatchObject({
       path: "/api/v1/team/analytics/explore",
       method: "POST",

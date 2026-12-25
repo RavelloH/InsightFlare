@@ -6,6 +6,8 @@ import {
   fromZodIssues,
   handlePlannedSavedFilters,
   handlePlannedSiteAnalyticsSchema,
+  handlePlannedSiteAttributionPaths,
+  handlePlannedSiteAttributionReport,
   handlePlannedSiteBreakdown,
   handlePlannedSiteChannels,
   handlePlannedSiteCrossBreakdown,
@@ -412,6 +414,30 @@ export function registerV1SiteAnalyticsRoutes(
     const siteId = c.req.param("siteId");
     if (!siteId) return deps.resourceNotFound(c);
     return handlePlannedSiteRevenueOrdersSearch(
+      c.req.raw,
+      deps.resolvePrincipal(c),
+      siteId,
+      queryExecutor(c, siteId),
+      queryExecution(c),
+      createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
+    );
+  });
+  routes.post("/sites/:siteId/analytics/attribution/report", (c) => {
+    const siteId = c.req.param("siteId");
+    if (!siteId) return deps.resourceNotFound(c);
+    return handlePlannedSiteAttributionReport(
+      c.req.raw,
+      deps.resolvePrincipal(c),
+      siteId,
+      queryExecutor(c, siteId),
+      queryExecution(c),
+      createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
+    );
+  });
+  routes.post("/sites/:siteId/analytics/attribution/paths", (c) => {
+    const siteId = c.req.param("siteId");
+    if (!siteId) return deps.resourceNotFound(c);
+    return handlePlannedSiteAttributionPaths(
       c.req.raw,
       deps.resolvePrincipal(c),
       siteId,

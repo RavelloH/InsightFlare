@@ -54,6 +54,10 @@ import type {
   TeamSitesQueryDtoSchema,
   TeamTimeseriesQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
+import type {
+  SiteAttributionPathsQueryDtoSchema,
+  SiteAttributionReportQueryDtoSchema,
+} from "@/lib/api-v1/contract/dto/attribution";
 import type { TypedBatchRequestSchema } from "@/lib/api-v1/contract/dto/batch";
 import type {
   ServerEventsRequestSchema,
@@ -61,6 +65,8 @@ import type {
 } from "@/lib/api-v1/contract/dto/events";
 import type { ApiV1ErrorCode } from "@/lib/api-v1/contract/errors";
 import type {
+  AnalyticsAttributionPathsResponseSchema,
+  AnalyticsAttributionReportResponseSchema,
   AnalyticsBreakdownResponseSchema,
   AnalyticsChannelsResponseSchema,
   AnalyticsComparisonBreakdownV2ResponseSchema,
@@ -124,6 +130,7 @@ export interface ApiV1AnalyticsRouteDescriptor<Id extends string> {
   readonly conditionalScopes?: readonly {
     readonly when:
       | "filter.type=saved"
+      | "conversion.kind=goal"
       | "a.filter.type=saved|b.filter.type=saved"
       | "current.filter.type=saved|reference.filter.type=saved";
     readonly scopes: readonly string[];
@@ -374,6 +381,23 @@ export interface ApiV1AnalyticsRevenueRouteDescriptor<Id extends string> {
     | typeof AnalyticsRevenueTimeseriesResponseSchema
     | typeof AnalyticsRevenueBreakdownResponseSchema
     | typeof AnalyticsRevenueOrdersSearchResponseSchema;
+  readonly declaredErrors: readonly string[];
+}
+export interface ApiV1AnalyticsAttributionRouteDescriptor<Id extends string> {
+  readonly id: Id;
+  readonly lifecycle: ApiV1RouteLifecycle;
+  readonly method: "POST";
+  readonly path: string;
+  readonly operationId:
+    "site.analytics.attributionReport" | "site.analytics.attributionPaths";
+  readonly scopes: readonly string[];
+  readonly conditionalScopes?: ApiV1AnalyticsRouteDescriptor<string>["conditionalScopes"];
+  readonly requestSchema:
+    | typeof SiteAttributionReportQueryDtoSchema
+    | typeof SiteAttributionPathsQueryDtoSchema;
+  readonly responseSchema:
+    | typeof AnalyticsAttributionReportResponseSchema
+    | typeof AnalyticsAttributionPathsResponseSchema;
   readonly declaredErrors: readonly string[];
 }
 export interface ApiV1AnalyticsEventRecordsRouteDescriptor<Id extends string> {

@@ -39,7 +39,9 @@ const conversionTo = (
     : { convertedTo: null };
 
 /** A caller that asked for a conversion never gets other amounts instead. */
-function reportConversion({ reporting }: RevenueReport) {
+export function reportConversion({
+  reporting,
+}: Pick<RevenueReport, "reporting">) {
   if (reporting.unavailable) throw new Error("data-unavailable");
   return conversionTo(reporting.currency, reporting);
 }

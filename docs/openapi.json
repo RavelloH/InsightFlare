@@ -41774,6 +41774,2932 @@
         ]
       }
     },
+    "/api/v1/sites/{siteId}/analytics/attribution/report": {
+      "post": {
+        "operationId": "site.analytics.attributionReport",
+        "summary": "Credit conversions to their sources",
+        "description": "Credits conversions to the sessions before them, by one or more models. Every model hands out each conversion exactly once: last_non_direct to the last session that was not direct, last and first to that session, and linear in equal parts to all. Conversions are orders, an event, views of a page, a saved goal or an unsaved condition in filter DSL. The filter and the range select conversions; the sessions of the same visitor in the `lookbackDays` before them count even if they do not match or began earlier. `dimension` is a property of the first visit of a session; an empty value means that it has none. `unattributed` has conversions without a known session. conversionRate is convertedVisitors / visitors; visitors is null if the filter selects single events. Purchases have one group for each currency, with amounts as exact decimal strings in integer minor units; other conversions have a single group without amounts. All refunds of an order so far count for it. Without `convertTo`, each currency is reported on its own, whatever currency the site reports in; for purchases, `meta.currencyConversion` states what was done.",
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "siteId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "ID of the site (see List sites)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "timeRange": {
+                    "$ref": "#/components/schemas/AnalyticsTimeRange4"
+                  },
+                  "filter": {
+                    "anyOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "inline"
+                              },
+                              "expression": {
+                                "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema0"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "expression"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "dsl"
+                              },
+                              "expression": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 65536
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "expression"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "saved"
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "id"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Optional filter: `{ \"type\": \"dsl\", \"expression\": \"page.path startsWith \\\"/blog\\\"\" }` uses the filter language, `{ \"type\": \"inline\", \"expression\": … }` passes a structured expression, and `{ \"type\": \"saved\", \"id\": \"…\" }` references a saved filter (requires `analysis:read`). Team queries accept `dsl` and `inline` only. Use null or omit the field for no filter."
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "event",
+                      "session",
+                      "visitor"
+                    ],
+                    "description": "Which entity a filter condition selects. `auto` (default) picks the narrowest scope that fits the expression; `event`, `session`, and `visitor` force one."
+                  },
+                  "conversion": {
+                    "$ref": "#/components/schemas/SiteAnalyticsConversion"
+                  },
+                  "dimension": {
+                    "$ref": "#/components/schemas/SiteAnalyticsDimension"
+                  },
+                  "counting": {
+                    "default": "visitor",
+                    "type": "string",
+                    "enum": [
+                      "visitor",
+                      "session",
+                      "every"
+                    ],
+                    "description": "Count a visitor once (default), once per session, or every time. Orders always count one by one."
+                  },
+                  "lookbackDays": {
+                    "default": 30,
+                    "type": "number",
+                    "enum": [
+                      7,
+                      30,
+                      90
+                    ],
+                    "description": "7, 30 (default) or 90 days before each conversion."
+                  },
+                  "currency": {
+                    "type": "string",
+                    "description": "Purchases only: orders in this ISO 4217 currency. Not together with convertTo."
+                  },
+                  "convertTo": {
+                    "type": "string",
+                    "description": "Purchases only: convert every order to this ISO 4217 currency with the exchange rate of its day. Not together with currency."
+                  },
+                  "limit": {
+                    "default": 20,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200,
+                    "description": "Largest values to keep, 1–200; for purchases by conversions, gross and net each. The rest is added up in `other`."
+                  },
+                  "models": {
+                    "default": [
+                      "last_non_direct"
+                    ],
+                    "minItems": 1,
+                    "maxItems": 4,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "last_non_direct",
+                        "last",
+                        "first",
+                        "linear"
+                      ]
+                    },
+                    "description": "last_non_direct (default), last, first and linear. The first one orders the items."
+                  },
+                  "creditedTo": {
+                    "type": "object",
+                    "properties": {
+                      "dimension": {
+                        "type": "string",
+                        "enum": [
+                          "channel",
+                          "referrer_site",
+                          "referrer",
+                          "platform",
+                          "landing",
+                          "source",
+                          "medium",
+                          "campaign",
+                          "term",
+                          "content",
+                          "country",
+                          "device"
+                        ]
+                      },
+                      "value": {
+                        "type": "string",
+                        "maxLength": 4000
+                      }
+                    },
+                    "required": [
+                      "dimension",
+                      "value"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Only what the models credit to sessions with this value, to combine two dimensions. The totals of a group still cover all conversions."
+                  }
+                },
+                "required": [
+                  "timeRange",
+                  "conversion",
+                  "dimension",
+                  "counting",
+                  "lookbackDays",
+                  "limit",
+                  "models"
+                ],
+                "additionalProperties": false,
+                "$defs": {
+                  "__schema0": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "condition"
+                          },
+                          "target": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "operator": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 32
+                          },
+                          "value": {
+                            "anyOf": [
+                              {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "maxLength": 4096
+                                  },
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "boolean"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              {
+                                "minItems": 1,
+                                "maxItems": 128,
+                                "type": "array",
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "maxLength": 4096
+                                    },
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              {
+                                "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "target",
+                          "operator"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "and"
+                          },
+                          "children": {
+                            "minItems": 1,
+                            "maxItems": 128,
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema0"
+                            }
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "children"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "or"
+                          },
+                          "children": {
+                            "minItems": 1,
+                            "maxItems": 128,
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema0"
+                            }
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "children"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "not"
+                          },
+                          "child": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema0"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "child"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "__schema1": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "field"
+                          },
+                          "field": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "field"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "event-payload"
+                          },
+                          "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 240
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "path"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "current-payload"
+                          },
+                          "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 240
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "path"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "entity-root"
+                          },
+                          "entity": {
+                            "type": "string",
+                            "enum": [
+                              "event",
+                              "page",
+                              "session",
+                              "visitor"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "entity"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "context-root"
+                          },
+                          "context": {
+                            "type": "string",
+                            "enum": [
+                              "current",
+                              "sequence",
+                              "period",
+                              "bucket"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "context"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "member"
+                          },
+                          "object": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "member": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "object",
+                          "member"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "selector"
+                          },
+                          "collection": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "predicate": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema0"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "collection",
+                          "predicate"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "projection"
+                          },
+                          "collection": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "member": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 240
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "collection",
+                          "member"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "reducer"
+                          },
+                          "reducer": {
+                            "type": "string",
+                            "enum": [
+                              "count",
+                              "first",
+                              "last",
+                              "nth",
+                              "sum",
+                              "avg",
+                              "min",
+                              "max",
+                              "countDistinct"
+                            ]
+                          },
+                          "input": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "index": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "reducer",
+                          "input"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "arithmetic"
+                          },
+                          "operator": {
+                            "type": "string",
+                            "enum": [
+                              "add",
+                              "sub",
+                              "mul",
+                              "div"
+                            ]
+                          },
+                          "left": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "right": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "operator",
+                          "left",
+                          "right"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "duration"
+                          },
+                          "amount": {
+                            "type": "number"
+                          },
+                          "unit": {
+                            "type": "string",
+                            "enum": [
+                              "ms",
+                              "s",
+                              "m",
+                              "h",
+                              "d",
+                              "w",
+                              "mo",
+                              "y"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "amount",
+                          "unit"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "$ref": "#/components/schemas/AnalyticsRequest"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "bucket"
+                          },
+                          "input": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "interval": {
+                            "$ref": "#/components/schemas/AnalyticsInterval"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "input",
+                          "interval"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "window"
+                          },
+                          "collection": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "anchor": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "startOffset": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "duration"
+                              },
+                              "amount": {
+                                "type": "number"
+                              },
+                              "unit": {
+                                "type": "string",
+                                "enum": [
+                                  "ms",
+                                  "s",
+                                  "m",
+                                  "h",
+                                  "d",
+                                  "w",
+                                  "y"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount",
+                              "unit"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "endOffset": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "duration"
+                              },
+                              "amount": {
+                                "type": "number"
+                              },
+                              "unit": {
+                                "type": "string",
+                                "enum": [
+                                  "ms",
+                                  "s",
+                                  "m",
+                                  "h",
+                                  "d",
+                                  "w",
+                                  "y"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount",
+                              "unit"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "collection",
+                          "anchor",
+                          "startOffset",
+                          "endOffset"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "periods"
+                          },
+                          "collection": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "interval": {
+                            "$ref": "#/components/schemas/AnalyticsInterval"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "collection",
+                          "interval"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "sequence"
+                          },
+                          "steps": {
+                            "minItems": 2,
+                            "maxItems": 16,
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                            }
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "steps"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "adjacent"
+                          },
+                          "sequence": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "sequence"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "without"
+                          },
+                          "sequence": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "excluded": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1report/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "sequence",
+                          "excluded"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "timeRange": {
+                  "kind": "preset",
+                  "preset": "last_7_days",
+                  "timeZone": "UTC"
+                },
+                "conversion": {
+                  "kind": "purchase"
+                },
+                "dimension": "channel",
+                "models": [
+                  "last_non_direct",
+                  "first"
+                ],
+                "convertTo": "USD"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "visitors": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "groups": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "currency": {
+                                "type": "string",
+                                "minLength": 3,
+                                "maxLength": 3
+                              },
+                              "exponent": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "conversions": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "attributed": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "grossMinor": {
+                                "type": "string",
+                                "pattern": "^-?(?:0|[1-9][0-9]*)$"
+                              },
+                              "refundsMinor": {
+                                "type": "string",
+                                "pattern": "^-?(?:0|[1-9][0-9]*)$"
+                              },
+                              "netMinor": {
+                                "type": "string",
+                                "pattern": "^-?(?:0|[1-9][0-9]*)$"
+                              },
+                              "convertedVisitors": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "conversionRate": {
+                                "anyOf": [
+                                  {
+                                    "type": "number",
+                                    "minimum": 0
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "averageSessions": {
+                                "anyOf": [
+                                  {
+                                    "type": "number",
+                                    "minimum": 0
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "averageDelayMs": {
+                                "anyOf": [
+                                  {
+                                    "type": "number",
+                                    "minimum": 0
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "items": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "value": {
+                                      "type": "string"
+                                    },
+                                    "credits": {
+                                      "$ref": "#/components/schemas/SiteAnalyticsAttributionReportCredits"
+                                    }
+                                  },
+                                  "required": [
+                                    "value",
+                                    "credits"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "other": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "values": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "credits": {
+                                        "$ref": "#/components/schemas/SiteAnalyticsAttributionReportCredits"
+                                      }
+                                    },
+                                    "required": [
+                                      "values",
+                                      "credits"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "unattributed": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "credits": {
+                                        "$ref": "#/components/schemas/SiteAnalyticsAttributionReportCredits"
+                                      }
+                                    },
+                                    "required": [
+                                      "credits"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "conversions",
+                              "attributed",
+                              "convertedVisitors",
+                              "conversionRate",
+                              "averageSessions",
+                              "averageDelayMs",
+                              "items",
+                              "other",
+                              "unattributed"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "visitors",
+                        "groups"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/SiteAnalyticsMeta2"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "data": {
+                    "visitors": 3980,
+                    "groups": [
+                      {
+                        "currency": "USD",
+                        "exponent": 2,
+                        "conversions": 150,
+                        "convertedVisitors": 139,
+                        "conversionRate": 0.03492462311557789,
+                        "attributed": 148,
+                        "grossMinor": "1299000",
+                        "refundsMinor": "45900",
+                        "netMinor": "1253100",
+                        "averageSessions": 2.4,
+                        "averageDelayMs": 302400000,
+                        "items": [
+                          {
+                            "value": "organic_search",
+                            "credits": {
+                              "last_non_direct": {
+                                "conversions": 88,
+                                "grossMinor": "760000",
+                                "refundsMinor": "24900",
+                                "netMinor": "735100"
+                              },
+                              "first": {
+                                "conversions": 93,
+                                "grossMinor": "801500",
+                                "refundsMinor": "24900",
+                                "netMinor": "776600"
+                              }
+                            }
+                          },
+                          {
+                            "value": "email",
+                            "credits": {
+                              "last_non_direct": {
+                                "conversions": 60,
+                                "grossMinor": "521500",
+                                "refundsMinor": "21000",
+                                "netMinor": "500500"
+                              },
+                              "first": {
+                                "conversions": 55,
+                                "grossMinor": "480000",
+                                "refundsMinor": "21000",
+                                "netMinor": "459000"
+                              }
+                            }
+                          }
+                        ],
+                        "other": null,
+                        "unattributed": {
+                          "credits": {
+                            "last_non_direct": {
+                              "conversions": 2,
+                              "grossMinor": "17500",
+                              "refundsMinor": "0",
+                              "netMinor": "17500"
+                            },
+                            "first": {
+                              "conversions": 2,
+                              "grossMinor": "17500",
+                              "refundsMinor": "0",
+                              "netMinor": "17500"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE",
+                    "generatedAt": "2026-11-22T08:30:12Z",
+                    "timeRange": {
+                      "from": "2026-11-15T00:00:00Z",
+                      "to": "2026-11-22T00:00:00Z",
+                      "timeZone": "UTC"
+                    },
+                    "source": "raw",
+                    "accuracy": "exact",
+                    "filterScope": {
+                      "requested": "auto",
+                      "resolved": "event"
+                    },
+                    "currencyConversion": {
+                      "convertedTo": "USD",
+                      "originalCurrencies": [
+                        "EUR",
+                        "USD"
+                      ],
+                      "provisionalRates": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "API v1 error: validation_failed.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "validation_failed",
+                    "message": "Request validation failed.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API v1 error: missing_scope.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "missing_scope",
+                    "message": "The API key lacks the required scope.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API v1 error: resource_not_found.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "resource_not_found",
+                    "message": "Resource not found.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "API v1 error: method_not_allowed.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "method_not_allowed",
+                    "message": "The HTTP method is not allowed for this route.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "API v1 error: not_acceptable.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_acceptable",
+                    "message": "The requested response media type is not acceptable.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "API v1 error: unsupported_media_type.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "unsupported_media_type",
+                    "message": "The request media type is unsupported.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "API v1 error: unsupported_query.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "unsupported_query",
+                    "message": "The query is not supported.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "API v1 error: internal_error.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal_error",
+                    "message": "An internal error occurred.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "API v1 error: data_unavailable.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "data_unavailable",
+                    "message": "Analytics data is temporarily unavailable.",
+                    "retryable": true
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "API v1 error: deadline_exceeded.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "deadline_exceeded",
+                    "message": "The analytics query exceeded its deadline.",
+                    "retryable": true
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-api-v1-lifecycle": "exposed",
+        "x-api-v1-scopes": [
+          "analytics:read"
+        ],
+        "x-required-scopes": [
+          "analytics:read"
+        ],
+        "x-api-v1-batch-eligible": true,
+        "x-api-v1-conditional-scopes": [
+          {
+            "when": "filter.type=saved",
+            "scopes": [
+              "analytics:read",
+              "analysis:read"
+            ]
+          },
+          {
+            "when": "conversion.kind=goal",
+            "scopes": [
+              "analytics:read",
+              "analysis:read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/sites/{siteId}/analytics/attribution/paths": {
+      "post": {
+        "operationId": "site.analytics.attributionPaths",
+        "summary": "List the sessions before conversions",
+        "description": "Lists the most common sequences of sessions that led to a conversion, and how conversions are distributed over the number of sessions and the time since the first one. A path names up to four sessions, oldest first and the converting one last; `earlier` marks more sessions before them, and empty `steps` that no session is known. Conversions are orders, an event, views of a page, a saved goal or an unsaved condition in filter DSL. The filter and the range select conversions; the sessions of the same visitor in the `lookbackDays` before them count even if they do not match or began earlier. `dimension` is a property of the first visit of a session; an empty value means that it has none. In `sessions` and `delays`, the upper bounds are exclusive, and null means that there is none. Purchases have one group for each currency, with amounts as exact decimal strings in integer minor units; other conversions have a single group without amounts. All refunds of an order so far count for it. Without `convertTo`, each currency is reported on its own, whatever currency the site reports in; for purchases, `meta.currencyConversion` states what was done.",
+        "tags": [
+          "Analytics"
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "siteId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "ID of the site (see List sites)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "timeRange": {
+                    "$ref": "#/components/schemas/AnalyticsTimeRange4"
+                  },
+                  "filter": {
+                    "anyOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "inline"
+                              },
+                              "expression": {
+                                "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema0"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "expression"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "dsl"
+                              },
+                              "expression": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 65536
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "expression"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "saved"
+                              },
+                              "id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "id"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Optional filter: `{ \"type\": \"dsl\", \"expression\": \"page.path startsWith \\\"/blog\\\"\" }` uses the filter language, `{ \"type\": \"inline\", \"expression\": … }` passes a structured expression, and `{ \"type\": \"saved\", \"id\": \"…\" }` references a saved filter (requires `analysis:read`). Team queries accept `dsl` and `inline` only. Use null or omit the field for no filter."
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "event",
+                      "session",
+                      "visitor"
+                    ],
+                    "description": "Which entity a filter condition selects. `auto` (default) picks the narrowest scope that fits the expression; `event`, `session`, and `visitor` force one."
+                  },
+                  "conversion": {
+                    "$ref": "#/components/schemas/SiteAnalyticsConversion"
+                  },
+                  "dimension": {
+                    "$ref": "#/components/schemas/SiteAnalyticsDimension"
+                  },
+                  "counting": {
+                    "default": "visitor",
+                    "type": "string",
+                    "enum": [
+                      "visitor",
+                      "session",
+                      "every"
+                    ],
+                    "description": "Count a visitor once (default), once per session, or every time. Orders always count one by one."
+                  },
+                  "lookbackDays": {
+                    "default": 30,
+                    "type": "number",
+                    "enum": [
+                      7,
+                      30,
+                      90
+                    ],
+                    "description": "7, 30 (default) or 90 days before each conversion."
+                  },
+                  "currency": {
+                    "type": "string",
+                    "description": "Purchases only: orders in this ISO 4217 currency. Not together with convertTo."
+                  },
+                  "convertTo": {
+                    "type": "string",
+                    "description": "Purchases only: convert every order to this ISO 4217 currency with the exchange rate of its day. Not together with currency."
+                  },
+                  "limit": {
+                    "default": 20,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200,
+                    "description": "Largest paths to keep, 1–200; for purchases by conversions, gross and net each. The rest is added up in `other`."
+                  }
+                },
+                "required": [
+                  "timeRange",
+                  "conversion",
+                  "dimension",
+                  "counting",
+                  "lookbackDays",
+                  "limit"
+                ],
+                "additionalProperties": false,
+                "$defs": {
+                  "__schema0": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "condition"
+                          },
+                          "target": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "operator": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 32
+                          },
+                          "value": {
+                            "anyOf": [
+                              {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "maxLength": 4096
+                                  },
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "boolean"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              {
+                                "minItems": 1,
+                                "maxItems": 128,
+                                "type": "array",
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "maxLength": 4096
+                                    },
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              {
+                                "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "target",
+                          "operator"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "and"
+                          },
+                          "children": {
+                            "minItems": 1,
+                            "maxItems": 128,
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema0"
+                            }
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "children"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "or"
+                          },
+                          "children": {
+                            "minItems": 1,
+                            "maxItems": 128,
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema0"
+                            }
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "children"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "not"
+                          },
+                          "child": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema0"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "child"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "__schema1": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "field"
+                          },
+                          "field": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "field"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "event-payload"
+                          },
+                          "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 240
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "path"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "current-payload"
+                          },
+                          "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 240
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "path"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "entity-root"
+                          },
+                          "entity": {
+                            "type": "string",
+                            "enum": [
+                              "event",
+                              "page",
+                              "session",
+                              "visitor"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "entity"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "context-root"
+                          },
+                          "context": {
+                            "type": "string",
+                            "enum": [
+                              "current",
+                              "sequence",
+                              "period",
+                              "bucket"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "context"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "member"
+                          },
+                          "object": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "member": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "object",
+                          "member"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "selector"
+                          },
+                          "collection": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "predicate": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema0"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "collection",
+                          "predicate"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "projection"
+                          },
+                          "collection": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "member": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 240
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "collection",
+                          "member"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "reducer"
+                          },
+                          "reducer": {
+                            "type": "string",
+                            "enum": [
+                              "count",
+                              "first",
+                              "last",
+                              "nth",
+                              "sum",
+                              "avg",
+                              "min",
+                              "max",
+                              "countDistinct"
+                            ]
+                          },
+                          "input": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "index": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "reducer",
+                          "input"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "arithmetic"
+                          },
+                          "operator": {
+                            "type": "string",
+                            "enum": [
+                              "add",
+                              "sub",
+                              "mul",
+                              "div"
+                            ]
+                          },
+                          "left": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "right": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "operator",
+                          "left",
+                          "right"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "duration"
+                          },
+                          "amount": {
+                            "type": "number"
+                          },
+                          "unit": {
+                            "type": "string",
+                            "enum": [
+                              "ms",
+                              "s",
+                              "m",
+                              "h",
+                              "d",
+                              "w",
+                              "mo",
+                              "y"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "amount",
+                          "unit"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "$ref": "#/components/schemas/AnalyticsRequest"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "bucket"
+                          },
+                          "input": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "interval": {
+                            "$ref": "#/components/schemas/AnalyticsInterval"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "input",
+                          "interval"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "window"
+                          },
+                          "collection": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "anchor": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "startOffset": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "duration"
+                              },
+                              "amount": {
+                                "type": "number"
+                              },
+                              "unit": {
+                                "type": "string",
+                                "enum": [
+                                  "ms",
+                                  "s",
+                                  "m",
+                                  "h",
+                                  "d",
+                                  "w",
+                                  "y"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount",
+                              "unit"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "endOffset": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "duration"
+                              },
+                              "amount": {
+                                "type": "number"
+                              },
+                              "unit": {
+                                "type": "string",
+                                "enum": [
+                                  "ms",
+                                  "s",
+                                  "m",
+                                  "h",
+                                  "d",
+                                  "w",
+                                  "y"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "amount",
+                              "unit"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "collection",
+                          "anchor",
+                          "startOffset",
+                          "endOffset"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "periods"
+                          },
+                          "collection": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "interval": {
+                            "$ref": "#/components/schemas/AnalyticsInterval"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "collection",
+                          "interval"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "sequence"
+                          },
+                          "steps": {
+                            "minItems": 2,
+                            "maxItems": 16,
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                            }
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "steps"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "adjacent"
+                          },
+                          "sequence": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "sequence"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "without"
+                          },
+                          "sequence": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          },
+                          "excluded": {
+                            "$ref": "#/paths/~1api~1v1~1sites~1{siteId}~1analytics~1attribution~1paths/post/requestBody/content/application~1json/schema/$defs/__schema1"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "sequence",
+                          "excluded"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "timeRange": {
+                  "kind": "preset",
+                  "preset": "last_7_days",
+                  "timeZone": "UTC"
+                },
+                "conversion": {
+                  "kind": "event",
+                  "eventKey": "custom:signup"
+                },
+                "dimension": "channel",
+                "limit": 10
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "groups": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "currency": {
+                                "type": "string",
+                                "minLength": 3,
+                                "maxLength": 3
+                              },
+                              "exponent": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "conversions": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "attributed": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "paths": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "steps": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "earlier": {
+                                      "type": "boolean"
+                                    },
+                                    "conversions": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "grossMinor": {
+                                      "type": "string",
+                                      "pattern": "^-?(?:0|[1-9][0-9]*)$"
+                                    },
+                                    "refundsMinor": {
+                                      "type": "string",
+                                      "pattern": "^-?(?:0|[1-9][0-9]*)$"
+                                    },
+                                    "netMinor": {
+                                      "type": "string",
+                                      "pattern": "^-?(?:0|[1-9][0-9]*)$"
+                                    },
+                                    "averageDelayMs": {
+                                      "anyOf": [
+                                        {
+                                          "type": "number",
+                                          "minimum": 0
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "steps",
+                                    "earlier",
+                                    "conversions",
+                                    "averageDelayMs"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "other": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "paths": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "conversions": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "grossMinor": {
+                                        "type": "string",
+                                        "pattern": "^-?(?:0|[1-9][0-9]*)$"
+                                      },
+                                      "refundsMinor": {
+                                        "type": "string",
+                                        "pattern": "^-?(?:0|[1-9][0-9]*)$"
+                                      },
+                                      "netMinor": {
+                                        "type": "string",
+                                        "pattern": "^-?(?:0|[1-9][0-9]*)$"
+                                      },
+                                      "averageDelayMs": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "minimum": 0
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "paths",
+                                      "conversions",
+                                      "averageDelayMs"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "sessions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "from": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "to": {
+                                      "anyOf": [
+                                        {
+                                          "type": "integer",
+                                          "exclusiveMinimum": 0,
+                                          "maximum": 9007199254740991
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "conversions": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": [
+                                    "from",
+                                    "to",
+                                    "conversions"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "delays": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "fromMs": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "toMs": {
+                                      "anyOf": [
+                                        {
+                                          "type": "integer",
+                                          "exclusiveMinimum": 0,
+                                          "maximum": 9007199254740991
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "conversions": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": [
+                                    "fromMs",
+                                    "toMs",
+                                    "conversions"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "conversions",
+                              "attributed",
+                              "paths",
+                              "other",
+                              "sessions",
+                              "delays"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "groups"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/SiteAnalyticsMeta2"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "additionalProperties": false
+                },
+                "example": {
+                  "data": {
+                    "groups": [
+                      {
+                        "conversions": 210,
+                        "attributed": 210,
+                        "paths": [
+                          {
+                            "steps": [
+                              "organic_search"
+                            ],
+                            "earlier": false,
+                            "conversions": 121,
+                            "averageDelayMs": 540000
+                          },
+                          {
+                            "steps": [
+                              "organic_search",
+                              "direct"
+                            ],
+                            "earlier": false,
+                            "conversions": 64,
+                            "averageDelayMs": 172800000
+                          }
+                        ],
+                        "other": {
+                          "paths": 9,
+                          "conversions": 25,
+                          "averageDelayMs": 432000000
+                        },
+                        "sessions": [
+                          {
+                            "from": 1,
+                            "to": 2,
+                            "conversions": 130
+                          },
+                          {
+                            "from": 2,
+                            "to": 3,
+                            "conversions": 66
+                          },
+                          {
+                            "from": 3,
+                            "to": 4,
+                            "conversions": 9
+                          },
+                          {
+                            "from": 4,
+                            "to": 5,
+                            "conversions": 3
+                          },
+                          {
+                            "from": 5,
+                            "to": 10,
+                            "conversions": 2
+                          },
+                          {
+                            "from": 10,
+                            "to": null,
+                            "conversions": 0
+                          }
+                        ],
+                        "delays": [
+                          {
+                            "fromMs": 0,
+                            "toMs": 3600000,
+                            "conversions": 126
+                          },
+                          {
+                            "fromMs": 3600000,
+                            "toMs": 86400000,
+                            "conversions": 21
+                          },
+                          {
+                            "fromMs": 86400000,
+                            "toMs": 259200000,
+                            "conversions": 38
+                          },
+                          {
+                            "fromMs": 259200000,
+                            "toMs": 604800000,
+                            "conversions": 16
+                          },
+                          {
+                            "fromMs": 604800000,
+                            "toMs": 2592000000,
+                            "conversions": 9
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE",
+                    "generatedAt": "2026-11-22T08:30:12Z",
+                    "timeRange": {
+                      "from": "2026-11-15T00:00:00Z",
+                      "to": "2026-11-22T00:00:00Z",
+                      "timeZone": "UTC"
+                    },
+                    "source": "raw",
+                    "accuracy": "exact",
+                    "filterScope": {
+                      "requested": "auto",
+                      "resolved": "event"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "API v1 error: validation_failed.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "validation_failed",
+                    "message": "Request validation failed.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API v1 error: missing_scope.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "missing_scope",
+                    "message": "The API key lacks the required scope.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API v1 error: resource_not_found.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "resource_not_found",
+                    "message": "Resource not found.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "API v1 error: method_not_allowed.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "method_not_allowed",
+                    "message": "The HTTP method is not allowed for this route.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "API v1 error: not_acceptable.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_acceptable",
+                    "message": "The requested response media type is not acceptable.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "API v1 error: unsupported_media_type.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "unsupported_media_type",
+                    "message": "The request media type is unsupported.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "API v1 error: unsupported_query.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "unsupported_query",
+                    "message": "The query is not supported.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "API v1 error: internal_error.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal_error",
+                    "message": "An internal error occurred.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "API v1 error: data_unavailable.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "data_unavailable",
+                    "message": "Analytics data is temporarily unavailable.",
+                    "retryable": true
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "API v1 error: deadline_exceeded.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "deadline_exceeded",
+                    "message": "The analytics query exceeded its deadline.",
+                    "retryable": true
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-api-v1-lifecycle": "exposed",
+        "x-api-v1-scopes": [
+          "analytics:read"
+        ],
+        "x-required-scopes": [
+          "analytics:read"
+        ],
+        "x-api-v1-batch-eligible": true,
+        "x-api-v1-conditional-scopes": [
+          {
+            "when": "filter.type=saved",
+            "scopes": [
+              "analytics:read",
+              "analysis:read"
+            ]
+          },
+          {
+            "when": "conversion.kind=goal",
+            "scopes": [
+              "analytics:read",
+              "analysis:read"
+            ]
+          }
+        ]
+      }
+    },
     "/api/v1/sites/{siteId}/analytics/events/search": {
       "post": {
         "operationId": "site.analytics.eventsSearch",
@@ -70651,36 +73577,7 @@
             "additionalProperties": false
           },
           "currencyConversion": {
-            "type": "object",
-            "properties": {
-              "convertedTo": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "minLength": 3,
-                    "maxLength": 3
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "originalCurrencies": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 3,
-                  "maxLength": 3
-                }
-              },
-              "provisionalRates": {
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "convertedTo"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/SiteAnalyticsCurrencyConversion"
           }
         },
         "required": [
@@ -70690,6 +73587,76 @@
           "source",
           "accuracy",
           "currencyConversion"
+        ],
+        "additionalProperties": false
+      },
+      "SiteAnalyticsMeta2": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "generatedAt": {
+            "$ref": "#/components/schemas/IsoDateTime4"
+          },
+          "timeRange": {
+            "$ref": "#/components/schemas/AnalyticsValue4"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "raw",
+              "rollup",
+              "realtime",
+              "mixed",
+              "mock"
+            ]
+          },
+          "accuracy": {
+            "type": "string",
+            "enum": [
+              "exact",
+              "approximate"
+            ]
+          },
+          "filterScope": {
+            "type": "object",
+            "properties": {
+              "requested": {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "event",
+                  "session",
+                  "visitor"
+                ]
+              },
+              "resolved": {
+                "type": "string",
+                "enum": [
+                  "event",
+                  "session",
+                  "visitor"
+                ]
+              }
+            },
+            "required": [
+              "requested",
+              "resolved"
+            ],
+            "additionalProperties": false
+          },
+          "currencyConversion": {
+            "$ref": "#/components/schemas/SiteAnalyticsCurrencyConversion"
+          }
+        },
+        "required": [
+          "requestId",
+          "generatedAt",
+          "timeRange",
+          "source",
+          "accuracy"
         ],
         "additionalProperties": false
       },
@@ -73004,6 +75971,31 @@
         ],
         "additionalProperties": false
       },
+      "SiteAnalyticsAttributionReportValue": {
+        "type": "object",
+        "properties": {
+          "conversions": {
+            "type": "number",
+            "minimum": 0
+          },
+          "grossMinor": {
+            "type": "string",
+            "pattern": "^-?(?:0|[1-9][0-9]*)$"
+          },
+          "refundsMinor": {
+            "type": "string",
+            "pattern": "^-?(?:0|[1-9][0-9]*)$"
+          },
+          "netMinor": {
+            "type": "string",
+            "pattern": "^-?(?:0|[1-9][0-9]*)$"
+          }
+        },
+        "required": [
+          "conversions"
+        ],
+        "additionalProperties": false
+      },
       "FunnelsValue": {
         "type": "object",
         "properties": {
@@ -73098,6 +76090,38 @@
           "createdAt",
           "updatedAt",
           "links"
+        ],
+        "additionalProperties": false
+      },
+      "SiteAnalyticsCurrencyConversion": {
+        "type": "object",
+        "properties": {
+          "convertedTo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 3
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "originalCurrencies": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 3
+            }
+          },
+          "provisionalRates": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "convertedTo"
         ],
         "additionalProperties": false
       },
@@ -76946,6 +79970,24 @@
         ],
         "additionalProperties": false
       },
+      "SiteAnalyticsAttributionReportCredits": {
+        "type": "object",
+        "properties": {
+          "last_non_direct": {
+            "$ref": "#/components/schemas/SiteAnalyticsAttributionReportValue"
+          },
+          "last": {
+            "$ref": "#/components/schemas/SiteAnalyticsAttributionReportValue"
+          },
+          "first": {
+            "$ref": "#/components/schemas/SiteAnalyticsAttributionReportValue"
+          },
+          "linear": {
+            "$ref": "#/components/schemas/SiteAnalyticsAttributionReportValue"
+          }
+        },
+        "additionalProperties": false
+      },
       "AnalyticsTimeRange": {
         "type": "object",
         "properties": {
@@ -77493,6 +80535,25 @@
           }
         ]
       },
+      "SiteAnalyticsDimension": {
+        "default": "channel",
+        "type": "string",
+        "enum": [
+          "channel",
+          "referrer_site",
+          "referrer",
+          "platform",
+          "landing",
+          "source",
+          "medium",
+          "campaign",
+          "term",
+          "content",
+          "country",
+          "device"
+        ],
+        "description": "channel (default), referrer_site (the domains of a known site in one), referrer (host), platform (ad platform), landing (path), source, medium, campaign, term, content (UTM values), country or device."
+      },
       "SharedDimensions": {
         "default": [],
         "maxItems": 3,
@@ -77744,6 +80805,105 @@
           }
         ],
         "description": "Reporting window. Use `{ \"kind\": \"preset\", \"preset\": \"last_7_days\" }` or an absolute range `{ \"kind\": \"absolute\", \"from\": \"…\", \"to\": \"…\" }` with RFC 3339 timestamps. `timeZone` (IANA name) sets calendar boundaries for presets and buckets."
+      },
+      "SiteAnalyticsConversion": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "purchase"
+              },
+              "includeRenewals": {
+                "default": false,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "includeRenewals"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "event"
+              },
+              "eventKey": {
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "kind",
+              "eventKey"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "page"
+              },
+              "path": {
+                "type": "string",
+                "maxLength": 2048,
+                "format": "starts_with",
+                "pattern": "^\\/.*"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "goal"
+              },
+              "goalId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            },
+            "required": [
+              "kind",
+              "goalId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "filter"
+              },
+              "expression": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              }
+            },
+            "required": [
+              "kind",
+              "expression"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "description": "What to count: {kind:\"purchase\",includeRenewals?}, {kind:\"event\",eventKey}, such as custom:signup, {kind:\"page\",path}, {kind:\"goal\",goalId}, which also requires analysis:read, or {kind:\"filter\",expression} for single visits or events."
       },
       "IsoDateTime": {
         "description": "When the event happened. At most 30 days in the past or 5 minutes in the future. Defaults to the receive time; send it when you may retry later.",

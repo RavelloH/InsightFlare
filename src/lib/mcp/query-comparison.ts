@@ -1,8 +1,7 @@
+import type { projectAttributionReport } from "@/lib/attribution/results";
 import { comparisonMetricDelta } from "@/lib/edge/analytics/contract/comparison-metrics";
 
-import type { projectAttributionReport } from "./attribution";
-
-type AttributionData = ReturnType<typeof projectAttributionReport>;
+type AttributionData = ReturnType<typeof projectAttributionReport>["data"];
 type AttributionGroup = AttributionData["groups"][number];
 type GoalCounts = {
   readonly total: number;
