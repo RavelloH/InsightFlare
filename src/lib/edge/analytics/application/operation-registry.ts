@@ -1,3 +1,5 @@
+import type { AttributionPathReport } from "@/lib/attribution/paths";
+import type { AttributionReport } from "@/lib/attribution/report";
 import type {
   AnalyticsResult,
   BreakdownResult,
@@ -361,6 +363,24 @@ export const analyticsOperationRegistry = [
     operationRevision: "1",
     schema: { metrics: ANALYTICS_METRICS, dimensions: ANALYTICS_DIMENSIONS },
     result: (_result: AnalyticsResult<RevenueOrdersPage>) => undefined,
+  }),
+  operation({
+    id: "site.analytics.attributionReport",
+    subjectKinds: ["site"],
+    audiences: ["api-v1", "private-dashboard"],
+    cache: "aggregate",
+    operationRevision: "1",
+    schema: { metrics: ANALYTICS_METRICS, dimensions: ANALYTICS_DIMENSIONS },
+    result: (_result: AnalyticsResult<AttributionReport>) => undefined,
+  }),
+  operation({
+    id: "site.analytics.attributionPaths",
+    subjectKinds: ["site"],
+    audiences: ["api-v1", "private-dashboard"],
+    cache: "aggregate",
+    operationRevision: "1",
+    schema: { metrics: ANALYTICS_METRICS, dimensions: ANALYTICS_DIMENSIONS },
+    result: (_result: AnalyticsResult<AttributionPathReport>) => undefined,
   }),
   operation({
     id: "site.analytics.eventsTimeseries",

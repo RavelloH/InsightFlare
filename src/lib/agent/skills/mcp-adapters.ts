@@ -125,6 +125,14 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
       "attribution.report",
     ],
   },
+  attribution_analysis: {
+    tools: ["query"],
+    steps: [
+      "Query attribution.report for the conversion in question: a purchase, event, page, goal or an unsaved condition. Start with last_non_direct and channel; add models to see how the credit depends on them, and creditedTo to look into one source by another dimension.",
+      "Query attribution.paths with the same conversion, counting and lookbackDays for the order, number and delay of sessions. Report the model and lookback, and how many conversions could not be attributed. Credit does not prove a cause.",
+    ],
+    queries: ["attribution.report", "attribution.paths"],
+  },
   event_schema_exploration: {
     tools: ["query"],
     steps: [

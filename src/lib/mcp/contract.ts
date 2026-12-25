@@ -265,10 +265,7 @@ export const query = z.strictObject({
       "How to look at it, for a type with views; default is its first one.",
     ),
   params: z.record(z.string(), z.unknown()).optional(),
-  subject: z.union([
-    subject,
-    z.strictObject({ type: z.literal("team"), id: resourceId }),
-  ]),
+  subject: z.strictObject({ type: z.enum(["site", "team"]), id: resourceId }),
   mode: z.enum(["execute", "validate", "explain"]).default("execute"),
   timeRange: AnalyticsTimeRangeInputDtoSchema.default({
     kind: "preset",

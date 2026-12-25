@@ -136,7 +136,6 @@ describe("attribution over MCP", () => {
       models: ["last_non_direct", "last"],
     });
     expect(data.visitors).toBe(3);
-    expect(data.reporting).toBeNull();
     expect(data.groups).toEqual([
       {
         conversions: 2,
@@ -260,7 +259,22 @@ describe("attribution over MCP", () => {
     expect(paths.data.groups[0]!.paths).toEqual([
       expect.objectContaining({ grossMinor: "1250" }),
     ]);
+    // Its meta tells what happened to the currencies.
+    expect(await read("attribution.report", { conversion })).toMatchObject({
+      meta: { currencyConversion: { convertedTo: null } },
+    });
+    expect(
+      (await read("attribution.paths", { conversion, currency: "EUR" })).data
+        .groups,
+    ).toEqual([]);
     const page = { kind: "page", path: "/plans" };
+    for (const params of [
+      { conversion, currency: "USD", convertTo: "EUR" },
+      { conversion: page, convertTo: "EUR" },
+    ])
+      await expect(read("attribution.report", params)).rejects.toMatchObject({
+        issues: [expect.objectContaining({ path: ["params", "convertTo"] })],
+      });
     const views = await read("attribution.report", { conversion: page });
     expect(JSON.stringify(views)).not.toContain("Minor");
   });

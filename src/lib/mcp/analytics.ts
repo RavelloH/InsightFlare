@@ -17,6 +17,10 @@ import {
   SiteExploreQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/explore";
 import { createResourceApplicationService } from "@/lib/api-v1/resources/application-service";
+import {
+  projectAttributionPaths,
+  projectAttributionReport,
+} from "@/lib/attribution/results";
 import { principalCanvasExploreExecutor } from "@/lib/custom-dashboards/server/canvas-principal";
 import { createDatabaseRuntime } from "@/lib/db";
 import {
@@ -65,12 +69,7 @@ import {
   type RevenueResult,
 } from "@/lib/revenue/results";
 
-import {
-  attributionQuery,
-  goalTarget,
-  projectAttributionPaths,
-  projectAttributionReport,
-} from "./attribution";
+import { checkedAttributionQuery, goalTarget } from "./attribution";
 import { MCP_BATCH_POLICY, mcpBatchWeight } from "./batch-policy";
 import {
   allowedQueryTypes,
@@ -689,7 +688,7 @@ export function toolsFor(
     // Checked before a validation succeeds, not only before an execution.
     const attribution =
       type === "attribution.report" || type === "attribution.paths"
-        ? attributionQuery(parseQueryParams(type, params), principal)
+        ? checkedAttributionQuery(parseQueryParams(type, params), principal)
         : null;
     const goal =
       type === "goal.summary" || type === "goal.timeseries"
@@ -1046,36 +1045,33 @@ export function toolsFor(
           );
         }
         case "attribution-report": {
-          const result = await runtime.execute(
-            op,
-            {
-              ...baseQuery,
-              ...attribution!,
-              match: options["attribution.report"].parse(params).creditedTo,
-              // Visitors are only read together with a trend.
-              interval: "month",
-            },
-            execution,
+          const { convertTo, creditedTo, models } =
+            options["attribution.report"].parse(params);
+          return revenueResult(
+            await runtime.execute(
+              op,
+              {
+                ...baseQuery,
+                ...attribution!,
+                match: creditedTo,
+                visitors: true,
+              },
+              execution,
+            ),
+            convertTo,
+            (report) => projectAttributionReport(report, models),
           );
-          return result.ok
-            ? {
-                ...result,
-                data: projectAttributionReport(
-                  result.data,
-                  options["attribution.report"].parse(params).models,
-                ),
-              }
-            : result;
         }
         case "attribution-paths": {
-          const result = await runtime.execute(
-            op,
-            { ...baseQuery, ...attribution! },
-            execution,
+          return revenueResult(
+            await runtime.execute(
+              op,
+              { ...baseQuery, ...attribution! },
+              execution,
+            ),
+            options["attribution.paths"].parse(params).convertTo,
+            projectAttributionPaths,
           );
-          return result.ok
-            ? { ...result, data: projectAttributionPaths(result.data) }
-            : result;
         }
         case "realtime": {
           const live = await runtime.execute(

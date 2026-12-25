@@ -1194,6 +1194,141 @@ export const AnalyticsRevenueOrdersSearchResponseSchema =
     AnalyticsRevenueOrdersSearchDataSchema,
     ApiV1RevenueResponseMetaSchema,
   );
+const attributionAmountFields = {
+  grossMinor: MinorAmountStringSchema.optional(),
+  refundsMinor: MinorAmountStringSchema.optional(),
+  netMinor: MinorAmountStringSchema.optional(),
+};
+/** Purchases have one group for each currency, others one without amounts. */
+const attributionGroupFields = {
+  currency: z.string().length(3).optional(),
+  exponent: revenueCurrencyFields.exponent.optional(),
+  conversions: z.number().int().nonnegative(),
+  /** Conversions with at least one known session. */
+  attributed: z.number().int().nonnegative(),
+};
+const AttributionCreditSchema = z
+  .object({
+    /** The linear model divides conversions between sessions. */
+    conversions: z.number().nonnegative(),
+    ...attributionAmountFields,
+  })
+  .strict();
+/** By the models of the request. */
+const AttributionCreditsSchema = z
+  .object({
+    last_non_direct: AttributionCreditSchema.optional(),
+    last: AttributionCreditSchema.optional(),
+    first: AttributionCreditSchema.optional(),
+    linear: AttributionCreditSchema.optional(),
+  })
+  .strict();
+/** Conversions of anything but orders have no currency to tell about. */
+const ApiV1AttributionResponseMetaSchema =
+  ApiV1AnalyticsResponseMetaSchema.extend({
+    currencyConversion: RevenueCurrencyConversionSchema.optional(),
+  });
+export const AnalyticsAttributionReportDataSchema = z
+  .object({
+    visitors: z.number().int().nonnegative().nullable(),
+    groups: z.array(
+      z
+        .object({
+          ...attributionGroupFields,
+          ...attributionAmountFields,
+          convertedVisitors: z.number().int().nonnegative(),
+          conversionRate: z.number().nonnegative().nullable(),
+          averageSessions: z.number().nonnegative().nullable(),
+          /** From the first session to the conversion. */
+          averageDelayMs: z.number().nonnegative().nullable(),
+          items: z.array(
+            z
+              .object({ value: z.string(), credits: AttributionCreditsSchema })
+              .strict(),
+          ),
+          /** The values beyond the limit, added up. */
+          other: z
+            .object({
+              values: z.number().int().positive(),
+              credits: AttributionCreditsSchema,
+            })
+            .strict()
+            .nullable(),
+          /** Conversions without a known session. */
+          unattributed: z
+            .object({ credits: AttributionCreditsSchema })
+            .strict()
+            .nullable(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export const AnalyticsAttributionReportResponseSchema =
+  apiV1SuccessEnvelopeSchema(
+    AnalyticsAttributionReportDataSchema,
+    ApiV1AttributionResponseMetaSchema,
+  );
+const attributionPathFields = {
+  conversions: z.number().int().nonnegative(),
+  ...attributionAmountFields,
+  averageDelayMs: z.number().nonnegative().nullable(),
+};
+export const AnalyticsAttributionPathsDataSchema = z
+  .object({
+    groups: z.array(
+      z
+        .object({
+          ...attributionGroupFields,
+          paths: z.array(
+            z
+              .object({
+                /** Oldest first; empty without a known session. */
+                steps: z.array(z.string()),
+                /** There were more sessions before these. */
+                earlier: z.boolean(),
+                ...attributionPathFields,
+              })
+              .strict(),
+          ),
+          /** The paths beyond the limit, added up. */
+          other: z
+            .object({
+              paths: z.number().int().positive(),
+              ...attributionPathFields,
+            })
+            .strict()
+            .nullable(),
+          /** Conversions by their number of sessions; `to` is exclusive. */
+          sessions: z.array(
+            z
+              .object({
+                from: z.number().int().nonnegative(),
+                to: z.number().int().positive().nullable(),
+                conversions: z.number().int().nonnegative(),
+              })
+              .strict(),
+          ),
+          /** Conversions by the time from their first session. */
+          delays: z.array(
+            z
+              .object({
+                fromMs: z.number().int().nonnegative(),
+                toMs: z.number().int().positive().nullable(),
+                conversions: z.number().int().nonnegative(),
+              })
+              .strict(),
+          ),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export const AnalyticsAttributionPathsResponseSchema =
+  apiV1SuccessEnvelopeSchema(
+    AnalyticsAttributionPathsDataSchema,
+    ApiV1AttributionResponseMetaSchema,
+  );
 export const AnalyticsEventsSummaryDataSchema = z
   .object({
     summary: z

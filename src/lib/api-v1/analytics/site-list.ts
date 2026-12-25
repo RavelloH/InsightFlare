@@ -414,6 +414,14 @@ interface ResponseMetaOptions {
 }
 /** For an operation whose query or result is not what the API uses. */
 interface ListAdapter<Input> {
+  /** What the schema alone cannot tell, or null if the input can be used. */
+  readonly check?: (
+    input: Input,
+    scopes: readonly string[],
+  ) => {
+    readonly code: "missing_scope" | "validation_failed";
+    readonly issues?: readonly ApiV1ErrorIssue[];
+  } | null;
   readonly query?: (input: Input) => Readonly<Record<string, unknown>>;
   readonly result?: (
     value: unknown,
@@ -493,6 +501,9 @@ export async function handlePlannedSiteList<
   ) {
     return errorResponse("missing_scope");
   }
+
+  const refused = adapter.check?.(input, principal.scopes);
+  if (refused) return errorResponse(refused.code, refused.issues);
 
   let filters: FilterDocument | null;
   try {
