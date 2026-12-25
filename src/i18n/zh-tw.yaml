@@ -1,4 +1,5 @@
 appName: InsightFlare
+appDescription: InsightFlare 分析儀表板
 uiPrimitives:
   sidebarTitle: 側邊欄
   sidebarMobileDescription: 顯示行動裝置側邊欄。

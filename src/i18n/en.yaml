@@ -1,4 +1,5 @@
 appName: InsightFlare
+appDescription: InsightFlare analytics dashboard
 uiPrimitives:
   sidebarTitle: Sidebar
   sidebarMobileDescription: Displays the mobile sidebar.
