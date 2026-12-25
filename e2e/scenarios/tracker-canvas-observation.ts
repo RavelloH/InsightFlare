@@ -103,6 +103,7 @@ export function registerTrackerCanvasObservation(x: E2eContext) {
           config: {
             trackingStrength: "strong",
             domainWhitelist: [hostname],
+            trackQueryParams: false,
             botProtectionEnabled: false,
             plugins: pluginPatch({
               outbound: false,
@@ -145,21 +146,18 @@ export function registerTrackerCanvasObservation(x: E2eContext) {
         const submitted: Array<{
           name: string;
           context?: unknown;
-          referer: string | null;
           status: number;
         }> = [];
-        tab.on("response", async (r) => {
+        tab.on("response", (r) => {
           const request = r.request();
           if (r.url() !== origin + "/submit" || request.method() !== "POST")
             return;
           const body = request.postDataJSON() as {
             records: Array<{ name: string; context?: unknown }>;
           };
-          const referer = await request.headerValue("referer");
           submitted.push(
             ...body.records.map((record) => ({
               ...record,
-              referer,
               status: r.status(),
             })),
           );
@@ -178,8 +176,7 @@ export function registerTrackerCanvasObservation(x: E2eContext) {
           .toEqual(["#404", control, control]);
         expect(submitted.every((row) => row.status === 204)).toBe(true);
         expect(submitted.find((row) => row.name === "#404")).toMatchObject({
-          referer: null,
-          context: { hostname, pathname: "/__insightflare_path_withheld__" },
+          context: { hostname, pathname: fixturePath },
         });
         expect(
           JSON.stringify(submitted.find((row) => row.name === "#404")),

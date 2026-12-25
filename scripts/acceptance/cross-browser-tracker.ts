@@ -45,19 +45,9 @@ const config: RuntimeConfig = {
   hash: true,
   window: 30000,
   respectPrivacySignals: false,
-  internalLinks: { paths: ["/docs"], hosts: [], keys: [] },
-  formField: {
-    rules: [
-      { formKey: "profile", key: "topic", type: "text", valid: true },
-      { formKey: "profile", key: "password", type: "text" },
-    ],
-  },
-  htmlMedia: {
-    mediaKeys: ["sample_audio"],
-    mediaTypes: ["audio"],
-    milestones: [25, 50, 75, 100],
-    reportPause: false,
-  },
+  internalLinks: { hosts: [], excludePaths: [], recordText: true },
+  formField: { excludeFields: [] },
+  htmlMedia: { types: ["audio"] },
   cmp: { provider: "explicit", category: "analytics", timeoutMs: 3000 },
   deferred: { max: 10, ttl: 10000 },
   queue: { batch: 10, wait: 10000, retries: 1, max: 30 },
@@ -92,13 +82,13 @@ const pageHtml = `<!doctype html><meta charset="utf-8"><title>fixture_private_ti
 <script src="/script.js?siteId=fixture"></script>
 <a id="doc" href="/docs?fixture_private_target=1">Open docs</a>
 <div data-insightflare-private><a id="private-link" href="/docs">Private link</a></div>
-<form data-insightflare-form="profile">
-<input id="topic" data-insightflare-field="topic" data-insightflare-valid="true">
-<input id="password" type="password" data-insightflare-field="password">
+<form id="profile">
+<input id="topic">
+<input id="password" type="password">
 <button id="save">Save</button>
 </form>
 <button id="play">Play native audio</button>
-<audio id="player" data-insightflare-media-key="sample_audio" title="fixture_private_media" preload="none" src="/fixture_private_audio.wav?fixture_private_query=1"></audio>
+<audio id="player" data-insightflare-name="sample_audio" data-insightflare-private preload="none" src="/fixture_private_audio.wav?fixture_private_query=1"></audio>
 <script>
 document.querySelector("form").onsubmit=e=>e.preventDefault();
 for(const a of document.querySelectorAll("a"))a.onclick=e=>e.preventDefault();
@@ -117,13 +107,13 @@ async function attachFixture() {
         const chunks = [];
         for await (const chunk of req) chunks.push(Buffer.from(chunk));
         const text = Buffer.concat(chunks).toString("utf8");
-        assert.doesNotMatch(text, /fixture_private|\/fixture-page|[?]fixture/);
+        assert.doesNotMatch(text, /fixture_private/);
         const parsed = JSON.parse(text) as { records: CollectEventV1[] };
         for (const entry of parsed.records) {
           assert.equal(entry.kind, "event");
           assert.deepEqual(entry.context, {
             hostname: "127.0.0.1",
-            pathname: "/__insightflare_path_withheld__",
+            pathname: "/fixture-page",
           });
           assert.deepEqual(entry.identity, { kind: "standalone" });
           events.push(entry);

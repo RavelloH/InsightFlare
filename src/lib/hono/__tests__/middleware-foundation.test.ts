@@ -26,6 +26,7 @@ import {
 import { requestIdMiddleware } from "@/lib/hono/middleware/request-id";
 import { requireSessionMiddleware } from "@/lib/hono/middleware/session";
 import {
+  resolveApiAnalyticsSiteMiddleware,
   resolveApiSiteMiddleware,
   resolvePrivateSiteMiddleware,
   resolvePublicSiteMiddleware,
@@ -617,6 +618,126 @@ describe("Hono middleware foundation", () => {
 
     expect(missingIdResponse.status).toBe(404);
     expect(deniedResponse.status).toBe(404);
+  });
+
+  it("enforces team ownership, decoding, and passthrough in resolveApiAnalyticsSiteMiddleware", async () => {
+    const database = createMigratedDatabase();
+    try {
+      database.exec(`
+        INSERT INTO users (id, email, name, username) VALUES
+          ('owner-1', 'owner1@example.test', 'Owner 1', 'owner1'),
+          ('owner-2', 'owner2@example.test', 'Owner 2', 'owner2');
+        INSERT INTO teams (id, name, slug, owner_user_id) VALUES
+          ('team-1', 'Team 1', 'team-1', 'owner-1'),
+          ('team-2', 'Team 2', 'team-2', 'owner-2');
+        INSERT INTO sites (id, team_id, name, domain) VALUES
+          ('site-1', 'team-1', 'Team 1 Site', 'team1.test'),
+          ('site encoded', 'team-1', 'Encoded Site', 'encoded.test'),
+          ('site-2', 'team-2', 'Team 2 Site', 'team2.test');
+      `);
+      const sqliteEnv = {
+        DB: createSqliteD1Database(database),
+      } as unknown as Env;
+
+      const createAnalyticsApp = (apiPrincipal: ApiKeyPrincipal) => {
+        const app = new Hono<AppEnv>();
+        app.use("*", async (c, next) => {
+          c.set("apiPrincipal", apiPrincipal);
+          await next();
+        });
+        app.use("/*", resolveApiAnalyticsSiteMiddleware());
+        app.post("/sites/:siteId/analytics/overview", (c) =>
+          c.json({ site: c.get("apiSite") }),
+        );
+        app.get("/sites/:siteId/saved-filters", (c) =>
+          c.json({ passthrough: true, site: c.get("apiSite") ?? null }),
+        );
+        app.post("/team/analytics/overview", (c) =>
+          c.json({ passthrough: true, site: c.get("apiSite") ?? null }),
+        );
+        return app;
+      };
+
+      const fullKeyApp = createAnalyticsApp({ ...principal, siteIds: [] });
+      const restrictedKeyApp = createAnalyticsApp({
+        ...principal,
+        siteIds: ["site-1"],
+      });
+
+      const ownResponse = await fullKeyApp.fetch(
+        request("/sites/site-1/analytics/overview", { method: "POST" }),
+        sqliteEnv,
+        ctx,
+      );
+      expect(ownResponse.status).toBe(200);
+      await expect(ownResponse.json()).resolves.toMatchObject({
+        site: { id: "site-1", teamId: "team-1", name: "Team 1 Site" },
+      });
+
+      const crossTeamResponse = await fullKeyApp.fetch(
+        request("/sites/site-2/analytics/overview", { method: "POST" }),
+        sqliteEnv,
+        ctx,
+      );
+      expect(crossTeamResponse.status).toBe(404);
+      await expect(crossTeamResponse.json()).resolves.toMatchObject({
+        error: { code: "site_not_found" },
+      });
+
+      const restrictedDeniedResponse = await restrictedKeyApp.fetch(
+        request("/sites/site%20encoded/analytics/overview", { method: "POST" }),
+        sqliteEnv,
+        ctx,
+      );
+      expect(restrictedDeniedResponse.status).toBe(404);
+      await expect(restrictedDeniedResponse.json()).resolves.toMatchObject({
+        error: { code: "site_not_found" },
+      });
+
+      const encodedResponse = await fullKeyApp.fetch(
+        request("/sites/site%20encoded/analytics/overview", { method: "POST" }),
+        sqliteEnv,
+        ctx,
+      );
+      expect(encodedResponse.status).toBe(200);
+      await expect(encodedResponse.json()).resolves.toMatchObject({
+        site: { id: "site encoded", teamId: "team-1", name: "Encoded Site" },
+      });
+
+      const malformedResponse = await fullKeyApp.fetch(
+        request("/sites/%E0%A4%A/analytics/overview", { method: "POST" }),
+        sqliteEnv,
+        ctx,
+      );
+      expect(malformedResponse.status).toBe(404);
+      await expect(malformedResponse.json()).resolves.toMatchObject({
+        error: { code: "site_not_found" },
+      });
+
+      const teamPathResponse = await fullKeyApp.fetch(
+        request("/team/analytics/overview", { method: "POST" }),
+        sqliteEnv,
+        ctx,
+      );
+      expect(teamPathResponse.status).toBe(200);
+      await expect(teamPathResponse.json()).resolves.toEqual({
+        passthrough: true,
+        site: null,
+      });
+
+      const nonAnalyticsSitePathResponse = await fullKeyApp.fetch(
+        request("/sites/site-2/saved-filters", { method: "GET" }),
+        sqliteEnv,
+        ctx,
+      );
+      expect(nonAnalyticsSitePathResponse.status).toBe(200);
+      await expect(nonAnalyticsSitePathResponse.json()).resolves.toEqual({
+        passthrough: true,
+        site: null,
+      });
+    } finally {
+      database.close();
+    }
   });
 
   it("wraps responses with dashboard cache middleware", async () => {

@@ -171,6 +171,20 @@ const READER_CODES = [
   "invalid_query_result",
 ] as const;
 
+/** Every word that a diagnostic can contain, to check that receivers accept it. */
+export const ERROR_DIAGNOSTIC_VOCABULARY = {
+  names: NAMES,
+  codes: CODES,
+  operations: OPERATIONS,
+  categories: CATEGORIES,
+  messages: MESSAGES,
+  files: FILES,
+  views: VIEWS,
+  statements: STATEMENTS,
+  reasons: REASONS,
+  readerCodes: READER_CODES,
+} as const;
+
 function allowed<T extends string>(
   values: readonly T[],
   value: unknown,

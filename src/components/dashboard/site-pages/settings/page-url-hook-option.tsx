@@ -3,7 +3,7 @@ import { Switch } from "@insightflare/ui/switch";
 
 import { parseBlockingRules } from "@/lib/blocking";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { allowsPathless404 } from "@/lib/tracker-settings";
+import { allowsPageUrlHook } from "@/lib/tracker-settings";
 
 import { AnimatedMessage } from "./animated-message";
 
@@ -14,7 +14,7 @@ export function readPageUrlHookSettings(raw: unknown) {
     pageUrlHookEnabled:
       (raw as { pageUrlHookEnabled?: unknown } | null)?.pageUrlHookEnabled ===
       true,
-    pageUrlHookAllowed: allowsPathless404(rules),
+    pageUrlHookAllowed: allowsPageUrlHook(rules),
   };
 }
 

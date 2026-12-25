@@ -1,17 +1,25 @@
-import type { AnchorConfig, UiConfig } from "./anchor-ui";
-import type { CommerceConfig } from "./commerce-bridge";
-import type { CustomDomConfig } from "./custom-dom";
-import type { DataLayerConfig } from "./data-layer";
+import type { FileSelectionConfig, FormFieldConfig } from "./form-plugins";
+import type {
+  CommerceConfig,
+  CustomDomConfig,
+  DataLayerConfig,
+} from "./layer-plugins";
+import type {
+  AnchorConfig,
+  ChannelConfig,
+  FileDownloadConfig,
+  InternalLinksConfig,
+  OutboundConfig,
+} from "./link-plugins";
+import type { HtmlMediaConfig } from "./media";
 import type {
   ElementClickConfig,
   ElementImpressionConfig,
-} from "./element-observations";
-import type { EngagementConfig } from "./engagement";
-import type { FileDownloadConfig } from "./file-download";
-import type { FileSelectionConfig } from "./file-selection";
-import type { FormCopyConfig } from "./form-copy-settings";
-import type { HtmlMediaConfig } from "./media";
-import type { NetworkConfig, PrintConfig } from "./print-network";
+  EngagementConfig,
+  NetworkConfig,
+  NotFoundConfig,
+  TextConfig,
+} from "./page-plugins";
 import type { SiteSearchConfig } from "./site-search";
 import type { UrlParameterPolicy } from "./url-parameter-projection";
 
@@ -41,9 +49,8 @@ export interface CmpConfig {
 
 export interface RuntimeConfig {
   cmp?: CmpConfig;
-  formInteraction?: FormCopyConfig;
-  clipboard?: FormCopyConfig;
-  formField?: FormCopyConfig;
+  clipboard?: TextConfig;
+  formField?: FormFieldConfig;
   site: string;
   query: boolean;
   hash: boolean;
@@ -59,14 +66,13 @@ export interface RuntimeConfig {
   queue?: QueueConfig;
   deferred?: DeferredConfig;
   htmlMedia?: HtmlMediaConfig;
-  siteSearch?: SiteSearchConfig;
+  /** `storage` lets the tab remember its last search. Off wherever the visitor
+   * must not have an ID stored either. */
+  siteSearch?: SiteSearchConfig & { storage?: boolean };
   commerce?: CommerceConfig;
   customDom?: CustomDomConfig;
   dataLayer?: DataLayerConfig;
-  printTracking?: PrintConfig;
   networkConnectivity?: NetworkConfig;
-  youtube?: HtmlMediaConfig;
-  vimeo?: HtmlMediaConfig;
   engagement?: EngagementConfig;
   webMcp?: {
     toolKeys: readonly string[];
@@ -74,18 +80,18 @@ export interface RuntimeConfig {
     maxPerMinute: number;
     recordErrors: boolean;
   };
-  notFound?: readonly string[];
-  internalLinks?: { paths: string[]; hosts: string[]; keys: string[] };
-  contactLinks?: { channels: string[]; keys: string[] };
-  shareTracking?: { channels: string[]; keys: string[] };
+  notFound?: NotFoundConfig;
+  outbound?: OutboundConfig;
+  /** `files` are the extensions that count as downloads although that plugin
+   * is off, so they never look like pages. */
+  internalLinks?: InternalLinksConfig & { files?: string[] };
+  contactLinks?: ChannelConfig;
+  shareTracking?: ChannelConfig;
   fileSelection?: FileSelectionConfig;
   fileDownloads?: FileDownloadConfig;
-  /** Canonical exact absolute targets, only with the strict outbound variant. */
-  outboundUrlHookTargets?: string[];
   anchorNavigation?: AnchorConfig;
-  uiInteraction?: UiConfig;
-  elementClick?: ElementClickConfig;
+  uiInteraction?: TextConfig;
+  /** `forms`: another plugin counts the buttons that send a form. */
+  elementClick?: ElementClickConfig & { forms?: boolean };
   elementImpression?: ElementImpressionConfig;
-  /** Reserved report bucket, never an observed URL. */
-  pathless404?: string;
 }

@@ -120,8 +120,7 @@ S.drain_ = (unload) => {
     chunk = [];
     size = base;
   };
-  const pending = drop();
-  for (const record of S.observation_?.filter_(pending) ?? pending) {
+  for (const record of drop()) {
     const length = bytes(JSON.stringify(record)) + 1;
     if (base + length > 49152) continue;
     if (chunk[batch - 1] || size + length > 49152) flush();

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ConflictingBridgeMappingsError,
   deleteSiteScriptSettings,
   InertQueryRulesError,
   normalizeSiteSettingsKey,
@@ -170,7 +169,6 @@ describe("edge site settings store", () => {
       rules: [{ from: "cta", to: "already_bridge", fields: [] }],
     };
     const customDom = {
-      maxPerMinute: 10,
       rules: [
         {
           source: "if:analytics:bookmark",
@@ -223,66 +221,6 @@ describe("edge site settings store", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
-  });
-
-  it("validates bridge ownership after keeping a setting omitted by an older editor", async () => {
-    const commerce = {
-      maxPerMinute: 10,
-      quoteCurrency: false,
-      itemKeys: ["docs"],
-      categories: [],
-      targets: { view_item: "public_item_view" },
-    };
-    const previous = {
-      siteDomain: "example.test",
-      trackerFeatures: { commerce },
-    };
-    const cache = cacheWithResponse();
-    vi.stubGlobal("caches", { open: vi.fn().mockResolvedValue(cache) });
-    const kv = {
-      get: vi.fn().mockResolvedValue(JSON.stringify(previous)),
-      put: vi.fn().mockResolvedValue(undefined),
-    };
-    const env = envWithKv(kv);
-    const layer = (source: string, target: string) => ({
-      dataLayer: { maxPerMinute: 10, rules: [{ source, target, fields: [] }] },
-    });
-    for (const invalidAfterMerge of [
-      layer("signup", "public_item_view"),
-      layer("view_item", "signup_intent"),
-    ]) {
-      await expect(
-        upsertSiteTrackingConfig(env, "site", {
-          settings: { plugins: pluginPatch(invalidAfterMerge) },
-        }),
-      ).rejects.toBeInstanceOf(ConflictingBridgeMappingsError);
-    }
-    expect(kv.put).not.toHaveBeenCalled();
-    expect(cache.put).not.toHaveBeenCalled();
-    const compatible = layer("signup", "signup_intent");
-    const saved = await upsertSiteTrackingConfig(env, "site", {
-      settings: { plugins: pluginPatch(compatible) },
-    });
-    expect(saved.plugins).toMatchObject({
-      commerce: { enabled: true, config: commerce },
-      dataLayer: { enabled: true, config: compatible.dataLayer },
-    });
-    expect(kv.put).toHaveBeenCalledTimes(1);
-    const override = await upsertSiteTrackingConfig(env, "site", {
-      settings: {
-        plugins: pluginPatch({
-          ...layer("signup", "public_item_view"),
-          commerce: false,
-        }),
-      },
-    });
-    // Off, but its settings are still there.
-    expect(override.plugins.commerce).toEqual({
-      version: 1,
-      enabled: false,
-      config: commerce,
-    });
-    expect(kv.put).toHaveBeenCalledTimes(2);
   });
 
   it("normalizes site setting keys", () => {
@@ -539,15 +477,14 @@ describe("edge site settings store", () => {
           respectPrivacySignals: false,
           plugins: pluginPatch({
             vitals: false,
-            outbound: { urlHookTargets: ["https://docs.example/guide"] },
+            outbound: { recordText: false },
           }),
         },
       });
       expect(site.stored()).toMatchObject({
         ignoreDoNotTrack: true,
         performanceSampleRate: 0,
-        // v0.8 would report every outbound URL instead of the chosen ones.
-        autoTrackOutboundLinks: false,
+        autoTrackOutboundLinks: true,
       });
       // The copies are never read back.
       const { data } = await readSiteTrackingConfigVersioned(
@@ -592,10 +529,10 @@ describe("edge site settings store", () => {
       await expect(
         upsertSiteTrackingConfig(site.env, "site-1", {
           settings: {
-            plugins: { spa: { enabled: false }, youtube: { enabled: true } },
+            plugins: { spa: { enabled: false }, webMcp: { enabled: true } },
           },
         }),
-      ).rejects.toThrow("Plugin youtube");
+      ).rejects.toThrow("Plugin webMcp");
       expect(site.put).not.toHaveBeenCalled();
     });
 

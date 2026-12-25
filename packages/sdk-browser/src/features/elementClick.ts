@@ -1,69 +1,44 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { S, settle } from "../kernel";
-import {
-  elementAllowed,
-  emitElement,
-  excluded,
-  marker,
-} from "./elementMarkers";
+import { groupOf, nameOf, textOf, visited } from "./elements";
 import { listen } from "./listen";
-import "./observation";
+import { record } from "./record";
+
 declare const cfg: RuntimeConfig;
-let view = "";
-let count = 0;
+const MARK = "data-insightflare-click";
+const clicks = cfg.elementClick!;
+const CHOSEN = ["[" + MARK + "]", ...clicks.selectors].join();
+const SUBMIT = "button:not([type]),[type=submit],[type=image]";
+const BUTTON =
+  "button,input[type=button],input[type=submit],input[type=reset]," +
+  "input[type=image],[role=button]:not([href]),[role=button][href='#']";
+
 listen("click", "elementClick", (event) => {
-  settle();
+  const path = visited(event);
+  const element = path?.find((item) => item.matches(CHOSEN + "," + BUTTON));
   if (
-    !event.isTrusted ||
-    !elementAllowed("elementClick") ||
-    !cfg.elementClick ||
-    !(event.target instanceof Element)
+    !element ||
+    // The site already gives this click a name of its own.
+    path!.some((item) =>
+      item.matches(
+        "[data-insightflare-event]:not([data-insightflare-event-trigger=submit])",
+      ),
+    ) ||
+    (!element.matches(CHOSEN) &&
+      // Counted by the link and form plugins.
+      (path!.some((item) => item.matches("a[href]:not([href='#'])")) ||
+        (clicks.forms &&
+          element.matches(SUBMIT) &&
+          (element as HTMLButtonElement).form)))
   )
     return;
-  if (
-    event
-      .composedPath()
-      .some((node) => node instanceof Element && excluded(node))
-  )
-    return;
-  const key = (S.visit_?.id_ ?? "") + location.href;
-  if (key !== view) {
-    count = 0;
-    view = key;
-  }
-  if (count >= 20) return;
-  for (let el: Element | null = event.target; el; el = el.parentElement) {
-    const rule = marker(
-      el,
-      "data-insightflare-click",
-      cfg.elementClick.markers,
-    );
-    if (!rule) continue;
-    const elementType = el.matches("button,[role=button]")
+  record("elementClick", "#element_click", {
+    name: nameOf(element, MARK),
+    type: element.matches(BUTTON)
       ? "button"
-      : el.matches("a[href],[role=link]")
+      : element.matches("a[href]")
         ? "link"
-        : "other";
-    if (
-      emitElement(
-        "elementClick",
-        "#element_click",
-        {
-          elementKey: rule.key,
-          ...(rule.group ? { group: rule.group } : {}),
-          elementType,
-          method: (event as MouseEvent).detail === 0 ? "keyboard" : "pointer",
-        },
-        S.epoch_,
-      )
-    )
-      count++;
-    break;
-  }
-});
-S.modes_.push((mode) => {
-  if (mode !== "active") {
-    view = "";
-    count = 0;
-  }
+        : "other",
+    text: clicks.recordText ? textOf(element) : undefined,
+    group: groupOf(element),
+  });
 });

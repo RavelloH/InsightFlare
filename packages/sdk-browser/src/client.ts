@@ -1,31 +1,12 @@
 import type { CapturePluginId } from "@insightflare/sdk-config/plugins";
 import type { HookRecord } from "@insightflare/sdk-core/hook-record";
-import type { MediaErrorCode } from "@insightflare/sdk-core/media";
-
-/** Bind only an iframe already owned and instrumented by the application. Times are in seconds. */
-export type MediaObservation =
-  | {
-      kind: "playing" | "progress" | "pause" | "ended";
-      position?: number;
-      duration?: number;
-      rate?: number;
-    }
-  | { kind: "seeking" | "buffering" }
-  | { kind: "error"; code?: MediaErrorCode };
-export interface MediaObserver {
-  observe(event: MediaObservation): void;
-  destroy(): void;
-}
-export type ObservePlayer = (
-  iframe: HTMLIFrameElement,
-  key: string,
-) => MediaObserver | undefined;
-
 import type {
-  AnchorAction,
-  UiAction,
-  UiState,
-} from "@insightflare/sdk-core/anchor-ui";
+  CommerceData,
+  CommerceEvent,
+} from "@insightflare/sdk-core/commerce";
+import type { FormFailure } from "@insightflare/sdk-core/form-events";
+import type { ShareResult } from "@insightflare/sdk-core/link-events";
+import type { UiAction, UiType } from "@insightflare/sdk-core/page-events";
 export type {
   HookContext,
   HookEventRecord,
@@ -65,7 +46,7 @@ export interface InsightFlareOptions {
 
 export type FormAttemptResult = (
   outcome: "success" | "failure",
-  reason?: "validation" | "network" | "server" | "unknown",
+  reason?: FormFailure,
 ) => boolean;
 
 /** A true track/trackOnce result means local admission, not server acceptance. */
@@ -79,39 +60,31 @@ export interface InsightFlareClient {
   reset(): void;
   setGlobalProperties(properties: Record<string, unknown>): void;
   clearGlobalProperties(): void;
-  /** Reports a not-found view. A local-only key can distinguish views at the same URL. */
-  reportNotFound?(viewKey?: string): boolean;
-  /** Records intent for a configured stable file key, never a completed transfer. */
-  reportFileDownload?(fileKey: string): boolean;
-  /** Records intent from a trusted drop on a marked, opted-in target, never an upload. */
-  reportFileDrop?(target: Element, event: DragEvent): boolean;
-  /** Call only after an approved same-page navigation actually occurred. */
-  reportAnchorNavigation?(anchorKey: string, action: AnchorAction): boolean;
-  /** Snapshot the prior state at the user action; complete only on a real state change. */
+  /** Reports that the page the visitor wanted does not exist. Pass its path if
+   * the address has changed since, for example after a redirect. Counts once per
+   * page view. */
+  reportNotFound?(path?: string): boolean;
+  /** Reports a download that a script starts, by a name you choose. */
+  reportFileDownload?(name: string): boolean;
+  /** Reports files that the visitor dropped on this element. Call it in the
+   * drop event. It does not mean that they were uploaded. */
+  reportFileDrop?(element: Element, event: DragEvent): boolean;
+  /** For a component that does not show its state in attributes. Call it when
+   * the visitor uses the component, and the result once it has changed. */
   beginUiInteraction?(
-    componentKey: string,
-    previous: UiState,
-  ):
-    | ((action: UiAction, next: UiState, optionKey?: string) => boolean)
-    | undefined;
-  /** Explicit, optional observation at an application-owned tool handler boundary. */
-  reportCommerce?(
-    action: import("@insightflare/sdk-config/commerce-bridge").CommerceAction,
-    input: Readonly<Record<string, unknown>>,
-  ): boolean;
-  reportDataLayer?(
-    source: string,
-    input: Readonly<Record<string, unknown>>,
-  ): boolean;
+    name: string,
+    type?: UiType,
+  ): ((action: UiAction) => boolean) | undefined;
+  /** Reports a shop event that is not in the data layer. It never counts as
+   * revenue. */
+  reportCommerce?(event: CommerceEvent, data: CommerceData): boolean;
   reportPwaPrompt?(
     prompt: object,
     outcome: "shown" | "accepted" | "dismissed",
   ): boolean;
   reportPwaInstalled?(evidence: object): boolean;
-  reportPrintDialog?(
-    action: "dialog_opened" | "dialog_closed",
-    contentKey?: string,
-  ): boolean;
+  /** Reports what is about to be printed. Call it just before print(). */
+  reportPrintDialog?(name?: string): boolean;
   beginWebMcpCall?(
     toolKey: string,
   ):
@@ -121,10 +94,8 @@ export interface InsightFlareClient {
           "validation" | "permission" | "timeout" | "execution" | "unknown",
       ) => boolean)
     | undefined;
-  beginShare?(
-    channel: string,
-    contentKey?: string,
-  ): ((outcome: "completed" | "failed" | "cancelled") => boolean) | undefined;
+  /** Reports that the visitor wants to share the page, then how it ended. */
+  beginShare?(channel: string): ((result: ShareResult) => boolean) | undefined;
   setAnalyticsConsent?(
     category: string,
     state: "unknown" | "granted" | "denied",
@@ -133,24 +104,16 @@ export interface InsightFlareClient {
     state: "unknown" | "granted" | "denied";
     timedOut: boolean;
   };
-  beginFormAttempt?(
-    form: HTMLFormElement,
-    nativeEvent?: Event,
-  ): FormAttemptResult | undefined;
-  beginCopy?(
-    element: Element,
-  ): ((outcome: "intent" | "confirmed") => boolean) | undefined;
-  /** Confirm an app or marked-form search; executionKey stays local and must be non-personal. */
-  reportSiteSearch?(result: {
-    executionKey: string;
-    searchKey?: string;
-    resultCount?: number;
-    method?: "app" | "form";
-    /** Only matched to the configured approved vocabulary; never sent verbatim. */
-    keyword?: string;
-  }): boolean;
-  observeYouTubePlayer?: ObservePlayer;
-  observeVimeoPlayer?: ObservePlayer;
+  /** Reports the result of sending a form. A submission by the browser is
+   * already recorded; for any other, call it when the visitor sends the form. */
+  beginFormAttempt?(form: HTMLFormElement): FormAttemptResult | undefined;
+  /** Reports a copy that a script made, for example with a copy button. Pass the
+   * element that shows what was copied. */
+  reportCopy?(element: Element): boolean;
+  /** Adds the result count to a search, or reports a search that the page does
+   * not show. Call it as soon as the results arrive: a search is held for up to
+   * 3 seconds, and false means it was already recorded without the count. */
+  reportSiteSearch?(result: { query: string; resultCount?: number }): boolean;
   /** Sends queued records now; does nothing without the queue plugin. */
   flush(): void;
   /** Turns on console logs; does nothing without the debug plugin. */

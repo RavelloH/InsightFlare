@@ -97,9 +97,11 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Pulse protocol compatibility
+      - name: Pulse accepts the reports
         run: |
           git clone --depth 1 https://github.com/InsightFlare/Pulse.git "$RUNNER_TEMP/pulse-protocol-reference"
+          # The receiver only needs Hono and Zod, which are installed here.
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/pulse-protocol-reference/node_modules"
           PULSE_PROTOCOL_CHECK_ROOT="$RUNNER_TEMP/pulse-protocol-reference" pnpm exec vitest run src/lib/edge/performance-report/__tests__/pulse-protocol.test.ts
       - name: Site metadata Worker runtime
         run: node scripts/site-metadata-runtime-smoke.mjs
