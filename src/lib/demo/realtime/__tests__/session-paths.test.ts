@@ -89,6 +89,30 @@ describe("demo session paths", () => {
     );
   });
 
+  it("leaves out steps and only counts chosen sessions", () => {
+    const all = read();
+    const node = at(all, 2).find(({ source }) => source)!.source;
+    const without = read({ exclude: JSON.stringify([node]) });
+    expect(without.total).toBe(all.total);
+    expect(without.sessions).toBeGreaterThan(0);
+    expect(without.paths.some(({ steps }) => steps.includes(node))).toBe(false);
+    const through = JSON.stringify([[2, node]]);
+    const only = read({ through });
+    expect(only.total).toBe(all.total);
+    expect(only.sessions).toBe(
+      sum(at(all, 2).filter(({ source }) => source === node)),
+    );
+    expect(only.paths.every(({ steps }) => steps[1] === node)).toBe(true);
+    expect(
+      demoSessionsOnPath(SITE, {
+        from: FROM,
+        to: TO,
+        resolvedScope: "session",
+        through,
+      }).size,
+    ).toBe(only.sessions);
+  });
+
   it("lists the sessions behind a number", () => {
     const listed = (params: Record<string, string | number>) => {
       const { data } = generateDemoSessions(SITE, {
