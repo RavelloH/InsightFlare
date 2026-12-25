@@ -1,5 +1,4 @@
 import type { DatabaseRuntime, DatabaseStatement } from "@/lib/db";
-import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 
 import {
   addCountOnly,
@@ -60,6 +59,11 @@ interface StateRow {
   backoff_until: number | null;
 }
 
+export interface MalformedPayloadReport {
+  hour: number;
+  count: number;
+}
+
 export interface StepContext {
   db: DatabaseRuntime;
   sitePk: number;
@@ -67,6 +71,7 @@ export interface StepContext {
   /** Claim tokens owned by this run, by site. */
   tokens: Map<number, string>;
   newToken?: () => string;
+  onMalformedPayloads?: (report: MalformedPayloadReport) => void;
 }
 
 class StaleClaimError extends Error {
@@ -337,6 +342,7 @@ async function compute(
     chosen.length === 1 &&
     (chosen[0]!.node_count > AGGREGATION_LIMITS.sliceNodes ||
       chosen[0]!.payload_bytes > AGGREGATION_LIMITS.sliceBytes);
+  let malformedPayloads = 0;
   if (chosen.length) {
     // Force the bounded rowid lookup: otherwise ORDER BY can make SQLite
     // choose the site/time index and scan every fact of this site.
@@ -351,7 +357,6 @@ async function compute(
       bindings: [sitePk, ...chosen.map((row) => row.event_pk)],
       tag: "events.aggregation.slice_facts",
     });
-    let malformedPayloads = 0;
     for (const fact of facts.results ?? []) {
       if (fact.properties_json === null) {
         addCountOnly(checkpoint, fact.event_name_id);
@@ -368,13 +373,6 @@ async function compute(
       }
       addEvent(checkpoint, fact.event_name_id, properties);
     }
-    if (malformedPayloads > 0) {
-      currentInvocationLogger()?.warn("event_aggregation.malformed_payload", {
-        sitePk,
-        hour,
-        malformedPayloads,
-      });
-    }
   }
   const last = chosen[chosen.length - 1];
   const done =
@@ -390,6 +388,9 @@ async function compute(
           : after,
     }),
   ]);
+  if (malformedPayloads > 0) {
+    ctx.onMalformedPayloads?.({ hour, count: malformedPayloads });
+  }
   return "computed";
 }
 

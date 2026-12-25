@@ -11,7 +11,7 @@ import {
   meterDatabase,
   resolveStepRunner,
 } from "./loopback";
-import { HOUR_MS, recordAggregationFailure } from "./pipeline";
+import { HOUR_MS, recordAggregationFailure, type StepResult } from "./pipeline";
 
 /**
  * Scheduled Event aggregation: a bounded number of steps per run, served
@@ -37,11 +37,17 @@ export const AGGREGATION_RUN_LIMITS = {
 
 export interface AggregationRunSummary {
   sites: number;
+  /** Steps that made actual protected progress (excludes idle, stale, and failed). */
   steps: number;
+  /** Total steps attempted against the per-tick step budget (including idle, stale, and failed). */
+  attemptedSteps: number;
   published: number;
   skipped: number;
+  idle: number;
   stale: number;
   failed: number;
+  /** Malformed properties_json rows counted via addCountOnly during compute steps. */
+  malformedPayloads: number;
   /** 1 when steps ran through loopback RPC, 0 when in-process. */
   loopback: number;
   /** Runner calls (RPC invocations in loopback mode). */
@@ -117,6 +123,16 @@ export interface AggregationSiteFailure {
   error: string;
 }
 
+export interface AggregationMalformedPayloadSummary {
+  sitePk: number;
+  hour?: number;
+  malformedPayloads: number;
+}
+
+function isProgressStepResult(result: StepResult): boolean {
+  return result !== "idle" && result !== "stale";
+}
+
 function truncateErrorMessage(error: unknown): string {
   return String(error instanceof Error ? error.message : error).slice(0, 400);
 }
@@ -132,6 +148,9 @@ export async function runEventAggregation(input: {
   onSiteFailure?: (failure: AggregationSiteFailure) => void | Promise<void>;
   onFailureRecordError?: (
     failure: AggregationSiteFailure,
+  ) => void | Promise<void>;
+  onMalformedPayloads?: (
+    report: AggregationMalformedPayloadSummary,
   ) => void | Promise<void>;
 }): Promise<AggregationRunSummary> {
   const clock = input.clock ?? Date.now;
@@ -152,10 +171,13 @@ export async function runEventAggregation(input: {
   const summary: AggregationRunSummary = {
     sites: 0,
     steps: 0,
+    attemptedSteps: 0,
     published: 0,
     skipped: 0,
+    idle: 0,
     stale: 0,
     failed: 0,
+    malformedPayloads: 0,
     loopback: loopback ? 1 : 0,
     calls: 0,
     statements: 0,
@@ -175,6 +197,10 @@ export async function runEventAggregation(input: {
   let active = await candidateSites(coordinator.db, input.now);
   summary.sites = active.length;
   const tokens = new Map<number, string>();
+  const malformedReports = new Map<
+    string,
+    AggregationMalformedPayloadSummary
+  >();
   let budgetSteps = 0;
   const outOfBudget = () =>
     budgetSteps >= steps || clock() - startedAt >= timeBudget;
@@ -210,13 +236,54 @@ export async function runEventAggregation(input: {
           summary.maxCallMs,
           response.metrics.durationMs,
         );
-        summary.steps += response.results.length;
         budgetSteps += response.results.length;
         for (const result of response.results) {
+          if (isProgressStepResult(result)) summary.steps += 1;
           if (result === "published") summary.published += 1;
           if (result === "skipped") summary.skipped += 1;
+          if (result === "idle") summary.idle += 1;
           if (result === "stale") summary.stale += 1;
           last = result;
+        }
+        const reportedMalformedHours = (
+          response.malformedPayloadHours ?? []
+        ).filter((entry) => entry.count > 0);
+        const reportedMalformedFromHours = reportedMalformedHours.reduce(
+          (total, entry) => total + entry.count,
+          0,
+        );
+        const reportedMalformedTotal = Math.max(
+          response.malformedPayloads ?? 0,
+          reportedMalformedFromHours,
+        );
+        if (reportedMalformedTotal > 0) {
+          summary.malformedPayloads += reportedMalformedTotal;
+          if (reportedMalformedHours.length > 0) {
+            for (const entry of reportedMalformedHours) {
+              const key = `${sitePk}:${entry.hour}`;
+              const existing = malformedReports.get(key);
+              if (existing) {
+                existing.malformedPayloads += entry.count;
+              } else if (malformedReports.size < AGGREGATION_RUN_LIMITS.sites) {
+                malformedReports.set(key, {
+                  sitePk,
+                  hour: entry.hour,
+                  malformedPayloads: entry.count,
+                });
+              }
+            }
+          } else {
+            const key = `${sitePk}:`;
+            const existing = malformedReports.get(key);
+            if (existing) {
+              existing.malformedPayloads += reportedMalformedTotal;
+            } else if (malformedReports.size < AGGREGATION_RUN_LIMITS.sites) {
+              malformedReports.set(key, {
+                sitePk,
+                malformedPayloads: reportedMalformedTotal,
+              });
+            }
+          }
         }
         if (response.error !== undefined) {
           budgetSteps += 1;
@@ -257,7 +324,16 @@ export async function runEventAggregation(input: {
     }
     active = next;
   }
+  for (const report of malformedReports.values()) {
+    currentInvocationLogger()?.warn("event_aggregation.malformed_payload", {
+      sitePk: report.sitePk,
+      ...(report.hour === undefined ? {} : { hour: report.hour }),
+      malformedPayloads: report.malformedPayloads,
+    });
+    await input.onMalformedPayloads?.(report);
+  }
   const usage = coordinator.read();
+  summary.attemptedSteps = budgetSteps;
   summary.coordinatorStatements = usage.statements;
   summary.coordinatorRowsRead = usage.rowsRead;
   summary.coordinatorRowsWritten = usage.rowsWritten;
@@ -279,6 +355,7 @@ export async function runEventAggregationTask(
   const db = createDatabaseRuntime(context.env.DB);
   const siteFailures = new Map<number, string>();
   const failureRecordErrors = new Map<number, string>();
+  const malformedPayloadReports: AggregationMalformedPayloadSummary[] = [];
   const summary = await runEventAggregation({
     db,
     now: context.scheduledTime ?? context.startedAt,
@@ -299,6 +376,11 @@ export async function runEventAggregationTask(
         failureRecordErrors.set(sitePk, error);
       }
     },
+    onMalformedPayloads: (report) => {
+      if (malformedPayloadReports.length < AGGREGATION_RUN_LIMITS.sites) {
+        malformedPayloadReports.push(report);
+      }
+    },
   });
   for (const [sitePk, error] of siteFailures) {
     await context.logger.error?.(
@@ -312,6 +394,17 @@ export async function runEventAggregationTask(
       "event_aggregation_failure_record_failed",
       "Failed to record event hourly aggregation failure",
       { sitePk, error },
+    );
+  }
+  for (const report of malformedPayloadReports) {
+    await context.logger.warn?.(
+      "event_aggregation_malformed_payload",
+      "Event hourly aggregation encountered malformed properties_json",
+      {
+        sitePk: report.sitePk,
+        ...(report.hour === undefined ? {} : { hour: report.hour }),
+        malformedPayloads: report.malformedPayloads,
+      },
     );
   }
   currentInvocationLogger()?.info("event_aggregation.run", {

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { DatabaseSync } from "node:sqlite";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -27,6 +28,7 @@ import {
 } from "@/lib/edge/events/aggregation/task";
 import {
   createInvocationLogger,
+  currentInvocationLogger,
   runWithInvocationLogger,
 } from "@/lib/edge/observability/logger";
 
@@ -629,8 +631,140 @@ describe("Event aggregation loopback runner", () => {
     });
   });
 
-  it("counts corrupt properties_json via addCountOnly, logs one warning per step, and advances watermark", async () => {
-    const { db, runtime } = setup([1]);
+  it("returns failed status for idle + failure when another site is already caught up", async () => {
+    const { db, d1 } = setup([1, 2]);
+    // Both sites are eligible when candidateSites() runs.
+    db.prepare(
+      "INSERT INTO event_hourly_aggregation_state(site_pk, aggregated_until_hour) VALUES (1, 9), (2, 9)",
+    ).run();
+    const entry = new EventAggregationStep({} as never, { DB: d1 } as never);
+    const context = {
+      env: {
+        DB: d1,
+        EVENT_AGGREGATION_STEPS: {
+          runSteps: async (request: AggregationStepRequest) => {
+            if (request.sitePk === 1) {
+              // Concurrent worker catches site 1 up before this step runs -> real "idle".
+              db.prepare(
+                "UPDATE event_hourly_aggregation_state SET aggregated_until_hour = 17 WHERE site_pk = 1",
+              ).run();
+              return entry.runSteps(request);
+            }
+            throw new Error("site 2 failed");
+          },
+        },
+      },
+      scheduledTime: NOW,
+      startedAt: NOW,
+      logger: {
+        info: async () => {},
+        warn: async () => {},
+        error: async () => {},
+      },
+    } as unknown as Parameters<typeof runEventAggregationTask>[0];
+
+    const outcome = await runEventAggregationTask(context);
+
+    expect(outcome.status).toBe("failed");
+    expect(outcome.summary).toMatchObject({
+      steps: 0,
+      attemptedSteps: 2,
+      idle: 1,
+      failed: 1,
+    });
+  });
+
+  it("returns failed status for stale + failure when another site loses its lease", async () => {
+    const { db, d1 } = setup([1, 2]);
+    db.prepare(
+      "INSERT INTO event_hourly_aggregation_state(site_pk, aggregated_until_hour) VALUES (1, 9), (2, 9)",
+    ).run();
+    const context = {
+      env: {
+        DB: d1,
+        EVENT_AGGREGATION_STEPS: {
+          runSteps: async (request: AggregationStepRequest) => {
+            if (request.sitePk === 1) {
+              return {
+                results: ["stale" as const],
+                token: null,
+                metrics: {
+                  statements: 2,
+                  rowsRead: 1,
+                  rowsWritten: 0,
+                  unmeteredStatements: 0,
+                  durationMs: 1,
+                },
+              };
+            }
+            throw new Error("site 2 failed");
+          },
+        },
+      },
+      scheduledTime: NOW,
+      startedAt: NOW,
+      logger: {
+        info: async () => {},
+        warn: async () => {},
+        error: async () => {},
+      },
+    } as unknown as Parameters<typeof runEventAggregationTask>[0];
+
+    const outcome = await runEventAggregationTask(context);
+
+    expect(outcome.status).toBe("failed");
+    expect(outcome.summary).toMatchObject({
+      steps: 0,
+      attemptedSteps: 8,
+      stale: 7,
+      failed: 1,
+      budgetExhausted: 1,
+    });
+  });
+
+  it("returns partial status for skipped watermark advancement + failure", async () => {
+    const { db, d1 } = setup([1, 2]);
+    // Site 1 already processed hour 10 and has empty hours 11..17 to skip; site 2 fails.
+    db.prepare(
+      "INSERT INTO event_hourly_aggregation_state(site_pk, aggregated_until_hour) VALUES (1, 10), (2, 9)",
+    ).run();
+    const entry = new EventAggregationStep({} as never, { DB: d1 } as never);
+    const context = {
+      env: {
+        DB: d1,
+        EVENT_AGGREGATION_STEPS: {
+          runSteps: async (request: AggregationStepRequest) => {
+            if (request.sitePk === 2) {
+              throw new Error("site 2 failed");
+            }
+            return entry.runSteps(request);
+          },
+        },
+      },
+      scheduledTime: NOW,
+      startedAt: NOW,
+      logger: {
+        info: async () => {},
+        warn: async () => {},
+        error: async () => {},
+      },
+    } as unknown as Parameters<typeof runEventAggregationTask>[0];
+
+    const outcome = await runEventAggregationTask(context);
+
+    expect(outcome.status).toBe("partial");
+    expect(outcome.summary).toMatchObject({
+      steps: 1,
+      skipped: 1,
+      failed: 1,
+    });
+    expect(Number(outcome.summary?.attemptedSteps)).toBeGreaterThanOrEqual(2);
+    expect(state(db, 1)).toMatchObject({ aggregated_until_hour: 17 });
+    expect(state(db, 2)).toMatchObject({ last_error: "site 2 failed" });
+  });
+
+  it("counts corrupt properties_json via addCountOnly across isolated RPC, logs at coordinator, and advances watermark", async () => {
+    const { db, d1 } = setup([1]);
     const nameId = Number(
       (
         db
@@ -649,21 +783,69 @@ describe("Event aggregation loopback runner", () => {
     ).run(1, "corrupt-2", nameId, 10 * H + 2000, 10 * H + 2000, "[broken");
     db.exec("PRAGMA ignore_check_constraints = OFF");
 
+    // Capture an async context outside the coordinator's invocation logger so
+    // each EventAggregationStep RPC runs without currentInvocationLogger(), matching production.
+    const runIsolatedRpc = AsyncLocalStorage.snapshot();
+    const rpcResponses: Array<
+      Awaited<ReturnType<EventAggregationStep["runSteps"]>>
+    > = [];
+    const taskWarnings: Array<{
+      event: string;
+      message: string;
+      data: unknown;
+    }> = [];
+    const context = {
+      env: {
+        DB: d1,
+        EVENT_AGGREGATION_STEPS: {
+          runSteps: (request: AggregationStepRequest) =>
+            runIsolatedRpc(async () => {
+              expect(currentInvocationLogger()).toBeUndefined();
+              const response = await new EventAggregationStep(
+                {} as never,
+                { DB: d1 } as never,
+              ).runSteps(request);
+              rpcResponses.push(response);
+              return response;
+            }),
+        },
+      },
+      scheduledTime: NOW,
+      startedAt: NOW,
+      logger: {
+        info: async () => {},
+        warn: async (event: string, message: string, data: unknown) => {
+          taskWarnings.push({ event, message, data });
+        },
+        error: async () => {},
+      },
+    } as unknown as Parameters<typeof runEventAggregationTask>[0];
+
     const observability = createInvocationLogger({
       source: "worker",
       trigger: "scheduled",
     });
 
-    const summary = await runWithInvocationLogger(observability, () =>
-      runEventAggregation({
-        db: runtime,
-        now: NOW,
-        limits: { steps: 16 },
-      }),
+    const outcome = await runWithInvocationLogger(observability, () =>
+      runEventAggregationTask(context),
     );
 
-    expect(summary.failed).toBe(0);
-    expect(summary.published).toBe(1);
+    expect(outcome.status).toBe("success");
+    expect(outcome.summary).toMatchObject({
+      failed: 0,
+      published: 1,
+      malformedPayloads: 2,
+      loopback: 1,
+    });
+    expect(
+      rpcResponses.some(
+        (response) =>
+          response.malformedPayloads === 2 &&
+          response.malformedPayloadHours?.length === 1 &&
+          response.malformedPayloadHours[0]?.hour === 10 &&
+          response.malformedPayloadHours[0]?.count === 2,
+      ),
+    ).toBe(true);
     expect(state(db, 1)).toMatchObject({
       aggregated_until_hour: 17,
       last_error: null,
@@ -698,6 +880,18 @@ describe("Event aggregation loopback runner", () => {
       hour: 10,
       malformedPayloads: 2,
     });
+    expect(taskWarnings).toEqual([
+      {
+        event: "event_aggregation_malformed_payload",
+        message:
+          "Event hourly aggregation encountered malformed properties_json",
+        data: {
+          sitePk: 1,
+          hour: 10,
+          malformedPayloads: 2,
+        },
+      },
+    ]);
   });
 
   it("logs event_aggregation.run within the 12-key cap without truncating trailing metrics", async () => {
