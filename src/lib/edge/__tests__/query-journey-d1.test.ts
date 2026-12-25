@@ -1305,7 +1305,7 @@ describe("edge journey detail D1 queries", () => {
             const rows = [];
             let cursor: SessionListCursor | null = null;
             do {
-              const page: SessionListPage = await read({ limit: 15, cursor });
+              const page: SessionListPage = await read({ limit: 40, cursor });
               rows.push(...page.rows);
               cursor = page.nextCursor;
             } while (cursor);
@@ -1752,7 +1752,7 @@ describe("edge journey detail D1 queries", () => {
             const rows = [];
             let cursor: VisitorListCursor | null = null;
             do {
-              const page: VisitorListPage = await read({ limit: 15, cursor });
+              const page: VisitorListPage = await read({ limit: 40, cursor });
               rows.push(...page.rows);
               cursor = page.nextCursor;
             } while (cursor);
