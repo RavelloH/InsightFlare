@@ -619,4 +619,176 @@ describe("LogDO recovery contract: typed StreamEpochFencedError and isolate abor
       f.close();
     }
   });
+
+  it("persists recoverable backoff without aborting on same-epoch regressed cursor and recovers cleanly", async () => {
+    const f = createFixture();
+    try {
+      // Commit evt-1 so local state.cursor > 0 and ingest_streams has (epoch=1, to_seq=cursor).
+      await f.engine.ingestEvents(standaloneEventRequest("evt-same-1"));
+      const firstFlushAt = NOW + D1_FLUSH_INTERVAL_MS;
+      f.setTime(firstFlushAt);
+      await f.engine.alarm();
+      const committedCursor = f.engine.storageEngine.state.cursor;
+      expect(committedCursor).toBeGreaterThan(0);
+
+      // Enqueue evt-2 and inject a transient D1 failure so needsSync=true on next alarm.
+      await f.engine.ingestEvents(
+        standaloneEventRequest("evt-same-2", firstFlushAt + 1_000),
+      );
+      f.d1.failBeforeBatch = true;
+      const failAt = firstFlushAt + 1_000 + D1_FLUSH_INTERVAL_MS;
+      f.setTime(failAt);
+      await f.engine.alarm();
+      f.d1.failBeforeBatch = false;
+      expect(f.engine.maintenance.diagnostics().failures).toBe(1);
+
+      // Regress to_seq on the SAME epoch (epoch=1, to_seq=0 < state.cursor).
+      f.d1.db.exec("UPDATE ingest_streams SET to_seq = 0 WHERE site_pk = 1");
+      const retry1At = f.engine.maintenance.diagnostics().retryAt!;
+      f.setTime(retry1At);
+      const logger = createInvocationLogger({
+        source: "do",
+        trigger: "alarm",
+      });
+      await runWithInvocationLogger(logger, async () => {
+        await expect(f.engine.alarm()).resolves.toBeUndefined();
+      });
+
+      // Must NOT abort or record fencing; must persist durable backoff and schedule retry alarm.
+      expect(f.abort).not.toHaveBeenCalled();
+      expect(f.report).not.toHaveBeenCalledWith("fatal", expect.anything());
+      expect(f.report).toHaveBeenCalledWith("d1", expect.any(Error));
+      expect(logger.build().performance.logdoFenced).toBeUndefined();
+      expect(f.engine.maintenance.diagnostics().failures).toBe(2);
+      const retryState = readD1RetryState(f.storage);
+      expect(retryState?.failures).toBe(2);
+      expect(retryState?.retryAt).toBeGreaterThan(retry1At);
+      expect(await f.storage.getAlarm()).toBe(retryState?.retryAt);
+
+      // Also verify a cold-started isolate re-registering epoch (which bumps epoch
+      // without changing to_seq) still treats regressed to_seq as recoverable backoff
+      // rather than aborting in a cold-start loop.
+      const restarted = f.storage.restart();
+      const coldAbort = vi.fn();
+      const coldReport = vi.fn();
+      const coldEngine = new LogDoEngine({
+        ...f.host,
+        storage: restarted,
+        abort: coldAbort,
+        report: coldReport,
+      });
+      const retry2At = retryState!.retryAt;
+      f.setTime(retry2At);
+      await expect(coldEngine.alarm()).resolves.toBeUndefined();
+      expect(coldAbort).not.toHaveBeenCalled();
+      expect(coldReport).not.toHaveBeenCalledWith("fatal", expect.anything());
+      expect(coldReport).toHaveBeenCalledWith("d1", expect.any(Error));
+      expect(readD1RetryState(restarted)?.failures).toBe(3);
+      expect(await restarted.getAlarm()).toBe(
+        readD1RetryState(restarted)?.retryAt,
+      );
+
+      // Repair the regressed cursor; next retry commits evt-2 cleanly with no duplicates.
+      f.d1.db
+        .prepare("UPDATE ingest_streams SET to_seq = ? WHERE site_pk = 1")
+        .run(committedCursor);
+      const retry3At = readD1RetryState(restarted)!.retryAt;
+      f.setTime(retry3At);
+      await coldEngine.alarm();
+      expect(coldAbort).not.toHaveBeenCalled();
+      expect(readD1RetryState(restarted)).toBeNull();
+      expect(
+        f.d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
+      ).toEqual([{ event_id: "evt-same-1" }, { event_id: "evt-same-2" }]);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("treats same-epoch ahead cursor, missing receipt, and lower remote epoch as recoverable failures", async () => {
+    const f = createFixture();
+    try {
+      // Seed and flush evt-a so registered=true at epoch=1.
+      await f.engine.ingestEvents(standaloneEventRequest("evt-inc-1"));
+      const t1 = NOW + D1_FLUSH_INTERVAL_MS;
+      f.setTime(t1);
+      await f.engine.alarm();
+
+      // Trigger needsSync=true via a transient batch failure on evt-b.
+      await f.engine.ingestEvents(
+        standaloneEventRequest("evt-inc-2", t1 + 1_000),
+      );
+      f.d1.failBeforeBatch = true;
+      const t2 = t1 + 1_000 + D1_FLUSH_INTERVAL_MS;
+      f.setTime(t2);
+      await f.engine.alarm();
+      f.d1.failBeforeBatch = false;
+
+      // 1. Same-epoch ahead cursor (to_seq > state.seq) -> recoverable backoff, no abort.
+      const aheadSeq = f.engine.storageEngine.state.seq + 10;
+      f.d1.db
+        .prepare("UPDATE ingest_streams SET to_seq = ? WHERE site_pk = 1")
+        .run(aheadSeq);
+      f.setTime(f.engine.maintenance.diagnostics().retryAt!);
+      await f.engine.alarm();
+      expect(f.abort).not.toHaveBeenCalled();
+      expect(f.engine.maintenance.diagnostics().failures).toBe(2);
+      expect(readD1RetryState(f.storage)?.failures).toBe(2);
+
+      // 2. Lower remote epoch (epoch=0 < localEpoch=1) -> recoverable backoff, resets registered.
+      const cursor = f.engine.storageEngine.state.cursor;
+      f.d1.db
+        .prepare(
+          "UPDATE ingest_streams SET epoch = 0, to_seq = ? WHERE site_pk = 1",
+        )
+        .run(cursor);
+      f.setTime(f.engine.maintenance.diagnostics().retryAt!);
+      await f.engine.alarm();
+      expect(f.abort).not.toHaveBeenCalled();
+      expect(f.engine.maintenance.diagnostics().failures).toBe(3);
+
+      // Next retry re-registers epoch=1 because registered was reset, and commits evt-inc-2!
+      f.setTime(f.engine.maintenance.diagnostics().retryAt!);
+      await f.engine.alarm();
+      expect(f.abort).not.toHaveBeenCalled();
+      expect(f.engine.maintenance.diagnostics().failures).toBe(0);
+      expect(readD1RetryState(f.storage)).toBeNull();
+
+      // 3. Missing receipt while registered=true -> recoverable backoff, resets registered.
+      const t3 = f.engine.maintenance.diagnostics().retryAt ?? t2 + 10_000_000;
+      f.setTime(t3);
+      await f.engine.ingestEvents(standaloneEventRequest("evt-inc-3", t3));
+      f.d1.failBeforeBatch = true;
+      f.setTime(t3 + D1_FLUSH_INTERVAL_MS);
+      await f.engine.alarm();
+      f.d1.failBeforeBatch = false;
+      f.d1.db.exec("DELETE FROM ingest_streams WHERE site_pk = 1");
+      f.setTime(f.engine.maintenance.diagnostics().retryAt!);
+      await f.engine.alarm();
+      expect(f.abort).not.toHaveBeenCalled();
+      expect(readD1RetryState(f.storage)?.failures).toBe(2);
+
+      // After missing receipt reset registered=false, re-insert cursor row (or let register create it)
+      // and verify evt-inc-3 commits cleanly with replay/idempotency intact.
+      const cursorBefore3 = f.engine.storageEngine.state.cursor;
+      f.d1.db
+        .prepare(
+          "INSERT INTO ingest_streams (site_pk, epoch, to_seq) VALUES (1, 1, ?)",
+        )
+        .run(cursorBefore3);
+      f.setTime(f.engine.maintenance.diagnostics().retryAt!);
+      await f.engine.alarm();
+      expect(f.abort).not.toHaveBeenCalled();
+      expect(readD1RetryState(f.storage)).toBeNull();
+      expect(
+        f.d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
+      ).toEqual([
+        { event_id: "evt-inc-1" },
+        { event_id: "evt-inc-2" },
+        { event_id: "evt-inc-3" },
+      ]);
+    } finally {
+      f.close();
+    }
+  });
 });

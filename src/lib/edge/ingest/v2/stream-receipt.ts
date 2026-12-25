@@ -146,16 +146,28 @@ export async function registerStreamEpoch(
 ): Promise<StreamReceipt> {
   await db.run(streamRegistrationStatement(sitePk, epoch));
   const receipt = await readStreamReceipt(db, sitePk);
-  if (!receipt || receipt.epoch !== epoch)
+  if (!receipt) {
+    throw new Error("LogDO stream receipt missing after registration");
+  }
+  if (!Number.isSafeInteger(receipt.epoch)) {
+    throw new Error("LogDO stream receipt epoch is invalid after registration");
+  }
+  if (receipt.epoch > epoch) {
     throw new StreamEpochFencedError(
       "LogDO stream epoch fenced during registration",
       {
         sitePk,
         localEpoch: epoch,
-        remoteEpoch: receipt?.epoch ?? null,
-        remoteSeq: receipt?.to_seq ?? null,
+        remoteEpoch: receipt.epoch,
+        remoteSeq: Number.isSafeInteger(receipt.to_seq) ? receipt.to_seq : null,
       },
     );
+  }
+  if (receipt.epoch < epoch) {
+    throw new Error(
+      "LogDO stream epoch registration did not advance remote receipt",
+    );
+  }
   return receipt;
 }
 
