@@ -215,8 +215,8 @@ dashboardHeader:
   rangeGroupAdvanced: 詳細
   intervalDisabledMinute: 分単位の間隔は 1 時間以内でのみ利用できます。
   intervalDisabledHour: 時間単位の間隔は 7 日以内でのみ利用できます。
-  intervalDisabledDay: 日単位の間隔は過去 90 日以内でのみ利用できます。
-  intervalDisabledWeek: 週単位の間隔は過去 12 か月以内でのみ利用できます。
+  intervalDisabledDay: 日単位の間隔は 90 日以内の期間でのみ利用できます。
+  intervalDisabledWeek: 週単位の間隔は 12 か月以内の期間でのみ利用できます。
   filterTitle: フィルター
   filterSubtitle: フィルターを新規作成・保存するか、個人またはチームで保存したフィルターを使用します。
   filterDisabledRealtime: リアルタイムページではフィルタリングを利用できません。
@@ -4176,7 +4176,7 @@ systemSettings:
   subtitle: この InsightFlare デプロイ全体の設定を管理します。
   guide: ガイド
   analyticsEngineTitle: Analytics Engine
-  analyticsEngineDescription: リクエスト監視と将来のトラフィック・イベント分析で使用する Analytics Engine の Cloudflare 認証情報を設定します。
+  analyticsEngineDescription: リクエスト監視、システムパフォーマンス、および将来のトラフィック・イベント分析で使用する Analytics Engine の Cloudflare 認証情報を設定します。
   analyticsEngineAccountIdLabel: Cloudflare Account ID
   analyticsEngineApiTokenLabel: Cloudflare API トークン
   analyticsEngineApiTokenPlaceholder: ガイドを見て Cloudflare API トークンを取得
@@ -4198,8 +4198,7 @@ systemSettings:
     アカウント情報と、Analytics Engine データを読み取れる API トークンが必要です。
   analyticsEngineGuideSteps:
     - Cloudflare Dashboard を開き、対象アカウントに入り、Account ID をコピーします。
-    - Workers & Pages で Analytics Engine を有効化します。Request、Traffic、Event の 3
-      データセットはデプロイ時に自動作成・バインドされます。
+    - Workers & Pages で Analytics Engine を有効化します。Request、Traffic、Event、Invocation Metrics の 4 データセットはデプロイ時に自動作成・バインドされます。
     - My Profile → API Tokens に移動し、Custom token を作成します。
     - トークンに Account Analytics の読み取り権限を付与し、現在のアカウントにスコープします。
     - トークンをコピーし、ここに Account ID と API トークンを入力します。

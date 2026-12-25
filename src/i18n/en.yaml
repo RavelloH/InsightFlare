@@ -215,8 +215,8 @@ dashboardHeader:
   rangeGroupAdvanced: Advanced
   intervalDisabledMinute: Minute interval is only available within 1 hour.
   intervalDisabledHour: Hour interval is only available within 7 days.
-  intervalDisabledDay: Day interval is only available within the last 90 days.
-  intervalDisabledWeek: Week interval is only available within the last 12 months.
+  intervalDisabledDay: Day interval is only available for ranges up to 90 days.
+  intervalDisabledWeek: Week interval is only available for ranges up to 12 months.
   filterTitle: Filters
   filterSubtitle: Create and save filters, or use your personal and team saved filters.
   filterDisabledRealtime: Filtering is unavailable on the real-time page.
@@ -4267,8 +4267,8 @@ systemSettings:
   guide: Guide
   analyticsEngineTitle: Analytics Engine
   analyticsEngineDescription: Configure the Cloudflare credentials used to read
-    Analytics Engine data for request observation and future traffic and event
-    analytics.
+    Analytics Engine data for request observation, System Performance, and
+    future traffic and event analytics.
   analyticsEngineAccountIdLabel: Cloudflare Account ID
   analyticsEngineApiTokenLabel: Cloudflare API token
   analyticsEngineApiTokenPlaceholder: View the guide to get a Cloudflare API token
@@ -4295,8 +4295,9 @@ systemSettings:
   analyticsEngineGuideSteps:
     - Open the Cloudflare Dashboard, enter the target account, and copy the
       Account ID.
-    - Enable Analytics Engine under Workers & Pages; the Request, Traffic, and
-      Event datasets are created and bound automatically during deployment.
+    - Enable Analytics Engine under Workers & Pages; the four datasets (Request,
+      Traffic, Event, and Invocation Metrics) are created and bound
+      automatically during deployment.
     - Go to My Profile → API Tokens and create a Custom token.
     - Grant the token Account Analytics read access and scope it to the current
       account.

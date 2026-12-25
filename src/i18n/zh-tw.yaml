@@ -215,8 +215,8 @@ dashboardHeader:
   rangeGroupAdvanced: 高階
   intervalDisabledMinute: 僅在 1 小時內可選分鐘間隔。
   intervalDisabledHour: 僅在 7 天內可選小時間隔。
-  intervalDisabledDay: 僅在最近 90 天內可選日間隔。
-  intervalDisabledWeek: 僅在最近 12 個月內可選周間隔。
+  intervalDisabledDay: 僅在 90 天以內的時間範圍可選日間隔。
+  intervalDisabledWeek: 僅在 12 個月以內的時間範圍可選週間隔。
   filterTitle: 篩選條件
   filterSubtitle: 建立、儲存篩選條件，或者使用個人/團隊儲存的篩選條件。
   filterDisabledRealtime: 即時頁面中篩選不可用。
@@ -4165,7 +4165,7 @@ systemSettings:
   subtitle: 管理目前 InsightFlare 例項的全站設定。
   guide: 教程
   analyticsEngineTitle: 分析引擎
-  analyticsEngineDescription: 設定用於讀取請求觀測以及未來流量和事件分析資料的 Cloudflare 憑據。
+  analyticsEngineDescription: 設定用於讀取請求觀測、系統效能以及未來流量與事件分析資料的 Cloudflare 憑證。
   analyticsEngineAccountIdLabel: Cloudflare Account ID
   analyticsEngineApiTokenLabel: Cloudflare API Token
   analyticsEngineApiTokenPlaceholder: 檢視教程以取得 Cloudflare API Token
@@ -4187,8 +4187,7 @@ systemSettings:
   analyticsEngineGuideDescription: 分析引擎需要 Cloudflare 帳號資訊和一個可讀取 Analytics Engine 的 API Token。
   analyticsEngineGuideSteps:
     - 開啟 Cloudflare Dashboard，進入目標帳號並複製 Account ID。
-    - 在 Workers & Pages 中啟用 Analytics Engine；Request、Traffic 和 Event
-      三個資料集會隨部署自動建立並繫結。
+    - 在 Workers & Pages 中啟用 Analytics Engine；請求、流量、事件與呼叫指標（Invocation Metrics）四個資料集會隨部署自動建立並繫結。
     - 前往 My Profile → API Tokens，建立 Custom token。
     - 為 Token 新增 Account Analytics 讀取權限，並限制到目前帳號。
     - 儲存後複製 Token，回到這裡填寫 Account ID 和 API Token。
