@@ -678,4 +678,174 @@ describe("combined cross-plugin startup, SPA, pagehide, and consent behavior", (
       await allValid(t);
     },
   );
+
+  it.each([
+    ["Direct", [...DIRECT_COMBINED, "siteSearch"] as TrackerFeature[]],
+    ["Queue", [...QUEUE_COMBINED, "siteSearch"] as TrackerFeature[]],
+  ] as const)(
+    "%s: reportSiteSearch('gamma') before DCL + pushState B?q=beta + DCL emits gamma->A, alpha->A, beta->B without reentrancy",
+    async (_mode, features) => {
+      const hints = withDelayedHints();
+      const t = load(features, {
+        url: "https://example.com/a?q=alpha",
+        readyState: "loading",
+        before: hints.before,
+        config: {
+          siteSearch: { ...DEFAULT_SITE_SEARCH, recordQuery: true },
+        },
+      });
+
+      vi.advanceTimersByTime(10);
+      expect(t.api().reportSiteSearch?.({ query: "gamma" })).toBe(true);
+
+      vi.advanceTimersByTime(10);
+      t.win.history.pushState({}, "", "/b?q=beta");
+
+      // Advance past the 300 ms SPA debounce before DCL arrives.
+      vi.advanceTimersByTime(480);
+      t.domReady();
+      hints.resolve({
+        mobile: false,
+        platform: "macOS",
+        platformVersion: "15.0",
+      });
+      await t.settle();
+
+      // Advance past SiteSearch's 3000 ms hold window + queue flush to emit beta->B.
+      vi.advanceTimersByTime(3500);
+      await t.settle();
+      vi.advanceTimersByTime(1100);
+      await t.settle();
+
+      const records = await t.records();
+      const pageviews = records.filter((r) => r.kind === "pageview");
+      const searches = records.filter(
+        (r) => r.kind === "event" && r.name === "#site_search",
+      );
+
+      expect(pageviews).toHaveLength(2);
+      expect(pageviews[0]).toMatchObject({
+        navigation: "initial",
+        context: { pathname: "/a", query: "?q=alpha" },
+      });
+      expect(pageviews[1]).toMatchObject({
+        navigation: "route",
+        previousVisitId: pageviews[0].visitId,
+        context: { pathname: "/b", query: "?q=beta" },
+      });
+
+      expect(searches).toHaveLength(3);
+      expect(searches[0]).toMatchObject({
+        name: "#site_search",
+        identity: { kind: "visit", visitId: pageviews[0].visitId },
+        properties: { query: "gamma", method: "app" },
+      });
+      expect(searches[1]).toMatchObject({
+        name: "#site_search",
+        identity: { kind: "visit", visitId: pageviews[0].visitId },
+        properties: { query: "alpha", method: "url" },
+      });
+      expect(searches[2]).toMatchObject({
+        name: "#site_search",
+        identity: { kind: "visit", visitId: pageviews[1].visitId },
+        properties: { query: "beta", method: "url" },
+      });
+      await allValid(t);
+    },
+  );
+
+  it.each([
+    [
+      "Direct",
+      [...DIRECT_COMBINED, "deferred", "siteSearch"] as TrackerFeature[],
+    ],
+    [
+      "Queue",
+      [...QUEUE_COMBINED, "deferred", "siteSearch"] as TrackerFeature[],
+    ],
+  ] as const)(
+    "%s: deferred mode buffers gamma->A, alpha->A, beta->B across DCL with zero pre-consent sends, then delivers cleanly on grant + pagehide",
+    async (_mode, features) => {
+      const hints = withDelayedHints();
+      const t = load(features, {
+        url: "https://example.com/a?q=alpha",
+        readyState: "loading",
+        before: hints.before,
+        options: { mode: "pending" },
+        config: {
+          siteSearch: { ...DEFAULT_SITE_SEARCH, recordQuery: true },
+        },
+      });
+
+      vi.advanceTimersByTime(10);
+      expect(t.api().reportSiteSearch?.({ query: "gamma" })).toBe(true);
+
+      vi.advanceTimersByTime(10);
+      t.win.history.pushState({}, "", "/b?q=beta");
+
+      vi.advanceTimersByTime(480);
+      t.domReady();
+      await t.settle();
+
+      // Still pending: zero network requests must leave the page.
+      expect(t.sent).toHaveLength(0);
+
+      // Authorize deferred records, then immediately unload on pagehide.
+      t.api().setMode("active");
+      hints.resolve({
+        mobile: false,
+        platform: "macOS",
+        platformVersion: "15.0",
+      });
+      const beforeHideCount = t.sent.length;
+      t.pagehide();
+      await t.settle();
+
+      const hideRequests = t.sent.slice(beforeHideCount);
+      expect(hideRequests.length).toBeGreaterThan(0);
+      expect(
+        hideRequests.every((entry) => entry.init?.keepalive === true),
+      ).toBe(true);
+
+      const records = await t.records();
+      const pageviews = records.filter((r) => r.kind === "pageview");
+      const searches = records.filter(
+        (r) => r.kind === "event" && r.name === "#site_search",
+      );
+      const leaves = records.filter((r) => r.kind === "leave");
+
+      expect(pageviews).toHaveLength(2);
+      expect(pageviews[0]).toMatchObject({
+        navigation: "initial",
+        context: { pathname: "/a", query: "?q=alpha" },
+      });
+      expect(pageviews[1]).toMatchObject({
+        navigation: "route",
+        previousVisitId: pageviews[0].visitId,
+        context: { pathname: "/b", query: "?q=beta" },
+      });
+      expect(searches).toHaveLength(3);
+      expect(searches[0]).toMatchObject({
+        name: "#site_search",
+        identity: { kind: "visit", visitId: pageviews[0].visitId },
+        properties: { query: "gamma", method: "app" },
+      });
+      expect(searches[1]).toMatchObject({
+        name: "#site_search",
+        identity: { kind: "visit", visitId: pageviews[0].visitId },
+        properties: { query: "alpha", method: "url" },
+      });
+      expect(searches[2]).toMatchObject({
+        name: "#site_search",
+        identity: { kind: "visit", visitId: pageviews[1].visitId },
+        properties: { query: "beta", method: "url" },
+      });
+      expect(leaves).toHaveLength(1);
+      expect(leaves[0]).toMatchObject({
+        reason: "pagehide",
+        visitId: pageviews[1].visitId,
+      });
+      await allValid(t);
+    },
+  );
 });

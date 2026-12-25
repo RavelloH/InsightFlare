@@ -147,6 +147,7 @@ it("formats sizes", () => {
 
 async function serveTrackerScript(input: {
   siteId: string;
+  origin?: string;
   trackQueryParams: boolean;
   trackHash: boolean;
   respectPrivacySignals: boolean;
@@ -170,9 +171,10 @@ async function serveTrackerScript(input: {
       get: async () => JSON.stringify(stored),
     },
   } as unknown as Env;
+  const origin = input.origin ?? "https://analytics.example.com";
   const response = await handleTrackerScriptRequest(
     new Request(
-      `https://analytics.example.com/script.js?siteId=${encodeURIComponent(input.siteId)}`,
+      `${origin}/script.js?siteId=${encodeURIComponent(input.siteId)}`,
     ),
     env,
   );
@@ -298,5 +300,59 @@ it("matches assembleTracker and served /script.js raw and gzip lengths across pl
     expect(sizes.compressed).toBe(gzipSync(assembled).length);
     expect(sizes.raw).toBe(served.length);
     expect(sizes.compressed).toBe(gzipSync(served).length);
+  }
+});
+
+it("matches exact served /script.js bytes for arbitrary custom collector origins when endpoint is provided", async () => {
+  const defaultPlugins = readPlugins({});
+  const siteId = "3f0c9a52-7be1-4d86-a2f4-91c5d07e6b38";
+  const customOrigins = [
+    "https://a.io",
+    "https://collect.my-long-custom-analytics-host.example.org",
+  ];
+
+  for (const origin of customOrigins) {
+    const endpoint = `${origin}/submit`;
+    const buildPlan = planTrackerBuild({
+      siteId,
+      endpoint,
+      settings: {
+        trackQueryParams: true,
+        trackHash: true,
+        respectPrivacySignals: false,
+      },
+      features: activePlugins(defaultPlugins),
+      euMode: false,
+      sessionWindowMs: 1_800_000,
+    });
+    const sizes = await measureScript(buildPlan);
+    const served = await serveTrackerScript({
+      siteId,
+      origin,
+      trackQueryParams: true,
+      trackHash: true,
+      respectPrivacySignals: false,
+      plugins: defaultPlugins,
+      euMode: false,
+    });
+    expect(sizes.raw).toBe(served.length);
+    expect(sizes.compressed).toBe(gzipSync(served).length);
+
+    // Without endpoint, measureScript estimates using the stand-in host,
+    // so raw byte length differs by the host length delta.
+    const estimated = await measureScript(
+      planTrackerBuild({
+        siteId,
+        settings: {
+          trackQueryParams: true,
+          trackHash: true,
+          respectPrivacySignals: false,
+        },
+        features: activePlugins(defaultPlugins),
+        euMode: false,
+        sessionWindowMs: 1_800_000,
+      }),
+    );
+    expect(estimated.raw).not.toBe(served.length);
   }
 });

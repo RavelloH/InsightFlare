@@ -451,6 +451,10 @@ export const visitRecord = (visit: Visit, fields: RevisionFacts) =>
     visit,
   );
 
+// Prevents synchronous settle() inside S.onVisit_ hooks (e.g. siteSearch,
+// engagement, layer, onLeave) from opening a pending SPA route mid-chain.
+let visiting = 0;
+
 export function startVisit(
   navigation?: "initial" | "route" | "restore",
   referrer = (IF_PAGE_URL_HOOK ? S.visit_?.displayHref_ : undefined) ??
@@ -484,14 +488,19 @@ export function startVisit(
   ) {
     S.visit_ = visit;
     S.hadVisit_ = true;
-    S.onVisit_?.(visit);
-    S.pre_?.(true);
+    visiting++;
+    try {
+      S.onVisit_?.(visit);
+    } finally {
+      visiting--;
+    }
+    if (!visiting) S.pre_?.(true);
   } else if (IF_PAGE_URL_HOOK && visit.excludedUrl_ && allowed()) {
     // A suppressed route must not give subsequent events the previous
     // Visit's URL/identity. Observe later routes without inventing a Visit.
     S.visit_ = null;
     S.hadVisit_ = true;
-    S.pre_?.(true);
+    if (!visiting) S.pre_?.(true);
   }
 }
 
@@ -537,7 +546,7 @@ export function syncMode() {
 /** Live mode plus a pending SPA route, before anything is captured. */
 export const settle = () => {
   syncMode();
-  S.pre_?.();
+  if (!visiting) S.pre_?.();
 };
 
 // ── public API ──

@@ -40,7 +40,8 @@ function defaultConfig(): Partial<RuntimeConfig> {
   }).config;
 }
 
-/** Stand-ins for request-time Worker fields when omitted from the plan. */
+/** Representative stand-ins used to estimate script size when the real site ID
+ * or collector endpoint origin is not yet available. */
 function sampleIdentity(): Pick<RuntimeConfig, "site" | "endpoint"> {
   return {
     site: "3f0c9a52-7be1-4d86-a2f4-91c5d07e6b38",
