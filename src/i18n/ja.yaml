@@ -3214,10 +3214,20 @@ notificationEmail:
       views: 表示回数
       visitors: 訪問者数
       sessions: セッション数
+      bounceRate: 直帰率
+      avgDuration: 平均滞在時間
+      events: イベント数
     windows:
       last_1h: 過去 1 時間
       last_24h: 過去 24 時間
       yesterday: 昨日
+      last_hours: "過去 {hours} 時間"
+      last_days: "過去 {days} 日間"
+      previous_week: 先週
+      previous_month: 先月
+    namedEvent: "「{event}」イベント数"
+    filtered: "{metric}（フィルター適用）"
+    percentagePoints: "{value} ポイント"
   health:
     subject: "{site} は {hours} 時間データを受信していません"
     title: "{site} は {hours} 時間データを受信していません"
@@ -3226,6 +3236,7 @@ notificationEmail:
     subject: "{site} のトラフィック変化を検出しました"
     title: "{site} のトラフィック変化を検出しました"
     summary: "{window}の{metric}が {change} 変化しました。"
+    summaryLastWeek: "{window}の{metric}は先週の同じ時間帯と比べて {change} 変化しました。"
 runtimeConfigError:
   title: ランタイム設定が必要です
   eyebrow: デプロイを一時停止中
@@ -3477,6 +3488,13 @@ teamManagement:
     summaryWhenSingleCondition: "この条件が一致したら、{type} 通知を送信します："
     summaryConditionThreshold: "{window} {metric} {operator} {value}"
     summaryConditionChange: "{window} {metric} {mode} 変化 {operator} {value}"
+    conditionNamedEvent: "「{event}」イベント数"
+    conditionFiltered: "{metric}（フィルター適用）"
+    conditionLastWeek: "{condition}（先週の同じ時間帯と比較）"
+    conditionSeconds: "{value} 秒"
+    conditionInvalid: 実行できません
+    conditionInvalidHint: 保存された条件は無効になりました。ルールを編集して修正してください。
+    conditionKept: この条件はまだここでは編集できません。そのまま保持されます。
     summaryReportSchedule: "{period}：{schedule}"
     summaryMilestoneCondition: "{metric} が {step} ごとに到達"
     summaryHealthCondition: "{hours} 時間データなし"
@@ -3575,10 +3593,17 @@ teamManagement:
       views: 表示回数
       visitors: 訪問者
       sessions: セッション
+      bounceRate: 直帰率
+      avgDuration: 平均滞在時間
+      events: イベント数
     windows:
       last_1h: 直近 1 時間
       last_24h: 直近 24 時間
       yesterday: 昨日
+      last_hours: "直近 {hours} 時間"
+      last_days: "直近 {days} 日間"
+      previous_week: 先週
+      previous_month: 先月
     emailPreviewPage:
       title: 通知メールプレビュー
       subtitle: メッセージ作成や Resend 送信を行わずに通知メールをレンダリングします。

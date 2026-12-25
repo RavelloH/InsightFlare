@@ -254,12 +254,9 @@ export async function runNotificationTick(
           type: rule.type,
         },
       );
-      const evaluation = await evaluateNotificationRule(
-        env,
-        rule,
-        checkedAt,
-        cache,
-      );
+      // Every rule of a run looks at the same moment, so equal windows are
+      // read only once.
+      const evaluation = await evaluateNotificationRule(env, rule, now, cache);
       summary.rulesChecked += 1;
 
       if (evaluation.status === "skipped") {
@@ -289,7 +286,11 @@ export async function runNotificationTick(
             ...(evaluation.data ?? {}),
           },
         );
-        await advanceNotificationRuleSchedule(env, { rule, checkedAt });
+        await advanceNotificationRuleSchedule(env, {
+          rule,
+          checkedAt,
+          state: evaluation.state,
+        });
         continue;
       }
 
@@ -409,7 +410,11 @@ export async function runNotificationRuleManually(input: {
         ...(evaluation.data ?? {}),
       },
     );
-    await applyNotificationRuleManualRunResult(env, { rule, checkedAt });
+    await applyNotificationRuleManualRunResult(env, {
+      rule,
+      checkedAt,
+      state: evaluation.state,
+    });
     summary.durationMs = Date.now() - context.startedAt;
     return { evaluation, messages: [], messageCount: 0, summary };
   }

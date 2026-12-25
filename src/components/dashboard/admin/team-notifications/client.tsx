@@ -551,13 +551,22 @@ function TeamNotificationsClientContent({
                             )}
                           </TableCell>
                           <TableCell>
-                            <Badge
-                              variant={rule.enabled ? "default" : "secondary"}
-                            >
-                              {rule.enabled
-                                ? copy.status.enabled
-                                : copy.status.disabled}
-                            </Badge>
+                            {rule.conditionError ? (
+                              <Badge
+                                variant="destructive"
+                                title={copy.conditionInvalidHint}
+                              >
+                                {copy.conditionInvalid}
+                              </Badge>
+                            ) : (
+                              <Badge
+                                variant={rule.enabled ? "default" : "secondary"}
+                              >
+                                {rule.enabled
+                                  ? copy.status.enabled
+                                  : copy.status.disabled}
+                              </Badge>
+                            )}
                           </TableCell>
                           <TableCell>
                             <div className="flex flex-wrap gap-2">
@@ -701,6 +710,11 @@ function TeamNotificationsClientContent({
             </ResponsiveDialogDescription>
           </ResponsiveDialogHeader>
           <ResponsiveDialogBody className="space-y-5">
+            {previewRule?.conditionError ? (
+              <p className="text-sm text-destructive">
+                {copy.conditionInvalidHint}
+              </p>
+            ) : null}
             {previewRule ? (
               <div className="grid gap-3 border bg-muted/20 p-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
                 <div>

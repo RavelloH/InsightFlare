@@ -225,6 +225,31 @@ describe("notification task", () => {
     expect(advanceNotificationRuleSchedule).toHaveBeenCalled();
   });
 
+  it("saves what a quiet check remembered, on schedule and by hand", async () => {
+    const state = { change: { active: false } };
+    listDueNotificationRules.mockResolvedValue([rule()]);
+    evaluateNotificationRule.mockResolvedValue({
+      status: "checked",
+      triggered: false,
+      summary: "Recovered",
+      state,
+    });
+    await runNotificationTick(context());
+    expect(advanceNotificationRuleSchedule).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ state }),
+    );
+    await runNotificationRuleManually({
+      env: {} as never,
+      context: context(),
+      rule: rule(),
+    });
+    expect(applyNotificationRuleManualRunResult).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ state }),
+    );
+  });
+
   it("shares one invocation cache across every rule evaluated by a tick", async () => {
     listDueNotificationRules.mockResolvedValue([
       rule({ id: "rule-1" }),
@@ -243,6 +268,10 @@ describe("notification task", () => {
     const secondCache = evaluateNotificationRule.mock.calls[1]?.[3];
     expect(firstCache).toBe(secondCache);
     expect(firstCache).not.toBeUndefined();
+    // The same moment too, or equal windows would be read twice.
+    expect(evaluateNotificationRule.mock.calls[0]?.[2]).toBe(
+      evaluateNotificationRule.mock.calls[1]?.[2],
+    );
   });
 
   it("continues when one rule evaluation fails", async () => {

@@ -686,6 +686,13 @@ describe("notification rule store", () => {
 
   it("resets state and cooldown when condition, type, or site changes", async () => {
     vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    const condition = {
+      metric: "visitors",
+      window: "last_1h",
+      operator: ">=",
+      value: 10,
+      mode: "percent",
+    };
     const currentRow = {
       id: "rule-1",
       teamId: "team-1",
@@ -695,7 +702,7 @@ describe("notification rule store", () => {
       type: "threshold",
       enabled: 1,
       scheduleJson: JSON.stringify({ kind: "interval", everyMinutes: 60 }),
-      conditionJson: JSON.stringify({ metric: "visitors", value: 10 }),
+      conditionJson: JSON.stringify(condition),
       recipientJson: JSON.stringify({ mode: "team_admins" }),
       stateJson: JSON.stringify({ threshold: { lastTriggerKey: "old" } }),
       lastCheckedAt: 10,
@@ -737,7 +744,7 @@ describe("notification rule store", () => {
 
     await updateNotificationRule(env as never, actor, {
       ruleId: "rule-1",
-      condition: { metric: "visitors", value: 20 },
+      condition: { ...condition, value: 20 },
     });
     await updateNotificationRule(env as never, actor, {
       ruleId: "rule-1",
@@ -748,10 +755,90 @@ describe("notification rule store", () => {
       siteId: "site-2",
     });
 
+    // Saving the same condition again only rewrites it in the new version.
+    await updateNotificationRule(env as never, actor, {
+      ruleId: "rule-1",
+      condition,
+    });
+    const same = calls.pop()!;
+    expect(same[7]).toContain('"version":2');
+    expect(same[9]).toBe(currentRow.stateJson);
+    expect(same[10]).toBe(1_800_020_000);
+
+    expect(calls).toHaveLength(3);
     for (const call of calls) {
       expect(call[9]).toBe("{}");
       expect(call[10]).toBeNull();
     }
+  });
+
+  it("refuses a condition that cannot run", async () => {
+    const filtered = {
+      version: 2,
+      timezone: "UTC",
+      combinator: "all",
+      conditions: [
+        {
+          metric: "views",
+          window: { kind: "rolling", hours: 1 },
+          compare: "value",
+          operator: ">",
+          value: 1,
+          filter: { filterDslVersion: 1, filterDsl: 'page.path eq "/a"' },
+        },
+      ],
+    };
+    const run = vi.fn(() => Promise.resolve());
+    const env = {
+      DB: {
+        prepare: vi.fn((sql: string) => ({
+          bind: vi.fn(() => ({
+            run,
+            first: vi.fn(() =>
+              Promise.resolve(
+                sql.includes('FROM "notification_rules"')
+                  ? {
+                      id: "rule-1",
+                      teamId: "team-1",
+                      siteId: null,
+                      name: "Filtered",
+                      type: "threshold",
+                      enabled: 1,
+                      scheduleJson: '{"kind":"interval","everyMinutes":60}',
+                      conditionJson: JSON.stringify(filtered),
+                      recipientJson: '{"mode":"creator"}',
+                      stateJson: "{}",
+                    }
+                  : { id: "team-1", team_id: "team-1" },
+              ),
+            ),
+          })),
+        })),
+      },
+    };
+    const actor = { user: { id: "admin-1" }, isAdmin: true } as never;
+    const create = (condition: Record<string, unknown>) =>
+      createNotificationRule(env as never, actor, {
+        teamId: "team-1",
+        name: "Rule",
+        type: "threshold",
+        schedule: { kind: "interval", everyMinutes: 30 },
+        condition,
+      });
+    await expect(create({ metric: "revenue" })).rejects.toThrow(
+      "Invalid notification condition: invalid_metric",
+    );
+    await expect(create(filtered)).rejects.toThrow("filter_interval_too_short");
+    const bad = structuredClone(filtered);
+    bad.conditions[0]!.filter.filterDsl = "nothing eq";
+    await expect(create(bad)).rejects.toThrow("invalid_filter");
+    await expect(
+      updateNotificationRule(env as never, actor, {
+        ruleId: "rule-1",
+        schedule: { kind: "interval", everyMinutes: 30 },
+      }),
+    ).rejects.toThrow("filter_interval_too_short");
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("preserves state and cooldown for metadata and schedule-only updates", async () => {

@@ -1,19 +1,32 @@
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
 import { DEFAULT_LOCALE, type Locale } from "@/lib/i18n/config";
-import { formatNotificationNumber } from "@/lib/notifications/email-format";
+import { notificationChangeLabel } from "@/lib/notifications/content";
+import {
+  formatNotificationMetricValue,
+  formatNotificationNumber,
+} from "@/lib/notifications/email-format";
 import type { NotificationMessageDraft } from "@/lib/notifications/message";
+import {
+  type ChangeMode,
+  type ConditionCombinator,
+  type ConditionOperator,
+  isMetricRuleType,
+  type MetricCondition,
+  type MetricRuleType,
+  metricWindowKey,
+  readMetricRuleCondition,
+} from "@/lib/notifications/metric-condition";
 
+import { loadConditionMetric, metricWindowFor } from "./metric-data";
+import { notificationConditionError } from "./metric-filter";
 import type { NotificationInvocationCache } from "./notification-cache";
 import {
   loadCumulativeMetricValue,
-  loadMetricValue,
-  loadPreviousMetricValue,
   loadReportData,
   loadSiteInfo,
   loadSiteLastSeenAt,
   type NotificationMetric,
-  type NotificationMetricWindow,
   type NotificationReportType,
   type ReportData,
 } from "./report-data";
@@ -29,6 +42,8 @@ export type NotificationRuleEvaluationResult =
       status: "checked";
       triggered: false;
       summary: string;
+      /** Saved with the rule even though nothing is sent. */
+      state?: Record<string, unknown>;
       data?: Record<string, unknown>;
     }
   | {
@@ -39,17 +54,7 @@ export type NotificationRuleEvaluationResult =
       data?: Record<string, unknown>;
     };
 
-type ThresholdOperator = ">" | ">=" | "<" | "<=";
-type ConditionCombinator = "all" | "any";
-type ChangeMode = "absolute" | "percent";
-
 const METRICS = new Set<NotificationMetric>(["views", "visitors", "sessions"]);
-const WINDOWS = new Set<NotificationMetricWindow>([
-  "last_1h",
-  "last_24h",
-  "yesterday",
-]);
-const OPERATORS = new Set<ThresholdOperator>([">", ">=", "<", "<="]);
 const REPORT_TYPES = new Set<NotificationReportType>([
   "daily",
   "weekly",
@@ -57,7 +62,6 @@ const REPORT_TYPES = new Set<NotificationReportType>([
   "quarterly",
   "yearly",
 ]);
-const CHANGE_MODES = new Set<ChangeMode>(["absolute", "percent"]);
 
 function numberWithCommas(
   value: number,
@@ -92,35 +96,6 @@ function reportTypeFor(condition: Record<string, unknown>) {
   return REPORT_TYPES.has(value as NotificationReportType)
     ? (value as NotificationReportType)
     : "daily";
-}
-
-function conditionItems(condition: Record<string, unknown>): {
-  combinator: ConditionCombinator;
-  items: Record<string, unknown>[];
-} {
-  if (Array.isArray(condition.all)) {
-    return {
-      combinator: "all",
-      items: condition.all.filter(isRecord),
-    };
-  }
-  if (Array.isArray(condition.any)) {
-    return {
-      combinator: "any",
-      items: condition.any.filter(isRecord),
-    };
-  }
-  const combinator =
-    condition.combinator === "any" || condition.operator === "any"
-      ? "any"
-      : "all";
-  const rawItems = Array.isArray(condition.conditions)
-    ? condition.conditions.filter(isRecord)
-    : [condition];
-  return {
-    combinator,
-    items: rawItems,
-  };
 }
 
 function cooldownUntilFor(
@@ -254,7 +229,7 @@ async function evaluateReportRule(
 
 export function compareThreshold(
   value: number,
-  operator: ThresholdOperator,
+  operator: ConditionOperator,
   target: number,
 ): boolean {
   if (operator === ">") return value > target;
@@ -264,30 +239,24 @@ export function compareThreshold(
 }
 
 interface MetricConditionEvaluation {
-  metric: NotificationMetric;
-  window: NotificationMetricWindow;
+  metric: MetricCondition["metric"];
+  eventName?: string;
+  filtered?: true;
+  window: string;
+  compare: MetricCondition["compare"];
+  /** Current value; `current` repeats it for change rules. */
   value: number;
-  operator: ThresholdOperator;
+  current?: number;
+  previous?: number;
+  change?: number;
+  mode?: ChangeMode;
+  operator: ConditionOperator;
   target: number;
   triggered: boolean;
+  /** Too little traffic to decide either way. */
+  sampleTooSmall?: true;
   range: { from: number; to: number };
-}
-
-function validMetricCondition(item: Record<string, unknown>): {
-  metric: NotificationMetric;
-  window: NotificationMetricWindow;
-  operator: ThresholdOperator;
-  target: number;
-} | null {
-  const metric = conditionString(item, "metric") as NotificationMetric;
-  const window = conditionString(item, "window") as NotificationMetricWindow;
-  const operator = conditionString(item, "operator") as ThresholdOperator;
-  const target = conditionNumber(item, "value");
-  if (!METRICS.has(metric)) return null;
-  if (!WINDOWS.has(window)) return null;
-  if (!OPERATORS.has(operator)) return null;
-  if (target === null) return null;
-  return { metric, window, operator, target };
+  previousRange?: { from: number; to: number };
 }
 
 function combineTriggered(
@@ -300,15 +269,88 @@ function combineTriggered(
     : items.every((item) => item.triggered);
 }
 
+function changeBetween(
+  current: number,
+  previous: number,
+  mode: ChangeMode | undefined,
+): number {
+  const absolute = current - previous;
+  if (mode !== "percent") return absolute;
+  if (previous === 0) return current === 0 ? 0 : 100;
+  return (absolute / previous) * 100;
+}
+
+async function evaluateCondition(
+  env: Env,
+  siteId: string,
+  condition: MetricCondition,
+  timezone: string,
+  now: number,
+  cache?: NotificationInvocationCache,
+): Promise<MetricConditionEvaluation> {
+  const { compare } = condition;
+  const read = (compareTo?: "previous_period" | "same_period_last_week") =>
+    loadConditionMetric(env, {
+      siteId,
+      condition,
+      window: metricWindowFor({
+        window: condition.window,
+        now,
+        timezone,
+        compareTo,
+      }),
+      cache,
+    });
+  const [current, previous] = await Promise.all([
+    read(),
+    compare === "value" ? null : read(compare),
+  ]);
+  const change = previous
+    ? changeBetween(current.value, previous.value, condition.mode)
+    : undefined;
+  const sampleTooSmall =
+    Math.max(current.sample, previous?.sample ?? 0) < condition.minSample;
+  return {
+    metric: condition.metric,
+    ...(condition.eventName ? { eventName: condition.eventName } : {}),
+    ...(condition.filter ? { filtered: true } : {}),
+    window: metricWindowKey(condition.window),
+    compare,
+    value: current.value,
+    ...(previous
+      ? { current: current.value, previous: previous.value, change }
+      : {}),
+    ...(condition.mode ? { mode: condition.mode } : {}),
+    operator: condition.operator,
+    target: condition.value,
+    triggered:
+      !sampleTooSmall &&
+      compareThreshold(
+        change ?? current.value,
+        condition.operator,
+        condition.value,
+      ),
+    ...(sampleTooSmall ? { sampleTooSmall } : {}),
+    range: current.range,
+    ...(previous ? { previousRange: previous.range } : {}),
+  };
+}
+
 function conditionSummary(
   evaluations: MetricConditionEvaluation[],
   locale: Locale = DEFAULT_LOCALE,
 ) {
   return evaluations
-    .map(
-      (item) =>
-        `${item.window.replaceAll("_", " ")} ${item.metric} ${numberWithCommas(item.value, locale)} ${item.operator} ${numberWithCommas(item.target, locale)}`,
-    )
+    .map((item) => {
+      const name = `${item.window.replaceAll("_", " ")} ${item.eventName ?? item.metric}${item.filtered ? " (filtered)" : ""}`;
+      const format = (value: number) =>
+        formatNotificationMetricValue(item.metric, value, locale);
+      const result =
+        item.change === undefined
+          ? `${name} ${format(item.value)} ${item.operator} ${format(item.target)}`
+          : `${name} changed ${notificationChangeLabel(locale, { ...item })} (${format(item.previous ?? 0)} to ${format(item.value)})`;
+      return item.sampleTooSmall ? `${result}, sample too small` : result;
+    })
     .join("; ");
 }
 
@@ -319,21 +361,31 @@ function ruleStateSection(
   return isRecord(state[key]) ? (state[key] as Record<string, unknown>) : {};
 }
 
-function thresholdTriggerKey(
+/**
+ * Identifies the windows a rule has already alerted about. Written the way it
+ * was before version 2, so an upgrade repeats nothing. Events and filters are
+ * left out: changing them clears the state of the rule.
+ */
+function triggerKey(
+  type: MetricRuleType,
   combinator: ConditionCombinator,
   evaluations: MetricConditionEvaluation[],
 ) {
   return [
-    "threshold",
+    type,
     combinator,
     ...evaluations.map((item) =>
       [
         item.metric,
         item.window,
+        ...(item.mode ? [item.mode] : []),
         item.operator,
         item.target,
         item.range.from,
         item.range.to,
+        ...(item.previousRange
+          ? [item.previousRange.from, item.previousRange.to]
+          : []),
       ].join(":"),
     ),
   ].join("|");
@@ -349,9 +401,10 @@ async function getSiteDisplay(
   return row.domain || row.name || "Site";
 }
 
-async function evaluateThresholdRule(
+async function evaluateMetricRule(
   env: Env,
   rule: NotificationRule,
+  type: MetricRuleType,
   now: number,
   cache?: NotificationInvocationCache,
   locale: Locale = DEFAULT_LOCALE,
@@ -359,282 +412,129 @@ async function evaluateThresholdRule(
   if (!rule.siteId) return { status: "skipped", reason: "missing_site_id" };
   const site = await getSiteDisplay(env, rule.siteId, cache);
   if (!site) return { status: "skipped", reason: "site_not_found" };
-  const { combinator, items } = conditionItems(rule.condition);
-  const validItems = items.map(validMetricCondition);
-  if (validItems.some((item) => item === null)) {
-    if (items.length === 1) {
-      const item = items[0] ?? {};
-      const metric = conditionString(item, "metric") as NotificationMetric;
-      const window = conditionString(
-        item,
-        "window",
-      ) as NotificationMetricWindow;
-      const operator = conditionString(item, "operator") as ThresholdOperator;
-      if (!METRICS.has(metric))
-        return { status: "skipped", reason: "invalid_metric" };
-      if (!WINDOWS.has(window))
-        return { status: "skipped", reason: "invalid_window" };
-      if (!OPERATORS.has(operator))
-        return { status: "skipped", reason: "invalid_operator" };
-      return { status: "skipped", reason: "invalid_value" };
-    }
-    return { status: "skipped", reason: "invalid_condition" };
+  const read = readMetricRuleCondition(
+    type,
+    rule.condition,
+    "timezone" in rule.schedule ? rule.schedule.timezone : undefined,
+  );
+  if (!read.ok) return { status: "skipped", reason: read.reason };
+  const { condition } = read;
+  // A saved filter can stop being valid when the filter language changes.
+  if (condition.conditions.some((item) => item.filter)) {
+    const reason = notificationConditionError(
+      type,
+      rule.condition,
+      rule.schedule,
+    );
+    if (reason) return { status: "skipped", reason };
   }
+
   const evaluations: MetricConditionEvaluation[] = [];
-  for (const item of validItems) {
-    if (!item) continue;
-    const result = await loadMetricValue(env, {
-      siteId: rule.siteId,
-      metric: item.metric,
-      window: item.window,
-      now,
-      cache,
-    });
-    evaluations.push({
-      metric: item.metric,
-      window: item.window,
-      value: result.value,
-      operator: item.operator,
-      target: item.target,
-      triggered: compareThreshold(result.value, item.operator, item.target),
-      range: result.range,
-    });
+  for (const item of condition.conditions) {
+    evaluations.push(
+      await evaluateCondition(
+        env,
+        rule.siteId,
+        item,
+        condition.timezone,
+        now,
+        cache,
+      ),
+    );
   }
-  const triggered = combineTriggered(combinator, evaluations);
+  const triggered = combineTriggered(condition.combinator, evaluations);
+  // With "any", name the condition that matched instead of the first one.
+  const primary = evaluations.find((item) => item.triggered) ?? evaluations[0];
   const data = {
     ruleId: rule.id,
+    ruleName: rule.name,
     siteId: rule.siteId,
     siteName: site,
     siteDomain: site,
-    metric: evaluations[0]?.metric,
-    window: evaluations[0]?.window,
-    value: evaluations[0]?.value,
-    operator: evaluations[0]?.operator,
-    target: evaluations[0]?.target,
-    combinator,
+    ...primary,
+    combinator: condition.combinator,
     conditions: evaluations,
     triggered,
-    range: evaluations[0]?.range,
   };
+  const label = type === "threshold" ? "Threshold" : "Change";
+  const summary = conditionSummary(evaluations, locale);
+  const section = ruleStateSection(rule.state, type);
+  const nextState = (patch: Record<string, unknown>) => ({
+    ...rule.state,
+    [type]: { ...section, ...patch, updatedAt: now },
+  });
+  const quiet = (
+    text: string,
+    extra: { data?: Record<string, unknown>; state?: Record<string, unknown> },
+  ): NotificationRuleEvaluationResult => ({
+    status: "checked",
+    triggered: false,
+    summary: `${label} conditions ${text}: ${summary}.`,
+    data: { ...data, ...extra.data },
+    ...(extra.state ? { state: extra.state } : {}),
+  });
+
+  const afterRecovery = condition.repeat === "after_recovery";
   if (!triggered) {
-    return {
-      status: "checked",
-      triggered: false,
-      summary: `Threshold conditions did not match: ${conditionSummary(evaluations, locale)}.`,
-      data,
-    };
+    // Too little traffic says nothing about whether the problem is over.
+    const recovered =
+      afterRecovery &&
+      section.active === true &&
+      !evaluations.some((item) => item.sampleTooSmall);
+    return quiet(
+      "did not match",
+      recovered ? { state: nextState({ active: false }) } : {},
+    );
   }
-  const summary = `${combinator.toUpperCase()} threshold matched: ${conditionSummary(evaluations, locale)}.`;
-  const triggerKey = thresholdTriggerKey(combinator, evaluations);
-  if (ruleStateSection(rule.state, "threshold").lastTriggerKey === triggerKey) {
-    return {
-      status: "checked",
-      triggered: false,
-      summary: `Threshold conditions already triggered for this window: ${conditionSummary(evaluations, locale)}.`,
-      data: { ...data, duplicate: true, triggerKey },
-    };
-  }
-  return {
-    status: "triggered",
-    cooldownUntil: cooldownUntilFor(rule.condition, now),
-    state: {
-      ...rule.state,
-      threshold: {
-        ...ruleStateSection(rule.state, "threshold"),
-        lastTriggerKey: triggerKey,
-        updatedAt: now,
-      },
-    },
-    data,
-    message: {
-      type: "threshold",
-      severity: "warning",
-      requiresAttention: true,
-      title: `${site} traffic threshold reached`,
-      summary,
-      bodyText: `${site} traffic threshold reached
 
-${summary}`,
-      data,
-    },
-  };
-}
-
-interface ChangeConditionEvaluation {
-  metric: NotificationMetric;
-  window: NotificationMetricWindow;
-  current: number;
-  previous: number;
-  change: number;
-  mode: ChangeMode;
-  operator: ThresholdOperator;
-  target: number;
-  triggered: boolean;
-  range: { from: number; to: number };
-  previousRange: { from: number; to: number };
-}
-
-function validChangeCondition(item: Record<string, unknown>): {
-  metric: NotificationMetric;
-  window: NotificationMetricWindow;
-  mode: ChangeMode;
-  operator: ThresholdOperator;
-  target: number;
-} | null {
-  const metric = conditionString(item, "metric") as NotificationMetric;
-  const window = conditionString(item, "window") as NotificationMetricWindow;
-  const mode = conditionString(item, "mode") as ChangeMode;
-  const operator = conditionString(item, "operator") as ThresholdOperator;
-  const target = conditionNumber(item, "value");
-  if (!METRICS.has(metric)) return null;
-  if (!WINDOWS.has(window)) return null;
-  if (!CHANGE_MODES.has(mode)) return null;
-  if (!OPERATORS.has(operator)) return null;
-  if (target === null) return null;
-  return { metric, window, mode, operator, target };
-}
-
-function changeTriggerKey(
-  combinator: ConditionCombinator,
-  evaluations: ChangeConditionEvaluation[],
-) {
-  return [
-    "change",
-    combinator,
-    ...evaluations.map((item) =>
-      [
-        item.metric,
-        item.window,
-        item.mode,
-        item.operator,
-        item.target,
-        item.range.from,
-        item.range.to,
-        item.previousRange.from,
-        item.previousRange.to,
-      ].join(":"),
-    ),
-  ].join("|");
-}
-
-async function evaluateChangeRule(
-  env: Env,
-  rule: NotificationRule,
-  now: number,
-  cache?: NotificationInvocationCache,
-  locale: Locale = DEFAULT_LOCALE,
-): Promise<NotificationRuleEvaluationResult> {
-  if (!rule.siteId) return { status: "skipped", reason: "missing_site_id" };
-  const site = await getSiteDisplay(env, rule.siteId, cache);
-  if (!site) return { status: "skipped", reason: "site_not_found" };
-  const { combinator, items } = conditionItems(rule.condition);
-  const validItems = items.map(validChangeCondition);
-  if (validItems.some((item) => item === null)) {
-    return { status: "skipped", reason: "invalid_condition" };
-  }
-  const evaluations: ChangeConditionEvaluation[] = [];
-  for (const item of validItems) {
-    if (!item) continue;
-    const [current, previous] = await Promise.all([
-      loadMetricValue(env, {
-        siteId: rule.siteId,
-        metric: item.metric,
-        window: item.window,
-        now,
-        cache,
-      }),
-      loadPreviousMetricValue(env, {
-        siteId: rule.siteId,
-        metric: item.metric,
-        window: item.window,
-        now,
-        cache,
-      }),
-    ]);
-    const absolute = current.value - previous.value;
-    const percent =
-      previous.value === 0
-        ? current.value === 0
-          ? 0
-          : 100
-        : (absolute / previous.value) * 100;
-    const change = item.mode === "percent" ? percent : absolute;
-    evaluations.push({
-      metric: item.metric,
-      window: item.window,
-      current: current.value,
-      previous: previous.value,
-      change,
-      mode: item.mode,
-      operator: item.operator,
-      target: item.target,
-      triggered: compareThreshold(change, item.operator, item.target),
-      range: current.range,
-      previousRange: previous.range,
+  const key = triggerKey(type, condition.combinator, evaluations);
+  if (afterRecovery) {
+    if (section.active === true) {
+      return quiet("still match and were already reported", {
+        data: { duplicate: true },
+      });
+    }
+    // Cooling down here instead of pausing the rule keeps watching for the
+    // recovery, and still reports a problem that outlasts the cooldown.
+    const notifiedAt = Number(section.notifiedAt ?? 0);
+    const waitUntil = notifiedAt + condition.cooldownMinutes * 60;
+    if (notifiedAt > 0 && now < waitUntil) {
+      return quiet("matched again during the cooldown", {
+        data: { coolingDownUntil: waitUntil },
+      });
+    }
+  } else if (section.lastTriggerKey === key) {
+    return quiet("already triggered for this window", {
+      data: { duplicate: true, triggerKey: key },
     });
   }
-  const triggered = combineTriggered(combinator, evaluations);
-  const summary = evaluations
-    .map(
-      (item) =>
-        `${item.window.replaceAll("_", " ")} ${item.metric} changed ${numberWithCommas(item.change, locale)}${item.mode === "percent" ? "%" : ""} (${numberWithCommas(item.previous, locale)} to ${numberWithCommas(item.current, locale)})`,
-    )
-    .join("; ");
-  const data = {
-    ruleId: rule.id,
-    siteId: rule.siteId,
-    siteName: site,
-    siteDomain: site,
-    combinator,
-    conditions: evaluations,
-    metric: evaluations[0]?.metric,
-    window: evaluations[0]?.window,
-    current: evaluations[0]?.current,
-    previous: evaluations[0]?.previous,
-    change: evaluations[0]?.change,
-    mode: evaluations[0]?.mode,
-    operator: evaluations[0]?.operator,
-    target: evaluations[0]?.target,
-    triggered,
-  };
-  if (!triggered) {
-    return {
-      status: "checked",
-      triggered: false,
-      summary: `Change conditions did not match: ${summary}.`,
-      data,
-    };
-  }
-  const triggerKey = changeTriggerKey(combinator, evaluations);
-  if (ruleStateSection(rule.state, "change").lastTriggerKey === triggerKey) {
-    return {
-      status: "checked",
-      triggered: false,
-      summary: `Change conditions already triggered for this window: ${summary}.`,
-      data: { ...data, duplicate: true, triggerKey },
-    };
-  }
+
+  const title =
+    type === "threshold"
+      ? `${site} traffic threshold reached`
+      : `${site} traffic change detected`;
+  const messageSummary =
+    type === "threshold"
+      ? `${condition.combinator.toUpperCase()} threshold matched: ${summary}.`
+      : summary;
   return {
     status: "triggered",
-    cooldownUntil: cooldownUntilFor(rule.condition, now),
-    state: {
-      ...rule.state,
-      change: {
-        ...ruleStateSection(rule.state, "change"),
-        lastTriggerKey: triggerKey,
-        updatedAt: now,
-      },
-    },
+    cooldownUntil:
+      !afterRecovery && condition.cooldownMinutes > 0
+        ? now + condition.cooldownMinutes * 60
+        : null,
+    state: nextState({
+      lastTriggerKey: key,
+      ...(afterRecovery ? { active: true, notifiedAt: now } : {}),
+    }),
     data,
     message: {
-      type: "change",
+      type,
       severity: "warning",
       requiresAttention: true,
-      title: `${site} traffic change detected`,
-      summary,
-      bodyText: `${site} traffic change detected
-
-${summary}`,
+      title,
+      summary: messageSummary,
+      bodyText: `${title}\n\n${messageSummary}`,
       data,
     },
   };
@@ -674,7 +574,12 @@ async function evaluateMilestoneRule(
   const metricState = isRecord(milestoneState[metric])
     ? (milestoneState[metric] as Record<string, unknown>)
     : {};
-  const lastBucket = Math.trunc(Number(metricState.lastBucket ?? 0));
+  // The first check only records where the total stands: a site that passed
+  // the milestone long ago has nothing new to report.
+  const firstCheck = metricState.lastBucket === undefined;
+  const lastBucket = firstCheck
+    ? bucket
+    : Math.trunc(Number(metricState.lastBucket));
   const triggered = bucket > 0 && bucket > lastBucket;
   const nextState = {
     ...rule.state,
@@ -699,6 +604,15 @@ async function evaluateMilestoneRule(
     lastBucket,
     triggered,
   };
+  if (firstCheck) {
+    return {
+      status: "checked",
+      triggered: false,
+      summary: `${metric} total ${numberWithCommas(value, locale)} recorded as the starting point.`,
+      state: nextState,
+      data: { ...data, firstCheck },
+    };
+  }
   if (!triggered) {
     return {
       status: "checked",
@@ -808,10 +722,8 @@ export async function evaluateNotificationRule(
     return evaluateReportRule(env, rule, now, cache, locale);
   if (rule.type === "milestone")
     return evaluateMilestoneRule(env, rule, now, cache, locale);
-  if (rule.type === "threshold")
-    return evaluateThresholdRule(env, rule, now, cache, locale);
-  if (rule.type === "change")
-    return evaluateChangeRule(env, rule, now, cache, locale);
+  if (isMetricRuleType(rule.type))
+    return evaluateMetricRule(env, rule, rule.type, now, cache, locale);
   if (rule.type === "health") return evaluateHealthRule(env, rule, now, cache);
   return {
     status: "skipped",

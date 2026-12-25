@@ -386,6 +386,12 @@ describe("notification rule Typed DAL differential checks", () => {
       name: " Created rule ",
       type: "threshold",
       schedule: { kind: "interval", everyMinutes: 60 },
+      condition: {
+        metric: "visitors",
+        window: "last_1h",
+        operator: ">=",
+        value: 1,
+      },
     });
     expect(created.id).toBe("created-rule");
     expect(trace.preparedSql).toHaveLength(beforeCreate + 2);

@@ -26,10 +26,12 @@ import {
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
+import { MAX_METRIC_CONDITIONS } from "@/lib/notifications/metric-condition";
 import { cn } from "@/lib/utils";
 
 import {
   browserDefaultTimeZone,
+  conditionsForType,
   cooldownLabel,
   defaultMetricCondition,
   defaultName,
@@ -176,6 +178,9 @@ export function RuleFormFields({
               onClick={() =>
                 onChange({
                   type,
+                  ...(type === form.type
+                    ? {}
+                    : { conditions: conditionsForType(form.conditions) }),
                   scheduleKind:
                     type === "report"
                       ? scheduleKindFromReportType(form.reportType)
@@ -335,151 +340,62 @@ export function RuleFormFields({
 
                     <AutoResizer initial duration={0.2}>
                       <div className="space-y-3">
-                        {form.conditions.map((condition, index) => (
-                          <div
-                            key={condition.id}
-                            className="grid gap-3 border-l border-border pl-3 md:grid-cols-2 xl:grid-cols-[1.1fr_1.2fr_0.8fr_1fr_auto]"
-                          >
-                            <div className="text-xs font-medium text-muted-foreground md:col-span-2 xl:col-span-5">
-                              {formatI18nTemplate(copy.conditionItemTitle, {
-                                index: String(index + 1),
-                              })}
-                            </div>
-                            <Field>
-                              <FieldLabel>{copy.metricLabel}</FieldLabel>
-                              <Select
-                                value={condition.metric}
-                                onValueChange={(value) => {
-                                  if (
-                                    value === "views" ||
-                                    value === "visitors" ||
-                                    value === "sessions"
-                                  ) {
-                                    updateCondition(condition.id, {
-                                      metric: value,
-                                    });
+                        {form.conditions.map((condition, index) =>
+                          condition.kept ? (
+                            <div
+                              key={condition.id}
+                              className="flex items-start justify-between gap-3 border-l border-border pl-3"
+                            >
+                              <div className="min-w-0 space-y-1">
+                                <div className="text-xs font-medium text-muted-foreground">
+                                  {formatI18nTemplate(copy.conditionItemTitle, {
+                                    index: String(index + 1),
+                                  })}
+                                </div>
+                                <p className="text-sm break-words">
+                                  {
+                                    ruleSummaryLines(copy, terms, {
+                                      ...form,
+                                      conditions: [condition],
+                                    })[0]
                                   }
-                                }}
-                              >
-                                <SelectTrigger className="w-full">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="views">
-                                    {copy.metrics.views}
-                                  </SelectItem>
-                                  <SelectItem value="visitors">
-                                    {copy.metrics.visitors}
-                                  </SelectItem>
-                                  <SelectItem value="sessions">
-                                    {copy.metrics.sessions}
-                                  </SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </Field>
-                            <Field>
-                              <FieldLabel>{copy.windowLabel}</FieldLabel>
-                              <Select
-                                value={condition.window}
-                                onValueChange={(value) => {
-                                  if (
-                                    value === "last_1h" ||
-                                    value === "last_24h" ||
-                                    value === "yesterday"
-                                  ) {
-                                    updateCondition(condition.id, {
-                                      window: value,
-                                    });
-                                  }
-                                }}
-                              >
-                                <SelectTrigger className="w-full">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="last_1h">
-                                    {copy.windows.last_1h}
-                                  </SelectItem>
-                                  <SelectItem value="last_24h">
-                                    {copy.windows.last_24h}
-                                  </SelectItem>
-                                  <SelectItem value="yesterday">
-                                    {copy.windows.yesterday}
-                                  </SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </Field>
-                            <Field>
-                              <FieldLabel>{copy.operatorLabel}</FieldLabel>
-                              <Select
-                                value={condition.operator}
-                                onValueChange={(value) => {
-                                  if (
-                                    value === ">" ||
-                                    value === ">=" ||
-                                    value === "<" ||
-                                    value === "<="
-                                  ) {
-                                    updateCondition(condition.id, {
-                                      operator: value,
-                                    });
-                                  }
-                                }}
-                              >
-                                <SelectTrigger className="w-full">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value=">">&gt;</SelectItem>
-                                  <SelectItem value=">=">&gt;=</SelectItem>
-                                  <SelectItem value="<">&lt;</SelectItem>
-                                  <SelectItem value="<=">&lt;=</SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </Field>
-                            <Field>
-                              <FieldLabel>
-                                {form.type === "change"
-                                  ? copy.changeValueLabel
-                                  : copy.valueLabel}
-                              </FieldLabel>
-                              <Input
-                                type="number"
-                                value={condition.value}
-                                onChange={(event) =>
-                                  updateCondition(condition.id, {
-                                    value: event.target.value,
-                                  })
-                                }
-                              />
-                            </Field>
-                            <div className="flex items-end">
+                                </p>
+                                <p className="text-xs text-muted-foreground">
+                                  {copy.conditionKept}
+                                </p>
+                              </div>
                               <Button
                                 type="button"
                                 variant="outline"
-                                className="w-full px-2 xl:w-20"
                                 disabled={form.conditions.length <= 1}
                                 onClick={() => removeCondition(condition.id)}
                                 aria-label={copy.removeCondition}
                               >
                                 <RiDeleteBinLine />
-                                <span className="xl:sr-only">
-                                  {copy.removeCondition}
-                                </span>
                               </Button>
                             </div>
-                            {form.type === "change" ? (
-                              <Field className="md:col-span-2 xl:col-span-2">
-                                <FieldLabel>{copy.changeModeLabel}</FieldLabel>
+                          ) : (
+                            <div
+                              key={condition.id}
+                              className="grid gap-3 border-l border-border pl-3 md:grid-cols-2 xl:grid-cols-[1.1fr_1.2fr_0.8fr_1fr_auto]"
+                            >
+                              <div className="text-xs font-medium text-muted-foreground md:col-span-2 xl:col-span-5">
+                                {formatI18nTemplate(copy.conditionItemTitle, {
+                                  index: String(index + 1),
+                                })}
+                              </div>
+                              <Field>
+                                <FieldLabel>{copy.metricLabel}</FieldLabel>
                                 <Select
-                                  value={condition.changeMode}
+                                  value={condition.metric}
                                   onValueChange={(value) => {
                                     if (
-                                      value === "absolute" ||
-                                      value === "percent"
+                                      value === "views" ||
+                                      value === "visitors" ||
+                                      value === "sessions"
                                     ) {
                                       updateCondition(condition.id, {
-                                        changeMode: value,
+                                        metric: value,
                                       });
                                     }
                                   }}
@@ -488,24 +404,151 @@ export function RuleFormFields({
                                     <SelectValue />
                                   </SelectTrigger>
                                   <SelectContent>
-                                    <SelectItem value="percent">
-                                      {copy.changeModePercent}
+                                    <SelectItem value="views">
+                                      {copy.metrics.views}
                                     </SelectItem>
-                                    <SelectItem value="absolute">
-                                      {copy.changeModeAbsolute}
+                                    <SelectItem value="visitors">
+                                      {copy.metrics.visitors}
+                                    </SelectItem>
+                                    <SelectItem value="sessions">
+                                      {copy.metrics.sessions}
                                     </SelectItem>
                                   </SelectContent>
                                 </Select>
                               </Field>
-                            ) : null}
-                          </div>
-                        ))}
+                              <Field>
+                                <FieldLabel>{copy.windowLabel}</FieldLabel>
+                                <Select
+                                  value={condition.window}
+                                  onValueChange={(value) => {
+                                    if (
+                                      value === "last_1h" ||
+                                      value === "last_24h" ||
+                                      value === "yesterday"
+                                    ) {
+                                      updateCondition(condition.id, {
+                                        window: value,
+                                      });
+                                    }
+                                  }}
+                                >
+                                  <SelectTrigger className="w-full">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="last_1h">
+                                      {copy.windows.last_1h}
+                                    </SelectItem>
+                                    <SelectItem value="last_24h">
+                                      {copy.windows.last_24h}
+                                    </SelectItem>
+                                    <SelectItem value="yesterday">
+                                      {copy.windows.yesterday}
+                                    </SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </Field>
+                              <Field>
+                                <FieldLabel>{copy.operatorLabel}</FieldLabel>
+                                <Select
+                                  value={condition.operator}
+                                  onValueChange={(value) => {
+                                    if (
+                                      value === ">" ||
+                                      value === ">=" ||
+                                      value === "<" ||
+                                      value === "<="
+                                    ) {
+                                      updateCondition(condition.id, {
+                                        operator: value,
+                                      });
+                                    }
+                                  }}
+                                >
+                                  <SelectTrigger className="w-full">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value=">">&gt;</SelectItem>
+                                    <SelectItem value=">=">&gt;=</SelectItem>
+                                    <SelectItem value="<">&lt;</SelectItem>
+                                    <SelectItem value="<=">&lt;=</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </Field>
+                              <Field>
+                                <FieldLabel>
+                                  {form.type === "change"
+                                    ? copy.changeValueLabel
+                                    : copy.valueLabel}
+                                </FieldLabel>
+                                <Input
+                                  type="number"
+                                  value={condition.value}
+                                  onChange={(event) =>
+                                    updateCondition(condition.id, {
+                                      value: event.target.value,
+                                    })
+                                  }
+                                />
+                              </Field>
+                              <div className="flex items-end">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  className="w-full px-2 xl:w-20"
+                                  disabled={form.conditions.length <= 1}
+                                  onClick={() => removeCondition(condition.id)}
+                                  aria-label={copy.removeCondition}
+                                >
+                                  <RiDeleteBinLine />
+                                  <span className="xl:sr-only">
+                                    {copy.removeCondition}
+                                  </span>
+                                </Button>
+                              </div>
+                              {form.type === "change" ? (
+                                <Field className="md:col-span-2 xl:col-span-2">
+                                  <FieldLabel>
+                                    {copy.changeModeLabel}
+                                  </FieldLabel>
+                                  <Select
+                                    value={condition.changeMode}
+                                    onValueChange={(value) => {
+                                      if (
+                                        value === "absolute" ||
+                                        value === "percent"
+                                      ) {
+                                        updateCondition(condition.id, {
+                                          changeMode: value,
+                                        });
+                                      }
+                                    }}
+                                  >
+                                    <SelectTrigger className="w-full">
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="percent">
+                                        {copy.changeModePercent}
+                                      </SelectItem>
+                                      <SelectItem value="absolute">
+                                        {copy.changeModeAbsolute}
+                                      </SelectItem>
+                                    </SelectContent>
+                                  </Select>
+                                </Field>
+                              ) : null}
+                            </div>
+                          ),
+                        )}
                       </div>
                     </AutoResizer>
 
                     <Button
                       type="button"
                       variant="outline"
+                      disabled={form.conditions.length >= MAX_METRIC_CONDITIONS}
                       onClick={addCondition}
                     >
                       <RiAddLine data-icon="inline-start" />

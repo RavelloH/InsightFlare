@@ -21,11 +21,13 @@ import {
 import type { Locale } from "@/lib/i18n/config";
 import type { NotificationContent } from "@/lib/notifications/content";
 import {
+  notificationChangeLabel,
   notificationMetricLabel,
   notificationWindowLabel,
 } from "@/lib/notifications/content";
 import {
   formatNotificationDateTime,
+  formatNotificationMetricValue,
   formatNotificationNumber,
 } from "@/lib/notifications/email-format";
 import { NOTIFICATION_EMAIL_MESSAGES } from "@/lib/notifications/email-i18n";
@@ -164,7 +166,11 @@ function ThresholdEmail({ locale, message }: NotificationEmailProps) {
         rows={[
           {
             label: messages.common.metric,
-            value: notificationMetricLabel(locale, message.data.metric),
+            value: notificationMetricLabel(
+              locale,
+              message.data.metric,
+              message.data,
+            ),
           },
           {
             label: messages.common.window,
@@ -172,11 +178,15 @@ function ThresholdEmail({ locale, message }: NotificationEmailProps) {
           },
           {
             label: messages.common.currentValue,
-            value: formatNotificationNumber(message.data.value, locale),
+            value: formatNotificationMetricValue(
+              message.data.metric,
+              message.data.value,
+              locale,
+            ),
           },
           {
             label: messages.common.threshold,
-            value: `${operator} ${formatNotificationNumber(message.data.target, locale)}`,
+            value: `${operator} ${formatNotificationMetricValue(message.data.metric, message.data.target, locale)}`,
           },
         ]}
       />
@@ -211,10 +221,6 @@ function MilestoneEmail({ locale, message }: NotificationEmailProps) {
 
 function ChangeEmail({ locale, message }: NotificationEmailProps) {
   const messages = NOTIFICATION_EMAIL_MESSAGES[locale];
-  const changeValue = `${formatNotificationNumber(
-    message.data.change,
-    locale,
-  )}${message.data.mode === "percent" ? "%" : ""}`;
   return (
     <>
       <EmailBadge severity={message.severity}>
@@ -224,7 +230,11 @@ function ChangeEmail({ locale, message }: NotificationEmailProps) {
         rows={[
           {
             label: messages.common.metric,
-            value: notificationMetricLabel(locale, message.data.metric),
+            value: notificationMetricLabel(
+              locale,
+              message.data.metric,
+              message.data,
+            ),
           },
           {
             label: messages.common.window,
@@ -232,15 +242,23 @@ function ChangeEmail({ locale, message }: NotificationEmailProps) {
           },
           {
             label: messages.common.previousValue,
-            value: formatNotificationNumber(message.data.previous, locale),
+            value: formatNotificationMetricValue(
+              message.data.metric,
+              message.data.previous,
+              locale,
+            ),
           },
           {
             label: messages.common.currentValue,
-            value: formatNotificationNumber(message.data.current, locale),
+            value: formatNotificationMetricValue(
+              message.data.metric,
+              message.data.current,
+              locale,
+            ),
           },
           {
             label: messages.common.change,
-            value: changeValue,
+            value: notificationChangeLabel(locale, message.data),
           },
         ]}
       />
