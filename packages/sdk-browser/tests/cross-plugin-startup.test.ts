@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { validateCollectBatchV1 } from "@insightflare/sdk-core/collect-batch-v1";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
+import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
 import { load } from "./harness";
 
 const DIRECT_COMBINED: TrackerFeature[] = [
@@ -506,4 +507,175 @@ describe("combined cross-plugin startup, SPA, pagehide, and consent behavior", (
     ]);
     await allValid(deferredGranted);
   });
+
+  it.each([
+    ["Direct", [...DIRECT_COMBINED, "siteSearch"] as TrackerFeature[]],
+    ["Queue", [...QUEUE_COMBINED, "siteSearch"] as TrackerFeature[]],
+  ] as const)(
+    "%s: Hints+SPA+Vitals+SiteSearch with A ?q=alpha -> B ?q=beta at 20ms before DCL >320ms links both terms to their own Visit in order",
+    async (_mode, features) => {
+      const hints = withDelayedHints();
+      const t = load(features, {
+        url: "https://example.com/search?q=alpha",
+        readyState: "loading",
+        before: hints.before,
+        config: {
+          siteSearch: { ...DEFAULT_SITE_SEARCH, recordQuery: true },
+        },
+      });
+
+      // Navigate to B ?q=beta at 20ms while document is still loading.
+      vi.advanceTimersByTime(20);
+      t.win.history.pushState({}, "", "/search?q=beta");
+
+      // High-entropy hints resolve at 50ms (within the 200ms wait window).
+      vi.advanceTimersByTime(30);
+      hints.resolve({
+        mobile: false,
+        platform: "macOS",
+        platformVersion: "15.0",
+      });
+      await t.settle();
+
+      // SPA 300ms timer fires at 320ms while initial visit A has not opened yet.
+      vi.advanceTimersByTime(270);
+      await t.settle();
+      expect(t.sent).toEqual([]);
+
+      // DOMContentLoaded arrives at 500ms (>320ms).
+      vi.advanceTimersByTime(180);
+      t.domReady();
+      await t.settle();
+
+      // Emit FCP vital and advance past SiteSearch's 3000ms hold window + queue flush.
+      t.observers
+        .find((entry) => entry.type === "paint")
+        ?.emit([{ name: "first-contentful-paint", startTime: 210 }]);
+      vi.advanceTimersByTime(3100);
+      await t.settle();
+      vi.advanceTimersByTime(1100);
+      await t.settle();
+      t.pagehide();
+      await t.settle();
+
+      const records = await t.records();
+      const pageviews = records.filter((r) => r.kind === "pageview");
+      const searches = records.filter(
+        (r) => r.kind === "event" && r.name === "#site_search",
+      );
+      const perf = records.filter((r) => r.kind === "performance");
+      const leaves = records.filter((r) => r.kind === "leave");
+
+      expect(pageviews).toHaveLength(2);
+      expect(pageviews[0]).toMatchObject({
+        navigation: "initial",
+        context: {
+          pathname: "/search",
+          query: "?q=alpha",
+          uaClientHints: { platform: "macOS", platformVersion: "15.0" },
+        },
+      });
+      expect(pageviews[1]).toMatchObject({
+        navigation: "route",
+        previousVisitId: pageviews[0].visitId,
+        context: {
+          pathname: "/search",
+          query: "?q=beta",
+        },
+      });
+
+      expect(searches).toHaveLength(2);
+      expect(searches[0]).toMatchObject({
+        name: "#site_search",
+        identity: { kind: "visit", visitId: pageviews[0].visitId },
+        properties: { query: "alpha", method: "url" },
+      });
+      expect(searches[1]).toMatchObject({
+        name: "#site_search",
+        identity: { kind: "visit", visitId: pageviews[1].visitId },
+        properties: { query: "beta", method: "url" },
+      });
+
+      expect(perf).toHaveLength(1);
+      expect(perf[0]).toMatchObject({
+        visitId: pageviews[0].visitId,
+        metrics: { ttfb: 120.5, fcp: 210 },
+      });
+      expect(leaves).toHaveLength(1);
+      expect(leaves[0]).toMatchObject({
+        reason: "pagehide",
+        visitId: pageviews[1].visitId,
+      });
+      await allValid(t);
+    },
+  );
+
+  it.each([
+    ["Direct", [...DIRECT_COMBINED, "siteSearch"] as TrackerFeature[]],
+    ["Queue", [...QUEUE_COMBINED, "siteSearch"] as TrackerFeature[]],
+  ] as const)(
+    "%s: Hints+SPA+Vitals+SiteSearch immediate pagehide preserves keepalive and links both terms to their own Visit in order",
+    async (_mode, features) => {
+      const hints = withDelayedHints();
+      const t = load(features, {
+        url: "https://example.com/search?q=alpha",
+        readyState: "loading",
+        before: hints.before,
+        config: {
+          siteSearch: { ...DEFAULT_SITE_SEARCH, recordQuery: true },
+        },
+      });
+
+      vi.advanceTimersByTime(20);
+      t.win.history.pushState({}, "", "/search?q=beta");
+      vi.advanceTimersByTime(20);
+      t.pagehide();
+      await t.settle();
+
+      expect(t.sent.length).toBeGreaterThan(0);
+      expect(t.sent.every((entry) => entry.init?.keepalive === true)).toBe(
+        true,
+      );
+
+      const records = await t.records();
+      const pageviews = records.filter((r) => r.kind === "pageview");
+      const searches = records.filter(
+        (r) => r.kind === "event" && r.name === "#site_search",
+      );
+      const leaves = records.filter((r) => r.kind === "leave");
+      const perf = records.filter((r) => r.kind === "performance");
+
+      expect(pageviews).toHaveLength(2);
+      expect(pageviews[0]).toMatchObject({
+        navigation: "initial",
+        context: { pathname: "/search", query: "?q=alpha" },
+      });
+      expect(pageviews[1]).toMatchObject({
+        navigation: "route",
+        previousVisitId: pageviews[0].visitId,
+        context: { pathname: "/search", query: "?q=beta" },
+      });
+      expect(searches).toHaveLength(2);
+      expect(searches[0]).toMatchObject({
+        name: "#site_search",
+        identity: { kind: "visit", visitId: pageviews[0].visitId },
+        properties: { query: "alpha", method: "url" },
+      });
+      expect(searches[1]).toMatchObject({
+        name: "#site_search",
+        identity: { kind: "visit", visitId: pageviews[1].visitId },
+        properties: { query: "beta", method: "url" },
+      });
+      expect(leaves).toHaveLength(1);
+      expect(leaves[0]).toMatchObject({
+        reason: "pagehide",
+        visitId: pageviews[1].visitId,
+      });
+      expect(perf).toHaveLength(1);
+      expect(perf[0]).toMatchObject({
+        visitId: pageviews[0].visitId,
+      });
+      await allValid(t);
+    },
+  );
 });

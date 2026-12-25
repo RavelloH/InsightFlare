@@ -43,11 +43,6 @@ const schedule = () => {
   timer = setTimeout(commit, 300);
 };
 S.pre_ = commit;
-const onVisit = S.onVisit_;
-S.onVisit_ = (visit) => {
-  onVisit?.(visit);
-  commit(true);
-};
 // Wrap once, the first time collection is allowed; inert while it is not.
 // A route pending across any consent change is dropped.
 S.modes_.push(() => {

@@ -485,6 +485,7 @@ export function startVisit(
     S.visit_ = visit;
     S.hadVisit_ = true;
     S.onVisit_?.(visit);
+    S.pre_?.(true);
   } else if (IF_PAGE_URL_HOOK && visit.excludedUrl_ && allowed()) {
     // A suppressed route must not give subsequent events the previous
     // Visit's URL/identity. Observe later routes without inventing a Visit.
