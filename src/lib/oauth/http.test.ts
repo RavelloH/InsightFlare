@@ -1025,10 +1025,10 @@ for (const method of ["none", "client_secret_post"]) {
           limit: 100,
         });
         expect(registered.subject).toEqual(subject);
-        for (const [name, registryId] of [
-          ["#404", -102],
-          ["#site_search", -115],
-          ["#print", -125],
+        for (const [name, registryId, schemaVersion] of [
+          ["#404", -102, 2],
+          ["#site_search", -115, 2],
+          ["#print", -125, 2],
         ] as const) {
           expect(registered.items).toContainEqual({
             id: "system:" + name,
@@ -1037,7 +1037,7 @@ for (const method of ["none", "client_secret_post"]) {
             registryId,
             kind: "observation",
             allowedSources: ["browser"],
-            schemaVersion: 1,
+            schemaVersion,
             target: { system: true, name },
             siteAvailability: "unknown",
             observation: "not_checked",

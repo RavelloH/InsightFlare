@@ -175,7 +175,9 @@ export function registerTrackerF0EventProjection(x: E2eContext) {
       const collision = await save(on, {
         plugins: pluginPatch({
           dataLayer: {
-            maxPerMinute: 10,
+            layerName: "dataLayer",
+            mode: "mapped",
+            excludeEvents: [],
             rules: [{ source: "ordinary_data_layer", target, fields: [] }],
           },
         }),
