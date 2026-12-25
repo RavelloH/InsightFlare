@@ -1,4 +1,5 @@
 appName: InsightFlare
+appDescription: InsightFlare アナリティクスダッシュボード
 uiPrimitives:
   sidebarTitle: サイドバー
   sidebarMobileDescription: モバイル用サイドバーを表示します。

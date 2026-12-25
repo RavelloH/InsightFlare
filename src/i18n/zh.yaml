@@ -1,4 +1,5 @@
 appName: InsightFlare
+appDescription: InsightFlare 分析仪表盘
 uiPrimitives:
   sidebarTitle: 侧边栏
   sidebarMobileDescription: 显示移动端侧边栏。
