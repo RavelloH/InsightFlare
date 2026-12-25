@@ -50,12 +50,12 @@ export function metricConditionFilter(
   // The window bounds what a scheduled rule may read. Filters that look at
   // everything a visitor ever did would read the whole history every time.
   if (prepared.time.fullHistory) {
-    throw new Error("notification_filter_needs_full_history");
+    throw new NotificationConditionError("filter_full_history");
   }
   return prepared.filters ?? filters;
 }
 
-function filterIsValid(condition: MetricCondition): boolean {
+function filterError(condition: MetricCondition): MetricConditionError | null {
   const nowMs = Date.now();
   try {
     metricConditionFilter(condition, "", {
@@ -64,9 +64,11 @@ function filterIsValid(condition: MetricCondition): boolean {
       nowMs,
       timeZone: "UTC",
     });
-    return true;
-  } catch {
-    return false;
+    return null;
+  } catch (error) {
+    return error instanceof NotificationConditionError
+      ? error.reason
+      : "invalid_filter";
   }
 }
 
@@ -93,8 +95,9 @@ function checkNotificationCondition(
   );
   if (!result.ok) return result;
   const filtered = result.condition.conditions.filter((item) => item.filter);
-  if (!filtered.every(filterIsValid)) {
-    return { ok: false, reason: "invalid_filter" } as const;
+  for (const item of filtered) {
+    const reason = filterError(item);
+    if (reason) return { ok: false, reason } as const;
   }
   if (
     filtered.length > 0 &&

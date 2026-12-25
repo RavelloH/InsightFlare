@@ -72,6 +72,7 @@ export type MetricConditionError =
   | "invalid_metric"
   | "invalid_event"
   | "invalid_filter"
+  | "filter_full_history"
   | "invalid_window"
   | "invalid_compare"
   | "invalid_operator"

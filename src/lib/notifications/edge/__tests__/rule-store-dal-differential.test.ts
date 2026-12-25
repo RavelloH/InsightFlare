@@ -509,20 +509,79 @@ describe("notification rule Typed DAL differential checks", () => {
     expect(persisted?.cooldownUntil).toBe(8_000);
     expect(persisted?.stateJson).toBe(JSON.stringify({ advanced: true }));
 
-    // Somebody saved the rule while it was being checked.
+    // Somebody edited the rule while it was being checked.
+    const saved = () => legacyGet(database, updateRow.id);
+    const setRow = database.prepare(
+      `UPDATE notification_rules SET condition_json = ?, schedule_json = ?,
+         state_json = '{"fresh":true}', cooldown_until = NULL,
+         next_run_at = 7000, updated_at = 1500 WHERE id = ?`,
+    );
+    const schedule = JSON.stringify(ruleForSchedule.schedule);
+    const daily = JSON.stringify({ kind: "daily", time: "08:00" });
     for (const save of [
       advanceNotificationRuleSchedule,
       applyNotificationRuleManualRunResult,
     ]) {
-      await save(env, {
-        rule: { ...ruleForSchedule, updatedAt: 1 },
+      const result = {
+        rule: { ...ruleForSchedule, nextRunAt: 1_000 },
         checkedAt: 2_000,
-        state: { stale: true },
+        cooldownUntil: 9_000,
+        state: { old: "result" },
+      };
+      setRow.run('{"metric":"views"}', schedule, updateRow.id);
+      await save(env, result);
+      expect(saved()).toMatchObject({
+        stateJson: JSON.stringify({ fresh: true }),
+        cooldownUntil: null,
+        lastCheckedAt: 2_000,
       });
-      expect(legacyGet(database, updateRow.id)?.stateJson).toBe(
-        JSON.stringify({ advanced: true }),
-      );
+      // The schedule was not part of that edit, and moves on.
+      expect(saved()?.nextRunAt).toBe(3_600);
+
+      // A new name or schedule does not change what the check found out.
+      setRow.run("{}", daily, updateRow.id);
+      await save(env, result);
+      expect(saved()).toMatchObject({
+        stateJson: JSON.stringify({ old: "result" }),
+        cooldownUntil: 9_000,
+        nextRunAt: 7_000,
+      });
     }
+
+    // The other way round: an edit keeps what a check wrote after the edit
+    // read the rule.
+    setRow.run("{}", schedule, updateRow.id);
+    const prepare = env.DB.prepare.bind(env.DB);
+    const racing = {
+      ...env,
+      DB: Object.assign(Object.create(env.DB), {
+        prepare(sql: string) {
+          if (/UPDATE\s+"?notification_rules"?/i.test(sql)) {
+            database
+              .prepare(
+                `UPDATE notification_rules SET state_json = '{"late":true}',
+                   cooldown_until = 8000, next_run_at = 9000 WHERE id = ?`,
+              )
+              .run(updateRow.id);
+          }
+          return prepare(sql);
+        },
+      }),
+    } as typeof env;
+    await updateNotificationRule(racing, actor, {
+      ruleId: updateRow.id,
+      name: "Renamed again",
+    });
+    expect(saved()).toMatchObject({
+      stateJson: JSON.stringify({ late: true }),
+      cooldownUntil: 8_000,
+      nextRunAt: 9_000,
+    });
+    database
+      .prepare(
+        "UPDATE notification_rules SET state_json = ?, updated_at = 2000 WHERE id = ?",
+      )
+      .run(JSON.stringify({ advanced: true }), updateRow.id);
 
     const expiredCooldownRule = await getNotificationRule(env, updateRow.id);
     if (!expiredCooldownRule) throw new Error("missing_expired_cooldown_rule");

@@ -459,6 +459,90 @@ export async function listNotificationRules(
 function initialRuleState(type: string): Record<string, unknown> {
   return type === "milestone" ? { milestone: {} } : {};
 }
+type RuleColumns = Parameters<
+  Parameters<typeof update<typeof schema.notification_rules>>[1]
+>[0];
+/**
+ * Whether a rule still asks what a check answered. Renaming it or changing its
+ * recipients does not matter. The time covers rows whose JSON was written
+ * differently; every save and every check moves it.
+ */
+function stillEvaluates(columns: RuleColumns, rule: NotificationRule) {
+  return or(
+    eq(columns.updated_at, param(rule.updatedAt)),
+    and(
+      eq(columns.type, param(rule.type)),
+      rule.siteId === null
+        ? isNull(columns.site_id)
+        : eq(columns.site_id, param(rule.siteId)),
+      eq(columns.condition_json, param(safeJsonStringify(rule.condition))),
+    ),
+  );
+}
+/** What a finished check may write to a rule somebody could have edited. */
+function checkedRuleValues(
+  columns: RuleColumns,
+  input: {
+    rule: NotificationRule;
+    checkedAt: number;
+    triggeredAt?: number | null;
+    cooldownUntil?: number | null;
+    state?: Record<string, unknown>;
+  },
+  nextRunAt: number | null,
+) {
+  const { rule, checkedAt } = input;
+  return {
+    last_checked_at: checkedAt,
+    last_triggered_at: coalesce(
+      param(input.triggeredAt ?? null),
+      columns.last_triggered_at,
+    ),
+    next_run_at: caseWhen(
+      [
+        {
+          when: or(
+            eq(columns.updated_at, param(rule.updatedAt)),
+            eq(columns.schedule_json, param(safeJsonStringify(rule.schedule))),
+          ),
+          then: param(nextRunAt),
+        },
+      ],
+      columns.next_run_at,
+    ),
+    state_json: input.state
+      ? caseWhen(
+          [
+            {
+              when: stillEvaluates(columns, rule),
+              then: param(safeJsonStringify(input.state)),
+            },
+          ],
+          columns.state_json,
+        )
+      : columns.state_json,
+    cooldown_until: caseWhen(
+      [
+        {
+          when: and(
+            isNotNull(param(input.cooldownUntil ?? null)),
+            stillEvaluates(columns, rule),
+          ),
+          then: param(input.cooldownUntil ?? null),
+        },
+        {
+          when: and(
+            isNotNull(columns.cooldown_until),
+            lte(columns.cooldown_until, param(checkedAt)),
+          ),
+          then: param(null),
+        },
+      ],
+      columns.cooldown_until,
+    ),
+    updated_at: checkedAt,
+  };
+}
 /** Saving a rule in the current version is not a change of its condition. */
 function comparableCondition(
   type: string,
@@ -541,10 +625,6 @@ export async function updateNotificationRule(
           schedule,
         )
       : current.condition;
-  const nextRunAt =
-    input.schedule !== undefined
-      ? computeNextNotificationRunAt(schedule, now)
-      : current.nextRunAt;
   const recipient =
     input.recipient !== undefined
       ? normalizeNotificationRecipientConfig(input.recipient)
@@ -565,10 +645,6 @@ export async function updateNotificationRule(
     siteId !== current.siteId ||
     comparableCondition(nextType, nextCondition, schedule) !==
       comparableCondition(current.type, current.condition, current.schedule);
-  const nextState = stateShouldReset
-    ? initialRuleState(nextType)
-    : current.state;
-  const nextCooldownUntil = stateShouldReset ? null : current.cooldownUntil;
   await notificationRuleDatabase(env).run(
     compileD1Mutation(
       update(schema.notification_rules, (columns) => ({
@@ -585,9 +661,16 @@ export async function updateNotificationRule(
           schedule_json: safeJsonStringify(schedule),
           condition_json: safeJsonStringify(nextCondition),
           recipient_json: safeJsonStringify(recipient),
-          state_json: safeJsonStringify(nextState),
-          cooldown_until: nextCooldownUntil,
-          next_run_at: nextRunAt,
+          // What is not replaced stays as it is in the row, where a check may
+          // have written it since the rule was read.
+          state_json: stateShouldReset
+            ? safeJsonStringify(initialRuleState(nextType))
+            : columns.state_json,
+          cooldown_until: stateShouldReset ? null : columns.cooldown_until,
+          next_run_at:
+            input.schedule !== undefined
+              ? computeNextNotificationRunAt(schedule, now)
+              : columns.next_run_at,
           updated_at: now,
         },
         where: and(
@@ -674,41 +757,7 @@ export async function advanceNotificationRuleSchedule(
   await notificationRuleDatabase(env).run(
     compileD1Mutation(
       update(schema.notification_rules, (columns) => ({
-        set: {
-          last_checked_at: input.checkedAt,
-          last_triggered_at: coalesce(
-            param(input.triggeredAt ?? null),
-            columns.last_triggered_at,
-          ),
-          next_run_at: nextRunAt,
-          // A rule edited while it was being checked keeps its fresh state.
-          state_json: caseWhen(
-            [
-              {
-                when: eq(columns.updated_at, param(input.rule.updatedAt)),
-                then: param(safeJsonStringify(input.state ?? input.rule.state)),
-              },
-            ],
-            columns.state_json,
-          ),
-          cooldown_until: caseWhen(
-            [
-              {
-                when: isNotNull(param(input.cooldownUntil ?? null)),
-                then: param(input.cooldownUntil ?? null),
-              },
-              {
-                when: and(
-                  isNotNull(columns.cooldown_until),
-                  lte(columns.cooldown_until, param(input.checkedAt)),
-                ),
-                then: param(null),
-              },
-            ],
-            columns.cooldown_until,
-          ),
-          updated_at: input.checkedAt,
-        },
+        set: checkedRuleValues(columns, input, nextRunAt),
         where: eq(columns.id, param(input.rule.id)),
       })),
       { tag: "notifications.rules.advance_schedule" },
@@ -734,41 +783,7 @@ export async function applyNotificationRuleManualRunResult(
   await notificationRuleDatabase(env).run(
     compileD1Mutation(
       update(schema.notification_rules, (columns) => ({
-        set: {
-          last_checked_at: input.checkedAt,
-          last_triggered_at: coalesce(
-            param(input.triggeredAt ?? null),
-            columns.last_triggered_at,
-          ),
-          next_run_at: nextRunAt,
-          // A rule edited while it was being checked keeps its fresh state.
-          state_json: caseWhen(
-            [
-              {
-                when: eq(columns.updated_at, param(input.rule.updatedAt)),
-                then: param(safeJsonStringify(input.state ?? input.rule.state)),
-              },
-            ],
-            columns.state_json,
-          ),
-          cooldown_until: caseWhen(
-            [
-              {
-                when: isNotNull(param(input.cooldownUntil ?? null)),
-                then: param(input.cooldownUntil ?? null),
-              },
-              {
-                when: and(
-                  isNotNull(columns.cooldown_until),
-                  lte(columns.cooldown_until, param(input.checkedAt)),
-                ),
-                then: param(null),
-              },
-            ],
-            columns.cooldown_until,
-          ),
-          updated_at: input.checkedAt,
-        },
+        set: checkedRuleValues(columns, input, nextRunAt),
         where: eq(columns.id, param(input.rule.id)),
       })),
       { tag: "notifications.rules.apply_manual_run" },

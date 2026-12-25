@@ -3569,7 +3569,38 @@ teamManagement:
     conditionPercentagePoints: "{value} percentage points"
     conditionInvalid: Can't run
     conditionInvalidHint: The saved condition is no longer valid. Edit the rule to fix it.
-    conditionKept: This condition can't be edited here yet. It is kept as it is.
+    valueWithUnit: "{label} ({unit})"
+    eventLabel: "Event"
+    allEvents: "All events"
+    customWindow: "Custom"
+    windowHoursLabel: "Hours"
+    compareLabel: "Compare with"
+    comparePrevious: "Previous period"
+    compareLastWeek: "Same time last week"
+    minSampleLabel: "Minimum data"
+    minSampleCountHint: "No alert while both periods are below this number."
+    minSampleVisitsHint: "No alert while there are fewer visits than this."
+    filterLabel: "Filter"
+    filterCount: "Conditions: {count}"
+    filterNone: "No filter"
+    repeatLabel: "Repeat alerts"
+    cooldownAfterRecovery: "After a recovery, the next alert waits until this much time has passed since the last one."
+    valueUnits:
+      percent: "%"
+      percentagePoints: "percentage points"
+      seconds: "seconds"
+    repeatModes:
+      after_recovery: "Once, until it recovers"
+      cooldown: "Again after the cooldown"
+    conditionErrors:
+      invalid_event: "Choose an event again."
+      invalid_filter: "A filter is not valid. Open it and check its conditions."
+      filter_full_history: "A filter needs the full history of each visitor. Rules can only filter by what happened inside the time window."
+      invalid_window: "The time window must be a whole number from 1 to 744 hours."
+      invalid_value: "Enter a number in every condition."
+      invalid_min_sample: "The minimum data must be a whole number, 0 or more."
+      invalid_repeat: "The cooldown can be 366 days at most."
+      filter_interval_too_short: "Rules with a filter can run once an hour at most. Choose a longer interval."
     summaryReportSchedule: "{period}: {schedule}"
     summaryMilestoneCondition: "{metric} reaches every {step}"
     summaryHealthCondition: No data for {hours} hours

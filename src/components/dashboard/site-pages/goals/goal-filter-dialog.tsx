@@ -17,6 +17,7 @@ export function GoalFilterDialog({
   messages,
   siteId,
   window,
+  observationOnly = true,
   onOpenChange,
   onApply,
 }: {
@@ -26,6 +27,8 @@ export function GoalFilterDialog({
   readonly messages: AppMessages;
   readonly siteId: string;
   readonly window: TimeWindow;
+  /** Goals match single pages and events; other uses can filter by session. */
+  readonly observationOnly?: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly onApply: (filterDsl: string) => void;
 }) {
@@ -49,7 +52,7 @@ export function GoalFilterDialog({
             audience="private-dashboard"
             initialFilterDsl={filterDsl}
             messages={messages}
-            observationOnly
+            observationOnly={observationOnly}
             siteId={siteId}
             window={window}
             resolvedScope="event"

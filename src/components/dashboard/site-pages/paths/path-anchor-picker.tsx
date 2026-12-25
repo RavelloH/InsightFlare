@@ -54,6 +54,7 @@ export function PathNodePicker({
   grouping,
   enabled,
   disabled,
+  className = "max-w-64",
   onChange,
 }: PathNodePickerProps & {
   readonly label: string;
@@ -65,6 +66,7 @@ export function PathNodePicker({
   /** Not offered. */
   readonly hidden?: readonly string[];
   readonly disabled?: boolean;
+  readonly className?: string;
 }) {
   const labels = messages.sessionPaths;
   // Null until the picker is opened, which is when the lists are read.
@@ -167,7 +169,7 @@ export function PathNodePicker({
       disabled={disabled}
       searchPlaceholder={labels.searchAnchor}
       emptyLabel={messages.common.noData}
-      className="max-w-64"
+      className={className}
       onChange={onChange}
       onSearch={setSearch}
     />

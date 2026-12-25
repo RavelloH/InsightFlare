@@ -12,7 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@insightflare/ui/select";
-import { RiAddLine, RiDeleteBinLine } from "@remixicon/react";
+import { RiAddLine } from "@remixicon/react";
 
 import {
   buildTimeZoneOptions,
@@ -25,10 +25,10 @@ import {
 } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { formatI18nTemplate } from "@/lib/i18n/template";
 import { MAX_METRIC_CONDITIONS } from "@/lib/notifications/metric-condition";
 import { cn } from "@/lib/utils";
 
+import { MetricConditionFields } from "./metric-condition-fields";
 import {
   browserDefaultTimeZone,
   conditionsForType,
@@ -50,6 +50,7 @@ import {
   scheduleKindFromReportType,
   scheduleTextFromForm,
   TIME_OPTIONS,
+  usesTimezone,
   WEEK_DAY_INDEXES,
 } from "./model";
 function RuleFormSection({
@@ -70,24 +71,28 @@ function RuleFormSection({
   );
 }
 export function RuleFormFields({
-  copy,
-  terms,
+  messages,
   locale,
   form,
   sites,
   members,
   currentUserId,
   onChange,
+  onEditFilter,
 }: {
-  copy: AppMessages["teamManagement"]["notifications"];
-  terms: AppMessages["conditionDescription"];
+  messages: AppMessages;
   locale: Locale;
   form: RuleFormState;
   sites: SiteData[];
   members: MemberData[];
   currentUserId: string;
   onChange: (patch: Partial<RuleFormState>) => void;
+  /** The filter editor is a dialog of its own, next to this form. */
+  onEditFilter: (conditionId: string) => void;
 }) {
+  const copy = messages.teamManagement.notifications;
+  const metricType = form.type === "change" ? "change" : "threshold";
+  const metricRule = form.type === "threshold" || form.type === "change";
   const timeZones = useMemo(() => supportedTimeZones(), []);
   const timeZoneOptionTimestamp = useMemo(() => Date.now(), []);
   const [localTimeZone, setLocalTimeZone] = useState("UTC");
@@ -128,7 +133,7 @@ export function RuleFormFields({
     onChange({
       conditions: [
         ...form.conditions,
-        defaultMetricCondition(nextConditionId(form.conditions)),
+        defaultMetricCondition(metricType, nextConditionId(form.conditions)),
       ],
     });
   }
@@ -150,7 +155,32 @@ export function RuleFormFields({
     });
   }
 
-  const summaryLines = ruleSummaryLines(copy, terms, form);
+  const timezoneField = (
+    <Field className="min-w-0">
+      <FieldLabel>{copy.timezoneLabel}</FieldLabel>
+      <Select
+        value={form.timezone}
+        onValueChange={(timezone) => onChange({ timezone })}
+      >
+        <SelectTrigger className="w-full min-w-0">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent className="max-h-80">
+          {timeZoneOptions.map((timeZone) => (
+            <SelectItem key={timeZone.value} value={timeZone.value}>
+              {timeZone.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Field>
+  );
+
+  const summaryLines = ruleSummaryLines(
+    copy,
+    messages.conditionDescription,
+    form,
+  );
 
   return (
     <div className="space-y-5">
@@ -180,7 +210,7 @@ export function RuleFormFields({
                   type,
                   ...(type === form.type
                     ? {}
-                    : { conditions: conditionsForType(form.conditions) }),
+                    : { conditions: conditionsForType(type, form.conditions) }),
                   scheduleKind:
                     type === "report"
                       ? scheduleKindFromReportType(form.reportType)
@@ -339,209 +369,27 @@ export function RuleFormFields({
                     </div>
 
                     <AutoResizer initial duration={0.2}>
-                      <div className="space-y-3">
-                        {form.conditions.map((condition, index) =>
-                          condition.kept ? (
-                            <div
-                              key={condition.id}
-                              className="flex items-start justify-between gap-3 border-l border-border pl-3"
-                            >
-                              <div className="min-w-0 space-y-1">
-                                <div className="text-xs font-medium text-muted-foreground">
-                                  {formatI18nTemplate(copy.conditionItemTitle, {
-                                    index: String(index + 1),
-                                  })}
-                                </div>
-                                <p className="text-sm break-words">
-                                  {
-                                    ruleSummaryLines(copy, terms, {
-                                      ...form,
-                                      conditions: [condition],
-                                    })[0]
-                                  }
-                                </p>
-                                <p className="text-xs text-muted-foreground">
-                                  {copy.conditionKept}
-                                </p>
-                              </div>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                disabled={form.conditions.length <= 1}
-                                onClick={() => removeCondition(condition.id)}
-                                aria-label={copy.removeCondition}
-                              >
-                                <RiDeleteBinLine />
-                              </Button>
-                            </div>
-                          ) : (
-                            <div
-                              key={condition.id}
-                              className="grid gap-3 border-l border-border pl-3 md:grid-cols-2 xl:grid-cols-[1.1fr_1.2fr_0.8fr_1fr_auto]"
-                            >
-                              <div className="text-xs font-medium text-muted-foreground md:col-span-2 xl:col-span-5">
-                                {formatI18nTemplate(copy.conditionItemTitle, {
-                                  index: String(index + 1),
-                                })}
-                              </div>
-                              <Field>
-                                <FieldLabel>{copy.metricLabel}</FieldLabel>
-                                <Select
-                                  value={condition.metric}
-                                  onValueChange={(value) => {
-                                    if (
-                                      value === "views" ||
-                                      value === "visitors" ||
-                                      value === "sessions"
-                                    ) {
-                                      updateCondition(condition.id, {
-                                        metric: value,
-                                      });
-                                    }
-                                  }}
-                                >
-                                  <SelectTrigger className="w-full">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="views">
-                                      {copy.metrics.views}
-                                    </SelectItem>
-                                    <SelectItem value="visitors">
-                                      {copy.metrics.visitors}
-                                    </SelectItem>
-                                    <SelectItem value="sessions">
-                                      {copy.metrics.sessions}
-                                    </SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </Field>
-                              <Field>
-                                <FieldLabel>{copy.windowLabel}</FieldLabel>
-                                <Select
-                                  value={condition.window}
-                                  onValueChange={(value) => {
-                                    if (
-                                      value === "last_1h" ||
-                                      value === "last_24h" ||
-                                      value === "yesterday"
-                                    ) {
-                                      updateCondition(condition.id, {
-                                        window: value,
-                                      });
-                                    }
-                                  }}
-                                >
-                                  <SelectTrigger className="w-full">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="last_1h">
-                                      {copy.windows.last_1h}
-                                    </SelectItem>
-                                    <SelectItem value="last_24h">
-                                      {copy.windows.last_24h}
-                                    </SelectItem>
-                                    <SelectItem value="yesterday">
-                                      {copy.windows.yesterday}
-                                    </SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </Field>
-                              <Field>
-                                <FieldLabel>{copy.operatorLabel}</FieldLabel>
-                                <Select
-                                  value={condition.operator}
-                                  onValueChange={(value) => {
-                                    if (
-                                      value === ">" ||
-                                      value === ">=" ||
-                                      value === "<" ||
-                                      value === "<="
-                                    ) {
-                                      updateCondition(condition.id, {
-                                        operator: value,
-                                      });
-                                    }
-                                  }}
-                                >
-                                  <SelectTrigger className="w-full">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value=">">&gt;</SelectItem>
-                                    <SelectItem value=">=">&gt;=</SelectItem>
-                                    <SelectItem value="<">&lt;</SelectItem>
-                                    <SelectItem value="<=">&lt;=</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </Field>
-                              <Field>
-                                <FieldLabel>
-                                  {form.type === "change"
-                                    ? copy.changeValueLabel
-                                    : copy.valueLabel}
-                                </FieldLabel>
-                                <Input
-                                  type="number"
-                                  value={condition.value}
-                                  onChange={(event) =>
-                                    updateCondition(condition.id, {
-                                      value: event.target.value,
-                                    })
-                                  }
-                                />
-                              </Field>
-                              <div className="flex items-end">
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  className="w-full px-2 xl:w-20"
-                                  disabled={form.conditions.length <= 1}
-                                  onClick={() => removeCondition(condition.id)}
-                                  aria-label={copy.removeCondition}
-                                >
-                                  <RiDeleteBinLine />
-                                  <span className="xl:sr-only">
-                                    {copy.removeCondition}
-                                  </span>
-                                </Button>
-                              </div>
-                              {form.type === "change" ? (
-                                <Field className="md:col-span-2 xl:col-span-2">
-                                  <FieldLabel>
-                                    {copy.changeModeLabel}
-                                  </FieldLabel>
-                                  <Select
-                                    value={condition.changeMode}
-                                    onValueChange={(value) => {
-                                      if (
-                                        value === "absolute" ||
-                                        value === "percent"
-                                      ) {
-                                        updateCondition(condition.id, {
-                                          changeMode: value,
-                                        });
-                                      }
-                                    }}
-                                  >
-                                    <SelectTrigger className="w-full">
-                                      <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                      <SelectItem value="percent">
-                                        {copy.changeModePercent}
-                                      </SelectItem>
-                                      <SelectItem value="absolute">
-                                        {copy.changeModeAbsolute}
-                                      </SelectItem>
-                                    </SelectContent>
-                                  </Select>
-                                </Field>
-                              ) : null}
-                            </div>
-                          ),
-                        )}
+                      <div className="space-y-5">
+                        {form.conditions.map((condition, index) => (
+                          <MetricConditionFields
+                            key={condition.id}
+                            type={metricType}
+                            index={index}
+                            condition={condition}
+                            siteId={form.siteId}
+                            timeZone={form.timezone}
+                            messages={messages}
+                            onChange={(patch) =>
+                              updateCondition(condition.id, patch)
+                            }
+                            onRemove={
+                              form.conditions.length > 1
+                                ? () => removeCondition(condition.id)
+                                : undefined
+                            }
+                            onEditFilter={() => onEditFilter(condition.id)}
+                          />
+                        ))}
                       </div>
                     </AutoResizer>
 
@@ -655,32 +503,12 @@ export function RuleFormFields({
                             </SelectContent>
                           </Select>
                         </Field>
-                        <Field className="min-w-0">
-                          <FieldLabel>{copy.timezoneLabel}</FieldLabel>
-                          <Select
-                            value={form.timezone}
-                            onValueChange={(timezone) => onChange({ timezone })}
-                          >
-                            <SelectTrigger className="w-full min-w-0">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent className="max-h-80">
-                              {timeZoneOptions.map((timeZone) => (
-                                <SelectItem
-                                  key={timeZone.value}
-                                  value={timeZone.value}
-                                >
-                                  {timeZone.label}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </Field>
+                        {timezoneField}
                       </div>
                     ) : (
                       <div
                         key="interval-primary"
-                        className="grid gap-4 md:grid-cols-[minmax(0,11rem)]"
+                        className="grid gap-4 md:grid-cols-[11rem_minmax(0,1fr)]"
                       >
                         <Field>
                           <FieldLabel>{copy.intervalLabel}</FieldLabel>
@@ -718,6 +546,7 @@ export function RuleFormFields({
                             </SelectContent>
                           </Select>
                         </Field>
+                        {usesTimezone(form) ? timezoneField : null}
                       </div>
                     )}
                   </AutoTransition>
@@ -938,6 +767,32 @@ export function RuleFormFields({
               </AutoResizer>
             </div>
 
+            {metricRule ? (
+              <Field>
+                <FieldLabel>{copy.repeatLabel}</FieldLabel>
+                <Select
+                  value={form.repeat}
+                  onValueChange={(value) => {
+                    if (value === "cooldown" || value === "after_recovery") {
+                      onChange({ repeat: value });
+                    }
+                  }}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="after_recovery">
+                      {copy.repeatModes.after_recovery}
+                    </SelectItem>
+                    <SelectItem value="cooldown">
+                      {copy.repeatModes.cooldown}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+            ) : null}
+
             <div className="space-y-2">
               <Field>
                 <FieldLabel>{copy.cooldownLabel}</FieldLabel>
@@ -980,7 +835,9 @@ export function RuleFormFields({
                 </div>
               </Field>
               <p className="text-xs leading-5 text-muted-foreground">
-                {copy.cooldownDescription}
+                {metricRule && form.repeat === "after_recovery"
+                  ? copy.cooldownAfterRecovery
+                  : copy.cooldownDescription}
               </p>
             </div>
           </RuleFormSection>
@@ -1020,6 +877,7 @@ export function RuleFormFields({
                   form.scheduleKind,
                   form.reportType,
                   form.combinator,
+                  form.repeat,
                   summaryLines.join("|"),
                 ].join(":")}
                 duration={0.18}
@@ -1065,6 +923,16 @@ export function RuleFormFields({
                         {recipientTextFromForm(copy, form, memberByUserId)}
                       </p>
                     </div>
+                    {metricRule ? (
+                      <div>
+                        <p className="text-muted-foreground">
+                          {copy.repeatLabel}
+                        </p>
+                        <p className="mt-1 text-foreground">
+                          {copy.repeatModes[form.repeat]}
+                        </p>
+                      </div>
+                    ) : null}
                     <div>
                       <p className="text-muted-foreground">
                         {copy.cooldownLabel}

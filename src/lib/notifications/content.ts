@@ -143,6 +143,16 @@ function reportContent(input: NotificationContentInput): NotificationContent {
   };
 }
 
+/** Several rules can watch one site, so say which of them this is about. */
+function withRuleName(
+  input: NotificationContentInput,
+  summary: string,
+): string {
+  const { ruleName } = input.data;
+  if (typeof ruleName !== "string" || !ruleName.trim()) return summary;
+  return `${ruleName.trim()}${input.locale === "en" ? ": " : "："}${summary}`;
+}
+
 function thresholdContent(
   input: NotificationContentInput,
 ): NotificationContent {
@@ -167,13 +177,16 @@ function thresholdContent(
     input.locale,
   );
   const subject = format(messages.threshold.subject, { site });
-  const summary = format(messages.threshold.summary, {
-    window,
-    metric,
-    value,
-    operator,
-    target,
-  });
+  const summary = withRuleName(
+    input,
+    format(messages.threshold.summary, {
+      window,
+      metric,
+      value,
+      operator,
+      target,
+    }),
+  );
   return {
     subject,
     title: format(messages.threshold.title, { site }),
@@ -227,15 +240,18 @@ function changeContent(input: NotificationContentInput): NotificationContent {
   const window = notificationWindowLabel(input.locale, input.data.window);
   const change = notificationChangeLabel(input.locale, input.data);
   const subject = format(messages.change.subject, { site });
-  const summary = format(
-    input.data.compare === "same_period_last_week"
-      ? messages.change.summaryLastWeek
-      : messages.change.summary,
-    {
-      window,
-      metric,
-      change,
-    },
+  const summary = withRuleName(
+    input,
+    format(
+      input.data.compare === "same_period_last_week"
+        ? messages.change.summaryLastWeek
+        : messages.change.summary,
+      {
+        window,
+        metric,
+        change,
+      },
+    ),
   );
   return {
     subject,
