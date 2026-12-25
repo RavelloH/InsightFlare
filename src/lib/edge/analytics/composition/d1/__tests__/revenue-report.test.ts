@@ -249,6 +249,17 @@ describe("revenue report", () => {
       unmatchedRefunds: 1,
       currencyMismatchedRefunds: 0,
       overRefundedOrders: 0,
+      refundIssues: [
+        {
+          issue: "unmatched",
+          eventId: "r-unmatched",
+          orderId: "gone",
+          currency: "USD",
+          exponent: 2,
+          amountMinor: "50",
+          occurredAt: expect.any(Number),
+        },
+      ],
     });
   });
 
@@ -543,6 +554,13 @@ describe("revenue report", () => {
       "none",
     ]);
     expect(await ids({ search: "MISS" })).toEqual(["missing"]);
+    for (const [link, orderIds] of [
+      ["visit", ["b", "a"]],
+      ["direct", ["direct"]],
+      ["missing", ["missing"]],
+      ["none", ["none"]],
+    ] as const)
+      expect(await ids({ link })).toEqual(orderIds);
     expect(await ids({}, 'utm.campaign eq "august"')).toEqual(["direct", "a"]);
     await expect(
       ids({ search: "other", cursor: first.pagination.nextCursor! }),
@@ -556,6 +574,7 @@ describe("revenue report", () => {
       ["revenue-breakdown", { currency: "USD", dimension: "city" }],
       ["revenue-orders", {}],
       ["revenue-orders", { currency: "USD", refund: "some" }],
+      ["revenue-orders", { currency: "USD", link: "some" }],
     ] as const)
       await expect(read(operation, params)).rejects.toThrow(/^400/);
   });

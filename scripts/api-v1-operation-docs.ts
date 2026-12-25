@@ -776,6 +776,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
           unmatchedRefunds: 0,
           currencyMismatchedRefunds: 0,
           overRefundedOrders: 0,
+          refundIssues: [],
         },
       },
       meta: last7DaysExampleMeta({
@@ -903,6 +904,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
     fields: {
       search: "Only orders whose order ID contains this text.",
       refundStatus: "Only orders that were not, partly, or fully refunded.",
+      link: "Only orders connected to a visitor through a visit, an ID alone, a visit ID that was never recorded, or not at all.",
       currency:
         "Only orders in this ISO 4217 currency. Not together with convertTo.",
       convertTo:

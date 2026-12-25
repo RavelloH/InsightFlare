@@ -1,6 +1,13 @@
+import { currencyExponent } from "@insightflare/sdk-core/currencies";
 import { SYSTEM_EVENT_IDS } from "@insightflare/sdk-core/protocol";
 
 import type { DatabaseRuntime } from "@/lib/db";
+import {
+  REFUND_ISSUE_LIMIT,
+  type RevenueDiagnosticCounts,
+  type RevenueRefundIssue,
+  type RevenueRefundIssueKind,
+} from "@/lib/revenue/report";
 
 export interface RevenueWindow {
   sitePk: number;
@@ -9,15 +16,6 @@ export interface RevenueWindow {
   /** Exclusive end, Unix ms. */
   toMs: number;
   currency?: string;
-}
-
-export interface RevenueDiagnostics {
-  /** Refunds in the window whose order has no confirmed purchase. */
-  unmatchedRefunds: number;
-  /** Refunds in the window whose currency differs from their purchase. */
-  currencyMismatchedRefunds: number;
-  /** Orders refunded in the window whose total refunds exceed the purchase. */
-  overRefundedOrders: number;
 }
 
 export class RevenueAmountOverflowError extends Error {
@@ -54,7 +52,7 @@ export async function guardOverflow<T>(work: () => Promise<T>): Promise<T> {
 export async function queryRevenueDiagnostics(
   db: DatabaseRuntime,
   window: RevenueWindow,
-): Promise<RevenueDiagnostics> {
+): Promise<RevenueDiagnosticCounts> {
   windowValid(window);
   const purchase = SYSTEM_EVENT_IDS["@purchase"];
   const refund = SYSTEM_EVENT_IDS["@refund"];
@@ -62,50 +60,100 @@ export async function queryRevenueDiagnostics(
     ? "AND json_extract(properties_json, '$.currency') = ?"
     : "";
   const currencyBinding = window.currency ? [window.currency] : [];
+  const facts = `WITH refunds AS (
+      SELECT event_id, occurred_at,
+        json_extract(properties_json, '$.orderId') AS order_id,
+        json_extract(properties_json, '$.currency') AS currency,
+        json_extract(properties_json, '$.amountMinor') AS amount
+      FROM events
+      WHERE site_pk = ? AND event_name_id = ${refund}
+        AND occurred_at >= ? AND occurred_at < ? ${currencyFilter}
+    ), matched AS (
+      SELECT r.*, p.properties_json AS purchase
+      FROM refunds r LEFT JOIN events p ON p.site_pk = ? AND p.event_name_id = ${purchase}
+        AND json_extract(p.properties_json, '$.orderId') = r.order_id
+    ), orders AS (
+      SELECT order_id, event_id, max(occurred_at) AS occurred_at FROM refunds
+      GROUP BY order_id
+    ), over_refunded AS (
+      SELECT o.order_id, o.event_id, o.occurred_at,
+        json_extract(p.properties_json, '$.currency') AS currency,
+        p.purchase_amount_minor_gen AS paid,
+        (SELECT sum(json_extract(r.properties_json, '$.amountMinor'))
+          FROM events r WHERE r.site_pk = ? AND r.event_name_id = ${refund}
+            AND json_extract(r.properties_json, '$.orderId') = o.order_id
+            AND json_extract(r.properties_json, '$.currency') = json_extract(p.properties_json, '$.currency')) AS amount
+      FROM orders o
+      JOIN events p ON p.site_pk = ? AND p.event_name_id = ${purchase}
+        AND json_extract(p.properties_json, '$.orderId') = o.order_id
+    )`;
+  const bindings = [
+    window.sitePk,
+    window.fromMs,
+    window.toMs,
+    ...currencyBinding,
+    window.sitePk,
+    window.sitePk,
+    window.sitePk,
+  ];
+  const mismatch =
+    "purchase IS NOT NULL AND json_extract(purchase, '$.currency') <> currency";
   const counts = await guardOverflow(() =>
     db.first<{
       unmatched: number;
       mismatched: number;
       over: number;
     }>({
-      sql: `WITH refunds AS (
-          SELECT json_extract(properties_json, '$.orderId') AS order_id,
-            json_extract(properties_json, '$.currency') AS currency
-          FROM events
-          WHERE site_pk = ? AND event_name_id = ${refund}
-            AND occurred_at >= ? AND occurred_at < ? ${currencyFilter}
-        ), matched AS (
-          SELECT r.order_id, r.currency, p.properties_json AS purchase
-          FROM refunds r LEFT JOIN events p ON p.site_pk = ? AND p.event_name_id = ${purchase}
-            AND json_extract(p.properties_json, '$.orderId') = r.order_id
-        ), orders AS (SELECT DISTINCT order_id FROM refunds)
+      sql: `${facts}
         SELECT
           (SELECT count(*) FROM matched WHERE purchase IS NULL) AS unmatched,
-          (SELECT count(*) FROM matched WHERE purchase IS NOT NULL
-            AND json_extract(purchase, '$.currency') <> currency) AS mismatched,
-          (SELECT count(*) FROM orders o
-            JOIN events p ON p.site_pk = ? AND p.event_name_id = ${purchase}
-              AND json_extract(p.properties_json, '$.orderId') = o.order_id
-            WHERE (SELECT sum(json_extract(r.properties_json, '$.amountMinor'))
-              FROM events r WHERE r.site_pk = ? AND r.event_name_id = ${refund}
-                AND json_extract(r.properties_json, '$.orderId') = o.order_id
-                AND json_extract(r.properties_json, '$.currency') = json_extract(p.properties_json, '$.currency'))
-              > p.purchase_amount_minor_gen) AS over`,
-      bindings: [
-        window.sitePk,
-        window.fromMs,
-        window.toMs,
-        ...currencyBinding,
-        window.sitePk,
-        window.sitePk,
-        window.sitePk,
-      ],
+          (SELECT count(*) FROM matched WHERE ${mismatch}) AS mismatched,
+          (SELECT count(*) FROM over_refunded WHERE amount > paid) AS over`,
+      bindings,
       tag: "events.revenue.diagnostics",
     }),
   );
-  return {
+  const result = {
     unmatchedRefunds: Number(counts?.unmatched ?? 0),
     currencyMismatchedRefunds: Number(counts?.mismatched ?? 0),
     overRefundedOrders: Number(counts?.over ?? 0),
+  };
+  if (!Object.values(result).some(Boolean))
+    return { ...result, refundIssues: [] };
+  const rows = await guardOverflow(() =>
+    db.all<{
+      issue: RevenueRefundIssueKind;
+      eventId: string;
+      orderId: string;
+      currency: string;
+      amount: string;
+      occurredAt: number;
+    }>({
+      sql: `${facts}
+        SELECT 'unmatched' AS issue, event_id AS eventId, order_id AS orderId,
+          currency, CAST(amount AS TEXT) AS amount, occurred_at AS occurredAt
+        FROM matched WHERE purchase IS NULL
+        UNION ALL
+        SELECT 'currency_mismatch', event_id, order_id, currency,
+          CAST(amount AS TEXT), occurred_at
+        FROM matched WHERE ${mismatch}
+        UNION ALL
+        SELECT 'over_refunded', event_id, order_id, currency,
+          CAST(amount AS TEXT), occurred_at
+        FROM over_refunded WHERE amount > paid
+        ORDER BY occurredAt DESC, eventId LIMIT ${REFUND_ISSUE_LIMIT}`,
+      bindings,
+      tag: "events.revenue.refundIssues",
+    }),
+  );
+  return {
+    ...result,
+    refundIssues: (rows.results ?? []).map(
+      ({ amount, ...row }): RevenueRefundIssue => ({
+        ...row,
+        exponent: currencyExponent(row.currency),
+        amountMinor: amount,
+      }),
+    ),
   };
 }

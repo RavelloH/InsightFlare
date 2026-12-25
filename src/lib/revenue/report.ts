@@ -27,7 +27,36 @@ export type RevenueRefundState = (typeof REVENUE_REFUND_STATES)[number];
  * session, visitor or user ID, with a visit ID that was never recorded, or not
  * at all.
  */
-export type RevenueIdentity = "visit" | "direct" | "missing" | "none";
+export const REVENUE_IDENTITIES = [
+  "visit",
+  "direct",
+  "missing",
+  "none",
+] as const;
+export type RevenueIdentity = (typeof REVENUE_IDENTITIES)[number];
+
+export const REVENUE_REFUND_ISSUES = [
+  "unmatched",
+  "currency_mismatch",
+  "over_refunded",
+] as const;
+export type RevenueRefundIssueKind = (typeof REVENUE_REFUND_ISSUES)[number];
+
+/** Lists at most this many refunds; the counts cover all of them. */
+export const REFUND_ISSUE_LIMIT = 100;
+
+/** A refund that does not add up with its order. */
+export interface RevenueRefundIssue {
+  readonly issue: RevenueRefundIssueKind;
+  /** The refund, or the latest one of an over-refunded order. */
+  readonly eventId: string;
+  readonly orderId: string;
+  readonly currency: string;
+  readonly exponent: number | null;
+  /** Of an over-refunded order, all its refunds. */
+  readonly amountMinor: string;
+  readonly occurredAt: number;
+}
 
 export interface RevenuePoint {
   readonly bucket: number;
@@ -60,6 +89,8 @@ export interface RevenueDiagnosticCounts {
   readonly currencyMismatchedRefunds: number;
   /** Orders refunded for more than their purchase. */
   readonly overRefundedOrders: number;
+  /** The latest of the refunds and orders counted above. */
+  readonly refundIssues: readonly RevenueRefundIssue[];
 }
 
 /** The currency that the orders were converted to, if any. */

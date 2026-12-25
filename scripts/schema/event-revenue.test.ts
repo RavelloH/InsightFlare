@@ -82,6 +82,19 @@ describe("revenue diagnostics", () => {
       unmatchedRefunds: 1,
       currencyMismatchedRefunds: 1,
       overRefundedOrders: 1,
+      refundIssues: [
+        expect.objectContaining({
+          issue: "over_refunded",
+          orderId: "o1",
+          amountMinor: "1100",
+        }),
+        expect.objectContaining({ issue: "unmatched", orderId: "missing" }),
+        expect.objectContaining({
+          issue: "currency_mismatch",
+          currency: "EUR",
+          amountMinor: "1",
+        }),
+      ],
     });
     expect(
       await queryRevenueDiagnostics(runtime, { ...window, currency: "JPY" }),
@@ -89,6 +102,7 @@ describe("revenue diagnostics", () => {
       unmatchedRefunds: 0,
       currencyMismatchedRefunds: 0,
       overRefundedOrders: 0,
+      refundIssues: [],
     });
   });
 
