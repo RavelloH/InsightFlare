@@ -36,6 +36,13 @@ function change(
   };
 }
 
+/** Halves of a period always differ a little, which is not worth a finding. */
+function halvesChange(current: number, previous: number): Fact {
+  return previous > 0 && Math.abs(current - previous) / previous < 0.05
+    ? { direction: "about the same" }
+    : change(current, previous);
+}
+
 /** Control characters and line breaks never belong in a name. */
 function cleanName(value: string): string {
   return value
@@ -103,7 +110,6 @@ function rowHighlights(input: ChartExplainInput): Fact[] {
       (typeof cells)[number],
       (typeof cells)[number],
     ];
-    const last = ranked.at(-1)!;
     const show = (cell: (typeof cells)[number]) => ({
       name: cell.name,
       value: cell.text ?? round(cell.value),
@@ -122,29 +128,37 @@ function rowHighlights(input: ChartExplainInput): Fact[] {
     const up = moved[0];
     const down = moved.at(-1);
     const sum = (values: readonly number[]) =>
-      values.reduce((total, value) => total + value, 0);
+      values.reduce((result, value) => result + value, 0);
+    const total = sum(cells.map((cell) => cell.value));
+    // Two of four rows, three of more.
+    const top = ranked.slice(0, cells.length > 4 ? 3 : 2);
     return {
       metric: cleanName(metric.label),
       highest: show(first),
-      ...(input.truncated ? {} : { lowest: show(last) }),
-      ...(second.value > 0 && first.value > second.value
+      ...(second.value > 0
         ? {
             highestComparedWithSecond: {
-              second: second.name,
-              multiple: round(first.value / second.value, 1),
+              second: show(second),
+              ...(first.value < second.value * 1.05
+                ? { gap: "nearly equal" }
+                : { multiple: round(first.value / second.value, 1) }),
             },
           }
         : {}),
-      ...(metric.additive && !input.truncated
+      ...(metric.additive && !input.truncated && cells.length > 3 && total > 0
+        ? {
+            topRowsTogether: {
+              names: top.map((cell) => cell.name),
+              share: percent(sum(top.map((cell) => cell.value)), total),
+            },
+          }
+        : {}),
+      // Without a comparison the total only repeats what the card shows.
+      ...(metric.additive && !input.truncated && moved.length === cells.length
         ? {
             allRowsTogether: {
-              value: round(sum(cells.map((cell) => cell.value))),
-              ...(moved.length === cells.length
-                ? change(
-                    sum(cells.map((cell) => cell.value)),
-                    sum(moved.map((move) => move.previous)),
-                  )
-                : {}),
+              value: round(total),
+              ...change(total, sum(moved.map((move) => move.previous))),
             },
           }
         : {}),
@@ -175,30 +189,38 @@ function trendFacts(
     const at = (point: (typeof points)[number]) => point.values[index]!;
     const sum = (list: typeof points) =>
       list.reduce((total, point) => total + at(point), 0);
-    const pick = (better: (value: number, best: number) => boolean) =>
-      complete.reduce((best, point) =>
-        better(at(point), at(best)) ? point : best,
-      );
     const describe = (point: (typeof points)[number]) => ({
       time: formatDate(point.at),
       value: round(at(point)),
     });
     const total = sum(points);
     const previous = trend.previousTotals?.[index];
+    const average = sum(complete) / complete.length;
+    const highest = complete.reduce((best, point) =>
+      at(point) > at(best) ? point : best,
+    );
     return {
       name: cleanName(metric.label),
-      highest: describe(pick((value, best) => value > best)),
-      lowest: describe(pick((value, best) => value < best)),
-      averagePerInterval: round(sum(complete) / complete.length, 1),
+      highest: {
+        ...describe(highest),
+        ...(at(highest) >= average * 1.5 && average > 0
+          ? { timesTheAverage: round(at(highest) / average, 1) }
+          : {}),
+      },
+      averagePerInterval: round(average, 1),
       ...(metric.additive
         ? {
-            total: round(total),
             ...(previous === undefined || previous === null
               ? {}
-              : { comparedWithPreviousPeriod: change(total, previous) }),
+              : {
+                  comparedWithPreviousPeriod: {
+                    value: round(total),
+                    ...change(total, previous),
+                  },
+                }),
             ...(half > 0
               ? {
-                  secondHalfComparedWithFirstHalf: change(
+                  secondHalfComparedWithFirstHalf: halvesChange(
                     sum(complete.slice(-half)),
                     sum(complete.slice(0, half)),
                   ),
@@ -212,7 +234,7 @@ function trendFacts(
     interval: trend.interval,
     ...(unfinished
       ? {
-          unfinishedInterval: `${formatDate(last.at)} is still collecting data and is left out of highest, lowest, average and halves`,
+          unfinishedInterval: `${formatDate(last.at)} is still collecting data and is left out of highest, average and halves`,
         }
       : {}),
     series,

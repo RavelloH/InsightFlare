@@ -87,7 +87,7 @@ function UsageToday({
   };
   const features: Record<string, string> = t.features;
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-medium">{t.usageTitle}</h3>
         <p className="text-xs tabular-nums text-muted-foreground">
@@ -108,20 +108,20 @@ function UsageToday({
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-xs">
+          <table className="w-full text-sm">
             <thead>
               <tr className="border-b text-muted-foreground">
-                <th className="py-1.5 pe-3 text-start font-medium">{t.user}</th>
-                <th className="py-1.5 pe-3 text-start font-medium">
+                <th className="py-2.5 pe-6 text-start font-medium">{t.user}</th>
+                <th className="py-2.5 pe-6 text-start font-medium">
                   {t.feature}
                 </th>
-                <th className="py-1.5 pe-3 text-start font-medium">
+                <th className="py-2.5 pe-6 text-start font-medium">
                   {t.model}
                 </th>
-                <th className="py-1.5 pe-3 text-end font-medium">
+                <th className="py-2.5 pe-6 text-end font-medium">
                   {t.requests}
                 </th>
-                <th className="py-1.5 text-end font-medium">{t.neurons}</th>
+                <th className="py-2.5 text-end font-medium">{t.neurons}</th>
               </tr>
             </thead>
             <tbody>
@@ -130,20 +130,20 @@ function UsageToday({
                   key={`${entry.userId}:${entry.feature}:${entry.model}`}
                   className="border-b last:border-b-0"
                 >
-                  <td className="break-all py-1.5 pe-3">
+                  <td className="break-all py-2.5 pe-6">
                     <bdi>{userName(entry.userId)}</bdi>
                   </td>
-                  <td className="py-1.5 pe-3">
+                  <td className="py-2.5 pe-6">
                     {features[entry.feature] ?? entry.feature}
                   </td>
-                  <td className="py-1.5 pe-3">
+                  <td className="py-2.5 pe-6">
                     {config.models.find((model) => model.id === entry.model)
                       ?.label ?? entry.model}
                   </td>
-                  <td className="py-1.5 pe-3 text-end tabular-nums">
+                  <td className="py-2.5 pe-6 text-end tabular-nums">
                     {numberFormat(locale, entry.requests)}
                   </td>
-                  <td className="py-1.5 text-end tabular-nums">
+                  <td className="py-2.5 text-end tabular-nums">
                     {amount(entry.neurons)}
                   </td>
                 </tr>

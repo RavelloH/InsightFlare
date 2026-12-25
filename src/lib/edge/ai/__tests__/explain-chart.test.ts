@@ -96,8 +96,10 @@ describe("chart facts", () => {
       {
         metric: "Views",
         highest: { name: "Google", value: 1834 },
-        lowest: { name: "Hacker News", value: 96 },
-        highestComparedWithSecond: { second: "Hacker News", multiple: 19.1 },
+        highestComparedWithSecond: {
+          second: { name: "Hacker News", value: 96 },
+          multiple: 19.1,
+        },
         allRowsTogether: expect.objectContaining({
           value: 1930,
           previous: 3246,
@@ -122,7 +124,32 @@ describe("chart facts", () => {
       ],
     });
     expect(partial).toEqual([
-      { metric: "Views", highest: { name: "A", value: "5 s" } },
+      {
+        metric: "Views",
+        highest: { name: "A", value: "5 s" },
+        highestComparedWithSecond: {
+          second: { name: "B", value: "5 s" },
+          gap: "nearly equal",
+        },
+      },
+    ]);
+    const plain = highlights({
+      rows: [40, 39, 11, 6, 4].map((value, index) => ({
+        label: `Row ${index + 1}`,
+        values: [{ value }],
+      })),
+    });
+    // The total is on the card already, so only the share is a highlight.
+    expect(plain).toEqual([
+      {
+        metric: "Views",
+        highest: { name: "Row 1", value: 40 },
+        highestComparedWithSecond: {
+          second: { name: "Row 2", value: 39 },
+          gap: "nearly equal",
+        },
+        topRowsTogether: { names: ["Row 1", "Row 2", "Row 3"], share: "90%" },
+      },
     ]);
     expect(
       highlights({ rows: [{ label: "A", values: [{ value: 5 }] }] }),
@@ -196,16 +223,23 @@ describe("chart facts", () => {
     const facts = JSON.parse(buildChartFacts(input));
     expect(facts.trend.unfinishedInterval).toContain("2026-12-21");
     expect(facts.trend.series[0]).toMatchObject({
-      highest: { time: "2026-12-20", value: 40 },
-      lowest: { time: "2026-12-17", value: 10 },
+      highest: { time: "2026-12-20", value: 40, timesTheAverage: 1.6 },
       averagePerInterval: 25,
-      total: 102,
       secondHalfComparedWithFirstHalf: {
         changeAmount: 20,
         changePercent: "50%",
       },
     });
     expect(facts.trend.points[0]).toBe("2026-12-17 | 10");
+  });
+
+  it("does not call a small difference between the halves a change", () => {
+    const halves = (values: number[]) =>
+      JSON.parse(buildChartFacts(trend(values))).trend.series[0]
+        .secondHalfComparedWithFirstHalf;
+    expect(halves([50, 50, 51, 52])).toEqual({ direction: "about the same" });
+    expect(halves([50, 50, 60, 60])).toMatchObject({ direction: "up" });
+    expect(halves([0, 0, 1, 0])).toMatchObject({ direction: "up" });
   });
 
   it("leaves today and later days out when the period ends in the future", () => {
@@ -218,7 +252,7 @@ describe("chart facts", () => {
     expect(facts.trend.unfinishedInterval).toContain("2026-12-21");
     expect(facts.trend.points).toHaveLength(5);
     expect(facts.trend.series[0]).toMatchObject({
-      lowest: { time: "2026-12-17", value: 10 },
+      averagePerInterval: 25,
       secondHalfComparedWithFirstHalf: { changeAmount: 20 },
     });
   });
@@ -240,11 +274,12 @@ describe("chart facts", () => {
       ),
     );
     expect(facts.trend.series[0].comparedWithPreviousPeriod).toMatchObject({
+      value: 40,
       previous: 50,
       direction: "down",
       changePercent: "20%",
     });
-    expect(facts.trend.series[1].total).toBeUndefined();
+    expect(facts.trend.series[1].comparedWithPreviousPeriod).toBeUndefined();
     expect(facts.trend.series[1].note).toContain("cannot be added");
   });
 
@@ -262,7 +297,7 @@ describe("chart facts", () => {
     input.period.to = FROM + 200 * DAY - 1;
     const facts = JSON.parse(buildChartFacts(input, input.period.to));
     expect(facts.trend.points).toBeUndefined();
-    expect(facts.trend.series[0].total).toBe(19_900);
+    expect(facts.trend.series[0].averagePerInterval).toBe(99.5);
   });
 });
 
