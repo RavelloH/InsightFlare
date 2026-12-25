@@ -49,6 +49,7 @@ import {
   querySystemHelpSchema,
   requiredScopes,
   siteSettingsWriteSchemas,
+  updateSiteSettingsHelpSchema,
 } from "./operations";
 import { renamedQuery } from "./query-registry";
 
@@ -592,7 +593,9 @@ function describeHelp(
           schema:
             tool === "query_system"
               ? querySystemHelpSchema()
-              : z.toJSONSchema(schemas[tool], { io: "input" }),
+              : tool === "update_site_settings"
+                ? updateSiteSettingsHelpSchema()
+                : z.toJSONSchema(schemas[tool], { io: "input" }),
           ...(tool === "save_resource"
             ? { dataSchemas: goalWriteSchemas() }
             : tool === "update_site_settings"

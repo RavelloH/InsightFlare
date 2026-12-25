@@ -85,6 +85,12 @@ const writableResource = {
   subject: resourceSubject,
   type: z.enum(["goal", "funnel", "saved_filter", "annotation", "dashboard"]),
 };
+const siteSettingsBase = {
+  subject,
+  id,
+  expectedVersion: id,
+  dryRun: z.boolean().default(true),
+};
 const siteSettingsDataSchemas = {
   tracking: UpdateTrackingSettingsBodySchema,
   privacy: UpdatePrivacySettingsBodySchema,
@@ -95,6 +101,40 @@ const siteSettingsDataSchemas = {
     )
     .refine((value) => Object.keys(value).length > 0),
 } as const;
+const updateSiteSettingsDetailSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    ...siteSettingsBase,
+    type: z.literal("tracking"),
+    data: siteSettingsDataSchemas.tracking,
+  }),
+  z.strictObject({
+    ...siteSettingsBase,
+    type: z.literal("privacy"),
+    data: siteSettingsDataSchemas.privacy,
+  }),
+  z.strictObject({
+    ...siteSettingsBase,
+    type: z.literal("blocking"),
+    data: siteSettingsDataSchemas.blocking,
+  }),
+]);
+const siteSettingsNonEmptySchemas = new Set<unknown>(
+  Object.values(siteSettingsDataSchemas),
+);
+const siteSettingsJsonSchemaOptions = {
+  io: "input" as const,
+  override({
+    zodSchema,
+    jsonSchema,
+  }: {
+    zodSchema: unknown;
+    jsonSchema: Record<string, unknown>;
+  }) {
+    if (siteSettingsNonEmptySchemas.has(zodSchema)) {
+      jsonSchema.minProperties = 1;
+    }
+  },
+};
 const querySystemStatus = z.enum([
   "running",
   "success",
@@ -215,10 +255,7 @@ export const extra = {
       "Update tracking, privacy or blocking rules with the current version returned by get_resource(type=tracking_settings). KV version checks are best-effort, not atomic CAS.",
     schema: z
       .strictObject({
-        subject,
-        id,
-        expectedVersion: id,
-        dryRun: z.boolean().default(true),
+        ...siteSettingsBase,
         type: z.enum(["tracking", "privacy", "blocking"]),
         data: z
           .record(z.string(), z.unknown())
@@ -356,10 +393,25 @@ export function goalWriteSchemas() {
 }
 export function siteSettingsWriteSchemas() {
   return {
-    tracking: z.toJSONSchema(siteSettingsDataSchemas.tracking, { io: "input" }),
-    privacy: z.toJSONSchema(siteSettingsDataSchemas.privacy, { io: "input" }),
-    blocking: z.toJSONSchema(siteSettingsDataSchemas.blocking, { io: "input" }),
+    tracking: z.toJSONSchema(
+      siteSettingsDataSchemas.tracking,
+      siteSettingsJsonSchemaOptions,
+    ),
+    privacy: z.toJSONSchema(
+      siteSettingsDataSchemas.privacy,
+      siteSettingsJsonSchemaOptions,
+    ),
+    blocking: z.toJSONSchema(
+      siteSettingsDataSchemas.blocking,
+      siteSettingsJsonSchemaOptions,
+    ),
   };
+}
+export function updateSiteSettingsHelpSchema() {
+  return z.toJSONSchema(
+    updateSiteSettingsDetailSchema,
+    siteSettingsJsonSchemaOptions,
+  );
 }
 export function querySystemHelpSchema() {
   return z.toJSONSchema(querySystemDetailSchema, { io: "input" });
