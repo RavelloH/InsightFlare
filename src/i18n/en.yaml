@@ -3908,6 +3908,23 @@ managementPages:
     defaultExecutionTime: Default
     taskStateSaved: Task state updated.
     taskStateSaveFailed: Failed to update task state.
+    actions: "Actions"
+    runNow: "Run now"
+    stopRun: "Stop this run"
+    runStarted: "Task started."
+    stopRequested: "The task stops after its current batch."
+    actionFailed: "The action failed."
+    disable: "Disable"
+    disableTitle: "Disable this task?"
+    disableWarnings:
+      visit_hourly_rollup: "New hours are no longer aggregated, so dashboards read more raw data and slow down as visits grow."
+      event_hourly_rollup: "New hours are no longer aggregated, so event reports read more raw data and new event fields are not cataloged."
+      database_maintenance: "Expired logs, notifications and AI usage are no longer deleted, so the database keeps growing."
+      notification_tick: "Notification rules are no longer checked and no reports or alerts are sent."
+    triggers:
+      cron: "Schedule"
+      manual: "Manual"
+      retry: "Retry"
     lastStatus: Last status
     runs30d: 30d runs
     successRate30d: 30d success rate

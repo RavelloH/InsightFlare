@@ -3829,6 +3829,23 @@ managementPages:
     defaultExecutionTime: 既定
     taskStateSaved: タスク状態を更新しました。
     taskStateSaveFailed: タスク状態を更新できません。
+    actions: "操作"
+    runNow: "今すぐ実行"
+    stopRun: "この実行を停止"
+    runStarted: "タスクを開始しました。"
+    stopRequested: "現在のバッチの処理後に停止します。"
+    actionFailed: "操作に失敗しました。"
+    disable: "無効にする"
+    disableTitle: "このタスクを無効にしますか？"
+    disableWarnings:
+      visit_hourly_rollup: "新しい時間帯が集計されなくなり、ダッシュボードが読み取る生データが増えて、訪問数の増加とともに遅くなります。"
+      event_hourly_rollup: "新しい時間帯が集計されなくなり、イベントレポートが読み取る生データが増え、新しいイベントフィールドも登録されません。"
+      database_maintenance: "期限切れのログ、通知、AI 使用量が削除されなくなり、データベースが大きくなり続けます。"
+      notification_tick: "通知ルールが確認されなくなり、レポートやアラートは送信されません。"
+    triggers:
+      cron: "定期"
+      manual: "手動"
+      retry: "再試行"
     lastStatus: 最終ステータス
     runs30d: 30日実行
     successRate30d: 30日成功率

@@ -3817,6 +3817,23 @@ managementPages:
     defaultExecutionTime: 默认
     taskStateSaved: 任务状态已更新。
     taskStateSaveFailed: 更新任务状态失败。
+    actions: "操作"
+    runNow: "立即运行"
+    stopRun: "停止本次运行"
+    runStarted: "任务已开始运行。"
+    stopRequested: "任务会在处理完当前批次后停止。"
+    actionFailed: "操作失败。"
+    disable: "停用"
+    disableTitle: "停用此任务？"
+    disableWarnings:
+      visit_hourly_rollup: "新的小时数据将不再汇总，仪表盘需要读取更多原始数据，访问量增长后会变慢。"
+      event_hourly_rollup: "新的小时数据将不再汇总，事件报告需要读取更多原始数据，新的事件字段也不会收录。"
+      database_maintenance: "过期的日志、通知和 AI 用量将不再删除，数据库会持续增大。"
+      notification_tick: "通知规则将不再检查，也不会发送报告或提醒。"
+    triggers:
+      cron: "定时"
+      manual: "手动"
+      retry: "重试"
     lastStatus: 最近状态
     runs30d: 30 天运行
     successRate30d: 30 天成功率

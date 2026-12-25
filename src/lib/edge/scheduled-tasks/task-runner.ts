@@ -1,0 +1,277 @@
+import { DurableObject } from "cloudflare:workers";
+
+import { registerInvocationMetrics } from "@/lib/edge/analytics-engine/invocation-writer";
+import { withLoopbackBindings } from "@/lib/edge/events/aggregation/loopback-bindings";
+import { instrumentEnv } from "@/lib/edge/observability/bindings";
+import {
+  createInvocationLogger,
+  type InvocationLogger,
+  runWithInvocationLogger,
+} from "@/lib/edge/observability/logger";
+import { initializeE2eClock } from "@/lib/edge/runtime/e2e-clock";
+import type { Env } from "@/lib/edge/types";
+
+import {
+  claimTask,
+  loadScheduleStates,
+  nextRegularRunAt,
+  releaseTask,
+  runClaimedTask,
+} from "./execution";
+import { getScheduledTaskDefinition, type ScheduledTaskKey } from "./registry";
+import { failInterruptedRun } from "./runner";
+
+/** Well below the 15 minutes that Cloudflare allows an alarm. */
+export const RUN_TIME_LIMIT_MS = 5 * 60_000;
+export const RETRY_DELAY_MS = 5 * 60_000;
+export const MAX_RETRIES = 2;
+/** A task that never finishes its backlog waits for its next regular run. */
+export const MAX_CONTINUATIONS = 50;
+
+const STATE_KEY = "state";
+
+export interface TaskStartInput {
+  taskKey: ScheduledTaskKey;
+  trigger: "cron" | "manual";
+  scheduledTime?: number;
+  /** User ID of the administrator who asked for the run. */
+  requestedBy?: string;
+}
+
+interface TaskJob extends Omit<TaskStartInput, "trigger"> {
+  trigger: "cron" | "manual" | "retry";
+  /** Repeats or continues an earlier run, so the schedule was already moved. */
+  followUp: boolean;
+  runAt: number;
+  retries: number;
+  continuations: number;
+}
+
+interface ActiveRun {
+  job: TaskJob;
+  runId: string;
+  claimToken: string;
+  nextRunAt?: number;
+}
+
+interface RunnerState {
+  pending?: TaskJob;
+  active?: ActiveRun;
+}
+
+/**
+ * Runs one scheduled task; there is one instance per task key. Cron and
+ * administrators only ask for a run: the work happens in the alarm, so it does
+ * not depend on the caller and has its own time limit. The claim in D1 still
+ * decides who may run, because an older Worker version may be live as well.
+ */
+export class TaskRunner extends DurableObject<Env> {
+  private readonly storage: DurableObjectStorage;
+  private readonly doState: DurableObjectState;
+  private readonly doEnv: Env;
+  /** Only true inside the instance that is doing the work. */
+  private running = false;
+  private stopRequested = false;
+
+  constructor(state: DurableObjectState, env: Env) {
+    super(state, env);
+    this.doState = state;
+    this.storage = state.storage;
+    this.doEnv = env;
+  }
+
+  /** False when a run is already in progress or about to start. */
+  async start(input: TaskStartInput): Promise<boolean> {
+    if (this.running) return false;
+    const state = await this.read();
+    if (
+      state.pending &&
+      state.pending.trigger !== "retry" &&
+      (await this.storage.getAlarm()) !== null
+    )
+      return false;
+    await this.storage.put<RunnerState>(STATE_KEY, {
+      ...state,
+      pending: {
+        ...input,
+        followUp: false,
+        runAt: Date.now(),
+        retries: 0,
+        continuations: 0,
+      },
+    });
+    await this.storage.setAlarm(Date.now());
+    return true;
+  }
+
+  /** The task finishes its current batch. False when nothing is running. */
+  async stop(): Promise<boolean> {
+    if (!this.running) return false;
+    this.stopRequested = true;
+    return true;
+  }
+
+  async alarm(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    this.stopRequested = false;
+    initializeE2eClock(this.doEnv);
+    const logger = createInvocationLogger({
+      source: "do",
+      trigger: "scheduled",
+      waitUntil: (work) => this.doState.waitUntil(work),
+    });
+    registerInvocationMetrics(this.doEnv, logger);
+    logger.setRouteKey("scheduled.tasks");
+    logger.info("scheduled.started");
+    const env = instrumentEnv(
+      withLoopbackBindings(this.doEnv, this.doState),
+      logger,
+    );
+    try {
+      await runWithInvocationLogger(logger, () => this.runNext(env, logger));
+      logger.info("scheduled.completed");
+    } catch (error) {
+      logger.error("scheduled.failed");
+      // Cloudflare repeats the alarm. A run that had started is then reported
+      // as interrupted instead of being executed twice.
+      throw error;
+    } finally {
+      this.running = false;
+      logger.emit();
+    }
+  }
+
+  private async read(): Promise<RunnerState> {
+    return (await this.storage.get<RunnerState>(STATE_KEY)) ?? {};
+  }
+
+  private async schedule(pending: TaskJob | undefined): Promise<void> {
+    await this.storage.put<RunnerState>(STATE_KEY, pending ? { pending } : {});
+    if (pending) await this.storage.setAlarm(pending.runAt);
+  }
+
+  private async runNext(env: Env, logger: InvocationLogger): Promise<void> {
+    const state = await this.read();
+    let job = state.pending;
+    if (state.active) {
+      const retry = await this.recover(env, state.active, logger);
+      job ??= retry;
+      await this.schedule(job);
+    }
+    if (!job) return;
+    if (job.runAt > Date.now()) {
+      await this.storage.setAlarm(job.runAt);
+      return;
+    }
+
+    const { taskKey, trigger, scheduledTime = 0 } = job;
+    const row = (await loadScheduleStates(env)).find(
+      (item) => item.taskKey === taskKey,
+    );
+    const onSchedule = trigger === "cron" && !job.followUp;
+    const claimToken = crypto.randomUUID();
+    if (
+      !row ||
+      (trigger !== "manual" && row.enabled === 0) ||
+      !(await claimTask(
+        env,
+        row,
+        claimToken,
+        onSchedule ? Math.trunc(scheduledTime / 1000) : undefined,
+      ))
+    ) {
+      // A task that is still due is offered again by the next Cron tick.
+      logger.warn("scheduled_task.not_claimed");
+      await this.schedule(undefined);
+      return;
+    }
+
+    const active: ActiveRun = {
+      job,
+      runId: crypto.randomUUID(),
+      claimToken,
+      ...(onSchedule
+        ? { nextRunAt: nextRegularRunAt(row, scheduledTime) }
+        : {}),
+    };
+    await this.storage.put<RunnerState>(STATE_KEY, { active });
+    const deadline = Date.now() + RUN_TIME_LIMIT_MS;
+    const result = await runClaimedTask(
+      env,
+      {
+        taskKey,
+        claimToken,
+        triggerType: trigger,
+        runId: active.runId,
+        scheduledTime: job.scheduledTime,
+        nextRunAt: active.nextRunAt,
+        requestedBy: job.requestedBy,
+        shouldStop: () => {
+          if (this.stopRequested) return "requested";
+          return Date.now() >= deadline ? "time_limit" : null;
+        },
+      },
+      logger,
+    );
+    if (!result.ok) await this.schedule(this.retryOf(job));
+    else if (result.outcome.stopped === "time_limit")
+      await this.schedule(this.continuationOf(job));
+    else await this.schedule(undefined);
+  }
+
+  /** The instance that ran this was ended by a deployment, limit or crash. */
+  private async recover(
+    env: Env,
+    active: ActiveRun,
+    logger: InvocationLogger,
+  ): Promise<TaskJob | undefined> {
+    logger.warn("scheduled_task.interrupted");
+    await failInterruptedRun(env, active.runId);
+    await releaseTask(env, {
+      taskKey: active.job.taskKey,
+      claimToken: active.claimToken,
+      ranAt: active.job.scheduledTime ?? active.job.runAt,
+      error: "The task run was interrupted",
+      nextRunAt: active.nextRunAt,
+    });
+    return this.retryOf(active.job);
+  }
+
+  private retryOf(job: TaskJob): TaskJob | undefined {
+    if (
+      this.stopRequested ||
+      job.trigger === "manual" ||
+      job.retries >= MAX_RETRIES ||
+      !getScheduledTaskDefinition(job.taskKey)?.retryable
+    )
+      return undefined;
+    return {
+      ...job,
+      trigger: "retry",
+      followUp: true,
+      runAt: Date.now() + RETRY_DELAY_MS,
+      retries: job.retries + 1,
+    };
+  }
+
+  private continuationOf(job: TaskJob): TaskJob | undefined {
+    if (this.stopRequested || job.continuations >= MAX_CONTINUATIONS)
+      return undefined;
+    return {
+      ...job,
+      followUp: true,
+      runAt: Date.now(),
+      continuations: job.continuations + 1,
+    };
+  }
+}
+
+export function taskRunner(
+  env: Pick<Env, "TASK_RUNNER_DO">,
+  taskKey: ScheduledTaskKey,
+) {
+  if (!env.TASK_RUNNER_DO)
+    throw new Error("The TASK_RUNNER_DO binding is missing");
+  return env.TASK_RUNNER_DO.get(env.TASK_RUNNER_DO.idFromName(taskKey));
+}

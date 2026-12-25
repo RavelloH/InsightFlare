@@ -165,4 +165,30 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
     expect(failed.summary).not.toHaveProperty("aiUsageDaysDeleted");
     d1.close();
   });
+
+  it("stops between batches without starting the later steps", async () => {
+    const d1 = new FakeD1Database();
+    d1.db.exec(`
+      CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
+      CREATE TABLE scheduled_task_runs (id TEXT PRIMARY KEY, expires_at INTEGER);
+      CREATE TABLE notification_messages (id TEXT PRIMARY KEY, expires_at INTEGER);
+    `);
+    for (let index = 0; index < 105; index += 1)
+      d1.db
+        .prepare("INSERT INTO scheduled_task_run_logs VALUES (?, 1)")
+        .run(`log-${index}`);
+    const shouldStop = vi
+      .fn()
+      .mockReturnValueOnce(null)
+      .mockReturnValue("requested");
+    const result = await runDatabaseMaintenance(
+      Object.assign(context(d1), { shouldStop }),
+    );
+    expect(result).toEqual({
+      status: "success",
+      summary: { logsDeleted: 100, runsDeleted: 0, notificationsDeleted: 0 },
+      stopped: "requested",
+    });
+    d1.close();
+  });
 });

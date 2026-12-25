@@ -1,6 +1,9 @@
 import { fnv1a, mulberry32, sInt } from "@/lib/demo/generators/utils";
 import { demoPage } from "@/lib/demo/realtime/pagination";
-import { SCHEDULED_TASKS } from "@/lib/edge/scheduled-tasks/registry";
+import {
+  getScheduledTaskDefinition,
+  SCHEDULED_TASKS,
+} from "@/lib/edge/scheduled-tasks/registry";
 import {
   DEFAULT_RETENTION_CONFIG,
   normalizeRetentionConfig,
@@ -12,6 +15,7 @@ import {
   resolveTaskSchedule,
 } from "@/lib/scheduled-task-schedule";
 import {
+  type ScheduledTaskDefinitionInfo,
   type ScheduledTaskRun,
   type ScheduledTaskRunGroup,
   type ScheduledTaskRunLog,
@@ -21,10 +25,42 @@ import {
 } from "@/lib/scheduled-tasks";
 
 import { DAY_MS } from "./users";
-const DEMO_SCHEDULED_TASK_DEFINITIONS = SCHEDULED_TASKS;
+const DEMO_SCHEDULED_TASK_DEFINITIONS: readonly ScheduledTaskDefinitionInfo[] =
+  SCHEDULED_TASKS;
 let demoScheduledTaskRetention = { ...DEFAULT_RETENTION_CONFIG };
 const demoScheduledTaskEnabled = new Map<string, boolean>();
 const demoDailyTimes = new Map<string, string>();
+const DEMO_MANUAL_RUN_MS = 6_000;
+/** Newest last. */
+const demoManualRuns: Array<{
+  taskKey: string;
+  startedAt: number;
+  stoppedAt?: number;
+}> = [];
+/** Null when the task does not support the action or is in the wrong state. */
+export function controlDemoScheduledTask(
+  taskKey: unknown,
+  action: unknown,
+): true | null {
+  const task = getScheduledTaskDefinition(String(taskKey));
+  if (!task) return null;
+  const now = Date.now();
+  const active = demoManualRuns.find(
+    (run) =>
+      run.taskKey === task.key &&
+      run.stoppedAt === undefined &&
+      now < run.startedAt + DEMO_MANUAL_RUN_MS,
+  );
+  if (action === "run" && task.manualRun && !active) {
+    demoManualRuns.push({ taskKey: task.key, startedAt: now });
+    return true;
+  }
+  if (action === "stop" && task.stoppable && active) {
+    active.stoppedAt = now;
+    return true;
+  }
+  return null;
+}
 export function updateDemoScheduledTasks(input: {
   taskKey?: unknown;
   enabled?: unknown;
@@ -132,6 +168,36 @@ function demoScheduledRuns(now: number): ScheduledTaskRun[] {
       expiresAt: startedAt + retentionMs,
     });
   };
+
+  for (const [index, manual] of demoManualRuns.entries()) {
+    const finishedAt =
+      manual.stoppedAt ?? manual.startedAt + DEMO_MANUAL_RUN_MS;
+    const running = now < finishedAt;
+    runs.unshift({
+      id: `demo-manual-run-${index}`,
+      invocationId: `demo-manual-invocation-${index}`,
+      taskKey: manual.taskKey,
+      taskName: getScheduledTaskDefinition(manual.taskKey)!.name,
+      triggerType: "manual",
+      status: running
+        ? "running"
+        : manual.stoppedAt === undefined
+          ? "success"
+          : "partial",
+      scheduledAt: null,
+      startedAt: manual.startedAt,
+      finishedAt: running ? null : finishedAt,
+      durationMs: running ? null : finishedAt - manual.startedAt,
+      scopeType: "system",
+      scopeId: null,
+      summary: manual.stoppedAt === undefined ? {} : { stopped: "requested" },
+      errorName: null,
+      errorMessage: null,
+      workerVersion: "demo",
+      createdAt: manual.startedAt,
+      expiresAt: manual.startedAt + retentionMs,
+    });
+  }
 
   for (let index = 0; index < DEMO_SCHEDULED_TICKS; index += 1) {
     const scheduledAt = latestTick - index * DEMO_SCHEDULED_TICK_MS;
@@ -515,6 +581,9 @@ function demoTaskSummary(
     scheduleConfig: demoTaskSchedule(definition),
     defaultSchedule: resolveDefaultTaskSchedule(definition.internalSchedule, 0),
     enabled,
+    active: taskRuns.some((run) => run.status === "running"),
+    manualRun: definition.manualRun === true,
+    stoppable: definition.stoppable === true,
     lastRun: taskRuns[0] ?? null,
     runs30d: taskRuns.length,
     success30d,

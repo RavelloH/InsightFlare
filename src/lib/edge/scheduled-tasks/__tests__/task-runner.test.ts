@@ -1,0 +1,283 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
+
+import { FakeD1Database, FakeTaskRunners } from "./task-harness";
+
+const runScheduledTask = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/edge/scheduled-tasks/runner", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  runScheduledTask,
+}));
+
+const { MAX_CONTINUATIONS, RETRY_DELAY_MS, RUN_TIME_LIMIT_MS, TaskRunner } =
+  await import("@/lib/edge/scheduled-tasks/task-runner");
+const { CLAIM_LEASE_SECONDS, CLAIM_RENEW_MS } =
+  await import("@/lib/edge/scheduled-tasks/execution");
+
+const NOW = Date.UTC(2026, 7, 31, 10, 0);
+const SECONDS = NOW / 1000;
+const HOURLY = "visit_hourly_rollup";
+const cron = { trigger: "cron", scheduledTime: NOW } as const;
+
+type RunArguments = [
+  env: unknown,
+  definition: { key: string; triggerType: string; runId: string },
+  scheduledTime: number | undefined,
+  handler: unknown,
+  observability: unknown,
+  shouldStop: NonNullable<ScheduledTaskContext["shouldStop"]>,
+];
+const runs = () => runScheduledTask.mock.calls as RunArguments[];
+const triggers = () => runs().map((call) => call[1].triggerType);
+
+describe("TaskRunner", () => {
+  let d1: FakeD1Database;
+  let runners: FakeTaskRunners;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    for (const level of ["log", "warn", "error"] as const)
+      vi.spyOn(console, level).mockImplementation(() => {});
+    runScheduledTask.mockReset().mockResolvedValue({});
+    d1 = new FakeD1Database();
+    runners = new FakeTaskRunners(TaskRunner);
+    runners.attach(d1);
+  });
+  afterEach(() => {
+    d1.close();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  const start = (taskKey: "visit_hourly_rollup" | "notification_tick") =>
+    runners.instance(taskKey).runner.start({ taskKey, ...cron });
+
+  it("runs a due task once and moves its schedule", async () => {
+    d1.seed(HOURLY, SECONDS);
+    expect(await start(HOURLY)).toBe(true);
+    // The alarm has not fired yet, so a second request is the same run.
+    expect(await start(HOURLY)).toBe(false);
+    await runners.settle();
+    expect(triggers()).toEqual(["cron"]);
+    expect(d1.state(HOURLY)).toMatchObject({
+      last_run_at: SECONDS,
+      next_run_at: SECONDS + 3600,
+      claim_token: null,
+      claim_expires_at: null,
+      last_error: null,
+    });
+  });
+
+  it("does nothing when the task is unknown, disabled or no longer due", async () => {
+    await start(HOURLY);
+    await runners.settle();
+    d1.seed(HOURLY, SECONDS, 0);
+    await start(HOURLY);
+    await runners.settle();
+    d1.seed("notification_tick", SECONDS + 1);
+    await start("notification_tick");
+    await runners.settle();
+    expect(runScheduledTask).not.toHaveBeenCalled();
+    expect(runners.instance(HOURLY).storage.values.get("state")).toEqual({});
+  });
+
+  it("runs a disabled task by hand without touching its schedule", async () => {
+    d1.seed(HOURLY, SECONDS + 900, 0);
+    const { runner } = runners.instance(HOURLY);
+    await runner.start({
+      taskKey: HOURLY,
+      trigger: "manual",
+      requestedBy: "admin-1",
+    });
+    await runners.settle();
+    expect(runs()[0]![1]).toMatchObject({
+      triggerType: "manual",
+      requestedBy: "admin-1",
+    });
+    expect(runs()[0]![2]).toBeUndefined();
+    expect(d1.state(HOURLY)).toMatchObject({
+      enabled: 0,
+      next_run_at: SECONDS + 900,
+      claim_token: null,
+    });
+  });
+
+  it("leaves a task alone that another Worker version is running", async () => {
+    d1.seed(HOURLY, SECONDS);
+    d1.db.exec(
+      `UPDATE scheduled_task_schedule_state SET claim_token = 'other', claim_expires_at = ${SECONDS + 60}`,
+    );
+    await start(HOURLY);
+    await runners.settle();
+    expect(runScheduledTask).not.toHaveBeenCalled();
+    expect(d1.state(HOURLY)).toMatchObject({
+      claim_token: "other",
+      next_run_at: SECONDS,
+    });
+  });
+
+  it("renews its claim during a long run and refuses a second one", async () => {
+    d1.seed(HOURLY, SECONDS);
+    let finish!: () => void;
+    runScheduledTask.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve({}))),
+    );
+    await start(HOURLY);
+    const settled = runners.settle();
+    await vi.waitFor(() => expect(runScheduledTask).toHaveBeenCalled());
+    expect(await start(HOURLY)).toBe(false);
+    await vi.advanceTimersByTimeAsync(CLAIM_RENEW_MS);
+    expect(d1.state(HOURLY).claim_expires_at).toBe(
+      SECONDS + CLAIM_RENEW_MS / 1000 + CLAIM_LEASE_SECONDS,
+    );
+    finish();
+    await settled;
+    expect(d1.state(HOURLY).claim_expires_at).toBeNull();
+  });
+
+  it("retries a repeatable task twice and then waits for its schedule", async () => {
+    d1.seed(HOURLY, SECONDS);
+    runScheduledTask.mockRejectedValue(new Error("boom"));
+    await start(HOURLY);
+    await runners.settle();
+    expect(d1.state(HOURLY)).toMatchObject({
+      next_run_at: SECONDS + 3600,
+      last_error: "Error: boom",
+    });
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      vi.setSystemTime(Date.now() + RETRY_DELAY_MS);
+      await runners.settle();
+    }
+    expect(triggers()).toEqual(["cron", "retry", "retry"]);
+    expect(d1.state(HOURLY).next_run_at).toBe(SECONDS + 3600);
+  });
+
+  it("does not retry notifications, manual runs or a task disabled meanwhile", async () => {
+    d1.seed(HOURLY, SECONDS);
+    d1.seed("notification_tick", SECONDS);
+    runScheduledTask.mockRejectedValue(new Error("boom"));
+    await start("notification_tick");
+    await runners.instance(HOURLY).runner.start({
+      taskKey: HOURLY,
+      trigger: "manual",
+    });
+    await runners.settle();
+    vi.setSystemTime(Date.now() + RETRY_DELAY_MS);
+    await runners.settle();
+    expect(runScheduledTask).toHaveBeenCalledTimes(2);
+
+    await start(HOURLY);
+    await runners.settle();
+    d1.db.exec("UPDATE scheduled_task_schedule_state SET enabled = 0");
+    vi.setSystemTime(Date.now() + RETRY_DELAY_MS);
+    await runners.settle();
+    expect(runScheduledTask).toHaveBeenCalledTimes(3);
+  });
+
+  it("lets a manual run take the place of a waiting retry", async () => {
+    d1.seed(HOURLY, SECONDS);
+    runScheduledTask.mockRejectedValueOnce(new Error("boom"));
+    await start(HOURLY);
+    await runners.settle();
+    expect(
+      await runners.instance(HOURLY).runner.start({
+        taskKey: HOURLY,
+        trigger: "manual",
+      }),
+    ).toBe(true);
+    await runners.settle();
+    vi.setSystemTime(Date.now() + RETRY_DELAY_MS);
+    await runners.settle();
+    expect(triggers()).toEqual(["cron", "manual"]);
+  });
+
+  it("continues at once after the time limit, but not forever", async () => {
+    d1.seed(HOURLY, SECONDS);
+    runScheduledTask.mockResolvedValue({ stopped: "time_limit" });
+    await start(HOURLY);
+    await runners.settle();
+    expect(runScheduledTask).toHaveBeenCalledTimes(MAX_CONTINUATIONS + 1);
+    expect(d1.state(HOURLY).next_run_at).toBe(SECONDS + 3600);
+  });
+
+  it("tells the task to stop on request or when its time is up", async () => {
+    d1.seed(HOURLY, SECONDS);
+    const { runner } = runners.instance(HOURLY);
+    expect(await runner.stop()).toBe(false);
+    runScheduledTask.mockImplementationOnce(async (...args) => {
+      const shouldStop = (args as RunArguments)[5];
+      expect(shouldStop()).toBeNull();
+      vi.setSystemTime(NOW + RUN_TIME_LIMIT_MS);
+      expect(shouldStop()).toBe("time_limit");
+      expect(await runner.stop()).toBe(true);
+      expect(shouldStop()).toBe("requested");
+      return { stopped: "time_limit" };
+    });
+    await start(HOURLY);
+    await runners.settle();
+    // A stopped run is neither continued nor remembered by the next one.
+    expect(runScheduledTask).toHaveBeenCalledTimes(1);
+    await runner.start({ taskKey: HOURLY, trigger: "manual" });
+    runScheduledTask.mockImplementationOnce(async (...args) => {
+      expect((args as RunArguments)[5]()).toBeNull();
+      return {};
+    });
+    await runners.settle();
+    expect(runScheduledTask).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports an interrupted run, frees the task and retries it later", async () => {
+    d1.seed(HOURLY, SECONDS);
+    let runId = "";
+    runScheduledTask.mockImplementationOnce((...args) => {
+      runId = (args as RunArguments)[1].runId;
+      d1.db
+        .prepare(
+          "INSERT INTO scheduled_task_runs (id, status, started_at_ms) VALUES (?, 'running', ?)",
+        )
+        .run(runId, NOW);
+      return new Promise(() => {});
+    });
+    await start(HOURLY);
+    void runners.settle();
+    await vi.waitFor(() => expect(runId).not.toBe(""));
+
+    // The Worker is replaced; Cloudflare fires the unfinished alarm again.
+    const { runner } = runners.restart(HOURLY);
+    vi.setSystemTime(NOW + 30_000);
+    await runner.alarm();
+    expect(runScheduledTask).toHaveBeenCalledTimes(1);
+    expect({
+      ...d1.db.prepare("SELECT * FROM scheduled_task_runs").get(),
+    }).toMatchObject({
+      status: "failed",
+      duration_ms: 30_000,
+      error_name: "InterruptedRun",
+    });
+    expect(d1.state(HOURLY)).toMatchObject({
+      claim_token: null,
+      next_run_at: SECONDS + 3600,
+      last_error: "The task run was interrupted",
+    });
+    vi.setSystemTime(NOW + 30_000 + RETRY_DELAY_MS);
+    await runners.settle();
+    expect(triggers()).toEqual(["cron", "retry"]);
+  });
+
+  it("keeps the request when the database cannot be read", async () => {
+    d1.seed(HOURLY, SECONDS);
+    await start(HOURLY);
+    const { runner, storage } = runners.instance(HOURLY);
+    const prepare = d1.prepare;
+    d1.prepare = () => {
+      throw new Error("database unavailable");
+    };
+    await expect(runner.alarm()).rejects.toThrow();
+    d1.prepare = prepare;
+    storage.alarmAt = Date.now();
+    await runners.settle();
+    expect(triggers()).toEqual(["cron"]);
+  });
+});

@@ -16,6 +16,7 @@ async function deleteExpiredInBatches(
 ): Promise<number> {
   let deleted = 0;
   for (let batch = 0; batch < MAX_DELETE_BATCHES_PER_TABLE; batch += 1) {
+    if (context.shouldStop?.()) break;
     const result = await createDatabaseRuntime(context.env.DB).run({
       sql: `
         DELETE FROM ${table}
@@ -77,6 +78,17 @@ export async function runDatabaseMaintenance(
     context,
     "notification_messages",
   );
+
+  const stopped = context.shouldStop?.();
+  if (stopped) {
+    const summary = { logsDeleted, runsDeleted, notificationsDeleted };
+    await logger.info(
+      "database_maintenance_stopped",
+      "Database maintenance stopped before it was complete",
+      { ...summary, reason: stopped },
+    );
+    return { status: "success", summary, stopped };
+  }
 
   const now = Date.now();
   const staleResult = await createDatabaseRuntime(env.DB).run({
