@@ -10,7 +10,9 @@ import {
   parseCommonOptions,
   resolveD1CreateName,
   resolveD1DatabaseTarget,
+  resolveEnvName,
   resolveViteBuildMode,
+  targetEnv,
 } from "./deploy-runtime";
 
 const envDir = mkdtempSync(join(tmpdir(), "insightflare-build-mode-"));
@@ -53,6 +55,66 @@ describe("parseCommonOptions", () => {
     expect(
       parseCommonOptions(["--target", "cf", "--database=custom-db"]).database,
     ).toBe("custom-db");
+  });
+
+  it("unifies --env, INSIGHTFLARE_ENV, and inherited CLOUDFLARE_ENV resolution including explicit overrides and empty values", () => {
+    // CLOUDFLARE_ENV-only
+    expect(resolveEnvName([], { CLOUDFLARE_ENV: "staging" })).toBe("staging");
+    expect(
+      parseCommonOptions(["--target", "cf"], { CLOUDFLARE_ENV: "staging" })
+        .envName,
+    ).toBe("staging");
+
+    // INSIGHTFLARE_ENV overrides CLOUDFLARE_ENV; empty/whitespace INSIGHTFLARE_ENV falls through to CLOUDFLARE_ENV
+    expect(
+      resolveEnvName([], {
+        CLOUDFLARE_ENV: "staging",
+        INSIGHTFLARE_ENV: "preview",
+      }),
+    ).toBe("preview");
+    expect(
+      resolveEnvName([], {
+        CLOUDFLARE_ENV: "staging",
+        INSIGHTFLARE_ENV: "   ",
+      }),
+    ).toBe("staging");
+
+    // Empty/whitespace CLOUDFLARE_ENV normalizes to undefined
+    expect(resolveEnvName([], { CLOUDFLARE_ENV: "" })).toBeUndefined();
+    expect(resolveEnvName([], { CLOUDFLARE_ENV: "   " })).toBeUndefined();
+
+    // Explicit --env overrides both env vars
+    expect(
+      resolveEnvName(["--env", "canary"], {
+        CLOUDFLARE_ENV: "staging",
+        INSIGHTFLARE_ENV: "preview",
+      }),
+    ).toBe("canary");
+
+    // Explicit empty --env="" or --env "" clears inherited env vars to default top-level
+    expect(
+      resolveEnvName(["--env="], {
+        CLOUDFLARE_ENV: "staging",
+        INSIGHTFLARE_ENV: "preview",
+      }),
+    ).toBeUndefined();
+    expect(
+      resolveEnvName(["--env", ""], { CLOUDFLARE_ENV: "staging" }),
+    ).toBeUndefined();
+    expect(
+      resolveEnvName(["--env", "   "], { CLOUDFLARE_ENV: "staging" }),
+    ).toBeUndefined();
+
+    // targetEnv with syncEnv keeps child CLOUDFLARE_ENV / INSIGHTFLARE_ENV aligned
+    vi.stubEnv("CLOUDFLARE_ENV", "staging");
+    vi.stubEnv("INSIGHTFLARE_ENV", "preview");
+    const cleared = targetEnv("cf", { envName: undefined, syncEnv: true });
+    expect(cleared.CLOUDFLARE_ENV).toBeUndefined();
+    expect(cleared.INSIGHTFLARE_ENV).toBeUndefined();
+
+    const pinned = targetEnv("cf", { envName: "canary", syncEnv: true });
+    expect(pinned.CLOUDFLARE_ENV).toBe("canary");
+    expect(pinned.INSIGHTFLARE_ENV).toBe("canary");
   });
 });
 
@@ -155,6 +217,43 @@ describe("D1 target resolution", () => {
       );
       expect(() =>
         resolveD1DatabaseTarget(duplicateNamePath, undefined, "shared-db"),
+      ).toThrow(/Ambiguous/);
+
+      // Conflicting aliases in one environment vs clean bindings in another
+      const crossEnvPath = join(dir, "cross-env-collision.toml");
+      writeFileSync(
+        crossEnvPath,
+        [
+          'name = "insightflare"',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "default-db"',
+          "",
+          "[env.staging]",
+          'name = "insightflare-staging"',
+          "[[env.staging.d1_databases]]",
+          'binding = "staging-db"',
+          'database_name = "other-db"',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "staging-db"',
+          "",
+          "[env.preview]",
+          'name = "insightflare-preview"',
+          "[[env.preview.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "preview-db"',
+        ].join("\n"),
+      );
+      expect(resolveD1DatabaseTarget(crossEnvPath)).toBe("default-db");
+      expect(resolveD1DatabaseTarget(crossEnvPath, "preview")).toBe(
+        "preview-db",
+      );
+      expect(() => resolveD1DatabaseTarget(crossEnvPath, "staging")).toThrow(
+        /unique/,
+      );
+      expect(() =>
+        resolveD1DatabaseTarget(crossEnvPath, "staging", "staging-db"),
       ).toThrow(/Ambiguous/);
     } finally {
       rmSync(dir, { recursive: true, force: true });

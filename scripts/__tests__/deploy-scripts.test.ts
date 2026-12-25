@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { createBuilder } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { prebuildArgs } from "../build";
@@ -197,6 +199,93 @@ describe("prebuild.ts D1 resolution and secret precheck", () => {
           fixture.configPath,
         ),
       ).toEqual([]);
+
+      // Inherited CLOUDFLARE_ENV-only selects staging in prebuild before target validation
+      vi.stubEnv("CLOUDFLARE_ENV", "staging");
+      vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+      const cfEnvOnlyArgs = migrationArgs(
+        parseCommonOptions(["--target", "cf", "--config", fixture.configPath]),
+        fixture.configPath,
+      );
+      expect(cfEnvOnlyArgs.slice(1)).toEqual([
+        "d1",
+        "migrations",
+        "apply",
+        "staging-analytics-db",
+        "--config",
+        fixture.configPath,
+        "--remote",
+        "--env",
+        "staging",
+      ]);
+
+      // Explicit empty --env="" overrides inherited CLOUDFLARE_ENV back to top-level
+      const explicitEmptyArgs = migrationArgs(
+        parseCommonOptions([
+          "--target",
+          "cf",
+          "--config",
+          fixture.configPath,
+          "--env=",
+        ]),
+        fixture.configPath,
+      );
+      expect(explicitEmptyArgs.slice(1)).toEqual([
+        "d1",
+        "migrations",
+        "apply",
+        "custom-analytics-db",
+        "--config",
+        fixture.configPath,
+        "--remote",
+      ]);
+
+      // Conflicting alias inside staging is caught when CLOUDFLARE_ENV=staging even when top-level is clean
+      const crossEnvConfig = path.join(fixture.dir, "cross-env.toml");
+      fs.writeFileSync(
+        crossEnvConfig,
+        [
+          'name = "insightflare"',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "default-db"',
+          "",
+          "[env.staging]",
+          'name = "insightflare-staging"',
+          "[[env.staging.d1_databases]]",
+          'binding = "staging-db"',
+          'database_name = "other-db"',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "staging-db"',
+        ].join("\n"),
+      );
+      expect(() =>
+        migrationArgs(
+          parseCommonOptions(["--target", "cf", "--config", crossEnvConfig]),
+          crossEnvConfig,
+        ),
+      ).toThrow(/unique/);
+      expect(
+        migrationArgs(
+          parseCommonOptions([
+            "--target",
+            "cf",
+            "--config",
+            crossEnvConfig,
+            "--env=",
+          ]),
+          crossEnvConfig,
+        ).slice(1),
+      ).toEqual([
+        "d1",
+        "migrations",
+        "apply",
+        "default-db",
+        "--config",
+        crossEnvConfig,
+        "--remote",
+      ]);
     } finally {
       fs.rmSync(fixture.dir, { recursive: true, force: true });
     }
@@ -530,8 +619,47 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
         Buffer.from("https://stats.example.org").toString("hex"),
       );
 
-      // Named environment flattened artifact (produced by vite build with CLOUDFLARE_ENV=staging)
+      // Default artifact with definedEnvironments: ["staging"] MUST reject named deploy before any child command
+      for (const args of [
+        ["--target", "cf", "--env", "staging"],
+        ["--target", "cf", "--env", "staging", "--dry-run"],
+      ]) {
+        const mismatchCalls: string[][] = [];
+        await expect(
+          deployWorker(
+            args,
+            {
+              logFilePath: path.join(root, "deploy-default-to-named.log"),
+              rlog: { info: vi.fn() },
+              runCommand: async (_, cmdArgs) => {
+                mismatchCalls.push(cmdArgs);
+              },
+            },
+            root,
+          ),
+        ).rejects.toThrow(/targetEnvironment is unset/);
+        expect(mismatchCalls).toHaveLength(0);
+      }
+
+      // Inherited CLOUDFLARE_ENV=staging against default artifact MUST also reject before any child command
       vi.stubEnv("CLOUDFLARE_ENV", "staging");
+      const envMismatchCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "cf"],
+          {
+            logFilePath: path.join(root, "deploy-cfenv-mismatch.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, cmdArgs) => {
+              envMismatchCalls.push(cmdArgs);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/targetEnvironment is unset/);
+      expect(envMismatchCalls).toHaveLength(0);
+
+      // Named environment flattened artifact (produced by vite build with CLOUDFLARE_ENV=staging)
       fs.writeFileSync(
         generated,
         JSON.stringify({
@@ -543,10 +671,11 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
               database_name: "staging-db",
             },
           ],
-          definedEnvironments: ["staging"],
+          definedEnvironments: ["staging", "preview"],
           main: "./index.js",
           no_bundle: true,
           routes: [{ custom_domain: true, pattern: "staging.example.org" }],
+          targetEnvironment: "staging",
         }),
       );
       const namedCalls: Array<{
@@ -604,25 +733,232 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
         Buffer.from("https://staging.example.org").toString("hex"),
       );
 
-      // Unknown named environment not present in env or definedEnvironments is still rejected
+      // Matching named artifact in --dry-run runs only wrangler deploy --dry-run (zero D1 mutations)
+      const dryNamedCalls: string[][] = [];
+      await deployWorker(
+        ["--target", "cf", "--env", "staging", "--dry-run"],
+        {
+          logFilePath: path.join(root, "deploy-named-dry.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            dryNamedCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(dryNamedCalls).toEqual([
+        ["deploy", "--config", generated, "--dry-run"],
+      ]);
+
+      // Staging A -> Staging B (preview / unknown) MUST be rejected before any remote child command
+      for (const wrongEnv of ["preview", "unknown"]) {
+        const wrongCalls: string[][] = [];
+        await expect(
+          deployWorker(
+            ["--target", "cf", "--env", wrongEnv],
+            {
+              logFilePath: path.join(root, `deploy-${wrongEnv}.log`),
+              rlog: { info: vi.fn() },
+              runCommand: async (_, cmdArgs) => {
+                wrongCalls.push(cmdArgs);
+              },
+            },
+            root,
+          ),
+        ).rejects.toThrow(
+          new RegExp(`environment "staging", not "${wrongEnv}"`),
+        );
+        expect(wrongCalls).toHaveLength(0);
+      }
+
+      // Staging artifact -> default deploy (no --env / no CLOUDFLARE_ENV) MUST be rejected before any child command
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      const defaultOnNamedCalls: string[][] = [];
       await expect(
         deployWorker(
-          [
-            "--target",
-            "cf",
-            "--env",
-            "unknown",
-            "--public-origin",
-            "https://other.example.org",
-          ],
+          ["--target", "cf"],
           {
-            logFilePath: path.join(root, "deploy-unknown.log"),
+            logFilePath: path.join(root, "deploy-named-to-default.log"),
             rlog: { info: vi.fn() },
-            runCommand: async () => {},
+            runCommand: async (_, cmdArgs) => {
+              defaultOnNamedCalls.push(cmdArgs);
+            },
           },
           root,
         ),
-      ).rejects.toThrow(/DB/);
+      ).rejects.toThrow(/environment "staging", not the default environment/);
+      expect(defaultOnNamedCalls).toHaveLength(0);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("validates real Vite + @cloudflare/vite-plugin generated dist/server/wrangler.json output shape", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-real-vite-"),
+    );
+    try {
+      fs.writeFileSync(
+        path.join(root, "index.html"),
+        "<!doctype html><html><body></body></html>\n",
+      );
+      fs.writeFileSync(
+        path.join(root, "worker.ts"),
+        'export default { fetch() { return new Response("ok"); } };\n',
+      );
+      const configPath = path.join(root, "wrangler.toml");
+      fs.writeFileSync(
+        configPath,
+        [
+          'name = "test-app"',
+          'main = "worker.ts"',
+          'compatibility_date = "2026-03-01"',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "default-db"',
+          'database_id = "01234567-89ab-cdef-0123-456789abcdef"',
+          "[[routes]]",
+          'pattern = "default.example.org"',
+          "custom_domain = true",
+          "[env.staging]",
+          'name = "test-app-staging"',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "staging-db"',
+          'database_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"',
+          "[[env.staging.routes]]",
+          'pattern = "staging.example.org"',
+          "custom_domain = true",
+          "[env.preview]",
+          'name = "test-app-preview"',
+          "[[env.preview.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "preview-db"',
+          'database_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"',
+        ].join("\n"),
+      );
+
+      const generated = path.join(root, "dist", "server", "wrangler.json");
+
+      // 1. Build real default artifact with @cloudflare/vite-plugin
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      const defaultBuilder = await createBuilder({
+        configFile: false,
+        logLevel: "silent",
+        plugins: [
+          cloudflare({ configPath, viteEnvironment: { name: "server" } }),
+        ],
+        root,
+      });
+      await defaultBuilder.buildApp();
+
+      const defaultArtifact = JSON.parse(fs.readFileSync(generated, "utf8"));
+      expect(defaultArtifact.no_bundle).toBe(true);
+      expect(defaultArtifact.definedEnvironments).toEqual([
+        "staging",
+        "preview",
+      ]);
+      expect(defaultArtifact.targetEnvironment).toBeUndefined();
+
+      // Default real artifact rejects --env staging before any child command
+      const blockedDefaultCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "cf", "--env", "staging"],
+          {
+            logFilePath: path.join(root, "real-default-blocked.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              blockedDefaultCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/targetEnvironment is unset/);
+      expect(blockedDefaultCalls).toHaveLength(0);
+
+      // Default real artifact accepts default deploy
+      const okDefaultCalls: string[][] = [];
+      await deployWorker(
+        ["--target", "cf"],
+        {
+          logFilePath: path.join(root, "real-default-ok.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            okDefaultCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(okDefaultCalls[0]).toEqual(["deploy", "--config", generated]);
+      expect(okDefaultCalls[1]?.at(-1)).toContain(
+        Buffer.from("https://default.example.org").toString("hex"),
+      );
+
+      // 2. Build real staging artifact with CLOUDFLARE_ENV=staging
+      vi.stubEnv("CLOUDFLARE_ENV", "staging");
+      const stagingBuilder = await createBuilder({
+        configFile: false,
+        logLevel: "silent",
+        plugins: [
+          cloudflare({ configPath, viteEnvironment: { name: "server" } }),
+        ],
+        root,
+      });
+      await stagingBuilder.buildApp();
+
+      const stagingArtifact = JSON.parse(fs.readFileSync(generated, "utf8"));
+      expect(stagingArtifact.no_bundle).toBe(true);
+      expect(stagingArtifact.definedEnvironments).toEqual([
+        "staging",
+        "preview",
+      ]);
+      expect(stagingArtifact.targetEnvironment).toBe("staging");
+
+      // Staging real artifact rejects --env preview before any child command
+      const blockedStagingCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "cf", "--env", "preview"],
+          {
+            logFilePath: path.join(root, "real-staging-blocked.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              blockedStagingCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/environment "staging", not "preview"/);
+      expect(blockedStagingCalls).toHaveLength(0);
+
+      // Staging real artifact accepts matching --env staging (and strips CLOUDFLARE_ENV)
+      const okStagingCalls: Array<{
+        args: string[];
+        cloudflareEnv: string | undefined;
+      }> = [];
+      await deployWorker(
+        ["--target", "cf", "--env", "staging"],
+        {
+          logFilePath: path.join(root, "real-staging-ok.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args, env) => {
+            okStagingCalls.push({
+              args: args.slice(1),
+              cloudflareEnv: env.CLOUDFLARE_ENV,
+            });
+          },
+        },
+        root,
+      );
+      expect(okStagingCalls[0]).toEqual({
+        args: ["deploy", "--config", generated],
+        cloudflareEnv: undefined,
+      });
+      expect(okStagingCalls[1]?.cloudflareEnv).toBeUndefined();
+      expect(okStagingCalls[1]?.args.at(-1)).toContain(
+        Buffer.from("https://staging.example.org").toString("hex"),
+      );
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

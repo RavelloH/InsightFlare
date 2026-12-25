@@ -83,7 +83,7 @@ async function runBuild(
   await runtime.runCommand(
     process.execPath,
     buildArgs(options),
-    targetEnv(options.target),
+    targetEnv(options.target, { envName: options.envName, syncEnv: true }),
   );
 }
 
@@ -96,7 +96,7 @@ async function runDeploy(
   await runtime.runCommand(
     process.execPath,
     deployArgs(options, argv, env),
-    targetEnv(options.target),
+    targetEnv(options.target, { envName: options.envName, syncEnv: true }),
   );
 }
 

@@ -230,11 +230,27 @@ export function resolveViteBuildMode(target: DeployTarget): string {
       : "development";
 }
 
-export function parseCommonOptions(argv: string[]): CommonOptions {
+export function resolveEnvName(
+  argv: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const cliEnv = readOption(argv, "env");
+  if (cliEnv !== undefined) {
+    return cliEnv.trim() || undefined;
+  }
+  return (
+    env.INSIGHTFLARE_ENV?.trim() || env.CLOUDFLARE_ENV?.trim() || undefined
+  );
+}
+
+export function parseCommonOptions(
+  argv: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): CommonOptions {
   const target = parseTarget(readOption(argv, "target"));
   const config =
     readOption(argv, "config") ??
-    process.env.INSIGHTFLARE_WRANGLER_CONFIG ??
+    env.INSIGHTFLARE_WRANGLER_CONFIG ??
     (target === "demo" ? "wrangler.demo.toml" : "wrangler.toml");
 
   return {
@@ -242,7 +258,7 @@ export function parseCommonOptions(argv: string[]): CommonOptions {
     config,
     database: readOption(argv, "database"),
     dryRun: hasFlag(argv, "dry-run"),
-    envName: readOption(argv, "env") ?? process.env.INSIGHTFLARE_ENV,
+    envName: resolveEnvName(argv, env),
     skipPrebuild: hasFlag(argv, "skip-prebuild"),
     skipSdk: hasFlag(argv, "skip-sdk"),
     target,
@@ -306,11 +322,24 @@ export function targetSuggestion(
   return "Choose the command whose target matches the current environment.";
 }
 
-export function targetEnv(target: DeployTarget): NodeJS.ProcessEnv {
-  return {
+export function targetEnv(
+  target: DeployTarget,
+  options?: { envName?: string; syncEnv?: boolean },
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...(target === "demo" ? { DEMO_MODE: "1" } : {}),
   };
+  if (options?.syncEnv) {
+    if (options.envName) {
+      env.CLOUDFLARE_ENV = options.envName;
+      env.INSIGHTFLARE_ENV = options.envName;
+    } else {
+      delete env.CLOUDFLARE_ENV;
+      delete env.INSIGHTFLARE_ENV;
+    }
+  }
+  return env;
 }
 
 export function resolveConfigPath(config: string): string {

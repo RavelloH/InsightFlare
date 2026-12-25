@@ -120,7 +120,7 @@ async function runPrebuild(
   await runtime.runCommand(
     process.execPath,
     prebuildArgs(options),
-    targetEnv(options.target),
+    targetEnv(options.target, { envName: options.envName, syncEnv: true }),
   );
 }
 
@@ -139,12 +139,11 @@ async function runViteBuild(
       mode,
     ],
     {
-      ...targetEnv(options.target),
+      ...targetEnv(options.target, { envName: options.envName, syncEnv: true }),
       CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: path.resolve(
         ROOT_DIR,
         options.config,
       ),
-      ...(options.envName ? { CLOUDFLARE_ENV: options.envName } : {}),
     },
     ROOT_DIR,
     `vite build --mode ${mode}`,

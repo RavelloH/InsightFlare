@@ -105,7 +105,7 @@ async function runOpsAction(
       localCli(ROOT_DIR, "wrangler", "bin/wrangler.js"),
       ...wranglerArgs(options),
     ],
-    targetEnv(options.target),
+    targetEnv(options.target, { envName: options.envName, syncEnv: true }),
     ROOT_DIR,
     undefined,
     { interactive: isInteractiveAction(options.action) },

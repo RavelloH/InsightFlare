@@ -137,7 +137,11 @@ async function runMigration(
     return;
   }
 
-  await runtime.runCommand(process.execPath, args, targetEnv(options.target));
+  await runtime.runCommand(
+    process.execPath,
+    args,
+    targetEnv(options.target, { envName: options.envName, syncEnv: true }),
+  );
   runtime.rlog.success(
     `D1 migrations applied (${migrationMode(options.target, options.dryRun)})`,
   );

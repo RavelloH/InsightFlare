@@ -187,7 +187,10 @@ async function repairQuery(
     ],
     {
       cwd: ROOT_DIR,
-      env: targetEnv(options.target),
+      env: targetEnv(options.target, {
+        envName: options.envName,
+        syncEnv: true,
+      }),
       maxBuffer: 4 * 1024 * 1024,
     },
   );
@@ -332,7 +335,7 @@ async function runDbAction(
       ...wranglerArgs(options, databaseTarget),
       ...(options.envName ? ["--env", options.envName] : []),
     ],
-    targetEnv(options.target),
+    targetEnv(options.target, { envName: options.envName, syncEnv: true }),
     ROOT_DIR,
     undefined,
     { interactive },

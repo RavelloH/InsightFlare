@@ -161,6 +161,11 @@ function seedTarget(
   };
 }
 
+interface ResolvedDeployEnv {
+  effectiveEnvName: string | undefined;
+  flattenedGeneratedEnv: boolean;
+}
+
 function resolveEffectiveEnvName(
   configPath: string,
   generatedPath: string,
@@ -168,23 +173,52 @@ function resolveEffectiveEnvName(
     definedEnvironments?: unknown;
     env?: Record<string, unknown>;
     no_bundle?: unknown;
+    targetEnvironment?: unknown;
   },
   envName: string | undefined,
-): string | undefined {
-  if (!envName) return undefined;
-  if (rawConfig.env && Object.hasOwn(rawConfig.env, envName)) {
-    return envName;
+): ResolvedDeployEnv {
+  if (envName && rawConfig.env && Object.hasOwn(rawConfig.env, envName)) {
+    return { effectiveEnvName: envName, flattenedGeneratedEnv: false };
   }
-  if (
+  const isFlattenedGeneratedArtifact =
     configPath === generatedPath &&
-    rawConfig.no_bundle === true &&
     !rawConfig.env &&
-    Array.isArray(rawConfig.definedEnvironments) &&
-    rawConfig.definedEnvironments.includes(envName)
-  ) {
-    return undefined;
+    (rawConfig.no_bundle === true || rawConfig.targetEnvironment !== undefined);
+  if (isFlattenedGeneratedArtifact) {
+    if (
+      rawConfig.targetEnvironment !== undefined &&
+      (typeof rawConfig.targetEnvironment !== "string" ||
+        !rawConfig.targetEnvironment.trim())
+    ) {
+      throw Error(
+        `Generated Wrangler config ${configPath} has an invalid targetEnvironment metadata value.`,
+      );
+    }
+    const artifactTargetEnv =
+      typeof rawConfig.targetEnvironment === "string"
+        ? rawConfig.targetEnvironment.trim()
+        : undefined;
+    if (envName !== artifactTargetEnv) {
+      if (artifactTargetEnv === undefined && envName !== undefined) {
+        throw Error(
+          `Generated Wrangler config ${configPath} was built for the default environment (targetEnvironment is unset), not "${envName}". Rebuild with --env ${envName} (or CLOUDFLARE_ENV=${envName}) before deploying.`,
+        );
+      }
+      if (artifactTargetEnv !== undefined && envName === undefined) {
+        throw Error(
+          `Generated Wrangler config ${configPath} was built for environment "${artifactTargetEnv}", not the default environment. Rebuild without --env / CLOUDFLARE_ENV, or pass --env ${artifactTargetEnv}.`,
+        );
+      }
+      throw Error(
+        `Generated Wrangler config ${configPath} was built for environment "${artifactTargetEnv}", not "${envName}". Rebuild with --env ${envName} (or CLOUDFLARE_ENV=${envName}) before deploying.`,
+      );
+    }
+    return {
+      effectiveEnvName: undefined,
+      flattenedGeneratedEnv: envName !== undefined,
+    };
   }
-  return envName;
+  return { effectiveEnvName: envName, flattenedGeneratedEnv: false };
 }
 
 export async function deployWorker(
@@ -208,8 +242,6 @@ export async function deployWorker(
   if (argv.some((arg) => arg.startsWith("--allow-remote=")))
     throw Error("Use --allow-remote without a value");
   const options = parseCommonOptions(argv);
-  // Wrangler also accepts CLOUDFLARE_ENV. Pin it on both child commands.
-  options.envName ||= process.env.CLOUDFLARE_ENV;
   if (options.target === "local")
     throw Error(
       "deploy does not support target=local; use publish for releases.",
@@ -221,27 +253,29 @@ export async function deployWorker(
     explicitConfig === undefined && fs.existsSync(generated)
       ? generated
       : path.resolve(root, options.config);
-  let effectiveEnvName = options.envName;
-  if (options.envName && fs.existsSync(configPath)) {
+  let resolvedEnv: ResolvedDeployEnv = {
+    effectiveEnvName: options.envName,
+    flattenedGeneratedEnv: false,
+  };
+  if (fs.existsSync(configPath)) {
     const { rawConfig } = experimental_readRawConfig({
       config: configPath,
     });
-    effectiveEnvName = resolveEffectiveEnvName(
+    resolvedEnv = resolveEffectiveEnvName(
       configPath,
       generated,
       rawConfig as {
         definedEnvironments?: unknown;
         env?: Record<string, unknown>;
         no_bundle?: unknown;
+        targetEnvironment?: unknown;
       },
       options.envName,
     );
   }
-  const flattenedGeneratedEnv =
-    options.envName !== undefined && effectiveEnvName === undefined;
   const effectiveOptions: CommonOptions = {
     ...options,
-    envName: effectiveEnvName,
+    envName: resolvedEnv.effectiveEnvName,
   };
   const origin = readOption(argv, "public-origin");
   if (origin !== undefined && !canonicalOrigin(origin))
@@ -260,10 +294,10 @@ export async function deployWorker(
       );
   };
   const run = (args: string[]) => {
-    const childEnv = targetEnv(effectiveOptions.target);
-    if (flattenedGeneratedEnv) {
-      delete childEnv.CLOUDFLARE_ENV;
-    }
+    const childEnv = targetEnv(effectiveOptions.target, {
+      envName: effectiveOptions.envName,
+      syncEnv: true,
+    });
     return runtime.runCommand(
       process.execPath,
       [localCli(ROOT_DIR, "wrangler", "bin/wrangler.js"), ...args],
