@@ -15,7 +15,7 @@ import {
 import {
   checkSessionPathInput,
   sessionPathShape,
-} from "@/lib/api-v1/contract/dto/session-paths";
+} from "@/lib/api-v1/contract/dto/session-path-options";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
 import {
   EXPLORE_SOURCES,

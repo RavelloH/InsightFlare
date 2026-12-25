@@ -233,7 +233,7 @@ const sharedNotes: Record<string, string[]> = {
     "Preserve returned scope when converting. Event, session and visitor scopes change the observations included; do not silently change them. Use query(type=filter_values) for candidate values.",
   ],
   records: [
-    "Search within at most seven days. Use relatedTo for permitted visitor/session activity and get_record with the same resolved range.",
+    "Search within at most seven days, or 366 for orders and the sessions behind session_paths (sessionPath). Use relatedTo for permitted visitor/session activity and get_record with the same resolved range.",
     "These identifiers are pseudonymous. Records exclude sensitive identity fields; do not attempt to identify individuals.",
   ],
   system: [

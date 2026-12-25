@@ -40264,7 +40264,10 @@ paths:
     post:
       operationId: site.analytics.sessionsSearch
       summary: Search sessions
-      description: Lists sessions in the range with their entry page, duration, and views.
+      description: "Lists sessions in the range with their entry page, duration, and
+        views. With `sessionPath`, only the sessions behind a report of session
+        paths: use the time range, filter and options of that report to get the
+        sessions it counts."
       tags:
         - Sessions
       security:
@@ -40346,6 +40349,120 @@ paths:
                   description: Which entity a filter condition selects. `auto` (default) picks the
                     narrowest scope that fits the expression; `event`,
                     `session`, and `visitor` force one.
+                sessionPath:
+                  type: object
+                  properties:
+                    nodes:
+                      default: pages
+                      type: string
+                      enum:
+                        - pages
+                        - events
+                        - both
+                    direction:
+                      default: forward
+                      type: string
+                      enum:
+                        - forward
+                        - backward
+                    start:
+                      type: string
+                      maxLength: 4096
+                    end:
+                      type: string
+                      maxLength: 4096
+                    missed:
+                      default: false
+                      type: boolean
+                    steps:
+                      default: 5
+                      type: number
+                      enum:
+                        - 3
+                        - 5
+                        - 7
+                    mergeIds:
+                      default: true
+                      type: boolean
+                    directories:
+                      default: 0
+                      type: number
+                      enum:
+                        - 0
+                        - 1
+                        - 2
+                    exclude:
+                      default: []
+                      maxItems: 20
+                      type: array
+                      items:
+                        type: string
+                        maxLength: 4096
+                    through:
+                      default: []
+                      maxItems: 7
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          step:
+                            type: integer
+                            minimum: 1
+                            maximum: 7
+                          node:
+                            anyOf:
+                              - type: string
+                                maxLength: 4096
+                              - type: "null"
+                        required:
+                          - step
+                          - node
+                        additionalProperties: false
+                    at:
+                      type: object
+                      properties:
+                        step:
+                          type: integer
+                          minimum: -9007199254740991
+                          maximum: 9007199254740991
+                        node:
+                          anyOf:
+                            - type: string
+                              maxLength: 4096
+                            - type: "null"
+                      required:
+                        - step
+                        - node
+                      additionalProperties: false
+                    path:
+                      type: object
+                      properties:
+                        steps:
+                          maxItems: 7
+                          type: array
+                          items:
+                            type: string
+                            maxLength: 4096
+                        more:
+                          default: false
+                          type: boolean
+                      required:
+                        - steps
+                        - more
+                      additionalProperties: false
+                  required:
+                    - nodes
+                    - direction
+                    - missed
+                    - steps
+                    - mergeIds
+                    - directories
+                    - exclude
+                    - through
+                  additionalProperties: false
+                  description: The options of the session path report, without `limit`. Lists all
+                    its sessions, or those at the place `at`, or those with
+                    exactly the path in `path`; not both.
                 search:
                   type: string
                   minLength: 1
@@ -40831,6 +40948,11 @@ paths:
                 kind: preset
                 preset: last_7_days
                 timeZone: UTC
+              sessionPath:
+                start: page:/pricing
+                at:
+                  step: 2
+                  node: page:/signup
               sort:
                 field: durationMs
                 direction: desc
