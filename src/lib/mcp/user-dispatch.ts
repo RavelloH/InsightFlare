@@ -24,6 +24,7 @@ import {
   visible,
 } from "./analytics";
 import { readScopedMcpExplore } from "./contract";
+import { dashboardQuery } from "./dashboard-query";
 import {
   type DashboardAccess,
   runDashboardResource,
@@ -172,7 +173,7 @@ export function toolsForUser(
     allowWholeTeam: identity.accessMode !== "sites",
     capturedAtMs: now,
     executeQuery: (input) =>
-      executeTarget("query", input, input.subject, signal),
+      executeTarget("query", dashboardQuery(input), input.subject, signal),
     resolveTeam: (id) => resolver.resolveTeam(id, ["analysis:read"]),
     executeCanvasExplore: principalCanvasExploreExecutor(
       env,
@@ -400,7 +401,7 @@ export function toolsForUser(
             "query",
             {
               subject,
-              type: "overview",
+              type: "traffic",
               timeRange: {
                 kind: "preset",
                 preset: "last_7_days",

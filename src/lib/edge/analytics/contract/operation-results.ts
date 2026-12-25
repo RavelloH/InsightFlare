@@ -149,32 +149,6 @@ export interface CanonicalEventRecordContext {
   readonly performance: Readonly<Record<PerformanceMetricKey, number | null>>;
 }
 
-/**
- * Revenue from trusted @purchase/@refund system facts, per currency. Amounts
- * are exact decimal strings of integer minor units; currencies never mix.
- */
-export interface CanonicalRevenueCurrencySummary {
-  readonly currency: string;
-  /** Minor-unit exponent (JPY 0, USD 2, KWD 3); null if unknown. */
-  readonly exponent: number | null;
-  readonly grossMinor: string;
-  readonly refundsMinor: string;
-  readonly netMinor: string;
-  readonly orders: number;
-  readonly refunds: number;
-  readonly averageOrderValueMinor: string | null;
-  readonly refundRateSameWindow: number | null;
-}
-
-export interface CanonicalRevenueSummaryResult {
-  readonly currencies: readonly CanonicalRevenueCurrencySummary[];
-  readonly diagnostics: {
-    readonly unmatchedRefunds: number;
-    readonly currencyMismatchedRefunds: number;
-    readonly overRefundedOrders: number;
-  };
-}
-
 export interface CanonicalEventSummaryResult {
   readonly summary: {
     readonly events: number;
@@ -416,14 +390,15 @@ export interface CanonicalGoalMetricSummary {
   readonly conversionRate: number;
 }
 export interface CanonicalGoalSummaryResult {
-  readonly goal: GoalDefinition;
+  /** Null for a condition that is not saved. */
+  readonly goal: GoalDefinition | null;
   readonly summary: {
     readonly sessions: CanonicalGoalMetricSummary;
     readonly visitors: CanonicalGoalMetricSummary;
   };
 }
 export interface CanonicalGoalTimeseriesResult {
-  readonly goal: GoalDefinition;
+  readonly goal: GoalDefinition | null;
   readonly interval: Interval;
   readonly timeseries: readonly {
     readonly timestampMs: number;

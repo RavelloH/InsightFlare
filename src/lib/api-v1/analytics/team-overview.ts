@@ -1,4 +1,7 @@
-import { parseApiV1FilterDsl } from "@/lib/api-v1/analytics/overview";
+import {
+  parseApiV1FilterDsl,
+  projectOverview,
+} from "@/lib/api-v1/analytics/overview";
 import { createApiV1QueryApplicationAdapter } from "@/lib/api-v1/analytics/query-application";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { readBoundedJson } from "@/lib/api-v1/application/request-budget";
@@ -220,6 +223,7 @@ export async function handlePlannedTeamOverview(
       timeZone,
       filters,
       scopePreference: input.scope ?? "auto",
+      ...(input.metrics?.includes("events") ? { includeEvents: true } : {}),
     };
     const serviceResult = await createApiV1QueryApplicationAdapter().execute(
       {
@@ -260,25 +264,16 @@ export async function handlePlannedTeamOverview(
     ) {
       return errorResponse("deadline_exceeded");
     }
-    const value = result.current;
     const requestId = crypto.randomUUID();
     return response(
       200,
       envelope(
         requestId,
-        {
-          views: value.views,
-          sessions: value.sessions,
-          visitors: value.visitors,
-          bounces: value.bounces,
-          totalDurationMs: value.totalDurationMs,
-          avgDurationMs:
-            value.sessions > 0
-              ? Math.round(value.totalDurationMs / value.sessions)
-              : 0,
-          bounceRate: value.sessions > 0 ? value.bounces / value.sessions : 0,
-          approximateVisitors: serviceResult.meta?.approximateVisitors ?? false,
-        },
+        projectOverview(
+          result,
+          serviceResult.meta?.approximateVisitors ?? false,
+          input.metrics,
+        ),
         {
           generatedAt: new Date().toISOString(),
           timeRange: {

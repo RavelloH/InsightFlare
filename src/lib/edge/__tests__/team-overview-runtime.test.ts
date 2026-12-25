@@ -7,6 +7,11 @@ vi.mock(
   "@/lib/edge/analytics/providers/d1/internal/hourly-rollup-queries",
   () => ({ queryOverviewForSitesFromHourlyRollupsPartial: vi.fn() }),
 );
+vi.mock("@/lib/edge/analytics/providers/d1/internal/events-summary", () => ({
+  queryEventTotalFromD1: vi.fn(async (_env, siteId) =>
+    siteId === "site-1" ? 5 : 7,
+  ),
+}));
 vi.mock("@/lib/edge/analytics/providers/d1/internal/overview", () => ({
   queryOverviewFromD1: vi.fn(),
 }));
@@ -29,6 +34,7 @@ vi.mock("@/lib/edge/analytics/providers/d1/operations/overview-reader", () => ({
   ),
 }));
 
+import { queryEventTotalFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-summary";
 import { queryOverviewForSitesFromHourlyRollupsPartial } from "@/lib/edge/analytics/providers/d1/internal/hourly-rollup-queries";
 import { queryOverviewFromD1 } from "@/lib/edge/analytics/providers/d1/internal/overview";
 import { listTeamSites } from "@/lib/edge/analytics/providers/d1/internal/team";
@@ -138,6 +144,16 @@ describe("team overview runtime", () => {
       input.window,
       input.filters,
     );
+    // Events are another read, only for those who ask.
+    expect(queryEventTotalFromD1).not.toHaveBeenCalled();
+    await expect(
+      readTeamOverview({
+        ...input,
+        allowedSiteIds: ["site-1", "site-2"],
+        includeEvents: true,
+      }),
+    ).resolves.toMatchObject({ data: { views: 10 }, events: 12 });
+    expect(queryEventTotalFromD1).toHaveBeenCalledTimes(2);
     expect(createOverviewReader).not.toHaveBeenCalled();
   });
   it("returns zero metrics without any accessible site", async () => {

@@ -23,9 +23,11 @@ import type { CurrencyDay } from "@/lib/revenue/conversion";
 import {
   buildRevenueBreakdown,
   buildRevenueBreakdownTrend,
+  buildRevenueCurrencyBreakdown,
   buildRevenueReport,
   type RevenueBreakdown,
   type RevenueBreakdownTrend,
+  type RevenueCurrencyBreakdown,
   type RevenueDiagnosticCounts,
   type RevenueDimension,
   type RevenueIdentity,
@@ -397,16 +399,17 @@ export async function queryRevenueReportFromD1(
   env: Env,
   siteId: string,
   window: QueryWindow,
-  interval: Interval,
+  interval: Interval | undefined,
   filters: FilterDocument,
   diagnostics: () => Promise<RevenueDiagnosticCounts>,
   conversion: RevenueConversion | null,
   reporting: RevenueReporting,
+  currency?: string,
 ): Promise<RevenueReport> {
-  const buckets = buildTimeBuckets(window, interval);
-  const bucket = timeBucketCase(buckets, "f.occurred_at", {
-    compactUniform: true,
-  });
+  const buckets = interval ? buildTimeBuckets(window, interval) : [];
+  const bucket = interval
+    ? timeBucketCase(buckets, "f.occurred_at", { compactUniform: true })
+    : { sql: "0", bindings: [] };
   const [rows, visitors, checks] = await Promise.all([
     queryRevenueFacts<{
       buyers: number;
@@ -435,10 +438,11 @@ FROM (
     FROM revenue_facts f
     LEFT JOIN events ce ON ce.event_pk = f.order_pk AND f.fact = 'purchase'
     ${ORDER_VISIT_SQL}
+    ${currency ? "WHERE f.currency = ?" : ""}
   ) o
 ) f
 GROUP BY 1, 2, 3, 4`,
-      bucket.bindings,
+      [...bucket.bindings, ...(currency ? [currency] : [])],
     ),
     countsVisitors(filters)
       ? queryOverviewAggregate(env, siteId, window, filters).then(
@@ -456,6 +460,79 @@ GROUP BY 1, 2, 3, 4`,
   );
 }
 
+/** Purchases and refunds of each value, in one currency or in each. */
+async function queryRevenueValueGroups(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  dimension: RevenueDimension,
+  currency: string | undefined,
+  conversion: RevenueConversion | null,
+  bucket: { readonly sql: string; readonly bindings: readonly Binding[] } = {
+    sql: "0",
+    bindings: [],
+  },
+) {
+  const rows = await queryRevenueFacts<{
+    fact: "purchase" | "refund";
+    currency: string;
+    value: string | null;
+    bucket: number;
+    facts: number;
+    amount: string;
+  }>(
+    env,
+    siteId,
+    window,
+    filters,
+    conversion,
+    `SELECT o.fact, o.currency, ${dimensionSql(dimension)} AS value,
+  ${bucket.sql} AS bucket, count(*) AS facts, CAST(sum(o.amount) AS TEXT) AS amount
+FROM (
+  SELECT f.fact, f.currency, f.amount, f.occurred_at, f.order_pk, ce.site_pk, ${EVENT_SESSION_ID_SQL} AS session_id,
+    v.visit_id IS NOT NULL AS has_visit, v.country, v.device_type,
+    ${property("ce", "kind")} AS kind
+  FROM revenue_facts f
+  LEFT JOIN events ce ON ce.event_pk = f.order_pk
+  ${ORDER_VISIT_SQL}
+  ${currency ? "WHERE f.currency = ?" : ""}
+) o
+GROUP BY 1, 2, 3, 4`,
+    [...bucket.bindings, ...(currency ? [currency] : [])],
+  );
+  return rows.map((row) => ({ ...row, amount: BigInt(row.amount) }));
+}
+
+/** Add the visitors of each value, if they can be compared with the orders. */
+async function addVisitors<Breakdown extends RevenueBreakdown>(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  dimension: RevenueDimension,
+  breakdowns: readonly Breakdown[],
+): Promise<readonly Breakdown[]> {
+  const values = new Set(
+    breakdowns.flatMap(({ items }) =>
+      items.flatMap(({ value }) => value ?? []),
+    ),
+  );
+  if (dimension === "kind" || !values.size || !countsVisitors(filters))
+    return breakdowns;
+  const visitors = await visitorsByValue(
+    env,
+    siteId,
+    window,
+    filters,
+    dimension,
+    [...values],
+  );
+  return breakdowns.map((breakdown) =>
+    withRevenueVisitors(breakdown, visitors),
+  );
+}
+
 export async function queryRevenueBreakdownFromD1(
   env: Env,
   siteId: string,
@@ -468,55 +545,63 @@ export async function queryRevenueBreakdownFromD1(
   interval?: Interval,
 ): Promise<RevenueBreakdown | RevenueBreakdownTrend> {
   const buckets = interval ? buildTimeBuckets(window, interval) : null;
-  const bucket = buckets
-    ? timeBucketCase(buckets, "o.occurred_at", { compactUniform: true })
-    : { sql: "0", bindings: [] };
-  const rows = await queryRevenueFacts<{
-    fact: "purchase" | "refund";
-    value: string | null;
-    bucket: number;
-    facts: number;
-    amount: string;
-  }>(
+  const groups = await queryRevenueValueGroups(
     env,
     siteId,
     window,
     filters,
+    dimension,
+    currency,
     conversion,
-    `SELECT o.fact, ${dimensionSql(dimension)} AS value,
-  ${bucket.sql} AS bucket, count(*) AS facts, CAST(sum(o.amount) AS TEXT) AS amount
-FROM (
-  SELECT f.fact, f.amount, f.occurred_at, f.order_pk, ce.site_pk, ${EVENT_SESSION_ID_SQL} AS session_id,
-    v.visit_id IS NOT NULL AS has_visit, v.country, v.device_type,
-    ${property("ce", "kind")} AS kind
-  FROM revenue_facts f
-  LEFT JOIN events ce ON ce.event_pk = f.order_pk
-  ${ORDER_VISIT_SQL}
-  WHERE f.currency = ?
-) o
-GROUP BY 1, 2, 3`,
-    [...bucket.bindings, currency],
+    buckets
+      ? timeBucketCase(buckets, "o.occurred_at", { compactUniform: true })
+      : undefined,
   );
-  const groups = rows.map((row) => ({ ...row, amount: BigInt(row.amount) }));
   if (buckets)
     return buildRevenueBreakdownTrend(
       groups,
       limit,
       buckets.map((item) => item.timestampMs),
     );
-  const breakdown = buildRevenueBreakdown(groups, limit);
-  const values = breakdown.items.flatMap(({ value }) => value ?? []);
-  if (dimension === "kind" || !values.length || !countsVisitors(filters))
-    return breakdown;
-  const visitors = await visitorsByValue(
+  const [breakdown] = await addVisitors(
     env,
     siteId,
     window,
     filters,
     dimension,
-    values,
+    [buildRevenueBreakdown(groups, limit)],
   );
-  return withRevenueVisitors(breakdown, visitors);
+  return breakdown!;
+}
+
+/** After a conversion, orders without a rate keep a currency of their own. */
+export async function queryRevenueCurrencyBreakdownFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  dimension: RevenueDimension,
+  currency: string | undefined,
+  conversion: RevenueConversion | null,
+  limit: number,
+): Promise<RevenueCurrencyBreakdown["currencies"]> {
+  const groups = await queryRevenueValueGroups(
+    env,
+    siteId,
+    window,
+    filters,
+    dimension,
+    currency,
+    conversion,
+  );
+  return addVisitors(
+    env,
+    siteId,
+    window,
+    filters,
+    dimension,
+    buildRevenueCurrencyBreakdown(groups, limit),
+  );
 }
 
 interface OrderCursorKey {
@@ -553,7 +638,8 @@ export async function queryRevenueOrdersFromD1(
   window: QueryWindow,
   filters: FilterDocument,
   options: {
-    readonly currency: string;
+    /** Only orders in this currency, unless they are converted. */
+    readonly currency?: string;
     /** List the orders of every currency, with their converted amounts. */
     readonly conversion: RevenueConversion | null;
     readonly search?: string;
@@ -561,7 +647,8 @@ export async function queryRevenueOrdersFromD1(
     readonly page: PageRequest;
   },
 ): Promise<RevenueOrdersPage> {
-  const { currency, conversion, search, refund, page } = options;
+  const { conversion, search, refund, page } = options;
+  const currency = conversion ? undefined : options.currency;
   const binding = await paginationBinding([
     "revenue-orders",
     siteId,
@@ -569,7 +656,7 @@ export async function queryRevenueOrdersFromD1(
     window.endExclusiveMs,
     filters,
     scopedFilterMetadata(filters)?.plan.scope,
-    currency,
+    options.currency,
     conversion !== null,
     search,
     refund,
@@ -621,7 +708,7 @@ revenue_orders AS (
   FROM events ce
   WHERE ce.site_pk = ${SITE_PK_FROM_SITE_ID_SQL} AND ce.event_name_id = ${PURCHASE}
     AND ce.occurred_at >= ? AND ce.occurred_at < ?
-    ${conversion ? "" : `AND ${property("ce", "currency")} = ?`}
+    ${currency ? `AND ${property("ce", "currency")} = ?` : ""}
     ${matches ? "AND ce.event_id IN (SELECT event_id FROM revenue_matches)" : ""}
     ${search ? `AND instr(lower(${property("ce", "orderId")}), lower(?)) > 0` : ""}
     ${cursor ? "AND (ce.occurred_at, ce.event_pk) < (?, ?)" : ""}
@@ -659,7 +746,7 @@ ORDER BY o.occurred_at DESC, o.event_pk DESC`,
       siteId,
       window.startMs,
       window.endExclusiveMs,
-      ...(conversion ? [] : [currency]),
+      ...(currency ? [currency] : []),
       ...(search ? [search] : []),
       ...(cursor ? [cursor.occurredAt, cursor.pk] : []),
       page.limit + 1,

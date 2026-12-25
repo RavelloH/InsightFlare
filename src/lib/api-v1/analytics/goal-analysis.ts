@@ -2,6 +2,7 @@ import {
   AnalysisDefinitionReadCancelledError,
   type AnalysisDefinitionReader,
 } from "@/lib/api-v1/analytics/analysis-definition-reader";
+import { isReadableCondition } from "@/lib/api-v1/analytics/attribution";
 import { parseApiV1FilterDsl } from "@/lib/api-v1/analytics/overview";
 import { createApiV1QueryApplicationAdapter } from "@/lib/api-v1/analytics/query-application";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
@@ -37,6 +38,7 @@ import {
   filterConditionCount,
   type FilterDocument,
   filterFingerprint,
+  GOAL_FILTER_DSL_VERSION,
   parseApiV1FilterDocument,
   parseGoalFilter,
   reconcileFilterScopePreferences,
@@ -57,7 +59,8 @@ export const goalAggregateCachePolicy = {
   maxEntries: 256,
 } as const;
 type GoalQueryInput = {
-  readonly goalId: string;
+  readonly goalId?: string;
+  readonly expression?: string;
   readonly timeRange: AnalyticsTimeRangeInputDto;
   readonly filter?:
     | { readonly type: "inline"; readonly expression: unknown }
@@ -269,19 +272,36 @@ async function executeGoalQuery(
     );
 
   let goal;
-  try {
-    if (!goalDefinitions) throw new Error("goal_definition_resource_missing");
-    goal = await goalDefinitions.get(siteId, value.goalId);
-  } catch {
-    return requestError(
-      request,
-      "data_unavailable",
-      "Goal data is unavailable",
-      503,
-    );
+  let condition: FilterDocument;
+  if (value.expression !== undefined) {
+    if (!isReadableCondition(value.expression, principal.scopes))
+      return requestError(
+        request,
+        "validation_failed",
+        "Invalid condition",
+        400,
+        fromInputIssues([{ path: "expression", code: "invalid_filter" }]),
+      );
+    condition = parseGoalFilter({
+      filterDslVersion: GOAL_FILTER_DSL_VERSION,
+      filterDsl: value.expression,
+    });
+  } else {
+    try {
+      if (!goalDefinitions) throw new Error("goal_definition_resource_missing");
+      goal = await goalDefinitions.get(siteId, value.goalId ?? "");
+    } catch {
+      return requestError(
+        request,
+        "data_unavailable",
+        "Goal data is unavailable",
+        503,
+      );
+    }
+    if (!goal)
+      return requestError(request, "resource_not_found", "Goal not found", 404);
+    condition = parseGoalFilter(goal);
   }
-  if (!goal)
-    return requestError(request, "resource_not_found", "Goal not found", 404);
 
   const operation =
     kind === "summary"
@@ -294,7 +314,7 @@ async function executeGoalQuery(
     startMs,
     endExclusiveMs,
     timeZone: resolved.timeZone,
-    goalFilterComplexity: filterConditionCount(parseGoalFilter(goal)),
+    goalFilterComplexity: filterConditionCount(condition),
     ...(kind === "timeseries" ? { interval: value.interval } : {}),
   });
   if ((cost.bucketCount ?? 1) > GOAL_TIMESERIES_MAX_BUCKETS)
@@ -306,7 +326,9 @@ async function executeGoalQuery(
     );
   const query = {
     siteId,
-    goalId: value.goalId,
+    ...(value.expression === undefined
+      ? { goalId: value.goalId }
+      : { condition: value.expression }),
     filters,
     scopePreference: value.scope ?? "auto",
     ...(kind === "timeseries" ? { interval: value.interval } : {}),
@@ -348,7 +370,14 @@ async function executeGoalQuery(
     policyRevision: context.policy.revision,
     query: {
       siteId,
-      goalSemanticFingerprint: goal.semanticFingerprint,
+      ...(goal
+        ? { goalSemanticFingerprint: goal.semanticFingerprint }
+        : {
+            conditionFingerprint: filterFingerprint(
+              condition,
+              analyticsFilterRegistry,
+            ),
+          }),
       globalFilterFingerprint: filterFingerprint(
         filters,
         analyticsFilterRegistry,

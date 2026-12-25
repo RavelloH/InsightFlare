@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type {
   TabbedDataTableColumn,
+  TabbedDataTableLabelKind,
   TabbedDataTableRowAdapter,
   TabbedDataTableRowBase,
   TabbedDataTableRowContext,
@@ -10,6 +11,7 @@ import type {
 
 export type {
   TabbedDataTableColumn,
+  TabbedDataTableLabelKind,
   TabbedDataTableRowAdapter,
   TabbedDataTableRowBase,
   TabbedDataTableRowContext,
@@ -158,7 +160,8 @@ export interface TabbedDataTableActionView<
   dimensionLabel: string;
   columns: readonly TabbedDataTableColumn<TRow, TKey, TTab>[];
   rows: readonly TRow[];
-  getRowLabel: (row: TRow, tab: TTab) => string;
+  getRowLabel: (row: TRow, tab: TTab) => string | Promise<string>;
+  getLabelKind: (row: TRow, tab: TTab) => TabbedDataTableLabelKind | undefined;
   hasMore: boolean;
   loading: boolean;
 }

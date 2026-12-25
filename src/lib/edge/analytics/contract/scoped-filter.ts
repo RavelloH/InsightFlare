@@ -121,10 +121,9 @@ export const FILTER_SCOPE_CAPABILITIES: Readonly<
   performance: scoped("event"),
   realtime: none,
   "event-summary": scoped("event"),
-  // The summary of API v1 has no filter. The reports select orders with it.
-  "revenue-summary": none,
   "revenue-report": scoped("event"),
   "revenue-breakdown": scoped("event"),
+  "revenue-currency-breakdown": scoped("event"),
   "revenue-orders": scoped("event"),
   "attribution-report": scoped("event"),
   "attribution-paths": scoped("event"),

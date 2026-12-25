@@ -1,10 +1,14 @@
-import type { ChartExplainInput } from "@/lib/ai/chart-explanation";
+import type {
+  ChartExplainInput,
+  ChartRowKind,
+} from "@/lib/ai/chart-explanation";
 import { addZonedInterval } from "@/lib/analytics/time-zone";
 
 /** Longer trends are described by their summary only. */
 const MAX_LISTED_VALUES = 130;
 
 type Trend = NonNullable<ChartExplainInput["trend"]>;
+type Row = ChartExplainInput["rows"][number];
 type Fact = Record<string, unknown>;
 
 function round(value: number, digits = 2): number {
@@ -20,17 +24,27 @@ function change(
   previous: number,
   previousText?: string,
 ): Fact {
-  const difference = round(current - previous);
+  // Not rounded: a share of 0.104 after 0.1 did go up. Sums of fractions can
+  // still differ by a tiny amount that is no change.
+  const exact = current - previous;
+  const difference = Math.abs(exact) < 1e-9 ? 0 : exact;
   return {
     previous: previousText ?? round(previous),
     direction: difference > 0 ? "up" : difference < 0 ? "down" : "unchanged",
     // Unsigned, so that nobody writes "fell by -5%".
     // Raw money and durations are in another unit than the shown text.
     ...(previousText === undefined
-      ? { changeAmount: Math.abs(difference) }
+      ? { changeAmount: round(Math.abs(difference)) }
       : {}),
     changePercent: percent(Math.abs(difference), previous),
   };
+}
+
+/** Halves of a period always differ a little, which is not worth a finding. */
+function halvesChange(current: number, previous: number): Fact {
+  return previous > 0 && Math.abs(current - previous) / previous < 0.05
+    ? { direction: "about the same" }
+    : change(current, previous);
 }
 
 /** Control characters and line breaks never belong in a name. */
@@ -66,9 +80,11 @@ function rowFacts(input: ChartExplainInput): Fact[] {
       ? input.rows.reduce((sum, row) => sum + row.values[index]!.value, 0)
       : null,
   );
-  return input.rows.map((row, position) => ({
-    position: position + 1,
-    name: cleanName(row.label),
+  let position = 0;
+  return input.rows.map((row) => ({
+    // A row without a real name takes no place in the ranking.
+    ...(row.kind ? {} : { position: (position += 1) }),
+    ...rowName(row),
     ...Object.fromEntries(
       row.values.map((cell, index) => {
         const total = totals[index];
@@ -87,25 +103,47 @@ function rowFacts(input: ChartExplainInput): Fact[] {
   }));
 }
 
+const KIND_MEANING: Record<ChartRowKind, string> = {
+  direct:
+    "visits without a recorded source, such as typed addresses, bookmarks and apps; not a source",
+  unknown: "visits for which this could not be determined; not a name",
+  other: "all remaining names together; not one name",
+};
+
+function rowName(row: Row): Fact {
+  return {
+    name: cleanName(row.label),
+    ...(row.kind ? { meaning: KIND_MEANING[row.kind] } : {}),
+  };
+}
+
+/** "1.3 times" is easily told as "1.3 times more", so small gaps are a percentage. */
+function gap(first: number, second: number): Fact {
+  if (first < second * 1.05) return { gap: "nearly equal" };
+  return first < second * 2
+    ? { higherBy: percent(first - second, second) }
+    : { timesAsMany: round(first / second, 1) };
+}
+
 /** The comparisons worth mentioning, so that the model need not search. */
 function rowHighlights(input: ChartExplainInput): Fact[] {
   if (input.rows.length < 2) return [];
   return input.metrics.flatMap((metric, index) => {
     const cells = input.rows
-      .map((row) => ({ name: cleanName(row.label), ...row.values[index]! }))
+      .map((row) => ({ row, ...row.values[index]! }))
       .filter((cell) => cell.text !== "—");
     if (cells.length < 2) return [];
-    const ranked = [...cells].sort((left, right) => right.value - left.value);
-    const [first, second] = ranked as [
-      (typeof cells)[number],
-      (typeof cells)[number],
-    ];
-    const last = ranked.at(-1)!;
+    // "No source" or "unknown" can be the largest row but is never the best.
+    const ranked = cells
+      .filter((cell) => !cell.row.kind)
+      .sort((left, right) => right.value - left.value);
+    const [first, second] = ranked;
     const show = (cell: (typeof cells)[number]) => ({
-      name: cell.name,
+      ...rowName(cell.row),
       value: cell.text ?? round(cell.value),
     });
-    const moved = cells
+    // Like the ranking, movements are about real names only.
+    const moved = ranked
       .flatMap((cell) =>
         cell.previous === undefined
           ? []
@@ -119,29 +157,48 @@ function rowHighlights(input: ChartExplainInput): Fact[] {
     const up = moved[0];
     const down = moved.at(-1);
     const sum = (values: readonly number[]) =>
-      values.reduce((total, value) => total + value, 0);
+      values.reduce((result, value) => result + value, 0);
+    const total = sum(cells.map((cell) => cell.value));
+    const unnamed = cells.filter((cell) => cell.row.kind && cell.value > 0);
+    // Two of four rows, three of more.
+    const top = ranked.slice(0, ranked.length > 4 ? 3 : 2);
     return {
       metric: cleanName(metric.label),
-      highest: show(first),
-      ...(input.truncated ? {} : { lowest: show(last) }),
-      ...(second.value > 0 && first.value > second.value
+      ...(first ? { highest: show(first) } : {}),
+      ...(first && second && second.value > 0
         ? {
             highestComparedWithSecond: {
-              second: second.name,
-              multiple: round(first.value / second.value, 1),
+              second: show(second),
+              ...gap(first.value, second.value),
             },
           }
         : {}),
-      ...(metric.additive && !input.truncated
+      ...(unnamed.length > 0
+        ? {
+            withoutRealName: unnamed.map((cell) => ({
+              ...show(cell),
+              ...(metric.additive && !input.truncated
+                ? { share: percent(cell.value, total) }
+                : {}),
+            })),
+          }
+        : {}),
+      ...(metric.additive && !input.truncated && ranked.length > 3 && total > 0
+        ? {
+            topRowsTogether: {
+              names: top.map((cell) => cleanName(cell.row.label)),
+              share: percent(sum(top.map((cell) => cell.value)), total),
+            },
+          }
+        : {}),
+      // Without a comparison the total only repeats what the card shows.
+      ...(metric.additive &&
+      !input.truncated &&
+      cells.every((cell) => cell.previous !== undefined)
         ? {
             allRowsTogether: {
-              value: round(sum(cells.map((cell) => cell.value))),
-              ...(moved.length === cells.length
-                ? change(
-                    sum(cells.map((cell) => cell.value)),
-                    sum(moved.map((move) => move.previous)),
-                  )
-                : {}),
+              value: round(total),
+              ...change(total, sum(cells.map((cell) => cell.previous ?? 0))),
             },
           }
         : {}),
@@ -155,44 +212,59 @@ function trendFacts(
   input: ChartExplainInput,
   trend: Trend,
   formatDate: (at: number) => string,
+  end: number,
 ): Fact {
-  const points = [...trend.points].sort((left, right) => left.at - right.at);
+  const sorted = [...trend.points].sort((left, right) => left.at - right.at);
+  // A period may reach into the future, where every value is still zero.
+  const started = sorted.filter((point) => point.at <= end);
+  const points = started.length > 0 ? started : sorted;
   const last = points.at(-1)!;
   // A bucket still being filled is not a drop.
   const unfinished =
     points.length > 1 &&
-    addZonedInterval(last.at, trend.interval, input.timeZone) >
-      input.period.to + 1;
+    addZonedInterval(last.at, trend.interval, input.timeZone) > end + 1;
   const complete = unfinished ? points.slice(0, -1) : points;
   const half = Math.floor(complete.length / 2);
   const series = trend.series.map((metric, index) => {
     const at = (point: (typeof points)[number]) => point.values[index]!;
     const sum = (list: typeof points) =>
       list.reduce((total, point) => total + at(point), 0);
-    const pick = (better: (value: number, best: number) => boolean) =>
-      complete.reduce((best, point) =>
-        better(at(point), at(best)) ? point : best,
-      );
     const describe = (point: (typeof points)[number]) => ({
       time: formatDate(point.at),
       value: round(at(point)),
     });
     const total = sum(points);
     const previous = trend.previousTotals?.[index];
+    const average = sum(complete) / complete.length;
+    const highest = complete.reduce((best, point) =>
+      at(point) > at(best) ? point : best,
+    );
     return {
       name: cleanName(metric.label),
-      highest: describe(pick((value, best) => value > best)),
-      lowest: describe(pick((value, best) => value < best)),
-      averagePerInterval: round(sum(complete) / complete.length, 1),
+      highest: {
+        ...describe(highest),
+        ...(at(highest) >= average * 1.5 && average > 0
+          ? at(highest) < average * 2
+            ? {
+                higherThanAverageBy: percent(at(highest) - average, average),
+              }
+            : { timesTheAverage: round(at(highest) / average, 1) }
+          : {}),
+      },
+      averagePerInterval: round(average, 1),
       ...(metric.additive
         ? {
-            total: round(total),
             ...(previous === undefined || previous === null
               ? {}
-              : { comparedWithPreviousPeriod: change(total, previous) }),
+              : {
+                  comparedWithPreviousPeriod: {
+                    value: round(total),
+                    ...change(total, previous),
+                  },
+                }),
             ...(half > 0
               ? {
-                  secondHalfComparedWithFirstHalf: change(
+                  secondHalfComparedWithFirstHalf: halvesChange(
                     sum(complete.slice(-half)),
                     sum(complete.slice(0, half)),
                   ),
@@ -206,7 +278,7 @@ function trendFacts(
     interval: trend.interval,
     ...(unfinished
       ? {
-          unfinishedInterval: `${formatDate(last.at)} is still collecting data and is left out of highest, lowest, average and halves`,
+          unfinishedInterval: `${formatDate(last.at)} is still collecting data and is left out of highest, average and halves`,
         }
       : {}),
     series,
@@ -232,7 +304,11 @@ function trendFacts(
  * out here because small models get arithmetic and calendars wrong.
  * Throws RangeError for an unknown time zone.
  */
-export function buildChartFacts(input: ChartExplainInput): string {
+export function buildChartFacts(
+  input: ChartExplainInput,
+  now = Date.now(),
+): string {
+  const end = Math.max(input.period.from, Math.min(input.period.to, now));
   const day = dateFormatter(input.timeZone, false);
   const withTime =
     input.trend?.interval === "hour" || input.trend?.interval === "minute";
@@ -242,7 +318,7 @@ export function buildChartFacts(input: ChartExplainInput): string {
   });
   return JSON.stringify({
     chart: cleanName(input.title),
-    period: range(input.period),
+    period: range({ from: input.period.from, to: end }),
     ...(input.comparison ? { previousPeriod: range(input.comparison) } : {}),
     ...(input.filtered
       ? { note: "Filters are active: this is only part of the traffic." }
@@ -261,6 +337,7 @@ export function buildChartFacts(input: ChartExplainInput): string {
             input,
             input.trend,
             dateFormatter(input.timeZone, withTime),
+            end,
           ),
         }
       : {}),

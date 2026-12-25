@@ -212,6 +212,7 @@ const PathStatusColumn = memo(function PathStatusColumn({
         ),
       getSearchText: (row) => row.pathname || "/",
       getExportLabel: (row) => row.pathname || "/",
+      getDisplayLabel: (row) => decodeUrlDisplayValue(row.pathname || "/"),
       getClassName: () => "hover:brightness-[0.98] dark:hover:brightness-125",
     }),
     [loading],

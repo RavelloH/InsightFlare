@@ -1458,8 +1458,13 @@ describe("Dashboard Client Data Processing Utilities", () => {
             expect(
               calls
                 .filter((x) => x.path.endsWith("browser-version-breakdown"))
-                .map((x) => x.params?.versionLimit),
-            ).toEqual(compare ? [5, 5, 0] : [5, 0]);
+                .map((x) => [x.params?.versionLimit, x.params?.minorVersions]),
+            ).toEqual([
+              [5, undefined],
+              ...(compare ? [[5, undefined]] : []),
+              // The read of the Can I use card.
+              [0, 1],
+            ]);
           } else {
             expect(
               calls
@@ -2864,11 +2869,12 @@ describe("Dashboard Client Data Processing Utilities", () => {
         "option-browser-version",
         mockWindow,
         undefined,
-        { browserLimit: 3, versionLimit: 4 },
+        { browserLimit: 3, versionLimit: 4, minorVersions: true },
       );
       params = paramsFromCall(fetchMock, 7);
       expect(params.get("browserLimit")).toBe("3");
       expect(params.get("versionLimit")).toBe("4");
+      expect(params.get("minorVersions")).toBe("1");
 
       await fetchBrowserCrossBreakdown(
         "option-browser-cross",

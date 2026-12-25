@@ -78,7 +78,10 @@ export interface RevenueReporting {
 
 export interface RevenueReport {
   readonly reporting: RevenueReporting;
-  /** Start of each trend bucket; `points` refer to them by index. */
+  /**
+   * Start of each trend bucket; `points` refer to them by index. Without an
+   * interval there are none, and the only point has everything.
+   */
   readonly timestamps: readonly number[];
   /**
    * Visitors of the site under the same filter; null if the filter selects
@@ -110,6 +113,22 @@ export interface RevenueBreakdown {
   readonly items: readonly RevenueBreakdownRow[];
   /** The values that did not fit, added up. */
   readonly other: (RevenueBreakdownRow & { readonly values: number }) | null;
+}
+
+/** What a conversion changed. */
+export type RevenueConverted = Pick<
+  RevenueReporting,
+  "originals" | "provisional"
+>;
+
+/** A breakdown for each currency, most orders first. */
+export interface RevenueCurrencyBreakdown {
+  /** Null without a conversion. */
+  readonly converted: RevenueConverted | null;
+  readonly currencies: readonly (RevenueBreakdown & {
+    readonly currency: string;
+    readonly exponent: number | null;
+  })[];
 }
 
 export interface RevenueOrder {
@@ -145,6 +164,8 @@ export interface RevenueOrder {
 }
 
 export interface RevenueOrdersPage {
+  /** Null without a conversion. */
+  readonly conversion?: RevenueConverted | null;
   readonly items: readonly RevenueOrder[];
   readonly pagination: PaginationMeta;
 }
@@ -170,7 +191,7 @@ export interface RevenueFactGroup {
   readonly amount: bigint;
 }
 
-export function divideHalfUp(numerator: bigint, denominator: bigint): string {
+function divideHalfUp(numerator: bigint, denominator: bigint): string {
   const quotient = numerator / denominator;
   const remainder = numerator % denominator;
   return (remainder * 2n >= denominator ? quotient + 1n : quotient).toString();
@@ -290,7 +311,9 @@ export function buildRevenueReport(
   };
 }
 
-type RevenueValueGroup = RevenueFactGroup & { readonly value: string | null };
+export type RevenueValueGroup = RevenueFactGroup & {
+  readonly value: string | null;
+};
 
 /** The breakdown, with the groups that make up each of its rows. */
 function breakdownGroups<Group extends RevenueValueGroup>(
@@ -340,6 +363,30 @@ export function buildRevenueBreakdown(
   return { items: items.map(({ row }) => row), other: other?.row ?? null };
 }
 
+export function buildRevenueCurrencyBreakdown(
+  groups: Iterable<RevenueValueGroup & { readonly currency: string }>,
+  limit: number,
+): RevenueCurrencyBreakdown["currencies"] {
+  const currencies = new Map<
+    string,
+    { orders: number; groups: RevenueValueGroup[] }
+  >();
+  for (const group of groups) {
+    let entry = currencies.get(group.currency);
+    if (!entry)
+      currencies.set(group.currency, (entry = { orders: 0, groups: [] }));
+    entry.groups.push(group);
+    if (group.fact === "purchase") entry.orders += group.facts;
+  }
+  return [...currencies]
+    .sort(([a, left], [b, right]) => right.orders - left.orders || byText(a, b))
+    .map(([currency, entry]) => ({
+      currency,
+      exponent: currencyExponent(currency),
+      ...buildRevenueBreakdown(entry.groups, limit),
+    }));
+}
+
 export function buildRevenueBreakdownTrend(
   groups: Iterable<RevenueValueGroup & { readonly bucket: number }>,
   limit: number,
@@ -371,10 +418,10 @@ export function buildRevenueBreakdownTrend(
   };
 }
 
-export function withRevenueVisitors(
-  breakdown: RevenueBreakdown,
+export function withRevenueVisitors<Breakdown extends RevenueBreakdown>(
+  breakdown: Breakdown,
   visitors: ReadonlyMap<string, number>,
-): RevenueBreakdown {
+): Breakdown {
   return {
     ...breakdown,
     items: breakdown.items.map((row) =>

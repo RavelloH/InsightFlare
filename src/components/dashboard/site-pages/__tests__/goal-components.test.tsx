@@ -1,7 +1,7 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/dashboard/client/data", () => ({
   fetchGoalDefinition: vi.fn(),
   fetchGoalSummary: vi.fn(),
@@ -152,9 +152,6 @@ function renderWithQueryClient(
   return { client, container, root };
 }
 describe("Goal dashboard components", () => {
-  let intersectionCallback:
-    ((entries: IntersectionObserverEntry[]) => void) | undefined;
-
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(fetchGoalSummary).mockResolvedValue(summary);
@@ -183,20 +180,6 @@ describe("Goal dashboard components", () => {
         },
       },
     });
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class {
-        constructor(callback: IntersectionObserverCallback) {
-          intersectionCallback = (entries) => callback(entries, this as never);
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
   });
 
   it("reuses recent conversion results and honors explicit invalidation", async () => {
@@ -231,7 +214,7 @@ describe("Goal dashboard components", () => {
     }
   });
 
-  it("does not start background analysis behind a detail drawer", async () => {
+  it("does not read its analysis before its turn", async () => {
     const { container, root } = renderWithQueryClient(
       createElement(GoalCard, {
         goal,
@@ -242,7 +225,7 @@ describe("Goal dashboard components", () => {
         window,
         filters,
         filterKey: "empty",
-        paused: true,
+        active: false,
         canManage: false,
         onOpen: vi.fn(),
         onEdit: vi.fn(),
@@ -250,9 +233,7 @@ describe("Goal dashboard components", () => {
       }),
     );
     await act(async () => {
-      intersectionCallback?.([
-        { isIntersecting: true } as IntersectionObserverEntry,
-      ]);
+      await Promise.resolve();
     });
     expect(fetchGoalSummary).not.toHaveBeenCalled();
     act(() => root.unmount());
@@ -272,17 +253,13 @@ describe("Goal dashboard components", () => {
         window,
         filters,
         filterKey: "empty",
+        active: true,
         canManage: false,
         onOpen,
         onEdit: vi.fn(),
         onDelete: vi.fn(),
       }),
     );
-    await act(async () => {
-      intersectionCallback?.([
-        { isIntersecting: true } as IntersectionObserverEntry,
-      ]);
-    });
     await vi.waitFor(() =>
       expect(container.textContent).toContain(labels.detailLoadError),
     );
@@ -297,7 +274,7 @@ describe("Goal dashboard components", () => {
     container.remove();
   });
 
-  it("loads card summary near the viewport and never loads timeseries from a card", async () => {
+  it("loads the card summary and never loads timeseries from a card", async () => {
     const onOpen = vi.fn();
     const { container, root } = renderWithQueryClient(
       createElement(GoalCard, {
@@ -309,6 +286,7 @@ describe("Goal dashboard components", () => {
         window,
         filters,
         filterKey: "empty",
+        active: true,
         canManage: false,
         onOpen,
         onEdit: vi.fn(),
@@ -316,12 +294,7 @@ describe("Goal dashboard components", () => {
       }),
     );
 
-    expect(fetchGoalSummary).not.toHaveBeenCalled();
-    expect(fetchGoalTimeseries).not.toHaveBeenCalled();
     await act(async () => {
-      intersectionCallback?.([
-        { isIntersecting: true } as IntersectionObserverEntry,
-      ]);
       await Promise.resolve();
     });
     expect(fetchGoalSummary).toHaveBeenCalledWith(

@@ -91,28 +91,45 @@ const goalBatch = createConversionBatch<
     )
   )
     return "sourceFallback";
-  const source = compileMarkedObservationSource(dataset, filter, false, {
-    extraFilters: inputs.slice(1).map((item) => item.filter),
-  });
-  // Private dashboard scope covers exactly one site. Compute both base
-  // counts once, even if none of the conversion predicates match.
-  const conversions = inputs.map((_, index) => {
-    const marker = index === 0 ? "is_goal" : "match_" + index;
-    return `COUNT(DISTINCT CASE WHEN ${marker}=1 AND TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS sessions_${index},
-    COUNT(DISTINCT CASE WHEN ${marker}=1 AND TRIM(COALESCE(visitor_id, '')) != '' THEN visitor_id END) AS visitors_${index}`;
-  });
-  const sql = `WITH ${dataset.ctes.trim()}, ${source.cte}
+  const conversions = inputs.map(
+    (_, index) =>
+      `COUNT(DISTINCT CASE WHEN match_${index}=1 AND TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS sessions_${index},
+    COUNT(DISTINCT CASE WHEN match_${index}=1 AND TRIM(COALESCE(visitor_id, '')) != '' THEN visitor_id END) AS visitors_${index}`,
+  );
+  const statement = (inlineTextLists: boolean) => {
+    const source = compileMarkedObservationSource(dataset, filter, false, {
+      extraFilters: inputs.slice(1).map((item) => item.filter),
+      inlineTextLists,
+    });
+    // Private dashboard scope covers exactly one site. Reduce its rows to one
+    // per session first: every count below sorts what it reads again. The base
+    // counts are complete even if no conversion predicate matches.
+    const sql = `WITH ${dataset.ctes.trim()}, ${source.cte},
+goal_identities AS MATERIALIZED (
+  SELECT session_id, visitor_id, ${inputs
+    .map(
+      (_, index) =>
+        `MAX(${index === 0 ? "is_goal" : "match_" + index}) AS match_${index}`,
+    )
+    .join(", ")}
+  FROM source_observations WHERE site_pk IS NOT NULL
+  GROUP BY session_id, visitor_id
+)
 SELECT COUNT(DISTINCT CASE WHEN TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS totalSessions,
 COUNT(DISTINCT CASE WHEN TRIM(COALESCE(visitor_id, '')) != '' THEN visitor_id END) AS totalVisitors,
 ${conversions.join(",\n")}
-FROM source_observations WHERE site_pk IS NOT NULL`;
-  const bindings = [...dataset.bindings, ...source.bindings].map(
-    (b) => b.value,
-  );
-  if (!fitsConversionBatch(sql, bindings.length)) return "budgetFallback";
+FROM goal_identities`;
+    const bindings = [...dataset.bindings, ...source.bindings].map(
+      (b) => b.value,
+    );
+    return fitsConversionBatch(sql, bindings.length) ? { sql, bindings } : null;
+  };
+  // The first form reads less, but needs a bound parameter per listed value.
+  const shared = statement(true) ?? statement(false);
+  if (!shared) return "budgetFallback";
   const [row] = await runWithQueryIdentity(
     { id: "analytics.goal-summary", variant: "batch" },
-    () => queryD1All<Record<string, unknown>>(env, sql, bindings),
+    () => queryD1All<Record<string, unknown>>(env, shared.sql, shared.bindings),
   );
   return inputs.map((_, index) => ({
     totalSessions: countValue(row?.totalSessions),

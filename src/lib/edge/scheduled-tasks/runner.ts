@@ -1,6 +1,7 @@
 import {
   compileD1Mutation,
   createD1DatabaseClient,
+  createDatabaseRuntime,
   eq,
   insert,
   param,
@@ -44,17 +45,25 @@ export interface ScheduledTaskContext {
   logger: ScheduledTaskLogger;
   externalFetch: typeof fetch;
   retention?: ScheduledTaskRetentionConfig;
+  /** Tasks that work in batches ask before each one and report the reason. */
+  shouldStop?: () => ScheduledTaskStopReason | null;
 }
+export type ScheduledTaskStopReason = "requested" | "time_limit";
 export interface ScheduledTaskDefinition {
   key: string;
   name: string;
   triggerType?: "cron" | "manual" | "retry";
   scopeType?: string;
   scopeId?: string | null;
+  runId?: string;
+  /** User ID of the administrator who asked for the run. */
+  requestedBy?: string;
 }
 export interface ScheduledTaskOutcome {
   status?: Exclude<ScheduledTaskStatus, "running">;
   summary?: Record<string, unknown>;
+  /** Set when work was left for a later run. */
+  stopped?: ScheduledTaskStopReason;
 }
 export const STALE_RUNNING_MS = 6 * 60 * 60 * 1000;
 const MAX_BUFFERED_LOG_ENTRIES = 500;
@@ -244,14 +253,18 @@ export async function runScheduledTask(
     context: ScheduledTaskContext,
   ) => Promise<ScheduledTaskOutcome | undefined>,
   observability?: InvocationLogger,
-): Promise<void> {
+  shouldStop?: ScheduledTaskContext["shouldStop"],
+): Promise<ScheduledTaskOutcome> {
   // Manual tasks run beneath the Hono request scope; Cron supplies its logger
   // explicitly. Either path must keep task work in the outer invocation record.
   const activeObservability = observability ?? currentInvocationLogger();
   const startedAt = Date.now();
   const triggerType = definition.triggerType ?? "cron";
   const scheduledAt = normalizeScheduledAtMs(scheduledTime);
-  const runId = crypto.randomUUID();
+  const runId = definition.runId ?? crypto.randomUUID();
+  const requested: LogData = definition.requestedBy
+    ? { requestedBy: definition.requestedBy }
+    : {};
   const invocationId = crypto.randomUUID();
   const retention = await readRetentionConfig(env);
   const expiresAtSec =
@@ -275,7 +288,7 @@ export async function runScheduledTask(
             started_at_ms: startedAt,
             scope_type: definition.scopeType ?? "system",
             scope_id: definition.scopeId ?? null,
-            summary_json: "{}",
+            summary_json: safeJsonStringify(requested),
             worker_version: null,
             expires_at: expiresAtSec,
           }),
@@ -299,6 +312,7 @@ export async function runScheduledTask(
   await logger.info("start", "Task run started", {
     triggerType,
     scheduledAt,
+    ...requested,
   });
 
   try {
@@ -310,6 +324,7 @@ export async function runScheduledTask(
       startedAt,
       logger,
       retention,
+      shouldStop,
       externalFetch: (...args) =>
         measureExternalFetch(
           activeObservability,
@@ -318,8 +333,16 @@ export async function runScheduledTask(
         ),
     })) ?? { status: "success" as const };
     const finishedAt = Date.now();
-    const status = outcome.status ?? "success";
-    const summary = outcome.summary ?? {};
+    // An administrator who stops a run should see that it did not finish.
+    const status =
+      outcome.stopped === "requested"
+        ? "partial"
+        : (outcome.status ?? "success");
+    const summary = {
+      ...outcome.summary,
+      ...requested,
+      ...(outcome.stopped ? { stopped: outcome.stopped } : {}),
+    };
     await logger.info("finish", "Task run finished", {
       status,
       durationMs: finishedAt - startedAt,
@@ -348,6 +371,7 @@ export async function runScheduledTask(
       },
       activeObservability,
     );
+    return outcome;
   } catch (error) {
     const finishedAt = Date.now();
     const normalized = normalizeError(error);
@@ -365,7 +389,7 @@ export async function runScheduledTask(
                 status: "failed",
                 finished_at_ms: finishedAt,
                 duration_ms: finishedAt - startedAt,
-                summary_json: "{}",
+                summary_json: safeJsonStringify(requested),
                 error_name: normalized.name.slice(0, 120),
                 error_message: normalized.message.slice(0, 1000),
                 error_stack: normalized.stack?.slice(0, 4000) ?? null,
@@ -380,4 +404,21 @@ export async function runScheduledTask(
     );
     throw error;
   }
+}
+
+/** Closes the record of a run whose Worker instance ended before it could. */
+export async function failInterruptedRun(
+  env: Pick<Env, "DB">,
+  runId: string,
+): Promise<void> {
+  const now = Date.now();
+  await createDatabaseRuntime(env.DB).run({
+    sql: `UPDATE scheduled_task_runs
+      SET status = 'failed', finished_at_ms = ?, duration_ms = ? - started_at_ms,
+        error_name = 'InterruptedRun',
+        error_message = 'The Worker instance ended before the task run finished'
+      WHERE id = ? AND status = 'running'`,
+    bindings: [now, now, runId],
+    tag: "scheduled_tasks.runs.interrupt",
+  });
 }

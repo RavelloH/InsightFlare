@@ -739,3 +739,175 @@ it("does not let a property getter complete an old event", async () => {
     identity: { kind: "standalone" },
   });
 });
+
+describe("deferred consent with page URL rewriting", () => {
+  it("rewrites and buffers deferred records in pending mode without pre-consent transmission, preserving timestamps on grant", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-17T10:00:00Z"));
+      const t0 = Date.now();
+      const hook = vi.fn((url: URL) => `/redacted${url.pathname}`);
+      const t = load(["pageview", "deferred"], {
+        config: { allowPageUrlHook: true },
+        options: { mode: "pending", transformUrl: hook },
+      });
+
+      vi.advanceTimersByTime(5_000);
+      const t1 = Date.now();
+      expect(t.api().track("before_grant")).toBe(true);
+      expect(t.fetch).not.toHaveBeenCalled();
+      expect(await t.records()).toEqual([]);
+
+      vi.advanceTimersByTime(10_000);
+      t.api().setMode("active");
+      const records = await t.records();
+      expect(records.map((r) => r.kind)).toEqual(["pageview", "event"]);
+      expect(records[0]).toMatchObject({
+        kind: "pageview",
+        occurredAt: t0,
+        startedAt: t0,
+        context: { pathname: "/redacted/start" },
+      });
+      expect(records[1]).toMatchObject({
+        kind: "event",
+        name: "before_grant",
+        occurredAt: t1,
+        identity: { kind: "visit", visitId: records[0].visitId },
+        context: { pathname: "/redacted/start" },
+      });
+      expect(
+        t.sent.every((entry) => entry.init?.referrerPolicy === "no-referrer"),
+      ).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("discards deferred rewritten records when consent is refused", async () => {
+    const t = load(["pageview", "deferred"], {
+      config: { allowPageUrlHook: true },
+      options: {
+        mode: "pending",
+        transformUrl: (url: URL) => `/redacted${url.pathname}`,
+      },
+    });
+    expect(t.api().track("dropped")).toBe(true);
+    t.api().setMode("disabled");
+    expect(t.fetch).not.toHaveBeenCalled();
+    expect(await t.records()).toEqual([]);
+  });
+
+  it("clears visit state when transformUrl excludes a route in deferred pending mode", async () => {
+    const t = load(["pageview", "spa", "deferred"], {
+      config: { allowPageUrlHook: true },
+      options: {
+        mode: "pending",
+        transformUrl: (url: URL) =>
+          url.pathname === "/secret" ? null : `/public${url.pathname}`,
+      },
+    });
+
+    t.win.history.pushState({}, "", "/secret");
+    // Event on excluded route settles SPA; excluded route must clear S.visit_ so this event is not attached to /start.
+    expect(t.api().track("on_secret")).toBe(false);
+    t.win.history.pushState({}, "", "/after");
+    expect(t.api().track("on_after")).toBe(true);
+    expect(t.fetch).not.toHaveBeenCalled();
+
+    t.api().setMode("active");
+    const records = await t.records();
+    expect(records.map((r) => [r.kind, r.context.pathname])).toEqual([
+      ["pageview", "/public/start"],
+      ["pageview", "/public/after"],
+      ["event", "/public/after"],
+    ]);
+    expect(records[1].previousVisitId).toBeUndefined();
+    expect(records[2].identity).toMatchObject({
+      kind: "visit",
+      visitId: records[1].visitId,
+    });
+  });
+
+  it("keeps target URL hooks strictly active-only even when deferred mode is enabled", async () => {
+    const hook = vi.fn((url: URL) => url.pathname);
+    const t = load(["outbound", "deferred"], {
+      config: {
+        allowPageUrlHook: true,
+        outboundUrlHookTargets: ["https://other.example/docs"],
+      },
+      options: { mode: "pending", transformUrl: hook },
+    });
+    t.doc.body.innerHTML = '<a href="https://other.example/docs">docs</a>';
+    const anchor = t.doc.querySelector("a")!;
+    anchor.addEventListener("click", (event) => event.preventDefault());
+    (anchor as unknown as HTMLElement).click();
+    expect(hook).not.toHaveBeenCalled();
+    t.api().setMode("active");
+    expect(await t.records()).toEqual([]);
+  });
+});
+
+describe("safe submit endpoint resolution", () => {
+  it("prefers document.currentScript.src over embedded runtime endpoint", async () => {
+    const t = load([], {
+      config: { endpoint: "https://fallback.test/submit" },
+    });
+    expect(t.api().track("primary")).toBe(true);
+    await t.settle();
+    expect(t.fetch).toHaveBeenCalledTimes(1);
+    expect(t.fetch.mock.calls[0]?.[0]).toBe("https://collector.test/submit");
+  });
+
+  it("falls back to embedded runtime endpoint when document.currentScript is null, inline, or non-http(s)", async () => {
+    for (const mode of ["null", "inline", "blob"] as const) {
+      const t = load(["pageview"], {
+        config: { endpoint: "https://collector.test/submit" },
+        before: (win) => {
+          if (mode === "null") {
+            Object.defineProperty(win.document, "currentScript", {
+              configurable: true,
+              get: () => null,
+            });
+          } else {
+            const script = win.document.createElement("script");
+            script.src =
+              mode === "inline" ? "" : "blob:https://example.com/1234";
+            Object.defineProperty(win.document, "currentScript", {
+              configurable: true,
+              get: () => script,
+            });
+          }
+        },
+      });
+      const records = await t.records();
+      expect(records).toHaveLength(1);
+      expect(t.fetch.mock.calls[0]?.[0]).toBe("https://collector.test/submit");
+    }
+  });
+
+  it("no-ops safely without inferring page origin when neither currentScript nor embedded endpoint is valid", async () => {
+    for (const badEndpoint of [
+      undefined,
+      "",
+      "/submit",
+      "javascript:alert(1)",
+      "data:text/plain,hi",
+    ]) {
+      const t = load(["pageview", "queue"], {
+        config: { endpoint: badEndpoint },
+        before: (win) => {
+          Object.defineProperty(win.document, "currentScript", {
+            configurable: true,
+            get: () => null,
+          });
+        },
+      });
+      expect(t.api().version).toBe("7");
+      expect(t.api().track("noop")).toBe(true);
+      t.api().flush();
+      t.pagehide();
+      await t.settle();
+      expect(t.fetch).not.toHaveBeenCalled();
+    }
+  });
+});

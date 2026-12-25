@@ -3,7 +3,8 @@ import type { Tool } from "@/lib/mcp/analytics";
 const helpSite = { type: "site", id: "<site id>" };
 const helpRange = { kind: "preset", preset: "last_7_days", timeZone: "UTC" };
 const queryHelpExample = {
-  type: "overview",
+  type: "traffic",
+  view: "summary",
   subject: helpSite,
   timeRange: helpRange,
 };
@@ -20,7 +21,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
       "Use the returned cursor for additional pages. Empty teams are valid.",
       "Use type resource with a site subject and resourceType to find analysis definitions; dashboards use a team or personal subject.",
       "Use dashboard_definition and visualization to discover the fixed definitions and chart presets of dashboard cards. These are static product definitions, not proof that a source is accessible.",
-      "Use system_event with an authorized site subject to get registered system event identities and typed targets for Explore. By default no settings or observed data are read. With site OAuth tracking:read, includeConfiguration reports browser producer selection only. Use query(type=event_types) for observations.",
+      "Use system_event with an authorized site subject to get registered system event identities and typed targets for Explore. By default no settings or observed data are read. With site OAuth tracking:read, includeConfiguration reports browser producer selection only. Use query(type=events,view=types) for observations.",
       "Use capability with a site/team subject to inspect effective query types. Connection-level capability is only a ceiling.",
       "For bounded raw Visit or named Event counts and scoped views rankings or series, use capability with scopedExplore.subject. Do not combine it with legacy discovery selectors.",
       "For static catalogs use items, cursor and hasMore with search and limit. Each item describes a capability; continue pagination when needed.",
@@ -29,7 +30,8 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
   query: {
     example: queryHelpExample,
     notes: [
-      "Use get_help(topic=query,detail=schema) for the shared envelope and paged query directory; follow get_help(topic=query,item=<type>,detail=schema) for exact type-specific params.",
+      "Use get_help(topic=query,detail=schema) for the shared envelope and paged query directory; follow get_help(topic=query,item=<type>.<view>,detail=schema) for the exact params, or item=<type> for its views.",
+      "To compare two ranges or cohorts, add compareTo instead of subtracting two results. Its help names the types that support it.",
       "Absolute end is exclusive; presets use calendar days in the specified IANA time zone.",
       "Reuse the same time range, subject and filters when continuing a cursor. A frozen time window is not a database snapshot.",
       "UV and sessions are distinct counts and are not additive across breakdown cells.",
@@ -64,7 +66,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
     ],
   },
   query_batch: {
-    example: { queries: [{ id: "overview", ...queryHelpExample }] },
+    example: { queries: [{ id: "summary", ...queryHelpExample }] },
     notes: [
       "At most 8 queries; unique IDs are required. Results are independent and partial failures contain an error code.",
       "A batch shares a clock, not a database snapshot. Reduce page sizes or split queries when a response is too large.",
@@ -82,7 +84,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
     ],
   },
   get_help: {
-    example: { topic: "query", item: "team_sites", detail: "schema" },
+    example: { topic: "query", item: "traffic.sites", detail: "schema" },
     notes: [
       "Use brief for an overview, full for a workflow example, and schema for exact input definitions.",
     ],
@@ -184,7 +186,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
       page: { limit: 20 },
     },
     notes: [
-      "Maximum seven days. Visitor/session and related events require journey:read. Pass pagination.nextCursor unchanged for the next page.",
+      "Maximum seven days, or 366 for orders. Visitor/session and related events require journey:read. Pass pagination.nextCursor unchanged for the next page.",
     ],
   },
   get_record: {

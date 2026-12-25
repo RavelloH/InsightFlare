@@ -7,6 +7,7 @@ import {
   handlePlannedSiteGoalTimeseries as handleGoalTimeseries,
 } from "@/lib/api-v1/analytics/goal-analysis";
 import { goalAggregateCache } from "@/lib/api-v1/analytics/goal-analysis";
+import { AnalyticsGoalSummaryResponseSchema } from "@/lib/api-v1/contract/wire";
 import { AnalyticsProviderRegistry } from "@/lib/edge/analytics/application/provider-registry";
 import { createAnalyticsQueryRuntime } from "@/lib/edge/analytics/composition/query-runtime";
 import { createD1GoalDefinitionResource } from "@/lib/edge/analytics/providers/d1/resources/goals";
@@ -166,6 +167,44 @@ describe("typed Goal analytics HTTP adapter", () => {
         registry,
       ),
     ).resolves.toHaveProperty("status", 403);
+  });
+
+  it("reads a condition that is not saved", async () => {
+    const metric = { total: 10, converted: 2, conversionRate: 0.2 };
+    const reader = vi.fn(async (_input: Record<string, unknown>) => ({
+      goal: null,
+      summary: { sessions: metric, visitors: metric },
+    }));
+    const registry = createTestProviderRegistry(reader as never);
+    const { goalId, timeRange } = body;
+    const read = (target: Record<string, unknown>) =>
+      handlePlannedSiteGoalSummary(
+        envWithGoal(null),
+        request({ timeRange, ...target }),
+        principal(),
+        "site-1",
+        registry,
+      );
+    const signups = 'event.name eq "signup"';
+    const response = await read({ expression: signups });
+    expect(response.status).toBe(200);
+    expect(
+      AnalyticsGoalSummaryResponseSchema.parse(await response.json()).data.goal,
+    ).toBeNull();
+    expect(reader.mock.calls[0]![0]).toMatchObject({ condition: signups });
+    expect(reader.mock.calls[0]![0]).not.toHaveProperty("goalId");
+    // Another condition has its own cached result.
+    await read({ expression: signups });
+    await read({ expression: 'event.name eq "purchase"' });
+    expect(reader).toHaveBeenCalledTimes(2);
+
+    for (const target of [
+      {},
+      { goalId, expression: signups },
+      { expression: "not a condition" },
+    ])
+      expect((await read(target)).status).toBe(400);
+    expect(reader).toHaveBeenCalledTimes(2);
   });
 
   it("returns 404 for an unknown Goal before invoking analytics", async () => {
