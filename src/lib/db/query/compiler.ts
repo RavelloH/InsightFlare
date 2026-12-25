@@ -107,6 +107,14 @@ function resolveColumn(
   );
 }
 
+/**
+ * SQLite `char(...)` argument matching ECMAScript `String.prototype.trim()`,
+ * used by Filter v1's trimmed-text fields. SQLite's 1-argument `TRIM()` only
+ * strips ASCII space (U+0020).
+ */
+export const SQLITE_ECMASCRIPT_TRIM_CHARS =
+  "char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)";
+
 export function compileD1Expression(
   expression: SqlExpression,
   scopes: ReadonlyMap<RelationScope, ScopeBinding>,
@@ -199,9 +207,7 @@ export function compileD1Expression(
         return concat(
           text("TRIM("),
           compileD1Expression(expression.arguments[0]!, scopes, context),
-          text(
-            ", char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279))",
-          ),
+          text(`, ${SQLITE_ECMASCRIPT_TRIM_CHARS})`),
         );
       }
       return concat(

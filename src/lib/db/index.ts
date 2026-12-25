@@ -20,7 +20,7 @@ export {
 export type { DatabaseClient } from "./query/client";
 export { createD1DatabaseClient, createDatabaseClient } from "./query/client";
 export type { CompiledQuery } from "./query/compiled";
-export { compileD1Query } from "./query/compiler";
+export { compileD1Query, SQLITE_ECMASCRIPT_TRIM_CHARS } from "./query/compiler";
 export { DatabaseCompilerError } from "./query/errors";
 export type {
   CaseExpression,

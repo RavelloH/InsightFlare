@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 import { compileFilterDocument } from "@/lib/edge/analytics/providers/d1/internal/filter-compiler";
+import { sqlTrimExpression } from "@/lib/edge/analytics/providers/d1/internal/filter-sql-scalar-compare";
 import {
   analyticsFilterRegistry,
   normalizeFilterDocument,
@@ -396,7 +397,7 @@ describe("filter SQL compiler", () => {
     );
 
     expect(result.clause).toContain(
-      "TRIM(COALESCE(vs.pathname, '')) IN (?, ?)",
+      `${sqlTrimExpression("vs.pathname")} IN (?, ?)`,
     );
     expect(result.clause).toContain("FROM json_each(?) AS filter_or_like_0");
     expect(result.bindings).toHaveLength(3);
@@ -424,7 +425,9 @@ describe("filter SQL compiler", () => {
     );
 
     expect(result.clause).toContain("SUBSTR(");
-    expect(result.clause).toContain("LENGTH(TRIM(filter_or_like_0.value))");
+    expect(result.clause).toContain(
+      `LENGTH(${sqlTrimExpression("filter_or_like_0.value")})`,
+    );
     expect(result.clause).not.toContain("LIKE");
     expect(result.bindings).toHaveLength(1);
   });
@@ -533,10 +536,10 @@ describe("filter SQL compiler", () => {
 
     expect(result.clause).toContain("WHERE (");
     expect(result.clause).toContain(
-      "LOWER(TRIM(COALESCE(vs.country, ''))) = ?",
+      `LOWER(${sqlTrimExpression("vs.country")}) = ?`,
     );
     expect(result.clause).toContain(
-      "INSTR(TRIM(COALESCE(vs.title, '')), ?) > 0",
+      `INSTR(${sqlTrimExpression("vs.title")}, ?) > 0`,
     );
     expect(result.clause).not.toContain("LIKE");
     expect(result.clause).toContain("NOT (");
@@ -599,7 +602,7 @@ describe("filter SQL compiler", () => {
     );
 
     expect(result.clause).toContain(
-      "TRIM(COALESCE(vs.pathname, '')) IN (SELECT value FROM json_each(?))",
+      `${sqlTrimExpression("vs.pathname")} IN (SELECT value FROM json_each(?))`,
     );
     expect(result.clause).not.toContain("pathname IN (?,");
     expect(result.bindings).toEqual([JSON.stringify(values)]);
@@ -848,7 +851,7 @@ describe("filter SQL compiler", () => {
       { alias: "vs" },
     );
     expect(result.clause).toContain(
-      "LOWER(TRIM(COALESCE(vs.referrer_host, ''))) = ''",
+      `LOWER(${sqlTrimExpression("vs.referrer_host")}) = ''`,
     );
     expect(result.bindings).toEqual([]);
   });
