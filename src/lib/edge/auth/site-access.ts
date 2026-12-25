@@ -2,7 +2,6 @@ import {
   and,
   compileD1Query,
   type CompiledQuery,
-  createD1DatabaseClient,
   eq,
   filter,
   join,
@@ -20,6 +19,7 @@ import {
   type EdgeSessionClaims,
   requireSession,
 } from "@/lib/edge/auth/session-auth";
+import { createAccessDatabaseClient } from "@/lib/edge/runtime/d1-overload";
 import { memoizeRequestRead } from "@/lib/edge/runtime/request-read-cache";
 import type { Env } from "@/lib/edge/types";
 function normalizeFilterValue(value: string | null): string | undefined {
@@ -42,7 +42,7 @@ type SiteRow = SiteAccessRecord;
 const isDemoBuild = import.meta.env.VITE_DEMO_MODE === "1";
 
 function database(env: Pick<Env, "DB">) {
-  return createD1DatabaseClient(env.DB);
+  return createAccessDatabaseClient(env.DB);
 }
 
 /** All callers compile a LIMIT 1 query. Unlike D1 first(), all() retains

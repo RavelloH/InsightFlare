@@ -7,25 +7,123 @@ import type {
   QueryWindow,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
 import {
-  appendSqlConditions,
   CLIENT_CROSS_OTHER_PRIMARY_TOKEN,
   CLIENT_CROSS_OTHER_SECONDARY_TOKEN,
   CLIENT_CROSS_UNKNOWN_TOKEN,
-  queryD1All,
-  sessionAttributedLabelSql,
   SHARE_TREND_OTHER_LABEL,
   shareTrendSeriesKey,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
 import type { Env } from "@/lib/edge/types";
 
-import { technologyVisitSource } from "./scoped-source";
+import {
+  readVisitReport,
+  type ReportRow,
+  SESSIONS_SQL,
+  VISITORS_SQL,
+  type VisitReport,
+} from "./visit-reports";
 
-interface DimensionDefinition {
+export interface DimensionDefinition {
   labelExpr: string;
   fallbackKeyBase: string;
 }
 
-export async function queryCrossDimensionFromD1(
+const COUNTS = `sum(visitCount) AS views, ${VISITORS_SQL} AS visitors, ${SESSIONS_SQL} AS sessions`;
+
+/** How the values of one dimension divide between those of another one. */
+export function crossReport(
+  primaryLimit: number,
+  secondaryLimit: number,
+  primaryDimension: DimensionDefinition,
+  secondaryDimension: DimensionDefinition,
+): VisitReport<BrowserCrossBreakdownDimensionDataRow> {
+  return {
+    build: ({ slot, value }) => {
+      const secondary = value(secondaryDimension.labelExpr);
+      return {
+        ctes: `
+-- An empty primary value takes part in none of the numbers.
+cross_visits_${slot} AS NOT MATERIALIZED (
+  SELECT
+    ${value(primaryDimension.labelExpr)} AS primaryValue,
+    CASE WHEN ${secondary} != '' THEN ${secondary} ELSE '${CLIENT_CROSS_UNKNOWN_TOKEN}' END AS secondaryValue,
+    visitorId, sessionId, visitCount
+  FROM visit_groups
+  WHERE primaryValue != ''
+),
+${(["primary", "secondary"] as const)
+  .map(
+    (side) => `top_${side}_rows_${slot} AS (
+  SELECT *, ROW_NUMBER() OVER (
+    ORDER BY visitors DESC, views DESC, sessions DESC, ${side}Value ASC
+  ) AS rowOrder
+  FROM (
+    SELECT ${side}Value, ${COUNTS}
+    FROM cross_visits_${slot}
+    GROUP BY ${side}Value
+  )
+  ORDER BY rowOrder
+  LIMIT ?
+)`,
+  )
+  .join(",\n")},
+normalized_visits_${slot} AS (
+  SELECT
+    CASE
+      WHEN primaryValue IN (
+        SELECT primaryValue FROM top_primary_rows_${slot} WHERE visitors > 0
+      ) THEN primaryValue
+      ELSE '${CLIENT_CROSS_OTHER_PRIMARY_TOKEN}'
+    END AS primaryBucket,
+    CASE
+      WHEN secondaryValue IN (
+        SELECT secondaryValue FROM top_secondary_rows_${slot} WHERE visitors > 0
+      ) THEN secondaryValue
+      ELSE '${CLIENT_CROSS_OTHER_SECONDARY_TOKEN}'
+    END AS secondaryBucket,
+    visitorId, sessionId, visitCount
+  FROM cross_visits_${slot}
+),
+tagged_rows_${slot} AS (
+  SELECT 'primary' AS rowType, primaryValue, NULL AS secondaryValue,
+    views, visitors, sessions, rowOrder
+  FROM top_primary_rows_${slot}
+  UNION ALL
+  SELECT 'secondary', NULL, secondaryValue, views, visitors, sessions, rowOrder
+  FROM top_secondary_rows_${slot}
+  UNION ALL
+  SELECT part.value,
+    CASE part.value WHEN 'pair' THEN primaryBucket END AS primaryKey,
+    CASE part.value WHEN 'pair' THEN secondaryBucket END AS secondaryKey,
+    ${COUNTS}, 0
+  FROM normalized_visits_${slot}
+    CROSS JOIN json_each('["pair","other-primary","other-secondary","total"]') part
+  WHERE CASE part.value
+    WHEN 'other-primary' THEN primaryBucket = '${CLIENT_CROSS_OTHER_PRIMARY_TOKEN}'
+    WHEN 'other-secondary' THEN secondaryBucket = '${CLIENT_CROSS_OTHER_SECONDARY_TOKEN}'
+    ELSE 1 END
+  GROUP BY part.value, primaryKey, secondaryKey
+)`,
+        rows: `tagged_rows_${slot}`,
+        columns: [
+          "rowType",
+          "primaryValue",
+          "secondaryValue",
+          "views",
+          "visitors",
+          "sessions",
+        ],
+        bindings: [
+          Math.min(Math.max(1, primaryLimit), 12),
+          Math.min(Math.max(1, secondaryLimit), 8),
+        ],
+      };
+    },
+    read: (rows) => readCross(rows, primaryDimension, secondaryDimension),
+  };
+}
+
+export function queryCrossDimensionFromD1(
   env: Env,
   siteId: string,
   window: QueryWindow,
@@ -35,193 +133,25 @@ export async function queryCrossDimensionFromD1(
   primaryDimension: DimensionDefinition,
   secondaryDimension: DimensionDefinition,
 ): Promise<BrowserCrossBreakdownDimensionDataRow> {
-  const source = technologyVisitSource(siteId, window, filters);
-  const normalizedPrimaryLimit = Math.min(Math.max(1, primaryLimit), 12);
-  const normalizedSecondaryLimit = Math.min(Math.max(1, secondaryLimit), 8);
-  const primaryExpr = sessionAttributedLabelSql(
-    source.relation,
-    primaryDimension.labelExpr,
+  return readVisitReport(
+    env,
+    siteId,
+    window,
+    filters,
+    crossReport(
+      primaryLimit,
+      secondaryLimit,
+      primaryDimension,
+      secondaryDimension,
+    ),
   );
-  const secondaryExpr = sessionAttributedLabelSql(
-    source.relation,
-    secondaryDimension.labelExpr,
-  );
-  const normalizedSecondaryExpr = `CASE WHEN ${secondaryExpr} != '' THEN ${secondaryExpr} ELSE '${CLIENT_CROSS_UNKNOWN_TOKEN}' END`;
+}
 
-  // Every aggregate excludes an empty primary label. Apply that predicate
-  // before materializing the shared observations, particularly for sparse UTM
-  // and query-string dimensions. Secondary unknowns still participate.
-  const filterClause = appendSqlConditions(source.filterClause, [
-    `(${primaryExpr}) != ''`,
-  ]);
-  const sql = `
-WITH
-${source.ctes},
-filtered_visits AS MATERIALIZED (
-  SELECT
-    ${primaryExpr} AS primaryValue,
-    ${normalizedSecondaryExpr} AS secondaryValue,
-    visitor_id AS visitorId,
-    session_id AS sessionId
-  FROM ${source.relation}
-  ${filterClause}
-),
-top_primary_aggregate AS (
-  SELECT
-    primaryValue,
-    count(*) AS views,
-    count(DISTINCT CASE WHEN visitorId != '' THEN visitorId ELSE NULL END) AS visitors,
-    count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions
-  FROM filtered_visits
-  GROUP BY primaryValue
-),
-top_primary_rows AS (
-  SELECT
-    primaryValue,
-    views,
-    visitors,
-    sessions,
-    ROW_NUMBER() OVER (
-      ORDER BY visitors DESC, views DESC, sessions DESC, primaryValue ASC
-    ) AS rowOrder
-  FROM top_primary_aggregate
-  ORDER BY visitors DESC, views DESC, sessions DESC, primaryValue ASC
-  LIMIT ?
-),
-top_secondary_aggregate AS (
-  SELECT
-    secondaryValue,
-    count(*) AS views,
-    count(DISTINCT CASE WHEN visitorId != '' THEN visitorId ELSE NULL END) AS visitors,
-    count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions
-  FROM filtered_visits
-  GROUP BY secondaryValue
-),
-top_secondary_rows AS (
-  SELECT
-    secondaryValue,
-    views,
-    visitors,
-    sessions,
-    ROW_NUMBER() OVER (
-      ORDER BY visitors DESC, views DESC, sessions DESC, secondaryValue ASC
-    ) AS rowOrder
-  FROM top_secondary_aggregate
-  ORDER BY visitors DESC, views DESC, sessions DESC, secondaryValue ASC
-  LIMIT ?
-),
-normalized_visits AS (
-  SELECT
-    CASE
-      WHEN primaryValue IN (
-        SELECT primaryValue
-        FROM top_primary_rows
-        WHERE primaryValue != '' AND visitors > 0
-      ) THEN primaryValue
-      ELSE '${CLIENT_CROSS_OTHER_PRIMARY_TOKEN}'
-    END AS primaryBucket,
-    CASE
-      WHEN secondaryValue IN (
-        SELECT secondaryValue
-        FROM top_secondary_rows
-        WHERE visitors > 0
-      ) THEN secondaryValue
-      ELSE '${CLIENT_CROSS_OTHER_SECONDARY_TOKEN}'
-    END AS secondaryBucket,
-    visitorId,
-    sessionId
-  FROM filtered_visits
-),
-pair_rows AS (
-  SELECT
-    primaryBucket AS primaryValue,
-    secondaryBucket AS secondaryValue,
-    count(*) AS views,
-    count(DISTINCT CASE WHEN visitorId != '' THEN visitorId ELSE NULL END) AS visitors,
-    count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions
-  FROM normalized_visits
-  GROUP BY primaryBucket, secondaryBucket
-),
--- Keep each compound SELECT within the D1 term limit.
-ranked_tagged_rows AS (
-  SELECT
-    'primary' AS rowType,
-    primaryValue,
-    NULL AS secondaryValue,
-    views,
-    visitors,
-    sessions,
-    rowOrder
-  FROM top_primary_rows
-  UNION ALL
-  SELECT
-    'secondary' AS rowType,
-    NULL AS primaryValue,
-    secondaryValue,
-    views,
-    visitors,
-    sessions,
-    rowOrder
-  FROM top_secondary_rows
-  UNION ALL
-  SELECT
-    'pair' AS rowType,
-    primaryValue,
-    secondaryValue,
-    views,
-    visitors,
-    sessions,
-    0 AS rowOrder
-  FROM pair_rows
-),
-summary_tagged_rows AS (
-  SELECT
-    'other-primary' AS rowType,
-    '${CLIENT_CROSS_OTHER_PRIMARY_TOKEN}' AS primaryValue,
-    NULL AS secondaryValue,
-    count(*) AS views,
-    count(DISTINCT CASE WHEN visitorId != '' THEN visitorId ELSE NULL END) AS visitors,
-    count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions,
-    0 AS rowOrder
-  FROM normalized_visits
-  WHERE primaryBucket = '${CLIENT_CROSS_OTHER_PRIMARY_TOKEN}'
-  UNION ALL
-  SELECT
-    'other-secondary' AS rowType,
-    NULL AS primaryValue,
-    '${CLIENT_CROSS_OTHER_SECONDARY_TOKEN}' AS secondaryValue,
-    count(*) AS views,
-    count(DISTINCT CASE WHEN visitorId != '' THEN visitorId ELSE NULL END) AS visitors,
-    count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions,
-    0 AS rowOrder
-  FROM normalized_visits
-  WHERE secondaryBucket = '${CLIENT_CROSS_OTHER_SECONDARY_TOKEN}'
-  UNION ALL
-  SELECT
-    'total' AS rowType,
-    NULL AS primaryValue,
-    NULL AS secondaryValue,
-    count(*) AS views,
-    count(DISTINCT CASE WHEN visitorId != '' THEN visitorId ELSE NULL END) AS visitors,
-    count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END) AS sessions,
-    0 AS rowOrder
-  FROM normalized_visits
-),
-tagged_rows AS (
-  SELECT * FROM ranked_tagged_rows
-  UNION ALL
-  SELECT * FROM summary_tagged_rows
-)
-SELECT rowType, primaryValue, secondaryValue, views, visitors, sessions
-FROM tagged_rows
-ORDER BY rowType ASC, rowOrder ASC, primaryValue ASC, secondaryValue ASC
-`;
-  const queryRows = await queryD1All<Record<string, unknown>>(env, sql, [
-    ...source.bindings,
-    ...source.filterBindings,
-    normalizedPrimaryLimit,
-    normalizedSecondaryLimit,
-  ]);
+function readCross(
+  queryRows: readonly ReportRow[],
+  primaryDimension: DimensionDefinition,
+  secondaryDimension: DimensionDefinition,
+): BrowserCrossBreakdownDimensionDataRow {
   const topPrimaryRows = queryRows
     .filter((row) => row.rowType === "primary")
     .map((row) => ({

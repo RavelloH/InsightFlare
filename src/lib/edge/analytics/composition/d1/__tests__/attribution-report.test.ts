@@ -13,6 +13,7 @@ import {
   type AttributionReport,
 } from "@/lib/attribution/report";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import { runWithAttributionBatch } from "@/lib/edge/analytics/composition";
 import { handleAttributionContract } from "@/lib/edge/analytics/interfaces/dashboard/protocol/attribution";
 import { operationForQueryRoute } from "@/lib/edge/analytics/interfaces/dashboard/protocol/router";
 import { clearExchangeRates } from "@/lib/edge/events/exchange-rates";
@@ -742,6 +743,43 @@ describe("attribution report", () => {
       1,
     );
   });
+
+  it.each<[string, Record<string, string>, string?]>([
+    ["purchases", { currency: "USD" }],
+    ["a page", { conversion: "page:/thanks" }],
+    [
+      "filtered visitors",
+      { conversion: "page:/thanks" },
+      'geo.country eq "FR"',
+    ],
+  ])(
+    "reads all reports of %s with one statement",
+    async (_, params, filter) => {
+      randomOrders();
+      for (const [index, country] of ["FR", "DE", "FR"].entries())
+        visit(`t${index}`, `v${index}`, `s-t${index}`, FROM + index * HOUR, {
+          path: "/thanks",
+          campaign: "august",
+          country,
+        });
+      const reports: (() => Promise<unknown>)[] = [
+        () => read({ ...params, interval: "day" }, filter),
+        () => read({ ...params, dimension: "source" }, filter),
+        () => read({ ...params, dimension: "country" }, filter),
+        () => readPaths(params, filter),
+      ];
+      const alone: unknown[] = [];
+      for (const report of reports) alone.push(await report());
+      const trace = { preparedSql: [] as string[], bindings: [] };
+      env.DB = createSqliteD1Database(db, trace);
+      expect(
+        await runWithAttributionBatch(reports, (report) => report()),
+      ).toEqual(alone);
+      expect(
+        trace.preparedSql.filter((sql) => sql.includes("attribution_touched")),
+      ).toHaveLength(1);
+    },
+  );
 
   it("adds a trend and the visitors for the page", async () => {
     journey();

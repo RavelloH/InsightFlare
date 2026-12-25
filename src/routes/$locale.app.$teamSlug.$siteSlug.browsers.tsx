@@ -1,5 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 
+import { browserCrossBreakdownQueryOptions } from "@/components/dashboard/browsers/browser-cross-breakdown-grid";
+import { browserRadarQueryOptions } from "@/components/dashboard/browsers/browser-performance-radar-card";
+import { browserVersionBreakdownQueryOptions } from "@/components/dashboard/browsers/browser-version-breakdown-grid";
+import { caniuseBrowsersQueryOptions } from "@/components/dashboard/browsers/caniuse-compat-card";
 import { shareTrendQueryOptions } from "@/components/dashboard/sharing/share-trend-card";
 import { BrowsersClientPage } from "@/components/dashboard/site-pages/browsers/browsers-client-page";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
@@ -42,6 +46,11 @@ export const Route = createFileRoute(
             fetchTrend: fetchBrowserEngineTrend,
           }),
         );
+        // Started together, all reports of the page share one read.
+        void client.prefetchQuery(browserRadarQueryOptions(input));
+        void client.prefetchQuery(browserVersionBreakdownQueryOptions(input));
+        void client.prefetchQuery(browserCrossBreakdownQueryOptions(input));
+        void client.prefetchQuery(caniuseBrowsersQueryOptions(input));
       }
       return { reads: null };
     }

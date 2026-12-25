@@ -1,6 +1,6 @@
 import { memo, useMemo } from "react";
 import { BrowserVersionBreakdownView } from "@insightflare/product-ui/technology";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
 import { fetchBrowserVersionBreakdown } from "@/lib/dashboard/client/data/index";
@@ -68,6 +68,62 @@ function emptyBreakdownUnlessAborted(
   if (error instanceof Error && error.name === "AbortError") throw error;
   return emptyBrowserVersionBreakdown();
 }
+export function browserVersionBreakdownQueryOptions({
+  siteId,
+  window,
+  filters,
+  transport,
+  comparisonQuery,
+}: Pick<
+  BrowserVersionBreakdownGridProps,
+  "siteId" | "window" | "filters" | "transport" | "comparisonQuery"
+>) {
+  const filtersKey = filterQueryKey(filters);
+  const comparisonFiltersKey = comparisonQuery
+    ? filterQueryKey(comparisonQuery.filters)
+    : "none";
+  return queryOptions({
+    queryKey: [
+      "dashboard",
+      "browser-version-breakdown",
+      siteId,
+      window.from,
+      window.to,
+      window.timeZone,
+      filtersKey,
+      comparisonQuery?.mode ?? "none",
+      comparisonQuery?.window.from ?? "none",
+      comparisonQuery?.window.to ?? "none",
+      comparisonQuery?.window.timeZone ?? "none",
+      comparisonFiltersKey,
+    ],
+    queryFn: async ({ signal }) => {
+      const fetchBreakdown = (
+        requestedWindow: TimeWindow,
+        requestedFilters: FilterDocument,
+      ) =>
+        fetchBrowserVersionBreakdown(
+          siteId,
+          requestedWindow,
+          requestedFilters,
+          {
+            browserLimit: 0,
+            versionLimit: 5,
+            signal,
+            ...(transport ? { transport } : {}),
+          },
+        ).catch(emptyBreakdownUnlessAborted);
+
+      const [current, comparison] = await Promise.all([
+        fetchBreakdown(window, filters),
+        comparisonQuery
+          ? fetchBreakdown(comparisonQuery.window, comparisonQuery.filters)
+          : Promise.resolve(null),
+      ]);
+      return { current, comparison };
+    },
+  });
+}
 export const BrowserVersionBreakdownGrid = memo(
   function BrowserVersionBreakdownGrid({
     locale,
@@ -80,52 +136,14 @@ export const BrowserVersionBreakdownGrid = memo(
     comparisonLabel,
   }: BrowserVersionBreakdownGridProps) {
     const queryReady = useDashboardQueryReady();
-    const filtersKey = useMemo(() => filterQueryKey(filters), [filters]);
-    const comparisonFiltersKey = useMemo(
-      () =>
-        comparisonQuery ? filterQueryKey(comparisonQuery.filters) : "none",
-      [comparisonQuery],
-    );
     const { data, isFetching, isPending } = useQuery({
-      queryKey: [
-        "dashboard",
-        "browser-version-breakdown",
+      ...browserVersionBreakdownQueryOptions({
         siteId,
-        window.from,
-        window.to,
-        window.timeZone,
-        filtersKey,
-        comparisonQuery?.mode ?? "none",
-        comparisonQuery?.window.from ?? "none",
-        comparisonQuery?.window.to ?? "none",
-        comparisonQuery?.window.timeZone ?? "none",
-        comparisonFiltersKey,
-      ],
-      queryFn: async ({ signal }) => {
-        const fetchBreakdown = (
-          requestedWindow: TimeWindow,
-          requestedFilters: FilterDocument,
-        ) =>
-          fetchBrowserVersionBreakdown(
-            siteId,
-            requestedWindow,
-            requestedFilters,
-            {
-              browserLimit: 0,
-              versionLimit: 5,
-              signal,
-              ...(transport ? { transport } : {}),
-            },
-          ).catch(emptyBreakdownUnlessAborted);
-
-        const [current, comparison] = await Promise.all([
-          fetchBreakdown(window, filters),
-          comparisonQuery
-            ? fetchBreakdown(comparisonQuery.window, comparisonQuery.filters)
-            : Promise.resolve(null),
-        ]);
-        return { current, comparison };
-      },
+        window,
+        filters,
+        transport,
+        comparisonQuery,
+      }),
       enabled: queryReady,
     });
     const currentData = data?.current;
