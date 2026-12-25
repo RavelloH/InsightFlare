@@ -17,6 +17,7 @@ import {
   readOption,
   type StageResult,
   targetEnv,
+  validateEffectiveWranglerEnv,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 import {
@@ -161,78 +162,6 @@ function seedTarget(
   };
 }
 
-interface ResolvedDeployEnv {
-  effectiveEnvName: string | undefined;
-  flattenedGeneratedEnv: boolean;
-}
-
-function resolveEffectiveEnvName(
-  configPath: string,
-  rawConfig: {
-    definedEnvironments?: unknown;
-    env?: Record<string, unknown>;
-    no_bundle?: unknown;
-    targetEnvironment?: unknown;
-    topLevelName?: unknown;
-  },
-  envName: string | undefined,
-): ResolvedDeployEnv {
-  const hasFlattenedArtifactMetadata =
-    rawConfig.targetEnvironment !== undefined ||
-    rawConfig.definedEnvironments !== undefined ||
-    rawConfig.topLevelName !== undefined;
-  if (
-    hasFlattenedArtifactMetadata &&
-    rawConfig.env &&
-    Object.keys(rawConfig.env).length > 0
-  ) {
-    throw Error(
-      `Generated Wrangler config ${configPath} cannot contain both flattened artifact metadata and env sections.`,
-    );
-  }
-  const isFlattenedGeneratedArtifact =
-    hasFlattenedArtifactMetadata ||
-    (!rawConfig.env && rawConfig.no_bundle === true);
-  if (isFlattenedGeneratedArtifact) {
-    if (
-      rawConfig.targetEnvironment !== undefined &&
-      (typeof rawConfig.targetEnvironment !== "string" ||
-        !rawConfig.targetEnvironment.trim())
-    ) {
-      throw Error(
-        `Generated Wrangler config ${configPath} has an invalid targetEnvironment metadata value.`,
-      );
-    }
-    const artifactTargetEnv =
-      typeof rawConfig.targetEnvironment === "string"
-        ? rawConfig.targetEnvironment.trim()
-        : undefined;
-    if (envName !== artifactTargetEnv) {
-      if (artifactTargetEnv === undefined && envName !== undefined) {
-        throw Error(
-          `Generated Wrangler config ${configPath} was built for the default environment (targetEnvironment is unset), not "${envName}". Rebuild with --env ${envName} (or CLOUDFLARE_ENV=${envName}) before deploying.`,
-        );
-      }
-      if (artifactTargetEnv !== undefined && envName === undefined) {
-        throw Error(
-          `Generated Wrangler config ${configPath} was built for environment "${artifactTargetEnv}", not the default environment. Rebuild without --env / CLOUDFLARE_ENV, or pass --env ${artifactTargetEnv}.`,
-        );
-      }
-      throw Error(
-        `Generated Wrangler config ${configPath} was built for environment "${artifactTargetEnv}", not "${envName}". Rebuild with --env ${envName} (or CLOUDFLARE_ENV=${envName}) before deploying.`,
-      );
-    }
-    return {
-      effectiveEnvName: undefined,
-      flattenedGeneratedEnv: envName !== undefined,
-    };
-  }
-  if (envName && rawConfig.env && Object.hasOwn(rawConfig.env, envName)) {
-    return { effectiveEnvName: envName, flattenedGeneratedEnv: false };
-  }
-  return { effectiveEnvName: envName, flattenedGeneratedEnv: false };
-}
-
 export async function deployWorker(
   argv: string[],
   runtime: DeploymentRuntime,
@@ -266,26 +195,7 @@ export async function deployWorker(
     explicitConfig === undefined && fs.existsSync(generated)
       ? generated
       : path.resolve(root, options.config);
-  let resolvedEnv: ResolvedDeployEnv = {
-    effectiveEnvName: options.envName,
-    flattenedGeneratedEnv: false,
-  };
-  if (fs.existsSync(configPath)) {
-    const { rawConfig } = experimental_readRawConfig({
-      config: configPath,
-    });
-    resolvedEnv = resolveEffectiveEnvName(
-      configPath,
-      rawConfig as {
-        definedEnvironments?: unknown;
-        env?: Record<string, unknown>;
-        no_bundle?: unknown;
-        targetEnvironment?: unknown;
-        topLevelName?: unknown;
-      },
-      options.envName,
-    );
-  }
+  const resolvedEnv = validateEffectiveWranglerEnv(configPath, options.envName);
   const effectiveOptions: CommonOptions = {
     ...options,
     envName: resolvedEnv.effectiveEnvName,

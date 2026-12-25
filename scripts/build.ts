@@ -11,9 +11,11 @@ import {
   hasFlag,
   localCli,
   parseCommonOptions,
+  resolveConfigPath,
   resolveViteBuildMode,
   type StageResult,
   targetEnv,
+  validateEffectiveWranglerEnv,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 
@@ -160,13 +162,21 @@ async function runViteBuild(
   );
 }
 
-async function main(runtime: BuildRuntime): Promise<void> {
-  const options = parseCommonOptions(process.argv.slice(2));
+export async function buildWorker(
+  argv: string[],
+  runtime: BuildRuntime,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
+  const options = parseCommonOptions(argv, env);
   const startedAt = Date.now();
   const stages: StageResult[] = [];
 
   runtime.logHeader(options);
   runtime.assertEnvironment(options);
+  validateEffectiveWranglerEnv(
+    resolveConfigPath(options.config),
+    options.envName,
+  );
 
   stages.push(
     await runtime.runStage(1, 4, "Verifying skills manifest", () =>
@@ -175,7 +185,7 @@ async function main(runtime: BuildRuntime): Promise<void> {
   );
   stages.push(
     await runtime.runStage(2, 4, "Building UI packages", async () => {
-      if (hasFlag(process.argv.slice(2), "skip-packages")) {
+      if (hasFlag(argv, "skip-packages")) {
         runtime.rlog.info("Reusing UI packages built earlier in this check.");
         return;
       }
@@ -198,6 +208,10 @@ async function main(runtime: BuildRuntime): Promise<void> {
     `dist size${"".padEnd(25)} ${formatBytes(folderSize(path.join(ROOT_DIR, "dist")))}`,
   );
   runtime.rlog.success("InsightFlare build completed successfully.");
+}
+
+async function main(runtime: BuildRuntime): Promise<void> {
+  await buildWorker(process.argv.slice(2), runtime);
 }
 
 if (

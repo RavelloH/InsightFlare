@@ -82,6 +82,97 @@ export function readD1EnvOverride(
   return undefined;
 }
 
+export interface FlattenedArtifactConfigShape {
+  definedEnvironments?: unknown;
+  env?: Record<string, unknown>;
+  no_bundle?: unknown;
+  targetEnvironment?: unknown;
+  topLevelName?: unknown;
+}
+
+export interface ResolvedEffectiveEnv {
+  effectiveEnvName: string | undefined;
+  flattenedGeneratedEnv: boolean;
+}
+
+export function resolveEffectiveEnvName(
+  configPath: string,
+  rawConfig: FlattenedArtifactConfigShape,
+  envName: string | undefined,
+): ResolvedEffectiveEnv {
+  const hasFlattenedArtifactMetadata =
+    rawConfig.targetEnvironment !== undefined ||
+    rawConfig.definedEnvironments !== undefined ||
+    rawConfig.topLevelName !== undefined;
+  if (
+    hasFlattenedArtifactMetadata &&
+    rawConfig.env &&
+    Object.keys(rawConfig.env).length > 0
+  ) {
+    throw new Error(
+      `Generated Wrangler config ${configPath} cannot contain both flattened artifact metadata and env sections.`,
+    );
+  }
+  const isFlattenedGeneratedArtifact =
+    hasFlattenedArtifactMetadata ||
+    (!rawConfig.env && rawConfig.no_bundle === true);
+  if (isFlattenedGeneratedArtifact) {
+    if (
+      rawConfig.targetEnvironment !== undefined &&
+      (typeof rawConfig.targetEnvironment !== "string" ||
+        !rawConfig.targetEnvironment.trim())
+    ) {
+      throw new Error(
+        `Generated Wrangler config ${configPath} has an invalid targetEnvironment metadata value.`,
+      );
+    }
+    const artifactTargetEnv =
+      typeof rawConfig.targetEnvironment === "string"
+        ? rawConfig.targetEnvironment.trim()
+        : undefined;
+    if (envName !== artifactTargetEnv) {
+      if (artifactTargetEnv === undefined && envName !== undefined) {
+        throw new Error(
+          `Generated Wrangler config ${configPath} was built for the default environment (targetEnvironment is unset), not "${envName}". Rebuild with --env ${envName} (or CLOUDFLARE_ENV=${envName}) before deploying.`,
+        );
+      }
+      if (artifactTargetEnv !== undefined && envName === undefined) {
+        throw new Error(
+          `Generated Wrangler config ${configPath} was built for environment "${artifactTargetEnv}", not the default environment. Rebuild without --env / CLOUDFLARE_ENV, or pass --env ${artifactTargetEnv}.`,
+        );
+      }
+      throw new Error(
+        `Generated Wrangler config ${configPath} was built for environment "${artifactTargetEnv}", not "${envName}". Rebuild with --env ${envName} (or CLOUDFLARE_ENV=${envName}) before deploying.`,
+      );
+    }
+    return {
+      effectiveEnvName: undefined,
+      flattenedGeneratedEnv: envName !== undefined,
+    };
+  }
+  if (envName && rawConfig.env && Object.hasOwn(rawConfig.env, envName)) {
+    return { effectiveEnvName: envName, flattenedGeneratedEnv: false };
+  }
+  return { effectiveEnvName: envName, flattenedGeneratedEnv: false };
+}
+
+export function validateEffectiveWranglerEnv(
+  configPath: string,
+  envName: string | undefined,
+): ResolvedEffectiveEnv {
+  if (!fs.existsSync(configPath)) {
+    return { effectiveEnvName: envName, flattenedGeneratedEnv: false };
+  }
+  const { rawConfig } = experimental_readRawConfig({
+    config: configPath,
+  });
+  return resolveEffectiveEnvName(
+    configPath,
+    rawConfig as FlattenedArtifactConfigShape,
+    envName,
+  );
+}
+
 interface D1DatabaseEntry {
   binding: string;
   database_name?: string;
@@ -95,10 +186,17 @@ function readD1Databases(
   const { rawConfig } = experimental_readRawConfig({
     config: configPath,
   });
-  const selected = envName ? rawConfig.env?.[envName] : rawConfig;
+  const { effectiveEnvName } = resolveEffectiveEnvName(
+    configPath,
+    rawConfig as FlattenedArtifactConfigShape,
+    envName,
+  );
+  const selected = effectiveEnvName
+    ? rawConfig.env?.[effectiveEnvName]
+    : rawConfig;
   if (!selected) {
     throw new Error(
-      `Wrangler environment "${envName}" was not found in ${configPath}.`,
+      `Wrangler environment "${effectiveEnvName}" was not found in ${configPath}.`,
     );
   }
   return (selected.d1_databases ?? []) as D1DatabaseEntry[];

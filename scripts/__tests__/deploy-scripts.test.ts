@@ -7,7 +7,7 @@ import { cloudflare } from "@cloudflare/vite-plugin";
 import { createBuilder } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { prebuildArgs } from "../build";
+import { buildWorker, prebuildArgs } from "../build";
 import {
   checkEnvironmentVariables,
   hasUsableSecretSource,
@@ -1303,6 +1303,271 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("rejects mismatched flattened named-env configs before any remote D1 or build/prebuild/publish child call with mock Wrangler", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-flattened-prebuild-"),
+    );
+    try {
+      const artifactDir = path.join(root, "release", "server");
+      const flattenedStaging = path.join(artifactDir, "wrangler.json");
+      const mockWranglerLog = path.join(root, "mock-wrangler-calls.log");
+      const mockWranglerBin = path.join(
+        artifactDir,
+        "node_modules",
+        "wrangler",
+        "bin",
+        "wrangler.js",
+      );
+      fs.mkdirSync(path.dirname(mockWranglerBin), { recursive: true });
+      fs.writeFileSync(
+        flattenedStaging,
+        JSON.stringify({
+          d1_databases: [
+            {
+              binding: "DB",
+              database_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+              database_name: "staging-db",
+            },
+          ],
+          definedEnvironments: ["staging", "preview"],
+          main: "./index.js",
+          no_bundle: true,
+          routes: [{ custom_domain: true, pattern: "staging.example.org" }],
+          targetEnvironment: "staging",
+          topLevelName: "insightflare",
+        }),
+      );
+      fs.writeFileSync(
+        mockWranglerBin,
+        [
+          'import fs from "node:fs";',
+          `fs.appendFileSync(${JSON.stringify(mockWranglerLog)}, JSON.stringify({ args: process.argv.slice(2), cloudflareEnv: process.env.CLOUDFLARE_ENV ?? null }) + "\\n");`,
+          "",
+        ].join("\n"),
+      );
+
+      // Clean environment with no applicable env overrides (no D1 overrides, no CLOUDFLARE_ENV/INSIGHTFLARE_ENV).
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "WORKERS_CI",
+        "CLOUDFLARE_ENV",
+        "INSIGHTFLARE_ENV",
+        "INSIGHTFLARE_WRANGLER_CONFIG",
+        "INSIGHTFLARE_D1_DATABASE",
+        "INSIGHTFLARE_D1_DATABASE_NAME",
+        "INSIGHTFLARE_STAGING_D1_DATABASE",
+        "INSIGHTFLARE_STAGING_D1_DATABASE_NAME",
+        "D1_DATABASE_NAME",
+        "MAIN_SECRET",
+        "DAILY_SALT_SECRET",
+        "DEMO_MODE",
+      ]);
+      const baseCleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+      const readMockWranglerCalls = () =>
+        fs.existsSync(mockWranglerLog)
+          ? fs
+              .readFileSync(mockWranglerLog, "utf8")
+              .trim()
+              .split("\n")
+              .filter(Boolean)
+              .map(
+                (line) =>
+                  JSON.parse(line) as {
+                    args: string[];
+                    cloudflareEnv: string | null;
+                  },
+              )
+          : [];
+
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined);
+
+      for (const selector of ["cli", "env"] as const) {
+        const selectorEnv: NodeJS.ProcessEnv =
+          selector === "env"
+            ? {
+                ...baseCleanEnv,
+                INSIGHTFLARE_WRANGLER_CONFIG: flattenedStaging,
+              }
+            : { ...baseCleanEnv };
+        const configFlags =
+          selector === "cli" ? ["--config", flattenedStaging] : [];
+
+        // 1. publishWorker rejects mismatched default/wrong env before spawning build or deploy
+        for (const extraArgs of [
+          ["--allow-remote"],
+          ["--dry-run"],
+          ["--env", "preview", "--allow-remote"],
+        ]) {
+          const publishCalls: string[][] = [];
+          const publishRuntime = {
+            ...createRuntime("publish", "Publish"),
+            runCommand: async (_cmd: string, args: string[]) => {
+              publishCalls.push(args);
+            },
+          };
+          await expect(
+            publishWorker(
+              ["--target", "cf", ...configFlags, ...extraArgs],
+              publishRuntime,
+              selectorEnv,
+            ),
+          ).rejects.toThrow(/environment "staging"/);
+          expect(publishCalls).toHaveLength(0);
+        }
+
+        // 2. buildWorker rejects mismatched default/wrong env before spawning prebuild or vite
+        for (const extraArgs of [
+          ["--allow-remote"],
+          ["--dry-run"],
+          ["--env", "preview", "--allow-remote"],
+        ]) {
+          const buildCalls: string[][] = [];
+          const buildRuntime = {
+            ...createRuntime("build", "Build"),
+            runCommand: async (_cmd: string, args: string[]) => {
+              buildCalls.push(args);
+            },
+          };
+          await expect(
+            buildWorker(
+              ["--target", "cf", ...configFlags, ...extraArgs],
+              buildRuntime,
+              selectorEnv,
+            ),
+          ).rejects.toThrow(/environment "staging"/);
+          expect(buildCalls).toHaveLength(0);
+        }
+
+        // 3. Real spawned publish.ts, build.ts, and prebuild.ts CLIs all fail closed with 0 mock Wrangler calls
+        for (const [scriptName, extraArgs] of [
+          ["publish.ts", ["--allow-remote"]],
+          ["build.ts", ["--allow-remote", "--skip-packages"]],
+          ["prebuild.ts", ["--allow-remote", "--skip-sdk"]],
+          ["prebuild.ts", ["--allow-remote", "--skip-sdk", "--env", "preview"]],
+        ] as const) {
+          const res = spawnSync(
+            process.execPath,
+            [
+              tsxCli,
+              path.join(ROOT_DIR, "scripts", scriptName),
+              "--target",
+              "cf",
+              ...configFlags,
+              ...extraArgs,
+            ],
+            {
+              cwd: root,
+              encoding: "utf8",
+              env: selectorEnv,
+            },
+          );
+          expect(res.status, `${selector}/${scriptName}`).not.toBe(0);
+          expect(res.stdout + res.stderr).toContain('environment "staging"');
+        }
+        expect(readMockWranglerCalls()).toHaveLength(0);
+
+        // 4. db.ts target resolution rejects mismatched default/wrong env
+        expect(() =>
+          resolveDbTarget(
+            parseDbOptions([
+              "--target",
+              "cf",
+              "--action",
+              "migrate",
+              "--config",
+              flattenedStaging,
+            ]),
+            selectorEnv,
+          ),
+        ).toThrow(/environment "staging", not the default environment/);
+      }
+
+      // 5. Matching --env staging with --dry-run preserves dry-run behavior (0 mock Wrangler calls)
+      const dryRunMatched = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "cf",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          flattenedStaging,
+          "--env",
+          "staging",
+        ],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: baseCleanEnv,
+        },
+      );
+      expect(
+        dryRunMatched.status,
+        dryRunMatched.stdout + dryRunMatched.stderr,
+      ).toBe(0);
+      expect(dryRunMatched.stdout + dryRunMatched.stderr).toContain(
+        "D1 migration skipped for dry run.",
+      );
+      expect(readMockWranglerCalls()).toHaveLength(0);
+
+      // 6. Matching --env staging with --allow-remote invokes mock Wrangler against staging-db without --env or CLOUDFLARE_ENV
+      const matched = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "cf",
+          "--allow-remote",
+          "--skip-sdk",
+          "--config",
+          flattenedStaging,
+          "--env",
+          "staging",
+        ],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: baseCleanEnv,
+        },
+      );
+      expect(matched.status, matched.stdout + matched.stderr).toBe(0);
+      expect(readMockWranglerCalls()).toEqual([
+        {
+          args: [
+            "d1",
+            "migrations",
+            "apply",
+            "staging-db",
+            "--config",
+            flattenedStaging,
+            "--remote",
+          ],
+          cloudflareEnv: null,
+        },
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   it("forwards --config and --database in publish.ts deployArgs when explicitly supplied via CLI or env", () => {
     const cliArgv = [

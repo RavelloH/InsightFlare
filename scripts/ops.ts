@@ -14,6 +14,7 @@ import {
   resolveD1CreateName,
   type StageResult,
   targetEnv,
+  validateEffectiveWranglerEnv,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 
@@ -66,9 +67,13 @@ export function wranglerArgs(
   options: OpsOptions,
   env: NodeJS.ProcessEnv = process.env,
 ): string[] {
+  const { effectiveEnvName } = validateEffectiveWranglerEnv(
+    resolveConfigPath(options.config),
+    options.envName,
+  );
   if (options.action === "tail") {
     const args = ["tail", "--config", options.config];
-    if (options.envName) args.push("--env", options.envName);
+    if (effectiveEnvName) args.push("--env", effectiveEnvName);
     return args;
   }
 
@@ -88,7 +93,7 @@ export function wranglerArgs(
     throw new Error(`Unsupported secret name: ${secretName}`);
   }
   const args = ["secret", "put", secretName, "--config", options.config];
-  if (options.envName) args.push("--env", options.envName);
+  if (effectiveEnvName) args.push("--env", effectiveEnvName);
   return args;
 }
 
@@ -99,13 +104,17 @@ async function runOpsAction(
   if (options.target !== "cf") {
     throw new Error("ops commands only support target=cf.");
   }
+  const { effectiveEnvName } = validateEffectiveWranglerEnv(
+    resolveConfigPath(options.config),
+    options.envName,
+  );
   await runtime.runCommand(
     process.execPath,
     [
       localCli(ROOT_DIR, "wrangler", "bin/wrangler.js"),
       ...wranglerArgs(options),
     ],
-    targetEnv(options.target, { envName: options.envName, syncEnv: true }),
+    targetEnv(options.target, { envName: effectiveEnvName, syncEnv: true }),
     ROOT_DIR,
     undefined,
     { interactive: isInteractiveAction(options.action) },

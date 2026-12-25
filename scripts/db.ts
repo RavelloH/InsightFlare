@@ -28,6 +28,7 @@ import {
   resolveD1DatabaseTarget,
   type StageResult,
   targetEnv,
+  validateEffectiveWranglerEnv,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 
@@ -93,6 +94,7 @@ export function resolveDbTarget(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   const configPath = resolveConfigPath(options.config);
+  validateEffectiveWranglerEnv(configPath, options.envName);
   if (options.action === "create") {
     return resolveD1CreateName({
       configPath,
@@ -170,6 +172,10 @@ async function repairQuery(
   databaseTarget: string,
   sql: string,
 ): Promise<Record<string, unknown>> {
+  const { effectiveEnvName } = validateEffectiveWranglerEnv(
+    resolveConfigPath(options.config),
+    options.envName,
+  );
   const { stdout } = await executeFile(
     process.execPath,
     [
@@ -180,7 +186,7 @@ async function repairQuery(
       "--config",
       options.config,
       migrationTargetFlag(options.target),
-      ...(options.envName ? ["--env", options.envName] : []),
+      ...(effectiveEnvName ? ["--env", effectiveEnvName] : []),
       "--json",
       "--command",
       sql,
@@ -188,7 +194,7 @@ async function repairQuery(
     {
       cwd: ROOT_DIR,
       env: targetEnv(options.target, {
-        envName: options.envName,
+        envName: effectiveEnvName,
         syncEnv: true,
       }),
       maxBuffer: 4 * 1024 * 1024,
@@ -321,6 +327,10 @@ async function runDbAction(
       "Database commands do not support dry-run; no database command was executed.",
     );
   }
+  const { effectiveEnvName } = validateEffectiveWranglerEnv(
+    resolveConfigPath(options.config),
+    options.envName,
+  );
   if (options.action === "events:repair")
     return repairEvents(runtime, options, databaseTarget);
   const interactive =
@@ -333,9 +343,9 @@ async function runDbAction(
     [
       localCli(ROOT_DIR, "wrangler", "bin/wrangler.js"),
       ...wranglerArgs(options, databaseTarget),
-      ...(options.envName ? ["--env", options.envName] : []),
+      ...(effectiveEnvName ? ["--env", effectiveEnvName] : []),
     ],
-    targetEnv(options.target, { envName: options.envName, syncEnv: true }),
+    targetEnv(options.target, { envName: effectiveEnvName, syncEnv: true }),
     ROOT_DIR,
     undefined,
     { interactive },

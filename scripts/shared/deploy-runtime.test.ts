@@ -13,6 +13,7 @@ import {
   resolveEnvName,
   resolveViteBuildMode,
   targetEnv,
+  validateEffectiveWranglerEnv,
 } from "./deploy-runtime";
 
 const envDir = mkdtempSync(join(tmpdir(), "insightflare-build-mode-"));
@@ -255,6 +256,47 @@ describe("D1 target resolution", () => {
       expect(() =>
         resolveD1DatabaseTarget(crossEnvPath, "staging", "staging-db"),
       ).toThrow(/Ambiguous/);
+
+      // Flattened named-env artifact must reject default or mismatched env before reading top-level DB
+      const flattenedStagingPath = join(dir, "flattened-staging.json");
+      writeFileSync(
+        flattenedStagingPath,
+        JSON.stringify({
+          d1_databases: [
+            {
+              binding: "DB",
+              database_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+              database_name: "staging-db",
+            },
+          ],
+          definedEnvironments: ["staging", "preview"],
+          main: "./index.js",
+          no_bundle: true,
+          targetEnvironment: "staging",
+          topLevelName: "insightflare",
+        }),
+      );
+      expect(() =>
+        validateEffectiveWranglerEnv(flattenedStagingPath, undefined),
+      ).toThrow(/environment "staging", not the default environment/);
+      expect(() =>
+        resolveD1DatabaseTarget(flattenedStagingPath, undefined),
+      ).toThrow(/environment "staging", not the default environment/);
+      expect(() =>
+        resolveD1DatabaseTarget(flattenedStagingPath, undefined, "DB"),
+      ).toThrow(/environment "staging", not the default environment/);
+      expect(() =>
+        resolveD1DatabaseTarget(flattenedStagingPath, "preview"),
+      ).toThrow(/environment "staging", not "preview"/);
+      expect(
+        validateEffectiveWranglerEnv(flattenedStagingPath, "staging"),
+      ).toEqual({
+        effectiveEnvName: undefined,
+        flattenedGeneratedEnv: true,
+      });
+      expect(resolveD1DatabaseTarget(flattenedStagingPath, "staging")).toBe(
+        "staging-db",
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

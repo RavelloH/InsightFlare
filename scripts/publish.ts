@@ -10,8 +10,10 @@ import {
   localCli,
   parseCommonOptions,
   readOption,
+  resolveConfigPath,
   type StageResult,
   targetEnv,
+  validateEffectiveWranglerEnv,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 
@@ -105,7 +107,7 @@ export async function publishWorker(
   runtime: PublishRuntime,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
-  const options = parseCommonOptions(argv);
+  const options = parseCommonOptions(argv, env);
   const startedAt = Date.now();
   const stages: StageResult[] = [];
 
@@ -115,6 +117,10 @@ export async function publishWorker(
 
   runtime.logHeader(options);
   runtime.assertEnvironment(options);
+  validateEffectiveWranglerEnv(
+    resolveConfigPath(options.config),
+    options.envName,
+  );
   stages.push(
     await runtime.runStage(1, 2, "Building release artifacts", () =>
       runBuild(runtime, options),

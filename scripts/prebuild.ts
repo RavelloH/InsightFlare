@@ -14,6 +14,7 @@ import {
   resolveConfigPath,
   resolveD1DatabaseTarget,
   targetEnv,
+  validateEffectiveWranglerEnv,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 import { checkEnvironmentVariables } from "./check-env";
@@ -60,6 +61,10 @@ export function migrationArgs(
   const mode = migrationMode(options.target, options.dryRun);
   if (mode === "none") return [];
 
+  const { effectiveEnvName } = validateEffectiveWranglerEnv(
+    configPath,
+    options.envName,
+  );
   const databaseTarget = resolveD1DatabaseTarget(
     configPath,
     options.envName,
@@ -76,8 +81,8 @@ export function migrationArgs(
     mode === "remote" ? "--remote" : "--local",
   ];
 
-  if (options.envName) {
-    args.push("--env", options.envName);
+  if (effectiveEnvName) {
+    args.push("--env", effectiveEnvName);
   }
 
   return args;
@@ -107,6 +112,8 @@ async function applyConfigOverrides(
     throw new Error(`Missing wrangler config: ${configPath}`);
   }
 
+  validateEffectiveWranglerEnv(configPath, options.envName);
+
   const overrideResult = applyWranglerEnvOverrides(
     fs.readFileSync(configPath, "utf8"),
     process.env,
@@ -127,6 +134,10 @@ async function runMigration(
   options: CommonOptions,
   configPath: string,
 ): Promise<void> {
+  const { effectiveEnvName } = validateEffectiveWranglerEnv(
+    configPath,
+    options.envName,
+  );
   const args = migrationArgs(options, configPath);
   if (args.length === 0) {
     runtime.rlog.info(
@@ -140,7 +151,7 @@ async function runMigration(
   await runtime.runCommand(
     process.execPath,
     args,
-    targetEnv(options.target, { envName: options.envName, syncEnv: true }),
+    targetEnv(options.target, { envName: effectiveEnvName, syncEnv: true }),
   );
   runtime.rlog.success(
     `D1 migrations applied (${migrationMode(options.target, options.dryRun)})`,
@@ -190,6 +201,10 @@ async function main(runtime: PrebuildRuntime): Promise<void> {
 
   runtime.logHeader(options);
   runtime.assertEnvironment(options);
+  validateEffectiveWranglerEnv(
+    resolveConfigPath(options.config),
+    options.envName,
+  );
 
   stages.push(
     await runtime.runStage(1, 4, "Checking environment", () =>
