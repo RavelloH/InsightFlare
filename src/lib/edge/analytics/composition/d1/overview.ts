@@ -1,8 +1,15 @@
 import { typedQueryProviderFor } from "@/lib/edge/analytics/application/provider-registry";
-import type { OverviewReader } from "@/lib/edge/analytics/contract";
+import type {
+  FilterDocument,
+  OverviewReader,
+  QueryTime,
+} from "@/lib/edge/analytics/contract";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 
-export function overviewProvider(reader: OverviewReader) {
+export function overviewProvider(
+  reader: OverviewReader,
+  countEvents: (time: QueryTime, filters: FilterDocument) => Promise<number>,
+) {
   return typedQueryProviderFor("overview", async (query) => {
     const filters = query.filters ?? EMPTY_FILTER_DOCUMENT;
     const detailInterval = query.detailInterval;
@@ -17,11 +24,13 @@ export function overviewProvider(reader: OverviewReader) {
       query.previousTime
         ? reader.readOverview({ time: query.previousTime, filters })
         : undefined;
+    const readEvents = async () =>
+      query.includeEvents ? countEvents(query.time, filters) : undefined;
     // Without a filter these are short reads that mostly wait for the network.
-    // With one, both scan raw records and D1 would only queue the second.
-    const [current, previous] = filters.root
-      ? [await readCurrent(), await readPrevious()]
-      : await Promise.all([readCurrent(), readPrevious()]);
+    // With one, all scan raw records and D1 would only queue the others.
+    const [current, previous, events] = filters.root
+      ? [await readCurrent(), await readPrevious(), await readEvents()]
+      : await Promise.all([readCurrent(), readPrevious(), readEvents()]);
     const jointDetail =
       detailInterval && current.detail?.interval === detailInterval
         ? current.detail
@@ -43,6 +52,7 @@ export function overviewProvider(reader: OverviewReader) {
     return {
       value: {
         current: current.value,
+        ...(events === undefined ? {} : { events }),
         ...(current.viewsBaseline
           ? { viewsBaseline: current.viewsBaseline }
           : {}),

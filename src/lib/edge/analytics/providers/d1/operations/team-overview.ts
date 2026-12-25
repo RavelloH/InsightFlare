@@ -7,6 +7,7 @@ import type {
   TeamOverviewQueryResult,
 } from "@/lib/edge/analytics/contract";
 import type { QueryWindow } from "@/lib/edge/analytics/providers/d1/internal/core";
+import { queryEventTotalFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-summary";
 import { queryOverviewForSitesFromHourlyRollupsPartial } from "@/lib/edge/analytics/providers/d1/internal/hourly-rollup-queries";
 import { queryOverviewFromD1 } from "@/lib/edge/analytics/providers/d1/internal/overview";
 import { canUseHourlyRollupsForFilter } from "@/lib/edge/analytics/providers/d1/internal/rollup-eligibility";
@@ -22,6 +23,7 @@ export interface ReadTeamOverviewInput {
   readonly window: QueryWindow;
   readonly filters: FilterDocument;
   readonly allowedSiteIds?: readonly string[];
+  readonly includeEvents?: boolean;
 }
 function source(values: readonly QuerySource[]): QuerySource {
   if (values.length === 0) return "raw";
@@ -77,6 +79,18 @@ export async function readTeamOverview(
       };
     }),
   );
+  const events = input.includeEvents
+    ? await Promise.all(
+        sites.map((site) =>
+          queryEventTotalFromD1(
+            input.env,
+            site.id,
+            input.window,
+            input.filters,
+          ),
+        ),
+      )
+    : undefined;
   const data = results.reduce<OverviewMetrics>(
     (total, result) => ({
       views: total.views + result.value.views,
@@ -97,6 +111,9 @@ export async function readTeamOverview(
   );
   return {
     data,
+    ...(events
+      ? { events: events.reduce((total, count) => total + count, 0) }
+      : {}),
     source: source(results.map((result) => result.source)),
     approximateVisitors: results.some((result) => result.approximateVisitors),
   };

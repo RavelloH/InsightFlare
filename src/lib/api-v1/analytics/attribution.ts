@@ -26,6 +26,25 @@ import { handlePlannedSiteList } from "./site-list";
 
 type Execution = Parameters<typeof handlePlannedSiteList>[6];
 
+/** A condition that a goal can use, about fields that the key may read. */
+export function isReadableCondition(
+  expression: string,
+  scopes: readonly string[],
+): boolean {
+  try {
+    assertAnalyticsFilterAccess(
+      parseGoalFilter({
+        filterDslVersion: GOAL_FILTER_DSL_VERSION,
+        filterDsl: expression,
+      }),
+      { kind: "apiKey", scopes },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** A saved goal is a definition; a condition is checked like that of a goal. */
 function checkConversion(
   { conversion }: AttributionRequest,
@@ -33,24 +52,17 @@ function checkConversion(
 ) {
   if (conversion.kind === "goal" && !scopes.includes("analysis:read"))
     return { code: "missing_scope" as const };
-  if (conversion.kind !== "filter") return null;
-  try {
-    assertAnalyticsFilterAccess(
-      parseGoalFilter({
-        filterDslVersion: GOAL_FILTER_DSL_VERSION,
-        filterDsl: conversion.expression,
-      }),
-      { kind: "apiKey", scopes },
-    );
+  if (
+    conversion.kind !== "filter" ||
+    isReadableCondition(conversion.expression, scopes)
+  )
     return null;
-  } catch {
-    return {
-      code: "validation_failed" as const,
-      issues: fromInputIssues([
-        { path: "conversion.expression", code: "invalid_filter" },
-      ]),
-    };
-  }
+  return {
+    code: "validation_failed" as const,
+    issues: fromInputIssues([
+      { path: "conversion.expression", code: "invalid_filter" },
+    ]),
+  };
 }
 const response = ({
   data,

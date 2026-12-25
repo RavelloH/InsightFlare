@@ -623,7 +623,7 @@
     },
     {
       "id": "goal_analysis_and_management",
-      "intent": "Analyze a saved goal or create, update, delete, list, and inspect goal definitions.",
+      "intent": "Analyze a saved goal or an unsaved condition, or create, update, delete, list, and inspect goal definitions.",
       "scope": "site",
       "requiredContext": [
         "site identifier",
@@ -643,7 +643,8 @@
         "goals.delete"
       ],
       "decisionBranches": [
-        "For analysis, read the goal definition before running summary or timeseries analytics.",
+        "For analysis of a saved goal, read the goal definition before running summary or timeseries analytics.",
+        "Pass expression instead of goalId for a condition that is not saved. Do not create a goal only to analyze it.",
         "For a mutation, preview the exact goal name and raw filter DSL or change set before confirmation."
       ],
       "requiresConfirmation": true,

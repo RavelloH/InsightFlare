@@ -56,10 +56,8 @@ describe("target API v1 route registry", () => {
     expect(apiV1BatchEligibleRouteIds).toContain("site.saved-filters.list");
     expect(apiV1BatchEligibleRouteIds).not.toContain("batch");
     expect(apiV1BatchEligibleRouteIds).not.toContain("sites.create");
-    expect(apiV1BatchEligibleRouteIds).not.toContain(
-      "site.analytics.goalSummary",
-    );
-    expect(apiV1BatchEligibleRouteIds).not.toContain(
+    expect(apiV1BatchEligibleRouteIds).toContain("site.analytics.goalSummary");
+    expect(apiV1BatchEligibleRouteIds).toContain(
       "site.analytics.goalTimeseries",
     );
     for (const routeId of apiV1BatchEligibleRouteIds) {
