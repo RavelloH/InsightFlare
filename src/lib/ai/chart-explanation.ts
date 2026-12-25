@@ -31,6 +31,10 @@ const cellSchema = z.strictObject({
   previousText: z.string().trim().min(1).max(64).optional(),
 });
 
+/** Rows that collect visits without a real name. */
+const rowKindSchema = z.enum(["direct", "unknown", "other"]);
+export type ChartRowKind = z.infer<typeof rowKindSchema>;
+
 /** What the card already shows. The server never reads analytics for this. */
 export const ChartExplainInputSchema = z
   .strictObject({
@@ -46,6 +50,7 @@ export const ChartExplainInputSchema = z
       .array(
         z.strictObject({
           label,
+          kind: rowKindSchema.optional(),
           values: z.array(cellSchema).max(EXPLAIN_MAX_METRICS),
         }),
       )

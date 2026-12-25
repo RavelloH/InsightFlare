@@ -89,7 +89,10 @@ const button = (label: string) =>
   Array.from(document.querySelectorAll("button")).find((item) =>
     item.textContent?.includes(label),
   );
-const explained = (getInput = () => input as ChartExplainInput | null) => (
+const explained = (
+  getInput: () =>
+    ChartExplainInput | null | Promise<ChartExplainInput | null> = () => input,
+) => (
   <ChartExplainerProvider siteId="site-a" locale="en" messages={messages}>
     <ExplainChartButton getInput={getInput} />
   </ChartExplainerProvider>
@@ -130,6 +133,28 @@ describe("chart explanations", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
+  it("shows the trend points beside the rows", async () => {
+    fetcher.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? json({ status: "ok", findings: ["Fine."] })
+        : json({ available: true }),
+    );
+    await render(
+      explained(() => ({
+        ...input,
+        trend: {
+          interval: "day",
+          series: [{ label: "Google", additive: false }],
+          points: [{ at: 0, values: [777] }],
+        },
+      })),
+    );
+    await click(icon());
+    await click(button(copy.sourceData));
+    expect(document.body.textContent).toContain("1,702");
+    expect(document.body.textContent).toContain("777");
+  });
+
   it("explains a refusal and offers a retry only when it can help", async () => {
     let reason = "user_limit";
     fetcher.mockImplementation(async (_url: string, init?: RequestInit) =>
@@ -148,6 +173,25 @@ describe("chart explanations", () => {
     expect(document.body.textContent).toContain(copy.errors.unreliable);
     await click(button(copy.retry));
     expect(fetcher).toHaveBeenCalledTimes(4);
+  });
+
+  it("opens for the latest click when names arrive out of order", async () => {
+    fetcher.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? json({ status: "ok", findings: ["Fine."] })
+        : json({ available: true }),
+    );
+    const finish: Array<(value: ChartExplainInput) => void> = [];
+    await render(
+      explained(() => new Promise((resolve) => finish.push(resolve))),
+    );
+    await click(icon());
+    await click(icon());
+    await act(async () => finish[1]!({ ...input, title: "Countries" }));
+    await act(async () => finish[0]!({ ...input, title: "Regions" }));
+    await settle();
+    expect(document.body.textContent).toContain("Countries");
+    expect(document.body.textContent).not.toContain("Regions");
   });
 
   it("does not open without data", async () => {
@@ -221,14 +265,36 @@ describe("AI settings card", () => {
     await click(save());
     expect(requestAdminService).toHaveBeenCalledWith("ai-config", {
       method: "PATCH",
-      body: {
-        enabled: true,
-        dailyLimit: 12_000,
-        userDailyLimit: 2000,
-        model: AI_MODELS[0].id,
-      },
+      body: { dailyLimit: 12_000 },
     });
     expect(document.body.textContent).toContain("/ 12,000");
+  });
+
+  it("keeps an edit but follows changes made elsewhere", async () => {
+    let stored = config;
+    vi.mocked(requestAdminService).mockImplementation((async (
+      route: string,
+      options?: { body?: object },
+    ) => {
+      if (route === "users") return [];
+      stored = { ...stored, ...options?.body };
+      return stored;
+    }) as never);
+    await render(settings);
+    await type("#ai-daily-limit", "3000");
+    stored = { ...stored, enabled: false, userDailyLimit: 50 };
+    await act(async () => client.invalidateQueries());
+    await settle();
+    const field = (id: string) => document.querySelector<HTMLInputElement>(id)!;
+    expect(field("#ai-daily-limit").value).toBe("3000");
+    expect(field("#ai-user-limit").value).toBe("50");
+    expect(field("#ai-enabled").getAttribute("aria-checked")).toBe("false");
+    await click(button(messages.systemSettings.save));
+    expect(stored).toMatchObject({
+      enabled: false,
+      dailyLimit: 3000,
+      userDailyLimit: 50,
+    });
   });
 
   it("explains a missing binding and a failed load", async () => {

@@ -1052,6 +1052,23 @@ describe("mock — handleDemoRequest", () => {
         notificationDefaultDays: 120,
       });
 
+      const saveAi = (body: Record<string, unknown>) =>
+        asRecord(
+          ok(
+            handleDemoRequest({
+              path: "/api/private/admin/ai-config",
+              method: "PATCH",
+              body,
+            }),
+          ).data,
+        );
+      saveAi({ dailyLimit: 3000 });
+      expect(saveAi({ userDailyLimit: 500 })).toMatchObject({
+        dailyLimit: 3000,
+        userDailyLimit: 500,
+      });
+      saveAi({ dailyLimit: 8000, userDailyLimit: 2000 });
+
       const invalidPagination = asRecord(
         handleDemoRequest({
           path: "/api/private/admin/scheduled-tasks",

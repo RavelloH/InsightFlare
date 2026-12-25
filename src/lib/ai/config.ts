@@ -142,5 +142,7 @@ export function parseAiConfigUpdate(
       return { ok: false, message: "Unknown AI model" };
     input.model = body.model;
   }
+  if (Object.keys(input).length === 0)
+    return { ok: false, message: "No AI setting to change" };
   return { ok: true, input };
 }

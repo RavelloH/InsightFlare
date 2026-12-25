@@ -127,6 +127,9 @@ describe("AI settings", () => {
       { userDailyLimit: 1e9 },
       { model: "@cf/unknown" },
       [],
+      {},
+      null,
+      undefined,
     ])
       expect((await call("PATCH", bad)).status).toBe(400);
     expect((await call("DELETE")).status).toBe(405);

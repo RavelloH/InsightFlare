@@ -51,6 +51,7 @@ export const DeviceDimensionTrendCard = memo(function DeviceDimensionTrendCard({
       queryKey={["device-dimension", dimension]}
       title={title}
       fetchTrend={fetchTrend}
+      visitorsAddUp
       otherLabel={messages.devices.otherLabel}
       formatSeriesLabel={
         isDeviceType

@@ -36,6 +36,7 @@ export const BrowserShareTrendCard = memo(function BrowserShareTrendCard({
       queryKey={["browser"]}
       title={messages.browsers.trendTitle}
       fetchTrend={fetchBrowserTrend}
+      visitorsAddUp
     />
   );
 });
