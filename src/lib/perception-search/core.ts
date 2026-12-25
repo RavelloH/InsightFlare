@@ -33,6 +33,7 @@ export interface SearchRequest {
 /** Navigation is expressed as authorized entity IDs, never a provider-owned URL. */
 export const SITE_SEARCH_SECTIONS = [
   "overview",
+  "insights",
   "realtime",
   "pages",
   "referrers",

@@ -42,6 +42,7 @@ uiGallery:
 navigation:
   primary: Primary navigation
   overview: Overview
+  insights: Insights
   realtime: Real-time
   pages: Pages
   referrers: Referrers
@@ -1800,6 +1801,122 @@ sessionPaths:
   end:
     anchor: "End"
     session: "Session end"
+insights:
+  title: "Insights"
+  subtitle: "Compares every day with what is usual and lists changes worth a look."
+  filteredEmpty: "No insights match these filters."
+  empty: "Analyzed, nothing unusual"
+  emptyHint: "Changes worth a look will appear here."
+  loadFailed: "Insights could not be loaded."
+  actionFailed: "That did not work. Please try again."
+  offTitle: "Automatic insights are off"
+  offHint: "Once on, visitors, sources, pages, countries, events and goals are compared every day with what is usual, and unusual changes are listed. The past 30 days are looked at as well. No AI model is used."
+  offManagers: "Ask a team owner or admin to turn them on in the site settings."
+  turnOn: "Turn on"
+  offNote: "Automatic insights are off. These are earlier results."
+  preparing: "Preparing past data. This can take a while, and you can leave this page."
+  analyzing: "Analyzing…"
+  failed: "The last analysis failed. It will be retried automatically."
+  waiting: "About {count} more days of data are needed before the analysis can start."
+  short: "The history is still short, so days are compared with the past 4 weeks. After 9 weeks of data, they are compared with the past 8 weeks."
+  schedule: "Analyzed up to {day}, updated daily at {time} ({timeZone})"
+  openSettings: "Settings"
+  analyze: "Analyze now"
+  new: "New"
+  important: "Important"
+  automated: "Likely automated"
+  status:
+    open: "Ongoing"
+    recovered: "Back to usual"
+    level: "New normal"
+    stopped: "Still no data"
+  lasted: "For {count} days"
+  mainSource: "Main source: {name}"
+  filters:
+    category: "Category"
+    importance: "Importance"
+    status: "Status"
+    all: "All categories"
+    allImportance: "Any importance"
+    important: "Important only"
+    allStatus: "Any status"
+  categories:
+    traffic: "Traffic"
+    event: "Events"
+    goal: "Goals"
+    quality: "Visit quality"
+    trend: "Long-term trend"
+    data: "Data problems"
+  subjects:
+    visitors: "Visitors"
+    source: "Visitors from {name}"
+    direct: "Visitors without a referrer"
+    page: "Visitors to {name}"
+    country: "Visitors from {name}"
+    campaign: "Visitors from campaign {name}"
+    event: "Count of event {name}"
+    goal: "Conversion rate of goal {name}"
+    bounceRate: "Bounce rate"
+    duration: "Average duration"
+    unknownCountry: "Share of visitors from unknown countries"
+  deletedGoal: "Deleted goal"
+  titles:
+    up: "{subject}: clearly up"
+    down: "{subject}: clearly down"
+    trendUp: "{subject}: rising over the past 4 weeks"
+    trendDown: "{subject}: falling over the past 4 weeks"
+    stopped: "Almost no data received"
+  numbers:
+    day: "{value}, usually about {expected}"
+    week: "{value} in 7 days, usually about {expected}"
+    month: "{value} in 28 days, {expected} in the 28 days before"
+  detail:
+    chart: "{subject} per day"
+    noChart: "The daily numbers from that time are no longer stored."
+    signals: "Related changes"
+    what: "What"
+    day: "Date"
+    value: "Actual"
+    expected: "Usual"
+    change: "Change"
+    firstSeen: "New"
+    course: "Timeline"
+    annotations: "Annotations nearby"
+    view: "View the data from that time"
+    loadFailed: "The details could not be loaded."
+  windows:
+    week: "7 days"
+    month: "28 days"
+  changes:
+    new: "First seen"
+    bigger: "Grew further"
+    cause: "Another source or item leads now"
+    important: "Became important"
+    returned: "Seen again"
+    recovered: "Back to usual"
+    level: "Did not go back and is the new normal"
+    stopped: "Still no data; not reported again"
+  settings:
+    enable: "Turn on automatic insights"
+    enableHint: "The past 30 days are looked at when they are first turned on."
+    time: "Time of analysis"
+    timeHint: "Analyzes the previous full day. A day is not analyzed again when you change this."
+    timeZone: "Time zone"
+    timeZoneHint: "Decides when a day starts. After a change, days are counted again in the new time zone; existing insights stay as they are."
+    scheduleTitle: "Schedule"
+    scheduleHint: "Every site can use its own time."
+    autoTime: "Chosen when turned on"
+    statusTitle: "Status"
+    statusHint: "How the latest analysis went."
+    analyzed: "Analyzed up to"
+    notAnalyzed: "Not analyzed yet"
+    lastRun: "Last analysis"
+    nextRun: "Next analysis"
+    history: "Available history"
+    historyDays: "{count} days"
+    saved: "Saved."
+    saveFailed: "Could not be saved. Please try again."
+    never: "—"
 revenue:
   title: "Revenue"
   subtitle: "Confirmed purchases and refunds reported by your server. Analytics totals, not an accounting ledger."
@@ -2699,6 +2816,9 @@ siteSettings:
     reports:
       title: "Reports"
       description: "Choose how reports are shown by default."
+    insights:
+      title: "Automatic insights"
+      description: "Analyzes the data every day and finds unusual changes."
     danger:
       title: "Danger zone"
       description: "Transfer or delete this project."
@@ -3994,6 +4114,7 @@ managementPages:
     disableWarnings:
       visit_hourly_rollup: "New hours are no longer aggregated, so dashboards read more raw data and slow down as visits grow."
       event_hourly_rollup: "New hours are no longer aggregated, so event reports read more raw data and new event fields are not cataloged."
+      site_insights: "New insights are no longer found, and requested analyses wait until the task is on again."
       database_maintenance: "Expired logs, notifications and AI usage are no longer deleted, so the database keeps growing."
       notification_tick: "Notification rules are no longer checked and no reports or alerts are sent."
     triggers:
@@ -4040,6 +4161,10 @@ managementPages:
       background_upgrade:
         name: "Background upgrades"
         description: "Completes pending database upgrades and safely removes obsolete schema."
+        schedule: "Every 30 minutes"
+      site_insights:
+        name: "Automatic insights"
+        description: "Analyzes each site with insights once a day at its own time and records unusual changes."
         schedule: "Every 30 minutes"
       event_hourly_rollup:
         name: "Hourly event aggregation"

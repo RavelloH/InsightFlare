@@ -1,0 +1,305 @@
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
+import { TooltipProvider } from "@insightflare/ui/tooltip";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { InsightsClientPage } from "@/components/dashboard/site-pages/insights/insights-client-page";
+import {
+  InsightsSection,
+  useInsightSettings,
+} from "@/components/dashboard/site-pages/settings/insights-section";
+import { TimeZoneProvider } from "@/components/time-zone-provider";
+import {
+  fetchInsightDetail,
+  fetchInsights,
+  runInsights,
+  saveInsightSettings,
+} from "@/lib/dashboard/client/data/insights";
+import { getMessages } from "@/lib/i18n/messages";
+import type { InsightPage, InsightSettings } from "@/lib/insights/api";
+import {
+  demoInsightDetail,
+  demoInsightPage,
+  requestDemoInsightRun,
+  saveDemoInsightSettings,
+} from "@/lib/insights/demo";
+import { navigateWithTransition } from "@/lib/page-transition";
+
+const setCustomRange = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/dashboard/client/data/insights", async (original) => ({
+  ...(await original<object>()),
+  fetchInsights: vi.fn(),
+  fetchInsightDetail: vi.fn(),
+  saveInsightSettings: vi.fn(),
+  runInsights: vi.fn(),
+}));
+vi.mock("@/components/dashboard/shell/dashboard-query-provider", () => ({
+  useDashboardQueryControls: () => ({ setCustomRange }),
+}));
+vi.mock("@/lib/router", async (original) => ({
+  ...(await original<object>()),
+  useRouter: () => ({}),
+}));
+vi.mock("@/lib/page-transition", () => ({ navigateWithTransition: vi.fn() }));
+
+const SITE = "demo-site-001";
+const OFF_SITE = "demo-site-006";
+const messages = getMessages("en");
+const copy = messages.insights;
+let container: HTMLDivElement;
+let root: Root;
+let client: QueryClient;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  globalThis.window.history.replaceState(null, "", "/en/app/t/s/insights");
+  vi.mocked(fetchInsights).mockImplementation(async (siteId, filters) =>
+    demoInsightPage(siteId, filters),
+  );
+  vi.mocked(fetchInsightDetail).mockImplementation(async (siteId, id) =>
+    demoInsightDetail(siteId, id)!,
+  );
+  vi.mocked(saveInsightSettings).mockImplementation(async (siteId, input) =>
+    saveDemoInsightSettings(siteId, input),
+  );
+  vi.mocked(runInsights).mockImplementation(async (siteId) =>
+    requestDemoInsightRun(siteId)!,
+  );
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  client.clear();
+  container.remove();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+async function render(children: ReactNode) {
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <TimeZoneProvider>
+          <LayerManagerProvider>
+            <TooltipProvider>{children}</TooltipProvider>
+          </LayerManagerProvider>
+        </TimeZoneProvider>
+      </QueryClientProvider>,
+    ),
+  );
+}
+const shows = (text: string) =>
+  vi.waitFor(async () => {
+    await act(async () => {});
+    expect(container.textContent).toContain(text);
+  });
+const button = (text: string) =>
+  Array.from(container.querySelectorAll<HTMLElement>("button")).find((item) =>
+    item.textContent?.includes(text),
+  )!;
+const page = (siteId = SITE, canManage = true) =>
+  render(
+    <InsightsClientPage
+      locale="en"
+      messages={messages}
+      siteId={siteId}
+      sitePath="/en/app/t/s"
+      canManage={canManage}
+    />,
+  );
+const settings = (values: Partial<InsightSettings>): InsightSettings => ({
+  enabled: true,
+  timeZone: "UTC",
+  runSlot: 6,
+  pending: null,
+  lastDay: 20_000,
+  lastRunAt: 1,
+  failed: false,
+  historyDays: 180,
+  ...values,
+});
+const answer = (values: Partial<InsightPage>) =>
+  vi.mocked(fetchInsights).mockResolvedValue({
+    settings: settings({}),
+    items: [],
+    goals: {},
+    next: null,
+    ...values,
+  });
+
+describe("the insights page", () => {
+  it("lists changes and opens one with its data", async () => {
+    await page();
+    await shows("Visitors: clearly up");
+    expect(container.textContent).toContain("Main source: reddit.com");
+    expect(container.textContent).toContain(
+      "Conversion rate of goal Signup completed: clearly down",
+    );
+    await act(async () => button("Visitors: clearly up").click());
+    await shows(copy.detail.course);
+    expect(container.textContent).toContain("Visitors from reddit.com");
+    expect(container.textContent).toContain(copy.changes.bigger);
+    const views = container.querySelectorAll<HTMLElement>(
+      `[role="button"][aria-label="${copy.detail.view}"]`,
+    );
+    await act(async () => views[1]!.click());
+    expect(navigateWithTransition).toHaveBeenCalledWith(
+      expect.anything(),
+      "/en/app/t/s?filter[referrer.domain]=reddit.com",
+    );
+    const [{ from, to }] = setCustomRange.mock.calls[0]!;
+    expect(to - from).toBe(86_400_000);
+  });
+
+  it("says when the details cannot be loaded", async () => {
+    vi.mocked(fetchInsightDetail).mockRejectedValue(new Error("down"));
+    await page();
+    await shows("Visitors: clearly up");
+    await act(async () => button("Visitors: clearly up").click());
+    await shows(copy.detail.loadFailed);
+  });
+
+  it("reads its filters from the address", async () => {
+    globalThis.window.history.replaceState(
+      null,
+      "",
+      "/en/app/t/s/insights?category=event&status=nonsense",
+    );
+    await page();
+    await shows("Count of event");
+    expect(fetchInsights).toHaveBeenCalledWith(
+      SITE,
+      { category: "event" },
+      expect.anything(),
+    );
+    expect(container.textContent).not.toContain("Visitors: clearly up");
+  });
+
+  it("offers to turn insights on, but only to managers", async () => {
+    await page(OFF_SITE, false);
+    await shows(copy.offManagers);
+    expect(button(copy.turnOn)).toBeUndefined();
+    await page(OFF_SITE);
+    await act(async () => button(copy.turnOn).click());
+    expect(saveInsightSettings).toHaveBeenCalledWith(
+      OFF_SITE,
+      expect.objectContaining({ enabled: true }),
+    );
+    await shows("Visitors: clearly up");
+  });
+
+  it("analyzes on request", async () => {
+    await page();
+    await shows(copy.analyze);
+    await act(async () => button(copy.analyze).click());
+    expect(runInsights).toHaveBeenCalledWith(SITE);
+    await act(async () => button(copy.openSettings).click());
+    expect(navigateWithTransition).toHaveBeenCalledWith(
+      expect.anything(),
+      "/en/app/t/s/settings?section=insights",
+    );
+  });
+
+  it.each([
+    [{ pending: "history", lastDay: null }, copy.preparing],
+    [{ failed: true }, copy.failed],
+    [{ historyDays: 30 }, "About 5 more days of data"],
+    [{ historyDays: 40 }, copy.short],
+    [{ historyDays: 40 }, copy.empty],
+    [{}, copy.empty],
+  ] as const)("tells about %o", async (values, text) => {
+    answer({ settings: settings(values) });
+    await page();
+    await shows(text);
+  });
+
+  it("does not claim that nothing happened before it has looked", async () => {
+    answer({ settings: settings({ historyDays: 30 }) });
+    await page();
+    await shows("About 5 more days of data");
+    expect(container.textContent).not.toContain(copy.empty);
+  });
+
+  it("keeps earlier results after being turned off", async () => {
+    const { items } = demoInsightPage(SITE, {});
+    answer({ settings: settings({ enabled: false }), items });
+    await page();
+    await shows(copy.offNote);
+    await shows("Visitors: clearly up");
+    expect(button(copy.turnOn)).toBeDefined();
+  });
+
+  it("can be read again after a failure", async () => {
+    vi.mocked(fetchInsights).mockRejectedValueOnce(new Error("down"));
+    await page();
+    await shows(copy.loadFailed);
+    await act(async () => button(messages.notificationCenter.refresh).click());
+    await shows("Visitors: clearly up");
+  });
+});
+
+describe("the insight settings of a site", () => {
+  let state: ReturnType<typeof useInsightSettings>;
+  function Settings({ siteId }: { siteId: string }) {
+    state = useInsightSettings(siteId, messages);
+    return state.status === "ready" ? (
+      <InsightsSection
+        state={state}
+        disabled={false}
+        locale="en"
+        messages={messages}
+      />
+    ) : null;
+  }
+
+  it("keeps edits until they are saved or discarded", async () => {
+    await render(<Settings siteId={SITE} />);
+    await shows(copy.settings.enable);
+    expect(state.dirty).toBe(false);
+    await act(async () =>
+      container.querySelector<HTMLElement>("#insights-enabled")!.click(),
+    );
+    expect(state.draft.enabled).toBe(false);
+    expect(state.dirty).toBe(true);
+    await act(async () => state.discard());
+    expect(state.dirty).toBe(false);
+
+    await act(async () => state.edit({ runSlot: 20 }));
+    await act(async () => state.save());
+    expect(saveInsightSettings).toHaveBeenCalledWith(SITE, {
+      enabled: true,
+      timeZone: "UTC",
+      runSlot: 20,
+    });
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(state.dirty).toBe(false);
+    });
+    expect(state.draft.runSlot).toBe(20);
+    expect(container.textContent).toContain("10:00");
+  });
+
+  it("starts without settings and keeps edits when saving fails", async () => {
+    answer({ settings: null });
+    vi.mocked(saveInsightSettings).mockRejectedValue(new Error("down"));
+    await render(<Settings siteId="site-1" />);
+    await shows(copy.settings.notAnalyzed);
+    expect(state.draft).toMatchObject({ enabled: false, runSlot: undefined });
+    await act(async () => state.edit({ enabled: true }));
+    await act(async () => state.save());
+    expect(state.dirty).toBe(true);
+  });
+});

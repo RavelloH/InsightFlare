@@ -266,6 +266,7 @@ export function DashboardShell({
       hasActiveSite && activeSiteBase
         ? [
             { key: "overview", href: activeSiteBase },
+            { key: "insights", href: `${activeSiteBase}/insights` },
             { key: "realtime", href: `${activeSiteBase}/realtime` },
             { key: "pages", href: `${activeSiteBase}/pages` },
             { key: "referrers", href: `${activeSiteBase}/referrers` },
@@ -1334,6 +1335,8 @@ export function DashboardShell({
                     resolvedScope={dashboardFilterResolvedScope}
                     showControls={
                       !isNewDashboardRoute &&
+                      // Insights come with their own days.
+                      currentAnalyticsSection !== "insights" &&
                       (Boolean(liveActiveTeamSlug) ||
                         isAdminObservabilityRoute ||
                         isWorkspace ||

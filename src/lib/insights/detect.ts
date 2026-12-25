@@ -30,7 +30,8 @@ export interface InsightSignal {
   readonly metric: InsightMetric;
   /** Source, page, country, campaign, event or goal ID; empty for the site. */
   readonly name: string;
-  readonly window: "day" | "week";
+  /** 1, 7 or 28 days. */
+  readonly window: "day" | "week" | "month";
   /** Visitors or events; percent for rates; seconds for the duration. */
   readonly value: number;
   readonly expected: number;
@@ -85,7 +86,7 @@ const sum = (values: readonly number[]) =>
   values.reduce((total, value) => total + value, 0);
 
 /** 0 is Sunday. Day 0, 1970-01-01, was a Thursday. */
-const weekdayOf = (day: number) => (((day + 4) % 7) + 7) % 7;
+export const weekdayOf = (day: number) => (((day + 4) % 7) + 7) % 7;
 
 const leastKept = new WeakMap<InsightCounts, number>();
 /** What a name that was not kept may have had at most. */
@@ -99,7 +100,7 @@ function missingCount(counts: InsightCounts): number {
   return least;
 }
 
-function countOf(
+export function countOf(
   day: InsightDay,
   metric: "visitors" | InsightDimension,
   name: string,
@@ -376,7 +377,8 @@ const directionOf = (
 ): InsightDirection =>
   value > expected !== (metric === "bounceRate") ? "up" : "down";
 
-const perDay = (signal: InsightSignal) =>
+/** How far off a signal is; sums of 7 days are divided by the days. */
+export const perDay = (signal: InsightSignal) =>
   Math.abs(signal.value - signal.expected) /
   (signal.window === "week" ? WEEK : 1);
 

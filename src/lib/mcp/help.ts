@@ -88,6 +88,7 @@ const systemTaskImpact = {
     "Dashboard counters and trends for recent hours may lag behind raw visits.",
   event_hourly_rollup:
     "Event rollups and the event field catalog for recent hours may lag.",
+  site_insights: "Automatic insights are not updated.",
   notification_tick: "Notification rules are not evaluated or delivered.",
   database_maintenance:
     "Expired operational records accumulate and stale runs stay unmarked.",

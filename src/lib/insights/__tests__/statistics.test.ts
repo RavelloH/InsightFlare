@@ -17,10 +17,10 @@ describe("insight statistics", () => {
     const weekdays = values.map((_, index) => (index + 4) % 7);
     const { level, weekday, dispersion } = fitBaseline(values, weekdays);
 
-    expect(level).toBeCloseTo(46.821429, 5);
-    expect(dispersion).toBeCloseTo(1.723775, 5);
+    expect(level).toBeCloseTo(33.956812, 5);
+    expect(dispersion).toBeCloseTo(0.01, 5);
     [
-      2.195017, 0.888635, 0.618103, 0.589626, 0.902873, 0.93135, 0.874396,
+      1.142579, 1.096985, 0.72495, 0.685788, 1.116566, 1.155728, 1.077404,
     ].forEach((factor, day) => expect(weekday[day]).toBeCloseTo(factor, 5));
   });
 

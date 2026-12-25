@@ -6,11 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import {
   buildInsightDays,
-  insightDayAt,
-  insightDayStartMs,
   readInsightDays,
 } from "@/lib/edge/insights/day-store";
 import type { Env } from "@/lib/edge/types";
+import { insightDayAt, insightDayStartMs } from "@/lib/insights/calendar";
 
 type Binding = string | number | null;
 const TIME_ZONE = "Europe/Berlin";

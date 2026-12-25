@@ -1,0 +1,93 @@
+import type { InsightFamily, InsightSignal } from "./detect";
+import type {
+  InsightChangeKind,
+  InsightRecord,
+  InsightStatus,
+} from "./lifecycle";
+
+/** What a reader can choose; the two kinds of data problems are one. */
+export const INSIGHT_CATEGORIES = [
+  "traffic",
+  "event",
+  "goal",
+  "quality",
+  "trend",
+  "data",
+] as const;
+export type InsightCategory = (typeof INSIGHT_CATEGORIES)[number];
+
+export const INSIGHT_CATEGORY_FAMILIES: Readonly<
+  Record<InsightCategory, readonly (InsightFamily | "trend")[]>
+> = {
+  traffic: ["traffic"],
+  event: ["event"],
+  goal: ["goal"],
+  quality: ["quality"],
+  trend: ["trend"],
+  data: ["unknownCountry", "stopped"],
+};
+export const INSIGHT_STATUSES = [
+  "open",
+  "recovered",
+  "level",
+] as const satisfies readonly InsightStatus[];
+
+export interface InsightItem extends Pick<
+  InsightRecord,
+  | "id"
+  | "family"
+  | "direction"
+  | "status"
+  | "important"
+  | "startDay"
+  | "lastDay"
+  | "signals"
+  | "automated"
+  | "weekly"
+> {
+  /** Days are counted from 1970-01-01 on the calendar of this time zone. */
+  readonly timeZone: string;
+  readonly createdAt: number;
+}
+
+export interface InsightSettings {
+  readonly enabled: boolean;
+  readonly timeZone: string;
+  readonly runSlot: number;
+  /** Asked for but not finished yet. */
+  readonly pending: "history" | "run" | null;
+  readonly lastDay: number | null;
+  readonly lastRunAt: number | null;
+  readonly failed: boolean;
+  /** Days with data up to the last analyzed one. */
+  readonly historyDays: number | null;
+}
+
+export interface InsightPage {
+  /** Null for a site that never turned insights on. */
+  readonly settings: InsightSettings | null;
+  readonly items: readonly InsightItem[];
+  /** Names of the goals in the items by ID. */
+  readonly goals: Readonly<Record<string, string>>;
+  readonly next: string | null;
+}
+
+export interface InsightDetail {
+  readonly changes: readonly {
+    readonly kind: InsightChangeKind;
+    readonly day: number;
+    /** What led on that day; null when the change was over. */
+    readonly lead: InsightSignal | null;
+  }[];
+  /** The leading number per day around the change; empty when it is too old. */
+  readonly series: readonly {
+    readonly day: number;
+    readonly value: number | null;
+  }[];
+}
+
+export interface InsightFilters {
+  readonly category?: InsightCategory;
+  readonly status?: (typeof INSIGHT_STATUSES)[number];
+  readonly important?: boolean;
+}

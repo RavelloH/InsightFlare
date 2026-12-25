@@ -1,0 +1,166 @@
+import { describe, expect, it } from "vitest";
+
+import { insightDataTarget } from "@/components/dashboard/site-pages/insights/insight-data-target";
+import {
+  insightChange,
+  insightDayLabel,
+  insightMainSource,
+  insightNumbers,
+  insightSlotLabel,
+  insightSubject,
+  insightTitle,
+  insightValue,
+  isNewInsight,
+} from "@/components/dashboard/site-pages/insights/insight-text";
+import { getMessages } from "@/lib/i18n/messages";
+import type { InsightMetric } from "@/lib/insights/detect";
+import type { InsightEvidence } from "@/lib/insights/lifecycle";
+
+const context = {
+  locale: "en" as const,
+  messages: getMessages("en"),
+  goals: { g1: "Signup" },
+};
+const signal = (
+  metric: InsightMetric,
+  name = "",
+  values: Partial<InsightEvidence> = {},
+): InsightEvidence => ({
+  metric,
+  name,
+  window: "day",
+  value: 30,
+  expected: 10,
+  change: 2,
+  strong: true,
+  day: 100,
+  ...values,
+});
+
+describe("insight texts", () => {
+  it.each([
+    ["visitors", "", "Visitors"],
+    ["source", "reddit.com", "Visitors from reddit.com"],
+    ["source", "", "Visitors without a referrer"],
+    ["page", "/caf%C3%A9", "Visitors to /café"],
+    ["country", "DE", "Visitors from Germany"],
+    ["country", "XX", "Visitors from Unknown"],
+    ["campaign", "spring", "Visitors from campaign spring"],
+    ["event", "signup", "Count of event signup"],
+    ["goal", "g1", "Conversion rate of goal Signup"],
+    ["goal", "gone", "Conversion rate of goal Deleted goal"],
+    ["stopped", "", "Visitors"],
+  ] as const)("names %s %s", (metric, name, text) => {
+    expect(insightSubject(signal(metric, name), context)).toBe(text);
+  });
+
+  it("tells more from less, not good from bad", () => {
+    const title = (
+      lead: InsightEvidence,
+      family: "quality" | "trend" | "stopped" = "quality",
+    ) => insightTitle({ family, signals: [lead] }, context);
+    // Fewer bounces are an improvement, and still fewer.
+    expect(title(signal("bounceRate", "", { value: 20, expected: 50 }))).toBe(
+      "Bounce rate: clearly down",
+    );
+    expect(title(signal("visitors"), "trend")).toBe(
+      "Visitors: rising over the past 4 weeks",
+    );
+    expect(title(signal("visitors", "", { value: 1 }), "trend")).toBe(
+      "Visitors: falling over the past 4 weeks",
+    );
+    expect(title(signal("stopped", "", { value: 0 }), "stopped")).toBe(
+      "Almost no data received",
+    );
+  });
+
+  it("writes numbers in their unit and time", () => {
+    expect(insightValue("goal", 3.25, "en")).toBe("3.3%");
+    expect(insightValue("duration", 90, "en")).toMatch(/1.*30/u);
+    expect(insightValue("visitors", 1234.4, "en")).toBe("1,234");
+    expect(insightNumbers(signal("visitors"), context)).toBe(
+      "30, usually about 10",
+    );
+    expect(
+      insightNumbers(signal("visitors", "", { window: "week" }), context),
+    ).toBe("30 in 7 days, usually about 10");
+  });
+
+  it("gives no percentage of next to nothing", () => {
+    const change = (metric: InsightMetric, value: number, expected: number) =>
+      insightChange(signal(metric, "", { value, expected }), context);
+    expect(change("visitors", 30, 10)).toBe("+200%");
+    expect(change("visitors", 5, 10)).toBe("-50%");
+    expect(change("source", 30, 0.2)).toBe("New");
+    expect(change("goal", 0.6, 0.3)).toBe("+100%");
+    expect(change("goal", 2, 0)).toBe("New");
+  });
+
+  it("names the source behind most of a change in the same direction", () => {
+    const visitors = signal("visitors", "", { value: 100, expected: 20 });
+    const source = (name: string, value: number, expected: number) =>
+      signal("source", name, { value, expected });
+    const main = (...signals: InsightEvidence[]) =>
+      insightMainSource({ signals })?.name;
+    expect(main(visitors, source("a", 60, 10))).toBe("a");
+    expect(main(visitors, source("a", 40, 10))).toBeUndefined();
+    expect(main(visitors, source("a", 0, 60))).toBeUndefined();
+    expect(main(source("a", 60, 10))).toBeUndefined();
+  });
+
+  it("labels days and times", () => {
+    expect(insightDayLabel("en", 0)).toBe("Jan 1");
+    expect([0, 1, 47].map(insightSlotLabel)).toEqual([
+      "00:00",
+      "00:30",
+      "23:30",
+    ]);
+  });
+
+  it("calls only recent finds of recent days new", () => {
+    const now = 10 * 86_400_000;
+    const isNew = (createdAt: number, startDay: number) =>
+      isNewInsight({ createdAt, startDay }, { lastDay: 9 }, now);
+    expect(isNew(now - 1000, 9)).toBe(true);
+    // Found while the past was looked at.
+    expect(isNew(now - 1000, 2)).toBe(false);
+    expect(isNew(now - 86_400_000, 9)).toBe(false);
+    expect(isNewInsight({ createdAt: now, startDay: 9 }, null, now)).toBe(
+      false,
+    );
+  });
+});
+
+describe("the data behind a signal", () => {
+  const target = (metric: InsightMetric, name = "", values = {}) =>
+    insightDataTarget(signal(metric, name, values), "UTC");
+  const DAY = 86_400_000;
+
+  it.each([
+    ["visitors", "", ""],
+    ["source", "reddit.com", "?filter[referrer.domain]=reddit.com"],
+    ["source", "", "?filter[referrer.domain]=__direct__"],
+    ["page", "/docs", "?filter[page.path]=/docs"],
+    ["country", "DE", "?filter[geo.country]=de"],
+    ["campaign", "spring", "?filter[utm.campaign]=spring"],
+    ["event", "signup", "/events?detail=signup"],
+    ["goal", "g1", "/goals?detail=g1"],
+    ["unknownCountry", "", "/geo"],
+  ] as const)("of %s %s is at %s", (metric, name, path) => {
+    expect(target(metric, name).path).toBe(path);
+  });
+
+  it("covers exactly the days that were counted", () => {
+    expect(target("visitors").range).toEqual({
+      from: 100 * DAY,
+      to: 101 * DAY,
+    });
+    expect(target("visitors", "", { window: "week" }).range).toEqual({
+      from: 94 * DAY,
+      to: 101 * DAY,
+    });
+    expect(target("visitors", "", { window: "month" }).range.from).toBe(
+      73 * DAY,
+    );
+  });
+});

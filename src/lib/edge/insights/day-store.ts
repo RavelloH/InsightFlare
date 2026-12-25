@@ -1,25 +1,11 @@
 import {
-  addCalendarDays,
-  zonedParts,
-  zonedTimeToUtcMs,
-} from "@/lib/analytics/time-zone";
-import {
-  and,
   compileD1Mutation,
-  compileD1Query,
   createDatabaseRuntime,
-  eq,
   excluded,
-  filter,
-  gte,
   insert,
-  lte,
   onConflictDoUpdate,
   param,
-  project,
-  scan,
   schema,
-  sort,
 } from "@/lib/db";
 import {
   EMPTY_FILTER_DOCUMENT,
@@ -33,6 +19,7 @@ import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import { parseFilterDsl } from "@/lib/filter-contract";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
+import { insightDayAt, insightDayStartMs } from "@/lib/insights/calendar";
 import {
   INSIGHT_DAY_VERSION,
   type InsightCounts,
@@ -42,29 +29,12 @@ import {
   MAX_INSIGHT_NAMES,
 } from "@/lib/insights/day-summary";
 
-const DAY_MS = 86_400_000;
 /** Days that are counted together; more would make one request too large. */
 export const INSIGHT_DAY_CHUNK = 7;
 /** More goals than this are not checked for insights. */
 export const MAX_INSIGHT_GOALS = 20;
 const MAX_CLIENTS = 100;
 const MAX_LOCAL_HOSTS = 20;
-
-/** The number of a calendar day: days since 1970-01-01. */
-export function insightDayAt(timestampMs: number, timeZone: string): number {
-  const { year, month, day } = zonedParts(timestampMs, timeZone);
-  return Date.UTC(year, month - 1, day) / DAY_MS;
-}
-
-export function insightDayStartMs(day: number, timeZone: string): number {
-  return zonedTimeToUtcMs(timeZone, {
-    ...addCalendarDays({ year: 1970, month: 1, day: 1 }, day),
-    hour: 0,
-    minute: 0,
-    second: 0,
-    millisecond: 0,
-  });
-}
 
 /** Hosts of a developer's own machine or network. */
 const localHostSql = (column: string) =>
@@ -138,6 +108,12 @@ SELECT json_group_object(name, amount) AS event FROM (
   GROUP BY names.name ORDER BY amount DESC, names.name LIMIT ${MAX_INSIGHT_NAMES}
 )`;
 
+export interface InsightDayRange {
+  readonly siteId: string;
+  readonly timeZone: string;
+  readonly firstDay: number;
+  readonly lastDay: number;
+}
 type RowValues = Record<string, unknown>;
 interface StoredGoal extends InsightGoalCounts {
   readonly fingerprint: string;
@@ -203,17 +179,12 @@ async function countGoals(
 
 /**
  * Counts up to `INSIGHT_DAY_CHUNK` days in a row and stores them. Days that
- * are already there are replaced.
+ * are already there are replaced. Returns about how many rows were read.
  */
 export async function buildInsightDays(
   env: Env,
-  input: {
-    readonly siteId: string;
-    readonly timeZone: string;
-    readonly firstDay: number;
-    readonly lastDay: number;
-  },
-): Promise<void> {
+  input: InsightDayRange,
+): Promise<number> {
   const { siteId, timeZone, firstDay, lastDay } = input;
   const length = lastDay - firstDay + 1;
   if (!Number.isInteger(length) || length < 1 || length > INSIGHT_DAY_CHUNK)
@@ -290,6 +261,98 @@ export async function buildInsightDays(
       );
     }),
   );
+  const rowsRead = results.reduce(
+    (total, { meta }) => total + Number(meta?.rows_read ?? 0),
+    0,
+  );
+  // Counting the goals reads the same visits and events once more.
+  return goals.some((day) => Object.keys(day).length > 0)
+    ? 2 * rowsRead
+    : rowsRead;
+}
+
+/** The first day with a visit or an event; null for a site without data. */
+export async function readFirstInsightDay(
+  env: Env,
+  siteId: string,
+  timeZone: string,
+): Promise<number | null> {
+  const row = await createDatabaseRuntime(env.DB).first<{
+    visit: number | null;
+    event: number | null;
+  }>({
+    sql: `SELECT
+      (SELECT MIN(started_at) FROM visits
+        WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}) AS visit,
+      (SELECT MIN(occurred_at) FROM events
+        WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}) AS event`,
+    bindings: [siteId, siteId],
+    tag: "insights.days.first",
+  });
+  const times = [row?.visit, row?.event].filter(
+    (time): time is number => typeof time === "number",
+  );
+  return times.length > 0
+    ? Math.max(0, insightDayAt(Math.min(...times), timeZone))
+    : null;
+}
+
+/**
+ * Days of a range that have to be counted before they can be read. `outdated`
+ * days only miss a goal that is new or has another condition.
+ */
+export async function findMissingInsightDays(
+  env: Env,
+  range: InsightDayRange,
+): Promise<{ missing: number[]; outdated: number[] }> {
+  const [stored, goals] = await Promise.all([
+    readStoredDays<{ day: number; goals: string }>(
+      env,
+      range,
+      "day, goals_json AS goals",
+    ),
+    queryGoalDefinitionsPage(env, range.siteId, MAX_INSIGHT_GOALS),
+  ]);
+  const byDay = new Map(
+    stored.map(({ day, goals: json }) => [
+      day,
+      JSON.parse(json) as StoredGoals,
+    ]),
+  );
+  const missing: number[] = [];
+  const outdated: number[] = [];
+  for (let day = range.firstDay; day <= range.lastDay; day += 1) {
+    const known = byDay.get(day);
+    if (!known) missing.push(day);
+    else if (
+      goals.items.some(
+        (goal) => known[goal.id]?.fingerprint !== goal.semanticFingerprint,
+      )
+    )
+      outdated.push(day);
+  }
+  return { missing, outdated };
+}
+
+async function readStoredDays<Row extends object>(
+  env: Env,
+  range: InsightDayRange,
+  columns: string,
+): Promise<Row[]> {
+  const { results } = await createDatabaseRuntime(env.DB).all<Row>({
+    sql: `SELECT ${columns} FROM site_insight_days
+      WHERE site_id = ? AND day BETWEEN ? AND ? AND time_zone = ?
+        AND schema_version = ? ORDER BY day`,
+    bindings: [
+      range.siteId,
+      range.firstDay,
+      range.lastDay,
+      range.timeZone,
+      INSIGHT_DAY_VERSION,
+    ],
+    tag: "insights.days.read",
+  });
+  return results;
 }
 
 /**
@@ -298,48 +361,20 @@ export async function buildInsightDays(
  */
 export async function readInsightDays(
   env: Env,
-  input: {
-    readonly siteId: string;
-    readonly timeZone: string;
-    readonly firstDay: number;
-    readonly lastDay: number;
-  },
+  range: InsightDayRange,
 ): Promise<InsightDay[]> {
-  const rows = scan(schema.site_insight_days);
-  const matching = filter(
-    rows,
-    and(
-      eq(rows.columns.site_id, param(input.siteId)),
-      gte(rows.columns.day, param(input.firstDay)),
-      lte(rows.columns.day, param(input.lastDay)),
-      eq(rows.columns.time_zone, param(input.timeZone)),
-      eq(rows.columns.schema_version, param(INSIGHT_DAY_VERSION)),
-    ),
-  );
-  const ordered = sort(matching, [
-    { expression: matching.columns.day, direction: "ASC" },
-  ]);
   const [stored, goals] = await Promise.all([
-    createDatabaseRuntime(env.DB).all<{
-      day: number;
-      data: string;
-      goals: string;
-    }>(
-      compileD1Query(
-        project(ordered, {
-          day: ordered.columns.day,
-          data: ordered.columns.data_json,
-          goals: ordered.columns.goals_json,
-        }),
-        { tag: "insights.days.read" },
-      ),
+    readStoredDays<{ day: number; data: string; goals: string }>(
+      env,
+      range,
+      "day, data_json AS data, goals_json AS goals",
     ),
-    queryGoalDefinitionsPage(env, input.siteId, MAX_INSIGHT_GOALS),
+    queryGoalDefinitionsPage(env, range.siteId, MAX_INSIGHT_GOALS),
   ]);
   const fingerprints = new Map(
     goals.items.map((goal) => [goal.id, goal.semanticFingerprint]),
   );
-  return stored.results.map((row) => ({
+  return stored.map((row) => ({
     ...(JSON.parse(row.data) as InsightDaySummary),
     day: row.day,
     goals: Object.fromEntries(

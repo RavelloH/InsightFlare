@@ -255,6 +255,29 @@ function demoScheduledRuns(now: number): ScheduledTaskRun[] {
         budgetExhausted: Number(steps === 8),
       },
     });
+    const insights = DEMO_SCHEDULED_TASK_DEFINITIONS.find(
+      (task) => task.key === "site_insights",
+    )!;
+    const insightRng = mulberry32(fnv1a(`insight-run:${index}`));
+    // Sites are analyzed in the early morning.
+    const analyzed =
+      new Date(scheduledAt).getUTCHours() < 6 ? sInt(insightRng, 0, 3) : 0;
+    pushRun({
+      definition: insights,
+      index,
+      scheduledAt,
+      startedAt: scheduledAt + tickOffset + 1_000,
+      status: analyzed ? "success" : "skipped",
+      durationMs: analyzed ? analyzed * sInt(insightRng, 400, 900) : 3,
+      summary: {
+        sitesProcessed: analyzed,
+        days: analyzed,
+        changes: analyzed ? sInt(insightRng, 0, 2) : 0,
+        failed: 0,
+        waiting: 0,
+        historyRows: 0,
+      },
+    });
     const notification = DEMO_SCHEDULED_TASK_DEFINITIONS.find(
       (task) => task.key === "notification_tick",
     )!;
@@ -402,7 +425,9 @@ function demoScheduledLogs(run: ScheduledTaskRun): ScheduledTaskRunLog[] {
             ? "database_maintenance_finish"
             : run.taskKey === "event_hourly_rollup"
               ? "event_aggregation_completed"
-              : "aggregation_candidates",
+              : run.taskKey === "site_insights"
+                ? "sites_analyzed"
+                : "aggregation_candidates",
       message:
         run.taskKey === "notification_tick"
           ? "Loaded due notification rules"
@@ -410,7 +435,9 @@ function demoScheduledLogs(run: ScheduledTaskRun): ScheduledTaskRunLog[] {
             ? "Database maintenance finished"
             : run.taskKey === "event_hourly_rollup"
               ? "Event hourly aggregation completed"
-              : "Aggregation candidates loaded",
+              : run.taskKey === "site_insights"
+                ? "Sites analyzed"
+                : "Aggregation candidates loaded",
       data:
         run.taskKey === "notification_tick"
           ? { count: summary.rulesScanned ?? 0 }
@@ -420,7 +447,8 @@ function demoScheduledLogs(run: ScheduledTaskRun): ScheduledTaskRunLog[] {
                 runsDeleted: summary.runsDeleted,
                 notificationsDeleted: summary.notificationsDeleted,
               }
-            : run.taskKey === "event_hourly_rollup"
+            : run.taskKey === "event_hourly_rollup" ||
+                run.taskKey === "site_insights"
               ? run.summary
               : {
                   candidateSites: summary.candidateSites ?? 0,

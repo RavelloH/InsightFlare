@@ -42,6 +42,7 @@ uiGallery:
 navigation:
   primary: メインナビゲーション
   overview: 概要
+  insights: インサイト
   realtime: リアルタイム
   pages: ページ
   referrers: 参照元
@@ -1791,6 +1792,122 @@ sessionPaths:
   end:
     anchor: "終点"
     session: "セッションの終了"
+insights:
+  title: "インサイト"
+  subtitle: "毎日のデータを普段と比較し、注目すべき変化を表示します。"
+  filteredEmpty: "条件に一致するインサイトはありません。"
+  empty: "分析済み、目立った変化はありません"
+  emptyHint: "注目すべき変化があるとここに表示されます。"
+  loadFailed: "インサイトを読み込めませんでした。"
+  actionFailed: "操作に失敗しました。もう一度お試しください。"
+  offTitle: "自動インサイトは無効です"
+  offHint: "有効にすると、訪問者、参照元、ページ、国・地域、イベント、目標を毎日普段と比較し、いつもと異なる変化を表示します。過去30日間も確認します。AIモデルは使用しません。"
+  offManagers: "サイト設定で有効にするよう、チームの所有者または管理者に依頼してください。"
+  turnOn: "有効にする"
+  offNote: "自動インサイトは無効です。以下は以前の結果です。"
+  preparing: "過去のデータを準備しています。時間がかかることがあります。このページを離れても構いません。"
+  analyzing: "分析中…"
+  failed: "前回の分析に失敗しました。後で自動的に再試行します。"
+  waiting: "分析を始めるには、あと約{count}日分のデータが必要です。"
+  short: "履歴が短いため、現在は過去4週間と比較しています。9週間分たまると、過去8週間との比較に切り替わります。"
+  schedule: "{day}まで分析済み、毎日{time}（{timeZone}）に更新"
+  openSettings: "設定"
+  analyze: "今すぐ分析"
+  new: "新着"
+  important: "重要"
+  automated: "自動アクセスの可能性"
+  status:
+    open: "継続中"
+    recovered: "普段の水準に回復"
+    level: "新しい通常水準"
+    stopped: "引き続きデータなし"
+  lasted: "{count}日間継続"
+  mainSource: "主な参照元：{name}"
+  filters:
+    category: "カテゴリー"
+    importance: "重要度"
+    status: "状態"
+    all: "すべてのカテゴリー"
+    allImportance: "すべての重要度"
+    important: "重要のみ"
+    allStatus: "すべての状態"
+  categories:
+    traffic: "トラフィック"
+    event: "イベント"
+    goal: "目標"
+    quality: "訪問の質"
+    trend: "長期傾向"
+    data: "データの問題"
+  subjects:
+    visitors: "訪問者数"
+    source: "{name}からの訪問者数"
+    direct: "参照元なしの訪問者数"
+    page: "{name}の訪問者数"
+    country: "{name}からの訪問者数"
+    campaign: "キャンペーン{name}からの訪問者数"
+    event: "イベント{name}の回数"
+    goal: "目標{name}のコンバージョン率"
+    bounceRate: "直帰率"
+    duration: "平均滞在時間"
+    unknownCountry: "国・地域が不明な訪問者の割合"
+  deletedGoal: "削除された目標"
+  titles:
+    up: "{subject}が大きく上昇"
+    down: "{subject}が大きく低下"
+    trendUp: "過去4週間、{subject}が上昇傾向"
+    trendDown: "過去4週間、{subject}が低下傾向"
+    stopped: "データをほとんど受信していません"
+  numbers:
+    day: "{value}、普段は約{expected}"
+    week: "7日間で{value}、普段は約{expected}"
+    month: "28日間で{value}、その前の28日間は{expected}"
+  detail:
+    chart: "1日ごとの{subject}"
+    noChart: "当時の日別データは削除されています。"
+    signals: "関連する変化"
+    what: "内容"
+    day: "日付"
+    value: "実際"
+    expected: "普段"
+    change: "変化"
+    firstSeen: "新規"
+    course: "経過"
+    annotations: "付近の注釈"
+    view: "当時のデータを見る"
+    loadFailed: "詳細を読み込めませんでした。"
+  windows:
+    week: "7日間"
+    month: "28日間"
+  changes:
+    new: "初めて検出"
+    bigger: "変化がさらに拡大"
+    cause: "主な変化が別の参照元や項目に移行"
+    important: "重要に変更"
+    returned: "再び検出"
+    recovered: "普段の水準に回復"
+    level: "元に戻らず、新しい通常水準に"
+    stopped: "引き続きデータなし、再通知なし"
+  settings:
+    enable: "自動インサイトを有効にする"
+    enableHint: "初めて有効にすると、過去30日間も確認します。"
+    time: "分析時刻"
+    timeHint: "前日の1日分を分析します。変更しても同じ日は再分析しません。"
+    timeZone: "タイムゾーン"
+    timeZoneHint: "1日の始まりを決めます。変更すると新しいタイムゾーンで集計し直します。既存のインサイトは変わりません。"
+    scheduleTitle: "スケジュール"
+    scheduleHint: "サイトごとに異なる時刻を設定できます。"
+    autoTime: "有効にしたときに自動で選択"
+    statusTitle: "状態"
+    statusHint: "直近の分析の状況です。"
+    analyzed: "分析済みの日付"
+    notAnalyzed: "まだ分析していません"
+    lastRun: "前回の分析"
+    nextRun: "次回の分析"
+    history: "利用できる履歴"
+    historyDays: "{count}日分"
+    saved: "保存しました。"
+    saveFailed: "保存できませんでした。もう一度お試しください。"
+    never: "—"
 revenue:
   title: "収益"
   subtitle: "サーバーから報告された確定済みの購入と返金を集計します。会計帳簿ではなく分析用の値です。"
@@ -2673,6 +2790,9 @@ siteSettings:
     reports:
       title: "レポート"
       description: "レポートの既定の表示方法を設定します。"
+    insights:
+      title: "自動インサイト"
+      description: "毎日データを自動で分析し、普段と異なる変化を見つけます。"
     danger:
       title: "危険な操作"
       description: "プロジェクトを移管または削除します。"
@@ -3915,6 +4035,7 @@ managementPages:
     disableWarnings:
       visit_hourly_rollup: "新しい時間帯が集計されなくなり、ダッシュボードが読み取る生データが増えて、訪問数の増加とともに遅くなります。"
       event_hourly_rollup: "新しい時間帯が集計されなくなり、イベントレポートが読み取る生データが増え、新しいイベントフィールドも登録されません。"
+      site_insights: "新しいインサイトは検出されなくなり、要求済みの分析はタスクが再び有効になるまで待機します。"
       database_maintenance: "期限切れのログ、通知、AI 使用量が削除されなくなり、データベースが大きくなり続けます。"
       notification_tick: "通知ルールが確認されなくなり、レポートやアラートは送信されません。"
     triggers:
@@ -3962,6 +4083,10 @@ managementPages:
         name: "バックグラウンドアップグレード"
         description: "保留中のデータベースアップグレードを完了し、不要なスキーマを安全に削除します。"
         schedule: "30 分ごと"
+      site_insights:
+        name: "自動インサイト"
+        description: "各サイトに設定された時刻に1日1回データを分析し、普段と異なる変化を記録します。"
+        schedule: "30分ごと"
       event_hourly_rollup:
         name: "毎時イベント集計"
         description: "終了した時間帯のイベントを時間別集計とフィールドカタログに集約します。"
