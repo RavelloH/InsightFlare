@@ -1,4 +1,10 @@
-import { createD1DatabaseClient, type DatabaseClient } from "@/lib/db";
+import {
+  createDatabaseClient,
+  createDatabaseRuntime,
+  type DatabaseClient,
+  type DatabaseRuntime,
+  type DatabaseStatement,
+} from "@/lib/db";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 
 /** D1 refuses queries for a few seconds after it used too much CPU or memory
@@ -42,15 +48,36 @@ export async function retryD1Overload<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Repeats the refused reads of a runtime. Writes are sent once. Do not send a
+ * write that returns rows through all() or first(). */
+export function repeatRefusedReads(runtime: DatabaseRuntime): DatabaseRuntime {
+  return {
+    ...runtime,
+    all<Row extends object>(statement: DatabaseStatement) {
+      return retryD1Overload(() => runtime.all<Row>(statement));
+    },
+    first<Row>(statement: DatabaseStatement, columnName?: string) {
+      return retryD1Overload(() => runtime.first<Row>(statement, columnName));
+    },
+  };
+}
+
 /** A client for access checks and the start of a page. It repeats refused
  * reads. Writes are sent once, as with the ordinary client. */
 export function createAccessDatabaseClient(
   database: D1Database,
 ): DatabaseClient {
-  const client = createD1DatabaseClient(database);
-  return {
-    ...client,
-    all: (query) => retryD1Overload(() => client.all(query)),
-    first: (query) => retryD1Overload(() => client.first(query)),
-  };
+  return createDatabaseClient(
+    repeatRefusedReads(createDatabaseRuntime(database)),
+  );
+}
+
+/** Waits for the "last used" time of a credential. If D1 refuses it because of
+ * overload, the accepted request goes on and a later one writes the time. */
+export async function writeLastUsed(write: Promise<unknown>): Promise<void> {
+  try {
+    await write;
+  } catch (error) {
+    if (!isD1Overload(error)) throw error;
+  }
 }
