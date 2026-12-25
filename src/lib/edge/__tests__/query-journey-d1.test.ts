@@ -28,6 +28,10 @@ import {
   querySessionListPageFromD1,
   querySessionsFromD1,
   queryVisitorListPageFromD1,
+  type SessionListCursor,
+  type SessionListPage,
+  type VisitorListCursor,
+  type VisitorListPage,
 } from "@/lib/edge/analytics/providers/d1/internal/journey-list-queries";
 import {
   queryGeoPointAggregate,
@@ -197,8 +201,8 @@ function condition(
 }
 function prepareScopedFilters(
   operation: "sessions" | "visitors",
-  scope: "session" | "visitor",
-  root: FilterExpression,
+  scope: "event" | "session" | "visitor",
+  root: FilterExpression | null,
   targetWindow: QueryWindow,
 ): FilterDocument {
   const prepared = prepareScopedQuery(operation, {
@@ -1039,36 +1043,10 @@ describe("edge journey detail D1 queries", () => {
           filters,
           opts,
         );
-        const sql = sqlite.calls[before].sql;
-        expect(sql).toContain(
-          "e.site_pk IS NOT NULL AND TRIM(COALESCE(e.session_id, '')) != '' AND NOT EXISTS",
+        expect(sqlite.calls[before].sql).toContain(
+          "page_facts AS NOT MATERIALIZED",
         );
-        expect(sql).not.toContain("INNER JOIN scope_final_sessions entity_ids");
-        expect(sql).toContain("SELECT v.visit_id, v.session_id, v.visitor_id");
-        expect(sql).not.toContain("SELECT v.*, 1 AS is_visit_observation");
         expect(actual.rows).toEqual(sessionRows);
-        const oldEnv = {
-          ...sqlite.env,
-          DB: {
-            prepare(candidate: string) {
-              return sqlite.env.DB.prepare(
-                candidate.replace(
-                  "WHERE e.site_pk IS NOT NULL AND TRIM(COALESCE(e.session_id, '')) != '' AND NOT EXISTS",
-                  "INNER JOIN scope_final_sessions entity_ids ON entity_ids.site_pk = e.site_pk AND entity_ids.session_id = e.session_id WHERE NOT EXISTS",
-                ),
-              );
-            },
-          } as unknown as D1Database,
-        };
-        expect(
-          await querySessionListPageFromD1(
-            oldEnv,
-            siteId,
-            targetWindow,
-            filters,
-            opts,
-          ),
-        ).toEqual(actual);
         const targetBefore = sqlite.calls.length;
         const targeted = await querySessionListPageFromD1(
           sqlite.env,
@@ -1140,12 +1118,14 @@ describe("edge journey detail D1 queries", () => {
         limit: 10,
         sort: { key: "startedAt" as const, direction: "desc" as const },
       };
+      // A search that matches every row reads the full rows before it picks the
+      // page, so it is an independent oracle for the narrow read.
       const full = await querySessionListPageFromD1(
         sqlite.env,
         siteId,
         longWindow,
         prepared,
-        { ...opts, limit: 80 },
+        { ...opts, limit: 80, search: "example.test" },
       );
       expect(full.rows).toHaveLength(13);
       expect(full.rows[0]).toEqual(sessionRows[0]);
@@ -1176,21 +1156,16 @@ describe("edge journey detail D1 queries", () => {
       );
       expect(next.rows).toEqual(full.rows.slice(10));
       expect(next.nextCursor).toBeNull();
-      expect(sqlite.calls.at(-1)?.sql).not.toContain(
-        "page_facts AS NOT MATERIALIZED",
-      );
-      const short = await querySessionListPageFromD1(
-        sqlite.env,
-        siteId,
-        targetWindow,
-        prepared,
-        opts,
-      );
-      expect(short).toEqual(first);
-      expect(sqlite.calls.at(-1)?.sql).not.toContain(
-        "page_facts AS NOT MATERIALIZED",
-      );
-      // The 50-row dashboard page must count events even when a visit
+      expect(
+        await querySessionListPageFromD1(
+          sqlite.env,
+          siteId,
+          targetWindow,
+          prepared,
+          opts,
+        ),
+      ).toEqual(first);
+      // A page must count events even when a visit
       // supplies the session start, and keep legacy whitespace IDs exact.
       for (let i = 12; i < 62; i++) {
         const at = baseMs + Math.floor(i / 2) * 1000;
@@ -1272,7 +1247,7 @@ describe("edge journey detail D1 queries", () => {
         siteId,
         longWindow,
         prepared,
-        { ...opts, limit: 80 },
+        { ...opts, limit: 80, search: "example.test" },
       );
       expect(wide.rows).toHaveLength(64);
       expect(
@@ -1306,21 +1281,40 @@ describe("edge journey detail D1 queries", () => {
       );
       expect(sharedNext.rows).toEqual(wide.rows.slice(50));
       expect(sharedNext.nextCursor).toBeNull();
-      expect(sqlite.calls.at(-1)?.sql).not.toContain(
-        "MAX(is_visit) AS hasVisit",
-      );
-      // The same population in a short window keeps the old single-pass plan.
-      const shortWide = await querySessionListPageFromD1(
-        sqlite.env,
-        siteId,
-        targetWindow,
-        prepared,
-        { ...opts, limit: 50 },
-      );
-      expect(shortWide).toEqual(shared);
-      expect(sqlite.calls.at(-1)?.sql).not.toContain(
-        "MAX(is_visit) AS hasVisit",
-      );
+      for (const scope of ["event", "session", "visitor"] as const)
+        for (const key of ["startedAt", "durationMs", "views"] as const)
+          for (const direction of ["asc", "desc"] as const) {
+            const filters = prepareScopedFilters(
+              "sessions",
+              scope,
+              null,
+              longWindow,
+            );
+            const read = (options: {
+              limit: number;
+              search?: string;
+              cursor?: SessionListCursor | null;
+            }) =>
+              querySessionListPageFromD1(
+                sqlite.env,
+                siteId,
+                longWindow,
+                filters,
+                { sort: { key, direction }, ...options },
+              );
+            const rows = [];
+            let cursor: SessionListCursor | null = null;
+            do {
+              const page: SessionListPage = await read({ limit: 15, cursor });
+              rows.push(...page.rows);
+              cursor = page.nextCursor;
+            } while (cursor);
+            // The scope of the list leaves out its own whitespace IDs.
+            expect(rows).toHaveLength(scope === "session" ? 63 : 64);
+            expect(rows).toEqual(
+              (await read({ limit: 80, search: "example.test" })).rows,
+            );
+          }
     } finally {
       sqlite.close();
     }
@@ -1448,11 +1442,10 @@ describe("edge journey detail D1 queries", () => {
       );
       expect(compact).toEqual(expected);
       expect(sqlite.calls[before].sql).toContain(
-        "SELECT v.visit_id, v.session_id, v.visitor_id",
+        "page_facts AS NOT MATERIALIZED",
       );
       expect(compact.nextCursor).not.toBeNull();
       const cursor = compact.nextCursor;
-      const nextBefore = sqlite.calls.length;
       expect(
         await querySessionListPageFromD1(
           sqlite.env,
@@ -1469,9 +1462,6 @@ describe("edge journey detail D1 queries", () => {
           EMPTY_FILTER_DOCUMENT,
           { ...opts, cursor },
         ),
-      );
-      expect(sqlite.calls[nextBefore].sql).toContain(
-        "SELECT v.*, 1 AS is_visit_observation",
       );
       const visitors = await queryVisitorsFromD1(
         sqlite.env,
@@ -1561,7 +1551,7 @@ describe("edge journey detail D1 queries", () => {
     }
   });
 
-  it("shares visit presence and event counts for the default visitor page", async () => {
+  it("shares visit presence and event counts for visitor pages", async () => {
     const sqlite = createSqliteDetailEnv();
     const shortWindow = queryWindow();
     const window = {
@@ -1681,7 +1671,7 @@ describe("edge journey detail D1 queries", () => {
         siteId,
         window,
         prepared,
-        { ...options, limit: 80 },
+        { ...options, limit: 80, search: "example.test" },
       );
       expect(wide.rows).toHaveLength(64);
       expect(
@@ -1727,20 +1717,51 @@ describe("edge journey detail D1 queries", () => {
       );
       expect(next.rows).toEqual(wide.rows.slice(50));
       expect(next.nextCursor).toBeNull();
-      expect(sqlite.calls.at(-1)?.sql).not.toContain(
-        "MAX(is_visit) AS hasVisit",
-      );
-      const short = await queryVisitorListPageFromD1(
-        sqlite.env,
-        siteId,
-        shortWindow,
-        prepared,
-        options,
-      );
-      expect(short).toEqual(page);
-      expect(sqlite.calls.at(-1)?.sql).not.toContain(
-        "MAX(is_visit) AS hasVisit",
-      );
+      expect(
+        await queryVisitorListPageFromD1(
+          sqlite.env,
+          siteId,
+          shortWindow,
+          prepared,
+          options,
+        ),
+      ).toEqual(page);
+      for (const scope of ["event", "session", "visitor"] as const)
+        for (const key of [
+          "firstSeenAt",
+          "lastSeenAt",
+          "sessions",
+          "views",
+        ] as const)
+          for (const direction of ["asc", "desc"] as const) {
+            const filters = prepareScopedFilters(
+              "visitors",
+              scope,
+              null,
+              window,
+            );
+            const read = (options: {
+              limit: number;
+              search?: string;
+              cursor?: VisitorListCursor | null;
+            }) =>
+              queryVisitorListPageFromD1(sqlite.env, siteId, window, filters, {
+                sort: { key, direction },
+                ...options,
+              });
+            const rows = [];
+            let cursor: VisitorListCursor | null = null;
+            do {
+              const page: VisitorListPage = await read({ limit: 15, cursor });
+              rows.push(...page.rows);
+              cursor = page.nextCursor;
+            } while (cursor);
+            // The scope of the list leaves out its own whitespace IDs.
+            expect(rows).toHaveLength(scope === "visitor" ? 63 : 64);
+            expect(rows).toEqual(
+              (await read({ limit: 80, search: "example.test" })).rows,
+            );
+          }
     } finally {
       sqlite.close();
     }
