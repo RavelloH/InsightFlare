@@ -7,7 +7,6 @@ import type {
 import {
   buildTimeBuckets,
   queryD1All,
-  sessionEntryValueSql,
   timeBucketCase,
   usesSessionEntryAttribution,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
@@ -17,6 +16,7 @@ import {
   VISIT_SOURCE_COLUMNS,
 } from "@/lib/edge/analytics/providers/d1/internal/core-sources";
 import { unionRowsSql } from "@/lib/edge/analytics/providers/d1/internal/union-rows";
+import type { VisitTableCard } from "@/lib/edge/analytics/providers/d1/internal/visit-cards";
 import { runWithQueryIdentity } from "@/lib/edge/analytics-engine/query-registry";
 import type { Env } from "@/lib/edge/types";
 
@@ -33,6 +33,9 @@ export interface VisitGroupsSql {
   /** The columns of `ranked_groups` with the value of the latest visit of the
    * visitor, in the whole report and in the bucket of the row. */
   latestValue(expression: string): { overall: string; inBucket: string };
+  /** The column of `bucket_visitors` with this value. That table counts the
+   * `visitors` of each bucket by the values of their latest visit in it. */
+  valueInBucket(expression: string): string;
   /** `visit_groups` also has the added up time of the visits, `duration`. */
   needsDuration(): void;
 }
@@ -46,7 +49,7 @@ export interface VisitReport<Result> {
     readonly ctes: string;
     readonly rows: string;
     readonly columns: readonly string[];
-    readonly bindings: readonly (string | number)[];
+    readonly bindings: readonly (string | number | null)[];
   };
   readonly read: (
     rows: readonly ReportRow[],
@@ -59,9 +62,18 @@ export const VISITORS_SQL =
 export const SESSIONS_SQL =
   "count(DISTINCT CASE WHEN sessionId != '' THEN sessionId ELSE NULL END)";
 
+export const REFERRER_HOST_SQL = "TRIM(COALESCE(referrer_host, ''))";
+
 const VISIT_COLUMNS = VISIT_SOURCE_COLUMNS.split(",").map((name) =>
   name.trim(),
 );
+
+const columnsOf = (expressions: readonly string[]) =>
+  VISIT_COLUMNS.filter((name) =>
+    expressions.some((expression) =>
+      new RegExp(`\\b${name}\\b`).test(expression),
+    ),
+  );
 
 /**
  * All reports read one scan of the visits. It groups them by visitor, session
@@ -69,6 +81,10 @@ const VISIT_COLUMNS = VISIT_SOURCE_COLUMNS.split(",").map((name) =>
  * session. Every other step then reads the few groups that are left. Sums and
  * distinct counts stay exact, because everything that a report separates is
  * part of the key.
+ *
+ * The source of a visit is that of the first visit of its session, which may
+ * be older than the report. Each group looks that visit up once and takes all
+ * the values from it. A visit without a session has its own.
  */
 export function buildVisitReportsSql(
   source: {
@@ -83,6 +99,7 @@ export function buildVisitReportsSql(
 ) {
   const values = new Map<string, string>();
   const latest = new Set<string>();
+  const bucketValues = new Set<string>();
   let hasDuration = false;
   const value = (expression: string) => {
     const name = values.get(expression) ?? `value_${values.size}`;
@@ -98,74 +115,95 @@ export function buildVisitReportsSql(
         latest.add(name);
         return { overall: `overall_${name}`, inBucket: `bucket_${name}` };
       },
+      valueInBucket: (expression) => {
+        const name = value(expression);
+        bucketValues.add(name);
+        return name;
+      },
       needsDuration: () => {
         hasDuration = true;
       },
     }),
   );
   const expressions = [...values];
-  const plain = VISIT_COLUMNS.filter((name) =>
-    expressions.some(([expression]) =>
-      new RegExp(`\\b${name}\\b`).test(expression),
-    ),
+  const own = expressions.filter(
+    ([text]) => !usesSessionEntryAttribution(text),
   );
-  const bySession = expressions.some(([expression]) =>
-    usesSessionEntryAttribution(expression),
+  const ofEntry = expressions.filter(([text]) =>
+    usesSessionEntryAttribution(text),
   );
+  const plain = columnsOf(own.map(([text]) => text));
   const ranked = latest.size > 0;
+  const inBuckets = ranked || bucketValues.size > 0;
   const bucket =
     buckets &&
     timeBucketCase([...buckets], "started_at", {
       compactUniform: true,
     });
   const keys = [
-    ...new Set([
-      ...(ranked ? ["bucket"] : []),
-      ...(bySession ? ["site_pk"] : []),
-      "visitor_id",
-      "session_id",
-      ...plain,
-    ]),
+    ...(inBuckets ? [`${bucket!.sql} AS bucket`] : []),
+    "visitor_id",
+    "session_id",
+    ...plain,
+    ...(ofEntry.length
+      ? [
+          "site_pk",
+          ...columnsOf(ofEntry.map(([text]) => text)).map(
+            (name) => `CASE WHEN session_id = '' THEN ${name} END`,
+          ),
+        ]
+      : []),
   ];
   const carried = [
     "visitCount",
-    ...(ranked ? ["bucket", "latest"] : []),
+    ...(inBuckets ? ["bucket", "latest"] : []),
     ...(hasDuration ? ["duration"] : []),
   ];
   const sql = `
 WITH
 ${source.ctes},
 visit_groups AS MATERIALIZED (
-  SELECT visitor_id AS visitorId, session_id AS sessionId, ${carried.join(", ")},
-    ${expressions
-      .map(
-        ([expression, name]) =>
-          `${
-            usesSessionEntryAttribution(expression)
-              ? sessionEntryValueSql("grouped", expression, expression)
-              : expression
-          } AS ${name}`,
-      )
-      .join(",\n    ")}
+  SELECT ${[
+    "visitorId",
+    "sessionId",
+    ...carried,
+    ...own.map(([, name]) => name),
+    ...ofEntry.map(([expression, name]) => `${expression} AS ${name}`),
+  ].join(",\n    ")}
   FROM (
-    SELECT ${[
-      ...keys.map((name) =>
-        name === "bucket" ? `${bucket!.sql} AS bucket` : name,
-      ),
-      "count(*) AS visitCount",
-      ...(ranked
-        ? ["max(printf('%015d', started_at) || visit_id) AS latest"]
-        : []),
-      ...(hasDuration
-        ? [
-            "sum(CASE WHEN duration_ms >= 0 THEN duration_ms ELSE 0 END) AS duration",
-          ]
-        : []),
-    ].join(", ")}
-    FROM ${source.relation}
-    ${source.filterClause}
-    GROUP BY ${keys.map((_, index) => index + 1).join(", ")}
-  ) grouped
+    SELECT visitor_id AS visitorId, session_id AS sessionId, ${[
+      ...carried,
+      ...own.map(([expression, name]) => `${expression} AS ${name}`),
+      ...(ofEntry.length ? ["site_pk AS sitePk", "anyVisitId"] : []),
+    ].join(",\n      ")}
+    FROM (
+      SELECT ${[
+        ...keys,
+        "count(*) AS visitCount",
+        ...(inBuckets
+          ? ["max(printf('%015d', started_at) || visit_id) AS latest"]
+          : []),
+        ...(ofEntry.length ? ["min(visit_id) AS anyVisitId"] : []),
+        ...(hasDuration
+          ? [
+              "sum(CASE WHEN duration_ms >= 0 THEN duration_ms ELSE 0 END) AS duration",
+            ]
+          : []),
+      ].join(", ")}
+      FROM ${source.relation}
+      ${source.filterClause}
+      GROUP BY ${keys.map((_, index) => index + 1).join(", ")}
+    )
+  )${
+    ofEntry.length
+      ? ` grouped
+  CROSS JOIN visits entry ON entry.rowid = CASE WHEN sessionId = ''
+    THEN (SELECT own.rowid FROM visits own WHERE own.visit_id = anyVisitId)
+    ELSE (SELECT first.rowid FROM visits first
+      WHERE first.site_pk = sitePk AND first.session_id = sessionId
+      ORDER BY first.started_at, first.rowid LIMIT 1) END`
+      : ""
+  }
 )${
     ranked
       ? `,
@@ -181,6 +219,20 @@ ranked_groups AS MATERIALIZED (
   WHERE visitorId != ''
   WINDOW overall AS (PARTITION BY visitorId ORDER BY latest DESC),
     in_bucket AS (PARTITION BY visitorId, bucket ORDER BY latest DESC)
+)`
+      : ""
+  }${
+    bucketValues.size
+      ? `,
+bucket_visitors AS MATERIALIZED (
+  SELECT bucket, ${[...bucketValues].join(", ")}, count(*) AS visitors
+  FROM (
+    SELECT bucket, ${[...bucketValues].join(", ")}, max(latest)
+    FROM visit_groups
+    WHERE visitorId != '' AND bucket IS NOT NULL
+    GROUP BY bucket, visitorId
+  )
+  GROUP BY bucket, ${[...bucketValues].join(", ")}
 )`
       : ""
   },
@@ -245,8 +297,10 @@ const visitReportBatch = createConversionBatch<VisitReportInput, unknown[]>(
       () => runReports(inputs),
     ),
 );
-/** Lets the technology reports of one request share a statement. */
+/** Lets the visit reports of one request share a statement. */
 export const runWithVisitReportBatch = visitReportBatch.run;
+/** Whether a report read now could share the statement of others. */
+export const inVisitReportBatch = visitReportBatch.active;
 
 export async function readVisitReports<Result>(
   env: Env,
@@ -276,4 +330,41 @@ export async function readVisitReport<Result>(
     report,
   ]);
   return result!;
+}
+
+/** A table of values, as the page of it that the card shows. */
+export function visitTableReport(
+  table: VisitTableCard,
+): VisitReport<readonly ReportRow[]> {
+  const order = (key: string) => `${key} ${table.sortDirection}`;
+  return {
+    build: ({ slot, value }) => {
+      const name = value(`COALESCE(${table.selectExpr}, '')`);
+      return {
+        ctes: `
+table_rollup_${slot} AS (
+  SELECT ${name} AS value, sum(visitCount) AS views,
+    ${SESSIONS_SQL} AS sessions, ${VISITORS_SQL} AS visitors
+  FROM visit_groups
+  GROUP BY ${name}
+),
+table_page_${slot} AS (
+  SELECT *, ROW_NUMBER() OVER (
+    ORDER BY ${order(table.primary)}, ${order(table.secondary)}, value ASC
+  ) AS rowOrder
+  FROM (${table.page(`table_rollup_${slot}`)})
+)`,
+        rows: `table_page_${slot}`,
+        columns: [
+          "value",
+          "views",
+          "sessions",
+          "visitors",
+          ...(table.includeTotalViews ? ["total_views"] : []),
+        ],
+        bindings: table.pageBindings,
+      };
+    },
+    read: (rows) => rows,
+  };
 }
