@@ -174,4 +174,50 @@ describe("IngestDurableObject alarm recovery", () => {
     );
     expect(ctx.state.storage.setAlarm).toHaveBeenCalledTimes(1);
   });
+
+  it("persists a bounded recovery alarm when initialization fails inside alarm", async () => {
+    const initError = new Error("D1 unavailable during migration prep");
+    const sync = vi.fn(async () => {});
+    const ctx = createTestDo({ alarmAt: null });
+    (ctx.state.storage as unknown as { sync?: () => Promise<void> }).sync =
+      sync;
+    vi.spyOn(
+      ctx.object as unknown as { initializeEngine(): Promise<void> },
+      "initializeEngine",
+    ).mockRejectedValueOnce(initError);
+
+    await expect(ctx.object.alarm()).rejects.toBe(initError);
+
+    expect(ctx.state.storage.setAlarm).toHaveBeenCalledWith(
+      NOW + RETRY_DELAY_MS,
+    );
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(ctx.getAlarmAt()).toBe(NOW + RETRY_DELAY_MS);
+  });
+
+  it("bounds init recovery alarm backoff on repeated alarm retries and does not mask init error on storage failure", async () => {
+    const initError = new Error("D1 still unavailable");
+    const ctx = createTestDo({ alarmAt: NOW });
+    vi.spyOn(
+      ctx.object as unknown as { initializeEngine(): Promise<void> },
+      "initializeEngine",
+    ).mockRejectedValue(initError);
+
+    await expect(
+      ctx.object.alarm({ isRetry: true, retryCount: 10 }),
+    ).rejects.toBe(initError);
+    expect(ctx.getAlarmAt()).toBe(NOW + 15 * 60_000);
+
+    const failingCtx = createTestDo({
+      alarmAt: null,
+      setAlarm: async () => {
+        throw new Error("alarm storage unavailable");
+      },
+    });
+    vi.spyOn(
+      failingCtx.object as unknown as { initializeEngine(): Promise<void> },
+      "initializeEngine",
+    ).mockRejectedValueOnce(initError);
+    await expect(failingCtx.object.alarm()).rejects.toBe(initError);
+  });
 });
