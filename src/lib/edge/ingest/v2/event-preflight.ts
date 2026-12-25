@@ -9,6 +9,7 @@ import type { DatabaseRuntime } from "@/lib/db";
 
 import type { M3EventRecord } from "./writers/event-writer";
 import type { PlannedEvent } from "./d1-planner";
+import { revenueEventId } from "./revenue-conflicts";
 
 /**
  * Classifies planned M3 facts against D1 before their batch is committed.
@@ -30,7 +31,13 @@ export type EventConflict =
 
 export interface PreflightResult {
   duplicates: number[];
-  conflicts: { seq: number; eventId: string; error: EventConflict }[];
+  conflicts: {
+    seq: number;
+    eventId: string;
+    error: EventConflict;
+    /** The purchase or refund it was rejected for, if it was one. */
+    recordedEventId: string | null;
+  }[];
 }
 
 export interface ExistingEventFact {
@@ -127,7 +134,7 @@ export async function preflightEvents(
   }
 
   // Business facts: (site, orderId) for purchases, (site, refundId) for refunds.
-  const business = new Map<string, string>();
+  const business = new Map<string, { fingerprint: string; eventId: string }>();
   const lookups: [number, string][] = systemEventRegistry.definitions.flatMap(
     (definition) => {
       const path = businessKeyPath(definition.id);
@@ -146,8 +153,12 @@ export async function preflightEvents(
       ),
     ];
     for (const chunk of chunks(keys)) {
-      const rows = await db.all<{ k: string; properties_json: string }>({
-        sql: `SELECT json_extract(properties_json, '${path}') AS k, properties_json
+      const rows = await db.all<{
+        k: string;
+        event_id: string;
+        properties_json: string;
+      }>({
+        sql: `SELECT json_extract(properties_json, '${path}') AS k, event_id, properties_json
           FROM events WHERE site_pk = ? AND event_name_id = ?
             AND json_extract(properties_json, '${path}') IN (${chunk.map(() => "?").join(",")})`,
         bindings: [sitePk, systemId, ...chunk],
@@ -159,7 +170,10 @@ export async function preflightEvents(
           JSON.parse(row.properties_json),
         );
         if (fingerprint !== null)
-          business.set(`${systemId}\0${row.k}`, fingerprint);
+          business.set(`${systemId}\0${row.k}`, {
+            fingerprint,
+            eventId: row.event_id,
+          });
       }
     }
   }
@@ -173,6 +187,7 @@ export async function preflightEvents(
           seq,
           eventId: record.eventId,
           error: "conflicting_event_id",
+          recordedEventId: revenueEventId(row.event_name_id, row.event_id),
         });
       continue;
     }
@@ -188,15 +203,16 @@ export async function preflightEvents(
     const known = business.get(slot);
     if (known === undefined) {
       // First occurrence in this plan becomes the business fact.
-      business.set(slot, fingerprint);
+      business.set(slot, { fingerprint, eventId: record.eventId });
       continue;
     }
-    if (known === fingerprint) result.duplicates.push(seq);
+    if (known.fingerprint === fingerprint) result.duplicates.push(seq);
     else
       result.conflicts.push({
         seq,
         eventId: record.eventId,
         error: "conflicting_business_event",
+        recordedEventId: known.eventId,
       });
   }
   return result;

@@ -1098,7 +1098,7 @@ export const AnalyticsRevenueSummaryDataSchema = z
                 "conflicting_report",
               ]),
               eventId: z.string().nullable(),
-              rejectedEventId: z.string().nullable(),
+              conflictId: z.number().int().positive().nullable(),
               recorded: z
                 .object({
                   currency: z.string(),

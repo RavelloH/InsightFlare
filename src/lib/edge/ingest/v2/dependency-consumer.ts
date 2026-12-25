@@ -18,7 +18,7 @@ import {
 } from "./deps";
 import { type ExistingEventFact, sameTransportFact } from "./event-preflight";
 import type { LegacyEventRecord } from "./lines";
-import { noteRevenueConflicts } from "./revenue-conflicts";
+import { noteRevenueConflicts, revenueEventId } from "./revenue-conflicts";
 import type { ReducerState } from "./state";
 import type { VisitorCandidate } from "./visitor-index";
 import { readLegacyEventRecord, readWalRange, type WalStorage } from "./wal";
@@ -344,7 +344,14 @@ export async function consumeDependencies(input: {
         // persisted ID is only proof of a retry when its immutable content
         // matches. Quarantine a proven conflict without emitting effects.
         if (converted.ok)
-          await noteRevenueConflicts(db, sitePk, [converted.record]);
+          await noteRevenueConflicts(db, sitePk, [
+            {
+              record: converted.record,
+              recordedEventId: persisted
+                ? revenueEventId(persisted.event_name_id, id)
+                : null,
+            },
+          ]);
         quarantineInvalidEvent(
           storage,
           state,

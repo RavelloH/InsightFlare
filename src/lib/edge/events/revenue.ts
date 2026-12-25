@@ -50,43 +50,30 @@ async function queryConflictingReports(
   db: DatabaseRuntime,
   window: RevenueWindow,
 ): Promise<{ total: number; items: RevenueIssue[] }> {
-  const purchase = SYSTEM_EVENT_IDS["@purchase"];
-  const refund = SYSTEM_EVENT_IDS["@refund"];
-  const recorded = (column: string) =>
-    `COALESCE(s.${column}, p.${column}, f.${column})`;
   const rows = await db.all<{
     total: number;
+    conflictId: number;
     eventId: string | null;
     orderId: string;
     currency: string;
     amount: string;
     occurredAt: number;
-    rejectedEventId: string;
     recordedCurrency: string | null;
     recordedAmount: string | null;
   }>({
-    // The event with the same ID wins over the one with the same business key.
-    sql: `SELECT count(*) OVER () AS total,
-        CASE WHEN ${recorded("occurred_at")} >= ? AND ${recorded("occurred_at")} < ?
-          THEN ${recorded("event_id")} END AS eventId,
+    sql: `SELECT count(*) OVER () AS total, c.id AS conflictId,
+        CASE WHEN r.occurred_at >= ? AND r.occurred_at < ?
+          THEN r.event_id END AS eventId,
         c.order_id AS orderId, c.currency,
         CAST(c.amount_minor AS TEXT) AS amount, c.occurred_at AS occurredAt,
-        c.event_id AS rejectedEventId,
-        json_extract(${recorded("properties_json")}, '$.currency') AS recordedCurrency,
-        CAST(json_extract(${recorded("properties_json")}, '$.amountMinor') AS TEXT) AS recordedAmount
-      FROM revenue_conflicts c
-      LEFT JOIN events s ON s.site_pk = c.site_pk AND s.event_id = c.event_id
-        AND s.event_name_id IN (${purchase}, ${refund})
-      LEFT JOIN events p ON c.event_name_id = ${purchase} AND p.site_pk = c.site_pk
-        AND p.event_name_id = ${purchase}
-        AND json_extract(p.properties_json, '$.orderId') = c.order_id
-      LEFT JOIN events f ON c.event_name_id = ${refund} AND f.site_pk = c.site_pk
-        AND f.event_name_id = ${refund}
-        AND json_extract(f.properties_json, '$.refundId') = c.refund_id
+        json_extract(r.properties_json, '$.currency') AS recordedCurrency,
+        CAST(json_extract(r.properties_json, '$.amountMinor') AS TEXT) AS recordedAmount
+      FROM revenue_conflicts c LEFT JOIN events r ON r.site_pk = c.site_pk
+        AND r.event_id = c.recorded_event_id
       WHERE c.site_pk = ? AND c.occurred_at >= ? AND c.occurred_at < ?
         AND c.dismissed_at IS NULL
         ${window.currency ? "AND c.currency = ?" : ""}
-      ORDER BY c.occurred_at DESC, c.event_id LIMIT ${REFUND_ISSUE_LIMIT}`,
+      ORDER BY c.occurred_at DESC, c.id LIMIT ${REFUND_ISSUE_LIMIT}`,
     bindings: [
       window.fromMs,
       window.toMs,
@@ -236,7 +223,7 @@ export async function queryRevenueDiagnostics(
         exponent: currencyExponent(row.currency),
         amountMinor: amount,
         recorded: null,
-        rejectedEventId: null,
+        conflictId: null,
       }))
       .concat(conflicts.items)
       .sort((a, b) => b.occurredAt - a.occurredAt)
@@ -244,23 +231,18 @@ export async function queryRevenueDiagnostics(
   };
 }
 
-/** Ignores a rejected report together with those of the same content. */
+/** Ignores a rejected report; retries of its content stay ignored. */
 export async function dismissRevenueConflict(
   db: DatabaseRuntime,
   siteId: string,
-  rejectedEventId: string,
+  conflictId: number,
   now: number,
 ): Promise<void> {
   await db.run({
-    sql: `UPDATE revenue_conflicts AS c SET dismissed_at = ?1
-      WHERE c.site_pk = (SELECT site_pk FROM site_identities WHERE site_id = ?2)
-        AND c.dismissed_at IS NULL AND EXISTS (
-          SELECT 1 FROM revenue_conflicts t
-          WHERE t.site_pk = c.site_pk AND t.event_id = ?3
-            AND t.event_name_id = c.event_name_id AND t.order_id = c.order_id
-            AND t.refund_id IS c.refund_id AND t.currency = c.currency
-            AND t.amount_minor = c.amount_minor)`,
-    bindings: [now, siteId, rejectedEventId],
+    sql: `UPDATE revenue_conflicts SET dismissed_at = ?
+      WHERE id = ? AND dismissed_at IS NULL
+        AND site_pk = (SELECT site_pk FROM site_identities WHERE site_id = ?)`,
+    bindings: [now, conflictId, siteId],
     tag: "events.revenue.dismiss_conflict",
   });
 }

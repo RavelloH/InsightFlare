@@ -164,8 +164,18 @@ describe("M3 D1 pre-flight classification", () => {
       );
       expect(result.duplicates).toEqual([1, 2]);
       expect(result.conflicts).toEqual([
-        { seq: 3, eventId: "changed", error: "conflicting_event_id" },
-        { seq: 5, eventId: "live", error: "conflicting_event_id" },
+        {
+          seq: 3,
+          eventId: "changed",
+          error: "conflicting_event_id",
+          recordedEventId: null,
+        },
+        {
+          seq: 5,
+          eventId: "live",
+          error: "conflicting_event_id",
+          recordedEventId: null,
+        },
       ]);
       expect(await preflightEvents(db, 1, [])).toEqual({
         duplicates: [],
@@ -202,9 +212,24 @@ describe("M3 D1 pre-flight classification", () => {
       );
       expect(result.duplicates).toEqual([1, 4, 6]);
       expect(result.conflicts).toEqual([
-        { seq: 2, eventId: "p3", error: "conflicting_business_event" },
-        { seq: 5, eventId: "p6", error: "conflicting_business_event" },
-        { seq: 7, eventId: "r3", error: "conflicting_business_event" },
+        {
+          seq: 2,
+          eventId: "p3",
+          error: "conflicting_business_event",
+          recordedEventId: "p1",
+        },
+        {
+          seq: 5,
+          eventId: "p6",
+          error: "conflicting_business_event",
+          recordedEventId: "p4",
+        },
+        {
+          seq: 7,
+          eventId: "r3",
+          error: "conflicting_business_event",
+          recordedEventId: "r1",
+        },
       ]);
       // An existing eventId is decided by transport identity alone.
       expect(
@@ -376,10 +401,12 @@ describe("M3 flush pre-flight loop", () => {
           expect(
             d1.db
               .prepare(
-                "SELECT event_id, order_id, amount_minor FROM revenue_conflicts",
+                "SELECT recorded_event_id, order_id, amount_minor FROM revenue_conflicts",
               )
               .all(),
-          ).toEqual([{ event_id: "other", order_id: "o1", amount_minor: 7 }]);
+          ).toEqual([
+            { recorded_event_id: "seen", order_id: "o1", amount_minor: 7 },
+          ]);
         // The conflicting fact survives a restart as quarantined.
         const recovered = new LogDoStorageEngine(storage.restart(), () => {});
         expect(recovered.state.quarantined.has(conflict.s)).toBe(true);

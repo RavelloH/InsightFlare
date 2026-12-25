@@ -61,9 +61,9 @@ export function RevenueIssues({
 }) {
   const labels = messages.revenue;
   const queryClient = useQueryClient();
-  const [target, setTarget] = useState<string | null>(null);
+  const [target, setTarget] = useState<number | null>(null);
   const dismiss = useMutation({
-    mutationFn: (eventId: string) => dismissRevenueConflict(siteId, eventId),
+    mutationFn: (id: number) => dismissRevenueConflict(siteId, id),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
         queryKey: ["dashboard", "revenue-report", siteId],
@@ -80,7 +80,7 @@ export function RevenueIssues({
     conflicting_report: labels.issueConflictingReport,
   };
   const dismissible =
-    canManage && issues.some((row) => row.rejectedEventId !== null);
+    canManage && issues.some((row) => row.conflictId !== null);
   const money = (value: NonNullable<RevenueIssue["recorded"]>) =>
     `${formatMinorAmount(value.amountMinor, value.exponent, locale)} ${value.currency}`;
   return (
@@ -161,7 +161,7 @@ export function RevenueIssues({
                   adjustCheckboxPadding={false}
                   className="text-center"
                 >
-                  {row.rejectedEventId !== null ? (
+                  {row.conflictId !== null ? (
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <Clickable
@@ -169,7 +169,7 @@ export function RevenueIssues({
                           aria-label={`${labels.dismissIssue}: ${row.orderId}`}
                           onClick={(event) => {
                             event.stopPropagation();
-                            setTarget(row.rejectedEventId);
+                            setTarget(row.conflictId);
                           }}
                         >
                           <RiEyeOffLine className="size-4" />
@@ -216,7 +216,10 @@ export function RevenueIssues({
         </p>
       ) : null}
       <AlertDialog
-        open={target !== null}
+        // Closes by itself once the row is gone, as after changing sites.
+        open={issues.some(
+          (row) => row.conflictId === target && target !== null,
+        )}
         onOpenChange={(open) => {
           if (!open && !dismiss.isPending) setTarget(null);
         }}

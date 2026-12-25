@@ -29,19 +29,19 @@ describe("ignoring a rejected revenue report", () => {
   });
 
   it("ignores it for a site manager", async () => {
-    expect((await ignore("siteId=s1&eventId=a%2Fb")).status).toBe(200);
+    expect((await ignore("siteId=s1&id=7")).status).toBe(200);
     expect(mocks.dismiss).toHaveBeenCalledWith(
       expect.anything(),
       "s1",
-      "a/b",
+      7,
       expect.any(Number),
     );
   });
 
-  it("refuses others and a request without an event", async () => {
+  it("refuses others and a request without an id", async () => {
     expect((await ignore("siteId=s1")).status).toBe(400);
     mocks.resolve.mockResolvedValue({ id: "s1", canManage: false });
-    expect((await ignore("siteId=s1&eventId=x")).status).toBe(403);
+    expect((await ignore("siteId=s1&id=7")).status).toBe(403);
     expect(mocks.dismiss).not.toHaveBeenCalled();
   });
 });

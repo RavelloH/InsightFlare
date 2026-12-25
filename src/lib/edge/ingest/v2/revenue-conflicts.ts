@@ -18,37 +18,43 @@ const SYSTEM_IDS: readonly number[] = [
 export async function noteRevenueConflicts(
   db: DatabaseRuntime,
   sitePk: number,
-  rejected: readonly M3EventRecord[],
+  rejected: readonly {
+    readonly record: M3EventRecord;
+    /** The purchase or refund it was rejected for, if it was one. */
+    readonly recordedEventId: string | null;
+  }[],
 ): Promise<void> {
-  const statements = rejected.flatMap((record) => {
+  const statements = rejected.flatMap(({ record, recordedEventId }) => {
     if (record.systemId === null || !SYSTEM_IDS.includes(record.systemId))
       return [];
     const { orderId, refundId, currency, amountMinor } = JSON.parse(
       record.eventDataJson,
     ) as {
       orderId: string;
-      refundId?: string;
+      refundId?: unknown;
       currency: string;
       amountMinor: number;
     };
     return [
       {
-        sql: `INSERT OR REPLACE INTO revenue_conflicts
-            (site_pk, event_id, event_name_id, order_id, refund_id, currency, amount_minor, occurred_at, dismissed_at)
-          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, (
-            SELECT max(dismissed_at) FROM revenue_conflicts
-            WHERE site_pk = ?1 AND order_id = ?4 AND event_name_id = ?3
-              AND refund_id IS ?5 AND currency = ?6 AND amount_minor = ?7
-          ))`,
+        sql: `INSERT INTO revenue_conflicts
+            (site_pk, event_name_id, order_id, refund_id, currency, amount_minor, occurred_at, recorded_event_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (site_pk, order_id, event_name_id, refund_id, currency, amount_minor)
+          DO UPDATE SET occurred_at = max(occurred_at, excluded.occurred_at),
+            recorded_event_id = coalesce(recorded_event_id, excluded.recorded_event_id)`,
         bindings: [
           sitePk,
-          record.eventId,
           record.systemId,
           orderId,
-          refundId ?? null,
+          // A purchase may carry any property of this name.
+          record.systemId === SYSTEM_EVENT_IDS["@refund"]
+            ? String(refundId)
+            : "",
           currency,
           amountMinor,
           record.occurredAt,
+          recordedEventId,
         ],
         tag: "ingest.m3.revenue_conflict",
       },
@@ -62,4 +68,12 @@ export async function noteRevenueConflicts(
       conflicts: statements.length,
     });
   }
+}
+
+/** The ID of an existing fact that a rejected report can be compared with. */
+export function revenueEventId(
+  systemId: number,
+  eventId: string,
+): string | null {
+  return SYSTEM_IDS.includes(systemId) ? eventId : null;
 }

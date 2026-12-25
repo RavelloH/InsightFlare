@@ -37499,10 +37499,16 @@
                                           "null"
                                         ]
                                       },
-                                      "rejectedEventId": {
-                                        "type": [
-                                          "string",
-                                          "null"
+                                      "conflictId": {
+                                        "anyOf": [
+                                          {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
                                         ]
                                       },
                                       "recorded": {
@@ -37569,7 +37575,7 @@
                                     "required": [
                                       "issue",
                                       "eventId",
-                                      "rejectedEventId",
+                                      "conflictId",
                                       "recorded",
                                       "orderId",
                                       "currency",

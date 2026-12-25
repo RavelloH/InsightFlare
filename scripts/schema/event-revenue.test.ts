@@ -116,12 +116,12 @@ describe("revenue diagnostics", () => {
     insert(1, -1, H, purchase("o1", 1000));
     const add = db.prepare(
       `INSERT INTO revenue_conflicts
-        (site_pk, event_id, event_name_id, order_id, currency, amount_minor, occurred_at)
-        VALUES (1, ?, -1, ?, ?, ?, ?)`,
+        (site_pk, recorded_event_id, event_name_id, order_id, refund_id, currency, amount_minor, occurred_at)
+        VALUES (1, ?, -1, ?, '', ?, ?, ?)`,
     );
-    add.run("again", "o1", "USD", 1500, 2 * H);
-    add.run("lost", "o2", "EUR", 7, H);
-    add.run("late", "o1", "USD", 1, 100 * H);
+    add.run("e1", "o1", "USD", 1500, 2 * H);
+    add.run(null, "o2", "EUR", 7, H);
+    add.run("e1", "o1", "USD", 1, 100 * H);
     const window = { sitePk: 1, fromMs: H, toMs: 4 * H };
 
     const found = await queryRevenueDiagnostics(runtime, window);
@@ -140,36 +140,45 @@ describe("revenue diagnostics", () => {
     ).toBe(1);
   });
 
-  it("keeps ignored content ignored when it is reported again", async () => {
-    const { db, runtime } = database();
+  it("keeps one row per rejected content, ignored once dismissed", async () => {
+    const { runtime } = database();
     const window = { sitePk: 1, fromMs: H, toMs: 4 * H };
     const add = (eventId: string, amount: number) =>
       noteRevenueConflicts(runtime, 1, [
         {
-          eventId,
-          systemId: -1,
-          occurredAt: 2 * H,
-          eventDataJson: JSON.stringify(purchase("o1", amount)),
-        } as M3EventRecord,
+          record: {
+            eventId,
+            systemId: -1,
+            occurredAt: 2 * H,
+            eventDataJson: JSON.stringify(purchase("o1", amount)),
+          } as M3EventRecord,
+          recordedEventId: null,
+        },
       ]);
-    await add("first", 700);
-    await dismissRevenueConflict(runtime, "one", "first", 3 * H);
-    await add("first", 700);
-    await add("retry", 700);
-    await add("other", 800);
+    const listed = async () =>
+      (await queryRevenueDiagnostics(runtime, window)).issues;
 
-    const found = await queryRevenueDiagnostics(runtime, window);
-    expect(found.issues.map((item) => item.rejectedEventId)).toEqual(["other"]);
+    await add("a", 700);
+    await add("b", 700);
+    const [first, ...rest] = await listed();
+    expect(rest).toEqual([]);
+    await dismissRevenueConflict(runtime, "two", first!.conflictId!, 3 * H);
+    expect(await listed()).toHaveLength(1);
+    await dismissRevenueConflict(runtime, "one", first!.conflictId!, 3 * H);
+    // The same event ID with other content neither replaces nor revives it.
+    await add("a", 800);
+    await add("c", 700);
+    expect((await listed()).map((item) => item.amountMinor)).toEqual(["800"]);
   });
 
-  it("compares a rejected refund with the refund of the same ID", async () => {
+  it("compares a rejected refund with the refund it was rejected for", async () => {
     const { db, insert, runtime } = database();
     const window = { sitePk: 1, fromMs: H, toMs: 4 * H };
     insert(1, -2, H, refund("r1", "o1", 300));
     db.prepare(
       `INSERT INTO revenue_conflicts
-        (site_pk, event_id, event_name_id, order_id, refund_id, currency, amount_minor, occurred_at)
-        VALUES (1, 'again', -2, 'o1', 'r1', 'USD', 500, ?)`,
+        (site_pk, recorded_event_id, event_name_id, order_id, refund_id, currency, amount_minor, occurred_at)
+        VALUES (1, 'e1', -2, 'o1', 'r1', 'USD', 500, ?)`,
     ).run(2 * H);
 
     const found = await queryRevenueDiagnostics(runtime, window);

@@ -24,13 +24,14 @@ privateRevenueConflictRoutes.delete("/", async (c) => {
   if (site instanceof Response) return site;
   if (site.canManage !== true)
     return forb("Only site managers can ignore it", undefined, c.req.raw);
-  const eventId = url.searchParams.get("eventId");
-  if (!eventId) return bad("eventId is required", undefined, c.req.raw);
+  const id = Number(url.searchParams.get("id"));
+  if (!Number.isSafeInteger(id) || id <= 0)
+    return bad("id is required", undefined, c.req.raw);
   if (!isDemoBuild)
     await dismissRevenueConflict(
       createDatabaseRuntime(c.env.DB),
       site.id,
-      eventId,
+      id,
       Date.now(),
     );
   return jsonResponseFor(c.req.raw, { dismissed: true });

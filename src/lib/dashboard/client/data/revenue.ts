@@ -41,6 +41,28 @@ async function read<T>(
   return response.data;
 }
 
+const isDemo = import.meta.env.VITE_DEMO_MODE === "1";
+/** The demo keeps nothing on its server, so the page remembers what it ignored. */
+const demoDismissed = new Set<string>();
+
+function withoutDismissed(siteId: string, report: RevenueReport) {
+  const diagnostics = report.diagnostics;
+  if (!diagnostics) return report;
+  const issues = diagnostics.issues.filter(
+    (item) => !demoDismissed.has(`${siteId}:${item.conflictId}`),
+  );
+  return {
+    ...report,
+    diagnostics: {
+      ...diagnostics,
+      issues,
+      conflictingReports:
+        diagnostics.conflictingReports -
+        (diagnostics.issues.length - issues.length),
+    },
+  };
+}
+
 /** The orders of one currency, or all orders converted to it. */
 export interface RevenueCurrencySource {
   readonly currency: string;
@@ -61,7 +83,7 @@ export function fetchRevenueReport(
   source: RevenueCurrencySource | null,
   signal?: AbortSignal,
 ): Promise<RevenueReport> {
-  return read(
+  const report = read<RevenueReport>(
     "revenue-report",
     siteId,
     window,
@@ -69,6 +91,9 @@ export function fetchRevenueReport(
     { interval: window.interval, ...(source && currencyParams(source)) },
     signal,
   );
+  return isDemo
+    ? report.then((value) => withoutDismissed(siteId, value))
+    : report;
 }
 
 export function fetchRevenueBreakdown(
@@ -148,10 +173,11 @@ export function fetchRevenueOrders(
 
 export async function dismissRevenueConflict(
   siteId: string,
-  eventId: string,
+  id: number,
 ): Promise<void> {
   await fetchPrivateJsonMutate("/api/private/revenue-conflicts", "DELETE", {
     siteId,
-    eventId,
+    id,
   });
+  if (isDemo) demoDismissed.add(`${siteId}:${id}`);
 }

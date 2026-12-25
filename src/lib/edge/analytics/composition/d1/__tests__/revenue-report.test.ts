@@ -260,7 +260,7 @@ describe("revenue report", () => {
           amountMinor: "50",
           occurredAt: expect.any(Number),
           recorded: null,
-          rejectedEventId: null,
+          conflictId: null,
         },
       ],
     });
