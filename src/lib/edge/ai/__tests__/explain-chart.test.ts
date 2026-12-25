@@ -194,6 +194,28 @@ describe("chart facts", () => {
     expect(facts.rows[1].Views.share).toBe("26%");
   });
 
+  it("reports movements of real names only, but totals of everything", () => {
+    const [highlight] = JSON.parse(
+      buildChartFacts(
+        table({
+          rows: [
+            {
+              label: "No referrer",
+              kind: "direct",
+              values: [{ value: 900, previous: 100 }],
+            },
+            { label: "Bing", values: [{ value: 30, previous: 20 }] },
+          ],
+        }),
+      ),
+    ).highlights;
+    expect(highlight.largestIncrease).toMatchObject({ name: "Bing" });
+    expect(highlight.allRowsTogether).toMatchObject({
+      value: 930,
+      previous: 120,
+    });
+  });
+
   it("names no best row when no row has a real name", () => {
     const [highlight] = JSON.parse(
       buildChartFacts(
@@ -421,6 +443,7 @@ describe("answer checks", () => {
     const busy = '{"time":"2026-12-17","value":2000}';
     for (const finding of [
       "On December 17, 2,000 views came from Google.",
+      "On December 17, 2000 views came from Google.",
       "On 17 December 2,000 views came from Google.",
       "December 17,2026 had 2,000 views.",
       `On 17 December, 2${String.fromCharCode(0x202f)}000 views came in.`,

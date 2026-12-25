@@ -91,6 +91,11 @@ describe("table charts", () => {
     expect(kindOf(`${messages.common.unknown} (中国)`)).toBe("unknown");
     expect(kindOf(messages.browsers.otherLabel)).toBe("other");
     expect(kindOf("cn.bing.com")).toBeUndefined();
+    // A campaign may be called "Unknown".
+    expect(
+      placeholderRowKind(messages.common.unknown, messages, "named"),
+    ).toBeUndefined();
+    expect(placeholderRowKind("其余 3 项", messages, "other")).toBe("other");
     const input = valid(
       tableChartInput(context, {
         ...table,
@@ -102,6 +107,9 @@ describe("table charts", () => {
     );
     expect(input.rows.map((row) => row.kind)).toEqual([undefined, "unknown"]);
     expect(demoChartFindings(input, messages)).toHaveLength(1);
+    expect(
+      demoChartFindings({ ...input, rows: input.rows.slice(1) }, messages),
+    ).toEqual([]);
   });
 
   it("pairs the columns of a comparison table", () => {
