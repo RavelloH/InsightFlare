@@ -9,7 +9,6 @@ import {
 } from "@insightflare/sdk-config/plugin-settings";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
-import { hasConflictingBridgeMappings } from "@insightflare/sdk-config/settings";
 
 import {
   BLOCKING_FIELD_IDS,
@@ -317,12 +316,11 @@ export function pluginsChange({
   );
   return {
     dirty: changed.length > 0,
-    valid:
-      changed.every(
-        (feature) =>
-          !draft.plugins[feature].enabled ||
-          !pluginIssue(feature, draft.plugins[feature]),
-      ) && !hasConflictingBridgeMappings(activePlugins(draft.plugins)),
+    valid: changed.every(
+      (feature) =>
+        !draft.plugins[feature].enabled ||
+        !pluginIssue(feature, draft.plugins[feature]),
+    ),
     config: changed.length ? { plugins } : {},
   };
 }

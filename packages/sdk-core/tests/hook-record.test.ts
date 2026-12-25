@@ -21,11 +21,10 @@ const event = (over: Partial<CollectEventV1> = {}): CollectEventV1 => ({
 const apply = <T extends CollectRecordV1>(
   record: T,
   edit: (copy: any) => void,
-  locked = false,
 ) => {
   const copy = structuredClone(record);
   edit(copy);
-  return applyHookEdits(record, copy, locked);
+  return applyHookEdits(record, copy);
 };
 
 describe("beforeSend edits", () => {
@@ -79,20 +78,19 @@ describe("beforeSend edits", () => {
     expect(apply(official, () => {})).toEqual(official);
     expect(apply(official, (r) => (r.name = "mine"))).toBeUndefined();
     expect(apply(official, (r) => (r.properties.x = 1))).toBeUndefined();
-    expect(
-      apply(event(), (r) => (r.properties.items = [2, 1]), true),
-    ).toBeUndefined();
-    expect(
-      apply(event(), (r) => (r.context.title = "B"), true),
-    ).toBeUndefined();
+    const forwarded = event({ bridge: "dataLayer" });
+    expect(apply(forwarded, (r) => (r.context.title = "B"))).toBeDefined();
+    expect(apply(forwarded, (r) => (r.name = "mine"))).toBeUndefined();
+    expect(apply(forwarded, (r) => (r.properties.items = []))).toBeUndefined();
+    expect(apply(forwarded, (r) => delete r.bridge)).toBeUndefined();
   });
 
   it("ignores key order and undefined, but not other changes", () => {
     const record = event();
     const { context, ...rest } = record;
-    expect(applyHookEdits(record, { context, ...rest }, true)).toBeDefined();
+    expect(applyHookEdits(record, { context, ...rest })).toBeDefined();
     expect(
-      applyHookEdits(record, { ...record, bridge: undefined }, true),
+      applyHookEdits(record, { ...record, bridge: undefined }),
     ).toBeDefined();
     expect(apply(record, (r) => (r.occurredAt = 2))).toBeUndefined();
     expect(apply(record, (r) => (r.context.hash = "#x"))).toBeUndefined();

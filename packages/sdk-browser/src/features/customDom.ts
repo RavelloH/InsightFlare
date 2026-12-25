@@ -1,76 +1,24 @@
-import "./observation";
-import { capture, live, off, S, settle } from "../kernel";
-import { projectFields } from "./mapFields";
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
+import { mapFields } from "@insightflare/sdk-core/external";
+import { listen } from "./listen";
+import { record } from "./record";
+
 declare const cfg: RuntimeConfig;
-const plugin = cfg.customDom;
-if (plugin) {
-  const permitted = () => live(S.epoch_) && !off("customDom");
-  let starts: number[] = [],
-    seen = new WeakSet<Event>();
-  const listeners = plugin.rules.map((rule) => {
-    const handler = (event: Event) => {
-      settle();
-      if (
-        !permitted() ||
-        !(event instanceof window.CustomEvent) ||
-        seen.has(event)
-      )
-        return;
-      const now = performance.now();
-      starts = starts.filter((x) => now - x < 60000);
-      if (starts.length >= plugin.maxPerMinute) return;
-      const epoch = S.epoch_;
-      try {
-        // Invoke the native accessor, not a getter on a site-owned event object.
-        const input = Object.getOwnPropertyDescriptor(
-          window.CustomEvent.prototype,
-          "detail",
-        )?.get?.call(event);
-        if (
-          input !== null &&
-          (typeof input !== "object" ||
-            ![null, window.Object.prototype].includes(
-              Object.getPrototypeOf(input),
-            ))
-        )
-          return;
-        const primitives = projectFields(input ?? {}, rule.fields);
-        if (!primitives || !live(epoch) || !permitted()) return;
-        seen.add(event);
-        starts.push(now);
-        capture(
-          {
-            kind: "event",
-            bridge: "customDom",
-            name: rule.target,
-            identity: { kind: "standalone" },
-            properties: { ...primitives, ...rule.fixed },
-          },
-          null,
-          Date.now(),
-          {
-            context: {
-              hostname: location.hostname,
-              pathname: "/__insightflare_custom_dom__",
-            },
-            permitted: () => live(epoch) && permitted(),
-          },
-        );
-      } catch {
-        /* Unreadable event data is not an observation. */
-      }
-    };
-    return [rule.source, handler] as const;
-  });
-  S.modes_.push((mode) => {
-    for (const [name, handler] of listeners) {
-      if (mode === "active") window.addEventListener(name, handler, true);
-      else window.removeEventListener(name, handler, true);
-    }
-    if (mode !== "active") {
-      starts = [];
-      seen = new WeakSet();
+const FEATURE = "customDom";
+
+for (const rule of cfg.customDom!.rules)
+  listen(rule.source, FEATURE, (event) => {
+    if (!(event instanceof window.CustomEvent)) return;
+    try {
+      const { detail } = event;
+      record(FEATURE, rule.target, {
+        ...mapFields(
+          detail && typeof detail == "object" ? detail : {},
+          rule.fields,
+        ),
+        ...rule.fixed,
+      });
+    } catch {
+      // The page's data cannot be read.
     }
   });
-}

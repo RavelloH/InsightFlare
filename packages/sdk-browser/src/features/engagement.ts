@@ -1,158 +1,96 @@
-import "./observation";
+import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
+import { allowed, off, S, type Visit } from "../kernel";
 import { hideHooks } from "./hide";
 import { listen } from "./listen";
-import { capture, live, off, S, settle, type Visit } from "../kernel";
-import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-declare const cfg: RuntimeConfig;
+import { record } from "./record";
 
-const feature = "engagement",
-  maxMs = 86400000;
-const options = cfg.engagement!;
-type Segment = {
-  epoch: number;
-  start: number;
-  last: number;
-  until: number;
-  active: number;
-};
-let visit: Visit | null | undefined;
+declare const cfg: RuntimeConfig;
+const FEATURE = "engagement";
+const DAY_MS = 86400000;
+const { idleTimeoutMs, minSegmentMs } = cfg.engagement!;
+
+/** One stretch of a page being in view. */
+interface Segment {
+  visit_?: Visit | null;
+  epoch_: number;
+  start_: number;
+  /** Time has been added up to here. */
+  counted_: number;
+  /** Active until then, unless something else happens. */
+  until_: number;
+  active_: number;
+}
 let segment: Segment | undefined;
-let emitted = 0,
-  suspended = false;
-const permit = () => live(S.epoch_) && !off(feature);
-function account(part: Segment, now: number) {
-  const t = Math.min(now, part.start + maxMs);
-  part.active += Math.max(0, Math.min(t, part.until) - part.last);
-  part.last = t;
+
+function count(part: Segment) {
+  const now = Math.min(performance.now(), part.start_ + DAY_MS);
+  part.active_ += Math.max(0, Math.min(now, part.until_) - part.counted_);
+  part.counted_ = now;
 }
-function begin(now: number, grace: boolean) {
+
+function begin() {
   if (
-    visit &&
-    S.visit_ === visit &&
-    !suspended &&
-    !document.hidden &&
-    permit() &&
-    emitted < options.maxSegmentsPerView
-  )
-    segment = {
-      epoch: S.epoch_,
-      start: now,
-      last: now,
-      until:
-        now +
-        (grace ? Math.min(5000, options.idleTimeoutMs) : options.idleTimeoutMs),
-      active: 0,
-    };
-}
-function end(reason: "hidden" | "route" | "leave") {
-  const part = segment,
-    owner = visit;
-  segment = undefined;
-  if (
-    !part ||
-    !owner ||
-    !live(part.epoch) ||
-    !permit() ||
-    emitted >= options.maxSegmentsPerView
+    segment ||
+    document.hidden ||
+    !allowed() ||
+    // The first automatic page view is about to open the visit.
+    (!S.visit_ && S.auto_ && !off("pageview"))
   )
     return;
-  account(part, performance.now());
-  const visibleMs = Math.floor(part.last - part.start),
-    activeMs = Math.min(visibleMs, Math.floor(part.active));
-  if (visibleMs < options.minSegmentMs || activeMs <= 0) return;
-  emitted++;
-  const permitted = () => live(part.epoch) && permit();
-  capture(
-    {
-      kind: "event",
-      name: "#engagement",
-      identity: { kind: "visit", visitId: owner.id_ },
-      properties: {
+  const now = performance.now();
+  segment = {
+    visit_: S.visit_,
+    epoch_: S.epoch_,
+    start_: now,
+    counted_: now,
+    until_: now + idleTimeoutMs,
+    active_: 0,
+  };
+}
+
+function end(reason: "hidden" | "route" | "leave") {
+  const part = segment;
+  segment = undefined;
+  if (!part || part.epoch_ != S.epoch_) return;
+  count(part);
+  const visibleMs = Math.floor(part.counted_ - part.start_);
+  const activeMs = Math.min(visibleMs, Math.floor(part.active_));
+  if (visibleMs >= minSegmentMs && activeMs)
+    record(
+      FEATURE,
+      "#engagement",
+      {
         activeMs,
         visibleMs,
         idleMs: visibleMs - activeMs,
         endReason: reason,
         method: "activity_timeout",
       },
-    },
-    owner,
-    Date.now(),
-    {
-      context: {
-        hostname: new URL(owner.href_).hostname,
-        pathname: "/__insightflare_path_withheld__",
-      },
-      permitted,
-    },
-  );
+      part.visit_ ?? null,
+    );
 }
-function maybeBegin() {
-  if (options.initialActivity === "grace" && !segment)
-    begin(performance.now(), true);
-}
-const onVisit = S.onVisit_;
-S.onVisit_ = (next) => {
+
+// Only that something happened counts, never what or where.
+for (const type of ["pointerdown", "keydown", "wheel", "touchmove"])
+  listen(type, FEATURE, (event) => {
+    if (!event.isTrusted) return;
+    begin();
+    // Scrolling fires all the time; once per second is precise enough.
+    if (!segment || performance.now() < segment.counted_ + 1000) return;
+    count(segment);
+    segment.until_ = segment.counted_ + idleTimeoutMs;
+  });
+
+const nextVisit = S.onVisit_;
+S.onVisit_ = (visit) => {
+  nextVisit?.(visit);
   end("route");
-  visit = next;
-  emitted = 0;
-  maybeBegin();
-  onVisit?.(next);
+  begin();
 };
-S.modes_.push((mode) => {
-  if (mode !== "active") {
-    segment = undefined;
-    visit = undefined;
-    emitted = 0;
-    return;
-  }
-  if (visit !== S.visit_) {
-    segment = undefined;
-    visit = S.visit_;
-    emitted = 0;
-  }
-  maybeBegin();
-});
-function activity(e: Event) {
-  if (!e.isTrusted || (e as KeyboardEvent).repeat) return;
-  settle();
-  if (!permit()) {
-    segment = undefined;
-    return;
-  }
-  if (document.hidden || suspended || !visit || visit !== S.visit_) return;
-  if (
-    e.target instanceof Element &&
-    e.target.closest(
-      "[data-insightflare-ignore],[data-insightflare-private],[data-insightflare-mask],input,textarea,select,[contenteditable]:not([contenteditable=false])",
-    )
-  )
-    return;
-  const now = performance.now();
-  if (!segment) {
-    begin(now, false);
-    return;
-  }
-  account(segment, now);
-  segment.until = now + options.idleTimeoutMs;
-}
-if (options.signals.includes("pointer")) {
-  if ("PointerEvent" in window) listen("pointerdown", feature, activity);
-  else {
-    listen("mousedown", feature, activity);
-    listen("touchstart", feature, activity);
-  }
-}
-if (options.signals.includes("keyboard")) listen("keydown", feature, activity);
-hideHooks.push((leave) => {
-  end(leave ? "leave" : "hidden");
-  if (leave) suspended = true;
-});
-listen("visibilitychange", feature, () => {
-  if (!document.hidden) maybeBegin();
-});
-listen("pageshow", feature, (e) => {
-  if ((e as PageTransitionEvent).persisted) {
-    suspended = false;
-    maybeBegin();
-  }
+hideHooks.push((leave) => end(leave ? "leave" : "hidden"));
+for (const type of ["visibilitychange", "pageshow"])
+  listen(type, FEATURE, begin);
+S.modes_.push(() => {
+  if (segment?.epoch_ != S.epoch_) segment = undefined;
+  begin();
 });
