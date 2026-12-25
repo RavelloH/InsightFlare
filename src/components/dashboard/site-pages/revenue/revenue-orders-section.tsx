@@ -73,8 +73,8 @@ import {
 } from "@/lib/revenue/report";
 import { cn } from "@/lib/utils";
 
+import { RevenueIssues } from "./revenue-issues";
 import { revenueKindLabel } from "./revenue-kinds";
-import { RevenueRefundIssues } from "./revenue-refund-issues";
 
 const SEARCH_DELAY_MS = 300;
 const SKELETON_ROWS = 8;
@@ -678,15 +678,16 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
 
   return (
     <>
-      <RevenueRefundIssues
+      <RevenueIssues
         locale={locale}
         messages={messages}
-        issues={diagnostics?.refundIssues ?? []}
+        issues={diagnostics?.issues ?? []}
         total={
           diagnostics
             ? diagnostics.unmatchedRefunds +
               diagnostics.currencyMismatchedRefunds +
-              diagnostics.overRefundedOrders
+              diagnostics.overRefundedOrders +
+              diagnostics.conflictingReports
             : 0
         }
         onOpen={(id) => openDetail("event", id)}

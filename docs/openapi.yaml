@@ -26792,7 +26792,11 @@ paths:
                                 type: integer
                                 minimum: 0
                                 maximum: 9007199254740991
-                              refundIssues:
+                              conflictingReports:
+                                type: integer
+                                minimum: 0
+                                maximum: 9007199254740991
+                              issues:
                                 type: array
                                 items:
                                   type: object
@@ -26803,8 +26807,11 @@ paths:
                                         - unmatched
                                         - currency_mismatch
                                         - over_refunded
+                                        - conflicting_report
                                     eventId:
-                                      type: string
+                                      type:
+                                        - string
+                                        - "null"
                                     orderId:
                                       type: string
                                     currency:
@@ -26832,7 +26839,8 @@ paths:
                               - unmatchedRefunds
                               - currencyMismatchedRefunds
                               - overRefundedOrders
-                              - refundIssues
+                              - conflictingReports
+                              - issues
                             additionalProperties: false
                           - type: "null"
                     required:
@@ -26870,7 +26878,8 @@ paths:
                     unmatchedRefunds: 0
                     currencyMismatchedRefunds: 0
                     overRefundedOrders: 0
-                    refundIssues: []
+                    conflictingReports: 0
+                    issues: []
                 meta:
                   requestId: req_01J7EXAMPLE
                   generatedAt: 2026-11-22T08:30:12Z

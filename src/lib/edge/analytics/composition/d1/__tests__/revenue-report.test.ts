@@ -249,7 +249,8 @@ describe("revenue report", () => {
       unmatchedRefunds: 1,
       currencyMismatchedRefunds: 0,
       overRefundedOrders: 0,
-      refundIssues: [
+      conflictingReports: 0,
+      issues: [
         {
           issue: "unmatched",
           eventId: "r-unmatched",

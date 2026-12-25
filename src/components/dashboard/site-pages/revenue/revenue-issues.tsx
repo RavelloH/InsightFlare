@@ -12,13 +12,10 @@ import { formatMinorAmount } from "@/lib/dashboard-api/client/revenue-format";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
-import type {
-  RevenueRefundIssue,
-  RevenueRefundIssueKind,
-} from "@/lib/revenue/report";
+import type { RevenueIssue, RevenueIssueKind } from "@/lib/revenue/report";
 
-/** The refunds behind the data checks of the page; a row opens its order. */
-export function RevenueRefundIssues({
+/** What the data checks of the page count; a row opens its order. */
+export function RevenueIssues({
   locale,
   messages,
   issues,
@@ -27,37 +24,38 @@ export function RevenueRefundIssues({
 }: {
   readonly locale: Locale;
   readonly messages: AppMessages;
-  readonly issues: readonly RevenueRefundIssue[];
-  /** Of all refunds and orders with an issue, also those not listed. */
+  readonly issues: readonly RevenueIssue[];
+  /** Of everything with an issue, also what is not listed. */
   readonly total: number;
   readonly onOpen: (eventId: string) => void;
 }) {
   const labels = messages.revenue;
   if (!issues.length) return null;
-  const names: Readonly<Record<RevenueRefundIssueKind, string>> = {
+  const names: Readonly<Record<RevenueIssueKind, string>> = {
     unmatched: labels.issueUnmatched,
     currency_mismatch: labels.issueCurrencyMismatch,
     over_refunded: labels.issueOverRefunded,
+    conflicting_report: labels.issueConflictingReport,
   };
   return (
     <section className="space-y-3">
       <h2 className="inline-flex items-center gap-2 text-sm font-medium">
         <RiErrorWarningLine className="size-4 shrink-0" />
-        {labels.refundIssuesTitle}
+        {labels.issuesTitle}
       </h2>
-      <AnalyticsDataTable<RevenueRefundIssue>
+      <AnalyticsDataTable<RevenueIssue>
         minTableWidth="40rem"
         tableClassName="min-w-[40rem]"
         header={
           <TableRow>
             <TableHead className="pl-4">{labels.refundIssue}</TableHead>
             <TableHead>{labels.orderId}</TableHead>
-            <TableHead className="text-right">{labels.refunds}</TableHead>
+            <TableHead className="text-right">{labels.amount}</TableHead>
             <TableHead className="text-center">{labels.time}</TableHead>
           </TableRow>
         }
         rows={issues}
-        getRowKey={(row) => `${row.issue}:${row.eventId}`}
+        getRowKey={(row, index) => `${row.issue}:${row.orderId}:${index}`}
         renderRow={(row) => ({
           children: (
             <>
@@ -69,7 +67,7 @@ export function RevenueRefundIssues({
                   className="block truncate"
                   locale={locale}
                   request={{
-                    key: `refund-issue:${row.issue}:${row.eventId}`,
+                    key: `revenue-issue:${row.issue}:${row.orderId}:${row.occurredAt}`,
                     items: [
                       {
                         label: labels.orderId,
@@ -108,18 +106,22 @@ export function RevenueRefundIssues({
               </TableCell>
             </>
           ),
-          props: {
-            role: "button",
-            tabIndex: 0,
-            className:
-              "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70",
-            onClick: () => onOpen(row.eventId),
-            onKeyDown: (event) => {
-              if (event.key !== "Enter" && event.key !== " ") return;
-              event.preventDefault();
-              onOpen(row.eventId);
-            },
-          },
+          // A rejected report may have no recorded order to open.
+          props:
+            row.eventId === null
+              ? undefined
+              : {
+                  role: "button",
+                  tabIndex: 0,
+                  className:
+                    "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70",
+                  onClick: () => onOpen(row.eventId!),
+                  onKeyDown: (event) => {
+                    if (event.key !== "Enter" && event.key !== " ") return;
+                    event.preventDefault();
+                    onOpen(row.eventId!);
+                  },
+                },
         })}
         renderSkeletonRow={() => null}
         skeletonRows={0}
@@ -131,7 +133,7 @@ export function RevenueRefundIssues({
       />
       {total > issues.length ? (
         <p className="text-xs text-muted-foreground">
-          {formatI18nTemplate(labels.refundIssuesLimited, {
+          {formatI18nTemplate(labels.issuesLimited, {
             count: numberFormat(locale, issues.length),
           })}
         </p>

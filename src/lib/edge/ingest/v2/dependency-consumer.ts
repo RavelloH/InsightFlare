@@ -18,6 +18,7 @@ import {
 } from "./deps";
 import { type ExistingEventFact, sameTransportFact } from "./event-preflight";
 import type { LegacyEventRecord } from "./lines";
+import { noteRevenueConflicts } from "./revenue-conflicts";
 import type { ReducerState } from "./state";
 import type { VisitorCandidate } from "./visitor-index";
 import { readLegacyEventRecord, readWalRange, type WalStorage } from "./wal";
@@ -342,6 +343,8 @@ export async function consumeDependencies(input: {
         // The main receipt covers the deferred line, not its fact. A
         // persisted ID is only proof of a retry when its immutable content
         // matches. Quarantine a proven conflict without emitting effects.
+        if (converted.ok)
+          await noteRevenueConflicts(db, sitePk, [converted.record]);
         quarantineInvalidEvent(
           storage,
           state,

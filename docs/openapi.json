@@ -37474,7 +37474,12 @@
                                   "minimum": 0,
                                   "maximum": 9007199254740991
                                 },
-                                "refundIssues": {
+                                "conflictingReports": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "issues": {
                                   "type": "array",
                                   "items": {
                                     "type": "object",
@@ -37484,11 +37489,15 @@
                                         "enum": [
                                           "unmatched",
                                           "currency_mismatch",
-                                          "over_refunded"
+                                          "over_refunded",
+                                          "conflicting_report"
                                         ]
                                       },
                                       "eventId": {
-                                        "type": "string"
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
                                       },
                                       "orderId": {
                                         "type": "string"
@@ -37532,7 +37541,8 @@
                                 "unmatchedRefunds",
                                 "currencyMismatchedRefunds",
                                 "overRefundedOrders",
-                                "refundIssues"
+                                "conflictingReports",
+                                "issues"
                               ],
                               "additionalProperties": false
                             },
@@ -37587,7 +37597,8 @@
                       "unmatchedRefunds": 0,
                       "currencyMismatchedRefunds": 0,
                       "overRefundedOrders": 0,
-                      "refundIssues": []
+                      "conflictingReports": 0,
+                      "issues": []
                     }
                   },
                   "meta": {

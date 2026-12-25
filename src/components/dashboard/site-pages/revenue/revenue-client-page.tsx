@@ -90,6 +90,7 @@ function Notices({
         diagnostics?.currencyMismatchedRefunds,
       ],
       [labels.overRefundedOrders, diagnostics?.overRefundedOrders],
+      [labels.conflictingReports, diagnostics?.conflictingReports],
     ] as const
   ).filter(([, count]) => count);
   const notes = [

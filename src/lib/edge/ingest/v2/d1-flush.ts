@@ -13,6 +13,7 @@ import { consumeDependencies, nextDependencyAt } from "./dependency-consumer";
 import type { LogDoStorageEngine } from "./engine-storage";
 import { preflightEvents } from "./event-preflight";
 import type { EventRecordV4 } from "./lines";
+import { noteRevenueConflicts } from "./revenue-conflicts";
 import {
   makeStreamBatchPlan,
   readStreamReceipt,
@@ -189,6 +190,14 @@ export class D1FlushCoordinator {
             "logdoDuplicateSkips",
             verdict.duplicates.length,
           );
+        const rejected = new Set(verdict.conflicts.map(({ seq }) => seq));
+        await noteRevenueConflicts(
+          db,
+          sitePk,
+          unchecked.flatMap(({ seq, record }) =>
+            rejected.has(seq) ? [record] : [],
+          ),
+        );
         for (const { seq, eventId, error } of verdict.conflicts) {
           quarantineInvalidEvent(storage, state, seq, eventId, now(), error);
           engine.indexes.realtime.syncEvent(eventId);

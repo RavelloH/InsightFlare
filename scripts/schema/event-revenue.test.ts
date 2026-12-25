@@ -82,7 +82,8 @@ describe("revenue diagnostics", () => {
       unmatchedRefunds: 1,
       currencyMismatchedRefunds: 1,
       overRefundedOrders: 1,
-      refundIssues: [
+      conflictingReports: 0,
+      issues: [
         expect.objectContaining({
           issue: "over_refunded",
           orderId: "o1",
@@ -102,8 +103,32 @@ describe("revenue diagnostics", () => {
       unmatchedRefunds: 0,
       currencyMismatchedRefunds: 0,
       overRefundedOrders: 0,
-      refundIssues: [],
+      conflictingReports: 0,
+      issues: [],
     });
+  });
+
+  it("lists rejected reports with the recorded order in the range", async () => {
+    const { db, insert, runtime } = database();
+    insert(1, -1, H, purchase("o1", 1000));
+    const add = db.prepare(
+      `INSERT INTO revenue_conflicts VALUES (1, ?, -1, ?, ?, ?, ?)`,
+    );
+    add.run("again", "o1", "USD", 1500, 2 * H);
+    add.run("lost", "o2", "EUR", 7, H);
+    add.run("late", "o1", "USD", 1, 100 * H);
+    const window = { sitePk: 1, fromMs: H, toMs: 4 * H };
+
+    const found = await queryRevenueDiagnostics(runtime, window);
+    expect(found.conflictingReports).toBe(2);
+    expect(found.issues).toEqual([
+      expect.objectContaining({ orderId: "o1", eventId: "e1" }),
+      expect.objectContaining({ orderId: "o2", eventId: null }),
+    ]);
+    expect(
+      (await queryRevenueDiagnostics(runtime, { ...window, currency: "EUR" }))
+        .conflictingReports,
+    ).toBe(1);
   });
 
   it("reports integer overflow explicitly and validates the window", async () => {

@@ -72,12 +72,10 @@ export function projectRevenueSummary(report: RevenueReport) {
       })),
       diagnostics: diagnostics && {
         ...diagnostics,
-        refundIssues: diagnostics.refundIssues.map(
-          ({ occurredAt, ...issue }) => ({
-            ...issue,
-            occurredAt: iso(occurredAt),
-          }),
-        ),
+        issues: diagnostics.issues.map(({ occurredAt, ...issue }) => ({
+          ...issue,
+          occurredAt: iso(occurredAt),
+        })),
       },
     },
     currencyConversion: reportConversion(report),

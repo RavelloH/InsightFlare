@@ -35,21 +35,25 @@ export const REVENUE_IDENTITIES = [
 ] as const;
 export type RevenueIdentity = (typeof REVENUE_IDENTITIES)[number];
 
-export const REVENUE_REFUND_ISSUES = [
+export const REVENUE_ISSUES = [
   "unmatched",
   "currency_mismatch",
   "over_refunded",
+  "conflicting_report",
 ] as const;
-export type RevenueRefundIssueKind = (typeof REVENUE_REFUND_ISSUES)[number];
+export type RevenueIssueKind = (typeof REVENUE_ISSUES)[number];
 
 /** Lists at most this many refunds; the counts cover all of them. */
 export const REFUND_ISSUE_LIMIT = 100;
 
-/** A refund that does not add up with its order. */
-export interface RevenueRefundIssue {
-  readonly issue: RevenueRefundIssueKind;
-  /** The refund, or the latest one of an over-refunded order. */
-  readonly eventId: string;
+/** A refund that does not add up with its order, or a rejected report. */
+export interface RevenueIssue {
+  readonly issue: RevenueIssueKind;
+  /**
+   * The refund, or the latest one of an over-refunded order. For a rejected
+   * report the recorded purchase of its order, if that is in the range.
+   */
+  readonly eventId: string | null;
   readonly orderId: string;
   readonly currency: string;
   readonly exponent: number | null;
@@ -89,8 +93,10 @@ export interface RevenueDiagnosticCounts {
   readonly currencyMismatchedRefunds: number;
   /** Orders refunded for more than their purchase. */
   readonly overRefundedOrders: number;
-  /** The latest of the refunds and orders counted above. */
-  readonly refundIssues: readonly RevenueRefundIssue[];
+  /** Purchases and refunds rejected for differing from what is recorded. */
+  readonly conflictingReports: number;
+  /** The latest of what is counted above. */
+  readonly issues: readonly RevenueIssue[];
 }
 
 /** The currency that the orders were converted to, if any. */

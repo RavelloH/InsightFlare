@@ -1,0 +1,13 @@
+-- Purchases and refunds that were rejected because their event, order or refund
+-- ID was already recorded with other content, so that the site can find them.
+CREATE TABLE revenue_conflicts (
+  site_pk INTEGER NOT NULL REFERENCES site_identities(site_pk) CHECK (site_pk > 0),
+  event_id TEXT NOT NULL,
+  event_name_id INTEGER NOT NULL CHECK (event_name_id IN (-1, -2)),
+  order_id TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  amount_minor INTEGER NOT NULL,
+  occurred_at INTEGER NOT NULL,
+  PRIMARY KEY (site_pk, event_id)
+);
+CREATE INDEX idx_revenue_conflicts_time ON revenue_conflicts(site_pk, occurred_at);

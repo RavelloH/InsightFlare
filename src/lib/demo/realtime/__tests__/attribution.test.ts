@@ -105,7 +105,7 @@ describe("demo attribution", () => {
         refundsMinor: String(
           BigInt(own.refundsMinor) -
             revenue
-              .diagnostics!.refundIssues.filter(
+              .diagnostics!.issues.filter(
                 (item) =>
                   item.issue === "unmatched" &&
                   item.currency === group.currency,
