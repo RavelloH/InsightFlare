@@ -4121,6 +4121,8 @@ systemSettings:
     saved: "AI 設定已儲存。"
     saveFailed: "儲存 AI 設定失敗。"
     loadFailed: "讀取 AI 設定失敗。"
+    trendTitle: "用量趨勢"
+    trendTotal: "最近 {days} 天共 {used} 神經元"
     usageTitle: "今日用量"
     usageTotal: "{used} / {limit} 神經元"
     usageEmpty: "今天還沒有使用 AI。"
@@ -4187,11 +4189,12 @@ systemSettings:
     - 回到這裡填寫發件人名稱、發件電子郵件、Reply-To 和 Resend API Key。
     - 儲存後使用測試收件人傳送一封測試郵件，確認投遞鏈路正常。
   retentionTitle: 執行資料保留期
-  retentionDescription: 設定任務執行記錄、任務日誌和通知訊息的保留時間。修改只影響新建記錄。
+  retentionDescription: "設定任務執行記錄、任務日誌、通知訊息和 AI 用量的保留時間。修改只影響新建記錄，但 AI 用量除外：超出天數的用量會在下一次每日維護時刪除。"
   scheduledTaskLogsDaysLabel: 排程任務執行記錄和日誌（天）
   notificationTestDaysLabel: 測試通知（天）
   notificationAttentionDaysLabel: 警告和嚴重通知（天）
   notificationDefaultDaysLabel: 其他通知（天）
+  aiUsageDaysLabel: "AI 用量（天）"
   retentionRangeHint: 請輸入 1 到 3650 之間的整數天數。
   retentionSave: "儲存設定"
   retentionSaving: 儲存中...

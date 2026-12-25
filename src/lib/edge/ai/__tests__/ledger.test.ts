@@ -121,6 +121,32 @@ describe("AI usage ledger", () => {
     expect((await ledger.today("neurons")).usedNeurons).toBe(0);
   });
 
+  it("lists daily totals and deletes only the days past the retention", async () => {
+    const ledger = createLedger();
+    const spend = async (daysAgo: number, id: string, amount: number) => {
+      vi.setSystemTime(START - daysAgo * DAY);
+      await ledger.reserve(input(id, 10));
+      await ledger.settle({ id, amount });
+    };
+    await spend(200, "old", 1);
+    await spend(30, "month", 2);
+    await spend(29, "recent", 3);
+    await spend(0, "today", 4);
+    await spend(0, "again", 5);
+    const days = async (range: number) =>
+      (await ledger.history("neurons", range)).map((point) => point.day);
+    expect(await ledger.history("neurons", 1)).toEqual([
+      { day: "2026-12-24", neurons: 9, requests: 2 },
+    ]);
+    expect(await days(30)).toEqual(["2026-11-25", "2026-12-24"]);
+    expect(await days(400)).toHaveLength(4);
+
+    expect(await ledger.prune(30)).toBe(2);
+    expect(await days(400)).toEqual(["2026-11-25", "2026-12-24"]);
+    expect(await ledger.prune(1)).toBe(1);
+    expect((await ledger.today("neurons")).usedNeurons).toBe(9);
+  });
+
   it("rejects an estimate that would not count", async () => {
     const ledger = createLedger();
     await expect(ledger.reserve(input("a", 0))).rejects.toThrow(

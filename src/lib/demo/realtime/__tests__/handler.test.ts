@@ -1021,6 +1021,7 @@ describe("mock — handleDemoRequest", () => {
         notificationTestDays: 60,
         notificationAttentionDays: 240,
         notificationDefaultDays: 90,
+        aiUsageDays: 30,
       });
 
       const restored = asRecord(

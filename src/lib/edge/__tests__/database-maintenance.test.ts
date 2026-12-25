@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { runDatabaseMaintenance } from "@/lib/edge/scheduled-tasks/database-maintenance";
+import { DEFAULT_RETENTION_CONFIG } from "@/lib/retention";
 
 class FakeD1Database {
   readonly db = new DatabaseSync(":memory:");
@@ -28,7 +29,7 @@ class FakeD1Database {
   }
 }
 
-function context(d1: FakeD1Database) {
+function context(d1: FakeD1Database, prune?: (days: number) => unknown) {
   const logger = {
     debug: async () => undefined,
     info: async () => undefined,
@@ -36,7 +37,13 @@ function context(d1: FakeD1Database) {
     error: async () => undefined,
   };
   return {
-    env: { DB: d1 as unknown as D1Database },
+    env: {
+      DB: d1 as unknown as D1Database,
+      ...(prune
+        ? { AI_LEDGER_DO: { idFromName: String, get: () => ({ prune }) } }
+        : {}),
+    },
+    retention: { ...DEFAULT_RETENTION_CONFIG, aiUsageDays: 7 },
     runId: "maintenance-run",
     invocationId: "maintenance-invocation",
     scheduledTime: Date.now(),
@@ -131,6 +138,19 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
         .prepare("SELECT COUNT(*) AS count FROM notification_messages")
         .get(),
     ).toEqual({ count: 0 });
+
+    expect(result.summary).not.toHaveProperty("aiUsageDaysDeleted");
+    const prune = vi.fn().mockResolvedValue(3);
+    expect(await runDatabaseMaintenance(context(d1, prune))).toMatchObject({
+      status: "success",
+      summary: { aiUsageDaysDeleted: 3 },
+    });
+    expect(prune).toHaveBeenCalledWith(7);
+    // An unreachable ledger does not fail the database maintenance.
+    prune.mockRejectedValue(new Error("offline"));
+    const failed = await runDatabaseMaintenance(context(d1, prune));
+    expect(failed.status).toBe("success");
+    expect(failed.summary).not.toHaveProperty("aiUsageDaysDeleted");
     d1.close();
   });
 });

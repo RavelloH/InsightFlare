@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { MetricAreaChart } from "@insightflare/product-ui/charts";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
@@ -152,6 +153,61 @@ function UsageToday({
           </table>
         </div>
       )}
+    </div>
+  );
+}
+
+const DAY_MS = 86_400_000;
+
+/** One bar per UTC day, because the limits reset at 00:00 UTC. */
+function UsageTrend({
+  trend,
+  locale,
+  messages,
+}: {
+  trend: NonNullable<PublicAiConfig["trend"]>;
+  locale: Locale;
+  messages: AppMessages;
+}) {
+  const t = messages.systemSettings.ai;
+  const points = useMemo(() => {
+    const used = new Map(
+      trend.points.map((point) => [Date.parse(point.day), point.neurons]),
+    );
+    const today = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+    return Array.from({ length: trend.days }, (_, index) => {
+      const timestampMs = today - (trend.days - 1 - index) * DAY_MS;
+      return { timestampMs, value: used.get(timestampMs) ?? 0 };
+    });
+  }, [trend]);
+  const total = points.reduce((sum, { value }) => sum + value, 0);
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-sm font-medium">{t.trendTitle}</h3>
+        <p className="text-xs tabular-nums text-muted-foreground">
+          {formatI18nTemplate(t.trendTotal, {
+            days: numberFormat(locale, trend.days),
+            used: numberFormat(locale, Math.round(total)),
+          })}
+        </p>
+      </div>
+      <div className="h-44">
+        <MetricAreaChart
+          points={points}
+          color="var(--color-chart-1)"
+          locale={locale}
+          timeZone="UTC"
+          interval="day"
+          label={t.neurons}
+          formatValue={(value) =>
+            numberFormat(locale, Math.round(value * 10) / 10)
+          }
+          animationKey="ai-usage"
+          mark="bar"
+          showAxes
+        />
+      </div>
     </div>
   );
 }
@@ -332,13 +388,20 @@ export function AiSettingsClient({
                     : messages.systemSettings.save}
                 </Button>
                 {config.bindingAvailable ? (
-                  <div className="border-t pt-4">
+                  <div className="space-y-6 border-t pt-4">
                     <UsageToday
                       config={config}
                       locale={locale}
                       messages={messages}
                       userId={userId}
                     />
+                    {config.trend ? (
+                      <UsageTrend
+                        trend={config.trend}
+                        locale={locale}
+                        messages={messages}
+                      />
+                    ) : null}
                   </div>
                 ) : null}
               </div>

@@ -1,6 +1,8 @@
 import { createDatabaseRuntime } from "@/lib/db";
+import { aiLedger } from "@/lib/edge/ai/workers-ai";
 import { cleanupOAuth } from "@/lib/oauth/maintenance";
 
+import { readRetentionConfig } from "./retention-config";
 import type { ScheduledTaskContext, ScheduledTaskOutcome } from "./runner";
 
 const DELETE_BATCH_SIZE = 100;
@@ -33,6 +35,25 @@ async function deleteExpiredInBatches(
     if (changes < DELETE_BATCH_SIZE) break;
   }
   return deleted;
+}
+
+/** Null when there is no ledger or it could not be reached. */
+async function deleteOldAiUsage({
+  env,
+  logger,
+  retention,
+}: ScheduledTaskContext): Promise<number | null> {
+  if (!env.AI_LEDGER_DO) return null;
+  try {
+    const { aiUsageDays } = retention ?? (await readRetentionConfig(env));
+    return await aiLedger({ AI_LEDGER_DO: env.AI_LEDGER_DO }).prune(
+      aiUsageDays,
+    );
+  } catch {
+    // The next daily run deletes the same days.
+    await logger.warn("ai_usage_cleanup_failed", "AI usage cleanup failed");
+    return null;
+  }
 }
 
 export async function runDatabaseMaintenance(
@@ -85,8 +106,10 @@ export async function runDatabaseMaintenance(
     tag: "scheduled_tasks.maintenance.optimize",
   });
   const oauthDeleted = await cleanupOAuth(createDatabaseRuntime(env.DB));
+  const aiUsageDaysDeleted = await deleteOldAiUsage(context);
   const summary = {
     oauthDeleted,
+    ...(aiUsageDaysDeleted === null ? {} : { aiUsageDaysDeleted }),
     logsDeleted,
     runsDeleted,
     notificationsDeleted,
