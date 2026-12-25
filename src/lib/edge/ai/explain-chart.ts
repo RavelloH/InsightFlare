@@ -41,12 +41,13 @@ export async function explainChart(
   input: ChartExplainInput,
 ): Promise<ChartExplainResult> {
   const facts = buildChartFacts(input);
-  const config = await readAiConfig(env);
   const messages: AiMessage[] = [
     { role: "system", content: systemPrompt(input.locale) },
     { role: "user", content: facts },
   ];
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+    // Read again each time: an administrator may have turned AI off meanwhile.
+    const config = await readAiConfig(env);
     const answer = await askWorkersAi(env, config, {
       userId,
       feature: AI_CHART_FEATURE,

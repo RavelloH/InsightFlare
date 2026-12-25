@@ -159,6 +159,28 @@ describe("chart facts", () => {
     expect(JSON.parse(facts).highlights).toEqual([]);
   });
 
+  it("sees a small change of a share", () => {
+    const cell = (value: number, previous: number) =>
+      JSON.parse(
+        buildChartFacts(
+          table({
+            metrics: [{ label: "Rate", additive: false }],
+            rows: [
+              {
+                label: "A",
+                values: [{ value, text: "new", previous, previousText: "old" }],
+              },
+            ],
+          }),
+        ),
+      ).rows[0].Rate;
+    expect(cell(0.104, 0.1)).toMatchObject({
+      direction: "up",
+      changePercent: "4%",
+    });
+    expect(cell(0.1 + 0.2, 0.3)).toMatchObject({ direction: "unchanged" });
+  });
+
   it("gives no share when rows are missing or cannot be added up", () => {
     expect(buildChartFacts(table({ truncated: true }))).not.toContain("share");
     expect(
@@ -262,6 +284,11 @@ describe("answer checks", () => {
     "2026-12-17 至 2026-12-23 期间，前 2 个来源占全部。",
     "12 月 17 日至 23 日，Google 排在第 1。",
     "From December 17 to Dec 23, 2026, Google led with 1834 views.",
+    "On December 17, 1834 views came from Google.",
+    "Google の閲覧数は１，８３４です。",
+    "2026年12月17日から Google が首位です。",
+    "Hacker News 变化 -93.8%（−1,448）。",
+    "Google 领先——1834 次浏览，区间为 96-1834。",
     `10 December to 16 December: 1${String.fromCharCode(0x202f)}702 views.`,
   ])("accepts %s", (finding) => {
     expect(findUnknownNumbers([finding], facts, 2)).toEqual([]);
@@ -276,8 +303,23 @@ describe("answer checks", () => {
     ["12 月 18 日最高。", "12-18"],
     ["December 18 was the peak.", "12-18"],
     ["最高出现在 14:30。", "14:30"],
+    ["Google has -1834 views.", "-1834"],
+    ["Google 变化 -7.8%。", "-7.8%"],
+    ["2025-12-17 was the peak.", "2025-12-17"],
+    ["2025年12月17日最高。", "2025-12-17"],
+    ["December 17, 2025 was the peak.", "2025-12-17"],
+    ["17 Dec 2025 was the peak.", "2025-12-17"],
+    ["Views reached 0.", "0"],
   ])("rejects %s", (finding, unknown) => {
     expect(findUnknownNumbers([finding], facts, 2)).toEqual([unknown]);
+  });
+
+  it("keeps the sign of an amount", () => {
+    const refunds = '{"value":"-$12.50"}';
+    expect(findUnknownNumbers(["Revenue was -$12.50."], refunds)).toEqual([]);
+    expect(findUnknownNumbers(["Revenue was $12.50."], refunds)).toEqual([
+      "12.5",
+    ]);
   });
 });
 
@@ -448,6 +490,26 @@ describe("Workers AI requests", () => {
       reason: "unreliable",
     });
     expect(run).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not ask again after AI was turned off", async () => {
+    vi.mocked(readConfig)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({ enabled: false });
+    run.mockResolvedValue(answer("- Google 有 9,999 次浏览。"));
+    expect(await explainChart(env, "alice", table())).toEqual({
+      status: "error",
+      reason: "disabled",
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("estimates digits and punctuation as full tokens", () => {
+    const tokens = (content: string) =>
+      estimateInputTokens([{ role: "user", content }]) - 16;
+    expect(tokens("abc def")).toBe(3);
+    expect(tokens('"1834",')).toBe(7);
+    expect(tokens("你好")).toBe(2);
   });
 
   it("passes on why a request was refused", async () => {

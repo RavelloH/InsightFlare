@@ -12,6 +12,7 @@ import { Clickable } from "@insightflare/ui/clickable";
 import { Disclosure } from "@insightflare/ui/disclosure";
 import {
   ResponsiveDialog,
+  ResponsiveDialogBody,
   ResponsiveDialogContent,
   ResponsiveDialogDescription,
   ResponsiveDialogHeader,
@@ -188,32 +189,36 @@ function SourceData({
   const t = messages.aiCharts;
   const { trend, rows, metrics, timeZone } = input;
   const withTime = trend?.interval === "hour" || trend?.interval === "minute";
-  return rows.length > 0 ? (
-    <DataTable
-      head={[
-        input.dimension ?? "",
-        ...metrics.flatMap((metric, index) =>
-          rows.some((row) => row.values[index]?.previous !== undefined)
-            ? [metric.label, t.previousPeriod]
-            : [metric.label],
-        ),
-      ]}
-      rows={rows.map((row) => [
-        row.label,
-        ...row.values.flatMap((cell, index) => {
-          const value = cell.text ?? numberFormat(locale, cell.value);
-          if (!rows.some((item) => item.values[index]?.previous !== undefined))
-            return [value];
-          return [
-            value,
-            cell.previous === undefined
-              ? "—"
-              : (cell.previousText ?? numberFormat(locale, cell.previous)),
-          ];
-        }),
-      ])}
-    />
-  ) : trend ? (
+  const rowTable =
+    rows.length > 0 ? (
+      <DataTable
+        head={[
+          input.dimension ?? "",
+          ...metrics.flatMap((metric, index) =>
+            rows.some((row) => row.values[index]?.previous !== undefined)
+              ? [metric.label, t.previousPeriod]
+              : [metric.label],
+          ),
+        ]}
+        rows={rows.map((row) => [
+          row.label,
+          ...row.values.flatMap((cell, index) => {
+            const value = cell.text ?? numberFormat(locale, cell.value);
+            if (
+              !rows.some((item) => item.values[index]?.previous !== undefined)
+            )
+              return [value];
+            return [
+              value,
+              cell.previous === undefined
+                ? "—"
+                : (cell.previousText ?? numberFormat(locale, cell.previous)),
+            ];
+          }),
+        ])}
+      />
+    ) : null;
+  const trendTable = trend ? (
     <DataTable
       head={[t.time, ...trend.series.map((series) => series.label)]}
       rows={trend.points.map((point) => [
@@ -222,6 +227,12 @@ function SourceData({
       ])}
     />
   ) : null;
+  return (
+    <div className="grid gap-4">
+      {rowTable}
+      {trendTable}
+    </div>
+  );
 }
 
 function ExplainDialogBody({
@@ -345,10 +356,7 @@ export function ExplainChartButton({
       </Tooltip>
       {input ? (
         <ResponsiveDialog open={open} onOpenChange={setOpen}>
-          <ResponsiveDialogContent
-            desktopClassName="max-w-lg"
-            drawerClassName="overflow-y-auto"
-          >
+          <ResponsiveDialogContent desktopClassName="max-w-lg">
             <ResponsiveDialogHeader>
               <ResponsiveDialogTitle icon={RiSparkling2Line}>
                 {input.title}
@@ -357,7 +365,9 @@ export function ExplainChartButton({
                 {`${formatMoment(input.period.from, explainer.locale, input.timeZone)} – ${formatMoment(input.period.to, explainer.locale, input.timeZone)}`}
               </ResponsiveDialogDescription>
             </ResponsiveDialogHeader>
-            <ExplainDialogBody input={input} explainer={explainer} />
+            <ResponsiveDialogBody>
+              <ExplainDialogBody input={input} explainer={explainer} />
+            </ResponsiveDialogBody>
           </ResponsiveDialogContent>
         </ResponsiveDialog>
       ) : null}

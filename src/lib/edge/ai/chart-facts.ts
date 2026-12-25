@@ -20,14 +20,17 @@ function change(
   previous: number,
   previousText?: string,
 ): Fact {
-  const difference = round(current - previous);
+  // Not rounded: a share of 0.104 after 0.1 did go up. Sums of fractions can
+  // still differ by a tiny amount that is no change.
+  const exact = current - previous;
+  const difference = Math.abs(exact) < 1e-9 ? 0 : exact;
   return {
     previous: previousText ?? round(previous),
     direction: difference > 0 ? "up" : difference < 0 ? "down" : "unchanged",
     // Unsigned, so that nobody writes "fell by -5%".
     // Raw money and durations are in another unit than the shown text.
     ...(previousText === undefined
-      ? { changeAmount: Math.abs(difference) }
+      ? { changeAmount: round(Math.abs(difference)) }
       : {}),
     changePercent: percent(Math.abs(difference), previous),
   };

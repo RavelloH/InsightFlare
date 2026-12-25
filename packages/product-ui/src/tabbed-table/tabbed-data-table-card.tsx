@@ -1095,7 +1095,11 @@ function TabbedDataTableCardDataControllerImpl<
           rows: activeRows,
           getRowLabel: rowLabel,
           hasMore: activeHasMore,
-          loading: activeLoading || Boolean(activeError),
+          // Kept rows of the previous request do not match the current filters.
+          loading:
+            activeLoading ||
+            Boolean(activeError) ||
+            (isPlaceholderData && !completedRows),
         })
       : null;
   const activeState: TabbedDataTableViewState = activeError

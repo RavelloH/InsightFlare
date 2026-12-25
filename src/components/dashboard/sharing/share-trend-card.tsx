@@ -107,6 +107,8 @@ interface ShareTrendCardProps {
   resolveSeriesIcon?: (
     series: BrowserTrendSeries,
   ) => ComponentType<{ className?: string }> | undefined;
+  /** Set when every visitor counts for one series only. */
+  visitorsAddUp?: boolean;
 }
 function emptyTrendData(interval: DashboardInterval): BrowserTrendData {
   return {
@@ -334,6 +336,7 @@ function ShareTrendExplainAction({
   disabled,
   otherLabel,
   formatSeriesLabel,
+  visitorsAddUp = false,
 }: Pick<
   ShareTrendChartCardProps,
   | "locale"
@@ -343,6 +346,7 @@ function ShareTrendExplainAction({
   | "comparisonTrendData"
   | "comparisonDataWindow"
   | "formatSeriesLabel"
+  | "visitorsAddUp"
 > & { disabled: boolean; otherLabel: string }) {
   const explainer = useChartExplainer();
   const { filters } = useDashboardQuery();
@@ -368,6 +372,7 @@ function ShareTrendExplainAction({
               otherLabel,
               unnamedLabel: messages.aiCharts.unnamed,
               formatSeriesLabel,
+              visitorsAddUp,
             },
           )
         }
@@ -396,6 +401,8 @@ export interface ShareTrendChartCardProps {
   resolveSeriesIcon?: (
     series: BrowserTrendSeries,
   ) => ComponentType<{ className?: string }> | undefined;
+  /** Set when every visitor counts for one series only. */
+  visitorsAddUp?: boolean;
 }
 export const ShareTrendChartCard = memo(function ShareTrendChartCard({
   locale,
@@ -416,6 +423,7 @@ export const ShareTrendChartCard = memo(function ShareTrendChartCard({
   headerBelow,
   formatSeriesLabel,
   resolveSeriesIcon,
+  visitorsAddUp,
 }: ShareTrendChartCardProps) {
   const chartSeries = useMemo(
     () =>
@@ -497,6 +505,7 @@ export const ShareTrendChartCard = memo(function ShareTrendChartCard({
           disabled={loading || !hydrated || !hasContent}
           otherLabel={otherLabel}
           formatSeriesLabel={formatSeriesLabel}
+          visitorsAddUp={visitorsAddUp}
         />
         {headerBelow ? <div>{headerBelow}</div> : null}
       </CardHeader>
@@ -634,6 +643,7 @@ function areShareTrendCardPropsEqual(
     previous.headerBelow === next.headerBelow &&
     previous.formatSeriesLabel === next.formatSeriesLabel &&
     previous.resolveSeriesIcon === next.resolveSeriesIcon &&
+    previous.visitorsAddUp === next.visitorsAddUp &&
     previous.queryKey.length === next.queryKey.length &&
     previous.queryKey.every((value, index) => value === next.queryKey[index])
   );
@@ -741,6 +751,7 @@ export const ShareTrendCard = memo(function ShareTrendCard({
   headerBelow,
   formatSeriesLabel,
   resolveSeriesIcon,
+  visitorsAddUp,
 }: ShareTrendCardProps) {
   const queryReady = useDashboardQueryReady();
   const comparisonQuery = useDashboardComparisonQuery(window, filters);
@@ -833,6 +844,7 @@ export const ShareTrendCard = memo(function ShareTrendCard({
       headerBelow={headerBelow}
       formatSeriesLabel={formatSeriesLabel}
       resolveSeriesIcon={resolveSeriesIcon}
+      visitorsAddUp={visitorsAddUp}
     />
   );
 }, areShareTrendCardPropsEqual);

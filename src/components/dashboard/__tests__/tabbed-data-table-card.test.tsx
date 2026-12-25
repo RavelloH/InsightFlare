@@ -240,6 +240,53 @@ describe("TabbedDataTableCard loader contract", () => {
     expect(renderedLabels(container!)).toEqual(["low", "high"]);
   });
 
+  it("tells card actions when the rows belong to the previous request", async () => {
+    const finish: Array<(value: ReturnType<typeof page>) => void> = [];
+    const loader = vi.fn(
+      () =>
+        new Promise<ReturnType<typeof page>>((resolve) => {
+          finish.push(resolve);
+        }),
+    );
+    let view: { loading: boolean; rows: readonly TestRow[] } | undefined;
+    const show = (requestKey: string) =>
+      act(() =>
+        root!.render(
+          <QueryClientProvider client={client!}>
+            <TabbedDataTableCard<TestTab, TestRow, TestSortKey>
+              tabs={tabs}
+              columns={columns}
+              loader={loader}
+              requestKey={requestKey}
+              loadingLabel="Loading"
+              emptyLabel="Empty"
+              search={false}
+              export={false}
+              renderAction={(current) => {
+                view = current;
+                return null;
+              }}
+            />
+          </QueryClientProvider>,
+        ),
+      );
+    client = new QueryClient();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    show("last week");
+    finish[0]!(page([{ key: "old", value: 1 }]));
+    await waitForTable(() => expect(view!.loading).toBe(false));
+
+    show("this week");
+    await waitForTable(() => expect(finish).toHaveLength(2));
+    expect(view!.rows.map((row) => row.key)).toEqual(["old"]);
+    expect(view!.loading).toBe(true);
+    finish[1]!(page([{ key: "new", value: 2 }]));
+    await waitForTable(() => expect(view!.loading).toBe(false));
+    expect(view!.rows.map((row) => row.key)).toEqual(["new"]);
+  });
+
   it("sorts locally after the complete result has loaded", async () => {
     const loader = vi.fn(
       async (_options: TabbedDataTableLoaderOptions<TestTab, TestSortKey>) =>

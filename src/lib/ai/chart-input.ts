@@ -187,6 +187,8 @@ export function shareTrendInput(
     visitorsLabel: string;
     otherLabel: string;
     unnamedLabel: string;
+    /** False when one visitor can count for several names, such as sources. */
+    visitorsAddUp: boolean;
     formatSeriesLabel?: (series: BrowserTrendSeries) => string;
   },
 ): ChartExplainInput | null {
@@ -203,13 +205,19 @@ export function shareTrendInput(
   );
   return {
     ...base(context),
-    metrics: [{ label: clip(share.visitorsLabel, "visitors"), additive: true }],
+    metrics: [
+      {
+        label: clip(share.visitorsLabel, "visitors"),
+        additive: share.visitorsAddUp,
+      },
+    ],
     rows: series.map((item, index) => {
       // "Other" covers different names in each period, so it has no change.
+      // Keys are made up per period, so only the label identifies a series.
       const previous = item.isOther
         ? undefined
         : share.comparisonTrendData?.series.find(
-            (candidate) => !candidate.isOther && candidate.key === item.key,
+            (candidate) => !candidate.isOther && candidate.label === item.label,
           );
       return {
         label: labels[index]!,

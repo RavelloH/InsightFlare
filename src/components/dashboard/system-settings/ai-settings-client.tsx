@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
@@ -175,21 +175,19 @@ export function AiSettingsClient({
     enabled: typeof window !== "undefined",
   });
   const config = query.data;
-  const [draft, setDraft] = useState<Draft | null>(null);
+  // Only edited fields are kept, so the others follow the saved settings and
+  // saving does not undo what another administrator changed.
+  const [edits, setEdits] = useState<Partial<Draft>>({});
   const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    if (config) setDraft((current) => current ?? draftOf(config));
-  }, [config]);
+  const saved = config ? draftOf(config) : null;
+  const draft = saved ? { ...saved, ...edits } : null;
+  const edit = (change: Partial<Draft>) =>
+    setEdits((current) => ({ ...current, ...change }));
 
   const dailyLimit = draft ? limitOf(draft.dailyLimit) : null;
   const userDailyLimit = draft ? limitOf(draft.userDailyLimit) : null;
-  const saved = config ? draftOf(config) : null;
-  const changed =
-    draft !== null &&
-    saved !== null &&
-    (Object.keys(draft) as Array<keyof Draft>).some(
-      (key) => draft[key] !== saved[key],
-    );
+  const differs = (key: keyof Draft) => draft?.[key] !== saved?.[key];
+  const changed = (Object.keys(edits) as Array<keyof Draft>).some(differs);
   const valid = dailyLimit !== null && userDailyLimit !== null;
 
   async function save() {
@@ -198,17 +196,17 @@ export function AiSettingsClient({
     setSaving(true);
     try {
       const body: AiConfigUpdate = {
-        enabled: draft.enabled,
-        dailyLimit,
-        userDailyLimit,
-        model: draft.model,
+        ...(differs("enabled") ? { enabled: draft.enabled } : {}),
+        ...(differs("dailyLimit") ? { dailyLimit } : {}),
+        ...(differs("userDailyLimit") ? { userDailyLimit } : {}),
+        ...(differs("model") ? { model: draft.model } : {}),
       };
       const next = await requestAdminService<PublicAiConfig>("ai-config", {
         method: "PATCH",
         body,
       });
       queryClient.setQueryData(queryKey, next);
-      setDraft(draftOf(next));
+      setEdits({});
       void queryClient.invalidateQueries({
         queryKey: ["dashboard", "ai-chart-status"],
       });
@@ -255,9 +253,7 @@ export function AiSettingsClient({
                     id="ai-enabled"
                     checked={draft.enabled}
                     disabled={saving}
-                    onCheckedChange={(enabled) =>
-                      setDraft({ ...draft, enabled })
-                    }
+                    onCheckedChange={(enabled) => edit({ enabled })}
                   />
                 </div>
                 <div className="grid gap-4 sm:grid-cols-3">
@@ -272,7 +268,7 @@ export function AiSettingsClient({
                       aria-invalid={dailyLimit === null}
                       value={draft.dailyLimit}
                       onChange={(event) =>
-                        setDraft({ ...draft, dailyLimit: event.target.value })
+                        edit({ dailyLimit: event.target.value })
                       }
                     />
                   </div>
@@ -287,10 +283,7 @@ export function AiSettingsClient({
                       aria-invalid={userDailyLimit === null}
                       value={draft.userDailyLimit}
                       onChange={(event) =>
-                        setDraft({
-                          ...draft,
-                          userDailyLimit: event.target.value,
-                        })
+                        edit({ userDailyLimit: event.target.value })
                       }
                     />
                   </div>
@@ -299,7 +292,7 @@ export function AiSettingsClient({
                     <Select
                       value={draft.model}
                       disabled={saving}
-                      onValueChange={(model) => setDraft({ ...draft, model })}
+                      onValueChange={(model) => edit({ model })}
                     >
                       <SelectTrigger id="ai-model" className="w-full">
                         <SelectValue />

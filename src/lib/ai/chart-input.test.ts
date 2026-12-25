@@ -269,6 +269,7 @@ describe("trend charts", () => {
         visitorsLabel: "Visitors",
         otherLabel: "Other",
         unnamedLabel: "(no name)",
+        visitorsAddUp: true,
         formatSeriesLabel: (series) => series.label.toUpperCase(),
       }),
     );
@@ -283,8 +284,40 @@ describe("trend charts", () => {
         visitorsLabel: "Visitors",
         otherLabel: "Other",
         unnamedLabel: "-",
+        visitorsAddUp: true,
       }),
     ).toBeNull();
+  });
+
+  it("matches periods by name, and adds up visitors only when it can", () => {
+    const campaigns = (first: string, second: string): BrowserTrendData => ({
+      ...share(12),
+      series: [
+        { key: "campaign", label: first, views: 0, visitors: 9, sessions: 0 },
+        {
+          key: "campaign-2",
+          label: second,
+          views: 0,
+          visitors: 4,
+          sessions: 0,
+        },
+      ],
+    });
+    const input = valid(
+      shareTrendInput(context, {
+        trendData: campaigns("夏季", "冬季"),
+        comparisonTrendData: campaigns("冬季", "春季"),
+        visitorsLabel: "Visitors",
+        otherLabel: "Other",
+        unnamedLabel: "-",
+        visitorsAddUp: false,
+      }),
+    );
+    expect(input.rows).toEqual([
+      { label: "夏季", values: [{ value: 9 }] },
+      { label: "冬季", values: [{ value: 4, previous: 9 }] },
+    ]);
+    expect(input.metrics).toEqual([{ label: "Visitors", additive: false }]);
   });
 
   it("fills in the preset demo sentences", () => {
@@ -298,6 +331,7 @@ describe("trend charts", () => {
       visitorsLabel: "Visitors",
       otherLabel: "Other",
       unnamedLabel: "-",
+      visitorsAddUp: true,
     })!;
     expect(demoChartFindings(table, messages)).toEqual([
       "chrome ranks first with Visitors: 12.",
