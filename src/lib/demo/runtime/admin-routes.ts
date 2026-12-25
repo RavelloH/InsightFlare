@@ -74,8 +74,11 @@ import {
   demoLoginTurnstileConfig,
   demoNotificationPreferences,
 } from "./shared";
-function demoAiConfig(changes: Partial<AiConfig> = {}): PublicAiConfig {
-  const config = { ...defaultAiConfig(), ...changes };
+/** Kept until the page reloads, as each save sends only what was edited. */
+let demoAiChanges: Partial<AiConfig> = {};
+
+function demoAiConfig(): PublicAiConfig {
+  const config = { ...defaultAiConfig(), ...demoAiChanges };
   const entry = {
     userId: getDemoUser().id,
     feature: AI_CHART_FEATURE,
@@ -143,10 +146,12 @@ export function handleDemoAdminRoutes(
     if (path.includes("/admin/ai-config")) {
       const update = parseAiConfigUpdate(bodyRecord);
       if (!update.ok) return demoBadRequest(update.message);
-      return {
-        ok: true,
-        data: demoAiConfig({ ...update.input, updatedAt: Date.now() }),
+      demoAiChanges = {
+        ...demoAiChanges,
+        ...update.input,
+        updatedAt: Date.now(),
       };
+      return { ok: true, data: demoAiConfig() };
     }
     if (path.includes("/admin/analytics-engine-config")) {
       const body = bodyRecord as {

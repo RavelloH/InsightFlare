@@ -364,6 +364,20 @@ describe("answer checks", () => {
     expect(findUnknownNumbers([finding], facts, 2)).toEqual([unknown]);
   });
 
+  it("tells a count of about 2,000 from a year", () => {
+    const busy = '{"time":"2026-12-17","value":2000}';
+    for (const finding of [
+      "On December 17, 2,000 views came from Google.",
+      "On 17 December 2,000 views came from Google.",
+      `On 17 December, 2${String.fromCharCode(0x202f)}000 views came in.`,
+      "12月17日，2,000 次浏览。",
+    ])
+      expect(findUnknownNumbers([finding], busy)).toEqual([]);
+    expect(findUnknownNumbers(["On December 17, 2025."], busy)).toEqual([
+      "2025-12-17",
+    ]);
+  });
+
   it("keeps the sign of an amount", () => {
     const refunds = '{"value":"-$12.50"}';
     expect(findUnknownNumbers(["Revenue was -$12.50."], refunds)).toEqual([]);

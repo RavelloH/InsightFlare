@@ -35,13 +35,15 @@ export function parseFindings(text: string): string[] {
     .map((line) => line.slice(0, MAX_FINDING_LENGTH));
 }
 
+/** Digit groups are left as "1,834", which tells them from a year. */
 function normalize(text: string): string {
   return (
     text
       .replace(/[０-９]+(?:，[０-９]{3})*/g, (digits) =>
         digits.normalize("NFKC"),
       )
-      .replace(/(\d)(?:,|(?! )\p{Zs})(?=\d{3}(?!\d))/gu, "$1")
+      .replace(/，/g, ", ")
+      .replace(/(\d)(?! )\p{Zs}(?=\d{3}(?!\d))/gu, "$1,")
       .normalize("NFKC")
       // Long dashes are punctuation. The others may be a minus sign.
       .replace(/[—―〜〰]/g, " ")
@@ -99,7 +101,8 @@ function readQuoted(source: string): Quoted {
     .replace(/\b(\d{1,2}):(\d{2})\b/g, (_, h, m) => {
       times.push(`${Number(h)}:${m}`);
       return " ";
-    });
+    })
+    .replace(/(\d),(?=\d{3}(?!\d))/g, "$1");
   // "-5" and "-$5" are negative. "3-5" is a range.
   for (const [, minus, digits, unit] of rest.matchAll(
     /(?:(?<![a-z0-9%)])(-)(?:[a-z]{0,3}\p{Sc})?)?(\d+(?:\.\d+)?)\s*(万|萬|億|亿|[km]\b|%|percent\b|パーセント)?/giu,
