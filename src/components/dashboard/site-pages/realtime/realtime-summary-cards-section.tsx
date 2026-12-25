@@ -1,7 +1,13 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState } from "react";
 
 import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview/pages-section";
-import { type OverviewPagesSectionCardData } from "@/components/dashboard/site-pages/overview/types";
+import {
+  type ClientDimensionCardTab,
+  type GeoDimensionCardTab,
+  type OverviewPagesSectionLazyCardData,
+  type PageCardTab,
+  type SourceCardTab,
+} from "@/components/dashboard/site-pages/overview/types";
 import {
   buildLocalityLocationValue,
   buildRegionLocationValue,
@@ -129,7 +135,6 @@ function resolveVisitCityValue(visit: RealtimeVisit): string {
   );
 }
 interface VisitDimensionSpec {
-  key: string;
   getValue: (visit: RealtimeVisit) => string;
   emptyLabel: string;
   emptyKey?: string;
@@ -158,52 +163,34 @@ function finalizeVisitDimensionBuckets(
       return left.label.localeCompare(right.label);
     });
 }
-function aggregateVisitDimensions(
+function aggregateVisitDimension(
   visits: RealtimeVisit[],
-  specs: readonly VisitDimensionSpec[],
-): Record<string, OverviewTabRows> {
-  const bucketsByDimension = new Map<
-    string,
-    Map<string, VisitDimensionBucket>
-  >();
-  for (const spec of specs) {
-    bucketsByDimension.set(spec.key, new Map());
-  }
+  spec: VisitDimensionSpec,
+): OverviewTabRows {
+  const buckets = new Map<string, VisitDimensionBucket>();
 
   for (const visit of visits) {
     const sessionKey = sessionKeyOf(visit);
     const visitorId = visit.visitorId.trim();
+    const value = spec.getValue(visit).trim();
+    const key = value || spec.emptyKey || "__empty__";
 
-    for (const spec of specs) {
-      const value = spec.getValue(visit).trim();
-      const key = value || spec.emptyKey || "__empty__";
-      const buckets = bucketsByDimension.get(spec.key);
-      if (!buckets) continue;
-
-      const bucket = buckets.get(key) ?? {
-        label: value,
-        views: 0,
-        sessionIds: new Set<string>(),
-        visitorIds: new Set<string>(),
-      };
-      bucket.label = spec.resolveLabel
-        ? spec.resolveLabel(value)
-        : value || spec.emptyLabel;
-      bucket.views += 1;
-      bucket.sessionIds.add(sessionKey);
-      if (visitorId) bucket.visitorIds.add(visitorId);
-      buckets.set(key, bucket);
-    }
+    const bucket = buckets.get(key) ?? {
+      label: value,
+      views: 0,
+      sessionIds: new Set<string>(),
+      visitorIds: new Set<string>(),
+    };
+    bucket.label = spec.resolveLabel
+      ? spec.resolveLabel(value)
+      : value || spec.emptyLabel;
+    bucket.views += 1;
+    bucket.sessionIds.add(sessionKey);
+    if (visitorId) bucket.visitorIds.add(visitorId);
+    buckets.set(key, bucket);
   }
 
-  return Object.fromEntries(
-    specs.map((spec) => [
-      spec.key,
-      finalizeVisitDimensionBuckets(
-        bucketsByDimension.get(spec.key) ?? new Map(),
-      ),
-    ]),
-  );
+  return finalizeVisitDimensionBuckets(buckets);
 }
 function aggregateSessionBoundaryRows(
   sessionKeys: Iterable<string>,
@@ -262,146 +249,361 @@ function aggregateSessionBoundaryRows(
       return left.label.localeCompare(right.label);
     });
 }
-function buildCardData(
+let nextRealtimeCardDataResolverKey = 0;
+
+export interface RealtimeCardDataResolver extends OverviewPagesSectionLazyCardData {
+  readonly key: string;
+}
+
+export function createRealtimeCardDataResolver(
   visits: RealtimeVisit[],
   messages: AppMessages,
-): OverviewPagesSectionCardData {
-  const sessionBoundaries = buildSessionBoundaries(visits);
-  const sessionKeys = new Set(visits.map((visit) => sessionKeyOf(visit)));
-  const aggregated = aggregateVisitDimensions(visits, [
-    {
-      key: "path",
-      getValue: (visit) => visit.pathname,
-      emptyLabel: "/",
-      resolveLabel: (value) => value || "/",
-    },
-    {
-      key: "title",
-      getValue: (visit) => visit.title,
-      emptyLabel: messages.common.unknown,
-    },
-    {
-      key: "hostname",
-      getValue: (visit) => visit.hostname,
-      emptyLabel: messages.common.unknown,
-    },
-    {
-      key: "domain",
-      getValue: (visit) => visit.referrerHost,
-      emptyLabel: messages.overview.direct,
-      emptyKey: DIRECT_REFERRER_FILTER_VALUE,
-      resolveLabel: (value) => value || messages.overview.direct,
-    },
-    {
-      key: "link",
-      getValue: (visit) => visit.referrerUrl,
-      emptyLabel: messages.overview.direct,
-      emptyKey: DIRECT_REFERRER_FILTER_VALUE,
-      resolveLabel: (value) => value || messages.overview.direct,
-    },
-    {
-      key: "browser",
-      getValue: (visit) => visit.browser,
-      emptyLabel: messages.common.unknown,
-    },
-    {
-      key: "osVersion",
-      getValue: (visit) => visit.osVersion,
-      emptyLabel: messages.common.unknown,
-    },
-    {
-      key: "deviceType",
-      getValue: (visit) => visit.deviceType,
-      emptyLabel: messages.common.unknown,
-    },
-    {
-      key: "language",
-      getValue: (visit) => visit.language,
-      emptyLabel: messages.common.unknown,
-    },
-    {
-      key: "screenSize",
-      getValue: (visit) => visit.screenSize,
-      emptyLabel: messages.common.unknown,
-    },
-    {
-      key: "country",
-      getValue: (visit) => visit.country,
-      emptyLabel: messages.common.unknown,
-    },
-    {
-      key: "region",
-      getValue: resolveVisitRegionValue,
-      emptyLabel: messages.common.unknown,
-    },
-    {
-      key: "city",
-      getValue: resolveVisitCityValue,
-      emptyLabel: messages.common.unknown,
-    },
-    {
-      key: "continent",
-      getValue: (visit) => visit.continent,
-      emptyLabel: messages.common.unknown,
-    },
-    {
-      key: "timezone",
-      getValue: (visit) => visit.timezone,
-      emptyLabel: messages.common.unknown,
-    },
-    {
-      key: "organization",
-      getValue: (visit) => visit.organization,
-      emptyLabel: messages.common.unknown,
-    },
-  ]);
+): RealtimeCardDataResolver {
+  const key = `realtime:${++nextRealtimeCardDataResolverKey}`;
+  const pageCache = new Map<PageCardTab, OverviewTabRows>();
+  const sourceCache = new Map<SourceCardTab, OverviewTabRows | undefined>();
+  const clientCache = new Map<ClientDimensionCardTab, OverviewTabRows>();
+  const geoCache = new Map<GeoDimensionCardTab, OverviewTabRows>();
+  let sessionBoundaries: Map<string, SessionBoundary> | null = null;
+
+  const getSessionBoundaries = () => {
+    sessionBoundaries ??= buildSessionBoundaries(visits);
+    return sessionBoundaries;
+  };
+
+  const getPageRows = (tab: PageCardTab): OverviewTabRows => {
+    const cached = pageCache.get(tab);
+    if (cached) return cached;
+
+    let rows: OverviewTabRows;
+    switch (tab) {
+      case "path":
+        rows = aggregateVisitDimension(visits, {
+          getValue: (visit) => visit.pathname,
+          emptyLabel: "/",
+          resolveLabel: (value) => value || "/",
+        });
+        break;
+      case "query":
+        rows = [];
+        break;
+      case "title":
+        rows = aggregateVisitDimension(visits, {
+          getValue: (visit) => visit.title,
+          emptyLabel: messages.common.unknown,
+        });
+        break;
+      case "hostname":
+        rows = aggregateVisitDimension(visits, {
+          getValue: (visit) => visit.hostname,
+          emptyLabel: messages.common.unknown,
+        });
+        break;
+      case "entry": {
+        const boundaries = getSessionBoundaries();
+        rows = aggregateSessionBoundaryRows(
+          boundaries.keys(),
+          boundaries,
+          (boundary) => boundary.entryPath,
+          {
+            emptyLabel: "/",
+            resolveLabel: (value) => value || "/",
+          },
+        );
+        break;
+      }
+      case "exit": {
+        const boundaries = getSessionBoundaries();
+        rows = aggregateSessionBoundaryRows(
+          boundaries.keys(),
+          boundaries,
+          (boundary) => boundary.exitPath,
+          {
+            emptyLabel: "/",
+            resolveLabel: (value) => value || "/",
+          },
+        );
+        break;
+      }
+    }
+
+    pageCache.set(tab, rows);
+    return rows;
+  };
+
+  const getSourceRows = (tab: SourceCardTab): OverviewTabRows | undefined => {
+    if (sourceCache.has(tab)) return sourceCache.get(tab);
+
+    let rows: OverviewTabRows | undefined;
+    switch (tab) {
+      case "domain":
+        rows = aggregateVisitDimension(visits, {
+          getValue: (visit) => visit.referrerHost,
+          emptyLabel: messages.overview.direct,
+          emptyKey: DIRECT_REFERRER_FILTER_VALUE,
+          resolveLabel: (value) => value || messages.overview.direct,
+        });
+        break;
+      case "link":
+        rows = aggregateVisitDimension(visits, {
+          getValue: (visit) => visit.referrerUrl,
+          emptyLabel: messages.overview.direct,
+          emptyKey: DIRECT_REFERRER_FILTER_VALUE,
+          resolveLabel: (value) => value || messages.overview.direct,
+        });
+        break;
+      case "channel":
+        rows = undefined;
+        break;
+    }
+
+    sourceCache.set(tab, rows);
+    return rows;
+  };
+
+  const getClientRows = (tab: ClientDimensionCardTab): OverviewTabRows => {
+    const cached = clientCache.get(tab);
+    if (cached) return cached;
+
+    let rows: OverviewTabRows;
+    switch (tab) {
+      case "browser":
+        rows = aggregateVisitDimension(visits, {
+          getValue: (visit) => visit.browser,
+          emptyLabel: messages.common.unknown,
+        });
+        break;
+      case "osVersion":
+        rows = aggregateVisitDimension(visits, {
+          getValue: (visit) => visit.osVersion,
+          emptyLabel: messages.common.unknown,
+        });
+        break;
+      case "deviceType":
+        rows = aggregateVisitDimension(visits, {
+          getValue: (visit) => visit.deviceType,
+          emptyLabel: messages.common.unknown,
+        });
+        break;
+      case "language":
+        rows = aggregateVisitDimension(visits, {
+          getValue: (visit) => visit.language,
+          emptyLabel: messages.common.unknown,
+        });
+        break;
+      case "screenSize":
+        rows = aggregateVisitDimension(visits, {
+          getValue: (visit) => visit.screenSize,
+          emptyLabel: messages.common.unknown,
+        });
+        break;
+    }
+
+    clientCache.set(tab, rows);
+    return rows;
+  };
+
+  const getGeoRows = (tab: GeoDimensionCardTab): OverviewTabRows => {
+    const cached = geoCache.get(tab);
+    if (cached) return cached;
+
+    let rows: OverviewTabRows;
+    switch (tab) {
+      case "country":
+        rows = aggregateVisitDimension(visits, {
+          getValue: (visit) => visit.country,
+          emptyLabel: messages.common.unknown,
+        });
+        break;
+      case "region":
+        rows = aggregateVisitDimension(visits, {
+          getValue: resolveVisitRegionValue,
+          emptyLabel: messages.common.unknown,
+        });
+        break;
+      case "city":
+        rows = aggregateVisitDimension(visits, {
+          getValue: resolveVisitCityValue,
+          emptyLabel: messages.common.unknown,
+        });
+        break;
+      case "continent":
+        rows = aggregateVisitDimension(visits, {
+          getValue: (visit) => visit.continent,
+          emptyLabel: messages.common.unknown,
+        });
+        break;
+      case "timezone":
+        rows = aggregateVisitDimension(visits, {
+          getValue: (visit) => visit.timezone,
+          emptyLabel: messages.common.unknown,
+        });
+        break;
+      case "organization":
+        rows = aggregateVisitDimension(visits, {
+          getValue: (visit) => visit.organization,
+          emptyLabel: messages.common.unknown,
+        });
+        break;
+    }
+
+    geoCache.set(tab, rows);
+    return rows;
+  };
 
   return {
-    page: {
-      path: aggregated.path,
-      query: [],
-      title: aggregated.title,
-      hostname: aggregated.hostname,
-      entry: aggregateSessionBoundaryRows(
-        sessionKeys,
-        sessionBoundaries,
-        (boundary) => boundary.entryPath,
-        {
-          emptyLabel: "/",
-          resolveLabel: (value) => value || "/",
-        },
-      ),
-      exit: aggregateSessionBoundaryRows(
-        sessionKeys,
-        sessionBoundaries,
-        (boundary) => boundary.exitPath,
-        {
-          emptyLabel: "/",
-          resolveLabel: (value) => value || "/",
-        },
-      ),
+    key,
+    hasSourceChannel: false,
+    getPageRows,
+    getSourceRows,
+    getClientRows,
+    getGeoRows,
+  };
+}
+function sameVisitArrayReferences(
+  left: readonly RealtimeVisit[],
+  right: readonly RealtimeVisit[],
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
+function areOverviewTabRowsEqual(
+  left: OverviewTabRows | undefined,
+  right: OverviewTabRows | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    const a = left[i]!;
+    const b = right[i]!;
+    if (
+      a.label !== b.label ||
+      a.views !== b.views ||
+      a.sessions !== b.sessions ||
+      a.visitors !== b.visitors
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function createRealtimeCardRevisionController() {
+  let lastVisits: RealtimeVisit[] | null = null;
+  let lastMessages: AppMessages | null = null;
+  let currentKey = "";
+  let currentOverride: OverviewPagesSectionLazyCardData | null = null;
+  let requestedPageTabs = new Map<PageCardTab, OverviewTabRows>();
+  let requestedSourceTabs = new Map<
+    SourceCardTab,
+    OverviewTabRows | undefined
+  >();
+  let requestedClientTabs = new Map<ClientDimensionCardTab, OverviewTabRows>();
+  let requestedGeoTabs = new Map<GeoDimensionCardTab, OverviewTabRows>();
+
+  const wrapResolver = (
+    resolver: RealtimeCardDataResolver,
+  ): OverviewPagesSectionLazyCardData => ({
+    hasSourceChannel: resolver.hasSourceChannel,
+    getPageRows(tab) {
+      const rows = resolver.getPageRows(tab);
+      requestedPageTabs.set(tab, rows);
+      return rows;
     },
-    source: {
-      domain: aggregated.domain,
-      link: aggregated.link,
+    getSourceRows(tab) {
+      const rows = resolver.getSourceRows(tab);
+      requestedSourceTabs.set(tab, rows);
+      return rows;
     },
-    client: {
-      browser: aggregated.browser,
-      osVersion: aggregated.osVersion,
-      deviceType: aggregated.deviceType,
-      language: aggregated.language,
-      screenSize: aggregated.screenSize,
+    getClientRows(tab) {
+      const rows = resolver.getClientRows(tab);
+      requestedClientTabs.set(tab, rows);
+      return rows;
     },
-    geo: {
-      country: aggregated.country,
-      region: aggregated.region,
-      city: aggregated.city,
-      continent: aggregated.continent,
-      timezone: aggregated.timezone,
-      organization: aggregated.organization,
+    getGeoRows(tab) {
+      const rows = resolver.getGeoRows(tab);
+      requestedGeoTabs.set(tab, rows);
+      return rows;
+    },
+  });
+
+  const haveRequestedTabsChanged = (
+    nextResolver: RealtimeCardDataResolver,
+  ): boolean => {
+    for (const [tab, prevRows] of requestedPageTabs) {
+      if (!areOverviewTabRowsEqual(prevRows, nextResolver.getPageRows(tab))) {
+        return true;
+      }
+    }
+    for (const [tab, prevRows] of requestedSourceTabs) {
+      if (!areOverviewTabRowsEqual(prevRows, nextResolver.getSourceRows(tab))) {
+        return true;
+      }
+    }
+    for (const [tab, prevRows] of requestedClientTabs) {
+      if (!areOverviewTabRowsEqual(prevRows, nextResolver.getClientRows(tab))) {
+        return true;
+      }
+    }
+    for (const [tab, prevRows] of requestedGeoTabs) {
+      if (!areOverviewTabRowsEqual(prevRows, nextResolver.getGeoRows(tab))) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  return {
+    resolve(
+      visits: RealtimeVisit[],
+      messages: AppMessages,
+    ): {
+      cardDataOverride: OverviewPagesSectionLazyCardData;
+      cardDataOverrideKey: string;
+    } {
+      if (
+        currentOverride &&
+        lastMessages === messages &&
+        lastVisits !== null &&
+        sameVisitArrayReferences(lastVisits, visits)
+      ) {
+        lastVisits = visits;
+        return {
+          cardDataOverride: currentOverride,
+          cardDataOverrideKey: currentKey,
+        };
+      }
+
+      const nextResolver = createRealtimeCardDataResolver(visits, messages);
+      const shouldKeepKey =
+        currentOverride !== null &&
+        lastMessages === messages &&
+        !haveRequestedTabsChanged(nextResolver);
+
+      if (!shouldKeepKey) {
+        currentKey = nextResolver.key;
+        requestedPageTabs = new Map();
+        requestedSourceTabs = new Map();
+        requestedClientTabs = new Map();
+        requestedGeoTabs = new Map();
+      }
+
+      lastVisits = visits;
+      lastMessages = messages;
+      currentOverride = wrapResolver(nextResolver);
+      return {
+        cardDataOverride: currentOverride,
+        cardDataOverrideKey: currentKey,
+      };
     },
   };
 }
+
 export const RealtimeSummaryCardsSection = memo(
   function RealtimeSummaryCardsSection({
     locale,
@@ -411,9 +613,10 @@ export const RealtimeSummaryCardsSection = memo(
     visits,
     filters,
   }: RealtimeSummaryCardsSectionProps) {
-    const cardDataOverride = useMemo(
-      () => buildCardData(visits, messages),
-      [messages, visits],
+    const [revisionController] = useState(createRealtimeCardRevisionController);
+    const { cardDataOverride, cardDataOverrideKey } = useMemo(
+      () => revisionController.resolve(visits, messages),
+      [messages, revisionController, visits],
     );
 
     return (
@@ -425,6 +628,7 @@ export const RealtimeSummaryCardsSection = memo(
         pathname=""
         filters={filters}
         cardDataOverride={cardDataOverride}
+        cardDataOverrideKey={cardDataOverrideKey}
         comparisonEnabled={false}
         tableContentTransitionKey="realtime"
       />

@@ -89,6 +89,17 @@ export interface OverviewPagesSectionCardData {
   };
 }
 
+export interface OverviewPagesSectionLazyCardData {
+  getPageRows: (tab: PageCardTab) => OverviewTabRows;
+  getSourceRows: (tab: SourceCardTab) => OverviewTabRows | undefined;
+  hasSourceChannel?: boolean;
+  getClientRows: (tab: ClientDimensionCardTab) => OverviewTabRows;
+  getGeoRows: (tab: GeoDimensionCardTab) => OverviewTabRows;
+}
+
+export type OverviewPagesSectionCardDataOverride =
+  OverviewPagesSectionCardData | OverviewPagesSectionLazyCardData;
+
 export interface PageCardTabMeta {
   label: string;
   columnLabel: string;
@@ -206,7 +217,8 @@ export interface OverviewPagesSectionProps extends OverviewClientPageProps {
   filters: FilterDocument;
   resolvedScope?: FilterScope;
   loading?: boolean;
-  cardDataOverride?: OverviewPagesSectionCardData | null;
+  cardDataOverride?: OverviewPagesSectionCardDataOverride | null;
+  cardDataOverrideKey?: string | number;
   comparisonEnabled?: boolean;
   tableContentTransitionKey?: string | number;
   pageCardRequestNamespace?: string;
