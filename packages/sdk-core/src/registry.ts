@@ -20,13 +20,7 @@
 import { isRevenueCurrency } from "./currencies";
 import { formDefinitions } from "./form-events";
 import { linkDefinitions } from "./link-events";
-import type { MediaEventName } from "./media";
-import {
-  MEDIA_EVENT_IDS,
-  MEDIA_FIELDS,
-  mediaProperties,
-  REMOTE_MEDIA,
-} from "./media";
+import { mediaDefinitions } from "./media";
 import { pageDefinitions } from "./page-events";
 import type { FieldPrivacy } from "./privacy";
 import { cleanField } from "./privacy";
@@ -38,7 +32,7 @@ import {
   siteSearchProperties,
 } from "./site-search";
 import { isLosslessSafeIntegerToken } from "./strict-json";
-import { WEBMCP_EVENT_ID, WEBMCP_EVENT_NAME, webMcpProperties } from "./webmcp";
+import { webMcpDefinition } from "./webmcp";
 
 export type EventNamespace = "custom" | "observation" | "business";
 export type SystemEventKind = Exclude<EventNamespace, "custom">;
@@ -119,43 +113,13 @@ function minorAmount(
   );
 }
 
-const MEDIA_EVENTS = (Object.keys(MEDIA_EVENT_IDS) as MediaEventName[]).map(
-  (name) =>
-    ({
-      name,
-      id: MEDIA_EVENT_IDS[name],
-      browserProducers: ["htmlMedia", ...REMOTE_MEDIA],
-      kind: "observation",
-      allowedSources: ["browser"],
-      schemaVersion: 1,
-      fields: MEDIA_FIELDS,
-      validate: (properties: Record<string, unknown>) =>
-        mediaProperties(name, properties),
-    }) as const,
-);
-
 export const SYSTEM_EVENTS = [
-  ...MEDIA_EVENTS,
+  ...mediaDefinitions,
   ...pwaDefinitions,
   ...pageDefinitions,
   ...formDefinitions,
   ...linkDefinitions,
-  {
-    name: WEBMCP_EVENT_NAME,
-    browserProducers: ["webMcp"],
-    id: WEBMCP_EVENT_ID,
-    kind: "observation",
-    allowedSources: ["browser"],
-    schemaVersion: 1,
-    fields: {
-      toolKey: "identifier",
-      outcome: "fact",
-      durationMs: "fact",
-      errorCode: "fact",
-      invocation: "fact",
-    },
-    validate: webMcpProperties,
-  },
+  webMcpDefinition,
   {
     name: SITE_SEARCH_EVENT_NAME,
     browserProducers: ["siteSearch"],

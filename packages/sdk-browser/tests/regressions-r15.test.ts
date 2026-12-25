@@ -7,41 +7,12 @@ import { TRACKER_FRAGMENTS } from "../src/fragments.generated";
 import { defaultConfig, load } from "./harness";
 
 const STORED = "__insightflare_visitor_site_test__";
-const ordinary: TrackerFeature[] = [
-  "visitor",
-  "hints",
-  "pageview",
-  "spa",
-  "lifecycle",
-  "vitals",
-  "click",
-  "form",
-  "outbound",
-  "debug",
-  "deferred",
-  "queue",
-];
-
-describe("ordinary sites do not pay for observation plugins", () => {
+describe("sites only get the code they use", () => {
   const assemble = (features: TrackerFeature[], config = {}) =>
     assembleTracker(TRACKER_FRAGMENTS, features, {
       ...defaultConfig(features),
       ...config,
     });
-
-  it("ships the plain kernel until an observation plugin needs the gate", () => {
-    expect(TRACKER_FRAGMENTS.kernelPlain.length).toBeLessThan(
-      TRACKER_FRAGMENTS.kernel.length,
-    );
-    for (const features of [[], ordinary]) {
-      const code = assemble(features);
-      expect(code).toContain(TRACKER_FRAGMENTS.kernelPlain);
-      expect(code).not.toContain("no-referrer");
-    }
-    const observed = assemble([...ordinary, "pwa"]);
-    expect(observed).toContain(TRACKER_FRAGMENTS.kernel);
-    expect(observed).not.toContain(TRACKER_FRAGMENTS.kernelPlain);
-  });
 
   it("ships the consent-aware vitals only with the consent adapter", () => {
     expect(assemble(["vitals"])).toContain(TRACKER_FRAGMENTS.vitals);

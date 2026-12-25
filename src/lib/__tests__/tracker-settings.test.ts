@@ -3,11 +3,7 @@ import {
   DEFAULT_TRACKER_FEATURE_SETTINGS,
 } from "@insightflare/sdk-config/plugin-settings";
 import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
-import {
-  hasConflictingBridgeMappings,
-  pausedByBlockingRules,
-  planTrackerBuild,
-} from "@insightflare/sdk-config/settings";
+import { planTrackerBuild } from "@insightflare/sdk-config/settings";
 import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
 import { describe, expect, it } from "vitest";
 
@@ -26,66 +22,6 @@ const settings = {
 };
 
 describe("tracker feature settings", () => {
-  it("keeps the remaining Stage 3 selections site-owned and prunes them under a private path policy", () => {
-    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
-    const combo = {
-      pwa: true,
-      youtube: {
-        mediaKeys: ["video_intro"],
-        mediaTypes: ["video" as const],
-        milestones: [25 as const],
-        reportPause: false,
-      },
-      vimeo: {
-        mediaKeys: ["other_intro"],
-        mediaTypes: ["video" as const],
-        milestones: [75 as const],
-        reportPause: true,
-      },
-      customDom: {
-        rules: [
-          { source: "if:analytics:opened", target: "menu_intent", fields: [] },
-        ],
-        maxPerMinute: 5,
-      },
-    };
-    const features = { ...base, ...combo };
-    expect(acceptsPlugins(combo)).toBe(true);
-    expect(
-      acceptsPlugins({
-        youtube: { ...combo.youtube, mediaTypes: ["audio"] },
-      }),
-    ).toBe(false);
-    const common = {
-      settings,
-      siteId: "s",
-      sessionWindowMs: 1000,
-      euMode: false,
-    };
-    const enabled = planTrackerBuild({
-      ...common,
-      features,
-      allowWithheldUrl: true,
-    });
-    const blocked = planTrackerBuild({
-      ...common,
-      features,
-      allowWithheldUrl: false,
-    });
-    const neutral = planTrackerBuild({
-      ...common,
-      features: base,
-      allowWithheldUrl: true,
-    });
-    for (const f of Object.keys(combo)) {
-      expect(enabled.features.filter((k) => k === f)).toHaveLength(1);
-      expect(blocked.features).not.toContain(f);
-      expect(neutral.features).not.toContain(f);
-      expect(blocked.config).not.toHaveProperty(f);
-      expect(neutral.config).not.toHaveProperty(f);
-    }
-  });
-
   it("bounds site search settings and ships the plugin with any blocking rules", () => {
     const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
     const siteSearch = { ...DEFAULT_SITE_SEARCH, excludePaths: ["/admin/"] };
@@ -115,86 +51,6 @@ describe("tracker feature settings", () => {
       planTrackerBuild({ ...input, euMode: true }).config.siteSearch,
     ).toEqual({ ...siteSearch, storage: false });
   });
-  it("rejects conflicts with a preserved Custom DOM or Data Layer target in a partial update", () => {
-    const dataLayer = {
-      maxPerMinute: 5,
-      rules: [{ source: "sign_up", target: "same_intent", fields: [] }],
-    };
-    const customDom = {
-      maxPerMinute: 5,
-      rules: [
-        { source: "if:analytics:menu", target: "same_intent", fields: [] },
-      ],
-    };
-    const switched = (value: boolean) => (selection: object) =>
-      Object.fromEntries(Object.keys(selection).map((name) => [name, value]));
-    const switchOn = switched(true);
-    const switchOff = switched(false);
-    for (const [existing, next] of [
-      [{ dataLayer }, { customDom }],
-      [{ customDom }, { dataLayer }],
-    ]) {
-      const save = (patch: object) =>
-        previewSiteTrackingConfig("x", site, {
-          settings: { plugins: patch },
-        });
-      const site = previewSiteTrackingConfig("x", null, {
-        siteDomain: "x.example",
-        settings: { plugins: pluginPatch(existing!) },
-      });
-      expect(() => save(pluginPatch(next!))).toThrow(/distinct sources/);
-      // A plugin that is off claims nothing, and is checked when switched on.
-      const off = pluginPatch({ ...next, ...switchOff(existing!) });
-      const swapped = save(off);
-      expect(() =>
-        previewSiteTrackingConfig("x", swapped, {
-          settings: { plugins: pluginPatch(switchOn(existing!)) },
-        }),
-      ).toThrow(/distinct sources/);
-    }
-  });
-  it("keeps ordinary bridges independent and rejects overlapping sources or targets", () => {
-    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
-    const commerce = {
-      maxPerMinute: 10,
-      quoteCurrency: false as const,
-      itemKeys: ["docs"],
-      categories: [],
-      targets: { view_item: "public_item_view" },
-    };
-    const layer = {
-      maxPerMinute: 10,
-      rules: [{ source: "sign_up", target: "signup_intent", fields: [] }],
-    };
-    const conflicts = (features: object) =>
-      hasConflictingBridgeMappings(activePlugins(pluginSettings(features)));
-    expect(conflicts({ dataLayer: layer, commerce })).toBe(false);
-    for (const changed of [
-      { source: "view_item", target: "other" },
-      { source: "other", target: "public_item_view" },
-    ])
-      expect(
-        conflicts({
-          dataLayer: { ...layer, rules: [{ ...changed, fields: [] }] },
-          commerce,
-        }),
-      ).toBe(true);
-    const build = (allowWithheldUrl: boolean) =>
-      planTrackerBuild({
-        siteId: "one",
-        euMode: false,
-        sessionWindowMs: 1000,
-        settings,
-        features: { ...base, commerce, dataLayer: layer },
-        allowWithheldUrl,
-      });
-    for (const name of ["commerce", "dataLayer"]) {
-      expect(build(false).features).not.toContain(name);
-      expect(build(false).config).not.toHaveProperty(name);
-      expect(build(true).features).toContain(name);
-    }
-  });
-
   it("keeps the optional URL hook site-owned and explicit, preserving omissions but never coercing raw settings", () => {
     const base = { siteId: "one", siteDomain: "one.example" };
     expect(normalizeSiteTrackingConfig(base)).not.toHaveProperty(
@@ -224,71 +80,6 @@ describe("tracker feature settings", () => {
         settings: { trackHash: true },
       }),
     ).not.toHaveProperty("pageUrlHookEnabled");
-  });
-
-  it("strictly validates WebMCP opt-in and omits it for incompatible path rules", () => {
-    const cfg = {
-      toolKeys: ["search_docs"],
-      maxConcurrent: 4,
-      maxPerMinute: 20,
-      recordErrors: false,
-    };
-    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
-    for (const invalid of [
-      true,
-      { ...cfg, toolKeys: [] },
-      { ...cfg, toolKeys: ["email@host.tld"] },
-      { ...cfg, toolKeys: ["a", "a"] },
-      { ...cfg, maxConcurrent: 64 },
-      { ...cfg, maxPerMinute: 121 },
-      { ...cfg, recordErrors: "yes" },
-      { ...cfg, unexpected: "secret" },
-    ]) {
-      expect(acceptsPlugins({ webMcp: invalid })).toBe(false);
-    }
-    expect(acceptsPlugins({ webMcp: cfg })).toBe(true);
-    const input = {
-      siteId: "one",
-      settings,
-      features: { ...base, webMcp: cfg },
-      euMode: false,
-      sessionWindowMs: 100,
-    };
-    expect(planTrackerBuild(input).config).not.toHaveProperty("webMcp");
-    expect(
-      planTrackerBuild({ ...input, allowWithheldUrl: true }).config.webMcp,
-    ).toEqual(cfg);
-  });
-  it("requires explicit HTML media keys, closed settings and compatible site policy", () => {
-    const htmlMedia = {
-      mediaKeys: ["intro_video"],
-      mediaTypes: ["video" as const],
-      milestones: [25 as const],
-      reportPause: true,
-    };
-    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
-    expect(acceptsPlugins({ htmlMedia })).toBe(true);
-    for (const invalid of [
-      true,
-      { ...htmlMedia, mediaKeys: [] },
-      { ...htmlMedia, mediaKeys: ["https://private/path"] },
-      { ...htmlMedia, mediaTypes: ["pdf"] },
-      { ...htmlMedia, milestones: [25, 25] },
-      { ...htmlMedia, milestones: [10] },
-    ]) {
-      expect(acceptsPlugins({ htmlMedia: invalid })).toBe(false);
-    }
-    const input = {
-      siteId: "one",
-      settings,
-      features: { ...base, htmlMedia },
-      euMode: false,
-      sessionWindowMs: 100,
-    };
-    expect(planTrackerBuild(input).config).not.toHaveProperty("htmlMedia");
-    expect(
-      planTrackerBuild({ ...input, allowWithheldUrl: true }).config.htmlMedia,
-    ).toEqual(htmlMedia);
   });
 
   it("keeps plugins that were not sent", () => {
@@ -381,6 +172,61 @@ describe("tracker feature settings", () => {
       { minOfflineMs: 0 },
       [{ minOfflineMs: -1 }, { minOfflineMs: 600001 }],
     ],
+    [
+      "htmlMedia",
+      { types: ["video"] },
+      [{ types: ["pdf"] }, { types: ["video", "video"] }, { mediaKeys: [] }],
+    ],
+    [
+      "webMcp",
+      {
+        toolKeys: ["search_docs"],
+        maxConcurrent: 4,
+        maxPerMinute: 20,
+        recordErrors: false,
+      },
+      [
+        { toolKeys: [] },
+        { toolKeys: ["email@host.tld"] },
+        { toolKeys: ["a", "a"] },
+        { maxConcurrent: 64 },
+        { maxPerMinute: 121 },
+        { recordErrors: "yes" },
+        { unexpected: "secret" },
+      ],
+    ],
+    [
+      "commerce",
+      { layerName: "shopLayer", recordValue: false },
+      [{ layerName: "a.b" }, { layerName: "" }, { recordValue: 1 }],
+    ],
+    [
+      "dataLayer",
+      {
+        layerName: "dataLayer",
+        mode: "auto",
+        excludeEvents: ["heartbeat"],
+        rules: [],
+      },
+      [
+        { layerName: "window.dataLayer" },
+        { mode: "all" },
+        // Nothing would be recorded.
+        { mode: "mapped" },
+        { excludeEvents: ["#click"] },
+        { excludeEvents: ["a", "a"] },
+        { maxPerMinute: 5 },
+      ],
+    ],
+    [
+      "customDom",
+      { rules: [{ source: "if:analytics:a", target: "a", fields: [] }] },
+      [
+        { rules: [] },
+        { rules: [{ source: "click", target: "a", fields: [] }] },
+        { maxPerMinute: 5 },
+      ],
+    ],
   ])("checks the settings of %s", (plugin, config, invalid) => {
     expect(acceptsPlugins({ [plugin]: config })).toBe(true);
     for (const part of invalid)
@@ -436,36 +282,20 @@ describe("tracker feature settings", () => {
     expect(both).not.toHaveProperty("formInteraction");
   });
 
-  it("names exactly the plugins that blocking rules keep out of the script", () => {
-    const media = {
-      mediaKeys: ["intro"],
-      mediaTypes: ["video"],
-      milestones: [],
-      reportPause: true,
-    };
+  it("ships every plugin that is on", () => {
     // Planning only looks at whether each plugin is configured.
     const features = {
       ...Object.fromEntries(TRACKER_FEATURES.map((name) => [name, {}])),
       vitals: { sampleRate: 100 },
-      htmlMedia: media,
-      youtube: media,
-      vimeo: media,
     } as unknown as typeof DEFAULT_TRACKER_FEATURE_SETTINGS;
-    const plan = (allowWithheldUrl: boolean) =>
-      planTrackerBuild({
-        siteId: "one",
-        settings: DEFAULT_SITE_SCRIPT_SETTINGS,
-        euMode: false,
-        sessionWindowMs: 1_000,
-        features,
-        allowWithheldUrl,
-      }).features;
-    const shipped = plan(false);
-    const paused = plan(true).filter((name) => !shipped.includes(name));
-    expect(paused).toHaveLength(8);
-    expect(
-      TRACKER_FEATURES.filter((name) => pausedByBlockingRules(name)),
-    ).toEqual(TRACKER_FEATURES.filter((name) => paused.includes(name)));
+    const plan = planTrackerBuild({
+      siteId: "one",
+      settings: DEFAULT_SITE_SCRIPT_SETTINGS,
+      euMode: false,
+      sessionWindowMs: 1_000,
+      features,
+    });
+    expect([...plan.features].sort()).toEqual([...TRACKER_FEATURES].sort());
   });
 
   it("plans the delivered feature list and runtime config", () => {

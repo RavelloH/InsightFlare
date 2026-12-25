@@ -40,6 +40,8 @@ const WITHOUT_CONFIG: ReadonlySet<TrackerFeature> = new Set([
   "pwa",
   "printTracking",
   "formInteraction",
+  "youtube",
+  "vimeo",
 ]);
 
 /** Include each selected feature and its earlier dependencies only once. */
@@ -98,12 +100,9 @@ export function assembleTracker(
       config[feature as keyof RuntimeConfig] === undefined
     )
       throw new TrackerAssemblyFailure("missing_config");
-  // Only the unparameterized kernel has a plain variant without the gate.
   const kernel =
     config.allowPageUrlHook !== true
-      ? urlParameterPolicy || modules.includes("observation")
-        ? "kernel"
-        : "kernelPlain"
+      ? "kernel"
       : modules.includes("targets")
         ? "kernelUrlTargets"
         : "kernelUrlHook";

@@ -62,17 +62,10 @@ const plugins = readPlugins({});
 export function defaultConfig(
   features: readonly TrackerFeature[],
 ): RuntimeConfig {
-  const media = {
-    mediaKeys: ["intro"],
-    mediaTypes: ["audio" as const, "video" as const],
-    milestones: [25 as const, 50 as const, 75 as const, 100 as const],
-    reportPause: true,
-  };
   const selected = {
     ...Object.fromEntries(
       features.map((feature) => [feature, plugins[feature].config]),
     ),
-    ...(features.includes("htmlMedia") ? { htmlMedia: media } : {}),
     ...(features.includes("notFound")
       ? { notFound: { paths: ["/missing"] } }
       : {}),
@@ -93,7 +86,6 @@ export function defaultConfig(
     features: selected,
     euMode: false,
     sessionWindowMs: BASE_CONFIG.window,
-    allowWithheldUrl: true,
   });
   return config;
 }
@@ -104,7 +96,11 @@ export function load(
 ) {
   const win = new Window({
     url: opts.url ?? "https://example.com/start?x=1#top",
-    settings: { disableJavaScriptEvaluation: true },
+    settings: {
+      disableJavaScriptEvaluation: true,
+      disableJavaScriptFileLoading: true,
+      disableIframePageLoading: true,
+    },
   });
   const doc = win.document;
   doc.title = "Start";
@@ -315,7 +311,7 @@ export function load(
     },
     domReady() {
       readyState = "complete";
-      doc.dispatchEvent(new win.Event("DOMContentLoaded"));
+      doc.dispatchEvent(new win.Event("DOMContentLoaded", { bubbles: true }));
     },
   };
 }

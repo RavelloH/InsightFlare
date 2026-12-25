@@ -277,45 +277,6 @@ describe("per-plugin form and copy settings", () => {
     }
   });
 
-  it("marks enabled plugins that saved blocking rules keep out of the script", async () => {
-    const copy = getMessages("en").siteSettings.plugins;
-    const value = pluginSettings({
-      pwa: true,
-      notFound: { paths: ["/404"] },
-    });
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    const render = (allowed: boolean) =>
-      act(async () =>
-        root.render(
-          <TrackerPlugins
-            value={value}
-            saved={value}
-            onChange={() => {}}
-            withheldUrlsAllowed={allowed}
-            trackingStrength="strong"
-            unavailable={false}
-            locked={false}
-            copy={copy}
-          />,
-        ),
-      );
-    const marked = (feature: string) =>
-      container
-        .querySelector(`#tracker-plugin-${feature}-status`)!
-        .textContent!.includes(copy.status.rulesBlocked);
-    try {
-      await render(false);
-      expect(marked("pwa")).toBe(true);
-      for (const feature of ["notFound", "pageview", "clipboard"])
-        expect(marked(feature), feature).toBe(false);
-    } finally {
-      await act(async () => root.unmount());
-      container.remove();
-    }
-  });
-
   it("brings every plugin's configuration back when it is switched off and on", async () => {
     const copy = getMessages("en").siteSettings.plugins;
     const initial = pluginSettings({
@@ -334,13 +295,7 @@ describe("per-plugin form and copy settings", () => {
       fileSelection: { recordSize: false },
       notFound: { paths: ["/404"] },
       fileDownloads: { extensions: ["pdf"], excludePaths: ["/docs/a.pdf"] },
-      commerce: {
-        maxPerMinute: 5,
-        quoteCurrency: false,
-        itemKeys: [],
-        categories: [],
-        targets: { begin_checkout: "checkout" },
-      },
+      commerce: { layerName: "shopLayer", recordValue: false },
       cmp: { provider: "explicit", category: "stats", timeoutMs: 5000 },
     });
     let current = initial;

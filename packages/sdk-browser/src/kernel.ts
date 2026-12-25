@@ -59,9 +59,6 @@ export interface Visit {
 declare const IF_PAGE_URL_HOOK: boolean;
 declare const IF_TARGET_URL_HOOK: boolean;
 declare const IF_URL_PARAMETER_POLICY: boolean;
-// Off only in the plain kernel, which the assembler never pairs with the
-// observation gate or a plugin that depends on it.
-declare const IF_OBSERVATION: boolean;
 
 const W = window as unknown as Record<string, unknown>;
 const script = document.currentScript as HTMLScriptElement;
@@ -101,11 +98,6 @@ export const S: {
   ready_?: Promise<unknown>;
   visitor_?: () => string | undefined;
   log_?: (type: string, status?: number) => void;
-  observation_?: {
-    remember_: (record: CaptureRecord, permit: () => boolean) => void;
-    filter_: (records: CaptureRecord[]) => CaptureRecord[];
-    referrer_: (records: CaptureRecord[]) => "no-referrer" | undefined;
-  };
   /** URL hook variants only; absent code costs ordinary sites nothing. */
   pageUrlHook_?: {
     rewritten_: WeakSet<CaptureRecord>;
@@ -193,28 +185,15 @@ export async function post(records: CaptureRecord[]) {
   const request = {
     // Never send the page's cookies or HTTP credentials, even same-origin.
     credentials: "omit",
-    // Read before filtering: a filtered batch keeps its stricter policy.
-    ...(IF_OBSERVATION
-      ? {
-          referrerPolicy:
-            IF_URL_PARAMETER_POLICY ||
-            (IF_PAGE_URL_HOOK &&
-              records.some((record) => S.pageUrlHook_!.rewritten_.has(record)))
-              ? ("no-referrer" as const)
-              : S.observation_?.referrer_(records),
-        }
+    ...(IF_URL_PARAMETER_POLICY ||
+    (IF_PAGE_URL_HOOK &&
+      records.some((record) => S.pageUrlHook_!.rewritten_.has(record)))
+      ? { referrerPolicy: "no-referrer" as const }
       : {}),
   } as const;
-  // Reading browser-owned signals could itself change live consent.
-  const canSend = IF_OBSERVATION
-    ? () =>
-        live(epoch) &&
-        (!S.observation_ ||
-          (!!(records = S.observation_.filter_(records))[0] && live(epoch)))
-    : () => live(epoch);
   try {
     // Timers (Queue) reach here without capture: reread live consent.
-    if (!canSend()) return false;
+    if (!live(epoch)) return false;
     const response = await fetch(endpoint, {
       ...request,
       method: "POST",
@@ -409,43 +388,22 @@ if (IF_TARGET_URL_HOOK)
   };
 
 /** Build one immutable record, apply hooks once, then route it. The deep
- * copy also takes page data (and runs its getters) inside this generation.
- * A projected caller must import the observation fragment and declare it
- * as a static feature dependency. */
-export function capture(
-  fields: Facts,
-  visit = S.visit_,
-  at = Date.now(),
-  observation?: {
-    context: CollectContextV1;
-    /** Validate the source observation before and after page-owned hooks. */
-    permitted: () => boolean;
-    /** Recheck only live privacy once the record is immutable. By default,
-     * conservatively retain the complete capture predicate. */
-    deliveryPermitted_?: () => boolean;
-  },
-) {
-  const projection = IF_OBSERVATION ? observation : undefined;
+ * copy also takes page data (and runs its getters) inside this generation. */
+export function capture(fields: Facts, visit = S.visit_, at = Date.now()) {
   // Live consent is reread before any page data or developer hook is touched.
   syncMode();
   if (hooking || !allowed()) return;
   const epoch = S.epoch_;
   hooking = true;
   try {
-    // A projected observation requires the statically selected gate. A
-    // hand-assembled build with missing wiring fails closed before hooks.
-    if (projection && (!S.observation_ || !projection.permitted())) return;
-    const display =
-      IF_PAGE_URL_HOOK && !projection
-        ? S.pageUrlHook_!.prepare_(visit, epoch, fields.kind === "pageview")
-        : undefined;
+    const display = IF_PAGE_URL_HOOK
+      ? S.pageUrlHook_!.prepare_(visit, epoch, fields.kind === "pageview")
+      : undefined;
     let record = clone({
       ...fields,
       recordId: uuid(),
       occurredAt: at,
-      context:
-        projection?.context ??
-        (IF_PAGE_URL_HOOK ? context(visit, display) : context(visit)),
+      context: IF_PAGE_URL_HOOK ? context(visit, display) : context(visit),
     } as CaptureRecord);
     if (IF_PAGE_URL_HOOK && display && !admits(epoch)) return;
     const hook = options().beforeSend;
@@ -453,17 +411,11 @@ export function capture(
       // The hook edits a copy; only permitted edits are taken back.
       const result = hook(clone(record) as HookRecord);
       const edited =
-        result &&
-        applyHookEdits(record, clone(result) as CaptureRecord, !!projection);
+        result && applyHookEdits(record, clone(result) as CaptureRecord);
       if (!edited) return void syncMode();
       record = edited;
     }
-    if (!admits(epoch) || (projection && !projection.permitted())) return;
-    if (projection)
-      S.observation_!.remember_(
-        record,
-        projection.deliveryPermitted_ ?? projection.permitted,
-      );
+    if (!admits(epoch)) return;
     if (IF_PAGE_URL_HOOK && display) {
       if (visit && record.kind === "pageview")
         visit.displayHref_ = display.href;

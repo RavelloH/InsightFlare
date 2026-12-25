@@ -4,7 +4,8 @@ import { cleanIdentifier } from "@insightflare/sdk-core/privacy";
 import { isSensitiveField } from "@insightflare/sdk-core/sensitive-fields";
 import { S, settle, type Visit } from "../kernel";
 import { nameOf, visited } from "./elements";
-import { formOf, identify, onLeave, since, type FormIdentity } from "./forms";
+import { formOf, identify, since, type FormIdentity } from "./forms";
+import { onLeave } from "./leave";
 import { listen } from "./listen";
 import { record } from "./record";
 

@@ -155,7 +155,11 @@ describe("field classes", () => {
 describe("system event fields", () => {
   it("classifies every observation", () => {
     for (const definition of systemEventRegistry.definitions)
-      if (definition.kind === "observation")
+      if (
+        definition.kind === "observation" &&
+        // Retired events accept nothing.
+        definition.browserProducers?.length !== 0
+      )
         expect(Object.keys(definition.fields ?? {})).not.toEqual([]);
     const { fields: _, ...unclassified } = systemEventRegistry.get("#print")!;
     expect(() => new SystemEventRegistry([unclassified])).toThrow(

@@ -3,10 +3,7 @@
  * Zod or package-runtime dependency. This does not authorize collection.
  * The authoritative server validates each public /submit batch atomically.
  */
-import { isMediaEventName, MEDIA_WITHHELD_PATH } from "./media";
-import { isPwaEvent } from "./pwa";
 import { resolveEventName } from "./registry";
-import { WEBMCP_EVENT_NAME, WEBMCP_WITHHELD_PATH } from "./webmcp";
 
 export const COLLECT_BATCH_VERSION = 1 as const;
 export const COLLECT_BATCH_LIMITS = {
@@ -78,7 +75,8 @@ interface CollectBase {
 }
 /** eventId is derived from recordId; no redundant caller-controlled ID. */
 export type CollectEventV1 = CollectBase & {
-  /** Optional projection source; never an authority to write revenue or system events. */
+  /** The plugin that forwarded an event of the site itself. The site's
+   * settings for that plugin decide what is kept of it. */
   bridge?: "dataLayer" | "commerce" | "customDom";
   kind: "event";
   name: string;
@@ -450,34 +448,6 @@ export function validateCollectBatchV1(
           )
         )
           issue("properties", "invalid_properties");
-      }
-      if (r.name === WEBMCP_EVENT_NAME || isPwaEvent(r.name)) {
-        if (
-          !object(r.context) ||
-          !only(r.context, ["hostname", "pathname"]) ||
-          r.context.pathname !== WEBMCP_WITHHELD_PATH
-        )
-          issue("context");
-        if (
-          !object(r.identity) ||
-          r.identity.kind !== "standalone" ||
-          !only(r.identity, ["kind"])
-        )
-          issue("identity");
-      }
-      if (isMediaEventName(r.name)) {
-        if (
-          !object(r.context) ||
-          !only(r.context, ["hostname", "pathname"]) ||
-          r.context.pathname !== MEDIA_WITHHELD_PATH
-        )
-          issue("context");
-        if (
-          !object(r.identity) ||
-          r.identity.kind !== "standalone" ||
-          !only(r.identity, ["kind"])
-        )
-          issue("identity");
       }
       if (!identity(r.identity)) issue("identity");
       return;

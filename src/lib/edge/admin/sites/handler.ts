@@ -45,7 +45,6 @@ import { readTeamAccessForIdentity } from "@/lib/edge/auth/site-access";
 import { deleteLegacyEventCopies } from "@/lib/edge/events/deletion";
 import { IngestPathRulesValidationError } from "@/lib/edge/ingest/processing/path-rules";
 import {
-  ConflictingBridgeMappingsError,
   deleteSiteScriptSettings,
   InertQueryRulesError,
   readSiteTrackingConfigDirect,
@@ -559,7 +558,6 @@ export async function handleSiteConfigAdmin(
         req,
         { ok: false, error: message },
         error instanceof BlockingRulesValidationError ||
-          error instanceof ConflictingBridgeMappingsError ||
           error instanceof IngestPathRulesValidationError ||
           error instanceof InertQueryRulesError ||
           error instanceof UrlParameterPolicyUnavailableError ||

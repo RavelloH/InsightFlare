@@ -1,9 +1,11 @@
 // The plugins that run for a site, and the per-request build plan made from
 // them. What a site stores is in plugin-settings.ts.
-import type { CommerceConfig } from "./commerce-bridge";
-import type { CustomDomConfig } from "./custom-dom";
-import type { DataLayerConfig } from "./data-layer";
 import type { FileSelectionConfig, FormFieldConfig } from "./form-plugins";
+import type {
+  CommerceConfig,
+  CustomDomConfig,
+  DataLayerConfig,
+} from "./layer-plugins";
 import type {
   AnchorConfig,
   ChannelConfig,
@@ -22,16 +24,10 @@ import type {
   TextConfig,
 } from "./page-plugins";
 import type { TrackerFeature } from "./plugins";
-import { TRACKER_DEPENDENCIES, TRACKER_FEATURES } from "./plugins";
+import { TRACKER_FEATURES } from "./plugins";
 import type { CmpConfig, RuntimeConfig } from "./runtime";
 import type { SiteSearchConfig } from "./site-search";
 import type { WebMcpConfig } from "./webmcp";
-
-export const TRACKER_404_WITHHELD_PATH = "/__insightflare_path_withheld__";
-
-/** Installed but not shipped while blocking rules need a withheld URL. */
-export const pausedByBlockingRules = (feature: TrackerFeature): boolean =>
-  TRACKER_DEPENDENCIES[feature].includes("observation");
 
 /** The plugins that run, with their configuration. Anything else is false. */
 export interface TrackerFeatureSettings {
@@ -54,8 +50,8 @@ export interface TrackerFeatureSettings {
   pwa?: boolean;
   printTracking?: boolean;
   networkConnectivity?: false | NetworkConfig;
-  youtube?: false | HtmlMediaConfig;
-  vimeo?: false | HtmlMediaConfig;
+  youtube?: boolean;
+  vimeo?: boolean;
   engagement?: false | EngagementConfig;
   webMcp?: false | WebMcpConfig;
   formInteraction?: boolean;
@@ -92,34 +88,6 @@ export const DEFAULT_CMP: CmpConfig = {
   timeoutMs: 10000,
 };
 
-/** Explicit adapters must not map overlapping source actions or ordinary destinations. */
-export function hasConflictingBridgeMappings(
-  features: Pick<
-    TrackerFeatureSettings,
-    "commerce" | "dataLayer" | "customDom"
-  >,
-): boolean {
-  const c = features.commerce,
-    d = features.dataLayer;
-  const destinations = c ? Object.values(c.targets) : [];
-  if (
-    c &&
-    d &&
-    d.rules.some(
-      (r) =>
-        Object.prototype.hasOwnProperty.call(c.targets, r.source) ||
-        destinations.includes(r.target),
-    )
-  )
-    return true;
-  if (!features.customDom) return false;
-  const targets = new Set([
-    ...destinations,
-    ...(d ? d.rules.map((r) => r.target) : []),
-  ]);
-  return features.customDom.rules.some((r) => targets.has(r.target));
-}
-
 /** The site settings a build depends on; the application passes its own record. */
 export interface TrackerSiteSettings {
   trackQueryParams: boolean;
@@ -140,8 +108,6 @@ export function planTrackerBuild(input: {
   /** tracking strength forbids a client visitor id for this request */
   euMode: boolean;
   sessionWindowMs: number;
-  /** Blocking rules do not need the address that some plugins withhold. */
-  allowWithheldUrl?: boolean;
   allowPageUrlHook?: boolean;
 }): TrackerBuildPlan {
   const { settings, features: selected } = input;
@@ -150,10 +116,7 @@ export function planTrackerBuild(input: {
     return (
       config &&
       // EU mode: the visitor module would never store an ID.
-      !(feature === "visitor" && input.euMode) &&
-      (input.allowWithheldUrl || !pausedByBlockingRules(feature)) &&
-      // Nothing to look for.
-      !(typeof config === "object" && "rules" in config && !config.rules.length)
+      !(feature === "visitor" && input.euMode)
     );
   });
   const { vitals, queue, deferred, internalLinks, siteSearch, elementClick } =

@@ -1,7 +1,9 @@
-import type { CommerceConfig } from "./commerce-bridge";
-import type { CustomDomConfig } from "./custom-dom";
-import type { DataLayerConfig } from "./data-layer";
 import type { FileSelectionConfig, FormFieldConfig } from "./form-plugins";
+import type {
+  CommerceConfig,
+  CustomDomConfig,
+  DataLayerConfig,
+} from "./layer-plugins";
 import type {
   AnchorConfig,
   ChannelConfig,
@@ -71,8 +73,6 @@ export interface RuntimeConfig {
   customDom?: CustomDomConfig;
   dataLayer?: DataLayerConfig;
   networkConnectivity?: NetworkConfig;
-  youtube?: HtmlMediaConfig;
-  vimeo?: HtmlMediaConfig;
   engagement?: EngagementConfig;
   webMcp?: {
     toolKeys: readonly string[];

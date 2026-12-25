@@ -1,10 +1,6 @@
-// What the form plugins share: which forms count, how to tell them apart and
-// when their page is left.
-import { cleanUrl } from "@insightflare/sdk-core/privacy";
-import { S } from "../kernel";
+// What the form plugins share: which forms count and how to tell them apart.
 import { isPrivate, nameOf } from "./elements";
-import { hideHooks } from "./hide";
-import { isWeb, target } from "./targets";
+import { addressOf } from "./targets";
 
 const SEARCH = '[role="search"],search';
 const FIELD =
@@ -33,17 +29,7 @@ export function formOf(element: Element) {
 function actionOf(form: HTMLFormElement) {
   // A field called "action" hides the property.
   const action = form.getAttribute("action");
-  if (!action) return;
-  try {
-    const url = new URL(action, document.baseURI);
-    const own = url.origin == location.origin;
-    const to = isWeb(url)
-      ? target(url, own ? "internal" : "outbound")
-      : undefined;
-    return to && cleanUrl((own ? "" : to.origin) + to.pathname);
-  } catch {
-    // Sent nowhere.
-  }
+  return action ? addressOf(action) : undefined;
 }
 
 /** By name and address, or if that is not enough by its place on the page. */
@@ -72,14 +58,3 @@ export const since = (start?: number) =>
   start == null
     ? undefined
     : Math.min(86400000, Math.max(0, Math.round(performance.now() - start)));
-
-export function onLeave(run: () => void) {
-  const nextVisit = S.onVisit_;
-  S.onVisit_ = (visit) => {
-    nextVisit?.(visit);
-    run();
-  };
-  hideHooks.push((leave) => {
-    if (leave) run();
-  });
-}

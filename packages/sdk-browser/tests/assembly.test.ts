@@ -91,10 +91,7 @@ describe("assembly", () => {
         const code = assembleTracker(TRACKER_FRAGMENTS, features, site);
         expect(code, `${features} (respected=${respectPrivacySignals})`).toBe(
           `(cfg=>{${modules
-            .map(
-              (name) =>
-                TRACKER_FRAGMENTS[name === "kernel" ? "kernelPlain" : name],
-            )
+            .map((name) => TRACKER_FRAGMENTS[name])
             .join("")}})(${scriptJson(payload)});\n`,
         );
         // The others run in full below.

@@ -442,7 +442,6 @@ export function SettingsClientPage({
                       config.saved.pageUrlHookEnabled &&
                       config.pageUrlHookAllowed
                     }
-                    withheldUrlsAllowed={config.pageUrlHookAllowed}
                     trackingStrength={config.saved.trackingStrength}
                     respectPrivacySignals={config.saved.respectPrivacySignals}
                     locked={disabled}

@@ -38,6 +38,8 @@ type Fragment = (typeof TRACKER_MODULES)[number];
 const SHARED_CORE: Partial<Record<Fragment, string>> = {
   privacy: "privacy",
   sensitiveFields: "sensitive-fields",
+  external: "external",
+  commerceItems: "commerce",
 };
 
 const forwardSlashes = (input: string) => input.replace(/\\/g, "/");
@@ -99,9 +101,12 @@ function checkImports(meta: esbuild.Metafile) {
     const allows = new Set(
       (name === "kernel"
         ? (["urlParameters"] as const)
-        : name === "urlParameters" || name in SHARED_CORE
+        : name === "urlParameters"
           ? []
-          : (["kernel", ...reach(name)] as const)
+          : [
+              ...(name in SHARED_CORE ? [] : (["kernel"] as const)),
+              ...reach(name),
+            ]
       ).map(fileFor),
     );
     if (name === "kernel") allows.add(KERNEL_HELPER);
@@ -304,7 +309,6 @@ async function build() {
     allowTarget = false,
     cache = nameCache,
     allowUrlParameters = false,
-    observation = true,
     cmp = false,
   ) {
     const result = await minify(raw[TRACKER_MODULES.indexOf(name)], {
@@ -319,7 +323,6 @@ async function build() {
           IF_PAGE_URL_HOOK: allowPage,
           IF_TARGET_URL_HOOK: allowTarget,
           IF_URL_PARAMETER_POLICY: allowUrlParameters,
-          IF_OBSERVATION: observation,
           IF_CMP: cmp,
         },
       },
@@ -329,7 +332,7 @@ async function build() {
     });
     if (!result.code) throw Error(`terser failed: ${name}`);
     if (
-      /IF_(?:(?:PAGE|TARGET)_URL_HOOK|URL_PARAMETER_POLICY|OBSERVATION|CMP)/.test(
+      /IF_(?:(?:PAGE|TARGET)_URL_HOOK|URL_PARAMETER_POLICY|CMP)/.test(
         result.code,
       )
     )
@@ -341,24 +344,12 @@ async function build() {
   for (const name of NAMING_ORDER) fragments[name] = await compile(name);
   checkFragments(fragments);
 
-  // Sites without an observation plugin get a kernel with the projection
-  // gate compiled out. The assembler pairs it only with such closures.
-  const kernelPlain = await compile(
-    "kernel",
-    false,
-    false,
-    structuredClone(nameCache),
-    false,
-    false,
-  );
-  checkFragments({ ...fragments, kernel: kernelPlain });
   const vitalsCmp = await compile(
     "vitals",
     false,
     false,
     structuredClone(nameCache),
     false,
-    true,
     true,
   );
   checkFragments({ ...fragments, vitals: vitalsCmp });
@@ -381,7 +372,6 @@ async function build() {
   checkFragments({ ...fragments, kernel: kernelUrlTargets });
   const variants: Record<string, string> = {
     ...fragments,
-    kernelPlain,
     vitalsCmp,
     kernelUrlHook,
     kernelUrlTargets,

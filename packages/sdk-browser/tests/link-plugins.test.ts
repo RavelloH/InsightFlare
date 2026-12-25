@@ -533,6 +533,6 @@ describe("the script", () => {
     expect(assemble(["outbound"], { allowPageUrlHook })).toContain(
       TRACKER_FRAGMENTS.kernelUrlTargets,
     );
-    expect(assemble(["outbound"])).toContain(TRACKER_FRAGMENTS.kernelPlain);
+    expect(assemble(["outbound"])).toContain(TRACKER_FRAGMENTS.kernel);
   });
 });

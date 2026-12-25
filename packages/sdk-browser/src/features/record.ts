@@ -3,7 +3,6 @@
 import type { CollectProperties } from "@insightflare/sdk-core/collect-batch-v1";
 import { capture, identityOf, off, S, settle, type Visit } from "../kernel";
 
-const MAX_PER_VISIT = 50;
 const counts: Record<string, [view: string, sent: number] | undefined> = {};
 
 /** The visit, or without one the address. */
@@ -12,9 +11,10 @@ export const viewOf = (visit?: Visit | null) => visit?.id_ ?? location.href;
 export function record(
   feature: string,
   name: string,
-  properties: Record<string, string | number | boolean | undefined>,
+  properties: object,
   visit?: Visit | null,
   at = Date.now(),
+  max = 50,
 ) {
   settle();
   if (visit === undefined) visit = S.visit_;
@@ -23,11 +23,13 @@ export function record(
   let count = counts[feature];
   if (count?.[0] != view) counts[feature] = count = [view, 0];
   if (
-    count![1] >= MAX_PER_VISIT ||
+    count![1] >= max ||
     !capture(
       {
         kind: "event",
         name,
+        // Events of the site itself: the collector has to know who found them.
+        bridge: (name[0] == "#" ? undefined : feature) as "dataLayer",
         identity: identityOf(visit),
         // Fields without a value are left out of the record.
         properties: properties as CollectProperties,

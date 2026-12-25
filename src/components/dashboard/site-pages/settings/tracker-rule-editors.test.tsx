@@ -150,67 +150,79 @@ const buttons = (feature: string, label: string) =>
 
 describe("event rules", () => {
   it("builds a data layer event with each kind of property", async () => {
-    await open({
-      dataLayer: {
-        maxPerMinute: 20,
-        rules: [{ source: "sign_up", target: "signup_intent", fields: [] }],
-      },
-    });
+    const stored = {
+      layerName: "dataLayer",
+      mode: "mapped",
+      excludeEvents: [],
+      rules: [{ source: "sign_up", target: "signup", fields: [] }],
+    };
+    await open({ dataLayer: stored });
     const feature = "dataLayer";
     await click(buttons(feature, fields.addProperty)[0]!);
-    await type(control(feature, fields.propertyFrom), "email");
-    expect(alertText(feature)).toBe(fields.privateProperty);
-    await type(control(feature, fields.propertyFrom), "method");
-    // The new name follows the original until it is changed.
-    expect(control(feature, fields.propertyTo).value).toBe("method");
-    await type(control(feature, fields.propertyTo), "channel");
-    await type(control(feature, fields.propertyValues), "social，partner");
-    expect(alertText(feature)).toBeUndefined();
-    expect(current.dataLayer).toMatchObject({
-      rules: [
-        {
-          fields: [
-            {
-              from: "method",
-              to: "channel",
-              type: "enum",
-              values: ["social", "partner"],
-            },
-          ],
-        },
-      ],
-    });
-    const kind = card(feature).querySelector("select")!;
-    await choose(kind, "count");
-    await type(control(feature, fields.propertyMax), "0");
     expect(alertText(feature)).toBe(fields.invalid);
-    await type(control(feature, fields.propertyMax), "12");
+    await type(control(feature, fields.propertyFrom), "plan.name");
+    // The new name follows the original until it is changed.
+    expect(control(feature, fields.propertyTo).value).toBe("name");
     expect(alertText(feature)).toBeUndefined();
-    await choose(kind, "boolean");
-    await type(control(feature, "Max records per minute (1–120)"), "90");
-    expect(current.dataLayer).toEqual({
-      maxPerMinute: 90,
-      rules: [
-        {
-          source: "sign_up",
-          target: "signup_intent",
-          fields: [{ from: "method", to: "channel", type: "boolean" }],
-        },
-      ],
-    });
+    await type(control(feature, fields.propertyTo), "plan");
+    await type(control(feature, fields.propertyFrom), "plan.title");
+    const kind = card(feature).querySelectorAll("select")[1]!;
     await choose(kind, "enum");
     expect(alertText(feature)).toBe(fields.invalid);
-    await click(buttons(feature, fields.remove)[0]!);
+    await type(control(feature, fields.propertyValues), "pro，free");
+    expect(alertText(feature)).toBeUndefined();
+    const field = { from: "plan.title", to: "plan" };
+    expect(current.dataLayer).toEqual({
+      ...stored,
+      rules: [
+        {
+          ...stored.rules[0],
+          fields: [{ ...field, type: "enum", values: ["pro", "free"] }],
+        },
+      ],
+    });
+    await choose(kind, "number");
+    expect(current.dataLayer).toMatchObject({
+      rules: [{ fields: [{ ...field, type: "number" }] }],
+    });
     await click(buttons(feature, fields.addEvent)[0]!);
-    await type(control(feature, fields.eventSource, 1), "signup_intent");
+    await type(control(feature, fields.eventSource, 1), "sign_up");
     await type(control(feature, fields.eventTarget, 1), "other");
     expect(alertText(feature)).toBe(fields.invalid);
+    await type(control(feature, fields.eventSource, 1), "Log in");
+    expect(alertText(feature)).toBeUndefined();
+  });
+
+  it("records every data layer event by default, and keeps rules for later", async () => {
+    await open({});
+    const feature = "dataLayer";
+    await click(card(feature).querySelector(`#tracker-plugin-${feature}`)!);
+    expect(alertText(feature)).toBeUndefined();
+    await type(control(feature, fields.excludeEvents), "heartbeat, #click");
+    expect(alertText(feature)).toBe(fields.invalid);
+    await type(control(feature, fields.excludeEvents), "heartbeat");
+    await type(control(feature, fields.layerName), "my.layer");
+    expect(savable()).toBe(false);
+    await type(control(feature, fields.layerName), "myLayer");
+    expect(savable()).toBe(true);
+    const mode = card(feature).querySelector("select")!;
+    await choose(mode, "mapped");
+    expect(alertText(feature)).toBe(fields.empty);
+    await click(buttons(feature, fields.addEvent)[0]!);
+    await type(control(feature, fields.eventSource), "view");
+    await type(control(feature, fields.eventTarget), "View");
+    await choose(mode, "auto");
+    expect(current.dataLayer).toEqual({
+      layerName: "myLayer",
+      mode: "auto",
+      excludeEvents: ["heartbeat"],
+      rules: [{ source: "view", target: "View", fields: [] }],
+    });
   });
 
   it("keeps the browser event prefix and always-added properties", async () => {
     await open({
       customDom: {
-        maxPerMinute: 20,
         rules: [
           {
             source: "if:analytics:bookmark",
@@ -230,86 +242,18 @@ describe("event rules", () => {
     expect(alertText(feature)).toBe(fields.invalid);
     await type(fixed, "placement=footer, pinned=true");
     expect(alertText(feature)).toBeUndefined();
+    const saved = {
+      source: "if:analytics:save",
+      target: "bookmark",
+      fields: [],
+    };
     expect(current.customDom).toEqual({
-      maxPerMinute: 20,
-      rules: [
-        {
-          source: "if:analytics:save",
-          target: "bookmark",
-          fields: [],
-          fixed: { placement: "footer", pinned: true },
-        },
-      ],
+      rules: [{ ...saved, fixed: { placement: "footer", pinned: true } }],
     });
     await type(fixed, "");
-    expect(current.customDom).toMatchObject({
-      rules: [{ source: "if:analytics:save", target: "bookmark", fields: [] }],
-    });
-    expect(JSON.stringify(current.customDom)).not.toContain("fixed");
+    expect(current.customDom).toEqual({ rules: [saved] });
     await click(buttons(feature, fields.remove)[0]!);
     expect(alertText(feature)).toBe(fields.empty);
-  });
-
-  it("points out a name another plugin already uses", async () => {
-    const rule = { target: "bookmark", fields: [] };
-    await open({
-      dataLayer: { maxPerMinute: 20, rules: [{ ...rule, source: "saved" }] },
-      customDom: {
-        maxPerMinute: 20,
-        rules: [{ ...rule, source: "if:analytics:x", target: "pin" }],
-      },
-    });
-    await type(control("customDom", fields.eventTarget), "bookmark");
-    expect(alertText("customDom")).toBe(fields.invalid);
-    expect(savable()).toBe(false);
-    await type(control("customDom", fields.eventTarget), "pin");
-    expect(alertText("customDom")).toBeUndefined();
-    expect(savable()).toBe(true);
-  });
-});
-
-describe("shopping actions", () => {
-  it("turns actions on with a name and accepts an optional currency", async () => {
-    await open({
-      commerce: {
-        targets: { begin_checkout: "checkout" },
-        itemKeys: [],
-        categories: [],
-        maxPerMinute: 20,
-        quoteCurrency: false,
-      },
-    });
-    const feature = "commerce";
-    const names = fields.commerceActionNames;
-    expect(card(feature).textContent).not.toContain(fields.itemHint);
-    await click(control(feature, names.view_item));
-    expect(card(feature).textContent).toContain(fields.itemHint);
-    await type(control(feature, fields.itemKeys), "pro_plan");
-    await type(control(feature, fields.categories), "plans, addons");
-    expect(card(feature).textContent).not.toContain(fields.itemHint);
-    await type(
-      card(feature).querySelector<HTMLInputElement>(
-        `[aria-label="${names.view_item}: ${fields.eventTarget}"]`,
-      )!,
-      "product_view",
-    );
-    await type(control(feature, fields.currency), "zz");
-    expect(alertText(feature)).toBe(fields.invalid);
-    await type(control(feature, fields.currency), "usd");
-    await type(control(feature, "Max records per minute (1–120)"), "40");
-    expect(alertText(feature)).toBeUndefined();
-    expect(current.commerce).toEqual({
-      targets: { begin_checkout: "checkout", view_item: "product_view" },
-      itemKeys: ["pro_plan"],
-      categories: ["plans", "addons"],
-      maxPerMinute: 40,
-      quoteCurrency: "USD",
-    });
-    await type(control(feature, fields.currency), "");
-    expect(current.commerce).toMatchObject({ quoteCurrency: false });
-    await click(control(feature, names.view_item));
-    await click(control(feature, names.begin_checkout));
-    expect(alertText(feature)).toBe(fields.emptyActions);
   });
 });
 
@@ -379,6 +323,23 @@ describe("plugins that need no setup", () => {
     expect(savable()).toBe(true);
     expect(current.formField).toEqual({ excludeFields: ["topic", "items[]"] });
     expect(current.networkConnectivity).toEqual({ minOfflineMs: 0 });
+  });
+
+  it("reads shop events without setup", async () => {
+    await open({});
+    const feature = "commerce";
+    const labels = copy.pluginFields;
+    await toggle(feature);
+    expect(savable()).toBe(true);
+    await type(control(feature, labels.layerName), "shop-layer");
+    expect(alertText(feature)).toBe(labels.invalid);
+    await type(control(feature, labels.layerName), "shopLayer");
+    await click(control(feature, labels.recordValue));
+    expect(alertText(feature)).toBeUndefined();
+    expect(current.commerce).toEqual({
+      layerName: "shopLayer",
+      recordValue: false,
+    });
   });
 
   it("collects searches without setup and adjusts what is recorded", async () => {

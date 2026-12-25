@@ -1,26 +1,9 @@
 import type { CapturePluginId } from "@insightflare/sdk-config/plugins";
 import type { HookRecord } from "@insightflare/sdk-core/hook-record";
-import type { MediaErrorCode } from "@insightflare/sdk-core/media";
-
-/** Bind only an iframe already owned and instrumented by the application. Times are in seconds. */
-export type MediaObservation =
-  | {
-      kind: "playing" | "progress" | "pause" | "ended";
-      position?: number;
-      duration?: number;
-      rate?: number;
-    }
-  | { kind: "seeking" | "buffering" }
-  | { kind: "error"; code?: MediaErrorCode };
-export interface MediaObserver {
-  observe(event: MediaObservation): void;
-  destroy(): void;
-}
-export type ObservePlayer = (
-  iframe: HTMLIFrameElement,
-  key: string,
-) => MediaObserver | undefined;
-
+import type {
+  CommerceData,
+  CommerceEvent,
+} from "@insightflare/sdk-core/commerce";
 import type { FormFailure } from "@insightflare/sdk-core/form-events";
 import type { ShareResult } from "@insightflare/sdk-core/link-events";
 import type { UiAction, UiType } from "@insightflare/sdk-core/page-events";
@@ -92,15 +75,9 @@ export interface InsightFlareClient {
     name: string,
     type?: UiType,
   ): ((action: UiAction) => boolean) | undefined;
-  /** Explicit, optional observation at an application-owned tool handler boundary. */
-  reportCommerce?(
-    action: import("@insightflare/sdk-config/commerce-bridge").CommerceAction,
-    input: Readonly<Record<string, unknown>>,
-  ): boolean;
-  reportDataLayer?(
-    source: string,
-    input: Readonly<Record<string, unknown>>,
-  ): boolean;
+  /** Reports a shop event that is not in the data layer. It never counts as
+   * revenue. */
+  reportCommerce?(event: CommerceEvent, data: CommerceData): boolean;
   reportPwaPrompt?(
     prompt: object,
     outcome: "shown" | "accepted" | "dismissed",
@@ -137,8 +114,6 @@ export interface InsightFlareClient {
    * not show. Call it as soon as the results arrive: a search is held for up to
    * 3 seconds, and false means it was already recorded without the count. */
   reportSiteSearch?(result: { query: string; resultCount?: number }): boolean;
-  observeYouTubePlayer?: ObservePlayer;
-  observeVimeoPlayer?: ObservePlayer;
   /** Sends queued records now; does nothing without the queue plugin. */
   flush(): void;
   /** Turns on console logs; does nothing without the debug plugin. */

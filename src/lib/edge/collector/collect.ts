@@ -1,37 +1,15 @@
 import {
-  acceptsCommerce,
-  type CommerceConfig,
-} from "@insightflare/sdk-config/commerce-bridge";
-import {
-  acceptsCustomDom,
-  type CustomDomConfig,
-} from "@insightflare/sdk-config/custom-dom";
-import {
-  acceptsDataLayer,
-  type DataLayerConfig,
-} from "@insightflare/sdk-config/data-layer";
-import type { HtmlMediaConfig } from "@insightflare/sdk-config/media";
-import {
-  acceptsHtmlMedia,
-  acceptsRemoteMedia,
-} from "@insightflare/sdk-config/media";
-import { permittedEvent } from "@insightflare/sdk-config/permitted-events";
+  permittedEvent,
+  permittedForward,
+} from "@insightflare/sdk-config/permitted-events";
 import { activePlugins } from "@insightflare/sdk-config/plugin-settings";
 import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
-import { TRACKER_404_WITHHELD_PATH } from "@insightflare/sdk-config/settings";
-import type { WebMcpConfig } from "@insightflare/sdk-config/webmcp";
+import type { CollectEventV1 } from "@insightflare/sdk-core/collect-batch-v1";
 import { OUTBOUND_EVENT_NAME } from "@insightflare/sdk-core/link-events";
-import type { RemoteMediaProvider } from "@insightflare/sdk-core/media";
-import {
-  isMediaEventName,
-  MEDIA_WITHHELD_PATH,
-} from "@insightflare/sdk-core/media";
-import { isPwaEvent } from "@insightflare/sdk-core/pwa";
 import {
   cleanSystemEvent,
   systemEventRegistry,
 } from "@insightflare/sdk-core/registry";
-import { WEBMCP_EVENT_NAME } from "@insightflare/sdk-core/webmcp";
 
 import {
   BLOCKING_FIELD_IDS,
@@ -75,7 +53,6 @@ import {
   normalizeSiteScriptSettings,
   type TrackingStrength,
 } from "@/lib/site-settings";
-import { allowsPathless404 } from "@/lib/tracker-settings";
 const CORS_BASE_HEADERS = {
   "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
   "access-control-allow-headers": "content-type",
@@ -312,15 +289,6 @@ type CollectionDecision =
     };
 type CollectionPolicy = {
   readonly plugins: TrackerFeatureSettings;
-  readonly commerce?: false | CommerceConfig;
-  readonly customDom?: false | CustomDomConfig;
-  readonly dataLayer?: false | DataLayerConfig;
-  readonly pwa?: boolean;
-  readonly webMcp?: false | WebMcpConfig;
-  readonly remoteMedia: Partial<
-    Record<RemoteMediaProvider, HtmlMediaConfig | false>
-  >;
-  readonly htmlMedia?: HtmlMediaConfig | false;
   readonly pathAliases?: CompiledIngestPathRules;
   readonly ordinaryEventRules?: PreparedOrdinaryRules | false;
   readonly blockingRules: ReturnType<typeof parseBlockingRules>;
@@ -376,16 +344,6 @@ async function readCollectionPolicy(
     blockingRules,
     scriptSettings: normalizeSiteScriptSettings(settings),
     plugins,
-    commerce: plugins.commerce,
-    customDom: plugins.customDom,
-    dataLayer: plugins.dataLayer,
-    pwa: plugins.pwa,
-    webMcp: plugins.webMcp,
-    htmlMedia: plugins.htmlMedia,
-    remoteMedia: {
-      youtube: plugins.youtube,
-      vimeo: plugins.vimeo,
-    },
   };
 }
 
@@ -411,7 +369,7 @@ async function decideCollectionPolicy(
   policyFor: ReadCollectionPolicy,
   source: IngestTracePayload["source"],
   attachedEvent: boolean,
-  bridge?: "dataLayer" | "commerce" | "customDom",
+  bridge?: CollectEventV1["bridge"],
 ): Promise<CollectionDecision> {
   const origin = parseOrigin(request);
   const originHostname = parseOriginHostname(origin);
@@ -550,62 +508,24 @@ async function decideCollectionPolicy(
       };
     candidate.eventData = cleaned;
   }
-  if (
-    kind === "custom_event" &&
-    isMediaEventName(candidate.eventName) &&
-    (source !== "submit" ||
-      !allowsPathless404(parsedBlockingRules) ||
-      requestContext.pathname !== MEDIA_WITHHELD_PATH ||
-      !(
-        acceptsHtmlMedia(policy.htmlMedia, candidate.eventName, eventData) ||
-        acceptsRemoteMedia(policy.remoteMedia, candidate.eventName, eventData)
-      ))
-  )
-    return {
-      shouldForward: false,
-      allowOrigin: origin,
-      siteId,
-      payload: null,
-      reason: "observation_not_allowed",
-    };
-  if (
-    kind === "custom_event" &&
-    ((bridge &&
-      (source !== "submit" ||
-        !allowsPathless404(parsedBlockingRules) ||
-        !(bridge === "customDom"
-          ? acceptsCustomDom(policy.customDom, candidate.eventName, eventData)
-          : bridge === "commerce"
-            ? acceptsCommerce(policy.commerce, candidate.eventName, eventData)
-            : acceptsDataLayer(
-                policy.dataLayer,
-                candidate.eventName,
-                eventData,
-              )))) ||
-      (isPwaEvent(candidate.eventName) &&
-        (source !== "submit" ||
-          !policy.pwa ||
-          !allowsPathless404(parsedBlockingRules) ||
-          requestContext.pathname !== TRACKER_404_WITHHELD_PATH)) ||
-      (candidate.eventName === WEBMCP_EVENT_NAME &&
-        (source !== "submit" ||
-          !policy.webMcp ||
-          !allowsPathless404(parsedBlockingRules) ||
-          requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
-          !eventData ||
-          typeof eventData !== "object" ||
-          !("toolKey" in eventData) ||
-          typeof eventData.toolKey !== "string" ||
-          !policy.webMcp.toolKeys.includes(eventData.toolKey) ||
-          ("errorCode" in eventData && !policy.webMcp.recordErrors))))
-  ) {
-    return {
-      shouldForward: false,
-      allowOrigin: origin,
-      siteId,
-      payload: null,
-      reason: "observation_not_allowed",
-    };
+  if (bridge) {
+    const permitted =
+      source === "submit" &&
+      permittedForward(
+        bridge,
+        String(candidate.eventName),
+        policy.plugins,
+        eventData as Record<string, unknown>,
+      );
+    if (!permitted)
+      return {
+        shouldForward: false,
+        allowOrigin: origin,
+        siteId,
+        payload: null,
+        reason: "observation_not_allowed",
+      };
+    candidate.eventData = permitted;
   }
   // Another page an event is about: a blocked one is not recorded either.
   const alternatePath = systemEvent?.automatic
@@ -848,7 +768,7 @@ export async function prepareCollectForward(
     policyFor?: ReadCollectionPolicy;
     diagnostics?: "transport-only";
     attachedEvent?: boolean;
-    bridge?: "dataLayer" | "commerce" | "customDom";
+    bridge?: CollectEventV1["bridge"];
   } = {},
 ): Promise<PreparedCollectForward> {
   const origin = parseOrigin(requestWithCf);

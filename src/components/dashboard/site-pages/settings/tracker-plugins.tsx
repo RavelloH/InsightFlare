@@ -13,11 +13,7 @@ import type {
   DEFAULT_QUEUE,
   TrackerFeatureSettings,
 } from "@insightflare/sdk-config/settings";
-import {
-  hasConflictingBridgeMappings,
-  pausedByBlockingRules,
-  planTrackerBuild,
-} from "@insightflare/sdk-config/settings";
+import { planTrackerBuild } from "@insightflare/sdk-config/settings";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Badge } from "@insightflare/ui/badge";
@@ -75,8 +71,8 @@ import {
   type PluginFieldsCopy,
 } from "./tracker-plugin-fields";
 import {
-  CommerceEditor,
-  MappingEditor,
+  CustomDomEditor,
+  DataLayerEditor,
   type RuleFieldsCopy,
 } from "./tracker-rule-editors";
 
@@ -177,9 +173,9 @@ const pluginUsage = {
   contactLinks: "automatic",
   shareTracking: "automatic",
   fileDownloads: "automatic",
-  commerce: "onDemand",
+  commerce: "automatic",
   customDom: "onDemand",
-  dataLayer: "onDemand",
+  dataLayer: "automatic",
   pwa: "automatic",
   printTracking: "automatic",
   networkConnectivity: "automatic",
@@ -194,10 +190,10 @@ const pluginUsage = {
   formInteraction: "automatic",
   formField: "automatic",
   clipboard: "automatic",
-  htmlMedia: "declarative",
+  htmlMedia: "automatic",
   siteSearch: "automatic",
-  youtube: "onDemand",
-  vimeo: "onDemand",
+  youtube: "automatic",
+  vimeo: "automatic",
   vitals: "automatic",
   debug: "onDemand",
   deferred: "consent",
@@ -272,62 +268,18 @@ area.addEventListener("drop", (event) => {
     language: "html",
   },
   youtube: {
-    source: `let video, timer;
-const kinds = { 0: "ended", 1: "playing", 2: "pause", 3: "buffering" };
-const send = (kind) =>
-  video?.observe({
-    kind,
-    position: player.getCurrentTime(),
-    duration: player.getDuration(),
-    rate: player.getPlaybackRate(),
-  });
-
-const player = new YT.Player("player", {
-  events: {
-    onReady() {
-      video = window.insightflare?.observeYouTubePlayer?.(
-        player.getIframe(),
-        "intro_video",
-      );
-      timer = setInterval(() => send("progress"), 1000);
-    },
-    onStateChange({ data }) {
-      if (kinds[data]) send(kinds[data]);
-    },
-    onError() {
-      video?.observe({ kind: "error" });
-    },
-  },
-});
-
-// When you remove the player:
-clearInterval(timer);
-video?.destroy();`,
-    language: "javascript",
+    source: `<iframe data-insightflare-name="intro_video"
+  src="https://www.youtube.com/embed/VIDEO_ID?enablejsapi=1"></iframe>`,
+    language: "html",
   },
   vimeo: {
-    source: `const player = new Vimeo.Player(iframe);
-const video = window.insightflare?.observeVimeoPlayer?.(iframe, "intro_video");
-let rate = 1;
-const send = (kind) => ({ seconds, duration }) =>
-  video?.observe({ kind, position: seconds, duration, rate });
-
-player.on("playing", send("playing"));
-player.on("timeupdate", send("progress"));
-player.on("pause", send("pause"));
-player.on("ended", send("ended"));
-player.on("error", () => video?.observe({ kind: "error" }));
-player.on("playbackratechange", (event) => {
-  rate = event.playbackRate;
-});
-
-// When you remove the player:
-video?.destroy();`,
-    language: "javascript",
+    source: `<iframe data-insightflare-name="intro_video"
+  src="https://player.vimeo.com/video/VIDEO_ID"></iframe>`,
+    language: "html",
   },
   htmlMedia: {
-    source:
-      '<video controls data-insightflare-media-key="intro_video"></video>',
+    source: `<video controls src="/intro.mp4"
+  data-insightflare-name="intro_video"></video>`,
     language: "html",
   },
   siteSearch: {
@@ -344,8 +296,12 @@ window.insightflare?.setAnalyticsConsent?.("analytics", "denied");`,
     language: "javascript",
   },
   commerce: {
-    source:
-      'window.insightflare?.reportCommerce?.("begin_checkout", { itemCount: 2 });',
+    source: `// Without a data layer:
+window.insightflare?.reportCommerce?.("add_to_cart", {
+  value: 49.9,
+  currency: "USD",
+  items: [{ id: "sku-1", name: "T-shirt", price: 24.95, quantity: 2 }],
+});`,
     language: "javascript",
   },
   customDom: {
@@ -354,8 +310,9 @@ window.insightflare?.setAnalyticsConsent?.("analytics", "denied");`,
     language: "javascript",
   },
   dataLayer: {
-    source:
-      'window.insightflare?.reportDataLayer?.("sign_up", { method: "email" });',
+    source: `// Your site already has something like this:
+dataLayer.push({ event: "sign_up", plan: "pro", trial: true });
+gtag("event", "sign_up", { plan: "pro", trial: true });`,
     language: "javascript",
   },
   pwa: {
@@ -458,7 +415,7 @@ window.insightflare?.setMode("disabled");`,
 
 type DeliveryField = keyof typeof DEFAULT_DEFERRED | keyof typeof DEFAULT_QUEUE;
 /** Enabled, but the current site policy keeps it out of the script. */
-type Suspension = "privacyBlocked" | "rulesBlocked";
+type Suspension = "privacyBlocked";
 type Status = "pendingEnable" | "pendingDisable" | "modified" | PluginIssue;
 type PluginsCopy = {
   labels: Record<PluginCardFeature, string>;
@@ -497,14 +454,6 @@ type PluginsCopy = {
   sampleRate: string;
   sampleHint: string;
   pluginFields: PluginFieldsCopy;
-  htmlMediaFields: {
-    mediaKeys: string;
-    hint: string;
-    audio: string;
-    video: string;
-    milestones: string;
-    pause: string;
-  };
   cmpFields: { category: string; timeout: string };
   webMcpFields: {
     toolKeys: string;
@@ -807,7 +756,6 @@ export function TrackerPlugins({
   issues = {},
   onChange,
   pageUrlHookAvailable,
-  withheldUrlsAllowed = true,
   trackingStrength,
   respectPrivacySignals = false,
   unavailable,
@@ -819,17 +767,12 @@ export function TrackerPlugins({
   issues?: PluginIssues;
   onChange: (settings: PluginSettings) => void;
   pageUrlHookAvailable?: boolean;
-  /** False while path, query or referrer blocking rules are saved. */
-  withheldUrlsAllowed?: boolean;
   trackingStrength: TrackingStrength;
   respectPrivacySignals?: boolean;
   unavailable: boolean;
   locked: boolean;
   copy: PluginsCopy;
 }) {
-  const [mediaKeysDraft, setMediaKeysDraft] = useState<
-    Partial<Record<TrackerFeature, string>>
-  >({});
   const [webMcpKeysDraft, setWebMcpKeysDraft] = useState<string>();
   const lines = (text: string) =>
     text
@@ -865,8 +808,6 @@ export function TrackerPlugins({
   ) as unknown as TrackerFeatureSettings;
   const features = Object.values(pluginGroups).flat();
   const selected = features.filter((feature) => value[feature].enabled);
-  const paused = (feature: PluginCardFeature) =>
-    !withheldUrlsAllowed && pausedByBlockingRules(feature);
   // Plan the script the way the Worker does, so the sizes are the real ones.
   const plan = planTrackerBuild({
     siteId: "",
@@ -878,7 +819,6 @@ export function TrackerPlugins({
     features: selection,
     euMode: trackingStrength === "weak",
     sessionWindowMs: 1,
-    allowWithheldUrl: withheldUrlsAllowed,
     allowPageUrlHook: pageUrlHookAvailable,
   });
   const sizes = useScriptSizes(plan);
@@ -905,22 +845,11 @@ export function TrackerPlugins({
   function renderPlugin(feature: PluginCardFeature) {
     const { enabled } = value[feature];
     const issue = issues[feature];
-    const valid =
-      !enabled ||
-      (!pluginIssue(feature, value[feature]) &&
-        // No two of these may claim the same event.
-        !(
-          (feature === "commerce" ||
-            feature === "dataLayer" ||
-            feature === "customDom") &&
-          hasConflictingBridgeMappings(selection)
-        ));
+    const valid = !enabled || !pluginIssue(feature, value[feature]);
     const privacy: Suspension | undefined =
       feature === "visitor" && trackingStrength === "weak"
         ? "privacyBlocked"
-        : paused(feature)
-          ? "rulesBlocked"
-          : undefined;
+        : undefined;
     const cardProps = {
       feature,
       copy,
@@ -992,89 +921,6 @@ export function TrackerPlugins({
         </TrackerPluginCard>
       );
     }
-    if (
-      feature === "htmlMedia" ||
-      feature === "youtube" ||
-      feature === "vimeo"
-    ) {
-      const { config } = value[feature];
-      const textId = "site-settings-media-keys-" + feature;
-      const fields = copy.htmlMediaFields;
-      const update = (changes: Partial<typeof config>) =>
-        setConfig(feature, { ...config, ...changes });
-      return (
-        <TrackerPluginCard key={feature} {...cardProps}>
-          <div className="grid gap-3">
-            <Label htmlFor={textId}>{fields.mediaKeys}</Label>
-            <SettingsTextarea
-              id={textId}
-              rows={3}
-              placeholder="intro_video"
-              aria-describedby={textId + "-hint"}
-              value={listText(config.mediaKeys, mediaKeysDraft[feature])}
-              onChange={(e) => {
-                const text = e.currentTarget.value;
-                setMediaKeysDraft((prev) => ({ ...prev, [feature]: text }));
-                update({
-                  mediaKeys: lines(text),
-                });
-              }}
-            />
-            <p id={textId + "-hint"} className="text-xs text-muted-foreground">
-              {fields.hint}
-            </p>
-            {feature === "htmlMedia" && (
-              <div className="grid grid-cols-2 gap-3">
-                {(["audio", "video"] as const).map((type) => (
-                  <Label className="flex items-center gap-2" key={type}>
-                    <Switch
-                      checked={config.mediaTypes.includes(type)}
-                      onCheckedChange={(on) =>
-                        update({
-                          mediaTypes: on
-                            ? [...config.mediaTypes, type]
-                            : config.mediaTypes.filter((t) => t !== type),
-                        })
-                      }
-                    />
-                    {fields[type]}
-                  </Label>
-                ))}
-              </div>
-            )}
-            <div className="grid gap-2">
-              <p className="text-xs text-muted-foreground">
-                {fields.milestones}
-              </p>
-              <div className="flex flex-wrap gap-3">
-                {([25, 50, 75, 100] as const).map((step) => (
-                  <Label className="flex items-center gap-2" key={step}>
-                    <Switch
-                      checked={config.milestones.includes(step)}
-                      onCheckedChange={(on) =>
-                        update({
-                          milestones: on
-                            ? [...config.milestones, step].sort((a, b) => a - b)
-                            : config.milestones.filter((v) => v !== step),
-                        })
-                      }
-                    />
-                    {step}%
-                  </Label>
-                ))}
-              </div>
-            </div>
-            <Label className="flex items-center gap-2">
-              <Switch
-                checked={config.reportPause}
-                onCheckedChange={(reportPause) => update({ reportPause })}
-              />
-              {fields.pause}
-            </Label>
-          </div>
-        </TrackerPluginCard>
-      );
-    }
     if (feature === "cmp") {
       const c = value.cmp.config;
       return (
@@ -1106,46 +952,28 @@ export function TrackerPlugins({
         </TrackerPluginCard>
       );
     }
-    if (feature === "dataLayer") {
-      const cfg = value.dataLayer.config;
+    if (feature === "dataLayer")
       return (
         <TrackerPluginCard key={feature} {...cardProps}>
-          <MappingEditor
-            value={cfg}
+          <DataLayerEditor
+            value={value.dataLayer.config}
             valid={valid}
             copy={copy.ruleFields}
-            onChange={(dataLayer) => setConfig("dataLayer", dataLayer)}
+            onChange={(config) => setConfig(feature, config)}
           />
         </TrackerPluginCard>
       );
-    }
-    if (feature === "customDom") {
-      const cfg = value.customDom.config;
+    if (feature === "customDom")
       return (
         <TrackerPluginCard key={feature} {...cardProps}>
-          <MappingEditor
-            dom
-            value={cfg}
+          <CustomDomEditor
+            value={value.customDom.config}
             valid={valid}
             copy={copy.ruleFields}
-            onChange={(customDom) => setConfig("customDom", customDom)}
+            onChange={(config) => setConfig(feature, config)}
           />
         </TrackerPluginCard>
       );
-    }
-    if (feature === "commerce") {
-      const cfg = value.commerce.config;
-      return (
-        <TrackerPluginCard key={feature} {...cardProps}>
-          <CommerceEditor
-            value={cfg}
-            valid={valid}
-            copy={copy.ruleFields}
-            onChange={(commerce) => setConfig("commerce", commerce)}
-          />
-        </TrackerPluginCard>
-      );
-    }
     if (feature === "webMcp") {
       const cfg = value.webMcp.config;
       const fields = copy.webMcpFields;

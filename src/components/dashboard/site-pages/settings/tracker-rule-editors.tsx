@@ -1,16 +1,19 @@
 import type { ReactNode } from "react";
 import { useId, useState } from "react";
 import {
-  COMMERCE_ACTIONS,
-  type CommerceConfig,
-} from "@insightflare/sdk-config/commerce-bridge";
-import type { CustomDomConfig } from "@insightflare/sdk-config/custom-dom";
-import {
+  type CustomDomConfig,
   type DataLayerConfig,
+  DOM_EVENT_PREFIX,
+  enumValue,
+  eventName,
+  layerName,
   type MappingField,
-  safeMappingField,
-} from "@insightflare/sdk-config/data-layer";
-import { isRevenueCurrency } from "@insightflare/sdk-core/currencies";
+  type MappingRule,
+  MAX_FIELDS,
+  MAX_RULES,
+  propertyName,
+  propertyPath,
+} from "@insightflare/sdk-config/layer-plugins";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
@@ -28,7 +31,6 @@ import { RiAddLine, RiDeleteBinLine } from "@remixicon/react";
 import { AnimatePresence, motion } from "motion/react";
 
 import type { AppMessages } from "@/lib/i18n/messages";
-import { formatI18nTemplate } from "@/lib/i18n/template";
 import { cn } from "@/lib/utils";
 
 import { AnimatedMessage } from "./animated-message";
@@ -36,21 +38,8 @@ import { AnimatedMessage } from "./animated-message";
 export type RuleFieldsCopy =
   AppMessages["siteSettings"]["plugins"]["ruleFields"];
 
-const DOM_PREFIX = "if:analytics:";
-const FIELD_KINDS = ["enum", "boolean", "count"] as const;
+const FIELD_KINDS = ["string", "number", "boolean", "enum"] as const;
 
-// Marks the input to fix. The shared validators still decide what can be saved.
-export const validName = (value: string, max = 48) =>
-  value.length <= max &&
-  /^[a-zA-Z][a-zA-Z0-9_-]*$/u.test(value) &&
-  !(value in {}) &&
-  value !== "prototype";
-const validNames = (values: string[], max?: number) =>
-  values.length <= 32 &&
-  new Set(values).size === values.length &&
-  values.every((value) => validName(value, max));
-const privateName = (value: string) =>
-  validName(value) && !safeMappingField(value);
 export const repeated = (values: string[], value: string) =>
   values.filter((item) => item === value).length > 1;
 export const splitList = (text: string) =>
@@ -147,50 +136,6 @@ export function SwitchField({
   );
 }
 
-function LimitField({
-  copy,
-  max,
-  value,
-  onChange,
-}: {
-  copy: RuleFieldsCopy;
-  max: number;
-  value: number;
-  onChange: (value: number) => void;
-}) {
-  const id = useId();
-  return (
-    <EditorField id={id} label={formatI18nTemplate(copy.maxPerMinute, { max })}>
-      <NumberInput id={id} max={max} value={value} onChange={onChange} />
-    </EditorField>
-  );
-}
-
-function NumberInput({
-  id,
-  max,
-  value,
-  onChange,
-}: {
-  id: string;
-  max: number;
-  value: number;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <Input
-      id={id}
-      type="number"
-      min={1}
-      max={max}
-      step={1}
-      aria-invalid={!Number.isInteger(value) || value < 1 || value > max}
-      value={Number.isFinite(value) ? value : ""}
-      onChange={(event) => onChange(event.currentTarget.valueAsNumber)}
-    />
-  );
-}
-
 /** Rows fade in and out; the surrounding card resizer follows the height. */
 export function EditorRows<T>({
   items,
@@ -265,15 +210,6 @@ export function EditorRows<T>({
   );
 }
 
-function fieldOfKind(field: MappingField, kind: string): MappingField {
-  const { from, to } = field;
-  return kind === "boolean"
-    ? { from, to, type: "boolean" }
-    : kind === "count"
-      ? { from, to, type: "count", max: 100 }
-      : { from, to, type: "enum", values: [] };
-}
-
 function MappingFields({
   value,
   copy,
@@ -287,13 +223,8 @@ function MappingFields({
   return (
     <EditorRows
       items={value}
-      max={12}
-      create={(): MappingField => ({
-        from: "",
-        to: "",
-        type: "enum",
-        values: [],
-      })}
+      max={MAX_FIELDS}
+      create={(): MappingField => ({ from: "", to: "", type: "string" })}
       addLabel={copy.addProperty}
       removeLabel={copy.remove}
       onChange={onChange}
@@ -304,15 +235,16 @@ function MappingFields({
             <Input
               id={`${id}-from`}
               value={field.from}
-              placeholder="method"
-              aria-invalid={!safeMappingField(field.from)}
+              placeholder="product.category"
+              aria-invalid={!propertyPath(field.from)}
               onChange={(event) => {
                 const from = event.currentTarget.value.trim();
+                const last = (path: string) => path.split(".").pop() ?? "";
                 // Most properties keep their name; follow until it is changed.
                 update({
                   ...field,
                   from,
-                  to: field.to === field.from ? from : field.to,
+                  to: field.to === last(field.from) ? last(from) : field.to,
                 });
               }}
             />
@@ -321,9 +253,9 @@ function MappingFields({
             <Input
               id={`${id}-to`}
               value={field.to}
-              placeholder="method"
+              placeholder="category"
               aria-invalid={
-                !safeMappingField(field.to) || repeated(names, field.to)
+                !propertyName(field.to) || repeated(names, field.to)
               }
               onChange={(event) =>
                 update({ ...field, to: event.currentTarget.value.trim() })
@@ -333,7 +265,14 @@ function MappingFields({
           <EditorField id={`${id}-kind`} label={copy.propertyKind}>
             <Select
               value={field.type}
-              onValueChange={(kind) => update(fieldOfKind(field, kind))}
+              onValueChange={(type) => {
+                const { from, to } = field;
+                update(
+                  type === "enum"
+                    ? { from, to, type, values: [] }
+                    : { from, to, type: type as "string" },
+                );
+              }}
             >
               <SelectTrigger id={`${id}-kind`} className="w-full">
                 <SelectValue />
@@ -350,33 +289,27 @@ function MappingFields({
           <AutoResizer initial={false} duration={0.2}>
             <AutoTransition
               initial={false}
-              transitionKey={field.type}
+              transitionKey={field.type === "enum" ? "values" : "none"}
               duration={0.14}
             >
-              {field.type === "enum" ? (
+              {field.type === "enum" && (
                 <EditorField id={`${id}-values`} label={copy.propertyValues}>
                   <DraftInput
                     id={`${id}-values`}
                     value={field.values}
                     format={joinList}
                     parse={splitList}
-                    placeholder="email, social"
+                    placeholder="free, pro"
                     aria-invalid={
-                      !field.values.length || !validNames(field.values)
+                      !field.values.length ||
+                      field.values.length > 32 ||
+                      new Set(field.values).size !== field.values.length ||
+                      !field.values.every(enumValue)
                     }
                     onChange={(values) => update({ ...field, values })}
                   />
                 </EditorField>
-              ) : field.type === "count" ? (
-                <EditorField id={`${id}-max`} label={copy.propertyMax}>
-                  <NumberInput
-                    id={`${id}-max`}
-                    max={10000}
-                    value={field.max}
-                    onChange={(max) => update({ ...field, max })}
-                  />
-                </EditorField>
-              ) : null}
+              )}
             </AutoTransition>
           </AutoResizer>
         </div>
@@ -385,294 +318,251 @@ function MappingFields({
   );
 }
 
+type Rule = MappingRule & CustomDomConfig["rules"][number];
+
 /** Data layer and custom DOM rules share one shape; DOM rules add constants. */
-export function MappingEditor<T extends DataLayerConfig | CustomDomConfig>({
-  value,
-  valid,
+function RuleRows({
+  rules,
   dom = false,
   copy,
   onChange,
 }: {
-  value: T;
-  valid: boolean;
+  rules: Rule[];
   dom?: boolean;
   copy: RuleFieldsCopy;
-  onChange: (value: T) => void;
+  onChange: (rules: Rule[]) => void;
 }) {
-  type Rule = CustomDomConfig["rules"][number];
-  const rules: Rule[] = value.rules;
-  const prefix = dom ? DOM_PREFIX : "";
+  const prefix = dom ? DOM_EVENT_PREFIX : "";
   const sources = rules.map((rule) => rule.source);
   const targets = rules.map((rule) => rule.target);
-  const hasPrivateName = rules.some((rule) =>
-    [
-      ...rule.fields.flatMap((field) => [field.from, field.to]),
-      ...Object.keys(rule.fixed ?? {}),
-    ].some(privateName),
+  return (
+    <EditorRows
+      items={rules}
+      max={MAX_RULES}
+      create={(): Rule => ({ source: prefix, target: "", fields: [] })}
+      addLabel={copy.addEvent}
+      removeLabel={copy.remove}
+      onChange={onChange}
+    >
+      {(rule, update, id) => {
+        const source = rule.source.startsWith(prefix)
+          ? rule.source.slice(prefix.length)
+          : rule.source;
+        return (
+          <div className="space-y-3">
+            <div className={cn("grid gap-3", !dom && "sm:grid-cols-2")}>
+              <EditorField
+                id={`${id}-source`}
+                label={dom ? copy.domSource : copy.eventSource}
+              >
+                <div className="flex items-center gap-2">
+                  {dom && (
+                    <span
+                      id={`${id}-prefix`}
+                      className="text-xs text-muted-foreground"
+                    >
+                      {prefix}
+                    </span>
+                  )}
+                  <Input
+                    id={`${id}-source`}
+                    aria-describedby={dom ? `${id}-prefix` : undefined}
+                    value={source}
+                    placeholder={dom ? "article_bookmark" : "sign_up"}
+                    aria-invalid={
+                      !(dom
+                        ? /^[\w.:-]{1,64}$/.test(source)
+                        : eventName(source)) || repeated(sources, rule.source)
+                    }
+                    onChange={(event) => {
+                      const typed = event.currentTarget.value;
+                      update({
+                        ...rule,
+                        source: prefix + (dom ? typed.trim() : typed),
+                      });
+                    }}
+                  />
+                </div>
+              </EditorField>
+              <EditorField id={`${id}-target`} label={copy.eventTarget}>
+                <Input
+                  id={`${id}-target`}
+                  value={rule.target}
+                  placeholder={dom ? "article_bookmark" : "signup"}
+                  aria-invalid={
+                    !eventName(rule.target) || repeated(targets, rule.target)
+                  }
+                  onChange={(event) =>
+                    update({ ...rule, target: event.currentTarget.value })
+                  }
+                />
+              </EditorField>
+            </div>
+            <fieldset className="min-w-0">
+              <legend className="mb-2 text-xs leading-none">
+                {copy.properties}
+              </legend>
+              <MappingFields
+                value={rule.fields}
+                copy={copy}
+                onChange={(fields) => update({ ...rule, fields })}
+              />
+            </fieldset>
+            {dom && (
+              <EditorField id={`${id}-fixed`} label={copy.fixed}>
+                <DraftInput
+                  id={`${id}-fixed`}
+                  value={rule.fixed ?? {}}
+                  format={formatFixed}
+                  parse={parseFixed}
+                  placeholder="placement=sidebar"
+                  aria-invalid={
+                    Object.keys(rule.fixed ?? {}).length > 6 ||
+                    Object.entries(rule.fixed ?? {}).some(
+                      ([name, item]) =>
+                        !propertyName(name) ||
+                        rule.fields.some((field) => field.to === name) ||
+                        (typeof item === "string" && !enumValue(item)),
+                    )
+                  }
+                  onChange={(fixed) => {
+                    const { fixed: _, ...rest } = rule;
+                    update(
+                      Object.keys(fixed).length ? { ...rest, fixed } : rest,
+                    );
+                  }}
+                />
+              </EditorField>
+            )}
+          </div>
+        );
+      }}
+    </EditorRows>
   );
+}
+
+const ruleError = (copy: RuleFieldsCopy, valid: boolean, rules: Rule[]) =>
+  !valid && (rules.length ? copy.invalid : copy.empty);
+
+export function CustomDomEditor({
+  value,
+  valid,
+  copy,
+  onChange,
+}: {
+  value: CustomDomConfig;
+  valid: boolean;
+  copy: RuleFieldsCopy;
+  onChange: (value: CustomDomConfig) => void;
+}) {
   return (
     <div>
-      <div className="space-y-4">
-        <EditorRows
-          items={rules}
-          max={24}
-          create={(): Rule => ({ source: prefix, target: "", fields: [] })}
-          addLabel={copy.addEvent}
-          removeLabel={copy.remove}
-          onChange={(next) => onChange({ ...value, rules: next })}
-        >
-          {(rule, update, id) => {
-            const source = rule.source.startsWith(prefix)
-              ? rule.source.slice(prefix.length)
-              : rule.source;
-            return (
-              <div className="space-y-3">
-                <div className={cn("grid gap-3", !dom && "sm:grid-cols-2")}>
-                  <EditorField
-                    id={`${id}-source`}
-                    label={dom ? copy.domSource : copy.eventSource}
-                  >
-                    <div className="flex items-center gap-2">
-                      {dom && (
-                        <span
-                          id={`${id}-prefix`}
-                          className="text-xs text-muted-foreground"
-                        >
-                          {DOM_PREFIX}
-                        </span>
-                      )}
-                      <Input
-                        id={`${id}-source`}
-                        aria-describedby={dom ? `${id}-prefix` : undefined}
-                        value={source}
-                        placeholder={dom ? "article_bookmark" : "sign_up"}
-                        aria-invalid={
-                          !validName(source) || repeated(sources, rule.source)
-                        }
-                        onChange={(event) =>
-                          update({
-                            ...rule,
-                            source: prefix + event.currentTarget.value.trim(),
-                          })
-                        }
-                      />
-                    </div>
-                  </EditorField>
-                  <EditorField id={`${id}-target`} label={copy.eventTarget}>
-                    <Input
-                      id={`${id}-target`}
-                      value={rule.target}
-                      placeholder={dom ? "article_bookmark" : "signup_intent"}
-                      aria-invalid={
-                        !validName(rule.target) ||
-                        repeated(targets, rule.target) ||
-                        sources.includes(rule.target)
-                      }
-                      onChange={(event) =>
-                        update({
-                          ...rule,
-                          target: event.currentTarget.value.trim(),
-                        })
-                      }
-                    />
-                  </EditorField>
-                </div>
-                <fieldset className="min-w-0">
-                  <legend className="mb-2 text-xs leading-none">
-                    {copy.properties}
-                  </legend>
-                  <MappingFields
-                    value={rule.fields}
-                    copy={copy}
-                    onChange={(fields) => update({ ...rule, fields })}
-                  />
-                </fieldset>
-                {dom && (
-                  <EditorField id={`${id}-fixed`} label={copy.fixed}>
-                    <DraftInput
-                      id={`${id}-fixed`}
-                      value={rule.fixed ?? {}}
-                      format={formatFixed}
-                      parse={parseFixed}
-                      placeholder="placement=sidebar"
-                      aria-invalid={
-                        Object.keys(rule.fixed ?? {}).length > 6 ||
-                        Object.entries(rule.fixed ?? {}).some(
-                          ([name, item]) =>
-                            !safeMappingField(name) ||
-                            rule.fields.some((field) => field.to === name) ||
-                            (typeof item === "string" && !validName(item)),
-                        )
-                      }
-                      onChange={(fixed) => {
-                        const { fixed: _, ...rest } = rule;
-                        update(
-                          Object.keys(fixed).length ? { ...rest, fixed } : rest,
-                        );
-                      }}
-                    />
-                  </EditorField>
-                )}
-              </div>
-            );
-          }}
-        </EditorRows>
-        <LimitField
-          copy={copy}
-          max={120}
-          value={value.maxPerMinute}
-          onChange={(maxPerMinute) => onChange({ ...value, maxPerMinute })}
-        />
-      </div>
+      <RuleRows
+        dom
+        rules={value.rules}
+        copy={copy}
+        onChange={(rules) => onChange({ rules })}
+      />
       <AnimatedMessage error>
-        {!valid &&
-          (!rules.length
-            ? copy.empty
-            : hasPrivateName
-              ? copy.privateProperty
-              : copy.invalid)}
+        {ruleError(copy, valid, value.rules)}
       </AnimatedMessage>
     </div>
   );
 }
 
-export function CommerceEditor({
+const MODES = ["auto", "mapped"] as const;
+
+export function DataLayerEditor({
   value,
   valid,
   copy,
   onChange,
 }: {
-  value: CommerceConfig;
+  value: DataLayerConfig;
   valid: boolean;
   copy: RuleFieldsCopy;
-  onChange: (value: CommerceConfig) => void;
+  onChange: (value: DataLayerConfig) => void;
 }) {
   const id = useId();
-  const names = Object.values(value.targets);
-  const needsItem = (
-    ["view_item", "add_to_cart", "remove_from_cart"] as const
-  ).some((action) => value.targets[action] !== undefined);
-  const missingItem =
-    needsItem && !value.itemKeys.length && !value.categories.length;
+  const { mode } = value;
   return (
     <div>
       <div className="space-y-4">
-        <fieldset className="min-w-0">
-          <legend className="mb-3 text-xs leading-none">
-            {copy.commerceActions}
-          </legend>
-          <div className="divide-y border">
-            {COMMERCE_ACTIONS.map((action) => {
-              const target = value.targets[action];
-              const rowId = `${id}-${action}`;
-              const { [action]: _, ...others } = value.targets;
-              return (
-                <div key={action} className="p-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <Label htmlFor={rowId}>
-                      {copy.commerceActionNames[action]}
-                    </Label>
-                    <Switch
-                      id={rowId}
-                      checked={target !== undefined}
-                      onCheckedChange={(checked) =>
-                        onChange({
-                          ...value,
-                          targets: checked
-                            ? { ...others, [action]: action }
-                            : others,
-                        })
-                      }
-                    />
-                  </div>
-                  <AutoResizer initial={false} duration={0.2}>
-                    <AutoTransition
-                      initial={false}
-                      transitionKey={target === undefined ? "off" : "on"}
-                      duration={0.14}
-                    >
-                      {target !== undefined && (
-                        <div className="p-px pt-3">
-                          <Input
-                            value={target}
-                            aria-label={`${copy.commerceActionNames[action]}: ${copy.eventTarget}`}
-                            placeholder={action}
-                            aria-invalid={
-                              !validName(target) || repeated(names, target)
-                            }
-                            onChange={(event) =>
-                              onChange({
-                                ...value,
-                                targets: {
-                                  ...value.targets,
-                                  [action]: event.currentTarget.value.trim(),
-                                },
-                              })
-                            }
-                          />
-                        </div>
-                      )}
-                    </AutoTransition>
-                  </AutoResizer>
-                </div>
-              );
-            })}
-          </div>
-        </fieldset>
-        <div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {(["itemKeys", "categories"] as const).map((field) => (
-              <EditorField
-                key={field}
-                id={`${id}-${field}`}
-                label={copy[field]}
-              >
-                <DraftInput
-                  id={`${id}-${field}`}
-                  value={value[field]}
-                  format={joinList}
-                  parse={splitList}
-                  placeholder={
-                    field === "itemKeys" ? "pro_plan, starter_plan" : "plans"
-                  }
-                  aria-invalid={!validNames(value[field])}
-                  onChange={(next) => onChange({ ...value, [field]: next })}
-                />
-              </EditorField>
-            ))}
-          </div>
-          <AnimatedMessage>{missingItem && copy.itemHint}</AnimatedMessage>
-        </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <EditorField id={`${id}-currency`} label={copy.currency}>
-            <Input
-              id={`${id}-currency`}
-              value={value.quoteCurrency || ""}
-              maxLength={3}
-              placeholder="USD"
-              aria-invalid={
-                value.quoteCurrency !== false &&
-                !isRevenueCurrency(value.quoteCurrency)
+          <EditorField id={`${id}-mode`} label={copy.mode}>
+            <Select
+              value={mode}
+              onValueChange={(next) =>
+                onChange({ ...value, mode: next as DataLayerConfig["mode"] })
               }
+            >
+              <SelectTrigger id={`${id}-mode`} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {MODES.map((item) => (
+                  <SelectItem key={item} value={item}>
+                    {copy.modes[item]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </EditorField>
+          <EditorField id={`${id}-layer`} label={copy.layerName}>
+            <Input
+              id={`${id}-layer`}
+              value={value.layerName}
+              placeholder="dataLayer"
+              aria-invalid={!layerName(value.layerName)}
               onChange={(event) =>
                 onChange({
                   ...value,
-                  quoteCurrency:
-                    event.currentTarget.value.trim().toUpperCase() || false,
+                  layerName: event.currentTarget.value.trim(),
                 })
               }
             />
           </EditorField>
-          <LimitField
-            copy={copy}
-            max={120}
-            value={value.maxPerMinute}
-            onChange={(maxPerMinute) => onChange({ ...value, maxPerMinute })}
-          />
         </div>
+        <AutoResizer initial={false} duration={0.2}>
+          <AutoTransition initial={false} transitionKey={mode} duration={0.14}>
+            {mode === "auto" ? (
+              <div className="p-px">
+                <EditorField id={`${id}-exclude`} label={copy.excludeEvents}>
+                  <DraftInput
+                    id={`${id}-exclude`}
+                    value={value.excludeEvents}
+                    format={joinList}
+                    parse={splitList}
+                    placeholder="heartbeat, scroll"
+                    aria-invalid={
+                      value.excludeEvents.length > 32 ||
+                      new Set(value.excludeEvents).size !==
+                        value.excludeEvents.length ||
+                      !value.excludeEvents.every(eventName)
+                    }
+                    onChange={(excludeEvents) =>
+                      onChange({ ...value, excludeEvents })
+                    }
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {copy.autoHint}
+                  </p>
+                </EditorField>
+              </div>
+            ) : (
+              <RuleRows
+                rules={value.rules}
+                copy={copy}
+                onChange={(rules) => onChange({ ...value, rules })}
+              />
+            )}
+          </AutoTransition>
+        </AutoResizer>
       </div>
       <AnimatedMessage error>
-        {!valid && (names.length ? copy.invalid : copy.emptyActions)}
+        {mode === "mapped"
+          ? ruleError(copy, valid, value.rules)
+          : !valid && copy.invalid}
       </AnimatedMessage>
     </div>
   );

@@ -1129,144 +1129,6 @@ describe("POST /submit private stage is invisible to the client", () => {
     expect(response.status).toBe(204);
   }
 
-  it("keeps each explicitly integrated remote media provider separately authorized", async () => {
-    const c = {
-      mediaKeys: ["intro_video"],
-      mediaTypes: ["video" as const],
-      milestones: [],
-      reportPause: false,
-    };
-    readSettings.mockResolvedValue({
-      ...settings,
-      trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, youtube: c },
-    });
-    const send = async (provider: string, props = {}) =>
-      submit(
-        req(
-          await batch([
-            {
-              ...records()[1],
-              name: "#media_start",
-              identity: { kind: "standalone" },
-              context: {
-                hostname: "example.com",
-                pathname: "/__insightflare_path_withheld__",
-              },
-              properties: {
-                provider,
-                mediaType: "video",
-                mediaKey: "intro_video",
-                ...props,
-              },
-            },
-          ]),
-        ),
-      );
-    expect((await send("vimeo")).status).toBe(204);
-    expect((await send("html5")).status).toBe(204);
-    expect((await send("youtube", { mediaKey: "private_video" })).status).toBe(
-      204,
-    );
-    await expectPublic(
-      await send("youtube", { accessToken: "private" }),
-      422,
-      "invalid_records",
-    );
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect((await send("youtube")).status).toBe(204);
-    expect(sent()[0].body.events[0]).toMatchObject({
-      systemId: -110,
-      name: "#media_start",
-      visitId: null,
-    });
-  });
-
-  it("requires closed media schema and current HTML player policy before forwarding", async () => {
-    const htmlMedia = {
-      mediaKeys: ["intro_video"],
-      mediaTypes: ["video" as const],
-      milestones: [25 as const],
-      reportPause: false,
-    };
-    const marker = {
-      ...records()[1],
-      name: "#media_progress",
-      identity: { kind: "standalone" },
-      context: {
-        hostname: "example.com",
-        pathname: "/__insightflare_path_withheld__",
-      },
-      properties: {
-        provider: "html5",
-        mediaKey: "intro_video",
-        mediaType: "video",
-        milestone: 25,
-        durationMs: 4000,
-        positionMs: 1000,
-      },
-    };
-    const enabled = {
-      ...settings,
-      trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, htmlMedia },
-    };
-    const send = async (record: Rec, headers?: Record<string, string>) =>
-      submit(req(await batch([record]), { headers }));
-    expect((await send(marker)).status).toBe(204);
-    readSettings.mockResolvedValue(enabled);
-    expect((await send(marker, { "sec-gpc": "1" })).status).toBe(204);
-    expect(
-      (
-        await send({
-          ...marker,
-          properties: { ...marker.properties, provider: "youtube" },
-        })
-      ).status,
-    ).toBe(204);
-    expect(
-      (
-        await send({
-          ...marker,
-          properties: { ...marker.properties, mediaKey: "other" },
-        })
-      ).status,
-    ).toBe(204);
-    expect(
-      (
-        await send({
-          ...marker,
-          properties: { ...marker.properties, milestone: 50, positionMs: 2000 },
-        })
-      ).status,
-    ).toBe(204);
-    const { milestone: _, ...pause } = marker.properties;
-    expect(
-      (await send({ ...marker, name: "#media_pause", properties: pause }))
-        .status,
-    ).toBe(204);
-    for (const forged of [
-      {
-        ...marker,
-        properties: {
-          ...marker.properties,
-          src: "https://private.test/source",
-        },
-      },
-      { ...marker, properties: { ...marker.properties, positionMs: 999 } },
-      { ...marker, properties: { ...marker.properties, positionMs: 4001 } },
-      { ...marker, identity: { kind: "visit", visitId: "secret" } },
-      { ...marker, context: { ...marker.context, title: "secret" } },
-    ])
-      await expectPublic(await send(forged), 422, "invalid_records");
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect((await send(marker)).status).toBe(204);
-    expect(sent()[0].body.events[0]).toMatchObject({
-      name: "#media_progress",
-      systemId: -112,
-      source: "browser",
-      visitId: null,
-    });
-  });
-
   it("applies the site's settings to what its plugins send", async () => {
     const stored = async (
       plugins: Parameters<typeof pluginSettings>[0],
@@ -1308,6 +1170,27 @@ describe("POST /submit private stage is invisible to the client", () => {
       changed: true,
       focusMs: 900,
       refocusCount: 0,
+    };
+    const video = { provider: "html5", type: "video" };
+    const watched = {
+      provider: "youtube",
+      type: "video",
+      videoId: "jNQXAC9IVRw",
+      playedMs: 5000,
+      watchedPercent: 26,
+      completed: false,
+    };
+    const installed = { source: "app_confirmed" };
+    const webMcp = {
+      toolKeys: ["search_docs"],
+      recordErrors: false,
+      maxConcurrent: 2,
+      maxPerMinute: 10,
+    };
+    const call = {
+      toolKey: "search_docs",
+      outcome: "failure",
+      invocation: "app_adapter",
     };
     /** [plugin, its settings, event, what is sent, what is kept] */
     const cases: [string, object | true, string, Rec, Rec | undefined][] = [
@@ -1502,6 +1385,37 @@ describe("POST /submit private stage is invisible to the client", () => {
         { offlineMs: 999 },
         undefined,
       ],
+      [
+        "htmlMedia",
+        { types: ["video"] },
+        "#media_start",
+        { ...video, src: "/intro.mp4?token=1", title: "Tour" },
+        { ...video, src: "/intro.mp4", title: "Tour" },
+      ],
+      [
+        "htmlMedia",
+        { types: ["audio"] },
+        "#media_start",
+        { ...video, durationMs: 9000 },
+        undefined,
+      ],
+      ["youtube", true, "#media_end", watched, watched],
+      ["vimeo", true, "#media_end", watched, undefined],
+      ["pwa", true, "#pwa_install", { source: "app_confirmed" }, installed],
+      [
+        "webMcp",
+        webMcp,
+        "#webmcp_call",
+        { ...call, errorCode: "timeout" },
+        call,
+      ],
+      [
+        "webMcp",
+        webMcp,
+        "#webmcp_call",
+        { ...call, toolKey: "other" },
+        undefined,
+      ],
     ];
     for (const [plugin, config, name, properties, kept] of cases) {
       const on = { [plugin]: config };
@@ -1560,6 +1474,10 @@ describe("POST /submit private stage is invisible to the client", () => {
     ["#print", { action: "dialog_opened" }],
     ["#network_change", { state: "online", previous: "offline" }],
     ["#ui_interaction", { componentKey: "faq", action: "expand" }],
+    ["#media_start", { provider: "youtube", type: "video", videoId: "x" }],
+    ["#media_progress", { provider: "html5", type: "video", milestone: 25 }],
+    ["#pwa_install", { source: "app_confirmed", url: "private" }],
+    ["#webmcp_call", { toolKey: "a", outcome: "success", arguments: "x" }],
   ])("refuses a malformed %s", async (name, properties) => {
     const body = await batch([{ ...records()[1], name, properties }]);
     await expectPublic(await submit(req(body)), 422, "invalid_records");
@@ -1664,248 +1582,102 @@ describe("POST /submit private stage is invisible to the client", () => {
     });
   });
 
-  it("accepts only masked ordinary commerce intents matching the site quote policy", async () => {
-    const commerce = {
-      targets: { begin_checkout: "checkout_intent" },
-      itemKeys: [],
-      categories: [],
-      maxPerMinute: 5,
-      quoteCurrency: "JPY",
+  it("applies the site's settings again to forwarded events", async () => {
+    const stored = async (
+      plugins: Parameters<typeof pluginSettings>[0],
+      bridge: string,
+      name: string,
+      properties: Rec,
+      headers?: Record<string, string>,
+    ) => {
+      fetchMock.mockClear();
+      readSettings.mockResolvedValue({
+        ...settings,
+        plugins: pluginSettings(plugins),
+      });
+      const body = await batch([{ ...records()[1], bridge, name, properties }]);
+      expect((await submit(req(body, { headers }))).status).toBe(204);
+      return sent()[0]?.body.client;
     };
-    const item = {
-      ...records()[1],
-      name: "checkout_intent",
-      bridge: "commerce",
-      identity: { kind: "standalone" },
-      context: {
-        hostname: "example.com",
-        pathname: "/__insightflare_commerce__",
-      },
-      properties: { itemCount: 2, currency: "JPY", quotedValueMinor: 55 },
+    const layer = {
+      layerName: "dataLayer",
+      mode: "auto",
+      excludeEvents: ["heartbeat"],
+      rules: [],
     };
-    const send = (record: Rec, headers?: Record<string, string>) =>
-      batch([record]).then((b) => submit(req(b, { headers })));
-    await send(item);
-    readSettings.mockResolvedValue({
-      ...settings,
-      trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, commerce },
-    });
-    for (const properties of [
-      { orderId: "secret" },
-      { currency: "USD", quotedValueMinor: 42 },
-      { quotedValueMinor: 7 },
-      { itemKey: "private" },
-    ])
-      await send({ ...item, properties });
-    await send(item, { "sec-gpc": "1" });
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect((await send(item)).status).toBe(204);
-    expect(sent()[0].body.events[0]).toMatchObject({
-      name: "checkout_intent",
-      visitId: null,
-      source: "browser",
-    });
-  });
-  it("leaves pre-existing same-path ordinary events unchanged without a bridge tag", async () => {
-    const item = {
-      ...records()[1],
-      name: "ordinary",
-      identity: { kind: "standalone" },
-      context: {
-        hostname: "example.com",
-        pathname: "/__insightflare_commerce__",
-      },
-      properties: { ordinary: true },
-    };
-    expect((await submit(req(await batch([item])))).status).toBe(204);
-    expect(sent()[0].body.events[0].name).toBe("ordinary");
-  });
-  it("requires explicit site rules even when a Custom DOM marker was sent", async () => {
-    const customDom = {
-      maxPerMinute: 2,
-      rules: [
-        {
-          source: "if:analytics:article_bookmark",
-          target: "article_bookmark",
-          fields: [
-            {
-              from: "state",
-              to: "state",
-              type: "enum",
-              values: ["added", "removed"],
-            },
-          ],
-          fixed: { area: "docs" },
-        },
-      ],
-    };
-    const item = {
-      ...records()[1],
-      bridge: "customDom",
-      name: "article_bookmark",
-      identity: { kind: "standalone" },
-      context: {
-        hostname: "example.com",
-        pathname: "/__insightflare_custom_dom__",
-      },
-      properties: { area: "docs", state: "added" },
-    };
-    const send = (r: Rec, headers?: Record<string, string>) =>
-      batch([r]).then((b) => submit(req(b, { headers })));
-    await send(item);
-    readSettings.mockResolvedValue({
-      ...settings,
-      trackerFeatures: {
-        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
-        customDom: JSON.parse(JSON.stringify(customDom)),
-      },
-    });
-    await send({ ...item, properties: { area: "other" } });
-    await send({
-      ...item,
-      properties: { area: "docs", privateToken: "private" },
-    });
-    await send(item, { dnt: "1" });
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect((await send(item)).status).toBe(204);
-    expect(sent()[0].body.events[0]).toMatchObject({
-      name: "article_bookmark",
-      visitId: null,
-      source: "browser",
-    });
-  });
-  it("honors current Data Layer mappings on the masked route, without accepting unrelated private fields", async () => {
-    const dataLayer = {
-      rules: [
-        {
-          source: "sign_up",
-          target: "signup_intent",
-          fields: [
-            {
-              from: "method",
-              to: "method",
-              type: "enum",
-              values: ["email", "social"],
-            },
-            { from: "count", to: "count", type: "count", max: 8 },
-          ],
-        },
-      ],
-      maxPerMinute: 2,
-    } as const;
-    const item = {
-      ...records()[1],
-      name: "signup_intent",
-      bridge: "dataLayer",
-      identity: { kind: "standalone" },
-      context: {
-        hostname: "example.com",
-        pathname: "/__insightflare_data_layer__",
-      },
-      properties: { method: "email" },
-    };
-    const send = (record: Rec, headers?: Record<string, string>) =>
-      batch([record]).then((b) => submit(req(b, { headers })));
-    expect((await send(item)).status).toBe(204);
-    expect(fetchMock).not.toHaveBeenCalled();
-    readSettings.mockResolvedValue({
-      ...settings,
-      trackerFeatures: {
-        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
-        dataLayer: JSON.parse(JSON.stringify(dataLayer)),
-      },
-    });
-    for (const record of [
-      { ...item, properties: { method: "other" } },
-      { ...item, properties: { private: "no" } },
-      { ...item, identity: { kind: "standalone", visitorId: "private" } },
-      { ...item, context: { ...item.context, title: "private" } },
-      { ...item, name: "not_mapped" },
-    ])
-      await send(record);
-    await send(item, { dnt: "1" });
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect((await send(item)).status).toBe(204);
-    expect(sent()[0].body.events[0]).toMatchObject({
-      name: "signup_intent",
-      visitId: null,
-    });
-  });
-  it("admits only enabled, allowlisted standalone WebMCP observations with a closed projection", async () => {
-    const marker = {
-      ...records()[1],
-      name: "#webmcp_call",
-      identity: { kind: "standalone" },
-      context: {
-        hostname: "example.com",
-        pathname: "/__insightflare_path_withheld__",
-      },
-      properties: {
-        toolKey: "search_docs",
-        outcome: "success",
-        invocation: "app_adapter",
-      },
-    };
-    const webMcp = {
-      toolKeys: ["search_docs"],
-      recordErrors: false,
-      maxConcurrent: 2,
-      maxPerMinute: 10,
-    };
-    const enabled = {
-      ...settings,
-      trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, webMcp },
-    };
-    const send = async (record: Rec, headers?: Record<string, string>) =>
-      submit(req(await batch([record]), { headers }));
-    expect((await send(marker)).status).toBe(204);
-    readSettings.mockResolvedValue(enabled);
-    expect((await send(marker, { "sec-gpc": "1" })).status).toBe(204);
-    expect((await send(marker, { dnt: "1" })).status).toBe(204);
-    expect(
-      (
-        await send({
-          ...marker,
-          properties: { ...marker.properties, toolKey: "other" },
-        })
-      ).status,
-    ).toBe(204);
-    expect(
-      (
-        await send({
-          ...marker,
-          properties: {
-            ...marker.properties,
-            outcome: "failure",
-            errorCode: "execution",
-          },
-        })
-      ).status,
-    ).toBe(204);
-    readSettings.mockResolvedValue({ ...enabled, pathBlacklist: ["/private"] });
-    expect((await send(marker)).status).toBe(204);
-    readSettings.mockResolvedValue(enabled);
-    for (const forged of [
-      { ...marker, properties: { ...marker.properties, arguments: "private" } },
-      { ...marker, properties: { ...marker.properties, errorCode: "private" } },
+    const rules = [
       {
-        ...marker,
-        properties: { ...marker.properties, durationMs: 86_400_001 },
+        source: "sign up",
+        target: "signup",
+        fields: [
+          { from: "plan.name", to: "plan", type: "enum", values: ["pro"] },
+          { from: "phone", to: "phone", type: "string" },
+        ],
       },
-      { ...marker, context: { ...marker.context, title: "private" } },
-      { ...marker, context: { ...marker.context, pathname: "/private" } },
-      { ...marker, identity: { kind: "visit", visitId: "private" } },
-      { ...marker, identity: { kind: "standalone", userId: "private" } },
-    ])
-      await expectPublic(await send(forged), 422, "invalid_records");
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect((await send(marker)).status).toBe(204);
-    expect(sent()[0].body.events[0]).toMatchObject({
-      name: "#webmcp_call",
-      systemId: -109,
-      source: "browser",
-      visitId: null,
-    });
+    ];
+    const customDom = {
+      rules: [
+        { ...rules[0], source: "if:analytics:x", fixed: { area: "docs" } },
+      ],
+    };
+    const shop = { layerName: "dataLayer", recordValue: false };
+    const sentFields = { plan: "pro", email: "a@b.co", phone: "13800138000" };
+    /** [plugin, its settings, event, what is sent, what is kept] */
+    const cases: [string, object, string, Rec, Rec | undefined][] = [
+      ["dataLayer", layer, "signup", sentFields, { plan: "pro" }],
+      ["dataLayer", layer, "heartbeat", {}, undefined],
+      [
+        "dataLayer",
+        { ...layer, mode: "mapped", rules },
+        "signup",
+        { ...sentFields, extra: 1 },
+        { plan: "pro" },
+      ],
+      [
+        "dataLayer",
+        { ...layer, mode: "mapped", rules },
+        "other",
+        {},
+        undefined,
+      ],
+      [
+        "commerce",
+        shop,
+        "purchase",
+        {
+          value: 5,
+          orderId: "T-1",
+          items: [{ name: "Shirt", price: 5, coupon: "X" }],
+        },
+        { itemCount: 1, items: [{ name: "Shirt" }] },
+      ],
+      ["commerce", shop, "signup", {}, undefined],
+      [
+        "customDom",
+        customDom,
+        "signup",
+        { plan: "free", area: "forged" },
+        { area: "docs" },
+      ],
+      ["customDom", customDom, "other", {}, undefined],
+    ];
+    for (const [plugin, config, name, properties, kept] of cases) {
+      const on = { [plugin]: config };
+      const label = `${plugin} ${name}`;
+      const row = await stored(on, plugin, name, properties);
+      expect(row?.eventData, label).toEqual(kept);
+      if (!kept) continue;
+      expect(row, label).toMatchObject({
+        eventName: name,
+        visitId: "visit-1",
+        pathname: "/pricing",
+      });
+      expect(await stored({}, plugin, name, properties), label).toBeUndefined();
+      expect(
+        await stored(on, plugin, name, properties, { dnt: "1" }),
+        label,
+      ).toBeUndefined();
+    }
   });
 
   it("writes transport-only diagnostics for admitted and blocked event records", async () => {
@@ -2137,40 +1909,5 @@ describe("/collect isolation", () => {
       expect(client.revision).toBeUndefined();
       expect(client.clearUser).toBeUndefined();
     }
-  });
-
-  it("accepts only enabled, private, standalone PWA evidence", async () => {
-    const row = {
-      ...records()[1],
-      name: "#pwa_install",
-      identity: { kind: "standalone" },
-      context: {
-        hostname: "example.com",
-        pathname: "/__insightflare_path_withheld__",
-      },
-      properties: { source: "app_confirmed" },
-    };
-    const send = async (r: Rec, headers?: Record<string, string>) =>
-      submit(req(await batch([r]), { headers }));
-    expect((await send(row)).status).toBe(204);
-    readSettings.mockResolvedValue({
-      ...settings,
-      trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, pwa: true },
-    });
-    expect((await send(row, { dnt: "1" })).status).toBe(204);
-    expect((await send(row, { "sec-gpc": "1" })).status).toBe(204);
-    for (const forged of [
-      { ...row, properties: { ...row.properties, url: "private" } },
-      { ...row, identity: { kind: "standalone", userId: "private" } },
-      { ...row, context: { ...row.context, pathname: "/private" } },
-    ])
-      await expectPublic(await send(forged), 422, "invalid_records");
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect((await send(row)).status).toBe(204);
-    expect(sent()[0].body.events[0]).toMatchObject({
-      name: "#pwa_install",
-      systemId: -117,
-      visitId: null,
-    });
   });
 });

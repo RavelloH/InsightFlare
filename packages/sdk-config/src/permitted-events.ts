@@ -1,5 +1,17 @@
 /** The site's settings, applied by the collector to what a page sent. The page
  * did the same, but it may run an older script or not ours at all. */
+import type { CollectEventV1 } from "@insightflare/sdk-core/collect-batch-v1";
+import {
+  cleanCommerce,
+  type CommerceData,
+  isCommerceEvent,
+} from "@insightflare/sdk-core/commerce";
+import {
+  cleanEventName,
+  cleanExternalFields,
+  type ExternalValue,
+  mapFields,
+} from "@insightflare/sdk-core/external";
 import {
   FILE_SELECT,
   FORM_FIELD,
@@ -15,6 +27,12 @@ import {
   SHARE,
 } from "@insightflare/sdk-core/link-events";
 import {
+  MEDIA_END,
+  MEDIA_ERROR,
+  MEDIA_START,
+  type MediaType,
+} from "@insightflare/sdk-core/media";
+import {
   COPY,
   ELEMENT_CLICK,
   ELEMENT_IMPRESSION,
@@ -25,7 +43,13 @@ import {
   UI_INTERACTION,
 } from "@insightflare/sdk-core/page-events";
 import { excludesPath } from "@insightflare/sdk-core/privacy";
+import {
+  PWA_INSTALL,
+  PWA_INSTALL_PROMPT,
+  PWA_LAUNCH,
+} from "@insightflare/sdk-core/pwa";
 import type { SystemEventName } from "@insightflare/sdk-core/registry";
+import { WEBMCP_CALL } from "@insightflare/sdk-core/webmcp";
 
 import type { TrackerFeatureSettings } from "./settings";
 import { permittedSiteSearch } from "./site-search";
@@ -136,5 +160,59 @@ export function permittedEvent(
         config && (config.recordSize ? properties : without(properties, "size"))
       );
     }
+    case MEDIA_START:
+    case MEDIA_END:
+    case MEDIA_ERROR: {
+      const { provider, type } = properties;
+      const on =
+        provider === "youtube"
+          ? plugins.youtube
+          : provider === "vimeo"
+            ? plugins.vimeo
+            : plugins.htmlMedia &&
+              plugins.htmlMedia.types.includes(type as MediaType);
+      return !!on && properties;
+    }
+    case PWA_INSTALL_PROMPT:
+    case PWA_INSTALL:
+    case PWA_LAUNCH:
+      return !!plugins.pwa && properties;
+    case WEBMCP_CALL: {
+      const config = plugins.webMcp;
+      return (
+        config &&
+        config.toolKeys.includes(properties.toolKey as string) &&
+        (config.recordErrors ? properties : without(properties, "errorCode"))
+      );
+    }
   }
+}
+
+/** The same for an event of the site itself that a plugin forwarded. */
+export function permittedForward(
+  plugin: NonNullable<CollectEventV1["bridge"]>,
+  name: string,
+  plugins: TrackerFeatureSettings,
+  properties: Properties,
+): Record<string, ExternalValue> | CommerceData | undefined {
+  if (plugin === "commerce")
+    return plugins.commerce && isCommerceEvent(name)
+      ? cleanCommerce(properties, plugins.commerce.recordValue)
+      : undefined;
+  if (plugin === "customDom") {
+    const rule =
+      plugins.customDom &&
+      plugins.customDom.rules.find((item) => item.target === name);
+    return rule
+      ? { ...mapFields(properties, rule.fields, true), ...rule.fixed }
+      : undefined;
+  }
+  const config = plugins.dataLayer;
+  if (!config) return;
+  if (config.mode === "auto")
+    return cleanEventName(name) === name && !config.excludeEvents.includes(name)
+      ? cleanExternalFields(properties)
+      : undefined;
+  const rule = config.rules.find((item) => item.target === name);
+  return rule && mapFields(properties, rule.fields, true);
 }

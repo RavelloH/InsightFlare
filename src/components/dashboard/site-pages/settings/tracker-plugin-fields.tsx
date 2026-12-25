@@ -7,12 +7,14 @@ import {
   selector,
 } from "@insightflare/sdk-config/config-checks";
 import { fieldName } from "@insightflare/sdk-config/form-plugins";
+import { layerName } from "@insightflare/sdk-config/layer-plugins";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import { validSearchParams } from "@insightflare/sdk-config/site-search";
 import {
   CONTACT_CHANNELS,
   SHARE_CHANNELS,
 } from "@insightflare/sdk-core/link-events";
+import { MEDIA_TYPES } from "@insightflare/sdk-core/media";
 import { Checkbox } from "@insightflare/ui/checkbox";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
@@ -36,6 +38,7 @@ type FieldText = Exclude<keyof PluginFieldsCopy, "options" | "invalid">;
 type Field = { label: FieldText; hint?: FieldText } & (
   | { kind: "switch" }
   | { kind: "number"; min: number; max: number }
+  | { kind: "text"; placeholder: string; valid: (value: unknown) => boolean }
   | {
       kind: "list";
       placeholder: string;
@@ -146,6 +149,18 @@ const PLUGIN_FIELDS = {
       max: 600000,
     },
   },
+  htmlMedia: {
+    types: { label: "mediaTypes", kind: "choices", options: MEDIA_TYPES },
+  },
+  commerce: {
+    recordValue: { label: "recordValue", kind: "switch" },
+    layerName: {
+      label: "layerName",
+      kind: "text",
+      placeholder: "dataLayer",
+      valid: layerName,
+    },
+  },
   engagement: {
     idleTimeoutMs: {
       label: "idleTimeoutMs",
@@ -188,7 +203,7 @@ export const isSimplePlugin = (
   feature: TrackerFeature,
 ): feature is SimplePlugin => feature in PLUGIN_FIELDS;
 
-type Values = Record<string, boolean | number | string[]>;
+type Values = Record<string, boolean | number | string | string[]>;
 
 export function PluginFields({
   feature,
@@ -267,6 +282,14 @@ export function PluginFields({
                   }
                   value={Number.isNaN(current) ? "" : (current as number)}
                   onChange={(event) => set(event.currentTarget.valueAsNumber)}
+                />
+              ) : field.kind === "text" ? (
+                <Input
+                  id={fieldId}
+                  value={current as string}
+                  placeholder={field.placeholder}
+                  aria-invalid={!field.valid(current)}
+                  onChange={(event) => set(event.currentTarget.value.trim())}
                 />
               ) : (
                 <DraftInput

@@ -85,7 +85,7 @@ export const cleanQuery = (value: string) =>
 function looksGenerated(name: string): boolean {
   return (
     /(?:^|[^a-z])[:_]?[:_]r[:_]?[\da-z]*[:_]/i.test(name) ||
-    /^(?:ember|ext-gen|yui_|mui-|mat-|cdk-|radix-|headlessui-|downshift-|react-aria)/i.test(
+    /^(?:ember|ext-gen|yui_|mui-|mat-|cdk-|radix-|headlessui-|downshift-|react-aria|widget\d+$)/i.test(
       name,
     ) ||
     name

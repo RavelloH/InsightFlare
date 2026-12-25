@@ -4,15 +4,20 @@
 // its settings. Stored values are brought up to date when they are read and
 // written back in full with the next save. None of this reaches the browser:
 // it only ever receives the outcome of activePlugins().
-import { validCommerce } from "./commerce-bridge";
-import { validCustomDom } from "./custom-dom";
-import { validDataLayer } from "./data-layer";
 import {
   DEFAULT_FILE_SELECTION,
   DEFAULT_FORM_FIELD,
   isFileSelectionConfig,
   isFormFieldConfig,
 } from "./form-plugins";
+import {
+  DEFAULT_COMMERCE,
+  DEFAULT_DATA_LAYER,
+  isCommerceConfig,
+  isCustomDomConfig,
+  isDataLayerConfig,
+  migrateCustomDom,
+} from "./layer-plugins";
 import {
   DEFAULT_ANCHOR,
   DEFAULT_CONTACT_LINKS,
@@ -26,8 +31,7 @@ import {
   isShareTrackingConfig,
   isTextConfig,
 } from "./link-plugins";
-import type { HtmlMediaConfig } from "./media";
-import { isHtmlMediaConfig, isRemoteMediaConfig } from "./media";
+import { DEFAULT_HTML_MEDIA, isHtmlMediaConfig } from "./media";
 import {
   DEFAULT_ELEMENT_CLICK,
   DEFAULT_ELEMENT_IMPRESSION,
@@ -140,20 +144,6 @@ function validQueue(value: unknown) {
   );
 }
 
-const media = (
-  mediaTypes: HtmlMediaConfig["mediaTypes"],
-  valid: (value: unknown) => boolean,
-) => ({
-  version: 1,
-  config: {
-    mediaKeys: [],
-    mediaTypes,
-    milestones: [25, 50, 75, 100] as HtmlMediaConfig["milestones"],
-    reportPause: true,
-  },
-  valid,
-});
-
 /** The only place a plugin's version, defaults and checks are defined. A
  * default is where editing starts; some need more before they can be enabled. */
 const DEFINITIONS: {
@@ -185,62 +175,22 @@ const DEFINITIONS: {
   contactLinks: automatic(DEFAULT_CONTACT_LINKS, isContactLinksConfig),
   shareTracking: automatic(DEFAULT_SHARE_TRACKING, isShareTrackingConfig),
   fileDownloads: automatic(DEFAULT_FILE_DOWNLOADS, isFileDownloadConfig),
-  commerce: {
-    version: 1,
-    config: {
-      maxPerMinute: 20,
-      quoteCurrency: false,
-      itemKeys: [],
-      categories: [],
-      targets: {
-        begin_checkout: "begin_checkout",
-        purchase_intent: "purchase_intent",
-      },
-    },
-    valid: validCommerce,
-  },
+  commerce: automatic(DEFAULT_COMMERCE, isCommerceConfig),
   customDom: {
-    version: 1,
+    version: 2,
     config: {
-      maxPerMinute: 20,
       rules: [
         {
           source: "if:analytics:article_bookmark",
           target: "article_bookmark",
-          fields: [
-            {
-              from: "state",
-              to: "state",
-              type: "enum",
-              values: ["added", "removed"],
-            },
-          ],
+          fields: [{ from: "state", to: "state", type: "string" }],
         },
       ],
     },
-    valid: validCustomDom,
+    valid: isCustomDomConfig,
+    migrations: [migrateCustomDom],
   },
-  dataLayer: {
-    version: 1,
-    config: {
-      maxPerMinute: 20,
-      rules: [
-        {
-          source: "sign_up",
-          target: "signup_intent",
-          fields: [
-            {
-              from: "method",
-              to: "method",
-              type: "enum",
-              values: ["email", "social"],
-            },
-          ],
-        },
-      ],
-    },
-    valid: (value) => validDataLayer(value),
-  },
+  dataLayer: automatic(DEFAULT_DATA_LAYER, isDataLayerConfig),
   fileSelection: automatic(DEFAULT_FILE_SELECTION, isFileSelectionConfig),
   webMcp: {
     version: 1,
@@ -266,11 +216,11 @@ const DEFINITIONS: {
   formInteraction: switchOnly,
   clipboard: automatic(DEFAULT_TEXT, isTextConfig),
   formField: automatic(DEFAULT_FORM_FIELD, isFormFieldConfig),
-  htmlMedia: media(["audio", "video"], isHtmlMediaConfig),
+  htmlMedia: automatic(DEFAULT_HTML_MEDIA, isHtmlMediaConfig),
   siteSearch: automatic(DEFAULT_SITE_SEARCH, isSiteSearchConfig),
   cmp: { version: 1, config: DEFAULT_CMP, valid: validCmp },
-  youtube: media(["video"], isRemoteMediaConfig),
-  vimeo: media(["video"], isRemoteMediaConfig),
+  youtube: switchOnly,
+  vimeo: switchOnly,
 };
 
 const validConfig = (definition: PluginDefinition, config: unknown) =>

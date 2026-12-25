@@ -36,7 +36,6 @@ function defaultConfig(): Partial<RuntimeConfig> {
       features: configs as unknown as TrackerFeatureSettings,
       euMode: false,
       sessionWindowMs: 1,
-      allowWithheldUrl: true,
     }).config,
   };
 }

@@ -14,7 +14,7 @@ import {
 import type { Env } from "@/lib/edge/types";
 import { resolveSessionWindowMinutes } from "@/lib/edge/utils";
 import { sha256Hex } from "@/lib/sha256";
-import { allowsPathless404 } from "@/lib/tracker-settings";
+import { allowsPageUrlHook } from "@/lib/tracker-settings";
 const SCRIPT_RESPONSE_CACHE_NAME = "insightflare-script-cache";
 const SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 10 * 60;
 const MAX_SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 24 * 60 * 60;
@@ -184,19 +184,16 @@ export async function handleTrackerScriptRequest(
   const sessionWindowMs =
     Math.max(1, Math.floor(sessionWindowMinutes)) * 60 * 1000;
   let script: string;
-  const rule = parseBlockingRules(settings);
-  // A URL rewrite can hide a pathname, query or prior page/referrer from a
-  // blocking rule just as a pathless observation can. Reuse that check.
-  const allowsWithheldUrl = allowsPathless404(rule);
+  // A rewritten address could hide from a blocking rule what it looks for.
   const allowPageUrlHook =
-    settings.pageUrlHookEnabled === true && allowsWithheldUrl;
+    settings.pageUrlHookEnabled === true &&
+    allowsPageUrlHook(parseBlockingRules(settings));
   const plan = planTrackerBuild({
     siteId,
     settings,
     features: trackerFeatures,
     euMode,
     sessionWindowMs,
-    allowWithheldUrl: allowsWithheldUrl,
     allowPageUrlHook,
   });
   try {

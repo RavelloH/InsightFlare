@@ -437,36 +437,22 @@ describe("edge script endpoint", () => {
       expect(script).not.toContain("localStorage");
     });
 
-    it("applies the same site privacy decision to every plugin that withholds the page", async () => {
+    it("serves the same plugins with and without rules that block pages", async () => {
       const trackerFeatures = {
         ...DEFAULT_TRACKER_FEATURE_SETTINGS,
-        webMcp: {
-          toolKeys: ["search_docs"],
-          recordErrors: false,
-          maxConcurrent: 2,
-          maxPerMinute: 3,
-        },
         pwa: true,
+        youtube: true,
+        notFound: true,
       };
-      const optional = ["webMcp"];
-      for (const pathless of [true, false]) {
-        const { response, script } = await serve(
-          pathless
-            ? { trackerFeatures }
-            : {
-                trackerFeatures: { ...trackerFeatures, notFound: true },
-                pathBlacklist: ["/private"],
-              },
-        );
+      const served = async (site = {}) => {
+        const { response } = await serve({ trackerFeatures, ...site });
         expect(response.status).toBe(200);
-        const config = configOf(script);
-        const sdk = response.headers.get("x-insightflare-sdk");
-        for (const key of optional) {
-          expect(sdk?.includes(key)).toBe(pathless);
-          expect(Object.hasOwn(config, key)).toBe(pathless);
-        }
-        expect(config.notFound).toEqual(pathless ? undefined : { paths: [] });
-      }
+        return response.headers.get("x-insightflare-sdk")!;
+      };
+      const sdk = await served();
+      for (const feature of ["pwa", "youtube", "notFound"])
+        expect(sdk).toContain(feature);
+      expect(await served({ pathBlacklist: ["/private"] })).toBe(sdk);
     });
 
     it("serves v7 even with obsolete rollout settings", async () => {

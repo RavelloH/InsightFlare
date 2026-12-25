@@ -20,6 +20,14 @@ const time = {
 
 const form = { form: "contact", action: "/contact", index: 2 };
 
+const video = {
+  provider: "youtube",
+  type: "video",
+  name: "intro",
+  title: "Tour",
+  durationMs: 1000,
+};
+
 /** [event, id, every field, what may be left out, what must not be sent] */
 const EVENTS: [string, number, Properties, string[], Properties[]][] = [
   [
@@ -136,6 +144,61 @@ const EVENTS: [string, number, Properties, string[], Properties[]][] = [
     ["effectiveType"],
     [{ offlineMs: 0.5 }, { effectiveType: "wifi" }, { ssid: "home" }],
   ],
+  [
+    "#media_start",
+    -110,
+    { ...video, videoId: "jNQXAC9IVRw" },
+    ["name", "title", "durationMs", "videoId"],
+    [
+      { provider: "other" },
+      { type: "audio" },
+      { videoId: "824804225" },
+      { src: "/a.mp4" },
+      { position: 1 },
+    ],
+  ],
+  [
+    "#media_end",
+    -113,
+    { ...video, playedMs: 100, watchedPercent: 10, completed: false },
+    ["name", "title", "durationMs", "watchedPercent"],
+    [{ watchedPercent: 101 }, { playedMs: -1 }, { completed: "yes" }],
+  ],
+  [
+    "#media_error",
+    -114,
+    { ...video, provider: "html5", src: "/a.mp4", error: "decode" },
+    ["name", "title", "durationMs", "src"],
+    [{ error: "message" }, { videoId: "jNQXAC9IVRw" }],
+  ],
+  [
+    "#pwa_install_prompt",
+    -116,
+    { source: "app", outcome: "shown" },
+    [],
+    [{ source: "page" }, { outcome: "ignored" }],
+  ],
+  ["#pwa_install", -117, { source: "browser_event" }, [], [{ source: "x" }]],
+  [
+    "#pwa_launch",
+    -118,
+    { displayMode: "standalone", detection: "platform" },
+    [],
+    [{ displayMode: "browser" }, { url: "/" }],
+  ],
+  [
+    "#webmcp_call",
+    -109,
+    {
+      toolKey: "search_docs",
+      outcome: "failure",
+      invocation: "app_adapter",
+      durationMs: 5,
+      errorCode: "timeout",
+    },
+    ["durationMs", "errorCode"],
+    [{ toolKey: "a b" }, { outcome: "success" }, { arguments: "x" }],
+  ],
 ];
 
 describe.each(EVENTS)("%s", (name, id, all, optional, wrong) => {
@@ -158,8 +221,16 @@ describe.each(EVENTS)("%s", (name, id, all, optional, wrong) => {
 
   it("says how each field is cleaned", () => {
     const { fields } = systemEventRegistry.get(name)!;
-    expect(Object.keys(fields!).sort()).toEqual(Object.keys(all).sort());
+    // Players have either a file or an ID.
+    const either = name.startsWith("#media_") ? ["src", "videoId"] : [];
+    expect(Object.keys(fields!).sort()).toEqual(
+      [...new Set([...Object.keys(all), ...either])].sort(),
+    );
   });
+});
+
+it.each(["#media_pause", "#media_progress"])("no longer takes %s", (name) => {
+  expect(valid(name, { provider: "html5", type: "video" })).toBe(false);
 });
 
 it("accepts a download that only has a name", () => {

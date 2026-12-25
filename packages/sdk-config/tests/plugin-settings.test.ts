@@ -57,7 +57,7 @@ describe("defaults", () => {
       } catch {
         needsInput.push(feature);
       }
-    expect(needsInput).toEqual(["webMcp", "htmlMedia", "youtube", "vimeo"]);
+    expect(needsInput).toEqual(["webMcp"]);
   });
 });
 
@@ -125,26 +125,20 @@ describe("settings from before plugins had versions", () => {
 
   it("does not turn plugins on because of a value it cannot use", () => {
     const plugins = unversioned({
-      commerce: true,
-      youtube: true,
+      webMcp: true,
       queue: { enabled: false },
       deferred: [1],
       cmp: { provider: "tcf" },
-      dataLayer: {},
       customDom: {},
-      htmlMedia: { mediaKeys: ["intro"] },
       visitor: "no",
     });
     const active = activePlugins(plugins);
     for (const feature of [
-      "commerce",
-      "youtube",
+      "webMcp",
       "queue",
       "deferred",
       "cmp",
-      "dataLayer",
       "customDom",
-      "htmlMedia",
     ] as const)
       expect(active[feature], feature).toBe(false);
     expect(active.visitor).toBe(true);
@@ -338,7 +332,7 @@ describe("changes", () => {
     ["cmp", { cmp: { version: 1, enabled: false, config: { a: 1 } } }],
     ["queue", { queue: { version: 1, enabled: true, config: { batch: 1 } } }],
     ["vitals", { vitals: { version: 1, config: { sampleRate: 0 } } }],
-    ["youtube", { youtube: { enabled: true } }],
+    ["webMcp", { webMcp: { enabled: true } }],
   ])("refuses an unusable change to %s", (plugin, patch) => {
     const plugins = readPlugins({});
     const before = copy(plugins);

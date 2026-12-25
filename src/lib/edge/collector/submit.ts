@@ -1,6 +1,3 @@
-import { COMMERCE_PATH } from "@insightflare/sdk-config/commerce-bridge";
-import { CUSTOM_DOM_PATH } from "@insightflare/sdk-config/custom-dom";
-import { DATA_LAYER_PATH } from "@insightflare/sdk-config/data-layer";
 import {
   COLLECT_BATCH_LIMITS,
   type CollectBatchV1,
@@ -440,22 +437,6 @@ async function processBatch(
       logger?.warn("submit.filtered.origin_mismatch");
       return;
     }
-    if (
-      record.kind === "event" &&
-      record.bridge &&
-      (record.context.pathname !==
-        (record.bridge === "commerce"
-          ? COMMERCE_PATH
-          : record.bridge === "customDom"
-            ? CUSTOM_DOM_PATH
-            : DATA_LAYER_PATH) ||
-        record.identity.kind !== "standalone" ||
-        Object.keys(record.identity).length !== 1 ||
-        Object.keys(record.context).some(
-          (k) => k !== "hostname" && k !== "pathname",
-        ))
-    )
-      return;
     const prepared = await prepareCollectForward(
       request,
       env,
