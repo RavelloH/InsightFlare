@@ -2,7 +2,6 @@ import { toTeamRole } from "@/lib/dashboard/permissions";
 import {
   and,
   compileD1Query,
-  createD1DatabaseClient,
   eq,
   filter,
   limit,
@@ -17,10 +16,11 @@ import {
   canAccessMemberSite,
   parseMemberSiteIdsJson,
 } from "@/lib/edge/auth/member-site-access";
+import { createAccessDatabaseClient } from "@/lib/edge/runtime/d1-overload";
 import type { Env } from "@/lib/edge/types";
 
 function database(env: Pick<Env, "DB">) {
-  return createD1DatabaseClient(env.DB);
+  return createAccessDatabaseClient(env.DB);
 }
 
 export const toSlug = (v: string) =>
