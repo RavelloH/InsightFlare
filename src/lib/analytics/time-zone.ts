@@ -294,12 +294,15 @@ export function zonedTimeToUtcMs(
   ) {
     return utcGuess;
   }
-  let offset = timeZoneOffsetMinutes(resolved, utcGuess);
-  let result = utcGuess - offset * 60_000;
+  const offset = timeZoneOffsetMinutes(resolved, utcGuess);
+  const result = utcGuess - offset * 60_000;
   const nextOffset = timeZoneOffsetMinutes(resolved, result);
   if (nextOffset !== offset) {
-    offset = nextOffset;
-    result = utcGuess - offset * 60_000;
+    const candidate = utcGuess - nextOffset * 60_000;
+    if (timeZoneOffsetMinutes(resolved, candidate) === nextOffset) {
+      return candidate;
+    }
+    return Math.max(result, candidate);
   }
   return result;
 }
@@ -453,10 +456,14 @@ export function addZonedInterval(
       hour: parts.hour + amount,
     });
   }
+  const atDayStart = timestampMs === startOfZonedDay(timestampMs, timeZone);
+  const timeParts = atDayStart
+    ? { hour: 0, minute: 0, second: 0, millisecond: 0 }
+    : parts;
   if (interval === "day") {
     const next = addCalendarDays(parts, amount);
     return zonedTimeToUtcMs(timeZone, {
-      ...parts,
+      ...timeParts,
       year: next.year,
       month: next.month,
       day: next.day,
@@ -465,7 +472,7 @@ export function addZonedInterval(
   if (interval === "week") {
     const next = addCalendarDays(parts, amount * 7);
     return zonedTimeToUtcMs(timeZone, {
-      ...parts,
+      ...timeParts,
       year: next.year,
       month: next.month,
       day: next.day,
@@ -473,7 +480,7 @@ export function addZonedInterval(
   }
   const next = addCalendarMonths(parts, amount);
   return zonedTimeToUtcMs(timeZone, {
-    ...parts,
+    ...timeParts,
     year: next.year,
     month: next.month,
     day: next.day,

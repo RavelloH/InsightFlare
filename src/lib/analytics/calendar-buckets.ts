@@ -93,7 +93,11 @@ export function zonedIntervalBuckets(input: {
     if (buckets.length >= input.maxBuckets) return { buckets, truncated: true };
     const next = subDay
       ? subDay.next(cursor)
-      : addZonedInterval(cursor, interval, timeZone);
+      : startOfZonedInterval(
+          addZonedInterval(cursor, interval, timeZone),
+          interval,
+          timeZone,
+        );
     if (!Number.isFinite(next) || next <= cursor)
       throw new RangeError("Unable to advance calendar bucket");
     buckets.push({ startMs: cursor, endExclusiveMs: next });

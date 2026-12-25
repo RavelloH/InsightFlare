@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { zonedIntervalBuckets } from "@/lib/analytics/calendar-buckets";
 import {
   addCalendarDays,
   addCalendarMonths,
@@ -303,6 +304,225 @@ describe("Timezone & Calendar Calculation Utilities", () => {
       const partsSummer = zonedParts(summerMs, "America/New_York");
       const roundtripSummer = zonedTimeToUtcMs("America/New_York", partsSummer);
       expect(roundtripSummer).toBe(summerMs);
+    });
+
+    it.each([
+      {
+        timeZone: "America/Havana",
+        springYear: 2026,
+        springMonth: 3,
+        springDay: 8,
+        prevDay: 7,
+      },
+      {
+        timeZone: "America/Santiago",
+        springYear: 2026,
+        springMonth: 9,
+        springDay: 6,
+        prevDay: 5,
+      },
+      {
+        timeZone: "Asia/Beirut",
+        springYear: 2026,
+        springMonth: 3,
+        springDay: 29,
+        prevDay: 28,
+      },
+    ])(
+      "resolves missing midnight forward and anchors subsequent buckets to 00:00 in $timeZone",
+      ({ timeZone, springYear, springMonth, springDay, prevDay }) => {
+        const springMidday = zonedTimeToUtcMs(timeZone, {
+          year: springYear,
+          month: springMonth,
+          day: springDay,
+          hour: 12,
+          minute: 30,
+          second: 0,
+          millisecond: 0,
+        });
+        const springDayStart = startOfZonedDay(springMidday, timeZone);
+        expect(zonedParts(springDayStart, timeZone)).toEqual({
+          year: springYear,
+          month: springMonth,
+          day: springDay,
+          hour: 1,
+          minute: 0,
+          second: 0,
+          millisecond: 0,
+        });
+
+        const prevMidday = zonedTimeToUtcMs(timeZone, {
+          year: springYear,
+          month: springMonth,
+          day: prevDay,
+          hour: 12,
+          minute: 0,
+          second: 0,
+          millisecond: 0,
+        });
+        const prevDayEnd = endOfZonedDay(prevMidday, timeZone);
+        expect(prevDayEnd).toBe(springDayStart - 1);
+        expect(zonedParts(prevDayEnd, timeZone)).toEqual({
+          year: springYear,
+          month: springMonth,
+          day: prevDay,
+          hour: 23,
+          minute: 59,
+          second: 59,
+          millisecond: 999,
+        });
+
+        // Stepping from springDayStart across day/week/month anchors subsequent dates to 00:00:00.000
+        const nextDay = addZonedInterval(springDayStart, "day", timeZone, 1);
+        expect(zonedParts(nextDay, timeZone)).toMatchObject({
+          hour: 0,
+          minute: 0,
+          second: 0,
+          millisecond: 0,
+        });
+        const nextWeek = addZonedInterval(springDayStart, "week", timeZone, 1);
+        expect(zonedParts(nextWeek, timeZone)).toMatchObject({
+          hour: 0,
+          minute: 0,
+          second: 0,
+          millisecond: 0,
+        });
+        const nextMonth = addZonedInterval(
+          springDayStart,
+          "month",
+          timeZone,
+          1,
+        );
+        expect(zonedParts(nextMonth, timeZone)).toMatchObject({
+          hour: 0,
+          minute: 0,
+          second: 0,
+          millisecond: 0,
+        });
+
+        // Non-boundary midday callers preserve wall-clock time-of-day
+        const nextMidday = addZonedInterval(springMidday, "day", timeZone, 1);
+        expect(zonedParts(nextMidday, timeZone)).toMatchObject({
+          hour: 12,
+          minute: 30,
+          second: 0,
+          millisecond: 0,
+        });
+
+        // Daily, weekly, and monthly buckets remain anchored to 00:00 after the spring-forward day
+        const daily = zonedIntervalBuckets({
+          fromMs: springDayStart,
+          toMs: addZonedInterval(springDayStart, "day", timeZone, 4),
+          interval: "day",
+          timeZone,
+          maxBuckets: 10,
+        });
+        expect(daily.truncated).toBe(false);
+        expect(daily.buckets).toHaveLength(4);
+        expect(zonedParts(daily.buckets[0]!.startMs, timeZone)).toMatchObject({
+          year: springYear,
+          month: springMonth,
+          day: springDay,
+          hour: 1,
+          minute: 0,
+        });
+        for (const bucket of daily.buckets.slice(1)) {
+          expect(zonedParts(bucket.startMs, timeZone)).toMatchObject({
+            hour: 0,
+            minute: 0,
+            second: 0,
+            millisecond: 0,
+          });
+        }
+
+        const weekly = zonedIntervalBuckets({
+          fromMs: springDayStart,
+          toMs: addZonedInterval(springDayStart, "week", timeZone, 3),
+          interval: "week",
+          timeZone,
+          maxBuckets: 10,
+        });
+        expect(weekly.truncated).toBe(false);
+        for (const bucket of weekly.buckets) {
+          expect(zonedParts(bucket.startMs, timeZone)).toMatchObject({
+            hour: 0,
+            minute: 0,
+            second: 0,
+            millisecond: 0,
+          });
+        }
+
+        const monthly = zonedIntervalBuckets({
+          fromMs: springDayStart,
+          toMs: addZonedInterval(springDayStart, "month", timeZone, 3),
+          interval: "month",
+          timeZone,
+          maxBuckets: 10,
+        });
+        expect(monthly.truncated).toBe(false);
+        for (const bucket of monthly.buckets) {
+          expect(zonedParts(bucket.startMs, timeZone)).toMatchObject({
+            day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            millisecond: 0,
+          });
+        }
+      },
+    );
+
+    it("keeps monotonic daily buckets and exact boundaries across fall-back transitions", () => {
+      // America/Santiago falls back at midnight (2026-04-05 00:00 CLST -> 2026-04-04 23:00 CLT)
+      const santiagoFall = zonedTimeToUtcMs("America/Santiago", {
+        year: 2026,
+        month: 4,
+        day: 4,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        millisecond: 0,
+      });
+      const santiagoNext = zonedTimeToUtcMs("America/Santiago", {
+        year: 2026,
+        month: 4,
+        day: 5,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        millisecond: 0,
+      });
+      expect(santiagoNext - santiagoFall).toBe(25 * 3_600_000);
+      expect(zonedParts(santiagoNext, "America/Santiago")).toEqual({
+        year: 2026,
+        month: 4,
+        day: 5,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        millisecond: 0,
+      });
+
+      const buckets = zonedIntervalBuckets({
+        fromMs: santiagoFall,
+        toMs: addZonedInterval(santiagoFall, "day", "America/Santiago", 3),
+        interval: "day",
+        timeZone: "America/Santiago",
+        maxBuckets: 10,
+      });
+      expect(buckets.buckets).toHaveLength(3);
+      expect(
+        buckets.buckets[0]!.endExclusiveMs - buckets.buckets[0]!.startMs,
+      ).toBe(25 * 3_600_000);
+      for (const bucket of buckets.buckets) {
+        expect(bucket.endExclusiveMs).toBeGreaterThan(bucket.startMs);
+        expect(zonedParts(bucket.startMs, "America/Santiago")).toMatchObject({
+          hour: 0,
+          minute: 0,
+          second: 0,
+          millisecond: 0,
+        });
+      }
     });
   });
 
