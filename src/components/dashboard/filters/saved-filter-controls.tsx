@@ -32,6 +32,7 @@ import {
 import { toast } from "sonner";
 
 import { describeFilterExpression } from "@/lib/dashboard/filter-description";
+import { intlLocale } from "@/lib/dashboard/format";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import {
   SYSTEM_FILTER_PRESETS,
@@ -51,6 +52,7 @@ import {
   formatFilterDslPretty,
   parseFilterDsl,
 } from "@/lib/filter-contract/index";
+import { DEFAULT_LOCALE, type Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type {
@@ -146,6 +148,7 @@ export function systemPresetMatchesScope(
 }
 export function SavedFilterSelect({
   audience,
+  locale = DEFAULT_LOCALE,
   matchedSavedFilter,
   matchedSystemPreset,
   messages,
@@ -158,6 +161,7 @@ export function SavedFilterSelect({
   onClearSavedFilter,
 }: {
   readonly audience: FilterPanelAudience;
+  readonly locale?: Locale;
   readonly matchedSavedFilter?: SavedFilter;
   readonly matchedSystemPreset?: SystemFilterPreset;
   readonly messages: AppMessages;
@@ -593,7 +597,7 @@ export function SavedFilterSelect({
                             <span title={copy.updated}>
                               {new Date(
                                 current.filter.updatedAt * 1000,
-                              ).toLocaleString()}
+                              ).toLocaleString(intlLocale(locale))}
                             </span>
                           </>
                         )}
@@ -760,6 +764,7 @@ export interface FilterPanelProps {
   readonly document: FilterDocument;
   /** Raw DSL associated with the active query document, when available. */
   readonly expressionText?: string;
+  readonly locale?: Locale;
   readonly messages: AppMessages;
   readonly open: boolean;
   readonly siteId?: string;
@@ -883,6 +888,7 @@ export function SavedFilterFormFields({
 }
 export function FilterPanelHeader({
   audience,
+  locale = DEFAULT_LOCALE,
   matchedSavedFilter,
   matchedSystemPreset,
   messages,
@@ -897,6 +903,7 @@ export function FilterPanelHeader({
   onScopeChange,
 }: {
   audience: FilterPanelAudience;
+  locale?: Locale;
   matchedSavedFilter?: SavedFilter;
   matchedSystemPreset?: SystemFilterPreset;
   messages: AppMessages;
@@ -915,6 +922,7 @@ export function FilterPanelHeader({
       <div className="mb-4 border-b border-border pb-4">
         <SavedFilterSelect
           audience={audience}
+          locale={locale}
           matchedSavedFilter={matchedSavedFilter}
           matchedSystemPreset={matchedSystemPreset}
           messages={messages}

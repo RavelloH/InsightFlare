@@ -385,29 +385,6 @@ describe("declarative tracking", () => {
     expect(records).toHaveLength(1);
     expect(JSON.stringify(records[0])).not.toContain("secret");
   });
-
-  it("tracks outbound links only when installed", async () => {
-    const html = `<a href="https://other.example/path?q=1">out</a><a href="/local">in</a><a href="mailto:a@b">mail</a>`;
-    const t = load(["outbound"]);
-    t.doc.body.innerHTML = html;
-    for (const anchor of t.doc.querySelectorAll("a")) {
-      anchor.addEventListener("click", (event) => event.preventDefault());
-      (anchor as unknown as HTMLElement).click();
-    }
-    const records = await t.records();
-    expect(records).toHaveLength(1);
-    expect(records[0]).toMatchObject({
-      name: "#outbound_click",
-      properties: {
-        url: "https://other.example/path?q=1",
-        domain: "other.example",
-      },
-    });
-    const none = load(["click"]);
-    none.doc.body.innerHTML = html;
-    (none.doc.querySelector("a") as unknown as HTMLElement).click();
-    expect(await none.records()).toEqual([]);
-  });
 });
 
 describe("debug", () => {
@@ -497,20 +474,14 @@ describe("client hints and consent transitions", () => {
     expect(disabled.localStorage.getItem).not.toHaveBeenCalled();
   });
 
-  it("keeps excluded URL parts out of outbound URLs and same-page route referrers", async () => {
-    const t = load(["pageview", "spa", "outbound"], {
+  it("keeps excluded URL parts out of same-page route referrers", async () => {
+    const t = load(["pageview", "spa"], {
       config: { query: false, hash: false },
     });
-    t.doc.body.innerHTML =
-      '<a href="https://other.example/go?secret=1#private">go</a>';
-    const anchor = t.doc.querySelector("a")!;
-    anchor.addEventListener("click", (event) => event.preventDefault());
-    (anchor as unknown as HTMLElement).click();
     t.win.history.pushState({}, "", "/new?private=1#hidden");
     t.api().track("settled");
     const records = await t.records();
-    expect(records[1].properties.url).toBe("https://other.example/go");
-    expect(records[2].context.referrerUrl).toBe("https://example.com/start");
+    expect(records[1].context.referrerUrl).toBe("https://example.com/start");
   });
 });
 
@@ -682,4 +653,333 @@ it("rechecks live consent before SPA timer captures a pending route", async () =
   expect(await t.records()).toHaveLength(1);
   expect(options.beforeSend).toHaveBeenCalledOnce();
   expect(t.api().getMode()).toBe("disabled");
+});
+
+describe("early SPA route preservation before initial visit opens", () => {
+  it("REPRO 2: preserves pending /dashboard route across early track() before hints resolve and attributes later events", async () => {
+    let resolveHints!: (value: Record<string, unknown>) => void;
+    const t = load(["hints", "pageview", "spa"], {
+      before: (win) => {
+        Object.defineProperty(win.navigator, "userAgentData", {
+          configurable: true,
+          value: {
+            brands: [{ brand: "Test", version: "1" }],
+            mobile: false,
+            platform: "Linux",
+            getHighEntropyValues: () =>
+              new Promise((resolve) => {
+                resolveHints = resolve;
+              }),
+          },
+        });
+      },
+    });
+
+    vi.advanceTimersByTime(50);
+    t.win.history.pushState({}, "", "/dashboard");
+
+    vi.advanceTimersByTime(30); // t = 80ms
+    t.api().track("dashboard_loaded");
+    await t.settle();
+    // Initial visit has not opened yet; /dashboard must not open before /start.
+    expect(
+      (await t.records()).filter((record) => record.kind === "pageview"),
+    ).toEqual([]);
+
+    vi.advanceTimersByTime(40); // t = 120ms (< 200ms hints timeout)
+    resolveHints({
+      brands: [{ brand: "Test", version: "1" }],
+      mobile: false,
+      platform: "Linux",
+      platformVersion: "6.0",
+      model: "",
+      fullVersionList: [{ brand: "Test", version: "1.0.0" }],
+      formFactors: ["Desktop"],
+    });
+    await t.settle();
+
+    // Advance to t = 700ms so the preserved /dashboard route settles.
+    vi.advanceTimersByTime(580);
+    await t.settle();
+    t.api().track("dashboard_cta");
+
+    const records = await t.records();
+    const pageviews = records.filter((record) => record.kind === "pageview");
+    expect(pageviews).toHaveLength(2);
+    expect(pageviews[0]).toMatchObject({
+      kind: "pageview",
+      navigation: "initial",
+      context: {
+        pathname: "/start",
+        uaClientHints: { platformVersion: "6.0" },
+      },
+    });
+    expect(pageviews[1]).toMatchObject({
+      kind: "pageview",
+      navigation: "route",
+      previousVisitId: pageviews[0].visitId,
+      context: { pathname: "/dashboard" },
+    });
+
+    const cta = records.find(
+      (record) => record.kind === "event" && record.name === "dashboard_cta",
+    );
+    expect(cta).toMatchObject({
+      kind: "event",
+      name: "dashboard_cta",
+      identity: { kind: "visit", visitId: pageviews[1].visitId },
+      context: { pathname: "/dashboard" },
+    });
+    await allValid(t);
+  });
+
+  it("ignores A -> B -> A startup bounce before hints resolve without duplicate pageviews", async () => {
+    let resolveHints!: (value: Record<string, unknown>) => void;
+    const t = load(["hints", "pageview", "spa"], {
+      before: (win) => {
+        Object.defineProperty(win.navigator, "userAgentData", {
+          configurable: true,
+          value: {
+            mobile: false,
+            platform: "Linux",
+            getHighEntropyValues: () =>
+              new Promise((resolve) => {
+                resolveHints = resolve;
+              }),
+          },
+        });
+      },
+    });
+
+    vi.advanceTimersByTime(40);
+    t.win.history.pushState({}, "", "/temp");
+    vi.advanceTimersByTime(40);
+    t.win.history.pushState({}, "", "/start?x=1#top");
+
+    resolveHints({ mobile: false, platform: "Linux", platformVersion: "6.0" });
+    await t.settle();
+    vi.advanceTimersByTime(500);
+    await t.settle();
+
+    const pageviews = (await t.records()).filter(
+      (record) => record.kind === "pageview",
+    );
+    expect(pageviews).toHaveLength(1);
+    expect(pageviews[0]).toMatchObject({
+      navigation: "initial",
+      context: { pathname: "/start" },
+    });
+    await allValid(t);
+  });
+
+  it("drops a pending startup route when consent is revoked before hints resolve", async () => {
+    let resolveHints!: (value: Record<string, unknown>) => void;
+    const t = load(["hints", "pageview", "spa"], {
+      before: (win) => {
+        Object.defineProperty(win.navigator, "userAgentData", {
+          configurable: true,
+          value: {
+            mobile: false,
+            platform: "Linux",
+            getHighEntropyValues: () =>
+              new Promise((resolve) => {
+                resolveHints = resolve;
+              }),
+          },
+        });
+      },
+    });
+
+    vi.advanceTimersByTime(50);
+    t.win.history.pushState({}, "", "/dashboard");
+    vi.advanceTimersByTime(30);
+    t.api().setMode("disabled");
+
+    resolveHints({ mobile: false, platform: "Linux", platformVersion: "6.0" });
+    await t.settle();
+    vi.advanceTimersByTime(500);
+    await t.settle();
+    expect(await t.records()).toEqual([]);
+
+    // Re-enabling starts a fresh initial visit for the current URL without replaying stale pending state.
+    t.api().setMode("active");
+    vi.advanceTimersByTime(500);
+    await t.settle();
+    const pageviews = (await t.records()).filter(
+      (record) => record.kind === "pageview",
+    );
+    expect(pageviews).toHaveLength(1);
+    expect(pageviews[0]).toMatchObject({
+      navigation: "initial",
+      context: { pathname: "/dashboard" },
+    });
+    await allValid(t);
+  });
+
+  it("commits an early route promptly when its 300ms settle window already elapsed before initial visit opens", async () => {
+    let resolveHints!: (value: Record<string, unknown>) => void;
+    const t = load(["hints", "pageview", "spa"], {
+      before: (win) => {
+        Object.defineProperty(win.navigator, "userAgentData", {
+          configurable: true,
+          value: {
+            mobile: false,
+            platform: "Linux",
+            getHighEntropyValues: () =>
+              new Promise((resolve) => {
+                resolveHints = resolve;
+              }),
+          },
+        });
+      },
+    });
+    vi.advanceTimersByTime(20);
+    t.win.history.pushState({}, "", "/early");
+    // Simulate wall-clock jump > 300ms before hints resolve.
+    vi.setSystemTime(Date.now() + 400);
+    resolveHints({ mobile: false, platform: "Linux", platformVersion: "6.0" });
+    await t.settle();
+
+    const pageviews = (await t.records()).filter(
+      (record) => record.kind === "pageview",
+    );
+    expect(pageviews).toHaveLength(2);
+    expect(pageviews[0]).toMatchObject({
+      navigation: "initial",
+      context: { pathname: "/start" },
+    });
+    expect(pageviews[1]).toMatchObject({
+      navigation: "route",
+      previousVisitId: pageviews[0].visitId,
+      context: { pathname: "/early" },
+    });
+    await allValid(t);
+  });
+});
+
+describe("synchronous pagehide flush for pending initial pageview", () => {
+  it("flushes pending initial pageview and leave synchronously with keepalive on early pagehide", async () => {
+    let resolveHints!: (value: Record<string, unknown>) => void;
+    const t = load(["hints", "pageview", "lifecycle"], {
+      before: (win) => {
+        Object.defineProperty(win.navigator, "userAgentData", {
+          configurable: true,
+          value: {
+            mobile: false,
+            platform: "macOS",
+            getHighEntropyValues: () =>
+              new Promise((resolve) => {
+                resolveHints = resolve;
+              }),
+          },
+        });
+      },
+    });
+
+    vi.advanceTimersByTime(50);
+    expect(await t.records()).toEqual([]);
+
+    // visibilitychange(hidden) alone keeps waiting for high-entropy hints.
+    t.hide();
+    expect(await t.records()).toEqual([]);
+
+    // pagehide synchronously flushes the initial pageview before lifecycle emits leave.
+    t.pagehide();
+    const records = await t.records();
+    expect(records.map((record) => record.kind)).toEqual(["pageview", "leave"]);
+    expect(records[0]).toMatchObject({
+      kind: "pageview",
+      navigation: "initial",
+      context: { uaClientHints: { mobile: false, platform: "macOS" } },
+    });
+    expect(records[1]).toMatchObject({
+      kind: "leave",
+      reason: "pagehide",
+      visitId: records[0].visitId,
+      durationMs: 50,
+    });
+    expect(t.sent.every((entry) => entry.init?.keepalive === true)).toBe(true);
+
+    // Late hints resolution after unload must not emit a duplicate pageview.
+    resolveHints({
+      mobile: false,
+      platform: "macOS",
+      platformVersion: "15.0",
+    });
+    vi.advanceTimersByTime(300);
+    await t.settle();
+    expect(await t.records()).toHaveLength(2);
+    await allValid(t);
+  });
+
+  it("drains flushed initial pageview and leave together in queue order with keepalive", async () => {
+    let resolveHints!: (value: Record<string, unknown>) => void;
+    const t = load(["hints", "pageview", "lifecycle", "queue"], {
+      before: (win) => {
+        Object.defineProperty(win.navigator, "userAgentData", {
+          configurable: true,
+          value: {
+            mobile: true,
+            platform: "Android",
+            getHighEntropyValues: () =>
+              new Promise((resolve) => {
+                resolveHints = resolve;
+              }),
+          },
+        });
+      },
+    });
+
+    vi.advanceTimersByTime(60);
+    t.pagehide();
+    await t.settle();
+
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0].init?.keepalive).toBe(true);
+    const records = await t.records();
+    expect(records.map((record) => record.kind)).toEqual(["pageview", "leave"]);
+    expect(records[1].visitId).toBe(records[0].visitId);
+    expect(records[1].durationMs).toBe(60);
+
+    resolveHints({ mobile: true, platform: "Android", platformVersion: "15" });
+    vi.advanceTimersByTime(300);
+    await t.settle();
+    expect(await t.records()).toHaveLength(2);
+    await allValid(t);
+  });
+
+  it("still waits up to 200ms for high-entropy hints on normal visits and works when hints are absent", async () => {
+    const withHints = load(["hints", "pageview", "lifecycle"], {
+      before: (win) => {
+        Object.defineProperty(win.navigator, "userAgentData", {
+          configurable: true,
+          value: {
+            mobile: false,
+            platform: "Windows",
+            getHighEntropyValues: () => new Promise(() => {}),
+          },
+        });
+      },
+    });
+
+    vi.advanceTimersByTime(199);
+    await withHints.settle();
+    expect(await withHints.records()).toEqual([]);
+
+    vi.advanceTimersByTime(1);
+    await withHints.settle();
+    expect((await withHints.records()).map((r) => r.kind)).toEqual([
+      "pageview",
+    ]);
+
+    const withoutHints = load(["hints", "pageview", "lifecycle"]);
+    expect((await withoutHints.records()).map((r) => r.kind)).toEqual([
+      "pageview",
+    ]);
+    withoutHints.pagehide();
+    expect((await withoutHints.records()).map((r) => r.kind)).toEqual([
+      "pageview",
+      "leave",
+    ]);
+  });
 });

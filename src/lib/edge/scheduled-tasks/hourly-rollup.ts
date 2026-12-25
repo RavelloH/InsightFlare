@@ -8,10 +8,21 @@ import {
 import type { Env } from "@/lib/edge/types";
 import { ONE_HOUR_MS } from "@/lib/edge/utils";
 
-import type { ScheduledTaskLogger, ScheduledTaskOutcome } from "./runner";
+import type {
+  ScheduledTaskContext,
+  ScheduledTaskLogger,
+  ScheduledTaskOutcome,
+  ScheduledTaskStopReason,
+} from "./runner";
 const ROLLUP_MAX_HOURS_PER_SITE = 24 * 7;
+// Active visits ('open' and 'hidden_pending') remain mutable until finalized and
+// must hold back safeEndHour. Previously sealed visit_hourly_rollups rows are not
+// retroactively backfilled unless visit_hourly_aggregation_state is reset for
+// affected hours.
+const ACTIVE_VISIT_STATUS_SQL = "('open', 'hidden_pending')";
 interface HourlyAggregationOptions {
   logger?: ScheduledTaskLogger;
+  shouldStop?: ScheduledTaskContext["shouldStop"];
 }
 interface HourlyAggregationSummary {
   cutoffMs: number;
@@ -92,7 +103,7 @@ async function readFirstClosedHour(
       FROM visits
       WHERE site_pk = ?
         AND started_at < ?
-        AND status != 'open'
+        AND status NOT IN ${ACTIVE_VISIT_STATUS_SQL}
       ORDER BY started_at ASC
       LIMIT 1
     `,
@@ -116,7 +127,7 @@ async function readFirstOpenHour(
       SELECT CAST(started_at / ? AS INTEGER) AS hourBucket
       FROM visits
       WHERE site_pk = ?
-        AND status = 'open'
+        AND status IN ${ACTIVE_VISIT_STATUS_SQL}
         AND started_at < ?
       ORDER BY started_at ASC
       LIMIT 1
@@ -144,7 +155,7 @@ async function finalizeStaleOpenVisits(
           finalized_at = ?,
           duration_ms = NULL,
           duration_source = 'timeout'
-      WHERE status = 'open'
+      WHERE status IN ${ACTIVE_VISIT_STATUS_SQL}
         AND last_activity_at < ?
     `,
     bindings: [finalizedAt, finalizedAt, finalizedAt, cutoffMs],
@@ -183,7 +194,7 @@ async function aggregateSiteHours(
         WHERE site_pk = ?
           AND started_at >= ?
           AND started_at < ?
-          AND status != 'open'
+          AND status NOT IN ${ACTIVE_VISIT_STATUS_SQL}
       )
       SELECT
         'basic' AS metric,
@@ -488,7 +499,11 @@ export async function runHourlyAggregation(
     },
   );
 
+  let stopped: ScheduledTaskStopReason | null = null;
   for (const site of candidates) {
+    // Finished sites are current, so a later run continues with the others.
+    stopped = options.shouldStop?.() ?? null;
+    if (stopped) break;
     if (!site.siteId) continue;
     if (
       site.aggregatedUntilHour !== null &&
@@ -571,5 +586,5 @@ export async function runHourlyAggregation(
     rollupRowsWritten: summary.rollupRowsWritten,
     staleOpenVisitsFinalized: summary.staleOpenVisitsFinalized,
   });
-  return { status, summary: { ...summary } };
+  return { status, summary: { ...summary }, ...(stopped ? { stopped } : {}) };
 }

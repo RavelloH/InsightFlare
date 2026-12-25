@@ -426,6 +426,11 @@ export const SessionEventCard = memo(function SessionEventCard({
   timeZone: string;
   onOpenEvent: (event: JourneyEvent) => void;
 }) {
+  const sincePreviousText =
+    deltaMs !== null && deltaMs > 0
+      ? `${labels.sincePrevious}: ${formatDuration(locale, deltaMs)}`
+      : null;
+
   return (
     <Clickable
       className="block w-full rounded-none text-left focus-visible:ring-2 focus-visible:ring-ring"
@@ -455,13 +460,16 @@ export const SessionEventCard = memo(function SessionEventCard({
                   </span>
                 </div>
               </div>
-              <div className="flex h-[34px] min-w-0 w-[42%] shrink-0 flex-col items-end justify-between text-right sm:w-auto sm:max-w-[24rem]">
-                <p className="font-mono text-[11px] leading-[14px] text-foreground">
+              <div className="flex min-h-[34px] min-w-0 max-w-full w-[42%] shrink-0 flex-col items-end justify-between gap-0.5 text-right sm:w-auto sm:max-w-[24rem]">
+                <p className="max-w-full font-mono text-[11px] leading-[14px] text-foreground">
                   {formatShortDateTime(locale, event.occurredAt, timeZone)}
                 </p>
-                {deltaMs !== null && deltaMs > 0 ? (
-                  <p className="max-w-full break-words font-mono text-[10px] leading-[13px] text-muted-foreground">
-                    {labels.sincePrevious}: {formatDuration(locale, deltaMs)}
+                {sincePreviousText ? (
+                  <p
+                    title={sincePreviousText}
+                    className="block min-w-0 max-w-full truncate font-mono text-[10px] leading-[13px] text-muted-foreground"
+                  >
+                    {sincePreviousText}
                   </p>
                 ) : (
                   <span className="h-[13px]" aria-hidden="true" />
@@ -485,7 +493,7 @@ export function SessionEventSkeletonCard() {
               <Skeleton className="h-5 w-[min(26rem,80%)]" />
               <Skeleton className="h-[14px] w-[min(18rem,68%)]" />
             </div>
-            <div className="flex h-[34px] min-w-0 w-[42%] shrink-0 flex-col items-end justify-between text-right sm:w-auto sm:max-w-[24rem]">
+            <div className="flex min-h-[34px] min-w-0 max-w-full w-[42%] shrink-0 flex-col items-end justify-between gap-0.5 text-right sm:w-auto sm:max-w-[24rem]">
               <Skeleton className="ml-auto h-[14px] w-24" />
               <Skeleton className="ml-auto h-[13px] w-20" />
             </div>

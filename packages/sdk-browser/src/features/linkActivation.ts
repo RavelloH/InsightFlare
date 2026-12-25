@@ -1,96 +1,70 @@
-import { capture, live, off, options, S, settle } from "../kernel";
-import type { listen } from "./listen";
+// One listener for everything that starts with a click on a link. A click is
+// counted once, by the first plugin that recognizes it; only a link to another
+// site is counted as that as well.
+import { off, settle } from "../kernel";
+import { visited } from "./elements";
+import { listen } from "./listen";
 
-type Feature =
-  | "fileDownloads"
-  | "contactLinks"
-  | "shareTracking"
-  | "internalLinks"
-  | "outbound";
-// Slot 0 is independent Outbound. Slots 1–4 are download, contact, share,
-// and internal. A matched handler consumes the category even when its capture
-// is vetoed. Optional fragments register only their own classifier.
-type LinkHandler = (el: Element, e: MouseEvent) => true | void;
-const routes: Array<[Feature, LinkHandler] | undefined> = [];
-let listening = false;
-
-/** Capability absence must not silently transmit an unrewritten URL. */
-export function hasUrlHook() {
-  try {
-    return options().transformUrl !== undefined;
-  } catch {
-    return true;
-  }
+export interface LinkClick {
+  /** Everything that was clicked, innermost first. */
+  path_: Element[];
+  link_?: HTMLAnchorElement;
+  /** Where the link leads, resolved like the browser does. */
+  url_?: URL;
+  event_: MouseEvent;
 }
 
-export const linkAllowed = (f: Feature) => live(S.epoch_) && !off(f);
-export function onActivation(
-  install: typeof listen,
-  priority: 0 | 1 | 2 | 3 | 4,
-  feature: Feature,
-  handler: LinkHandler,
-) {
-  routes[priority] = [feature, handler];
-  if (listening) return;
-  listening = true;
-  for (const t of ["click", "auxclick"])
-    install(t, "linkActivation", (event) => {
-      const e = event as MouseEvent;
-      if (!e.isTrusted || (t === "click" ? e.button !== 0 : e.button !== 1))
-        return;
-      const el = e.target;
+/** In the order they are asked. */
+const ORDER = [
+  "outbound",
+  "fileDownloads",
+  "contactLinks",
+  "shareTracking",
+  "anchorNavigation",
+  "internalLinks",
+] as const;
+type LinkPlugin = (typeof ORDER)[number];
+
+/** True if the click is this plugin's, whether or not it was recorded. */
+type LinkHandler = (click: LinkClick) => boolean | void;
+
+const handlers: Partial<Record<LinkPlugin, LinkHandler>> = {};
+
+export const onLink = (feature: LinkPlugin, handler: LinkHandler) => {
+  handlers[feature] = handler;
+};
+
+/** Only the part after # can differ. */
+export const samePage = (url: URL) =>
+  url.origin == location.origin &&
+  url.pathname == location.pathname &&
+  url.search == location.search;
+
+for (const type of ["click", "auxclick"])
+  listen(type, "links", (event) => {
+    const click = event as MouseEvent;
+    // The secondary button only opens a menu.
+    if (click.button != (type == "click" ? 0 : 1)) return;
+    const path = visited(event);
+    if (!path) return;
+    settle();
+    const link = path.find((element) => element.matches("a[href],area[href]"));
+    let url: URL | undefined;
+    try {
+      url = link && new URL(link.getAttribute("href")!, document.baseURI);
+    } catch {
+      // Leads nowhere.
+    }
+    for (const feature of ORDER)
       if (
-        !(el instanceof Element) ||
-        !el.isConnected ||
-        el.closest("[data-insightflare-ignore],[data-insightflare-private]")
+        handlers[feature] &&
+        !off(feature) &&
+        handlers[feature]!({
+          path_: path,
+          link_: link as HTMLAnchorElement,
+          url_: url,
+          event_: click,
+        })
       )
         return;
-      for (let i = 0; i < routes.length; i++) {
-        const route = routes[i];
-        if (route && linkAllowed(route[0]) && route[1](el, e) && i !== 0) break;
-      }
-    });
-}
-export function emitLink(
-  f: Feature,
-  name: string,
-  properties: Record<string, string>,
-) {
-  settle();
-  if (!linkAllowed(f)) return false;
-  const epoch = S.epoch_,
-    v = S.visit_,
-    gate = () => live(epoch) && linkAllowed(f);
-  return !!capture(
-    {
-      kind: "event",
-      name,
-      properties,
-      identity:
-        v && v.href_ === location.href
-          ? { kind: "visit", visitId: v.id_ }
-          : { kind: "standalone" },
-    },
-    v,
-    Date.now(),
-    {
-      context: {
-        hostname: location.hostname,
-        pathname: "/__insightflare_path_withheld__",
-      },
-      permitted: gate,
-      deliveryPermitted_: gate,
-    },
-  );
-}
-export function markedKey(
-  el: Element,
-  attr: string,
-  keys: string[],
-  field: string,
-) {
-  const key = el.getAttribute(attr);
-  const out: Record<string, string> = {};
-  if (key && keys.includes(key)) out[field] = key;
-  return out;
-}
+  });

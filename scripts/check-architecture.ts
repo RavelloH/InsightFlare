@@ -18,6 +18,7 @@ interface ImportReference {
   readonly specifier: string;
   readonly line: number;
   readonly kind: "static" | "dynamic";
+  readonly isTypeOnly: boolean;
 }
 
 interface LegacyAllowlistEntry {
@@ -367,6 +368,30 @@ function typedDalConvergenceViolations(
   return violations;
 }
 
+function isTypeOnlyModuleStatement(
+  statement: ts.ImportDeclaration | ts.ExportDeclaration,
+): boolean {
+  if (ts.isImportDeclaration(statement)) {
+    const clause = statement.importClause;
+    if (!clause) return false;
+    if (clause.isTypeOnly) return true;
+    return (
+      !clause.name &&
+      clause.namedBindings !== undefined &&
+      ts.isNamedImports(clause.namedBindings) &&
+      clause.namedBindings.elements.length > 0 &&
+      clause.namedBindings.elements.every((element) => element.isTypeOnly)
+    );
+  }
+  if (statement.isTypeOnly) return true;
+  return (
+    statement.exportClause !== undefined &&
+    ts.isNamedExports(statement.exportClause) &&
+    statement.exportClause.elements.length > 0 &&
+    statement.exportClause.elements.every((element) => element.isTypeOnly)
+  );
+}
+
 function importsIn(sourceText: string, fileName: string): ImportReference[] {
   const source = ts.createSourceFile(
     fileName,
@@ -380,6 +405,7 @@ function importsIn(sourceText: string, fileName: string): ImportReference[] {
     specifier: ts.Expression,
     node: ts.Node,
     kind: ImportReference["kind"],
+    isTypeOnly: boolean,
   ) => {
     if (ts.isStringLiteralLike(specifier)) {
       imports.push({
@@ -387,6 +413,7 @@ function importsIn(sourceText: string, fileName: string): ImportReference[] {
         line:
           source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
         kind,
+        isTypeOnly,
       });
     }
   };
@@ -397,7 +424,12 @@ function importsIn(sourceText: string, fileName: string): ImportReference[] {
       ts.isExportDeclaration(statement)
     ) {
       if (statement.moduleSpecifier)
-        push(statement.moduleSpecifier, statement, "static");
+        push(
+          statement.moduleSpecifier,
+          statement,
+          "static",
+          isTypeOnlyModuleStatement(statement),
+        );
     }
   }
   const visit = (node: ts.Node) => {
@@ -406,7 +438,7 @@ function importsIn(sourceText: string, fileName: string): ImportReference[] {
       node.expression.kind === ts.SyntaxKind.ImportKeyword &&
       node.arguments.length === 1
     )
-      push(node.arguments[0]!, node, "dynamic");
+      push(node.arguments[0]!, node, "dynamic", false);
     ts.forEachChild(node, visit);
   };
   visit(source);
@@ -1116,6 +1148,22 @@ export function collectArchitectureViolations(
           message: "Project alias does not resolve to a source module.",
         });
         continue;
+      }
+      if (
+        !imported.isTypeOnly &&
+        relative !== "src/lib/i18n/messages.ts" &&
+        (resolved === "src/lib/i18n/messages.ts" ||
+          resolved === "src/lib/i18n/generated/messages.ts")
+      ) {
+        violations.push({
+          rule: "i18n-runtime-messages-only",
+          source: relative,
+          specifier: imported.specifier,
+          target: resolved,
+          line: imported.line,
+          message:
+            "Runtime code must load translations via @/lib/i18n/runtime-messages instead of importing the static all-locale messages bundle.",
+        });
       }
       if (
         resolved === "src/lib/db/unsafe.ts" &&

@@ -2,28 +2,12 @@ import { currencyExponent } from "@insightflare/sdk-core/currencies";
 import { SYSTEM_EVENT_IDS } from "@insightflare/sdk-core/protocol";
 
 import type { DatabaseRuntime } from "@/lib/db";
-import { divideHalfUp } from "@/lib/revenue/report";
-
-/**
- * Revenue metrics from trusted system facts (@purchase / @refund). This is
- * analytics, not an accounting ledger:
- *
- * - grossMinor: confirmed purchase amounts in the window (by occurred_at).
- * - refundsMinor: confirmed refund amounts in the window (by occurred_at),
- *   including refunds of orders purchased earlier or not (yet) seen.
- * - netMinor: grossMinor - refundsMinor (analytic net, not profit).
- * - orders: confirmed purchases (one per orderId by construction).
- * - averageOrderValueMinor: grossMinor / orders rounded half up to an
- *   integer minor unit; null when there is no order.
- * - refundRateSameWindow: refundsMinor / grossMinor of the same window; it can
- *   exceed 1 because refunds may belong to older orders; null if gross is 0.
- *
- * Amounts are exact decimal strings in integer minor units of `currency`:
- * SUM runs in SQLite 64-bit integers and is cast to TEXT before reaching
- * JavaScript, so no Number rounding occurs. Currencies are never mixed.
- * Raw D1 facts are the authority; ordinary events named "@purchase" (legacy
- * positive ids) are never counted.
- */
+import {
+  REFUND_ISSUE_LIMIT,
+  type RevenueDiagnosticCounts,
+  type RevenueIssue,
+  type RevenueIssueKind,
+} from "@/lib/revenue/report";
 
 export interface RevenueWindow {
   sitePk: number;
@@ -34,42 +18,10 @@ export interface RevenueWindow {
   currency?: string;
 }
 
-export interface RevenueCurrencySummary {
-  currency: string;
-  exponent: number | null;
-  grossMinor: string;
-  refundsMinor: string;
-  netMinor: string;
-  orders: number;
-  refunds: number;
-  averageOrderValueMinor: string | null;
-  refundRateSameWindow: number | null;
-}
-
-export interface RevenueDiagnostics {
-  /** Refunds in the window whose order has no confirmed purchase. */
-  unmatchedRefunds: number;
-  /** Refunds in the window whose currency differs from their purchase. */
-  currencyMismatchedRefunds: number;
-  /** Orders refunded in the window whose total refunds exceed the purchase. */
-  overRefundedOrders: number;
-}
-
-export interface RevenueSummary {
-  currencies: RevenueCurrencySummary[];
-  diagnostics: RevenueDiagnostics;
-}
-
 export class RevenueAmountOverflowError extends Error {
   constructor() {
     super("revenue_amount_overflow");
   }
-}
-
-function ratio(numerator: bigint, denominator: bigint): number | null {
-  if (denominator === 0n) return null;
-  // Scaled integer division keeps 6 significant decimals exactly.
-  return Number((numerator * 1_000_000n) / denominator) / 1_000_000;
 }
 
 function windowValid(window: RevenueWindow): void {
@@ -93,10 +45,81 @@ export async function guardOverflow<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Rejected reports of the window, with what was recorded before each. */
+async function queryConflictingReports(
+  db: DatabaseRuntime,
+  window: RevenueWindow,
+): Promise<{ total: number; items: RevenueIssue[] }> {
+  const rows = await db.all<{
+    total: number;
+    conflictId: number;
+    eventId: string | null;
+    orderId: string;
+    currency: string;
+    amount: string;
+    occurredAt: number;
+    recordedCurrency: string | null;
+    recordedAmount: string | null;
+  }>({
+    sql: `SELECT count(*) OVER () AS total, c.id AS conflictId,
+        CASE WHEN r.occurred_at >= ? AND r.occurred_at < ?
+          THEN r.event_id END AS eventId,
+        c.order_id AS orderId, c.currency,
+        CAST(c.amount_minor AS TEXT) AS amount, c.occurred_at AS occurredAt,
+        json_extract(r.properties_json, '$.currency') AS recordedCurrency,
+        CAST(json_extract(r.properties_json, '$.amountMinor') AS TEXT) AS recordedAmount
+      FROM revenue_conflicts c LEFT JOIN events r ON r.site_pk = c.site_pk
+        AND r.event_id = c.recorded_event_id
+      WHERE c.site_pk = ? AND c.occurred_at >= ? AND c.occurred_at < ?
+        AND c.dismissed_at IS NULL
+        ${window.currency ? "AND c.currency = ?" : ""}
+      ORDER BY c.occurred_at DESC, c.id LIMIT ${REFUND_ISSUE_LIMIT}`,
+    bindings: [
+      window.fromMs,
+      window.toMs,
+      window.sitePk,
+      window.fromMs,
+      window.toMs,
+      ...(window.currency ? [window.currency] : []),
+    ],
+    tag: "events.revenue.conflicts",
+  });
+  const results = rows.results ?? [];
+  return {
+    total: Number(results[0]?.total ?? 0),
+    items: results.map(
+      ({
+        total: _total,
+        amount,
+        recordedCurrency,
+        recordedAmount,
+        ...row
+      }) => ({
+        issue: "conflicting_report",
+        ...row,
+        exponent: currencyExponent(row.currency),
+        amountMinor: amount,
+        recorded:
+          recordedCurrency !== null && recordedAmount !== null
+            ? {
+                currency: recordedCurrency,
+                exponent: currencyExponent(recordedCurrency),
+                amountMinor: recordedAmount,
+              }
+            : null,
+      }),
+    ),
+  };
+}
+
+/**
+ * Refunds and orders of the window that do not add up. Only trusted system
+ * facts count: an ordinary event named "@purchase" never does.
+ */
 export async function queryRevenueDiagnostics(
   db: DatabaseRuntime,
   window: RevenueWindow,
-): Promise<RevenueDiagnostics> {
+): Promise<RevenueDiagnosticCounts> {
   windowValid(window);
   const purchase = SYSTEM_EVENT_IDS["@purchase"];
   const refund = SYSTEM_EVENT_IDS["@refund"];
@@ -104,125 +127,122 @@ export async function queryRevenueDiagnostics(
     ? "AND json_extract(properties_json, '$.currency') = ?"
     : "";
   const currencyBinding = window.currency ? [window.currency] : [];
+  const facts = `WITH refunds AS (
+      SELECT event_id, occurred_at,
+        json_extract(properties_json, '$.orderId') AS order_id,
+        json_extract(properties_json, '$.currency') AS currency,
+        json_extract(properties_json, '$.amountMinor') AS amount
+      FROM events
+      WHERE site_pk = ? AND event_name_id = ${refund}
+        AND occurred_at >= ? AND occurred_at < ? ${currencyFilter}
+    ), matched AS (
+      SELECT r.*, p.properties_json AS purchase
+      FROM refunds r LEFT JOIN events p ON p.site_pk = ? AND p.event_name_id = ${purchase}
+        AND json_extract(p.properties_json, '$.orderId') = r.order_id
+    ), orders AS (
+      SELECT order_id, event_id, max(occurred_at) AS occurred_at FROM refunds
+      GROUP BY order_id
+    ), over_refunded AS (
+      SELECT o.order_id, o.event_id, o.occurred_at,
+        json_extract(p.properties_json, '$.currency') AS currency,
+        p.purchase_amount_minor_gen AS paid,
+        (SELECT sum(json_extract(r.properties_json, '$.amountMinor'))
+          FROM events r WHERE r.site_pk = ? AND r.event_name_id = ${refund}
+            AND json_extract(r.properties_json, '$.orderId') = o.order_id
+            AND json_extract(r.properties_json, '$.currency') = json_extract(p.properties_json, '$.currency')) AS amount
+      FROM orders o
+      JOIN events p ON p.site_pk = ? AND p.event_name_id = ${purchase}
+        AND json_extract(p.properties_json, '$.orderId') = o.order_id
+    )`;
+  const bindings = [
+    window.sitePk,
+    window.fromMs,
+    window.toMs,
+    ...currencyBinding,
+    window.sitePk,
+    window.sitePk,
+    window.sitePk,
+  ];
+  const mismatch =
+    "purchase IS NOT NULL AND json_extract(purchase, '$.currency') <> currency";
   const counts = await guardOverflow(() =>
     db.first<{
       unmatched: number;
       mismatched: number;
       over: number;
     }>({
-      sql: `WITH refunds AS (
-          SELECT json_extract(properties_json, '$.orderId') AS order_id,
-            json_extract(properties_json, '$.currency') AS currency
-          FROM events
-          WHERE site_pk = ? AND event_name_id = ${refund}
-            AND occurred_at >= ? AND occurred_at < ? ${currencyFilter}
-        ), matched AS (
-          SELECT r.order_id, r.currency, p.properties_json AS purchase
-          FROM refunds r LEFT JOIN events p ON p.site_pk = ? AND p.event_name_id = ${purchase}
-            AND json_extract(p.properties_json, '$.orderId') = r.order_id
-        ), orders AS (SELECT DISTINCT order_id FROM refunds)
+      sql: `${facts}
         SELECT
           (SELECT count(*) FROM matched WHERE purchase IS NULL) AS unmatched,
-          (SELECT count(*) FROM matched WHERE purchase IS NOT NULL
-            AND json_extract(purchase, '$.currency') <> currency) AS mismatched,
-          (SELECT count(*) FROM orders o
-            JOIN events p ON p.site_pk = ? AND p.event_name_id = ${purchase}
-              AND json_extract(p.properties_json, '$.orderId') = o.order_id
-            WHERE (SELECT sum(json_extract(r.properties_json, '$.amountMinor'))
-              FROM events r WHERE r.site_pk = ? AND r.event_name_id = ${refund}
-                AND json_extract(r.properties_json, '$.orderId') = o.order_id
-                AND json_extract(r.properties_json, '$.currency') = json_extract(p.properties_json, '$.currency'))
-              > p.purchase_amount_minor_gen) AS over`,
-      bindings: [
-        window.sitePk,
-        window.fromMs,
-        window.toMs,
-        ...currencyBinding,
-        window.sitePk,
-        window.sitePk,
-        window.sitePk,
-      ],
+          (SELECT count(*) FROM matched WHERE ${mismatch}) AS mismatched,
+          (SELECT count(*) FROM over_refunded WHERE amount > paid) AS over`,
+      bindings,
       tag: "events.revenue.diagnostics",
     }),
   );
-  return {
+  const result = {
     unmatchedRefunds: Number(counts?.unmatched ?? 0),
     currencyMismatchedRefunds: Number(counts?.mismatched ?? 0),
     overRefundedOrders: Number(counts?.over ?? 0),
   };
-}
-
-export async function queryRevenueSummary(
-  db: DatabaseRuntime,
-  window: RevenueWindow,
-): Promise<RevenueSummary> {
-  windowValid(window);
-  const purchase = SYSTEM_EVENT_IDS["@purchase"];
-  const refund = SYSTEM_EVENT_IDS["@refund"];
-  const currencyFilter = window.currency
-    ? "AND json_extract(properties_json, '$.currency') = ?"
-    : "";
-  const currencyBinding = window.currency ? [window.currency] : [];
+  const conflicts = await queryConflictingReports(db, window);
+  const found = { ...result, conflictingReports: conflicts.total };
+  if (!Object.values(result).some(Boolean))
+    return { ...found, issues: conflicts.items };
   const rows = await guardOverflow(() =>
     db.all<{
+      issue: RevenueIssueKind;
+      eventId: string;
+      orderId: string;
       currency: string;
-      kind: number;
-      facts: number;
-      amount: string | null;
+      amount: string;
+      occurredAt: number;
     }>({
-      sql: `SELECT json_extract(properties_json, '$.currency') AS currency,
-          event_name_id AS kind, count(*) AS facts,
-          CAST(sum(CASE WHEN event_name_id = ${purchase} THEN purchase_amount_minor_gen
-            ELSE json_extract(properties_json, '$.amountMinor') END) AS TEXT) AS amount
-        FROM events
-        WHERE site_pk = ? AND event_name_id IN (${purchase}, ${refund})
-          AND occurred_at >= ? AND occurred_at < ? ${currencyFilter}
-        GROUP BY currency, kind ORDER BY currency, kind`,
-      bindings: [window.sitePk, window.fromMs, window.toMs, ...currencyBinding],
-      tag: "events.revenue.summary",
+      sql: `${facts}
+        SELECT 'unmatched' AS issue, event_id AS eventId, order_id AS orderId,
+          currency, CAST(amount AS TEXT) AS amount, occurred_at AS occurredAt
+        FROM matched WHERE purchase IS NULL
+        UNION ALL
+        SELECT 'currency_mismatch', event_id, order_id, currency,
+          CAST(amount AS TEXT), occurred_at
+        FROM matched WHERE ${mismatch}
+        UNION ALL
+        SELECT 'over_refunded', event_id, order_id, currency,
+          CAST(amount AS TEXT), occurred_at
+        FROM over_refunded WHERE amount > paid
+        ORDER BY occurredAt DESC, eventId LIMIT ${REFUND_ISSUE_LIMIT}`,
+      bindings,
+      tag: "events.revenue.refundIssues",
     }),
   );
-  const byCurrency = new Map<
-    string,
-    { gross: bigint; refunds: bigint; orders: number; refundCount: number }
-  >();
-  for (const row of rows.results ?? []) {
-    const entry = byCurrency.get(row.currency) ?? {
-      gross: 0n,
-      refunds: 0n,
-      orders: 0,
-      refundCount: 0,
-    };
-    const amount = BigInt(row.amount ?? "0");
-    if (row.kind === purchase) {
-      entry.gross = amount;
-      entry.orders = row.facts;
-    } else {
-      entry.refunds = amount;
-      entry.refundCount = row.facts;
-    }
-    byCurrency.set(row.currency, entry);
-  }
-
-  const diagnostics = await queryRevenueDiagnostics(db, window);
-
   return {
-    currencies: [...byCurrency]
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([currency, entry]) => ({
-        currency,
-        exponent: currencyExponent(currency),
-        grossMinor: entry.gross.toString(),
-        refundsMinor: entry.refunds.toString(),
-        netMinor: (entry.gross - entry.refunds).toString(),
-        orders: entry.orders,
-        refunds: entry.refundCount,
-        averageOrderValueMinor:
-          entry.orders > 0
-            ? divideHalfUp(entry.gross, BigInt(entry.orders))
-            : null,
-        refundRateSameWindow: ratio(entry.refunds, entry.gross),
-      })),
-    diagnostics,
+    ...found,
+    issues: (rows.results ?? [])
+      .map(({ amount, ...row }): RevenueIssue => ({
+        ...row,
+        exponent: currencyExponent(row.currency),
+        amountMinor: amount,
+        recorded: null,
+        conflictId: null,
+      }))
+      .concat(conflicts.items)
+      .sort((a, b) => b.occurredAt - a.occurredAt)
+      .slice(0, REFUND_ISSUE_LIMIT),
   };
+}
+
+/** Ignores a rejected report; retries of its content stay ignored. */
+export async function dismissRevenueConflict(
+  db: DatabaseRuntime,
+  siteId: string,
+  conflictId: number,
+  now: number,
+): Promise<void> {
+  await db.run({
+    sql: `UPDATE revenue_conflicts SET dismissed_at = ?
+      WHERE id = ? AND dismissed_at IS NULL
+        AND site_pk = (SELECT site_pk FROM site_identities WHERE site_id = ?)`,
+    bindings: [now, conflictId, siteId],
+    tag: "events.revenue.dismiss_conflict",
+  });
 }

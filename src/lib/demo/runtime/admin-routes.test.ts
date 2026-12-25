@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { generateDemoNotificationMessages } from "@/lib/demo/admin/notifications";
+import { generateDemoScheduledTasks } from "@/lib/demo/admin/scheduled-tasks";
 import { getDemoSites, getDemoTeams } from "@/lib/demo/admin/users";
 
 import { handleDemoAdminRoutes } from "./admin-routes";
@@ -529,5 +530,57 @@ describe("demo admin route dispatch", () => {
       ok: true,
       data: {},
     });
+  });
+
+  it("runs and stops a scheduled task in the demo", () => {
+    const clock = vi.spyOn(Date, "now");
+    const start = Date.parse("2026-12-15T03:13:08Z");
+    const path = "/api/private/admin/scheduled-tasks";
+    const taskKey = "visit_hourly_rollup";
+    const isActive = (response: unknown) =>
+      (
+        response as { data: ReturnType<typeof generateDemoScheduledTasks> }
+      ).data.tasks.find((task) => task.key === taskKey)?.active;
+    try {
+      clock.mockReturnValue(start);
+      expect(isActive(call(path, "PATCH", { taskKey, action: "run" }))).toBe(
+        true,
+      );
+      expect(call(path, "PATCH", { taskKey, action: "run" })).toMatchObject({
+        ok: false,
+      });
+      clock.mockReturnValue(start + 1_000);
+      expect(isActive(call(path, "PATCH", { taskKey, action: "stop" }))).toBe(
+        false,
+      );
+      expect(call(path, "PATCH", { taskKey, action: "stop" })).toMatchObject({
+        ok: false,
+      });
+      // A run that is left alone ends by itself.
+      const restarted = call(path, "PATCH", { taskKey, action: "run" });
+      expect(isActive(restarted)).toBe(true);
+      const manualLogs = (index: number) =>
+        generateDemoScheduledTasks({
+          runId: `demo-manual-run-${index}`,
+        }).logs.items.map((log) => log.message);
+      expect(manualLogs(0)).toContain("Task run finished");
+      expect(manualLogs(0)).not.toContain("A subtask failed");
+      expect(manualLogs(1)).toEqual(["Task run started"]);
+      clock.mockReturnValue(start + 60_000);
+      expect(isActive({ data: generateDemoScheduledTasks({}) })).toBe(false);
+      // A later regular run replaces the manual one as the last run.
+      clock.mockReturnValue(start + 2 * 60 * 60_000);
+      expect(
+        generateDemoScheduledTasks({}).tasks.find(({ key }) => key === taskKey)
+          ?.lastRun?.triggerType,
+      ).toBe("cron");
+      for (const body of [
+        { taskKey: "performance_report", action: "run" },
+        { taskKey: "missing", action: "run" },
+      ])
+        expect(call(path, "PATCH", body)).toMatchObject({ ok: false });
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

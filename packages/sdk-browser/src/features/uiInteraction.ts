@@ -1,101 +1,149 @@
-import "./observation";
-import { api, capture, live, S, settle } from "../kernel";
-import { elementAllowed } from "./elementMarkers";
+// Parts of a page that visitors open, close or switch between. Browsers and
+// accessible components show their state in the same attributes, so only a
+// change that follows something the visitor did has to be told apart.
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import type { UiState } from "@insightflare/sdk-core/anchor-ui";
+import type { UiAction, UiType } from "@insightflare/sdk-core/page-events";
+import { cleanIdentifier } from "@insightflare/sdk-core/privacy";
+import { allowed, api, S, settle } from "../kernel";
+import { isPrivate, nameOf, textOf, visited } from "./elements";
+import { listen } from "./listen";
+import { record } from "./record";
+
 declare const cfg: RuntimeConfig;
-const feature = "uiInteraction";
-const activeTransitions = new Map<string, object>();
-let view = "",
-  visit = S.visit_,
-  history = new Map<string, { state: UiState; times: number[] }>();
-api.beginUiInteraction = (key, previous) => {
+const FEATURE = "uiInteraction";
+const HEADING = "h1,h2,h3,h4,h5,h6,dt,[role=heading]";
+const REACTION_MS = 1000;
+/** When the visitor last did something that has not led to a record. */
+let acted: number | undefined;
+let changes: MutationObserver | undefined;
+
+type Change = [
+  type: UiType,
+  action: UiAction,
+  /** Holds the text visitors know it by. */
+  label?: Element | null,
+];
+
+function changed(element: Element, attribute: string, on: boolean) {
+  const is = (selector: string) => element.matches(selector);
+  const opened = on ? "open" : "close";
+  const expanded = on ? "expand" : "collapse";
+  let change: Change | undefined;
+  if (attribute == "open") {
+    if (is("details"))
+      change = ["accordion", expanded, element.querySelector("summary")];
+    else if (is("dialog")) {
+      const label = element.getAttribute("aria-labelledby");
+      change = [
+        "dialog",
+        opened,
+        element.hasAttribute("aria-label")
+          ? element
+          : (label && document.getElementById(label)) ||
+            element.querySelector(HEADING),
+      ];
+    }
+  } else if (attribute == "aria-selected") {
+    if (on && is("[role=tab]")) change = ["tab", "select", element];
+  }
+  // Boxes with suggestions open while somebody types.
+  else if (!is("input,textarea")) {
+    const popup = element.getAttribute("aria-haspopup");
+    change =
+      popup == "dialog"
+        ? ["dialog", opened, element]
+        : (popup && popup != "false") || is("[role=combobox]")
+          ? ["dropdown", opened, element]
+          : [
+              element.closest(HEADING) ? "accordion" : "other",
+              expanded,
+              element,
+            ];
+  }
+  return change;
+}
+
+const isOn = (attribute: string, value: string | null) =>
+  attribute == "open" ? value != null : value == "true";
+
+function observe(mutations: MutationRecord[]) {
   settle();
-  const config = cfg.uiInteraction;
-  if (!config || !elementAllowed(feature)) return;
-  const component = config.components.find((x) => x.key === key);
+  if (acted == null || performance.now() - acted > REACTION_MS) return;
+  const seen = new Set<Node>();
+  let found: [element: Element, change: Change] | undefined;
+  for (const { target, attributeName, oldValue } of mutations) {
+    const element = target as Element;
+    const attribute = attributeName!;
+    const on = isOn(attribute, element.getAttribute(attribute));
+    // The first of several changes knows the state before.
+    if (seen.has(element)) continue;
+    seen.add(element);
+    if (on == isOn(attribute, oldValue) || isPrivate(element)) continue;
+    const change = changed(element, attribute, on);
+    if (!change) continue;
+    // Opening one part often closes another by itself.
+    if (!found || on) found = [element, change];
+    if (on) break;
+  }
+  if (!found) return;
+  acted = undefined;
+  const [element, [type, action, label]] = found;
+  record(FEATURE, "#ui_interaction", {
+    name: nameOf(element),
+    type,
+    action,
+    text: label && cfg.uiInteraction!.recordText ? textOf(label) : undefined,
+  });
+}
+
+for (const type of ["click", "keydown"])
+  listen(type, FEATURE, (event) => {
+    if (visited(event)) acted = performance.now();
+  });
+
+const nextVisit = S.onVisit_;
+S.onVisit_ = (visit) => {
+  nextVisit?.(visit);
+  // The next page starts in a state of its own.
+  acted = undefined;
+};
+S.modes_.push(() => {
+  acted = undefined;
+  if (changes || !allowed()) return;
+  changes = new MutationObserver(observe);
+  changes.observe(document, {
+    subtree: true,
+    attributeOldValue: true,
+    attributeFilter: ["open", "aria-expanded", "aria-selected"],
+  });
+});
+
+api.beginUiInteraction = (value, type = "other") => {
+  settle();
+  const name = typeof value == "string" && cleanIdentifier(value);
   if (
-    !component ||
-    (typeof previous !== "boolean" && !component.options.includes(previous))
+    !name ||
+    !allowed() ||
+    !["accordion", "tab", "dialog", "dropdown", "other"].includes(type)
   )
     return;
-  const href = location.href,
-    epoch = S.epoch_,
-    visitAtStart = S.visit_;
-  if (href !== view || visit !== S.visit_) {
-    view = href;
-    visit = S.visit_;
-    history.clear();
-    activeTransitions.clear();
-  }
-  const generation = {};
-  activeTransitions.set(key, generation);
-  let used = false;
-  return (action, next, option) => {
-    if (used) return false;
-    used = true;
+  const epoch = S.epoch_;
+  const visit = S.visit_ ?? null;
+  let done = false;
+  return (action) => {
     settle();
-    const deliveryPermitted = () => live(epoch) && elementAllowed(feature);
-    const capturePermitted = () =>
-      deliveryPermitted() &&
-      location.href === href &&
-      S.visit_ === visitAtStart;
-    const last = history.get(key);
     if (
-      !capturePermitted() ||
-      activeTransitions.get(key) !== generation ||
-      !component.actions.includes(action) ||
-      next === previous ||
-      last?.state === next
+      done ||
+      epoch != S.epoch_ ||
+      !["open", "close", "expand", "collapse", "select"].includes(action)
     )
       return false;
-    const select = action === "select";
-    if (
-      select
-        ? typeof next !== "string" ||
-          !component.options.includes(next) ||
-          (option !== undefined && option !== next)
-        : typeof previous !== "boolean" ||
-          next !== (action === "open" || action === "expand") ||
-          (option !== undefined && !component.options.includes(option))
-    )
-      return false;
-    const now = performance.now(),
-      times = (last?.times ?? []).filter((x) => now - x < 60000);
-    if (times.length >= component.maxPerMinute) return false;
-    history.set(key, { state: next, times: [...times, now] });
-    const optionKey = select ? String(next) : option;
-    return !!capture(
-      {
-        kind: "event",
-        name: "#ui_interaction",
-        identity: { kind: "standalone" },
-        properties: {
-          componentKey: key,
-          componentType: component.type,
-          action,
-          ...(optionKey ? { optionKey } : {}),
-          method: "app",
-        },
-      },
-      null,
-      Date.now(),
-      {
-        context: {
-          hostname: location.hostname,
-          pathname: "/__insightflare_path_withheld__",
-        },
-        permitted: capturePermitted,
-        deliveryPermitted_: deliveryPermitted,
-      },
-    );
+    acted = undefined;
+    return (done = record(
+      FEATURE,
+      "#ui_interaction",
+      { name, type, action },
+      visit,
+    ));
   };
 };
-S.modes_.push((m) => {
-  if (m !== "active") {
-    view = "";
-    visit = null;
-    history.clear();
-    activeTransitions.clear();
-  }
-});

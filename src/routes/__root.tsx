@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import jetBrainsMonoLatinUrl from "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url";
 import { FlagAssetProvider } from "@insightflare/product-ui/flag-icon";
 import { Badge } from "@insightflare/ui/badge";
@@ -34,12 +34,22 @@ import { APP_NAME } from "@/lib/constants";
 import { setExternalServices } from "@/lib/external-services";
 import { loadExternalServices } from "@/lib/external-services.functions";
 import { createFlagAssetResolver, type FlagAssets } from "@/lib/flag-assets";
-import { localeToHtmlLang, resolveLocale } from "@/lib/i18n/config";
+import {
+  type Locale,
+  localeToHtmlLang,
+  resolveLocale,
+} from "@/lib/i18n/config";
 import errorPages from "@/lib/i18n/generated/error-pages";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { preloadPathMessages } from "@/lib/i18n/runtime-messages";
 import { resolveUiLabels } from "@/lib/i18n/ui-labels";
 import Link from "@/lib/router";
+import {
+  handleSkipToMainContent,
+  isTokenFragmentAuthRoute,
+  MAIN_CONTENT_ID,
+  SKIP_LINK_INIT_SCRIPT,
+} from "@/lib/skip-link";
 // Stress fixtures are exclusively for development / E2E. They must never
 // pull event detail drawers into the production root chunk.
 const DevLayerFixture = import.meta.env.DEV
@@ -65,6 +75,12 @@ const flagAssetResolver = createFlagAssetResolver(
     import.meta.env.VITE_FLAG_ASSETS || '{"base":"","names":[]}',
   ) as FlagAssets,
 );
+const SKIP_TO_MAIN_CONTENT_LABELS: Record<Locale, string> = {
+  en: "Skip to main content",
+  zh: "跳转到主要内容",
+  "zh-tw": "跳轉到主要內容",
+  ja: "メインコンテンツへスキップ",
+};
 const THEME_INIT_SCRIPT = `(function(){try{var k='insightflare-theme';var q=new URLSearchParams(location.search).get('theme');var t=q==='light'||q==='dark'?q:localStorage.getItem(k)||'system';var d=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);document.documentElement.style.colorScheme=d?'dark':'light'}catch(e){}})()`;
 const ESBUILD_NAME_HELPER_SCRIPT = `(function(){if(typeof globalThis.__name!=="function"){globalThis.__name=function(target){return target}}})()`;
 const DEMO_ANALYTICS_SCRIPT_SRC =
@@ -114,6 +130,7 @@ function RootDocument() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const locale = resolveLocale(pathname.split("/")[1]);
   const uiLabels = resolveUiLabels(locale);
+  const showSkipLink = !isTokenFragmentAuthRoute(pathname);
 
   return (
     <html lang={localeToHtmlLang(locale)} suppressHydrationWarning>
@@ -121,8 +138,19 @@ function RootDocument() {
         <ScriptOnce>{SCROLLBAR_POLICY_INIT_SCRIPT}</ScriptOnce>
         <HeadContent />
         <ScriptOnce>{THEME_INIT_SCRIPT}</ScriptOnce>
+        <ScriptOnce>{SKIP_LINK_INIT_SCRIPT}</ScriptOnce>
       </head>
       <body className="antialiased font-mono">
+        {showSkipLink ? (
+          <a
+            href={`#${MAIN_CONTENT_ID}`}
+            data-skip-to-main="true"
+            onClick={handleSkipToMainContent}
+            className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-40 focus:border focus:border-border focus:bg-background focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-foreground focus:shadow-md focus:outline-none focus:ring-2 focus:ring-ring"
+          >
+            {SKIP_TO_MAIN_CONTENT_LABELS[locale]}
+          </a>
+        ) : null}
         <GlobalScrollbars>
           <ScriptOnce>{ESBUILD_NAME_HELPER_SCRIPT}</ScriptOnce>
           <FlagAssetProvider resolve={flagAssetResolver}>
@@ -181,9 +209,14 @@ export function ErrorPage({ error }: { error: unknown }) {
   const pathname = useLocation({ select: (location) => location.pathname });
   const locale = resolveLocale(pathname.split("/")[1]);
   const copy = errorPages[locale];
-  const errorName = error instanceof Error ? error.name : "Error";
+  const errorName =
+    error instanceof Error && error.name.trim()
+      ? error.name
+      : copy.defaultErrorName;
   const errorMessage =
-    error instanceof Error ? error.message : "Unexpected application error";
+    error instanceof Error && error.message.trim()
+      ? error.message
+      : copy.defaultErrorMessage;
   const reportUrl = buildErrorReportUrl({
     pathname,
     status: 500,
@@ -261,6 +294,10 @@ function ErrorPageLayout({
   reportUrl: string;
   details: { errorName: string; errorMessage: string } | null;
 }) {
+  useEffect(() => {
+    document.title = `${title} - ${APP_NAME}`;
+  }, [title]);
+
   const rows = [
     [copy.statusLabel, String(status)],
     [copy.reasonLabel, reason],
@@ -270,7 +307,11 @@ function ErrorPageLayout({
   ];
 
   return (
-    <main className="grid min-h-svh place-items-center p-4">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="grid min-h-svh place-items-center p-4 outline-none"
+    >
       <Card
         className={`w-full max-w-xl shadow-lg ${status === 500 ? "border-destructive/30" : "border-border/80"}`}
       >

@@ -40,7 +40,11 @@ function Page() {
   const { locale, messages: t } = Route.useRouteContext();
   const nextPath = safeLoginNext(Route.useSearch().next, `/${locale}/app`);
   return (
-    <main className="grid min-h-svh place-items-center p-4">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="grid min-h-svh place-items-center p-4 outline-none"
+    >
       <Card className="w-full max-w-md">
         <CardHeader className="space-y-2">
           <div className="flex w-full items-center justify-center py-8 text-4xl text-primary">

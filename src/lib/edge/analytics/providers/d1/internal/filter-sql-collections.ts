@@ -2,6 +2,7 @@ import { resolveEntityMember } from "@/lib/filter-contract/filter-members";
 import {
   analyticsFilterDefinition,
   analyticsFilterRegistry,
+  type RegisteredFilterField,
 } from "@/lib/filter-contract/filter-registry";
 import type {
   FilterCondition,
@@ -25,6 +26,10 @@ import {
   safeQualificationIdentifier,
 } from "./filter-qualification";
 import { sqlCalendarPeriods } from "./filter-sql-calendar";
+import {
+  compileSqlScalarComparison,
+  normalizeSqlComparisonValue,
+} from "./filter-sql-scalar-compare";
 import {
   boundTimeAnchorMs,
   compileSqlScalar,
@@ -209,15 +214,26 @@ function compareTypedJsonScalar(
 }
 
 function compareScalar(
-  left: SqlFragment & { readonly typedSql?: string },
+  left: SqlFragment & {
+    readonly typedSql?: string;
+    readonly field?: RegisteredFilterField;
+  },
   operator: FilterOperator,
   value: unknown,
   clock?: SqlScalarTimeContext,
 ): SqlFragment {
   const typed = compareTypedJsonScalar(left, operator, value);
   if (typed) return typed;
-  const parameter = (input: unknown): string | number | null => {
-    if (scalar(input)) return typedBinding(input);
+  const parameter = (
+    input: unknown,
+    op: FilterOperator,
+  ): string | number | null => {
+    if (scalar(input)) {
+      if (left.field && input !== null) {
+        return normalizeSqlComparisonValue(left.field, input, op);
+      }
+      return typedBinding(input);
+    }
     if (input && typeof input === "object" && "kind" in input) {
       if (input.kind === "time-anchor")
         return boundTimeAnchorMs(input as never, clock);
@@ -226,78 +242,7 @@ function compareScalar(
     }
     throw new TypeError("Expected a scalar, Duration or Time Anchor.");
   };
-  switch (operator) {
-    case "exists":
-    case "notNull":
-      return { sql: `${left.sql} IS NOT NULL`, bindings: left.bindings };
-    case "notExists":
-    case "isNull":
-      return { sql: `${left.sql} IS NULL`, bindings: left.bindings };
-    case "isEmpty":
-    case "notEmpty":
-      return {
-        sql: `${left.sql} ${operator === "isEmpty" ? "=" : "!="} ''`,
-        bindings: left.bindings,
-      };
-    case "between": {
-      if (!Array.isArray(value) || value.length !== 2) {
-        throw new TypeError("SQL BETWEEN requires two endpoints.");
-      }
-      return {
-        sql: `${left.sql} BETWEEN ? AND ?`,
-        bindings: [...left.bindings, parameter(value[0]), parameter(value[1])],
-      };
-    }
-    case "in":
-    case "notIn": {
-      if (!Array.isArray(value) || !value.length || !value.every(scalar)) {
-        throw new TypeError("SQL membership requires scalar values.");
-      }
-      return {
-        sql: `${left.sql} ${operator === "in" ? "IN" : "NOT IN"} (${value.map(() => "?").join(", ")})`,
-        bindings: [...left.bindings, ...value.map(typedBinding)],
-      };
-    }
-    case "contains":
-    case "startsWith":
-    case "endsWith": {
-      if (typeof value !== "string") throw new TypeError("Expected a string.");
-      if (operator === "contains") {
-        return {
-          sql: `INSTR(${left.sql}, ?) > 0`,
-          bindings: [...left.bindings, value],
-        };
-      }
-      if (operator === "startsWith") {
-        return {
-          sql: `SUBSTR(${left.sql}, 1, LENGTH(?)) = ?`,
-          bindings: [...left.bindings, value, value],
-        };
-      }
-      return {
-        sql: `(LENGTH(?) = 0 OR SUBSTR(${left.sql}, -LENGTH(?)) = ?)`,
-        bindings: [value, ...left.bindings, value, value],
-      };
-    }
-    default: {
-      const right = parameter(value);
-      const comparison: Record<string, string> = {
-        eq: "=",
-        neq: "!=",
-        gt: ">",
-        gte: ">=",
-        lt: "<",
-        lte: "<=",
-      };
-      const symbol = comparison[operator];
-      if (!symbol)
-        throw new TypeError(`Unsupported scalar comparison: ${operator}`);
-      return {
-        sql: `${left.sql} ${symbol} ?`,
-        bindings: [...left.bindings, right],
-      };
-    }
-  }
+  return compileSqlScalarComparison(left, operator, value, parameter);
 }
 
 function onlyApplicable(expression: PredicateFragment): PredicateFragment {
@@ -2424,7 +2369,7 @@ class SqlCollectionCompiler {
       const child = onlyApplicable(this.expression(expression.child, frame));
       return child.applicable
         ? {
-            sql: `NOT (${child.sql})`,
+            sql: `NOT (COALESCE((${child.sql}), 0))`,
             bindings: child.bindings,
             applicable: true,
           }

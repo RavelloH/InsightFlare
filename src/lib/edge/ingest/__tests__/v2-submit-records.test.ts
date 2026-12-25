@@ -183,6 +183,7 @@ describe("submit records in the LogDO engine", () => {
                 siteDomain: "example.com",
                 trackingStrength: "strong",
                 botProtectionEnabled: false,
+                autoTrackOutboundLinks: true,
                 pathBlacklist: blockedPaths,
                 ingestPathRules: { pathAliases, numericPathRules },
               });

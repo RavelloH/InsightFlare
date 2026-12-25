@@ -214,6 +214,13 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
       isTabActive(item, normalizedPathname, searchParams),
     );
     if (activeItem) return activeItem.key;
+    // A page shows its default section for an unknown query value.
+    const defaultItem = items.find(
+      (item) =>
+        item.queryDefault &&
+        normalizedPathname === normalizePathname(item.href.split("?")[0] ?? ""),
+    );
+    if (defaultItem) return defaultItem.key;
     const last = lastActiveKeyRef.current;
     if (last && items.some((item) => item.key === last)) return last;
     return items[0]?.key ?? null;
@@ -399,7 +406,7 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
       >
         <nav
           ref={navRef}
-          aria-label={label}
+          aria-label={label?.trim() || "Section navigation"}
           className="relative flex w-max items-center gap-4"
         >
           {items.map((item) => {
@@ -417,6 +424,7 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
                   }
                 }}
                 href={hrefForItem(item)}
+                aria-current={isActive ? "page" : undefined}
                 className={cn(
                   "relative inline-flex items-center gap-1.5 px-2 py-3 text-xs whitespace-nowrap transition-colors",
                   isActive

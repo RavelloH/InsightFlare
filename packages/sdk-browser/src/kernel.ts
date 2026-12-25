@@ -10,6 +10,7 @@
 
 import type {
   CollectContextV1,
+  CollectIdentity,
   CollectProperties,
   CollectRecordV1,
   CollectUaClientHints,
@@ -31,6 +32,8 @@ import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 declare const cfg: RuntimeConfig;
 
 export type Mode = TrackerMode;
+/** Addresses other than the page itself that transformUrl can change. */
+export type TargetType = Exclude<UrlContextType, "page">;
 export type CaptureRecord = CollectRecordV1;
 
 export interface Visit {
@@ -55,22 +58,30 @@ export interface Visit {
 // during each build. It is not a page-owned option or a wire field.
 declare const IF_PAGE_URL_HOOK: boolean;
 declare const IF_TARGET_URL_HOOK: boolean;
-declare const IF_OUTBOUND_URL_HOOK: boolean;
 declare const IF_URL_PARAMETER_POLICY: boolean;
-// Off only in the plain kernel, which the assembler never pairs with the
-// observation gate or a plugin that depends on it.
-declare const IF_OBSERVATION: boolean;
 
 const W = window as unknown as Record<string, unknown>;
-const script = document.currentScript as HTMLScriptElement;
 // v6 and v7 must never both collect on one page; v7 also claims the v6 key.
 if (W["__insightflare_tracker_v6__"])
   throw Error("InsightFlare: already installed");
 
+const resolveEndpoint = (raw?: string, path?: string) => {
+  try {
+    if (!raw) return;
+    const url = path ? new URL(path, raw) : new URL(raw);
+    if (/^https?:$/.test(url.protocol)) return url.href;
+  } catch {}
+};
+
 /** Live options object; read at call time so later edits apply. */
 export const options = () =>
   (W.insightflareOptions || {}) as InsightFlareOptions;
-export const endpoint = new URL("/submit", script.src).href;
+const currentScript = document.currentScript as HTMLScriptElement | null;
+export const endpoint =
+  resolveEndpoint(
+    currentScript?.getAttribute?.("src") ? currentScript.src : undefined,
+    "/submit",
+  ) || resolveEndpoint(cfg.endpoint);
 
 /** Shared mutable state. Optional features install only what they use. */
 export const S: {
@@ -99,11 +110,6 @@ export const S: {
   ready_?: Promise<unknown>;
   visitor_?: () => string | undefined;
   log_?: (type: string, status?: number) => void;
-  observation_?: {
-    remember_: (record: CaptureRecord, permit: () => boolean) => void;
-    filter_: (records: CaptureRecord[]) => CaptureRecord[];
-    referrer_: (records: CaptureRecord[]) => "no-referrer" | undefined;
-  };
   /** URL hook variants only; absent code costs ordinary sites nothing. */
   pageUrlHook_?: {
     rewritten_: WeakSet<CaptureRecord>;
@@ -119,13 +125,12 @@ export const S: {
       type: UrlContextType,
     ) => URL;
   };
-  approvedTargetPath_?: (
-    origin: string,
-    pathname: string,
-    type: Exclude<UrlContextType, "page">,
-  ) => string | undefined;
+  /** Undefined if the page keeps this address out of the record. */
+  target_?: (url: URL, type: TargetType) => URL | undefined;
   urlProject?: ReturnType<typeof compileUrlParameterProjection>;
-  pre_?: () => void;
+  pre_?: (defer?: boolean) => void;
+  /** every settled SPA route, with or without a new visit */
+  route_?: (href: string) => void;
   /** auto-pageview installed: it opens the first Visit */
   auto_?: boolean;
   onVisit_?: (visit: Visit) => void;
@@ -187,33 +192,21 @@ export const body = (records: CaptureRecord[]) =>
  * or undefined on network failure. Requests started while the page is being
  * hidden use keepalive so they survive unload. */
 export async function post(records: CaptureRecord[]) {
+  if (!endpoint) return false;
   const epoch = S.epoch_;
   const keepalive = !!S.hiding_;
   const request = {
     // Never send the page's cookies or HTTP credentials, even same-origin.
     credentials: "omit",
-    // Read before filtering: a filtered batch keeps its stricter policy.
-    ...(IF_OBSERVATION
-      ? {
-          referrerPolicy:
-            IF_URL_PARAMETER_POLICY ||
-            (IF_PAGE_URL_HOOK &&
-              records.some((record) => S.pageUrlHook_!.rewritten_.has(record)))
-              ? ("no-referrer" as const)
-              : S.observation_?.referrer_(records),
-        }
+    ...(IF_URL_PARAMETER_POLICY ||
+    (IF_PAGE_URL_HOOK &&
+      records.some((record) => S.pageUrlHook_!.rewritten_.has(record)))
+      ? { referrerPolicy: "no-referrer" as const }
       : {}),
   } as const;
-  // Reading browser-owned signals could itself change live consent.
-  const canSend = IF_OBSERVATION
-    ? () =>
-        live(epoch) &&
-        (!S.observation_ ||
-          (!!(records = S.observation_.filter_(records))[0] && live(epoch)))
-    : () => live(epoch);
   try {
     // Timers (Queue) reach here without capture: reread live consent.
-    if (!canSend()) return false;
+    if (!live(epoch)) return false;
     const response = await fetch(endpoint, {
       ...request,
       method: "POST",
@@ -255,7 +248,7 @@ if (IF_PAGE_URL_HOOK)
       const { origin, search, hash } = input;
       if (
         !/^https?:$/.test(input.protocol) ||
-        !live(epoch) ||
+        !admits(epoch) ||
         input.pathname.length > 2048 ||
         search.length > 2048 ||
         hash.length > 1024
@@ -268,7 +261,6 @@ if (IF_PAGE_URL_HOOK)
         typeof href !== "string" ||
         href.length > 5500 ||
         /[\s\\]/.test(href) ||
-        (IF_OUTBOUND_URL_HOOK && type === "outbound" && /[?#]/.test(href)) ||
         !/^(?:\/(?!\/)|https?:\/\/)/i.test(href)
       )
         throw 0;
@@ -387,19 +379,20 @@ type RevisionFacts<T = Facts> = T extends { revision: number }
 // Developer hooks must not re-enter capture.
 let hooking = false;
 
-/** Called only after the feature checked its authoritative received target
- * allowlists. Only the approved origin/path is passed to page-owned code. */
+/** Where a link leads, as the page wants it recorded. Its hook only gets to see
+ * the parts that can be recorded at all. */
 if (IF_TARGET_URL_HOOK)
-  S.approvedTargetPath_ = (origin, pathname, type) => {
+  S.target_ = (url, type) => {
     const epoch = S.epoch_;
     if (hooking || !live(epoch)) return;
     hooking = true;
     try {
       const hook = options().transformUrl;
       if (!live(epoch)) return;
-      if (hook === undefined) return pathname;
-      const projected = new URL(origin + pathname);
-      return S.pageUrlHook_!.target_!(projected, hook, epoch, type).pathname;
+      const plain = new URL(url.origin + url.pathname);
+      return hook === undefined
+        ? plain
+        : S.pageUrlHook_!.target_!(plain, hook, epoch, type);
     } catch {
       syncMode();
     } finally {
@@ -408,43 +401,22 @@ if (IF_TARGET_URL_HOOK)
   };
 
 /** Build one immutable record, apply hooks once, then route it. The deep
- * copy also takes page data (and runs its getters) inside this generation.
- * A projected caller must import the observation fragment and declare it
- * as a static feature dependency. */
-export function capture(
-  fields: Facts,
-  visit = S.visit_,
-  at = Date.now(),
-  observation?: {
-    context: CollectContextV1;
-    /** Validate the source observation before and after page-owned hooks. */
-    permitted: () => boolean;
-    /** Recheck only live privacy once the record is immutable. By default,
-     * conservatively retain the complete capture predicate. */
-    deliveryPermitted_?: () => boolean;
-  },
-) {
-  const projection = IF_OBSERVATION ? observation : undefined;
+ * copy also takes page data (and runs its getters) inside this generation. */
+export function capture(fields: Facts, visit = S.visit_, at = Date.now()) {
   // Live consent is reread before any page data or developer hook is touched.
   syncMode();
   if (hooking || !allowed()) return;
   const epoch = S.epoch_;
   hooking = true;
   try {
-    // A projected observation requires the statically selected gate. A
-    // hand-assembled build with missing wiring fails closed before hooks.
-    if (projection && (!S.observation_ || !projection.permitted())) return;
-    const display =
-      IF_PAGE_URL_HOOK && !projection
-        ? S.pageUrlHook_!.prepare_(visit, epoch, fields.kind === "pageview")
-        : undefined;
+    const display = IF_PAGE_URL_HOOK
+      ? S.pageUrlHook_!.prepare_(visit, epoch, fields.kind === "pageview")
+      : undefined;
     let record = clone({
       ...fields,
       recordId: uuid(),
       occurredAt: at,
-      context:
-        projection?.context ??
-        (IF_PAGE_URL_HOOK ? context(visit, display) : context(visit)),
+      context: IF_PAGE_URL_HOOK ? context(visit, display) : context(visit),
     } as CaptureRecord);
     if (IF_PAGE_URL_HOOK && display && !admits(epoch)) return;
     const hook = options().beforeSend;
@@ -452,17 +424,11 @@ export function capture(
       // The hook edits a copy; only permitted edits are taken back.
       const result = hook(clone(record) as HookRecord);
       const edited =
-        result &&
-        applyHookEdits(record, clone(result) as CaptureRecord, !!projection);
+        result && applyHookEdits(record, clone(result) as CaptureRecord);
       if (!edited) return void syncMode();
       record = edited;
     }
-    if (!admits(epoch) || (projection && !projection.permitted())) return;
-    if (projection)
-      S.observation_!.remember_(
-        record,
-        projection.deliveryPermitted_ ?? projection.permitted,
-      );
+    if (!admits(epoch)) return;
     if (IF_PAGE_URL_HOOK && display) {
       if (visit && record.kind === "pageview")
         visit.displayHref_ = display.href;
@@ -484,6 +450,10 @@ export const visitRecord = (visit: Visit, fields: RevisionFacts) =>
     { ...fields, visitId: visit.id_, revision: ++visit.rev_ } as Facts,
     visit,
   );
+
+// Prevents synchronous settle() inside S.onVisit_ hooks (e.g. siteSearch,
+// engagement, layer, onLeave) from opening a pending SPA route mid-chain.
+let visiting = 0;
 
 export function startVisit(
   navigation?: "initial" | "route" | "restore",
@@ -518,12 +488,19 @@ export function startVisit(
   ) {
     S.visit_ = visit;
     S.hadVisit_ = true;
-    S.onVisit_?.(visit);
-  } else if (IF_PAGE_URL_HOOK && visit.excludedUrl_ && S.mode_ === "active") {
+    visiting++;
+    try {
+      S.onVisit_?.(visit);
+    } finally {
+      visiting--;
+    }
+    if (!visiting) S.pre_?.(true);
+  } else if (IF_PAGE_URL_HOOK && visit.excludedUrl_ && allowed()) {
     // A suppressed route must not give subsequent events the previous
     // Visit's URL/identity. Observe later routes without inventing a Visit.
     S.visit_ = null;
     S.hadVisit_ = true;
+    if (!visiting) S.pre_?.(true);
   }
 }
 
@@ -569,7 +546,7 @@ export function syncMode() {
 /** Live mode plus a pending SPA route, before anything is captured. */
 export const settle = () => {
   syncMode();
-  S.pre_?.();
+  if (!visiting) S.pre_?.();
 };
 
 // ── public API ──
@@ -590,6 +567,16 @@ function input<T>(run: (epoch: number) => T) {
   }
 }
 
+/** An event belongs to its visit or, without one, to the visitor. */
+export const identityOf = (visit?: Visit | null): CollectIdentity =>
+  visit
+    ? { kind: "visit", visitId: visit.id_ }
+    : {
+        kind: "standalone",
+        visitorId: S.visitor_?.(),
+        userId: S.user_,
+      };
+
 const track = (event: unknown, data?: unknown, single?: boolean) =>
   !!input((epoch) => {
     const eventName = name(event);
@@ -605,13 +592,7 @@ const track = (event: unknown, data?: unknown, single?: boolean) =>
         kind: "event",
         name: eventName,
         properties,
-        identity: visit
-          ? { kind: "visit", visitId: visit.id_ }
-          : {
-              kind: "standalone",
-              visitorId: S.visitor_?.(),
-              userId: S.user_,
-            },
+        identity: identityOf(visit),
       })
     ) {
       if (single) once.add(eventName);

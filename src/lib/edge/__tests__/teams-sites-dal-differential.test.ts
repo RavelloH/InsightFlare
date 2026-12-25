@@ -73,6 +73,7 @@ const teamDeletionTableOrder = [
   "event_dirty_hours",
   "event_hourly_aggregation_state",
   "event_payload_indexes",
+  "revenue_conflicts",
   "events",
   "event_names",
   "visits",
@@ -391,6 +392,7 @@ const siteDeletionSnapshotTables = [
   "event_dirty_hours",
   "event_hourly_aggregation_state",
   "event_payload_indexes",
+  "revenue_conflicts",
   "events",
   "event_names",
   "visits",
@@ -429,6 +431,7 @@ function applyLegacySiteDeletion(database: DatabaseSync, siteId: string): void {
     "event_dirty_hours",
     "event_hourly_aggregation_state",
     "event_payload_indexes",
+    "revenue_conflicts",
     "events",
     "event_names",
   ])
@@ -469,6 +472,8 @@ function applyLegacyTeamDeletion(database: DatabaseSync, teamId: string): void {
     (placeholders: string) =>
       `DELETE FROM event_payload_indexes WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
     (placeholders: string) =>
+      `DELETE FROM revenue_conflicts WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
+    (placeholders: string) =>
       `DELETE FROM events WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
     (placeholders: string) =>
       `DELETE FROM event_names WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`,
@@ -485,7 +490,7 @@ function applyLegacyTeamDeletion(database: DatabaseSync, teamId: string): void {
     for (let offset = 0; offset < siteIds.length; offset += 100) {
       const chunk = siteIds.slice(offset, offset + 100);
       const bindings =
-        statement === siteStatements[12]
+        statement === siteStatements[13]
           ? chunk.map((siteId) => `site:${siteId}`)
           : chunk;
       database
@@ -543,7 +548,7 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
     seedSiteDeletionRows(actual.database);
     seedSiteDeletionRows(legacy.database);
 
-    const typedVisitDelete = siteDeletionMutations("site-1")[10]!;
+    const typedVisitDelete = siteDeletionMutations("site-1")[11]!;
     const legacyVisitSql =
       "DELETE FROM visits WHERE site_pk=(SELECT site_pk FROM site_identities WHERE site_id=?)";
     const typedVisitPlan = actual.database
@@ -561,7 +566,7 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
       "idx_visits_site_pk_started_at",
     );
 
-    const typedNodeDelete = siteDeletionMutations("site-1")[8]!;
+    const typedNodeDelete = siteDeletionMutations("site-1")[9]!;
     const legacyNodeSql =
       "DELETE FROM events WHERE site_pk=(SELECT site_pk FROM site_identities WHERE site_id=?)";
     const typedNodePlan = actual.database
@@ -583,7 +588,7 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
     actual.trace.preparedSql.length = 0;
     mocks.deleteSiteScriptSettings.mockImplementation(async (_env, siteId) => {
       expect(siteId).toBe("site-1");
-      expect(actual.trace.preparedSql).toHaveLength(16);
+      expect(actual.trace.preparedSql).toHaveLength(17);
       expect(
         actual.database.prepare("SELECT id FROM sites WHERE id=?").get(siteId),
       ).toBeUndefined();
@@ -599,7 +604,7 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
 
     expect(response.status).toBe(200);
     expect(actual.trace.batchStatements).toEqual([]);
-    const deletionSql = actual.trace.preparedSql.slice(-14);
+    const deletionSql = actual.trace.preparedSql.slice(-15);
     expect(
       deletionSql.map((sql) => sql.match(/DELETE FROM "([^"]+)"/)?.[1]),
     ).toEqual([
@@ -611,6 +616,7 @@ describe("Teams and Sites admin Typed DAL differential checks", () => {
       "event_dirty_hours",
       "event_hourly_aggregation_state",
       "event_payload_indexes",
+      "revenue_conflicts",
       "events",
       "event_names",
       "visits",

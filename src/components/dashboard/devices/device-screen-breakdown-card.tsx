@@ -450,6 +450,7 @@ function ScreenValueListCard({
       ),
       getSearchText: (item: ScreenListItem) => item.label,
       getExportLabel: (item: ScreenListItem) => item.label,
+      getDisplayLabel: (item: ScreenListItem) => item.displayLabel,
       getClassName: () => "hover:brightness-95",
     }),
     [],
@@ -485,6 +486,7 @@ function ScreenValueListCard({
       }
       loadingLabel={messages.common.loading}
       emptyLabel={messages.common.noData}
+      export={{ labels: messages.common.tableExport }}
       headerHidden={!comparisonQuery}
       className="h-full"
       search={false}

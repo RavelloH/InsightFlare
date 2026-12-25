@@ -76,6 +76,7 @@ import {
   withoutGeoFilter,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
 import { parseGeoFilterValue } from "@/lib/edge/analytics/providers/d1/internal/core-filters";
+import { sqlTrimExpression } from "@/lib/edge/analytics/providers/d1/internal/filter-sql-scalar-compare";
 import { fetchPublicSite } from "@/lib/edge/auth/site-access";
 import type { Env } from "@/lib/edge/types";
 
@@ -1073,7 +1074,9 @@ describe("edge query core SQL helpers", () => {
       "v",
     );
 
-    expect(filter.clause).toContain("LOWER(TRIM(COALESCE(v.country, ''))) = ?");
+    expect(filter.clause).toContain(
+      `LOWER(${sqlTrimExpression("v.country")}) = ?`,
+    );
     expect(filter.clause).toContain(
       "SELECT attribution_entry.referrer_host FROM visits attribution_entry",
     );
@@ -1084,8 +1087,12 @@ describe("edge query core SQL helpers", () => {
     expect(filter.clause).toContain(
       "CAST(v.screen_width AS TEXT) || 'x' || CAST(v.screen_height AS TEXT)",
     );
-    expect(filter.clause).toContain("LOWER(TRIM(COALESCE(v.region, ''))) = ?");
-    expect(filter.clause).toContain("LOWER(TRIM(COALESCE(v.city, ''))) = ?");
+    expect(filter.clause).toContain(
+      `LOWER(${sqlTrimExpression("v.region")}) = ?`,
+    );
+    expect(filter.clause).toContain(
+      `LOWER(${sqlTrimExpression("v.city")}) = ?`,
+    );
     expect(filter.bindings).toEqual(
       expect.arrayContaining([
         "us",
@@ -1125,7 +1132,7 @@ describe("edge query core SQL helpers", () => {
     );
 
     expect(filter.clause).toContain(
-      "TRIM(COALESCE(visit_source.title, '')) = ?",
+      `${sqlTrimExpression("visit_source.title")} = ?`,
     );
     expect(filter.clause).toContain(
       "(visit_source.site_pk, visit_source.session_id) IN",
@@ -1143,10 +1150,10 @@ describe("edge query core SQL helpers", () => {
       "SELECT attribution_entry.referrer_url FROM visits attribution_entry",
     );
     expect(filter.clause).toContain(
-      "TRIM(COALESCE(visit_source.language, '')) = ?",
+      `${sqlTrimExpression("visit_source.language")} = ?`,
     );
     expect(filter.clause).toContain(
-      "TRIM(COALESCE(visit_source.timezone, '')) = ?",
+      `${sqlTrimExpression("visit_source.timezone")} = ?`,
     );
     expect(filter.bindings).toEqual(
       expect.arrayContaining([

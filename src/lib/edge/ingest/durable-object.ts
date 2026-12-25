@@ -44,6 +44,7 @@ import {
   readMigrationMarker,
 } from "./v2/migrate-v1";
 import { createLogDoRuntime, instrumentLogDoStorage } from "./v2/runtime-host";
+import { StreamEpochFencedError } from "./v2/stream-receipt";
 import {
   attachPerformanceToVisit as attachPerformanceToVisitInBufferStore,
   findRecentVisitorSession as findRecentVisitorSessionInBufferStore,
@@ -115,14 +116,18 @@ import {
   type WebSocketAttachment,
   websocketCloseCode,
 } from "./websocket-support";
+const ENGINE_INIT_COOLDOWN_BASE_MS = 1_000;
+const ENGINE_INIT_COOLDOWN_MAX_MS = 15_000;
+const ALARM_INIT_RECOVERY_MAX_MS = 15 * 60_000;
+
 export class IngestDurableObject extends DurableObject {
   private readonly doState: DurableObjectState;
   private readonly doEnv: Env;
   private engineReady: Promise<void> | undefined;
   private engineInitialized = false;
-  private activeEngineCalls = 0;
   private engineRetryAt: number | null = null;
   private engineRetryAttempts = 0;
+  private lastInitError: unknown = null;
   private readonly sql: IngestSqlAccess;
   private logdo: LogDoEngine | null = null;
   private readonly dictionaryIds = new Map<string, number>();
@@ -159,44 +164,76 @@ export class IngestDurableObject extends DurableObject {
    * blockConcurrencyWhile, this promise can await network preparation
    * without resetting the instance on the constructor gate's timeout. */
   private get schemaReady(): Promise<void> {
-    return (this.engineReady ??= this.initializeEngine()
-      .then(() => {
-        this.engineInitialized = true;
-        if (this.engineRetryAt === null) this.engineRetryAttempts = 0;
-      })
-      .catch((error) => {
-        // Keep the rejected promise shared until all current callers have
-        // left. At the next eligible idle entry, reread authority and retry.
-        // Never serve a partially initialized engine or fall back on error.
-        this.engineInitialized = false;
-        this.deferEngineTransition();
-        throw error;
-      }));
+    return this.ensureEngineReady(false);
   }
 
-  /** Existing traffic can retry a deferred transition at an idle boundary. */
-  private enterEngine(): () => void {
+  private ensureEngineReady(bypassCooldown = false): Promise<void> {
+    if (this.engineReady) return this.engineReady;
     if (
-      this.activeEngineCalls === 0 &&
+      !bypassCooldown &&
       this.engineRetryAt !== null &&
-      Date.now() >= this.engineRetryAt
+      Date.now() < this.engineRetryAt
     ) {
-      this.engineRetryAt = null;
-      this.engineInitialized = false;
-      this.engineReady = undefined;
+      return Promise.reject(
+        this.lastInitError ?? new Error("LogDO initialization cooldown active"),
+      );
     }
-    this.activeEngineCalls++;
-    return () => {
-      this.activeEngineCalls--;
-    };
+    this.engineRetryAt = null;
+    const ready = this.initializeEngine()
+      .then(() => {
+        this.engineInitialized = true;
+        this.engineRetryAt = null;
+        this.engineRetryAttempts = 0;
+        this.lastInitError = null;
+      })
+      .catch((error) => {
+        // Evict the rejected promise immediately so subsequent retries (and
+        // alarms bypassing the request cooldown) re-attempt initialization.
+        // Never serve a partially initialized engine or fall back on error.
+        this.engineInitialized = false;
+        if (this.engineReady === ready) this.engineReady = undefined;
+        this.lastInitError = error;
+        this.deferEngineTransition();
+        throw error;
+      });
+    this.engineReady = ready;
+    return ready;
   }
 
   private deferEngineTransition() {
     const delay = Math.min(
-      15 * 60_000,
-      60_000 * 2 ** Math.min(this.engineRetryAttempts++, 4),
+      ENGINE_INIT_COOLDOWN_MAX_MS,
+      ENGINE_INIT_COOLDOWN_BASE_MS *
+        2 ** Math.min(this.engineRetryAttempts++, 4),
     );
     this.engineRetryAt = Date.now() + delay;
+  }
+
+  private async scheduleInitRecoveryAlarm(
+    logger: InvocationLogger,
+    alarmInfo?: { retryCount?: number; isRetry?: boolean },
+  ): Promise<void> {
+    const now = Date.now();
+    const retryCount = Math.max(0, alarmInfo?.retryCount ?? 0);
+    const retryAt =
+      now +
+      Math.min(
+        ALARM_INIT_RECOVERY_MAX_MS,
+        D1_FLUSH_INTERVAL_MS * 2 ** Math.min(retryCount, 4),
+      );
+    const current = await this.getAlarm(logger);
+    if (current === null || current <= now || current > retryAt) {
+      await this.setAlarm(logger, retryAt);
+      if (typeof this.doState.storage.sync === "function") {
+        await this.doState.storage.sync();
+      }
+      logger.info("do.alarm.init_recovery_scheduled", {
+        previousAlarmAt: current,
+        targetAlarmAt: retryAt,
+        retryCount,
+        isRetry: Boolean(alarmInfo?.isRetry),
+      });
+    }
   }
 
   private async initializeEngine(): Promise<void> {
@@ -319,7 +356,6 @@ export class IngestDurableObject extends DurableObject {
     logger.setRouteKey(doRoute);
     logger.info("do.request.started");
 
-    const release = this.enterEngine();
     try {
       return await runWithInvocationLogger(logger, async () => {
         await logger.measure("do.schema_ready", () => this.schemaReady);
@@ -344,7 +380,6 @@ export class IngestDurableObject extends DurableObject {
       });
       throw error;
     } finally {
-      release();
       logger.info("do.request.completed");
       logger.emit();
     }
@@ -478,7 +513,7 @@ export class IngestDurableObject extends DurableObject {
         url.searchParams.get("force") === "1";
       if (this.logdo) {
         if (force) return this.logdo.forceFlush();
-        await this.logdo.alarm();
+        await this.logdo.manualFlush();
         return jsonResponse({ ok: true });
       }
       logger.info("do.flush.manual_started");
@@ -503,10 +538,11 @@ export class IngestDurableObject extends DurableObject {
     registerInvocationMetrics(this.doEnv, logger);
     logger.setRouteKey("do.alarm");
     logger.info("do.alarm.started");
-    const release = this.enterEngine();
     try {
       await runWithInvocationLogger(logger, async () => {
-        await logger.measure("do.schema_ready", () => this.schemaReady);
+        await logger.measure("do.schema_ready", () =>
+          this.ensureEngineReady(true),
+        );
         logger.info("do.alarm.invocation", {
           retryCount: alarmInfo?.retryCount ?? 0,
           isRetry: Boolean(alarmInfo?.isRetry),
@@ -522,16 +558,24 @@ export class IngestDurableObject extends DurableObject {
       });
     } catch (error) {
       try {
-        // The alarm platform retries a rejected invocation, but the current
-        // alarm may already have been consumed.  Reconcile the remaining
-        // backlog as a bounded, one-shot retry before preserving the original
-        // maintenance failure for the platform.
-        if (!this.engineInitialized) throw error;
-        await runWithInvocationLogger(logger, () =>
-          this.logdo
-            ? this.logdo.reconcile()
-            : this.reconcileAlarm(logger, true, alarmInfo, true),
-        );
+        if (error instanceof StreamEpochFencedError) {
+          // A fenced isolate has been aborted by LogDoMaintenance; never write
+          // a replacement alarm from the stale isolate.
+        } else if (!this.engineInitialized) {
+          // Initialization failed inside alarm(); persist a bounded recovery
+          // alarm before preserving the original error for platform retries.
+          await this.scheduleInitRecoveryAlarm(logger, alarmInfo);
+        } else {
+          // The alarm platform retries a rejected invocation, but the current
+          // alarm may already have been consumed.  Reconcile the remaining
+          // backlog as a bounded, one-shot retry before preserving the original
+          // maintenance failure for the platform.
+          await runWithInvocationLogger(logger, () =>
+            this.logdo
+              ? this.logdo.reconcile()
+              : this.reconcileAlarm(logger, true, alarmInfo, true),
+          );
+        }
       } catch (reconcileError) {
         // A storage failure while scheduling recovery must not hide the
         // maintenance error that caused this invocation to fail.
@@ -540,7 +584,6 @@ export class IngestDurableObject extends DurableObject {
       logger.error("do.alarm.failed", errorLogData(error));
       throw error;
     } finally {
-      release();
       logger.info("do.alarm.completed");
       logger.emit();
     }
@@ -723,7 +766,6 @@ export class IngestDurableObject extends DurableObject {
     registerInvocationMetrics(this.doEnv, logger);
     logger.setRouteKey("do.websocket.snapshot_refresh");
     let ok = false;
-    const release = this.enterEngine();
     try {
       await runWithInvocationLogger(logger, async () => {
         await this.schemaReady;
@@ -738,7 +780,6 @@ export class IngestDurableObject extends DurableObject {
     } catch (error) {
       logger.error("do.websocket.snapshot_refresh_failed", errorLogData(error));
     } finally {
-      release();
       logger.setRequest({
         route: "/ws",
         method: "WEBSOCKET",

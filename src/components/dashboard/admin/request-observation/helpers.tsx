@@ -50,22 +50,26 @@ export function requestCategoryLabel(
   if (normalized === "normal") {
     return nestedMessage(
       copy,
-      ["normalRequests"],
-      nestedMessage(
-        copy,
-        ["overviewLabels", "normalRequests"],
-        "Normal requests",
-      ),
+      ["uiLabels", "normalRequests"],
+      "Normal requests",
     );
   }
   if (normalized === "suspected_bot") {
-    return nestedMessage(copy, ["suspectedBotRequests"], "Suspected bots");
+    return nestedMessage(
+      copy,
+      ["uiLabels", "suspectedBotRequests"],
+      "Suspected bots",
+    );
   }
   if (normalized === "bot") {
-    return nestedMessage(copy, ["botRequests"], "Bot requests");
+    return nestedMessage(copy, ["uiLabels", "botRequests"], "Bot requests");
   }
   if (normalized === "custom_block") {
-    return nestedMessage(copy, ["customBlockedRequests"], "Custom blocks");
+    return nestedMessage(
+      copy,
+      ["uiLabels", "customBlockedRequests"],
+      "Custom blocks",
+    );
   }
   // Unknown values are kept as neutral data labels; never reinterpret them
   // as a legacy threat level.

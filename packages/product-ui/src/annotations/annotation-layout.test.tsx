@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   annotationBucketIndex,
+  layoutAnnotationLabels,
   layoutAnnotationMarks,
 } from "./annotation-layout";
 import { ChartAnnotationLayer } from "./chart-annotation-layer";
@@ -114,5 +115,67 @@ describe("chart annotation layout", () => {
     expect(html).toContain("Release");
     expect(html).not.toContain("Incident");
     expect(html).not.toContain("Recovery");
+  });
+  it("hides colliding opposing vertical labels while preserving accessible markers", () => {
+    const narrowPlot = { left: 20, top: 10, width: 280, height: 180 };
+    const denseAnnotations = [
+      { id: "first", occurredAt: 260, title: "Promo launch" },
+      { id: "second", occurredAt: 295, title: "Pricing update" },
+    ];
+    const marks = layoutAnnotationMarks(
+      denseAnnotations,
+      range,
+      narrowPlot,
+      (t) => t,
+    );
+    expect(marks).toHaveLength(2);
+    const placements = layoutAnnotationLabels(marks, narrowPlot);
+    expect(placements).toEqual([
+      { labelOnLeft: false, showLabel: true },
+      { labelOnLeft: true, showLabel: false },
+    ]);
+
+    const html = renderToStaticMarkup(
+      <LayerManagerProvider>
+        <svg>
+          <ChartAnnotationLayer
+            annotations={denseAnnotations}
+            range={range}
+            offset={narrowPlot}
+            numeric
+            xAxisMap={{ "0": { scale: (v: number) => v } }}
+          />
+        </svg>
+      </LayerManagerProvider>,
+    );
+    expect(html).toContain('x1="260"');
+    expect(html).toContain('x1="295"');
+    expect(html).toContain('aria-label="Promo launch"');
+    expect(html).toContain('aria-label="Pricing update"');
+    expect(html.match(/<text /g)).toHaveLength(1);
+  });
+  it("groups closer marks on narrow plots", () => {
+    const narrowPlot = { left: 20, top: 10, width: 280, height: 180 };
+    const closeAnnotations = [
+      { id: "first", occurredAt: 120, title: "First" },
+      { id: "second", occurredAt: 138, title: "Second" },
+    ];
+    const narrowMarks = layoutAnnotationMarks(
+      closeAnnotations,
+      range,
+      narrowPlot,
+      (t) => t,
+    );
+    expect(narrowMarks).toHaveLength(1);
+    expect(narrowMarks[0].items.map((x) => x.id)).toEqual(["first", "second"]);
+
+    const widePlot = { left: 20, top: 10, width: 600, height: 180 };
+    const wideMarks = layoutAnnotationMarks(
+      closeAnnotations,
+      range,
+      widePlot,
+      (t) => t,
+    );
+    expect(wideMarks).toHaveLength(2);
   });
 });

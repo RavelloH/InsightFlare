@@ -1036,7 +1036,14 @@ export function DashboardShell({
                                 }
                                 tooltip={messages.notificationCenter.title}
                               >
-                                <Link href={notificationsHref}>
+                                <Link
+                                  href={notificationsHref}
+                                  aria-current={
+                                    routeState.activeRootSectionKey === "inbox"
+                                      ? "page"
+                                      : undefined
+                                  }
+                                >
                                   <RiNotification3Line />
                                   <span>
                                     {messages.notificationCenter.title}
@@ -1060,7 +1067,15 @@ export function DashboardShell({
                                 }
                                 tooltip={messages.integrations.title}
                               >
-                                <Link href={`/${locale}/app/integrations`}>
+                                <Link
+                                  href={`/${locale}/app/integrations`}
+                                  aria-current={
+                                    routeState.activeRootSectionKey ===
+                                    "integrations"
+                                      ? "page"
+                                      : undefined
+                                  }
+                                >
                                   <RiPlugLine />
                                   <span>{messages.integrations.title}</span>
                                 </Link>
@@ -1074,7 +1089,15 @@ export function DashboardShell({
                                 }
                                 tooltip={messages.accountSettings.title}
                               >
-                                <Link href={accountHref}>
+                                <Link
+                                  href={accountHref}
+                                  aria-current={
+                                    routeState.activeRootSectionKey ===
+                                    "account"
+                                      ? "page"
+                                      : undefined
+                                  }
+                                >
                                   <RiSettings3Line />
                                   <span>{messages.accountSettings.title}</span>
                                 </Link>
@@ -1108,7 +1131,12 @@ export function DashboardShell({
                                         asChild
                                         isActive={isActive}
                                       >
-                                        <Link href={item.href}>
+                                        <Link
+                                          href={item.href}
+                                          aria-current={
+                                            isActive ? "page" : undefined
+                                          }
+                                        >
                                           <SectionIcon />
                                           <span>{item.label}</span>
                                         </Link>
@@ -1141,17 +1169,22 @@ export function DashboardShell({
                                     const SectionIcon = getTeamSectionIcon(
                                       item.key,
                                     );
+                                    const isActive =
+                                      routeState.activeTeamSectionKey ===
+                                      item.key;
                                     return (
                                       <SidebarMenuItem key={item.key}>
                                         <SidebarMenuButton
                                           asChild
-                                          isActive={
-                                            routeState.activeTeamSectionKey ===
-                                            item.key
-                                          }
+                                          isActive={isActive}
                                           tooltip={item.label}
                                         >
-                                          <Link href={item.href}>
+                                          <Link
+                                            href={item.href}
+                                            aria-current={
+                                              isActive ? "page" : undefined
+                                            }
+                                          >
                                             <SectionIcon />
                                             <span>{item.label}</span>
                                           </Link>
@@ -1182,6 +1215,7 @@ export function DashboardShell({
                               <SidebarGroupContent>
                                 <SidebarSiteDetails
                                   locale={locale}
+                                  messages={messages}
                                   teamId={activeTeamId}
                                   teamSlug={liveActiveTeamSlug || ""}
                                   activeSiteSlug={resolvedActiveSiteSlug}
@@ -1328,6 +1362,7 @@ export function DashboardShell({
               className="shrink-0 px-3"
             >
               <AnalyticsTabs
+                label={messages.navigation.primary}
                 items={topbarSections.map((item) => ({
                   key: item.key,
                   href: item.href,

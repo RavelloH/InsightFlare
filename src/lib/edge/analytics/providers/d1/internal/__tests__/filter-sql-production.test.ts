@@ -5654,6 +5654,51 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
     }
   });
 
+  it("shares a goal scan with long lists, and counts identities like a single read", async () => {
+    const db = sqlitePayloadFixture();
+    // Visits without a session or visitor, and one session of two visitors.
+    db.exec(
+      `UPDATE visits SET session_id = '' WHERE rowid = (SELECT MIN(rowid) FROM visits)`,
+    );
+    db.exec(
+      `UPDATE visits SET visitor_id = ' ' WHERE rowid = (SELECT MAX(rowid) FROM visits)`,
+    );
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const env = { DB: createSqliteD1Database(db, trace) } as never;
+    const list = (operator: string, paths: readonly string[]) =>
+      paths.map((path) => `page.path ${operator} "${path}"`).join(" OR ");
+    const paths = ["/", ..."abcdefg"].map((name) => "/" + name);
+    const filters = [
+      `${list("startsWith", paths)} OR ${list("contains", paths)}`,
+      `${list("startsWith", paths)} OR event.name eq "signup"`,
+      `${list("contains", ["/docs", ...paths])}`,
+      `NOT (${list("startsWith", ["/docs", ...paths])})`,
+    ];
+    const goal = (dsl: string) =>
+      queryGoalSummaryFromD1(
+        env,
+        "site-a",
+        WINDOW,
+        EMPTY_FILTER_DOCUMENT,
+        parseFilterDsl(dsl, analyticsFilterRegistry),
+      );
+    try {
+      const expected = [];
+      for (const dsl of filters) expected.push(await goal(dsl));
+      trace.preparedSql.length = 0;
+      expect(await runWithGoalBatch(filters, goal)).toEqual(expected);
+      // One bound parameter per value would not fit, so the lists stay lists.
+      expect(trace.preparedSql).toHaveLength(1);
+      expect(trace.preparedSql[0]).toContain("filter_or_like_0");
+      const short = ['page.path eq "/docs"', list("startsWith", paths)];
+      const alone = [await goal(short[0]!), await goal(short[1]!)];
+      expect(await runWithGoalBatch(short, goal)).toEqual(alone);
+      expect(trace.preparedSql.at(-1)).not.toContain("filter_or_like_0");
+    } finally {
+      db.close();
+    }
+  });
+
   it("shares conversion scans only inside one private request and one site window", async () => {
     const db = sqlitePayloadFixture();
     const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
@@ -5694,12 +5739,11 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       );
       expect(await runWithGoalBatch([0, 1, 2, 3], goal)).toEqual(expectedGoals);
       expect(trace.preparedSql).toHaveLength(10);
-      expect(trace.preparedSql[8]).toContain("batch_events AS MATERIALIZED");
-      expect(trace.preparedSql[9]).toContain("visitors_3");
-      expect(trace.preparedSql[8]).toMatch(
-        /batch_visit_1 AS .*FROM batch_visits WHERE 0/,
+      expect(trace.preparedSql[8]).toContain("visitors_3_2");
+      expect(trace.preparedSql[8]).toContain(
+        "funnel_observations AS MATERIALIZED",
       );
-      expect(trace.preparedSql[8]).toContain("batch_event_1 AS MATERIALIZED");
+      expect(trace.preparedSql[9]).toContain("visitors_3");
       await runWithFunnelBatch(
         [
           () => funnel(0),

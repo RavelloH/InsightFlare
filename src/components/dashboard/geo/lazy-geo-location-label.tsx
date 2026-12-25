@@ -1,12 +1,7 @@
 import { type MutableRefObject, useEffect, useRef, useState } from "react";
 import { FlagIcon } from "@insightflare/product-ui/flag-icon";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbList,
-  BreadcrumbPage,
-} from "@insightflare/ui/breadcrumb";
+import { BreadcrumbItem, BreadcrumbPage } from "@insightflare/ui/breadcrumb";
 
 import {
   type GeoStateTranslationBundle,
@@ -267,6 +262,39 @@ export function GeoCountryBreadcrumbItem({
     </BreadcrumbItem>
   );
 }
+function GeoCountryInlineItem({
+  countryLabel,
+  countryIconName,
+  countryCode,
+  locale,
+}: {
+  countryLabel: string;
+  countryIconName?: string | null;
+  countryCode?: string;
+  locale?: Locale;
+}) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1">
+      <span className="inline-flex min-w-0 items-center gap-2 font-normal text-foreground">
+        {countryIconName ? (
+          <FlagIcon
+            icon={countryIconName}
+            style={{
+              width: 16,
+              height: 12,
+            }}
+            className="block shrink-0"
+            aria-hidden="true"
+          />
+        ) : null}
+        {!countryIconName && countryCode && locale ? (
+          <GeoCountryFlag countryCode={countryCode} locale={locale} />
+        ) : null}
+        <span className="truncate leading-5">{countryLabel}</span>
+      </span>
+    </span>
+  );
+}
 export function GeoBreadcrumbSeparator() {
   return (
     <span className="shrink-0 text-muted-foreground" aria-hidden="true">
@@ -305,23 +333,21 @@ export function LazyGeoRegionBreadcrumbLabel({
     translationBundle?.stateName.trim() || regionLabel;
 
   return (
-    <span ref={visibilityRef} className="block">
-      <Breadcrumb className="max-w-full">
-        <BreadcrumbList className="flex-nowrap gap-1">
-          <GeoCountryBreadcrumbItem
-            countryLabel={countryLabel}
-            countryIconName={countryIconName}
-          />
-          {shouldHideRegion ? null : (
-            <BreadcrumbItem className="min-w-0">
-              <GeoBreadcrumbSeparator />
-              <BreadcrumbPage className="block truncate leading-5">
-                <AutoTransition>{localizedRegionLabel}</AutoTransition>
-              </BreadcrumbPage>
-            </BreadcrumbItem>
-          )}
-        </BreadcrumbList>
-      </Breadcrumb>
+    <span ref={visibilityRef} className="block max-w-full">
+      <span className="flex flex-nowrap items-center gap-1 text-xs wrap-break-word text-muted-foreground">
+        <GeoCountryInlineItem
+          countryLabel={countryLabel}
+          countryIconName={countryIconName}
+        />
+        {shouldHideRegion ? null : (
+          <span className="inline-flex min-w-0 items-center gap-1">
+            <GeoBreadcrumbSeparator />
+            <span className="block truncate font-normal leading-5 text-foreground">
+              <AutoTransition>{localizedRegionLabel}</AutoTransition>
+            </span>
+          </span>
+        )}
+      </span>
     </span>
   );
 }
@@ -380,33 +406,34 @@ export function LazyGeoCityBreadcrumbLabel({
         })));
 
   return (
-    <span ref={visibilityRef} className="block">
-      <Breadcrumb className="max-w-full">
-        <BreadcrumbList className="flex-nowrap gap-1">
-          <GeoCountryBreadcrumbItem
-            countryLabel={countryLabel}
-            countryIconName={countryIconName}
-          />
-          <AutoTransition className="flex gap-1">
-            {shouldHideRegion ? null : (
-              <BreadcrumbItem className="min-w-0" key={localizedRegionLabel}>
-                <GeoBreadcrumbSeparator />
-                <BreadcrumbPage className="block truncate leading-5">
-                  {localizedRegionLabel}
-                </BreadcrumbPage>
-              </BreadcrumbItem>
-            )}
-            {shouldHideCity ? null : (
-              <BreadcrumbItem className="min-w-0">
-                <GeoBreadcrumbSeparator />
-                <BreadcrumbPage className="block truncate leading-5">
-                  {localizedCityLabel}
-                </BreadcrumbPage>
-              </BreadcrumbItem>
-            )}
-          </AutoTransition>
-        </BreadcrumbList>
-      </Breadcrumb>
+    <span ref={visibilityRef} className="block max-w-full">
+      <span className="flex flex-nowrap items-center gap-1 text-xs wrap-break-word text-muted-foreground">
+        <GeoCountryInlineItem
+          countryLabel={countryLabel}
+          countryIconName={countryIconName}
+        />
+        <AutoTransition as="span" className="flex gap-1">
+          {shouldHideRegion ? null : (
+            <span
+              className="inline-flex min-w-0 items-center gap-1"
+              key={localizedRegionLabel}
+            >
+              <GeoBreadcrumbSeparator />
+              <span className="block truncate font-normal leading-5 text-foreground">
+                {localizedRegionLabel}
+              </span>
+            </span>
+          )}
+          {shouldHideCity ? null : (
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <GeoBreadcrumbSeparator />
+              <span className="block truncate font-normal leading-5 text-foreground">
+                {localizedCityLabel}
+              </span>
+            </span>
+          )}
+        </AutoTransition>
+      </span>
     </span>
   );
 }

@@ -132,7 +132,11 @@ function Page() {
     }
   }
   return (
-    <main className="grid min-h-svh place-items-center p-4">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="grid min-h-svh place-items-center p-4 outline-none"
+    >
       <AutoResizer className="w-full max-w-lg" initial={false} duration={0.24}>
         <Card className="w-full">
           <CardHeader className="space-y-2">

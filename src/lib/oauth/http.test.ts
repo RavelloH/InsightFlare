@@ -25,6 +25,12 @@ import { callback, oauthEndpoint, registered, registration } from "./http";
 import { connectionScope, supported } from "./scopes";
 import { UserOAuthStore } from "./user-store";
 
+/** The type and view of a key such as traffic.pages. */
+const queryOf = (key: string) => {
+  const [type, view] = key.split(".");
+  return { type, ...(view ? { view } : {}) };
+};
+
 it("keeps integrations disabled on unconfigured or secondary origins", async () => {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync("docs/schema.sql", "utf8"));
@@ -802,7 +808,8 @@ for (const method of ["none", "client_secret_post"]) {
           {
             name: "query",
             arguments: {
-              type: "team_sites",
+              type: "traffic",
+              view: "sites",
               subject: { type: "team", id: "t" },
             },
           },
@@ -977,7 +984,7 @@ for (const method of ["none", "client_secret_post"]) {
         expect(await tool("get_context", {})).toContain("accessMode");
         const subject = { type: "site", id: "s" };
         expect(
-          await tool("get_help", { topic: "query", item: "referrers" }),
+          await tool("get_help", { topic: "query", item: "traffic.referrers" }),
         ).toContain("direction");
         expect(await tool("discover", { type: "team" })).toContain("Team");
         expect(
@@ -1001,7 +1008,7 @@ for (const method of ["none", "client_secret_post"]) {
         expect(targetCapabilities.subject).toBe("site");
         expect(
           targetCapabilities.items.map((x: { id: string }) => x.id),
-        ).not.toContain("team_sites");
+        ).not.toContain("traffic.sites");
         expect(targetCapabilities.effectiveScopes).toContain("analytics:read");
         const systemDiscovery = { type: "system_event", subject };
         await checkConfiguredSystemEvents({
@@ -1025,10 +1032,10 @@ for (const method of ["none", "client_secret_post"]) {
           limit: 100,
         });
         expect(registered.subject).toEqual(subject);
-        for (const [name, registryId] of [
-          ["#404", -102],
-          ["#site_search", -115],
-          ["#print", -125],
+        for (const [name, registryId, schemaVersion] of [
+          ["#404", -102, 2],
+          ["#site_search", -115, 2],
+          ["#print", -125, 2],
         ] as const) {
           expect(registered.items).toContainEqual({
             id: "system:" + name,
@@ -1037,7 +1044,7 @@ for (const method of ["none", "client_secret_post"]) {
             registryId,
             kind: "observation",
             allowedSources: ["browser"],
-            schemaVersion: 1,
+            schemaVersion,
             target: { system: true, name },
             siteAvailability: "unknown",
             observation: "not_checked",
@@ -1143,9 +1150,9 @@ for (const method of ["none", "client_secret_post"]) {
         expect(allQueries.length).toBeGreaterThanOrEqual(23);
         for (const item of allQueries) {
           const help = await callResult("get_help", { topic: "query", item });
-          const scope = ["event_fields", "event_field_values"].includes(item)
+          const scope = ["events.fields", "events.field_values"].includes(item)
             ? "event_schema:read"
-            : ["goal_summary", "goal_timeseries", "funnel"].includes(item)
+            : item === "funnel"
               ? "analysis:read"
               : "analytics:read";
           const allowed = elevated || scope === "analytics:read";
@@ -1161,21 +1168,20 @@ for (const method of ["none", "client_secret_post"]) {
               item,
             ).toBe(
               [
-                "overview",
-                "comparison",
-                "timeseries",
-                "team_sites",
-                "breakdown",
+                "traffic.summary",
+                "traffic.timeseries",
+                "traffic.sites",
+                "traffic.breakdown",
               ].includes(item),
             );
             expect(
               entry.subject === "site" || entry.subject === "both",
               item,
-            ).toBe(item !== "team_sites");
+            ).toBe(item !== "traffic.sites");
           }
           const check = await rpc("tools/call", {
             name: "query",
-            arguments: { type: item, mode: "validate", subject },
+            arguments: { ...queryOf(item), mode: "validate", subject },
           });
           expect(check.status, item).toBe(allowed ? 200 : 403);
         }
@@ -1184,8 +1190,8 @@ for (const method of ["none", "client_secret_post"]) {
             name: "query_batch",
             arguments: {
               queries: [
-                { id: "schema", type: "event_fields", subject },
-                { id: "goal", type: "goal_summary", subject },
+                { id: "schema", type: "events", view: "fields", subject },
+                { id: "goal", type: "goal", params: { goalId: "g" }, subject },
               ],
             },
           });
@@ -1212,7 +1218,8 @@ for (const method of ["none", "client_secret_post"]) {
           ).toContain("isError");
         }
         const detail = await callResult("query", {
-          type: "event_detail",
+          type: "events",
+          view: "detail",
           subject,
           params: { eventName: "signup" },
         });
@@ -1222,13 +1229,14 @@ for (const method of ["none", "client_secret_post"]) {
           "trend",
         ]);
         expect(detail.meta).toMatchObject({
-          queryType: "event_detail",
+          queryType: "events.detail",
           subject,
           requestedScope: "auto",
           filterApplied: false,
         });
         const selected = await callResult("query", {
-          type: "event_detail",
+          type: "events",
+          view: "detail",
           subject,
           params: { eventName: "signup" },
           resultFields: ["summary"],
@@ -1236,19 +1244,20 @@ for (const method of ["none", "client_secret_post"]) {
         expect(selected.data).toEqual({ summary: detail.data.summary });
         expect(selected.meta).toMatchObject({
           resultFields: ["summary"],
-          queryType: "event_detail",
+          queryType: "events.detail",
           subject,
         });
         expect(
           await tool("query", {
-            type: "event_detail",
+            type: "events",
+            view: "detail",
             subject,
             params: { eventName: "signup" },
             resultFields: ["not_a_field"],
           }),
         ).toContain("isError");
 
-        const fieldsQuery = { type: "event_fields", subject };
+        const fieldsQuery = { type: "events", view: "fields", subject };
         if (elevated) {
           const response = await tool("query", fieldsQuery);
           expect(response).toContain("resolvedRange");
@@ -1271,7 +1280,10 @@ for (const method of ["none", "client_secret_post"]) {
         }
         if (!elevated) {
           for (const [name, data] of [
-            ["query_batch", { queries: [{ type: "goal_summary" }] }],
+            [
+              "query_batch",
+              { queries: [{ type: "goal", params: { goalId: "g" } }] },
+            ],
             ["query", { filter: { type: "saved", id: "unknown" } }],
             ["process_filter", { other: { type: "saved", id: "unknown" } }],
           ]) {
@@ -1329,7 +1341,7 @@ for (const method of ["none", "client_secret_post"]) {
             (
               await call("query", {
                 subject,
-                type: "overview",
+                type: "traffic",
                 filter: pageFilter,
               })
             ).isError,
@@ -1858,7 +1870,7 @@ for (const method of ["none", "client_secret_post"]) {
           } as const;
           const comparisonOverview = await callResult("query", {
             subject,
-            type: "overview",
+            type: "traffic",
             timeRange: dashboardWindow,
           });
           const dayMs = 86_400_000;
@@ -1931,7 +1943,7 @@ for (const method of ["none", "client_secret_post"]) {
           expect(cardData.data).toMatchObject(migratedRead);
           const metricOverview = await callResult("query", {
             subject,
-            type: "overview",
+            type: "traffic",
             timeRange: dashboardWindow,
           });
           const actualViews = metricOverview.data.current.views;
@@ -1940,7 +1952,8 @@ for (const method of ["none", "client_secret_post"]) {
           // same scope/range, not to another converted Canvas card.
           const comparisonTrend = await callResult("query", {
             subject,
-            type: "timeseries",
+            type: "traffic",
+            view: "timeseries",
             timeRange: dashboardWindow,
             params: { interval: "day" },
           });
@@ -2790,7 +2803,7 @@ for (const method of ["none", "client_secret_post"]) {
           );
           const secondOverview = await callResult("query", {
             subject: { type: "site", id: "s2" },
-            type: "overview",
+            type: "traffic",
             timeRange: {
               kind: "preset",
               preset: "last_7_days",
@@ -3078,12 +3091,12 @@ for (const method of ["none", "client_secret_post"]) {
               subject,
             }),
           ).toContain(item.id);
-          for (const type of ["goal_summary", "goal_timeseries"])
+          for (const type of ["goal.summary", "goal.timeseries"])
             expect
               .soft(
                 await tool("query", {
                   subject,
-                  type,
+                  ...queryOf(type),
                   params: { goalId: item.id },
                 }),
                 type,
@@ -3279,13 +3292,15 @@ for (const method of ["none", "client_secret_post"]) {
           }
           const populated = await callResult("query", {
             subject,
-            type: "event_detail",
+            type: "events",
+            view: "detail",
             params: { eventName: "signup" },
           });
           expect(populated.data.summary.events).toBe(1);
           const values = await callResult("query", {
             subject,
-            type: "event_field_values",
+            type: "events",
+            view: "field_values",
             params: {
               eventName: "signup",
               fieldPath: "/tier101",
@@ -3297,14 +3312,15 @@ for (const method of ["none", "client_secret_post"]) {
           ]);
           const independent = await callResult("query", {
             subject,
-            type: "comparison",
+            type: "traffic",
+            view: "timeseries",
             timeRange: { kind: "preset", preset: "today" },
             filter: { type: "dsl", expression: 'geo.country eq "ZZ"' },
-            params: {
-              reference: { kind: "preset", preset: "today" },
-              referenceFilter: null,
-              interval: "day",
+            compareTo: {
+              timeRange: { kind: "preset", preset: "today" },
+              filter: null,
             },
+            params: { interval: "day" },
           });
           expect(independent.data).toHaveProperty("trend");
           expect(independent.data.current).toMatchObject({ views: 0 });
@@ -3367,7 +3383,12 @@ for (const method of ["none", "client_secret_post"]) {
           db.exec(`INSERT INTO visits(visit_id,site_id,visitor_id,session_id,status,started_at,last_activity_at,pathname,query_string,hostname,site_pk) VALUES('v103','s','person103','session103','complete',${stamp - 1000},${stamp - 1000},'/second','','example.org',101);
             INSERT INTO events(event_pk,event_id,site_pk,visit_id,event_name_id,occurred_at,received_at,source,properties_json,node_count,payload_bytes) VALUES(103,'event103',101,'v103',101,${stamp - 1000},${stamp - 1000},'browser','{}',1,2);`);
           const timeRange = { kind: "preset", preset: "last_7_days" };
-          const pagesRequest = { subject, type: "pages", timeRange };
+          const pagesRequest = {
+            subject,
+            type: "traffic",
+            view: "pages",
+            timeRange,
+          };
           const p1 = await callResult("query", {
             ...pagesRequest,
             params: { limit: 1 },
@@ -3452,21 +3473,19 @@ for (const method of ["none", "client_secret_post"]) {
               /private-query|SELECT\s+.+\s+FROM|resource identifier|permissions/i,
             );
           }
-          for (const type of ["comparison", "comparison_breakdown"]) {
-            const params = {
-              ...(type === "comparison_breakdown"
-                ? { dimension: "geo.country" }
-                : {}),
-              metrics: ["views"],
-              reference: referenceRange,
-              referenceFilter: gb,
-            };
+          for (const view of ["summary", "breakdown"]) {
+            const compareTo = { timeRange: referenceRange, filter: gb };
             const input = {
-              type,
+              type: "traffic",
+              view,
               subject,
               timeRange: currentRange,
               filter: jp,
-              params,
+              compareTo,
+              params: {
+                ...(view === "breakdown" ? { dimension: "geo.country" } : {}),
+                metrics: ["views"],
+              },
             };
             for (const mode of modes) {
               for (const scope of ["auto", "event"]) {
@@ -3479,9 +3498,9 @@ for (const method of ["none", "client_secret_post"]) {
                     ...input,
                     mode,
                     scope,
-                    params: { ...params, referenceFilter: relation },
+                    compareTo: { ...compareTo, filter: relation },
                   },
-                  ["params", "referenceFilter"],
+                  ["compareTo", "filter"],
                 );
               }
               await expectScopeIssue(
@@ -3489,12 +3508,12 @@ for (const method of ["none", "client_secret_post"]) {
                   ...input,
                   mode,
                   filter: { type: "saved", id: "scope-current" },
-                  params: { ...params, referenceFilter: savedReference },
+                  compareTo: { ...compareTo, filter: savedReference },
                 },
-                ["params", "referenceFilter"],
+                ["compareTo", "filter"],
                 "scope_conflict",
               );
-              for (const [scope, resolved, referenceFilter] of [
+              for (const [scope, resolved, filter] of [
                 ["auto", "session", savedReference],
                 ["event", "event", gb],
                 ["session", "session", gb],
@@ -3504,7 +3523,7 @@ for (const method of ["none", "client_secret_post"]) {
                   ...input,
                   mode,
                   scope,
-                  params: { ...params, referenceFilter },
+                  compareTo: { ...compareTo, filter },
                 });
                 if (mode !== "execute") {
                   expect(data).toMatchObject({
@@ -3515,7 +3534,7 @@ for (const method of ["none", "client_secret_post"]) {
                     expect(data.explanation.effectiveScope).toBe(resolved);
                 } else {
                   expect(data.meta.plannedScope).toBe(resolved);
-                  if (type === "comparison")
+                  if (view === "summary")
                     expect(data.data).toMatchObject({
                       current: { views: 1 },
                       reference: { views: 1 },
@@ -3567,24 +3586,23 @@ for (const method of ["none", "client_secret_post"]) {
               }
             }
           }
-          for (const [type, params] of [
+          for (const [type, params, compareTo] of [
             ["filter_values", { field: "geo.country" }],
-            ["breakdown", { dimension: "geo.country" }],
+            ["traffic.breakdown", { dimension: "geo.country" }],
             [
-              "performance_breakdown",
+              "performance.breakdown",
               { dimension: "geo.country", metric: "lcp" },
             ],
             [
-              "comparison_breakdown",
-              {
-                dimension: "geo.country",
-                reference: { kind: "preset", preset: "yesterday" },
-              },
+              "traffic.breakdown",
+              { dimension: "geo.country" },
+              { timeRange: { kind: "preset", preset: "yesterday" } },
             ],
           ] as const) {
             const input = {
               subject,
-              type,
+              ...queryOf(type),
+              ...(compareTo ? { compareTo } : {}),
               timeRange,
               params: { ...params, limit: 1 },
             };
@@ -3615,7 +3633,7 @@ for (const method of ["none", "client_secret_post"]) {
           expect(e2.pagination.hasMore).toBe(false);
           const misuse = await tool("query", {
             ...pagesRequest,
-            type: "referrers",
+            view: "referrers",
             params: { limit: 1, cursor: p1.data.pagination.nextCursor },
           });
           expect(misuse).toContain("invalid_cursor");
@@ -3648,62 +3666,68 @@ for (const method of ["none", "client_secret_post"]) {
           ).toContain("isError");
         }
         for (const type of [
-          "pages",
-          "referrers",
-          "event_trend",
-          "event_types",
-          "channels",
+          "traffic.pages",
+          "traffic.referrers",
+          "events.timeseries",
+          "events.types",
+          "traffic.channels",
           "retention",
-          "performance",
-          "events",
-          "breakdown",
-          "cross_breakdown",
+          "performance.summary",
+          "performance.timeseries",
+          "events.summary",
+          "traffic.breakdown",
+          "traffic.cross_breakdown",
         ]) {
           const params =
-            type === "breakdown"
+            type === "traffic.breakdown"
               ? { dimension: "geo.country" }
-              : type === "cross_breakdown"
+              : type === "traffic.cross_breakdown"
                 ? {
                     primaryDimension: "geo.country",
                     secondaryDimension: "client.browser",
                   }
                 : {};
           expect
-            .soft(await tool("query", { type, subject, params }), type)
+            .soft(
+              await tool("query", { ...queryOf(type), subject, params }),
+              type,
+            )
             .toContain("resolvedRange");
         }
         expect(await tool("query", { subject, type: "realtime" })).toContain(
           "activeNow",
         );
         expect(await tool("discover", { type: "metric" })).toContain("ttfb");
-        for (const [type, params] of [
+        const compareTo = {
+          timeRange: { kind: "preset", preset: "last_30_days" },
+        };
+        for (const [type, params, target] of [
           [
-            "performance_breakdown",
+            "performance.breakdown",
             { metric: "lcp", dimension: "geo.country" },
+            queryOf("performance.breakdown"),
           ],
           [
-            "comparison_breakdown",
-            {
-              dimension: "geo.country",
-              reference: { kind: "preset", preset: "last_30_days" },
-            },
+            "traffic.breakdown",
+            { dimension: "geo.country" },
+            { ...queryOf("traffic.breakdown"), compareTo },
           ],
         ] as const) {
           expect
-            .soft(await tool("query", { subject, type, params }), type)
+            .soft(await tool("query", { subject, ...target, params }), type)
             .toContain("resolvedRange");
           const byPath = await tool("query", {
             subject,
-            type,
+            ...target,
             params: { ...params, dimension: "page.path" },
           });
-          if (type === "performance_breakdown") {
+          if (type === "performance.breakdown") {
             expect(byPath).toContain("resolvedRange");
             expect(byPath).not.toContain("isError");
             expect(
               await tool("query", {
                 subject,
-                type,
+                ...target,
                 params: { ...params, dimension: "client.browser" },
               }),
             ).toContain("isError");
@@ -3713,28 +3737,28 @@ for (const method of ["none", "client_secret_post"]) {
         }
         const team = { type: "team", id: "t" };
         for (const type of [
-          "overview",
-          "timeseries",
-          "team_sites",
-          "breakdown",
+          "traffic.summary",
+          "traffic.timeseries",
+          "traffic.sites",
+          "traffic.breakdown",
           "comparison",
         ]) {
           const params =
-            type === "breakdown"
-              ? { dimension: "geo.country" }
-              : type === "comparison"
-                ? { reference: { kind: "preset", preset: "last_30_days" } }
-                : {};
+            type === "traffic.breakdown" ? { dimension: "geo.country" } : {};
+          const target =
+            type === "comparison"
+              ? { type: "traffic", compareTo }
+              : queryOf(type);
           expect
             .soft(
-              await tool("query", { subject: team, type, params }),
+              await tool("query", { subject: team, ...target, params }),
               "team " + type,
             )
             .toContain("resolvedRange");
           if (type === "comparison")
             expect
               .soft(
-                await tool("query", { subject, type, params }),
+                await tool("query", { subject, ...target, params }),
                 "site comparison",
               )
               .toContain("resolvedRange");
@@ -3742,15 +3766,15 @@ for (const method of ["none", "client_secret_post"]) {
         expect(
           await tool("query", {
             subject: { ...team, id: "bad" },
-            type: "overview",
+            type: "traffic",
           }),
         ).toContain("isError");
-        expect(await tool("query", { type: "overview", subject })).toContain(
+        expect(await tool("query", { type: "traffic", subject })).toContain(
           "resolvedRange",
         );
-        expect(await tool("query", { type: "timeseries", subject })).toContain(
-          "resolvedRange",
-        );
+        expect(
+          await tool("query", { type: "traffic", view: "timeseries", subject }),
+        ).toContain("resolvedRange");
         // Both Help pagination policies must coexist on the SDK transport.
         const helpWithinBudget = async (args: object) => {
           const wire = await tool("get_help", args);
@@ -3884,10 +3908,10 @@ for (const method of ["none", "client_secret_post"]) {
         expect(
           await tool("query_batch", {
             queries: [
-              { id: "a", type: "overview", subject },
+              { id: "a", type: "traffic", subject },
               {
                 id: "b",
-                type: "overview",
+                type: "traffic",
                 subject: { type: "site", id: "other" },
               },
             ],
@@ -4151,14 +4175,14 @@ for (const method of ["none", "client_secret_post"]) {
         expect(await tool("discover", { type: "site" })).toContain("sites");
         expect(
           await tool("query", {
-            type: "overview",
+            type: "traffic",
             mode: "validate",
             subject: { type: "site", id: "s" },
           }),
         ).toContain("executed");
         expect(
           await tool("query", {
-            type: "overview",
+            type: "traffic",
             subject: { type: "site", id: "other" },
           }),
         ).toContain("isError");

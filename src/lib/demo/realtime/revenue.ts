@@ -40,10 +40,13 @@ import {
   buildRevenueBreakdown,
   buildRevenueBreakdownTrend,
   buildRevenueReport,
+  REFUND_ISSUE_LIMIT,
   REVENUE_DIMENSIONS,
+  REVENUE_IDENTITIES,
   REVENUE_REFUND_STATES,
   type RevenueDimension,
   type RevenueIdentity,
+  type RevenueIssue,
   type RevenueOrder,
   type RevenueReporting,
   withRevenueVisitors,
@@ -143,7 +146,10 @@ export function demoRevenueFacts(siteId: string, params: Params) {
   const withoutVisit = keepsOrdersWithoutVisit(filters);
   const facts = all.flatMap((event): DemoRevenueFact[] => {
     const orderId = orderOf(event);
-    if (!event.system || !kinds.has(orderId)) return [];
+    // Without a filter, refunds without an order count too.
+    const unmatched =
+      !filters.filterDocument?.root && orderId.endsWith("-unknown");
+    if (!event.system || (!kinds.has(orderId) && !unmatched)) return [];
     const identity = demoOrderIdentity(orderId);
     if (identity !== "visit" && !withoutVisit) return [];
     return [
@@ -167,6 +173,43 @@ export function demoRevenueFacts(siteId: string, params: Params) {
     allVisits: events.visits,
     filtered: Boolean(filters.filterDocument?.root),
   };
+}
+
+/** The refunds that do not add up with their order, latest first. */
+function demoRefundIssues(facts: readonly DemoRevenueFact[]): RevenueIssue[] {
+  const paid = new Map<string, number>();
+  const refunds = new Map<string, DemoRevenueFact[]>();
+  for (const item of facts)
+    if (item.fact === "purchase") paid.set(item.orderId, item.amount);
+    else
+      refunds.set(item.orderId, [...(refunds.get(item.orderId) ?? []), item]);
+  return [...refunds]
+    .flatMap(([orderId, items]): RevenueIssue[] => {
+      const issue = (
+        kind: RevenueIssue["issue"],
+        { event, currency }: DemoRevenueFact,
+        amount: number,
+      ): RevenueIssue => ({
+        issue: kind,
+        eventId: event.eventId,
+        orderId,
+        currency,
+        exponent: currencyExponent(currency),
+        amountMinor: String(amount),
+        occurredAt: event.occurredAt,
+        recorded: null,
+        conflictId: null,
+      });
+      const price = paid.get(orderId);
+      if (price === undefined)
+        return items.map((item) => issue("unmatched", item, item.amount));
+      const total = items.reduce((sum, item) => sum + item.amount, 0);
+      const latest = items.reduce((a, b) =>
+        b.event.occurredAt > a.event.occurredAt ? b : a,
+      );
+      return total > price ? [issue("over_refunded", latest, total)] : [];
+    })
+    .sort((a, b) => b.occurredAt - a.occurredAt);
 }
 
 /** Fixed units per US dollar: the demo makes no requests. */
@@ -332,6 +375,35 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
     seen.add(key);
     return 1;
   };
+  const refunds = source.filtered ? [] : demoRefundIssues(source.facts);
+  // One order reported again with another amount, as a retry might.
+  const retried = source.filtered
+    ? undefined
+    : source.facts.find((item) => item.fact === "purchase");
+  const conflicts: RevenueIssue[] = retried
+    ? [
+        {
+          issue: "conflicting_report",
+          conflictId: 1,
+          eventId: retried.event.eventId,
+          orderId: retried.orderId,
+          currency: retried.currency,
+          exponent: currencyExponent(retried.currency),
+          amountMinor: String(retried.amount + 100),
+          occurredAt: retried.event.occurredAt,
+          recorded: {
+            currency: retried.currency,
+            exponent: currencyExponent(retried.currency),
+            amountMinor: String(retried.amount),
+          },
+        },
+      ]
+    : [];
+  const issues = [...refunds, ...conflicts].sort(
+    (a, b) => b.occurredAt - a.occurredAt,
+  );
+  const count = (kind: RevenueIssue["issue"]) =>
+    issues.filter(({ issue }) => issue === kind).length;
   return {
     ok: true,
     data: buildRevenueReport(
@@ -349,9 +421,11 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
       source.filtered
         ? null
         : {
-            unmatchedRefunds: 0,
+            unmatchedRefunds: count("unmatched"),
             currencyMismatchedRefunds: 0,
-            overRefundedOrders: 0,
+            overRefundedOrders: count("over_refunded"),
+            conflictingReports: conflicts.length,
+            issues: issues.slice(0, REFUND_ISSUE_LIMIT),
           },
       reporting,
     ),
@@ -408,6 +482,9 @@ export function generateDemoRevenueOrders(siteId: string, params: Params) {
   const state = REVENUE_REFUND_STATES.find((item) => item === params.refund);
   if (params.refund !== undefined && !state)
     return demoBadRequest("Invalid refund state");
+  const link = REVENUE_IDENTITIES.find((item) => item === params.link);
+  if (params.link !== undefined && !link)
+    return demoBadRequest("Invalid link status");
   const { facts } = selected;
   const refunded = new Map<string, number>();
   const convertedRefunds = new Map<string, number>();
@@ -420,7 +497,8 @@ export function generateDemoRevenueOrders(siteId: string, params: Params) {
   }
   const orders = facts
     .filter((item) => {
-      if (item.fact !== "purchase") return false;
+      if (item.fact !== "purchase" || (link && item.identity !== link))
+        return false;
       const back = refunded.get(item.orderId) ?? 0;
       return (
         !state ||

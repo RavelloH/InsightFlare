@@ -1,3 +1,4 @@
+import type { PublicAiConfig } from "@/lib/ai/config";
 import type { PublicAnalyticsEngineConfig } from "@/lib/analytics-engine-config";
 import type { AdminPublicLoginTurnstileConfig } from "@/lib/auth/login-turnstile-config";
 import type { AutomaticIssueFeedbackConfig } from "@/lib/automatic-issue-feedback-config";
@@ -66,6 +67,7 @@ export interface AdminServiceReadMap {
   "login-turnstile": AdminPublicLoginTurnstileConfig;
   "performance-reporting-config": AutomaticIssueFeedbackConfig;
   "analytics-engine-config": PublicAnalyticsEngineConfig;
+  "ai-config": PublicAiConfig;
   "notifications/preferences": NotificationPreferencesData;
   "scheduled-tasks": ScheduledTasksData;
   "system-performance": SystemPerformanceData;

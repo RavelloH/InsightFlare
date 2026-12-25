@@ -5,6 +5,7 @@ import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
+import { type Locale, SUPPORTED_LOCALES } from "../src/lib/i18n/config";
 import {
   assertBuildConfigAllowed,
   type CommonOptions,
@@ -126,6 +127,52 @@ async function runPrebuild(
   );
 }
 
+export function verifyClientLocaleChunks(
+  clientAssetsDir = path.join(ROOT_DIR, "dist", "client", "assets"),
+): Record<Locale, string> {
+  if (!fs.existsSync(clientAssetsDir)) {
+    throw new Error(
+      `Client build assets directory is missing: ${clientAssetsDir}`,
+    );
+  }
+
+  const jsFiles = fs
+    .readdirSync(clientAssetsDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".js"))
+    .map((entry) => entry.name)
+    .sort();
+
+  const matched = {} as Record<Locale, string>;
+  const missing: Locale[] = [];
+
+  for (const locale of SUPPORTED_LOCALES) {
+    const prefix = `locale-${locale}-`;
+    const longerLocalePrefixes = SUPPORTED_LOCALES.filter(
+      (other) => other !== locale && other.startsWith(`${locale}-`),
+    ).map((other) => `locale-${other}-`);
+
+    const chunk = jsFiles.find(
+      (name) =>
+        name.startsWith(prefix) &&
+        !longerLocalePrefixes.some((longer) => name.startsWith(longer)),
+    );
+
+    if (chunk) {
+      matched[locale] = chunk;
+    } else {
+      missing.push(locale);
+    }
+  }
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing per-locale client chunks in ${clientAssetsDir} for: ${missing.join(", ")}. Ensure runtime code loads translations via @/lib/i18n/runtime-messages instead of @/lib/i18n/messages.`,
+    );
+  }
+
+  return matched;
+}
+
 async function runViteBuild(
   runtime: BuildRuntime,
   options: CommonOptions,
@@ -159,6 +206,10 @@ async function runViteBuild(
     targetEnv(options.target),
     ROOT_DIR,
     "prune unreachable server modules",
+  );
+  const localeChunks = verifyClientLocaleChunks();
+  runtime.rlog.info(
+    `Verified per-locale client chunks: ${Object.values(localeChunks).join(", ")}`,
   );
 }
 

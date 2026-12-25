@@ -1,3 +1,4 @@
+import { durationFormat } from "@/lib/dashboard/format";
 import { DEFAULT_LOCALE, type Locale } from "@/lib/i18n/config";
 
 const NUMBER_LOCALES = {
@@ -21,6 +22,15 @@ function normalizedTimeZone(timeZone: string | null | undefined): string {
   }
 }
 
+export function formatNotificationDecimal(
+  value: number,
+  locale: Locale,
+): string {
+  return value.toLocaleString(NUMBER_LOCALES[locale], {
+    maximumFractionDigits: 1,
+  });
+}
+
 export function formatNotificationNumber(
   value: unknown,
   locale: Locale = DEFAULT_LOCALE,
@@ -28,6 +38,20 @@ export function formatNotificationNumber(
   const number = Number(value);
   if (!Number.isFinite(number)) return "0";
   return Math.trunc(number).toLocaleString(NUMBER_LOCALES[locale]);
+}
+
+/** A metric value with its unit: a percentage, a duration or a count. */
+export function formatNotificationMetricValue(
+  metric: unknown,
+  value: unknown,
+  locale: Locale = DEFAULT_LOCALE,
+): string {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "0";
+  if (metric === "bounceRate")
+    return `${formatNotificationDecimal(number, locale)}%`;
+  if (metric === "avgDuration") return durationFormat(locale, number * 1000);
+  return formatNotificationNumber(number, locale);
 }
 
 export function formatNotificationDateTime(

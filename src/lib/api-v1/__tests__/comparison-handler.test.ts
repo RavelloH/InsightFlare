@@ -203,6 +203,67 @@ function configureProviders() {
     }),
   }));
 }
+function configureRangeSensitiveProviders() {
+  mocks.createComparisonProviders.mockImplementation(() => ({
+    overview: vi.fn(async ({ query }) => {
+      providerCalls.overview += 1;
+      const hours = Math.round(
+        (query.time.range.endExclusiveMs - query.time.range.startMs) /
+          3_600_000,
+      );
+      const startSeed = Math.floor(query.time.range.startMs / 3_600_000) % 97;
+      return {
+        value: rawMetrics(hours * 10 + startSeed),
+        source: "raw" as const,
+        approximateVisitors: false,
+      };
+    }),
+    trend: vi.fn(async ({ query, comparison }) => {
+      providerCalls.trend += 1;
+      const hours = Math.round(
+        (query.time.range.endExclusiveMs - query.time.range.startMs) /
+          3_600_000,
+      );
+      return {
+        value: {
+          interval: comparison.interval,
+          points: [
+            {
+              bucket: 0,
+              timestampMs: query.time.range.startMs,
+              fromMs: query.time.range.startMs,
+              toMs: query.time.range.endExclusiveMs,
+              ...rawMetrics(hours * 10),
+            },
+          ],
+        },
+        source: "raw" as const,
+        approximateVisitors: false,
+      };
+    }),
+    breakdown: vi.fn(async ({ query }) => {
+      providerCalls.breakdown += 1;
+      const hours = Math.round(
+        (query.time.range.endExclusiveMs - query.time.range.startMs) /
+          3_600_000,
+      );
+      return {
+        value: {
+          complete: true,
+          items: [
+            {
+              key: "/pricing",
+              label: "/pricing",
+              ...rawMetrics(hours * 10),
+            },
+          ],
+        },
+        source: "raw" as const,
+        approximateVisitors: false,
+      };
+    }),
+  }));
+}
 async function json(response: Response) {
   return (await response.json()) as {
     readonly data?: Record<string, unknown>;
@@ -935,6 +996,621 @@ describe("API v1 comparison v2 handler", () => {
     );
     expect((await json(invalidTeamBreakdown)).error?.code).toBe(
       "validation_failed",
+    );
+  });
+
+  it("keeps identical current/reference ranges and headline totals with and without month/day/hour trends on UTC unequal months", async () => {
+    configureRangeSensitiveProviders();
+    const readReport = async (response: Response) =>
+      (await response.json()) as {
+        data: {
+          current: { metrics: Record<string, number> };
+          reference: { metrics: Record<string, number> };
+        };
+        meta: {
+          current: { range: { from: string; to: string } };
+          reference: { range: { from: string; to: string } };
+        };
+      };
+
+    const febUtc = {
+      kind: "absolute" as const,
+      from: "2026-02-01T00:00:00.000Z",
+      to: "2026-03-01T00:00:00.000Z",
+    };
+    const expectedFebReference = {
+      from: "2026-01-04T00:00:00.000Z",
+      to: "2026-02-01T00:00:00.000Z",
+    };
+
+    const febSummaryRes = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "UTC",
+        current: { timeRange: febUtc, filter: null },
+        reference: { timeRange: { kind: "previous_period" }, filter: null },
+        select: { metrics: ["views", "sessions", "events"] },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(febSummaryRes.status).toBe(200);
+    const febSummary = await readReport(febSummaryRes);
+    expect(febSummary.meta.current.range).toMatchObject({
+      from: febUtc.from,
+      to: febUtc.to,
+    });
+    expect(febSummary.meta.reference.range).toMatchObject(expectedFebReference);
+
+    for (const interval of ["month", "day"] as const) {
+      const trendRes = await handleSiteComparison(
+        request({
+          ...baseBody,
+          timeZone: "UTC",
+          current: { timeRange: febUtc, filter: null },
+          reference: { timeRange: { kind: "previous_period" }, filter: null },
+          select: {
+            metrics: ["views", "sessions", "events"],
+            trend: { interval, metrics: ["views"] },
+          },
+        }),
+        principal,
+        env,
+        "site-1",
+      );
+      expect(trendRes.status).toBe(200);
+      const trendReport = await readReport(trendRes);
+      expect(trendReport.meta.current.range).toEqual(
+        febSummary.meta.current.range,
+      );
+      expect(trendReport.meta.reference.range).toEqual(
+        febSummary.meta.reference.range,
+      );
+      expect(trendReport.data.current.metrics).toEqual(
+        febSummary.data.current.metrics,
+      );
+      expect(trendReport.data.reference.metrics).toEqual(
+        febSummary.data.reference.metrics,
+      );
+    }
+
+    // 7-day UTC window crossing the unequal Feb/Mar month boundary: summary, month, day, and hour all stay invariant
+    const crossMonthWeek = {
+      kind: "absolute" as const,
+      from: "2026-03-01T00:00:00.000Z",
+      to: "2026-03-08T00:00:00.000Z",
+    };
+    const expectedCrossMonthWeekRef = {
+      from: "2026-02-22T00:00:00.000Z",
+      to: "2026-03-01T00:00:00.000Z",
+    };
+    const weekSummaryRes = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "UTC",
+        current: { timeRange: crossMonthWeek, filter: null },
+        reference: { timeRange: { kind: "previous_period" }, filter: null },
+        select: { metrics: ["views", "sessions", "events"] },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(weekSummaryRes.status).toBe(200);
+    const weekSummary = await readReport(weekSummaryRes);
+    expect(weekSummary.meta.reference.range).toMatchObject(
+      expectedCrossMonthWeekRef,
+    );
+
+    for (const interval of ["month", "day", "hour"] as const) {
+      const trendRes = await handleSiteComparison(
+        request({
+          ...baseBody,
+          timeZone: "UTC",
+          current: { timeRange: crossMonthWeek, filter: null },
+          reference: { timeRange: { kind: "previous_period" }, filter: null },
+          select: {
+            metrics: ["views", "sessions", "events"],
+            trend: { interval, metrics: ["views"] },
+          },
+        }),
+        principal,
+        env,
+        "site-1",
+      );
+      expect(trendRes.status).toBe(200);
+      const trendReport = await readReport(trendRes);
+      expect(trendReport.meta.current.range).toEqual(
+        weekSummary.meta.current.range,
+      );
+      expect(trendReport.meta.reference.range).toEqual(
+        weekSummary.meta.reference.range,
+      );
+      expect(trendReport.data.current.metrics).toEqual(
+        weekSummary.data.current.metrics,
+      );
+      expect(trendReport.data.reference.metrics).toEqual(
+        weekSummary.data.reference.metrics,
+      );
+    }
+
+    // Team comparison keeps the same equal-length reference & totals with and without monthly trend
+    const teamSummaryRes = await handleTeamComparison(
+      request({
+        ...baseBody,
+        timeZone: "UTC",
+        current: { timeRange: febUtc, filter: null },
+        reference: { timeRange: { kind: "previous_period" }, filter: null },
+        select: { metrics: ["views", "sessions", "events"] },
+      }),
+      principal,
+      env,
+    );
+    expect(teamSummaryRes.status).toBe(200);
+    const teamSummary = await readReport(teamSummaryRes);
+
+    const teamMonthlyRes = await handleTeamComparison(
+      request({
+        ...baseBody,
+        timeZone: "UTC",
+        current: { timeRange: febUtc, filter: null },
+        reference: { timeRange: { kind: "previous_period" }, filter: null },
+        select: {
+          metrics: ["views", "sessions", "events"],
+          trend: { interval: "month", metrics: ["views"] },
+        },
+      }),
+      principal,
+      env,
+    );
+    expect(teamMonthlyRes.status).toBe(200);
+    const teamMonthly = await readReport(teamMonthlyRes);
+    expect(teamMonthly.meta.reference.range).toMatchObject(
+      expectedFebReference,
+    );
+    expect(teamMonthly.meta.reference.range).toEqual(
+      teamSummary.meta.reference.range,
+    );
+    expect(teamMonthly.data.current.metrics).toEqual(
+      teamSummary.data.current.metrics,
+    );
+    expect(teamMonthly.data.reference.metrics).toEqual(
+      teamSummary.data.reference.metrics,
+    );
+
+    // Breakdown resolves the exact same equal-length reference range across the Feb/Mar boundary
+    const crossMonthTwoDays = {
+      kind: "absolute" as const,
+      from: "2026-03-01T00:00:00.000Z",
+      to: "2026-03-03T00:00:00.000Z",
+    };
+    const crossMonthBreakdownRes = await handleSiteComparisonBreakdown(
+      request({
+        version: 2,
+        timeZone: "UTC",
+        current: { timeRange: crossMonthTwoDays, filter: null },
+        reference: { timeRange: { kind: "previous_period" }, filter: null },
+        limit: 10,
+        sort: { by: "change.views.absolute", direction: "desc" },
+      }),
+      principal,
+      env,
+      "site-1",
+      "page.path",
+    );
+    expect(crossMonthBreakdownRes.status).toBe(200);
+    expect(
+      (
+        (await crossMonthBreakdownRes.json()) as {
+          meta: { reference: { range: { from: string; to: string } } };
+        }
+      ).meta.reference.range,
+    ).toMatchObject({
+      from: "2026-02-27T00:00:00.000Z",
+      to: "2026-03-01T00:00:00.000Z",
+    });
+
+    // March 2026 UTC (31 days): equal-length reference is [2026-01-29, 2026-03-01)
+    const marchUtc = {
+      kind: "absolute" as const,
+      from: "2026-03-01T00:00:00.000Z",
+      to: "2026-04-01T00:00:00.000Z",
+    };
+    const expectedMarchReference = {
+      from: "2026-01-29T00:00:00.000Z",
+      to: "2026-03-01T00:00:00.000Z",
+    };
+
+    const marchSummaryRes = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "UTC",
+        current: { timeRange: marchUtc, filter: null },
+        reference: { timeRange: { kind: "previous_period" }, filter: null },
+        select: { metrics: ["views"] },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(marchSummaryRes.status).toBe(200);
+    const marchSummary = await readReport(marchSummaryRes);
+    expect(marchSummary.meta.reference.range).toMatchObject(
+      expectedMarchReference,
+    );
+
+    const marchDailyRes = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "UTC",
+        current: { timeRange: marchUtc, filter: null },
+        reference: { timeRange: { kind: "previous_period" }, filter: null },
+        select: {
+          metrics: ["views"],
+          trend: { interval: "day", metrics: ["views"] },
+        },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(marchDailyRes.status).toBe(200);
+    const marchDaily = await readReport(marchDailyRes);
+    expect(marchDaily.meta.reference.range).toEqual(
+      marchSummary.meta.reference.range,
+    );
+    expect(marchDaily.data.current.metrics).toEqual(
+      marchSummary.data.current.metrics,
+    );
+    expect(marchDaily.data.reference.metrics).toEqual(
+      marchSummary.data.reference.metrics,
+    );
+
+    // Monthly trend on equal-length March spans Jan 29..Feb 28 (2 buckets vs 1) -> 422
+    const marchMonthlyRes = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "UTC",
+        current: { timeRange: marchUtc, filter: null },
+        reference: { timeRange: { kind: "previous_period" }, filter: null },
+        select: {
+          metrics: ["views"],
+          trend: { interval: "month", metrics: ["views"] },
+        },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(marchMonthlyRes.status).toBe(422);
+    expect((await json(marchMonthlyRes)).error?.code).toBe(
+      "comparison_alignment_mismatch",
+    );
+  });
+
+  it("keeps identical current/reference ranges and headline totals with and without trends across DST windows", async () => {
+    configureRangeSensitiveProviders();
+    const readReport = async (response: Response) =>
+      (await response.json()) as {
+        data: {
+          current: { metrics: Record<string, number> };
+          reference: { metrics: Record<string, number> };
+        };
+        meta: {
+          current: { range: { from: string; to: string } };
+          reference: { range: { from: string; to: string } };
+        };
+      };
+
+    // 23-hour spring-forward day (America/New_York) and midnight spring-forward day (America/Havana)
+    for (const timeZone of ["America/New_York", "America/Havana"] as const) {
+      const springDay = {
+        kind: "absolute" as const,
+        from: "2026-03-08T05:00:00.000Z",
+        to: "2026-03-09T04:00:00.000Z",
+      };
+      const expectedRef = {
+        from: "2026-03-07T06:00:00.000Z",
+        to: "2026-03-08T05:00:00.000Z",
+      };
+
+      const summaryRes = await handleSiteComparison(
+        request({
+          ...baseBody,
+          timeZone,
+          current: { timeRange: springDay, filter: null },
+          reference: { timeRange: { kind: "previous_period" }, filter: null },
+          select: { metrics: ["views", "sessions", "events"] },
+        }),
+        principal,
+        env,
+        "site-1",
+      );
+      expect(summaryRes.status).toBe(200);
+      const summary = await readReport(summaryRes);
+      expect(summary.meta.reference.range).toMatchObject(expectedRef);
+
+      for (const interval of ["hour", "day", "month"] as const) {
+        const trendRes = await handleSiteComparison(
+          request({
+            ...baseBody,
+            timeZone,
+            current: { timeRange: springDay, filter: null },
+            reference: { timeRange: { kind: "previous_period" }, filter: null },
+            select: {
+              metrics: ["views", "sessions", "events"],
+              trend: { interval, metrics: ["views"] },
+            },
+          }),
+          principal,
+          env,
+          "site-1",
+        );
+        expect(trendRes.status).toBe(200);
+        const trendReport = await readReport(trendRes);
+        expect(trendReport.meta.current.range).toEqual(
+          summary.meta.current.range,
+        );
+        expect(trendReport.meta.reference.range).toEqual(
+          summary.meta.reference.range,
+        );
+        expect(trendReport.data.current.metrics).toEqual(
+          summary.data.current.metrics,
+        );
+        expect(trendReport.data.reference.metrics).toEqual(
+          summary.data.reference.metrics,
+        );
+      }
+    }
+
+    // 25-hour fall-back day (America/New_York): equal-length 25h reference is invariant
+    const nyFallDay = {
+      kind: "absolute" as const,
+      from: "2026-11-01T04:00:00.000Z",
+      to: "2026-11-02T05:00:00.000Z",
+    };
+    const expectedFallRef = {
+      from: "2026-10-31T03:00:00.000Z",
+      to: "2026-11-01T04:00:00.000Z",
+    };
+
+    const fallSummaryRes = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "America/New_York",
+        current: { timeRange: nyFallDay, filter: null },
+        reference: { timeRange: { kind: "previous_period" }, filter: null },
+        select: { metrics: ["views", "sessions", "events"] },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(fallSummaryRes.status).toBe(200);
+    const fallSummary = await readReport(fallSummaryRes);
+    expect(fallSummary.meta.reference.range).toMatchObject(expectedFallRef);
+
+    const fallHourlyRes = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "America/New_York",
+        current: { timeRange: nyFallDay, filter: null },
+        reference: { timeRange: { kind: "previous_period" }, filter: null },
+        select: {
+          metrics: ["views", "sessions", "events"],
+          trend: { interval: "hour", metrics: ["views"] },
+        },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(fallHourlyRes.status).toBe(200);
+    const fallHourly = await readReport(fallHourlyRes);
+    expect(fallHourly.meta.reference.range).toEqual(
+      fallSummary.meta.reference.range,
+    );
+    expect(fallHourly.data.current.metrics).toEqual(
+      fallSummary.data.current.metrics,
+    );
+    expect(fallHourly.data.reference.metrics).toEqual(
+      fallSummary.data.reference.metrics,
+    );
+
+    // Daily trend on equal-length 25h fall-back spans 2 local days (Oct 30 23:00..Nov 1 00:00) vs 1 -> 422
+    const fallDailyRes = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "America/New_York",
+        current: { timeRange: nyFallDay, filter: null },
+        reference: { timeRange: { kind: "previous_period" }, filter: null },
+        select: {
+          metrics: ["views"],
+          trend: { interval: "day", metrics: ["views"] },
+        },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(fallDailyRes.status).toBe(422);
+    expect((await json(fallDailyRes)).error?.code).toBe(
+      "comparison_alignment_mismatch",
+    );
+  });
+
+  it("preserves explicit reference ranges, totals, and bucket alignment for UTC unequal months and DST 23h vs 24h days", async () => {
+    configureRangeSensitiveProviders();
+    const readReport = async (response: Response) =>
+      (await response.json()) as {
+        data: {
+          current: { metrics: Record<string, number> };
+          reference: { metrics: Record<string, number> };
+        };
+        meta: {
+          current: { range: { from: string; to: string } };
+          reference: { range: { from: string; to: string } };
+        };
+      };
+
+    const marchUtc = {
+      kind: "absolute" as const,
+      from: "2026-03-01T00:00:00.000Z",
+      to: "2026-04-01T00:00:00.000Z",
+    };
+    const febUtc = {
+      kind: "absolute" as const,
+      from: "2026-02-01T00:00:00.000Z",
+      to: "2026-03-01T00:00:00.000Z",
+    };
+
+    // Explicit March vs February: daily trend rejected with 422 (31 vs 28 buckets)
+    const explicitUnequalDaily = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "UTC",
+        current: { timeRange: marchUtc, filter: null },
+        reference: { timeRange: febUtc, filter: null },
+        select: {
+          metrics: ["views"],
+          trend: { interval: "day", metrics: ["views"] },
+        },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(explicitUnequalDaily.status).toBe(422);
+    expect((await json(explicitUnequalDaily)).error?.code).toBe(
+      "comparison_alignment_mismatch",
+    );
+
+    // Explicit March vs February: summary-only and monthly trend succeed with identical ranges and totals
+    const explicitUnequalSummaryRes = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "UTC",
+        current: { timeRange: marchUtc, filter: null },
+        reference: { timeRange: febUtc, filter: null },
+        select: { metrics: ["views", "sessions", "events"] },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(explicitUnequalSummaryRes.status).toBe(200);
+    const explicitUnequalSummary = await readReport(explicitUnequalSummaryRes);
+    expect(explicitUnequalSummary.meta.reference.range).toMatchObject({
+      from: febUtc.from,
+      to: febUtc.to,
+    });
+
+    const explicitUnequalMonthlyRes = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "UTC",
+        current: { timeRange: marchUtc, filter: null },
+        reference: { timeRange: febUtc, filter: null },
+        select: {
+          metrics: ["views", "sessions", "events"],
+          trend: { interval: "month", metrics: ["views"] },
+        },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(explicitUnequalMonthlyRes.status).toBe(200);
+    const explicitUnequalMonthly = await readReport(explicitUnequalMonthlyRes);
+    expect(explicitUnequalMonthly.meta.reference.range).toEqual(
+      explicitUnequalSummary.meta.reference.range,
+    );
+    expect(explicitUnequalMonthly.data.current.metrics).toEqual(
+      explicitUnequalSummary.data.current.metrics,
+    );
+    expect(explicitUnequalMonthly.data.reference.metrics).toEqual(
+      explicitUnequalSummary.data.reference.metrics,
+    );
+
+    // Explicit 23-hour spring-forward day vs 24-hour preceding day
+    const nySpringDay = {
+      kind: "absolute" as const,
+      from: "2026-03-08T05:00:00.000Z",
+      to: "2026-03-09T04:00:00.000Z",
+    };
+    const nyPriorDay = {
+      kind: "absolute" as const,
+      from: "2026-03-07T05:00:00.000Z",
+      to: "2026-03-08T05:00:00.000Z",
+    };
+
+    // Hourly trend rejected with 422 (23 vs 24 hourly buckets)
+    const explicitDstHourly = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "America/New_York",
+        current: { timeRange: nySpringDay, filter: null },
+        reference: { timeRange: nyPriorDay, filter: null },
+        select: {
+          metrics: ["views"],
+          trend: { interval: "hour", metrics: ["views"] },
+        },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(explicitDstHourly.status).toBe(422);
+    expect((await json(explicitDstHourly)).error?.code).toBe(
+      "comparison_alignment_mismatch",
+    );
+
+    // Summary-only and daily trend succeed with identical ranges and totals
+    const explicitDstSummaryRes = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "America/New_York",
+        current: { timeRange: nySpringDay, filter: null },
+        reference: { timeRange: nyPriorDay, filter: null },
+        select: { metrics: ["views", "sessions", "events"] },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(explicitDstSummaryRes.status).toBe(200);
+    const explicitDstSummary = await readReport(explicitDstSummaryRes);
+    expect(explicitDstSummary.meta.reference.range).toMatchObject({
+      from: nyPriorDay.from,
+      to: nyPriorDay.to,
+    });
+
+    const explicitDstDailyRes = await handleSiteComparison(
+      request({
+        ...baseBody,
+        timeZone: "America/New_York",
+        current: { timeRange: nySpringDay, filter: null },
+        reference: { timeRange: nyPriorDay, filter: null },
+        select: {
+          metrics: ["views", "sessions", "events"],
+          trend: { interval: "day", metrics: ["views"] },
+        },
+      }),
+      principal,
+      env,
+      "site-1",
+    );
+    expect(explicitDstDailyRes.status).toBe(200);
+    const explicitDstDaily = await readReport(explicitDstDailyRes);
+    expect(explicitDstDaily.meta.reference.range).toEqual(
+      explicitDstSummary.meta.reference.range,
+    );
+    expect(explicitDstDaily.data.current.metrics).toEqual(
+      explicitDstSummary.data.current.metrics,
+    );
+    expect(explicitDstDaily.data.reference.metrics).toEqual(
+      explicitDstSummary.data.reference.metrics,
     );
   });
 });

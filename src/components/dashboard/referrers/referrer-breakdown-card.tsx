@@ -246,7 +246,7 @@ export const ReferrerBreakdownCard = memo(function ReferrerBreakdownCard({
       return (
         <span
           className={cn(
-            "inline-flex items-center gap-2 break-words",
+            "inline-flex items-center gap-1.5 break-words pointer-coarse:gap-1",
             row.mono && "font-mono",
           )}
         >
@@ -260,7 +260,7 @@ export const ReferrerBreakdownCard = memo(function ReferrerBreakdownCard({
             <Tooltip>
               <TooltipTrigger asChild>
                 <Clickable
-                  className="inline-flex text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-foreground"
+                  className="inline-flex shrink-0 items-center justify-center rounded-sm min-h-6 min-w-6 p-1 -my-0.5 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-within:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 pointer-coarse:min-h-8 pointer-coarse:min-w-8 pointer-coarse:p-1.5 pointer-coarse:-my-1.5 hover:text-foreground"
                   onClick={(event) => openTarget(row.targetUrl!, event)}
                   aria-label={`${messages.common.open}: ${displayLabel}`}
                 >
@@ -281,6 +281,8 @@ export const ReferrerBreakdownCard = memo(function ReferrerBreakdownCard({
     },
     getSearchText: (row: ReferrerBreakdownRow) => row.label,
     getExportLabel: (row: ReferrerBreakdownRow) => row.label,
+    getDisplayLabel: (row: ReferrerBreakdownRow) =>
+      row.displayLabel ?? row.label,
     getActive: (row: ReferrerBreakdownRow, activeTab: ReferrerTab) =>
       activeFilterValueByTab[activeTab] === row.filterValue,
     getInteractive: () => true,

@@ -335,6 +335,16 @@ type DefinedFilterField<Id extends string> = RegisteredFilterField & {
   readonly id: Id;
 };
 
+/**
+ * Fold only ASCII A–Z to a–z so TypeScript canonicalization matches SQLite/D1
+ * `LOWER()` identically without breaking non-ASCII values such as `'Évry'`.
+ */
+export function foldAsciiCase(value: string): string {
+  return value.replace(/[A-Z]/g, (char) =>
+    String.fromCharCode(char.charCodeAt(0) + 32),
+  );
+}
+
 function text<const Id extends string>(
   id: Id,
   audiences: ReadonlySet<FilterAudience>,
@@ -386,7 +396,7 @@ function text<const Id extends string>(
     compilerStrategy,
     canonicalize: (value) =>
       profile === "case-folded-text"
-        ? String(value).trim().toLowerCase()
+        ? foldAsciiCase(String(value).trim())
         : String(value).trim(),
   };
 }

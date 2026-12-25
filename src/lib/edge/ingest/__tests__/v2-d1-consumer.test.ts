@@ -8,8 +8,11 @@ import {
   D1Harness,
   DurableSqlHarness,
 } from "@/lib/edge/ingest/__tests__/v2-harness";
+import { VISIT_D1_COLUMNS } from "@/lib/edge/ingest/sql";
 import { applyEpochLine, writeEpochLine } from "@/lib/edge/ingest/v2/control";
 import { D1CursorConsumer } from "@/lib/edge/ingest/v2/d1-consumer";
+import { planD1Flush } from "@/lib/edge/ingest/v2/d1-planner";
+import { consumeDependencies } from "@/lib/edge/ingest/v2/dependency-consumer";
 import type { CoreLine } from "@/lib/edge/ingest/v2/lines";
 import { recoverCoreState } from "@/lib/edge/ingest/v2/recovery";
 import { applyCoreLine } from "@/lib/edge/ingest/v2/reducer";
@@ -17,13 +20,14 @@ import { createReducerState } from "@/lib/edge/ingest/v2/state";
 import {
   makeStreamBatchPlan,
   registerStreamEpoch,
+  StreamEpochFencedError,
 } from "@/lib/edge/ingest/v2/stream-receipt";
 import {
   appendWalLine,
   initializeWalMeta,
   initializeWalSchema,
 } from "@/lib/edge/ingest/v2/wal";
-import type { NormalizedPageview } from "@/lib/edge/types";
+import type { NormalizedIdentify, NormalizedPageview } from "@/lib/edge/types";
 
 function ready() {
   const storage = new DurableSqlHarness();
@@ -66,10 +70,11 @@ function appendTick(
 function appendPageview(
   storage: DurableSqlHarness,
   state: ReturnType<typeof createReducerState>,
+  overrides: Partial<NormalizedPageview> = {},
 ) {
   const line: CoreLine = {
     s: state.seq + 1,
-    t: 3,
+    t: overrides.receivedAt ?? 3,
     k: "pv",
     w: 30 * 60_000,
     r: {
@@ -79,16 +84,105 @@ function appendPageview(
       visitorId: "visitor",
       sessionId: "session",
       previousVisitId: "",
+      previousVisitStartedAt: null,
       startedAt: 3,
       receivedAt: 3,
       hostname: "example.com",
       pathname: "/",
       queryString: "",
       hashFragment: "",
+      title: "",
+      referrerUrl: "",
+      referrerHost: "",
+      utmSource: "",
+      utmMedium: "",
+      utmCampaign: "",
+      utmTerm: "",
+      utmContent: "",
+      isEU: false,
+      country: "",
+      region: "",
+      regionCode: "",
+      city: "",
+      continent: "",
+      latitude: null,
+      longitude: null,
+      postalCode: "",
+      metroCode: "",
+      timezone: "",
+      asOrganization: "",
+      uaRaw: "",
+      browser: "",
+      browserVersion: "",
+      os: "",
+      osVersion: "",
+      deviceType: "",
+      screenWidth: null,
+      screenHeight: null,
+      language: "",
+      userId: "",
+      userName: "",
+      ...overrides,
     } as NormalizedPageview,
   };
   applyCoreLine(state, line);
   appendWalLine(storage, line);
+}
+
+function appendIdentify(
+  storage: DurableSqlHarness,
+  state: ReturnType<typeof createReducerState>,
+  overrides: Partial<NormalizedIdentify> & { visitId: string },
+) {
+  const receivedAt = overrides.receivedAt ?? state.seq + 10;
+  const line: CoreLine = {
+    s: state.seq + 1,
+    t: receivedAt,
+    k: "id",
+    r: {
+      kind: "identify",
+      siteId: "site",
+      userId: "",
+      userName: "",
+      receivedAt,
+      ...overrides,
+    } as NormalizedIdentify,
+  };
+  applyCoreLine(state, line);
+  appendWalLine(storage, line);
+}
+
+function createVisitsTable(d1: D1Harness) {
+  d1.db.exec(`
+    CREATE TABLE visits (
+      ${VISIT_D1_COLUMNS.map((column) =>
+        column === "visit_id" ? "visit_id TEXT PRIMARY KEY" : `${column} BLOB`,
+      ).join(",\n")}
+    )
+  `);
+}
+
+async function flushMainStream(input: {
+  db: ReturnType<typeof createDatabaseRuntime>;
+  storage: DurableSqlHarness;
+  state: ReturnType<typeof createReducerState>;
+  now: number;
+}) {
+  const consumer = new D1CursorConsumer();
+  const planned = planD1Flush({
+    storage: input.storage,
+    state: input.state,
+    sitePk: 1,
+  });
+  for (const batch of planned.batches) {
+    await consumer.commit({
+      db: input.db,
+      storage: input.storage,
+      state: input.state,
+      plan: batch,
+      now: () => input.now,
+    });
+  }
 }
 
 function plan(from: number, to: number) {
@@ -216,15 +310,20 @@ describe("LogDO D1 cursor consumer", () => {
               : "UPDATE ingest_streams SET to_seq = 1 WHERE site_pk = 1",
           );
         };
-        await expect(
-          new D1CursorConsumer().commit({
-            db,
-            storage,
-            state,
-            plan: plan(1, 2),
-            now: () => 3,
-          }),
-        ).rejects.toThrow(outcome === "fenced" ? "fenced" : "partially covers");
+        const commitPromise = new D1CursorConsumer().commit({
+          db,
+          storage,
+          state,
+          plan: plan(1, 2),
+          now: () => 3,
+        });
+        if (outcome === "fenced") {
+          await expect(commitPromise).rejects.toBeInstanceOf(
+            StreamEpochFencedError,
+          );
+        } else {
+          await expect(commitPromise).rejects.toThrow("partially covers");
+        }
         expect(state.cursor).toBe(0);
         expect(d1.db.prepare("SELECT id FROM business").all()).toEqual([]);
       } finally {
@@ -280,6 +379,159 @@ describe("LogDO D1 plan ownership validation", () => {
       expect(d1.db.prepare("SELECT id FROM business").all()).toEqual([
         { id: 2 },
       ]);
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+});
+
+describe("LogDO D1 dependency consumer identity normalization", () => {
+  it("normalizes cleared userId and userName to SQL NULL on pruned visits and matches local flush output", async () => {
+    const { storage, state, d1, db } = ready();
+    try {
+      createVisitsTable(d1);
+      await registerStreamEpoch(db, 1, 1);
+
+      appendPageview(storage, state, {
+        visitId: "visit-pruned",
+        userId: "user-1",
+        userName: "Ada",
+        startedAt: 1_000,
+        receivedAt: 1_000,
+      });
+      appendPageview(storage, state, {
+        visitId: "visit-local",
+        userId: "user-2",
+        userName: "Grace",
+        startedAt: 1_000,
+        receivedAt: 1_000,
+      });
+      await flushMainStream({ db, storage, state, now: 2_000 });
+
+      expect(
+        d1.db
+          .prepare(
+            "SELECT visit_id, user_id, user_name FROM visits ORDER BY visit_id",
+          )
+          .all(),
+      ).toEqual([
+        { visit_id: "visit-local", user_id: "user-2", user_name: "Grace" },
+        { visit_id: "visit-pruned", user_id: "user-1", user_name: "Ada" },
+      ]);
+
+      // Prune visit-pruned from Durable Object memory while keeping visit-local in memory.
+      state.visits.delete("visit-pruned");
+      state.coldDirectory.delete("visit-pruned");
+
+      // Identity clear from POST /submit (clearUser: true) encodes userId: "" and userName: "" in WAL.
+      appendIdentify(storage, state, {
+        visitId: "visit-pruned",
+        userId: "",
+        userName: "",
+        receivedAt: 3_000,
+      });
+      appendIdentify(storage, state, {
+        visitId: "visit-local",
+        userId: "",
+        userName: "",
+        receivedAt: 3_000,
+      });
+      await flushMainStream({ db, storage, state, now: 4_000 });
+
+      const depResult = await consumeDependencies({
+        db,
+        storage,
+        state,
+        sitePk: 1,
+        now: 70_000,
+      });
+      expect(depResult.resolved).toBe(1);
+      expect(state.pendingIdentitiesByVisit.has("visit-pruned")).toBe(false);
+
+      const localRow = d1.db
+        .prepare("SELECT user_id, user_name FROM visits WHERE visit_id = ?")
+        .get("visit-local");
+      const prunedRow = d1.db
+        .prepare("SELECT user_id, user_name FROM visits WHERE visit_id = ?")
+        .get("visit-pruned");
+
+      expect(prunedRow).toEqual({ user_id: null, user_name: null });
+      expect(prunedRow).toEqual(localRow);
+      expect(
+        d1.db
+          .prepare(
+            "SELECT COUNT(*) AS identified FROM visits WHERE user_id IS NOT NULL",
+          )
+          .get(),
+      ).toEqual({ identified: 0 });
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
+  it("writes exact non-empty userId and normalizes empty userName to NULL for deferred identify patches", async () => {
+    const { storage, state, d1, db } = ready();
+    try {
+      createVisitsTable(d1);
+      await registerStreamEpoch(db, 1, 1);
+
+      appendPageview(storage, state, {
+        visitId: "visit-deferred",
+        userId: "",
+        userName: "",
+        startedAt: 1_000,
+        receivedAt: 1_000,
+      });
+      await flushMainStream({ db, storage, state, now: 2_000 });
+
+      state.visits.delete("visit-deferred");
+      state.coldDirectory.delete("visit-deferred");
+
+      appendIdentify(storage, state, {
+        visitId: "visit-deferred",
+        userId: "user-42",
+        userName: "",
+        receivedAt: 3_000,
+      });
+      await flushMainStream({ db, storage, state, now: 4_000 });
+
+      const firstResult = await consumeDependencies({
+        db,
+        storage,
+        state,
+        sitePk: 1,
+        now: 70_000,
+      });
+      expect(firstResult.resolved).toBe(1);
+      expect(
+        d1.db
+          .prepare("SELECT user_id, user_name FROM visits WHERE visit_id = ?")
+          .get("visit-deferred"),
+      ).toEqual({ user_id: "user-42", user_name: null });
+
+      appendIdentify(storage, state, {
+        visitId: "visit-deferred",
+        userId: "user-42",
+        userName: "Ada Lovelace",
+        receivedAt: 71_000,
+      });
+      await flushMainStream({ db, storage, state, now: 72_000 });
+
+      const secondResult = await consumeDependencies({
+        db,
+        storage,
+        state,
+        sitePk: 1,
+        now: 140_000,
+      });
+      expect(secondResult.resolved).toBe(1);
+      expect(
+        d1.db
+          .prepare("SELECT user_id, user_name FROM visits WHERE visit_id = ?")
+          .get("visit-deferred"),
+      ).toEqual({ user_id: "user-42", user_name: "Ada Lovelace" });
     } finally {
       storage.close();
       d1.close();

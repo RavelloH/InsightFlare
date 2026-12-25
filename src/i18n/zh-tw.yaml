@@ -1,7 +1,8 @@
 appName: InsightFlare
+appDescription: InsightFlare 分析儀表板
 uiPrimitives:
   sidebarTitle: 側邊欄
-  sidebarMobileDescription: 顯示行動端側邊欄。
+  sidebarMobileDescription: 顯示行動裝置側邊欄。
   toggleSidebar: 切換側邊欄
   close: 關閉
   loading: 載入中
@@ -21,7 +22,7 @@ uiGallery:
   catalogSummary: "{components} 個元件 · {states} 個屬性取值"
   categories:
     inputs: 輸入控制元件
-    feedback: 反饋
+    feedback: 回饋
     foundations: 基礎
     navigation: 導航
     data-display: 資料展示
@@ -39,6 +40,7 @@ uiGallery:
   expandCode: 展開程式碼
   collapseCode: 收起程式碼
 navigation:
+  primary: 主導航
   overview: 總覽
   realtime: 即時
   pages: 頁面
@@ -60,7 +62,7 @@ navigation:
   settings: 設定
   traffic: 流量
   audience: 訪客
-  visitorList: 訪客列表
+  visitorList: 訪客清單
   conversions: 轉換
 common:
   deviceLabels:
@@ -115,7 +117,7 @@ common:
   noData: 暫無資料
   unknown: 未知
   lastUpdated: 更新時間
-  site: 站點
+  site: 網站
   team: 團隊
   management: 管理
   backToTeam: 返回團隊
@@ -136,14 +138,15 @@ common:
     title: 匯出 CSV
     description: 將表格資料下載為 CSV 檔案。
     scopeLabel: 匯出範圍
-    currentTab: 目前標籤頁
-    allTabs: 全部標籤頁
+    currentTab: 目前分頁
+    allTabs: 全部分頁
     rowsLabel: 資料
     currentView: 目前顯示資料
     rawRows: 原始資料
     fileNameLabel: 檔名
     download: 匯出 CSV
     empty: 目前沒有可匯出的行。
+    budgetExceeded: 已達匯出上限，請縮小時間範圍或新增篩選條件後重試。
   tableColumns:
     action: 列設定
     title: 設定表格列
@@ -156,7 +159,7 @@ common:
   time: 時間
   cycle: 週期
   close: 關閉
-  sitesFiltered: "已篩選 {active} / {total} 個站點"
+  sitesFiltered: "已篩選 {active} / {total} 個網站"
   cumulativeTraffic: 全部週期累計流量
   cumulativeEvents: 全部週期累計事件
 ranges:
@@ -213,10 +216,10 @@ dashboardHeader:
   rangeGroupAdvanced: 高階
   intervalDisabledMinute: 僅在 1 小時內可選分鐘間隔。
   intervalDisabledHour: 僅在 7 天內可選小時間隔。
-  intervalDisabledDay: 僅在最近 90 天內可選日間隔。
-  intervalDisabledWeek: 僅在最近 12 個月內可選周間隔。
+  intervalDisabledDay: 僅在 90 天以內的時間範圍可選日間隔。
+  intervalDisabledWeek: 僅在 12 個月以內的時間範圍可選週間隔。
   filterTitle: 篩選條件
-  filterSubtitle: 新建、儲存篩選條件，或者使用個人/團隊儲存的篩選條件。
+  filterSubtitle: 建立、儲存篩選條件，或者使用個人/團隊儲存的篩選條件。
   filterDisabledRealtime: 即時頁面中篩選不可用。
   previousPeriod: 上個週期
   nextPeriod: 下個週期
@@ -262,7 +265,7 @@ filterBuilder:
     visitor: 訪客
     referrer: 來源與管道
     campaign: 行銷活動
-    client: 客戶端
+    client: 用戶端
     geography: 地理位置
     event: 事件
     acquisition: 獲客
@@ -271,7 +274,7 @@ filterBuilder:
     performance: 效能
     user: 使用者
     time: 時間
-    aggregation: 聚合
+    aggregation: 彙總
     calculation: 計算
     relation: 行為關係
   fieldLabels:
@@ -739,7 +742,7 @@ filterBuilder:
     copyFailed: "無法複製 DSL"
     cancel: "取消"
   systemPresetCategories:
-    acquisition: "流量獲取"
+    acquisition: "流量取得"
     device: "裝置與環境"
     pageContent: "頁面與內容"
     eventConversion: "事件與轉換"
@@ -887,8 +890,8 @@ filterBuilder:
       name: "接觸多個行銷活動的訪客"
       description: "篩選符合「接觸多個行銷活動的訪客」條件的訪客。"
     mobileDesktopVisitor:
-      name: "同時使用行動端和桌面端"
-      description: "篩選符合「同時使用行動端和桌面端」條件的訪客。"
+      name: "同時使用行動裝置和桌面裝置"
+      description: "篩選符合「同時使用行動裝置和桌面裝置」條件的訪客。"
     multiDeviceVisitor:
       name: "跨裝置類型訪客"
       description: "篩選符合「跨裝置類型訪客」條件的訪客。"
@@ -909,7 +912,7 @@ filterBuilder:
       description: "篩選符合「瀏覽至少四個不同頁面的工作階段」條件的工作階段。"
     docsDeepSession:
       name: "深入閱讀文件（三次瀏覽）"
-      description: "篩選符合「深入閱讀文件（三次瀏覽）」條件的工作階段。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。"
+      description: "篩選符合「深入閱讀文件（三次瀏覽）」條件的工作階段。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。"
     avgPageDuration:
       name: "平均頁面停留至少一分鐘"
       description: "篩選符合「平均頁面停留至少一分鐘」條件的工作階段。"
@@ -921,13 +924,13 @@ filterBuilder:
       description: "篩選符合「累計頁面停留至少三分鐘」條件的工作階段。"
     firstPricingPage:
       name: "定價頁作為首次頁面"
-      description: "篩選符合「定價頁作為首次頁面」條件的工作階段。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
+      description: "篩選符合「定價頁作為首次頁面」條件的工作階段。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
     lastPricingPage:
       name: "定價頁作為末次頁面"
-      description: "篩選符合「定價頁作為末次頁面」條件的工作階段。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
+      description: "篩選符合「定價頁作為末次頁面」條件的工作階段。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
     secondDocsPage:
       name: "第二次頁面瀏覽是文件"
-      description: "篩選符合「第二次頁面瀏覽是文件」條件的工作階段。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。"
+      description: "篩選符合「第二次頁面瀏覽是文件」條件的工作階段。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。"
     pageQueryActivity:
       name: "含查詢參數的頁面"
       description: "篩選符合「含查詢參數的頁面」條件的事件或頁面活動。"
@@ -936,40 +939,40 @@ filterBuilder:
       description: "篩選符合「造訪多個主機名稱的訪客」條件的訪客。"
     purchaseCount:
       name: "重複購買（至少兩次）"
-      description: "篩選符合「重複購買（至少兩次）」條件的訪客。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。"
+      description: "篩選符合「重複購買（至少兩次）」條件的訪客。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。"
     purchaseAmount:
       name: "累計購買金額至少100"
-      description: "篩選符合「累計購買金額至少100」條件的訪客。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。"
+      description: "篩選符合「累計購買金額至少100」條件的訪客。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。"
     avgPurchaseAmount:
       name: "平均購買金額至少50"
-      description: "篩選符合「平均購買金額至少50」條件的訪客。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。"
+      description: "篩選符合「平均購買金額至少50」條件的訪客。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。"
     distinctPurchasedSku:
       name: "購買至少三種商品"
-      description: "篩選符合「購買至少三種商品」條件的訪客。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。"
+      description: "篩選符合「購買至少三種商品」條件的訪客。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。"
     morePurchasesThanRefunds:
       name: "購買次數多於退款次數"
-      description: "篩選符合「購買次數多於退款次數」條件的訪客。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。"
+      description: "篩選符合「購買次數多於退款次數」條件的訪客。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。"
     eventNamesSession:
       name: "三種以上自訂事件的工作階段"
       description: "篩選符合「三種以上自訂事件的工作階段」條件的工作階段。"
     eventWithPayload:
       name: "含 ID 屬性的事件"
-      description: "篩選符合「含 ID 屬性的事件」條件的事件或頁面活動。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。"
+      description: "篩選符合「含 ID 屬性的事件」條件的事件或頁面活動。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。"
     successfulEvent:
       name: "成功狀態的事件"
-      description: "篩選符合「成功狀態的事件」條件的事件或頁面活動。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。"
+      description: "篩選符合「成功狀態的事件」條件的事件或頁面活動。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。"
     largeTransaction:
       name: "單筆購買金額至少100"
-      description: "篩選符合「單筆購買金額至少100」條件的事件或頁面活動。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。"
+      description: "篩選符合「單筆購買金額至少100」條件的事件或頁面活動。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。"
     errorEvents:
       name: "多次錯誤事件的工作階段"
-      description: "篩選符合「多次錯誤事件的工作階段」條件的工作階段。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。"
+      description: "篩選符合「多次錯誤事件的工作階段」條件的工作階段。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。"
     signupNoPurchase:
       name: "註冊但未購買"
-      description: "篩選符合「註冊但未購買」條件的訪客。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。"
+      description: "篩選符合「註冊但未購買」條件的訪客。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。"
     purchaseWithoutRefund:
       name: "購買但無退款記錄"
-      description: "篩選符合「購買但無退款記錄」條件的訪客。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。"
+      description: "篩選符合「購買但無退款記錄」條件的訪客。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。"
     confirmedOrders:
       name: "已確認訂單"
       description: "篩選由伺服器以 @purchase 回報的訂單。"
@@ -981,7 +984,7 @@ filterBuilder:
       description: "篩選伺服器回報了至少兩筆訂單的訪客。"
     confirmedSpend:
       name: "已確認消費滿 100 USD"
-      description: "篩選伺服器回報的訂單合計至少 100 USD 的訪客。請依站點實際情況調整幣別與金額（以最小貨幣單位計）。"
+      description: "篩選伺服器回報的訂單合計至少 100 USD 的訪客。請依網站實際情況調整幣別與金額（以最小貨幣單位計）。"
     pageAndEventSession:
       name: "同時包含瀏覽和自訂事件"
       description: "篩選符合「同時包含瀏覽和自訂事件」條件的工作階段。"
@@ -1032,40 +1035,40 @@ filterBuilder:
       description: "篩選符合「查詢範圍末尾七天內的首次瀏覽」條件的訪客。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
     signupToPurchase14d:
       name: "註冊後十四天內購買"
-      description: "篩選符合「註冊後十四天內購買」條件的訪客。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
+      description: "篩選符合「註冊後十四天內購買」條件的訪客。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
     pricingAdjacentPurchase:
       name: "定價頁後緊接購買"
-      description: "篩選符合「定價頁後緊接購買」條件的工作階段。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
+      description: "篩選符合「定價頁後緊接購買」條件的工作階段。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
     signupPurchaseNoCancel:
       name: "註冊到購買七天內無取消"
-      description: "篩選符合「註冊到購買七天內無取消」條件的訪客。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
+      description: "篩選符合「註冊到購買七天內無取消」條件的訪客。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
     sameProductPurchase:
       name: "瀏覽後七天內購買同一商品"
-      description: "篩選符合「瀏覽後七天內購買同一商品」條件的訪客。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
+      description: "篩選符合「瀏覽後七天內購買同一商品」條件的訪客。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
     purchaseNoRefundWindow:
       name: "首次購買後一週內無退款"
-      description: "篩選符合「首次購買後一週內無退款」條件的訪客。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
+      description: "篩選符合「首次購買後一週內無退款」條件的訪客。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
     homeDocsJourney:
       name: "首頁後瀏覽文件"
-      description: "篩選符合「首頁後瀏覽文件」條件的工作階段。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
+      description: "篩選符合「首頁後瀏覽文件」條件的工作階段。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
     docsPricingJourney:
       name: "文件後造訪定價頁"
-      description: "篩選符合「文件後造訪定價頁」條件的工作階段。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
+      description: "篩選符合「文件後造訪定價頁」條件的工作階段。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
     docsPricingQuick:
       name: "五分鐘內從文件到定價頁"
-      description: "篩選符合「五分鐘內從文件到定價頁」條件的工作階段。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
+      description: "篩選符合「五分鐘內從文件到定價頁」條件的工作階段。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
     signupActivationPurchase:
       name: "註冊、啟用、購買三步路徑"
-      description: "篩選符合「註冊、啟用、購買三步路徑」條件的訪客。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
+      description: "篩選符合「註冊、啟用、購買三步路徑」條件的訪客。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
     cartPurchaseJourney:
       name: "加入購物車後完成購買"
-      description: "篩選符合「加入購物車後完成購買」條件的工作階段。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
+      description: "篩選符合「加入購物車後完成購買」條件的工作階段。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
     signupLaterVisit:
       name: "註冊一至七天後再次瀏覽"
-      description: "篩選符合「註冊一至七天後再次瀏覽」條件的訪客。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
+      description: "篩選符合「註冊一至七天後再次瀏覽」條件的訪客。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
     purchaseFollowup:
       name: "首次購買後一至三十天回購"
-      description: "篩選符合「首次購買後一至三十天回購」條件的訪客。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
+      description: "篩選符合「首次購買後一至三十天回購」條件的訪客。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。 以查詢可用的活動歷史與時間範圍為準，不代表完整生命週期。"
     slowPagesSession:
       name: "多次遭遇較慢 LCP 的工作階段"
       description: "篩選符合「多次遭遇較慢 LCP 的工作階段」條件的工作階段。"
@@ -1085,8 +1088,8 @@ filterBuilder:
       name: "三項已測核心指標均良好"
       description: "篩選符合「三項已測核心指標均良好」條件的事件或頁面活動。"
     mobileSlowLcp:
-      name: "行動端慢 LCP"
-      description: "篩選符合「行動端慢 LCP」條件的事件或頁面活動。"
+      name: "行動裝置慢 LCP"
+      description: "篩選符合「行動裝置慢 LCP」條件的事件或頁面活動。"
     emptyPageTitle:
       name: "存在空頁面標題的工作階段"
       description: "篩選符合「存在空頁面標題的工作階段」條件的工作階段。"
@@ -1104,7 +1107,7 @@ filterBuilder:
       description: "篩選符合「Campaign 有值但媒介缺失」條件的事件或頁面活動。"
     missingPayloadAmount:
       name: "購買事件缺少金額欄位"
-      description: "篩選符合「購買事件缺少金額欄位」條件的事件或頁面活動。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。"
+      description: "篩選符合「購買事件缺少金額欄位」條件的事件或頁面活動。 此為分析範例，請依網站實際路徑、事件名稱、Payload 屬性與閾值調整。"
     countryChanges:
       name: "記錄中出現多個國家值"
       description: "篩選符合「記錄中出現多個國家值」條件的訪客。"
@@ -1164,7 +1167,7 @@ realtime:
   panelDescription: "查看目前線上訪客與全站即時活動。"
   panelVisitors30m: "近 30 分鐘訪客"
   panelViews30m: "近 30 分鐘瀏覽量"
-  presenceUnavailable: "目前在線人數無法由已收到的活動記錄確認。"
+  presenceUnavailable: "目前線上人數無法由已收到的活動記錄確認。"
   retentionLimited: "已達本機即時活動記錄上限。仍可查看近期記錄，受影響的統計將在資料視窗完整後恢復。"
   snapshotLimited: "初始活動快照超出資源預算。仍可查看近期記錄，但暫時無法提供完整即時統計。"
   panelViewsTrend: "每分鐘瀏覽量 · 最近 30 分鐘"
@@ -1190,12 +1193,12 @@ realtime:
   liveStatusLimited: "受限"
   liveStatusFailed: "連線失敗"
   liveMessageLive: "頁面資料正隨造訪即時更新。"
-  liveMessageList: "有新活動時，列表頂部會提示更新。"
+  liveMessageList: "有新活動時，清單頂部會提示更新。"
   liveMessageUnsupported: "此頁面不支援即時更新。"
   liveMessageFiltered: "已套用篩選，資料不會自動更新。"
   liveMessageComparison: "比較模式下資料不會自動更新。"
   liveMessageRange: "所選時間段不會繼續增長，資料不會自動更新。"
-  liveMessageSearch: "搜尋時列表不會提示新活動。"
+  liveMessageSearch: "搜尋時清單不會提示新活動。"
   liveMessageConnecting: "正在連線即時資料，稍後會自動開始更新。"
   liveMessageReconnecting: "連線中斷，正在重新連線。恢復後資料會自動補齊，無需重新整理頁面。"
   liveMessageFailed: "無法連線即時資料，請重新整理頁面後重試。"
@@ -1367,7 +1370,7 @@ campaigns:
   notSet: 未設定
   noTaggedTraffic: 目前篩選範圍內暫無帶 UTM 標籤的流量。
 sessions:
-  title: 工作階段列表
+  title: 工作階段清單
   subtitle: 用於分析造訪品質的工作階段明細。
   search: 搜尋工作階段...
   started: 開始時間
@@ -1511,7 +1514,7 @@ funnels:
   dropped: 已流失
   open: 開啟漏斗
   moreActions: 更多操作
-  create: 新建漏斗
+  create: 建立漏斗
   createTitle: 建立漏斗
   createDescription: 至少定義兩個有順序的觀察篩選步驟。
   nameLabel: 名稱
@@ -1572,6 +1575,8 @@ funnels:
   visitors: 訪客
   conversion: 轉換率
   pathsAfterStep: "後續路徑"
+  pathsOfDropOff: "流失去向"
+  pathsOfDropOffHint: "查看同一次工作階段中經過這一步、但之後沒有到達下一步的工作階段。不檢查更早的步驟，所以數量可能與漏斗的流失不同。"
   stepConversion: 步驟轉換率
   dropOff: 流失
   updated: 更新於
@@ -1623,7 +1628,7 @@ attribution:
   compareDescription: "同一批轉換在不同模型下的分配結果。首次與末次觸點的差異，可以協助了解管道多出現在轉換前的哪個階段。"
   compareBy: "比較指標"
   selectionTitle: "歸因於{dimension} {value} 的轉換"
-  selectionHint: "點擊表格中的一列，查看歸因於它的轉換在其他表格中的分布。全域篩選不會改變。"
+  selectionHint: "點選表格中的一列，查看歸因於它的轉換在其他表格中的分布。全域篩選不會改變。"
   selectionNote: "其他表格的數字和占比只計這些轉換。指標卡、趨勢圖和轉換路徑仍為全部轉換。"
   clearSelection: "取消選擇"
   restValues: "其餘"
@@ -1705,7 +1710,11 @@ sessionPaths:
   stepCount: "{count} 步"
   ids: "網址中的編號"
   mergeIds: "合併網址編號"
-  keepIds: "保留原始網址"
+  keepIds: "不合併網址編號"
+  directories: "目錄"
+  keepDirectories: "不合併目錄"
+  mergeDirectories: "合併到 {count} 級目錄"
+  directoriesNotice: "帶 * 的步驟包含該目錄下的全部頁面，連續瀏覽其中多個頁面只計一次。"
   searchAnchor: "搜尋頁面和事件"
   sessionShare: "占全部工作階段"
   sessionShareDetail: "共 {total} 次工作階段"
@@ -1728,14 +1737,19 @@ sessionPaths:
   sessionsStart: "經過起點的工作階段"
   sessionsEnd: "到達終點的工作階段"
   sessionsBoth: "經過起點後到達終點的工作階段"
+  sessionsStartMissed: "經過起點但未到達終點的工作階段"
   reached: "到達率"
   reachedDetail: "共 {total} 次工作階段經過起點"
+  outcome: "是否到達終點"
+  missedEnd: "未到達終點的工作階段"
+  missedRate: "未到達率"
+  missedNotice: "只含未到達終點的工作階段，顯示到工作階段的最後一步。"
   direct: "直接到達"
   directDetail: "{count} 次工作階段中間沒有其他步驟"
   singleDetail: "{count} 次工作階段沒有其他步驟"
   moreSteps: "更多步驟"
   noOtherStep: "無其他步驟"
-  empty: "所選時間內沒有符合起點和終點的工作階段。"
+  empty: "所選時間內沒有符合條件的工作階段。"
   viewSessions: "查看工作階段"
   setAsStart: "設為起點"
   setAsEnd: "設為終點"
@@ -1743,6 +1757,17 @@ sessionPaths:
   saveAsFunnel: "存為漏斗"
   funnelNotice: "漏斗允許步驟之間有其他操作，而路徑中的步驟前後相連，所以漏斗的數字可能更大。"
   funnelMergedNotice: "漏斗沒有「合併網址編號」，含 :id 的步驟改用網址的開頭和結尾比對，可能包含其他頁面，可在篩選中調整。"
+  restPaths: "其餘路徑"
+  exclude: "排除步驟"
+  excludeNode: "從路徑中排除"
+  excluded: "已排除"
+  excludedNotice: "已排除的項目不算步驟，它前後的步驟會直接相連。"
+  showOnly: "只看這些工作階段"
+  showAll: "不再只看這些工作階段"
+  onlyThrough: "只看經過"
+  removeCondition: "移除條件：{name}"
+  clearConditions: "全部清除"
+  sessionsThrough: "經過所選步驟的工作階段"
   nodes:
     pages: "頁面"
     events: "事件"
@@ -1791,7 +1816,7 @@ revenue:
   averageOrderValue: "平均訂單價值"
   linkedOrders: "已關聯訪客"
   allLinked: "所有訂單均已關聯"
-  notLinked: "{none} 筆未提供訪客資訊 · {missing} 筆未找到訪問"
+  notLinked: "{none} 筆未提供訪客資訊 · {missing} 筆未找到造訪"
   filterNotice: "篩選條件選取訂單，退款跟隨其訂單。找不到對應購買的退款不計入。"
   scopeNotice: "在目前的篩選範圍下，會計入符合條件的工作階段或訪客的全部訂單；未關聯工作階段或訪客的訂單不計入。"
   unmatchedRefunds: "找不到對應購買的退款"
@@ -1801,7 +1826,7 @@ revenue:
   campaign: "廣告活動"
   country: "國家/地區"
   device: "裝置"
-  unattributed: "未關聯訪問"
+  unattributed: "未關聯造訪"
   otherValues: "其餘 {count} 項"
   noCampaign: "無廣告活動"
   ordersTitle: "訂單"
@@ -1815,8 +1840,25 @@ revenue:
   refundNone: "未退款"
   refundPartial: "部分退款"
   refundFull: "已退款"
-  visitNotFound: "未找到訪問"
+  visitNotFound: "未找到造訪"
   noIdentity: "未提供訪客資訊"
+  linkStatus: "關聯狀態"
+  allLinkStates: "全部關聯狀態"
+  linkVisit: "已關聯造訪"
+  linkDirect: "僅有訪客識別"
+  issuesTitle: "需要檢查的訂單記錄"
+  refundIssue: "問題"
+  issueUnmatched: "沒有對應的購買"
+  issueCurrencyMismatch: "幣種與購買不同"
+  issueOverRefunded: "退款超過購買金額"
+  issueConflictingReport: "重複上報且內容不同（未計入）"
+  conflictingReports: "與已記錄內容不同而被拒絕的上報"
+  cancel: "取消"
+  dismissIssue: "忽略"
+  dismissTitle: "忽略這筆上報？"
+  dismissDescription: "已記錄的內容維持不變，內容相同的上報不再列出。此操作無法復原。"
+  dismissFailed: "忽略失敗"
+  issuesLimited: "僅列出最近 {count} 筆。"
   orderDetails: "訂單詳情"
   paid: "實付"
   purchase: "購買"
@@ -1825,7 +1867,7 @@ revenue:
   extraData: "附加資料"
   noExtraData: "此事件沒有附加資料"
   technicalDetails: "技術資訊"
-  orderUnlinked: "此訂單未關聯訪問，沒有來源和訪客資訊。"
+  orderUnlinked: "此訂單未關聯造訪，沒有來源和訪客資訊。"
   orderNoPurchase: "未找到此退款對應的購買。"
   orderOtherCurrency: "有退款的幣種與購買不同，未計入退款金額。"
   orderOverRefunded: "退款總額超過了購買金額。"
@@ -1881,7 +1923,7 @@ goals:
   conversionRecords: 轉換記錄
   open: 開啟目標
   moreActions: 更多操作
-  create: 新建目標
+  create: 建立目標
   createTitle: 建立目標
   nameLabel: 名稱
   namePlaceholder: 完成購買
@@ -2077,11 +2119,11 @@ devices:
   deviceTrendTitle: 裝置型別趨勢
   osTrendTitle: 作業系統趨勢
   screenDistributionTitle: 螢幕尺寸分佈
-  screenDistributionSubtitle: 識別最常見的視口尺寸和響應式斷點。
-  screenBucketTitle: 斷點分桶
+  screenDistributionSubtitle: 識別最常見的檢視區尺寸和回應式中斷點。
+  screenBucketTitle: 中斷點分桶
   screenPreviewTitle: 螢幕預覽
-  selectedViewportLabel: 目前視口
-  openSiteLabel: 開啟站點
+  selectedViewportLabel: 目前檢視區
+  openSiteLabel: 開啟網站
   previewUnavailableLabel: 目前沒有可預覽的螢幕尺寸。
   browserByDeviceTitle: 裝置型別 × 瀏覽器
   osByDeviceTitle: 裝置型別 × 作業系統
@@ -2105,7 +2147,7 @@ browsers:
   browserShareTitle: 瀏覽器佔比
   engineShareTitle: 核心佔比
   caniuseTitle: 特性相容性
-  caniuseSubtitle: 根據站點訪客資料檢查 Web 特性的瀏覽器支援情況。
+  caniuseSubtitle: 根據網站訪客資料檢查 Web 特性的瀏覽器支援情況。
   caniuseSearchPlaceholder: 搜尋 Web 特性…
   caniuseHotFeatures: 熱門特性
   caniuseTrendingFeatures: 近期變動
@@ -2138,11 +2180,11 @@ performance:
   lcp: 最大內容繪製
   cls: 累積佈局偏移
   inp: 互動到下一次繪製
-  ttfbDescription: 衡量瀏覽器在收到伺服器第一個位元組前等待了多久，反映後端響應、網路延遲和快取效果。
+  ttfbDescription: 衡量瀏覽器在收到伺服器第一個位元組前等待了多久，反映後端回應、網路延遲和快取效果。
   fcpDescription: 衡量頁面首次繪製文字或圖片的時間，反映訪客多久能看到頁面開始載入。
-  lcpDescription: 衡量視口內最大內容元素完成渲染的時間，是感知載入速度的核心指標。
+  lcpDescription: 衡量檢視區內最大內容元素完成渲染的時間，是感知載入速度的核心指標。
   clsDescription: 衡量頁面生命週期中非預期佈局位移的程度，數值越低表示視覺越穩定。
-  inpDescription: 衡量使用者互動到下一次繪製之間的延遲，反映頁面載入後的響應能力。
+  inpDescription: 衡量使用者互動到下一次繪製之間的延遲，反映頁面載入後的回應能力。
   msUnit: 毫秒
   secondsUnit: 秒
   clsUnit: 分值
@@ -2178,7 +2220,7 @@ siteSettings:
       usage: "track 每次呼叫都會記錄。trackOnce 在頁面重新載入前，同名事件只記錄一次。setGlobalProperties 設定的屬性會附加到之後的每個事件。"
     identify:
       title: "識別登入使用者"
-      description: "把訪問和你網站的使用者對應起來。"
+      description: "把造訪和你網站的使用者對應起來。"
       usage: "登入後呼叫 identify，登出時呼叫 reset。頁面重新載入後需要再次呼叫 identify。建議使用內部編號，不要使用電子郵件或手機號碼。"
     consent:
       title: "等訪客同意後再統計"
@@ -2186,13 +2228,13 @@ siteSettings:
       usage: "訪客同意時設為 active，拒絕時設為 disabled，在此之前不會收集資料。訪客的選擇需要由你的網站儲存，下次開啟頁面時直接套用。"
       deferred: "如果開啟了「{plugin}」外掛，等待期間的記錄會先保存在頁面記憶體中，同意後再傳送。"
     beforeSend:
-      title: "傳送前修改或過濾"
+      title: "傳送前修改或篩選"
       description: "略過不需要的記錄，或去掉敏感內容。"
       usage: "傳回 null 會捨棄這條記錄，其他情況必須傳回 record。可以修改頁面標題，以及自訂事件的名稱和屬性；改動其他內容會導致整條記錄被捨棄。"
     transformUrl:
       title: "改寫頁面網址"
       description: "例如把訂單編號換成統一的路徑。"
-      required: "請先在「{section}」中開啟「{setting}」，否則加入這段程式碼後，訪問不會被記錄。"
+      required: "請先在「{section}」中開啟「{setting}」，否則加入這段程式碼後，造訪不會被記錄。"
       usage: "只影響記錄的網址，不影響訪客實際開啟的頁面。路徑可以修改，查詢參數和 Hash 只能刪除。"
     disable:
       title: "在部分頁面關閉外掛"
@@ -2238,47 +2280,54 @@ siteSettings:
     invalidSample: "請輸入事件名稱與有效的 JSON 物件。"
     previewHint: "儲存前，先看看事件會如何記錄。"
   plugins:
-    outboundUrlHook:
-      label: "由程式碼改寫的外部連結（選填）"
-      hint: "transformUrl 函式會改寫外部連結時填寫。每行一個網址，改寫前與改寫後的都要列出，不含查詢參數與 Hash，例如 https://docs.example.com/guide。填寫後只統計這裡列出的連結。"
-      blocked: "外部連結統計已暫停。請開啟「用程式碼改寫頁面網址」，並確認封鎖規則允許它執行。"
-    linkFields:
-      paths: "頁面路徑，每行一個"
-      hosts: "你的其他網域，每行一個（選填）"
-      keys: "連結名稱，每行一個（選填）"
-      channels: "管道，每行一個"
-    downloadFields:
-      extensions: "檔案副檔名，每行一個"
-      allowedPaths: "要統計的檔案路徑，每行一個（選填）"
-      excludedPaths: "要排除的檔案路徑，每行一個（選填）"
-      fileKeys: "檔案名稱，每行一個（選填）"
-    htmlMediaFields:
-      mediaKeys: "媒體名稱"
-      hint: "每行一個，最多 32 個，例如 intro_video。報表會顯示這些名稱。"
-      audio: "音訊"
-      video: "影片"
-      milestones: "播放進度節點"
-      pause: "統計暫停"
-    siteSearchFields:
-      searchKeys: "搜尋框名稱，以逗號分隔"
-      routes: "搜尋結果頁"
-      terms: "要統計的搜尋字詞（選填）"
-      termsHint: "搜尋字詞需要在程式碼中透過 keyword 回報。只有這裡列出的字詞會出現在報表中。"
+    pluginFields:
+      recordText: "記錄連結與按鈕文字"
+      excludePaths: "不統計的頁面，以逗號分隔（選填）"
+      excludePathsHint: "路徑以 / 結尾時，其下的所有頁面都不統計，例如 /admin/。"
+      hosts: "你的其他網域，以逗號分隔（選填）"
+      extensions: "檔案副檔名，以逗號分隔"
+      excludeFiles: "不統計的檔案，以逗號分隔（選填）"
+      contactChannels: "要統計的管道"
+      shareChannels: "要統計的管道"
+      clickSelectors: "另外要統計的元素，以逗號分隔（選填）"
+      impressionSelectors: "要統計的元素，以逗號分隔（選填）"
+      selectorsHint: "填寫簡單的 CSS 選擇器，例如 .card、#plans 或 [data-plan]。"
+      threshold: "需要露出的面積（%）"
+      minVisibleMs: "需要停留的時間（毫秒）"
+      idleTimeoutMs: "無操作多久算閒置（毫秒）"
+      minSegmentMs: "最短記錄時間（毫秒）"
+      notFoundPaths: "錯誤頁路徑，以逗號分隔（選填）"
+      notFoundPathsHint: "網站有專用的錯誤頁時填寫，例如 /404。"
+      searchParams: "帶有搜尋字詞的網址參數，以逗號分隔"
+      recordQuery: "記錄搜尋字詞"
+      instantSearch: "包括邊輸入邊顯示結果的搜尋框"
+      invalid: "請檢查標紅的欄位。各項不能重複；路徑以 / 開頭，不能包含空格、? 或 #。"
+      options:
+        email: "電子郵件"
+        phone: "電話"
+        sms: "簡訊"
+        whatsapp: "WhatsApp"
+        telegram: "Telegram"
+        native: "系統分享選單"
+        copy_link: "複製連結"
+        facebook: "Facebook"
+        x: "X"
+        linkedin: "LinkedIn"
+        other: "其他"
+        video: "影片"
+        audio: "音訊"
+      componentText: "記錄元件上的文字"
+      copiedText: "記錄複製的文字"
+      excludeFields: "不統計的欄位，以逗號分隔（選填）"
+      excludeFieldsHint: "填寫報表中顯示的欄位名稱，例如 comment。"
+      recordSize: "記錄檔案大小範圍"
+      minOfflineMs: "忽略短於此時間的斷線（毫秒）"
+      mediaTypes: "要統計的類型"
+      recordValue: "記錄金額與價格"
+      layerName: "資料層變數名稱"
     cmpFields:
       category: "同意類別"
       timeout: "等待同意的時間（毫秒）"
-    privacyObservationFields:
-      contentKeys: "內容名稱，以逗號分隔（選填）"
-      recordClose: "統計列印視窗關閉"
-      debounceMs: "忽略短於此時間的波動（毫秒）"
-      coarseHints: "記錄網路類型與省流量模式"
-    engagementFields:
-      idleTimeoutMs: "無操作多久算閒置（毫秒）"
-      minSegmentMs: "最短記錄時間（毫秒）"
-      maxSegmentsPerView: "每個頁面最多記錄次數"
-      grace: "頁面開啟後的前 5 秒也計入"
-      pointer: "點擊與觸控"
-      keyboard: "鍵盤操作"
     webMcpFields:
       toolKeys: "工具名稱"
       hint: "每行一個，最多 32 個，例如 search_docs。報表會顯示這些名稱。"
@@ -2286,125 +2335,32 @@ siteSettings:
       maxPerMinute: "每分鐘最多呼叫數（1–120）"
       recordErrors: "記錄失敗原因"
     ruleFields:
-      notCollecting: "新增至少一項後開始統計。"
-      invalidLower: "請檢查標紅的欄位。名稱以小寫字母開頭，只能包含小寫字母、數字、- 和 _，並且不能重複。"
-      invalidClassOrId: "請為每一項填寫不同的 .class 或 #id，例如 .signup-form 或 #signup。"
-      invalidSearch: "請檢查標紅的欄位。路徑以 / 開頭，不含查詢參數；搜尋字詞為 1 到 3 個小寫英文單字；名稱使用小寫字母，單字之間以 _ 連接。"
-      emptyTriggers: "請至少開啟一項。"
-      unspecified: "不指定"
-      itemType: "類型（選填）"
-      elementSelector: "CSS 選擇器（選填）"
-      addForm: "新增表單"
-      formName: "表單名稱"
-      formTypes:
-        login: "登入"
-        signup: "註冊"
-        contact: "聯絡"
-        checkout: "結帳"
-        search: "搜尋"
-        other: "其他"
-      addArea: "新增區域"
-      areaName: "區域名稱"
-      copyTypes:
-        code: "程式碼"
-        link: "連結"
-        text: "文字"
-        other: "其他"
-      addFormField: "新增欄位"
-      fieldName: "欄位名稱"
-      fieldType: "欄位類型"
-      fieldTypes:
-        text: "文字方塊"
-        select: "下拉選單"
-        checkbox: "核取方塊"
-        radio: "選項按鈕"
-        textarea: "多行文字"
-        other: "其他"
-      recordValid: "記錄是否通過驗證"
-      addUpload: "新增上傳控制項"
-      uploadName: "上傳控制項名稱"
-      linkedForm: "所屬表單（選填）"
-      drop: "統計拖放上傳"
-      sizeBucket: "記錄檔案大小區間"
-      addElement: "新增元素"
-      elementName: "元素名稱"
-      elementGroup: "群組（選填）"
-      addPage: "新增頁面"
-      pagePath: "頁面路徑"
-      searchMode: "統計方式"
-      searchModes:
-        url: "讀取頁面網址"
-        app: "在程式碼中回報"
-      searchBox: "搜尋框（選填）"
-      queryKeys: "查詢參數，以逗號分隔"
-      addTerm: "新增搜尋字詞"
-      searchTerm: "搜尋字詞"
       empty: "請至少新增一項，或關閉此外掛。"
-      emptyActions: "請至少開啟一種操作，或關閉此外掛。"
-      invalidSelector: "請為每個連結填寫不同的簡單選擇器，例如 .toc-link、#toc 或 [data-toc]。"
-      privateProperty: "name、email、address 等可能包含個人資訊的屬性無法使用，請換一個屬性。"
       remove: "移除"
-      addSection: "新增章節"
-      addComponent: "新增元件"
       addEvent: "新增事件"
       addProperty: "新增屬性"
-      sectionName: "章節名稱"
-      selector: "連結選擇器（選填）"
-      allowApp: "允許在程式碼中回報"
-      maxPerMinute: "每分鐘最多記錄數（1–{max}）"
-      componentName: "元件名稱"
-      componentType: "元件類型"
-      componentTypes:
-        tab: "分頁"
-        accordion: "摺疊面板"
-        dialog: "對話框"
-        dropdown: "下拉選單"
-        drawer: "抽屜"
-        other: "其他"
-      actions: "要統計的操作"
-      actionNames:
-        open: "開啟"
-        close: "關閉"
-        expand: "展開"
-        collapse: "收合"
-        select: "切換選項"
-      options: "選項名稱，以逗號分隔"
       domSource: 瀏覽器事件
       eventSource: "資料層中的事件"
       eventTarget: "報表中的名稱"
       properties: "要保留的屬性"
-      propertyFrom: "原屬性"
+      propertyFrom: "原屬性，下層以 . 連接"
       propertyTo: "新屬性"
       propertyKind: "值的類型"
-      propertyKinds:
-        enum: "固定選項"
-        boolean: "是或否"
-        count: "數量"
       propertyValues: "可用的值，以逗號分隔"
-      propertyMax: "最大值（1–10000）"
       fixed: "固定附帶的屬性（選填）"
-      commerceActions: "要統計的操作，以及報表中的名稱"
-      commerceActionNames:
-        view_item: "瀏覽商品"
-        add_to_cart: "加入購物車"
-        remove_from_cart: "移出購物車"
-        begin_checkout: "開始結帳"
-        purchase_intent: "準備購買"
-      itemKeys: "商品識別碼，以逗號分隔"
-      categories: "商品分類，以逗號分隔"
-      itemHint: "要統計瀏覽商品與購物車操作，請至少填寫一個商品或分類。"
-      currency: "幣別代碼（選填）"
-      invalid: "請檢查標紅的欄位。名稱以字母開頭，只能包含字母、數字、- 和 _，並且不能與此處或其他外掛中的名稱重複。"
-    bindingTriggers: "以下操作算作開始填寫"
-    bindingTriggerOptions:
-      input: "輸入內容"
-      change: "變更選項"
-      focus: "選取欄位"
-    notFoundPaths: "錯誤頁路徑（選填）"
-    elementThreshold: "需要露出的面積（%）"
-    elementVisibleMs: "需要停留的時間（毫秒）"
-    elementMaxObserved: "每頁最多觀察的元素數"
-    notFoundPathsHint: "每行一個路徑，例如 /404。網站有專用的錯誤頁時填寫。"
+      invalid: "請檢查標紅的欄位。名稱不能重複，事件名稱不能以 #、@ 或 gtm. 開頭。"
+      mode: "記錄方式"
+      modes:
+        auto: "自動記錄"
+        mapped: "只記錄列出的事件"
+      layerName: "資料層變數名稱"
+      excludeEvents: "不統計的事件，以逗號分隔（選填）"
+      autoHint: "自動記錄時，只保留數字、是或否，以及較短的代碼（例如 pro）。自由文字、巢狀資料，以及名稱像是個人資訊的屬性不會記錄。"
+      propertyKinds:
+        string: "文字"
+        number: "數字"
+        boolean: "是或否"
+        enum: "固定選項"
     sizeHint: "以 gzip 壓縮估算，包含 SDK 核心與此網站的設定，實際大小可能略有不同。多個外掛共用的程式碼只計算一次。"
     compressedSize: "約 {size}"
     uncompressedSize: "壓縮前 {size}"
@@ -2442,7 +2398,6 @@ siteSettings:
       invalid: "設定需要調整"
       unsupported: "需要更新 InsightFlare 才能使用"
       privacyBlocked: "隱私模式下不啟用"
-      rulesBlocked: 因封鎖規則暫停
     metadata:
       adds: "開啟後約增加"
       saves: "關閉後約減少"
@@ -2450,7 +2405,6 @@ siteSettings:
       runtime: "依頁面關閉"
       projectOnly: "僅限整站設定"
     usage:
-      configure: "填寫設定後生效"
       automatic: "開啟即用"
       declarative: "加入 HTML 屬性"
       onDemand: "在程式碼中呼叫"
@@ -2465,9 +2419,9 @@ siteSettings:
       example: "範例"
       runtimeHint: "如需在某些頁面關閉此外掛，請在統計指令碼載入前加入以下程式碼。"
     descriptions:
-      youtube: "了解訪客如何觀看網站上的 YouTube 影片。"
-      vimeo: "了解訪客如何觀看網站上的 Vimeo 影片。"
-      htmlMedia: "了解哪些音訊與影片被播放，以及訪客看到了哪裡。"
+      youtube: "了解網站上的 YouTube 影片被看了多少。"
+      vimeo: "了解網站上的 Vimeo 影片被看了多少。"
+      htmlMedia: "了解哪些音訊與影片被播放，以及訪客看了多少。"
       internalLinks: "了解訪客透過哪些連結在站內瀏覽。"
       contactLinks: "了解訪客透過電子郵件、電話、WhatsApp 等管道聯絡你的次數。"
       shareTracking: "了解訪客分享了什麼、分享到了哪裡。"
@@ -2475,21 +2429,21 @@ siteSettings:
       fileDownloads: "了解訪客點擊下載了哪些檔案。"
       siteSearch: "了解訪客如何使用站內搜尋，以及有多少搜尋沒有結果。"
       cmp: "訪客在同意橫幅中接受統計後，再開始收集。"
-      commerce: "了解訪客從瀏覽商品到開始結帳的過程。"
+      commerce: "了解訪客從瀏覽商品到購買的過程。"
       customDom: "將網站現有的瀏覽器事件變成統計事件。"
-      dataLayer: "在 InsightFlare 中重複使用你的資料層事件。"
+      dataLayer: "直接使用網站資料層中已有的事件。"
       pwa: "了解有多少訪客安裝了你的網頁應用程式，並從裝置上開啟它。"
       printTracking: "了解訪客想列印哪些內容。"
       networkConnectivity: "了解訪客斷線的頻率與時間。"
       engagement: "統計訪客真正在瀏覽頁面的時間，而不只是頁面開啟了多久。"
       webMcp: "了解網站的 WebMCP 工具被呼叫的次數、耗時與成功率。"
-      anchorNavigation: "了解訪客在長頁面中跳轉到了哪些章節。"
-      uiInteraction: "了解訪客如何使用分頁、摺疊面板、對話框等元件。"
-      elementClick: "統計關鍵按鈕與連結的點擊次數。"
+      anchorNavigation: "了解訪客在長頁面中前往了哪些章節。"
+      uiInteraction: "了解訪客如何使用分頁、摺疊面板、對話框與選單。"
+      elementClick: "了解訪客點擊了哪些按鈕。"
       elementImpression: "了解橫幅、價格卡片等重要內容出現在畫面上的次數。"
-      formInteraction: "了解有多少訪客開始填寫、送出並成功完成表單。"
+      formInteraction: "了解有多少訪客開始填寫、送出或放棄表單。"
       formField: "找出讓訪客花費較多時間的表單欄位。"
-      clipboard: "了解訪客複製了哪些程式碼片段、優惠碼等內容。"
+      clipboard: "了解訪客複製了哪些指令、優惠碼與段落。"
       notFound: "了解訪客開啟不存在頁面的次數。"
       visitor: "以匿名識別碼辨識回訪，並關聯同一訪客的多次造訪。"
       hints: "讓報表中的瀏覽器、系統與裝置資訊更準確。"
@@ -2505,109 +2459,109 @@ siteSettings:
       queue: "將多筆記錄合併傳送以減少請求，並在網路出錯時重試。"
     details:
       internalLinks:
-        behavior: "訪客點擊指向所列頁面的連結時，記錄一次點擊。"
-        impact: "路徑採完整比對，/docs 不包含 /docs/start。"
-        usage: "填寫要統計的頁面。如果網站使用多個網域，也一併填寫。想在報表中區分不同連結，可新增名稱，並在連結上設定同名的 data-insightflare-key。"
+        behavior: "訪客點擊指向本站其他頁面的連結時，記錄目標頁面、連結文字，以及是否在新分頁中開啟。"
+        impact: "頁內跳轉、檔案下載、聯絡方式與分享連結由各自的外掛統計，不會重複計入。"
+        usage: "無須額外設定。如果網站使用多個網域，請填寫其他網域，這樣它們之間的連結也算作站內連結。"
       contactLinks:
-        behavior: "自動識別電子郵件、電話、簡訊、WhatsApp（wa.me）與 Telegram（t.me）連結，並記錄訪客使用的管道。"
-        impact: "報表只顯示管道，不會收集電話號碼與電子郵件地址。"
+        behavior: "自動識別電子郵件、電話、簡訊、WhatsApp 與 Telegram 連結，並記錄訪客使用的管道。"
+        impact: "不會記錄電話號碼、電子郵件地址與連結文字。"
         usage: "連結無須額外設定。自訂按鈕可加上 data-insightflare-contact，值為管道名稱，例如 email。"
       shareTracking:
-        behavior: "記錄訪客點擊分享按鈕的操作。你的程式碼也可以回報分享是完成、取消還是失敗。"
-        impact: "點擊按鈕算作分享意向。要統計實際完成的分享，請在程式碼中回報結果。"
-        usage: "為分享按鈕加上 data-insightflare-share，值為管道名稱。如果要回報分享結果，該按鈕就不要加上此屬性，改為依範例呼叫 beginShare，結果可以是 completed、cancelled 或 failed。"
+        behavior: "自動識別分享到 X、Facebook、LinkedIn、WhatsApp 與 Telegram 的連結，記錄點擊以及分享的是本站哪個頁面。"
+        impact: "點擊算作分享意向。分享是否完成只能由你的程式碼回報。"
+        usage: "分享連結無須額外設定。自訂按鈕可加上 data-insightflare-share，值為管道名稱。如果還要回報分享結果，就不要加上此屬性，改為依範例呼叫 beginShare。"
       fileSelection:
-        behavior: "記錄選擇的檔案數量與類型，例如圖片、文件或壓縮檔。"
-        impact: "不會收集檔案名稱與檔案內容。選取檔案時即計入，與之後是否上傳無關。"
-        usage: "在上傳控制項加上 data-insightflare-file-input，值與此處填寫的名稱相同。支援拖放時，請在 drop 事件中呼叫 reportFileDrop(element, event)。"
+        behavior: "記錄訪客選擇的檔案數量、類型（例如圖片、文件）與大致大小。"
+        impact: "不會讀取檔案名稱與內容。選取檔案時即計入，與之後是否上傳無關。"
+        usage: "上傳控制項無需設定。支援拖放時，請在 drop 事件中呼叫 reportFileDrop(element, event)。"
       fileDownloads:
-        behavior: "根據檔案副檔名或 download 屬性識別下載連結，並記錄每次點擊。"
-        impact: "統計的是點擊次數，與下載是否完成無關。其他網站上的檔案只顯示網域與檔案類型。"
-        usage: "常見檔案類型開啟後即可統計。填寫檔案路徑後，本站只統計這些檔案與已命名的檔案，並在報表中顯示路徑；其他網站上的檔案不受影響。排除整個目錄時，路徑以 / 結尾。想為檔案命名，可在連結上設定 data-insightflare-file-key，或在程式碼中呼叫 reportFileDownload(key)。"
+        behavior: "根據檔案副檔名或 download 屬性識別下載連結，每次點擊時記錄檔案的路徑與類型。"
+        impact: "統計的是點擊次數，與下載是否完成無關。查詢參數不會記錄。"
+        usage: "無須額外設定。如果由程式碼觸發下載，請呼叫 reportFileDownload 並傳入檔案名稱。想讓報表中的名稱更清楚，可在連結上加上 data-insightflare-name。"
       youtube:
-        behavior: "根據播放器發出的事件，記錄播放、進度、播畢與錯誤。"
-        impact: "使用頁面上現有的播放器，不會額外載入 YouTube 程式碼。"
-        usage: "在此填寫影片名稱，然後依範例連接播放器。要統計播放進度，需要每秒回報一次目前位置。移除播放器時呼叫 destroy()。"
+        behavior: "記錄開始播放、實際播放時長、看過的比例與播放錯誤，包含影片標題。"
+        impact: "不會載入 YouTube 程式碼，也不會修改你的播放器。如果頁面使用 YouTube 的播放器程式碼但沒有連接某個影片，該影片不會統計。"
+        usage: "嵌入位址需要包含 enablejsapi=1，其他無須設定。加上 data-insightflare-name 可指定固定名稱。"
       vimeo:
-        behavior: "根據播放器發出的事件，記錄播放、進度、播畢與錯誤。"
-        impact: "使用頁面上現有的播放器，不會額外載入 Vimeo 程式碼。"
-        usage: "在此填寫影片名稱，然後依範例連接播放器。要統計播放進度，需要轉送 timeupdate 事件。移除播放器時呼叫 destroy()。"
+        behavior: "記錄開始播放、實際播放時長、看過的比例與播放錯誤，包含影片標題。"
+        impact: "不會載入 Vimeo 程式碼，也不會記錄私密影片的存取連結。"
+        usage: "無須額外設定，嵌入的 Vimeo 播放器會自動識別。加上 data-insightflare-name 可指定固定名稱。"
       htmlMedia:
-        behavior: "記錄開始播放、到達進度節點、播放結束與播放錯誤，也可以統計暫停。"
-        impact: "只有頁面可見時才計算進度，拖曳跳過的部分不算觀看。"
-        usage: "在音訊或影片元素加上 data-insightflare-media-key，值與此處填寫的名稱相同。"
+        behavior: "記錄開始播放、實際播放時長、看過的比例與播放錯誤，包含檔案位址與標題。"
+        impact: "拖曳跳過的部分不算觀看。靜音自動播放的背景影片不統計，直到訪客開啟聲音。時長與比例在播放結束或離開頁面時記錄。"
+        usage: "無須額外設定，頁面上的 video 與 audio 元素會自動識別。加上 data-insightflare-name 可指定固定名稱。"
       siteSearch:
-        behavior: "訪客開啟搜尋結果頁，或你的程式碼回報搜尋時，記錄一次搜尋。"
-        impact: "要統計無結果的搜尋，請在程式碼中回報結果數量。如果頁面網址中帶有搜尋字詞，它們也可能出現在頁面報表中；可在「頁面網址」中關閉查詢參數。"
-        usage: "一般結果頁只需填寫路徑與查詢參數。如果結果是動態載入的，請選擇「在程式碼中回報」，並在結果傳回後呼叫 reportSiteSearch，每次搜尋使用新的 executionKey。"
+        behavior: "訪客開啟搜尋結果頁、提交搜尋表單或使用搜尋框時，記錄一次搜尋。重新整理頁面、換頁和變更篩選條件不會重複記錄。"
+        impact: "搜尋字詞會出現在報表中。看起來像電子郵件、電話或其他長號碼的搜尋字詞不會記錄，但姓名等內容無法識別。如果訪客可能輸入敏感資訊，請關閉「記錄搜尋字詞」。頁面網址中的搜尋字詞仍可能出現在頁面報表中，可在「頁面網址」中關閉查詢參數。"
+        usage: "大多數網站無需設定。如果結果頁使用其他網址參數，請將它加入清單。要統計無結果的搜尋，請在結果傳回後立即呼叫 reportSiteSearch。為搜尋框加上 data-insightflare-ignore 可以不統計它。"
       cmp:
         behavior: "網站確認訪客同意之前，統計保持關閉。訪客撤回同意後，統計會停止，未傳送的記錄也會清除。"
-        impact: "訪客沒有選擇時，統計保持關閉。超過等待時間後，getAnalyticsConsent() 會傳回逾時狀態，方便排查橫幅問題。"
+        impact: "訪客沒有選擇時，統計保持關閉。超過等待時間後，getAnalyticsConsent() 會傳回逾時狀態，方便除錯橫幅問題。"
         usage: "可搭配任何同意橫幅使用。訪客做出選擇後，以同意類別和 granted 或 denied 呼叫 setAnalyticsConsent。SDK 不會儲存訪客的選擇，因此每次載入頁面都要呼叫一次。"
       commerce:
-        behavior: "以你指定的事件名稱，記錄瀏覽商品、增減購物車、開始結帳與購買意向。"
-        impact: "這些事件反映購物行為，不計入營收，已完成的訂單請從伺服器端回報。瀏覽商品與購物車操作中，商品與分類都不在清單裡的不會記錄。"
-        usage: "開啟要統計的操作，填寫商品識別碼或分類，然後在操作發生時呼叫 reportCommerce。要附帶金額，請填寫幣別，並以最小貨幣單位（如「分」）回報。"
+        behavior: "從資料層讀取 GA4 標準電商事件，例如瀏覽商品、加入購物車與購買，包含商品、數量與金額。"
+        impact: "這些事件反映購物行為，不計入收入，已完成的訂單請從伺服器端回報。訂單編號、優惠碼與客戶資訊不會記錄。"
+        usage: "網站已有 GA4 電商事件時無須額外設定。沒有資料層時，可在操作發生時呼叫 reportCommerce。"
       customDom:
         behavior: "監聽你列出的瀏覽器事件，並以你指定的名稱記錄。"
-        impact: "只記錄你列出的屬性。"
+        impact: "只記錄你列出的屬性。像電子郵件、電話或權杖的值會去掉。"
         usage: "在此新增事件，然後在 window 上派發 CustomEvent，名稱為 if:analytics: 加上你填寫的事件名稱，資料放在 detail 中。"
       dataLayer:
-        behavior: "以你指定的名稱與屬性記錄資料層事件。"
-        impact: "不會自動讀取資料層，每個事件都需要透過 reportDataLayer 傳送。"
-        usage: "逐一新增事件，指定報表中的名稱與要保留的屬性，然後在原有的 dataLayer.push 旁呼叫 reportDataLayer。"
+        behavior: "讀取網站已有的資料層，把 dataLayer.push 與 gtag 事件記錄為自訂事件。"
+        impact: "不會改變資料層本身，也不影響其他工具。訪客同意統計之前的事件不會補記。每次頁面造訪最多記錄 20 種、共 100 個事件。"
+        usage: "預設自動記錄。需要更多屬性時，改為只記錄列出的事件，並逐一選擇屬性。開啟偵錯記錄後，可在主控台看到哪些屬性沒有記錄。"
       pwa:
         behavior: "記錄瀏覽器確認的安裝，以及從主畫面或桌面啟動的次數。"
         impact: "部分瀏覽器不會通知安裝結果。如果應用程式能透過其他方式確認，可呼叫 reportPwaInstalled。"
         usage: "安裝與啟動無須額外設定。要統計自訂安裝提示，請在顯示時呼叫 reportPwaPrompt，訪客做出選擇後再呼叫一次。"
       printTracking:
-        behavior: "記錄瀏覽器列印視窗開啟的次數，也可以記錄關閉。"
-        impact: "瀏覽器不會告知是否真的列印，因此資料反映的是列印意向。"
-        usage: "開啟即可統計。如果有自己的列印按鈕，可在此填寫內容名稱，並呼叫 reportPrintDialog 區分列印的內容。"
+        behavior: "記錄瀏覽器列印視窗開啟的次數。"
+        impact: "瀏覽器不會告知是否真的列印，因此資料反映的是列印意願。"
+        usage: "開啟即可統計。如果有自己的列印按鈕，可在列印前呼叫 reportPrintDialog 並傳入名稱，以區分列印的內容。"
       networkConnectivity:
-        behavior: "記錄訪客瀏覽器斷線與恢復的時間點，以及斷線時間。"
-        impact: "要記錄斷線的時刻，請同時開啟「批次傳送」，否則只記錄恢復連線。"
-        usage: "無須額外設定。也可以記錄網路類型（如 4G）與省流量模式是否開啟。"
+        behavior: "訪客恢復連線後，記錄斷線時間；瀏覽器提供網路類型時也一併記錄。"
+        impact: "如果訪客在斷線期間關閉頁面，則不會有記錄。"
+        usage: "無需額外設定。"
       engagement:
-        behavior: "頁面可見且訪客持續點擊、觸控或按鍵時計入時間，閒置後停止計時。"
-        impact: "有效時間是估算值。以滾輪捲動、在輸入框中打字都不算操作，因此只閱讀的訪客可能被算作閒置，長文網站可適當調高閒置時間。"
-        usage: "無須額外設定，可依訪客的使用習慣調整閒置時間。"
+        behavior: "統計頁面處於可見狀態的時間，以及其中訪客在捲動、點擊、觸控或按鍵的時間。閒置後停止計入。"
+        impact: "只判斷是否有操作，不會記錄按鍵、位置或內容。"
+        usage: "無須額外設定。長文較多的網站可以適當調高閒置時間。"
       webMcp:
         behavior: "記錄每次工具呼叫從開始到結束的耗時，以及成功、失敗或取消。"
         impact: "不會收集工具的輸入與輸出。超過 5 分鐘未結束的呼叫不計入。"
         usage: "在此填寫工具名稱，然後在工具的處理函式中以工具名稱呼叫 beginWebMcpCall，結束時以結果呼叫它傳回的函式。"
       anchorNavigation:
-        behavior: "記錄訪客透過連結跳轉到同一頁面某個章節的操作。"
-        impact: "適合帶目錄的長文與文件頁，捲動到某個章節不計入。只能自動識別以英文字母開頭、由字母、數字、- 與 _ 組成的錨點，例如 #install；中文等其他錨點請在程式碼中回報。"
-        usage: "在此填寫章節名稱，並在對應連結上設定同名的 data-insightflare-anchor。如果由應用程式處理跳轉，請開啟「允許在程式碼中回報」，並呼叫 reportAnchorNavigation。"
+        behavior: "訪客透過連結前往同一頁面的某個章節時，記錄章節的錨點與連結文字。"
+        impact: "適合帶目錄的長文與文件頁，捲動到某個章節不計入。"
+        usage: "無須額外設定。"
       uiInteraction:
-        behavior: "記錄元件的開啟、關閉、展開、收合與選項切換。"
-        impact: "只統計訪客操作帶來的變化，預設展開的面板不會計入。"
-        usage: "在此列出元件與對應操作。訪客操作時，以目前狀態呼叫 beginUiInteraction，狀態變化後再以操作與新狀態呼叫它傳回的函式。"
+        behavior: "記錄訪客開啟或關閉摺疊面板、對話框與選單，以及切換分頁的操作，包含元件上的文字。"
+        impact: "只統計訪客操作後發生的變化。一次操作引起多處變化時，只記錄其中一處。每次頁面瀏覽最多記錄 50 次。"
+        usage: '支援 details 與 dialog 元素，以及使用 aria-expanded 或 role="tab" 的元件。加上 data-insightflare-name 可指定固定名稱。其他元件請呼叫 beginUiInteraction。'
       elementClick:
-        behavior: "記錄訪客以滑鼠、觸控或鍵盤點擊所選元素的次數。"
-        impact: "適合用同一個事件比較多個按鈕，每次頁面造訪最多記錄 20 次點擊。如果想讓每個按鈕回報不同的事件，請使用「點擊事件」。"
-        usage: "在此新增元素，並在元素上設定同名的 data-insightflare-click。不方便修改 HTML 時，也可以改用選擇器。"
+        behavior: "記錄所有按鈕的點擊，包含按鈕文字；按鈕有名稱時也一併記錄。"
+        impact: "連結與表單送出由各自的外掛統計；帶有 data-insightflare-event 的元素仍回報自己的事件。每次頁面造訪最多記錄 50 次點擊。"
+        usage: "按鈕無須額外設定。要統計其他元素，可為它加上 data-insightflare-click，或在此填寫選擇器。沒有填寫名稱時，會使用元素的 id 或 name 屬性。"
       elementImpression:
-        behavior: "元素露出足夠面積並停留到設定時間後，記錄一次曝光。每次頁面造訪中，同一元素只計一次。"
-        impact: "每次頁面造訪最多記錄 20 個元素，頁面在背景時不計時。"
-        usage: "在此新增元素，並在元素上設定同名的 data-insightflare-impression。對於後續載入的元素，請在外層容器加上 data-insightflare-impression-root。"
+        behavior: "元素露出足夠面積並停留到設定時間後，記錄一次曝光。每次頁面造訪中，同一名稱只計一次。"
+        impact: "頁面在背景時不計時，後續載入的元素也會統計。每次頁面造訪最多記錄 50 次。"
+        usage: "為元素加上 data-insightflare-impression 並填寫名稱。如果元素已有 id 或 name 屬性，也可以直接在此填寫選擇器。"
       formInteraction:
-        behavior: "記錄訪客何時開始填寫、每次送出以及所用時間。"
-        impact: "瀏覽器無法判斷送出是否被接受，成功結果需要在程式碼中回報。如果同時使用「表單事件」，同一次送出會在兩處各計一次。"
-        usage: "在表單加上 data-insightflare-form，值與此處填寫的名稱相同。要記錄結果，請在送出處理函式中呼叫 beginFormAttempt(form, event)，再以 success 或 failure 呼叫它傳回的函式。"
+        behavior: "記錄訪客何時開始填寫與送出表單、所用時間，以及在哪個欄位放棄。因漏填或填錯而被瀏覽器擋下的送出會另外計入。"
+        impact: "不會收集訪客填寫的內容。搜尋表單由「站內搜尋」外掛統計。如果程式碼送出表單時沒有觸發 submit 事件，需要主動回報，否則會被視為放棄填寫。如果同時使用「表單事件」，同一次送出會在兩處各計一次。"
+        usage: "表單無需設定，名稱取自 data-insightflare-name、id 或 name 屬性，都沒有時使用送出網址。要記錄送出是否成功，請在送出處理函式中呼叫 beginFormAttempt(form)，再以 success 或 failure 呼叫它傳回的函式。"
       formField:
-        behavior: "記錄欄位的操作次數、是否修改以及停留時間，在送出表單或離開頁面時彙整傳送。"
-        impact: "不會收集訪客填寫的內容。密碼、付款資訊、電子郵件等個人資訊欄位會自動略過。"
-        usage: "在表單加上 data-insightflare-form，在欄位加上 data-insightflare-field，值與此處填寫的名稱相同。欄位類型必須與頁面上的一致，否則不會記錄。要記錄驗證結果，請將 data-insightflare-valid 設為 true 或 false。"
+        behavior: "記錄訪客在每個欄位停留的時間、是否修改，以及返回修改的次數，在送出表單或離開頁面時彙總傳送。"
+        impact: "不會收集訪客填寫的內容。密碼、付款資訊、電子郵件、電話等個人資訊欄位會自動略過。"
+        usage: "具有 id 或 name 屬性的欄位無需設定。加上 data-insightflare-name 可使用更清楚的名稱，加上 data-insightflare-ignore 可以不統計該欄位。"
       clipboard:
-        behavior: "記錄訪客在所標記區域內複製，或使用複製按鈕的操作。"
-        impact: "報表顯示訪客從哪個區域複製，不會收集複製的文字。"
-        usage: "在區域加上 data-insightflare-copy，值與此處填寫的名稱相同。複製按鈕還需加上 data-insightflare-copy-app，在複製前呼叫 beginCopy(button)，成功後以 confirmed 呼叫它傳回的函式。"
+        behavior: "記錄訪客從頁面上複製的文字（最多 200 字）及其長度。"
+        impact: "看起來像電子郵件、電話或金鑰的文字不會記錄，但姓名等內容無法辨識。從輸入欄位，以及帶有 data-insightflare-ignore 或 data-insightflare-private 的區域複製時不會記錄。如果頁面上會顯示個人資訊，請關閉「記錄複製的文字」。"
+        usage: "訪客選取文字複製時無需設定。使用複製按鈕時，請呼叫 reportCopy 並傳入文字所在的元素。為區域加上 data-insightflare-name 可以指定名稱。"
       notFound:
-        behavior: "透過伺服器的 404 回應、HTML 中的標記或路由回報來識別錯誤頁。"
-        impact: "只有所列錯誤頁會記錄網址，其他 404 只計次數。"
-        usage: "伺服器傳回 404 狀態碼時通常無須設定。如果沒有傳回，或需要相容舊版瀏覽器，請在此填寫錯誤頁路徑、在錯誤頁加上 data-insightflare-not-found，或在路由中呼叫 reportNotFound。"
+        behavior: "透過伺服器的 404 回應、頁面中的標記、你填寫的路徑或程式碼回報來識別錯誤頁。"
+        impact: "每次頁面造訪只計一次。頁面網址會照常出現在頁面報表中。"
+        usage: "伺服器傳回 404 狀態碼時通常無須設定。單頁應用程式請在錯誤提示上加上 data-insightflare-not-found，或呼叫 reportNotFound。"
       visitor:
         behavior: "在瀏覽器中儲存一個隨機識別碼，僅用於目前網站。"
         impact: "關閉後無法識別回訪訪客。追蹤強度為「弱」或處於隱私模式時，不會使用此識別碼。"
@@ -2637,8 +2591,8 @@ siteSettings:
         impact: "每次送出都會計入，包括被伺服器拒絕的送出。要了解開始填寫與成功送出的情況，請使用「表單完成情況」。"
         usage: "在表單上將 data-insightflare-event 設為事件名稱，並將 data-insightflare-event-trigger 設為 submit。請勿在事件屬性中放入個人資訊。"
       outbound:
-        behavior: "訪客點擊指向其他網站的連結時，記錄一個 #outbound_click 事件，包含連結網址與網域。"
-        impact: "子網域也算作其他網站，例如從 example.com 到 shop.example.com 的連結會被記錄。"
+        behavior: "訪客點擊指向其他網站的連結時，記錄一個 #outbound_click 事件，包含連結的網址、網域與文字。"
+        impact: "網址中的查詢參數與疑似個人資訊會被移除。子網域也算作其他網站，除非你在「站內連結」中填寫了它們。"
         usage: "無須額外設定。"
       vitals:
         behavior: "按比例抽取造訪，量測載入速度、回應速度與版面穩定性。"
@@ -2675,7 +2629,7 @@ siteSettings:
       networkConnectivity: "網路連線"
       engagement: "有效瀏覽時間"
       webMcp: "WebMCP 工具呼叫（實驗性）"
-      anchorNavigation: "頁內跳轉"
+      anchorNavigation: "頁內導覽"
       uiInteraction: "元件互動"
       elementClick: "元素點擊"
       elementImpression: "元素曝光"
@@ -2702,7 +2656,7 @@ siteSettings:
       title: "基本資訊"
       description: "名稱、公開分享和安裝指令碼。"
     collection:
-      title: "採集與隱私"
+      title: "收集與隱私"
       description: "決定記錄哪些造訪，以及記錄多少資訊。"
     rules:
       title: "資料規則"
@@ -2836,7 +2790,7 @@ siteSettings:
       exampleDescription: 這段設定先遮蔽所有網域，再允許 example.com 及其子網域，最後再遮蔽與 admin.example.com 完全相符的網域。
       testLabel: 主機名稱
       testPlaceholder: www.example.com
-      testHint: 輸入頁面 hostname，不要包含協議或路徑。
+      testHint: 輸入頁面 hostname，不要包含通訊協定或路徑。
     paths:
       title: 路徑
       label: 路徑規則（每行一條）
@@ -3016,9 +2970,9 @@ siteSettings:
   autoTrackOutboundLinksLabel: 自動追蹤外鏈點選
   autoTrackOutboundLinksHint: 開啟後，點選指向外部網域的連結將自動回報 #outbound_click 事件。
   performanceGroupTitle: 效能追蹤
-  performanceGroupDescription: 透過取樣率控制 Web 效能指標採集。
+  performanceGroupDescription: 透過取樣率控制 Web 效能指標收集。
   performanceSampleRateLabel: 效能取樣率（%）
-  performanceSampleRateHint: 被取樣的造訪會在離開頁面時記錄 TTFB、FCP、LCP、CLS 和 INP。填 0 表示不採樣，100 表示全量採集。
+  performanceSampleRateHint: 被取樣的造訪會在離開頁面時記錄 TTFB、FCP、LCP、CLS 和 INP。填 0 表示不採樣，100 表示全量收集。
   loadingSettings: 正在載入指令碼設定...
   save: 儲存修改
   saving: 儲存中...
@@ -3028,8 +2982,8 @@ siteSettings:
   transfer: "轉移專案"
   transferring: 轉移中...
   scriptTitle: 安裝統計指令碼
-  scriptSubtitle: 將此指令碼新增到你的網站後即可開始採集分析資料。
-  scriptHint: 推薦放在 </head> 結束標籤前；若不方便，也可放在 </body> 前，但請確保每頁只加載一次。
+  scriptSubtitle: 將此指令碼新增到你的網站後即可開始收集分析資料。
+  scriptHint: 推薦放在 </head> 結束標籤前；若不方便，也可放在 </body> 前，但請確保每頁只載入一次。
   copyScript: 複製指令碼
   copiedScript: 指令碼已複製。
   loadingScript: 正在載入指令碼...
@@ -3068,7 +3022,7 @@ accountSettings:
   displayPreferencesSaved: "輔助顯示設定已儲存。"
   displayPreferencesSaveFailed: "儲存輔助顯示設定失敗。"
   title: 帳戶設定
-  subtitle: 管理你的個人資訊、登入密碼和儀表盤時區。
+  subtitle: 管理你的個人資訊、登入密碼和儀表板時區。
   profileTitle: 個人資訊
   profileDescription: 更新暱稱、使用者名稱和電子郵件。
   nicknameLabel: 暱稱
@@ -3096,7 +3050,7 @@ accountSettings:
   passwordSaved: 密碼已修改。
   passwordSaveFailed: 修改密碼失敗。
   preferredLanguageTitle: 通知語言
-  preferredLanguageDescription: 選擇定時通知郵件使用的語言。
+  preferredLanguageDescription: 選擇排程通知郵件使用的語言。
   preferredLanguageLabel: 郵件語言
   preferredLanguageDefault: 預設
   preferredLanguageEnglish: 英語
@@ -3106,7 +3060,7 @@ accountSettings:
   preferredLanguageSaved: 通知語言已儲存。
   preferredLanguageSaveFailed: 儲存通知語言失敗。
   timeZoneTitle: 報表時區
-  timeZoneDescription: 儀表盤裡的自然日期範圍和聚合分桶都會使用這個時區。
+  timeZoneDescription: 儀表板裡的自然日期範圍和彙總分桶都會使用這個時區。
   activeTimeZone: 目前生效時區
   browserTimeZone: 瀏覽器時區
   browserUnavailable: 未檢測到
@@ -3206,8 +3160,8 @@ notificationCenter:
   reportsUnreadDescription: 報告建立後保持未讀狀態。
   milestonesUnreadLabel: 里程碑保持未讀
   milestonesUnreadDescription: 將未讀狀態保留給里程碑訊息。
-  alertsUnreadLabel: 告警保持未讀
-  alertsUnreadDescription: 閾值和健康告警保持未讀。
+  alertsUnreadLabel: 警示保持未讀
+  alertsUnreadDescription: 閾值和健康警示保持未讀。
   preferencesSaved: 通知偏好已儲存。
   preferencesSaveFailed: 儲存通知偏好失敗。
   detailFields: {}
@@ -3238,7 +3192,7 @@ notificationEmail:
     noReferrerData: 暫無來源資料。
     footer: 這封郵件由 InsightFlare 通知系統傳送。
     fallbackSubject: InsightFlare 通知
-    trackingHint: 請檢查統計指令碼是否正常安裝，或確認站點是否仍有流量。
+    trackingHint: 請檢查統計指令碼是否正常安裝，或確認網站是否仍有流量。
     severity:
       info: 資訊
       success: 成功
@@ -3271,10 +3225,20 @@ notificationEmail:
       views: 瀏覽量
       visitors: 訪客數
       sessions: 工作階段數
+      bounceRate: 跳出率
+      avgDuration: 平均造訪時長
+      events: 事件數
     windows:
       last_1h: 過去 1 小時
       last_24h: 過去 24 小時
       yesterday: 昨天
+      last_hours: "過去 {hours} 小時"
+      last_days: "過去 {days} 天"
+      previous_week: 上週
+      previous_month: 上個月
+    namedEvent: "「{event}」事件數"
+    filtered: "{metric}（已篩選）"
+    percentagePoints: "{value} 個百分點"
   health:
     subject: "{site} 已超過 {hours} 小時沒有收到造訪資料"
     title: "{site} 已超過 {hours} 小時沒有收到造訪資料"
@@ -3283,6 +3247,7 @@ notificationEmail:
     subject: "{site} 流量變化提醒"
     title: "{site} 流量變化提醒"
     summary: "{window}的{metric}變化了 {change}。"
+    summaryLastWeek: "{window}的{metric}與上週同一時段相比變化了 {change}。"
 runtimeConfigError:
   title: 需要執行時設定
   eyebrow: 部署已暫停
@@ -3365,8 +3330,10 @@ errorPage:
   notFoundReason: route_not_found
   unexpectedReason: unexpected_application_error
   homeAction: 返回首頁
-  reportAction: 在 GitHub 反饋
+  reportAction: 在 GitHub 回饋
   reportHint: 將開啟一個已預填內容的 GitHub Issue，提交前請先檢查資訊。
+  defaultErrorName: 錯誤
+  defaultErrorMessage: 發生未預期的應用程式錯誤
 actions:
   logout: 登出
   switchToEnglish: English
@@ -3382,8 +3349,8 @@ teamSelect:
     managed: 管理的團隊
     member: 所屬的團隊
     system: 系統中的全部團隊
-  createHint: 新建團隊
-  createTitle: 新建團隊
+  createHint: 建立團隊
+  createTitle: 建立團隊
   createDescription: 建立後會自動切換到新團隊。
   nameLabel: 團隊名稱
   namePlaceholder: 例如：增長團隊
@@ -3424,7 +3391,7 @@ teamManagement:
     invalidTransferTarget: 請選擇新的所有者。
   sites:
     title: "專案總覽"
-    subtitle: "聚合檢視該團隊下所有專案的造訪表現。"
+    subtitle: "彙總檢視該團隊下所有專案的造訪表現。"
     aggregateTitle: 總造訪量
     pagesPerSession: 每工作階段頁面數
     noSites: "此團隊還沒有專案。"
@@ -3530,6 +3497,45 @@ teamManagement:
     summaryWhenSingleCondition: "當滿足此條件時，傳送{type}通知："
     summaryConditionThreshold: "{window}{metric}{operator}{value}"
     summaryConditionChange: "{window}{metric}{mode}變化{operator}{value}"
+    conditionNamedEvent: "「{event}」事件數"
+    conditionFiltered: "{metric}（已篩選）"
+    conditionLastWeek: "{condition}（與上週同一時段相比）"
+    conditionSeconds: "{value} 秒"
+    conditionPercentagePoints: "{value} 個百分點"
+    conditionInvalid: 無法執行
+    conditionInvalidHint: 儲存的條件已失效，請編輯規則進行修正。
+    valueWithUnit: "{label}（{unit}）"
+    eventLabel: "事件"
+    allEvents: "全部事件"
+    customWindow: "自訂"
+    windowHoursLabel: "小時數"
+    compareLabel: "對比"
+    comparePrevious: "上一週期"
+    compareLastWeek: "上週同一時段"
+    minSampleLabel: "最小資料量"
+    minSampleCountHint: "兩個時段都低於此數值時不提醒。"
+    minSampleVisitsHint: "造訪次數低於此數值時不提醒。"
+    filterLabel: "篩選"
+    filterCount: "{count} 個條件"
+    filterNone: "未篩選"
+    repeatLabel: "重複提醒"
+    cooldownAfterRecovery: "恢復後，距離上次提醒滿這段時間才會再次提醒。"
+    valueUnits:
+      percent: "%"
+      percentagePoints: "百分點"
+      seconds: "秒"
+    repeatModes:
+      after_recovery: "提醒一次，恢復後再提醒"
+      cooldown: "冷卻時間過後再次提醒"
+    conditionErrors:
+      invalid_event: "請重新選擇事件。"
+      invalid_filter: "有篩選條件無效，請開啟篩選檢查。"
+      filter_full_history: "有篩選需要讀取訪客的全部歷史。規則只能按時間視窗內發生的內容篩選。"
+      invalid_window: "時間視窗須為 1 到 744 之間的整數小時。"
+      invalid_value: "請為每個條件填寫數值。"
+      invalid_min_sample: "最小資料量須為不小於 0 的整數。"
+      invalid_repeat: "冷卻時間最長為 366 天。"
+      filter_interval_too_short: "帶篩選的規則最多每小時檢查一次，請選擇更長的間隔。"
     summaryReportSchedule: "{period}：{schedule}"
     summaryMilestoneCondition: "{metric} 每達到 {step} 觸發"
     summaryHealthCondition: "{hours} 小時無資料"
@@ -3628,10 +3634,17 @@ teamManagement:
       views: 瀏覽量
       visitors: 訪客
       sessions: 工作階段
+      bounceRate: 跳出率
+      avgDuration: 平均造訪時長
+      events: 事件數
     windows:
       last_1h: 最近 1 小時
       last_24h: 最近 24 小時
       yesterday: 昨天
+      last_hours: "最近 {hours} 小時"
+      last_days: "最近 {days} 天"
+      previous_week: 上週
+      previous_month: 上個月
     emailPreviewPage:
       title: 通知郵件預覽
       subtitle: 不建立訊息、不呼叫 Resend，直接渲染通知郵件。
@@ -3685,7 +3698,7 @@ teamManagement:
     expiration365: 365 天
     expirationNever: 永不過期
     oneTimeSecretTitle: 立即複製這個金鑰
-    oneTimeSecretDescription: 完整金鑰只顯示一次，關閉彈窗後無法再次檢視。
+    oneTimeSecretDescription: 完整金鑰只顯示一次，關閉對話框後無法再次檢視。
     copySecret: 複製金鑰
     revoke: 撤銷
     rotate: 輪換
@@ -3718,7 +3731,7 @@ teamManagement:
       analyticsRead: 檢視造訪量、訪客、頁面瀏覽等分析資料
       analysisRead: 檢視團隊共享的已儲存篩選器和漏斗定義
       analysisWrite: 建立、更新或刪除漏斗定義
-      siteRead: "檢視專案列表和專案詳情"
+      siteRead: "檢視專案清單和專案詳情"
       siteWrite: "建立、更新或刪除專案"
       siteConfigRead: "檢視專案設定，如追蹤程式碼、網域允許清單等"
       siteConfigWrite: "修改專案設定，如追蹤強度、路徑黑名單等"
@@ -3781,7 +3794,7 @@ teamManagement:
     revokeInviteConfirm: 確認撤銷「{target}」的邀請嗎？該邀請連結將立即失效。
     siteAccessLabel: "專案權限"
     siteAccessAll: "全部專案"
-    siteAccessRestricted: 限定站點
+    siteAccessRestricted: 限定網站
     siteAccessSelected: "已選擇 {count} 個專案"
     siteAccessDescription: "保持為全部專案，或選擇此成員可以存取的具體專案。"
     siteAccessAdmins: "管理員可以存取此團隊內的全部專案。"
@@ -3852,6 +3865,7 @@ managementPages:
     unknown: 未知
     oneClickUpdate: 一鍵更新
     oneClickUpdateHint: 透過 InsightFlare Deploy 更新至最新官方建置
+    unknownError: 未知錯誤
   scheduledTasks:
     subtitle: 檢視和管理系統排程任務。
     empty: 暫無排程任務。
@@ -3881,6 +3895,23 @@ managementPages:
     defaultExecutionTime: 預設
     taskStateSaved: 任務狀態已更新。
     taskStateSaveFailed: 更新任務狀態失敗。
+    actions: "操作"
+    runNow: "立即執行"
+    stopRun: "停止本次執行"
+    runStarted: "任務已開始執行。"
+    stopRequested: "任務會在處理完目前批次後停止。"
+    actionFailed: "操作失敗。"
+    disable: "停用"
+    disableTitle: "停用此任務？"
+    disableWarnings:
+      visit_hourly_rollup: "新的小時資料將不再彙總，儀表板需要讀取更多原始資料，造訪量增長後會變慢。"
+      event_hourly_rollup: "新的小時資料將不再彙總，事件報告需要讀取更多原始資料，新的事件欄位也不會收錄。"
+      database_maintenance: "過期的記錄、通知和 AI 用量將不再刪除，資料庫會持續增大。"
+      notification_tick: "通知規則將不再檢查，也不會傳送報告或提醒。"
+    triggers:
+      cron: "排程"
+      manual: "手動"
+      retry: "重試"
     lastStatus: 最近狀態
     runs30d: 30 天執行
     successRate30d: 30 天成功率
@@ -3899,17 +3930,17 @@ managementPages:
     taskResult: 任務結果
     statusLabel: 狀態
     duration: 耗時
-    sites: 站點
+    sites: 網站
     hours: 小時
     rows: 行數
     rulesScanned: 規則
     messagesCreated: 訊息
     emailFailed: 郵件失敗
-    logs: 日誌
-    viewLogs: 檢視日誌
-    logTitle: 執行日誌
-    noRunSelected: 選擇一條執行記錄以檢視日誌。
-    noLogs: 暫無日誌。
+    logs: 記錄
+    viewLogs: 檢視記錄
+    logTitle: 執行記錄
+    noRunSelected: 選擇一條執行記錄以檢視詳細記錄。
+    noLogs: 暫無記錄。
     error: 錯誤
     status:
       running: 執行中
@@ -3927,8 +3958,8 @@ managementPages:
         description: "將已結束小時的事件彙總為小時統計與欄位目錄。"
         schedule: "每 30 分鐘"
       visit_hourly_rollup:
-        name: 小時造訪聚合
-        description: 將已關閉的造訪記錄聚合為小時彙總，用於儀表盤計數器和趨勢。
+        name: 小時造訪彙總
+        description: 將已關閉的造訪記錄彙總為每小時統計，用於儀表板計數器和趨勢。
         schedule: 每小時
       notification_tick:
         name: 通知分發
@@ -3936,7 +3967,7 @@ managementPages:
         schedule: 每 30 分鐘
       automatic_issue_feedback:
         name: "自動問題回饋"
-        description: "自動回饋匿名化的實例效能與錯誤診斷資訊。"
+        description: "自動回饋匿名化的執行個體效能與錯誤診斷資訊。"
         schedule: "每天"
       database_maintenance:
         name: 資料庫最佳化
@@ -3944,8 +3975,8 @@ managementPages:
         schedule: 每天
 adminUsers:
   title: 使用者管理
-  subtitle: 僅系統管理員可建立和管理後臺使用者。
-  createTitle: 新建使用者
+  subtitle: 僅系統管理員可建立和管理後台使用者。
+  createTitle: 建立使用者
   createTeamNotice: 在這裡建立使用者會同時建立一個由該使用者擁有的新團隊。如果只是想把使用者加入現有團隊，請前往對應團隊設定中建立邀請連結。
   username: 使用者名稱
   email: 電子郵件
@@ -3969,10 +4000,10 @@ adminUsers:
   resetLinkCopyFailed: 複製重設密碼連結失敗。
   copyResetLink: 複製連結
   resetLinkExpiresAt: 過期時間
-  listTitle: 使用者列表
+  listTitle: 使用者清單
   listSubtitle: 目前系統內所有使用者。
   noData: 暫無使用者資料。
-  loadFailed: 載入使用者列表失敗。
+  loadFailed: 載入使用者清單失敗。
   createSuccess: 使用者建立成功。
   createFailed: 使用者建立失敗。
   invalidInput: 請填寫有效的使用者名稱、電子郵件和密碼。
@@ -4013,13 +4044,13 @@ adminSites:
 adminTeams:
   title: 團隊管理
   subtitle: 僅系統管理員可建立與檢視所有團隊。
-  createTitle: 新建團隊
+  createTitle: 建立團隊
   createSubtitle: 建立後可進入團隊設定與成員管理。
   name: 團隊名稱
   slug: 團隊 Slug（可選）
   create: 建立團隊
   creating: 建立中...
-  listTitle: 團隊列表
+  listTitle: 團隊清單
   listSubtitle: 系統中所有團隊。
   noData: 暫無團隊資料。
   loadFailed: 載入團隊失敗。
@@ -4031,7 +4062,7 @@ adminTeams:
   columns:
     name: 名稱
     slug: Slug
-    sites: 站點數
+    sites: 網站數
     members: 成員數
     created: 建立時間
     action: 操作
@@ -4044,7 +4075,7 @@ requestObservation:
     normalRequests: "正常請求"
     suspectedBotRequests: "疑似機器人"
     botRequests: "機器人請求"
-    customBlockedRequests: "自定義攔截"
+    customBlockedRequests: "自訂攔截"
     includedRequests: "統計請求數"
     blockedRequests: "攔截請求數"
     totalRequests: "總請求數"
@@ -4054,18 +4085,18 @@ requestObservation:
     normalTrafficShare: "正常請求"
     suspectedBotTraffic: "疑似機器人"
     botTraffic: "機器人請求"
-    customBlockedTraffic: "自定義攔截"
+    customBlockedTraffic: "自訂攔截"
     requests: "請求數"
     blockedSubtitle: "聚焦實際被攔截的請求；分類仍表示請求的檢測結果。"
     includedSubtitle: "聚焦進入統計鏈路的請求，包括正常請求和未被攔截的機器人信號。"
     blockedTrendDescription: "按時間顯示實際攔截請求數與攔截比例。"
     includedTrendDescription: "按時間顯示進入統計鏈路的請求數。"
     recentBlockedTitle: "最近攔截請求"
-    recentBlockedDescription: "這些記錄來自統一的 Request Analytics Engine 數據集。"
+    recentBlockedDescription: "這些記錄來自統一的 Request Analytics Engine 資料集。"
     recentIncludedTitle: "最近統計請求"
-    recentIncludedDescription: "這些記錄來自統一的 Request Analytics Engine 數據集。"
+    recentIncludedDescription: "這些記錄來自統一的 Request Analytics Engine 資料集。"
     detailTitle: "請求詳情"
-    detailSubtitle: "查看請求的分類、處置結果、網絡和客戶端上下文。"
+    detailSubtitle: "查看請求的分類、處置結果、網路和用戶端上下文。"
   title: 請求觀測
   tabs:
     overview: 總覽
@@ -4078,21 +4109,21 @@ requestObservation:
   analyticsEngineDisabledTitle: Analytics Engine 尚未啟用
   analyticsEngineDisabledDescription:
     目前部署未繫結 Analytics Engine，因為 Cloudflare
-    帳戶尚未啟用 Analytics Engine。請先在 Cloudflare 中啟用，然後重新部署以採集請求觀測資料。
+    帳戶尚未啟用 Analytics Engine。請先在 Cloudflare 中啟用，然後重新部署以收集請求觀測資料。
   openAnalyticsEngine: 開啟 Analytics Engine
   openSettings: 開啟設定
-  affectedSites: 受影響站點
+  affectedSites: 受影響網站
   uniqueCountries: 國家/地區
   noData: 目前時間視窗內沒有請求資料。
   trendTitle: 分流趨勢
-  client: 客戶端
+  client: 用戶端
   edge: 邊緣
   identifiers: 識別符號
   fullUserAgent: 完整 User-Agent
   id: ID
   metadata: 中繼資料
   time: 時間
-  site: 站點
+  site: 網站
   location: 位置
   network: 網路
   reason: 原因
@@ -4121,7 +4152,7 @@ requestObservation:
     missing_ua: 缺少 User-Agent
     ua_too_long: User-Agent 過長
     ua_isbot: User-Agent 命中機器人特徵
-    script_ua: 指令碼客戶端 User-Agent
+    script_ua: 指令碼用戶端 User-Agent
     cf_bot_score_low: Cloudflare Bot Score 偏低
     cf_verified_bot_category: Cloudflare 驗證機器人類別
     hosting_asn: 託管服務 ASN
@@ -4157,7 +4188,7 @@ requestObservation:
     customEvents: 自訂事件
     overviewTrendTitle: 請求分流趨勢
     trafficCompositionTitle: 業務請求構成
-    trafficCompositionDescription: 按時間顯示正常採集鏈路中頁面瀏覽、離開、可見性、自訂事件和使用者識別的數量。
+    trafficCompositionDescription: 按時間顯示正常收集鏈路中頁面瀏覽、離開、可見性、自訂事件和使用者識別的數量。
     categoryShareTitle: 請求分類佔比
     latencyTitle: Worker 處理耗時趨勢
     latencyDescription: 正常請求寫入 AE 時記錄的 P50 / P75 / P95 / P99 Worker 處理耗時。
@@ -4170,16 +4201,67 @@ requestObservation:
     eventAt: 事件時間
     receivedAt: 接收時間
     continent: 大洲
+aiCharts:
+  action: "解讀圖表"
+  loading: "正在解讀圖表…"
+  retry: "重試"
+  sourceData: "依據的資料"
+  time: "時間"
+  previousPeriod: "對比時段"
+  unnamed: "（無名稱）"
+  notice: "由 AI 根據圖表中的資料產生，可能有錯誤，請對照依據的資料核實。"
+  demoNotice: "這是展示用的預設回答，沒有呼叫 AI 模型。"
+  errors:
+    disabled: "AI 功能已關閉。"
+    daily_limit: "今天剩餘的 AI 用量不足以解讀這張圖表，UTC 0 點重置。如果經常出現，可由管理員調高上限。"
+    user_limit: "你今天剩餘的 AI 用量不足以解讀這張圖表，UTC 0 點重置。如果經常出現，請聯絡管理員調高上限。"
+    provider_exhausted: "Cloudflare 帳戶今天的免費 AI 額度已用完，UTC 0 點重置。"
+    timeout: "AI 模型回應逾時。"
+    failed: "未能解讀這張圖表。"
+    unreliable: "回答中有資料裡不存在的數字，已捨棄。"
+  demo:
+    first: "{name} 排在第一，{metric}為 {value}。"
+    second: "{name} 排在其後，{metric}為 {value}。"
+    peak: "{name}在 {time} 達到最高，為 {value}。"
 systemSettings:
+  ai:
+    title: "AI 功能"
+    description: "使用 Cloudflare Workers AI 解讀圖表。"
+    enabled: "啟用 AI 功能"
+    enabledHint: "只會把圖表中顯示的資料傳送給你自己的 Cloudflare 帳戶中的 Workers AI。"
+    bindingMissing: "目前部署缺少 AI 功能所需的綁定（AI 或 AI_LEDGER_DO）。請用部署工具升級 InsightFlare 以新增綁定。"
+    dailyLimit: "每日上限（神經元）"
+    userDailyLimit: "每人每日上限（神經元）"
+    model: "模型"
+    modelHint: "預設使用 Gemma 4。也可以選擇 gpt-oss，用量約為 3 倍。"
+    cost: "Cloudflare 每天免費提供 10,000 神經元，由整個帳戶共用，UTC 0 點重置。帳戶中的其他專案也會占用這份額度。"
+    costHigh: "已高於預設的 8,000。Cloudflare 每天免費提供 10,000 神經元，由整個帳戶共用。超出後，免費版會報錯，付費版按每 1,000 神經元 0.011 美元收費。"
+    modelUnavailable: "Cloudflare 的模型目錄中已沒有這個模型，請求會改用下一個可用模型。"
+    saved: "AI 設定已儲存。"
+    saveFailed: "儲存 AI 設定失敗。"
+    loadFailed: "讀取 AI 設定失敗。"
+    trendTitle: "用量趨勢"
+    trendTotal: "最近 {days} 天共 {used} 神經元"
+    usageTitle: "今日用量"
+    usageTotal: "{used} / {limit} 神經元"
+    usageEmpty: "今天還沒有使用 AI。"
+    usageFailed: "讀取今日用量失敗。"
+    providerExhausted: "Cloudflare 提示帳戶的 AI 額度已用完，UTC 0 點前不再傳送請求。"
+    user: "使用者"
+    feature: "功能"
+    requests: "請求數"
+    neurons: "神經元"
+    features:
+      chart_explanation: "圖表解讀"
   automaticIssueFeedback:
     title: "自動問題回饋"
-    description: "自動回饋匿名化的實例效能與錯誤診斷資訊，協助我們改進 InsightFlare"
+    description: "自動回饋匿名化的執行個體效能與錯誤診斷資訊，協助我們改進 InsightFlare"
     enabled: "啟用自動問題回饋"
-    frequency: "啟用後，我們會定期收集並回饋目前實例的效能與錯誤資訊，您可以隨時關閉"
+    frequency: "啟用後，我們會定期收集並回饋目前執行個體的效能與錯誤資訊，您可以隨時關閉"
     inactive: "目前部署未允許自動問題回饋或回饋無法使用。"
     privacy: "回饋內容與隱私"
-    included: "回饋的內容僅包含實例 UUID（用於區分實例）、軟體版本及端點與 SQL 效能資訊、去識別化的錯誤記錄、DO 診斷資訊，以及系統排程任務的執行次數與耗時統計。不會包含任何業務資料。"
-    audit: "我們始終重視您的隱私，實際請求內容將會記錄在排程任務日誌中，保持公開透明"
+    included: "回饋的內容僅包含執行個體 UUID（用於區分執行個體）、軟體版本及端點與 SQL 效能資訊、去識別化的錯誤記錄、DO 診斷資訊，以及系統排程任務的執行次數與耗時統計。不會包含任何業務資料。"
+    audit: "我們始終重視您的隱私，實際請求內容將會記錄在排程任務記錄中，保持公開透明"
     viewTasks: "查看排程任務"
     saved: "設定已儲存"
     saveFailed: "儲存設定失敗"
@@ -4188,7 +4270,7 @@ systemSettings:
   subtitle: 管理目前 InsightFlare 例項的全站設定。
   guide: 教程
   analyticsEngineTitle: 分析引擎
-  analyticsEngineDescription: 設定用於讀取請求觀測以及未來流量和事件分析資料的 Cloudflare 憑據。
+  analyticsEngineDescription: 設定用於讀取請求觀測、系統效能以及未來流量與事件分析資料的 Cloudflare 憑證。
   analyticsEngineAccountIdLabel: Cloudflare Account ID
   analyticsEngineApiTokenLabel: Cloudflare API Token
   analyticsEngineApiTokenPlaceholder: 檢視教程以取得 Cloudflare API Token
@@ -4210,13 +4292,12 @@ systemSettings:
   analyticsEngineGuideDescription: 分析引擎需要 Cloudflare 帳號資訊和一個可讀取 Analytics Engine 的 API Token。
   analyticsEngineGuideSteps:
     - 開啟 Cloudflare Dashboard，進入目標帳號並複製 Account ID。
-    - 在 Workers & Pages 中啟用 Analytics Engine；Request、Traffic 和 Event
-      三個資料集會隨部署自動建立並繫結。
+    - 在 Workers & Pages 中啟用 Analytics Engine；請求、流量、事件與呼叫指標（Invocation Metrics）四個資料集會隨部署自動建立並繫結。
     - 前往 My Profile → API Tokens，建立 Custom token。
     - 為 Token 新增 Account Analytics 讀取權限，並限制到目前帳號。
     - 儲存後複製 Token，回到這裡填寫 Account ID 和 API Token。
   notificationEmailTitle: 郵件通知
-  notificationEmailDescription: 設定系統用於傳送報告、告警和測試郵件的郵件服務。
+  notificationEmailDescription: 設定系統用於傳送報告、警示和測試郵件的郵件服務。
   notificationEmailGuideTitle: 取得 Resend 郵件設定
   notificationEmailGuideDescription: 使用 Resend 傳送系統郵件前，需要準備寄件網域和 API Key。
   notificationEmailGuideSteps:
@@ -4226,18 +4307,19 @@ systemSettings:
     - 回到這裡填寫發件人名稱、發件電子郵件、Reply-To 和 Resend API Key。
     - 儲存後使用測試收件人傳送一封測試郵件，確認投遞鏈路正常。
   retentionTitle: 執行資料保留期
-  retentionDescription: 設定任務執行記錄、任務日誌和通知訊息的保留時間。修改只影響新建記錄。
-  scheduledTaskLogsDaysLabel: 排程任務執行記錄和日誌（天）
+  retentionDescription: "設定任務執行記錄、輸出記錄、通知訊息和 AI 用量的保留時間。修改只影響新增記錄，但 AI 用量除外：超出天數的用量會在下一次每日維護時刪除。"
+  scheduledTaskLogsDaysLabel: 排程任務執行與輸出記錄（天）
   notificationTestDaysLabel: 測試通知（天）
   notificationAttentionDaysLabel: 警告和嚴重通知（天）
   notificationDefaultDaysLabel: 其他通知（天）
+  aiUsageDaysLabel: "AI 用量（天）"
   retentionRangeHint: 請輸入 1 到 3650 之間的整數天數。
   retentionSave: "儲存設定"
   retentionSaving: 儲存中...
   retentionSaved: 保留期設定已儲存。
   retentionSaveFailed: 儲存保留期設定失敗。
   loginTurnstileTitle: 登入 Turnstile 防護
-  loginTurnstileDescription: 啟用後，登入頁會在後臺執行 Cloudflare Turnstile Invisible 驗證，並在服務端登入流程中強制校驗。
+  loginTurnstileDescription: 啟用後，登入頁會在背景執行 Cloudflare Turnstile Invisible 驗證，並在伺服器端登入流程中強制驗證。
   loginTurnstileEnabledLabel: 啟用登入保護
   loginTurnstileSiteKeyLabel: Site Key
   loginTurnstileSecretKeyLabel: Secret Key
@@ -4257,7 +4339,7 @@ systemSettings:
   loginTurnstileDeleteConfirm: 確認刪除登入 Turnstile 設定嗎？刪除後登入保護將關閉。
   loginTurnstileLoadFailed: 載入登入 Turnstile 設定失敗。
   loginTurnstilePrivacyNotice: 請在 Cloudflare Turnstile 控制台建立 Invisible
-    widget。自託管站點啟用後，請自行確認隱私權政策符合 Cloudflare Turnstile 的使用要求。
+    widget。自託管網站啟用後，請自行確認隱私權政策符合 Cloudflare Turnstile 的使用要求。
   loginTurnstileGuideTitle: 取得 Turnstile 設定
   loginTurnstileGuideDescription: 登入保護需要 Cloudflare Turnstile 的 Site Key 和 Secret Key。
   loginTurnstileGuideSteps:
@@ -4425,7 +4507,7 @@ systemPerformance:
     phasesHint: "各階段可能重疊，加總不等於總耗時。"
     errorDiagnostics: "錯誤診斷"
     diagnosticId: "診斷 ID"
-    diagnosticHint: "僅顯示受限的安全診斷資訊。可使用此 ID 搜尋 Workers Logs；對應日誌可能已過期或未被取樣保留。"
+    diagnosticHint: "僅顯示受限的安全診斷資訊。可使用此 ID 搜尋 Workers Logs；對應記錄可能已過期或未被取樣保留。"
     errorMessageUnavailable: "原始錯誤訊息無法安全寫入 Analytics Engine。"
     fingerprint: "錯誤指紋"
     errorStack: "堆疊框架（記錄位置）"
@@ -4496,7 +4578,7 @@ loginForm:
   securityVerificationTitle: 安全驗證失敗
   securityVerificationFailed: 安全驗證失敗，請重試。
   retrySecurityVerification: 重試驗證
-  redirecting: 正在跳轉...
+  redirecting: 正在重新導向...
   failed: 登入失敗，請稍後重試。
 logoutAction:
   pending: 退出中...
@@ -4522,9 +4604,9 @@ onboarding:
   noPermission: "你沒有建立專案的權限，請聯絡團隊管理員。"
   explore: "探索 InsightFlare"
   traffic: "流量分析"
-  trafficDescription: "瞭解訪問趨勢與流量來源。"
+  trafficDescription: "瞭解造訪趨勢與流量來源。"
   realtime: "即時分析"
-  realtimeDescription: "查看目前在線訪客與訪問活動。"
+  realtimeDescription: "查看目前線上訪客與造訪活動。"
   conversion: "轉換分析"
   conversionDescription: "透過目標與漏斗衡量轉換。"
   dashboards: "自訂儀表板"
@@ -4579,9 +4661,9 @@ workspace:
   limited: "只顯示前 {count} 個團隊的資料"
   backToWorkspace: 返回個人工作台
   personal: 個人
-  personalDashboards: 個人儀表盤
-  teamDashboards: 團隊儀表盤
-  newDashboard: 新增儀表盤
+  personalDashboards: 個人儀表板
+  teamDashboards: 團隊儀表板
+  newDashboard: 新增儀表板
   systemManagement: 系統管理
   help: 說明
   documentation: 文件中心
@@ -4913,7 +4995,7 @@ customDashboards:
     clearSearch: "清除搜尋"
     featured: "常用"
     all: "全部"
-    back: "返回預設列表"
+    back: "返回預設清單"
     use: "使用預設"
     sample: "目前為示範資料。使用預設後會顯示你自己的資料。"
     noSettings: "這個預設無需設定。"
@@ -4925,7 +5007,7 @@ customDashboards:
     emptyProperties: "該事件沒有這種類型的屬性。"
     emptyGoals: "該網站還沒有目標。"
     emptyFunnels: "該網站還沒有漏斗。"
-    loadFailed: "列表載入失敗。"
+    loadFailed: "清單載入失敗。"
     retry: "重試"
     select: "請選擇"
     replaceTitle: "取代這張卡片？"
@@ -5113,17 +5195,17 @@ customDashboards:
   canvas:
     charts:
       metric: "指標"
-      metric-list: "指標列表"
+      metric-list: "指標清單"
       gauge: "儀表圖"
       bullet: "子彈圖"
       progress: "進度"
       line: "折線圖"
       area: "面積圖"
-      time-bar: "時序柱狀圖"
+      time-bar: "時序長條圖"
       combo: "組合圖"
       range-band: "區間帶"
       bump: "排名趨勢"
-      category-bar: "分類柱狀圖"
+      category-bar: "分類長條圖"
       dumbbell: "啞鈴圖"
       lollipop: "棒棒糖圖"
       diverging-bar: "發散條形圖"
@@ -5161,7 +5243,7 @@ customDashboards:
       violin: "小提琴圖"
     groups:
       metric: "指標卡"
-      metric-list: "指標列表"
+      metric-list: "指標清單"
       target-indicator: "目標指示"
       time-series: "時間序列"
       range-band: "區間帶"
@@ -5278,7 +5360,7 @@ customDashboards:
       descending: "由大到小"
       ascending: "由小到大"
       wholeTeam: "整個團隊"
-      chosenSites: "選定的站點"
+      chosenSites: "選定的網站"
       kindVisit: "造訪分析"
       kindSession: "工作階段分析"
       kindVisitor: "訪客分析"
@@ -5916,7 +5998,7 @@ customDashboards:
         symlog: "對稱對數"
         sqrt: "平方根"
         time: "時間"
-        band: "分類（帶寬）"
+        band: "分類（區間帶）"
         point: "分類（點）"
         ordinal: "序數"
         threshold: "閾值"
@@ -5944,21 +6026,21 @@ customDashboards:
       stale: "設定尚未完整"
       staleDetail: "預覽顯示的是上一次有效的版本，請檢查左側標紅的內容。"
       teamFilter: "團隊來源不支援篩選條件"
-      teamFilterDetail: "團隊資料只能看整體，已設定的篩選條件不會生效；需要篩選請改選單一站點。"
+      teamFilterDetail: "團隊資料只能看整體，已設定的篩選條件不會生效；需要篩選請改選單一網站。"
       readFailed: "資料讀取失敗"
-      readFailedDetail: "網路或服務暫時無法使用，稍後點擊「重新整理資料」重試。"
+      readFailedDetail: "網路或服務暫時無法使用，稍後點選「重新整理資料」重試。"
       unavailable: "資料來源無法使用"
-      unavailableDetail: "來源站點不存在，或你沒有存取權限。請在「資料」中改選來源。"
+      unavailableDetail: "來源網站不存在，或你沒有存取權限。請在「資料」中改選來源。"
       queryFailed: "「{name}」讀取失敗"
       reasonRange: "時間範圍無效，請在「時間範圍與篩選」中重新選擇。"
       reasonFilter: "篩選條件無效，請檢查或清除篩選條件。"
       reasonScope: "此資料每列是一個完整的工作階段或訪客。請將篩選範圍設為自動、工作階段或訪客，以確保每列資料完整。"
       reasonExplore: "這組指標與分組暫時無法查詢，請換一個指標或分組。"
-      reasonBudget: "資料量或查詢數超出上限，請縮小時間範圍，或減少站點、指標與分組。"
+      reasonBudget: "資料量或查詢數超出上限，請縮小時間範圍，或減少網站、指標與分組。"
       reasonOther: "錯誤代碼：{code}。"
       emptyData: "所選範圍內沒有資料"
       emptyDataDetail: "試試放寬時間範圍，或換一個指標。"
-      emptyDataFiltered: "已附加篩選條件，可能把資料都過濾掉了。試試放寬篩選條件或時間範圍。"
+      emptyDataFiltered: "已附加篩選條件，可能把資料都篩選掉了。試試放寬篩選條件或時間範圍。"
       partialData: "資料不完整"
       partialDataDetail: "部分資料未能讀取（例如超出查詢上限），圖表上的數值可能偏低。"
       approximate: "數值為近似值"
@@ -6208,6 +6290,7 @@ integrations:
   instanceTitle: "執行個體資訊"
   manualRegister: "手動註冊"
   manualRegisterHint: "支援自動註冊的應用程式無需手動設定。僅在用戶端要求預先註冊時使用。"
+  clientId: "用戶端 ID"
   manualClientIdHint: "已自動產生，可修改。用戶端需使用完整的 Client ID（包含 manual: 前綴）。"
   manualRedirectHint: "填寫用戶端提供的 OAuth 回呼位址。"
   manualScopeHint: "選擇用戶端可申請的權限。實際存取範圍仍需使用者授權，並受其角色限制。"
@@ -6239,7 +6322,7 @@ integrations:
   unverified: "名稱未經驗證"
   empty: "你尚未授權任何應用程式。"
   loading: "載入中…"
-  unavailable: "目前無法讀取此實例的連線設定。"
+  unavailable: "目前無法讀取此執行個體的連線設定。"
   created: "授權時間"
   used: "上次使用"
   revoke: "撤銷授權"

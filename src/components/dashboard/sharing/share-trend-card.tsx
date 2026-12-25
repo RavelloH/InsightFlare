@@ -9,6 +9,7 @@ import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import {
   Card,
+  CardAction,
   CardContent,
   CardHeader,
   CardTitle,
@@ -21,6 +22,10 @@ import {
 } from "@tanstack/react-query";
 
 import {
+  ExplainChartButton,
+  useChartExplainer,
+} from "@/components/dashboard/ai/chart-explainer";
+import {
   AnnotationCoverageNotice,
   type AnnotationCoverageStatus,
 } from "@/components/dashboard/annotations/annotation-coverage-notice";
@@ -29,7 +34,11 @@ import {
   dashboardComparisonLabel,
   useDashboardComparisonQuery,
 } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
-import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
+import {
+  useDashboardQuery,
+  useDashboardQueryReady,
+} from "@/components/dashboard/shell/dashboard-query-provider";
+import { placeholderRowKind, shareTrendInput } from "@/lib/ai/chart-input";
 import {
   addZonedInterval,
   startOfZonedInterval,
@@ -98,6 +107,10 @@ interface ShareTrendCardProps {
   resolveSeriesIcon?: (
     series: BrowserTrendSeries,
   ) => ComponentType<{ className?: string }> | undefined;
+  /** Set when every visitor counts for one series only. */
+  visitorsAddUp?: boolean;
+  /** Set when people choose the names, so "Direct" can be a real one. */
+  freeNames?: boolean;
 }
 function emptyTrendData(interval: DashboardInterval): BrowserTrendData {
   return {
@@ -315,6 +328,70 @@ function ShareTrendPeriodLabel({ label }: { label: string }) {
     <div className="text-xs font-medium text-muted-foreground">{label}</div>
   );
 }
+function ShareTrendExplainAction({
+  locale,
+  title,
+  trendData,
+  dataWindow,
+  comparisonTrendData,
+  comparisonDataWindow,
+  disabled,
+  otherLabel,
+  formatSeriesLabel,
+  visitorsAddUp = false,
+  freeNames = false,
+}: Pick<
+  ShareTrendChartCardProps,
+  | "locale"
+  | "title"
+  | "trendData"
+  | "dataWindow"
+  | "comparisonTrendData"
+  | "comparisonDataWindow"
+  | "formatSeriesLabel"
+  | "visitorsAddUp"
+  | "freeNames"
+> & { disabled: boolean; otherLabel: string }) {
+  const explainer = useChartExplainer();
+  const { filters } = useDashboardQuery();
+  if (!explainer) return null;
+  const { messages } = explainer;
+  return (
+    <CardAction>
+      <ExplainChartButton
+        disabled={disabled}
+        getInput={() =>
+          shareTrendInput(
+            {
+              locale,
+              title,
+              window: dataWindow,
+              filters,
+              comparisonWindow: comparisonDataWindow,
+            },
+            {
+              trendData,
+              comparisonTrendData,
+              visitorsLabel: messages.common.visitors,
+              otherLabel,
+              unnamedLabel: messages.aiCharts.unnamed,
+              formatSeriesLabel,
+              visitorsAddUp,
+              getRowKind: (label) =>
+                placeholderRowKind(
+                  label,
+                  messages,
+                  freeNames && label !== messages.aiCharts.unnamed
+                    ? "named"
+                    : undefined,
+                ),
+            },
+          )
+        }
+      />
+    </CardAction>
+  );
+}
 export interface ShareTrendChartCardProps {
   annotations?: readonly Annotation[];
   annotationStatus?: AnnotationCoverageStatus;
@@ -336,6 +413,10 @@ export interface ShareTrendChartCardProps {
   resolveSeriesIcon?: (
     series: BrowserTrendSeries,
   ) => ComponentType<{ className?: string }> | undefined;
+  /** Set when every visitor counts for one series only. */
+  visitorsAddUp?: boolean;
+  /** Set when people choose the names, so "Direct" can be a real one. */
+  freeNames?: boolean;
 }
 export const ShareTrendChartCard = memo(function ShareTrendChartCard({
   locale,
@@ -356,6 +437,8 @@ export const ShareTrendChartCard = memo(function ShareTrendChartCard({
   headerBelow,
   formatSeriesLabel,
   resolveSeriesIcon,
+  visitorsAddUp,
+  freeNames,
 }: ShareTrendChartCardProps) {
   const chartSeries = useMemo(
     () =>
@@ -427,6 +510,19 @@ export const ShareTrendChartCard = memo(function ShareTrendChartCard({
           <RiLineChartLine className="size-4" />
           {title}
         </CardTitle>
+        <ShareTrendExplainAction
+          locale={locale}
+          title={title}
+          trendData={trendData}
+          dataWindow={dataWindow}
+          comparisonTrendData={comparisonTrendData}
+          comparisonDataWindow={comparisonDataWindow}
+          disabled={loading || !hydrated || !hasContent}
+          otherLabel={otherLabel}
+          formatSeriesLabel={formatSeriesLabel}
+          visitorsAddUp={visitorsAddUp}
+          freeNames={freeNames}
+        />
         {headerBelow ? <div>{headerBelow}</div> : null}
       </CardHeader>
       <CardContent>
@@ -563,6 +659,8 @@ function areShareTrendCardPropsEqual(
     previous.headerBelow === next.headerBelow &&
     previous.formatSeriesLabel === next.formatSeriesLabel &&
     previous.resolveSeriesIcon === next.resolveSeriesIcon &&
+    previous.visitorsAddUp === next.visitorsAddUp &&
+    previous.freeNames === next.freeNames &&
     previous.queryKey.length === next.queryKey.length &&
     previous.queryKey.every((value, index) => value === next.queryKey[index])
   );
@@ -670,6 +768,8 @@ export const ShareTrendCard = memo(function ShareTrendCard({
   headerBelow,
   formatSeriesLabel,
   resolveSeriesIcon,
+  visitorsAddUp,
+  freeNames,
 }: ShareTrendCardProps) {
   const queryReady = useDashboardQueryReady();
   const comparisonQuery = useDashboardComparisonQuery(window, filters);
@@ -762,6 +862,8 @@ export const ShareTrendCard = memo(function ShareTrendCard({
       headerBelow={headerBelow}
       formatSeriesLabel={formatSeriesLabel}
       resolveSeriesIcon={resolveSeriesIcon}
+      visitorsAddUp={visitorsAddUp}
+      freeNames={freeNames}
     />
   );
 }, areShareTrendCardPropsEqual);

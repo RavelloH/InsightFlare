@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
-import { DEFAULT_FILE_DOWNLOADS } from "@insightflare/sdk-config/file-download";
+import { readPlugins } from "@insightflare/sdk-config/plugin-settings";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import type { TrackerBuildPlan } from "@insightflare/sdk-config/settings";
-import { DEFAULT_QUEUE } from "@insightflare/sdk-config/settings";
+import type {
+  TrackerBuildPlan,
+  TrackerFeatureSettings,
+} from "@insightflare/sdk-config/settings";
+import { planTrackerBuild } from "@insightflare/sdk-config/settings";
 
 export interface ScriptSizes {
   /** Bytes before compression. */
@@ -15,38 +18,35 @@ export interface ScriptSizes {
   plugins: Record<TrackerFeature, number>;
 }
 
-/** Settings the assembler insists on, for plugins that are still off. */
-const REQUIRED_CONFIG = {
-  queue: {
-    batch: DEFAULT_QUEUE.batch,
-    wait: DEFAULT_QUEUE.waitMs,
-    retries: DEFAULT_QUEUE.retries,
-    max: DEFAULT_QUEUE.max,
-  },
-  deferred: { max: 100, ttl: 1_800_000 },
-  fileDownloads: DEFAULT_FILE_DOWNLOADS,
-  notFound: ["/404"],
-  siteSearch: { searchKeys: [], routes: [], terms: [] },
-} satisfies Partial<RuntimeConfig>;
+/** Settings to measure plugins with that are still off: their defaults, in the
+ * form the browser gets them. */
+function defaultConfig(): Partial<RuntimeConfig> {
+  const configs = Object.fromEntries(
+    Object.entries(readPlugins({})).map(([name, { config }]) => [
+      name,
+      Object.keys(config).length > 0 ? config : true,
+    ]),
+  );
+  return planTrackerBuild({
+    siteId: "",
+    settings: {
+      trackQueryParams: false,
+      trackHash: false,
+      respectPrivacySignals: false,
+    },
+    features: configs as unknown as TrackerFeatureSettings,
+    euMode: false,
+    sessionWindowMs: 1,
+  }).config;
+}
 
-/** Stand-ins as long, and as hard to compress, as the values really sent. */
-function sampleIdentity() {
-  const siteId = "3f0c9a52-7be1-4d86-a2f4-91c5d07e6b38";
-  const signature = Array.from({ length: 32 }, (_, i) =>
-    String.fromCharCode((i * i * 37 + i * 101 + 59) % 256),
-  ).join("");
-  const token = [
-    JSON.stringify({ alg: "HS256", typ: "JWT", kid: "sample" }),
-    JSON.stringify({
-      aud: "sample",
-      siteId,
-      ip: "203.0.113.42",
-      iat: 1_800_000_000,
-      exp: 1_800_086_400,
-    }),
-    signature,
-  ].map((part) => btoa(part));
-  return { site: siteId, token: token.join("."), policy: "9b41e07d5ac2f836" };
+/** Representative stand-ins used to estimate script size when the real site ID
+ * or collector endpoint origin is not yet available. */
+function sampleIdentity(): Pick<RuntimeConfig, "site" | "endpoint"> {
+  return {
+    site: "3f0c9a52-7be1-4d86-a2f4-91c5d07e6b38",
+    endpoint: "https://analytics.example.com/submit",
+  };
 }
 
 async function gzipSize(bytes: Uint8Array<ArrayBuffer>) {
@@ -75,18 +75,13 @@ export async function measureScript(
     import("@insightflare/sdk-browser/fragments.generated"),
   ]);
   const identity = sampleIdentity();
+  const defaults = defaultConfig();
   const encode = (features: readonly TrackerFeature[]) => {
-    // Settings of plugins that are left out must be left out too.
-    const required = Object.entries(REQUIRED_CONFIG).map(([name, fallback]) => [
-      name,
-      features.includes(name as TrackerFeature)
-        ? (plan.config[name as keyof typeof REQUIRED_CONFIG] ?? fallback)
-        : undefined,
-    ]);
     const config: RuntimeConfig = {
+      ...defaults,
       ...plan.config,
-      ...Object.fromEntries(required),
-      ...identity,
+      site: plan.config.site || identity.site,
+      endpoint: plan.config.endpoint || identity.endpoint,
     };
     return new TextEncoder().encode(
       assembleTracker(TRACKER_FRAGMENTS, features, config),

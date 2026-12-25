@@ -1,11 +1,7 @@
 import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { DEFAULT_FILE_DOWNLOADS } from "@insightflare/sdk-config/file-download";
 import type { PluginSettings } from "@insightflare/sdk-config/plugin-settings";
-import {
-  activePlugins,
-  pluginIssue,
-} from "@insightflare/sdk-config/plugin-settings";
+import { activePlugins } from "@insightflare/sdk-config/plugin-settings";
 import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -211,17 +207,12 @@ describe("finding plugins and their sizes", () => {
 });
 
 describe("per-plugin form and copy settings", () => {
-  it("editing File Downloads updates only downloads, not File Selection", async () => {
+  it("editing File Downloads updates only downloads, not Form Field", async () => {
     const copy = getMessages("en").siteSettings.plugins;
     const edited = vi.fn();
     const initial = pluginSettings({
-      fileDownloads: {
-        ...DEFAULT_FILE_DOWNLOADS,
-        allowedPaths: ["/docs/old.pdf"],
-      },
-      fileSelection: {
-        rules: [{ key: "attachment", formKey: "intake", sizeBucket: true }],
-      },
+      fileDownloads: { extensions: ["pdf"], excludePaths: ["/docs/old.pdf"] },
+      formField: { excludeFields: ["topic"] },
     });
     function Settings() {
       const [value, onChange] = useState(initial);
@@ -251,34 +242,33 @@ describe("per-plugin form and copy settings", () => {
           </LayerManagerProvider>,
         ),
       );
-      const downloads = container.querySelector<HTMLTextAreaElement>(
-        "#site-settings-downloads-allowedPaths",
-      )!;
+      const downloads = Array.from(
+        container.querySelectorAll<HTMLInputElement>(
+          '[data-tracker-plugin="fileDownloads"] input',
+        ),
+      ).at(-1)!;
       const selections = () =>
         Array.from(
           container.querySelectorAll<HTMLInputElement>(
-            '[data-tracker-plugin="fileSelection"] [data-rule-row] input:not([type=checkbox])',
+            '[data-tracker-plugin="formField"] input',
           ),
         ).map((input) => input.value);
       expect(downloads.value).toBe("/docs/old.pdf");
-      expect(selections()).toEqual(["attachment", "intake"]);
+      expect(selections()).toEqual(["topic"]);
       await act(async () => {
         Object.getOwnPropertyDescriptor(
-          HTMLTextAreaElement.prototype,
+          HTMLInputElement.prototype,
           "value",
         )!.set!.call(downloads, "/docs/new.pdf");
         downloads.dispatchEvent(new Event("input", { bubbles: true }));
       });
-      expect(selections()).toEqual(["attachment", "intake"]);
+      expect(selections()).toEqual(["topic"]);
       expect(edited).toHaveBeenLastCalledWith({
         ...initial,
         fileDownloads: {
-          version: 1,
+          version: 2,
           enabled: true,
-          config: {
-            ...DEFAULT_FILE_DOWNLOADS,
-            allowedPaths: ["/docs/new.pdf"],
-          },
+          config: { extensions: ["pdf"], excludePaths: ["/docs/new.pdf"] },
         },
       });
     } finally {
@@ -287,72 +277,25 @@ describe("per-plugin form and copy settings", () => {
     }
   });
 
-  it("marks enabled plugins that saved blocking rules keep out of the script", async () => {
-    const copy = getMessages("en").siteSettings.plugins;
-    const value = pluginSettings({
-      pwa: true,
-      notFound: { configuredPaths: ["/404"] },
-    });
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    const render = (allowed: boolean) =>
-      act(async () =>
-        root.render(
-          <TrackerPlugins
-            value={value}
-            saved={value}
-            onChange={() => {}}
-            withheldUrlsAllowed={allowed}
-            trackingStrength="strong"
-            unavailable={false}
-            locked={false}
-            copy={copy}
-          />,
-        ),
-      );
-    const marked = (feature: string) =>
-      container
-        .querySelector(`#tracker-plugin-${feature}-status`)!
-        .textContent!.includes(copy.status.rulesBlocked);
-    try {
-      await render(false);
-      expect(marked("pwa")).toBe(true);
-      for (const feature of ["notFound", "pageview", "clipboard"])
-        expect(marked(feature), feature).toBe(false);
-    } finally {
-      await act(async () => root.unmount());
-      container.remove();
-    }
-  });
-
   it("brings every plugin's configuration back when it is switched off and on", async () => {
     const copy = getMessages("en").siteSettings.plugins;
-    const markers = [{ key: "pricing", selector: ".pro" }];
     const initial = pluginSettings({
-      elementClick: { markers },
+      elementClick: { selectors: [".pro"], recordText: false },
       elementImpression: {
-        markers,
+        selectors: [".pro"],
         threshold: 75,
         minVisibleMs: 2000,
-        maxObserved: 10,
       },
-      internalLinks: { paths: ["/pricing"], hosts: [], keys: ["cta"] },
-      formInteraction: { rules: [{ key: "signup", type: "signup" }] },
-      fileSelection: { rules: [{ key: "attachment" }] },
-      notFound: { configuredPaths: ["/404"] },
-      fileDownloads: {
-        ...DEFAULT_FILE_DOWNLOADS,
-        extensions: ["pdf"],
-        allowedPaths: ["/docs/a.pdf"],
+      internalLinks: {
+        hosts: ["shop.example.com"],
+        excludePaths: [],
+        recordText: true,
       },
-      commerce: {
-        maxPerMinute: 5,
-        quoteCurrency: false,
-        itemKeys: [],
-        categories: [],
-        targets: { begin_checkout: "checkout" },
-      },
+      formInteraction: true,
+      fileSelection: { recordSize: false },
+      notFound: { paths: ["/404"] },
+      fileDownloads: { extensions: ["pdf"], excludePaths: ["/docs/a.pdf"] },
+      commerce: { layerName: "shopLayer", recordValue: false },
       cmp: { provider: "explicit", category: "stats", timeoutMs: 5000 },
     });
     let current = initial;
@@ -409,105 +352,6 @@ describe("per-plugin form and copy settings", () => {
         await toggle();
         expect(current[feature], feature).toEqual(initial[feature]);
       }
-    } finally {
-      await act(async () => root.unmount());
-      container.remove();
-    }
-  });
-
-  it("reveals localized configuration under its own card, keeps other plugin off, and rejects unsafe edits", async () => {
-    const copy = getMessages("en").siteSettings.plugins,
-      edited = vi.fn();
-    const initial = pluginSettings({
-      clipboard: { rules: [{ key: "snippet", type: "code" }] },
-    });
-    function Settings() {
-      const [value, onChange] = useState(initial);
-      return (
-        <TrackerPlugins
-          value={value}
-          saved={initial}
-          onChange={(next) => {
-            edited(next);
-            onChange(next);
-          }}
-          trackingStrength="strong"
-          unavailable={false}
-          locked={false}
-          copy={copy}
-        />
-      );
-    }
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    try {
-      await act(async () =>
-        root.render(
-          <LayerManagerProvider>
-            <Settings />
-          </LayerManagerProvider>,
-        ),
-      );
-      const formCard = container.querySelector(
-          '[data-tracker-plugin="formInteraction"]',
-        )!,
-        copyCard = container.querySelector(
-          '[data-tracker-plugin="clipboard"]',
-        )!;
-      const copyName = () =>
-        copyCard.querySelector<HTMLInputElement>("[data-rule-row] input")
-          ?.value;
-      expect(formCard.querySelector("[data-rule-row]")).toBeNull();
-      expect(copyName()).toBe("snippet");
-      await settled(() =>
-        expect(
-          Number(
-            copyCard
-              .querySelector("[data-plugin-bytes]")
-              ?.getAttribute("data-plugin-bytes"),
-          ),
-        ).toBeGreaterThan(0),
-      );
-      await act(async () => {
-        (
-          formCard.querySelector('[role="switch"]') as HTMLButtonElement
-        ).click();
-      });
-      const add = Array.from(formCard.querySelectorAll("button")).find(
-        (b) => b.textContent === copy.ruleFields.addForm,
-      )!;
-      await act(async () => add.click());
-      const [name, selector] = Array.from(
-        formCard.querySelectorAll<HTMLInputElement>("[data-rule-row] input"),
-      );
-      const edit = async (input: HTMLInputElement, text: string) => {
-        await act(async () => {
-          Object.getOwnPropertyDescriptor(
-            HTMLInputElement.prototype,
-            "value",
-          )!.set!.call(input, text);
-          input.dispatchEvent(new Event("input", { bubbles: true }));
-        });
-      };
-      await edit(name!, "signup");
-      await edit(selector!, "body *");
-      expect(selector!.getAttribute("aria-invalid")).toBe("true");
-      const last = edited.mock.lastCall![0] as PluginSettings;
-      expect(pluginIssue("formInteraction", last.formInteraction)).toBe(
-        "invalid",
-      );
-      await edit(selector!, "#signup");
-      expect(selector!.getAttribute("aria-invalid")).toBe("false");
-      expect(edited).toHaveBeenLastCalledWith({
-        ...initial,
-        formInteraction: {
-          version: 1,
-          enabled: true,
-          config: { rules: [{ key: "signup", selector: "#signup" }] },
-        },
-      });
-      expect(copyName()).toBe("snippet");
     } finally {
       await act(async () => root.unmount());
       container.remove();

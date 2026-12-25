@@ -27,7 +27,48 @@ export type RevenueRefundState = (typeof REVENUE_REFUND_STATES)[number];
  * session, visitor or user ID, with a visit ID that was never recorded, or not
  * at all.
  */
-export type RevenueIdentity = "visit" | "direct" | "missing" | "none";
+export const REVENUE_IDENTITIES = [
+  "visit",
+  "direct",
+  "missing",
+  "none",
+] as const;
+export type RevenueIdentity = (typeof REVENUE_IDENTITIES)[number];
+
+export const REVENUE_ISSUES = [
+  "unmatched",
+  "currency_mismatch",
+  "over_refunded",
+  "conflicting_report",
+] as const;
+export type RevenueIssueKind = (typeof REVENUE_ISSUES)[number];
+
+/** Lists at most this many refunds; the counts cover all of them. */
+export const REFUND_ISSUE_LIMIT = 100;
+
+/** A refund that does not add up with its order, or a rejected report. */
+export interface RevenueIssue {
+  readonly issue: RevenueIssueKind;
+  /**
+   * The refund, or the latest one of an over-refunded order. For a rejected
+   * report the event recorded before it, if that is in the range.
+   */
+  readonly eventId: string | null;
+  /** Identifies a rejected report, to ignore it; null for every other issue. */
+  readonly conflictId: number | null;
+  /** What a rejected report differs from; null for every other issue. */
+  readonly recorded: {
+    readonly currency: string;
+    readonly exponent: number | null;
+    readonly amountMinor: string;
+  } | null;
+  readonly orderId: string;
+  readonly currency: string;
+  readonly exponent: number | null;
+  /** Of an over-refunded order, all its refunds. */
+  readonly amountMinor: string;
+  readonly occurredAt: number;
+}
 
 export interface RevenuePoint {
   readonly bucket: number;
@@ -60,6 +101,10 @@ export interface RevenueDiagnosticCounts {
   readonly currencyMismatchedRefunds: number;
   /** Orders refunded for more than their purchase. */
   readonly overRefundedOrders: number;
+  /** Purchases and refunds rejected for differing from what is recorded. */
+  readonly conflictingReports: number;
+  /** The latest of what is counted above. */
+  readonly issues: readonly RevenueIssue[];
 }
 
 /** The currency that the orders were converted to, if any. */
@@ -78,7 +123,10 @@ export interface RevenueReporting {
 
 export interface RevenueReport {
   readonly reporting: RevenueReporting;
-  /** Start of each trend bucket; `points` refer to them by index. */
+  /**
+   * Start of each trend bucket; `points` refer to them by index. Without an
+   * interval there are none, and the only point has everything.
+   */
   readonly timestamps: readonly number[];
   /**
    * Visitors of the site under the same filter; null if the filter selects
@@ -110,6 +158,22 @@ export interface RevenueBreakdown {
   readonly items: readonly RevenueBreakdownRow[];
   /** The values that did not fit, added up. */
   readonly other: (RevenueBreakdownRow & { readonly values: number }) | null;
+}
+
+/** What a conversion changed. */
+export type RevenueConverted = Pick<
+  RevenueReporting,
+  "originals" | "provisional"
+>;
+
+/** A breakdown for each currency, most orders first. */
+export interface RevenueCurrencyBreakdown {
+  /** Null without a conversion. */
+  readonly converted: RevenueConverted | null;
+  readonly currencies: readonly (RevenueBreakdown & {
+    readonly currency: string;
+    readonly exponent: number | null;
+  })[];
 }
 
 export interface RevenueOrder {
@@ -145,6 +209,8 @@ export interface RevenueOrder {
 }
 
 export interface RevenueOrdersPage {
+  /** Null without a conversion. */
+  readonly conversion?: RevenueConverted | null;
   readonly items: readonly RevenueOrder[];
   readonly pagination: PaginationMeta;
 }
@@ -170,7 +236,7 @@ export interface RevenueFactGroup {
   readonly amount: bigint;
 }
 
-export function divideHalfUp(numerator: bigint, denominator: bigint): string {
+function divideHalfUp(numerator: bigint, denominator: bigint): string {
   const quotient = numerator / denominator;
   const remainder = numerator % denominator;
   return (remainder * 2n >= denominator ? quotient + 1n : quotient).toString();
@@ -290,7 +356,9 @@ export function buildRevenueReport(
   };
 }
 
-type RevenueValueGroup = RevenueFactGroup & { readonly value: string | null };
+export type RevenueValueGroup = RevenueFactGroup & {
+  readonly value: string | null;
+};
 
 /** The breakdown, with the groups that make up each of its rows. */
 function breakdownGroups<Group extends RevenueValueGroup>(
@@ -340,6 +408,30 @@ export function buildRevenueBreakdown(
   return { items: items.map(({ row }) => row), other: other?.row ?? null };
 }
 
+export function buildRevenueCurrencyBreakdown(
+  groups: Iterable<RevenueValueGroup & { readonly currency: string }>,
+  limit: number,
+): RevenueCurrencyBreakdown["currencies"] {
+  const currencies = new Map<
+    string,
+    { orders: number; groups: RevenueValueGroup[] }
+  >();
+  for (const group of groups) {
+    let entry = currencies.get(group.currency);
+    if (!entry)
+      currencies.set(group.currency, (entry = { orders: 0, groups: [] }));
+    entry.groups.push(group);
+    if (group.fact === "purchase") entry.orders += group.facts;
+  }
+  return [...currencies]
+    .sort(([a, left], [b, right]) => right.orders - left.orders || byText(a, b))
+    .map(([currency, entry]) => ({
+      currency,
+      exponent: currencyExponent(currency),
+      ...buildRevenueBreakdown(entry.groups, limit),
+    }));
+}
+
 export function buildRevenueBreakdownTrend(
   groups: Iterable<RevenueValueGroup & { readonly bucket: number }>,
   limit: number,
@@ -371,10 +463,10 @@ export function buildRevenueBreakdownTrend(
   };
 }
 
-export function withRevenueVisitors(
-  breakdown: RevenueBreakdown,
+export function withRevenueVisitors<Breakdown extends RevenueBreakdown>(
+  breakdown: Breakdown,
   visitors: ReadonlyMap<string, number>,
-): RevenueBreakdown {
+): Breakdown {
   return {
     ...breakdown,
     items: breakdown.items.map((row) =>

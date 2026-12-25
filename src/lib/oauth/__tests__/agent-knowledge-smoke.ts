@@ -32,10 +32,10 @@ export async function runAgentKnowledgeWorkflow(call: Call) {
   });
   expect(capabilities.items).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ id: "goal_summary", kind: "query" }),
+      expect.objectContaining({ id: "goal.summary", kind: "query" }),
     ]),
   );
-  const pageGuide = await help("query", "pages");
+  const pageGuide = await help("query", "traffic.pages");
   const pages = await read("query", {
     ...pageGuide.executeExample,
     subject,
@@ -74,7 +74,7 @@ export async function runAgentKnowledgeWorkflow(call: Call) {
   const goalTarget = { subject, type: "goal", id: goal.data.id };
   const targets: object[] = [goalTarget];
   try {
-    const goalQuery = await help("query", "goal_summary");
+    const goalQuery = await help("query", "goal.summary");
     const conversions = await read("query", {
       ...goalQuery.executeExample,
       subject,

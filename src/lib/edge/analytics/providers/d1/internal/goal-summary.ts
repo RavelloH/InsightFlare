@@ -72,14 +72,15 @@ function countValue(value: unknown): number {
   return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
 }
 
-const goalBatch = createConversionBatch<
-  {
-    env: Env;
-    dataset: ScopedDatasetSql;
-    filter: FilterDocument;
-  },
-  GoalSummaryAggregateRow
->(async (inputs) => {
+interface GoalBatchInput {
+  readonly env: Env;
+  readonly dataset: ScopedDatasetSql;
+  readonly filter: FilterDocument;
+}
+
+async function readGoalSummariesTogether(
+  inputs: readonly GoalBatchInput[],
+): Promise<GoalSummaryAggregateRow[] | "budgetFallback" | "sourceFallback"> {
   const { env, dataset, filter } = inputs[0]!;
   if (
     inputs.some(
@@ -91,28 +92,45 @@ const goalBatch = createConversionBatch<
     )
   )
     return "sourceFallback";
-  const source = compileMarkedObservationSource(dataset, filter, false, {
-    extraFilters: inputs.slice(1).map((item) => item.filter),
-  });
-  // Private dashboard scope covers exactly one site. Compute both base
-  // counts once, even if none of the conversion predicates match.
-  const conversions = inputs.map((_, index) => {
-    const marker = index === 0 ? "is_goal" : "match_" + index;
-    return `COUNT(DISTINCT CASE WHEN ${marker}=1 AND TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS sessions_${index},
-    COUNT(DISTINCT CASE WHEN ${marker}=1 AND TRIM(COALESCE(visitor_id, '')) != '' THEN visitor_id END) AS visitors_${index}`;
-  });
-  const sql = `WITH ${dataset.ctes.trim()}, ${source.cte}
+  const conversions = inputs.map(
+    (_, index) =>
+      `COUNT(DISTINCT CASE WHEN match_${index}=1 AND TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS sessions_${index},
+    COUNT(DISTINCT CASE WHEN match_${index}=1 AND TRIM(COALESCE(visitor_id, '')) != '' THEN visitor_id END) AS visitors_${index}`,
+  );
+  const statement = (inlineTextLists: boolean) => {
+    const source = compileMarkedObservationSource(dataset, filter, false, {
+      extraFilters: inputs.slice(1).map((item) => item.filter),
+      inlineTextLists,
+    });
+    // Private dashboard scope covers exactly one site. Reduce its rows to one
+    // per session first: every count below sorts what it reads again. The base
+    // counts are complete even if no conversion predicate matches.
+    const sql = `WITH ${dataset.ctes.trim()}, ${source.cte},
+goal_identities AS MATERIALIZED (
+  SELECT session_id, visitor_id, ${inputs
+    .map(
+      (_, index) =>
+        `MAX(${index === 0 ? "is_goal" : "match_" + index}) AS match_${index}`,
+    )
+    .join(", ")}
+  FROM source_observations WHERE site_pk IS NOT NULL
+  GROUP BY session_id, visitor_id
+)
 SELECT COUNT(DISTINCT CASE WHEN TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS totalSessions,
 COUNT(DISTINCT CASE WHEN TRIM(COALESCE(visitor_id, '')) != '' THEN visitor_id END) AS totalVisitors,
 ${conversions.join(",\n")}
-FROM source_observations WHERE site_pk IS NOT NULL`;
-  const bindings = [...dataset.bindings, ...source.bindings].map(
-    (b) => b.value,
-  );
-  if (!fitsConversionBatch(sql, bindings.length)) return "budgetFallback";
+FROM goal_identities`;
+    const bindings = [...dataset.bindings, ...source.bindings].map(
+      (b) => b.value,
+    );
+    return fitsConversionBatch(sql, bindings.length) ? { sql, bindings } : null;
+  };
+  // The first form reads less, but needs a bound parameter per listed value.
+  const shared = statement(true) ?? statement(false);
+  if (!shared) return "budgetFallback";
   const [row] = await runWithQueryIdentity(
     { id: "analytics.goal-summary", variant: "batch" },
-    () => queryD1All<Record<string, unknown>>(env, sql, bindings),
+    () => queryD1All<Record<string, unknown>>(env, shared.sql, shared.bindings),
   );
   return inputs.map((_, index) => ({
     totalSessions: countValue(row?.totalSessions),
@@ -120,7 +138,11 @@ FROM source_observations WHERE site_pk IS NOT NULL`;
     convertedSessions: countValue(row?.["sessions_" + index]),
     convertedVisitors: countValue(row?.["visitors_" + index]),
   }));
-});
+}
+const goalBatch = createConversionBatch<
+  GoalBatchInput,
+  GoalSummaryAggregateRow
+>(readGoalSummariesTogether);
 export const runWithGoalBatch = goalBatch.run;
 
 /**
@@ -153,6 +175,37 @@ export async function queryGoalSummaryFromD1(
         : { input: { env, dataset, filter: goalFilter } },
     () => readGoalSummary(env, dataset, goalFilter),
   );
+}
+
+/**
+ * The summaries of several goals of one site, in the order of `goalFilters`.
+ * Reads the data once for as many goals as fit into one statement.
+ */
+export async function queryGoalSummariesFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  globalFilters: FilterDocument,
+  goalFilters: readonly FilterDocument[],
+): Promise<GoalSummaryAggregateRow[]> {
+  const dataset = baseGoalDataset(siteId, window, globalFilters);
+  const read = async (
+    filters: readonly FilterDocument[],
+  ): Promise<GoalSummaryAggregateRow[]> => {
+    if (filters.length === 0) return [];
+    if (filters.length === 1)
+      return [await readGoalSummary(env, dataset, filters[0]!)];
+    const rows = await readGoalSummariesTogether(
+      filters.map((filter) => ({ env, dataset, filter })),
+    );
+    if (typeof rows !== "string") return rows;
+    const half = Math.ceil(filters.length / 2);
+    return [
+      ...(await read(filters.slice(0, half))),
+      ...(await read(filters.slice(half))),
+    ];
+  };
+  return read(goalFilters);
 }
 
 async function readGoalSummary(

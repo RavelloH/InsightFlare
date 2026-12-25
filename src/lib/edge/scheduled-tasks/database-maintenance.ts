@@ -1,7 +1,13 @@
 import { createDatabaseRuntime } from "@/lib/db";
+import { aiLedger } from "@/lib/edge/ai/workers-ai";
 import { cleanupOAuth } from "@/lib/oauth/maintenance";
 
-import type { ScheduledTaskContext, ScheduledTaskOutcome } from "./runner";
+import { loadRetentionConfig } from "./retention-config";
+import type {
+  ScheduledTaskContext,
+  ScheduledTaskOutcome,
+  ScheduledTaskStopReason,
+} from "./runner";
 
 const DELETE_BATCH_SIZE = 100;
 const MAX_DELETE_BATCHES_PER_TABLE = 1000;
@@ -14,6 +20,7 @@ async function deleteExpiredInBatches(
 ): Promise<number> {
   let deleted = 0;
   for (let batch = 0; batch < MAX_DELETE_BATCHES_PER_TABLE; batch += 1) {
+    if (context.shouldStop?.()) break;
     const result = await createDatabaseRuntime(context.env.DB).run({
       sql: `
         DELETE FROM ${table}
@@ -33,6 +40,38 @@ async function deleteExpiredInBatches(
     if (changes < DELETE_BATCH_SIZE) break;
   }
   return deleted;
+}
+
+/** Null when there is no ledger or it could not be reached. */
+async function deleteOldAiUsage({
+  env,
+  logger,
+}: ScheduledTaskContext): Promise<number | null> {
+  if (!env.AI_LEDGER_DO) return null;
+  try {
+    // Not the retention of the context: it holds defaults after a failed read.
+    const { aiUsageDays } = await loadRetentionConfig(env);
+    return await aiLedger({ AI_LEDGER_DO: env.AI_LEDGER_DO }).prune(
+      aiUsageDays,
+    );
+  } catch {
+    // The next daily run deletes the same days.
+    await logger.warn("ai_usage_cleanup_failed", "AI usage cleanup failed");
+    return null;
+  }
+}
+
+async function stoppedOutcome(
+  { logger }: ScheduledTaskContext,
+  summary: Record<string, number>,
+  stopped: ScheduledTaskStopReason,
+): Promise<ScheduledTaskOutcome> {
+  await logger.info(
+    "database_maintenance_stopped",
+    "Database maintenance stopped before it was complete",
+    { ...summary, reason: stopped },
+  );
+  return { status: "success", summary, stopped };
 }
 
 export async function runDatabaseMaintenance(
@@ -56,6 +95,10 @@ export async function runDatabaseMaintenance(
     context,
     "notification_messages",
   );
+
+  const deleted = { logsDeleted, runsDeleted, notificationsDeleted };
+  let stopped = context.shouldStop?.();
+  if (stopped) return stoppedOutcome(context, deleted, stopped);
 
   const now = Date.now();
   const staleResult = await createDatabaseRuntime(env.DB).run({
@@ -84,12 +127,23 @@ export async function runDatabaseMaintenance(
     sql: "PRAGMA optimize",
     tag: "scheduled_tasks.maintenance.optimize",
   });
-  const oauthDeleted = await cleanupOAuth(createDatabaseRuntime(env.DB));
+  const oauthDeleted = await cleanupOAuth(
+    createDatabaseRuntime(env.DB),
+    undefined,
+    context.shouldStop,
+  );
+  stopped = context.shouldStop?.();
+  if (stopped)
+    return stoppedOutcome(
+      context,
+      { ...deleted, staleRunsMarkedFailed, oauthDeleted },
+      stopped,
+    );
+  const aiUsageDaysDeleted = await deleteOldAiUsage(context);
   const summary = {
     oauthDeleted,
-    logsDeleted,
-    runsDeleted,
-    notificationsDeleted,
+    ...(aiUsageDaysDeleted === null ? {} : { aiUsageDaysDeleted }),
+    ...deleted,
     staleRunsMarkedFailed,
   };
   await logger.info(

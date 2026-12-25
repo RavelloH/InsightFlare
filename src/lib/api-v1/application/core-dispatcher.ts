@@ -23,7 +23,6 @@ import {
 } from "@/lib/custom-dashboards/server/resource-service";
 import {
   compileD1Query,
-  createD1DatabaseClient,
   createDatabaseRuntime,
   eq,
   filter,
@@ -38,6 +37,10 @@ import {
   canAccessSiteId,
   hasFullSiteAccess,
 } from "@/lib/edge/auth/api-key-auth";
+import {
+  createAccessDatabaseClient,
+  repeatRefusedReads,
+} from "@/lib/edge/runtime/d1-overload";
 import type { Env } from "@/lib/edge/types";
 import {
   decodePageCursor,
@@ -73,7 +76,7 @@ async function teamByPrincipal(
     }),
     1,
   );
-  const row = await createD1DatabaseClient(env.DB).first(
+  const row = await createAccessDatabaseClient(env.DB).first(
     compileD1Query(teamQuery, { tag: "api-v1.teams.first" }),
   );
   if (row && row.id !== null) {
@@ -85,23 +88,36 @@ async function teamByPrincipal(
     createdAt: principal.createdAt ?? 0,
   };
 }
-async function visibleSiteCount(
+async function teamSiteIds(
   env: Env,
   principal: ApiKeyPrincipal,
-): Promise<number> {
+): Promise<Set<string>> {
   const sites = scan(schema.sites);
   const teamSites = filter(
     sites,
     eq(sites.columns.team_id, param(principal.teamId)),
   );
   const siteIds = project(teamSites, { id: teamSites.columns.id });
-  const rows = await createD1DatabaseClient(env.DB).all(
+  const rows = await createAccessDatabaseClient(env.DB).all(
     compileD1Query(siteIds, { tag: "api-v1.sites.all" }),
   );
-  if (hasFullSiteAccess(principal)) return rows.results.length;
-  return rows.results.filter(
-    (site) => site.id !== null && canAccessSiteId(principal, site.id),
-  ).length;
+  const ids = new Set<string>();
+  for (const site of rows.results) {
+    if (site.id !== null) ids.add(site.id);
+  }
+  return ids;
+}
+async function visibleSiteCount(
+  env: Env,
+  principal: ApiKeyPrincipal,
+): Promise<number> {
+  const ids = await teamSiteIds(env, principal);
+  if (hasFullSiteAccess(principal)) return ids.size;
+  let count = 0;
+  for (const id of ids) {
+    if (canAccessSiteId(principal, id)) count += 1;
+  }
+  return count;
 }
 function rootResponse(request: Request): Response {
   if (request.method !== "GET") return methodNotAllowed(request, "GET");
@@ -124,6 +140,7 @@ function rootResponse(request: Request): Response {
 }
 async function tokenCheckResponse(
   request: Request,
+  env: Env,
   principal: ApiKeyPrincipal,
 ): Promise<Response> {
   if (request.method !== "POST") return methodNotAllowed(request, "POST");
@@ -158,12 +175,17 @@ async function tokenCheckResponse(
     );
   }
   const active = (principal.status ?? "active") === "active";
+  const ownedSiteIds = parsed.data.checks.some((check) => check.siteId)
+    ? await teamSiteIds(env, principal)
+    : null;
   return jsonSuccess(
     {
       checks: parsed.data.checks.map((check) => {
         const hasScope = principal.scopes.includes(check.scope as never);
         const hasSite =
-          !check.siteId || canAccessSiteId(principal, check.siteId);
+          !check.siteId ||
+          (canAccessSiteId(principal, check.siteId) &&
+            Boolean(ownedSiteIds?.has(check.siteId)));
         return {
           scope: check.scope,
           ...(check.siteId ? { siteId: check.siteId } : {}),
@@ -191,7 +213,7 @@ export async function dispatchApiV1CoreRoute(
     throw new Error(`${routeId} requires an authenticated principal`);
 
   if (routeId === "core.token.check")
-    return tokenCheckResponse(request, principal);
+    return tokenCheckResponse(request, env, principal);
   if (request.method !== "GET") return methodNotAllowed(request, "GET");
 
   if (routeId === "core.token.get") {
@@ -261,7 +283,7 @@ export async function dispatchApiV1CoreRoute(
     const denied = requireScope(principal.scopes, "analysis:read", request);
     if (denied) return denied;
     const params = new URL(request.url).searchParams;
-    const db = createDatabaseRuntime(env.DB);
+    const db = repeatRefusedReads(createDatabaseRuntime(env.DB));
     const all = hasFullSiteAccess(principal);
     const teamId = principal.teamId;
     const subject = { type: "team" as const, id: teamId };

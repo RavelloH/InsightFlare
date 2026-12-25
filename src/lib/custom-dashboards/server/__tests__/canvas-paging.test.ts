@@ -496,6 +496,138 @@ describe("Canvas signed Explore continuation", () => {
     expect(state.cursors).toEqual([undefined, "signed:100"]);
     expect(state.authorized()).toBe(2);
   });
+
+  it("continues paging without pushing filterDsl for a utm* equality filter and retains mid-session UTM visits", async () => {
+    const base = config();
+    const fixture = dashboardConfigV2Schema.parse({
+      ...base,
+      cards: [
+        {
+          id: "card",
+          queries: [
+            {
+              id: "report",
+              kind: "explore",
+              source: { type: "site", siteId },
+              context: { filterMode: "inherit" },
+              definition: {
+                source: "visit",
+                measures: [
+                  { id: "views", operation: "metric", metric: "views" },
+                ],
+                dimensions: [
+                  {
+                    id: "source",
+                    field: { kind: "visit", field: "utmSource" },
+                  },
+                ],
+              },
+            },
+          ],
+          transforms: [
+            {
+              id: "kept",
+              kind: "filter",
+              inputs: ["report"],
+              params: {
+                mode: "all",
+                predicates: [
+                  {
+                    fieldId: "source",
+                    operator: "eq",
+                    value: "newsletter",
+                  },
+                ],
+              },
+            },
+          ],
+          visualization: {
+            mode: "preset",
+            presetId: "table",
+            presetVersion: 1,
+            bindings: {
+              dimensions: [{ datasetId: "kept", fieldId: "source" }],
+              measures: [{ datasetId: "kept", fieldId: "views" }],
+            },
+          },
+        },
+      ],
+    });
+    const cursors: (string | null | undefined)[] = [];
+    const pushedFilters: unknown[] = [];
+    const result = await readCanvasCardData(fixture, fixture.cards[0]!, {
+      nowMs: end,
+      timeRange,
+      visibleOnly: true,
+      authorize: async () => ["verified-viewer", siteId],
+      executeExplore: async (_id, request, filters) => {
+        const cursor = request.page?.cursor;
+        cursors.push(cursor);
+        pushedFilters.push(filters.root);
+        const start = cursor ? Number(cursor.slice("signed:".length)) : 0;
+        const count = 101;
+        const size = Math.min(100, count - start);
+        const next = start + size;
+        return {
+          ok: true,
+          data: {
+            source: "visit",
+            rows: Array.from({ length: size }, (_, i) => {
+              const index = start + i;
+              const isMidSessionUtm = index === 100;
+              return {
+                key: String(index),
+                dimensions: {
+                  source: {
+                    kind: "value" as const,
+                    value: isMidSessionUtm ? "newsletter" : `source-${index}`,
+                  },
+                },
+                measures: { views: isMidSessionUtm ? 3 : 1 },
+              };
+            }),
+            columns: [
+              {
+                id: "source",
+                role: "dimension",
+                field: { kind: "visit", field: "utmSource" },
+                valueType: "string",
+                nullable: false,
+                unit: null,
+              },
+              {
+                id: "views",
+                role: "measure",
+                operation: "metric",
+                valueType: "integer",
+                nullable: false,
+                unit: null,
+              },
+            ],
+            pagination: {
+              limit: 100,
+              returned: size,
+              hasMore: next < count,
+              nextCursor: next < count ? "signed:" + next : null,
+            },
+          },
+          meta: { source: "raw", time, approximateVisitors: false },
+        };
+      },
+      executeFixed: async () => {
+        throw new Error("unexpected fixed execution");
+      },
+    });
+    expect(cursors).toEqual([undefined, "signed:100"]);
+    expect(pushedFilters).toEqual([null, null]);
+    expect(result).toMatchObject({ status: "ok", queriesExecuted: 2 });
+    const kept = result.datasets.find(({ id }) => id === "kept");
+    expect(kept?.rows).toHaveLength(1);
+    expect(kept?.rows[0]?.values).toMatchObject({
+      source: { kind: "value", value: "newsletter" },
+      views: { kind: "value", value: 3 },
+    });
+  });
 });
 
 describe("Independent Canvas queries", () => {

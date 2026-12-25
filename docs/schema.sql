@@ -553,6 +553,25 @@ CREATE TABLE oauth_limits (
 
 CREATE INDEX oauth_limits_expiry ON oauth_limits(expires_at);
 
+CREATE TABLE revenue_conflicts (
+  id INTEGER PRIMARY KEY,
+  site_pk INTEGER NOT NULL REFERENCES site_identities(site_pk) CHECK (site_pk > 0),
+  event_name_id INTEGER NOT NULL CHECK (event_name_id IN (-1, -2)),
+  order_id TEXT NOT NULL,
+  -- Empty for purchases.
+  refund_id TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  amount_minor INTEGER NOT NULL,
+  occurred_at INTEGER NOT NULL,
+  -- The purchase or refund it was rejected for; NULL if it was another event.
+  recorded_event_id TEXT,
+  -- Set once a manager ignores it.
+  dismissed_at INTEGER,
+  UNIQUE (site_pk, order_id, event_name_id, refund_id, currency, amount_minor)
+);
+
+CREATE INDEX idx_revenue_conflicts_time ON revenue_conflicts(site_pk, occurred_at);
+
 CREATE TABLE saved_filters (
   id TEXT PRIMARY KEY,
   site_id TEXT NOT NULL,
@@ -648,6 +667,18 @@ CREATE INDEX idx_scheduled_task_schedule_due
 CREATE TABLE site_identities (
   site_pk INTEGER PRIMARY KEY,
   site_id TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE site_insight_days (
+  site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  -- Days since 1970-01-01 on the calendar of the time zone.
+  day INTEGER NOT NULL CHECK (day >= 0),
+  time_zone TEXT NOT NULL,
+  data_json TEXT NOT NULL CHECK (json_valid(data_json)),
+  -- By goal ID and with the fingerprint of the condition that was counted.
+  goals_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(goals_json)),
+  schema_version INTEGER NOT NULL,
+  PRIMARY KEY (site_id, day)
 );
 
 CREATE TABLE sites (
@@ -813,6 +844,12 @@ CREATE TABLE visits (
   site_pk INTEGER NOT NULL REFERENCES site_identities(site_pk)
 );
 
+CREATE INDEX idx_visits_active_last_activity
+  ON visits(last_activity_at)
+  WHERE status IN ('open', 'hidden_pending');
+CREATE INDEX idx_visits_active_site_pk_started_at
+  ON visits(site_pk, started_at, status)
+  WHERE status IN ('open', 'hidden_pending');
 CREATE INDEX idx_visits_created_at_site_pk_performance
   ON visits(created_at, site_pk, started_at, visit_id);
 CREATE INDEX idx_visits_open_last_activity
@@ -922,4 +959,7 @@ INSERT INTO d1_migrations (name) VALUES
   ('0061_oauth_dynamic_authorization.sql'),
   ('0062_project_model.sql'),
   ('0063_tracker_observation_events.sql'),
-  ('0064_refund_order_index.sql');
+  ('0064_refund_order_index.sql'),
+  ('0065_visit_active_partial_indexes.sql'),
+  ('0066_revenue_conflicts.sql'),
+  ('0067_site_insight_days.sql');

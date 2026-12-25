@@ -82,6 +82,7 @@ export function ShareDashboardShell({
             </div>
             <div className="px-3">
               <AnalyticsTabs
+                label={messages.navigation.primary}
                 items={tabs.map((tab) => ({
                   ...tab,
                   label: messages.navigation[tab.key],
@@ -102,7 +103,11 @@ export function ShareDashboardShell({
             />
           </HeaderReveal>
         </div>
-        <main className={contentClassName}>
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className={`${contentClassName} outline-none`}
+        >
           <PageTransition>{children}</PageTransition>
         </main>
       </div>

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
@@ -61,6 +62,23 @@ const CASES: ReadonlyArray<readonly [TrafficChannelInput, TrafficChannelId]> = [
   [{ queryString: "?gclid=&a=1" }, "direct"],
   [{ queryString: "?my_gclid=a1" }, "direct"],
   [{ queryString: "?q=gclid" }, "direct"],
+  // Exact query-key delimiters and case-insensitive click-ID matching.
+  [{ queryString: "" }, "direct"],
+  [{ queryString: "?" }, "direct"],
+  [{ queryString: "??gclid=a1" }, "paid_search"],
+  [{ queryString: "GCLID=a1" }, "paid_search"],
+  [{ queryString: "?GCLID=a1" }, "paid_search"],
+  [{ queryString: "?a=1&MSCLKID=a1&b=2" }, "paid_search"],
+  [{ queryString: "?TTCLID=a1" }, "paid_social"],
+  [{ queryString: "?Fbclid=a1" }, "social"],
+  [{ queryString: "?GCLID=" }, "direct"],
+  [{ queryString: "?GCLID=&a=1" }, "direct"],
+  [{ queryString: "?next=https://x.com?gclid=1" }, "direct"],
+  [{ queryString: "?next=https://x.com?ttclid=1" }, "direct"],
+  [{ queryString: "?next=https://x.com?fbclid=1" }, "direct"],
+  [{ queryString: "?foo-gclid=1" }, "direct"],
+  [{ queryString: "?foo.gclid=1" }, "direct"],
+  [{ queryString: "?Xgclid=1" }, "direct"],
   // Facebook adds fbclid to ordinary links too.
   [{ queryString: "?fbclid=a1" }, "social"],
   [{ queryString: "?fbclid=a1", referrerHost: "m.facebook.com" }, "social"],
@@ -93,6 +111,22 @@ const PLATFORMS: ReadonlyArray<
   [{ queryString: "?fbclid=a1", utmMedium: "social" }, ""],
   [{ queryString: "?fbclid=a1", utmMedium: "Paid_Social" }, "meta"],
   [{ queryString: "?fbclid=a1", utmMedium: "cpc" }, "meta"],
+  // Exact query-key delimiters and case-insensitive click-ID matching.
+  [{ queryString: "" }, ""],
+  [{ queryString: "?" }, ""],
+  [{ queryString: "GCLID=a1" }, "google"],
+  [{ queryString: "?GCLID=a1" }, "google"],
+  [{ queryString: "?TTCLID=a1" }, "tiktok"],
+  [{ queryString: "?Fbclid=a1" }, ""],
+  [{ queryString: "?Fbclid=a1", utmMedium: "cpc" }, "meta"],
+  [{ queryString: "?GCLID=" }, ""],
+  [{ queryString: "?GCLID=&a=1" }, ""],
+  [{ queryString: "?next=https://x.com?gclid=1" }, ""],
+  [{ queryString: "?next=https://x.com?ttclid=1" }, ""],
+  [{ queryString: "?next=https://x.com?fbclid=1", utmMedium: "cpc" }, ""],
+  [{ queryString: "?foo-gclid=1" }, ""],
+  [{ queryString: "?foo.gclid=1" }, ""],
+  [{ queryString: "?Xgclid=1" }, ""],
 ];
 
 describe("ad platform rules", () => {
@@ -213,5 +247,8 @@ describe("traffic channel rules", () => {
       expect(branch.split(" OR ").length).toBeLessThan(80);
     // "?" would look like a parameter.
     expect(sql).not.toContain("?");
+    expect(buildAdPlatformSqlExpression("attribution_entry.")).not.toContain(
+      "?",
+    );
   });
 });

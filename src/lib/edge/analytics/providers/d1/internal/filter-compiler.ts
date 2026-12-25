@@ -24,10 +24,18 @@ import {
   usesSessionEntryAttribution,
 } from "./core-dimensions";
 import { compileExactJsonPointerPredicate } from "./filter-json-pointer";
-import { JSON_EACH_SET_THRESHOLD } from "./filter-sql-set";
+import {
+  compileSqlScalarComparison,
+  type FilterSqlBinding,
+  normalizedSqlColumn,
+  normalizeSqlComparisonValue,
+  scalarBinding,
+  sqlTrimExpression,
+  stringMatchSqlExpression,
+} from "./filter-sql-scalar-compare";
 
+export type { FilterSqlBinding } from "./filter-sql-scalar-compare";
 export { JSON_EACH_SET_THRESHOLD } from "./filter-sql-set";
-export type FilterSqlBinding = string | number;
 
 export interface FilterSql {
   readonly clause: string;
@@ -172,113 +180,17 @@ function directColumn(
   return column(compiler, name);
 }
 
-function normalizedColumn(
-  field: RegisteredFilterField,
-  expression: string,
-): string {
-  if (field.valueKind === "number" || field.valueKind === "boolean") {
-    return expression;
-  }
-  const trimmed = `TRIM(COALESCE(${expression}, ''))`;
-  return field.comparison === "case-insensitive"
-    ? `LOWER(${trimmed})`
-    : trimmed;
-}
-
 function push(compiler: Compiler, value: FilterSqlBinding): string {
   compiler.bindings.push(value);
   return "?";
 }
 
 function jsonSet(values: readonly FilterValue[]): string {
-  const encoded = JSON.stringify(values.map((value) => scalar(value)));
+  const encoded = JSON.stringify(values.map((value) => scalarBinding(value)));
   if (encoded === undefined) {
     throw new TypeError("Filter set values must be JSON serializable.");
   }
   return encoded;
-}
-
-function jsonBindingSet(values: readonly FilterSqlBinding[]): string {
-  const encoded = JSON.stringify(values);
-  if (encoded === undefined) {
-    throw new TypeError("Filter set values must be JSON serializable.");
-  }
-  return encoded;
-}
-
-function setComparison(
-  compiler: Compiler,
-  normalized: string,
-  operator: FilterOperator,
-  values: readonly FilterSqlBinding[],
-): string {
-  const sqlOperator = operator === "notIn" ? "NOT IN" : "IN";
-  if (values.length >= JSON_EACH_SET_THRESHOLD) {
-    return `${normalized} ${sqlOperator} (SELECT value FROM json_each(${push(compiler, jsonBindingSet(values))}))`;
-  }
-  const placeholders = values.map((item) => push(compiler, item)).join(", ");
-  return `${normalized} ${sqlOperator} (${placeholders})`;
-}
-
-function scalar(value: FilterValue): FilterSqlBinding {
-  if (value === null || typeof value === "boolean") {
-    throw new TypeError(
-      "This SQL predicate requires a non-null scalar binding.",
-    );
-  }
-  return value;
-}
-
-function fieldScalar(
-  field: RegisteredFilterField,
-  value: FilterValue,
-): FilterSqlBinding {
-  if (value === null) {
-    throw new TypeError(
-      "This SQL predicate requires a non-null scalar binding.",
-    );
-  }
-  if (field.valueKind === "boolean") {
-    if (typeof value !== "boolean")
-      throw new TypeError("Boolean filter values must be boolean.");
-    return value ? 1 : 0;
-  }
-  if (field.valueKind === "number") {
-    if (typeof value !== "number" || !Number.isFinite(value))
-      throw new TypeError("Numeric filter values must be finite numbers.");
-    return value;
-  }
-  return scalar(value);
-}
-
-function stringMatchExpression(
-  left: string,
-  right: string,
-  operator: "contains" | "startsWith" | "endsWith",
-): string {
-  if (operator === "contains") return `INSTR(${left}, ${right}) > 0`;
-  if (operator === "startsWith")
-    return `SUBSTR(${left}, 1, LENGTH(${right})) = ${right}`;
-  return `(LENGTH(${right}) = 0 OR SUBSTR(${left}, -LENGTH(${right})) = ${right})`;
-}
-
-function boundStringMatch(
-  compiler: Compiler,
-  left: string,
-  value: string,
-  operator: "contains" | "startsWith" | "endsWith",
-): string {
-  if (operator === "contains")
-    return `INSTR(${left}, ${push(compiler, value)}) > 0`;
-  if (operator === "startsWith") {
-    const lengthValue = push(compiler, value);
-    const compareValue = push(compiler, value);
-    return `SUBSTR(${left}, 1, LENGTH(${lengthValue})) = ${compareValue}`;
-  }
-  const emptyValue = push(compiler, value);
-  const lengthValue = push(compiler, value);
-  const compareValue = push(compiler, value);
-  return `(LENGTH(${emptyValue}) = 0 OR SUBSTR(${left}, -LENGTH(${lengthValue})) = ${compareValue})`;
 }
 
 type OrVectorOperator = "eq" | "contains" | "startsWith" | "endsWith";
@@ -289,18 +201,6 @@ type OrVectorCondition = {
   readonly operator: OrVectorOperator;
   readonly value: string | number;
 };
-
-function storedComparisonValue(
-  field: RegisteredFilterField,
-  value: string | number,
-  operator: FilterOperator,
-): string | number {
-  return field.profile === "direct-referrer" &&
-    value === "__direct__" &&
-    ["eq", "neq", "in", "notIn"].includes(operator)
-    ? ""
-    : value;
-}
 
 function orVectorCondition(
   compiler: Compiler,
@@ -329,7 +229,7 @@ function orVectorCondition(
     field,
     source: directColumn(compiler, compilerStrategyFor(field)),
     operator: item.operator,
-    value: storedComparisonValue(field, item.value, item.operator),
+    value: normalizeSqlComparisonValue(field, item.value, item.operator),
   };
 }
 
@@ -344,7 +244,7 @@ function jsonOrStringComparison(
 ): string {
   if (item.operator === "eq")
     throw new TypeError("Equality uses the scalar JSON set comparison.");
-  const normalized = normalizedColumn(item.field, item.source);
+  const normalized = normalizedSqlColumn(item.field, item.source);
   if (
     compiler.inlineTextLists &&
     item.operator !== "endsWith" &&
@@ -353,8 +253,8 @@ function jsonOrStringComparison(
     const test = item.operator === "startsWith" ? "= 1" : "> 0";
     const bound =
       item.field.comparison === "case-insensitive"
-        ? "LOWER(TRIM(?))"
-        : "TRIM(?)";
+        ? `LOWER(${sqlTrimExpression("?")})`
+        : sqlTrimExpression("?");
     const matches = values.map((value) => {
       compiler.bindings.push(value);
       return `INSTR(${normalized}, ${bound}) ${test}`;
@@ -366,12 +266,12 @@ function jsonOrStringComparison(
   compiler.orLikeIndex += 1;
   const value =
     item.field.comparison === "case-insensitive"
-      ? `LOWER(TRIM(${alias}.value))`
-      : `TRIM(${alias}.value)`;
+      ? `LOWER(${sqlTrimExpression(`${alias}.value`)})`
+      : sqlTrimExpression(`${alias}.value`);
   return `EXISTS (
     SELECT 1
     FROM json_each(${push(compiler, JSON.stringify(values))}) AS ${alias}
-    WHERE ${stringMatchExpression(normalized, value, item.operator)}
+    WHERE ${stringMatchSqlExpression(normalized, value, item.operator)}
   )`;
 }
 
@@ -380,7 +280,7 @@ function vectorOrComparison(
   item: OrVectorCondition,
   values: readonly (string | number)[],
 ): string {
-  const normalized = normalizedColumn(item.field, item.source);
+  const normalized = normalizedSqlColumn(item.field, item.source);
   if (item.operator === "eq") {
     return `${normalized} IN (SELECT value FROM json_each(${push(compiler, jsonSet(values))}))`;
   }
@@ -432,54 +332,21 @@ function comparison(
   operator: FilterOperator,
   value: FilterValue | readonly FilterValue[] | undefined,
 ): string {
-  const normalized = normalizedColumn(field, source);
-  if (
-    field.profile === "direct-referrer" &&
-    typeof value === "string" &&
-    value === "__direct__" &&
-    (operator === "eq" || operator === "neq")
-  ) {
-    return `${normalized} ${operator === "eq" ? "=" : "!="} ''`;
-  }
-  if (operator === "exists" || operator === "notNull")
-    return `${source} IS NOT NULL`;
-  if (operator === "notExists" || operator === "isNull")
-    return `${source} IS NULL`;
-  if (operator === "isEmpty") return `${source} IS NOT NULL AND ${source} = ''`;
-  if (operator === "notEmpty")
-    return `${source} IS NOT NULL AND ${source} != ''`;
-  if (Array.isArray(value)) {
-    if (operator === "between") {
-      return `${normalized} BETWEEN ${push(compiler, fieldScalar(field, value[0]!))} AND ${push(compiler, fieldScalar(field, value[1]!))}`;
+  const compiled = compileSqlScalarComparison(
+    { sql: source, bindings: [], field },
+    operator,
+    value,
+    (input, op) => normalizeSqlComparisonValue(field, input as FilterValue, op),
+  );
+  for (const binding of compiled.bindings) {
+    if (binding === null) {
+      throw new TypeError(
+        "This SQL predicate requires a non-null scalar binding.",
+      );
     }
-    const storedValues =
-      field.profile === "direct-referrer"
-        ? value.map((item) => (item === "__direct__" ? "" : item))
-        : value;
-    return setComparison(
-      compiler,
-      normalized,
-      operator,
-      storedValues.map((item) => fieldScalar(field, item)),
-    );
+    compiler.bindings.push(binding);
   }
-  const binding = fieldScalar(field, value as FilterValue);
-  if (
-    operator === "contains" ||
-    operator === "startsWith" ||
-    operator === "endsWith"
-  ) {
-    return boundStringMatch(compiler, normalized, String(binding), operator);
-  }
-  const sqlOperator: Record<string, string> = {
-    eq: "=",
-    neq: "!=",
-    gt: ">",
-    gte: ">=",
-    lt: "<",
-    lte: "<=",
-  };
-  return `${normalized} ${sqlOperator[operator]!} ${push(compiler, binding)}`;
+  return compiled.sql;
 }
 
 function sessionBoundary(
@@ -560,7 +427,8 @@ function condition(compiler: Compiler, item: FilterCondition): string {
 
 function expression(compiler: Compiler, item: FilterExpression): string {
   if (item.kind === "condition") return condition(compiler, item);
-  if (item.kind === "not") return `(NOT (${expression(compiler, item.child)}))`;
+  if (item.kind === "not")
+    return `(NOT (COALESCE((${expression(compiler, item.child)}), 0)))`;
   if (item.kind === "or") return orExpression(compiler, item.children);
   const operator = item.kind === "and" ? " AND " : " OR ";
   return `(${item.children.map((child) => expression(compiler, child)).join(operator)})`;

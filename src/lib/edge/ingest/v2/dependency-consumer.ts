@@ -1,5 +1,6 @@
 import type { DatabaseRuntime, DatabaseStatement } from "@/lib/db";
 import { ORPHAN_CUSTOM_EVENT_TIMEOUT_MS } from "@/lib/edge/ingest/constants";
+import { visitIdentityBindings } from "@/lib/edge/ingest/sql";
 import { toUnixSeconds } from "@/lib/edge/ingest/time";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 
@@ -17,6 +18,7 @@ import {
 } from "./deps";
 import { type ExistingEventFact, sameTransportFact } from "./event-preflight";
 import type { LegacyEventRecord } from "./lines";
+import { noteRevenueConflicts, revenueEventId } from "./revenue-conflicts";
 import type { ReducerState } from "./state";
 import type { VisitorCandidate } from "./visitor-index";
 import { readLegacyEventRecord, readWalRange, type WalStorage } from "./wal";
@@ -341,6 +343,15 @@ export async function consumeDependencies(input: {
         // The main receipt covers the deferred line, not its fact. A
         // persisted ID is only proof of a retry when its immutable content
         // matches. Quarantine a proven conflict without emitting effects.
+        if (converted.ok)
+          await noteRevenueConflicts(db, sitePk, [
+            {
+              record: converted.record,
+              recordedEventId: persisted
+                ? revenueEventId(persisted.event_name_id, id)
+                : null,
+            },
+          ]);
         quarantineInvalidEvent(
           storage,
           state,
@@ -413,12 +424,7 @@ export async function consumeDependencies(input: {
         business = [
           {
             sql: "UPDATE visits SET user_id = ?, user_name = ? WHERE site_pk = ? AND visit_id = ?",
-            bindings: [
-              patch.userId,
-              patch.userName || null,
-              sitePk,
-              dep.visitId,
-            ],
+            bindings: [...visitIdentityBindings(patch), sitePk, dep.visitId],
             tag: "ingest.v2.dependency.identify",
           },
         ];

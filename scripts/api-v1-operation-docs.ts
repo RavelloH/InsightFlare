@@ -193,7 +193,30 @@ const lastThirtyMinutes = {
 };
 const blogFilter = { type: "dsl", expression: 'page.path startsWith "/blog"' };
 
+/** Matches the range of `last7Days` in the other examples. */
+const last7DaysExampleMeta = (
+  currencyConversion?: Record<string, unknown>,
+) => ({
+  requestId: "req_01J7EXAMPLE",
+  generatedAt: "2026-11-22T08:30:12Z",
+  timeRange: {
+    from: "2026-11-15T00:00:00Z",
+    to: "2026-11-22T00:00:00Z",
+    timeZone: "UTC",
+  },
+  source: "raw",
+  accuracy: "exact",
+  filterScope: { requested: "auto", resolved: "event" },
+  ...(currencyConversion && { currencyConversion }),
+});
+
 /* ---------- Operations ---------- */
+
+const goalTargetFields = {
+  goalId: "ID of a saved goal (see List goals).",
+  expression:
+    'A condition that is not saved, written like the filter of a goal, e.g. `event.name eq "signup"`. `goal` is null in the response.',
+};
 
 export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   /* Discovery, token, team */
@@ -430,11 +453,15 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.overview": {
     summary: "Get site analytics overview",
     description:
-      "Returns aggregate metrics for the time range, such as views, sessions, visitors, bounce rate, and average duration.",
+      "Returns aggregate metrics for the time range. Views, sessions, visitors, bounces, bounce rate and durations are always included.",
+    fields: {
+      metrics:
+        "Add `viewsPerSession` or `events` (the number of custom events) to include them. The other metrics are always returned.",
+    },
     requestExample: {
       timeRange: last7Days,
       filter: blogFilter,
-      metrics: ["views", "visitors", "bounceRate"],
+      metrics: ["viewsPerSession", "events"],
     },
   },
   "site.analytics.timeseries": {
@@ -571,8 +598,15 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "team.analytics.overview": {
     summary: "Get team analytics overview",
     description:
-      "Returns aggregate metrics across all sites the API key can access.",
-    requestExample: { timeRange: last7Days, metrics: ["views", "visitors"] },
+      "Returns aggregate metrics across all sites the API key can access. Views, sessions, visitors, bounces, bounce rate and durations are always included.",
+    fields: {
+      metrics:
+        "Add `viewsPerSession` or `events` (the number of custom events) to include them. The other metrics are always returned.",
+    },
+    requestExample: {
+      timeRange: last7Days,
+      metrics: ["viewsPerSession", "events"],
+    },
   },
   "team.analytics.timeseries": {
     summary: "Get team analytics time series",
@@ -711,9 +745,463 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.revenueSummary": {
     summary: "Get revenue summary",
     description:
-      "Returns revenue from trusted server-side @purchase and @refund system events, grouped by currency (currencies are never mixed or converted). Amounts are exact decimal strings in integer minor units of each currency; `exponent` gives the currency's minor-unit digits. grossMinor and refundsMinor are the confirmed purchase and refund amounts whose occurredAt falls in the range; netMinor is their difference (analytic net, not accounting revenue). averageOrderValueMinor is rounded half up to a minor unit. refundRateSameWindow divides same-range refunds by same-range purchases and can exceed 1. Ordinary events named like system events are never counted. Filters are not supported.",
-    fields: { currency: "Only this ISO 4217 currency code." },
-    requestExample: { timeRange: last7Days, currency: "USD" },
+      "Returns revenue from trusted server-side @purchase and @refund system events for each currency. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done. After a conversion, orders without an exchange rate stay in their own currency. grossMinor and refundsMinor are the purchases and refunds in the range, and netMinor is their difference (analytic net, not accounting revenue). refundRate divides refunds by purchases of the same range and can exceed 1. buyers are visitors with an order, and conversionRate divides them by `visitors`, which is null if the filter selects single events. orderLinks counts orders by their link to a visitor: a recorded visit, only another ID (direct), a visit that was never recorded (missing), or none. A filter selects orders, and refunds follow their order; diagnostics is null with a filter.",
+    fields: {
+      currency:
+        "Only orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Convert every order to this ISO 4217 currency with the exchange rate of its day. Not together with currency.",
+    },
+    requestExample: { timeRange: last7Days, convertTo: "USD" },
+    responseExample: {
+      data: {
+        visitors: 3980,
+        currencies: [
+          {
+            currency: "USD",
+            exponent: 2,
+            grossMinor: "1299000",
+            refundsMinor: "45900",
+            netMinor: "1253100",
+            orders: 150,
+            refunds: 5,
+            averageOrderValueMinor: "8660",
+            refundRate: 0.03533487297921478,
+            buyers: 139,
+            conversionRate: 0.03492462311557789,
+            orderLinks: { visit: 141, direct: 6, missing: 1, none: 2 },
+          },
+        ],
+        diagnostics: {
+          unmatchedRefunds: 0,
+          currencyMismatchedRefunds: 0,
+          overRefundedOrders: 0,
+          conflictingReports: 0,
+          issues: [],
+        },
+      },
+      meta: last7DaysExampleMeta({
+        convertedTo: "USD",
+        originalCurrencies: ["EUR", "USD"],
+        provisionalRates: false,
+      }),
+    },
+  },
+  "site.analytics.revenueTimeseries": {
+    summary: "Get revenue time series",
+    description:
+      "Returns purchases, refunds and orders over time for each currency, with the totals of the range. Buckets without orders are included. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
+    fields: {
+      currency:
+        "Only orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Convert every order to this ISO 4217 currency with the exchange rate of its day. Not together with currency.",
+    },
+    requestExample: { timeRange: last7Days, interval: "day", convertTo: "USD" },
+    responseExample: {
+      data: {
+        interval: "day",
+        currencies: [
+          {
+            currency: "USD",
+            exponent: 2,
+            grossMinor: "1299000",
+            refundsMinor: "45900",
+            netMinor: "1253100",
+            orders: 150,
+            points: [
+              {
+                timestamp: "2026-11-15T00:00:00Z",
+                grossMinor: "171000",
+                refundsMinor: "0",
+                netMinor: "171000",
+                orders: 20,
+              },
+              {
+                timestamp: "2026-11-16T00:00:00Z",
+                grossMinor: "194500",
+                refundsMinor: "12900",
+                netMinor: "181600",
+                orders: 23,
+              },
+            ],
+          },
+        ],
+      },
+      meta: last7DaysExampleMeta({
+        convertedTo: "USD",
+        originalCurrencies: ["EUR", "USD"],
+        provisionalRates: false,
+      }),
+    },
+  },
+  "site.analytics.revenueBreakdown": {
+    summary: "Break down revenue by a dimension",
+    description:
+      "Returns the values with the highest gross revenue for each currency. channel, referrer and campaign are those of the session that ordered, country and device those of its visit, and kind is the order type sent with the purchase. An empty value means that the session or order has none; `unknown` has the orders without a recorded session or visit and refunds without a purchase, and `other` adds up the values beyond `limit`. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
+    fields: {
+      limit: "Values to list for each currency, 1–200.",
+      currency:
+        "Only orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Convert every order to this ISO 4217 currency with the exchange rate of its day. Not together with currency.",
+    },
+    pathParameters: {
+      dimension: { description: "What to group the orders by." },
+    },
+    requestExample: { timeRange: last7Days, limit: 10, convertTo: "USD" },
+    responseExample: {
+      data: {
+        dimension: "channel",
+        currencies: [
+          {
+            currency: "USD",
+            exponent: 2,
+            items: [
+              {
+                value: "organic_search",
+                grossMinor: "612000",
+                refundsMinor: "21900",
+                netMinor: "590100",
+                orders: 71,
+                visitors: 1672,
+              },
+              {
+                value: "direct",
+                grossMinor: "451000",
+                refundsMinor: "24000",
+                netMinor: "427000",
+                orders: 52,
+                visitors: 1075,
+              },
+            ],
+            other: {
+              values: 3,
+              grossMinor: "218500",
+              refundsMinor: "0",
+              netMinor: "218500",
+              orders: 25,
+            },
+            unknown: {
+              grossMinor: "17500",
+              refundsMinor: "0",
+              netMinor: "17500",
+              orders: 2,
+            },
+          },
+        ],
+      },
+      meta: last7DaysExampleMeta({
+        convertedTo: "USD",
+        originalCurrencies: ["EUR", "USD"],
+        provisionalRates: false,
+      }),
+    },
+  },
+  "site.analytics.revenueOrdersSearch": {
+    summary: "Search orders",
+    description:
+      "Lists orders in the range, newest first. refundedMinor has all refunds of the order so far, also those outside the range. With `convertTo`, `converted` has the same amounts in that currency, or null without an exchange rate; the original amounts stay. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
+    fields: {
+      search: "Only orders whose order ID contains this text.",
+      refundStatus: "Only orders that were not, partly, or fully refunded.",
+      link: "Only orders connected to a visitor through a visit, an ID alone, a visit ID that was never recorded, or not at all.",
+      currency:
+        "Only orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Convert every order to this ISO 4217 currency with the exchange rate of its day. Not together with currency.",
+    },
+    requestExample: {
+      timeRange: last7Days,
+      refundStatus: "none",
+      page: { limit: 50 },
+    },
+    responseExample: {
+      data: {
+        items: [
+          {
+            eventId: "purchase:1042",
+            orderId: "1042",
+            occurredAt: "2026-11-22T08:04:27Z",
+            currency: "EUR",
+            exponent: 2,
+            amountMinor: "4900",
+            refundedMinor: "0",
+            converted: null,
+            kind: "subscription",
+            link: "visit",
+            sessionId: "ses_71c49127",
+            visitorId: "vis_5a9618f1",
+            userId: null,
+            channel: "organic_search",
+            referrer: "google.com",
+            campaign: "",
+            pathname: "/pricing",
+            country: "DE",
+            region: "Berlin",
+            device: "desktop",
+            browser: "Chrome",
+            os: "Windows",
+          },
+        ],
+        pagination: {
+          limit: 50,
+          returned: 1,
+          hasMore: false,
+          nextCursor: null,
+        },
+      },
+      meta: last7DaysExampleMeta({ convertedTo: null }),
+    },
+  },
+  "site.analytics.sessionPaths": {
+    summary: "List the paths of sessions",
+    description:
+      'Returns the most common sequences of pages and events within a session, from a start to an end. Steps are written as `page:/path` or `event:<event key>`, such as `event:custom:signup`, in the request and in the result. Only what happened in the range counts, and a step that repeats the one before it is not a new step. A filter selects whole sessions by default. `sessions` has the sessions with a path; divided by `startedSessions` it is the rate that gets from the start to the end, or with `missed` the rate that does not. `flows` counts how sessions go from each step to the next one in the direction of the report, over all paths: `next` is null if the path is over, "other" adds up what a step does not name, and "more" stands for steps left out before the end.',
+    fields: {
+      nodes: "What the steps are: pages (default), events or both.",
+      direction:
+        "Which side steps are counted and long paths are kept from: forward (default) from the start, or backward from the end.",
+      start:
+        "Paths start at the first occurrence of this page or event in the session. Without it, at the first step.",
+      end: "Paths end at its first occurrence after the start, and sessions without it have no path. Without it, at the last step.",
+      missed:
+        "Return the sessions that do not get from the start to the end instead, up to their last step. Needs end.",
+      steps: "Steps to show: 3, 5 (default) or 7.",
+      mergeIds:
+        "Count paths that only differ in numbers and UUIDs as one page, /orders/:id. Default true.",
+      directories:
+        "1 or 2 to count all pages below the same directories of this depth as one, such as /blog/*. Default 0 for none.",
+      exclude:
+        "Pages and events that are no steps. What is before and after them follows each other.",
+      through:
+        "Only sessions at all of these places, at most one for each step. Steps count from 1 in the direction of the report; a null node stands for a path that is over before the step.",
+      limit:
+        "Paths to list, 1–200. The rest is added up in `other`; flows and counts include it.",
+    },
+    requestExample: {
+      timeRange: last7Days,
+      start: "page:/pricing",
+      steps: 3,
+      limit: 10,
+    },
+    responseExample: {
+      data: {
+        totalSessions: 5230,
+        startedSessions: 1000,
+        sessions: 1000,
+        averageSteps: 2.1,
+        singleStepSessions: 320,
+        twoStepSessions: 410,
+        paths: [
+          { steps: ["page:/pricing"], more: false, sessions: 320 },
+          {
+            steps: ["page:/pricing", "page:/signup"],
+            more: false,
+            sessions: 410,
+          },
+          {
+            steps: ["page:/pricing", "page:/docs", "page:/signup"],
+            more: false,
+            sessions: 150,
+          },
+        ],
+        other: { paths: 14, sessions: 120 },
+        flows: [
+          {
+            step: 1,
+            node: "page:/pricing",
+            next: "page:/signup",
+            sessions: 410,
+          },
+          { step: 1, node: "page:/pricing", next: null, sessions: 320 },
+          { step: 1, node: "page:/pricing", next: "page:/docs", sessions: 270 },
+          { step: 2, node: "page:/signup", next: null, sessions: 410 },
+          { step: 2, node: "page:/docs", next: "page:/signup", sessions: 150 },
+          { step: 2, node: "page:/docs", next: "other", sessions: 120 },
+        ],
+      },
+      meta: {
+        ...last7DaysExampleMeta(),
+        filterScope: { requested: "auto", resolved: "session" },
+      },
+    },
+  },
+  "site.analytics.attributionReport": {
+    summary: "Credit conversions to their sources",
+    description:
+      "Credits conversions to the sessions before them, by one or more models. Every model hands out each conversion exactly once: last_non_direct to the last session that was not direct, last and first to that session, and linear in equal parts to all. Conversions are orders, an event, views of a page, a saved goal or an unsaved condition in filter DSL. The filter and the range select conversions; the sessions of the same visitor in the `lookbackDays` before them count even if they do not match or began earlier. `dimension` is a property of the first visit of a session; an empty value means that it has none. `unattributed` has conversions without a known session. conversionRate is convertedVisitors / visitors; visitors is null if the filter selects single events. Purchases have one group for each currency, with amounts as exact decimal strings in integer minor units; other conversions have a single group without amounts. All refunds of an order so far count for it. Without `convertTo`, each currency is reported on its own, whatever currency the site reports in; for purchases, `meta.currencyConversion` states what was done.",
+    fields: {
+      conversion:
+        'What to count: {kind:"purchase",includeRenewals?}, {kind:"event",eventKey}, such as custom:signup, {kind:"page",path}, {kind:"goal",goalId}, which also requires analysis:read, or {kind:"filter",expression} for single visits or events.',
+      dimension:
+        "channel (default), referrer_site (the domains of a known site in one), referrer (host), platform (ad platform), landing (path), source, medium, campaign, term, content (UTM values), country or device.",
+      counting:
+        "Count a visitor once (default), once per session, or every time. Orders always count one by one.",
+      lookbackDays: "7, 30 (default) or 90 days before each conversion.",
+      currency:
+        "Purchases only: orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Purchases only: convert every order to this ISO 4217 currency with the exchange rate of its day. Not together with currency.",
+      models:
+        "last_non_direct (default), last, first and linear. The first one orders the items.",
+      creditedTo:
+        "Only what the models credit to sessions with this value, to combine two dimensions. The totals of a group still cover all conversions.",
+      limit:
+        "Largest values to keep, 1–200; for purchases by conversions, gross and net each. The rest is added up in `other`.",
+    },
+    requestExample: {
+      timeRange: last7Days,
+      conversion: { kind: "purchase" },
+      dimension: "channel",
+      models: ["last_non_direct", "first"],
+      convertTo: "USD",
+    },
+    responseExample: {
+      data: {
+        visitors: 3980,
+        groups: [
+          {
+            currency: "USD",
+            exponent: 2,
+            conversions: 150,
+            convertedVisitors: 139,
+            conversionRate: 0.03492462311557789,
+            attributed: 148,
+            grossMinor: "1299000",
+            refundsMinor: "45900",
+            netMinor: "1253100",
+            averageSessions: 2.4,
+            averageDelayMs: 302400000,
+            items: [
+              {
+                value: "organic_search",
+                credits: {
+                  last_non_direct: {
+                    conversions: 88,
+                    grossMinor: "760000",
+                    refundsMinor: "24900",
+                    netMinor: "735100",
+                  },
+                  first: {
+                    conversions: 93,
+                    grossMinor: "801500",
+                    refundsMinor: "24900",
+                    netMinor: "776600",
+                  },
+                },
+              },
+              {
+                value: "email",
+                credits: {
+                  last_non_direct: {
+                    conversions: 60,
+                    grossMinor: "521500",
+                    refundsMinor: "21000",
+                    netMinor: "500500",
+                  },
+                  first: {
+                    conversions: 55,
+                    grossMinor: "480000",
+                    refundsMinor: "21000",
+                    netMinor: "459000",
+                  },
+                },
+              },
+            ],
+            other: null,
+            unattributed: {
+              credits: {
+                last_non_direct: {
+                  conversions: 2,
+                  grossMinor: "17500",
+                  refundsMinor: "0",
+                  netMinor: "17500",
+                },
+                first: {
+                  conversions: 2,
+                  grossMinor: "17500",
+                  refundsMinor: "0",
+                  netMinor: "17500",
+                },
+              },
+            },
+          },
+        ],
+      },
+      meta: last7DaysExampleMeta({
+        convertedTo: "USD",
+        originalCurrencies: ["EUR", "USD"],
+        provisionalRates: false,
+      }),
+    },
+  },
+  "site.analytics.attributionPaths": {
+    summary: "List the sessions before conversions",
+    description:
+      "Lists the most common sequences of sessions that led to a conversion, and how conversions are distributed over the number of sessions and the time since the first one. A path names up to four sessions, oldest first and the converting one last; `earlier` marks more sessions before them, and empty `steps` that no session is known. Conversions are orders, an event, views of a page, a saved goal or an unsaved condition in filter DSL. The filter and the range select conversions; the sessions of the same visitor in the `lookbackDays` before them count even if they do not match or began earlier. `dimension` is a property of the first visit of a session; an empty value means that it has none. In `sessions` and `delays`, the upper bounds are exclusive, and null means that there is none. Purchases have one group for each currency, with amounts as exact decimal strings in integer minor units; other conversions have a single group without amounts. All refunds of an order so far count for it. Without `convertTo`, each currency is reported on its own, whatever currency the site reports in; for purchases, `meta.currencyConversion` states what was done.",
+    fields: {
+      conversion:
+        'What to count: {kind:"purchase",includeRenewals?}, {kind:"event",eventKey}, such as custom:signup, {kind:"page",path}, {kind:"goal",goalId}, which also requires analysis:read, or {kind:"filter",expression} for single visits or events.',
+      dimension:
+        "channel (default), referrer_site (the domains of a known site in one), referrer (host), platform (ad platform), landing (path), source, medium, campaign, term, content (UTM values), country or device.",
+      counting:
+        "Count a visitor once (default), once per session, or every time. Orders always count one by one.",
+      lookbackDays: "7, 30 (default) or 90 days before each conversion.",
+      currency:
+        "Purchases only: orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Purchases only: convert every order to this ISO 4217 currency with the exchange rate of its day. Not together with currency.",
+      limit:
+        "Largest paths to keep, 1–200; for purchases by conversions, gross and net each. The rest is added up in `other`.",
+    },
+    requestExample: {
+      timeRange: last7Days,
+      conversion: { kind: "event", eventKey: "custom:signup" },
+      dimension: "channel",
+      limit: 10,
+    },
+    responseExample: {
+      data: {
+        groups: [
+          {
+            conversions: 210,
+            attributed: 210,
+            paths: [
+              {
+                steps: ["organic_search"],
+                earlier: false,
+                conversions: 121,
+                averageDelayMs: 540000,
+              },
+              {
+                steps: ["organic_search", "direct"],
+                earlier: false,
+                conversions: 64,
+                averageDelayMs: 172800000,
+              },
+            ],
+            other: { paths: 9, conversions: 25, averageDelayMs: 432000000 },
+            sessions: [
+              { from: 1, to: 2, conversions: 130 },
+              { from: 2, to: 3, conversions: 66 },
+              { from: 3, to: 4, conversions: 9 },
+              { from: 4, to: 5, conversions: 3 },
+              { from: 5, to: 10, conversions: 2 },
+              { from: 10, to: null, conversions: 0 },
+            ],
+            delays: [
+              { fromMs: 0, toMs: 3600000, conversions: 126 },
+              { fromMs: 3600000, toMs: 86400000, conversions: 21 },
+              { fromMs: 86400000, toMs: 259200000, conversions: 38 },
+              { fromMs: 259200000, toMs: 604800000, conversions: 16 },
+              { fromMs: 604800000, toMs: 2592000000, conversions: 9 },
+            ],
+          },
+        ],
+      },
+      meta: last7DaysExampleMeta(),
+    },
   },
   "site.analytics.eventsTimeseries": {
     summary: "Get events time series",
@@ -819,9 +1307,20 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.sessionsSearch": {
     summary: "Search sessions",
     description:
-      "Lists sessions in the range with their entry page, duration, and views.",
+      "Lists sessions in the range with their entry page, duration, and views. With `sessionPath`, only the sessions behind a report of session paths: use the time range, filter and options of that report to get the sessions it counts.",
+    fields: {
+      sessionPath:
+        "The options of the session path report, without `limit`. Lists all its sessions, or those at the place `at`, or those with exactly the path in `path`; not both.",
+      "sessionPath.at":
+        "A step and node as in `flows`. A null node stands for paths that are over before the step.",
+      "sessionPath.path": "`steps` and `more` of an item of `paths`.",
+    },
     requestExample: {
       timeRange: last7Days,
+      sessionPath: {
+        start: "page:/pricing",
+        at: { step: 2, node: "page:/signup" },
+      },
       sort: { field: "durationMs", direction: "desc" },
       page: { limit: 50 },
     },
@@ -981,12 +1480,15 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.goalSummary": {
     summary: "Get goal summary",
     description:
-      "Returns a goal's conversions and conversion rate by sessions and by visitors.",
+      "Returns the conversions and conversion rate of a goal, or of a condition that is not saved, by sessions and by visitors. Send either goalId or expression.",
+    fields: goalTargetFields,
     requestExample: { timeRange: last7Days, goalId: "gol_123" },
   },
   "site.analytics.goalTimeseries": {
     summary: "Get goal time series",
-    description: "Returns a goal's conversions for each time bucket.",
+    description:
+      "Returns the conversions of a goal, or of a condition that is not saved, for each time bucket. Send either goalId or expression.",
+    fields: goalTargetFields,
     requestExample: {
       timeRange: last7Days,
       goalId: "gol_123",

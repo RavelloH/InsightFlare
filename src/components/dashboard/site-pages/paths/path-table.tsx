@@ -1,6 +1,14 @@
-import { Fragment, memo, useCallback, useMemo } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { sortLocalTableRows } from "@insightflare/product-ui/tabbed-table";
-import { Button } from "@insightflare/ui/button";
+import { Clickable } from "@insightflare/ui/clickable";
 import { RiArrowRightSLine, RiFilterLine } from "@remixicon/react";
 
 import {
@@ -8,6 +16,13 @@ import {
   type TabbedDataTableColumn,
   type TabbedDataTableLoader,
 } from "@/components/dashboard/common/tabbed-data-table-card";
+import {
+  type ComparableRow,
+  compareRows,
+  type ComparisonTableSortKey,
+  createSideColumns,
+  MeasureSelect,
+} from "@/components/dashboard/comparison/comparison-table";
 import { numberFormat } from "@/lib/dashboard/format";
 import { formatRatio } from "@/lib/dashboard-api/client/revenue-format";
 import type { Locale } from "@/lib/i18n/config";
@@ -22,28 +37,63 @@ import type {
 import { pathNodeLabel } from "./path-anchor-picker";
 
 type Tab = "path";
-type Key = "sessions" | "share";
-type Column = TabbedDataTableColumn<Row, Key, Tab>;
+type Measure = "sessions" | "share";
+type Key = Measure | ComparisonTableSortKey;
+type Column<ColumnKey extends string> = TabbedDataTableColumn<
+  Row,
+  ColumnKey,
+  Tab
+>;
 
-interface Row extends SessionPath {
+interface Row extends SessionPath, ComparableRow<Row> {
   readonly key: string;
   /** The steps, with a mark where some are left out. */
   readonly names: readonly string[];
-  /** Set on the row that adds up the paths beyond the limit. */
-  readonly otherPaths?: number;
   /** All sessions with a path, for shares. */
   readonly total: number;
 }
 
-/** The most common paths. */
+const REST = "rest";
+
+/** The paths of one report, and what stands for one that it does not have. */
+function pathRows(
+  { paths, other, sessions: total }: SessionPathReport,
+  namesOf: (path: SessionPath) => readonly string[],
+) {
+  const rows = paths.map((path): Row => {
+    const key = JSON.stringify([path.steps, path.more]);
+    return { ...path, names: namesOf(path), total, key, value: key };
+  });
+  if (other)
+    rows.push({
+      key: REST,
+      value: null,
+      steps: [],
+      names: [],
+      more: false,
+      sessions: other.sessions,
+      otherValues: other.paths,
+      total,
+    });
+  const empty = (row: Row): Row => ({ ...row, sessions: 0, total });
+  return { rows, empty };
+}
+
+/** Not for several paths in one, nor for one that only the other period has. */
+const hasSessions = (row: Row) =>
+  row.otherValues === undefined && row.sessions > 0;
+
+/** The most common paths, now and before. */
 export const PathTable = memo(function PathTable({
   locale,
   messages,
   direction,
   bounded,
   load,
+  comparison,
   requestKey,
   enabled,
+  onSelect,
   onSaveAsFunnel,
 }: {
   readonly locale: Locale;
@@ -53,9 +103,17 @@ export const PathTable = memo(function PathTable({
   readonly bounded: boolean;
   /** The page may already have the report. */
   readonly load: () => Promise<SessionPathReport>;
+  /** Set while the page compares two periods or filters. */
+  readonly comparison: {
+    readonly label: string;
+    readonly requestKey: string;
+    readonly load: () => Promise<SessionPathReport>;
+  } | null;
   /** Changes with everything that the report depends on. */
   readonly requestKey: string;
   readonly enabled: boolean;
+  /** A path that sessions have now, with its description. */
+  readonly onSelect: (path: SessionPath, label: string) => void;
   /** Only for those who can create funnels. */
   readonly onSaveAsFunnel?: (steps: readonly string[]) => void;
 }) {
@@ -67,8 +125,8 @@ export const PathTable = memo(function PathTable({
       ] as const,
     [labels],
   );
-  const columns = useMemo(
-    (): Column[] => [
+  const measures = useMemo(
+    (): Column<Measure>[] => [
       {
         key: "sessions",
         label: messages.common.sessions,
@@ -84,6 +142,25 @@ export const PathTable = memo(function PathTable({
     ],
     [labels, locale, messages],
   );
+  const [measure, setMeasure] = useState<Measure>("sessions");
+  const comparisonLabel = comparison?.label;
+  const columns = useMemo(
+    (): readonly Column<Key>[] =>
+      comparisonLabel === undefined
+        ? measures
+        : createSideColumns<Row, Tab>({
+            column: measures.find(({ key }) => key === measure)!,
+            tab: "path",
+            comparisonLabel,
+            messages,
+          }),
+    [comparisonLabel, measure, measures, messages],
+  );
+  // The columns can change while the rows are on their way.
+  const latestColumns = useRef(columns);
+  useEffect(() => {
+    latestColumns.current = columns;
+  }, [columns]);
   const stepsOf = useCallback(
     ({ steps, more }: SessionPath) => {
       const names = steps.map(pathNodeLabel);
@@ -97,60 +174,71 @@ export const PathTable = memo(function PathTable({
   /** The whole path as text, for the search and exports. */
   const describe = useCallback(
     (row: Row) =>
-      row.otherPaths === undefined
+      row.otherValues === undefined
         ? row.names.join(" > ")
-        : formatI18nTemplate(labels.otherPaths, {
-            count: numberFormat(locale, row.otherPaths),
-          }),
+        : row.otherValues === null
+          ? labels.restPaths
+          : formatI18nTemplate(labels.otherPaths, {
+              count: numberFormat(locale, row.otherValues),
+            }),
     [labels, locale],
   );
+  const loadReference = comparison?.load;
   const loader = useCallback<TabbedDataTableLoader<Tab, Row, Key>>(
     async ({ tab, search, sort }) => {
-      const { paths, other, sessions: total } = await load();
-      const rows = paths.map((path): Row => ({
-        ...path,
-        names: stepsOf(path),
-        total,
-        key: JSON.stringify([path.steps, path.more]),
-      }));
-      if (other)
-        rows.push({
-          key: "other",
-          steps: [],
-          names: [],
-          more: false,
-          sessions: other.sessions,
-          otherPaths: other.paths,
-          total,
-        });
+      const [current, reference] = (
+        await Promise.all([load(), ...(loadReference ? [loadReference()] : [])])
+      ).map((report) => pathRows(report, stepsOf));
+      const rows = reference ? compareRows(current!, reference) : current!.rows;
       const term = search.trim().toLowerCase();
       const matches = term
         ? rows.filter(
             (row) =>
               // May hold a match, because it adds up paths by total only.
-              row.otherPaths !== undefined ||
+              row.otherValues !== undefined ||
               describe(row).toLowerCase().includes(term),
           )
         : rows;
       return {
-        items: sortLocalTableRows(matches, sort, columns, tab, describe),
+        items: sortLocalTableRows(
+          matches,
+          sort,
+          latestColumns.current,
+          tab,
+          describe,
+        ),
         pagination: { hasMore: false, nextCursor: null },
       };
     },
-    [columns, describe, load, stepsOf],
+    [describe, load, loadReference, stepsOf],
   );
+  const key = JSON.stringify([requestKey, comparison?.requestKey]);
   return (
     <TabbedDataTableCard<Tab, Row, Key>
       tabs={tabs}
       columns={columns}
       loader={loader}
       queryEnabled={enabled}
-      requestKey={requestKey}
-      contentTransitionKey={requestKey}
-      defaultSort={{ key: "sessions", direction: "desc" }}
+      requestKey={key}
+      contentTransitionKey={JSON.stringify([key, comparison && measure])}
+      defaultSort={{
+        key: comparison ? "current" : "sessions",
+        direction: "desc",
+      }}
+      headerRight={
+        <MeasureSelect<Measure>
+          label={messages.attribution.compareBy}
+          value={measure}
+          options={
+            comparison &&
+            measures.map(({ key, label }) => [key, label] as const)
+          }
+          onChange={setMeasure}
+        />
+      }
       rowAdapter={{
         renderLabel: (row) =>
-          row.otherPaths === undefined ? (
+          row.otherValues === undefined ? (
             <span className="flex min-w-0 items-center gap-2">
               <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1">
                 {row.names.map((name, index) => (
@@ -169,17 +257,23 @@ export const PathTable = memo(function PathTable({
               </span>
               {/* A funnel has at least two steps. */}
               {onSaveAsFunnel && row.steps.length > 1 ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="shrink-0 text-muted-foreground"
-                  aria-label={`${labels.saveAsFunnel}: ${describe(row)}`}
+                // The margins keep it from making the row higher.
+                <span
+                  className="-my-1 flex shrink-0"
                   title={labels.saveAsFunnel}
-                  onClick={() => onSaveAsFunnel(row.steps)}
                 >
-                  <RiFilterLine />
-                </Button>
+                  <Clickable
+                    className="size-6 text-muted-foreground hover:text-foreground"
+                    aria-label={`${labels.saveAsFunnel}: ${describe(row)}`}
+                    onClick={(event) => {
+                      // The row has an action of its own.
+                      event.stopPropagation();
+                      onSaveAsFunnel(row.steps);
+                    }}
+                  >
+                    <RiFilterLine className="size-4" />
+                  </Clickable>
+                </span>
               ) : null}
             </span>
           ) : (
@@ -188,8 +282,10 @@ export const PathTable = memo(function PathTable({
         getKey: (row) => row.key,
         getSearchText: describe,
         getExportLabel: describe,
-        // A path is not a condition of the filter.
-        getInteractive: () => false,
+        getInteractive: hasSessions,
+      }}
+      onRowClick={(row) => {
+        if (hasSessions(row)) onSelect(row, describe(row));
       }}
       sortActionLabel={(label) =>
         formatI18nTemplate(messages.common.sortBy, { label })

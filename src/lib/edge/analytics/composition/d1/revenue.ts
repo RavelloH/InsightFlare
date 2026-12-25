@@ -4,6 +4,7 @@ import { typedQueryProviderFor } from "@/lib/edge/analytics/application/provider
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 import {
   queryRevenueBreakdownFromD1,
+  queryRevenueCurrencyBreakdownFromD1,
   queryRevenueCurrencyDaysFromD1,
   queryRevenueOrdersFromD1,
   queryRevenueReportFromD1,
@@ -16,12 +17,11 @@ import {
 import {
   guardOverflow,
   queryRevenueDiagnostics,
-  queryRevenueSummary,
   RevenueAmountOverflowError,
 } from "@/lib/edge/events/revenue";
 import { readSiteTrackingConfigDirect } from "@/lib/edge/sites/settings-store";
 import { conversionFactors, ratedCurrencies } from "@/lib/revenue/conversion";
-import type { RevenueReporting } from "@/lib/revenue/report";
+import type { RevenueConverted, RevenueReporting } from "@/lib/revenue/report";
 
 import { type D1SiteRuntimeBindings, measured, timeWindow } from "./shared";
 
@@ -61,11 +61,19 @@ async function readConversion(
 async function requireConversion(
   options: D1SiteRuntimeBindings,
   window: ReturnType<typeof timeWindow>,
-  { convert, currency }: { convert: boolean; currency: string },
-): Promise<RevenueConversion | null> {
-  if (!convert) return null;
+  currency: string | null | undefined,
+): Promise<{
+  conversion: RevenueConversion | null;
+  converted: RevenueConverted | null;
+}> {
+  if (!currency) return { conversion: null, converted: null };
   try {
-    return (await readConversion(options, window, currency)).conversion;
+    const { conversion, ...converted } = await readConversion(
+      options,
+      window,
+      currency,
+    );
+    return { conversion, converted };
   } catch (error) {
     if (error instanceof ExchangeRatesUnavailableError)
       throw new Error("data-unavailable", { cause: error });
@@ -121,31 +129,11 @@ export async function exact<T>(work: () => Promise<T>): Promise<{ value: T }> {
   }
 }
 
-/**
- * Exact revenue from trusted system facts. The summary is the unfiltered
- * operation of API v1; the report, breakdown and orders serve the dashboard.
- */
+/** Exact revenue from trusted system facts. */
 export function registerRevenueProviders(
   registry: AnalyticsProviderRegistry,
   options: D1SiteRuntimeBindings,
 ): void {
-  registry.register(
-    "revenue-summary",
-    typedQueryProviderFor("revenue-summary", (input) =>
-      measured("revenue-summary", async () => {
-        const { db, sitePk } = await resolveSite(options);
-        const window = timeWindow(input.time);
-        return exact(() =>
-          queryRevenueSummary(db, {
-            sitePk,
-            fromMs: window.startMs,
-            toMs: window.endExclusiveMs,
-            ...(input.currency ? { currency: input.currency } : {}),
-          }),
-        );
-      }),
-    ),
-  );
   registry.register(
     "revenue-report",
     typedQueryProviderFor("revenue-report", (input) =>
@@ -167,9 +155,11 @@ export function registerRevenueProviders(
                 sitePk,
                 fromMs: window.startMs,
                 toMs: window.endExclusiveMs,
+                currency: input.currency,
               }),
             conversion,
             reporting,
+            input.currency,
           ),
         );
       }),
@@ -180,7 +170,11 @@ export function registerRevenueProviders(
     typedQueryProviderFor("revenue-breakdown", (input) =>
       measured("revenue-breakdown", async () => {
         const window = timeWindow(input.time);
-        const conversion = await requireConversion(options, window, input);
+        const { conversion } = await requireConversion(
+          options,
+          window,
+          input.convert ? input.currency : null,
+        );
         return exact(() =>
           queryRevenueBreakdownFromD1(
             options.env,
@@ -198,13 +192,43 @@ export function registerRevenueProviders(
     ),
   );
   registry.register(
+    "revenue-currency-breakdown",
+    typedQueryProviderFor("revenue-currency-breakdown", (input) =>
+      measured("revenue-currency-breakdown", async () => {
+        const window = timeWindow(input.time);
+        const { conversion, converted } = await requireConversion(
+          options,
+          window,
+          input.convert,
+        );
+        return exact(async () => ({
+          converted,
+          currencies: await queryRevenueCurrencyBreakdownFromD1(
+            options.env,
+            options.siteId,
+            window,
+            input.filters ?? EMPTY_FILTER_DOCUMENT,
+            input.dimension,
+            input.currency,
+            conversion,
+            input.limit,
+          ),
+        }));
+      }),
+    ),
+  );
+  registry.register(
     "revenue-orders",
     typedQueryProviderFor("revenue-orders", (input) =>
       measured("revenue-orders", async () => {
         const window = timeWindow(input.time);
-        const conversion = await requireConversion(options, window, input);
-        return exact(() =>
-          queryRevenueOrdersFromD1(
+        const { conversion, converted } = await requireConversion(
+          options,
+          window,
+          input.convert ? input.currency : null,
+        );
+        return exact(async () => ({
+          ...(await queryRevenueOrdersFromD1(
             options.env,
             options.siteId,
             window,
@@ -214,10 +238,12 @@ export function registerRevenueProviders(
               conversion,
               search: input.search,
               refund: input.refund,
+              link: input.link,
               page: input.page,
             },
-          ),
-        );
+          )),
+          conversion: converted,
+        }));
       }),
     ),
   );

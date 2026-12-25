@@ -3,7 +3,6 @@ import {
   readPlugins,
   updatePlugins,
 } from "@insightflare/sdk-config/plugin-settings";
-import { hasConflictingBridgeMappings } from "@insightflare/sdk-config/settings";
 
 import { applyBlockingRulesPatch, parseBlockingRules } from "@/lib/blocking";
 import { assertIngestPathRules } from "@/lib/edge/ingest/processing/path-rules";
@@ -21,14 +20,6 @@ import {
   type SiteTrackingConfig,
 } from "@/lib/site-settings";
 import { hasInertQueryRules } from "@/lib/tracker-settings";
-
-export class ConflictingBridgeMappingsError extends Error {
-  constructor() {
-    super(
-      "Data Layer and Commerce mappings must use distinct sources and destinations",
-    );
-  }
-}
 
 export class InertQueryRulesError extends Error {
   constructor() {
@@ -134,9 +125,8 @@ function serializeSiteTrackingConfig(
     respectPrivacySignals: settings.respectPrivacySignals,
     plugins: settings.plugins,
     // Never read back. v0.8 only knows these, so a rollback keeps the choices.
-    // It cannot limit outbound URLs, so a limited site reports none there.
     ignoreDoNotTrack: !settings.respectPrivacySignals,
-    autoTrackOutboundLinks: !!outbound && !outbound.urlHookTargets.length,
+    autoTrackOutboundLinks: !!outbound,
     performanceSampleRate: vitals ? vitals.sampleRate : 0,
   };
 
@@ -301,14 +291,6 @@ export function previewSiteTrackingConfig(
       activePlugins(plugins),
     );
 
-  if (
-    pluginPatch !== existing?.plugins &&
-    ["commerce", "dataLayer", "customDom"].some((plugin) =>
-      Object.hasOwn(pluginPatch as object, plugin),
-    ) &&
-    hasConflictingBridgeMappings(activePlugins(plugins))
-  )
-    throw new ConflictingBridgeMappingsError();
   // Sites already in this state keep collecting and can still save other
   // settings; the settings page tells them which rules have no effect.
   const inert = (config: SiteTrackingConfig | null) =>

@@ -14,6 +14,7 @@ import {
   FUNNEL_SQL_CTES_PER_STEP,
   FUNNEL_SQL_STRUCTURAL_BUDGET,
 } from "@/lib/edge/analytics/providers/d1/internal/funnel-planner";
+import { buildFunnelTrailPlan } from "@/lib/edge/analytics/providers/d1/internal/funnel-trails";
 import {
   applyObservationFilterToScopedDataset,
   assertSafeScopedObservationCtePrefix,
@@ -950,5 +951,237 @@ extended_events AS (
       { allowHistoricalOverLimit: true },
     );
     expect(historicalPlan.shape.stepCount).toBe(11);
+  });
+
+  it("coalesces null event sequences to 0 across all funnel SQL paths for same-millisecond events", () => {
+    const nullSequenceDataset: ScopedDatasetSql = {
+      ...dataset,
+      ctes: `
+scope_final_visits(site_pk, session_id, visitor_id, started_at, visit_id, pathname) AS (
+  VALUES
+    (1, 'session-conv', 'visitor-conv', 100, 'visit-1', '/landing'),
+    (1, 'session-drop', 'visitor-drop', 100, 'visit-2', '/landing')
+),
+scope_final_events_values(event_pk, event_id, site_pk, session_id, visitor_id, occurred_at, sequence, event_name, pathname) AS (
+  VALUES
+    (1, 'e-01', 1, 'session-conv', 'visitor-conv', 200, NULL, 'step_a', '/landing'),
+    (2, 'e-02', 1, 'session-conv', 'visitor-conv', 200, NULL, 'step_b', '/landing'),
+    (3, 'e-03', 1, 'session-conv', 'visitor-conv', 200, NULL, 'step_c', '/landing'),
+    (4, 'e-04', 1, 'session-conv', 'visitor-conv', 200, NULL, 'step_d', '/landing'),
+    (5, 'e-05', 1, 'session-conv', 'visitor-conv', 200, NULL, 'step_e', '/landing'),
+    (6, 'e-06', 1, 'session-conv', 'visitor-conv', 200, NULL, 'step_f', '/landing'),
+    (7, 'e-10', 1, 'session-conv', 'visitor-conv', 300, NULL, 'click', '/landing'),
+    (8, 'e-11', 1, 'session-conv', 'visitor-conv', 300, NULL, 'click', '/landing'),
+    (9, 'e-12', 1, 'session-conv', 'visitor-conv', 300, NULL, 'click', '/landing'),
+    (10, 'e-20', 1, 'session-drop', 'visitor-drop', 200, NULL, 'step_a', '/landing'),
+    (11, 'e-21', 1, 'session-drop', 'visitor-drop', 300, NULL, 'click', '/landing'),
+    (12, 'e-22', 1, 'session-drop', 'visitor-drop', 300, NULL, 'click', '/landing')
+),
+  scope_final_events AS (SELECT *, 0 AS event_system FROM scope_final_events_values)`,
+    };
+    const uniqueNullDataset: ScopedDatasetSql = {
+      ...nullSequenceDataset,
+      uniqueObservationIds: true,
+    };
+
+    const twoStepDistinct = config([
+      step("a", 'event.name eq "step_a"'),
+      step("b", 'event.name eq "step_b"'),
+    ]);
+    const twoStepRepeated = config([
+      step("c1", 'event.name eq "click"'),
+      step("c2", 'event.name eq "click"'),
+    ]);
+    const threeStepRepeated = config([
+      step("r1", 'event.name eq "click"'),
+      step("r2", 'event.name eq "click"'),
+      step("r3", 'event.name eq "click"'),
+    ]);
+    const sixStepCompact = config([
+      step("s0", 'event.name eq "step_a"'),
+      step("s1", 'event.name eq "step_b"'),
+      step("s2", 'event.name eq "step_c"'),
+      step("s3", 'event.name eq "step_d"'),
+      step("s4", 'event.name eq "step_e"'),
+      step("s5", 'event.name eq "step_f"'),
+    ]);
+
+    for (const source of [nullSequenceDataset, uniqueNullDataset]) {
+      expect(runPlan(buildFunnelSqlPlan(twoStepDistinct, source))).toEqual([
+        { stepIndex: 0, stepId: "a", sessions: 2, visitors: 2 },
+        { stepIndex: 1, stepId: "b", sessions: 1, visitors: 1 },
+      ]);
+
+      expect(runPlan(buildFunnelSqlPlan(twoStepRepeated, source))).toEqual([
+        { stepIndex: 0, stepId: "c1", sessions: 2, visitors: 2 },
+        { stepIndex: 1, stepId: "c2", sessions: 2, visitors: 2 },
+      ]);
+
+      const threeStepPlan = buildFunnelSqlPlan(threeStepRepeated, source);
+      if (source.uniqueObservationIds) {
+        expect(threeStepPlan.sql).toContain("repeat_ranked AS");
+      }
+      expect(runPlan(threeStepPlan)).toEqual([
+        { stepIndex: 0, stepId: "r1", sessions: 2, visitors: 2 },
+        { stepIndex: 1, stepId: "r2", sessions: 2, visitors: 2 },
+        { stepIndex: 2, stepId: "r3", sessions: 1, visitors: 1 },
+      ]);
+
+      const sixStepPlan = buildFunnelSqlPlan(sixStepCompact, source);
+      expect(sixStepPlan.sql).toContain("CROSS JOIN counted_0");
+      expect(runPlan(sixStepPlan)).toEqual([
+        { stepIndex: 0, stepId: "s0", sessions: 2, visitors: 2 },
+        { stepIndex: 1, stepId: "s1", sessions: 1, visitors: 1 },
+        { stepIndex: 2, stepId: "s2", sessions: 1, visitors: 1 },
+        { stepIndex: 3, stepId: "s3", sessions: 1, visitors: 1 },
+        { stepIndex: 4, stepId: "s4", sessions: 1, visitors: 1 },
+        { stepIndex: 5, stepId: "s5", sessions: 1, visitors: 1 },
+      ]);
+    }
+
+    // Membership queries (converted and dropoff) must match analysis counts
+    // for 2-step distinct, 3-step repeated, and 6-step compact plans.
+    const readMembership = (
+      funnelConfig: FunnelConfigV2,
+      source: ScopedDatasetSql,
+      stepIndex: number,
+      outcome: "converted" | "dropoff",
+    ) => {
+      const plan = buildFunnelMembershipSqlPlan(
+        funnelConfig,
+        source,
+        stepIndex,
+        { outcome },
+      );
+      const db = new DatabaseSync(":memory:");
+      try {
+        return db
+          .prepare(
+            `WITH ${source.ctes},${plan.ctes}
+             SELECT session_id FROM ${plan.relation}
+             ORDER BY session_id`,
+          )
+          .all(...plan.bindings.map((binding) => binding.value));
+      } finally {
+        db.close();
+      }
+    };
+
+    for (const source of [nullSequenceDataset, uniqueNullDataset]) {
+      expect(readMembership(twoStepDistinct, source, 1, "converted")).toEqual([
+        { session_id: "session-conv" },
+      ]);
+      expect(readMembership(twoStepDistinct, source, 1, "dropoff")).toEqual([
+        { session_id: "session-drop" },
+      ]);
+      expect(readMembership(threeStepRepeated, source, 2, "converted")).toEqual(
+        [{ session_id: "session-conv" }],
+      );
+      expect(readMembership(threeStepRepeated, source, 2, "dropoff")).toEqual([
+        { session_id: "session-drop" },
+      ]);
+      expect(readMembership(sixStepCompact, source, 5, "converted")).toEqual([
+        { session_id: "session-conv" },
+      ]);
+      expect(readMembership(sixStepCompact, source, 1, "dropoff")).toEqual([
+        { session_id: "session-drop" },
+      ]);
+    }
+
+    // One statement for all of them must count the same.
+    const together = buildFunnelTrailPlan(
+      [twoStepDistinct, twoStepRepeated, threeStepRepeated, sixStepCompact],
+      uniqueNullDataset,
+    )!;
+    const db = new DatabaseSync(":memory:");
+    try {
+      const row = db
+        .prepare(together.sql)
+        .get(...together.bindings.map((binding) => binding.value));
+      expect(together.counts(row)).toEqual(
+        [
+          twoStepDistinct,
+          twoStepRepeated,
+          threeStepRepeated,
+          sixStepCompact,
+        ].map((funnelConfig) =>
+          runPlan(buildFunnelSqlPlan(funnelConfig, uniqueNullDataset)),
+        ),
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it("orders mixed null, zero, and positive sequences deterministically at the same millisecond", () => {
+    const mixedSequenceDataset: ScopedDatasetSql = {
+      ...dataset,
+      ctes: `
+scope_final_visits(site_pk, session_id, visitor_id, started_at, visit_id, pathname) AS (
+  VALUES
+    (1, 'null-to-pos', 'v1', 100, 'visit-1', '/landing'),
+    (1, 'pos-to-null', 'v2', 100, 'visit-2', '/landing'),
+    (1, 'null-to-zero', 'v3', 100, 'visit-3', '/landing'),
+    (1, 'zero-to-null', 'v4', 100, 'visit-4', '/landing'),
+    (1, 'null-tie-rev', 'v5', 100, 'visit-5', '/landing')
+),
+scope_final_events_values(event_pk, event_id, site_pk, session_id, visitor_id, occurred_at, sequence, event_name, pathname) AS (
+  VALUES
+    -- NULL (0) sorts before positive sequence 1 even when source_id is lexicographically larger
+    (1, 'n2p-z', 1, 'null-to-pos', 'v1', 200, NULL, 'first', '/landing'),
+    (2, 'n2p-a', 1, 'null-to-pos', 'v1', 200, 1, 'second', '/landing'),
+    (3, 'n2p-b', 1, 'null-to-pos', 'v1', 200, 2, 'third', '/landing'),
+    -- Positive sequence 1 sorts after NULL (0), so pos -> null does not advance
+    (4, 'p2n-1', 1, 'pos-to-null', 'v2', 200, 1, 'first', '/landing'),
+    (5, 'p2n-2', 1, 'pos-to-null', 'v2', 200, NULL, 'second', '/landing'),
+    -- NULL and 0 are equivalent and break ties by source_id
+    (6, 'n2z-1', 1, 'null-to-zero', 'v3', 200, NULL, 'first', '/landing'),
+    (7, 'n2z-2', 1, 'null-to-zero', 'v3', 200, 0, 'second', '/landing'),
+    (8, 'n2z-3', 1, 'null-to-zero', 'v3', 200, 1, 'third', '/landing'),
+    (9, 'z2n-1', 1, 'zero-to-null', 'v4', 200, 0, 'first', '/landing'),
+    (10, 'z2n-2', 1, 'zero-to-null', 'v4', 200, NULL, 'second', '/landing'),
+    (11, 'z2n-3', 1, 'zero-to-null', 'v4', 200, 1, 'third', '/landing'),
+    -- Same millisecond + both NULL with reversed source_id does not advance
+    (12, 'rev-9', 1, 'null-tie-rev', 'v5', 200, NULL, 'first', '/landing'),
+    (13, 'rev-1', 1, 'null-tie-rev', 'v5', 200, NULL, 'second', '/landing')
+),
+  scope_final_events AS (SELECT *, 0 AS event_system FROM scope_final_events_values)`,
+    };
+
+    const threeStep = config([
+      step("first", 'event.name eq "first"'),
+      step("second", 'event.name eq "second"'),
+      step("third", 'event.name eq "third"'),
+    ]);
+
+    for (const uniqueObservationIds of [false, true]) {
+      const source = { ...mixedSequenceDataset, uniqueObservationIds };
+      expect(runPlan(buildFunnelSqlPlan(threeStep, source))).toEqual([
+        { stepIndex: 0, stepId: "first", sessions: 5, visitors: 5 },
+        { stepIndex: 1, stepId: "second", sessions: 3, visitors: 3 },
+        { stepIndex: 2, stepId: "third", sessions: 3, visitors: 3 },
+      ]);
+
+      const membership = buildFunnelMembershipSqlPlan(threeStep, source, 1, {
+        outcome: "converted",
+      });
+      const db = new DatabaseSync(":memory:");
+      try {
+        const rows = db
+          .prepare(
+            `WITH ${source.ctes},${membership.ctes}
+             SELECT session_id FROM ${membership.relation}
+             ORDER BY session_id`,
+          )
+          .all(...membership.bindings.map((binding) => binding.value));
+        expect(rows).toEqual([
+          { session_id: "null-to-pos" },
+          { session_id: "null-to-zero" },
+          { session_id: "zero-to-null" },
+        ]);
+      } finally {
+        db.close();
+      }
+    }
   });
 });

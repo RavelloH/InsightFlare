@@ -1,238 +1,104 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { S, settle } from "../kernel";
-import {
-  elementAllowed,
-  emitElement,
-  excluded,
-  marker,
-} from "./elementMarkers";
-import "./observation";
+import { allowed, off, S } from "../kernel";
+import { groupOf, isPrivate, nameOf } from "./elements";
+import { listen } from "./listen";
+import { record, viewOf } from "./record";
+
 declare const cfg: RuntimeConfig;
+const FEATURE = "elementImpression";
+const MARK = "data-insightflare-impression";
+const { selectors, threshold, minVisibleMs } = cfg.elementImpression!;
+const CHOSEN = ["[" + MARK + "]", ...selectors].join();
 
-const name = "elementImpression";
-const attr = "data-insightflare-impression";
-let observer: IntersectionObserver | undefined;
-let mutations: MutationObserver | undefined;
-let attributes: MutationObserver | undefined;
-let visited = new WeakSet<Element>();
-let observedCount = 0;
-let view = "";
-let generation = 0;
-let suspended = false;
-const seen = new Set<string>();
-const watching = new Map<
+/** Elements in view, but not for long enough yet. */
+const waiting = new Map<
   Element,
-  { timer?: number; ratio: number; key?: string }
+  { timer_: ReturnType<typeof setTimeout>; ratio_: number }
 >();
+let observer: IntersectionObserver | undefined;
+let changes: MutationObserver | undefined;
+let view: string | undefined;
+let seen = new Set<string>();
 
-function disconnect() {
-  generation++;
-  observer?.disconnect();
-  observer = undefined;
-  mutations?.disconnect();
-  mutations = undefined;
-  attributes?.disconnect();
-  attributes = undefined;
-  for (const state of watching.values()) clearTimeout(state.timer);
-  watching.clear();
-}
-/** A Visit is one view, whatever its URL does without opening another. */
-function viewKey() {
-  return S.visit_?.id_ ?? location.origin + location.pathname;
-}
-function refresh() {
-  disconnect();
-  settle();
-  const conf = cfg.elementImpression;
+function seenLongEnough(element: Element) {
+  const { ratio_ } = waiting.get(element)!;
+  waiting.delete(element);
+  const name = nameOf(element, MARK);
   if (
-    !conf ||
-    suspended ||
-    document.hidden ||
-    !elementAllowed(name) ||
-    typeof IntersectionObserver === "undefined"
+    name &&
+    !seen.has(name) &&
+    element.isConnected &&
+    !isPrivate(element) &&
+    record(FEATURE, "#element_impression", {
+      name,
+      group: groupOf(element),
+      visibleRatio: ratio_,
+    })
+  ) {
+    seen.add(name);
+    observer?.unobserve(element);
+  }
+}
+
+function changed(entries: IntersectionObserverEntry[]) {
+  for (const { target, isIntersecting, intersectionRatio } of entries) {
+    const state = waiting.get(target);
+    const ratio = Math.min(100, Math.round(intersectionRatio * 100));
+    if (!isIntersecting || ratio < threshold) {
+      clearTimeout(state?.timer_);
+      waiting.delete(target);
+    } else if (state) state.ratio_ = ratio;
+    else
+      waiting.set(target, {
+        ratio_: ratio,
+        timer_: setTimeout(seenLongEnough, minVisibleMs, target),
+      });
+  }
+}
+
+function find(root: ParentNode) {
+  if ((root as Element).matches?.(CHOSEN)) observer!.observe(root as Element);
+  root.querySelectorAll(CHOSEN).forEach((item) => observer!.observe(item));
+}
+
+/** Also for a new visit: what is still in view was seen on that page too. */
+function start() {
+  observer?.disconnect();
+  changes?.disconnect();
+  for (const { timer_ } of waiting.values()) clearTimeout(timer_);
+  waiting.clear();
+  if (
+    !("IntersectionObserver" in window) ||
+    !allowed() ||
+    off(FEATURE) ||
+    document.hidden
   )
     return;
-  const key = viewKey();
-  if (key !== view) {
-    seen.clear();
-    visited = new WeakSet();
-    observedCount = 0;
-    view = key;
-  }
-  if (seen.size >= 20) return;
-  const current = generation;
-  const epoch = S.epoch_;
-  const valid = () => {
-    settle();
-    return (
-      current === generation &&
-      !document.hidden &&
-      !suspended &&
-      elementAllowed(name) &&
-      epoch === S.epoch_ &&
-      view === viewKey()
-    );
-  };
-  function update(entries: IntersectionObserverEntry[]) {
-    if (!valid()) return;
-    for (const entry of entries) {
-      const el = entry.target,
-        state = watching.get(el);
-      if (!state) continue;
-      const rule =
-        el.isConnected && !excluded(el) && marker(el, attr, conf!.markers);
-      state.ratio = Math.round(100 * entry.intersectionRatio);
-      const above =
-        entry.isIntersecting &&
-        entry.intersectionRatio >= conf!.threshold / 100;
-      if (!rule || !above || seen.has(rule.key) || rule.key !== state.key) {
-        clearTimeout(state.timer);
-        state.timer = undefined;
-      }
-      if (!rule || !above || seen.has(rule.key)) continue;
-      state.key = rule.key;
-      if (state.timer !== undefined) continue;
-      state.timer = window.setTimeout(() => {
-        if (!valid() || watching.get(el) !== state) return;
-        const ticket = state.timer;
-        const pending = observer?.takeRecords();
-        if (pending?.length) update(pending);
-        if (
-          state.timer !== ticket ||
-          state.timer === undefined ||
-          !el.isConnected ||
-          excluded(el) ||
-          seen.has(rule.key) ||
-          seen.size >= 20 ||
-          marker(el, attr, conf!.markers)?.key !== rule.key
-        )
-          return;
-        state.timer = undefined;
-        if (
-          emitElement(
-            name,
-            "#element_impression",
-            {
-              elementKey: rule.key,
-              ...(rule.group ? { group: rule.group } : {}),
-              visibleRatio: state.ratio,
-              threshold: conf!.threshold,
-              minVisibleMs: conf!.minVisibleMs,
-            },
-            epoch,
-          )
-        )
-          seen.add(rule.key);
-        observer?.unobserve(el);
-        watching.delete(el);
-        if (seen.size >= 20) disconnect();
-      }, conf!.minVisibleMs);
-    }
-  }
-  const io = new IntersectionObserver(update, {
-    threshold: [conf.threshold / 100],
-  });
-  observer = io;
-  const filter = [
-    "[" + attr + "]",
-    ...conf.markers.flatMap((m) => (m.selector ? [m.selector] : [])),
-  ].join(",");
-  function add(el: Element) {
-    if (watching.size >= conf!.maxObserved || watching.has(el) || excluded(el))
-      return;
-    const rule = marker(el, attr, conf!.markers);
-    if (!rule || seen.has(rule.key)) return;
-    if (!visited.has(el)) {
-      if (observedCount >= conf!.maxObserved) return;
-      visited.add(el);
-      observedCount++;
-    }
-    attributes?.observe(el, {
-      attributes: true,
-      attributeFilter: attributesOfInterest,
-    });
-    watching.set(el, { ratio: 0 });
-    io.observe(el);
-  }
-  function scan(root: Element | Document) {
-    if (root instanceof Element && root.matches(filter)) add(root);
-    if (watching.size >= conf!.maxObserved) return;
-    for (const el of root.querySelectorAll(filter)) {
-      add(el);
-      if (watching.size >= conf!.maxObserved) break;
-    }
-  }
-  const attributesOfInterest = [
-    attr,
-    "data-insightflare-ignore",
-    "data-insightflare-private",
-    "data-insightflare-mask",
-    "contenteditable",
-    "class",
-    "id",
-    ...conf.markers.flatMap((r) =>
-      r.selector?.startsWith("[") ? [r.selector.slice(1, -1)] : [],
+  const next = viewOf(S.visit_);
+  if (view != next) seen = new Set();
+  view = next;
+  // Steps above the threshold keep the recorded ratio close to the real one.
+  observer = new IntersectionObserver(changed, {
+    threshold: [0, 1, 2, 3, 4, 5].map(
+      (step) => (threshold + (step * (100 - threshold)) / 5) / 100,
     ),
-  ];
-  if (typeof MutationObserver !== "undefined")
-    attributes = new MutationObserver((items) => {
-      if (!valid()) return;
-      for (const { target } of items) {
-        const el = target as Element,
-          state = watching.get(el);
-        if (state) {
-          clearTimeout(state.timer);
-          io.unobserve(el);
-          watching.delete(el);
-        }
-        if (el.isConnected) add(el);
-      }
-    });
-  scan(document);
-  // Dynamic regions are explicit and bounded; not a document-wide mutation observer.
-  const region = document.querySelector("[data-insightflare-impression-root]");
-  if (region && typeof MutationObserver !== "undefined") {
-    mutations = new MutationObserver((batch) => {
-      if (!valid()) return;
-      for (const item of batch) {
-        if (item.type === "childList")
-          for (const node of item.removedNodes)
-            for (const [el, state] of watching) {
-              if (node === el || node.contains(el)) {
-                clearTimeout(state.timer);
-                io.unobserve(el);
-                watching.delete(el);
-              }
-            }
-        for (const node of item.addedNodes)
-          if (node instanceof Element) scan(node);
-      }
-    });
-    mutations.observe(region, { childList: true, subtree: true });
-  }
+  });
+  find(document);
+  changes = new MutationObserver((records) => {
+    for (const { addedNodes } of records)
+      addedNodes.forEach((node) => {
+        if (node.nodeType == 1) find(node as Element);
+      });
+  });
+  changes.observe(document, { childList: true, subtree: true });
 }
-const prev = S.onVisit_;
+
+const nextVisit = S.onVisit_;
 S.onVisit_ = (visit) => {
-  prev?.(visit);
-  queueMicrotask(refresh);
+  nextVisit?.(visit);
+  start();
 };
-S.modes_.push((mode) => {
-  if (mode !== "active") {
-    disconnect();
-    seen.clear();
-    visited = new WeakSet();
-    observedCount = 0;
-    view = "";
-  } else queueMicrotask(refresh);
-});
-document.addEventListener("visibilitychange", refresh);
-if (document.readyState === "loading")
-  document.addEventListener("DOMContentLoaded", refresh, { once: true });
-addEventListener("pagehide", () => {
-  suspended = true;
-  disconnect();
-});
-addEventListener("pageshow", () => {
-  suspended = false;
-  refresh();
-});
+S.modes_.push(start);
+// Nothing is seen in a hidden tab.
+for (const type of ["visibilitychange", "pageshow"])
+  listen(type, FEATURE, start);

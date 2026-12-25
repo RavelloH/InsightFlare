@@ -102,6 +102,117 @@ describe("annotation UI tooltip", () => {
     });
     expect(trigger.getAttribute("data-state")).toBe("closed");
   });
+  it("opens a hidden colliding annotation tooltip on touch tap and dismisses on outside tap, second tap, or Escape", async () => {
+    const narrowAnnotations = [
+      {
+        id: "promo",
+        title: "Promo launch",
+        description: "First campaign",
+        occurredAt: 260,
+      },
+      {
+        id: "pricing",
+        title: "Pricing update",
+        description: "Hidden label event",
+        occurredAt: 295,
+      },
+    ];
+    await render(
+      <div>
+        <button type="button" data-outside-target="">
+          Outside
+        </button>
+        <svg>
+          <ChartAnnotationLayer
+            annotations={narrowAnnotations}
+            range={{ from: 100, to: 400 }}
+            offset={{ left: 20, top: 10, width: 280, height: 180 }}
+            numeric
+            xAxisMap={{ "0": { scale: (t: number) => t } }}
+          />
+        </svg>
+      </div>,
+    );
+    const triggers = host.querySelectorAll("[data-annotation-trigger]");
+    expect(triggers).toHaveLength(2);
+    const hiddenLabelTrigger = triggers[1]!;
+    // Confirm the colliding second annotation's visible SVG <text> label is hidden.
+    expect(hiddenLabelTrigger.querySelector("text")).toBeNull();
+    const hitLine = hiddenLabelTrigger.querySelector(
+      '[pointer-events="stroke"]',
+    )!;
+
+    const tap = async (target: Element) => {
+      await act(async () => {
+        target.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            pointerType: "touch",
+            clientX: 295,
+            clientY: 40,
+          }),
+        );
+        target.dispatchEvent(
+          new PointerEvent("pointerup", {
+            bubbles: true,
+            pointerType: "touch",
+            clientX: 295,
+            clientY: 40,
+          }),
+        );
+        target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+    };
+
+    // First tap opens and pins the tooltip so touch users can read the hidden label.
+    await tap(hitLine);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      const tooltip = document.querySelector("[data-annotation-tooltip]");
+      expect(tooltip?.textContent).toContain("Pricing update");
+      expect(tooltip?.textContent).toContain("Hidden label event");
+    });
+
+    // Tapping inside the tooltip content keeps it open.
+    const tooltipContent = document.querySelector("[data-annotation-tooltip]")!;
+    await act(async () => {
+      tooltipContent.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          pointerType: "touch",
+        }),
+      );
+    });
+    expect(hiddenLabelTrigger.getAttribute("data-state")).not.toBe("closed");
+
+    // Tapping outside dismisses the touch-pinned tooltip.
+    const outside = host.querySelector("[data-outside-target]")!;
+    await act(async () => {
+      outside.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          pointerType: "touch",
+        }),
+      );
+    });
+    expect(hiddenLabelTrigger.getAttribute("data-state")).toBe("closed");
+
+    // Tapping the same trigger twice toggles open then closed.
+    await tap(hitLine);
+    expect(hiddenLabelTrigger.getAttribute("data-state")).not.toBe("closed");
+    await tap(hitLine);
+    expect(hiddenLabelTrigger.getAttribute("data-state")).toBe("closed");
+
+    // Pressing Escape dismisses a touch-pinned tooltip.
+    await tap(hitLine);
+    expect(hiddenLabelTrigger.getAttribute("data-state")).not.toBe("closed");
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(hiddenLabelTrigger.getAttribute("data-state")).toBe("closed");
+  });
   it("retains the true start of downsampled traffic buckets", () => {
     const points = [0, 1, 2, 3].map((i) => ({
       timestampMs: i * 3600000,

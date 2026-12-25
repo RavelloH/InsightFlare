@@ -86,6 +86,7 @@ export function FilterPanel({
   audience,
   document,
   expressionText: restoredExpressionText,
+  locale,
   messages,
   open,
   resolvedScope: pageResolvedScope,
@@ -567,6 +568,7 @@ export function FilterPanel({
         headerContent={
           <FilterPanelHeader
             audience={audience}
+            locale={locale}
             matchedSavedFilter={matchedSavedFilter}
             matchedSystemPreset={matchedSystemPreset}
             messages={messages}

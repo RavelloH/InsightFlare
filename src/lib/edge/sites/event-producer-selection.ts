@@ -22,7 +22,7 @@ export async function readEventProducerSelection(
     browserProducers,
   } of systemEventRegistry.definitions) {
     if (!allowedSources.includes("browser")) states.set(name, "not_applicable");
-    else if (!features || !config?.siteDomain || !browserProducers?.length)
+    else if (!features || !config?.siteDomain || !browserProducers)
       states.set(name, "unknown");
     else {
       const selected = browserProducers.some(

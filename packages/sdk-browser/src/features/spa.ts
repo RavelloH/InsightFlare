@@ -15,13 +15,23 @@ const changed = (href: string) =>
   (!S.visit_ || route(href) != route(S.visit_.href_));
 // Both entry points observe live options first; a consent change drops the
 // pending route (mode hook below).
-const commit = () => {
+const commit = (defer?: boolean) => {
   syncMode();
+  if (next && !S.hadVisit_ && S.auto_ && !off("pageview") && allowed()) return;
   clearTimeout(timer);
   const pending = next;
+  if (!pending) return;
+  if (defer && !S.hiding_) {
+    const wait = 300 - (Date.now() - pending[1]);
+    if (wait > 0) {
+      timer = setTimeout(commit, wait);
+      return;
+    }
+  }
   next = undefined;
-  if (pending && changed(pending[0]))
+  if (changed(pending[0]))
     startVisit("route", undefined, pending[1], pending[0]);
+  S.route_?.(pending[0]);
 };
 // The settled route is compared with the Visit at commit: A -> B -> A opens
 // nothing.
@@ -36,6 +46,7 @@ S.pre_ = commit;
 // Wrap once, the first time collection is allowed; inert while it is not.
 // A route pending across any consent change is dropped.
 S.modes_.push(() => {
+  clearTimeout(timer);
   next = undefined;
   if (wrapped || !allowed()) return;
   for (const method of ["pushState", "replaceState"] as const) {

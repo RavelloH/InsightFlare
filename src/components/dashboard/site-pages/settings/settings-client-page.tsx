@@ -95,6 +95,25 @@ export function siteSnippetQueryOptions(
     retainInFlight,
   );
 }
+function resolveCollectorEndpoint(
+  snippet: string | undefined,
+  origin: string,
+): string | undefined {
+  const srcMatch = snippet?.match(/\bsrc="([^"]+)"/);
+  for (const candidate of [srcMatch?.[1], origin]) {
+    if (!candidate) continue;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return new URL("/submit", parsed.origin).href;
+      }
+    } catch {
+      // Ignore invalid candidates and try the next fallback.
+    }
+  }
+  return undefined;
+}
+
 /** The same movement as changing pages, only shorter. */
 const sectionTransition = {
   initial: { opacity: 0, y: 12 },
@@ -434,19 +453,24 @@ export function SettingsClientPage({
                   description={copy.plugins.description}
                 >
                   <TrackerPlugins
+                    siteId={site.id}
+                    endpoint={resolveCollectorEndpoint(
+                      scriptSnippetQuery.data,
+                      origin,
+                    )}
                     value={config.draft.plugins}
                     saved={config.saved.plugins}
                     issues={config.pluginIssues}
                     onChange={(plugins) => editConfig({ plugins })}
-                    outboundUrlHookAvailable={
+                    pageUrlHookAvailable={
                       config.saved.pageUrlHookEnabled &&
                       config.pageUrlHookAllowed
                     }
-                    withheldUrlsAllowed={config.pageUrlHookAllowed}
                     trackingStrength={config.saved.trackingStrength}
                     respectPrivacySignals={config.saved.respectPrivacySignals}
                     locked={disabled}
                     unavailable={serverOnly}
+                    locale={locale}
                     copy={copy.plugins}
                   />
                 </SettingsSection>

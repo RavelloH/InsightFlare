@@ -6,7 +6,7 @@ import {
 import { activePlugins } from "@insightflare/sdk-config/plugin-settings";
 import { planTrackerBuild } from "@insightflare/sdk-config/settings";
 
-import { matchBlockingRules, parseBlockingRules } from "@/lib/blocking";
+import { parseBlockingRules } from "@/lib/blocking";
 import {
   normalizeSiteSettingsKey,
   readSiteTrackingConfig,
@@ -14,7 +14,7 @@ import {
 import type { Env } from "@/lib/edge/types";
 import { resolveSessionWindowMinutes } from "@/lib/edge/utils";
 import { sha256Hex } from "@/lib/sha256";
-import { allowsPathless404 } from "@/lib/tracker-settings";
+import { allowsPageUrlHook } from "@/lib/tracker-settings";
 const SCRIPT_RESPONSE_CACHE_NAME = "insightflare-script-cache";
 const SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 10 * 60;
 const MAX_SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 24 * 60 * 60;
@@ -126,6 +126,9 @@ export async function handleTrackerScriptRequest(
   }
 
   const incomingUrl = new URL(request.url);
+  const submitEndpoint = /^https?:$/.test(incomingUrl.protocol)
+    ? new URL("/submit", incomingUrl).href
+    : undefined;
   const siteId = normalizeSiteSettingsKey(
     incomingUrl.searchParams.get("siteId"),
   );
@@ -152,6 +155,7 @@ export async function handleTrackerScriptRequest(
   const trackerFeatures = activePlugins(settings.plugins);
   const fingerprint = [
     `sdk-v7-${TRACKER_BUILD}`,
+    submitEndpoint ?? "",
     JSON.stringify(trackerFeatures),
     JSON.stringify([
       settings.allowedHostnames,
@@ -184,61 +188,18 @@ export async function handleTrackerScriptRequest(
   const sessionWindowMs =
     Math.max(1, Math.floor(sessionWindowMinutes)) * 60 * 1000;
   let script: string;
-  const notFound = trackerFeatures.notFound;
-  let allowed404Paths: string[] | undefined;
-  const rule = parseBlockingRules(settings);
-  // A URL rewrite can hide a pathname, query or prior page/referrer from a
-  // blocking rule just as a pathless observation can. Reuse that check.
-  const allowsWithheldUrl = allowsPathless404(rule);
+  // A rewritten address could hide from a blocking rule what it looks for.
   const allowPageUrlHook =
-    settings.pageUrlHookEnabled === true && allowsWithheldUrl;
-  let pathless404 = false;
-  if (
-    notFound ||
-    trackerFeatures.commerce ||
-    trackerFeatures.customDom ||
-    trackerFeatures.dataLayer ||
-    trackerFeatures.webMcp ||
-    trackerFeatures.pwa ||
-    trackerFeatures.printTracking ||
-    trackerFeatures.networkConnectivity ||
-    trackerFeatures.anchorNavigation ||
-    trackerFeatures.uiInteraction ||
-    trackerFeatures.engagement ||
-    trackerFeatures.elementClick ||
-    trackerFeatures.elementImpression ||
-    trackerFeatures.internalLinks ||
-    trackerFeatures.contactLinks ||
-    trackerFeatures.shareTracking ||
-    trackerFeatures.fileSelection ||
-    trackerFeatures.fileDownloads ||
-    trackerFeatures.formInteraction ||
-    trackerFeatures.clipboard ||
-    trackerFeatures.htmlMedia ||
-    trackerFeatures.siteSearch ||
-    trackerFeatures.formField ||
-    trackerFeatures.youtube ||
-    trackerFeatures.vimeo
-  ) {
-    pathless404 = allowsWithheldUrl;
-    if (rule.ok && notFound) {
-      allowed404Paths = notFound.configuredPaths.filter(
-        (pathname) =>
-          matchBlockingRules(rule, { pathname }).fields.paths.decision ===
-          "allow",
-      );
-    }
-  }
+    settings.pageUrlHookEnabled === true &&
+    allowsPageUrlHook(parseBlockingRules(settings));
   const plan = planTrackerBuild({
     siteId,
+    ...(submitEndpoint ? { endpoint: submitEndpoint } : {}),
     settings,
     features: trackerFeatures,
     euMode,
     sessionWindowMs,
-    ...(allowed404Paths ? { allowed404Paths } : {}),
-    pathless404,
     allowPageUrlHook,
-    allowPathlessDownloads: !!trackerFeatures.fileDownloads && pathless404,
   });
   try {
     script = assembleTracker(TRACKER_FRAGMENTS, plan.features, plan.config);

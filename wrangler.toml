@@ -21,6 +21,17 @@ invocation_logs = true
 name = "INGEST_DO"
 class_name = "IngestDurableObject"
 
+[[durable_objects.bindings]]
+name = "AI_LEDGER_DO"
+class_name = "AiUsageLedger"
+
+[[durable_objects.bindings]]
+name = "TASK_RUNNER_DO"
+class_name = "TaskRunner"
+
+[ai]
+binding = "AI"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["IngestDurableObject"]
@@ -32,6 +43,14 @@ new_sqlite_classes = ["DiagnosticsSampler"]
 [[migrations]]
 tag = "v3"
 deleted_classes = ["DiagnosticsSampler"]
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["AiUsageLedger"]
+
+[[migrations]]
+tag = "v5"
+new_sqlite_classes = ["TaskRunner"]
 
 [[d1_databases]]
 binding = "DB"
@@ -83,6 +102,17 @@ crons = ["*/30 * * * *"]
 name = "INGEST_DO"
 class_name = "IngestDurableObject"
 
+[[env.ravelloh.durable_objects.bindings]]
+name = "AI_LEDGER_DO"
+class_name = "AiUsageLedger"
+
+[[env.ravelloh.durable_objects.bindings]]
+name = "TASK_RUNNER_DO"
+class_name = "TaskRunner"
+
+[env.ravelloh.ai]
+binding = "AI"
+
 [[env.ravelloh.migrations]]
 tag = "v1"
 new_sqlite_classes = ["IngestDurableObject"]
@@ -94,6 +124,14 @@ new_sqlite_classes = ["DiagnosticsSampler"]
 [[env.ravelloh.migrations]]
 tag = "v3"
 deleted_classes = ["DiagnosticsSampler"]
+
+[[env.ravelloh.migrations]]
+tag = "v4"
+new_sqlite_classes = ["AiUsageLedger"]
+
+[[env.ravelloh.migrations]]
+tag = "v5"
+new_sqlite_classes = ["TaskRunner"]
 
 [[env.ravelloh.d1_databases]]
 binding = "DB"

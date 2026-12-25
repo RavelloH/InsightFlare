@@ -13,10 +13,12 @@ import { consumeDependencies, nextDependencyAt } from "./dependency-consumer";
 import type { LogDoStorageEngine } from "./engine-storage";
 import { preflightEvents } from "./event-preflight";
 import type { EventRecordV4 } from "./lines";
+import { noteRevenueConflicts } from "./revenue-conflicts";
 import {
   makeStreamBatchPlan,
   readStreamReceipt,
   registerStreamEpoch,
+  StreamEpochFencedError,
 } from "./stream-receipt";
 import type { WalStorage } from "./wal";
 
@@ -93,15 +95,38 @@ export class D1FlushCoordinator {
         const receipt = this.registered
           ? await readStreamReceipt(db, sitePk)
           : await registerStreamEpoch(db, sitePk, this.epoch);
-        if (
-          !receipt ||
-          receipt.epoch !== this.epoch ||
-          !Number.isSafeInteger(receipt.to_seq) ||
-          receipt.to_seq < state.cursor ||
-          receipt.to_seq > state.seq
-        ) {
-          currentInvocationLogger()?.increment("logdoFenced");
-          throw new Error("LogDO remote receipt is inconsistent or fenced");
+        if (!receipt) {
+          this.registered = false;
+          throw new Error("LogDO remote receipt is missing");
+        }
+        if (!Number.isSafeInteger(receipt.epoch)) {
+          throw new Error("LogDO remote receipt epoch is invalid");
+        }
+        if (receipt.epoch > this.epoch) {
+          throw new StreamEpochFencedError(
+            "LogDO stream epoch was fenced during sync",
+            {
+              sitePk,
+              localEpoch: this.epoch,
+              remoteEpoch: receipt.epoch,
+              remoteSeq: Number.isSafeInteger(receipt.to_seq)
+                ? receipt.to_seq
+                : null,
+            },
+          );
+        }
+        if (receipt.epoch < this.epoch) {
+          this.registered = false;
+          throw new Error("LogDO remote receipt epoch is behind local epoch");
+        }
+        if (!Number.isSafeInteger(receipt.to_seq)) {
+          throw new Error("LogDO remote receipt cursor is invalid");
+        }
+        if (receipt.to_seq < state.cursor) {
+          throw new Error("LogDO remote receipt regressed before local cursor");
+        }
+        if (receipt.to_seq > state.seq) {
+          throw new Error("LogDO remote receipt exceeds local WAL sequence");
         }
 
         // The previous owner may have committed before its local ack became
@@ -165,6 +190,19 @@ export class D1FlushCoordinator {
             "logdoDuplicateSkips",
             verdict.duplicates.length,
           );
+        const rejected = new Map(
+          verdict.conflicts.map((item) => [item.seq, item.recordedEventId]),
+        );
+        await noteRevenueConflicts(
+          db,
+          sitePk,
+          unchecked.flatMap(({ seq, record }) => {
+            const recordedEventId = rejected.get(seq);
+            return recordedEventId === undefined
+              ? []
+              : [{ record, recordedEventId }];
+          }),
+        );
         for (const { seq, eventId, error } of verdict.conflicts) {
           quarantineInvalidEvent(storage, state, seq, eventId, now(), error);
           engine.indexes.realtime.syncEvent(eventId);
@@ -289,6 +327,12 @@ export class D1FlushCoordinator {
       // Includes a stale dictionary guard, a lost/unproven response, and
       // local acknowledgement failure. Rebuild from confirmed upserts.
       this.dictionaries.clear();
+      if (error instanceof StreamEpochFencedError) {
+        currentInvocationLogger()?.increment("logdoFenced");
+        this.epoch = null;
+        this.registered = false;
+        this.needsSync = true;
+      }
       throw error;
     } finally {
       this.inFlight = false;

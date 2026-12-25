@@ -19,6 +19,8 @@ export function createPathMetricItems({
   messages,
   start,
   end,
+  missed = false,
+  through = false,
   report,
   previous,
   comparisonLabel,
@@ -28,6 +30,10 @@ export function createPathMetricItems({
   /** Whether they are chosen. */
   readonly start: boolean;
   readonly end: boolean;
+  /** Whether the report is about the sessions that miss the end. */
+  readonly missed?: boolean;
+  /** Whether only sessions with certain steps count. */
+  readonly through?: boolean;
   readonly report: SessionPathReport | undefined;
   /** Null without a comparison. */
   readonly previous: SessionPathReport | null | undefined;
@@ -55,7 +61,7 @@ export function createPathMetricItems({
       detail: `${comparisonLabel}: ${show(before)}`,
       // Whether longer paths are better depends on the site.
       change:
-        change && id !== "sessions" && id !== "reached"
+        change && (missed || (id !== "sessions" && id !== "reached"))
           ? { ...change, tone: "neutral" }
           : change,
     };
@@ -67,18 +73,25 @@ export function createPathMetricItems({
       <RiPulseLine />,
       (from) => from.sessions,
       count,
-      start && end
-        ? labels.sessionsBoth
-        : start
-          ? labels.sessionsStart
-          : end
-            ? labels.sessionsEnd
-            : labels.sessionsAll,
+      through
+        ? labels.sessionsThrough
+        : missed
+          ? start
+            ? labels.sessionsStartMissed
+            : labels.missedEnd
+          : start && end
+            ? labels.sessionsBoth
+            : start
+              ? labels.sessionsStart
+              : end
+                ? labels.sessionsEnd
+                : labels.sessionsAll,
     ),
-    start && end
+    // The sessions that take other steps may reach the end as well.
+    start && end && !through
       ? metric(
           "reached",
-          labels.reached,
+          missed ? labels.missedRate : labels.reached,
           <RiPercentLine />,
           (from) => (from.started ? from.sessions / from.started : null),
           ratio,
@@ -110,7 +123,7 @@ export function createPathMetricItems({
       labels.averageStepsDetail,
     ),
     // A path from a start to an end always has two steps.
-    start && end
+    start && end && !missed
       ? metric(
           "direct",
           labels.direct,
