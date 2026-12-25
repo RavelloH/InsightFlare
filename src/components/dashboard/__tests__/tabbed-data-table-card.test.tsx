@@ -249,7 +249,10 @@ describe("TabbedDataTableCard loader contract", () => {
         ]),
     );
     ({ client, container, root } = renderTable(loader));
-    await settle();
+    // A click before the result is complete is a request to the server.
+    await waitForTable(() =>
+      expect(renderedLabels(container!)).toEqual(["high", "low"]),
+    );
 
     act(() => {
       container!
