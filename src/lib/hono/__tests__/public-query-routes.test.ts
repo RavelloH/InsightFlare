@@ -213,6 +213,7 @@ describe("Hono public query routes", () => {
       const response = await app.fetch(request(path), env as never, ctx);
       expect(response.status, path).toBe(404);
     }
+    expect(withDashboardCache).not.toHaveBeenCalled();
     expect(dispatchQueryRoute).not.toHaveBeenCalled();
   });
 

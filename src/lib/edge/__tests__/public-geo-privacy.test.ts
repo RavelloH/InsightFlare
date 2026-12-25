@@ -2,13 +2,13 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { Hono } from "hono";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createSqliteD1Database,
   type SqliteD1Trace,
 } from "@/lib/db/__tests__/sqlite-d1";
-import type * as DashboardCacheModule from "@/lib/edge/analytics/composition/dashboard-cache";
+import { PUBLIC_QUERY_CACHE_OPTIONS } from "@/lib/edge/analytics/composition/dashboard-cache";
 import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import { handleOverviewGeoPointsContract } from "@/lib/edge/analytics/interfaces/dashboard/protocol/overview-extras";
 import { executePublicQuery } from "@/lib/edge/analytics/interfaces/dashboard/public";
@@ -16,23 +16,6 @@ import { buildVisitCardsSql } from "@/lib/edge/analytics/providers/d1/internal/v
 import type { Env } from "@/lib/edge/types";
 import { publicQueryRoutes } from "@/lib/hono/routes/public/query";
 import type { AppEnv } from "@/lib/hono/types";
-
-vi.mock(
-  "@/lib/edge/analytics/composition/dashboard-cache",
-  async (importOriginal) => {
-    const actual = await importOriginal<typeof DashboardCacheModule>();
-    return {
-      ...actual,
-      withDashboardCache: vi.fn(
-        async (
-          _ctx: ExecutionContext,
-          _url: URL,
-          loader: () => Promise<Response>,
-        ) => loader(),
-      ),
-    };
-  },
-);
 
 const START_MS = Date.UTC(2026, 6, 1, 0, 0, 0);
 const END_MS = START_MS + 3_600_000;
@@ -160,6 +143,10 @@ function windowParams(extra = "") {
 }
 
 describe("public share geo privacy and map projection (SQLite D1-backed)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("returns real data for allowed public geo/client queries and denies region, city, organization, and private cross-breakdown dimensions", async () => {
     const { db, env } = createSeededFixture();
     try {
@@ -490,6 +477,211 @@ describe("public share geo privacy and map projection (SQLite D1-backed)", () =>
       expect(privateRegion.cityCounts).toEqual([
         expect.objectContaining({ label: "San Francisco", views: 1 }),
       ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("misses seeded pre-change public cache responses for geo-points, removed geo routes, and disallowed cross-breakdown dimensions", async () => {
+    const { db, env } = createSeededFixture();
+    try {
+      const buckets = new Map<string, Map<string, Response>>();
+      const getBucket = (name: string) => {
+        let bucket = buckets.get(name);
+        if (!bucket) {
+          bucket = new Map();
+          buckets.set(name, bucket);
+        }
+        return bucket;
+      };
+      vi.stubGlobal("caches", {
+        open: vi.fn(async (name: string) => {
+          const bucket = getBucket(name);
+          return {
+            match: async (request: Request) => bucket.get(request.url)?.clone(),
+            put: async (request: Request, response: Response) => {
+              bucket.set(request.url, response.clone());
+            },
+          };
+        }),
+      });
+
+      const baseQuery = `from=${START_MS}&timeZone=UTC&to=${END_MS}`;
+      const preChangeKey = (route: string, query = baseQuery) =>
+        `https://analytics-cache.insightflare.internal/analytics/v2-analytics-filter-v5/public/site-pub/shared/${route}?${query}`;
+
+      const preChangeGeoPoints = Response.json({
+        ok: true,
+        data: [
+          {
+            country: "US",
+            region: "California",
+            regionCode: "CA",
+            city: "San Francisco",
+            latitude: 37.775,
+            longitude: -122.419,
+            views: 2,
+          },
+        ],
+        countryCounts: [{ country: "US", views: 2, sessions: 2, visitors: 2 }],
+        regionCounts: [{ label: "California", views: 2 }],
+        cityCounts: [{ label: "San Francisco", views: 2 }],
+      });
+      const preChangeRegion = Response.json({
+        ok: true,
+        data: { items: [{ value: "California", views: 2 }] },
+      });
+      const preChangeCity = Response.json({
+        ok: true,
+        data: { items: [{ value: "San Francisco", views: 2 }] },
+      });
+      const preChangeOrg = Response.json({
+        ok: true,
+        data: { items: [{ value: "Acme Fiber ISP", views: 2 }] },
+      });
+      const preChangeCross = Response.json({
+        ok: true,
+        data: {
+          rows: [
+            { primary: "usr_secret_alice", secondary: "Chrome", views: 1 },
+          ],
+        },
+      });
+      const crossQuery = `from=${START_MS}&primaryDimension=user.id&secondaryDimension=browser&timeZone=UTC&to=${END_MS}`;
+
+      // Seed both the pre-change cache bucket ("insightflare-public-query") and
+      // the pre-change schema key inside the rotated bucket to prove isolation.
+      for (const bucketName of [
+        "insightflare-public-query",
+        PUBLIC_QUERY_CACHE_OPTIONS.cacheName,
+      ]) {
+        const bucket = getBucket(bucketName);
+        bucket.set(
+          preChangeKey("overview-geo-points"),
+          preChangeGeoPoints.clone(),
+        );
+        bucket.set(
+          preChangeKey("overview-geo-region"),
+          preChangeRegion.clone(),
+        );
+        bucket.set(preChangeKey("overview-geo-city"), preChangeCity.clone());
+        bucket.set(
+          preChangeKey("overview-geo-organization"),
+          preChangeOrg.clone(),
+        );
+        bucket.set(
+          preChangeKey("client-cross-breakdown", crossQuery),
+          preChangeCross.clone(),
+        );
+      }
+
+      const app = new Hono<AppEnv>();
+      app.route("/api/public/share", publicQueryRoutes);
+      const pendingWrites: Promise<unknown>[] = [];
+      const execCtx = {
+        passThroughOnException: vi.fn(),
+        waitUntil: vi.fn((promise: Promise<unknown>) => {
+          pendingWrites.push(promise);
+        }),
+      } as unknown as ExecutionContext;
+
+      const fetchPublic = (subpath: string, extra = "") =>
+        app.fetch(
+          new Request(
+            `https://app.test/api/public/share/public-demo/${subpath}?${windowParams(extra)}`,
+          ),
+          env as never,
+          execCtx,
+        );
+
+      // 1. overview-geo-points misses pre-change cache and returns fresh country-only data
+      const geoPointsMiss = await fetchPublic("overview-geo-points");
+      expect(geoPointsMiss.status).toBe(200);
+      expect(geoPointsMiss.headers.get("x-edge-cache")).toBe("MISS");
+      expect(geoPointsMiss.headers.get("x-insightflare-cache-version")).toBe(
+        "v2-analytics-filter-v5-public-v2",
+      );
+      const geoPointsText = await geoPointsMiss.text();
+      expect(JSON.parse(geoPointsText)).toEqual({
+        ok: true,
+        data: [],
+        countryCounts: [
+          { country: "US", views: 2, sessions: 2, visitors: 2 },
+          { country: "DE", views: 1, sessions: 1, visitors: 1 },
+        ],
+        regionCounts: [],
+        cityCounts: [],
+        requestId: expect.any(String),
+        timestamp: expect.any(String),
+      });
+      for (const forbidden of [
+        "California",
+        "San Francisco",
+        "37.775",
+        "-122.419",
+      ]) {
+        expect(geoPointsText).not.toContain(forbidden);
+      }
+      await Promise.all(pendingWrites);
+
+      // Subsequent request hits the rotated public cache and remains country-only
+      const geoPointsHit = await fetchPublic("overview-geo-points");
+      expect(geoPointsHit.status).toBe(200);
+      expect(geoPointsHit.headers.get("x-edge-cache")).toBe("HIT");
+      expect(await geoPointsHit.json()).toEqual({
+        ok: true,
+        data: [],
+        countryCounts: [
+          { country: "US", views: 2, sessions: 2, visitors: 2 },
+          { country: "DE", views: 1, sessions: 1, visitors: 1 },
+        ],
+        regionCounts: [],
+        cityCounts: [],
+        requestId: expect.any(String),
+        timestamp: expect.any(String),
+      });
+
+      // 2. Removed public geo routes return 404 instead of stale cached 200 responses
+      for (const [deniedPath, forbidden] of [
+        ["overview-geo-region", "California"],
+        ["overview-geo-city", "San Francisco"],
+        ["overview-geo-organization", "Acme Fiber ISP"],
+      ] as const) {
+        const res = await fetchPublic(deniedPath);
+        expect(res.status, deniedPath).toBe(404);
+        expect(await res.text()).not.toContain(forbidden);
+      }
+
+      // 3. Disallowed cross-breakdown dimension returns 404 instead of stale cached 200
+      const deniedCross = await fetchPublic(
+        "client-cross-breakdown",
+        "primaryDimension=user.id&secondaryDimension=browser",
+      );
+      expect(deniedCross.status).toBe(404);
+      expect(await deniedCross.text()).not.toContain("usr_secret_alice");
+
+      // 4. Private analytics dimensions remain intact
+      const privateRes = await handleOverviewGeoPointsContract(
+        env,
+        "site-pub",
+        new URL(
+          `https://app.test/api/private/overview-geo-points?${windowParams()}`,
+        ),
+        undefined,
+        siteQueryContext("site-pub", "private-dashboard"),
+      );
+      expect(privateRes.status).toBe(200);
+      const privatePayload = (await privateRes.json()) as {
+        data: Array<{ city: string; region: string }>;
+      };
+      expect(privatePayload.data).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            region: "California",
+            city: "San Francisco",
+          }),
+        ]),
+      );
     } finally {
       db.close();
     }
