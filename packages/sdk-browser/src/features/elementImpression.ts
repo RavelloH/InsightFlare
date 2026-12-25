@@ -73,14 +73,19 @@ function refresh() {
       view === viewKey()
     );
   };
+  const connected = (el: Element) =>
+    el.isConnected && el.ownerDocument === document;
   function update(entries: IntersectionObserverEntry[]) {
     if (!valid()) return;
     for (const entry of entries) {
       const el = entry.target,
         state = watching.get(el);
       if (!state) continue;
-      const rule =
-        el.isConnected && !excluded(el) && marker(el, attr, conf!.markers);
+      if (!connected(el)) {
+        unwatch(el);
+        continue;
+      }
+      const rule = !excluded(el) && marker(el, attr, conf!.markers);
       state.ratio = Math.round(100 * entry.intersectionRatio);
       const above =
         entry.isIntersecting &&
@@ -97,17 +102,19 @@ function refresh() {
         const ticket = state.timer;
         const pending = observer?.takeRecords();
         if (pending?.length) update(pending);
+        if (state.timer !== ticket || state.timer === undefined) return;
+        state.timer = undefined;
+        if (!connected(el)) {
+          unwatch(el);
+          return;
+        }
         if (
-          state.timer !== ticket ||
-          state.timer === undefined ||
-          !el.isConnected ||
           excluded(el) ||
           seen.has(rule.key) ||
           seen.size >= 20 ||
           marker(el, attr, conf!.markers)?.key !== rule.key
         )
           return;
-        state.timer = undefined;
         if (
           emitElement(
             name,
@@ -144,7 +151,12 @@ function refresh() {
     ...conf.markers.flatMap((m) => (m.selector ? [m.selector] : [])),
   ].join(",");
   function add(el: Element) {
-    if (watching.size >= conf!.maxObserved || watching.has(el) || excluded(el))
+    if (
+      watching.size >= conf!.maxObserved ||
+      watching.has(el) ||
+      !connected(el) ||
+      excluded(el)
+    )
       return;
     const rule = marker(el, attr, conf!.markers);
     if (!rule || seen.has(rule.key)) return;
@@ -189,13 +201,13 @@ function refresh() {
         const state = watching.get(el);
         if (state) {
           const next =
-            el.isConnected && !excluded(el)
+            connected(el) && !excluded(el)
               ? marker(el, attr, conf!.markers)
               : undefined;
           if (next && next.key === state.key && !seen.has(next.key)) continue;
           unwatch(el);
         }
-        if (el.isConnected) add(el);
+        add(el);
       }
     });
   scan(document);
@@ -205,8 +217,13 @@ function refresh() {
     mutations = new MutationObserver((batch) => {
       if (!valid()) return;
       if (watching.size && batch.some((item) => item.removedNodes.length > 0)) {
-        for (const el of watching.keys()) {
-          if (!el.isConnected) unwatch(el);
+        for (const [el, state] of watching) {
+          if (
+            !connected(el) ||
+            excluded(el) ||
+            marker(el, attr, conf!.markers)?.key !== state.key
+          )
+            unwatch(el);
         }
       }
       for (const item of batch) {

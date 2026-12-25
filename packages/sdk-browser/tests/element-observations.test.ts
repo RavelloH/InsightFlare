@@ -1,3 +1,4 @@
+import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { assembleTracker, trackerModules } from "../src/assemble";
 import { TRACKER_FRAGMENTS } from "../src/fragments.generated";
@@ -476,6 +477,263 @@ describe("explicit element observations", () => {
         "enroll",
       ]);
     } finally {
+      t.win.close();
+    }
+  });
+
+  it.each([
+    "data-insightflare-private",
+    "data-insightflare-ignore",
+    "data-insightflare-mask",
+  ])(
+    "re-evaluates public -> %s -> public on-screen reparenting without private exposure while preserving plain moves",
+    async (privacyAttr) => {
+      let latest:
+        | {
+            seen: () => Element[];
+            observeCalls: number;
+            unobserveCalls: number;
+          }
+        | undefined;
+      const t = load(["elementImpression"], {
+        config: {
+          elementImpression: {
+            markers,
+            threshold: 50,
+            minVisibleMs: 100,
+            maxObserved: 2,
+          },
+        },
+        before(win) {
+          win.document.body.innerHTML = `<div data-insightflare-impression-root><div id="pub1"><span id="card" data-insightflare-impression="pricing_pro"></span><span id="plain" data-insightflare-impression="enroll"></span></div><div id="pub2"></div><div id="priv" ${privacyAttr}></div></div>`;
+          class OnScreenObserver {
+            els = new Set<Element>();
+            constructor(private cb: (v: unknown[]) => void) {
+              latest = {
+                seen: () => [...this.els],
+                observeCalls: 0,
+                unobserveCalls: 0,
+              };
+            }
+            observe(e: Element) {
+              latest!.observeCalls++;
+              this.els.add(e);
+              // Simulate a browser IntersectionObserver reporting an on-screen element upon observe().
+              queueMicrotask(() => {
+                if (this.els.has(e))
+                  this.cb([
+                    { target: e, intersectionRatio: 1, isIntersecting: true },
+                  ]);
+              });
+            }
+            unobserve(e: Element) {
+              latest!.unobserveCalls++;
+              this.els.delete(e);
+            }
+            disconnect() {
+              this.els.clear();
+            }
+            takeRecords() {
+              return [];
+            }
+          }
+          Object.defineProperty(win, "IntersectionObserver", {
+            configurable: true,
+            value: OnScreenObserver,
+          });
+        },
+      });
+      try {
+        await t.settle();
+        const card = t.doc.getElementById("card")!;
+        const plain = t.doc.getElementById("plain")!;
+        const pub2 = t.doc.getElementById("pub2")!;
+        const priv = t.doc.getElementById("priv")!;
+        expect(latest!.observeCalls).toBe(2);
+        expect(latest!.unobserveCalls).toBe(0);
+
+        // Move `plain` between two public containers (no-op reparent optimization)
+        // and move `card` into the private/ignored/masked ancestor while both timers run.
+        await pause(45);
+        pub2.appendChild(plain);
+        priv.appendChild(card);
+        await t.settle();
+
+        // `plain` stays watched without unobserve/re-observe; `card` is unwatched immediately.
+        expect(latest!.observeCalls).toBe(2);
+        expect(latest!.unobserveCalls).toBe(1);
+        expect(latest!.seen()).toEqual([plain as unknown as Element]);
+
+        // After minVisibleMs elapses, `plain` emits once and `card` never emits while private.
+        await pause(120);
+        expect((await t.records()).map((r) => r.properties.elementKey)).toEqual(
+          ["enroll"],
+        );
+        expect(latest!.unobserveCalls).toBe(2);
+
+        // Move `card` back to a public container without changing its attributes.
+        // Because it was unwatched on privacy entry, re-adding calls observe() and re-arms exposure.
+        pub2.appendChild(card);
+        await t.settle();
+        expect(latest!.observeCalls).toBe(3);
+        expect(latest!.seen()).toEqual([card as unknown as Element]);
+
+        await pause(125);
+        expect((await t.records()).map((r) => r.properties.elementKey)).toEqual(
+          ["enroll", "pricing_pro"],
+        );
+      } finally {
+        t.win.close();
+      }
+    },
+  );
+
+  it("clears excluded fired timers so subsequent public exposure can re-arm", async () => {
+    let latest:
+      | {
+          emit: (el: Element) => void;
+          seen: () => Element[];
+        }
+      | undefined;
+    const t = load(["elementImpression"], {
+      config,
+      before(win) {
+        win.document.body.innerHTML =
+          '<div id="ancestor"><span id="target" data-insightflare-impression="pricing_pro"></span></div>';
+        class Observer {
+          els = new Set<Element>();
+          constructor(cb: (v: unknown[]) => void) {
+            latest = {
+              seen: () => [...this.els],
+              emit: (target) =>
+                cb([{ target, intersectionRatio: 1, isIntersecting: true }]),
+            };
+          }
+          observe(e: Element) {
+            this.els.add(e);
+          }
+          unobserve(e: Element) {
+            this.els.delete(e);
+          }
+          disconnect() {
+            this.els.clear();
+          }
+          takeRecords() {
+            return [];
+          }
+        }
+        Object.defineProperty(win, "IntersectionObserver", {
+          configurable: true,
+          value: Observer,
+        });
+      },
+    });
+    try {
+      await t.settle();
+      const ancestor = t.doc.getElementById("ancestor")!;
+      const target = t.doc.getElementById("target")!;
+
+      // Arm timer, then exclude via ancestor attribute (no childList or target attribute mutation).
+      latest!.emit(target as unknown as Element);
+      ancestor.setAttribute("data-insightflare-private", "");
+      await pause(125);
+      expect(await t.records()).toHaveLength(0);
+
+      // Remove ancestor exclusion: the fired timer was cleared, so next intersection re-arms.
+      ancestor.removeAttribute("data-insightflare-private");
+      latest!.emit(target as unknown as Element);
+      await pause(125);
+      expect((await t.records()).map((r) => r.properties.elementKey)).toEqual([
+        "pricing_pro",
+      ]);
+    } finally {
+      t.win.close();
+    }
+  });
+
+  it("unwatches connected elements reparented into another ownerDocument and re-watches if moved back", async () => {
+    let latest:
+      | {
+          seen: () => Element[];
+          observeCalls: number;
+          unobserveCalls: number;
+        }
+      | undefined;
+    const t = load(["elementImpression"], {
+      config,
+      before(win) {
+        win.document.body.innerHTML =
+          '<div data-insightflare-impression-root><div id="pub"><span id="card" data-insightflare-impression="pricing_pro"></span></div></div>';
+        class OnScreenObserver {
+          els = new Set<Element>();
+          constructor(private cb: (v: unknown[]) => void) {
+            latest = {
+              seen: () => [...this.els],
+              observeCalls: 0,
+              unobserveCalls: 0,
+            };
+          }
+          observe(e: Element) {
+            latest!.observeCalls++;
+            this.els.add(e);
+            queueMicrotask(() => {
+              if (this.els.has(e))
+                this.cb([
+                  { target: e, intersectionRatio: 1, isIntersecting: true },
+                ]);
+            });
+          }
+          unobserve(e: Element) {
+            latest!.unobserveCalls++;
+            this.els.delete(e);
+          }
+          disconnect() {
+            this.els.clear();
+          }
+          takeRecords() {
+            return [];
+          }
+        }
+        Object.defineProperty(win, "IntersectionObserver", {
+          configurable: true,
+          value: OnScreenObserver,
+        });
+      },
+    });
+    const otherWin = new Window({ url: "https://example.com/other" });
+    try {
+      await t.settle();
+      const pub = t.doc.getElementById("pub")!;
+      const card = t.doc.getElementById("card")!;
+      const otherDoc = otherWin.document;
+      expect(latest!.observeCalls).toBe(1);
+      expect(latest!.unobserveCalls).toBe(0);
+
+      // Move card into another connected document: isConnected stays true, ownerDocument changes.
+      await pause(45);
+      otherDoc.body.appendChild(card as unknown as Node);
+      expect(card.isConnected).toBe(true);
+      expect(card.ownerDocument).toBe(otherDoc);
+      await t.settle();
+
+      expect(latest!.unobserveCalls).toBe(1);
+      expect(latest!.seen()).toHaveLength(0);
+      await pause(120);
+      expect(await t.records()).toHaveLength(0);
+
+      // Moving card back into the original document re-observes and emits the public impression.
+      pub.appendChild(card);
+      expect(card.ownerDocument).toBe(t.doc);
+      await t.settle();
+      expect(latest!.observeCalls).toBe(2);
+      expect(latest!.seen()).toEqual([card as unknown as Element]);
+
+      await pause(125);
+      expect((await t.records()).map((r) => r.properties.elementKey)).toEqual([
+        "pricing_pro",
+      ]);
+    } finally {
+      otherWin.close();
       t.win.close();
     }
   });
