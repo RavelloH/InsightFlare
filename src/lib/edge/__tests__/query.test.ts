@@ -845,10 +845,26 @@ function commonQueryMatches(): SqlMatch[] {
       ],
     ),
     allMatch(
+      ["radar_rows_0 AS", "ORDER BY rowOrder\n  LIMIT ?"],
+      [
+        {
+          label: "news.example",
+          sessions: 5,
+          bounces: 1,
+          visits: 9,
+          duration: 4_500,
+          visitors: 4,
+          returningVisitors: 1,
+          visitorSessions: 5,
+          totalVisitors: 10,
+        },
+      ],
+    ),
+    allMatch(
       ["radar_rows_0 AS"],
       [
         {
-          browser: "Chrome",
+          label: "Chrome",
           sessions: 8,
           bounces: 2,
           visits: 20,
@@ -857,22 +873,6 @@ function commonQueryMatches(): SqlMatch[] {
           returningVisitors: 3,
           visitorSessions: 9,
           totalVisitors: 8,
-        },
-      ],
-    ),
-    allMatch(
-      ["rsa.referrer", "trafficShare"],
-      [
-        {
-          referrer: "news.example",
-          sessions: 5,
-          bounces: 1,
-          avgDurationMs: 900,
-          avgDepth: 1.8,
-          visitors: 4,
-          returningVisitors: 1,
-          avgFrequency: 1.25,
-          trafficShare: 0.4,
         },
       ],
     ),

@@ -572,6 +572,28 @@ describe("batched overview reads", () => {
       ],
     ],
     [
+      "UTM",
+      [
+        ["utm-dimension-trend", { dimension: "source", interval: "day" }],
+        ["utm-dimension-trend", { dimension: "medium", interval: "day" }],
+        ["utm-dimension-trend", { dimension: "campaign", interval: "day" }],
+        ["utm-dimension-trend", { dimension: "term", interval: "day" }],
+        ["utm-dimension-trend", { dimension: "content", interval: "day" }],
+        ["utm-source", { limit: 100, sort: "views", direction: "desc" }],
+        ["utm-term", { limit: 100, sort: "views", direction: "desc" }],
+      ],
+    ],
+    [
+      "sources",
+      [
+        ["referrer-summary", { topN: 5 }],
+        ["referrer-channel-dimension-trend", { interval: "day", limit: 5 }],
+        ["referrer-radar", { limit: 24 }],
+        ["overview-source-domain", { limit: 100, sort: "views" }],
+        ["overview-source-channel", { limit: 100, sort: "views" }],
+      ],
+    ],
+    [
       "attribution",
       [
         ["attribution-report", { dimension: "channel", interval: "day" }],

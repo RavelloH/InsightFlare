@@ -103,4 +103,88 @@ describe("API v1 core dispatcher", () => {
     expect(method.status).toBe(405);
     expect(method.headers.get("allow")).toBe("GET");
   });
+
+  it("verifies team site ownership in token checks for full-access and restricted keys", async () => {
+    const fullAccessPrincipal: ApiKeyPrincipal = {
+      ...principal,
+      keyId: "key-full",
+      siteIds: [],
+    };
+    const fullAccessResponse = await dispatchApiV1CoreRoute({
+      routeId: "core.token.check",
+      request: new Request("https://app.test/api/v1/token/check", {
+        method: "POST",
+        body: JSON.stringify({
+          checks: [
+            { scope: "analytics:read", siteId: "site-1" },
+            { scope: "analytics:read", siteId: "site-2" },
+            { scope: "analytics:read", siteId: "foreign-site" },
+            { scope: "analytics:read", siteId: "nonexistent-site" },
+            { scope: "site:write", siteId: "foreign-site" },
+          ],
+        }),
+      }),
+      env: createEnv(),
+      principal: fullAccessPrincipal,
+    });
+    expect(fullAccessResponse.status).toBe(200);
+    expect((await payload(fullAccessResponse)).data).toEqual({
+      checks: [
+        { scope: "analytics:read", siteId: "site-1", allowed: true },
+        { scope: "analytics:read", siteId: "site-2", allowed: true },
+        {
+          scope: "analytics:read",
+          siteId: "foreign-site",
+          allowed: false,
+          reason: "site_not_allowed",
+        },
+        {
+          scope: "analytics:read",
+          siteId: "nonexistent-site",
+          allowed: false,
+          reason: "site_not_allowed",
+        },
+        {
+          scope: "site:write",
+          siteId: "foreign-site",
+          allowed: false,
+          reason: "missing_scope",
+        },
+      ],
+    });
+
+    const restrictedResponse = await dispatchApiV1CoreRoute({
+      routeId: "core.token.check",
+      request: new Request("https://app.test/api/v1/token/check", {
+        method: "POST",
+        body: JSON.stringify({
+          checks: [
+            { scope: "analytics:read", siteId: "site-1" },
+            { scope: "analytics:read", siteId: "site-2" },
+            { scope: "analytics:read", siteId: "foreign-site" },
+          ],
+        }),
+      }),
+      env: createEnv(),
+      principal,
+    });
+    expect(restrictedResponse.status).toBe(200);
+    expect((await payload(restrictedResponse)).data).toEqual({
+      checks: [
+        { scope: "analytics:read", siteId: "site-1", allowed: true },
+        {
+          scope: "analytics:read",
+          siteId: "site-2",
+          allowed: false,
+          reason: "site_not_allowed",
+        },
+        {
+          scope: "analytics:read",
+          siteId: "foreign-site",
+          allowed: false,
+          reason: "site_not_allowed",
+        },
+      ],
+    });
+  });
 });
