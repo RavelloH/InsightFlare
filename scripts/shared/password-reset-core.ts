@@ -21,6 +21,32 @@ export interface PasswordResetUser {
   password_hash: string | null;
 }
 
+export const PASSWORD_RESET_HELP = [
+  "Reset an InsightFlare user's password using Wrangler or cf and remote D1.",
+  "",
+  "Usage:",
+  "  pnpm run ops:admin:reset-password -- --user admin [--env name]",
+  "  pnpm run ops:admin:reset-password -- --user admin --cli cf --database <D1_UUID>",
+  "",
+  "Options:",
+  "  --user      Existing username (required)",
+  "  --cli       wrangler (default) or cf",
+  "  --env       Wrangler environment (Wrangler only)",
+  "  --config    Wrangler config path (default: wrangler.toml; Wrangler only)",
+  "  --database  Wrangler binding/name (default: DB) or required cf D1 UUID",
+  "  --profile   cf auth profile (cf only; otherwise uses cf default account)",
+  "  --help      Show this help",
+  "",
+  "Requires an interactive terminal and authenticated CLI access to remote D1.",
+  "Updating the selected user's password hash immediately invalidates existing dashboard sessions for that user; other users' sessions are unaffected.",
+].join("\n");
+
+export const PASSWORD_RESET_PRE_CONFIRMATION_NOTICE =
+  "Warning: Existing dashboard sessions for this user will be revoked immediately; other users' sessions are unaffected.";
+
+export const PASSWORD_RESET_POST_RESET_NOTICE =
+  "Prior session tokens for this user are now invalid; the user must sign in again.";
+
 function requiredOption(name: string, value: string | undefined): string {
   if (!value || !value.trim()) {
     throw new Error("Missing value for --" + name);
