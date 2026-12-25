@@ -5,7 +5,9 @@ import {
 } from "@/lib/api-v1/contract/dto/analytics";
 import { ScopedExploreExecutionRequestSchema } from "@/lib/api-v1/contract/dto/explore";
 
-import { queryTypes, schemas, type Tool } from "./contract";
+import { compareTo, query, queryTypes, schemas, type Tool } from "./contract";
+import { resourceSubject } from "./operations";
+import { querySignatures } from "./query-signatures";
 
 const FILTER_TREE =
   'Filter syntax tree. Prefer type=dsl, which can express the same filters; for the tree see get_help({topic:"process_filter",detail:"schema"}).';
@@ -13,12 +15,14 @@ const FILTER_OBJECT =
   'Filter object ({type:"dsl",expression}, {type:"inline",expression}, or {type:"saved",id}). See query.filter or get_help({topic:"process_filter",detail:"schema"}).';
 const TIME_RANGE_OBJECT =
   'Time range ({kind:"preset",preset,timeZone?} or {kind:"absolute",from,to,timeZone?}). See query.timeRange.';
+const RESOURCE_SUBJECT =
+  'Resource subject ({type:"site",id}, {type:"team",id}, or {type:"personal"}). See get_resource.subject.';
 const SCOPED_EXPLORE_QUERY =
   'Scoped explore query object with capability, timeRange, and capability-specific fields. See get_help({topic:"query_scoped_explore",detail:"schema"}).';
 const BATCH_QUERY_TYPE =
   'Query type (same values as query.type except "explore"). See get_help({topic:"query_batch",detail:"schema"}).';
 const DISCOVER_QUERY_TYPE =
-  "Scope metric, dimension or capability discovery to one query (same values as query.type).";
+  'Scope metric, dimension or capability discovery to one query (e.g. "traffic.summary"). See get_help({topic:"discover",detail:"schema"}).';
 
 const batchQueryTypeSchema =
   schemas.query_batch.shape.queries.element.shape.type;
@@ -31,13 +35,27 @@ function replaceSchema(
   Object.assign(target, replacement);
 }
 
+const batchQuery = schemas.query_batch.shape.queries.element;
+/** Fields of a batch query that only refer to those of the query tool. */
+const SHARED_FIELDS = [
+  "view",
+  "subject",
+  "mode",
+  "timeRange",
+  "filter",
+  "scope",
+  "compareTo",
+  "resultFields",
+] as const satisfies (keyof typeof batchQuery.shape)[];
+
 /**
  * The input schema a tool shows in the tool list. A client loads the whole
  * list before the first call and it has to fit into one response, so parts
  * that several tools would repeat are described instead of written out: the
- * filter syntax tree, repeated filter/queryType sub-schemas, scoped explore
- * query variants, and the pattern of a timestamp. Calls are validated against
- * the complete schema, which get_help returns.
+ * filter syntax tree, repeated filter/timeRange/queryType sub-schemas, scoped
+ * explore query variants, the range and filter of a comparison, and the pattern
+ * of a timestamp. Calls are validated against the complete schema, which
+ * get_help returns.
  */
 export function advertisedInput(name: Tool) {
   const schema = schemas[name];
@@ -63,6 +81,30 @@ export function advertisedInput(name: Tool) {
               }) {
                 if (jsonSchema.format === "date-time")
                   delete jsonSchema.pattern;
+                if (zodSchema === batchQuery)
+                  jsonSchema.properties = {
+                    ...(jsonSchema.properties as object),
+                    ...Object.fromEntries(
+                      SHARED_FIELDS.map((field) => [
+                        field,
+                        { description: "As in the query tool." },
+                      ]),
+                    ),
+                  };
+                if (zodSchema === compareTo)
+                  jsonSchema.properties = {
+                    timeRange: {
+                      type: "object",
+                      description: "Written like timeRange of the query.",
+                    },
+                    filter: {
+                      type: ["object", "null"],
+                      description:
+                        "Written like filter of the query. Omit to use the same filter; null for none.",
+                    },
+                  };
+                if (zodSchema === query.shape.params)
+                  jsonSchema.description = querySignatures();
                 if (zodSchema === InlineQueryFilterDtoSchema)
                   jsonSchema.properties = {
                     ...(jsonSchema.properties as object),
@@ -88,6 +130,11 @@ export function advertisedInput(name: Tool) {
                   replaceSchema(jsonSchema, {
                     type: "object",
                     description: TIME_RANGE_OBJECT,
+                  });
+                if (zodSchema === resourceSubject && name !== "get_resource")
+                  replaceSchema(jsonSchema, {
+                    type: "object",
+                    description: RESOURCE_SUBJECT,
                   });
                 if (zodSchema === queryTypes && name === "discover")
                   replaceSchema(jsonSchema, {

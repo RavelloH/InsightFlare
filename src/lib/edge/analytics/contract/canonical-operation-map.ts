@@ -331,6 +331,8 @@ export type LegacyJourneyQuery = BaseQuery & {
 };
 export type LegacyAnalysisQuery = BaseQuery & {
   readonly goalId?: string;
+  /** A condition in filter DSL that is not saved as a goal. */
+  readonly condition?: string;
   readonly funnelId?: string;
   readonly interval?: Interval;
   readonly page?: PageRequest;
@@ -366,6 +368,7 @@ export type CanonicalRadarQuery =
       readonly variant: "version";
       readonly browserLimit?: number;
       readonly versionLimit?: number;
+      readonly minorVersions?: boolean;
     });
 export type CanonicalRadarResult =
   | readonly {

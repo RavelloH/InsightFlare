@@ -18,6 +18,19 @@ export const SESSION_PATH_STEPS = [3, 5, 7] as const;
 export type SessionPathSteps = (typeof SESSION_PATH_STEPS)[number];
 export const DEFAULT_SESSION_PATH_STEPS: SessionPathSteps = 5;
 
+/** After how many directories addresses are cut off. */
+export const SESSION_PATH_DIRECTORIES = [0, 1, 2] as const;
+export type SessionPathDirectories = (typeof SESSION_PATH_DIRECTORIES)[number];
+
+/** Which addresses count as the same page. */
+export interface SessionPathGrouping {
+  /** Those that only differ in numbers and UUIDs: `/orders/:id`. */
+  readonly mergeIds: boolean;
+  /** All below the same directories of this depth, 1 for `/blog/*`. Shorter
+   * addresses, such as `/blog`, stay as they are. 0 for none. */
+  readonly directories: SessionPathDirectories;
+}
+
 /** How many pages and events a step names. The others are added up. */
 export const SESSION_PATH_NODE_LIMIT = 8;
 
@@ -33,7 +46,7 @@ export const PASSIVE_EVENT_KEYS = [
   "system:#network_change",
 ] as const;
 
-export interface SessionPathOptions {
+export interface SessionPathOptions extends SessionPathGrouping {
   readonly nodes: SessionPathNodes;
   readonly direction: SessionPathDirection;
   /**
@@ -44,9 +57,10 @@ export interface SessionPathOptions {
   /** Where they end, at its first occurrence after the start. Null for the last
    * step of every session. Sessions without it have no path. */
   readonly end: string | null;
+  /** Shows the sessions that do not get from the start to the end instead, up
+   * to their last step. Only with an end. */
+  readonly missed: boolean;
   readonly steps: SessionPathSteps;
-  /** Numbers and UUIDs in addresses count as the same page. */
-  readonly mergeIds: boolean;
   /** Pages and events, as in `start`, that are no steps. What is before and
    * after them follows each other. They can still start or end a path. */
   readonly exclude: readonly string[];
@@ -69,8 +83,9 @@ export const sessionPathTarget = ({
   direction,
   start,
   end,
-}: Pick<SessionPathOptions, "direction" | "start" | "end">) =>
-  direction === "forward" ? end : start;
+  missed,
+}: Pick<SessionPathOptions, "direction" | "start" | "end" | "missed">) =>
+  direction === "backward" ? start : missed ? null : end;
 
 /** Sessions that went from one step to the next one. */
 export interface SessionPathFlow {
@@ -125,48 +140,78 @@ export interface SessionPathPosition {
   readonly node: string | null;
 }
 
-/** The parameters of a request for these sessions, next to those of the
- * report. No position stands for all sessions with a path. */
-export const sessionPathPositionParams = (
-  position: SessionPathPosition | null,
-): Record<string, string> =>
-  position === null
-    ? {}
-    : {
-        analysisStep: String(position.step),
-        ...(position.node === null ? {} : { analysisNode: position.node }),
-      };
+/** What the sessions of a list have in common: a place in the report, or
+ * exactly one of its paths. */
+export type SessionPathSelection =
+  SessionPathPosition | Pick<SessionPath, "steps" | "more">;
 
-/** Reads the position, or says what is wrong with it. */
-export function readSessionPathPosition(
+/** The parameters of a request for these sessions, next to those of the
+ * report. No selection stands for all sessions with a path. */
+export const sessionPathSelectionParams = (
+  selection: SessionPathSelection | null,
+): Record<string, string> => {
+  if (selection === null) return {};
+  if ("steps" in selection)
+    return { analysisPath: JSON.stringify([selection.steps, selection.more]) };
+  const { step, node } = selection;
+  return {
+    analysisStep: String(step),
+    ...(node === null ? {} : { analysisNode: node }),
+  };
+};
+
+/** Reads the selection, or says what is wrong with it. */
+export function readSessionPathSelection(
   read: (name: string) => string | null,
-  { steps, mergeIds }: Pick<SessionPathOptions, "steps" | "mergeIds">,
-): SessionPathPosition | string | null {
+  options: SessionPathGrouping & Pick<SessionPathOptions, "steps">,
+): SessionPathSelection | string | null {
   const node = read("analysisNode");
   const value = read("analysisStep");
+  const path = read("analysisPath");
+  if (path !== null)
+    return (
+      (node === null && value === null ? parsePath(path, options) : null) ??
+      "Invalid path"
+    );
   if (value === null) return node === null ? null : "Invalid step";
-  return (
-    parsePosition(Number(value), node, { steps, mergeIds }) ?? "Invalid step"
-  );
+  return parsePosition(Number(value), node, options) ?? "Invalid step";
 }
 
 function parsePosition(
   step: unknown,
   node: unknown,
-  { steps, mergeIds }: Pick<SessionPathOptions, "steps" | "mergeIds">,
+  options: SessionPathGrouping & Pick<SessionPathOptions, "steps">,
 ): SessionPathPosition | null {
   if (
     typeof step !== "number" ||
     !Number.isInteger(step) ||
     step < 1 ||
-    step > steps
+    step > options.steps
   )
     return null;
   // Every path has a first step.
   if (node === null) return step === 1 ? null : { step, node };
   return typeof node === "string" && parseSessionPathAnchor(node)
-    ? { step, node: normalizeSessionPathAnchor(node, mergeIds) }
+    ? { step, node: normalizeSessionPathAnchor(node, options) }
     : null;
+}
+
+function parsePath(
+  value: string,
+  options: SessionPathGrouping & Pick<SessionPathOptions, "steps">,
+): Pick<SessionPath, "steps" | "more"> | null {
+  const [steps, more, ...rest] = parseList(value) ?? [];
+  if (!Array.isArray(steps) || typeof more !== "boolean" || rest.length)
+    return null;
+  // Only a path that takes all the room has more steps than it shows.
+  if (!steps.length || steps.length > options.steps) return null;
+  if (more && steps.length < options.steps) return null;
+  const nodes = steps.map((node: unknown) =>
+    typeof node === "string" && parseSessionPathAnchor(node)
+      ? normalizeSessionPathAnchor(node, options)
+      : null,
+  );
+  return nodes.includes(null) ? null : { steps: nodes as string[], more };
 }
 
 function parseList(value: string | null): unknown[] | null {
@@ -182,11 +227,11 @@ function parseList(value: string | null): unknown[] | null {
 /** Reads `exclude`: a JSON list. Null if it is not valid. */
 export function parseExcludedNodes(
   value: string | null,
-  mergeIds: boolean,
+  grouping: SessionPathGrouping,
 ): readonly string[] | null {
   const nodes = parseList(value)?.map((node) =>
     typeof node === "string" && parseSessionPathAnchor(node)
-      ? normalizeSessionPathAnchor(node, mergeIds)!
+      ? normalizeSessionPathAnchor(node, grouping)!
       : null,
   );
   if (!nodes || nodes.length > SESSION_PATH_EXCLUDE_LIMIT) return null;
@@ -196,7 +241,7 @@ export function parseExcludedNodes(
 /** Reads `through`: a JSON list of `[step, node]`. Null if it is not valid. */
 export function parsePathsThrough(
   value: string | null,
-  options: Pick<SessionPathOptions, "steps" | "mergeIds">,
+  options: SessionPathGrouping & Pick<SessionPathOptions, "steps">,
 ): readonly SessionPathPosition[] | null {
   const positions = parseList(value)?.map((item) =>
     Array.isArray(item) && item.length === 2
@@ -230,7 +275,32 @@ export const mergePathIds = (pathname: string) =>
     .map((segment) => (ID_SEGMENT.test(segment) ? ":id" : segment))
     .join("/");
 
-/** Whether an address stands for several ones, so it only exists merged. */
+/** The page that an address counts as. The query has the same rule in SQL. */
+export function mergePath(
+  pathname: string,
+  { mergeIds, directories }: SessionPathGrouping,
+) {
+  const path = directories
+    ? pathname.replace(new RegExp(`^((?:/[^/]*){${directories}}/)[^]+$`), "$1*")
+    : pathname;
+  return mergeIds ? mergePathIds(path) : path;
+}
+
+/** Whether a page can be among the steps, as `normalizeSessionPathAnchor`
+ * returns it. A merged one only is with the grouping that it comes from. */
+export function isAnchorOfGrouping(
+  anchor: string,
+  { mergeIds, directories }: SessionPathGrouping,
+) {
+  if (!anchor.startsWith("page:")) return true;
+  const segments = anchor.split("/");
+  return (
+    (mergeIds || !segments.includes(":id")) &&
+    (segments.at(-1) !== "*" || segments.length - 2 === directories)
+  );
+}
+
+/** Whether an address has merged numbers or UUIDs. */
 export const isMergedAnchor = (anchor: string | null) =>
   anchor !== null &&
   anchor.startsWith("page:") &&
@@ -239,10 +309,10 @@ export const isMergedAnchor = (anchor: string | null) =>
 /** A start or end as it is among the steps. */
 export const normalizeSessionPathAnchor = (
   anchor: string | null,
-  mergeIds: boolean,
+  grouping: SessionPathGrouping,
 ) =>
-  mergeIds && anchor?.startsWith("page:")
-    ? `page:${mergePathIds(anchor.slice("page:".length))}`
+  anchor?.startsWith("page:")
+    ? `page:${mergePath(anchor.slice("page:".length), grouping)}`
     : anchor;
 
 /** The parameters of a request. */
@@ -251,8 +321,10 @@ export const sessionPathParams = ({
   direction,
   start,
   end,
+  missed,
   steps,
   mergeIds,
+  directories,
   exclude,
   through,
 }: SessionPathOptions): Record<string, string> => ({
@@ -261,7 +333,9 @@ export const sessionPathParams = ({
   steps: String(steps),
   ...(start === null ? {} : { start }),
   ...(end === null ? {} : { end }),
+  ...(missed ? { missed: "1" } : {}),
   ...(mergeIds ? {} : { ids: "keep" }),
+  ...(directories ? { directories: String(directories) } : {}),
   ...(exclude.length ? { exclude: JSON.stringify(exclude) } : {}),
   ...(through.length ? { through: formatPathsThrough(through) } : {}),
 });
@@ -287,12 +361,29 @@ export function readSessionPathOptions(
   if (start !== null && !parseSessionPathAnchor(start)) return "Invalid start";
   const end = read("end");
   if (end !== null && !parseSessionPathAnchor(end)) return "Invalid end";
+  const missed = read("missed");
+  if (missed !== null && (missed !== "1" || end === null))
+    return "Invalid missed";
   const ids = read("ids");
   if (ids !== null && ids !== "keep") return "Invalid ids";
-  const mergeIds = ids === null;
-  const exclude = parseExcludedNodes(read("exclude"), mergeIds);
+  const directories = SESSION_PATH_DIRECTORIES.find(
+    (item) => String(item) === (read("directories") ?? "0"),
+  );
+  if (directories === undefined) return "Invalid directories";
+  const grouping = { mergeIds: ids === null, directories };
+  const exclude = parseExcludedNodes(read("exclude"), grouping);
   if (!exclude) return "Invalid exclude";
-  const through = parsePathsThrough(read("through"), { steps, mergeIds });
+  const through = parsePathsThrough(read("through"), { steps, ...grouping });
   if (!through) return "Invalid through";
-  return { nodes, direction, steps, start, end, mergeIds, exclude, through };
+  return {
+    nodes,
+    direction,
+    steps,
+    start,
+    end,
+    missed: missed !== null,
+    ...grouping,
+    exclude,
+    through,
+  };
 }

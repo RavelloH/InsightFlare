@@ -1575,6 +1575,8 @@ funnels:
   visitors: 訪問者
   conversion: コンバージョン
   pathsAfterStep: "この後の経路"
+  pathsOfDropOff: "離脱後の経路"
+  pathsOfDropOffHint: "同じセッションでこのステップを通過し、その後次のステップに到達しなかったセッションを表示します。前のステップは確認しないため、ファネルの離脱数と異なる場合があります。"
   stepConversion: ステップコンバージョン率
   dropOff: 離脱
   updated: 更新
@@ -1708,7 +1710,11 @@ sessionPaths:
   stepCount: "{count} ステップ"
   ids: "URL 内の ID"
   mergeIds: "URL 内の ID をまとめる"
-  keepIds: "元の URL を保持"
+  keepIds: "URL 内の ID をまとめない"
+  directories: "ディレクトリ"
+  keepDirectories: "ディレクトリをまとめない"
+  mergeDirectories: "{count} 階層目のディレクトリでまとめる"
+  directoriesNotice: "* の付いたステップは、そのディレクトリ内のすべてのページを含みます。連続して閲覧した場合は 1 回と数えます。"
   searchAnchor: "ページとイベントを検索"
   sessionShare: "全セッションに占める割合"
   sessionShareDetail: "全 {total} セッション"
@@ -1731,8 +1737,13 @@ sessionPaths:
   sessionsStart: "始点を通ったセッション"
   sessionsEnd: "終点に到達したセッション"
   sessionsBoth: "始点の後に終点へ到達したセッション"
+  sessionsStartMissed: "始点を通り、終点に到達しなかったセッション"
   reached: "到達率"
   reachedDetail: "始点を通った {total} セッションのうち"
+  outcome: "終点への到達"
+  missedEnd: "終点に到達しなかったセッション"
+  missedRate: "未到達率"
+  missedNotice: "終点に到達しなかったセッションのみを、最後のステップまで表示します。"
   direct: "直接到達"
   directDetail: "{count} セッションは途中にステップがありません"
   singleDetail: "{count} セッションにはほかのステップがありません"
@@ -4117,12 +4128,12 @@ aiCharts:
   time: "時刻"
   previousPeriod: "比較期間"
   unnamed: "（名前なし）"
-  notice: "グラフのデータをもとに AI が作成しました。見落としがある場合があります。"
+  notice: "グラフのデータをもとに AI が作成しました。誤りを含む場合があるため、使用したデータと照らし合わせてください。"
   demoNotice: "デモ用の定型回答です。AI モデルは呼び出していません。"
   errors:
     disabled: "AI 機能は無効になっています。"
-    daily_limit: "本日の AI 使用量が上限に達しました。UTC 0 時にリセットされます。"
-    user_limit: "あなたの本日の AI 使用量が上限に達しました。UTC 0 時にリセットされます。"
+    daily_limit: "本日の AI 使用量の残りが、このグラフの解説には足りません。UTC 0 時にリセットされます。頻繁に発生する場合は、管理者が上限を引き上げられます。"
+    user_limit: "あなたの本日の AI 使用量の残りが、このグラフの解説には足りません。UTC 0 時にリセットされます。頻繁に発生する場合は、管理者に上限の引き上げを依頼してください。"
     provider_exhausted: "Cloudflare アカウントの本日の無料 AI 枠を使い切りました。UTC 0 時にリセットされます。"
     timeout: "AI モデルの応答がタイムアウトしました。"
     failed: "グラフを解説できませんでした。"
@@ -4137,7 +4148,7 @@ systemSettings:
     description: "Cloudflare Workers AI でグラフを解説します。"
     enabled: "AI 機能を有効にする"
     enabledHint: "グラフに表示中のデータだけを、ご自身の Cloudflare アカウントの Workers AI に送信します。"
-    bindingMissing: "このデプロイには Workers AI のバインディングがないため、AI 機能を利用できません。デプロイツールで InsightFlare をアップグレードすると追加されます。"
+    bindingMissing: "このデプロイには AI 機能に必要なバインディング（AI または AI_LEDGER_DO）がありません。デプロイツールで InsightFlare をアップグレードすると追加されます。"
     dailyLimit: "1 日の上限（ニューロン）"
     userDailyLimit: "1 人あたりの 1 日の上限（ニューロン）"
     model: "モデル"
@@ -4148,6 +4159,8 @@ systemSettings:
     saved: "AI 設定を保存しました。"
     saveFailed: "AI 設定を保存できませんでした。"
     loadFailed: "AI 設定を読み込めませんでした。"
+    trendTitle: "使用量の推移"
+    trendTotal: "直近 {days} 日間で {used} ニューロン"
     usageTitle: "本日の使用量"
     usageTotal: "{used} / {limit} ニューロン"
     usageEmpty: "本日の AI 使用はありません。"
@@ -4214,11 +4227,12 @@ systemSettings:
     - ここに送信者名、送信者メール、Reply-To、Resend API キーを入力します。
     - 設定を保存し、テストメールを送信して配信を確認します。
   retentionTitle: 運用データの保持期間
-  retentionDescription: タスク実行、タスクログ、通知メッセージの保持期間を設定します。変更は新しいレコードにのみ適用されます。
+  retentionDescription: "タスク実行、タスクログ、通知メッセージ、AI 使用量の保持期間を設定します。変更は新しいレコードにのみ適用されます。ただし AI 使用量は、期間を過ぎた日の分が次回の日次メンテナンスで削除されます。"
   scheduledTaskLogsDaysLabel: スケジュールタスクの実行とログ（日）
   notificationTestDaysLabel: テスト通知（日）
   notificationAttentionDaysLabel: 警告・重大通知（日）
   notificationDefaultDaysLabel: その他の通知（日）
+  aiUsageDaysLabel: "AI 使用量（日）"
   retentionRangeHint: 1〜3650 の整数日を入力してください。
   retentionSave: "設定を保存"
   retentionSaving: 保存中...

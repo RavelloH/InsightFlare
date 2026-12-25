@@ -1,4 +1,4 @@
-import type { QueryType } from "./contract";
+import { compareMode, type QueryType } from "./query-registry";
 
 export const MCP_BATCH_POLICY = {
   maxQueries: 8,
@@ -9,13 +9,11 @@ export const MCP_BATCH_POLICY = {
 
 const heavyQueries = new Set<QueryType>([
   "retention",
-  "cross_breakdown",
+  "traffic.cross_breakdown",
   "funnel",
-  "attribution",
-  "attribution_paths",
-  "comparison",
-  "comparison_breakdown",
-  "team_sites",
+  "attribution.report",
+  "attribution.paths",
+  "traffic.sites",
 ]);
 
 export function mcpQueryExecution(type: QueryType) {
@@ -23,9 +21,15 @@ export function mcpQueryExecution(type: QueryType) {
   return {
     batchSupported: true,
     weight: mcpBatchWeight(type),
+    ...(compareMode(type)
+      ? { weightWithCompareTo: mcpBatchWeight(type, true) }
+      : {}),
   } as const;
 }
 
-export function mcpBatchWeight(type: Exclude<QueryType, "explore">): number {
-  return type === "overview" ? 1 : heavyQueries.has(type) ? 4 : 2;
+export function mcpBatchWeight(type: QueryType, compare = false): number {
+  const weight =
+    type === "traffic.summary" ? 1 : heavyQueries.has(type) ? 4 : 2;
+  if (!compare) return weight;
+  return compareMode(type) === "separate" ? 2 * weight : 4;
 }

@@ -148,7 +148,9 @@ describe("paths page", () => {
       steps: 5,
       start: null,
       end: null,
+      missed: false,
       mergeIds: true,
+      directories: 0,
       exclude: [],
       through: [],
     });
@@ -182,7 +184,9 @@ describe("paths page", () => {
       steps: 5,
       start: null,
       end: "page:/orders/:id",
+      missed: false,
       mergeIds: true,
+      directories: 0,
       exclude: [],
       through: [],
     });
@@ -216,6 +220,85 @@ describe("paths page", () => {
     expect(new URLSearchParams(window.location.search).get("start")).toBe(
       "page:/orders/:id",
     );
+  });
+
+  const choose = async (select: string, option: string) => {
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>(`[aria-label^="${select}"]`)!
+        .click(),
+    );
+    await shows(option);
+    await act(async () =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>("button, [role=option]"),
+      )
+        .filter((item) => item.textContent === option)
+        .at(-1)!
+        .click(),
+    );
+  };
+
+  it("merges directories, and drops what is only in others", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      `?start=page:/blog/*&end=page:/docs/a/b&directories=1&missed=1&exclude=${encodeURIComponent('["page:/docs/*"]')}`,
+    );
+    await render();
+    await shows("End: /docs/*");
+    expect(lastRequest()).toMatchObject({
+      start: "page:/blog/*",
+      missed: true,
+      directories: 1,
+      // It makes no difference for the end.
+      exclude: [],
+    });
+    await shows(labels.directoriesNotice);
+    await choose(labels.directories, "Merge by directory, level 2");
+    await vi.waitFor(() =>
+      expect(lastRequest()).toMatchObject({
+        start: null,
+        end: "page:/docs/a/*",
+        missed: true,
+        directories: 2,
+        exclude: [],
+      }),
+    );
+  });
+
+  it("switches to the sessions that miss the end", async () => {
+    await render();
+    await shows("50%");
+    expect(
+      container.querySelector(`[aria-label^="${labels.outcome}"]`),
+    ).toBeNull();
+    await act(async () => {
+      window.history.replaceState(
+        null,
+        "",
+        "?start=page:/&end=page:/signup&through=[[2,null]]",
+      );
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(
+        container.querySelector(`[aria-label^="${labels.outcome}"]`),
+      ).not.toBeNull();
+    });
+    await choose(labels.outcome, labels.missedEnd);
+    await vi.waitFor(() =>
+      expect(lastRequest()).toMatchObject({ missed: true, through: [] }),
+    );
+    await shows(labels.missedNotice);
+    await shows(labels.missedRate);
+    // Without an end, there is nothing to miss.
+    await choose(`${labels.end.anchor}: `, labels.end.session);
+    await vi.waitFor(() =>
+      expect(lastRequest()).toMatchObject({ end: null, missed: false }),
+    );
+    expect(window.location.search).not.toContain("missed");
   });
 
   it("drops a merged start when addresses are kept", async () => {
@@ -305,7 +388,7 @@ describe("paths page", () => {
       analysisContext: {
         type: "path",
         options: lastRequest(),
-        position: { step: 2, node: "page:/pricing" },
+        selection: { step: 2, node: "page:/pricing" },
       },
     });
   });
@@ -463,6 +546,28 @@ describe("paths page", () => {
     ]);
   });
 
+  it("lists the sessions of a path", async () => {
+    await render(true);
+    await shows("2 other paths");
+    const rows = container.querySelectorAll<HTMLElement>("tbody tr");
+    // The sum of the rest is no path.
+    await act(async () => rows[2]!.click());
+    expect(fetchSessions).not.toHaveBeenCalled();
+    await act(async () => rows[0]!.click());
+    await vi.waitFor(() => expect(fetchSessions).toHaveBeenCalled());
+    expect(vi.mocked(fetchSessions).mock.lastCall![3]).toMatchObject({
+      analysisContext: {
+        type: "path",
+        options: lastRequest(),
+        selection: {
+          steps: ["page:/", "page:/pricing", "event:custom:signup"],
+          more: true,
+        },
+      },
+    });
+    expect(document.body.textContent).toContain("5 sessions · 50%");
+  });
+
   it("saves a path as a funnel", async () => {
     vi.mocked(createFunnel).mockResolvedValue({
       ok: true,
@@ -477,6 +582,8 @@ describe("paths page", () => {
     expect(save).toHaveLength(1);
     await act(async () => save[0]!.click());
     await shows(labels.funnelNotice);
+    // It is no click on the row.
+    expect(fetchSessions).not.toHaveBeenCalled();
     expect(document.body.textContent).not.toContain(labels.funnelMergedNotice);
     await act(async () =>
       document
@@ -650,6 +757,13 @@ describe("funnel steps", () => {
       return filterDsl;
     };
     expect(merged("/orders/:id")).toBe('page.path startsWith "/orders/"');
+    expect(merged("/blog/*")).toBe(
+      'page.path startsWith "/blog/" and page.path neq "/blog/"',
+    );
+    expect(merged("/orders/:id/*")).toBe('page.path startsWith "/orders/"');
+    expect(merged("/:id/b/*")).toBe(
+      'page.path startsWith "/" and page.path contains "/b/"',
+    );
     expect(merged("/a/:id/b/:id/edit")).toBe(
       'page.path startsWith "/a/" and page.path endsWith "/edit"',
     );
@@ -678,6 +792,14 @@ describe("funnel steps", () => {
       pathsAfterFunnelStep('page.path eq "/a"', ['event.name eq "signup"']),
     ).toEqual({ start: "page:/a", nodes: "both" });
     expect(pathsAfterFunnelStep('geo.country eq "DE"', [])).toBeNull();
+    // Only the sessions that do not get to the next step.
+    expect(pathsAfterFunnelStep('page.path eq "/a"', [], page)).toEqual({
+      start: "page:/a",
+      end: "page:/orders/12",
+      missed: "1",
+      ids: "keep",
+    });
+    expect(pathsAfterFunnelStep(page, [], 'geo.country eq "DE"')).toBeNull();
   });
 });
 
@@ -726,6 +848,25 @@ describe("path metrics", () => {
         comparisonLabel: "",
       })[1],
     ).toMatchObject({ id: "share", value: "50%" });
+    const missed = createPathMetricItems({
+      locale: "en",
+      messages,
+      start: true,
+      end: true,
+      missed: true,
+      report: { ...REPORT, started: 40 },
+      previous: { ...REPORT, sessions: 5 },
+      comparisonLabel: "",
+    });
+    expect(missed.map(({ id }) => id)).toEqual([
+      "sessions",
+      "reached",
+      "averageSteps",
+      "single",
+    ]);
+    expect(missed[1]).toMatchObject({ label: labels.missedRate, value: "25%" });
+    // More sessions here are nothing good.
+    expect(missed[0]!.change!.tone).toBe("neutral");
     expect(between.map(({ id, value }) => [id, value])).toEqual([
       ["sessions", "10"],
       ["reached", "25%"],

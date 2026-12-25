@@ -150,6 +150,8 @@ export async function fetchBrowserVersionBreakdown(
   options?: {
     browserLimit?: number;
     versionLimit?: number;
+    /** Splits the major versions of Safari into minor versions. */
+    minorVersions?: boolean;
     signal?: AbortSignal;
     transport?: PrivateReadTransport;
   },
@@ -162,6 +164,7 @@ export async function fetchBrowserVersionBreakdown(
       timeZone: window.timeZone,
       browserLimit: options?.browserLimit ?? 0,
       versionLimit: options?.versionLimit ?? 5,
+      ...(options?.minorVersions ? { minorVersions: 1 } : {}),
     },
     filters,
   );
@@ -288,10 +291,14 @@ export function startTechnologyInitialReads(
     ? document
     : attachFilterScopePreference(document, "auto");
   const comparison = resolveDashboardComparisonQuery(search, window, filters);
-  const versions = (w: TimeWindow, f: FilterDocument, versionLimit: number) =>
+  const versions = (
+    w: TimeWindow,
+    f: FilterDocument,
+    options: { versionLimit: number; minorVersions?: boolean },
+  ) =>
     fetchBrowserVersionBreakdown(siteId, w, f, {
       browserLimit: 0,
-      versionLimit,
+      ...options,
       transport,
     });
   const period = (w: TimeWindow, f: FilterDocument) =>
@@ -300,7 +307,7 @@ export function startTechnologyInitialReads(
           () => fetchBrowserTrend(siteId, w, f, { limit: 5, transport }),
           () => fetchBrowserEngineTrend(siteId, w, f, { limit: 5, transport }),
           () => fetchBrowserRadar(siteId, w, f, { transport }),
-          () => versions(w, f, 5),
+          () => versions(w, f, { versionLimit: 5 }),
           () => fetchBrowserCrossBreakdown(siteId, w, f, { transport }),
         ]
       : [
@@ -324,6 +331,11 @@ export function startTechnologyInitialReads(
   void runBatch([
     ...period(window, filters),
     ...(comparison ? period(comparison.window, comparison.filters) : []),
-    ...(page === "browsers" ? [() => versions(window, filters, 0)] : []),
+    ...(page === "browsers"
+      ? [
+          () =>
+            versions(window, filters, { versionLimit: 0, minorVersions: true }),
+        ]
+      : []),
   ]).catch(() => undefined);
 }

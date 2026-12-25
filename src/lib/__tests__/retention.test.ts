@@ -14,6 +14,7 @@ describe("retention configuration", () => {
         scheduledTaskLogsDays: 45,
         notificationTestDays: 0,
         notificationAttentionDays: "180",
+        aiUsageDays: 3651,
       }),
     ).toEqual({
       ...DEFAULT_RETENTION_CONFIG,
@@ -30,6 +31,7 @@ describe("retention configuration", () => {
       notificationTestDays: 7,
       notificationAttentionDays: 180,
       notificationDefaultDays: 120,
+      aiUsageDays: 30,
     });
     expect(
       notificationRuleExpiresAtSeconds({

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createQueryTime } from "@/lib/edge/analytics/contract";
-import { options } from "@/lib/mcp/contract";
+import { compareOptions, options } from "@/lib/mcp/contract";
 import {
   projectComparisonTrendBounds,
   projectRetentionObservation,
@@ -80,32 +80,31 @@ describe("MCP analytics contract", () => {
   });
 
   it("uses the canonical sort options and exposes page path performance", () => {
-    const reference = { kind: "preset", preset: "yesterday" };
-    const query = { dimension: "geo.country", reference };
-    expect(options.comparison_breakdown.parse(query).sort).toEqual({
+    const query = { dimension: "geo.country" };
+    expect(compareOptions["traffic.breakdown"].parse(query).sort).toEqual({
       by: "current.views",
       direction: "desc",
     });
     expect(
-      options.comparison_breakdown.parse({
+      compareOptions["traffic.breakdown"].parse({
         ...query,
         sort: { by: "change.visitors.relative", direction: "asc" },
       }).sort.direction,
     ).toBe("asc");
     expect(
-      options.comparison_breakdown.safeParse({
+      compareOptions["traffic.breakdown"].safeParse({
         ...query,
         sort: { by: "change.bounceRate.relative" },
       }).success,
     ).toBe(false);
     expect(
-      options.performance_breakdown.parse({
+      options["performance.breakdown"].parse({
         dimension: "page.path",
         metric: "lcp",
       }).dimension,
     ).toBe("page.path");
     expect(
-      options.performance_breakdown.safeParse({
+      options["performance.breakdown"].safeParse({
         dimension: "client.browser",
         metric: "lcp",
       }).success,

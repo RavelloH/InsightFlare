@@ -24,13 +24,11 @@ const additional: SharedSkill[] = [
     mcp: {
       tools: ["discover", "get_help", "query", "query_batch", "process_filter"],
       queries: [
-        "overview",
-        "comparison",
-        "breakdown",
-        "comparison_breakdown",
+        "traffic.summary",
+        "traffic.breakdown",
         "explore",
-        "event_types",
-        "event_fields",
+        "events.types",
+        "events.fields",
       ],
       steps: [
         "Resolve the target, question, comparable range, reporting zone and metric denominator. Establish an aggregate baseline before drilling down.",
@@ -53,9 +51,9 @@ const additional: SharedSkill[] = [
       tools: ["discover", "get_help", "query", "process_filter"],
       queries: [
         "filter_values",
-        "event_types",
-        "event_fields",
-        "event_field_values",
+        "events.types",
+        "events.fields",
+        "events.field_values",
         "explore",
       ],
       steps: [
@@ -76,12 +74,11 @@ const additional: SharedSkill[] = [
     mcp: {
       tools: ["discover", "get_help", "query", "query_batch", "get_resource"],
       queries: [
-        "overview",
-        "timeseries",
-        "comparison",
-        "breakdown",
+        "traffic.summary",
+        "traffic.timeseries",
+        "traffic.breakdown",
         "explore",
-        "goal_summary",
+        "goal.summary",
         "funnel",
       ],
       steps: [
@@ -102,19 +99,17 @@ const additional: SharedSkill[] = [
     mcp: {
       tools: ["discover", "get_help", "query", "query_batch", "process_filter"],
       queries: [
-        "overview",
-        "timeseries",
-        "comparison",
-        "comparison_breakdown",
-        "breakdown",
-        "channels",
-        "pages",
-        "referrers",
+        "traffic.summary",
+        "traffic.timeseries",
+        "traffic.breakdown",
+        "traffic.channels",
+        "traffic.pages",
+        "traffic.referrers",
         "explore",
       ],
       steps: [
-        "Establish site, period and comparable reference period. Query overview and timeseries to locate the change.",
-        "Use comparison and a supported comparison_breakdown. Inspect sources, pages or devices only when they explain a material segment.",
+        "Establish site, period and comparable reference period. Query traffic.summary and traffic.timeseries to locate the change.",
+        "Use compareTo with traffic.summary and a supported traffic.breakdown. Inspect sources, pages or devices only when they explain a material segment.",
         "Verify intersections with observed filter values or Explore; compare matched cohorts, not independently ranked segments. Read conversion_analysis if engagement or conversion is relevant.",
         "Check coverage and units; distinguish observed association from cause. Stop once material contributions and uncertainty are explained.",
       ],
@@ -128,18 +123,18 @@ const additional: SharedSkill[] = [
     mcp: {
       tools: ["discover", "get_resource", "query"],
       queries: [
-        "event_types",
-        "goal_summary",
-        "goal_timeseries",
+        "events.types",
+        "goal.summary",
+        "goal.timeseries",
         "funnel",
-        "attribution",
-        "attribution_paths",
+        "attribution.report",
+        "attribution.paths",
       ],
       steps: [
         "Discover actual events and existing goals/funnels. Do not invent an event name.",
         "Read definitions, goal basis and funnel window. Compare matching scopes and time ranges.",
         "Query summary, trend and funnel; report denominators and observed drop-off. Distinguish site-wide goal conversion from ordered funnel conversion; report absolute loss and largest relative drop-off separately.",
-        "To find the sources of conversions, query attribution and attribution_paths. Both accept an unsaved condition instead of a goal. Keep counting and lookback the same when comparing conversions.",
+        "To find the sources of conversions, query attribution.report and attribution.paths. Like goal.summary, both accept an unsaved condition instead of a goal. Keep counting and lookback the same when comparing conversions.",
         "Use the same eligible cohort and conversion window when comparing periods. Do not infer that a traffic segment caused a conversion change without a matched analysis.",
       ],
     },
@@ -152,7 +147,7 @@ const additional: SharedSkill[] = [
       "Return the saved dashboard ID and verified configuration; distinguish configuration verification from data execution.",
     mcp: {
       tools: ["discover", "get_help", "get_resource", "save_resource", "query"],
-      queries: ["event_types", "explore"],
+      queries: ["events.types", "explore"],
       steps: [
         "Discover accessible data sources, existing goals/funnels and observed event names; select metrics that answer the requested question.",
         "Start from dashboard/templates and dashboard/card_presets: create with data.template, then add cards with add_preset. Only for a question no preset answers, read dashboard/canvas_v2, layout, definitions and examples, use allowed fixed definitions or a validated Explore query, address a real output field by datasetId and fieldId; respect the four allowed sizes.",

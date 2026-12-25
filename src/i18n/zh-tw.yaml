@@ -1574,6 +1574,8 @@ funnels:
   visitors: 訪客
   conversion: 轉換率
   pathsAfterStep: "後續路徑"
+  pathsOfDropOff: "流失去向"
+  pathsOfDropOffHint: "查看同一次工作階段中經過這一步、但之後沒有到達下一步的工作階段。不檢查更早的步驟，所以數量可能與漏斗的流失不同。"
   stepConversion: 步驟轉換率
   dropOff: 流失
   updated: 更新於
@@ -1707,7 +1709,11 @@ sessionPaths:
   stepCount: "{count} 步"
   ids: "網址中的編號"
   mergeIds: "合併網址編號"
-  keepIds: "保留原始網址"
+  keepIds: "不合併網址編號"
+  directories: "目錄"
+  keepDirectories: "不合併目錄"
+  mergeDirectories: "合併到 {count} 級目錄"
+  directoriesNotice: "帶 * 的步驟包含該目錄下的全部頁面，連續瀏覽其中多個頁面只計一次。"
   searchAnchor: "搜尋頁面和事件"
   sessionShare: "占全部工作階段"
   sessionShareDetail: "共 {total} 次工作階段"
@@ -1730,8 +1736,13 @@ sessionPaths:
   sessionsStart: "經過起點的工作階段"
   sessionsEnd: "到達終點的工作階段"
   sessionsBoth: "經過起點後到達終點的工作階段"
+  sessionsStartMissed: "經過起點但未到達終點的工作階段"
   reached: "到達率"
   reachedDetail: "共 {total} 次工作階段經過起點"
+  outcome: "是否到達終點"
+  missedEnd: "未到達終點的工作階段"
+  missedRate: "未到達率"
+  missedNotice: "只含未到達終點的工作階段，顯示到工作階段的最後一步。"
   direct: "直接到達"
   directDetail: "{count} 次工作階段中間沒有其他步驟"
   singleDetail: "{count} 次工作階段沒有其他步驟"
@@ -4106,12 +4117,12 @@ aiCharts:
   time: "時間"
   previousPeriod: "對比時段"
   unnamed: "（無名稱）"
-  notice: "由 AI 根據圖表中的資料產生，可能有遺漏。"
+  notice: "由 AI 根據圖表中的資料產生，可能有錯誤，請對照依據的資料核實。"
   demoNotice: "這是展示用的預設回答，沒有呼叫 AI 模型。"
   errors:
     disabled: "AI 功能已關閉。"
-    daily_limit: "今天的 AI 用量已達上限，UTC 0 點重置。"
-    user_limit: "你今天的 AI 用量已達上限，UTC 0 點重置。"
+    daily_limit: "今天剩餘的 AI 用量不足以解讀這張圖表，UTC 0 點重置。如果經常出現，可由管理員調高上限。"
+    user_limit: "你今天剩餘的 AI 用量不足以解讀這張圖表，UTC 0 點重置。如果經常出現，請聯絡管理員調高上限。"
     provider_exhausted: "Cloudflare 帳戶今天的免費 AI 額度已用完，UTC 0 點重置。"
     timeout: "AI 模型回應逾時。"
     failed: "未能解讀這張圖表。"
@@ -4126,7 +4137,7 @@ systemSettings:
     description: "使用 Cloudflare Workers AI 解讀圖表。"
     enabled: "啟用 AI 功能"
     enabledHint: "只會把圖表中顯示的資料傳送給你自己的 Cloudflare 帳戶中的 Workers AI。"
-    bindingMissing: "目前部署沒有 Workers AI 綁定，無法使用 AI 功能。請用部署工具升級 InsightFlare 以新增綁定。"
+    bindingMissing: "目前部署缺少 AI 功能所需的綁定（AI 或 AI_LEDGER_DO）。請用部署工具升級 InsightFlare 以新增綁定。"
     dailyLimit: "每日上限（神經元）"
     userDailyLimit: "每人每日上限（神經元）"
     model: "模型"
@@ -4137,6 +4148,8 @@ systemSettings:
     saved: "AI 設定已儲存。"
     saveFailed: "儲存 AI 設定失敗。"
     loadFailed: "讀取 AI 設定失敗。"
+    trendTitle: "用量趨勢"
+    trendTotal: "最近 {days} 天共 {used} 神經元"
     usageTitle: "今日用量"
     usageTotal: "{used} / {limit} 神經元"
     usageEmpty: "今天還沒有使用 AI。"
@@ -4203,11 +4216,12 @@ systemSettings:
     - 回到這裡填寫發件人名稱、發件電子郵件、Reply-To 和 Resend API Key。
     - 儲存後使用測試收件人傳送一封測試郵件，確認投遞鏈路正常。
   retentionTitle: 執行資料保留期
-  retentionDescription: 設定任務執行記錄、輸出記錄和通知訊息的保留時間。修改只影響新增記錄。
+  retentionDescription: "設定任務執行記錄、輸出記錄、通知訊息和 AI 用量的保留時間。修改只影響新增記錄，但 AI 用量除外：超出天數的用量會在下一次每日維護時刪除。"
   scheduledTaskLogsDaysLabel: 排程任務執行與輸出記錄（天）
   notificationTestDaysLabel: 測試通知（天）
   notificationAttentionDaysLabel: 警告和嚴重通知（天）
   notificationDefaultDaysLabel: 其他通知（天）
+  aiUsageDaysLabel: "AI 用量（天）"
   retentionRangeHint: 請輸入 1 到 3650 之間的整數天數。
   retentionSave: "儲存設定"
   retentionSaving: 儲存中...

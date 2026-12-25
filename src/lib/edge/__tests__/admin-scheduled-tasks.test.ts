@@ -277,6 +277,30 @@ describe("handleScheduledTasksAdmin", () => {
     });
   });
 
+  it("does not overwrite the retention when it cannot be read", async () => {
+    const run = vi.fn();
+    const offline = vi.fn().mockRejectedValue(new Error("offline"));
+    const query = { first: offline, all: offline, raw: offline, run };
+    const env = {
+      DB: {
+        prepare: vi.fn(() => ({ ...query, bind: vi.fn(() => query) })),
+      },
+      DAILY_SALT_SECRET: "test-pagination-secret",
+    } as unknown as Env;
+    const req = new Request(
+      "https://app.test/api/private/admin/scheduled-tasks",
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ retention: { scheduledTaskLogsDays: 10 } }),
+      },
+    );
+    await expect(
+      handleScheduledTasksAdmin(req, env, new URL(req.url), resolveAdmin),
+    ).rejects.toThrow();
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("updates a known interval task through the admin PATCH path", async () => {
     const updateStmt = statement();
     const healthStmt = statement({ first: {} });

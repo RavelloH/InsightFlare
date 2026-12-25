@@ -407,6 +407,7 @@ export function OverviewTrendSection({
     data: trendQueryData,
     isFetching,
     isPending,
+    isPlaceholderData,
   } = useOverviewSummaryQuery({
     siteId,
     window,
@@ -488,7 +489,7 @@ export function OverviewTrendSection({
         </CardTitle>
         <div className="inline-flex items-center gap-1">
           <ExplainChartButton
-            disabled={!hasTrendData || loading}
+            disabled={!hasTrendData || loading || isPlaceholderData}
             getInput={() =>
               trafficTrendInput(
                 {

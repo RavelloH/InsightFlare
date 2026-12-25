@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useEffect, useRef } from "react";
 import type {
   TabbedDataTableActionView,
   TabbedDataTableCardProps,
@@ -21,7 +21,9 @@ import {
 } from "@/components/dashboard/ai/chart-explainer";
 import { useDashboardComparisonQuery } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
 import { useDashboardQuery } from "@/components/dashboard/shell/dashboard-query-provider";
-import { tableChartInput } from "@/lib/ai/chart-input";
+import { EXPLAIN_MAX_ROWS } from "@/lib/ai/chart-explanation";
+import { placeholderRowKind, tableChartInput } from "@/lib/ai/chart-input";
+import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 
 export type * from "@insightflare/product-ui/tabbed-table";
 
@@ -53,12 +55,30 @@ function ExplainTableButton<
   const explainer = useChartExplainer();
   const { window, filters } = useDashboardQuery();
   const comparison = useDashboardComparisonQuery(window, filters);
+  const viewKey = JSON.stringify([
+    view.tab.value,
+    window.from,
+    window.to,
+    filterQueryKey(filters),
+  ]);
+  const shownKey = useRef(viewKey);
+  useEffect(() => {
+    shownKey.current = viewKey;
+  }, [viewKey]);
   if (!explainer) return null;
   return (
     <ExplainChartButton
       disabled={view.loading || view.rows.length === 0}
-      getInput={() =>
-        tableChartInput(
+      getInput={async () => {
+        const rows = view.rows.slice(0, EXPLAIN_MAX_ROWS);
+        // Names of regions and cities may still be on their way.
+        const labels = await Promise.all(
+          rows.map((row) => view.getRowLabel(row, view.tab.value)),
+        );
+        // Another tab, period or filter was chosen in the meantime.
+        if (shownKey.current !== viewKey) return null;
+        const labelOf = new Map(rows.map((row, index) => [row, labels[index]]));
+        return tableChartInput(
           {
             locale: explainer.locale,
             title: view.tab.label,
@@ -71,12 +91,18 @@ function ExplainTableButton<
             dimension: view.dimensionLabel,
             columns: view.columns,
             rows: view.rows,
-            getRowLabel: view.getRowLabel,
+            getRowLabel: (row) => labelOf.get(row) ?? "",
+            getRowKind: (label, row) =>
+              placeholderRowKind(
+                label,
+                explainer.messages,
+                view.getLabelKind(row, view.tab.value),
+              ),
             hasMore: view.hasMore,
             unnamedLabel: explainer.messages.aiCharts.unnamed,
           },
-        )
-      }
+        );
+      }}
     />
   );
 }

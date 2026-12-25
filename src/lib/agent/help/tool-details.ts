@@ -74,19 +74,23 @@ export const toolDetails = {
     parameters: {
       subject:
         "Use a discovered site or team ID. Not all query types support teams.",
-      type: "Choose an available query type; read its individual help before constructing params.",
+      type: "What the query is about: traffic, events, performance, goal, attribution, funnel, retention, realtime, explore or filter_values.",
+      view: "How to look at it, for a type with views. The default is the first view in get_help(topic=query,item=<type>).",
       mode: "execute returns results; validate/explain do not execute analytics.",
       timeRange:
         "Preset or absolute range; absolute end exclusive; default last_7_days.",
       filter:
         "Optional discriminated filter: {type:dsl,expression:string}, {type:inline,expression:expression AST}, or {type:saved,id}. Saved filters require analysis:read; team queries do not support saved filters.",
       scope: "auto/event/session/visitor; affects which observations match.",
-      params: "Type-specific inputs; use query/item schema.",
+      params:
+        "Inputs of the type and view, listed in the tool description; item=<type>.<view> with detail=schema has the exact schema.",
+      compareTo:
+        "Optional {timeRange, filter?} to answer with current, reference and change. Omit its filter to use the same one, null for none. Supported by traffic.summary, traffic.timeseries and traffic.breakdown, which then take other params, and by goal.summary and attribution.report.",
       resultFields:
         "Optional array of up to 16 unique exact top-level data field names from the executed response; [] omits data fields except pagination. Not JSON paths or wildcards. Omit for the full result. Selection happens after authorization and query execution, not in the provider. Pagination and meta are retained; unknown fields fail on execution.",
     },
     result:
-      "data contains operation-specific results. meta includes queryType, operation, subject, requestedScope, plannedScope, filterApplied, resolvedRange, provider metadata and referenceRange if applicable. plannedScope is the logical plan, not a guarantee about physical execution. Realtime omits resolvedRange. resultFields is echoed if supplied. Non-execution modes return validated params and logical plan information; selection keys are checked only on execution.",
+      "data contains operation-specific results. meta includes queryType (type and view), operation, subject, requestedScope, plannedScope, filterApplied, resolvedRange, provider metadata and referenceRange if applicable. plannedScope is the logical plan, not a guarantee about physical execution. Realtime omits resolvedRange. resultFields is echoed if supplied. Non-execution modes return validated params and logical plan information; selection keys are checked only on execution.",
     limitations: [
       "Do not infer causation from a breakdown or sum distinct counts across buckets.",
     ],
@@ -154,7 +158,7 @@ export const toolDetails = {
     result:
       "validate returns valid, validated, scope, executed=false; explain returns scope, expansion, requiresRawSource, operation=overview, executed=false. normalize, combine and convert return dsl for reuse as {type:dsl,expression:dsl}, the equivalent expression AST, scope and an optional fingerprint. If scope_required is returned, choose from allowedScopes and retry explicitly; no data was queried. Preserve the selected scope when reusing the expression. For other operations use query mode=validate with the real parameters.",
     limitations: [
-      "Saved filters require analysis:read and actual resource visibility. For Explore-specific event.key/source fields use query(type=explore,mode=validate) instead of the overview-based process_filter.",
+      "Saved filters require analysis:read and actual resource visibility. For Explore-specific event.key/source fields use query(type=explore,mode=validate) instead of process_filter, which validates traffic queries.",
     ],
   },
   get_resource: {

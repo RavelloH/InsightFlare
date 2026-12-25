@@ -31,6 +31,15 @@ import {
   useValuePresentation,
 } from "./attribution-values";
 
+/** Values chosen by people, so "Direct" can be a real name here. */
+const FREE_NAMES: ReadonlySet<AttributionDimension> = new Set([
+  "source",
+  "medium",
+  "campaign",
+  "term",
+  "content",
+]);
+
 export interface DimensionRow {
   readonly key: string;
   /** Null without a known session; "" if the value is empty. */
@@ -167,6 +176,14 @@ export function DimensionTable<Row extends DimensionRow, Key extends string>({
         getKey: (row) => row.key,
         getSearchText: (row) => present(row).label,
         getExportLabel: (row) => present(row).label,
+        getLabelKind: (row) =>
+          row.otherValues !== undefined
+            ? "other"
+            : row.value === null
+              ? "unknown"
+              : row.value && FREE_NAMES.has(dimension)
+                ? "named"
+                : undefined,
         getActive: selected,
         getInteractive: selectable,
       }}

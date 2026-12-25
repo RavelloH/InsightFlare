@@ -1584,6 +1584,8 @@ funnels:
   visitors: Visitors
   conversion: Conversion
   pathsAfterStep: "Paths after this"
+  pathsOfDropOff: "Where drop-offs go"
+  pathsOfDropOffHint: "Sessions that have this step but do not reach the next one after it. Earlier steps are not checked, so the number can differ from the drop-off of the funnel."
   stepConversion: Step conversion rate
   dropOff: Drop-off
   updated: Updated
@@ -1717,7 +1719,11 @@ sessionPaths:
   stepCount: "{count} steps"
   ids: "IDs in addresses"
   mergeIds: "Merge IDs in addresses"
-  keepIds: "Keep full addresses"
+  keepIds: "Keep IDs in addresses"
+  directories: "Directories"
+  keepDirectories: "Do not merge directories"
+  mergeDirectories: "Merge by directory, level {count}"
+  directoriesNotice: "A step with * stands for all pages in that directory. Several of them in a row count once."
   searchAnchor: "Search pages and events"
   sessionShare: "Share of all sessions"
   sessionShareDetail: "Of {total} sessions"
@@ -1740,8 +1746,13 @@ sessionPaths:
   sessionsStart: "Sessions that reach the start"
   sessionsEnd: "Sessions that reach the end"
   sessionsBoth: "Sessions that reach the end after the start"
+  sessionsStartMissed: "Sessions that reach the start but not the end"
   reached: "Reached the end"
   reachedDetail: "Of {total} sessions that reach the start"
+  outcome: "Whether the end is reached"
+  missedEnd: "Sessions that miss the end"
+  missedRate: "Missed the end"
+  missedNotice: "Only sessions that do not reach the end, up to their last step."
   direct: "Direct"
   directDetail: "{count} sessions have no step in between"
   singleDetail: "{count} sessions have no other step"
@@ -4207,12 +4218,12 @@ aiCharts:
   time: "Time"
   previousPeriod: "Previous period"
   unnamed: "(no name)"
-  notice: "Written by AI from the data in this chart. It may miss things."
+  notice: "Written by AI from the data in this chart. It may contain mistakes, so check it against the data used."
   demoNotice: "This is a preset demo answer. No AI model was called."
   errors:
     disabled: "AI features are turned off."
-    daily_limit: "Today's AI limit has been reached. It resets at 00:00 UTC."
-    user_limit: "You have reached your AI limit for today. It resets at 00:00 UTC."
+    daily_limit: "Not enough of today's AI limit is left to explain this chart. It resets at 00:00 UTC. If this keeps happening, an administrator can raise the limit."
+    user_limit: "Not enough of your AI limit for today is left to explain this chart. It resets at 00:00 UTC. If this keeps happening, ask an administrator to raise it."
     provider_exhausted: "The Cloudflare account has used up its free AI allowance for today. It resets at 00:00 UTC."
     timeout: "The AI model took too long to answer."
     failed: "The chart could not be explained."
@@ -4227,7 +4238,7 @@ systemSettings:
     description: "Explains charts with Cloudflare Workers AI."
     enabled: "Turn on AI features"
     enabledHint: "Only the data shown in the chart is sent to Workers AI in your own Cloudflare account."
-    bindingMissing: "This deployment has no Workers AI binding, so AI features are unavailable. Upgrade InsightFlare with the deployment tool to add it."
+    bindingMissing: "This deployment is missing a binding that AI features need (AI or AI_LEDGER_DO). Upgrade InsightFlare with the deployment tool to add it."
     dailyLimit: "Daily limit (neurons)"
     userDailyLimit: "Daily limit per user (neurons)"
     model: "Model"
@@ -4238,6 +4249,8 @@ systemSettings:
     saved: "AI settings saved."
     saveFailed: "Could not save the AI settings."
     loadFailed: "Could not load the AI settings."
+    trendTitle: "Usage trend"
+    trendTotal: "{used} neurons in the last {days} days"
     usageTitle: "Usage today"
     usageTotal: "{used} / {limit} neurons"
     usageEmpty: "No AI usage today."
@@ -4316,13 +4329,12 @@ systemSettings:
     - Enter the sender name, sender email, Reply-To, and Resend API key here.
     - Save the configuration, then send a test email to confirm delivery works.
   retentionTitle: Operational data retention
-  retentionDescription:
-    Configure how long task runs, task logs, and notification
-    messages remain available. Changes affect new records only.
+  retentionDescription: "Set how long task runs, task logs, notification messages and AI usage are kept. Changes apply to new records only, except for AI usage: the next daily maintenance deletes all older days."
   scheduledTaskLogsDaysLabel: Scheduled task logs and runs (days)
   notificationTestDaysLabel: Test notifications (days)
   notificationAttentionDaysLabel: Warning and critical notifications (days)
   notificationDefaultDaysLabel: Other notifications (days)
+  aiUsageDaysLabel: "AI usage (days)"
   retentionRangeHint: Enter an integer from 1 to 3650 days.
   retentionSave: "Save configuration"
   retentionSaving: Saving...

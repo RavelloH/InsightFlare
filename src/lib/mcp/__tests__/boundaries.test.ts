@@ -209,10 +209,13 @@ describe("MCP boundary errors", () => {
       ],
     });
     expect(
-      describeMcpError(parsed.error, "query", { type: "breakdown" }).help,
+      describeMcpError(parsed.error, "query", {
+        type: "traffic",
+        view: "breakdown",
+      }).help,
     ).toEqual({
       topic: "query",
-      item: "breakdown",
+      item: "traffic.breakdown",
       detail: "schema",
     });
     expect(
@@ -237,12 +240,13 @@ describe("MCP boundary errors", () => {
     if (missing.success) throw Error("expected invalid input");
     expect(
       describeMcpError(missing.error, "query", {
-        type: "breakdown",
+        type: "traffic",
+        view: "breakdown",
         params: {},
       }),
     ).toMatchObject({
       issues: [{ path: ["params", "dimension"], reason: "required" }],
-      help: { topic: "query", item: "breakdown", detail: "schema" },
+      help: { topic: "query", item: "traffic.breakdown", detail: "schema" },
     });
     expect(JSON.stringify(result)).not.toContain("secret");
     expect(JSON.stringify(result)).not.toContain("PRIVATE_SQL");
@@ -1369,7 +1373,7 @@ it("identifies an invalid result projection by index without echoing it", () => 
     throw Error("expected projection rejection");
   } catch (error) {
     const description = describeMcpError(error, "query", {
-      type: "comparison",
+      type: "traffic",
     });
     expect(description).toMatchObject({
       code: "invalid_input",
