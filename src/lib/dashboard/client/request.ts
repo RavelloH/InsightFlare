@@ -65,12 +65,15 @@ const privateReadGroups = new Map<string, PrivateReadGroup>();
 const PRIVATE_BATCH_SIZE = 4;
 // Without filters, one statement serves all cards and the map of the overview.
 const UNFILTERED_OVERVIEW_BATCH_SIZE = 5;
-// The technology and attribution pages: all reports of one page read the same
-// visits or conversions, so one statement serves them.
-const REPORT_BATCH_SIZE = 6;
+// The technology, sources, UTM and attribution pages: all reports of one page
+// read the same visits or conversions, so one statement serves them.
+const REPORT_BATCH_SIZE = 7;
 const REPORT_BATCHES = [
   /^(?:browser-(?:trend|engine-trend|radar|version-breakdown|cross-breakdown)|client-(?:dimension-trend|cross-breakdown))$/,
   /^attribution-(?:report|paths)$/,
+  /^utm-(?:dimension-trend|source|medium|campaign|term|content)$/,
+  // The overview reads the same source tables together with its other cards.
+  /^(?:referrer-(?:channel-dimension-trend|radar|summary)|overview-source-(?:domain|channel))$/,
 ];
 /** Parameters in which the reports of such a batch may differ. */
 const REPORT_PARAMS = [
@@ -78,6 +81,7 @@ const REPORT_PARAMS = [
   "dimension",
   "credited",
   "limit",
+  "topN",
   "browserLimit",
   "versionLimit",
   "osLimit",
@@ -265,7 +269,9 @@ function queuePrivateRead<T>(
   const siteId = params?.siteId;
   const conversion =
     endpoint !== "goal-timeseries" && isConversionRead(path, params);
-  const report = REPORT_BATCHES.findIndex((batch) => batch.test(endpoint));
+  const report = options?.batchOverview
+    ? -1
+    : REPORT_BATCHES.findIndex((batch) => batch.test(endpoint));
   const filtered = Object.keys(params ?? {}).some((key) =>
     key.startsWith("filter["),
   );
