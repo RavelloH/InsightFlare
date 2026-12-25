@@ -1,3 +1,5 @@
+import { systemEventRegistry } from "@insightflare/sdk-core/registry";
+
 import { DIRECT_REFERRER_FILTER_VALUE } from "@/components/dashboard/referrers/referrer-utils";
 import { DETAIL_QUERY_PARAM } from "@/components/dashboard/site-pages/common/detail-query-param";
 import {
@@ -5,6 +7,7 @@ import {
   serializeDashboardSearchParams,
   withDashboardFilterSearchParams,
 } from "@/lib/dashboard/filter-state";
+import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
 import type { FilterFieldId } from "@/lib/filter-contract";
 import { insightDayStartMs } from "@/lib/insights/calendar";
 import type { InsightMetric } from "@/lib/insights/detect";
@@ -31,8 +34,13 @@ export function insightDataTarget(
 ): { path: string; range: { from: number; to: number } } {
   const field = FILTER_FIELDS[metric];
   let params = new URLSearchParams();
-  if (metric === "event" || metric === "goal")
-    params.set(DETAIL_QUERY_PARAM, name);
+  if (metric === "goal") params.set(DETAIL_QUERY_PARAM, name);
+  else if (metric === "event")
+    // Events that the tracker sends itself have an address of their own.
+    params.set(
+      DETAIL_QUERY_PARAM,
+      systemEventRegistry.get(name) ? eventKey(name, true) : name,
+    );
   else if (field)
     params = withDashboardFilterSearchParams(params, {
       ...EMPTY_DASHBOARD_FILTER_DOCUMENT,

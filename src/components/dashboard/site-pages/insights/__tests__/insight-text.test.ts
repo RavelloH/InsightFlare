@@ -144,6 +144,8 @@ describe("the data behind a signal", () => {
     ["country", "DE", "?filter[geo.country]=de"],
     ["campaign", "spring", "?filter[utm.campaign]=spring"],
     ["event", "signup", "/events?detail=signup"],
+    ["event", "#outbound_click", "/events?detail=system:%23outbound_click"],
+    ["event", "#mine", "/events?detail=%23mine"],
     ["goal", "g1", "/goals?detail=g1"],
     ["unknownCountry", "", "/geo"],
   ] as const)("of %s %s is at %s", (metric, name, path) => {
