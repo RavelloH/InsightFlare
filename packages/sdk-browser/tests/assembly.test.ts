@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   assembleTracker,
+  dependenciesOf,
   scriptJson,
   TrackerAssemblyFailure,
   trackerModules,
 } from "../src/assemble";
 import {
-  TRACKER_FEATURE_DEPENDENCIES,
   TRACKER_FEATURES,
   TRACKER_MODULES,
 } from "@insightflare/sdk-config/plugins";
@@ -35,6 +35,8 @@ const LEGACY_FEATURES = [
   "queue",
   "notFound",
 ] as const satisfies readonly TrackerFeature[];
+
+const LEGACY_NAMES: ReadonlySet<string> = new Set(LEGACY_FEATURES);
 
 function* combinations(): Generator<TrackerFeature[]> {
   const n = 2 ** LEGACY_FEATURES.length;
@@ -71,54 +73,30 @@ describe("assembly", () => {
   it("ships only the selected fragments and their shared code, in order", () => {
     for (const features of combinations()) {
       const config = defaultConfig(features);
-      const expected = [
-        features.includes("notFound")
-          ? TRACKER_FRAGMENTS.kernel
-          : TRACKER_FRAGMENTS.kernelPlain,
-        ...(features.some((f) => ["lifecycle", "vitals", "queue"].includes(f))
-          ? [TRACKER_FRAGMENTS.hide]
-          : []),
-        ...(features.some((f) => f === "click" || f === "form")
-          ? [TRACKER_FRAGMENTS.delegate]
-          : []),
-        ...(features.some((f) =>
-          [
-            "lifecycle",
-            "click",
-            "form",
-            "outbound",
-            "formInteraction",
-            "clipboard",
-          ].includes(f),
-        )
-          ? [TRACKER_FRAGMENTS.listen]
-          : []),
-        ...(features.includes("notFound")
-          ? [TRACKER_FRAGMENTS.observation]
-          : []),
-        ...features.map((name) => TRACKER_FRAGMENTS[name]),
-        TRACKER_FRAGMENTS.boot,
-      ];
       for (const respectPrivacySignals of [false, true]) {
         const site = { ...config, respectPrivacySignals };
-        const fragments = respectPrivacySignals
-          ? [
-              expected[0],
-              TRACKER_FRAGMENTS.privacySignals,
-              ...expected.slice(1),
-            ]
-          : expected;
-        const payload: Partial<typeof site> = { ...site };
-        delete payload.respectPrivacySignals;
-        if (!features.includes("lifecycle")) delete payload.window;
-        if (!features.includes("vitals")) delete payload.vitals;
-        if (!features.includes("notFound")) delete payload.notFound;
-        if (!features.includes("debug")) delete payload.features;
+        const modules = trackerModules(features, respectPrivacySignals);
+        expect(modules.filter((name) => LEGACY_NAMES.has(name))).toEqual(
+          features,
+        );
+        const payload = {
+          site: site.site,
+          query: true,
+          hash: true,
+          ...(features.includes("lifecycle") ? { window: site.window } : {}),
+          ...Object.fromEntries(
+            features.map((name) => [name, site[name as keyof typeof site]]),
+          ),
+        };
         const code = assembleTracker(TRACKER_FRAGMENTS, features, site);
         expect(code, `${features} (respected=${respectPrivacySignals})`).toBe(
-          `(cfg=>{${fragments.join("")}})(${scriptJson(payload)});\n`,
+          `(cfg=>{${modules
+            .map((name) => TRACKER_FRAGMENTS[name])
+            .join("")}})(${scriptJson(payload)});\n`,
         );
-        expect(() => new Function(code)).not.toThrow();
+        // The others run in full below.
+        if (!respectPrivacySignals)
+          expect(() => new Function(code)).not.toThrow();
       }
     }
   }, 30_000);
@@ -128,7 +106,7 @@ describe("assembly", () => {
     const order = [...TRACKER_MODULES];
     expect(new Set(order).size).toBe(order.length);
     for (const feature of features) {
-      for (const dependency of TRACKER_FEATURE_DEPENDENCIES[feature]) {
+      for (const dependency of dependenciesOf(feature)) {
         expect(order.indexOf(dependency), dependency).toBeGreaterThanOrEqual(0);
         expect(order.indexOf(dependency), feature).toBeLessThan(
           order.indexOf(feature),
@@ -155,10 +133,8 @@ describe("assembly", () => {
         let previous = -1;
         while (previous !== closure.size) {
           previous = closure.size;
-          for (const feature of features) {
-            if (!closure.has(feature)) continue;
-            for (const child of TRACKER_FEATURE_DEPENDENCIES[feature])
-              closure.add(child);
+          for (const name of closure) {
+            for (const child of dependenciesOf(name)) closure.add(child);
           }
         }
         const actual = trackerModules([...selection].reverse(), respectSignals);
@@ -341,12 +317,9 @@ describe("assembly", () => {
     expect(fail(["plugin-from-the-internet"], BASE_CONFIG)).toBe(
       "unknown_feature",
     );
-    expect(fail(["fileDownloads"], BASE_CONFIG)).toBe(
-      "file_downloads_config_mismatch",
-    );
-    expect(fail(["queue"], BASE_CONFIG)).toBe("queue_config_mismatch");
-    expect(fail([], defaultConfig(["queue"]))).toBe("queue_config_mismatch");
-    expect(fail(["deferred"], BASE_CONFIG)).toBe("deferred_config_mismatch");
+    expect(fail(["fileDownloads"], BASE_CONFIG)).toBe("missing_config");
+    expect(fail(["queue"], BASE_CONFIG)).toBe("missing_config");
+    expect(fail(["deferred"], BASE_CONFIG)).toBe("missing_config");
     for (const window of [0, Infinity, NaN]) {
       expect(fail([], { ...BASE_CONFIG, window })).toBe("invalid_config");
     }

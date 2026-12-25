@@ -55,18 +55,21 @@ export async function checkConfiguredSystemEvents({
         autoTrackOutboundLinks: true,
         trackerFeatures: {
           notFound: true,
-          youtube: {
-            mediaKeys: ["privateMarker"],
-            mediaTypes: ["video"],
-            milestones: [50],
-            reportPause: false,
+          youtube: true,
+          webMcp: {
+            toolKeys: ["privateMarker"],
+            recordErrors: false,
+            maxConcurrent: 2,
+            maxPerMinute: 5,
           },
         },
       }),
     );
     const raw = await tool("discover", requested);
     expect(get).toHaveBeenCalledExactlyOnceWith("s");
-    expect(raw).not.toMatch(/hidden\.test|privateMarker|reportPause|mediaKeys/);
+    expect(raw).not.toMatch(
+      /hidden\.test|privateMarker|toolKeys|maxConcurrent/,
+    );
     const items = JSON.parse(raw).result.structuredContent.items as Array<{
       name: string;
       browserCollection: { configured: string };

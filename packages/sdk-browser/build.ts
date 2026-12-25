@@ -8,19 +8,20 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import {
-  OUTBOUND_URL_HOOK_DEPENDENCIES,
-  TRACKER_FEATURE_DEPENDENCIES,
+  TRACKER_DEPENDENCIES,
   TRACKER_FEATURES,
   TRACKER_MODULES,
-  URL_TARGET_CONSUMERS,
 } from "@insightflare/sdk-config/plugins";
 import * as esbuild from "esbuild";
 import { minify } from "terser";
 import ts from "typescript";
 
-import { assembleTracker, trackerModules } from "./src/assemble";
+import {
+  assembleTracker,
+  dependenciesOf,
+  trackerModules,
+} from "./src/assemble";
 
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -33,22 +34,27 @@ const outFile = path.join(
 
 type Fragment = (typeof TRACKER_MODULES)[number];
 
+/** Checks that browsers and servers both run, delivered like a plugin. */
+const SHARED_CORE: Partial<Record<Fragment, string>> = {
+  privacy: "privacy",
+  sensitiveFields: "sensitive-fields",
+  external: "external",
+  commerceItems: "commerce",
+};
+
 const forwardSlashes = (input: string) => input.replace(/\\/g, "/");
 const fileFor = (name: Fragment) =>
   name === "urlParameters"
     ? "packages/sdk-config/src/url-parameter-projection.ts"
-    : `packages/sdk-browser/src/${name === "kernel" || name === "boot" ? "" : "features/"}${name}.ts`;
+    : name in SHARED_CORE
+      ? `packages/sdk-core/src/${SHARED_CORE[name]}.ts`
+      : `packages/sdk-browser/src/${name === "kernel" || name === "boot" ? "" : "features/"}${name}.ts`;
 const files = TRACKER_MODULES.map(fileFor);
 /** Platform-neutral code shared with other SDKs, compiled into the kernel. */
 const KERNEL_HELPER = "packages/sdk-core/src/hook-record.ts";
 const sources = files.flatMap((file) =>
   file === fileFor("kernel") ? [KERNEL_HELPER, file] : [file],
 );
-const asFeature = (name: Fragment) =>
-  (TRACKER_FEATURES as readonly string[]).includes(name)
-    ? (name as TrackerFeature)
-    : undefined;
-
 // A slice is named after everything it refers to: dependencies come first.
 const COMMON: readonly Fragment[] = [
   "kernel",
@@ -64,7 +70,6 @@ const COMMON: readonly Fragment[] = [
   "vitals",
   "click",
   "form",
-  "outbound",
   "debug",
   "deferred",
   "queue",
@@ -90,20 +95,19 @@ function checkImports(meta: esbuild.Metafile) {
     throw Error("kernel helper must not import anything");
   for (const name of TRACKER_MODULES) {
     const file = fileFor(name);
-    const feature = asFeature(name);
+    // What a dependency needs is delivered too.
+    const reach = (fragment: Fragment): Fragment[] =>
+      dependenciesOf(fragment).flatMap((item) => [item, ...reach(item)]);
     const allows = new Set(
-      (feature
-        ? [
-            "kernel",
-            ...TRACKER_FEATURE_DEPENDENCIES[feature],
-            ...(feature === "outbound" ? OUTBOUND_URL_HOOK_DEPENDENCIES : []),
-          ]
-        : name === "kernel"
-          ? ["urlParameters"]
-          : name === "urlParameters"
-            ? []
-            : ["kernel"]
-      ).map((dependency) => fileFor(dependency as Fragment)),
+      (name === "kernel"
+        ? (["urlParameters"] as const)
+        : name === "urlParameters"
+          ? []
+          : [
+              ...(name in SHARED_CORE ? [] : (["kernel"] as const)),
+              ...reach(name),
+            ]
+      ).map(fileFor),
     );
     if (name === "kernel") allows.add(KERNEL_HELPER);
     const input = entries.get(file);
@@ -119,21 +123,12 @@ function checkImports(meta: esbuild.Metafile) {
       }
     }
   }
-  for (const feature of TRACKER_FEATURES) {
-    const goal = TRACKER_MODULES.indexOf(feature);
-    for (const dependency of [
-      ...TRACKER_FEATURE_DEPENDENCIES[feature],
-      ...(feature === "outbound" ? OUTBOUND_URL_HOOK_DEPENDENCIES : []),
-    ]) {
-      if (
-        TRACKER_MODULES.indexOf(dependency) === -1 ||
-        TRACKER_MODULES.indexOf(dependency) >= goal
-      )
+  for (const name of TRACKER_MODULES)
+    for (const dependency of dependenciesOf(name))
+      if (TRACKER_MODULES.indexOf(dependency) >= TRACKER_MODULES.indexOf(name))
         throw Error(
-          `fragment dependency must precede its consumer: ${feature} -> ${dependency}`,
+          `fragment dependency must precede its consumer: ${name} -> ${dependency}`,
         );
-    }
-  }
 }
 
 function splitBundle(code: string): string[] {
@@ -191,17 +186,16 @@ function checkSources() {
 
 function checkFragments(
   fragments: Readonly<Record<Fragment, string>>,
-  strictOutbound = false,
   urlParameters = false,
 ) {
   // TypeScript's JS binder validates post-minification names in each minimal
   // dependency closure. This catches wrong free-name mappings that wouldn't
   // show up in a full bundle with all optional symbols available.
   const bodies = [
-    trackerModules([], false, strictOutbound, urlParameters),
-    trackerModules([], true, strictOutbound, urlParameters),
+    trackerModules([], false, urlParameters),
+    trackerModules([], true, urlParameters),
     ...TRACKER_FEATURES.map((name) =>
-      trackerModules([name], false, strictOutbound, urlParameters),
+      trackerModules([name], false, urlParameters),
     ),
   ].map(
     (mods) =>
@@ -314,9 +308,7 @@ async function build() {
     allowPage = false,
     allowTarget = false,
     cache = nameCache,
-    allowOutbound = false,
     allowUrlParameters = false,
-    observation = true,
     cmp = false,
   ) {
     const result = await minify(raw[TRACKER_MODULES.indexOf(name)], {
@@ -330,9 +322,7 @@ async function build() {
         global_defs: {
           IF_PAGE_URL_HOOK: allowPage,
           IF_TARGET_URL_HOOK: allowTarget,
-          IF_OUTBOUND_URL_HOOK: allowOutbound,
           IF_URL_PARAMETER_POLICY: allowUrlParameters,
-          IF_OBSERVATION: observation,
           IF_CMP: cmp,
         },
       },
@@ -342,7 +332,7 @@ async function build() {
     });
     if (!result.code) throw Error(`terser failed: ${name}`);
     if (
-      /IF_(?:(?:PAGE|TARGET|OUTBOUND)_URL_HOOK|URL_PARAMETER_POLICY|OBSERVATION|CMP)/.test(
+      /IF_(?:(?:PAGE|TARGET)_URL_HOOK|URL_PARAMETER_POLICY|CMP)/.test(
         result.code,
       )
     )
@@ -354,32 +344,18 @@ async function build() {
   for (const name of NAMING_ORDER) fragments[name] = await compile(name);
   checkFragments(fragments);
 
-  // Sites without an observation plugin get a kernel with the projection
-  // gate compiled out. The assembler pairs it only with such closures.
-  const kernelPlain = await compile(
-    "kernel",
-    false,
-    false,
-    structuredClone(nameCache),
-    false,
-    false,
-    false,
-  );
-  checkFragments({ ...fragments, kernel: kernelPlain });
   const vitalsCmp = await compile(
     "vitals",
     false,
     false,
     structuredClone(nameCache),
     false,
-    false,
-    true,
     true,
   );
   checkFragments({ ...fragments, vitals: vitalsCmp });
 
-  // Reuse the base scope's exported short names. A page-only build pays no
-  // target hook glue, and only selected target consumers get their variant.
+  // Reuse the base scope's exported short names. Only builds with a link plugin
+  // pay for changing the addresses of links.
   const kernelUrlHook = await compile(
     "kernel",
     true,
@@ -387,72 +363,34 @@ async function build() {
     structuredClone(nameCache),
   );
   checkFragments({ ...fragments, kernel: kernelUrlHook });
-  const targetCache = structuredClone(nameCache);
-  const kernelUrlTargets = await compile("kernel", true, true, targetCache);
-  const kernelOutboundUrlHook = await compile(
+  const kernelUrlTargets = await compile(
     "kernel",
     true,
     true,
-    targetCache,
-    true,
+    structuredClone(nameCache),
   );
-  const targets = {} as Record<(typeof URL_TARGET_CONSUMERS)[number], string>;
+  checkFragments({ ...fragments, kernel: kernelUrlTargets });
   const variants: Record<string, string> = {
     ...fragments,
-    kernelPlain,
     vitalsCmp,
     kernelUrlHook,
     kernelUrlTargets,
-    kernelOutboundUrlHook,
   };
-  for (const name of URL_TARGET_CONSUMERS) {
-    targets[name] = await compile(
-      name,
-      true,
-      true,
-      targetCache,
-      name === "outbound",
-    );
-    variants[name + "UrlHook"] = targets[name];
-  }
-  checkFragments({
-    ...fragments,
-    ...targets,
-    outbound: fragments.outbound,
-    kernel: kernelUrlTargets,
-  });
-  checkFragments(
-    { ...fragments, ...targets, kernel: kernelOutboundUrlHook },
-    true,
-  );
 
-  for (const [key, page, target, outbound] of [
-    ["kernelParameters", false, false, false],
-    ["kernelUrlHookParameters", true, false, false],
-    ["kernelUrlTargetsParameters", true, true, false],
-    ["kernelOutboundUrlHookParameters", true, true, true],
+  for (const [key, page, target] of [
+    ["kernelParameters", false, false],
+    ["kernelUrlHookParameters", true, false],
+    ["kernelUrlTargetsParameters", true, true],
   ] as const) {
     const kernel = await compile(
       "kernel",
       page,
       target,
-      structuredClone(target ? targetCache : nameCache),
-      outbound,
+      structuredClone(nameCache),
       true,
     );
     variants[key] = kernel;
-    checkFragments(
-      target
-        ? {
-            ...fragments,
-            ...targets,
-            outbound: outbound ? targets.outbound : fragments.outbound,
-            kernel,
-          }
-        : { ...fragments, kernel },
-      outbound,
-      true,
-    );
+    checkFragments({ ...fragments, kernel }, true);
   }
 
   const wrapper = assembleTracker(variants, [], {
@@ -467,7 +405,7 @@ async function build() {
       JSON.stringify([
         wrapper,
         TRACKER_MODULES,
-        TRACKER_FEATURE_DEPENDENCIES,
+        TRACKER_DEPENDENCIES,
         variants,
       ]),
     )

@@ -1,6 +1,6 @@
-import { safeMappingField } from "@insightflare/sdk-config/data-layer";
 import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
 import type { CollectProperties } from "@insightflare/sdk-core/collect-batch-v1";
+import { COMMERCE_EVENTS } from "@insightflare/sdk-core/commerce";
 import { z } from "zod";
 
 export const ORDINARY_EVENT_RULE_LIMITS = {
@@ -25,6 +25,8 @@ const publicToken = z
   .min(1)
   .max(48)
   .regex(/^[a-z][a-z0-9_-]*$/u);
+const PERSONAL_FIELD =
+  /^(?:id|uid|sid|key|ip|name|address|text|value)$|email|phone|address|password|secret|token|cookie|userid|clientid|orderid|sessionid|customerid|visitorid|gaid|url|referrer|gclid/;
 const reservedFields = new Set([
   "constructor",
   "prototype",
@@ -40,10 +42,10 @@ const reservedFields = new Set([
   "properties",
   "name",
 ]);
-const property = publicToken.refine(
-  (key) =>
-    safeMappingField(key) && !reservedFields.has(key.replace(/[-_]/g, "")),
-);
+const property = publicToken.refine((key) => {
+  const plain = key.replace(/[-_]/g, "");
+  return !PERSONAL_FIELD.test(plain) && !reservedFields.has(plain);
+});
 export const OrdinaryEventRuleDocument = z.strictObject({
   rules: z
     .array(
@@ -99,18 +101,14 @@ type ActiveBridgeSettings = Pick<
 >;
 function bridgeNames(features?: ActiveBridgeSettings): ReadonlySet<string> {
   const names = new Set<string>();
-  if (features?.commerce) {
-    for (const [source, target] of Object.entries(features.commerce.targets)) {
-      names.add(source);
-      if (target !== undefined) names.add(target);
-    }
-  }
-  for (const cfg of [features?.dataLayer, features?.customDom]) {
-    if (!cfg) continue;
-    for (const { source, target } of cfg.rules) {
-      names.add(source);
-      names.add(target);
-    }
+  if (features?.commerce) COMMERCE_EVENTS.forEach((name) => names.add(name));
+  const { dataLayer, customDom } = features ?? {};
+  for (const { source, target } of [
+    ...(dataLayer && dataLayer.mode === "mapped" ? dataLayer.rules : []),
+    ...(customDom ? customDom.rules : []),
+  ]) {
+    names.add(source);
+    names.add(target);
   }
   return names;
 }

@@ -13,7 +13,6 @@ export interface HookContext {
   readonly referrerUrl?: string;
   readonly language?: string;
   readonly timezone?: string;
-  /** Editable, except on events recorded by an observation plugin. */
   title?: string;
 }
 
@@ -25,7 +24,8 @@ interface HookBase {
 
 export interface HookEventRecord extends HookBase {
   readonly kind: "event";
-  /** Your own events can be renamed. Names starting with # or @ are reserved. */
+  /** Your own events can be renamed. Names starting with # or @ are reserved,
+   * and events from a data layer, a shop or DOM events follow the settings. */
   name: string;
   /** Editable on your own events only. */
   properties: { [key: string]: HookJson };
@@ -47,6 +47,7 @@ export type HookRecord = HookEventRecord | HookPageviewRecord | HookVisitRecord;
 type Editable = {
   kind: string;
   name?: string;
+  bridge?: string;
   properties?: unknown;
   context: { title?: string };
 };
@@ -76,26 +77,22 @@ function same(a: unknown, b: unknown): boolean {
 export function applyHookEdits<T extends Editable>(
   record: T,
   result: T,
-  /** The record comes from an observation plugin: veto only. */
-  locked: boolean,
 ): T | undefined {
   const edited = { ...result, context: { ...result.context } };
-  if (!locked) {
-    edited.context.title = record.context.title;
-    if (record.kind == "event" && !/^[#@]/.test(record.name!)) {
-      const name = result.name;
-      if (
-        name !== record.name &&
-        (typeof name != "string" ||
-          !name ||
-          name.length > 120 ||
-          name.trim() !== name ||
-          /^[#@]|\p{Cc}/u.test(name))
-      )
-        return;
-      edited.name = record.name;
-      edited.properties = record.properties;
-    }
+  edited.context.title = record.context.title;
+  if (record.kind == "event" && !record.bridge && !/^[#@]/.test(record.name!)) {
+    const name = result.name;
+    if (
+      name !== record.name &&
+      (typeof name != "string" ||
+        !name ||
+        name.length > 120 ||
+        name.trim() !== name ||
+        /^[#@]|\p{Cc}/u.test(name))
+    )
+      return;
+    edited.name = record.name;
+    edited.properties = record.properties;
   }
   if (!same(record, edited)) return;
   result.context.title = result.context.title?.slice(0, 1024);
