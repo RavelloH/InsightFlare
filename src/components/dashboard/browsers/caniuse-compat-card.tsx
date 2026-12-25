@@ -465,14 +465,14 @@ export const CanIUseCompatCard = memo(function CanIUseCompatCard({
   return (
     <section className="space-y-4">
       <Card>
-        <CardHeader>
+        <CardHeader className="has-data-[slot=card-action]:grid-cols-1 sm:has-data-[slot=card-action]:grid-cols-[1fr_auto]">
           <CardTitle className="inline-flex items-center gap-2">
             <RiInformationLine className="size-4" />
             {m.caniuseTitle}
           </CardTitle>
           <CardDescription>{m.caniuseSubtitle}</CardDescription>
-          <CardAction>
-            <div ref={wrapperRef} className="relative w-56">
+          <CardAction className="col-start-1 row-span-1 row-start-auto mt-2 w-full justify-self-stretch sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:mt-0 sm:w-auto sm:justify-self-end">
+            <div ref={wrapperRef} className="relative w-full sm:w-56">
               <Input
                 placeholder={m.caniuseSearchPlaceholder}
                 value={query}
