@@ -1,6 +1,10 @@
 import type { DatabaseRuntime, DatabaseStatement } from "@/lib/db";
 
-import { runAggregationStep, type StepResult } from "./pipeline";
+import {
+  type MalformedPayloadReport,
+  runAggregationStep,
+  type StepResult,
+} from "./pipeline";
 
 /**
  * Step execution seam for Event aggregation. A "step runner" executes one or a
@@ -37,6 +41,10 @@ export interface AggregationStepResponse {
   token: string | null;
   /** Set when a step threw; earlier results of the call are still valid. */
   error?: string;
+  /** Total malformed properties_json rows encountered during this call. */
+  malformedPayloads?: number;
+  /** Bounded per-hour breakdown (at most MAX_STEPS_PER_CALL entries). */
+  malformedPayloadHours?: MalformedPayloadReport[];
   metrics: AggregationStepMetrics;
 }
 
@@ -137,6 +145,8 @@ export async function executeAggregationSteps(
   if (request.token) tokens.set(request.sitePk, request.token);
   const results: StepResult[] = [];
   let error: string | undefined;
+  let malformedPayloads = 0;
+  const malformedByHour = new Map<number, number>();
   const budget = Math.max(
     1,
     Math.min(MAX_STEPS_PER_CALL, Math.trunc(request.steps) || 1),
@@ -149,6 +159,10 @@ export async function executeAggregationSteps(
         now: request.now,
         tokens,
         newToken: options.newToken,
+        onMalformedPayloads: ({ hour, count }) => {
+          malformedPayloads += count;
+          malformedByHour.set(hour, (malformedByHour.get(hour) ?? 0) + count);
+        },
       });
       results.push(result);
       if (result === "idle" || result === "stale") break;
@@ -161,6 +175,15 @@ export async function executeAggregationSteps(
     results,
     token: tokens.get(request.sitePk) ?? null,
     ...(error === undefined ? {} : { error }),
+    ...(malformedPayloads > 0
+      ? {
+          malformedPayloads,
+          malformedPayloadHours: Array.from(
+            malformedByHour,
+            ([hour, count]) => ({ hour, count }),
+          ),
+        }
+      : {}),
     metrics: { ...metered.read(), durationMs: clock() - startedAt },
   };
 }
