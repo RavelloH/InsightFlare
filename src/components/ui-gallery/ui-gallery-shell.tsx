@@ -211,7 +211,10 @@ export function UiGalleryShell() {
                 <SidebarMenu className="mb-2">
                   <SidebarMenuItem>
                     <SidebarMenuButton asChild isActive={!currentEntry}>
-                      <Link href={"/" + locale + "/ui"}>
+                      <Link
+                        href={"/" + locale + "/ui"}
+                        aria-current={!currentEntry ? "page" : undefined}
+                      >
                         <RiLayoutGridLine
                           className="size-4 shrink-0"
                           aria-hidden
@@ -248,7 +251,10 @@ export function UiGalleryShell() {
                         return (
                           <SidebarMenuItem key={slug}>
                             <SidebarMenuButton asChild isActive={active}>
-                              <Link href={"/" + locale + "/ui/" + slug}>
+                              <Link
+                                href={"/" + locale + "/ui/" + slug}
+                                aria-current={active ? "page" : undefined}
+                              >
                                 <Icon className="size-4 shrink-0" aria-hidden />
                                 <span>{copy.title}</span>
                               </Link>
@@ -338,7 +344,6 @@ export function UiGalleryShell() {
           </div>
         </div>
       }
-      contentAs="main"
       contentClassName="mx-auto min-w-0 w-full max-w-[1400px] flex-1 p-4 md:p-6"
       contentDataAttributes={{ "data-ui-gallery-content": "" }}
     >

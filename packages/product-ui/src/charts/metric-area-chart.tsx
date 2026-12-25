@@ -22,6 +22,7 @@ import {
   CHART_TICK,
   CHART_Y_AXIS_WIDTH,
 } from "./chart-chrome";
+import { intlLocale } from "./chart-format";
 import { createChartTooltipDateFormatter } from "./chart-time";
 import type { ChartLocale as Locale, DashboardInterval } from "./types";
 import {
@@ -223,7 +224,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
   const tickDate = useMemo(
     () =>
       new Intl.DateTimeFormat(
-        locale,
+        intlLocale(locale),
         interval === "minute" || interval === "hour"
           ? { hour: "2-digit", minute: "2-digit", timeZone }
           : { month: "short", day: "numeric", timeZone },

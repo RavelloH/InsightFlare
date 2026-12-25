@@ -66,6 +66,7 @@ import {
   ResourceEmptyPreview,
   ResourceEmptyState,
 } from "@/components/dashboard/common/resource-empty-state";
+import { intlLocale } from "@/lib/dashboard/format";
 import {
   type ApiKeysInitialData,
   managementQueryOptions,
@@ -161,7 +162,7 @@ function getScopeGroups(
 }
 function dateTime(locale: Locale, value: number | null): string {
   if (!value) return "";
-  return new Intl.DateTimeFormat(locale, {
+  return new Intl.DateTimeFormat(intlLocale(locale), {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(value * 1000));

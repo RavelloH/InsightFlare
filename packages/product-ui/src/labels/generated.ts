@@ -454,11 +454,11 @@ export const productUiLabels = {
     funnelVisualization: {
       sessions: {
         overallConversion: "全体コンバージョン",
-        converted: "コンバージョンセッション数",
+        converted: "達成セッション数",
       },
       visitors: {
         overallConversion: "全体コンバージョン",
-        converted: "コンバージョン訪問者数",
+        converted: "達成訪問者数",
       },
     },
     retention: {

@@ -119,7 +119,11 @@ function AppIndexPage() {
   }
 
   return (
-    <main className="grid min-h-svh place-items-center p-4">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="grid min-h-svh place-items-center p-4 outline-none"
+    >
       <Card className="w-full max-w-lg">
         <CardHeader>
           <CardTitle className="inline-flex items-center gap-2">

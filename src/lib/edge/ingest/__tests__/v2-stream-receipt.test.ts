@@ -197,9 +197,18 @@ describe("LogDO receipt validation failures", () => {
       );
       await register(d1, 2);
       const db = createDatabaseRuntime(d1 as unknown as D1Database);
-      const { registerStreamEpoch } =
+      const { registerStreamEpoch, StreamEpochFencedError } =
         await import("@/lib/edge/ingest/v2/stream-receipt");
-      await expect(registerStreamEpoch(db, 1, 1)).rejects.toThrow("fenced");
+      await expect(registerStreamEpoch(db, 1, 1)).rejects.toThrow(
+        StreamEpochFencedError,
+      );
+      await expect(registerStreamEpoch(db, 1, 1)).rejects.toMatchObject({
+        name: "StreamEpochFencedError",
+        sitePk: 1,
+        localEpoch: 1,
+        remoteEpoch: 2,
+        remoteSeq: 0,
+      });
       expect(receipt(d1)).toEqual({ epoch: 2, to_seq: 0 });
       // The caller must not acknowledge a response without the exact receipt.
       const invalid = makeStreamBatchPlan({

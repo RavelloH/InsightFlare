@@ -17,6 +17,7 @@ import { createReducerState } from "@/lib/edge/ingest/v2/state";
 import {
   makeStreamBatchPlan,
   registerStreamEpoch,
+  StreamEpochFencedError,
 } from "@/lib/edge/ingest/v2/stream-receipt";
 import {
   appendWalLine,
@@ -216,15 +217,20 @@ describe("LogDO D1 cursor consumer", () => {
               : "UPDATE ingest_streams SET to_seq = 1 WHERE site_pk = 1",
           );
         };
-        await expect(
-          new D1CursorConsumer().commit({
-            db,
-            storage,
-            state,
-            plan: plan(1, 2),
-            now: () => 3,
-          }),
-        ).rejects.toThrow(outcome === "fenced" ? "fenced" : "partially covers");
+        const commitPromise = new D1CursorConsumer().commit({
+          db,
+          storage,
+          state,
+          plan: plan(1, 2),
+          now: () => 3,
+        });
+        if (outcome === "fenced") {
+          await expect(commitPromise).rejects.toBeInstanceOf(
+            StreamEpochFencedError,
+          );
+        } else {
+          await expect(commitPromise).rejects.toThrow("partially covers");
+        }
         expect(state.cursor).toBe(0);
         expect(d1.db.prepare("SELECT id FROM business").all()).toEqual([]);
       } finally {

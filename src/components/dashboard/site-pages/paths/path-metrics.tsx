@@ -19,6 +19,7 @@ export function createPathMetricItems({
   messages,
   start,
   end,
+  through = false,
   report,
   previous,
   comparisonLabel,
@@ -28,6 +29,8 @@ export function createPathMetricItems({
   /** Whether they are chosen. */
   readonly start: boolean;
   readonly end: boolean;
+  /** Whether only sessions with certain steps count. */
+  readonly through?: boolean;
   readonly report: SessionPathReport | undefined;
   /** Null without a comparison. */
   readonly previous: SessionPathReport | null | undefined;
@@ -67,15 +70,18 @@ export function createPathMetricItems({
       <RiPulseLine />,
       (from) => from.sessions,
       count,
-      start && end
-        ? labels.sessionsBoth
-        : start
-          ? labels.sessionsStart
-          : end
-            ? labels.sessionsEnd
-            : labels.sessionsAll,
+      through
+        ? labels.sessionsThrough
+        : start && end
+          ? labels.sessionsBoth
+          : start
+            ? labels.sessionsStart
+            : end
+              ? labels.sessionsEnd
+              : labels.sessionsAll,
     ),
-    start && end
+    // The sessions that take other steps may reach the end as well.
+    start && end && !through
       ? metric(
           "reached",
           labels.reached,

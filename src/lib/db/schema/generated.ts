@@ -7644,6 +7644,18 @@ export const schema = {
     primaryKey: ["visit_id"],
     indexes: [
       {
+        name: "idx_visits_active_last_activity",
+        unique: false,
+        columns: ["last_activity_at"],
+        partial: true,
+      },
+      {
+        name: "idx_visits_active_site_pk_started_at",
+        unique: false,
+        columns: ["site_pk", "started_at", "status"],
+        partial: true,
+      },
+      {
         name: "idx_visits_created_at_site_pk_performance",
         unique: false,
         columns: ["created_at", "site_pk", "started_at", "visit_id"],

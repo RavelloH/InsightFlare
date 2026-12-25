@@ -104,6 +104,8 @@ vi.mock("motion/react", async (importOriginal) => ({
   AnimatePresence: ({ children }: { children: ReactNode }) => children,
   useReducedMotion: () => true,
 }));
+import { MAX_COMPLETED_DATASET_CACHE_ENTRIES } from "@insightflare/product-ui/tabbed-table";
+
 import {
   TabbedDataTableCard,
   type TabbedDataTableColumn,
@@ -414,5 +416,61 @@ describe("TabbedDataTableCard loader contract", () => {
       "page-two-a",
       "page-two-b",
     ]);
+  });
+
+  it("bounds completedRowsByDatasetRef across changing requestKey revisions", async () => {
+    const loader = vi.fn(
+      async (_options: TabbedDataTableLoaderOptions<TestTab, TestSortKey>) =>
+        page([{ key: "row-a", value: 1 }]),
+    );
+    const testClient = new QueryClient({
+      defaultOptions: { queries: { gcTime: 0, retry: false } },
+    });
+    const testContainer = document.createElement("div");
+    document.body.appendChild(testContainer);
+    const testRoot = createRoot(testContainer);
+    client = testClient;
+    container = testContainer;
+    root = testRoot;
+
+    const renderWithKey = (requestKey: string) => {
+      act(() => {
+        testRoot.render(
+          <QueryClientProvider client={testClient}>
+            <TabbedDataTableCard<TestTab, TestRow, TestSortKey>
+              tabs={tabs}
+              columns={columns}
+              loader={loader}
+              requestKey={requestKey}
+              limit={2}
+              sortActionLabel={(label) => `Sort by ${label}`}
+              loadingLabel="Loading"
+              emptyLabel="Empty"
+              search={false}
+              export={false}
+            />
+          </QueryClientProvider>,
+        );
+      });
+    };
+
+    const totalRevisions = MAX_COMPLETED_DATASET_CACHE_ENTRIES + 6;
+    for (let i = 0; i < totalRevisions; i++) {
+      renderWithKey(`rev-${i}`);
+      await waitForTable(() => {
+        expect(loader).toHaveBeenCalledTimes(i + 1);
+      });
+    }
+
+    // Revisiting a recent key within the bound hits the local completed cache
+    renderWithKey(`rev-${totalRevisions - 2}`);
+    await settle();
+    expect(loader).toHaveBeenCalledTimes(totalRevisions);
+
+    // Revisiting the oldest key (evicted past MAX_COMPLETED_DATASET_CACHE_ENTRIES) re-fetches
+    renderWithKey("rev-0");
+    await waitForTable(() => {
+      expect(loader).toHaveBeenCalledTimes(totalRevisions + 1);
+    });
   });
 });

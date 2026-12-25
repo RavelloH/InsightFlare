@@ -813,6 +813,12 @@ CREATE TABLE visits (
   site_pk INTEGER NOT NULL REFERENCES site_identities(site_pk)
 );
 
+CREATE INDEX idx_visits_active_last_activity
+  ON visits(last_activity_at)
+  WHERE status IN ('open', 'hidden_pending');
+CREATE INDEX idx_visits_active_site_pk_started_at
+  ON visits(site_pk, started_at, status)
+  WHERE status IN ('open', 'hidden_pending');
 CREATE INDEX idx_visits_created_at_site_pk_performance
   ON visits(created_at, site_pk, started_at, visit_id);
 CREATE INDEX idx_visits_open_last_activity
@@ -922,4 +928,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0061_oauth_dynamic_authorization.sql'),
   ('0062_project_model.sql'),
   ('0063_tracker_observation_events.sql'),
-  ('0064_refund_order_index.sql');
+  ('0064_refund_order_index.sql'),
+  ('0065_visit_active_partial_indexes.sql');

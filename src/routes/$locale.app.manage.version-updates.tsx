@@ -118,9 +118,9 @@ function Page() {
   const releases = releasesQuery.data ?? [];
   const isLoading = releasesQuery.isPending;
   const error = releasesQuery.isError
-    ? releasesQuery.error instanceof Error
+    ? releasesQuery.error instanceof Error && releasesQuery.error.message.trim()
       ? releasesQuery.error.message
-      : "Unknown error"
+      : labels.unknownError
     : null;
   const latestStableRelease =
     releases.find((release) => !release.draft && !release.prerelease) ?? null;

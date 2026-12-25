@@ -120,7 +120,7 @@ export function ManualClientRegistrationDialog({
               </p>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="instance-client-id">Client ID</Label>
+              <Label htmlFor="instance-client-id">{t.clientId}</Label>
               <Input
                 id="instance-client-id"
                 name="id"

@@ -42,7 +42,11 @@ import type {
   TrackerClientPayload,
 } from "@/lib/edge/types";
 import type { TrackerPayloadKind } from "@/lib/edge/types";
-import { jsonCloneRecord } from "@/lib/edge/utils";
+import {
+  jsonCloneRecord,
+  normalizeHostnameForComparison,
+  safeHostname,
+} from "@/lib/edge/utils";
 import { assertContentSize, BODY_SIZE_LIMITS } from "@/lib/form-helpers";
 import {
   compileOrdinaryEventRules,
@@ -118,9 +122,7 @@ function isSupportedKind(
   );
 }
 function normalizeClientHostname(input: unknown): string {
-  const value = coerceTrimmedString(input, 255)
-    .toLowerCase()
-    .replace(/\.+$/, "");
+  const value = normalizeHostnameForComparison(coerceTrimmedString(input, 255));
   if (!value || value.includes("/") || value.includes(":")) return "";
   return value;
 }
@@ -174,11 +176,7 @@ function parseOrigin(request: Request): string | null {
 }
 function parseOriginHostname(origin: string | null): string {
   if (!origin) return "";
-  try {
-    return new URL(origin).hostname.trim().toLowerCase().replace(/\.+$/, "");
-  } catch {
-    return "";
-  }
+  return normalizeHostnameForComparison(safeHostname(origin));
 }
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));

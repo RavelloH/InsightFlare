@@ -296,6 +296,7 @@ export interface ApiV1GeneratedFailure {
       readonly code: string;
       readonly message: string;
     }[];
+    readonly details?: Record<string, unknown>;
   };
   readonly meta: Record<string, unknown>;
   readonly headers: Headers;

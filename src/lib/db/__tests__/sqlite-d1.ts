@@ -1,28 +1,11 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
+import { assertD1Bindings, assertD1PreparedSql } from "./d1-limits";
+
 export interface SqliteD1Trace {
   readonly preparedSql: string[];
   readonly bindings: SQLInputValue[][];
   readonly batchStatements?: string[][];
-}
-
-const COMPOUND_SELECT_LIMIT = 5;
-
-/** Fails like D1, whose limit is far below the 500 terms of a local SQLite. */
-function assertCompoundSelectLimit(sql: string) {
-  const terms = [1];
-  const tokens =
-    /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|[();]|\b(?:UNION|INTERSECT|EXCEPT)\b/gi;
-  for (const [token] of sql.matchAll(tokens)) {
-    if (token === "(") terms.push(1);
-    else if (token === ")") terms.pop();
-    else if (token === ";") terms[terms.length - 1] = 1;
-    else if (/^[a-z]/i.test(token)) {
-      terms[terms.length - 1]! += 1;
-      if (terms.at(-1)! > COMPOUND_SELECT_LIMIT)
-        throw new Error("too many terms in compound SELECT: SQLITE_ERROR");
-    }
-  }
 }
 
 export function createSqliteD1Database(
@@ -33,11 +16,12 @@ export function createSqliteD1Database(
   return {
     prepare(sql: string) {
       trace?.preparedSql.push(sql);
-      assertCompoundSelectLimit(sql);
+      assertD1PreparedSql(sql);
       const statement = database.prepare(sql);
       let bindings: SQLInputValue[] = [];
       const prepared = {
         bind(...values: SQLInputValue[]) {
+          assertD1Bindings(values);
           bindings = values;
           trace?.bindings.push(values);
           return prepared;

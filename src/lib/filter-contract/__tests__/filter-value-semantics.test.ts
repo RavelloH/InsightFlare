@@ -47,6 +47,49 @@ describe("shared filter value semantics", () => {
     expect(matchFilterString("x-guide-y", "guide", "endsWith")).toBe(false);
   });
 
+  it("uses SQLite-compatible ASCII case folding and binary string ordering", () => {
+    expect(canonicalizeFilterValue("Évry", "geo.city", "eq")).toBe("Évry");
+    expect(canonicalizeFilterValue("  ÉVRY  ", "geo.city", "eq")).toBe("Évry");
+    expect(canonicalizeFilterValue("München", "geo.city", "eq")).toBe(
+      "münchen",
+    );
+    expect(filterValuesEqual("Évry", "Évry", "geo.city")).toBe(true);
+    expect(filterValuesEqual("Évry", "ÉVRY", "geo.city")).toBe(true);
+    expect(filterValuesEqual("Évry", "évry", "geo.city")).toBe(false);
+    expect(
+      filterValuesEqual("Île-de-France", "ÎLE-DE-FRANCE", "geo.region"),
+    ).toBe(true);
+    expect(
+      filterValuesEqual("Île-de-France", "île-de-france", "geo.region"),
+    ).toBe(false);
+    // Binary (UTF-8 / code-point) ordering matches SQLite COLLATE BINARY.
+    expect(compareFilterValues("Berlin", "amsterdam", "page.path")).toBe(-1);
+    expect(compareFilterValues("London", "Évry", "page.path")).toBe(-1);
+    expect(compareFilterValues("london", "Évry", "geo.city")).toBe(-1);
+  });
+
+  it("canonicalizes NBSP, tabs, and ordinary spaces identically for trimmed and case-folded fields", () => {
+    expect(
+      canonicalizeFilterValue("\u00a0Hello\u00a0", "page.title", "eq"),
+    ).toBe("Hello");
+    expect(canonicalizeFilterValue("\tHello\t", "page.title", "eq")).toBe(
+      "Hello",
+    );
+    expect(canonicalizeFilterValue("  Hello  ", "page.title", "eq")).toBe(
+      "Hello",
+    );
+    expect(canonicalizeFilterValue("\u00a0 \t", "page.title", "eq")).toBe("");
+    expect(filterValuesEqual("\u00a0Hello\u00a0", "Hello", "page.title")).toBe(
+      true,
+    );
+    expect(
+      filterValuesEqual("\tHello\t", "\u00a0Hello\u00a0", "page.title"),
+    ).toBe(true);
+    expect(filterValuesEqual("\u00a0ÉVRY\t", "  Évry  ", "geo.city")).toBe(
+      true,
+    );
+  });
+
   it("shares null, missing, and empty-value presence rules", () => {
     const state = (
       value: unknown,

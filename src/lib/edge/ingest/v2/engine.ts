@@ -621,6 +621,10 @@ export class LogDoEngine {
     return this.admitted(() => this.maintenance.run());
   }
 
+  manualFlush(): Promise<void> {
+    return this.admitted(() => this.maintenance.run({ manual: true }));
+  }
+
   async forceFlush(): Promise<Response> {
     if (this.forceBarrier) {
       await this.forceBarrier;

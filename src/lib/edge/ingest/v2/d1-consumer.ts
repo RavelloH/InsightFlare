@@ -7,6 +7,7 @@ import {
   readStreamReceipt,
   resolveStreamReceipt,
   type StreamBatchPlan,
+  StreamEpochFencedError,
   type StreamReceipt,
 } from "./stream-receipt";
 import type { WalStorage } from "./wal";
@@ -48,7 +49,16 @@ export class D1CursorConsumer {
         if (!remote) throw cause;
         const resolution = resolveStreamReceipt(plan, remote);
         if (resolution.kind === "fenced")
-          throw new Error("LogDO D1 stream epoch was fenced", { cause });
+          throw new StreamEpochFencedError(
+            "LogDO D1 stream epoch was fenced",
+            {
+              sitePk: plan.sitePk,
+              localEpoch: plan.epoch,
+              remoteEpoch: remote.epoch,
+              remoteSeq: remote.to_seq,
+            },
+            { cause },
+          );
         if (resolution.kind === "partial")
           throw new Error("LogDO D1 receipt partially covers immutable plan", {
             cause,

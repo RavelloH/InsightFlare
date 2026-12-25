@@ -14,6 +14,7 @@ import {
   SESSION_PATH_NODE_LIMIT,
   type SessionPath,
   type SessionPathFlow,
+  type SessionPathPosition,
   type SessionPathReport,
   sessionPathTarget,
 } from "@/lib/session-paths/report";
@@ -97,6 +98,16 @@ type Params = Record<string, string | number>;
 const reader = (params: Params) => (name: string) =>
   params[name] === undefined ? null : String(params[name]);
 
+/** `steps` are all of a session, in the direction of the report. */
+const isAt = (
+  { step, node }: SessionPathPosition,
+  steps: readonly string[],
+  target: string | null,
+) =>
+  node === null
+    ? steps.length === step - 1
+    : steps[step - 1] === node && (target === null || steps.length > step);
+
 /** All steps of each session with a path, in the direction of the report. Says
  * what is wrong with the parameters otherwise. */
 function demoPathSteps(siteId: string, params: Params) {
@@ -104,7 +115,8 @@ function demoPathSteps(siteId: string, params: Params) {
   if (typeof options === "string") return options;
   const source = demoSiteEvents(siteId, params);
   if (!source) return "Invalid time window";
-  const { nodes, mergeIds } = options;
+  const { nodes, mergeIds, through } = options;
+  const excluded = new Set(options.exclude);
   const backward = options.direction === "backward";
   const start = normalizeSessionPathAnchor(options.start, mergeIds);
   const end = normalizeSessionPathAnchor(options.end, mergeIds);
@@ -135,9 +147,10 @@ function demoPathSteps(siteId: string, params: Params) {
       });
 
   const isShown = (node: string) =>
-    node.startsWith("page:")
+    !excluded.has(node) &&
+    (node.startsWith("page:")
       ? nodes !== "events"
-      : nodes !== "pages" && !PASSIVE.has(node);
+      : nodes !== "pages" && !PASSIVE.has(node));
   let total = 0;
   let started = 0;
   const paths = new Map<string, readonly string[]>();
@@ -166,7 +179,10 @@ function demoPathSteps(siteId: string, params: Params) {
           (last === null || index <= last),
       )
       .filter((node, index, kept) => node !== kept[index - 1]);
-    if (steps.length) paths.set(sessionId, backward ? steps.reverse() : steps);
+    if (!steps.length) continue;
+    if (backward) steps.reverse();
+    if (through.every((position) => isAt(position, steps, target)))
+      paths.set(sessionId, steps);
   }
   return { options, target, total, started, paths };
 }
@@ -183,13 +199,7 @@ export function demoSessionsOnPath(
   if (typeof position === "string") return new Set();
   return new Set(
     [...paths].flatMap(([sessionId, steps]) =>
-      position === null ||
-      (position.node === null
-        ? steps.length === position.step - 1
-        : steps[position.step - 1] === position.node &&
-          (target === null || steps.length > position.step))
-        ? [sessionId]
-        : [],
+      position === null || isAt(position, steps, target) ? [sessionId] : [],
     ),
   );
 }
