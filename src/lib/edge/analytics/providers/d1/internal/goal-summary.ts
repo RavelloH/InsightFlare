@@ -72,14 +72,15 @@ function countValue(value: unknown): number {
   return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
 }
 
-const goalBatch = createConversionBatch<
-  {
-    env: Env;
-    dataset: ScopedDatasetSql;
-    filter: FilterDocument;
-  },
-  GoalSummaryAggregateRow
->(async (inputs) => {
+interface GoalBatchInput {
+  readonly env: Env;
+  readonly dataset: ScopedDatasetSql;
+  readonly filter: FilterDocument;
+}
+
+async function readGoalSummariesTogether(
+  inputs: readonly GoalBatchInput[],
+): Promise<GoalSummaryAggregateRow[] | "budgetFallback" | "sourceFallback"> {
   const { env, dataset, filter } = inputs[0]!;
   if (
     inputs.some(
@@ -137,7 +138,11 @@ FROM goal_identities`;
     convertedSessions: countValue(row?.["sessions_" + index]),
     convertedVisitors: countValue(row?.["visitors_" + index]),
   }));
-});
+}
+const goalBatch = createConversionBatch<
+  GoalBatchInput,
+  GoalSummaryAggregateRow
+>(readGoalSummariesTogether);
 export const runWithGoalBatch = goalBatch.run;
 
 /**
@@ -170,6 +175,37 @@ export async function queryGoalSummaryFromD1(
         : { input: { env, dataset, filter: goalFilter } },
     () => readGoalSummary(env, dataset, goalFilter),
   );
+}
+
+/**
+ * The summaries of several goals of one site, in the order of `goalFilters`.
+ * Reads the data once for as many goals as fit into one statement.
+ */
+export async function queryGoalSummariesFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  globalFilters: FilterDocument,
+  goalFilters: readonly FilterDocument[],
+): Promise<GoalSummaryAggregateRow[]> {
+  const dataset = baseGoalDataset(siteId, window, globalFilters);
+  const read = async (
+    filters: readonly FilterDocument[],
+  ): Promise<GoalSummaryAggregateRow[]> => {
+    if (filters.length === 0) return [];
+    if (filters.length === 1)
+      return [await readGoalSummary(env, dataset, filters[0]!)];
+    const rows = await readGoalSummariesTogether(
+      filters.map((filter) => ({ env, dataset, filter })),
+    );
+    if (typeof rows !== "string") return rows;
+    const half = Math.ceil(filters.length / 2);
+    return [
+      ...(await read(filters.slice(0, half))),
+      ...(await read(filters.slice(half))),
+    ];
+  };
+  return read(goalFilters);
 }
 
 async function readGoalSummary(
