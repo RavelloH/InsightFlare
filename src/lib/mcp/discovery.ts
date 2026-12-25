@@ -18,6 +18,8 @@ import {
   schemas,
   type ScopePrincipal,
   type Tool,
+  typeScopes,
+  usesSavedGoal,
   visible,
 } from "./contract";
 import { describeExplore } from "./explore-help";
@@ -162,8 +164,8 @@ export function describeMcpDiscovery(
       ...discoveryPage(entries, input),
       subject: input.subject,
       availability: configured
-        ? "Browser producer selection only, not effective collection, observed data, or server enablement. Use query(type=event_types) for observations in a time window."
-        : "Registry identifiers only. Site configuration and actual delivery are not read. Use query(type=event_types) for observed identities in a time window.",
+        ? "Browser producer selection only, not effective collection, observed data, or server enablement. Use query(type=events,view=types) for observations in a time window."
+        : "Registry identifiers only. Site configuration and actual delivery are not read. Use query(type=events,view=types) for observed identities in a time window.",
       help: { topic: "query", item: "explore" },
     };
   }
@@ -228,13 +230,11 @@ export function describeMcpDiscovery(
             kind: "query",
             subject: registry[id].subject,
             requiredScopes: [
-              ...new Set([
-                ...requiredScopes(registry[id].scope),
-                ...(id === "event_field_values"
-                  ? ["analytics_detail:read"]
-                  : []),
-              ]),
+              ...new Set(typeScopes(id).flatMap(requiredScopes)),
             ],
+            ...(usesSavedGoal(id)
+              ? { goalIdScopes: requiredScopes("analysis:read") }
+              : {}),
             execution: mcpQueryExecution(id),
             ...(id === "explore" && input.queryType === "explore"
               ? { capabilities: describeExplore(principal) }

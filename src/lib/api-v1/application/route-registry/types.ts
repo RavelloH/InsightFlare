@@ -35,7 +35,10 @@ import type {
   SiteRealtimeSnapshotQueryDtoSchema,
   SiteReferrersQueryDtoSchema,
   SiteRetentionCohortsQueryDtoSchema,
+  SiteRevenueBreakdownQueryDtoSchema,
+  SiteRevenueOrdersSearchQueryDtoSchema,
   SiteRevenueSummaryQueryDtoSchema,
+  SiteRevenueTimeseriesQueryDtoSchema,
   SiteSessionDetailQueryDtoSchema,
   SiteSessionEventsQueryDtoSchema,
   SiteSessionsSearchQueryDtoSchema,
@@ -51,13 +54,20 @@ import type {
   TeamSitesQueryDtoSchema,
   TeamTimeseriesQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
+import type {
+  SiteAttributionPathsQueryDtoSchema,
+  SiteAttributionReportQueryDtoSchema,
+} from "@/lib/api-v1/contract/dto/attribution";
 import type { TypedBatchRequestSchema } from "@/lib/api-v1/contract/dto/batch";
 import type {
   ServerEventsRequestSchema,
   ServerEventsResponseSchema,
 } from "@/lib/api-v1/contract/dto/events";
+import type { SiteSessionPathsQueryDtoSchema } from "@/lib/api-v1/contract/dto/session-paths";
 import type { ApiV1ErrorCode } from "@/lib/api-v1/contract/errors";
 import type {
+  AnalyticsAttributionPathsResponseSchema,
+  AnalyticsAttributionReportResponseSchema,
   AnalyticsBreakdownResponseSchema,
   AnalyticsChannelsResponseSchema,
   AnalyticsComparisonBreakdownV2ResponseSchema,
@@ -90,9 +100,13 @@ import type {
   AnalyticsRealtimeSnapshotResponseSchema,
   AnalyticsReferrersResponseSchema,
   AnalyticsRetentionCohortsResponseSchema,
+  AnalyticsRevenueBreakdownResponseSchema,
+  AnalyticsRevenueOrdersSearchResponseSchema,
   AnalyticsRevenueSummaryResponseSchema,
+  AnalyticsRevenueTimeseriesResponseSchema,
   AnalyticsSchemaResponseSchema,
   AnalyticsSessionDetailResponseSchema,
+  AnalyticsSessionPathsResponseSchema,
   AnalyticsSessionsSearchResponseSchema,
   AnalyticsTimeseriesResponseSchema,
   AnalyticsVisitorDetailResponseSchema,
@@ -118,6 +132,7 @@ export interface ApiV1AnalyticsRouteDescriptor<Id extends string> {
   readonly conditionalScopes?: readonly {
     readonly when:
       | "filter.type=saved"
+      | "conversion.kind=goal"
       | "a.filter.type=saved|b.filter.type=saved"
       | "current.filter.type=saved|reference.filter.type=saved";
     readonly scopes: readonly string[];
@@ -332,20 +347,71 @@ export interface ApiV1AnalyticsEventsRouteDescriptor<Id extends string> {
   readonly operationId:
     | "site.analytics.explore"
     | "site.analytics.eventsSummary"
-    | "site.analytics.eventsTimeseries"
-    | "site.analytics.revenueSummary";
+    | "site.analytics.eventsTimeseries";
   readonly scopes: readonly string[];
   readonly conditionalScopes?: ApiV1AnalyticsRouteDescriptor<string>["conditionalScopes"];
   readonly requestSchema:
     | typeof SiteExploreQueryDtoSchema
     | typeof SiteEventsSummaryQueryDtoSchema
-    | typeof SiteEventsTimeseriesQueryDtoSchema
-    | typeof SiteRevenueSummaryQueryDtoSchema;
+    | typeof SiteEventsTimeseriesQueryDtoSchema;
   readonly responseSchema:
     | typeof AnalyticsExploreResponseSchema
     | typeof AnalyticsEventsSummaryResponseSchema
-    | typeof AnalyticsEventsTimeseriesResponseSchema
-    | typeof AnalyticsRevenueSummaryResponseSchema;
+    | typeof AnalyticsEventsTimeseriesResponseSchema;
+  readonly declaredErrors: readonly string[];
+}
+export interface ApiV1AnalyticsRevenueRouteDescriptor<Id extends string> {
+  readonly id: Id;
+  readonly lifecycle: ApiV1RouteLifecycle;
+  readonly method: "POST";
+  readonly path: string;
+  readonly operationId:
+    | "site.analytics.revenueSummary"
+    | "site.analytics.revenueTimeseries"
+    | "site.analytics.revenueBreakdown"
+    | "site.analytics.revenueOrdersSearch";
+  readonly scopes: readonly string[];
+  readonly conditionalScopes?: ApiV1AnalyticsRouteDescriptor<string>["conditionalScopes"];
+  readonly pathParameterSchemas?: Readonly<Record<string, z.ZodType>>;
+  readonly requestSchema:
+    | typeof SiteRevenueSummaryQueryDtoSchema
+    | typeof SiteRevenueTimeseriesQueryDtoSchema
+    | typeof SiteRevenueBreakdownQueryDtoSchema
+    | typeof SiteRevenueOrdersSearchQueryDtoSchema;
+  readonly responseSchema:
+    | typeof AnalyticsRevenueSummaryResponseSchema
+    | typeof AnalyticsRevenueTimeseriesResponseSchema
+    | typeof AnalyticsRevenueBreakdownResponseSchema
+    | typeof AnalyticsRevenueOrdersSearchResponseSchema;
+  readonly declaredErrors: readonly string[];
+}
+export interface ApiV1AnalyticsAttributionRouteDescriptor<Id extends string> {
+  readonly id: Id;
+  readonly lifecycle: ApiV1RouteLifecycle;
+  readonly method: "POST";
+  readonly path: string;
+  readonly operationId:
+    "site.analytics.attributionReport" | "site.analytics.attributionPaths";
+  readonly scopes: readonly string[];
+  readonly conditionalScopes?: ApiV1AnalyticsRouteDescriptor<string>["conditionalScopes"];
+  readonly requestSchema:
+    | typeof SiteAttributionReportQueryDtoSchema
+    | typeof SiteAttributionPathsQueryDtoSchema;
+  readonly responseSchema:
+    | typeof AnalyticsAttributionReportResponseSchema
+    | typeof AnalyticsAttributionPathsResponseSchema;
+  readonly declaredErrors: readonly string[];
+}
+export interface ApiV1AnalyticsSessionPathsRouteDescriptor<Id extends string> {
+  readonly id: Id;
+  readonly lifecycle: ApiV1RouteLifecycle;
+  readonly method: "POST";
+  readonly path: string;
+  readonly operationId: "site.analytics.sessionPaths";
+  readonly scopes: readonly string[];
+  readonly conditionalScopes?: ApiV1AnalyticsRouteDescriptor<string>["conditionalScopes"];
+  readonly requestSchema: typeof SiteSessionPathsQueryDtoSchema;
+  readonly responseSchema: typeof AnalyticsSessionPathsResponseSchema;
   readonly declaredErrors: readonly string[];
 }
 export interface ApiV1AnalyticsEventRecordsRouteDescriptor<Id extends string> {

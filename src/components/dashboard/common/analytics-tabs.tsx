@@ -214,6 +214,13 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
       isTabActive(item, normalizedPathname, searchParams),
     );
     if (activeItem) return activeItem.key;
+    // A page shows its default section for an unknown query value.
+    const defaultItem = items.find(
+      (item) =>
+        item.queryDefault &&
+        normalizedPathname === normalizePathname(item.href.split("?")[0] ?? ""),
+    );
+    if (defaultItem) return defaultItem.key;
     const last = lastActiveKeyRef.current;
     if (last && items.some((item) => item.key === last)) return last;
     return items[0]?.key ?? null;

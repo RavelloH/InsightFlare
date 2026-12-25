@@ -2,16 +2,23 @@ import { createDatabaseRuntime } from "@/lib/db";
 import {
   bad as badRequest,
   bool,
+  conflict,
   forb,
   jsonResponseFor,
   na,
   parseJson,
 } from "@/lib/edge/admin/response";
-import { SCHEDULED_TASKS } from "@/lib/edge/scheduled-tasks/registry";
 import {
+  getScheduledTaskDefinition,
+  SCHEDULED_TASKS,
+  type ScheduledTaskKey,
+} from "@/lib/edge/scheduled-tasks/registry";
+import {
+  loadRetentionConfig,
   readRetentionConfig,
   writeRetentionConfig,
 } from "@/lib/edge/scheduled-tasks/retention-config";
+import { taskRunner } from "@/lib/edge/scheduled-tasks/task-runner";
 import type { Env } from "@/lib/edge/types";
 import {
   decodePageCursor,
@@ -28,6 +35,7 @@ import {
   resolveTaskSchedule,
 } from "@/lib/scheduled-task-schedule";
 import {
+  type ScheduledTaskDefinitionInfo,
   type ScheduledTaskLogLevel,
   type ScheduledTaskRun,
   type ScheduledTaskRunGroup,
@@ -36,7 +44,7 @@ import {
   type ScheduledTaskStatus,
   type ScheduledTaskSummary,
 } from "@/lib/scheduled-tasks";
-type AdminActor = { isAdmin: boolean };
+type AdminActor = { isAdmin: boolean; user?: { id: string } };
 type AdminActorResolver = (
   env: Env,
   req: Request,
@@ -133,6 +141,7 @@ interface ScheduleStateRow {
   nextRunAt: number;
   scheduleJson: string;
   scheduleAnchorAt: number;
+  claimExpiresAt?: number | null;
 }
 async function loadScheduleStates(env: Env): Promise<ScheduleStateRow[]> {
   try {
@@ -143,7 +152,9 @@ async function loadScheduleStates(env: Env): Promise<ScheduleStateRow[]> {
           enabled,
           next_run_at AS nextRunAt,
           schedule_json AS scheduleJson,
-          schedule_anchor_at AS scheduleAnchorAt
+          schedule_anchor_at AS scheduleAnchorAt,
+          CASE WHEN claim_token IS NULL THEN NULL
+            ELSE claim_expires_at END AS claimExpiresAt
         FROM scheduled_task_schedule_state
       `,
       bindings: [],
@@ -630,10 +641,48 @@ export async function handleScheduledTasksAdmin(
     return forb("Only system admin can view scheduled tasks", undefined, req);
   if (req.method !== "GET" && req.method !== "PATCH") return na(req);
 
+  let startedTaskKey: string | null = null;
   if (req.method === "PATCH") {
     const body = await parseJson(req);
     const taskKey = typeof body.taskKey === "string" ? body.taskKey.trim() : "";
-    const task = SCHEDULED_TASKS.find((item) => item.key === taskKey);
+    const task = getScheduledTaskDefinition(taskKey);
+    if (body.action !== undefined) {
+      const { action } = body;
+      // Otherwise a rejected setting would leave a task that already started.
+      if (
+        Object.keys(body).some((key) => key !== "taskKey" && key !== "action")
+      )
+        return badRequest(
+          "An action cannot be combined with other changes",
+          undefined,
+          req,
+        );
+      if (
+        !task ||
+        !(action === "run"
+          ? task.manualRun
+          : action === "stop" && task.stoppable)
+      )
+        return badRequest("This task does not support it", undefined, req);
+      const runner = taskRunner(env, task.key as ScheduledTaskKey);
+      const accepted =
+        action === "run"
+          ? await runner.start({
+              taskKey: task.key as ScheduledTaskKey,
+              trigger: "manual",
+              requestedBy: actor.user?.id,
+            })
+          : await runner.stop();
+      if (!accepted)
+        return conflict(
+          action === "run"
+            ? "The task is already running"
+            : "The task is not running",
+          undefined,
+          req,
+        );
+      if (action === "run") startedTaskKey = task.key;
+    }
     const enabled =
       body.enabled === undefined ? undefined : bool(body.enabled) ? 1 : 0;
     const timeChanged = body.dailyTime !== undefined;
@@ -742,7 +791,7 @@ export async function handleScheduledTasksAdmin(
       retentionPatch.scheduledTaskLogsDays = body.retentionDays;
     }
     if (Object.keys(retentionPatch).length > 0) {
-      const current = await readRetentionConfig(env);
+      const current = await loadRetentionConfig(env);
       await writeRetentionConfig(
         env,
         mergeRetentionConfig(current, retentionPatch),
@@ -1004,7 +1053,8 @@ export async function handleScheduledTasksAdmin(
   const lastRunByTask = new Map(
     latestRows.results.map((row) => [String(row.taskKey ?? ""), mapRun(row)]),
   );
-  const tasks: ScheduledTaskSummary[] = SCHEDULED_TASKS.map((task) => {
+  const definitions: readonly ScheduledTaskDefinitionInfo[] = SCHEDULED_TASKS;
+  const tasks: ScheduledTaskSummary[] = definitions.map((task) => {
     const stats = statsByTask.get(task.key);
     const runs30d = Number(stats?.runs30d ?? 0);
     const success30d = Number(stats?.success30d ?? 0);
@@ -1036,6 +1086,12 @@ export async function handleScheduledTasksAdmin(
         Number(state.nextRunAt) <= 0
           ? null
           : Number(state.nextRunAt) * 1000,
+      // The alarm of a run that was just accepted may not have claimed it yet.
+      active:
+        startedTaskKey === task.key ||
+        Number(state?.claimExpiresAt ?? 0) * 1000 > generatedAt,
+      manualRun: task.manualRun === true,
+      stoppable: task.stoppable === true,
       lastRun: lastRunByTask.get(task.key) ?? null,
       runs30d,
       success30d,

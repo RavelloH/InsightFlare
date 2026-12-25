@@ -141,7 +141,7 @@ export const helpTopics: Topic[] = [
   },
   {
     id: "records",
-    summary: "Event, visitor and session records.",
+    summary: "Event, order, visitor and session records.",
     tools: ["search_records", "get_record"],
     requires: "search_records",
   },
@@ -191,7 +191,7 @@ export const helpTopics: Topic[] = [
 ];
 const resourceNotes: Record<string, string[]> = {
   goal: [
-    "A goal defines a conversion condition. Discover and read its definition before analyzing goal_summary or goal_timeseries.",
+    "A goal defines a conversion condition. Discover and read its definition before querying type=goal.",
     "Use save_resource with a site subject and a valid filter DSL. Use the current version for update. Verify the conversion basis before comparing rates.",
   ],
   funnel: [
@@ -230,7 +230,7 @@ const sharedNotes: Record<string, string[]> = {
   ],
   filter: [
     'Use process_filter to validate a DSL expression before querying. Example: geo.country eq "US". Discover filter_field for permitted fields.',
-    "Preserve returned scope when converting. Event, session and visitor scopes change the observations included; do not silently change them. Use filter_values for candidate values.",
+    "Preserve returned scope when converting. Event, session and visitor scopes change the observations included; do not silently change them. Use query(type=filter_values) for candidate values.",
   ],
   records: [
     "Search within at most seven days. Use relatedTo for permitted visitor/session activity and get_record with the same resolved range.",
@@ -260,7 +260,7 @@ const sharedNotes: Record<string, string[]> = {
   metrics: [
     "Views count page views. Distinct visitors and sessions must not be added across time buckets or dimension cells.",
     "Team totals sum site-level counts; do not claim cross-site deduplication. Report units, filters, precision and actual range.",
-    "Ratios use combined numerators and denominators, not unweighted averages. A zero denominator is undefined. Compare the same query semantics: Visit Explore bounce eligibility differs from Pages entry bounce rate. avgDurationMs in comparison is totalDurationMs divided by sessions.",
+    "Ratios use combined numerators and denominators, not unweighted averages. A zero denominator is undefined. Compare the same query semantics: Visit Explore bounce eligibility differs from Pages entry bounce rate. avgDurationMs with compareTo is totalDurationMs divided by sessions.",
     "Inspect source and approximateVisitors metadata. Rollup and raw results may have different coverage; never infer data quality from one discrepancy without checking range and scope.",
   ],
   errors: [
@@ -442,7 +442,7 @@ export function domainHelp(
     } else if (item === "card_presets") {
       notes = [
         "Ready-made cards for common questions; prefer them to writing queries and bindings. Add one with cardEdits {action:add_preset, preset, answers} and optional title, cardId, size and position. search filters by ID, name, chart or category.",
-        "answers holds a value for each listed answer. source is required; a choice or number with a default may be left out. Take events from query event_types and goals or funnels from discover; never invent them. detail=full lists the answers and their values.",
+        "answers holds a value for each listed answer. source is required; a choice or number with a default may be left out. Take events from query(type=events,view=types) and goals or funnels from discover; never invent them. detail=full lists the answers and their values.",
       ];
       const presets = describeCardPresets();
       facts = {
@@ -587,10 +587,10 @@ export function domainHelp(
       };
     if (item === "event_identity") {
       notes = [
-        "Discover event_types first. Its label is a display name; eventKey (custom:<name> or system:<name>) is the stable identity. Historical ordinary @/# names are not system facts. Do not merge equal display names.",
+        "Query events.types first. Its label is a display name; eventKey (custom:<name> or system:<name>) is the stable identity. Historical ordinary @/# names are not system facts. Do not merge equal display names.",
         "event.source records browser, server, internal or unknown provenance. Unknown is not proof of a browser or server source. Namespace alone does not establish provenance.",
-        "OAuth grants expose event.key and event.source for Explore only. For Explore use query(mode=validate) with the actual source, grain, measures and filter; process_filter validates overview and may reject an otherwise valid Explore filter. The API key field contract differs. Payload still requires both event_schema:read and analytics_detail:read for OAuth, including nested selectors.",
-        "Explore eventTargets accepts observed tagged keys, bare ordinary names or explicit registered system objects. Name-only event_detail/event_fields/event_field_values are not system-identity target interfaces. Use Explore for identity-specific aggregation.",
+        "OAuth grants expose event.key and event.source for Explore only. For Explore use query(mode=validate) with the actual source, grain, measures and filter; process_filter validates traffic queries and may reject an otherwise valid Explore filter. The API key field contract differs. Payload still requires both event_schema:read and analytics_detail:read for OAuth, including nested selectors.",
+        "Explore eventTargets accepts observed tagged keys, bare ordinary names or explicit registered system objects. Name-only events.detail/events.fields/events.field_values are not system-identity target interfaces. Use Explore for identity-specific aggregation.",
       ];
       facts = {
         examples: [
@@ -602,7 +602,7 @@ export function domainHelp(
       };
       related.push(
         { topic: "query", item: "explore", detail: "full" },
-        { topic: "query", item: "event_types", detail: "full" },
+        { topic: "query", item: "events.types", detail: "full" },
       );
     }
     if (item === "scope")

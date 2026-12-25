@@ -29,6 +29,10 @@ import {
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
+import {
+  caniuseVersionStatus,
+  findCaniuseBrowser,
+} from "@/lib/dashboard/caniuse-support";
 import { fetchBrowserVersionBreakdown } from "@/lib/dashboard/client/data/index";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
@@ -96,15 +100,6 @@ interface CaniuseFeatureDetail {
 function emptyBreakdown(): BrowserVersionBreakdownData {
   return { ok: true, data: [] };
 }
-/** Safari uses major.minor (e.g. "17.4"), others use major only. */
-const MINOR_VERSION_BROWSERS = new Set(["Safari", "Mobile Safari"]);
-function extractVersionKey(label: string, browserName: string): string {
-  if (MINOR_VERSION_BROWSERS.has(browserName)) {
-    const parts = label.split(".");
-    return parts.length >= 2 ? `${parts[0]}.${parts[1]}` : parts[0];
-  }
-  return label.split(".")[0];
-}
 function parseBaseStatus(raw: string | undefined): string {
   if (!raw) return "u";
   return raw.replace(/#\d+/g, "").replace(/[xd]/g, "").trim() || "u";
@@ -128,8 +123,9 @@ function calcSitePercent(
   let supportedVisitors = 0;
 
   for (const siteBrowser of browserData.data) {
-    const caniuseBrowser = feature.support.browsers.find(
-      (b) => b.browser === siteBrowser.browser,
+    const caniuseBrowser = findCaniuseBrowser(
+      feature.support.browsers,
+      siteBrowser.browser,
     );
 
     for (const version of siteBrowser.versions) {
@@ -138,8 +134,7 @@ function calcSitePercent(
 
       if (!caniuseBrowser) continue;
 
-      const vk = extractVersionKey(version.label, siteBrowser.browser);
-      const status = caniuseBrowser.stats[vk];
+      const status = caniuseVersionStatus(caniuseBrowser.stats, version.label);
       const base = parseBaseStatus(status);
       supportedVisitors += version.visitors * supportWeight(base);
     }
@@ -190,6 +185,7 @@ export function caniuseBrowsersQueryOptions({
         return await fetchBrowserVersionBreakdown(siteId, tw, filters, {
           browserLimit: 0,
           versionLimit: 0,
+          minorVersions: true,
           signal,
           ...(transport ? { transport } : {}),
         });
@@ -368,8 +364,9 @@ export const CanIUseCompatCard = memo(function CanIUseCompatCard({
     }[] = [];
 
     for (const siteBrowser of browserData.data) {
-      const caniuseBrowser = featureDetail.support.browsers.find(
-        (b) => b.browser === siteBrowser.browser,
+      const caniuseBrowser = findCaniuseBrowser(
+        featureDetail.support.browsers,
+        siteBrowser.browser,
       );
 
       let browserSupportedVisitors = 0;
@@ -382,8 +379,10 @@ export const CanIUseCompatCard = memo(function CanIUseCompatCard({
 
         if (!caniuseBrowser) continue;
 
-        const vk = extractVersionKey(version.label, siteBrowser.browser);
-        const status = caniuseBrowser.stats[vk];
+        const status = caniuseVersionStatus(
+          caniuseBrowser.stats,
+          version.label,
+        );
         const base = parseBaseStatus(status);
         const w = supportWeight(base);
 

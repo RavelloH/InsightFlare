@@ -1,10 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
 
-import type { AiUsageDay } from "@/lib/ai/config";
+import type { AiUsageDay, AiUsagePoint } from "@/lib/ai/config";
 import type { Env } from "@/lib/edge/types";
 
 const DAY_MS = 86_400_000;
-const RETENTION_DAYS = 90;
 /** A request that never reports back is charged its full estimate. */
 export const RESERVATION_TTL_MS = 10 * 60_000;
 
@@ -182,6 +181,43 @@ export class AiUsageLedger extends DurableObject<Env> {
     });
   }
 
+  /** Settled totals of today and the days before it, oldest first. */
+  async history(
+    unit: AiUnit,
+    days: number,
+  ): Promise<{ today: string; points: AiUsagePoint[] }> {
+    const now = Date.now();
+    return this.storage.transactionSync(() => {
+      this.expire(now);
+      const points = this.storage.sql
+        .exec<{ day: string; neurons: number; requests: number }>(
+          "SELECT day, SUM(amount) AS neurons, SUM(requests) AS requests FROM usage WHERE day > ? AND unit = ? GROUP BY day ORDER BY day",
+          utcDay(now - days * DAY_MS),
+          unit,
+        )
+        .toArray();
+      return { today: utcDay(now), points };
+    });
+  }
+
+  /** Deletes days older than the retention and returns how many there were. */
+  async prune(retentionDays: number): Promise<number> {
+    const now = Date.now();
+    const oldest = utcDay(now - retentionDays * DAY_MS);
+    return this.storage.transactionSync(() => {
+      this.expire(now);
+      const [row] = this.storage.sql
+        .exec<{ days: number }>(
+          "SELECT COUNT(DISTINCT day) AS days FROM usage WHERE day <= ?",
+          oldest,
+        )
+        .toArray();
+      this.storage.sql.exec("DELETE FROM usage WHERE day <= ?", oldest);
+      this.storage.sql.exec("DELETE FROM exhausted WHERE day <= ?", oldest);
+      return Number(row?.days ?? 0);
+    });
+  }
+
   private isExhausted(day: string, unit: string): boolean {
     return (
       this.storage.sql
@@ -256,8 +292,5 @@ export class AiUsageLedger extends DurableObject<Env> {
       )
       .toArray();
     for (const row of stale) this.charge(row, row.estimate);
-    const oldest = utcDay(now - RETENTION_DAYS * DAY_MS);
-    this.storage.sql.exec("DELETE FROM usage WHERE day < ?", oldest);
-    this.storage.sql.exec("DELETE FROM exhausted WHERE day < ?", oldest);
   }
 }

@@ -281,6 +281,8 @@ export const ReferrerBreakdownCard = memo(function ReferrerBreakdownCard({
     },
     getSearchText: (row: ReferrerBreakdownRow) => row.label,
     getExportLabel: (row: ReferrerBreakdownRow) => row.label,
+    getDisplayLabel: (row: ReferrerBreakdownRow) =>
+      row.displayLabel ?? row.label,
     getActive: (row: ReferrerBreakdownRow, activeTab: ReferrerTab) =>
       activeFilterValueByTab[activeTab] === row.filterValue,
     getInteractive: () => true,

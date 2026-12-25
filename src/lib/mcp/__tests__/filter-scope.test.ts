@@ -86,7 +86,7 @@ it("requires an explicit relation scope without breaking filter conversion", asy
       }),
     ).rejects.toThrow("denied");
     const query = {
-      type: "overview",
+      type: "traffic",
       mode: "validate",
       subject,
       filter,

@@ -103,6 +103,7 @@ export interface TrackerBuildPlan {
 /** Decide, per request, which fragments ship and with which configuration. */
 export function planTrackerBuild(input: {
   siteId: string;
+  endpoint?: string;
   settings: TrackerSiteSettings;
   features: TrackerFeatureSettings;
   /** tracking strength forbids a client visitor id for this request */
@@ -132,6 +133,7 @@ export function planTrackerBuild(input: {
         ),
       ),
       site: input.siteId,
+      ...(input.endpoint ? { endpoint: input.endpoint } : {}),
       query: settings.trackQueryParams,
       hash: settings.trackHash,
       ...(input.allowPageUrlHook ? { allowPageUrlHook: true } : {}),

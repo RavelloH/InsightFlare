@@ -147,9 +147,9 @@ export type QueryOperation =
   | "performance"
   | "realtime"
   | "event-summary"
-  | "revenue-summary"
   | "revenue-report"
   | "revenue-breakdown"
+  | "revenue-currency-breakdown"
   | "revenue-orders"
   | "attribution-report"
   | "attribution-paths"
@@ -464,6 +464,8 @@ export interface OverviewQuery extends BaseQuery {
   readonly viewsBaselineTailFromMs?: number;
   readonly previousTime?: QueryTime;
   readonly detailInterval?: CalendarGranularity;
+  /** Also counts the custom events, which is another read. */
+  readonly includeEvents?: boolean;
 }
 export interface TrendQuery extends BaseQuery {
   readonly interval: CalendarGranularity;
@@ -510,6 +512,7 @@ export interface OverviewMetrics {
 }
 export interface OverviewResult {
   readonly current: OverviewMetrics;
+  readonly events?: number;
   readonly viewsBaseline?: RealtimeViewsBaseline;
   readonly previous?: OverviewMetrics;
   readonly detail?: TrendResult;

@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from "react";
 import {
   Card,
   CardContent,
@@ -94,30 +93,6 @@ export function goalSummaryQueryKey(
     scope,
   ] as const;
 }
-function useNearViewport() {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [near, setNear] = useState(false);
-  useEffect(() => {
-    if (near || typeof IntersectionObserver === "undefined") {
-      if (typeof IntersectionObserver === "undefined") setNear(true);
-      return;
-    }
-    const element = ref.current;
-    if (!element) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting) {
-          setNear(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "400px 0px" },
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [near]);
-  return { ref, near };
-}
 export function GoalCard({
   goal,
   siteId,
@@ -128,7 +103,7 @@ export function GoalCard({
   filters,
   filterKey,
   comparisonQuery,
-  paused = false,
+  active,
   canManage,
   onOpen,
   onEdit,
@@ -145,14 +120,14 @@ export function GoalCard({
   readonly window: TimeWindow;
   readonly filters: FilterDocument;
   readonly filterKey: string;
-  readonly paused?: boolean;
+  /** Whether it is the turn of this card to read its analysis. */
+  readonly active: boolean;
   readonly comparisonQuery?: DashboardComparisonQuery | null;
   readonly canManage: boolean;
   readonly onOpen: () => void;
   readonly onEdit: () => void;
   readonly onDelete: () => void;
 }) {
-  const { ref, near } = useNearViewport();
   const comparisonFilterKey = comparisonQuery
     ? filterQueryKey(comparisonQuery.filters)
     : "none";
@@ -163,7 +138,7 @@ export function GoalCard({
         signal,
         goalSemanticFingerprint: goal.semanticFingerprint,
       }),
-    enabled: !paused && near,
+    enabled: active,
   });
   const comparisonSummary = useQuery({
     queryKey: comparisonQuery
@@ -190,10 +165,10 @@ export function GoalCard({
         },
       );
     },
-    enabled: !paused && near && Boolean(comparisonQuery),
+    enabled: active && Boolean(comparisonQuery),
   });
   return (
-    <div ref={ref} className="h-full min-w-0">
+    <div className="h-full min-w-0">
       <Card className="relative h-full min-w-0">
         <div
           className="-my-4 flex min-h-0 min-w-0 flex-1 cursor-pointer flex-col space-y-4 py-4 transition-colors hover:bg-accent/30 focus-visible:ring-2 focus-visible:ring-ring"

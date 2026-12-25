@@ -17,6 +17,10 @@ import {
   SiteExploreQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/explore";
 import { createResourceApplicationService } from "@/lib/api-v1/resources/application-service";
+import {
+  projectAttributionPaths,
+  projectAttributionReport,
+} from "@/lib/attribution/results";
 import { principalCanvasExploreExecutor } from "@/lib/custom-dashboards/server/canvas-principal";
 import { createDatabaseRuntime } from "@/lib/db";
 import {
@@ -58,26 +62,36 @@ import { ACTIVE_NOW_WINDOW_MS } from "@/lib/edge/ingest/constants";
 import type { readEventProducerSelection } from "@/lib/edge/sites/event-producer-selection";
 import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
-
 import {
-  attributionQuery,
-  projectAttributionPaths,
-  projectAttributionReport,
-} from "./attribution";
+  projectRevenueBreakdown,
+  projectRevenueSummary,
+  projectRevenueTimeseries,
+  type RevenueResult,
+} from "@/lib/revenue/results";
+import {
+  projectSessionPaths,
+  sessionPathOptions,
+} from "@/lib/session-paths/results";
+
+import { checkedAttributionQuery, goalTarget } from "./attribution";
 import { MCP_BATCH_POLICY, mcpBatchWeight } from "./batch-policy";
 import {
   allowedQueryTypes,
   fields,
   options,
+  parseCompareParams,
   parseQueryParams,
   type Principal,
   query,
+  type QueryType,
+  queryTypeOf,
   readScopedMcpExplore,
   registry,
   schemas,
   type Tool,
   visible,
 } from "./contract";
+import { dashboardQuery } from "./dashboard-query";
 import {
   type DashboardAccess,
   runDashboardResource,
@@ -87,7 +101,11 @@ import {
   staticDiscoveryTypes,
   validateDiscoveryContext,
 } from "./discovery";
-import { describeMcpError, throwMcpAnalyticsError } from "./errors";
+import {
+  describeMcpError,
+  referenceQueryError,
+  throwMcpAnalyticsError,
+} from "./errors";
 import { describeMcpTool, mcpAuthorizationHints } from "./help";
 import {
   discoveryScopes,
@@ -97,12 +115,19 @@ import {
   resourceOperationScope,
   runExtra,
 } from "./operations";
+import { compareSeparateResults } from "./query-comparison";
+import { compareMode, isComparable, readQueryType } from "./query-registry";
 import {
   projectComparisonBreakdown,
   projectComparisonTrendBounds,
   projectQueryResult,
   projectRetentionObservation,
 } from "./query-result";
+import {
+  assertOneRevenueCurrency,
+  type RevenueCurrencies,
+  revenueResult,
+} from "./revenue";
 
 export {
   type Principal,
@@ -199,7 +224,11 @@ export async function executeMcpQueryBatch<T>(
     executeBoundedBatch(
       queries.map((q) => ({
         id: q.id,
-        weight: mcpBatchWeight(q.type),
+        // An unknown view fails before anything is read.
+        weight: mcpBatchWeight(
+          readQueryType(q) ?? "traffic.summary",
+          Boolean(q.compareTo),
+        ),
         run: async (abort: AbortSignal) => {
           try {
             return { ok: true as const, value: await run(q, abort) };
@@ -329,21 +358,102 @@ export function toolsFor(
     return result.value;
   }
   async function run(input: z.infer<typeof query>, abort: AbortSignal) {
-    const exploreDeadline =
-      input.type === "explore"
-        ? Date.now() + EVENT_EXPLORE_DEADLINE_MS
-        : undefined;
-    if (!allowedTypes.includes(input.type)) throw Error("denied");
+    const target = queryTypeOf(input);
+    if ("issue" in target)
+      throw new AgentValidationError([target.issue], {
+        topic: "query",
+        item: input.type,
+      });
+    const { type } = target;
+    const { compareTo } = input;
+    if (compareTo && !isComparable(type))
+      throw new AgentValidationError(
+        [
+          {
+            path: ["compareTo"],
+            reason: "comparison_not_supported",
+            suggestion:
+              type === "explore"
+                ? "Explore compares with params.comparison."
+                : `Only ${allowedTypes.filter(isComparable).join(", ")} support compareTo. Run this query once for each range instead.`,
+          },
+        ],
+        { topic: "query", item: type },
+      );
+    if (!compareTo || compareMode(type) !== "separate")
+      return runOne(type, input, abort);
+    // The same query, once for each range.
+    const { compareTo: _compareTo, resultFields, ...current } = input;
     if (
-      input.type === "realtime" &&
+      (current.timeRange.timeZone ?? "UTC") !==
+      (compareTo.timeRange.timeZone ?? "UTC")
+    )
+      throw Error("invalid_range");
+    const [result, reference] = await Promise.all([
+      runOne(type, current, abort),
+      runOne(
+        type,
+        {
+          ...current,
+          timeRange: compareTo.timeRange,
+          filter:
+            compareTo.filter === undefined
+              ? current.filter
+              : (compareTo.filter ?? undefined),
+        },
+        abort,
+      ).catch((error: unknown) => {
+        throw referenceQueryError(error);
+      }),
+    ]);
+    if (!result.meta || !reference.meta) return { ...result, reference };
+    const { resolvedRange, filterApplied, plannedScope } = reference.meta;
+    const { currencyConversion } = reference.meta as {
+      currencyConversion?: unknown;
+    };
+    return {
+      data: projectQueryResult(
+        compareSeparateResults(result.data, reference.data),
+        resultFields,
+      ),
+      meta: {
+        ...result.meta,
+        ...(resultFields === undefined ? {} : { resultFields }),
+        referenceRange: resolvedRange,
+        reference: {
+          filterApplied,
+          plannedScope,
+          ...(currencyConversion ? { currencyConversion } : {}),
+        },
+      },
+    };
+  }
+  async function runOne(
+    type: QueryType,
+    input: z.infer<typeof query>,
+    abort: AbortSignal,
+  ) {
+    const exploreDeadline =
+      type === "explore" ? Date.now() + EVENT_EXPLORE_DEADLINE_MS : undefined;
+    if (!allowedTypes.includes(type)) throw Error("denied");
+    if (
+      type === "realtime" &&
       (input.filter || (input.scope && input.scope !== "auto"))
     )
       throw Error("invalid_input");
     const siteId = input.subject.id;
     const team = input.subject.type === "team";
-    const entry = registry[input.type];
+    const entry = registry[type];
+    const { compareTo } = input;
+    const op =
+      compareTo && "compare" in entry && entry.compare !== "separate"
+        ? entry.compare
+        : entry.operation;
     if (team && siteId !== teamId) throw Error("denied");
-    if (entry.subject !== "both" && entry.subject !== input.subject.type)
+    if (
+      (entry.subject !== "both" && entry.subject !== input.subject.type) ||
+      (team && op === "comparison-breakdown")
+    )
       throw Error("unsupported_subject");
     const allowedSiteIds =
       team && all
@@ -358,9 +468,9 @@ export function toolsFor(
       team ? "" : siteId,
       input.filter,
       abort,
-      input.type === "explore" ? "explore" : undefined,
+      type === "explore" ? "explore" : undefined,
     );
-    if (input.type === "explore") {
+    if (type === "explore") {
       if (abort.aborted) throwMcpAnalyticsError({ kind: "request-cancelled" });
       if (exploreDeadline !== undefined && Date.now() >= exploreDeadline)
         throwMcpAnalyticsError({ kind: "deadline-exceeded" });
@@ -471,7 +581,7 @@ export function toolsFor(
         data: projectQueryResult(result.data, input.resultFields),
         meta: {
           ...result.meta,
-          queryType: input.type,
+          queryType: type,
           operation: "explore",
           subject: input.subject,
           requestedScope: input.scope ?? "auto",
@@ -489,7 +599,15 @@ export function toolsFor(
         },
       };
     }
-    const validated = parseQueryParams(input.type, input.params ?? {});
+    const comparison =
+      op === "comparison-breakdown"
+        ? parseCompareParams("traffic.breakdown", input.params ?? {})
+        : op === "comparison"
+          ? type === "traffic.timeseries"
+            ? parseCompareParams(type, input.params ?? {})
+            : parseCompareParams("traffic.summary", input.params ?? {})
+          : null;
+    const validated = comparison ?? parseQueryParams(type, input.params ?? {});
     const {
       cursor: suppliedCursor,
       limit: _pageLimit,
@@ -501,7 +619,8 @@ export function toolsFor(
       now,
       typeof suppliedCursor === "string" ? suppliedCursor : undefined,
       [
-        input.type,
+        type,
+        input.compareTo,
         input.subject,
         teamId,
         allowedSiteIds,
@@ -515,7 +634,7 @@ export function toolsFor(
       true,
     );
     const requestedRange =
-      entry.operation === "realtime"
+      op === "realtime"
         ? query.shape.timeRange.parse(undefined)
         : input.timeRange;
     if (!isReportingTimeZone(requestedRange.timeZone ?? "UTC"))
@@ -532,7 +651,6 @@ export function toolsFor(
       range.timeZone,
       snapshot.capturedAtMs,
     );
-    const op = entry.operation;
     const params =
       suppliedCursor === undefined
         ? (input.params ?? {})
@@ -548,45 +666,43 @@ export function toolsFor(
       params.primaryDimension === params.secondaryDimension
     )
       throw Error("invalid_dimensions");
-    const comparison =
-      op === "comparison-breakdown"
-        ? options.comparison_breakdown.parse(params)
-        : op === "comparison"
-          ? options.comparison.parse(params)
-          : null;
     if (
-      comparison &&
-      !isReportingTimeZone(comparison.reference.timeZone ?? "UTC")
+      compareTo &&
+      !isReportingTimeZone(compareTo.timeRange.timeZone ?? "UTC")
     )
       throw Error("invalid_time_zone");
-    const reference = comparison
-      ? resolveApiV1TimeRange(comparison.reference, snapshot.capturedAtMs)
+    const reference = compareTo
+      ? resolveApiV1TimeRange(compareTo.timeRange, snapshot.capturedAtMs)
       : null;
     if (
-      comparison &&
+      compareTo &&
       (!reference ||
         reference.timeZone !== range.timeZone ||
         Date.parse(reference.to) - Date.parse(reference.from) > 366 * 86400000)
     )
       throw Error("invalid_range");
     const referenceDocument =
-      comparison?.referenceFilter === undefined
+      compareTo?.filter === undefined
         ? document
         : await filters(
             team ? "" : siteId,
-            comparison.referenceFilter ?? undefined,
+            compareTo.filter ?? undefined,
             abort,
           );
     // Checked before a validation succeeds, not only before an execution.
     const attribution =
-      op === "attribution-report" || op === "attribution-paths"
-        ? attributionQuery(
-            input.type === "attribution"
-              ? options.attribution.parse(params)
-              : options.attribution_paths.parse(params),
-            principal,
-          )
+      type === "attribution.report" || type === "attribution.paths"
+        ? checkedAttributionQuery(parseQueryParams(type, params), principal)
         : null;
+    const goal =
+      type === "goal.summary" || type === "goal.timeseries"
+        ? goalTarget(parseQueryParams(type, params), principal)
+        : null;
+    if (type.startsWith("revenue."))
+      assertOneRevenueCurrency(validated as RevenueCurrencies, ["params"], {
+        topic: "query",
+        item: type,
+      });
     const base = team
       ? teamQueryContext(teamId, "api-v1", allowedSiteIds)
       : siteQueryContext(siteId, "api-v1");
@@ -596,7 +712,13 @@ export function toolsFor(
         ...base.policy,
         revision: base.policy.revision + ":mcp-read-v2",
         allowedOperations: new Set(
-          allowedTypes.map((type) => registry[type].operation),
+          allowedTypes.flatMap((type) => {
+            const compare = compareMode(type);
+            return [
+              registry[type].operation,
+              ...(compare && compare !== "separate" ? [compare] : []),
+            ];
+          }),
         ),
         allowedDimensions: new Set(fields),
         allowedDetails: new Set<never>(),
@@ -668,7 +790,7 @@ export function toolsFor(
           ? {
               explanation: {
                 subject: input.subject.type,
-                queryType: input.type,
+                queryType: type,
                 effectiveScope: currentPlan?.scope ?? scopePreference,
                 sourceRequirement: requiresRawSource
                   ? "raw_required"
@@ -707,18 +829,16 @@ export function toolsFor(
           if (!comparisonInput || !comparison) throw Error("invalid_range");
           const baseComparison = {
             ...comparisonInput,
-            ...(op === "comparison" &&
-            "interval" in comparison &&
-            comparison.interval
+            ...(type === "traffic.timeseries"
               ? {
-                  interval: comparison.interval,
+                  interval: parseCompareParams(type, params).interval,
                   trendMetrics: comparison.metrics,
                 }
               : {}),
           };
           if (op === "comparison-breakdown") {
             const { dimension, limit, cursor, metrics, sort } =
-              options.comparison_breakdown.parse(params);
+              parseCompareParams("traffic.breakdown", params);
             const result = await runtime.execute(
               op,
               {
@@ -750,7 +870,8 @@ export function toolsFor(
             : result;
         }
         case "team-sites": {
-          const { interval, limit, cursor } = options.team_sites.parse(params);
+          const { interval, limit, cursor } =
+            options["traffic.sites"].parse(params);
           return runtime.execute(
             op,
             {
@@ -764,7 +885,7 @@ export function toolsFor(
           );
         }
         case "pages": {
-          const page = options.pages.parse(params);
+          const page = options["traffic.pages"].parse(params);
           return runtime.execute(
             op,
             {
@@ -778,7 +899,8 @@ export function toolsFor(
           );
         }
         case "referrers": {
-          const { limit, cursor, ...other } = options.referrers.parse(params);
+          const { limit, cursor, ...other } =
+            options["traffic.referrers"].parse(params);
           return runtime.execute(
             op,
             {
@@ -807,7 +929,7 @@ export function toolsFor(
             {
               ...baseQuery,
               siteId,
-              ...options.event_field_values.parse(params),
+              ...options["events.field_values"].parse(params),
             },
             execution,
           );
@@ -817,7 +939,11 @@ export function toolsFor(
         case "event-fields": {
           const result = await runtime.execute(
             op,
-            { ...baseQuery, siteId, ...options.event_fields.parse(params) },
+            {
+              ...baseQuery,
+              siteId,
+              ...options["events.fields"].parse(params),
+            },
             execution,
           );
           if (!result.ok) return result;
@@ -841,7 +967,7 @@ export function toolsFor(
             {
               ...baseQuery,
               siteId,
-              ...options.event_detail.parse(params),
+              ...options["events.detail"].parse(params),
               includeContext: false,
               includeBreakdowns: false,
             },
@@ -854,64 +980,117 @@ export function toolsFor(
         case "event-types":
           return runtime.execute(
             op,
-            { ...baseQuery, siteId, ...options.event_types.parse(params) },
+            { ...baseQuery, siteId, ...options["events.types"].parse(params) },
             execution,
           );
         case "event-trend":
           return runtime.execute(
             op,
-            { ...baseQuery, siteId, ...options.event_trend.parse(params) },
+            {
+              ...baseQuery,
+              siteId,
+              ...options["events.timeseries"].parse(params),
+            },
             execution,
           );
         case "goal-summary":
-          return runtime.execute(
-            op,
-            { ...baseQuery, ...options.goal_summary.parse(params) },
-            execution,
-          );
+          return runtime.execute(op, { ...baseQuery, ...goal }, execution);
         case "goal-timeseries":
           return runtime.execute(
             op,
-            { ...baseQuery, ...options.goal_timeseries.parse(params) },
+            {
+              ...baseQuery,
+              ...goal,
+              interval: options["goal.timeseries"].parse(params).interval,
+            },
             execution,
           );
+        case "session-paths": {
+          const { includeFlows, limit, ...request } =
+            options.session_paths.parse(params);
+          const result = await runtime.execute(
+            op,
+            { ...baseQuery, ...sessionPathOptions(request), limit },
+            execution,
+          );
+          if (!result.ok) return result;
+          const { flows, ...data } = projectSessionPaths(result.data, request);
+          return {
+            ...result,
+            data: includeFlows ? { ...data, flows } : data,
+          };
+        }
         case "funnel-analysis":
           return runtime.execute(
             op,
             { ...baseQuery, ...options.funnel.parse(params) },
             execution,
           );
-        case "attribution-report": {
-          const result = await runtime.execute(
-            op,
-            {
-              ...baseQuery,
-              ...attribution!,
-              match: options.attribution.parse(params).creditedTo,
-              // Visitors are only read together with a trend.
-              interval: "month",
-            },
-            execution,
+        case "revenue-report": {
+          const { currency, convertTo, interval } =
+            type === "revenue.timeseries"
+              ? parseQueryParams(type, params)
+              : {
+                  ...parseQueryParams("revenue.summary", params),
+                  interval: undefined,
+                };
+          return revenueResult(
+            await runtime.execute(
+              op,
+              { ...baseQuery, interval, currency, convert: convertTo ?? null },
+              execution,
+            ),
+            convertTo,
+            (report): RevenueResult<unknown> =>
+              interval
+                ? projectRevenueTimeseries(report, interval)
+                : projectRevenueSummary(report),
           );
-          return result.ok
-            ? {
-                ...result,
-                data: projectAttributionReport(
-                  result.data,
-                  options.attribution.parse(params).models,
-                ),
-              }
-            : result;
+        }
+        case "revenue-currency-breakdown": {
+          const { convertTo, ...breakdown } = parseQueryParams(
+            "revenue.breakdown",
+            params,
+          );
+          return revenueResult(
+            await runtime.execute(
+              op,
+              { ...baseQuery, ...breakdown, convert: convertTo },
+              execution,
+            ),
+            convertTo,
+            (result) =>
+              projectRevenueBreakdown(result, breakdown.dimension, convertTo),
+          );
+        }
+        case "attribution-report": {
+          const { convertTo, creditedTo, models } =
+            options["attribution.report"].parse(params);
+          return revenueResult(
+            await runtime.execute(
+              op,
+              {
+                ...baseQuery,
+                ...attribution!,
+                match: creditedTo,
+                visitors: true,
+              },
+              execution,
+            ),
+            convertTo,
+            (report) => projectAttributionReport(report, models),
+          );
         }
         case "attribution-paths": {
-          const result = await runtime.execute(
-            op,
-            { ...baseQuery, ...attribution! },
-            execution,
+          return revenueResult(
+            await runtime.execute(
+              op,
+              { ...baseQuery, ...attribution! },
+              execution,
+            ),
+            options["attribution.paths"].parse(params).convertTo,
+            projectAttributionPaths,
           );
-          return result.ok
-            ? { ...result, data: projectAttributionPaths(result.data) }
-            : result;
         }
         case "realtime": {
           const live = await runtime.execute(
@@ -931,13 +1110,17 @@ export function toolsFor(
         case "trend":
           return runtime.execute(
             op,
-            { ...baseQuery, ...options.timeseries.parse(params) },
+            { ...baseQuery, ...options["traffic.timeseries"].parse(params) },
             execution,
           );
         case "channels":
           return runtime.execute(
             op,
-            { ...baseQuery, mode: "list", ...options.channels.parse(params) },
+            {
+              ...baseQuery,
+              mode: "list",
+              ...options["traffic.channels"].parse(params),
+            },
             execution,
           );
         case "retention": {
@@ -954,9 +1137,9 @@ export function toolsFor(
             : result;
         }
         case "performance":
-          if (input.type === "performance_breakdown") {
+          if (type === "performance.breakdown") {
             const { limit, cursor, ...other } =
-              options.performance_breakdown.parse(params);
+              options["performance.breakdown"].parse(params);
             return runtime.execute(
               op,
               {
@@ -971,13 +1154,18 @@ export function toolsFor(
           }
           return runtime.execute(
             op,
-            params.mode === "timeseries"
-              ? { ...baseQuery, mode: "timeseries", interval: "day" }
+            type === "performance.timeseries"
+              ? {
+                  ...baseQuery,
+                  mode: "timeseries",
+                  ...options["performance.timeseries"].parse(params),
+                }
               : { ...baseQuery, mode: "summary" },
             execution,
           );
         case "dimension": {
-          const { limit, cursor, ...other } = options.breakdown.parse(params);
+          const { limit, cursor, ...other } =
+            options["traffic.breakdown"].parse(params);
           return runtime.execute(
             op,
             {
@@ -993,7 +1181,10 @@ export function toolsFor(
         case "cross-dimension":
           return runtime.execute(
             op,
-            { ...baseQuery, ...options.cross_breakdown.parse(params) },
+            {
+              ...baseQuery,
+              ...options["traffic.cross_breakdown"].parse(params),
+            },
             execution,
           );
         case "event-summary": {
@@ -1037,7 +1228,7 @@ export function toolsFor(
       data: projectQueryResult(data, input.resultFields),
       meta: {
         ...meta,
-        queryType: input.type,
+        queryType: type,
         operation: op,
         subject: input.subject,
         requestedScope: input.scope ?? "auto",
@@ -1063,7 +1254,7 @@ export function toolsFor(
     scopes: principal.scopes,
     allowWholeTeam: all,
     capturedAtMs: now,
-    executeQuery: (input) => run(query.parse(input), signal),
+    executeQuery: (input) => run(query.parse(dashboardQuery(input)), signal),
     executeCanvasExplore: principalCanvasExploreExecutor(
       env,
       async () => canvasAnalyticsActor(principal),
@@ -1163,12 +1354,12 @@ export function toolsFor(
             subject,
             timeRange,
             ...(type === "site"
-              ? { type: "overview" }
+              ? { type: "traffic" }
               : type === "goal"
-                ? { type: "goal_summary", params: { goalId: id } }
+                ? { type: "goal", params: { goalId: id } }
                 : type === "funnel"
                   ? { type: "funnel", params: { funnelId: id } }
-                  : { type: "overview", filter: { type: "saved", id } }),
+                  : { type: "traffic", filter: { type: "saved", id } }),
           }),
           signal,
         );
@@ -1423,7 +1614,8 @@ export function toolsFor(
             ...(input.action === "validate"
               ? {
                   valid: true,
-                  validated: "syntax, permitted fields and overview scope plan",
+                  validated:
+                    "syntax, permitted fields and scope plan of traffic queries",
                 }
               : {
                   expansion: plan?.expansion,

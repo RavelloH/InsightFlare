@@ -96,8 +96,10 @@ describe("chart facts", () => {
       {
         metric: "Views",
         highest: { name: "Google", value: 1834 },
-        lowest: { name: "Hacker News", value: 96 },
-        highestComparedWithSecond: { second: "Hacker News", multiple: 19.1 },
+        highestComparedWithSecond: {
+          second: { name: "Hacker News", value: 96 },
+          timesAsMany: 19.1,
+        },
         allRowsTogether: expect.objectContaining({
           value: 1930,
           previous: 3246,
@@ -122,11 +124,111 @@ describe("chart facts", () => {
       ],
     });
     expect(partial).toEqual([
-      { metric: "Views", highest: { name: "A", value: "5 s" } },
+      {
+        metric: "Views",
+        highest: { name: "A", value: "5 s" },
+        highestComparedWithSecond: {
+          second: { name: "B", value: "5 s" },
+          gap: "nearly equal",
+        },
+      },
+    ]);
+    const plain = highlights({
+      rows: [40, 39, 11, 6, 4].map((value, index) => ({
+        label: `Row ${index + 1}`,
+        values: [{ value }],
+      })),
+    });
+    // The total is on the card already, so only the share is a highlight.
+    expect(plain).toEqual([
+      {
+        metric: "Views",
+        highest: { name: "Row 1", value: 40 },
+        highestComparedWithSecond: {
+          second: { name: "Row 2", value: 39 },
+          gap: "nearly equal",
+        },
+        topRowsTogether: { names: ["Row 1", "Row 2", "Row 3"], share: "90%" },
+      },
     ]);
     expect(
       highlights({ rows: [{ label: "A", values: [{ value: 5 }] }] }),
     ).toEqual([]);
+  });
+
+  it("never ranks a row without a real name", () => {
+    const facts = JSON.parse(
+      buildChartFacts(
+        table({
+          rows: [
+            { label: "No referrer", kind: "direct", values: [{ value: 50 }] },
+            { label: "Bing", values: [{ value: 26 }] },
+            { label: "Google", values: [{ value: 20 }] },
+            { label: "Other", kind: "other", values: [{ value: 4 }] },
+          ],
+        }),
+      ),
+    );
+    expect(facts.highlights).toEqual([
+      {
+        metric: "Views",
+        highest: { name: "Bing", value: 26 },
+        highestComparedWithSecond: {
+          second: { name: "Google", value: 20 },
+          higherBy: "30%",
+        },
+        withoutRealName: [
+          expect.objectContaining({
+            name: "No referrer",
+            meaning: expect.stringContaining("without a recorded source"),
+            share: "50%",
+          }),
+          expect.objectContaining({ name: "Other", share: "4%" }),
+        ],
+      },
+    ]);
+    expect(
+      facts.rows.map((row: { position?: number }) => row.position),
+    ).toEqual([undefined, 1, 2, undefined]);
+    // Shares still count every visit.
+    expect(facts.rows[1].Views.share).toBe("26%");
+  });
+
+  it("reports movements of real names only, but totals of everything", () => {
+    const [highlight] = JSON.parse(
+      buildChartFacts(
+        table({
+          rows: [
+            {
+              label: "No referrer",
+              kind: "direct",
+              values: [{ value: 900, previous: 100 }],
+            },
+            { label: "Bing", values: [{ value: 30, previous: 20 }] },
+          ],
+        }),
+      ),
+    ).highlights;
+    expect(highlight.largestIncrease).toMatchObject({ name: "Bing" });
+    expect(highlight.allRowsTogether).toMatchObject({
+      value: 930,
+      previous: 120,
+    });
+  });
+
+  it("names no best row when no row has a real name", () => {
+    const [highlight] = JSON.parse(
+      buildChartFacts(
+        table({
+          rows: [
+            { label: "Unknown", kind: "unknown", values: [{ value: 5 }] },
+            { label: "Other", kind: "other", values: [{ value: 4 }] },
+          ],
+        }),
+      ),
+    ).highlights;
+    expect(highlight).not.toHaveProperty("highest");
+    expect(highlight.withoutRealName).toHaveLength(2);
   });
 
   it("compares money without quoting its raw unit", () => {
@@ -159,6 +261,28 @@ describe("chart facts", () => {
     expect(JSON.parse(facts).highlights).toEqual([]);
   });
 
+  it("sees a small change of a share", () => {
+    const cell = (value: number, previous: number) =>
+      JSON.parse(
+        buildChartFacts(
+          table({
+            metrics: [{ label: "Rate", additive: false }],
+            rows: [
+              {
+                label: "A",
+                values: [{ value, text: "new", previous, previousText: "old" }],
+              },
+            ],
+          }),
+        ),
+      ).rows[0].Rate;
+    expect(cell(0.104, 0.1)).toMatchObject({
+      direction: "up",
+      changePercent: "4%",
+    });
+    expect(cell(0.1 + 0.2, 0.3)).toMatchObject({ direction: "unchanged" });
+  });
+
   it("gives no share when rows are missing or cannot be added up", () => {
     expect(buildChartFacts(table({ truncated: true }))).not.toContain("share");
     expect(
@@ -174,16 +298,38 @@ describe("chart facts", () => {
     const facts = JSON.parse(buildChartFacts(input));
     expect(facts.trend.unfinishedInterval).toContain("2026-12-21");
     expect(facts.trend.series[0]).toMatchObject({
-      highest: { time: "2026-12-20", value: 40 },
-      lowest: { time: "2026-12-17", value: 10 },
+      highest: { time: "2026-12-20", value: 40, higherThanAverageBy: "60%" },
       averagePerInterval: 25,
-      total: 102,
       secondHalfComparedWithFirstHalf: {
         changeAmount: 20,
         changePercent: "50%",
       },
     });
     expect(facts.trend.points[0]).toBe("2026-12-17 | 10");
+  });
+
+  it("does not call a small difference between the halves a change", () => {
+    const halves = (values: number[]) =>
+      JSON.parse(buildChartFacts(trend(values))).trend.series[0]
+        .secondHalfComparedWithFirstHalf;
+    expect(halves([50, 50, 51, 52])).toEqual({ direction: "about the same" });
+    expect(halves([50, 50, 60, 60])).toMatchObject({ direction: "up" });
+    expect(halves([0, 0, 1, 0])).toMatchObject({ direction: "up" });
+  });
+
+  it("leaves today and later days out when the period ends in the future", () => {
+    const input = trend([10, 30, 20, 40, 2, 0]);
+    input.period.to = FROM + 6 * DAY - 1;
+    const facts = JSON.parse(
+      buildChartFacts(input, FROM + 4 * DAY + 3_600_000),
+    );
+    expect(facts.period).toEqual({ from: "2026-12-17", to: "2026-12-21" });
+    expect(facts.trend.unfinishedInterval).toContain("2026-12-21");
+    expect(facts.trend.points).toHaveLength(5);
+    expect(facts.trend.series[0]).toMatchObject({
+      averagePerInterval: 25,
+      secondHalfComparedWithFirstHalf: { changeAmount: 20 },
+    });
   });
 
   it("compares trend totals and leaves unique counts unsummed", () => {
@@ -203,11 +349,12 @@ describe("chart facts", () => {
       ),
     );
     expect(facts.trend.series[0].comparedWithPreviousPeriod).toMatchObject({
+      value: 40,
       previous: 50,
       direction: "down",
       changePercent: "20%",
     });
-    expect(facts.trend.series[1].total).toBeUndefined();
+    expect(facts.trend.series[1].comparedWithPreviousPeriod).toBeUndefined();
     expect(facts.trend.series[1].note).toContain("cannot be added");
   });
 
@@ -221,11 +368,11 @@ describe("chart facts", () => {
   });
 
   it("lists only a summary for a long trend", () => {
-    const facts = JSON.parse(
-      buildChartFacts(trend(Array.from({ length: 200 }, (_, i) => i))),
-    );
+    const input = trend(Array.from({ length: 200 }, (_, i) => i));
+    input.period.to = FROM + 200 * DAY - 1;
+    const facts = JSON.parse(buildChartFacts(input, input.period.to));
     expect(facts.trend.points).toBeUndefined();
-    expect(facts.trend.series[0].total).toBe(19_900);
+    expect(facts.trend.series[0].averagePerInterval).toBe(99.5);
   });
 });
 
@@ -262,6 +409,11 @@ describe("answer checks", () => {
     "2026-12-17 至 2026-12-23 期间，前 2 个来源占全部。",
     "12 月 17 日至 23 日，Google 排在第 1。",
     "From December 17 to Dec 23, 2026, Google led with 1834 views.",
+    "On December 17, 1834 views came from Google.",
+    "Google の閲覧数は１，８３４です。",
+    "2026年12月17日から Google が首位です。",
+    "Hacker News 变化 -93.8%（−1,448）。",
+    "Google 领先——1834 次浏览，区间为 96-1834。",
     `10 December to 16 December: 1${String.fromCharCode(0x202f)}702 views.`,
   ])("accepts %s", (finding) => {
     expect(findUnknownNumbers([finding], facts, 2)).toEqual([]);
@@ -276,8 +428,42 @@ describe("answer checks", () => {
     ["12 月 18 日最高。", "12-18"],
     ["December 18 was the peak.", "12-18"],
     ["最高出现在 14:30。", "14:30"],
+    ["Google has -1834 views.", "-1834"],
+    ["Google 变化 -7.8%。", "-7.8%"],
+    ["2025-12-17 was the peak.", "2025-12-17"],
+    ["2025年12月17日最高。", "2025-12-17"],
+    ["December 17, 2025 was the peak.", "2025-12-17"],
+    ["17 Dec 2025 was the peak.", "2025-12-17"],
+    ["Views reached 0.", "0"],
   ])("rejects %s", (finding, unknown) => {
     expect(findUnknownNumbers([finding], facts, 2)).toEqual([unknown]);
+  });
+
+  it("tells a count of about 2,000 from a year", () => {
+    const busy = '{"time":"2026-12-17","value":2000}';
+    for (const finding of [
+      "On December 17, 2,000 views came from Google.",
+      "On December 17, 2000 views came from Google.",
+      "On 17 December 2,000 views came from Google.",
+      "December 17,2026 had 2,000 views.",
+      `On 17 December, 2${String.fromCharCode(0x202f)}000 views came in.`,
+      "12月17日，2,000 次浏览。",
+    ])
+      expect(findUnknownNumbers([finding], busy)).toEqual([]);
+    // Other ways to write a date leave no doubt about the year.
+    for (const finding of ["2000-12-17 was the peak.", "2000年12月17日最高。"])
+      expect(findUnknownNumbers([finding], busy)).toEqual(["2000-12-17"]);
+    expect(findUnknownNumbers(["On December 17, 2025."], busy)).toEqual([
+      "2025-12-17",
+    ]);
+  });
+
+  it("keeps the sign of an amount", () => {
+    const refunds = '{"value":"-$12.50"}';
+    expect(findUnknownNumbers(["Revenue was -$12.50."], refunds)).toEqual([]);
+    expect(findUnknownNumbers(["Revenue was $12.50."], refunds)).toEqual([
+      "12.5",
+    ]);
   });
 });
 
@@ -448,6 +634,26 @@ describe("Workers AI requests", () => {
       reason: "unreliable",
     });
     expect(run).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not ask again after AI was turned off", async () => {
+    vi.mocked(readConfig)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({ enabled: false });
+    run.mockResolvedValue(answer("- Google 有 9,999 次浏览。"));
+    expect(await explainChart(env, "alice", table())).toEqual({
+      status: "error",
+      reason: "disabled",
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("estimates digits and punctuation as full tokens", () => {
+    const tokens = (content: string) =>
+      estimateInputTokens([{ role: "user", content }]) - 16;
+    expect(tokens("abc def")).toBe(3);
+    expect(tokens('"1834",')).toBe(7);
+    expect(tokens("你好")).toBe(2);
   });
 
   it("passes on why a request was refused", async () => {

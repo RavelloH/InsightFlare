@@ -1571,6 +1571,8 @@ funnels:
   visitors: 访客
   conversion: 转化率
   pathsAfterStep: "后续路径"
+  pathsOfDropOff: "流失去向"
+  pathsOfDropOffHint: "查看同一次会话中经过这一步、但之后没有到达下一步的会话。不检查更早的步骤，所以数量可能与漏斗的流失不同。"
   stepConversion: 步骤转化率
   dropOff: 流失
   updated: 更新于
@@ -1704,7 +1706,11 @@ sessionPaths:
   stepCount: "{count} 步"
   ids: "网址中的编号"
   mergeIds: "合并网址编号"
-  keepIds: "保留原始网址"
+  keepIds: "不合并网址编号"
+  directories: "目录"
+  keepDirectories: "不合并目录"
+  mergeDirectories: "合并到 {count} 级目录"
+  directoriesNotice: "带 * 的步骤包含该目录下的全部页面，连续浏览其中多个页面只计一次。"
   searchAnchor: "搜索页面和事件"
   sessionShare: "占全部会话"
   sessionShareDetail: "共 {total} 次会话"
@@ -1727,8 +1733,13 @@ sessionPaths:
   sessionsStart: "经过起点的会话"
   sessionsEnd: "到达终点的会话"
   sessionsBoth: "经过起点后到达终点的会话"
+  sessionsStartMissed: "经过起点但未到达终点的会话"
   reached: "到达率"
   reachedDetail: "共 {total} 次会话经过起点"
+  outcome: "是否到达终点"
+  missedEnd: "未到达终点的会话"
+  missedRate: "未到达率"
+  missedNotice: "只含未到达终点的会话，显示到会话的最后一步。"
   direct: "直接到达"
   directDetail: "{count} 次会话中间没有其他步骤"
   singleDetail: "{count} 次会话没有其他步骤"
@@ -3806,6 +3817,23 @@ managementPages:
     defaultExecutionTime: 默认
     taskStateSaved: 任务状态已更新。
     taskStateSaveFailed: 更新任务状态失败。
+    actions: "操作"
+    runNow: "立即运行"
+    stopRun: "停止本次运行"
+    runStarted: "任务已开始运行。"
+    stopRequested: "任务会在处理完当前批次后停止。"
+    actionFailed: "操作失败。"
+    disable: "停用"
+    disableTitle: "停用此任务？"
+    disableWarnings:
+      visit_hourly_rollup: "新的小时数据将不再汇总，仪表盘需要读取更多原始数据，访问量增长后会变慢。"
+      event_hourly_rollup: "新的小时数据将不再汇总，事件报告需要读取更多原始数据，新的事件字段也不会收录。"
+      database_maintenance: "过期的日志、通知和 AI 用量将不再删除，数据库会持续增大。"
+      notification_tick: "通知规则将不再检查，也不会发送报告或提醒。"
+    triggers:
+      cron: "定时"
+      manual: "手动"
+      retry: "重试"
     lastStatus: 最近状态
     runs30d: 30 天运行
     successRate30d: 30 天成功率
@@ -4103,12 +4131,12 @@ aiCharts:
   time: "时间"
   previousPeriod: "对比时段"
   unnamed: "（无名称）"
-  notice: "由 AI 根据图表中的数据生成，可能有遗漏。"
+  notice: "由 AI 根据图表中的数据生成，可能有错误，请对照依据的数据核实。"
   demoNotice: "这是演示用的预设回答，没有调用 AI 模型。"
   errors:
     disabled: "AI 功能已关闭。"
-    daily_limit: "今天的 AI 用量已达上限，UTC 0 点重置。"
-    user_limit: "你今天的 AI 用量已达上限，UTC 0 点重置。"
+    daily_limit: "今天剩余的 AI 用量不足以解读这张图表，UTC 0 点重置。如果经常出现，可由管理员调高上限。"
+    user_limit: "你今天剩余的 AI 用量不足以解读这张图表，UTC 0 点重置。如果经常出现，请联系管理员调高上限。"
     provider_exhausted: "Cloudflare 账户今天的免费 AI 额度已用完，UTC 0 点重置。"
     timeout: "AI 模型响应超时。"
     failed: "未能解读这张图表。"
@@ -4123,7 +4151,7 @@ systemSettings:
     description: "使用 Cloudflare Workers AI 解读图表。"
     enabled: "启用 AI 功能"
     enabledHint: "只会把图表中显示的数据发送给你自己的 Cloudflare 账户中的 Workers AI。"
-    bindingMissing: "当前部署没有 Workers AI 绑定，无法使用 AI 功能。请用部署工具升级 InsightFlare 以添加绑定。"
+    bindingMissing: "当前部署缺少 AI 功能所需的绑定（AI 或 AI_LEDGER_DO）。请用部署工具升级 InsightFlare 以添加绑定。"
     dailyLimit: "每日上限（神经元）"
     userDailyLimit: "每人每日上限（神经元）"
     model: "模型"
@@ -4134,6 +4162,8 @@ systemSettings:
     saved: "AI 设置已保存。"
     saveFailed: "保存 AI 设置失败。"
     loadFailed: "读取 AI 设置失败。"
+    trendTitle: "用量趋势"
+    trendTotal: "最近 {days} 天共 {used} 神经元"
     usageTitle: "今日用量"
     usageTotal: "{used} / {limit} 神经元"
     usageEmpty: "今天还没有使用 AI。"
@@ -4200,11 +4230,12 @@ systemSettings:
     - 回到这里填写发件人名称、发件邮箱、Reply-To 和 Resend API Key。
     - 保存后使用测试收件人发送一封测试邮件，确认投递链路正常。
   retentionTitle: 运行数据保留期
-  retentionDescription: 配置任务运行记录、任务日志和通知消息的保留时间。修改只影响新建记录。
+  retentionDescription: "配置任务运行记录、任务日志、通知消息和 AI 用量的保留时间。修改只影响新建记录，但 AI 用量除外：超出天数的用量会在下一次每日维护时删除。"
   scheduledTaskLogsDaysLabel: 计划任务运行记录和日志（天）
   notificationTestDaysLabel: 测试通知（天）
   notificationAttentionDaysLabel: 警告和严重通知（天）
   notificationDefaultDaysLabel: 其他通知（天）
+  aiUsageDaysLabel: "AI 用量（天）"
   retentionRangeHint: 请输入 1 到 3650 之间的整数天数。
   retentionSave: "保存配置"
   retentionSaving: 保存中...

@@ -12,6 +12,7 @@ import {
   isApiV1RouteVariantId,
 } from "@/lib/api-v1/application/route-lookups";
 import {
+  apiV1AnalyticsAttributionRouteRegistry,
   apiV1AnalyticsBreakdownRouteRegistry,
   apiV1AnalyticsComparisonRouteRegistry,
   apiV1AnalyticsCrossBreakdownRouteRegistry,
@@ -31,6 +32,7 @@ import {
   apiV1AnalyticsRevenueRouteRegistry,
   apiV1AnalyticsRouteRegistry,
   apiV1AnalyticsSchemaRouteRegistry,
+  apiV1AnalyticsSessionPathsRouteRegistry,
   apiV1AnalyticsTeamBreakdownRouteRegistry,
   apiV1AnalyticsTeamSitesRouteRegistry,
   apiV1AnalyticsTimeseriesRouteRegistry,
@@ -54,10 +56,8 @@ describe("target API v1 route registry", () => {
     expect(apiV1BatchEligibleRouteIds).toContain("site.saved-filters.list");
     expect(apiV1BatchEligibleRouteIds).not.toContain("batch");
     expect(apiV1BatchEligibleRouteIds).not.toContain("sites.create");
-    expect(apiV1BatchEligibleRouteIds).not.toContain(
-      "site.analytics.goalSummary",
-    );
-    expect(apiV1BatchEligibleRouteIds).not.toContain(
+    expect(apiV1BatchEligibleRouteIds).toContain("site.analytics.goalSummary");
+    expect(apiV1BatchEligibleRouteIds).toContain(
       "site.analytics.goalTimeseries",
     );
     for (const routeId of apiV1BatchEligibleRouteIds) {
@@ -453,6 +453,8 @@ describe("target API v1 route registry", () => {
         ...apiV1AnalyticsPerformanceRouteRegistry,
         ...apiV1AnalyticsEventsRouteRegistry,
         ...apiV1AnalyticsRevenueRouteRegistry,
+        ...apiV1AnalyticsAttributionRouteRegistry,
+        ...apiV1AnalyticsSessionPathsRouteRegistry,
         ...apiV1AnalyticsEventRecordsRouteRegistry,
         ...apiV1AnalyticsEventTypesRouteRegistry,
         ...apiV1AnalyticsJourneyDetailsRouteRegistry,
@@ -483,7 +485,7 @@ describe("target API v1 route registry", () => {
 
   it("includes planned saved-filter collection and item contracts", () => {
     expect(apiV1ApplicationRouteRegistry).toHaveLength(34);
-    expect(apiV1RouteRegistry).toHaveLength(92);
+    expect(apiV1RouteRegistry).toHaveLength(98);
     expect(apiV1AnalyticsRouteById("team.analytics.explore")).toMatchObject({
       path: "/api/v1/team/analytics/explore",
       method: "POST",
