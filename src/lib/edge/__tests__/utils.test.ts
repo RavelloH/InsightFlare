@@ -12,6 +12,7 @@ import {
   isSameHostname,
   jsonCloneRecord,
   MAX_SESSION_WINDOW_MINUTES,
+  normalizeHostnameForComparison,
   nowEpochSeconds,
   ONE_DAY_MS,
   ONE_HOUR_MS,
@@ -54,6 +55,15 @@ describe("edge utility helpers", () => {
   it("normalizes hostnames for safe comparison", () => {
     expect(safeHostname("https://Example.com/path")).toBe("example.com");
     expect(safeHostname("not a url")).toBe("");
+
+    expect(normalizeHostnameForComparison(" Example.COM. ")).toBe(
+      "example.com",
+    );
+    expect(normalizeHostnameForComparison("SUB.Example.COM...")).toBe(
+      "sub.example.com",
+    );
+    expect(normalizeHostnameForComparison("   ")).toBe("");
+    expect(normalizeHostnameForComparison("...")).toBe("");
 
     expect(isSameHostname(" Example.COM. ", "example.com")).toBe(true);
     expect(isSameHostname("", "example.com")).toBe(false);

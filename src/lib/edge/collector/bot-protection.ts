@@ -6,6 +6,7 @@ import {
   clampString,
   coerceNumber,
   coerceString,
+  normalizeHostnameForComparison,
   safeHostname,
 } from "@/lib/edge/utils";
 export type BotClassificationCategory = "normal" | "suspected_bot" | "bot";
@@ -42,7 +43,9 @@ function requestHeader(
   return clampString(request.headers.get(name)?.trim() ?? "", maxLength);
 }
 function payloadHostname(payload: TrackerClientPayload): string {
-  return clampString(coerceString(payload.hostname || "").toLowerCase(), 255);
+  return normalizeHostnameForComparison(
+    clampString(coerceString(payload.hostname || ""), 255),
+  );
 }
 function hasBrowserProvenance(request: Request): boolean {
   return Boolean(
@@ -53,14 +56,15 @@ function hasBrowserProvenance(request: Request): boolean {
 }
 function originHostname(origin: string | null): string {
   if (!origin) return "";
-  return safeHostname(origin).toLowerCase();
+  return normalizeHostnameForComparison(safeHostname(origin));
 }
 function cfBotScore(cf: Record<string, unknown>): number | null {
   const botManagement =
     cf.botManagement && typeof cf.botManagement === "object"
       ? (cf.botManagement as Record<string, unknown>)
       : null;
-  return coerceNumber(botManagement?.score, null);
+  const score = coerceNumber(botManagement?.score, null);
+  return score !== null && score > 0 ? score : null;
 }
 function cfVerifiedBotCategory(cf: Record<string, unknown>): string {
   return clampString(coerceString(cf.verifiedBotCategory || ""), 80);
@@ -87,7 +91,9 @@ export function classifyCollectBotTraffic(input: {
   }
 
   const score = cfBotScore(cf);
-  if (score !== null && score <= 29) reasons.push("cf_bot_score_low");
+  if (score !== null && score >= 1 && score <= 29) {
+    reasons.push("cf_bot_score_low");
+  }
   if (cfVerifiedBotCategory(cf)) reasons.push("cf_verified_bot_category");
 
   const asnClass = typeof asn === "number" ? classifyASN(asn) : "unknown";

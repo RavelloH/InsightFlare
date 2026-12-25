@@ -51,7 +51,7 @@ export function safeHostname(urlLike: string): string {
   }
 }
 
-function normalizeHostnameForComparison(value: string): string {
+export function normalizeHostnameForComparison(value: string): string {
   return value.trim().toLowerCase().replace(/\.+$/, "");
 }
 

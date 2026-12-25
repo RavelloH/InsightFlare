@@ -36,7 +36,13 @@ import type {
   TrackerPayloadKind,
   TrackerPerformancePayload,
 } from "@/lib/edge/types";
-import { clampString, coerceString, deriveEuVisitorId } from "@/lib/edge/utils";
+import {
+  clampString,
+  coerceString,
+  deriveEuVisitorId,
+  normalizeHostnameForComparison,
+  safeHostname,
+} from "@/lib/edge/utils";
 import { jsonResponse } from "@/lib/response";
 import { visitorDailySaltSecret } from "@/lib/secrets";
 
@@ -104,11 +110,7 @@ function originOf(request: Request): string | null {
 
 function hostnameOf(origin: string | null): string {
   if (!origin) return "";
-  try {
-    return new URL(origin).hostname.trim().toLowerCase().replace(/\.+$/, "");
-  } catch {
-    return "";
-  }
+  return normalizeHostnameForComparison(safeHostname(origin));
 }
 
 export async function handleSubmitOptionsRequest(
@@ -425,7 +427,8 @@ async function processBatch(
     !isReservedEventName(record.name) &&
     !record.bridge;
   const matchesOrigin = (record: CollectRecordV1) =>
-    !originHostname || originHostname === record.context.hostname;
+    !originHostname ||
+    originHostname === normalizeHostnameForComparison(record.context.hostname);
   const role = ordered.some(
     ({ record }) => eligible(record) && matchesOrigin(record),
   )

@@ -833,6 +833,236 @@ describe("collect route", () => {
     expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
   });
 
+  it("preserves header-first and payload referrer blocking for old scripts across same-site, external, raw, and normalized values", async () => {
+    readSiteTrackingConfigMock.mockResolvedValue({
+      ...baseSettings,
+      blockingRules: [
+        {
+          version: 2,
+          data: {
+            referrers: ["ads.example", "example.com"],
+          },
+        },
+      ],
+    });
+
+    const blockedCases: Array<{
+      readonly label: string;
+      readonly headers?: Record<string, string>;
+      readonly payload?: Record<string, unknown>;
+    }> = [
+      {
+        label: "old-script transport Referer external raw (no referrerUrl)",
+        headers: { referer: "https://ads.example/landing" },
+      },
+      {
+        label: "old-script transport Referer external normalized",
+        headers: { referer: "https://ADS.EXAMPLE./landing" },
+      },
+      {
+        label: "old-script transport Referer external raw hostname",
+        headers: { referer: "ADS.EXAMPLE." },
+      },
+      {
+        label: "old-script transport Referer same-site raw",
+        headers: { referer: "https://example.com/pricing" },
+      },
+      {
+        label: "old-script transport Referer same-site normalized",
+        headers: { referer: "https://EXAMPLE.COM./pricing" },
+      },
+      {
+        label: "header-first precedence over non-blocked payload referrerUrl",
+        headers: { referer: "https://ads.example/transport" },
+        payload: { referrerUrl: "https://partner.example/ok" },
+      },
+      {
+        label: "payload referrerUrl external raw when transport header absent",
+        payload: { referrerUrl: "https://ads.example/landing" },
+      },
+      {
+        label:
+          "payload referrerUrl external normalized when transport header absent",
+        payload: { referrerUrl: "https://ADS.EXAMPLE./landing" },
+      },
+      {
+        label:
+          "payload referrerUrl external raw hostname when transport header absent",
+        payload: { referrerUrl: "ADS.EXAMPLE." },
+      },
+      {
+        label: "payload referrerUrl same-site raw when transport header absent",
+        payload: { referrerUrl: "https://example.com/previous" },
+      },
+      {
+        label:
+          "payload referrerUrl same-site normalized when transport header absent",
+        payload: { referrerUrl: "https://EXAMPLE.COM./previous" },
+      },
+    ];
+
+    for (const testCase of blockedCases) {
+      env.INGEST_DO.idFromName.mockClear();
+      ctx.waitUntil.mockClear();
+      env.REQUEST_ANALYTICS.writeDataPoint.mockClear();
+
+      const request = makeRuntimeRequest({
+        origin: "https://example.com",
+        headers: {
+          "user-agent": CHROME_UA,
+          ...testCase.headers,
+        },
+        body: await makePayload({
+          hostname: "example.com",
+          ...testCase.payload,
+        }),
+      });
+      const response = await handleCollectRequest(
+        request,
+        env as never,
+        ctx as never,
+        new URL(request.url),
+      );
+
+      expect(response.status, testCase.label).toBe(204);
+      expect(env.INGEST_DO.idFromName, testCase.label).not.toHaveBeenCalled();
+      expect(ctx.waitUntil, testCase.label).not.toHaveBeenCalled();
+      expect(
+        env.REQUEST_ANALYTICS.writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2],
+        testCase.label,
+      ).toBe("custom_block,blocked_referrers");
+    }
+
+    // Non-matching external referrer continues to forward normally.
+    env.INGEST_DO.idFromName.mockClear();
+    ctx.waitUntil.mockClear();
+    const allowedRequest = makeRuntimeRequest({
+      origin: "https://example.com",
+      headers: {
+        "user-agent": CHROME_UA,
+        referer: "https://partner.example/ok",
+      },
+      body: await makePayload({
+        hostname: "example.com",
+        referrerUrl: "https://partner.example/ok",
+      }),
+    });
+    const allowedResponse = await handleCollectRequest(
+      allowedRequest,
+      env as never,
+      ctx as never,
+      new URL(allowedRequest.url),
+    );
+    expect(allowedResponse.status).toBe(204);
+    expect(env.INGEST_DO.idFromName).toHaveBeenCalledWith("site-1");
+    expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards Cloudflare bot score 0, 30, and null while diverting computed low scores 1 and 29", async () => {
+    for (const score of [0, 30, null, undefined]) {
+      const doFetch = vi
+        .fn()
+        .mockResolvedValue(new Response(null, { status: 202 }));
+      env.INGEST_DO.get.mockReturnValue({ fetch: doFetch });
+      env.INGEST_DO.idFromName.mockClear();
+      ctx.waitUntil.mockClear();
+      env.REQUEST_ANALYTICS.writeDataPoint.mockClear();
+
+      const request = makeRuntimeRequest({
+        origin: "https://example.com",
+        headers: { "user-agent": CHROME_UA },
+        cf: score === undefined ? {} : { botManagement: { score } },
+        body: await makePayload(),
+      });
+
+      const response = await handleCollectRequest(
+        request,
+        env as never,
+        ctx as never,
+        new URL(request.url),
+      );
+
+      expect(response.status).toBe(204);
+      expect(doFetch).toHaveBeenCalledTimes(1);
+      expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
+      expect(
+        env.REQUEST_ANALYTICS.writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2],
+      ).not.toContain("cf_bot_score_low");
+    }
+
+    for (const lowScore of [1, 29]) {
+      const doFetch = vi
+        .fn()
+        .mockResolvedValue(new Response(null, { status: 202 }));
+      env.INGEST_DO.get.mockReturnValue({ fetch: doFetch });
+      env.INGEST_DO.idFromName.mockClear();
+      ctx.waitUntil.mockClear();
+      env.REQUEST_ANALYTICS.writeDataPoint.mockClear();
+
+      const request = makeRuntimeRequest({
+        origin: "https://example.com",
+        headers: { "user-agent": CHROME_UA },
+        cf: { botManagement: { score: lowScore } },
+        body: await makePayload(),
+      });
+
+      const response = await handleCollectRequest(
+        request,
+        env as never,
+        ctx as never,
+        new URL(request.url),
+      );
+
+      expect(response.status).toBe(204);
+      expect(doFetch).not.toHaveBeenCalled();
+      expect(ctx.waitUntil).not.toHaveBeenCalled();
+      expect(
+        env.REQUEST_ANALYTICS.writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2],
+      ).toContain("cf_bot_score_low");
+    }
+  });
+
+  it("canonicalizes trailing-dot Origin and payload hostname while enforcing legacy v1 domainWhitelist", async () => {
+    readSiteTrackingConfigMock.mockResolvedValue({
+      ...baseSettings,
+      domainWhitelist: ["example.com"],
+    });
+
+    const allowedRequest = makeRuntimeRequest({
+      origin: "https://Example.COM.",
+      headers: { "user-agent": CHROME_UA },
+      body: await makePayload({ hostname: "Example.COM." }),
+    });
+    const allowedResponse = await handleCollectRequest(
+      allowedRequest,
+      env as never,
+      ctx as never,
+      new URL(allowedRequest.url),
+    );
+    expect(allowedResponse.status).toBe(204);
+    expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
+    expect(
+      env.REQUEST_ANALYTICS.writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2],
+    ).not.toContain("origin_hostname_mismatch");
+
+    ctx.waitUntil.mockClear();
+    env.INGEST_DO.idFromName.mockClear();
+    const spoofedOriginRequest = makeRuntimeRequest({
+      origin: "https://evil.example.",
+      headers: { "user-agent": CHROME_UA },
+      body: await makePayload({ hostname: "example.com" }),
+    });
+    const spoofedOriginResponse = await handleCollectRequest(
+      spoofedOriginRequest,
+      env as never,
+      ctx as never,
+      new URL(spoofedOriginRequest.url),
+    );
+    expect(spoofedOriginResponse.status).toBe(204);
+    expect(ctx.waitUntil).not.toHaveBeenCalled();
+    expect(env.INGEST_DO.idFromName).not.toHaveBeenCalled();
+  });
+
   it("forwards normalized pageview payloads to the ingest Durable Object", async () => {
     const request = makeRuntimeRequest({
       origin: "https://example.com",

@@ -253,6 +253,87 @@ describe("bot protection", () => {
     });
   });
 
+  it("treats Cloudflare bot score 0, non-positive, absent, and >= 30 as normal while flagging scores 1 through 29", () => {
+    for (const unscored of [0, -1, 0.5, 30, null, undefined]) {
+      const result = classifyCollectBotTraffic({
+        request: request(
+          {
+            "user-agent": CHROME_UA,
+            origin: "https://example.com",
+          },
+          unscored === undefined ? {} : { botManagement: { score: unscored } },
+        ),
+        payload,
+        origin: "https://example.com",
+      });
+
+      expect(result).toEqual({
+        category: "normal",
+        reasons: [],
+      });
+    }
+
+    for (const lowScore of [1, 29]) {
+      const result = classifyCollectBotTraffic({
+        request: request(
+          {
+            "user-agent": CHROME_UA,
+            origin: "https://example.com",
+          },
+          { botManagement: { score: lowScore } },
+        ),
+        payload,
+        origin: "https://example.com",
+      });
+
+      expect(result).toEqual({
+        category: "bot",
+        reasons: ["cf_bot_score_low"],
+      });
+    }
+  });
+
+  it("normalizes trailing-dot FQDNs and mixed-case hostnames during origin comparison without weakening mismatch detection", () => {
+    const trailingOrigin = classifyCollectBotTraffic({
+      request: request({
+        "user-agent": CHROME_UA,
+        origin: "https://Example.COM.",
+      }),
+      payload: { ...payload, hostname: "example.com" },
+      origin: "https://Example.COM.",
+    });
+    expect(trailingOrigin).toEqual({
+      category: "normal",
+      reasons: [],
+    });
+
+    const trailingPayload = classifyCollectBotTraffic({
+      request: request({
+        "user-agent": CHROME_UA,
+        origin: "https://example.com",
+      }),
+      payload: { ...payload, hostname: " Example.COM. " },
+      origin: "https://example.com",
+    });
+    expect(trailingPayload).toEqual({
+      category: "normal",
+      reasons: [],
+    });
+
+    const spoofed = classifyCollectBotTraffic({
+      request: request({
+        "user-agent": CHROME_UA,
+        origin: "https://evil.example.",
+      }),
+      payload: { ...payload, hostname: "example.com" },
+      origin: "https://evil.example.",
+    });
+    expect(spoofed).toEqual({
+      category: "normal",
+      reasons: ["origin_hostname_mismatch"],
+    });
+  });
+
   it("writes rich request observation points with site index and metadata", () => {
     const writeDataPoint = vi.fn();
     const env = {
