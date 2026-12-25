@@ -669,6 +669,18 @@ CREATE TABLE site_identities (
   site_id TEXT NOT NULL UNIQUE
 );
 
+CREATE TABLE site_insight_days (
+  site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  -- Days since 1970-01-01 on the calendar of the time zone.
+  day INTEGER NOT NULL CHECK (day >= 0),
+  time_zone TEXT NOT NULL,
+  data_json TEXT NOT NULL CHECK (json_valid(data_json)),
+  -- By goal ID and with the fingerprint of the condition that was counted.
+  goals_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(goals_json)),
+  schema_version INTEGER NOT NULL,
+  PRIMARY KEY (site_id, day)
+);
+
 CREATE TABLE sites (
   id TEXT PRIMARY KEY,
   team_id TEXT NOT NULL,
@@ -949,4 +961,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0063_tracker_observation_events.sql'),
   ('0064_refund_order_index.sql'),
   ('0065_visit_active_partial_indexes.sql'),
-  ('0066_revenue_conflicts.sql');
+  ('0066_revenue_conflicts.sql'),
+  ('0067_site_insight_days.sql');
