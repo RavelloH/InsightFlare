@@ -88,28 +88,129 @@ function attributionChange(
   };
 }
 
+type RevenueAmounts = Record<(typeof AMOUNTS)[number], string> & {
+  readonly orders: number;
+};
+type RevenueCurrency = RevenueAmounts & {
+  readonly currency: string;
+  readonly averageOrderValueMinor?: string | null;
+  readonly buyers?: number;
+  readonly conversionRate?: number | null;
+  readonly items?: readonly (RevenueAmounts & { readonly value: string })[];
+  readonly other?: RevenueAmounts | null;
+  readonly unknown?: RevenueAmounts | null;
+};
+interface RevenueData {
+  readonly visitors?: number | null;
+  readonly currencies: readonly RevenueCurrency[];
+}
+
+const NO_REVENUE: RevenueAmounts = {
+  grossMinor: "0",
+  refundsMinor: "0",
+  netMinor: "0",
+  orders: 0,
+};
+const revenueDelta = (
+  current: RevenueAmounts = NO_REVENUE,
+  reference: RevenueAmounts = NO_REVENUE,
+) => ({
+  ...Object.fromEntries(
+    AMOUNTS.map((key) => [key, amountChange(current[key], reference[key])]),
+  ),
+  orders: comparisonMetricDelta(current.orders, reference.orders),
+});
+
+/** The values that both sides know; one beyond a limit is not one without orders. */
+function revenueValueChanges(
+  current: RevenueCurrency | undefined,
+  reference: RevenueCurrency | undefined,
+) {
+  const values = new Set(
+    [current, reference].flatMap(
+      (side) => side?.items?.map(({ value }) => value) ?? [],
+    ),
+  );
+  return [...values].map((value) => {
+    const [a, b] = [current, reference].map((side) => {
+      const row = side?.items?.find((item) => item.value === value);
+      return row ?? (side?.other ? null : NO_REVENUE);
+    });
+    return { value, change: a && b ? revenueDelta(a, b) : null };
+  });
+}
+
+function revenueChange(current: RevenueData, reference: RevenueData) {
+  const codes = new Set(
+    [...current.currencies, ...reference.currencies].map(
+      ({ currency }) => currency,
+    ),
+  );
+  const rate = ({ visitors }: RevenueData, entry?: RevenueCurrency) =>
+    entry ? entry.conversionRate! : visitors ? 0 : null;
+  return {
+    ...(current.visitors === undefined
+      ? {}
+      : {
+          visitors: comparisonMetricDelta(
+            current.visitors,
+            reference.visitors ?? null,
+          ),
+        }),
+    currencies: [...codes].map((currency) => {
+      const [a, b] = [current, reference].map(({ currencies }) =>
+        currencies.find((entry) => entry.currency === currency),
+      );
+      if ((a ?? b)?.items)
+        return { currency, items: revenueValueChanges(a, b) };
+      return {
+        currency,
+        ...revenueDelta(a, b),
+        ...((a ?? b)?.buyers === undefined
+          ? {}
+          : {
+              averageOrderValueMinor:
+                a?.averageOrderValueMinor && b?.averageOrderValueMinor
+                  ? amountChange(
+                      a.averageOrderValueMinor,
+                      b.averageOrderValueMinor,
+                    )
+                  : null,
+              buyers: comparisonMetricDelta(a?.buyers ?? 0, b?.buyers ?? 0),
+              conversionRate: comparisonMetricDelta(
+                rate(current, a),
+                rate(reference, b),
+              ),
+            }),
+      };
+    }),
+  };
+}
+
 /**
- * Two results of the same query, one for each range. The change covers totals
- * only: a value that one side does not list can be outside its limit.
+ * Two results of the same query, one for each range. Values that one side
+ * does not list can be outside its limit, so they are not compared.
  */
 export function compareSeparateResults(current: unknown, reference: unknown) {
   const change =
     !current || !reference
       ? null // The goal does not exist, which meta reports.
-      : "groups" in (current as object)
-        ? attributionChange(
-            current as AttributionData,
-            reference as AttributionData,
-          )
-        : {
-            sessions: goalChange(
-              (current as GoalData).summary.sessions,
-              (reference as GoalData).summary.sessions,
-            ),
-            visitors: goalChange(
-              (current as GoalData).summary.visitors,
-              (reference as GoalData).summary.visitors,
-            ),
-          };
+      : "currencies" in (current as object)
+        ? revenueChange(current as RevenueData, reference as RevenueData)
+        : "groups" in (current as object)
+          ? attributionChange(
+              current as AttributionData,
+              reference as AttributionData,
+            )
+          : {
+              sessions: goalChange(
+                (current as GoalData).summary.sessions,
+                (reference as GoalData).summary.sessions,
+              ),
+              visitors: goalChange(
+                (current as GoalData).summary.visitors,
+                (reference as GoalData).summary.visitors,
+              ),
+            };
   return { current, reference, change };
 }

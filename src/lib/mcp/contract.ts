@@ -38,6 +38,7 @@ import {
   registry,
   renamedQuery,
 } from "./query-registry";
+import { revenueOptions } from "./revenue";
 export {
   type QueryType,
   queryTypeOf,
@@ -211,6 +212,7 @@ export const options = {
   }),
   "goal.summary": z.strictObject(goal),
   "goal.timeseries": z.strictObject({ ...goal, interval }),
+  ...revenueOptions,
   ...attributionOptions,
   funnel: z.strictObject({ funnelId: resourceId }),
   retention: z.strictObject({

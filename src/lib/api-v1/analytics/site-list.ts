@@ -56,7 +56,6 @@ import {
   SiteReferrersQueryDtoSchema,
   type SiteRetentionCohortsQueryDto,
   SiteRetentionCohortsQueryDtoSchema,
-  SiteRevenueSummaryQueryDtoSchema,
   type SiteSessionDetailQueryDto,
   SiteSessionDetailQueryDtoSchema,
   type SiteSessionEventsQueryDto,
@@ -413,7 +412,18 @@ interface ResponseMetaOptions {
   readonly source?: "raw" | "rollup" | "realtime" | "mixed" | "mock";
   readonly accuracy?: "exact" | "approximate";
 }
-async function handlePlannedSiteList<
+/** For an operation whose query or result is not what the API uses. */
+interface ListAdapter<Input> {
+  readonly query?: (input: Input) => Readonly<Record<string, unknown>>;
+  readonly result?: (
+    value: unknown,
+    input: Input,
+  ) => {
+    readonly data: unknown;
+    readonly meta: Readonly<Record<string, unknown>>;
+  };
+}
+export async function handlePlannedSiteList<
   Input extends {
     readonly timeRange: SiteAnalyticsQueryBaseDto["timeRange"];
     readonly filter?: SiteAnalyticsQueryBaseDto["filter"];
@@ -430,6 +440,7 @@ async function handlePlannedSiteList<
   definitions?: AnalysisDefinitionReader,
   responseMeta: ResponseMetaOptions = {},
   queryOverrides: Readonly<Record<string, unknown>> = {},
+  adapter: ListAdapter<Input> = {},
 ): Promise<Response> {
   if (request.method !== "POST") {
     const method = errorResponse("method_not_allowed");
@@ -566,6 +577,7 @@ async function handlePlannedSiteList<
       filters,
       scopePreference: input.scope ?? "auto",
       ...queryOverrides,
+      ...adapter.query?.(input),
     };
     const serviceResult = await createApiV1QueryApplicationAdapter().execute(
       {
@@ -610,14 +622,15 @@ async function handlePlannedSiteList<
       }
       return errorResponse("unsupported_query");
     }
-    const data = snapshot
+    const value = snapshot
       ? await wrapAnalyticsPage(serviceResult.value, snapshot)
       : serviceResult.value;
+    const adapted = adapter.result?.(value, input);
     const requestId = crypto.randomUUID();
     return response(
       200,
       {
-        data,
+        data: adapted ? adapted.data : value,
         meta: {
           requestId,
           generatedAt: new Date().toISOString(),
@@ -631,6 +644,7 @@ async function handlePlannedSiteList<
           ...(serviceResult.meta?.filterScope
             ? { filterScope: serviceResult.meta.filterScope }
             : {}),
+          ...adapted?.meta,
         },
       },
       requestId,
@@ -810,24 +824,6 @@ export function handlePlannedSitePerformanceBreakdown(
     definitions,
     {},
     dimension ? { dimension } : {},
-  );
-}
-/** Revenue summary from trusted system facts (no filters, optional currency). */
-export function handlePlannedSiteRevenueSummary(
-  request: Request,
-  principal: ApiKeyPrincipal,
-  siteId: string,
-  executor: AnalyticsQueryExecutor,
-  execution?: ExecutionContext,
-): Promise<Response> {
-  return handlePlannedSiteList(
-    request,
-    principal,
-    siteId,
-    SiteRevenueSummaryQueryDtoSchema,
-    "site.analytics.revenueSummary",
-    executor,
-    execution,
   );
 }
 /** Planned event summary adapter; Hono registration remains rollout-gated. */

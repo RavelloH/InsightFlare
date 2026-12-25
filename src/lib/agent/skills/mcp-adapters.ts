@@ -111,6 +111,20 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
       "explore",
     ],
   },
+  revenue_analysis: {
+    tools: ["query", "search_records"],
+    steps: [
+      "Query revenue.summary; use convertTo when one total over several currencies is wanted, and compareTo for a change between two ranges.",
+      "Explain it with revenue.timeseries and revenue.breakdown; use attribution.report to credit the sessions before the order as well.",
+      "List single orders with search_records(type=order) only when they are asked for. Report amounts with the exponent of their currency, never add currencies, and mention non-zero diagnostics and orders without a link.",
+    ],
+    queries: [
+      "revenue.summary",
+      "revenue.timeseries",
+      "revenue.breakdown",
+      "attribution.report",
+    ],
+  },
   event_schema_exploration: {
     tools: ["query"],
     steps: [

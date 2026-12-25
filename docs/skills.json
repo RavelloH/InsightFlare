@@ -502,21 +502,26 @@
     },
     {
       "id": "revenue_analysis",
-      "intent": "Report revenue, refunds, net revenue, orders, average order value, and refund rate from trusted purchase and refund events.",
+      "intent": "Report revenue, refunds, net revenue, orders, average order value, and conversion from trusted purchase and refund events, over time and by source.",
       "scope": "site",
       "requiredContext": [
         "site identifier",
         "time range when not using the default",
-        "currency when the user asks about one currency"
+        "currency when the user asks about one currency, or wants everything in one"
       ],
       "preparation": [
         "site.analytics.schema"
       ],
       "operations": [
-        "site.analytics.revenueSummary"
+        "site.analytics.revenueSummary",
+        "site.analytics.revenueTimeseries",
+        "site.analytics.revenueBreakdown",
+        "site.analytics.revenueOrdersSearch"
       ],
       "decisionBranches": [
-        "Report each currency separately and never add or convert amounts across currencies; mention non-zero diagnostics such as unmatched or over-refunded orders."
+        "Report each currency separately and never add amounts across currencies yourself. When one total is wanted, set convertTo and state from meta.currencyConversion that the amounts were converted.",
+        "Use the time series for a trend, a breakdown to explain it by channel, referrer, campaign, country, device or order type, and the order search only when single orders are asked for.",
+        "Mention non-zero diagnostics such as unmatched or over-refunded orders."
       ],
       "result": "Report per-currency amounts formatted with the currency exponent, the order count, and any data-quality diagnostics."
     },

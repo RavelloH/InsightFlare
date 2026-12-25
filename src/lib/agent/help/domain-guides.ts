@@ -141,7 +141,7 @@ export const helpTopics: Topic[] = [
   },
   {
     id: "records",
-    summary: "Event, visitor and session records.",
+    summary: "Event, order, visitor and session records.",
     tools: ["search_records", "get_record"],
     requires: "search_records",
   },

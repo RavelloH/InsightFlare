@@ -483,7 +483,7 @@ describe("target API v1 route registry", () => {
 
   it("includes planned saved-filter collection and item contracts", () => {
     expect(apiV1ApplicationRouteRegistry).toHaveLength(34);
-    expect(apiV1RouteRegistry).toHaveLength(92);
+    expect(apiV1RouteRegistry).toHaveLength(95);
     expect(apiV1AnalyticsRouteById("team.analytics.explore")).toMatchObject({
       path: "/api/v1/team/analytics/explore",
       method: "POST",

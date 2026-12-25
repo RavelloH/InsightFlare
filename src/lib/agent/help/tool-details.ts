@@ -74,7 +74,7 @@ export const toolDetails = {
     parameters: {
       subject:
         "Use a discovered site or team ID. Not all query types support teams.",
-      type: "What the query is about: traffic, events, performance, goal, attribution, funnel, retention, realtime, explore or filter_values.",
+      type: "What the query is about: traffic, events, performance, revenue, goal, attribution, funnel, retention, realtime, explore or filter_values.",
       view: "How to look at it, for a type with views. The default is the first view in get_help(topic=query,item=<type>).",
       mode: "execute returns results; validate/explain do not execute analytics.",
       timeRange:
@@ -85,7 +85,7 @@ export const toolDetails = {
       params:
         "Inputs of the type and view, listed in the tool description; item=<type>.<view> with detail=schema has the exact schema.",
       compareTo:
-        "Optional {timeRange, filter?} to answer with current, reference and change. Omit its filter to use the same one, null for none. Supported by traffic.summary, traffic.timeseries and traffic.breakdown, which then take other params, and by goal.summary and attribution.report.",
+        "Optional {timeRange, filter?} to answer with current, reference and change. Omit its filter to use the same one, null for none. Supported by traffic.summary, traffic.timeseries and traffic.breakdown, which then take other params, and by the revenue views, goal.summary and attribution.report.",
       resultFields:
         "Optional array of up to 16 unique exact top-level data field names from the executed response; [] omits data fields except pagination. Not JSON paths or wildcards. Omit for the full result. Selection happens after authorization and query execution, not in the provider. Pagination and meta are retained; unknown fields fail on execution.",
     },
@@ -283,26 +283,32 @@ export const toolDetails = {
   },
   search_records: {
     useCases: [
-      "Find permitted event, visitor or session records for a specific investigation.",
+      "Find permitted event, order, visitor or session records for a specific investigation.",
     ],
     parameters: {
       subject: "Authorized site.",
-      type: "event, visitor or session.",
+      type: "event, order, visitor or session.",
+      currency:
+        "Orders only: those in one ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Orders only: also return each amount converted to this ISO 4217 currency.",
+      refundStatus: "Orders only: none, partial or full.",
+      search: "Orders only: part of the order ID.",
       filter:
-        "Optional shared DSL, inline or saved filter for standalone event search. Applied before pagination. Saved filters require analysis:read; payload predicates require event_schema:read as well as analytics_detail:read.",
+        "Optional shared DSL, inline or saved filter for orders or standalone event search. Applied before pagination. Saved filters require analysis:read; payload predicates require event_schema:read as well as analytics_detail:read.",
       eventKey:
         "Optional stable custom:<name> or system:<name> selector for standalone event search.",
       includeRelated:
         "Optional. With journey:read, return authorized anonymous relationship IDs; absent relationships are null.",
       funnelStage:
         "For a visitor or session list, use {funnelId, stepId, outcome: reached|unconverted_in_range}. Requires analysis:read, journey:read and analytics_detail:read. The record type must match the funnel progression scope.",
-      timeRange: "Required; maximum seven days.",
+      timeRange: "Required; maximum seven days, or 366 for orders.",
       relatedTo:
         "Optional {type:visitor|session,id}. Use only visitor→session, visitor→event, or session→event; other combinations are rejected.",
       page: "page.limit 1–100 (default 20) and page.cursor from pagination.nextCursor.",
     },
     result:
-      "data array, pagination and range. Standalone event rows expose eventId/eventName/occurredAt; related events expose id/kind/occurredAt. Visitors expose visitorId/firstSeenAt/lastSeenAt/sessions/views; sessions expose sessionId/startedAt/endedAt/durationMs/views/events. Use actual returned IDs and range.",
+      "data array, pagination and range. Standalone event rows expose eventId/eventName/occurredAt; related events expose id/kind/occurredAt. Visitors expose visitorId/firstSeenAt/lastSeenAt/sessions/views; sessions expose sessionId/startedAt/endedAt/durationMs/views/events. Orders, newest first, expose eventId/orderId/occurredAt/currency/exponent/amountMinor/refundedMinor (all refunds so far)/kind/link/channel/referrer/campaign/device and, with convertTo, converted (null without a rate); amounts are text in minor units. Use actual returned IDs and range.",
     limitations: [
       "Visitor/session/related activity requires journey:read. Record identities are pseudonymous. Funnel stages use ordered progression. unconverted_in_range means the preceding step was reached but this step was not reached in the report; it does not distinguish expired from still-pending journeys.",
     ],

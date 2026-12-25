@@ -25,6 +25,7 @@ import {
   SCOPED_SITE_RANKING_MAX_SITES,
   SCOPED_VISIT_HOURLY_MAX_BUCKETS,
 } from "@/lib/edge/analytics/contract/operations/explore";
+import { REVENUE_DIMENSIONS } from "@/lib/revenue/report";
 import {
   ActiveVisitorsSchema,
   RealtimeEventSchema,
@@ -1027,20 +1028,51 @@ const AnalyticsEventSummaryTabItemSchema = z
   .strict();
 /** Exact decimal string of an integer amount in minor currency units. */
 const MinorAmountStringSchema = z.string().regex(/^-?(?:0|[1-9][0-9]*)$/);
+const revenueCurrencyFields = {
+  currency: z.string().length(3),
+  /** Digits of the minor unit: 0 for JPY, 2 for USD, 3 for KWD. */
+  exponent: z.number().int().nonnegative().nullable(),
+};
+const revenueAmountFields = {
+  grossMinor: MinorAmountStringSchema,
+  refundsMinor: MinorAmountStringSchema,
+  netMinor: MinorAmountStringSchema,
+  orders: z.number().int().nonnegative(),
+};
+const RevenueOrderLinkSchema = z.enum(["visit", "direct", "missing", "none"]);
+/** How the amounts of a revenue response relate to what was paid. */
+export const RevenueCurrencyConversionSchema = z
+  .object({
+    convertedTo: z.string().length(3).nullable(),
+    originalCurrencies: z.array(z.string().length(3)).optional(),
+    provisionalRates: z.boolean().optional(),
+  })
+  .strict();
+const ApiV1RevenueResponseMetaSchema = ApiV1AnalyticsResponseMetaSchema.extend({
+  currencyConversion: RevenueCurrencyConversionSchema,
+});
 export const AnalyticsRevenueSummaryDataSchema = z
   .object({
+    visitors: z.number().int().nonnegative().nullable(),
     currencies: z.array(
       z
         .object({
-          currency: z.string().length(3),
-          exponent: z.number().int().nonnegative().nullable(),
-          grossMinor: MinorAmountStringSchema,
-          refundsMinor: MinorAmountStringSchema,
-          netMinor: MinorAmountStringSchema,
-          orders: z.number().int().nonnegative(),
+          ...revenueCurrencyFields,
+          ...revenueAmountFields,
           refunds: z.number().int().nonnegative(),
           averageOrderValueMinor: MinorAmountStringSchema.nullable(),
-          refundRateSameWindow: z.number().nonnegative().nullable(),
+          refundRate: z.number().nonnegative().nullable(),
+          buyers: z.number().int().nonnegative(),
+          conversionRate: z.number().nonnegative().nullable(),
+          /** Orders by their link to a visitor. */
+          orderLinks: z
+            .object({
+              visit: z.number().int().nonnegative(),
+              direct: z.number().int().nonnegative(),
+              missing: z.number().int().nonnegative(),
+              none: z.number().int().nonnegative(),
+            })
+            .strict(),
         })
         .strict(),
     ),
@@ -1050,13 +1082,118 @@ export const AnalyticsRevenueSummaryDataSchema = z
         currencyMismatchedRefunds: z.number().int().nonnegative(),
         overRefundedOrders: z.number().int().nonnegative(),
       })
-      .strict(),
+      .strict()
+      .nullable(),
   })
   .strict();
 export const AnalyticsRevenueSummaryResponseSchema = apiV1SuccessEnvelopeSchema(
   AnalyticsRevenueSummaryDataSchema,
-  ApiV1AnalyticsResponseMetaSchema,
+  ApiV1RevenueResponseMetaSchema,
 );
+export const AnalyticsRevenueTimeseriesDataSchema = z
+  .object({
+    interval: z.enum(["minute", "hour", "day", "week", "month"]),
+    currencies: z.array(
+      z
+        .object({
+          ...revenueCurrencyFields,
+          ...revenueAmountFields,
+          points: z.array(
+            z
+              .object({
+                timestamp: z.string().datetime({ offset: true }),
+                ...revenueAmountFields,
+              })
+              .strict(),
+          ),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export const AnalyticsRevenueTimeseriesResponseSchema =
+  apiV1SuccessEnvelopeSchema(
+    AnalyticsRevenueTimeseriesDataSchema,
+    ApiV1RevenueResponseMetaSchema,
+  );
+export const AnalyticsRevenueBreakdownDataSchema = z
+  .object({
+    dimension: z.enum(REVENUE_DIMENSIONS),
+    currencies: z.array(
+      z
+        .object({
+          ...revenueCurrencyFields,
+          items: z.array(
+            z
+              .object({
+                value: z.string(),
+                ...revenueAmountFields,
+                visitors: z.number().int().nonnegative().nullable(),
+              })
+              .strict(),
+          ),
+          /** The values beyond the limit, added up. */
+          other: z
+            .object({
+              values: z.number().int().positive(),
+              ...revenueAmountFields,
+            })
+            .strict()
+            .nullable(),
+          /** Orders and refunds without the data of this dimension. */
+          unknown: z.object(revenueAmountFields).strict().nullable(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export const AnalyticsRevenueBreakdownResponseSchema =
+  apiV1SuccessEnvelopeSchema(
+    AnalyticsRevenueBreakdownDataSchema,
+    ApiV1RevenueResponseMetaSchema,
+  );
+const RevenueOrderSchema = z
+  .object({
+    eventId: z.string(),
+    orderId: z.string(),
+    occurredAt: z.string().datetime({ offset: true }),
+    ...revenueCurrencyFields,
+    amountMinor: MinorAmountStringSchema,
+    refundedMinor: MinorAmountStringSchema,
+    converted: z
+      .object({
+        amountMinor: MinorAmountStringSchema,
+        refundedMinor: MinorAmountStringSchema,
+      })
+      .strict()
+      .nullable(),
+    kind: z.string().nullable(),
+    link: RevenueOrderLinkSchema,
+    sessionId: z.string().nullable(),
+    visitorId: z.string().nullable(),
+    userId: z.string().nullable(),
+    channel: z.string().nullable(),
+    referrer: z.string().nullable(),
+    campaign: z.string().nullable(),
+    pathname: z.string().nullable(),
+    country: z.string().nullable(),
+    region: z.string().nullable(),
+    device: z.string().nullable(),
+    browser: z.string().nullable(),
+    os: z.string().nullable(),
+  })
+  .strict();
+export const AnalyticsRevenueOrdersSearchDataSchema = z
+  .object({
+    items: z.array(RevenueOrderSchema),
+    pagination: AnalyticsPaginationSchema,
+  })
+  .strict();
+export const AnalyticsRevenueOrdersSearchResponseSchema =
+  apiV1SuccessEnvelopeSchema(
+    AnalyticsRevenueOrdersSearchDataSchema,
+    ApiV1RevenueResponseMetaSchema,
+  );
 export const AnalyticsEventsSummaryDataSchema = z
   .object({
     summary: z

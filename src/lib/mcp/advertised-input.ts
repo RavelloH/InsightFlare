@@ -73,8 +73,12 @@ export function advertisedInput(name: Tool) {
                         "Written like filter of the query. Omit to use the same filter; null for none.",
                     },
                   };
-                if (zodSchema === query.shape.params)
+                if (zodSchema === query.shape.params) {
+                  // Any object, which its type already says.
+                  delete jsonSchema.propertyNames;
+                  delete jsonSchema.additionalProperties;
                   jsonSchema.description = querySignatures();
+                }
                 if (zodSchema === InlineQueryFilterDtoSchema)
                   jsonSchema.properties = {
                     ...(jsonSchema.properties as object),

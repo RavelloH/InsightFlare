@@ -36,7 +36,11 @@ import {
   SiteRealtimeSnapshotQueryDtoSchema,
   SiteReferrersQueryDtoSchema,
   SiteRetentionCohortsQueryDtoSchema,
+  SiteRevenueBreakdownDimensionSchema,
+  SiteRevenueBreakdownQueryDtoSchema,
+  SiteRevenueOrdersSearchQueryDtoSchema,
   SiteRevenueSummaryQueryDtoSchema,
+  SiteRevenueTimeseriesQueryDtoSchema,
   SiteSessionDetailQueryDtoSchema,
   SiteSessionEventsQueryDtoSchema,
   SiteSessionsSearchQueryDtoSchema,
@@ -140,7 +144,10 @@ import {
   AnalyticsRealtimeSnapshotResponseSchema,
   AnalyticsReferrersResponseSchema,
   AnalyticsRetentionCohortsResponseSchema,
+  AnalyticsRevenueBreakdownResponseSchema,
+  AnalyticsRevenueOrdersSearchResponseSchema,
   AnalyticsRevenueSummaryResponseSchema,
+  AnalyticsRevenueTimeseriesResponseSchema,
   AnalyticsSchemaResponseSchema,
   AnalyticsSessionDetailResponseSchema,
   AnalyticsSessionsSearchResponseSchema,
@@ -177,6 +184,7 @@ import type {
   ApiV1AnalyticsPerformanceRouteDescriptor,
   ApiV1AnalyticsRealtimeRouteDescriptor,
   ApiV1AnalyticsRetentionRouteDescriptor,
+  ApiV1AnalyticsRevenueRouteDescriptor,
   ApiV1AnalyticsSchemaRouteDescriptor,
   ApiV1AnalyticsTeamBreakdownRouteDescriptor,
   ApiV1AnalyticsTeamSitesRouteDescriptor,
@@ -835,7 +843,7 @@ export const apiV1AnalyticsPerformanceRouteRegistry = [
     ],
   },
 ] as const satisfies readonly ApiV1AnalyticsPerformanceRouteDescriptor<string>[];
-/** Revenue from trusted system events; filters are not supported. */
+/** Revenue from trusted system events. */
 export const apiV1AnalyticsRevenueRouteRegistry = [
   {
     id: "site.analytics.revenueSummary",
@@ -844,6 +852,12 @@ export const apiV1AnalyticsRevenueRouteRegistry = [
     path: "/api/v1/sites/{siteId}/analytics/revenue/summary",
     operationId: "site.analytics.revenueSummary",
     scopes: ["analytics:read"],
+    conditionalScopes: [
+      {
+        when: "filter.type=saved",
+        scopes: ["analytics:read", "analysis:read"],
+      },
+    ],
     requestSchema: SiteRevenueSummaryQueryDtoSchema,
     responseSchema: AnalyticsRevenueSummaryResponseSchema,
     declaredErrors: [
@@ -856,9 +870,98 @@ export const apiV1AnalyticsRevenueRouteRegistry = [
       "method_not_allowed",
       "not_acceptable",
       "unsupported_media_type",
+      "unsupported_query",
     ],
   },
-] as const satisfies readonly ApiV1AnalyticsEventsRouteDescriptor<string>[];
+  {
+    id: "site.analytics.revenueTimeseries",
+    lifecycle: "exposed",
+    method: "POST",
+    path: "/api/v1/sites/{siteId}/analytics/revenue/timeseries",
+    operationId: "site.analytics.revenueTimeseries",
+    scopes: ["analytics:read"],
+    conditionalScopes: [
+      {
+        when: "filter.type=saved",
+        scopes: ["analytics:read", "analysis:read"],
+      },
+    ],
+    requestSchema: SiteRevenueTimeseriesQueryDtoSchema,
+    responseSchema: AnalyticsRevenueTimeseriesResponseSchema,
+    declaredErrors: [
+      "validation_failed",
+      "missing_scope",
+      "resource_not_found",
+      "deadline_exceeded",
+      "data_unavailable",
+      "internal_error",
+      "method_not_allowed",
+      "not_acceptable",
+      "unsupported_media_type",
+      "unsupported_query",
+    ],
+  },
+  {
+    id: "site.analytics.revenueBreakdown",
+    lifecycle: "exposed",
+    method: "POST",
+    path: "/api/v1/sites/{siteId}/analytics/revenue/breakdowns/{dimension}",
+    operationId: "site.analytics.revenueBreakdown",
+    pathParameterSchemas: {
+      dimension: SiteRevenueBreakdownDimensionSchema,
+    },
+    scopes: ["analytics:read"],
+    conditionalScopes: [
+      {
+        when: "filter.type=saved",
+        scopes: ["analytics:read", "analysis:read"],
+      },
+    ],
+    requestSchema: SiteRevenueBreakdownQueryDtoSchema,
+    responseSchema: AnalyticsRevenueBreakdownResponseSchema,
+    declaredErrors: [
+      "validation_failed",
+      "missing_scope",
+      "resource_not_found",
+      "deadline_exceeded",
+      "data_unavailable",
+      "internal_error",
+      "method_not_allowed",
+      "not_acceptable",
+      "unsupported_media_type",
+      "unsupported_query",
+    ],
+  },
+  {
+    id: "site.analytics.revenueOrdersSearch",
+    lifecycle: "exposed",
+    method: "POST",
+    path: "/api/v1/sites/{siteId}/analytics/revenue/orders/search",
+    operationId: "site.analytics.revenueOrdersSearch",
+    scopes: ["analytics:read"],
+    conditionalScopes: [
+      {
+        when: "filter.type=saved",
+        scopes: ["analytics:read", "analysis:read"],
+      },
+    ],
+    requestSchema: SiteRevenueOrdersSearchQueryDtoSchema,
+    responseSchema: AnalyticsRevenueOrdersSearchResponseSchema,
+    declaredErrors: [
+      "invalid_cursor",
+      "validation_failed",
+      "missing_scope",
+      "resource_not_found",
+      "deadline_exceeded",
+      "data_unavailable",
+      "internal_error",
+      "method_not_allowed",
+      "not_acceptable",
+      "unsupported_media_type",
+      "unsupported_query",
+    ],
+  },
+] as const satisfies readonly ApiV1AnalyticsRevenueRouteDescriptor<string>[];
 export const apiV1AnalyticsEventsRouteRegistry = [
   {
     id: "site.analytics.explore",
@@ -1985,6 +2088,10 @@ export const apiV1BatchEligibleRouteIds = [
   "site.analytics.performanceBreakdown",
   "site.analytics.eventsSummary",
   "site.analytics.eventsTimeseries",
+  "site.analytics.revenueSummary",
+  "site.analytics.revenueTimeseries",
+  "site.analytics.revenueBreakdown",
+  "site.analytics.revenueOrdersSearch",
   "site.analytics.eventsSearch",
   "site.analytics.eventDetail",
   "site.analytics.journeyEventDetail",

@@ -97,6 +97,24 @@ export const registry = {
     subject: "site",
     scope: "analytics:read",
   },
+  "revenue.summary": {
+    operation: "revenue-report",
+    subject: "site",
+    scope: "analytics:read",
+    compare: "separate",
+  },
+  "revenue.timeseries": {
+    operation: "revenue-report",
+    subject: "site",
+    scope: "analytics:read",
+    compare: "separate",
+  },
+  "revenue.breakdown": {
+    operation: "revenue-currency-breakdown",
+    subject: "site",
+    scope: "analytics:read",
+    compare: "separate",
+  },
   "goal.summary": {
     operation: "goal-summary",
     subject: "site",
