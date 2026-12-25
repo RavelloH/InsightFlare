@@ -1436,15 +1436,30 @@ function collectStatementBindings(
   }
 }
 
+function unwrapExpression(expr: ts.Expression): ts.Expression {
+  let current = expr;
+  while (true) {
+    if (
+      ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isTypeAssertionExpression(current) ||
+      ts.isNonNullExpression(current)
+    ) {
+      current = current.expression;
+      continue;
+    }
+    return current;
+  }
+}
+
 function isRouteOptionsCall(node: ts.CallExpression): boolean {
-  if (
-    ts.isIdentifier(node.expression) &&
-    node.expression.text === "createRootRoute"
-  ) {
+  const callee = unwrapExpression(node.expression);
+  if (ts.isIdentifier(callee) && callee.text === "createRootRoute") {
     return true;
   }
-  if (ts.isCallExpression(node.expression)) {
-    const inner = node.expression.expression;
+  if (ts.isCallExpression(callee)) {
+    const inner = unwrapExpression(callee.expression);
     if (
       ts.isIdentifier(inner) &&
       (inner.text === "createFileRoute" ||
@@ -1458,6 +1473,10 @@ function isRouteOptionsCall(node: ts.CallExpression): boolean {
 
 function propertyNameText(name: ts.PropertyName): string | null {
   if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
+  if (ts.isComputedPropertyName(name)) {
+    const expr = unwrapExpression(name.expression);
+    if (ts.isStringLiteralLike(expr)) return expr.text;
+  }
   return null;
 }
 
@@ -1500,6 +1519,7 @@ export function routeLoaderUiIsolationViolations(
       { specifier: string; target: string; exportName: string }
     >();
     const localDeclarations = new Map<string, ts.Node>();
+    const localConstExpressions = new Map<string, ts.Expression>();
 
     for (const statement of source.statements) {
       if (
@@ -1540,18 +1560,35 @@ export function routeLoaderUiIsolationViolations(
       } else if (ts.isFunctionDeclaration(statement) && statement.name) {
         localDeclarations.set(statement.name.text, statement);
       } else if (ts.isVariableStatement(statement)) {
+        const isConst =
+          (statement.declarationList.flags & ts.NodeFlags.Const) !== 0;
         for (const declaration of statement.declarationList.declarations) {
           if (ts.isIdentifier(declaration.name) && declaration.initializer) {
             localDeclarations.set(
               declaration.name.text,
               declaration.initializer,
             );
+            if (isConst) {
+              localConstExpressions.set(
+                declaration.name.text,
+                declaration.initializer,
+              );
+            }
           }
         }
       }
     }
 
-    if (componentImports.size === 0) continue;
+    const hasDisallowedComponentImport = Array.from(
+      componentImports.values(),
+    ).some(
+      (imported) =>
+        !isAllowedRouteLoaderComponentImport(
+          imported.target,
+          imported.exportName,
+        ),
+    );
+    if (!hasDisallowedComponentImport) continue;
 
     const reported = new Set<string>();
     const checkHook = (hookName: string, hookNode: ts.Node) => {
@@ -1739,32 +1776,101 @@ export function routeLoaderUiIsolationViolations(
       inspect(hookNode, new Set());
     };
 
-    const visitRouteCalls = (node: ts.Node): void => {
-      if (
-        ts.isCallExpression(node) &&
-        isRouteOptionsCall(node) &&
-        node.arguments.length > 0 &&
-        ts.isObjectLiteralExpression(node.arguments[0]!)
-      ) {
-        const options = node.arguments[0]!;
-        for (const prop of options.properties) {
+    const reportUnsupportedOptions = (node: ts.Node, reason: string) => {
+      const line =
+        source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+      const snippet = node.getText(source).replace(/\s+/g, " ").slice(0, 80);
+      const key = `unsupported:${line}:${snippet}`;
+      if (reported.has(key)) return;
+      reported.add(key);
+      violations.push({
+        rule: "route-loader-ui-isolation",
+        source: relative,
+        specifier: snippet,
+        target: relative,
+        line,
+        message: `Route options expression (${reason}) cannot be statically verified for loader/beforeLoad/head UI isolation while static src/components imports are present. Use a literal route options object or statically resolvable local const options/spreads.`,
+      });
+    };
+
+    const inspectRouteOptions = (
+      expr: ts.Expression,
+      visitedOptions: ReadonlySet<string>,
+      diagnosticNode: ts.Node,
+    ): void => {
+      const unwrapped = unwrapExpression(expr);
+
+      if (ts.isObjectLiteralExpression(unwrapped)) {
+        for (const prop of unwrapped.properties) {
           if (ts.isPropertyAssignment(prop)) {
             const name = propertyNameText(prop.name);
-            if (name && ROUTE_PRELOAD_HOOK_NAMES.has(name)) {
-              checkHook(name, prop.initializer);
+            if (name) {
+              if (ROUTE_PRELOAD_HOOK_NAMES.has(name)) {
+                checkHook(name, prop.initializer);
+              }
+            } else if (ts.isComputedPropertyName(prop.name)) {
+              reportUnsupportedOptions(prop, "dynamic computed property name");
             }
           } else if (ts.isMethodDeclaration(prop)) {
             const name = propertyNameText(prop.name);
-            if (name && ROUTE_PRELOAD_HOOK_NAMES.has(name)) {
-              checkHook(name, prop);
+            if (name) {
+              if (ROUTE_PRELOAD_HOOK_NAMES.has(name)) {
+                checkHook(name, prop);
+              }
+            } else if (ts.isComputedPropertyName(prop.name)) {
+              reportUnsupportedOptions(prop, "dynamic computed method name");
+            }
+          } else if (ts.isGetAccessorDeclaration(prop)) {
+            const name = propertyNameText(prop.name);
+            if (name) {
+              if (ROUTE_PRELOAD_HOOK_NAMES.has(name)) {
+                checkHook(name, prop);
+              }
+            } else if (ts.isComputedPropertyName(prop.name)) {
+              reportUnsupportedOptions(prop, "dynamic computed accessor name");
             }
           } else if (ts.isShorthandPropertyAssignment(prop)) {
             const name = prop.name.text;
             if (ROUTE_PRELOAD_HOOK_NAMES.has(name)) {
               checkHook(name, prop.name);
             }
+          } else if (ts.isSpreadAssignment(prop)) {
+            inspectRouteOptions(prop.expression, visitedOptions, prop);
           }
         }
+        return;
+      }
+
+      if (ts.isIdentifier(unwrapped)) {
+        if (visitedOptions.has(unwrapped.text)) return;
+        const localConst = localConstExpressions.get(unwrapped.text);
+        if (localConst) {
+          const nextVisited = new Set(visitedOptions);
+          nextVisited.add(unwrapped.text);
+          inspectRouteOptions(localConst, nextVisited, diagnosticNode);
+          return;
+        }
+        reportUnsupportedOptions(
+          diagnosticNode,
+          `non-local or non-const identifier "${unwrapped.text}"`,
+        );
+        return;
+      }
+
+      reportUnsupportedOptions(
+        diagnosticNode,
+        `unsupported ${ts.SyntaxKind[unwrapped.kind]}`,
+      );
+    };
+
+    const visitRouteCalls = (node: ts.Node): void => {
+      if (
+        ts.isCallExpression(node) &&
+        isRouteOptionsCall(node) &&
+        node.arguments.length > 0
+      ) {
+        const optionsArg = node.arguments[0]!;
+        inspectRouteOptions(optionsArg, new Set(), optionsArg);
       }
       ts.forEachChild(node, visitRouteCalls);
     };

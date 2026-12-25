@@ -151,4 +151,177 @@ describe("route-loader-ui-isolation architecture rule", () => {
     expect(violations[0]?.rule).toBe("route-loader-ui-isolation");
     expect(violations[0]?.target).toBe("src/components/dashboard/events.tsx");
   });
+
+  it("flags component imports when route options are wrapped in parentheses, as, satisfies, or type assertions", () => {
+    const root = createFixture({
+      "src/components/dashboard/ui-query.tsx": `
+        export function uiQueryOptions() { return { queryKey: ["ui"] }; }
+        export function UiPage() { return null; }
+      `,
+      "src/routes/$locale.as-const.tsx": `
+        import { createFileRoute } from "@tanstack/react-router";
+        import { UiPage, uiQueryOptions } from "@/components/dashboard/ui-query";
+
+        export const Route = createFileRoute("/$locale/as-const")(
+          ({
+            loader: () => uiQueryOptions(),
+            component: UiPage,
+          } as const) satisfies Record<string, unknown>,
+        );
+      `,
+      "src/routes/$locale.type-assert.ts": `
+        import { createFileRoute } from "@tanstack/react-router";
+        import { UiPage, uiQueryOptions } from "@/components/dashboard/ui-query";
+
+        export const Route = createFileRoute("/$locale/type-assert")(
+          <const>({
+            beforeLoad: () => uiQueryOptions(),
+            component: UiPage,
+          }),
+        );
+      `,
+    });
+
+    const violations = routeLoaderUiIsolationViolations(root);
+    expect(violations).toHaveLength(2);
+    expect(violations.map((v) => v.source).sort()).toEqual([
+      "src/routes/$locale.as-const.tsx",
+      "src/routes/$locale.type-assert.ts",
+    ]);
+    expect(
+      violations.every((v) => v.rule === "route-loader-ui-isolation"),
+    ).toBe(true);
+    expect(
+      violations.every(
+        (v) => v.target === "src/components/dashboard/ui-query.tsx",
+      ),
+    ).toBe(true);
+  });
+
+  it("flags component imports introduced via statically resolvable local const options and spreads", () => {
+    const root = createFixture({
+      "src/components/dashboard/ui-query.tsx": `
+        export function uiQueryOptions() { return { queryKey: ["ui"] }; }
+        export function UiPage() { return null; }
+      `,
+      "src/routes/$locale.spread.tsx": `
+        import { createFileRoute } from "@tanstack/react-router";
+        import { UiPage, uiQueryOptions } from "@/components/dashboard/ui-query";
+
+        const baseHooks = {
+          loader: () => uiQueryOptions(),
+        } as const;
+        const hooks = { ...baseHooks };
+
+        export const Route = createFileRoute("/$locale/spread")({
+          ...hooks,
+          component: UiPage,
+        });
+      `,
+      "src/routes/$locale.local-var.tsx": `
+        import { createFileRoute } from "@tanstack/react-router";
+        import { UiPage, uiQueryOptions } from "@/components/dashboard/ui-query";
+
+        const routeOptions = {
+          head: () => ({ meta: [uiQueryOptions()] }),
+          component: UiPage,
+        } satisfies Record<string, unknown>;
+
+        export const Route = createFileRoute("/$locale/local-var")(routeOptions);
+      `,
+    });
+
+    const violations = routeLoaderUiIsolationViolations(root);
+    expect(violations).toHaveLength(2);
+    expect(violations.map((v) => v.source).sort()).toEqual([
+      "src/routes/$locale.local-var.tsx",
+      "src/routes/$locale.spread.tsx",
+    ]);
+    expect(
+      violations.every(
+        (v) => v.target === "src/components/dashboard/ui-query.tsx",
+      ),
+    ).toBe(true);
+  });
+
+  it("explicitly diagnoses unsupported dynamic route options or unresolvable spreads when static component imports exist", () => {
+    const root = createFixture({
+      "src/components/dashboard/ui-query.tsx": `
+        export function UiPage() { return null; }
+      `,
+      "src/lib/route-hooks.ts": `
+        export const externalHooks = { loader: () => null };
+        export function buildOptions() { return { loader: () => null }; }
+      `,
+      "src/routes/$locale.unresolvable-spread.tsx": `
+        import { createFileRoute } from "@tanstack/react-router";
+        import { UiPage } from "@/components/dashboard/ui-query";
+        import { externalHooks } from "@/lib/route-hooks";
+
+        export const Route = createFileRoute("/$locale/unresolvable-spread")({
+          ...externalHooks,
+          component: UiPage,
+        });
+      `,
+      "src/routes/$locale.dynamic-call.tsx": `
+        import { createFileRoute } from "@tanstack/react-router";
+        import { UiPage } from "@/components/dashboard/ui-query";
+        import { buildOptions } from "@/lib/route-hooks";
+
+        export const Route = createFileRoute("/$locale/dynamic-call")(
+          buildOptions(),
+        );
+      `,
+    });
+
+    const violations = routeLoaderUiIsolationViolations(root);
+    expect(violations).toHaveLength(2);
+    expect(violations.map((v) => v.source).sort()).toEqual([
+      "src/routes/$locale.dynamic-call.tsx",
+      "src/routes/$locale.unresolvable-spread.tsx",
+    ]);
+    expect(
+      violations.every((v) => v.rule === "route-loader-ui-isolation"),
+    ).toBe(true);
+    expect(
+      violations.every((v) =>
+        v.message.includes("cannot be statically verified"),
+      ),
+    ).toBe(true);
+  });
+
+  it("allows wrapped route options and statically resolvable local const spreads when hooks only use src/lib modules", () => {
+    const root = createFixture({
+      "src/components/query-client-provider.tsx": `
+        export function getBrowserQueryClient() { return { prefetchQuery: () => {} }; }
+      `,
+      "src/components/dashboard/sample-page.tsx": `
+        export function SamplePage() { return null; }
+      `,
+      "src/lib/dashboard/sample-query.ts": `
+        export function sampleQueryOptions() { return { queryKey: ["sample"] }; }
+      `,
+      "src/routes/$locale.clean-spread.tsx": `
+        import { createFileRoute } from "@tanstack/react-router";
+        import { SamplePage } from "@/components/dashboard/sample-page";
+        import { getBrowserQueryClient } from "@/components/query-client-provider";
+        import { sampleQueryOptions } from "@/lib/dashboard/sample-query";
+
+        const hooks = ({
+          loader: async () => {
+            void getBrowserQueryClient().prefetchQuery(sampleQueryOptions());
+          },
+        } as const) satisfies Record<string, unknown>;
+
+        export const Route = createFileRoute("/$locale/clean-spread")(
+          ({
+            ...hooks,
+            component: SamplePage,
+          } as const),
+        );
+      `,
+    });
+
+    expect(routeLoaderUiIsolationViolations(root)).toEqual([]);
+  });
 });
