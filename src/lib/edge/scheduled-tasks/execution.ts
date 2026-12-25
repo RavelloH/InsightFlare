@@ -15,6 +15,7 @@ import {
 import { schema } from "@/lib/db/schema";
 import { runEventAggregationTask } from "@/lib/edge/events/aggregation/task";
 import { runLegacyEventCleanup } from "@/lib/edge/events/legacy-cleanup";
+import { runOutboundRename } from "@/lib/edge/events/outbound-rename";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
 import { runAutomaticIssueFeedback } from "@/lib/edge/performance-report/sender";
 import type { Env } from "@/lib/edge/types";
@@ -285,11 +286,21 @@ export async function runClaimedTask(
 async function runBackgroundUpgrade(
   context: ScheduledTaskContext,
 ): Promise<ScheduledTaskOutcome> {
+  const db = createDatabaseRuntime(context.env.DB);
   const outcome = await runLegacyEventCleanup(
-    createDatabaseRuntime(context.env.DB),
+    db,
     context.scheduledTime ?? context.startedAt,
   );
-  const summary = { ...outcome };
+  // The legacy copies must be gone first: they are compared with the events.
+  const rename =
+    outcome.status === "absent" && !context.shouldStop?.()
+      ? await runOutboundRename(db)
+      : null;
+  const renaming = rename !== null && (rename.renamed > 0 || !rename.done);
+  const summary = {
+    ...outcome,
+    ...(renaming ? { outboundRename: rename } : {}),
+  };
   if (outcome.status === "blocked") {
     await context.logger.warn(
       "background_upgrade_blocked",
@@ -305,7 +316,7 @@ async function runBackgroundUpgrade(
   );
   return {
     status:
-      outcome.status === "absent" || outcome.status === "waiting"
+      !renaming && (outcome.status === "absent" || outcome.status === "waiting")
         ? "skipped"
         : "success",
     summary,
