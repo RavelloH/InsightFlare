@@ -381,6 +381,15 @@ export async function startSiteAnalyticsStream(input: {
     start(site.id, window, new URLSearchParams(search), transport);
     return reads;
   }
+  /** Runs the reports of a page so that they share the scan of the visits. */
+  const runReportBatch = (reports: readonly (() => Promise<unknown>)[]) => {
+    const batch = runWithVisitReportBatch(
+      reports,
+      (read) => read().catch(() => undefined),
+      request.signal,
+    );
+    return logger ? logger.track(batch) : batch;
+  };
   if (page === "browsers" || page === "devices") {
     startTechnologyInitialReads(
       page,
@@ -388,14 +397,7 @@ export async function startSiteAnalyticsStream(input: {
       window,
       new URLSearchParams(search),
       transport,
-      (technologyReads) => {
-        const batch = runWithVisitReportBatch(
-          technologyReads,
-          (read) => read().catch(() => undefined),
-          request.signal,
-        );
-        return logger ? logger.track(batch) : batch;
-      },
+      runReportBatch,
     );
     return reads;
   }
@@ -405,6 +407,7 @@ export async function startSiteAnalyticsStream(input: {
       window,
       new URLSearchParams(search),
       transport,
+      runReportBatch,
     );
     return reads;
   }
@@ -414,6 +417,7 @@ export async function startSiteAnalyticsStream(input: {
       window,
       new URLSearchParams(search),
       transport,
+      runReportBatch,
     );
     return reads;
   }

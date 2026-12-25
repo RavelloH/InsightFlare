@@ -584,6 +584,8 @@ export function createConversionBatch<Input, Output>(
     }
   }
   return {
+    /** Whether a read now would belong to a batch. */
+    active: () => scopes.getStore() !== undefined,
     run<Item, Result>(
       items: readonly Item[],
       read: (item: Item) => Promise<Result>,
