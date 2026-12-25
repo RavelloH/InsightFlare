@@ -323,11 +323,21 @@ export function FunnelVisualization(props: FunnelVisualizationProps) {
                             }}
                           />
                           <span
-                            className="absolute inset-y-0 flex items-center whitespace-nowrap pl-1 font-mono text-[11px] font-medium leading-none text-muted-foreground"
-                            style={{
-                              left: `${barRate * 100}%`,
-                              transform: "translateX(0.375rem)",
-                            }}
+                            className={
+                              barRate >= 0.85
+                                ? "absolute inset-y-0 flex items-center whitespace-nowrap pr-1.5 font-mono text-[11px] font-medium leading-none text-primary-foreground"
+                                : "absolute inset-y-0 flex items-center whitespace-nowrap pl-1 font-mono text-[11px] font-medium leading-none text-muted-foreground"
+                            }
+                            style={
+                              barRate >= 0.85
+                                ? {
+                                    right: `${100 - barRate * 100}%`,
+                                  }
+                                : {
+                                    left: `${barRate * 100}%`,
+                                    transform: "translateX(0.375rem)",
+                                  }
+                            }
                           >
                             {percentFormat(locale, barRate)}
                           </span>

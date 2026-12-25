@@ -5,6 +5,7 @@ import {
   annotationBucketIndex,
   type AnnotationPlotRect,
   type ChartAnnotation,
+  layoutAnnotationLabels,
   layoutAnnotationMarks,
 } from "./annotation-layout";
 import {
@@ -84,6 +85,7 @@ export const ChartAnnotationLayer = memo(function ChartAnnotationLayer({
   }, [hasMarks, revealReady]);
   if (!offset || marks.length === 0) return null;
   const maxCharacters = Math.max(0, Math.floor((offset.height - 10) / 10));
+  const labelPlacements = layoutAnnotationLabels(marks, offset);
   return (
     <TooltipProvider>
       <g
@@ -91,9 +93,12 @@ export const ChartAnnotationLayer = memo(function ChartAnnotationLayer({
         data-chart-annotations="true"
         data-annotation-reveal-ready={revealReady ? "true" : "false"}
       >
-        {marks.map((mark) => {
+        {marks.map((mark, index) => {
           const first = mark.items[0];
-          const labelOnLeft = mark.x + 16 > offset.left + offset.width;
+          const { labelOnLeft, showLabel } = labelPlacements[index] ?? {
+            labelOnLeft: mark.x + 16 > offset.left + offset.width,
+            showLabel: true,
+          };
           const suffix =
             mark.items.length > 1 ? " +" + (mark.items.length - 1) : "";
           const characters = Array.from(first.title);
@@ -138,7 +143,7 @@ export const ChartAnnotationLayer = memo(function ChartAnnotationLayer({
                   strokeWidth={6}
                   pointerEvents="stroke"
                 />
-                {maxCharacters >= 4 ? (
+                {maxCharacters >= 4 && showLabel ? (
                   <g
                     transform={`translate(${mark.x + (labelOnLeft ? -4 : 4)},${offset.top + 3}) rotate(90)`}
                   >

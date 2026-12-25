@@ -53,4 +53,56 @@ describe("FunnelVisualization fixtures", () => {
       ).not.toBeNull();
     }
   });
+
+  it("renders >=85% step labels inside the bar and <85% labels outside-right", async () => {
+    await act(async () => {
+      root.render(
+        <FunnelVisualization
+          state="ready"
+          locale="en-US"
+          labels={{
+            overallConversion: "Overall conversion",
+            converted: "converted sessions",
+          }}
+          summary={{
+            overallConversionRate: 0.42,
+            convertedProgressions: 42,
+            totalProgressions: 100,
+          }}
+          steps={[
+            {
+              id: "step-1",
+              label: "Landing",
+              metrics: { conversionRate: 1, dropOffRate: 0 },
+            },
+            {
+              id: "step-2",
+              label: "Checkout",
+              metrics: { conversionRate: 0.85, dropOffRate: 0.15 },
+            },
+            {
+              id: "step-3",
+              label: "Purchase",
+              metrics: { conversionRate: 0.42, dropOffRate: 0.506 },
+            },
+          ]}
+        />,
+      );
+      await Promise.resolve();
+    });
+
+    const barLabels = Array.from(container.querySelectorAll("span")).filter(
+      (el) => el.className.includes("text-[11px]"),
+    );
+    const hundredLabel = barLabels.find((el) => el.textContent === "100%");
+    const eightyFiveLabel = barLabels.find((el) => el.textContent === "85%");
+    const fortyTwoLabel = barLabels.find((el) => el.textContent === "42%");
+
+    expect(hundredLabel?.className).toContain("text-primary-foreground");
+    expect(hundredLabel?.style.right).toBe("0%");
+    expect(eightyFiveLabel?.className).toContain("text-primary-foreground");
+    expect(eightyFiveLabel?.style.right).toBe("15%");
+    expect(fortyTwoLabel?.className).toContain("text-muted-foreground");
+    expect(fortyTwoLabel?.style.left).toBe("42%");
+  });
 });
