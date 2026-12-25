@@ -964,6 +964,346 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
     }
   });
 
+  it("validates flattened artifact metadata across explicit --config and INSIGHTFLARE_WRANGLER_CONFIG paths", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-explicit-artifact-"),
+    );
+    try {
+      const releaseStaging = path.join(
+        root,
+        "release",
+        "server",
+        "wrangler.json",
+      );
+      const customDefault = path.join(root, "release", "default-artifact.json");
+      const malformedMixed = path.join(root, "release", "mixed-artifact.json");
+      fs.mkdirSync(path.dirname(releaseStaging), { recursive: true });
+
+      fs.writeFileSync(
+        releaseStaging,
+        JSON.stringify({
+          d1_databases: [
+            {
+              binding: "DB",
+              database_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+              database_name: "staging-db",
+            },
+          ],
+          definedEnvironments: ["staging", "preview"],
+          main: "./index.js",
+          no_bundle: true,
+          routes: [{ custom_domain: true, pattern: "staging.example.org" }],
+          targetEnvironment: "staging",
+          topLevelName: "insightflare",
+        }),
+      );
+      fs.writeFileSync(
+        customDefault,
+        JSON.stringify({
+          d1_databases: [
+            {
+              binding: "DB",
+              database_id: "01234567-89ab-cdef-0123-456789abcdef",
+              database_name: "default-db",
+            },
+          ],
+          definedEnvironments: ["staging", "preview"],
+          main: "./index.js",
+          no_bundle: true,
+          routes: [{ custom_domain: true, pattern: "stats.example.org" }],
+          topLevelName: "insightflare",
+        }),
+      );
+      fs.writeFileSync(
+        malformedMixed,
+        JSON.stringify({
+          d1_databases: [
+            {
+              binding: "DB",
+              database_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+              database_name: "staging-db",
+            },
+          ],
+          env: {
+            staging: {
+              name: "insightflare-staging",
+            },
+          },
+          targetEnvironment: "staging",
+        }),
+      );
+
+      for (const selector of ["cli", "env"] as const) {
+        const select = (
+          configFile: string,
+          extraArgs: string[] = [],
+        ): string[] => {
+          vi.stubEnv("CLOUDFLARE_ENV", undefined);
+          vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+          if (selector === "env") {
+            vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", configFile);
+            return ["--target", "cf", ...extraArgs];
+          }
+          vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined);
+          return ["--target", "cf", "--config", configFile, ...extraArgs];
+        };
+
+        // 1. Named artifact deployed without --env (default requested) -> fail closed, 0 child calls
+        for (const extra of [[], ["--dry-run"]]) {
+          const calls: string[][] = [];
+          await expect(
+            deployWorker(
+              select(releaseStaging, extra),
+              {
+                logFilePath: path.join(root, `${selector}-named-default.log`),
+                rlog: { info: vi.fn() },
+                runCommand: async (_, args) => {
+                  calls.push(args);
+                },
+              },
+              root,
+            ),
+          ).rejects.toThrow(/environment "staging", not the default/);
+          expect(calls).toHaveLength(0);
+        }
+
+        // 2. Named artifact deployed with another --env (staging vs preview) -> fail closed, 0 child calls
+        const wrongEnvCalls: string[][] = [];
+        await expect(
+          deployWorker(
+            select(releaseStaging, ["--env", "preview"]),
+            {
+              logFilePath: path.join(root, `${selector}-named-other.log`),
+              rlog: { info: vi.fn() },
+              runCommand: async (_, args) => {
+                wrongEnvCalls.push(args);
+              },
+            },
+            root,
+          ),
+        ).rejects.toThrow(/environment "staging", not "preview"/);
+        expect(wrongEnvCalls).toHaveLength(0);
+
+        // 3. Default artifact (custom filename) deployed with --env staging -> fail closed, 0 child calls
+        const defaultToNamedCalls: string[][] = [];
+        await expect(
+          deployWorker(
+            select(customDefault, ["--env", "staging"]),
+            {
+              logFilePath: path.join(root, `${selector}-default-named.log`),
+              rlog: { info: vi.fn() },
+              runCommand: async (_, args) => {
+                defaultToNamedCalls.push(args);
+              },
+            },
+            root,
+          ),
+        ).rejects.toThrow(/targetEnvironment is unset/);
+        expect(defaultToNamedCalls).toHaveLength(0);
+
+        // 4. Matching named artifact succeeds, strips --env / CLOUDFLARE_ENV, and seeds staging origin
+        const matchingCalls: Array<{
+          args: string[];
+          cloudflareEnv: string | undefined;
+        }> = [];
+        await deployWorker(
+          select(releaseStaging, ["--env", "staging"]),
+          {
+            logFilePath: path.join(root, `${selector}-matching-staging.log`),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args, env) => {
+              matchingCalls.push({
+                args: args.slice(1),
+                cloudflareEnv: env.CLOUDFLARE_ENV,
+              });
+            },
+          },
+          root,
+        );
+        expect(matchingCalls[0]).toEqual({
+          args: ["deploy", "--config", releaseStaging],
+          cloudflareEnv: undefined,
+        });
+        expect(matchingCalls[1]?.cloudflareEnv).toBeUndefined();
+        expect(matchingCalls[1]?.args.slice(0, -1)).toEqual([
+          "d1",
+          "execute",
+          "DB",
+          "--config",
+          releaseStaging,
+          "--remote",
+          "--command",
+        ]);
+        expect(matchingCalls[1]?.args.at(-1)).toContain(
+          Buffer.from("https://staging.example.org").toString("hex"),
+        );
+
+        // 5. Matching named artifact with --dry-run runs only wrangler deploy --dry-run (zero D1 writes)
+        const dryCalls: string[][] = [];
+        await deployWorker(
+          select(releaseStaging, ["--env", "staging", "--dry-run"]),
+          {
+            logFilePath: path.join(root, `${selector}-matching-dry.log`),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              dryCalls.push(args.slice(1));
+            },
+          },
+          root,
+        );
+        expect(dryCalls).toEqual([
+          ["deploy", "--config", releaseStaging, "--dry-run"],
+        ]);
+
+        // 6. Malformed config with both flattened metadata and env sections fails closed
+        const mixedCalls: string[][] = [];
+        await expect(
+          deployWorker(
+            select(malformedMixed, ["--env", "staging"]),
+            {
+              logFilePath: path.join(root, `${selector}-mixed.log`),
+              rlog: { info: vi.fn() },
+              runCommand: async (_, args) => {
+                mixedCalls.push(args);
+              },
+            },
+            root,
+          ),
+        ).rejects.toThrow(/both flattened artifact metadata and env sections/);
+        expect(mixedCalls).toHaveLength(0);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("resets inherited CLOUDFLARE_ENV on direct --env= in deployWorker while failing closed on missing --env values", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-deploy-env-reset-"),
+    );
+    try {
+      const defaultArtifact = path.join(
+        root,
+        "dist",
+        "server",
+        "wrangler.json",
+      );
+      const stagingArtifact = path.join(
+        root,
+        "release",
+        "server",
+        "wrangler.json",
+      );
+      fs.mkdirSync(path.dirname(defaultArtifact), { recursive: true });
+      fs.mkdirSync(path.dirname(stagingArtifact), { recursive: true });
+
+      fs.writeFileSync(
+        defaultArtifact,
+        JSON.stringify({
+          d1_databases: [
+            {
+              binding: "DB",
+              database_id: "01234567-89ab-cdef-0123-456789abcdef",
+              database_name: "default-db",
+            },
+          ],
+          definedEnvironments: ["staging"],
+          main: "./index.js",
+          no_bundle: true,
+          routes: [{ custom_domain: true, pattern: "stats.example.org" }],
+        }),
+      );
+      fs.writeFileSync(
+        stagingArtifact,
+        JSON.stringify({
+          d1_databases: [
+            {
+              binding: "DB",
+              database_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+              database_name: "staging-db",
+            },
+          ],
+          definedEnvironments: ["staging"],
+          main: "./index.js",
+          no_bundle: true,
+          routes: [{ custom_domain: true, pattern: "staging.example.org" }],
+          targetEnvironment: "staging",
+        }),
+      );
+
+      vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+      // Direct --env= resets inherited CLOUDFLARE_ENV=staging so default artifact deploys cleanly
+      const resetDefaultCalls: Array<{
+        args: string[];
+        cloudflareEnv: string | undefined;
+      }> = [];
+      await deployWorker(
+        ["--target", "cf", "--env="],
+        {
+          logFilePath: path.join(root, "reset-default.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args, env) => {
+            resetDefaultCalls.push({
+              args: args.slice(1),
+              cloudflareEnv: env.CLOUDFLARE_ENV,
+            });
+          },
+        },
+        root,
+      );
+      expect(resetDefaultCalls[0]).toEqual({
+        args: ["deploy", "--config", defaultArtifact],
+        cloudflareEnv: undefined,
+      });
+      expect(resetDefaultCalls[1]?.cloudflareEnv).toBeUndefined();
+      expect(resetDefaultCalls[1]?.args.at(-1)).toContain(
+        Buffer.from("https://stats.example.org").toString("hex"),
+      );
+
+      // Direct --env= against staging artifact resets to default and fails closed before any child command
+      const resetStagingCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "cf", "--config", stagingArtifact, "--env="],
+          {
+            logFilePath: path.join(root, "reset-staging.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              resetStagingCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/environment "staging", not the default/);
+      expect(resetStagingCalls).toHaveLength(0);
+
+      // Dangling --env or --env followed by another flag still fails closed
+      for (const badArgs of [
+        ["--target", "cf", "--env"],
+        ["--target", "cf", "--env", "--dry-run"],
+      ]) {
+        const badCalls: string[][] = [];
+        await expect(
+          deployWorker(
+            badArgs,
+            {
+              logFilePath: path.join(root, "bad-env.log"),
+              rlog: { info: vi.fn() },
+              runCommand: async (_, args) => {
+                badCalls.push(args);
+              },
+            },
+            root,
+          ),
+        ).rejects.toThrow(/Expected a single value for --env/);
+        expect(badCalls).toHaveLength(0);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("forwards --config and --database in publish.ts deployArgs when explicitly supplied via CLI or env", () => {
     const cliArgv = [
       "--target",

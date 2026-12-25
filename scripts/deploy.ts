@@ -168,22 +168,31 @@ interface ResolvedDeployEnv {
 
 function resolveEffectiveEnvName(
   configPath: string,
-  generatedPath: string,
   rawConfig: {
     definedEnvironments?: unknown;
     env?: Record<string, unknown>;
     no_bundle?: unknown;
     targetEnvironment?: unknown;
+    topLevelName?: unknown;
   },
   envName: string | undefined,
 ): ResolvedDeployEnv {
-  if (envName && rawConfig.env && Object.hasOwn(rawConfig.env, envName)) {
-    return { effectiveEnvName: envName, flattenedGeneratedEnv: false };
+  const hasFlattenedArtifactMetadata =
+    rawConfig.targetEnvironment !== undefined ||
+    rawConfig.definedEnvironments !== undefined ||
+    rawConfig.topLevelName !== undefined;
+  if (
+    hasFlattenedArtifactMetadata &&
+    rawConfig.env &&
+    Object.keys(rawConfig.env).length > 0
+  ) {
+    throw Error(
+      `Generated Wrangler config ${configPath} cannot contain both flattened artifact metadata and env sections.`,
+    );
   }
   const isFlattenedGeneratedArtifact =
-    configPath === generatedPath &&
-    !rawConfig.env &&
-    (rawConfig.no_bundle === true || rawConfig.targetEnvironment !== undefined);
+    hasFlattenedArtifactMetadata ||
+    (!rawConfig.env && rawConfig.no_bundle === true);
   if (isFlattenedGeneratedArtifact) {
     if (
       rawConfig.targetEnvironment !== undefined &&
@@ -218,6 +227,9 @@ function resolveEffectiveEnvName(
       flattenedGeneratedEnv: envName !== undefined,
     };
   }
+  if (envName && rawConfig.env && Object.hasOwn(rawConfig.env, envName)) {
+    return { effectiveEnvName: envName, flattenedGeneratedEnv: false };
+  }
   return { effectiveEnvName: envName, flattenedGeneratedEnv: false };
 }
 
@@ -231,10 +243,11 @@ export async function deployWorker(
       (arg) => arg === "--" + name || arg.startsWith("--" + name + "="),
     );
     const value = readOption(argv, name);
-    if (
-      flags.length > 1 ||
-      (flags.length && (!value?.trim() || value.startsWith("--")))
-    )
+    const invalidValue =
+      name === "env"
+        ? value === undefined || value.startsWith("--")
+        : !value?.trim() || value.startsWith("--");
+    if (flags.length > 1 || (flags.length && invalidValue))
       throw Error("Expected a single value for --" + name);
   }
   if (argv.some((arg) => arg.startsWith("--dry-run=")))
@@ -263,12 +276,12 @@ export async function deployWorker(
     });
     resolvedEnv = resolveEffectiveEnvName(
       configPath,
-      generated,
       rawConfig as {
         definedEnvironments?: unknown;
         env?: Record<string, unknown>;
         no_bundle?: unknown;
         targetEnvironment?: unknown;
+        topLevelName?: unknown;
       },
       options.envName,
     );
