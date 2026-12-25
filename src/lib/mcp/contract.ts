@@ -12,6 +12,10 @@ import {
   type ScopedExploreRequest,
   ScopedExploreSubjectSchema,
 } from "@/lib/api-v1/contract/dto/explore";
+import {
+  checkSessionPathInput,
+  sessionPathShape,
+} from "@/lib/api-v1/contract/dto/session-paths";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
 import {
   EXPLORE_SOURCES,
@@ -38,6 +42,7 @@ import {
   registry,
   renamedQuery,
 } from "./query-registry";
+import { revenueOptions } from "./revenue";
 export {
   type QueryType,
   queryTypeOf,
@@ -211,7 +216,15 @@ export const options = {
   }),
   "goal.summary": z.strictObject(goal),
   "goal.timeseries": z.strictObject({ ...goal, interval }),
+  ...revenueOptions,
   ...attributionOptions,
+  session_paths: z
+    .strictObject({
+      ...sessionPathShape,
+      limit: z.number().int().min(1).max(100).default(20),
+      includeFlows: z.boolean().default(false),
+    })
+    .superRefine(checkSessionPathInput),
   funnel: z.strictObject({ funnelId: resourceId }),
   retention: z.strictObject({
     granularity: z.enum(["day", "week", "month"]).default("day"),
@@ -263,10 +276,7 @@ export const query = z.strictObject({
       "How to look at it, for a type with views; default is its first one.",
     ),
   params: z.record(z.string(), z.unknown()).optional(),
-  subject: z.union([
-    subject,
-    z.strictObject({ type: z.literal("team"), id: resourceId }),
-  ]),
+  subject: z.strictObject({ type: z.enum(["site", "team"]), id: resourceId }),
   mode: z.enum(["execute", "validate", "explain"]).default("execute"),
   timeRange: AnalyticsTimeRangeInputDtoSchema.default({
     kind: "preset",

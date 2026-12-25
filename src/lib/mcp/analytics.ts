@@ -17,6 +17,10 @@ import {
   SiteExploreQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/explore";
 import { createResourceApplicationService } from "@/lib/api-v1/resources/application-service";
+import {
+  projectAttributionPaths,
+  projectAttributionReport,
+} from "@/lib/attribution/results";
 import { principalCanvasExploreExecutor } from "@/lib/custom-dashboards/server/canvas-principal";
 import { createDatabaseRuntime } from "@/lib/db";
 import {
@@ -58,13 +62,18 @@ import { ACTIVE_NOW_WINDOW_MS } from "@/lib/edge/ingest/constants";
 import type { readEventProducerSelection } from "@/lib/edge/sites/event-producer-selection";
 import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
-
 import {
-  attributionQuery,
-  goalTarget,
-  projectAttributionPaths,
-  projectAttributionReport,
-} from "./attribution";
+  projectRevenueBreakdown,
+  projectRevenueSummary,
+  projectRevenueTimeseries,
+  type RevenueResult,
+} from "@/lib/revenue/results";
+import {
+  projectSessionPaths,
+  sessionPathOptions,
+} from "@/lib/session-paths/results";
+
+import { checkedAttributionQuery, goalTarget } from "./attribution";
 import { MCP_BATCH_POLICY, mcpBatchWeight } from "./batch-policy";
 import {
   allowedQueryTypes,
@@ -114,6 +123,11 @@ import {
   projectQueryResult,
   projectRetentionObservation,
 } from "./query-result";
+import {
+  assertOneRevenueCurrency,
+  type RevenueCurrencies,
+  revenueResult,
+} from "./revenue";
 
 export {
   type Principal,
@@ -394,6 +408,9 @@ export function toolsFor(
     ]);
     if (!result.meta || !reference.meta) return { ...result, reference };
     const { resolvedRange, filterApplied, plannedScope } = reference.meta;
+    const { currencyConversion } = reference.meta as {
+      currencyConversion?: unknown;
+    };
     return {
       data: projectQueryResult(
         compareSeparateResults(result.data, reference.data),
@@ -403,7 +420,11 @@ export function toolsFor(
         ...result.meta,
         ...(resultFields === undefined ? {} : { resultFields }),
         referenceRange: resolvedRange,
-        reference: { filterApplied, plannedScope },
+        reference: {
+          filterApplied,
+          plannedScope,
+          ...(currencyConversion ? { currencyConversion } : {}),
+        },
       },
     };
   }
@@ -671,12 +692,17 @@ export function toolsFor(
     // Checked before a validation succeeds, not only before an execution.
     const attribution =
       type === "attribution.report" || type === "attribution.paths"
-        ? attributionQuery(parseQueryParams(type, params), principal)
+        ? checkedAttributionQuery(parseQueryParams(type, params), principal)
         : null;
     const goal =
       type === "goal.summary" || type === "goal.timeseries"
         ? goalTarget(parseQueryParams(type, params), principal)
         : null;
+    if (type.startsWith("revenue."))
+      assertOneRevenueCurrency(validated as RevenueCurrencies, ["params"], {
+        topic: "query",
+        item: type,
+      });
     const base = team
       ? teamQueryContext(teamId, "api-v1", allowedSiteIds)
       : siteQueryContext(siteId, "api-v1");
@@ -979,43 +1005,92 @@ export function toolsFor(
             },
             execution,
           );
+        case "session-paths": {
+          const { includeFlows, limit, ...request } =
+            options.session_paths.parse(params);
+          const result = await runtime.execute(
+            op,
+            { ...baseQuery, ...sessionPathOptions(request), limit },
+            execution,
+          );
+          if (!result.ok) return result;
+          const { flows, ...data } = projectSessionPaths(result.data, request);
+          return {
+            ...result,
+            data: includeFlows ? { ...data, flows } : data,
+          };
+        }
         case "funnel-analysis":
           return runtime.execute(
             op,
             { ...baseQuery, ...options.funnel.parse(params) },
             execution,
           );
-        case "attribution-report": {
-          const result = await runtime.execute(
-            op,
-            {
-              ...baseQuery,
-              ...attribution!,
-              match: options["attribution.report"].parse(params).creditedTo,
-              // Visitors are only read together with a trend.
-              interval: "month",
-            },
-            execution,
+        case "revenue-report": {
+          const { currency, convertTo, interval } =
+            type === "revenue.timeseries"
+              ? parseQueryParams(type, params)
+              : {
+                  ...parseQueryParams("revenue.summary", params),
+                  interval: undefined,
+                };
+          return revenueResult(
+            await runtime.execute(
+              op,
+              { ...baseQuery, interval, currency, convert: convertTo ?? null },
+              execution,
+            ),
+            convertTo,
+            (report): RevenueResult<unknown> =>
+              interval
+                ? projectRevenueTimeseries(report, interval)
+                : projectRevenueSummary(report),
           );
-          return result.ok
-            ? {
-                ...result,
-                data: projectAttributionReport(
-                  result.data,
-                  options["attribution.report"].parse(params).models,
-                ),
-              }
-            : result;
+        }
+        case "revenue-currency-breakdown": {
+          const { convertTo, ...breakdown } = parseQueryParams(
+            "revenue.breakdown",
+            params,
+          );
+          return revenueResult(
+            await runtime.execute(
+              op,
+              { ...baseQuery, ...breakdown, convert: convertTo },
+              execution,
+            ),
+            convertTo,
+            (result) =>
+              projectRevenueBreakdown(result, breakdown.dimension, convertTo),
+          );
+        }
+        case "attribution-report": {
+          const { convertTo, creditedTo, models } =
+            options["attribution.report"].parse(params);
+          return revenueResult(
+            await runtime.execute(
+              op,
+              {
+                ...baseQuery,
+                ...attribution!,
+                match: creditedTo,
+                visitors: true,
+              },
+              execution,
+            ),
+            convertTo,
+            (report) => projectAttributionReport(report, models),
+          );
         }
         case "attribution-paths": {
-          const result = await runtime.execute(
-            op,
-            { ...baseQuery, ...attribution! },
-            execution,
+          return revenueResult(
+            await runtime.execute(
+              op,
+              { ...baseQuery, ...attribution! },
+              execution,
+            ),
+            options["attribution.paths"].parse(params).convertTo,
+            projectAttributionPaths,
           );
-          return result.ok
-            ? { ...result, data: projectAttributionPaths(result.data) }
-            : result;
         }
         case "realtime": {
           const live = await runtime.execute(

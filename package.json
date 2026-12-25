@@ -197,6 +197,9 @@
       "INGEST_DO": {
         "description": "Durable Object namespace used for ingest buffering, realtime state, and batched D1 writes."
       },
+      "TASK_RUNNER_DO": {
+        "description": "Durable Object namespace that runs scheduled tasks in the background."
+      },
       "ARCHIVE_BUCKET": {
         "description": "Optional R2 bucket for cold archive storage. Leave it unbound unless you want to enable archive-to-R2."
       }

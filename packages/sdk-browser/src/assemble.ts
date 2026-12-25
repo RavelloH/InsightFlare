@@ -121,6 +121,7 @@ export function assembleTracker(
   // the same to it, and JSON.stringify leaves out undefined.
   const payload = {
     site: config.site,
+    endpoint: config.endpoint || undefined,
     query: config.query || undefined,
     hash: config.hash || undefined,
     urlParameterPolicy,

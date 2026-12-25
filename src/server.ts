@@ -30,21 +30,7 @@ declare module "@tanstack/react-router" {
 export class IngestDurableObject extends BaseIngestDurableObject {}
 export { AiUsageLedger } from "@/lib/edge/ai/ledger";
 export { EventAggregationStep } from "@/lib/edge/events/aggregation/step-entrypoint";
-/**
- * Exposes the same-Worker loopback entrypoint to Cron work only. Without
- * `ctx.exports` (older runtimes, tests) the aggregation falls back in-process.
- */
-function withLoopbackBindings(env: Env, ctx: ExecutionContext): Env {
-  const exports = (ctx as { exports?: Record<string, unknown> }).exports;
-  const binding = exports?.EventAggregationStep;
-  if (!binding) return env;
-  return new Proxy(env, {
-    get(target, property) {
-      if (property === "EVENT_AGGREGATION_STEPS") return binding;
-      return Reflect.get(target, property);
-    },
-  });
-}
+export { TaskRunner } from "@/lib/edge/scheduled-tasks/task-runner";
 function withPageHeaders(
   response: Response,
   pathname: string,
@@ -232,10 +218,7 @@ export default {
     registerInvocationMetrics(env, logger);
     logger.setRouteKey("scheduled.tasks");
     logger.info("scheduled.started");
-    const instrumentedEnv = instrumentEnv(
-      withLoopbackBindings(env, ctx),
-      logger,
-    );
+    const instrumentedEnv = instrumentEnv(env, logger);
     if (shouldSkipScheduledTasks(env)) {
       logger.info("scheduled.skipped");
       logger.emit();

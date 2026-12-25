@@ -1,6 +1,10 @@
 // Public entry point for the versioned HTTP API.
 export { createAnalysisDefinitionReader } from "./analytics/analysis-definition-reader";
 export {
+  handlePlannedSiteAttributionPaths,
+  handlePlannedSiteAttributionReport,
+} from "./analytics/attribution";
+export {
   handleSiteComparison,
   handleSiteComparisonBreakdown,
   handleTeamComparison,
@@ -12,6 +16,13 @@ export {
   handlePlannedSiteGoalTimeseries,
 } from "./analytics/goal-analysis";
 export { handlePlannedSiteOverview } from "./analytics/overview-handler";
+export {
+  handlePlannedSiteRevenueBreakdown,
+  handlePlannedSiteRevenueOrdersSearch,
+  handlePlannedSiteRevenueSummary,
+  handlePlannedSiteRevenueTimeseries,
+} from "./analytics/revenue";
+export { handlePlannedSiteSessionPaths } from "./analytics/session-paths";
 export { handlePlannedSiteBreakdown } from "./analytics/site-breakdown";
 export { handlePlannedSiteCrossBreakdown } from "./analytics/site-cross-breakdown";
 export {
@@ -36,7 +47,6 @@ export {
   handlePlannedSiteRealtimeSnapshot,
   handlePlannedSiteReferrers,
   handlePlannedSiteRetention,
-  handlePlannedSiteRevenueSummary,
   handlePlannedSiteSessionDetail,
   handlePlannedSiteSessionEvents,
   handlePlannedSiteSessionsSearch,
@@ -61,7 +71,10 @@ export {
   serializedUtf8ByteLength,
 } from "./application/request-budget";
 export { executeTypedBatch, TypedBatchValidationError } from "./batch/handler";
-export { SitePerformanceBreakdownDimensionSchema } from "./contract/dto/analytics";
+export {
+  SitePerformanceBreakdownDimensionSchema,
+  SiteRevenueBreakdownDimensionSchema,
+} from "./contract/dto/analytics";
 export { TypedBatchRequestSchema } from "./contract/dto/batch";
 export { fromRequestBodyError, fromZodIssues } from "./contract/errors";
 export {

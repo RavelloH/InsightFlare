@@ -299,6 +299,8 @@ describe("thin Hono route modules", () => {
         "performance_analysis",
         "event_analysis",
         "revenue_analysis",
+        "attribution_analysis",
+        "path_analysis",
         "event_schema_exploration",
         "funnel_analysis_and_management",
         "goal_analysis_and_management",

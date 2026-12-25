@@ -312,6 +312,61 @@ export const queryDetails = {
       "Avoid averaging bucket conversion rates without considering denominators; query goal.summary for overall rate.",
     ],
   },
+  session_paths: {
+    parameters: {
+      nodes:
+        "What the steps are: pages (default), events or both. Events that are recorded without an action, such as #engagement, are no steps.",
+      start:
+        "page:/path or event:<event key>, such as event:custom:signup. Paths start at its first occurrence in the session; without it, at the first step.",
+      end: "Written like start. Paths end at its first occurrence after the start, and sessions without it have no path; without end, they go to the last step.",
+      missed:
+        "true: the sessions that do not get from the start to the end instead, up to their last step. Needs end.",
+      direction:
+        "Which side steps are counted and long paths are kept from: forward (default) from the start, backward from the end. Use backward to see what comes before an end.",
+      steps: "Steps to show, 3, 5 (default) or 7.",
+      mergeIds:
+        "true (default): numbers and UUIDs in paths count as the same page, /orders/:id. false keeps the paths.",
+      directories:
+        "0 (default), or 1 or 2 to count all pages below the same directories as one: with 1, /blog/a and /blog/b/c are /blog/*.",
+      exclude:
+        "Up to 20 pages or events that are no steps; what is around them follows each other. Written like start.",
+      through:
+        "Only sessions at all of these places: [{step,node}], at most one for each step, counted from 1 in the direction. node null: the path is over before this step.",
+      limit: "Paths to list, 1–100, default 20. The rest is in other.",
+      includeFlows:
+        "true: also return the flows from each step to the next one, which can be long.",
+    },
+    resultFields: {
+      "data.totalSessions": "All sessions under the filter.",
+      "data.startedSessions":
+        "Sessions with the start, whatever comes after it; all sessions without a start.",
+      "data.sessions":
+        "Sessions with a path. With start and end, sessions / startedSessions is the rate that gets there, or with missed the rate that does not.",
+      "data.averageSteps / singleStepSessions / twoStepSessions":
+        "Steps per path including those not shown, and paths of one step or of two, which have nothing between start and end.",
+      "data.paths[]":
+        "steps in the order they happened, more (steps are left out: before the last one if the paths end there, otherwise after it) and sessions. Most sessions first.",
+      "data.other": "Number of paths beyond limit and their sessions.",
+      "data.flows[]":
+        'step, node, next and sessions, over all paths. next is the following step in the direction, null if the path is over. "other" adds up what a step does not name, "more" stands for steps left out before the end.',
+    },
+    interpretation: [
+      "Only what happened in the range counts, so a session across its border has a shorter path. A page seen twice in a row is one step.",
+      "The filter selects whole sessions by default. scope=event leaves out the steps that do not match.",
+      "A path shows order, not intent or cause.",
+    ],
+    withCompareTo: {
+      parameters: {},
+      resultFields: {
+        "data.current / data.reference": "The result of each range.",
+        "data.change":
+          "Absolute and relative deltas of the session counts and averageSteps, not of the paths.",
+      },
+      interpretation: [
+        "A path that one side does not list may be in its other rather than absent.",
+      ],
+    },
+  },
   funnel: {
     parameters: {
       funnelId: "Existing visible funnel ID.",
@@ -329,6 +384,112 @@ export const queryDetails = {
       "largestDropOffStepIndex identifies the largest absolute dropOffCount. The largest proportional loss can be another step; compare dropOffRate separately.",
     ],
   },
+  "revenue.summary": {
+    parameters: {
+      currency:
+        "Only orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Convert every order to this ISO 4217 currency with the rate of its day. Without it, each currency is reported on its own, whatever currency the site reports in.",
+    },
+    resultFields: {
+      "data.visitors":
+        "All visitors under the filter in the range; null if the filter selects single events.",
+      "data.currencies[]":
+        "currency, exponent, grossMinor, refundsMinor, netMinor, orders, refunds, averageOrderValueMinor, refundRate, buyers (visitors with an order), conversionRate (buyers / visitors) and orderLinks.",
+      "data.currencies[].orderLinks":
+        "Orders by their link to a visitor: visit (a recorded visit), direct (a session, visitor or user ID), missing (a visit ID that was never recorded) or none.",
+      "data.diagnostics":
+        "Refunds without a purchase, refunds in another currency and orders refunded for more than they cost; null with a filter.",
+      "meta.currencyConversion":
+        "convertedTo (null without a conversion), originalCurrencies and provisionalRates (recent days still use an earlier rate).",
+    },
+    interpretation: [
+      "Amounts are text in minor units: divide by 10^exponent. Never add amounts of different currencies; use convertTo for one total.",
+      "Purchases count at the time of the order and refunds at the time of the refund, so refundRate can exceed 1. A filter selects orders; refunds follow their order.",
+      "After a conversion, another currency in the result holds orders without an exchange rate. data_unavailable means that no rates could be read; query without convertTo.",
+      "Only purchases and refunds confirmed by the server count, not browser events with a similar name.",
+    ],
+    withCompareTo: {
+      parameters: {},
+      resultFields: {
+        "data.current / data.reference": "The result of each range.",
+        "data.change":
+          "Absolute and relative deltas of the visitors and, for each currency, of its values. Absolute amounts are text in minor units.",
+      },
+      interpretation: [
+        "A currency that only one range has is compared with zero.",
+      ],
+    },
+  },
+  "revenue.timeseries": {
+    parameters: {
+      interval: "hour/day/week/month; default day. hour for at most 31 days.",
+      currency:
+        "Only orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Convert every order to this ISO 4217 currency with the rate of its day. Without it, each currency is reported on its own, whatever currency the site reports in.",
+    },
+    resultFields: {
+      "data.currencies[]":
+        "currency, exponent and the totals grossMinor, refundsMinor, netMinor and orders.",
+      "data.currencies[].points[]":
+        "timestamp (start of the bucket) and the same amounts and orders, also for buckets without any.",
+      "meta.currencyConversion":
+        "convertedTo, originalCurrencies and provisionalRates, as in revenue.summary.",
+    },
+    interpretation: [
+      "Amounts are text in minor units: divide by 10^exponent. Never add amounts of different currencies; use convertTo for one total.",
+      "The last bucket can still be incomplete. netMinor can be negative in a bucket with refunds of earlier orders.",
+    ],
+    withCompareTo: {
+      parameters: {},
+      resultFields: {
+        "data.current / data.reference": "The result of each range.",
+        "data.change":
+          "Deltas of the totals of each currency, not of its points.",
+      },
+      interpretation: [
+        "Buckets of the two ranges are not aligned; compare them by position only if the ranges have the same length.",
+      ],
+    },
+  },
+  "revenue.breakdown": {
+    parameters: {
+      dimension:
+        "channel (default), referrer or campaign of the session of the order, country or device of its visit, or kind (order type that the server sent, such as renewal).",
+      limit:
+        "Values to list for each currency, 1–100, default 20. The rest is in other.",
+      currency:
+        "Only orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Convert every order to this ISO 4217 currency with the rate of its day. Without it, each currency is reported on its own, whatever currency the site reports in.",
+    },
+    resultFields: {
+      "data.currencies[].items[]":
+        "value, grossMinor, refundsMinor, netMinor, orders and visitors with this value, highest gross first. An empty value means that the session or order has none. visitors is null for kind or if the filter selects single events.",
+      "data.currencies[].other":
+        "Number and amounts of the values beyond limit.",
+      "data.currencies[].unknown":
+        "Orders that no recorded session or visit is known for, and refunds without a purchase.",
+      "meta.currencyConversion":
+        "convertedTo, originalCurrencies and provisionalRates, as in revenue.summary.",
+    },
+    interpretation: [
+      "Amounts are text in minor units: divide by 10^exponent. Never add amounts of different currencies; use convertTo for one total.",
+      "The source is that of the session that ordered. Use attribution.report with a purchase conversion to credit earlier sessions as well.",
+    ],
+    withCompareTo: {
+      parameters: {},
+      resultFields: {
+        "data.current / data.reference": "The result of each range.",
+        "data.change.currencies[].items[]":
+          "value and change with the deltas of its amounts and orders; change is null if one range has the value only within other.",
+      },
+      interpretation: [
+        "Raise limit if a change is null. Read data.current and data.reference for other and unknown.",
+      ],
+    },
+  },
   "attribution.report": {
     parameters: {
       conversion:
@@ -338,6 +499,10 @@ export const queryDetails = {
       counting:
         "visitor (once per visitor, default), session (once per session) or every (each occurrence). Purchases always count one by one.",
       lookbackDays: "7, 30 or 90 days before each conversion; default 30.",
+      currency:
+        "Purchases only: orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Purchases only: convert every order to this ISO 4217 currency with the rate of its day. Without it, there is a group for each currency, whatever currency the site reports in.",
       models:
         "Any of last_non_direct (default), last, first and linear. The first one orders the items.",
       creditedTo:
@@ -355,8 +520,8 @@ export const queryDetails = {
       "data.groups[].other": "Number and credits of the values beyond limit.",
       "data.groups[].unattributed":
         "Credits without a known session. Direct visits are attributed.",
-      "data.reporting":
-        "For purchases: whether and into which currency orders were converted.",
+      "meta.currencyConversion":
+        "For purchases: convertedTo, originalCurrencies and provisionalRates, as in revenue.summary.",
     },
     interpretation: [
       "The filter and time range select conversions. The sessions before them count even if they do not match or began earlier.",
@@ -385,6 +550,10 @@ export const queryDetails = {
       counting:
         "visitor (once per visitor, default), session (once per session) or every (each occurrence). Purchases always count one by one.",
       lookbackDays: "7, 30 or 90 days before each conversion; default 30.",
+      currency:
+        "Purchases only: orders in this ISO 4217 currency. Not together with convertTo.",
+      convertTo:
+        "Purchases only: convert every order to this ISO 4217 currency with the rate of its day. Without it, there is a group for each currency, whatever currency the site reports in.",
       limit:
         "Largest paths to keep, 1–100, default 20; for purchases by conversions, gross and net each. The rest is in other.",
     },
@@ -396,8 +565,8 @@ export const queryDetails = {
         "Conversions by the number of sessions. to is exclusive; null means no upper bound.",
       "data.groups[].delays[]":
         "Conversions by the time from the first session, in milliseconds.",
-      "data.reporting":
-        "For purchases: whether and into which currency orders were converted.",
+      "meta.currencyConversion":
+        "For purchases: convertedTo, originalCurrencies and provisionalRates, as in revenue.summary.",
     },
     interpretation: [
       "A step is a whole session, not a page. Being on a path does not prove influence.",

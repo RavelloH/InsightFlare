@@ -113,11 +113,45 @@ export const queryGuides = {
     { goalId: "<goal id>", interval: "day" },
     "Keep the goal definition and conversion basis consistent when comparing buckets.",
   ),
+  session_paths: {
+    ...guide(
+      "List the pages and events of sessions in order: where visitors go after a page, before an event, or instead of an end.",
+      { start: "page:/pricing", steps: 5 },
+      "A path can take any way between its start and end. For fixed steps in order, or steps in several sessions, use a funnel.",
+      "Take pages from traffic.pages and event keys from events.types.",
+    ),
+    compare: { start: "page:/pricing" },
+  },
   funnel: guide(
     "Analyze ordered conversion steps for an existing funnel.",
     { funnelId: "<funnel id>" },
     "Read the funnel definition for steps, matching rules and conversion window before interpreting drop-off.",
   ),
+  "revenue.summary": {
+    ...guide(
+      "Summarize revenue, refunds, orders, average order value and buyers for each currency.",
+      {},
+      "Each currency is on its own unless convertTo converts all orders to one.",
+      'For single orders use search_records(type=order). Filter by the order type with event.payload("/kind").',
+    ),
+    compare: { convertTo: "USD" },
+  },
+  "revenue.timeseries": {
+    ...guide(
+      "Inspect revenue, refunds and orders over time for each currency.",
+      { interval: "day" },
+      "Buckets are listed even without orders. Refunds count when they happened.",
+    ),
+    compare: { interval: "day", convertTo: "USD" },
+  },
+  "revenue.breakdown": {
+    ...guide(
+      "Break revenue down by channel, referrer, campaign, country, device or order type.",
+      { dimension: "channel", limit: 20 },
+      "This is the session that ordered. attribution.report also credits the sessions before it.",
+    ),
+    compare: { dimension: "channel", convertTo: "USD" },
+  },
   "attribution.report": {
     ...guide(
       "Credit conversions to the traffic sources, landing pages, countries or devices of the sessions before them.",

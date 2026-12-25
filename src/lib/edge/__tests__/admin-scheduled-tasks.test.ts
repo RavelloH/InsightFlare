@@ -9,6 +9,10 @@ vi.mock("@/lib/edge/admin/response", () => ({
     (msg: string, _code?: string, _req?: Request) =>
       new Response(JSON.stringify({ ok: false, error: msg }), { status: 400 }),
   ),
+  conflict: vi.fn(
+    (msg: string) =>
+      new Response(JSON.stringify({ ok: false, error: msg }), { status: 409 }),
+  ),
   forb: vi.fn(
     (msg: string, _code?: string, _req?: Request) =>
       new Response(JSON.stringify({ ok: false, error: msg }), { status: 403 }),
@@ -34,8 +38,8 @@ vi.mock("@/lib/edge/admin/response", () => ({
     (value: unknown) => value === true || value === "true" || value === 1,
   ),
 }));
-vi.mock("@/lib/edge/scheduled-tasks/registry", () => ({
-  SCHEDULED_TASKS: [
+vi.mock("@/lib/edge/scheduled-tasks/registry", () => {
+  const SCHEDULED_TASKS = [
     {
       key: "hourly-rollup",
       name: "Hourly Rollup",
@@ -43,6 +47,8 @@ vi.mock("@/lib/edge/scheduled-tasks/registry", () => ({
       schedule: "0 * * * *",
       trigger: "cron",
       enabled: true,
+      manualRun: true,
+      stoppable: true,
     },
     {
       key: "cleanup",
@@ -51,10 +57,24 @@ vi.mock("@/lib/edge/scheduled-tasks/registry", () => ({
       schedule: "0 0 * * *",
       trigger: "cron",
       enabled: false,
+      manualRun: true,
       internalSchedule: { kind: "daily", timezone: "UTC", time: "instance" },
     },
-  ],
-}));
+    {
+      key: "report",
+      name: "Report",
+      description: "Needs the Cron invocation",
+      schedule: "0 0 * * *",
+      trigger: "cron",
+      enabled: true,
+    },
+  ];
+  return {
+    SCHEDULED_TASKS,
+    getScheduledTaskDefinition: (key: string) =>
+      SCHEDULED_TASKS.find((task) => task.key === key),
+  };
+});
 import { handleScheduledTasksAdmin } from "@/lib/edge/admin/scheduled-tasks/handler";
 interface MockStatement {
   bind: ReturnType<typeof vi.fn>;
@@ -266,7 +286,7 @@ describe("handleScheduledTasksAdmin", () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as any;
     expect(body.ok).toBe(true);
-    expect(body.tasks).toHaveLength(2);
+    expect(body.tasks).toHaveLength(3);
     expect(body.tasks[0].key).toBe("hourly-rollup");
     expect(body.tasks[0].runs30d).toBe(100);
     expect(body.health.totalRuns24h).toBe(10);
@@ -790,5 +810,121 @@ describe("handleScheduledTasksAdmin", () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as any;
     expect(body.ok).toBe(true);
+  });
+
+  describe("task control", () => {
+    const start = vi.fn();
+    const stop = vi.fn();
+    const patch = (body: Record<string, unknown>, env = createEnv()) => {
+      Object.assign(env, {
+        TASK_RUNNER_DO: {
+          idFromName: (name: string) => name,
+          get: () => ({ start, stop }),
+        },
+      });
+      const req = new Request(
+        "https://app.test/api/private/admin/scheduled-tasks",
+        { method: "PATCH", body: JSON.stringify(body) },
+      );
+      return handleScheduledTasksAdmin(
+        req,
+        env,
+        new URL(req.url),
+        async () => ({
+          isAdmin: true,
+          user: { id: "admin-1" },
+        }),
+      );
+    };
+
+    it("starts a task for the administrator and shows it as active", async () => {
+      start.mockReset().mockResolvedValue(true);
+      const response = await patch({ taskKey: "hourly-rollup", action: "run" });
+      expect(response.status).toBe(200);
+      expect(start).toHaveBeenCalledWith({
+        taskKey: "hourly-rollup",
+        trigger: "manual",
+        requestedBy: "admin-1",
+      });
+      const { tasks } = (await response.json()) as any;
+      expect(
+        tasks.map(({ key, active, manualRun, stoppable }: any) => ({
+          key,
+          active,
+          manualRun,
+          stoppable,
+        })),
+      ).toEqual([
+        {
+          key: "hourly-rollup",
+          active: true,
+          manualRun: true,
+          stoppable: true,
+        },
+        { key: "cleanup", active: false, manualRun: true, stoppable: false },
+        { key: "report", active: false, manualRun: false, stoppable: false },
+      ]);
+    });
+
+    it("asks a running task to stop", async () => {
+      stop.mockReset().mockResolvedValue(true);
+      expect(
+        (await patch({ taskKey: "hourly-rollup", action: "stop" })).status,
+      ).toBe(200);
+      expect(stop).toHaveBeenCalledOnce();
+    });
+
+    it("reports a conflict when the task is already in that state", async () => {
+      start.mockReset().mockResolvedValue(false);
+      stop.mockReset().mockResolvedValue(false);
+      for (const action of ["run", "stop"])
+        expect((await patch({ taskKey: "hourly-rollup", action })).status).toBe(
+          409,
+        );
+    });
+
+    it.each([
+      { taskKey: "report", action: "run" },
+      { taskKey: "cleanup", action: "stop" },
+      { taskKey: "missing", action: "run" },
+      { taskKey: "hourly-rollup", action: "pause" },
+      { taskKey: "hourly-rollup", action: "run", dailyTime: "invalid" },
+    ])("rejects $action for $taskKey", async (body) => {
+      start.mockReset();
+      stop.mockReset();
+      expect((await patch(body)).status).toBe(400);
+      expect(start).not.toHaveBeenCalled();
+      expect(stop).not.toHaveBeenCalled();
+    });
+
+    it("shows a task as active only while its claim is valid", async () => {
+      const now = Math.floor(Date.now() / 1000);
+      const env = createEnv({
+        prepare: vi.fn((sql: string) =>
+          statement(
+            sql.includes("claimExpiresAt")
+              ? {
+                  all: [
+                    { taskKey: "hourly-rollup", claimExpiresAt: now + 60 },
+                    { taskKey: "cleanup", claimExpiresAt: now - 60 },
+                  ].map((row) => ({
+                    enabled: 1,
+                    nextRunAt: now,
+                    scheduleJson: "{}",
+                    scheduleAnchorAt: 0,
+                    ...row,
+                  })),
+                }
+              : {},
+          ),
+        ),
+      });
+      const { tasks } = (await (await patch({}, env)).json()) as any;
+      expect(tasks.map((task: any) => task.active)).toEqual([
+        true,
+        false,
+        false,
+      ]);
+    });
   });
 });

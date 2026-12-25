@@ -11,6 +11,7 @@ import type { PageRequest, PaginationMeta } from "@/lib/pagination";
 import type {
   RevenueBreakdown,
   RevenueBreakdownTrend,
+  RevenueCurrencyBreakdown,
   RevenueDimension,
   RevenueOrdersPage,
   RevenueRefundState,
@@ -39,7 +40,6 @@ import type {
   CanonicalJourneyEventPage,
   CanonicalJourneySessionPage,
   CanonicalJourneyVisitorPage,
-  CanonicalRevenueSummaryResult,
   CanonicalSessionDetailResult,
   CanonicalVisitorDetailResult,
 } from "./operation-results";
@@ -232,15 +232,13 @@ export interface RetentionQuery extends BaseQuery {
   readonly returnEvent?: string;
 }
 
-/** Revenue summary: a site time window and an optional ISO 4217 currency. */
-export interface RevenueSummaryQuery extends BaseQuery {
-  readonly currency?: string;
-}
-
 export interface RevenueReportQuery extends BaseQuery {
-  readonly interval: Interval;
+  /** Without it, the report has no trend. */
+  readonly interval?: Interval;
   /** Currency to convert to, null for none; by default that of the site. */
   readonly convert?: string | null;
+  /** Only orders in this currency; not together with a conversion. */
+  readonly currency?: string;
 }
 
 export interface RevenueBreakdownQuery extends BaseQuery {
@@ -253,8 +251,19 @@ export interface RevenueBreakdownQuery extends BaseQuery {
   readonly interval?: Interval;
 }
 
+export interface RevenueCurrencyBreakdownQuery extends BaseQuery {
+  readonly dimension: RevenueDimension;
+  /** Only orders in this currency; not together with a conversion. */
+  readonly currency?: string;
+  /** Currency to convert all orders to. */
+  readonly convert?: string;
+  /** Values to list for each currency. */
+  readonly limit: number;
+}
+
 export interface RevenueOrdersQuery extends BaseQuery {
-  readonly currency: string;
+  /** Without it, the orders of every currency. */
+  readonly currency?: string;
   /** Convert all orders to `currency` instead of selecting those in it. */
   readonly convert: boolean;
   readonly search?: string;
@@ -276,6 +285,9 @@ export interface AttributionQuery extends BaseQuery {
   readonly renewals: boolean;
   /** For orders, as in `RevenueReportQuery`. */
   readonly convert?: string | null;
+  readonly currency?: string;
+  /** Read the visitors under the filter without a trend. */
+  readonly visitors?: boolean;
   readonly limit: number;
 }
 
@@ -545,10 +557,6 @@ export interface CanonicalOperationMap {
     readonly query: LegacyEventQuery;
     readonly result: CanonicalEventSummaryResult;
   };
-  readonly "revenue-summary": {
-    readonly query: RevenueSummaryQuery;
-    readonly result: CanonicalRevenueSummaryResult;
-  };
   readonly "revenue-report": {
     readonly query: RevenueReportQuery;
     readonly result: RevenueReport;
@@ -556,6 +564,10 @@ export interface CanonicalOperationMap {
   readonly "revenue-breakdown": {
     readonly query: RevenueBreakdownQuery;
     readonly result: RevenueBreakdown | RevenueBreakdownTrend;
+  };
+  readonly "revenue-currency-breakdown": {
+    readonly query: RevenueCurrencyBreakdownQuery;
+    readonly result: RevenueCurrencyBreakdown;
   };
   readonly "revenue-orders": {
     readonly query: RevenueOrdersQuery;
@@ -566,7 +578,7 @@ export interface CanonicalOperationMap {
     readonly result: AttributionReport;
   };
   readonly "attribution-paths": {
-    readonly query: Omit<AttributionQuery, "interval" | "match">;
+    readonly query: Omit<AttributionQuery, "interval" | "match" | "visitors">;
     readonly result: AttributionPathReport;
   };
   readonly "session-paths": {

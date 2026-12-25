@@ -7,10 +7,10 @@ import { S, settle } from "../kernel";
 export const hideHooks: Array<(unload: boolean) => void> = [];
 
 function hide(unload: boolean) {
+  S.hiding_ = true;
   settle();
   // Hooks isolate their own errors (capture never throws). A revocation
   // inside a hook stops the later ones through their mode hooks.
-  S.hiding_ = true;
   for (const hook of hideHooks) hook(unload);
   S.drain_?.(unload);
   S.hiding_ = false;

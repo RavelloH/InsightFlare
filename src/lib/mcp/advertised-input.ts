@@ -54,8 +54,8 @@ const SHARED_FIELDS = [
  * that several tools would repeat are described instead of written out: the
  * filter syntax tree, repeated filter/timeRange/queryType sub-schemas, scoped
  * explore query variants, the range and filter of a comparison, and the pattern
- * of a timestamp. Calls are validated against the complete schema, which
- * get_help returns.
+ * of a timestamp. The lengths of texts are left out. Calls are validated
+ * against the complete schema, which get_help returns.
  */
 export function advertisedInput(name: Tool) {
   const schema = schemas[name];
@@ -81,6 +81,11 @@ export function advertisedInput(name: Tool) {
               }) {
                 if (jsonSchema.format === "date-time")
                   delete jsonSchema.pattern;
+                // A call beyond these limits is answered with them.
+                if (jsonSchema.type === "string") {
+                  delete jsonSchema.minLength;
+                  delete jsonSchema.maxLength;
+                }
                 if (zodSchema === batchQuery)
                   jsonSchema.properties = {
                     ...(jsonSchema.properties as object),
@@ -103,8 +108,12 @@ export function advertisedInput(name: Tool) {
                         "Written like filter of the query. Omit to use the same filter; null for none.",
                     },
                   };
-                if (zodSchema === query.shape.params)
+                if (zodSchema === query.shape.params) {
+                  // Any object, which its type already says.
+                  delete jsonSchema.propertyNames;
+                  delete jsonSchema.additionalProperties;
                   jsonSchema.description = querySignatures();
+                }
                 if (zodSchema === InlineQueryFilterDtoSchema)
                   jsonSchema.properties = {
                     ...(jsonSchema.properties as object),

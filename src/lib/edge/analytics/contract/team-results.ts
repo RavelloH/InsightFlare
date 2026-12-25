@@ -59,6 +59,7 @@ export interface TeamDashboardData {
 }
 export interface TeamOverviewQueryResult {
   readonly data: OverviewMetrics;
+  readonly events?: number;
   readonly source: QuerySource;
   readonly approximateVisitors: boolean;
 }

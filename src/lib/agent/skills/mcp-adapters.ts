@@ -111,6 +111,36 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
       "explore",
     ],
   },
+  revenue_analysis: {
+    tools: ["query", "search_records"],
+    steps: [
+      "Query revenue.summary; use convertTo when one total over several currencies is wanted, and compareTo for a change between two ranges.",
+      "Explain it with revenue.timeseries and revenue.breakdown; use attribution.report to credit the sessions before the order as well.",
+      "List single orders with search_records(type=order) only when they are asked for. Report amounts with the exponent of their currency, never add currencies, and mention non-zero diagnostics and orders without a link.",
+    ],
+    queries: [
+      "revenue.summary",
+      "revenue.timeseries",
+      "revenue.breakdown",
+      "attribution.report",
+    ],
+  },
+  attribution_analysis: {
+    tools: ["query"],
+    steps: [
+      "Query attribution.report for the conversion in question: a purchase, event, page, goal or an unsaved condition. Start with last_non_direct and channel; add models to see how the credit depends on them, and creditedTo to look into one source by another dimension.",
+      "Query attribution.paths with the same conversion, counting and lookbackDays for the order, number and delay of sessions. Report the model and lookback, and how many conversions could not be attributed. Credit does not prove a cause.",
+    ],
+    queries: ["attribution.report", "attribution.paths"],
+  },
+  path_analysis: {
+    tools: ["query"],
+    steps: [
+      "Query session_paths. Set start to see where visitors go next, direction=backward with end to see what comes before, and both for the ways between them; missed shows the sessions that do not arrive.",
+      "If most paths differ, merge pages with directories or leave out steps with exclude. Use a funnel for fixed steps in order. Report the share of sessions with its denominator, and the paths within other.",
+    ],
+    queries: ["session_paths", "traffic.pages", "events.types"],
+  },
   event_schema_exploration: {
     tools: ["query"],
     steps: [

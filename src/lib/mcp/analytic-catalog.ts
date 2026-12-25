@@ -5,6 +5,7 @@ import {
 } from "@/lib/edge/analytics/contract/operations/explore";
 import { SitePerformanceBreakdownDimensionSchema } from "@/lib/edge/analytics/contract/performance-dimensions";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
+import { REVENUE_DIMENSIONS } from "@/lib/revenue/report";
 
 import {
   comparisonBreakdownMetric,
@@ -56,14 +57,17 @@ function metricMetadata(id: string) {
     "overallConversionRate",
     "dropOffRate",
     "shareOfAllEvents",
+    "refundRate",
     "rate",
   ].includes(id);
+  const amount = id.endsWith("Minor");
   const average = [
     "averageSessions",
     "averageDelayMs",
     "avgDurationMs",
     "viewsPerSession",
     "avgEventsPerSession",
+    "averageOrderValueMinor",
   ].includes(id);
   const performance = (performanceMetric.options as readonly string[]).includes(
     id,
@@ -78,6 +82,7 @@ function metricMetadata(id: string) {
     "totalProgressions",
     "convertedProgressions",
     "convertedVisitors",
+    "buyers",
     "conversions",
     "attributed",
     "dropOffCount",
@@ -88,47 +93,55 @@ function metricMetadata(id: string) {
   ].includes(id);
   const unit = ratio
     ? "ratio"
-    : id === "cls" ||
-        id === "averageSessions" ||
-        id === "viewsPerSession" ||
-        id === "avgEventsPerSession"
-      ? "decimal"
-      : performance || id.endsWith("Ms")
-        ? "ms"
-        : "count";
+    : amount
+      ? "currency-minor"
+      : id === "cls" ||
+          id === "averageSessions" ||
+          id === "viewsPerSession" ||
+          id === "avgEventsPerSession"
+        ? "decimal"
+        : performance || id.endsWith("Ms")
+          ? "ms"
+          : "count";
   const category = performance
     ? "performance"
-    : id === "activeNow"
-      ? "realtime"
-      : [
-            "events",
-            "eventTypes",
-            "avgEventsPerSession",
-            "shareOfAllEvents",
-            "totalEvents",
-            "occurrences",
-          ].includes(id)
-        ? "event"
+    : amount || ["orders", "refunds", "refundRate", "buyers"].includes(id)
+      ? "revenue"
+      : id === "activeNow"
+        ? "realtime"
         : [
-              ...conversionMetrics,
-              "stepConversionRate",
-              "overallConversionRate",
-              "dropOffRate",
-              "dropOffCount",
-              "totalProgressions",
-              "convertedProgressions",
-              "conversions",
-              "attributed",
-              "convertedVisitors",
-              "averageSessions",
-              "averageDelayMs",
-            ].some((metric) => metric === id)
-          ? "conversion"
-          : "traffic";
+              "events",
+              "eventTypes",
+              "avgEventsPerSession",
+              "shareOfAllEvents",
+              "totalEvents",
+              "occurrences",
+            ].includes(id)
+          ? "event"
+          : [
+                ...conversionMetrics,
+                "stepConversionRate",
+                "overallConversionRate",
+                "dropOffRate",
+                "dropOffCount",
+                "totalProgressions",
+                "convertedProgressions",
+                "conversions",
+                "attributed",
+                "convertedVisitors",
+                "averageSessions",
+                "averageDelayMs",
+              ].some((metric) => metric === id)
+            ? "conversion"
+            : "traffic";
   return {
     category,
     unit,
-    valueType: ratio || average || performance ? "decimal" : "integer",
+    valueType: amount
+      ? "string"
+      : ratio || average || performance
+        ? "decimal"
+        : "integer",
     aggregation: ratio
       ? "ratio"
       : average
@@ -360,6 +373,30 @@ export function analyticCatalog(
       "funnel",
       "data.analysis.summary",
     );
+    for (const [query, path] of [
+      ["revenue.summary", "data.currencies[]"],
+      ["revenue.timeseries", "data.currencies[] and its points[]"],
+      ["revenue.breakdown", "data.currencies[].items[]"],
+    ] as const)
+      result(
+        ["grossMinor", "refundsMinor", "netMinor", "orders"],
+        query,
+        path,
+        "Per currency; amounts are text in minor units.",
+      );
+    result(
+      [
+        "averageOrderValueMinor",
+        "refunds",
+        "refundRate",
+        "buyers",
+        "conversionRate",
+      ],
+      "revenue.summary",
+      "data.currencies[]",
+    );
+    result(["visitors"], "revenue.summary", "data.visitors");
+    result(["visitors"], "revenue.breakdown", "data.currencies[].items[]");
     for (const query of ["attribution.report", "attribution.paths"] as const)
       result(
         ["conversions", "attributed"],
@@ -386,6 +423,12 @@ export function analyticCatalog(
     result(["visitors"], "attribution.report", "data.visitors");
     result(["averageDelayMs"], "attribution.paths", "data.groups[].paths[]");
     result(["visitors", "rate"], "retention", "data.cohorts[].periods[]");
+    result(
+      ["sessions"],
+      "session_paths",
+      "data and data.paths[]",
+      "Sessions with a path from the start to the end, and those with each path.",
+    );
   } else {
     for (const query of [
       "traffic.breakdown",
@@ -399,6 +442,7 @@ export function analyticCatalog(
           : "params.dimension",
       );
     input(fields, "filter_values", "params.field");
+    input(REVENUE_DIMENSIONS, "revenue.breakdown", "params.dimension");
     for (const query of ["attribution.report", "attribution.paths"] as const)
       input(ATTRIBUTION_DIMENSIONS, query, "params.dimension");
     input(

@@ -8,7 +8,12 @@ import {
 import type { Env } from "@/lib/edge/types";
 import { ONE_HOUR_MS } from "@/lib/edge/utils";
 
-import type { ScheduledTaskLogger, ScheduledTaskOutcome } from "./runner";
+import type {
+  ScheduledTaskContext,
+  ScheduledTaskLogger,
+  ScheduledTaskOutcome,
+  ScheduledTaskStopReason,
+} from "./runner";
 const ROLLUP_MAX_HOURS_PER_SITE = 24 * 7;
 // Active visits ('open' and 'hidden_pending') remain mutable until finalized and
 // must hold back safeEndHour. Previously sealed visit_hourly_rollups rows are not
@@ -17,6 +22,7 @@ const ROLLUP_MAX_HOURS_PER_SITE = 24 * 7;
 const ACTIVE_VISIT_STATUS_SQL = "('open', 'hidden_pending')";
 interface HourlyAggregationOptions {
   logger?: ScheduledTaskLogger;
+  shouldStop?: ScheduledTaskContext["shouldStop"];
 }
 interface HourlyAggregationSummary {
   cutoffMs: number;
@@ -493,7 +499,11 @@ export async function runHourlyAggregation(
     },
   );
 
+  let stopped: ScheduledTaskStopReason | null = null;
   for (const site of candidates) {
+    // Finished sites are current, so a later run continues with the others.
+    stopped = options.shouldStop?.() ?? null;
+    if (stopped) break;
     if (!site.siteId) continue;
     if (
       site.aggregatedUntilHour !== null &&
@@ -576,5 +586,5 @@ export async function runHourlyAggregation(
     rollupRowsWritten: summary.rollupRowsWritten,
     staleOpenVisitsFinalized: summary.staleOpenVisitsFinalized,
   });
-  return { status, summary: { ...summary } };
+  return { status, summary: { ...summary }, ...(stopped ? { stopped } : {}) };
 }

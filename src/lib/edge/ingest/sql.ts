@@ -324,6 +324,17 @@ export const CREATE_BUFFERED_CUSTOM_EVENTS_SQL = `
   )
 `;
 
+export interface VisitIdentityBindingInput {
+  userId?: string | null;
+  userName?: string | null;
+}
+
+export function visitIdentityBindings(
+  identity: VisitIdentityBindingInput,
+): [string | null, string | null] {
+  return [identity.userId || null, identity.userName || null];
+}
+
 export function visitBindings(
   row: VisitBindingRow,
   sitePk: number | null = null,
@@ -375,8 +386,7 @@ export function visitBindings(
     row.screenWidth,
     row.screenHeight,
     row.language,
-    row.userId || null,
-    row.userName || null,
+    ...visitIdentityBindings(row),
     row.perfTtfbMs,
     row.perfFcpMs,
     row.perfLcpMs,
@@ -390,8 +400,7 @@ export function visitBindings(
 
 function visitDetailValues(row: VisitBindingRow): SqlBinding[] {
   return [
-    row.userId || null,
-    row.userName || null,
+    ...visitIdentityBindings(row),
     row.perfTtfbMs,
     row.perfFcpMs,
     row.perfLcpMs,
