@@ -34,6 +34,7 @@ import {
   queryEventTotalsTrendFromD1,
   queryEventTypeTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/events-trend";
+import { sqlTrimExpression } from "@/lib/edge/analytics/providers/d1/internal/filter-sql-scalar-compare";
 import { queryFunnelAnalysis } from "@/lib/edge/analytics/providers/d1/internal/funnels";
 import {
   buildSessionAggregationSql,
@@ -1522,7 +1523,7 @@ describe("event detail D1 SQL", () => {
 
       const query = d1.calls.at(-1);
       expect(query?.sql).toContain("scoped_event_source AS");
-      expect(query?.sql).toContain("TRIM(es.pathname) = ?");
+      expect(query?.sql).toContain(`${sqlTrimExpression("es.pathname")} = ?`);
     } finally {
       d1.close();
     }

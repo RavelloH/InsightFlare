@@ -30,6 +30,7 @@ import {
   normalizedSqlColumn,
   normalizeSqlComparisonValue,
   scalarBinding,
+  sqlTrimExpression,
   stringMatchSqlExpression,
 } from "./filter-sql-scalar-compare";
 
@@ -252,8 +253,8 @@ function jsonOrStringComparison(
     const test = item.operator === "startsWith" ? "= 1" : "> 0";
     const bound =
       item.field.comparison === "case-insensitive"
-        ? "LOWER(TRIM(?))"
-        : "TRIM(?)";
+        ? `LOWER(${sqlTrimExpression("?")})`
+        : sqlTrimExpression("?");
     const matches = values.map((value) => {
       compiler.bindings.push(value);
       return `INSTR(${normalized}, ${bound}) ${test}`;
@@ -265,8 +266,8 @@ function jsonOrStringComparison(
   compiler.orLikeIndex += 1;
   const value =
     item.field.comparison === "case-insensitive"
-      ? `LOWER(TRIM(${alias}.value))`
-      : `TRIM(${alias}.value)`;
+      ? `LOWER(${sqlTrimExpression(`${alias}.value`)})`
+      : sqlTrimExpression(`${alias}.value`);
   return `EXISTS (
     SELECT 1
     FROM json_each(${push(compiler, JSON.stringify(values))}) AS ${alias}

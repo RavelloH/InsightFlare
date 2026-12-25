@@ -1179,4 +1179,334 @@ describe("D1 SQL vs TypeScript reference evaluator differential parity", () => {
       db.close();
     }
   });
+
+  it("matches SQLite and TS whitespace trimming for NBSP, tabs, ordinary spaces, projected fields, and NULL/NOT", () => {
+    interface WhitespaceVisit {
+      readonly visit_id: string;
+      readonly session_id: string;
+      readonly visitor_id: string;
+      readonly pathname: string;
+      readonly title: string | null;
+      readonly city: string | null;
+      readonly started_at: number;
+    }
+
+    const visits: readonly WhitespaceVisit[] = [
+      // s_nbsp: raw NBSP-padded title (matches exact regression case) and NBSP-padded non-ASCII city
+      {
+        visit_id: "vw1",
+        session_id: "s_nbsp",
+        visitor_id: "u_nbsp",
+        pathname: "/nbsp",
+        title: "\u00a0Hello\u00a0",
+        city: "\u00a0ÉVRY\u00a0",
+        started_at: 10,
+      },
+      // s_tab: tab-padded title and tab-padded city
+      {
+        visit_id: "vw2",
+        session_id: "s_tab",
+        visitor_id: "u_tab",
+        pathname: "/tab",
+        title: "\tHello\t",
+        city: "\tParis\t",
+        started_at: 20,
+      },
+      // s_space: ordinary U+0020 space-padded title and city
+      {
+        visit_id: "vw3",
+        session_id: "s_space",
+        visitor_id: "u_space",
+        pathname: "/space",
+        title: "  Hello  ",
+        city: "  Lyon  ",
+        started_at: 30,
+      },
+      // s_mixed_ws: multi-visit with mixed whitespace on first visit and tab/NBSP on second
+      {
+        visit_id: "vw4",
+        session_id: "s_mixed_ws",
+        visitor_id: "u_mixed_ws",
+        pathname: "/mixed-1",
+        title: " \t\u00a0Alpha\u00a0\t ",
+        city: "\t\u00a0Berlin ",
+        started_at: 40,
+      },
+      {
+        visit_id: "vw5",
+        session_id: "s_mixed_ws",
+        visitor_id: "u_mixed_ws",
+        pathname: "/mixed-2",
+        title: "\u00a0Beta\u00a0",
+        city: "  amsterdam\t",
+        started_at: 50,
+      },
+      // s_ws_only: whitespace-only (NBSP + space + tab) non-empty title
+      {
+        visit_id: "vw6",
+        session_id: "s_ws_only",
+        visitor_id: "u_ws_only",
+        pathname: "/ws-only",
+        title: "\u00a0 \t",
+        city: "\u00a0\t",
+        started_at: 60,
+      },
+      // s_empty: raw empty string title
+      {
+        visit_id: "vw7",
+        session_id: "s_empty",
+        visitor_id: "u_empty",
+        pathname: "/empty",
+        title: "",
+        city: "",
+        started_at: 70,
+      },
+      // s_null_then_nbsp: first visit has NULL title/city, second has NBSP-padded title
+      {
+        visit_id: "vw8",
+        session_id: "s_null_then_nbsp",
+        visitor_id: "u_null_then_nbsp",
+        pathname: "/step-1",
+        title: null,
+        city: null,
+        started_at: 80,
+      },
+      {
+        visit_id: "vw9",
+        session_id: "s_null_then_nbsp",
+        visitor_id: "u_null_then_nbsp",
+        pathname: "/step-2",
+        title: "\u00a0Hello\u00a0",
+        city: "\tÉvry\u00a0",
+        started_at: 90,
+      },
+      // s_null: NULL title and city
+      {
+        visit_id: "vw10",
+        session_id: "s_null",
+        visitor_id: "u_null",
+        pathname: "/null",
+        title: null,
+        city: null,
+        started_at: 95,
+      },
+    ];
+
+    const db = new DatabaseSync(":memory:");
+    db.exec(`
+      CREATE TABLE visits (
+        site_pk INTEGER NOT NULL,
+        site_id TEXT NOT NULL,
+        visit_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        visitor_id TEXT NOT NULL,
+        pathname TEXT NOT NULL,
+        title TEXT,
+        city TEXT,
+        started_at INTEGER NOT NULL
+      );
+      CREATE TABLE events (
+        site_pk INTEGER NOT NULL,
+        site_id TEXT NOT NULL,
+        event_pk INTEGER PRIMARY KEY,
+        event_id TEXT NOT NULL,
+        visit_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        visitor_id TEXT NOT NULL,
+        pathname TEXT NOT NULL,
+        title TEXT,
+        city TEXT,
+        event_name TEXT NOT NULL,
+        event_system INTEGER NOT NULL,
+        event_source TEXT NOT NULL,
+        properties_json TEXT NOT NULL,
+        occurred_at INTEGER NOT NULL
+      );
+    `);
+    const insertVisit = db.prepare(`
+      INSERT INTO visits VALUES (1, 'site-a', ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const v of visits) {
+      insertVisit.run(
+        v.visit_id,
+        v.session_id,
+        v.visitor_id,
+        v.pathname,
+        v.title,
+        v.city,
+        v.started_at,
+      );
+    }
+
+    const dataset: FilterEvaluationDataset = {
+      pages: visits.map((v) => ({
+        kind: "page" as const,
+        id: v.visit_id,
+        visitId: v.visit_id,
+        sessionId: v.session_id,
+        visitorId: v.visitor_id,
+        time: v.started_at,
+        fields: {
+          "page.path": v.pathname,
+          "page.title": v.title,
+          "geo.city": v.city,
+        },
+      })),
+      events: [],
+      coverageRange: { startMs: 0, endExclusiveMs: 100 },
+    };
+
+    try {
+      // Direct visit differential checks covering NBSP, tabs, ordinary spaces, OR-vectorization, NULL, and NOT
+      const directExpressions = [
+        'page.title eq "\u00a0Hello\u00a0"',
+        'page.title eq "\\tHello\\t"',
+        'page.title eq "  Hello  "',
+        'page.title eq "Hello"',
+        'page.title neq "Hello"',
+        'page.title in ["\u00a0Hello\u00a0", "\\tAlpha\\t"]',
+        'page.title notIn ["Hello"]',
+        'page.title contains "Hell"',
+        'page.title startsWith "\u00a0Hel"',
+        'page.title endsWith "llo\\t"',
+        'page.title startsWith "\u00a0Hel" OR page.title startsWith "\\tAlp"',
+        'page.title contains "\u00a0Hello\u00a0" OR page.title contains "\\tBeta\\t"',
+        'page.title eq ""',
+        "page.title isEmpty",
+        "page.title notEmpty",
+        "page.title isNull",
+        "page.title notNull",
+        'NOT (page.title eq "\u00a0Hello\u00a0")',
+        'NOT (page.title eq "Hello")',
+        'NOT (page.title eq "")',
+        'geo.city eq "\u00a0Évry\u00a0"',
+        'geo.city eq "\\tPARIS\\t"',
+        'geo.city eq "  lyon  "',
+        'NOT (geo.city eq "\u00a0Évry\u00a0")',
+      ];
+      for (const dsl of directExpressions) {
+        const doc = parseFilterDsl(dsl, analyticsFilterRegistry);
+        const ts = evaluateFilterDocument(doc, dataset, {
+          ...EVAL_BASE_OPTIONS,
+          scope: "event",
+        });
+        const compiled = compileFilterDocument(doc, {
+          alias: "v",
+          eventAlias: "v",
+        });
+        const sqlIds = db
+          .prepare(
+            `SELECT visit_id AS id FROM visits v ${compiled.clause} ORDER BY id`,
+          )
+          .all(...compiled.bindings)
+          .map((row) => String((row as { id: string }).id));
+        expect(sqlIds, `direct-visit whitespace parity for: ${dsl}`).toEqual(
+          [...ts.matchingVisitIds].sort(),
+        );
+      }
+
+      // Exact regression assertions: raw NBSP/tab/space titles match both padded and unpadded literals
+      const expectedHelloSessions = [
+        "s_nbsp",
+        "s_null_then_nbsp",
+        "s_space",
+        "s_tab",
+      ];
+      expect(
+        runSessionDifferential(
+          db,
+          dataset,
+          'first(PAGE -> title) eq "\u00a0Hello\u00a0"',
+        ),
+      ).toEqual(expectedHelloSessions);
+      expect(
+        runSessionDifferential(db, dataset, 'first(PAGE -> title) eq "Hello"'),
+      ).toEqual(expectedHelloSessions);
+      expect(
+        runSessionDifferential(
+          db,
+          dataset,
+          'first(PAGE -> title) eq "\\tHello\\t"',
+        ),
+      ).toEqual(expectedHelloSessions);
+      expect(
+        runSessionDifferential(
+          db,
+          dataset,
+          'first(PAGE -> title) eq "  Hello  "',
+        ),
+      ).toEqual(expectedHelloSessions);
+      expect(
+        runSessionDifferential(
+          db,
+          dataset,
+          'first(PAGE).title eq "\u00a0Hello\u00a0"',
+        ),
+      ).toEqual(["s_nbsp", "s_space", "s_tab"]);
+
+      // Whitespace-only vs empty vs NULL under projected reducers
+      expect(
+        runSessionDifferential(db, dataset, 'first(PAGE -> title) eq ""'),
+      ).toEqual(["s_empty", "s_ws_only"]);
+      expect(
+        runSessionDifferential(db, dataset, "first(PAGE -> title) isEmpty"),
+      ).toEqual(["s_empty"]);
+      expect(
+        runSessionDifferential(db, dataset, "first(PAGE -> title) isNull"),
+      ).toEqual(["s_null"]);
+      expect(
+        runSessionDifferential(
+          db,
+          dataset,
+          'NOT (first(PAGE -> title) eq "\u00a0Hello\u00a0")',
+        ),
+      ).toEqual(["s_empty", "s_mixed_ws", "s_null", "s_ws_only"]);
+
+      // Comprehensive session & visitor differential checks for projected fields, reducers, and NULL/NOT
+      const entityExpressions = [
+        'first(PAGE -> title) eq "\u00a0Hello\u00a0"',
+        'first(PAGE -> title) eq "\\tAlpha\\t"',
+        'first(PAGE -> title) neq "Hello"',
+        'first(PAGE -> title) in ["\u00a0Hello\u00a0", "  Alpha  "]',
+        'first(PAGE -> title) notIn ["\\tHello\\t"]',
+        'first(PAGE -> title) contains "Hell"',
+        'first(PAGE -> title) startsWith "\u00a0Alp"',
+        'first(PAGE -> title) endsWith "llo\\t"',
+        'last(PAGE -> title) eq "\u00a0Beta\u00a0"',
+        'last(PAGE -> title) eq "Beta"',
+        'nth(PAGE -> title, 2) eq "\u00a0Beta\u00a0"',
+        'min(PAGE -> title) eq "Alpha"',
+        'max(PAGE -> title) eq "Beta"',
+        'first(PAGE).title eq "\\tHello\\t"',
+        'last(PAGE).title eq "\u00a0Hello\u00a0"',
+        "first(PAGE -> title) isNull",
+        "first(PAGE -> title) notNull",
+        "first(PAGE -> title) exists",
+        "first(PAGE -> title) notExists",
+        "first(PAGE -> title) isEmpty",
+        "first(PAGE -> title) notEmpty",
+        "first(PAGE).title isNull",
+        'first(PAGE -> geo.city) eq "\u00a0Évry\u00a0"',
+        'first(PAGE -> geo.city) eq "\\tparis\\t"',
+        'first(PAGE -> geo.city) eq "  LYON  "',
+        'last(PAGE -> geo.city) eq "\u00a0AMSTERDAM\\t"',
+        'min(PAGE -> geo.city) eq "berlin"',
+        'max(PAGE -> geo.city) eq "amsterdam"',
+        'NOT (first(PAGE -> title) eq "\u00a0Hello\u00a0")',
+        'NOT (first(PAGE -> title) eq "Hello")',
+        'NOT (first(PAGE).title eq "\u00a0Hello\u00a0")',
+        'NOT (last(PAGE -> title) eq "\u00a0Beta\u00a0")',
+        'NOT (first(PAGE -> title) eq "")',
+        "NOT (first(PAGE -> title) isEmpty)",
+        'NOT (first(PAGE -> geo.city) eq "\u00a0Évry\u00a0")',
+        'NOT (first(PAGE -> title) eq "\u00a0Hello\u00a0" AND first(PAGE -> geo.city) eq "\u00a0Évry\u00a0")',
+      ];
+      for (const dsl of entityExpressions) {
+        runSessionDifferential(db, dataset, dsl);
+        runVisitorDifferential(db, dataset, dsl);
+      }
+    } finally {
+      db.close();
+    }
+  });
 });

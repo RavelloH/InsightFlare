@@ -68,6 +68,28 @@ describe("shared filter value semantics", () => {
     expect(compareFilterValues("london", "Évry", "geo.city")).toBe(-1);
   });
 
+  it("canonicalizes NBSP, tabs, and ordinary spaces identically for trimmed and case-folded fields", () => {
+    expect(
+      canonicalizeFilterValue("\u00a0Hello\u00a0", "page.title", "eq"),
+    ).toBe("Hello");
+    expect(canonicalizeFilterValue("\tHello\t", "page.title", "eq")).toBe(
+      "Hello",
+    );
+    expect(canonicalizeFilterValue("  Hello  ", "page.title", "eq")).toBe(
+      "Hello",
+    );
+    expect(canonicalizeFilterValue("\u00a0 \t", "page.title", "eq")).toBe("");
+    expect(filterValuesEqual("\u00a0Hello\u00a0", "Hello", "page.title")).toBe(
+      true,
+    );
+    expect(
+      filterValuesEqual("\tHello\t", "\u00a0Hello\u00a0", "page.title"),
+    ).toBe(true);
+    expect(filterValuesEqual("\u00a0ÉVRY\t", "  Évry  ", "geo.city")).toBe(
+      true,
+    );
+  });
+
   it("shares null, missing, and empty-value presence rules", () => {
     const state = (
       value: unknown,

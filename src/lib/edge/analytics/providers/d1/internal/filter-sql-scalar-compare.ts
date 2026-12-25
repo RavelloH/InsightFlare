@@ -1,3 +1,4 @@
+import { SQLITE_ECMASCRIPT_TRIM_CHARS } from "@/lib/db";
 import type { RegisteredFilterField } from "@/lib/filter-contract/filter-registry";
 import { canonicalizeFilterValue } from "@/lib/filter-contract/filter-value-semantics";
 import type {
@@ -23,6 +24,15 @@ export interface SqlScalarComparison {
 const DIRECT_REFERRER_VALUE = "__direct__";
 
 /**
+ * Emit a SQLite `TRIM(...)` expression matching ECMAScript
+ * `String.prototype.trim()` (including NBSP, tabs, line breaks, and Unicode
+ * whitespace) while preserving SQL NULL.
+ */
+export function sqlTrimExpression(expression: string): string {
+  return `TRIM(${expression}, ${SQLITE_ECMASCRIPT_TRIM_CHARS})`;
+}
+
+/**
  * Normalize a registered SQL column expression for comparison while preserving
  * SQL NULL so anonymous identities, system events, and missing columns never
  * coerce to empty strings.
@@ -40,7 +50,7 @@ export function normalizedSqlColumn(
   ) {
     return expression;
   }
-  const trimmed = `TRIM(${expression})`;
+  const trimmed = sqlTrimExpression(expression);
   return field.comparison === "case-insensitive"
     ? `LOWER(${trimmed})`
     : trimmed;

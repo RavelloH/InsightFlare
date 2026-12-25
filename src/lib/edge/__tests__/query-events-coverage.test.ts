@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SQLITE_ECMASCRIPT_TRIM_CHARS } from "@/lib/db";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 import { siteQueryResponse } from "@/lib/edge/analytics/interfaces/dashboard/protocol/responses";
 import type * as QueryCore from "@/lib/edge/analytics/providers/d1/internal/core";
@@ -36,6 +37,7 @@ import {
   queryEventsTrendFromD1,
   queryEventTypeTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/events-trend";
+import { sqlTrimExpression } from "@/lib/edge/analytics/providers/d1/internal/filter-sql-scalar-compare";
 import type { Env } from "@/lib/edge/types";
 
 import { filterFixture } from "./filter-fixtures";
@@ -360,8 +362,8 @@ describe("edge query events summary coverage", () => {
       "SELECT attribution_entry.referrer_host FROM visits attribution_entry",
     );
     expect(sql).toContain("attribution_entry.session_id = es.session_id");
-    expect(sql).toContain("END)) = ?");
-    expect(sql).toContain("LOWER(TRIM(es.device_type)) = ?");
+    expect(sql).toContain(`END, ${SQLITE_ECMASCRIPT_TRIM_CHARS})) = ?`);
+    expect(sql).toContain(`LOWER(${sqlTrimExpression("es.device_type")}) = ?`);
     expect(bindings).toEqual([
       siteId,
       window.startMs,

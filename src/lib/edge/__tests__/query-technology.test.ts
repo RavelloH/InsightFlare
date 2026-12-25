@@ -20,6 +20,7 @@ import {
   utmDimensionDefinition,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
 import { queryDimensionPageFromD1 } from "@/lib/edge/analytics/providers/d1/internal/dimensions";
+import { sqlTrimExpression } from "@/lib/edge/analytics/providers/d1/internal/filter-sql-scalar-compare";
 import {
   queryReferrersPageFromD1,
   queryReferrerSummaryFromD1,
@@ -2004,7 +2005,9 @@ describe("edge query technology D1 mapping", () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0].sql).toContain("TRIM(COALESCE(browser, '')) AS value_0");
-    expect(calls[0].sql).toContain("LOWER(TRIM(visit_source.country)) = ?");
+    expect(calls[0].sql).toContain(
+      `LOWER(${sqlTrimExpression("visit_source.country")}) = ?`,
+    );
     expect(calls[0].bindings).toEqual([
       ...visitBindings(siteId, window),
       "desktop",
