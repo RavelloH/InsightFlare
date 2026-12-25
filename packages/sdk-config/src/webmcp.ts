@@ -1,4 +1,6 @@
-import { bounded, safeToolKey } from "@insightflare/sdk-core/webmcp";
+import { isToolKey } from "@insightflare/sdk-core/webmcp";
+
+import { boolean, configured, integer, list } from "./config-checks";
 
 export interface WebMcpConfig {
   toolKeys: string[];
@@ -7,21 +9,10 @@ export interface WebMcpConfig {
   maxPerMinute: number;
 }
 
-export function isWebMcpConfig(input: unknown): input is WebMcpConfig {
-  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
-  const cfg = input as Partial<WebMcpConfig>;
-  return (
-    Object.keys(cfg).length === 4 &&
-    ["toolKeys", "recordErrors", "maxConcurrent", "maxPerMinute"].every((k) =>
-      Object.prototype.hasOwnProperty.call(cfg, k),
-    ) &&
-    Array.isArray(cfg.toolKeys) &&
-    cfg.toolKeys.length > 0 &&
-    cfg.toolKeys.length <= 32 &&
-    cfg.toolKeys.every(safeToolKey) &&
-    new Set(cfg.toolKeys).size === cfg.toolKeys.length &&
-    bounded(cfg.maxConcurrent, 1, 32) &&
-    bounded(cfg.maxPerMinute, 1, 120) &&
-    typeof cfg.recordErrors === "boolean"
-  );
-}
+export const isWebMcpConfig = (value: unknown): value is WebMcpConfig =>
+  configured(value, {
+    toolKeys: (keys) => list(isToolKey)(keys) && !!(keys as string[]).length,
+    recordErrors: boolean,
+    maxConcurrent: integer(1, 32),
+    maxPerMinute: integer(1, 120),
+  });

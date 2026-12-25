@@ -248,7 +248,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
           const tab = await context.newPage();
           const origin404 = new URL(x.testSiteURL + "/");
           origin404.searchParams.set("siteId", siteA);
-          origin404.searchParams.set("privateFixture", "must-not-send-in-404");
+          origin404.searchParams.set("privateFixture", "page-query");
           if (status === 404)
             origin404.searchParams.set("__e2e_document_status", "404");
           const script = tab.waitForResponse((r) =>
@@ -282,12 +282,11 @@ export function registerSitePluginLifecycle(x: E2eContext) {
             const observation = batch.records.find(
               (r: { name?: string }) => r.name === "#404",
             );
-            expect(observation.context).toEqual({
+            expect(observation.context).toMatchObject({
               hostname: origin404.hostname,
               pathname: origin404.pathname,
             });
             expect(observation.properties).toEqual({
-              status: 404,
               detection: status === 404 ? "http_status" : "configured_path",
             });
             expect(
@@ -323,7 +322,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
                 debug: true,
                 deferred: false,
                 queue: false,
-                notFound: { configuredPaths: [browserRoute] },
+                notFound: { paths: [browserRoute] },
               }),
             },
           })
@@ -537,9 +536,12 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       await plugins
         .getByLabel("Keep for (seconds)", { exact: true })
         .fill("90");
-      const paths404 = plugins.getByLabel("Error page paths (optional)", {
-        exact: true,
-      });
+      const paths404 = plugins.getByLabel(
+        "Error page paths, separated by commas (optional)",
+        {
+          exact: true,
+        },
+      );
       await expect(paths404).toHaveValue(browserRoute);
       await paths404.fill("https://example.com/not-allowed");
       await expect(save).toBeDisabled();
@@ -564,7 +566,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         const tab = await pathlessContext.newPage();
         const url = new URL("/unconfigured-view", x.testSiteURL);
         url.searchParams.set("siteId", siteA);
-        url.searchParams.set("privateFixture", "do-not-send-this");
+        url.searchParams.set("privateFixture", "page-query");
         expect((await tab.goto(url.href))?.status()).toBe(200);
         await tab.waitForFunction(
           () =>
@@ -581,8 +583,8 @@ export function registerSitePluginLifecycle(x: E2eContext) {
           await tab.evaluate(() => {
             const tracker = Reflect.get(window, "insightflare");
             const result = [
-              tracker.reportNotFound("local-view"),
-              tracker.reportNotFound("local-view"),
+              tracker.reportNotFound("/moved?private=1"),
+              tracker.reportNotFound("/moved?private=1"),
             ];
             tracker.flush();
             return result;
@@ -595,13 +597,13 @@ export function registerSitePluginLifecycle(x: E2eContext) {
             (record: { name?: string }) => record.name === "#404",
           );
         expect(rows).toHaveLength(1);
-        expect(rows[0].context).toEqual({
+        expect(rows[0].context).toMatchObject({
           hostname: url.hostname,
-          pathname: "/__insightflare_path_withheld__",
+          pathname: url.pathname,
         });
         expect(rows[0].properties).toEqual({
-          status: 404,
-          detection: "router",
+          detection: "app",
+          requestedPath: "/moved",
         });
         expect(await read(siteB, "system:#404")).toEqual([]);
       } finally {

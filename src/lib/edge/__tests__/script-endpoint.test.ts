@@ -437,56 +437,22 @@ describe("edge script endpoint", () => {
       expect(script).not.toContain("localStorage");
     });
 
-    it("applies the same site privacy decision to every opt-in pathless fragment independently of 404", async () => {
+    it("serves the same plugins with and without rules that block pages", async () => {
       const trackerFeatures = {
         ...DEFAULT_TRACKER_FEATURE_SETTINGS,
-        fileDownloads: true,
-        webMcp: {
-          toolKeys: ["search_docs"],
-          recordErrors: false,
-          maxConcurrent: 2,
-          maxPerMinute: 3,
-        },
-        elementClick: { markers: [{ key: "plan_cta" }] },
-        elementImpression: {
-          markers: [{ key: "pricing" }],
-          threshold: 50,
-          minVisibleMs: 1000,
-          maxObserved: 10,
-        },
-        formInteraction: { rules: [{ key: "signup" }] },
-        clipboard: { rules: [{ key: "snippet" }] },
+        pwa: true,
+        youtube: true,
+        notFound: true,
       };
-      const optional = [
-        "fileDownloads",
-        "webMcp",
-        "elementClick",
-        "elementImpression",
-        "formInteraction",
-        "clipboard",
-      ];
-      for (const pathless of [true, false]) {
-        const { response, script } = await serve(
-          pathless
-            ? { trackerFeatures }
-            : {
-                trackerFeatures: {
-                  ...trackerFeatures,
-                  notFound: { configuredPaths: ["/404"] },
-                },
-                pathBlacklist: ["/private"],
-              },
-        );
+      const served = async (site = {}) => {
+        const { response } = await serve({ trackerFeatures, ...site });
         expect(response.status).toBe(200);
-        const config = configOf(script);
-        const sdk = response.headers.get("x-insightflare-sdk");
-        for (const key of optional) {
-          expect(sdk?.includes(key)).toBe(pathless);
-          expect(Object.hasOwn(config, key)).toBe(pathless);
-        }
-        expect(config.notFound).toEqual(pathless ? undefined : ["/404"]);
-        expect(config).not.toHaveProperty("pathless404");
-      }
+        return response.headers.get("x-insightflare-sdk")!;
+      };
+      const sdk = await served();
+      for (const feature of ["pwa", "youtube", "notFound"])
+        expect(sdk).toContain(feature);
+      expect(await served({ pathBlacklist: ["/private"] })).toBe(sdk);
     });
 
     it("serves v7 even with obsolete rollout settings", async () => {

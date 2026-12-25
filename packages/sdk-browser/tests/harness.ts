@@ -6,6 +6,9 @@ import { vi } from "vitest";
 
 import { assembleTracker } from "../src/assemble";
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
+import { readPlugins } from "@insightflare/sdk-config/plugin-settings";
+import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import { planTrackerBuild } from "@insightflare/sdk-config/settings";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import { TRACKER_FRAGMENTS } from "../src/fragments.generated";
 
@@ -29,6 +32,8 @@ export interface LoadOptions {
   doNotTrack?: string;
   storage?: Record<string, string>;
   storageThrows?: boolean;
+  /** sessionStorage, shared by the pages of one tab */
+  session?: Map<string, string>;
   /** HTTP status per fetch call (default 204); a function may also reject */
   status?: (call: number) => number | Promise<number>;
   respond?: (status: number, call: number) => Response;
@@ -51,61 +56,38 @@ export const BASE_CONFIG: RuntimeConfig = {
   respectPrivacySignals: true,
 };
 
-export function defaultConfig(features: readonly TrackerFeature[]) {
-  return {
-    ...BASE_CONFIG,
-    ...(features.includes("htmlMedia")
-      ? {
-          htmlMedia: {
-            mediaKeys: ["intro"],
-            mediaTypes: ["audio", "video"],
-            milestones: [25, 50, 75, 100],
-            reportPause: true,
-          },
-        }
-      : {}),
-    ...(features.includes("siteSearch")
-      ? { siteSearch: { searchKeys: [], routes: [], terms: [] } }
-      : {}),
-    ...(features.includes("vitals") ? { vitals: 100 } : {}),
-    ...(features.includes("fileDownloads")
-      ? {
-          fileDownloads: {
-            extensions: ["pdf", "zip"],
-            allowedPaths: [],
-            excludedPaths: [],
-            fileKeys: [],
-          },
-        }
-      : {}),
-    ...(features.includes("fileSelection")
-      ? { fileSelection: { rules: [{ key: "attachment" }] } }
-      : {}),
-    ...(features.includes("notFound") ? { notFound: ["/missing"] } : {}),
-    ...(features.includes("printTracking")
-      ? { printTracking: { contentKeys: [], recordClose: true } }
-      : {}),
-    ...(features.includes("networkConnectivity")
-      ? { networkConnectivity: { coarseHints: false, debounceMs: 1000 } }
-      : {}),
-    ...(features.includes("engagement")
-      ? {
-          engagement: {
-            idleTimeoutMs: 30000,
-            initialActivity: "require_activity" as const,
-            signals: ["pointer", "keyboard"] as Array<"pointer" | "keyboard">,
-            maxSegmentsPerView: 8,
-            minSegmentMs: 1000,
-          },
-        }
+const plugins = readPlugins({});
+
+/** The defaults of each plugin, or something to work with if it has none. */
+export function defaultConfig(
+  features: readonly TrackerFeature[],
+): RuntimeConfig {
+  const selected = {
+    ...Object.fromEntries(
+      features.map((feature) => [feature, plugins[feature].config]),
+    ),
+    ...(features.includes("notFound")
+      ? { notFound: { paths: ["/missing"] } }
       : {}),
     ...(features.includes("queue")
-      ? { queue: { batch: 10, wait: 1000, retries: 2, max: 50 } }
+      ? { queue: { batch: 10, waitMs: 1000, retries: 2, max: 50 } }
       : {}),
     ...(features.includes("deferred")
-      ? { deferred: { max: 5, ttl: 60_000 } }
+      ? { deferred: { max: 5, ttlSeconds: 60 } }
       : {}),
-  } satisfies RuntimeConfig;
+  } as unknown as TrackerFeatureSettings;
+  const { config } = planTrackerBuild({
+    siteId: BASE_CONFIG.site,
+    settings: {
+      trackQueryParams: true,
+      trackHash: true,
+      respectPrivacySignals: true,
+    },
+    features: selected,
+    euMode: false,
+    sessionWindowMs: BASE_CONFIG.window,
+  });
+  return config;
 }
 
 export function load(
@@ -114,7 +96,11 @@ export function load(
 ) {
   const win = new Window({
     url: opts.url ?? "https://example.com/start?x=1#top",
-    settings: { disableJavaScriptEvaluation: true },
+    settings: {
+      disableJavaScriptEvaluation: true,
+      disableJavaScriptFileLoading: true,
+      disableIframePageLoading: true,
+    },
   });
   const doc = win.document;
   doc.title = "Start";
@@ -191,6 +177,18 @@ export function load(
     }),
   };
 
+  const session = opts.session ?? new Map<string, string>();
+  const denied = <T>(run: () => T) => {
+    if (opts.storageThrows) throw new Error("denied");
+    return run();
+  };
+  const sessionStorage = {
+    getItem: (key: string) => denied(() => session.get(key) ?? null),
+    setItem: (key: string, value: string) =>
+      denied(() => void session.set(key, value)),
+    removeItem: (key: string) => denied(() => void session.delete(key)),
+  };
+
   const observers: Array<{ type: string; emit: (entries: object[]) => void }> =
     [];
   // Real observers stamp entryType; one observer may watch several types.
@@ -259,6 +257,7 @@ export function load(
     screen: { width: 1440, height: 900 },
     addEventListener: winAdd,
     localStorage,
+    sessionStorage,
     fetch,
     PerformanceObserver:
       opts.performance === "missing" ? undefined : FakeObserver,
@@ -312,7 +311,7 @@ export function load(
     },
     domReady() {
       readyState = "complete";
-      doc.dispatchEvent(new win.Event("DOMContentLoaded"));
+      doc.dispatchEvent(new win.Event("DOMContentLoaded", { bubbles: true }));
     },
   };
 }

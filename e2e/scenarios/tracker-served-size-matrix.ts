@@ -18,21 +18,15 @@ import { pluginPatch } from "../../src/test/plugins";
 import { apiRequest } from "../support/api";
 import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
-import { batchOneSizeFixture } from "./tracker-expansion-batch-one";
-import { batchThreeSizeFixture } from "./tracker-expansion-batch-three";
-import { batchTwoSizeFixture } from "./tracker-expansion-batch-two";
-import { supplementalSizeFixture } from "./tracker-expansion-supplemental";
+import { capturePlugins } from "./tracker-plugins";
 
-// Reuse the actual tested product configs, not empty/no-op settings.
-const core = {
-  ...batchOneSizeFixture,
-  ...batchTwoSizeFixture,
-  ...batchThreeSizeFixture,
+// The settings of the tested plugins, not empty ones.
+const all = {
+  ...capturePlugins,
+  cmp: { provider: "explicit", category: "analytics", timeoutMs: 1000 },
 };
-const all = { ...core, ...supplementalSizeFixture };
 type Extra = keyof typeof all;
 const extras = Object.keys(all) as Extra[];
-const coreKeys = Object.keys(core) as Extra[];
 const recommended: Extra[] = [
   "notFound",
   "fileDownloads",
@@ -106,8 +100,7 @@ export function registerServedSizeMatrix(x: E2eContext) {
     const { hostname, origin } = new URL(baseURL);
     if (!["localhost", "127.0.0.1", "[::1]"].includes(hostname))
       throw Error("Loopback Worker required");
-    expect(coreKeys).toHaveLength(23);
-    expect(extras).toHaveLength(26);
+    expect(extras).toHaveLength(27);
     const gitHead = execFileSync("git", ["rev-parse", "HEAD"], {
       encoding: "utf8",
     }).trim();
@@ -188,7 +181,6 @@ export function registerServedSizeMatrix(x: E2eContext) {
               : [],
           },
           plugins: pluginPatch({
-            outbound: false,
             vitals: false,
             ...(minimumDirect ? directCommon : common),
             ...Object.fromEntries(
@@ -233,16 +225,7 @@ export function registerServedSizeMatrix(x: E2eContext) {
           // Match the ENTIRE compiled body. This verifies absence as well as presence, even for shared helpers.
           const jsPrefix =
             "(cfg=>{" +
-            modules
-              .map(
-                (m) =>
-                  TRACKER_FRAGMENTS[
-                    m === "kernel" && !modules.includes("observation")
-                      ? "kernelPlain"
-                      : m
-                  ],
-              )
-              .join("") +
+            modules.map((name) => TRACKER_FRAGMENTS[name]).join("") +
             "})(";
           expect(
             text.startsWith(jsPrefix) && text.endsWith(");\n"),
@@ -277,8 +260,7 @@ export function registerServedSizeMatrix(x: E2eContext) {
       }
       const base = await measure("base", []),
         rec = await measure("recommended", recommended);
-      const fullCore = await measure("core", coreKeys),
-        full = await measure("core+supplemental", extras);
+      const full = await measure("full", extras);
       const rows = [];
       for (const key of extras) {
         const only = await measure("only:" + key, [key]);
@@ -288,7 +270,6 @@ export function registerServedSizeMatrix(x: E2eContext) {
         );
         rows.push({
           key,
-          group: coreKeys.includes(key) ? "core" : "supplemental",
           standaloneScript: only.bytes,
           standaloneIncrement: difference(only.bytes, base.bytes),
           fullWithoutScript: without.bytes,
@@ -309,7 +290,7 @@ export function registerServedSizeMatrix(x: E2eContext) {
       const minDirect = await measure("minimum-manual-direct", [], false, true);
       expect(minDirect.features).toEqual([]);
       expect(minDirect.modules).toEqual(["kernel", "privacySignals", "boot"]);
-      expect(samples).toBe(59);
+      expect(samples).toBe(60);
       const artifact = {
         version: 1,
         gitHead,
@@ -317,20 +298,19 @@ export function registerServedSizeMatrix(x: E2eContext) {
         node: process.version,
         zlib: process.versions.zlib,
         method:
-          "One fresh synthetic private site; 58 comparable expansion profiles and one minimum Direct profile from real loopback Worker /script.js. Fixed Worker clock and site/IP; SDK bytes never executed or stored.",
+          "One fresh synthetic private site; 59 comparable profiles and one minimum Direct profile from real loopback Worker /script.js. Fixed Worker clock and site/IP; SDK bytes never executed or stored.",
         compression:
           "Decoded response body; Node gzipSync and brotliCompressSync defaults, as in the resource probe. Signed script/policy bytes included; small compressed variation across sites/runs is possible.",
         semantics:
           "Each delta includes actual embedded settings and shared dependencies. Standalone and full-minus measurements answer different questions; neither set of deltas may be summed to get full size.",
         limits:
-          "Not HTTP wire cost, provider billing, traffic/collection, CPU or memory. CMP adds code even though it does not emit its own event. A pure server-side path alias is a separate zero-client-code control, not a 27th plugin.",
+          "Not HTTP wire cost, provider billing, traffic/collection, CPU or memory. CMP adds code even though it does not emit its own event. A pure server-side path alias is a separate zero-client-code control, not another plugin.",
         common,
         fixtureInput: all,
         recommended,
         baseline: base,
         recommendedProfile: rec,
-        fullCore,
-        fullWithSupplemental: full,
+        full,
         minimumDirect: {
           ...minDirect,
           mode: "manual-only; no optional collection, queue or deferred; respects DNT",

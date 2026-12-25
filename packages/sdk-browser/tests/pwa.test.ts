@@ -1,63 +1,80 @@
-import { it, expect } from "vitest";
-import { load } from "./harness";
-it("omits all PWA hooks until selected", () => {
-  const t = load([]);
-  try {
-    expect(t.code).not.toMatch(/reportPwa|appinstalled|pwa_launch/);
-  } finally {
-    t.win.close();
-  }
+import { afterEach, expect, it } from "vitest";
+
+import { load, type LoadOptions } from "./harness";
+
+const open: ReturnType<typeof load>[] = [];
+afterEach(() => {
+  for (const page of open.splice(0)) page.win.close();
 });
-it("separates shown, result, install and one standalone launch without identities or URLs", async () => {
-  const t = load(["pwa"], {
-    before(w) {
-      Object.defineProperty(w.navigator, "standalone", { value: true });
+function visit(options: LoadOptions = {}, standalone = false) {
+  const page = load(["pageview", "pwa"], {
+    before(win) {
+      if (standalone)
+        Object.defineProperty(win.navigator, "standalone", { value: true });
     },
+    ...options,
   });
-  try {
-    const c = t.api(),
-      o = {};
-    expect(c.reportPwaPrompt(o, "accepted")).toBe(false);
-    expect(c.reportPwaPrompt(o, "shown")).toBe(true);
-    expect(c.reportPwaPrompt(o, "shown")).toBe(false);
-    expect(c.reportPwaPrompt(o, "accepted")).toBe(true);
-    expect(c.reportPwaPrompt(o, "dismissed")).toBe(false);
-    t.win.dispatchEvent(new t.win.Event("appinstalled"));
-    expect(c.reportPwaInstalled(o)).toBe(true);
-    expect(c.reportPwaInstalled({})).toBe(false);
-    t.win.dispatchEvent(new t.win.Event("pageshow"));
-    const rows = await t.records();
-    expect(rows.map((r: any) => r.name)).toEqual([
-      "#pwa_launch",
-      "#pwa_install_prompt",
-      "#pwa_install_prompt",
-      "#pwa_install",
-    ]);
-    for (const r of rows) {
-      expect(r.identity).toEqual({ kind: "standalone" });
-      expect(r.context.pathname).toBe("/__insightflare_path_withheld__");
-    }
-  } finally {
-    t.win.close();
-  }
+  open.push(page);
+  return page;
+}
+type Page = ReturnType<typeof visit>;
+const events = async (page: Page) =>
+  (await page.records()).filter((row) => row.kind === "event");
+const installed = (page: Page, isTrusted = true) => {
+  const event = new page.win.Event("appinstalled");
+  Object.defineProperty(event, "isTrusted", { value: isTrusted });
+  page.win.dispatchEvent(event);
+};
+
+it("ships nothing to other sites", () => {
+  const page = load(["pageview"]);
+  open.push(page);
+  expect(page.code).not.toMatch(/reportPwa|appinstalled|pwa_launch/);
 });
-it("does not infer prompts, browser launches or replay old grant evidence", async () => {
-  const t = load(["pwa"]);
-  try {
-    t.win.dispatchEvent(new t.win.Event("beforeinstallprompt"));
-    t.win.dispatchEvent(new t.win.Event("appinstalled"));
-    expect(await t.records()).toEqual([]);
-    const c = t.api(),
-      o = {};
-    c.reportPwaPrompt(o, "shown");
-    c.setMode("disabled");
-    c.setMode("active");
-    expect(c.reportPwaPrompt(o, "accepted")).toBe(false);
-    Object.defineProperty(t.win.navigator, "globalPrivacyControl", {
-      value: true,
-    });
-    expect(c.reportPwaInstalled({})).toBe(false);
-  } finally {
-    t.win.close();
-  }
+
+it("records one launch and one installation in the visit", async () => {
+  const page = visit({}, true);
+  installed(page, false);
+  installed(page);
+  installed(page);
+  expect(page.api().reportPwaInstalled({})).toBe(false);
+  const rows = await events(page);
+  expect(
+    rows
+      .map((row) => [row.name, row.properties])
+      .sort(([a], [b]) => a.localeCompare(b)),
+  ).toEqual([
+    ["#pwa_install", { source: "browser_event" }],
+    ["#pwa_launch", { displayMode: "standalone", detection: "platform" }],
+  ]);
+  expect(rows.at(-1)).toMatchObject({
+    identity: { kind: "visit" },
+    context: { pathname: "/start" },
+  });
+});
+
+it("reports each prompt and its answer once", async () => {
+  const page = visit();
+  const { reportPwaPrompt } = page.api();
+  const prompt = {};
+  expect(reportPwaPrompt(prompt, "accepted")).toBe(false);
+  expect(reportPwaPrompt(prompt, "shown")).toBe(true);
+  expect(reportPwaPrompt(prompt, "shown")).toBe(false);
+  expect(reportPwaPrompt(prompt, "accepted")).toBe(true);
+  expect(reportPwaPrompt(prompt, "dismissed")).toBe(false);
+  expect(reportPwaPrompt(null, "shown")).toBe(false);
+  expect((await events(page)).map((row) => row.properties)).toEqual([
+    { source: "app", outcome: "shown" },
+    { source: "app", outcome: "accepted" },
+  ]);
+});
+
+it("records nothing in a browser tab or without consent", async () => {
+  const tab = visit();
+  tab.win.dispatchEvent(new tab.win.Event("beforeinstallprompt"));
+  expect(await events(tab)).toEqual([]);
+  const denied = visit({ doNotTrack: "1" }, true);
+  installed(denied);
+  expect(denied.api().reportPwaInstalled({})).toBe(false);
+  expect(await denied.records()).toEqual([]);
 });

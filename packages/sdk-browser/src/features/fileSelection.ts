@@ -1,124 +1,55 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { api, capture, live, off, S, settle } from "../kernel";
+import { api, settle } from "../kernel";
+import { isPrivate, nameOf, visited } from "./elements";
+import { formOf, identify } from "./forms";
 import { listen } from "./listen";
-import "./observation";
+import { record } from "./record";
+
 declare const cfg: RuntimeConfig;
-const selection = cfg.fileSelection;
-const processed = new WeakSet<Event>();
-const consent = () => live(S.epoch_) && !off("fileSelection");
-const privateRegion = "[data-insightflare-private],[data-insightflare-ignore]";
-function coarseMime(value: string) {
-  const t = value.toLowerCase();
-  if (/^image\/[a-z0-9.+-]+$/.test(t)) return "image";
-  if (/^video\/[a-z0-9.+-]+$/.test(t)) return "video";
-  if (/^audio\/[a-z0-9.+-]+$/.test(t)) return "audio";
-  if (
-    /^(text\/(plain|csv|rtf)|application\/(pdf|rtf|msword|vnd\.ms-(excel|powerpoint)|vnd\.openxmlformats-officedocument\.[a-z.]+))$/.test(
-      t,
-    )
-  )
-    return "document";
-  if (
-    /^application\/(zip|gzip|x-gzip|x-7z-compressed|vnd\.rar|x-rar-compressed|x-tar|x-bzip2)$/.test(
-      t,
-    )
-  )
-    return "archive";
-  return t && t !== "application/octet-stream" ? "other" : "unknown";
-}
-function report(
-  target: Element,
-  event: Event,
-  drop: boolean,
-  files: () => FileList | null | undefined,
-) {
+const FEATURE = "fileSelection";
+const DOCUMENT =
+  /^(?:text\/(?:plain|csv|rtf|markdown)|application\/(?:pdf|rtf|epub\+zip|msword|vnd\.(?:ms-|openxmlformats-|oasis\.opendocument).+))$/;
+const ARCHIVE =
+  /^application\/(?:(?:x-)?(?:zip|gzip|tar|bzip2?|7z)(?:-compressed)?|vnd\.rar|x-rar(?:-compressed)?)$/;
+const SIZES: Array<[limit: number, size: string]> = [
+  [1e5, "under_100kb"],
+  [1e6, "100kb_1mb"],
+  [1e7, "1mb_10mb"],
+  [1e8, "10mb_100mb"],
+  [Infinity, "over_100mb"],
+];
+
+const categoryOf = ({ type }: File) =>
+  /^(?:image|video|audio)(?=\/)/.exec(type)?.[0] ??
+  (DOCUMENT.test(type) ? "document" : ARCHIVE.test(type) ? "archive" : "other");
+
+/** Neither the files nor their names are read. */
+function send(element: Element, files?: FileList | null) {
   settle();
-  if (
-    !consent() ||
-    !event.isTrusted ||
-    processed.has(event) ||
-    !target.isConnected ||
-    target.ownerDocument !== document ||
-    target.closest(privateRegion)
-  )
-    return false;
-  const key = target.getAttribute("data-insightflare-file-input");
-  const rule = selection?.rules.find(
-    (r) => r.key === key && (!drop || r.drop === true),
-  );
-  if (!rule) return false;
-  const list = files();
-  if (!list?.length) return false;
-  const n = Math.min(list.length, 100),
-    capped = list.length > n;
-  const includeSize = rule.sizeBucket === true && !capped;
-  let bytes = 0,
-    category = "unknown";
-  for (let i = 0; i < (capped ? 0 : n); i++) {
-    const f = list[i];
-    const current = coarseMime(f.type);
-    category = i > 0 && category !== current ? "mixed" : current;
-    if (includeSize && bytes < 100000000) bytes += f.size;
-  }
-  const p: Record<string, string | number | boolean> = {
-    inputKey: rule.key,
-    count: n,
-    category,
-  };
-  if (rule.formKey) p.formKey = rule.formKey;
-  if (capped) p.countCapped = true;
-  if (includeSize)
-    p.sizeBucket =
-      bytes < 100000
-        ? "under_100kb"
-        : bytes < 1000000
-          ? "100kb_1mb"
-          : bytes < 10000000
-            ? "1mb_10mb"
-            : bytes < 100000000
-              ? "10mb_100mb"
-              : "over_100mb";
-  const epoch = S.epoch_,
-    visit = S.visit_,
-    permit = () => live(epoch) && consent();
-  const emitted = !!capture(
-    {
-      kind: "event",
-      name: "#file_select",
-      properties: p,
-      identity:
-        visit?.href_ === location.href
-          ? { kind: "visit", visitId: visit.id_ }
-          : { kind: "standalone" },
-    },
-    visit,
-    Date.now(),
-    {
-      context: {
-        hostname: location.hostname,
-        pathname: "/__insightflare_path_withheld__",
-      },
-      permitted: permit,
-      deliveryPermitted_: permit,
-    },
-  );
-  if (emitted) processed.add(event);
-  return emitted;
+  const list = Array.from(files ?? []);
+  if (!list.length || isPrivate(element)) return false;
+  const categories = new Set(list.map(categoryOf));
+  const bytes = list.reduce((sum, file) => sum + file.size, 0);
+  const form = formOf(element);
+  return record(FEATURE, "#file_select", {
+    ...(form && identify(form)),
+    field: nameOf(element),
+    category: categories.size > 1 ? "mixed" : [...categories][0],
+    count: Math.min(100000, list.length),
+    size: cfg.fileSelection!.recordSize
+      ? SIZES.find(([limit]) => bytes < limit)![1]
+      : undefined,
+  });
 }
-listen("change", "fileSelection", (event) => {
-  const target = event.target;
-  if (
-    target instanceof HTMLInputElement &&
-    target.type === "file" &&
-    !target.disabled
-  )
-    report(target, event, false, () => target.files);
+
+listen("change", FEATURE, (event) => {
+  const field = event.target as HTMLInputElement;
+  if (visited(event) && field.matches("input[type=file]"))
+    send(field, field.files);
 });
-api.reportFileDrop = (target, event) =>
-  target instanceof Element &&
-  event instanceof DragEvent &&
-  event.type === "drop" &&
-  event.target instanceof Element &&
-  target.contains(event.target) &&
-  !event.target.closest(privateRegion) &&
-  report(target, event, true, () => event.dataTransfer?.files);
+
+api.reportFileDrop = (element, event) =>
+  element instanceof window.Element &&
+  event?.type == "drop" &&
+  !!visited(event)?.includes(element) &&
+  send(element, event.dataTransfer?.files);

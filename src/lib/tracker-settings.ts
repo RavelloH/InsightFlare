@@ -1,7 +1,7 @@
 import type { ParsedBlockingRules } from "@/lib/blocking/contract";
 
-/** A report without a pathname must never bypass a rule that needed that context. */
-export function allowsPathless404(rules: ParsedBlockingRules): boolean {
+/** Pages must not be able to change what a rule looks at. */
+export function allowsPageUrlHook(rules: ParsedBlockingRules): boolean {
   return (
     rules.ok &&
     rules.fields.paths.rules.length === 0 &&

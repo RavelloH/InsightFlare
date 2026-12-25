@@ -1,60 +1,42 @@
-import { projectFields } from "./mapFields";
-import "./observation";
-import { api, capture, live, off, S, settle } from "../kernel";
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
+import {
+  cleanEventName,
+  cleanExternalFields,
+  mapFields,
+} from "@insightflare/sdk-core/external";
+import { S } from "../kernel";
+import { onLayer } from "./layer";
+import { record, viewOf } from "./record";
+
 declare const cfg: RuntimeConfig;
-let starts: number[] = [];
-let seen = new WeakMap<object, Set<string>>();
-const permit = () => live(S.epoch_) && !off("dataLayer");
-api.reportDataLayer = (source, input) => {
-  settle();
+const FEATURE = "dataLayer";
+const { layerName, mode, excludeEvents, rules } = cfg.dataLayer!;
+let names = new Set<string>();
+let view: string | undefined;
+
+onLayer(layerName, (event, data) => {
+  const dropped: string[] = [];
+  let name = cleanEventName(event);
+  let fields: object;
+  if (mode == "mapped") {
+    const rule = rules.find((item) => item.source == event);
+    if (!rule) return;
+    name = rule.target;
+    fields = mapFields(data, rule.fields);
+  } else {
+    if (!name || excludeEvents.includes(name)) return;
+    fields = cleanExternalFields(data, (field) => dropped.push(field));
+  }
+  if (view != viewOf(S.visit_)) {
+    view = viewOf(S.visit_);
+    names = new Set();
+  }
+  // Some sites put a number into the name of each event.
+  if (!names.has(name) && names.size > 19) return;
   if (
-    !permit() ||
-    !cfg.dataLayer ||
-    !input ||
-    typeof input !== "object" ||
-    Array.isArray(input)
+    record(FEATURE, name, fields, undefined, undefined, 100) &&
+    names.add(name) &&
+    dropped[0]
   )
-    return false;
-  const rule = cfg.dataLayer.rules.find((r) => r.source === source);
-  if (!rule) return false;
-  if (seen.get(input)?.has(source)) return false;
-  const now = performance.now();
-  starts = starts.filter((t) => now - t < 60000);
-  if (starts.length >= cfg.dataLayer.maxPerMinute) return false;
-  const epoch = S.epoch_;
-  const properties = projectFields(input, rule.fields);
-  if (!properties) return false;
-  if (!live(epoch) || !permit()) return false;
-  starts.push(now);
-  const accepted = !!capture(
-    {
-      kind: "event",
-      bridge: "dataLayer",
-      name: rule.target,
-      identity: { kind: "standalone" },
-      properties,
-    },
-    null,
-    Date.now(),
-    {
-      context: {
-        hostname: location.hostname,
-        pathname: "/__insightflare_data_layer__",
-      },
-      permitted: () => live(epoch) && permit(),
-    },
-  );
-  if (accepted) {
-    const names = seen.get(input) ?? new Set<string>();
-    names.add(source);
-    seen.set(input, names);
-  }
-  return accepted;
-};
-S.modes_.push((m) => {
-  if (m !== "active") {
-    starts = [];
-    seen = new WeakMap();
-  }
+    S.log_?.(`${name}: left out ${dropped.join(", ")}`);
 });

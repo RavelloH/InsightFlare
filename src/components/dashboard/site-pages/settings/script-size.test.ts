@@ -14,12 +14,6 @@ import { expect, it } from "vitest";
 
 import { formatScriptSize, measureScript } from "./script-size";
 
-const media = {
-  mediaKeys: ["intro_video"],
-  mediaTypes: ["video" as const],
-  milestones: [25, 50, 75, 100] as Array<25 | 50 | 75 | 100>,
-  reportPause: false,
-};
 const plan = (
   features: Partial<TrackerFeatureSettings> = {},
   overrides: { siteId?: string; endpoint?: string } = {},
@@ -35,7 +29,6 @@ const plan = (
     features: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, ...features },
     euMode: false,
     sessionWindowMs: 1_800_000,
-    pathless404: true,
   });
 
 it("measures the whole script and every plugin", async () => {
@@ -59,7 +52,7 @@ it("matches exact raw and gzip bytes of assembleTracker with embedded endpoint",
       },
     ),
     plan(
-      { queue: DEFAULT_QUEUE, deferred: DEFAULT_DEFERRED, youtube: media },
+      { queue: DEFAULT_QUEUE, deferred: DEFAULT_DEFERRED, youtube: true },
       {
         siteId: "custom-site-id",
         endpoint: "https://collector.my-domain.test/submit",
@@ -88,7 +81,6 @@ it("matches exact raw and gzip bytes of assembleTracker with embedded endpoint",
       },
       euMode: false,
       sessionWindowMs: 1_800_000,
-      pathless404: false,
     }),
   ];
 
@@ -122,7 +114,7 @@ it("matches exact raw and gzip bytes of assembleTracker with embedded endpoint",
 
 it("counts shared code once and matches the change in the total", async () => {
   const before = await measureScript(plan());
-  const after = await measureScript(plan({ youtube: media }));
+  const after = await measureScript(plan({ youtube: true }));
   // The player code is already there, so Vimeo needs far less.
   expect(after.plugins.vimeo).toBeLessThan(before.plugins.vimeo / 2);
   expect(after.plugins.youtube).toBe(after.compressed - before.compressed);

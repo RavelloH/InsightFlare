@@ -385,29 +385,6 @@ describe("declarative tracking", () => {
     expect(records).toHaveLength(1);
     expect(JSON.stringify(records[0])).not.toContain("secret");
   });
-
-  it("tracks outbound links only when installed", async () => {
-    const html = `<a href="https://other.example/path?q=1">out</a><a href="/local">in</a><a href="mailto:a@b">mail</a>`;
-    const t = load(["outbound"]);
-    t.doc.body.innerHTML = html;
-    for (const anchor of t.doc.querySelectorAll("a")) {
-      anchor.addEventListener("click", (event) => event.preventDefault());
-      (anchor as unknown as HTMLElement).click();
-    }
-    const records = await t.records();
-    expect(records).toHaveLength(1);
-    expect(records[0]).toMatchObject({
-      name: "#outbound_click",
-      properties: {
-        url: "https://other.example/path?q=1",
-        domain: "other.example",
-      },
-    });
-    const none = load(["click"]);
-    none.doc.body.innerHTML = html;
-    (none.doc.querySelector("a") as unknown as HTMLElement).click();
-    expect(await none.records()).toEqual([]);
-  });
 });
 
 describe("debug", () => {
@@ -497,20 +474,14 @@ describe("client hints and consent transitions", () => {
     expect(disabled.localStorage.getItem).not.toHaveBeenCalled();
   });
 
-  it("keeps excluded URL parts out of outbound URLs and same-page route referrers", async () => {
-    const t = load(["pageview", "spa", "outbound"], {
+  it("keeps excluded URL parts out of same-page route referrers", async () => {
+    const t = load(["pageview", "spa"], {
       config: { query: false, hash: false },
     });
-    t.doc.body.innerHTML =
-      '<a href="https://other.example/go?secret=1#private">go</a>';
-    const anchor = t.doc.querySelector("a")!;
-    anchor.addEventListener("click", (event) => event.preventDefault());
-    (anchor as unknown as HTMLElement).click();
     t.win.history.pushState({}, "", "/new?private=1#hidden");
     t.api().track("settled");
     const records = await t.records();
-    expect(records[1].properties.url).toBe("https://other.example/go");
-    expect(records[2].context.referrerUrl).toBe("https://example.com/start");
+    expect(records[1].context.referrerUrl).toBe("https://example.com/start");
   });
 });
 
