@@ -366,6 +366,7 @@ export type CanonicalRadarQuery =
       readonly variant: "version";
       readonly browserLimit?: number;
       readonly versionLimit?: number;
+      readonly minorVersions?: boolean;
     });
 export type CanonicalRadarResult =
   | readonly {
