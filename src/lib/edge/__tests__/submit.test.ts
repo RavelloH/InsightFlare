@@ -2505,7 +2505,7 @@ describe("POST /submit private stage is invisible to the client", () => {
     expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 
-  it("blocks submit records using payload referrerUrl rather than browser Referer header", async () => {
+  it("preserves referrer blocking for standalone and visit-linked SDK records across same-site, external, raw, and normalized values", async () => {
     readSettings.mockResolvedValue({
       ...settings,
       blockingRules: [
@@ -2517,46 +2517,137 @@ describe("POST /submit private stage is invisible to the client", () => {
     });
 
     const pageviewRecord = records()[0]!;
-    const allowedByTransportOnly = await submit(
-      req(
-        await batch([
-          {
-            ...pageviewRecord,
-            context: {
-              ...(pageviewRecord.context as Rec),
-              referrerUrl: "https://EXAMPLE.COM./internal",
-            },
-          },
-        ]),
-        {
-          origin: "https://example.com",
-          headers: { referer: "https://ads.example/transport-only" },
-        },
-      ),
-    );
-    expect(allowedByTransportOnly.status).toBe(204);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const visitEventRecord = records()[1]!;
+    const standaloneContext: Rec = { ...(visitEventRecord.context as Rec) };
+    delete standaloneContext.referrerUrl;
+    const standaloneEventRecord: Rec = {
+      ...visitEventRecord,
+      recordId: "standalone-ref-check",
+      identity: { kind: "standalone" },
+      context: standaloneContext,
+    };
 
+    // Standalone SDK records naturally lack visit/referrerUrl (kernel.ts);
+    // transport-visible Referer rules must still enforce for external and same-site values.
+    for (const referer of [
+      "https://ads.example/landing",
+      "https://ADS.EXAMPLE./landing",
+      "ADS.EXAMPLE.",
+      "https://example.com/pricing",
+      "https://EXAMPLE.COM./pricing",
+    ]) {
+      fetchMock.mockClear();
+      const response = await submit(
+        req(await batch([standaloneEventRecord]), {
+          origin: "https://example.com",
+          headers: { referer },
+        }),
+      );
+      expect(response.status, referer).toBe(204);
+      expect(fetchMock, referer).not.toHaveBeenCalled();
+    }
+
+    // Standalone SDK record with non-matching Referer is delivered to /events.
     fetchMock.mockClear();
-    const blockedByPayloadReferrer = await submit(
+    const allowedStandalone = await submit(
+      req(await batch([standaloneEventRecord]), {
+        origin: "https://example.com",
+        headers: { referer: "https://partner.example/ok" },
+      }),
+    );
+    expect(allowedStandalone.status).toBe(204);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sent()[0]?.url).toBe("https://ingest.internal/events");
+
+    // Visit-linked records preserve header-first precedence and payload referrerUrl fallback
+    // for same-site, external, raw, and normalized values.
+    const visitBlockedCases: Array<{
+      readonly label: string;
+      readonly record: Rec;
+      readonly headers?: Record<string, string>;
+      readonly referrerUrl?: string;
+    }> = [
+      {
+        label: "visit pageview header-first transport Referer",
+        record: pageviewRecord,
+        headers: { referer: "https://ads.example/transport" },
+        referrerUrl: "https://partner.example/ok",
+      },
+      {
+        label: "visit event header-first same-site normalized Referer",
+        record: visitEventRecord,
+        headers: { referer: "https://EXAMPLE.COM./pricing" },
+        referrerUrl: "https://partner.example/ok",
+      },
+      {
+        label: "visit pageview payload external raw referrerUrl",
+        record: pageviewRecord,
+        referrerUrl: "https://ads.example/landing",
+      },
+      {
+        label: "visit pageview payload external normalized referrerUrl",
+        record: pageviewRecord,
+        referrerUrl: "https://ADS.EXAMPLE./landing",
+      },
+      {
+        label: "visit pageview payload same-site raw referrerUrl",
+        record: pageviewRecord,
+        referrerUrl: "https://example.com/internal",
+      },
+      {
+        label: "visit event payload same-site normalized referrerUrl",
+        record: visitEventRecord,
+        referrerUrl: "https://EXAMPLE.COM./internal",
+      },
+    ];
+
+    for (const testCase of visitBlockedCases) {
+      fetchMock.mockClear();
+      const response = await submit(
+        req(
+          await batch([
+            {
+              ...testCase.record,
+              context: {
+                ...(testCase.record.context as Rec),
+                ...(testCase.referrerUrl !== undefined
+                  ? { referrerUrl: testCase.referrerUrl }
+                  : {}),
+              },
+            },
+          ]),
+          {
+            origin: "https://example.com",
+            headers: testCase.headers,
+          },
+        ),
+      );
+      expect(response.status, testCase.label).toBe(204);
+      expect(fetchMock, testCase.label).not.toHaveBeenCalled();
+    }
+
+    // Visit-linked records with non-matching external referrer forward normally.
+    fetchMock.mockClear();
+    const allowedVisit = await submit(
       req(
         await batch([
           {
             ...pageviewRecord,
             context: {
               ...(pageviewRecord.context as Rec),
-              referrerUrl: "https://ADS.EXAMPLE./landing",
+              referrerUrl: "https://partner.example/ok",
             },
           },
         ]),
         {
           origin: "https://example.com",
-          headers: { referer: "https://example.com/pricing" },
+          headers: { referer: "https://partner.example/ok" },
         },
       ),
     );
-    expect(blockedByPayloadReferrer.status).toBe(204);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(allowedVisit.status).toBe(204);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sent()[0]?.url).toBe("https://ingest.internal/ingest");
   });
 
   it("drops bot traffic with an identical 204", async () => {

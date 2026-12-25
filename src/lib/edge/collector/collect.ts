@@ -103,9 +103,6 @@ import type {
 } from "@/lib/edge/types";
 import type { TrackerPayloadKind } from "@/lib/edge/types";
 import {
-  clampString,
-  coerceString,
-  isSameHostname,
   jsonCloneRecord,
   normalizeHostnameForComparison,
   safeHostname,
@@ -289,16 +286,6 @@ function requestIp(request: Request): string {
     header("x-real-ip");
   return ip ? ip.slice(0, 80) : "0.0.0.0";
 }
-function blockingReferrer(referrerUrl: unknown, hostname: string): string {
-  const rawReferrerUrl = clampString(coerceString(referrerUrl), 2000).trim();
-  if (!rawReferrerUrl) return "";
-  const referrerHost = normalizeHostnameForComparison(
-    safeHostname(rawReferrerUrl),
-  );
-  if (!referrerHost) return "";
-  if (isSameHostname(referrerHost, hostname)) return "";
-  return rawReferrerUrl;
-}
 function blockingContext(
   request: Request,
   payload: TrackerClientPayload,
@@ -310,15 +297,17 @@ function blockingContext(
   const hostname = normalizeClientHostname(
     normalizedPayload.hostname ?? payload.hostname,
   );
-  const effectiveHostname = hostname || originHostname;
   return {
-    hostname: effectiveHostname,
+    hostname: hostname || originHostname,
     originHostname,
     pathname: canCheckPath(payload, kind)
       ? normalizedPayload.pathname
       : undefined,
     query: payload.query,
-    referrer: blockingReferrer(payload.referrerUrl, effectiveHostname),
+    referrer:
+      request.headers.get("referer") ||
+      request.headers.get("referrer") ||
+      payload.referrerUrl,
     userAgent: request.headers.get("user-agent"),
     ip: requestIp(request),
     ...metadata,

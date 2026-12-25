@@ -684,7 +684,7 @@ describe("collect route", () => {
       name: "referrers",
       rules: { referrers: ["ads.example"] },
       payload: { referrerUrl: "https://ads.example/landing" },
-      headers: { referer: "https://example.com/pricing" },
+      headers: { referer: "https://ads.example/landing" },
     },
     {
       name: "user agents",
@@ -833,7 +833,7 @@ describe("collect route", () => {
     expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
   });
 
-  it("evaluates referrer blocking solely from payload.referrerUrl with same-hostname filtering", async () => {
+  it("preserves header-first and payload referrer blocking for old scripts across same-site, external, raw, and normalized values", async () => {
     readSiteTrackingConfigMock.mockResolvedValue({
       ...baseSettings,
       blockingRules: [
@@ -846,100 +846,116 @@ describe("collect route", () => {
       ],
     });
 
-    // Transport Referer header alone must not trigger referrer blocking when payload.referrerUrl is absent.
-    const transportOnlyRequest = makeRuntimeRequest({
-      origin: "https://example.com",
-      headers: {
-        "user-agent": CHROME_UA,
-        referer: "https://ads.example/landing",
+    const blockedCases: Array<{
+      readonly label: string;
+      readonly headers?: Record<string, string>;
+      readonly payload?: Record<string, unknown>;
+    }> = [
+      {
+        label: "old-script transport Referer external raw (no referrerUrl)",
+        headers: { referer: "https://ads.example/landing" },
       },
-      body: await makePayload({ hostname: "example.com" }),
-    });
-    const transportOnlyResponse = await handleCollectRequest(
-      transportOnlyRequest,
-      env as never,
-      ctx as never,
-      new URL(transportOnlyRequest.url),
-    );
-    expect(transportOnlyResponse.status).toBe(204);
-    expect(env.INGEST_DO.idFromName).toHaveBeenCalledWith("site-1");
-    expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
+      {
+        label: "old-script transport Referer external normalized",
+        headers: { referer: "https://ADS.EXAMPLE./landing" },
+      },
+      {
+        label: "old-script transport Referer external raw hostname",
+        headers: { referer: "ADS.EXAMPLE." },
+      },
+      {
+        label: "old-script transport Referer same-site raw",
+        headers: { referer: "https://example.com/pricing" },
+      },
+      {
+        label: "old-script transport Referer same-site normalized",
+        headers: { referer: "https://EXAMPLE.COM./pricing" },
+      },
+      {
+        label: "header-first precedence over non-blocked payload referrerUrl",
+        headers: { referer: "https://ads.example/transport" },
+        payload: { referrerUrl: "https://partner.example/ok" },
+      },
+      {
+        label: "payload referrerUrl external raw when transport header absent",
+        payload: { referrerUrl: "https://ads.example/landing" },
+      },
+      {
+        label:
+          "payload referrerUrl external normalized when transport header absent",
+        payload: { referrerUrl: "https://ADS.EXAMPLE./landing" },
+      },
+      {
+        label:
+          "payload referrerUrl external raw hostname when transport header absent",
+        payload: { referrerUrl: "ADS.EXAMPLE." },
+      },
+      {
+        label: "payload referrerUrl same-site raw when transport header absent",
+        payload: { referrerUrl: "https://example.com/previous" },
+      },
+      {
+        label:
+          "payload referrerUrl same-site normalized when transport header absent",
+        payload: { referrerUrl: "https://EXAMPLE.COM./previous" },
+      },
+    ];
 
-    // Same-hostname document referrer (mixed-case + trailing dot) is filtered out like pageview attribution.
+    for (const testCase of blockedCases) {
+      env.INGEST_DO.idFromName.mockClear();
+      ctx.waitUntil.mockClear();
+      env.REQUEST_ANALYTICS.writeDataPoint.mockClear();
+
+      const request = makeRuntimeRequest({
+        origin: "https://example.com",
+        headers: {
+          "user-agent": CHROME_UA,
+          ...testCase.headers,
+        },
+        body: await makePayload({
+          hostname: "example.com",
+          ...testCase.payload,
+        }),
+      });
+      const response = await handleCollectRequest(
+        request,
+        env as never,
+        ctx as never,
+        new URL(request.url),
+      );
+
+      expect(response.status, testCase.label).toBe(204);
+      expect(env.INGEST_DO.idFromName, testCase.label).not.toHaveBeenCalled();
+      expect(ctx.waitUntil, testCase.label).not.toHaveBeenCalled();
+      expect(
+        env.REQUEST_ANALYTICS.writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2],
+        testCase.label,
+      ).toBe("custom_block,blocked_referrers");
+    }
+
+    // Non-matching external referrer continues to forward normally.
     env.INGEST_DO.idFromName.mockClear();
     ctx.waitUntil.mockClear();
-    const sameHostRequest = makeRuntimeRequest({
+    const allowedRequest = makeRuntimeRequest({
       origin: "https://example.com",
       headers: {
         "user-agent": CHROME_UA,
-        referer: "https://example.com/pricing",
+        referer: "https://partner.example/ok",
       },
       body: await makePayload({
         hostname: "example.com",
-        referrerUrl: "https://EXAMPLE.COM./previous",
+        referrerUrl: "https://partner.example/ok",
       }),
     });
-    const sameHostResponse = await handleCollectRequest(
-      sameHostRequest,
+    const allowedResponse = await handleCollectRequest(
+      allowedRequest,
       env as never,
       ctx as never,
-      new URL(sameHostRequest.url),
+      new URL(allowedRequest.url),
     );
-    expect(sameHostResponse.status).toBe(204);
+    expect(allowedResponse.status).toBe(204);
     expect(env.INGEST_DO.idFromName).toHaveBeenCalledWith("site-1");
     expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
-
-    // Invalid/non-URL payload.referrerUrl does not trigger referrer blocking.
-    env.INGEST_DO.idFromName.mockClear();
-    ctx.waitUntil.mockClear();
-    const invalidReferrerRequest = makeRuntimeRequest({
-      origin: "https://example.com",
-      headers: {
-        "user-agent": CHROME_UA,
-        referer: "https://ads.example/landing",
-      },
-      body: await makePayload({
-        hostname: "example.com",
-        referrerUrl: "not a url",
-      }),
-    });
-    const invalidReferrerResponse = await handleCollectRequest(
-      invalidReferrerRequest,
-      env as never,
-      ctx as never,
-      new URL(invalidReferrerRequest.url),
-    );
-    expect(invalidReferrerResponse.status).toBe(204);
-    expect(env.INGEST_DO.idFromName).toHaveBeenCalledWith("site-1");
-    expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
-
-    // External trailing-dot/mixed-case document referrer is blocked even when transport Referer is the site itself.
-    env.INGEST_DO.idFromName.mockClear();
-    ctx.waitUntil.mockClear();
-    env.REQUEST_ANALYTICS.writeDataPoint.mockClear();
-    const blockedReferrerRequest = makeRuntimeRequest({
-      origin: "https://example.com",
-      headers: {
-        "user-agent": CHROME_UA,
-        referer: "https://example.com/pricing",
-      },
-      body: await makePayload({
-        hostname: "example.com",
-        referrerUrl: "https://ADS.EXAMPLE./campaign",
-      }),
-    });
-    const blockedReferrerResponse = await handleCollectRequest(
-      blockedReferrerRequest,
-      env as never,
-      ctx as never,
-      new URL(blockedReferrerRequest.url),
-    );
-    expect(blockedReferrerResponse.status).toBe(204);
-    expect(env.INGEST_DO.idFromName).not.toHaveBeenCalled();
-    expect(ctx.waitUntil).not.toHaveBeenCalled();
-    expect(
-      env.REQUEST_ANALYTICS.writeDataPoint.mock.calls[0]?.[0]?.blobs?.[2],
-    ).toBe("custom_block,blocked_referrers");
   });
 
   it("forwards Cloudflare bot score 0, 30, and null while diverting computed low scores 1 and 29", async () => {
