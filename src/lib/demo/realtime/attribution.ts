@@ -438,7 +438,10 @@ function limitPaths(paths: readonly PathTotals[], limit: number): PathTotals[] {
     ];
     const kept = new Set(
       sizes.flatMap((size) =>
-        [...known].sort((a, b) => size(b) - size(a)).slice(0, limit),
+        [...known]
+          .sort((a, b) => size(b) - size(a))
+          .slice(0, limit)
+          .filter((path) => size(path) > 0),
       ),
     );
     const rest = known.filter((path) => !kept.has(path));
