@@ -1,5 +1,6 @@
 import { createFileRoute, notFound, Outlet } from "@tanstack/react-router";
 
+import { ChartExplainerProvider } from "@/components/dashboard/ai/chart-explainer";
 import { SiteAnnotationsProvider } from "@/components/dashboard/annotations/site-annotations-context";
 import { loadTeamDashboardSnapshot } from "@/lib/dashboard/route-data";
 import { dashboardSiteContext } from "@/lib/dashboard/site-context";
@@ -32,13 +33,19 @@ export const Route = createFileRoute("/$locale/app/$teamSlug/$siteSlug")({
   component: PrivateSiteScope,
 });
 function PrivateSiteScope() {
-  const { siteContext } = Route.useRouteContext();
+  const { siteContext, locale, messages } = Route.useRouteContext();
   return (
     <SiteAnnotationsProvider
       userId={siteContext.user.id}
       siteId={siteContext.activeSite.id}
     >
-      <Outlet />
+      <ChartExplainerProvider
+        siteId={siteContext.activeSite.id}
+        locale={locale}
+        messages={messages}
+      >
+        <Outlet />
+      </ChartExplainerProvider>
     </SiteAnnotationsProvider>
   );
 }

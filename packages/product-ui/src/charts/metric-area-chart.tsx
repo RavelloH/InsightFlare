@@ -22,6 +22,7 @@ import {
   CHART_TICK,
   CHART_Y_AXIS_WIDTH,
 } from "./chart-chrome";
+import { intlLocale } from "./chart-format";
 import { createChartTooltipDateFormatter } from "./chart-time";
 import type { ChartLocale as Locale, DashboardInterval } from "./types";
 import {
@@ -160,7 +161,9 @@ export const MetricAreaChart = memo(function MetricAreaChart({
       value: Number.isFinite(point.value) ? point.value : 0,
     }));
 
-    if (normalized.length >= 2) return normalized;
+    // A line needs two points. A second bar would be a second value.
+    if (normalized.length >= 2 || (mark === "bar" && normalized.length === 1))
+      return normalized;
     if (normalized.length === 1) {
       const first = normalized[0] ?? { index: 0, value: 0, timestampMs: 0 };
       return [
@@ -176,7 +179,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
       { index: 0, value: 0, timestampMs: 0 },
       { index: 1, value: 0, timestampMs: 1 },
     ];
-  }, [points]);
+  }, [mark, points]);
   const chartDataWithComparison = useMemo(() => {
     if (!comparisonPoints) return chartData;
 
@@ -223,7 +226,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
   const tickDate = useMemo(
     () =>
       new Intl.DateTimeFormat(
-        locale,
+        intlLocale(locale),
         interval === "minute" || interval === "hour"
           ? { hour: "2-digit", minute: "2-digit", timeZone }
           : { month: "short", day: "numeric", timeZone },

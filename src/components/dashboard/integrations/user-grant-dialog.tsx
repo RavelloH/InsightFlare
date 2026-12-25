@@ -24,6 +24,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 
+import { intlLocale } from "@/lib/dashboard/format";
+import { isValidLocale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { supported } from "@/lib/oauth/scopes";
 
@@ -133,7 +135,11 @@ export function UserGrantDialog({
         JSON.stringify([...current.access.ids].sort()))
   );
   const date = (n: number | null) =>
-    n ? new Date(n * 1000).toLocaleString(locale) : t.never;
+    n
+      ? new Date(n * 1000).toLocaleString(
+          isValidLocale(locale) ? intlLocale(locale) : locale,
+        )
+      : t.never;
   async function save(expand = false) {
     if (
       !info ||

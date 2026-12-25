@@ -19,7 +19,8 @@ export function listen(
           syncMode();
           if (allowed() && !off(feature)) handler(event);
         }),
-        true,
+        // Never holds up scrolling.
+        { capture: true, passive: true },
       );
   });
 }

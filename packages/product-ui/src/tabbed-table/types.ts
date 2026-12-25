@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type {
   TabbedDataTableColumn,
+  TabbedDataTableLabelKind,
   TabbedDataTableRowAdapter,
   TabbedDataTableRowBase,
   TabbedDataTableRowContext,
@@ -10,6 +11,7 @@ import type {
 
 export type {
   TabbedDataTableColumn,
+  TabbedDataTableLabelKind,
   TabbedDataTableRowAdapter,
   TabbedDataTableRowBase,
   TabbedDataTableRowContext,
@@ -148,6 +150,22 @@ export interface TabbedDataTableExportConfig<
   ) => string | number | null | undefined;
 }
 
+/** The rows a card currently shows, for actions supplied by the host app. */
+export interface TabbedDataTableActionView<
+  TTab extends string,
+  TRow extends TabbedDataTableRowBase,
+  TKey extends string = string,
+> {
+  tab: TabbedDataTableTab<TTab>;
+  dimensionLabel: string;
+  columns: readonly TabbedDataTableColumn<TRow, TKey, TTab>[];
+  rows: readonly TRow[];
+  getRowLabel: (row: TRow, tab: TTab) => string | Promise<string>;
+  getLabelKind: (row: TRow, tab: TTab) => TabbedDataTableLabelKind | undefined;
+  hasMore: boolean;
+  loading: boolean;
+}
+
 export interface TabbedDataTableCardProps<
   TTab extends string,
   TRow extends TabbedDataTableRowBase,
@@ -203,6 +221,10 @@ export interface TabbedDataTableCardProps<
   search?: false | TabbedDataTableSearchConfig<TRow, TTab>;
   export?: false | TabbedDataTableExportConfig<TRow, TTab, TKey>;
   headerRight?: ReactNode;
+  /** An extra icon beside the search and export icons. */
+  renderAction?: (
+    view: TabbedDataTableActionView<TTab, TRow, TKey>,
+  ) => ReactNode;
   headerHidden?: boolean;
   className?: string;
   tabsListClassName?: string;

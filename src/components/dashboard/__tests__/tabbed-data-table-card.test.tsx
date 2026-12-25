@@ -104,6 +104,8 @@ vi.mock("motion/react", async (importOriginal) => ({
   AnimatePresence: ({ children }: { children: ReactNode }) => children,
   useReducedMotion: () => true,
 }));
+import { MAX_COMPLETED_DATASET_CACHE_ENTRIES } from "@insightflare/product-ui/tabbed-table";
+
 import {
   TabbedDataTableCard,
   type TabbedDataTableColumn,
@@ -240,6 +242,66 @@ describe("TabbedDataTableCard loader contract", () => {
     expect(renderedLabels(container!)).toEqual(["low", "high"]);
   });
 
+  it("tells card actions when the rows belong to the previous request", async () => {
+    const finish: Array<(value: ReturnType<typeof page>) => void> = [];
+    const loader = vi.fn(
+      () =>
+        new Promise<ReturnType<typeof page>>((resolve) => {
+          finish.push(resolve);
+        }),
+    );
+    let view:
+      | {
+          loading: boolean;
+          rows: readonly TestRow[];
+          getRowLabel: (row: TestRow, tab: TestTab) => string | Promise<string>;
+        }
+      | undefined;
+    const show = (requestKey: string) =>
+      act(() =>
+        root!.render(
+          <QueryClientProvider client={client!}>
+            <TabbedDataTableCard<TestTab, TestRow, TestSortKey>
+              tabs={tabs}
+              columns={columns}
+              loader={loader}
+              requestKey={requestKey}
+              loadingLabel="Loading"
+              emptyLabel="Empty"
+              search={false}
+              export={false}
+              rowAdapter={{
+                getExportLabel: (row) => `raw ${row.key}`,
+                getDisplayLabel: (row) =>
+                  row.key === "new" ? "Shown name" : `shown ${row.key}`,
+              }}
+              renderAction={(current) => {
+                view = current;
+                return null;
+              }}
+            />
+          </QueryClientProvider>,
+        ),
+      );
+    client = new QueryClient();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    show("last week");
+    finish[0]!(page([{ key: "old", value: 1 }]));
+    await waitForTable(() => expect(view!.loading).toBe(false));
+
+    show("this week");
+    await waitForTable(() => expect(finish).toHaveLength(2));
+    expect(view!.rows.map((row) => row.key)).toEqual(["old"]);
+    expect(view!.loading).toBe(true);
+    finish[1]!(page([{ key: "new", value: 2 }]));
+    await waitForTable(() => expect(view!.loading).toBe(false));
+    expect(view!.rows.map((row) => row.key)).toEqual(["new"]);
+    // Actions get the name on screen, not the raw value of an export.
+    expect(view!.getRowLabel(view!.rows[0]!, tabs[0].value)).toBe("Shown name");
+  });
+
   it("sorts locally after the complete result has loaded", async () => {
     const loader = vi.fn(
       async (_options: TabbedDataTableLoaderOptions<TestTab, TestSortKey>) =>
@@ -249,7 +311,10 @@ describe("TabbedDataTableCard loader contract", () => {
         ]),
     );
     ({ client, container, root } = renderTable(loader));
-    await settle();
+    // A click before the result is complete is a request to the server.
+    await waitForTable(() =>
+      expect(renderedLabels(container!)).toEqual(["high", "low"]),
+    );
 
     act(() => {
       container!
@@ -351,5 +416,61 @@ describe("TabbedDataTableCard loader contract", () => {
       "page-two-a",
       "page-two-b",
     ]);
+  });
+
+  it("bounds completedRowsByDatasetRef across changing requestKey revisions", async () => {
+    const loader = vi.fn(
+      async (_options: TabbedDataTableLoaderOptions<TestTab, TestSortKey>) =>
+        page([{ key: "row-a", value: 1 }]),
+    );
+    const testClient = new QueryClient({
+      defaultOptions: { queries: { gcTime: 0, retry: false } },
+    });
+    const testContainer = document.createElement("div");
+    document.body.appendChild(testContainer);
+    const testRoot = createRoot(testContainer);
+    client = testClient;
+    container = testContainer;
+    root = testRoot;
+
+    const renderWithKey = (requestKey: string) => {
+      act(() => {
+        testRoot.render(
+          <QueryClientProvider client={testClient}>
+            <TabbedDataTableCard<TestTab, TestRow, TestSortKey>
+              tabs={tabs}
+              columns={columns}
+              loader={loader}
+              requestKey={requestKey}
+              limit={2}
+              sortActionLabel={(label) => `Sort by ${label}`}
+              loadingLabel="Loading"
+              emptyLabel="Empty"
+              search={false}
+              export={false}
+            />
+          </QueryClientProvider>,
+        );
+      });
+    };
+
+    const totalRevisions = MAX_COMPLETED_DATASET_CACHE_ENTRIES + 6;
+    for (let i = 0; i < totalRevisions; i++) {
+      renderWithKey(`rev-${i}`);
+      await waitForTable(() => {
+        expect(loader).toHaveBeenCalledTimes(i + 1);
+      });
+    }
+
+    // Revisiting a recent key within the bound hits the local completed cache
+    renderWithKey(`rev-${totalRevisions - 2}`);
+    await settle();
+    expect(loader).toHaveBeenCalledTimes(totalRevisions);
+
+    // Revisiting the oldest key (evicted past MAX_COMPLETED_DATASET_CACHE_ENTRIES) re-fetches
+    renderWithKey("rev-0");
+    await waitForTable(() => {
+      expect(loader).toHaveBeenCalledTimes(totalRevisions + 1);
+    });
   });
 });

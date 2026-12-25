@@ -4,17 +4,19 @@ import { parseDemoLimit } from "@/lib/demo/realtime/filters";
 import { demoSiteEvents } from "@/lib/demo/realtime/revenue";
 import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
 import {
-  mergePathIds,
+  mergePath,
   MORE_STEPS,
   normalizeSessionPathAnchor,
   OTHER_NODE,
   PASSIVE_EVENT_KEYS,
   readSessionPathOptions,
-  readSessionPathPosition,
+  readSessionPathSelection,
   SESSION_PATH_NODE_LIMIT,
   type SessionPath,
   type SessionPathFlow,
+  type SessionPathPosition,
   type SessionPathReport,
+  type SessionPathSelection,
   sessionPathTarget,
 } from "@/lib/session-paths/report";
 
@@ -97,6 +99,33 @@ type Params = Record<string, string | number>;
 const reader = (params: Params) => (name: string) =>
   params[name] === undefined ? null : String(params[name]);
 
+/** `steps` are all of a session, in the direction of the report. */
+const isAt = (
+  { step, node }: SessionPathPosition,
+  steps: readonly string[],
+  target: string | null,
+) =>
+  node === null
+    ? steps.length === step - 1
+    : steps[step - 1] === node && (target === null || steps.length > step);
+
+const isSelected = (
+  selection: SessionPathSelection,
+  steps: readonly string[],
+  target: string | null,
+  backward: boolean,
+) => {
+  if ("step" in selection) return isAt(selection, steps, target);
+  const nodes = backward ? [...selection.steps].reverse() : selection.steps;
+  const { length } = target === null ? nodes : nodes.slice(0, -1);
+  return (
+    (selection.more
+      ? steps.length > nodes.length
+      : steps.length === nodes.length) &&
+    nodes.slice(0, length).every((node, index) => node === steps[index])
+  );
+};
+
 /** All steps of each session with a path, in the direction of the report. Says
  * what is wrong with the parameters otherwise. */
 function demoPathSteps(siteId: string, params: Params) {
@@ -104,14 +133,16 @@ function demoPathSteps(siteId: string, params: Params) {
   if (typeof options === "string") return options;
   const source = demoSiteEvents(siteId, params);
   if (!source) return "Invalid time window";
-  const { nodes, mergeIds } = options;
+  const { nodes, missed, through } = options;
+  const excluded = new Set(options.exclude);
   const backward = options.direction === "backward";
-  const start = normalizeSessionPathAnchor(options.start, mergeIds);
-  const end = normalizeSessionPathAnchor(options.end, mergeIds);
+  const start = normalizeSessionPathAnchor(options.start, options);
+  const end = normalizeSessionPathAnchor(options.end, options);
   const target = sessionPathTarget({
     direction: options.direction,
     start,
     end,
+    missed,
   });
 
   const sessions = new Map<string, Observation[]>();
@@ -124,7 +155,7 @@ function demoPathSteps(siteId: string, params: Params) {
     add(sessionId, {
       at: startedAt,
       order: -1,
-      node: `page:${mergeIds ? mergePathIds(pathname) : pathname}`,
+      node: `page:${mergePath(pathname, options)}`,
     });
   for (const event of source.selected)
     if (demoEventLinked(event))
@@ -135,9 +166,10 @@ function demoPathSteps(siteId: string, params: Params) {
       });
 
   const isShown = (node: string) =>
-    node.startsWith("page:")
+    !excluded.has(node) &&
+    (node.startsWith("page:")
       ? nodes !== "events"
-      : nodes !== "pages" && !PASSIVE.has(node);
+      : nodes !== "pages" && !PASSIVE.has(node));
   let total = 0;
   let started = 0;
   const paths = new Map<string, readonly string[]>();
@@ -150,14 +182,15 @@ function demoPathSteps(siteId: string, params: Params) {
     const first = start === null ? null : all.indexOf(start);
     if (first === -1) continue;
     started += 1;
-    const last =
+    const reached =
       end === null
         ? null
         : all.findIndex(
             (node, index) =>
               node === end && node !== all[index - 1] && index > (first ?? -1),
           );
-    if (last === -1) continue;
+    if (reached !== null && missed !== (reached === -1)) continue;
+    const last = missed ? null : reached;
     const steps = all
       .filter(
         (node, index) =>
@@ -166,12 +199,15 @@ function demoPathSteps(siteId: string, params: Params) {
           (last === null || index <= last),
       )
       .filter((node, index, kept) => node !== kept[index - 1]);
-    if (steps.length) paths.set(sessionId, backward ? steps.reverse() : steps);
+    if (!steps.length) continue;
+    if (backward) steps.reverse();
+    if (through.every((position) => isAt(position, steps, target)))
+      paths.set(sessionId, steps);
   }
   return { options, target, total, started, paths };
 }
 
-/** The sessions that `sessionPathPositionParams` asks for. */
+/** The sessions that `sessionPathSelectionParams` asks for. */
 export function demoSessionsOnPath(
   siteId: string,
   params: Params,
@@ -179,15 +215,12 @@ export function demoSessionsOnPath(
   const found = demoPathSteps(siteId, params);
   if (typeof found === "string") return new Set();
   const { paths, target, options } = found;
-  const position = readSessionPathPosition(reader(params), options);
-  if (typeof position === "string") return new Set();
+  const selection = readSessionPathSelection(reader(params), options);
+  if (typeof selection === "string") return new Set();
   return new Set(
     [...paths].flatMap(([sessionId, steps]) =>
-      position === null ||
-      (position.node === null
-        ? steps.length === position.step - 1
-        : steps[position.step - 1] === position.node &&
-          (target === null || steps.length > position.step))
+      selection === null ||
+      isSelected(selection, steps, target, options.direction === "backward")
         ? [sessionId]
         : [],
     ),

@@ -1,86 +1,67 @@
-import "./observation";
-import { api, capture, live, off, S, settle } from "../kernel";
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
+import { allowed, api, off, S, settle } from "../kernel";
+import { record } from "./record";
 
 declare const cfg: RuntimeConfig;
-
-const pendingCalls = new Set<number>();
+const FEATURE = "webMcp";
+const pending = new Set<number>();
 let starts: number[] = [];
-const permitted = () => live(S.epoch_) && !off("webMcp");
 
-// The application calls this at its own execute boundary. No discovery,
-// interception, callbacks receiving arbitrary input, or access to modelContext.
+// The site calls this around its own tool. What goes in and comes out of the
+// tool is never passed on.
 api.beginWebMcpCall = (toolKey) => {
   settle();
-  const config = cfg.webMcp;
+  const { toolKeys, maxConcurrent, maxPerMinute, recordErrors } = cfg.webMcp!;
   if (
-    !config ||
-    !permitted() ||
-    !config.toolKeys.includes(toolKey) ||
-    pendingCalls.size >= config.maxConcurrent
+    !allowed() ||
+    off(FEATURE) ||
+    !toolKeys.includes(toolKey) ||
+    pending.size >= maxConcurrent
   )
     return;
   const start = performance.now();
-  starts = starts.filter((t) => start - t < 60_000);
-  if (starts.length >= config.maxPerMinute) return;
+  starts = starts.filter((time) => start - time < 60000);
+  if (starts.length >= maxPerMinute) return;
   starts.push(start);
-  const epoch = S.epoch_;
-  // Missing completion does not imply the tool failed. Release the slot and
-  // ignore late callbacks. The application can report a known timeout itself.
-  const timer = window.setTimeout(() => pendingCalls.delete(timer), 300_000);
-  pendingCalls.add(timer);
+  const visit = S.visit_ ?? null;
+  // No answer does not mean that the tool failed: only free its place.
+  const timer = window.setTimeout(() => pending.delete(timer), 300000);
+  pending.add(timer);
   return (outcome, errorCode) => {
-    if (!pendingCalls.delete(timer)) return false;
-    window.clearTimeout(timer);
-    if (
-      !live(epoch) ||
-      !permitted() ||
-      !["success", "failure", "cancelled", "unknown"].includes(outcome)
-    )
-      return false;
-    const durationMs = Math.round(performance.now() - start);
-    return !!capture(
-      {
-        kind: "event",
-        name: "#webmcp_call",
-        identity: { kind: "standalone" },
-        properties: {
+    clearTimeout(timer);
+    return (
+      pending.delete(timer) &&
+      ["success", "failure", "cancelled", "unknown"].includes(outcome) &&
+      record(
+        FEATURE,
+        "#webmcp_call",
+        {
           toolKey,
           outcome,
           invocation: "app_adapter",
-          ...(durationMs >= 0 && durationMs <= 86_400_000
-            ? { durationMs }
-            : {}),
-          ...(config.recordErrors &&
-          outcome === "failure" &&
-          errorCode &&
-          [
-            "validation",
-            "permission",
-            "timeout",
-            "execution",
-            "unknown",
-          ].includes(errorCode)
-            ? { errorCode }
-            : {}),
+          durationMs: Math.max(0, Math.round(performance.now() - start)),
+          errorCode:
+            recordErrors &&
+            outcome === "failure" &&
+            [
+              "validation",
+              "permission",
+              "timeout",
+              "execution",
+              "unknown",
+            ].includes(errorCode!)
+              ? errorCode
+              : undefined,
         },
-      },
-      null,
-      Date.now(),
-      {
-        context: {
-          hostname: location.hostname,
-          pathname: "/__insightflare_path_withheld__",
-        },
-        permitted: () => live(epoch) && permitted(),
-      },
+        visit,
+      )
     );
   };
 };
 
 S.modes_.push((mode) => {
-  if (mode === "active") return;
-  for (const timer of pendingCalls) window.clearTimeout(timer);
-  pendingCalls.clear();
+  if (mode == "active") return;
+  pending.forEach(clearTimeout);
+  pending.clear();
   starts = [];
 });

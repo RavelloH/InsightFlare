@@ -1,5 +1,6 @@
 import {
   analyticsFilterRegistry,
+  foldAsciiCase,
   type RegisteredFilterField,
 } from "./filter-registry";
 import type { FilterOperator, FilterValue } from "./filters";
@@ -33,7 +34,7 @@ function canonicalString(
   if (typeof canonical === "string") return canonical;
   if (!definition) return candidate;
   if (definition.comparison === "case-insensitive")
-    return candidate.trim().toLocaleLowerCase();
+    return foldAsciiCase(candidate.trim());
   return definition.profile === "trimmed-text" ||
     definition.profile === "case-folded-text" ||
     definition.profile === "session-boundary"
@@ -108,12 +109,31 @@ export function filterValueInSet(
   );
 }
 
+/**
+ * Deterministic Unicode code-point string comparison matching SQLite/D1
+ * `COLLATE BINARY` (UTF-8 byte order) across BMP and supplementary planes.
+ */
+export function compareBinaryStrings(left: string, right: string): number {
+  if (left === right) return 0;
+  let i = 0;
+  let j = 0;
+  while (i < left.length && j < right.length) {
+    const leftCp = left.codePointAt(i)!;
+    const rightCp = right.codePointAt(j)!;
+    if (leftCp !== rightCp) return leftCp < rightCp ? -1 : 1;
+    i += leftCp > 0xffff ? 2 : 1;
+    j += rightCp > 0xffff ? 2 : 1;
+  }
+  return left.length < right.length ? -1 : 1;
+}
+
 export function compareFilterStrings(
   left: string,
   right: string,
   fieldId?: string,
 ): number {
-  return canonicalString(left, definitionFor(fieldId)).localeCompare(
+  return compareBinaryStrings(
+    canonicalString(left, definitionFor(fieldId)),
     canonicalString(right, definitionFor(fieldId)),
   );
 }

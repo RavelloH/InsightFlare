@@ -16,7 +16,11 @@ import {
   parseEventKey,
 } from "@/lib/edge/analytics/contract/event-identity";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { mergePathIds } from "@/lib/session-paths/report";
+import {
+  mergePath,
+  type SessionPathGrouping,
+  type SessionPathNodes,
+} from "@/lib/session-paths/report";
 
 /** The name of a page or event as a step of a path. */
 export function pathNodeLabel(node: string): string {
@@ -27,26 +31,40 @@ export function pathNodeLabel(node: string): string {
     : node;
 }
 
-/** Choose the page or event where paths start or end. */
-export function PathAnchorPicker({
-  messages,
-  siteId,
-  window,
-  side,
-  value,
-  mergeIds,
-  enabled,
-  onChange,
-}: {
+interface PathNodePickerProps {
   readonly messages: AppMessages;
   readonly siteId: string;
   readonly window: TimeWindow;
-  readonly side: "start" | "end";
-  /** "" for the start or end of every session. */
-  readonly value: string;
-  readonly mergeIds: boolean;
+  readonly grouping: SessionPathGrouping;
   readonly enabled: boolean;
   readonly onChange: (value: string) => void;
+}
+
+/** Choose one of the pages and events of the site. */
+export function PathNodePicker({
+  messages,
+  siteId,
+  window,
+  label,
+  display,
+  value = "",
+  emptyOption,
+  nodes = "both",
+  hidden,
+  grouping,
+  enabled,
+  disabled,
+  onChange,
+}: PathNodePickerProps & {
+  readonly label: string;
+  readonly display: string;
+  readonly value?: string;
+  /** Label of the option "". */
+  readonly emptyOption?: string;
+  readonly nodes?: SessionPathNodes;
+  /** Not offered. */
+  readonly hidden?: readonly string[];
+  readonly disabled?: boolean;
 }) {
   const labels = messages.sessionPaths;
   // Null until the picker is opened, which is when the lists are read.
@@ -82,7 +100,7 @@ export function PathAnchorPicker({
       data: Row[] | undefined,
       last: { readonly queryKey: readonly unknown[] } | undefined,
     ) => (last?.queryKey[2] === siteId ? data : undefined),
-    enabled: enabled && term !== null,
+    enabled: enabled && term !== null && (nodes === "both" || nodes === kind),
   });
   const pages = useQuery(
     list("pages", (options) =>
@@ -102,13 +120,13 @@ export function PathAnchorPicker({
     // A search for one of the numbers still finds its page.
     const names = new Map<string, string>();
     for (const path of paths) {
-      const merged = mergeIds ? mergePathIds(path) : path;
+      const merged = mergePath(path, grouping);
       if (!names.has(merged)) names.set(merged, path);
     }
     const typed = search?.toLowerCase() ?? "";
-    return [
+    const all = [
       {
-        key: "pages",
+        key: "pages" as const,
         label: labels.nodes.pages,
         items: [...names].map(([merged, path]): SearchablePickerItem =>
           merged.toLowerCase().includes(typed)
@@ -117,7 +135,7 @@ export function PathAnchorPicker({
         ),
       },
       {
-        key: "events",
+        key: "events" as const,
         label: labels.nodes.events,
         items: (events.data ?? []).flatMap((row): SearchablePickerItem[] =>
           row.eventKey
@@ -131,21 +149,50 @@ export function PathAnchorPicker({
         ),
       },
     ];
-  }, [events.data, labels, mergeIds, pages.data, search]);
+    return all
+      .filter(({ key }) => nodes === "both" || nodes === key)
+      .map((group) => ({
+        ...group,
+        items: group.items.filter((item) => !hidden?.includes(item.value)),
+      }));
+  }, [events.data, grouping, hidden, labels, nodes, pages.data, search]);
 
-  const { anchor, session } = side === "start" ? labels.start : labels.end;
   return (
     <SearchablePicker
-      label={anchor}
+      label={label}
       value={value}
-      display={`${anchor}: ${value ? pathNodeLabel(value) : session}`}
+      display={display}
       groups={groups}
-      emptyOption={session}
+      emptyOption={emptyOption}
+      disabled={disabled}
       searchPlaceholder={labels.searchAnchor}
       emptyLabel={messages.common.noData}
       className="max-w-64"
       onChange={onChange}
       onSearch={setSearch}
+    />
+  );
+}
+
+/** Choose the page or event where paths start or end. */
+export function PathAnchorPicker({
+  side,
+  value,
+  ...props
+}: PathNodePickerProps & {
+  readonly side: "start" | "end";
+  /** "" for the start or end of every session. */
+  readonly value: string;
+}) {
+  const labels = props.messages.sessionPaths;
+  const { anchor, session } = side === "start" ? labels.start : labels.end;
+  return (
+    <PathNodePicker
+      {...props}
+      label={anchor}
+      value={value}
+      display={`${anchor}: ${value ? pathNodeLabel(value) : session}`}
+      emptyOption={session}
     />
   );
 }

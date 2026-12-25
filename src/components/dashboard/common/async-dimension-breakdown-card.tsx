@@ -15,6 +15,7 @@ import {
 } from "@/components/dashboard/geo/lazy-geo-location-label";
 import { LabelWithOptionalIcon } from "@/components/dashboard/referrers/referrer-utils";
 import { numberFormat } from "@/lib/dashboard/format";
+import { localizedPlaceLabel } from "@/lib/dashboard/place-label";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
@@ -265,9 +266,16 @@ export const AsyncDimensionBreakdownCard = memo(
         ),
         getSearchText: (row) => row.label,
         getExportLabel: (row) => row.label,
+        getDisplayLabel: (row) => {
+          const appearance = row.labelAppearance;
+          return appearance?.type === "geoRegion" ||
+            appearance?.type === "geoCity"
+            ? localizedPlaceLabel(locale, appearance, messages.common.unknown)
+            : row.label;
+        },
         getClassName: () => "hover:brightness-95",
       }),
-      [locale, resolvedEmptyLabel],
+      [locale, messages.common.unknown, resolvedEmptyLabel],
     );
     const labelColumnLabel = useCallback(
       (tab: TabbedDataTableTab<T>) => tab.columnLabel ?? tab.label,

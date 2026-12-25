@@ -1,5 +1,4 @@
-import { type RefObject, useState } from "react";
-import { DetailDrawer } from "@insightflare/product-ui/detail-drawer";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import {
   ResponsiveDropdownMenu,
   ResponsiveDropdownMenuContent,
@@ -9,12 +8,13 @@ import {
   ResponsiveDropdownMenuTrigger,
 } from "@insightflare/ui/responsive-dropdown-menu";
 import {
+  RiEyeOffLine,
   RiFileList3Line,
   RiFlagLine,
+  RiFocus3Line,
   RiPlayCircleLine,
 } from "@remixicon/react";
 
-import { AnalysisJourneyTable } from "@/components/dashboard/site-pages/journeys/analysis-journey-table";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { FilterDocument } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
@@ -23,6 +23,8 @@ import type {
   SessionPathOptions,
   SessionPathPosition,
 } from "@/lib/session-paths/report";
+
+import { PathSessionsDrawer } from "./path-sessions-drawer";
 
 /** A node that was chosen, with what the diagram said about it. */
 export interface ChosenPathNode {
@@ -62,8 +64,11 @@ export function PathNodeMenu({
   chosen,
   start,
   end,
+  through,
   onClose,
   onAnchor,
+  onThrough,
+  onExclude,
 }: {
   readonly locale: Locale;
   readonly messages: AppMessages;
@@ -73,15 +78,34 @@ export function PathNodeMenu({
   readonly chosen: ChosenPathNode | null;
   readonly start: string | null;
   readonly end: string | null;
+  readonly through: readonly SessionPathPosition[];
   readonly onClose: () => void;
   readonly onAnchor: (side: "start" | "end", node: string) => void;
+  /** Limits the page to certain sessions. */
+  readonly onThrough: (through: readonly SessionPathPosition[]) => void;
+  /** Not set if nothing more can be left out. */
+  readonly onExclude?: (node: string) => void;
 }) {
   const labels = messages.sessionPaths;
   // Stays while the menu fades out.
   const [last, setLast] = useState(chosen);
   if (chosen && chosen !== last) setLast(chosen);
+  const isOpen = useRef(false);
+  useEffect(() => {
+    isOpen.current = chosen !== null;
+  }, [chosen]);
   const [listed, setListed] = useState<ChosenPathNode | null>(null);
   const node = last?.node ?? null;
+  const position = last?.position ?? null;
+  const others = through.filter(({ step }) => step !== position?.step);
+  const isOnly = through.some(
+    (item) => item.step === position?.step && item.node === position.node,
+  );
+  // All paths are at the chosen start or end.
+  const isEverywhere =
+    position === null ||
+    (position.step === 1 &&
+      position.node === (last?.options.direction === "backward" ? end : start));
   return (
     <>
       {last ? (
@@ -103,7 +127,9 @@ export function PathNodeMenu({
             className="w-56"
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              if (!listed) last.element.focus();
+              // This comes late. The menu may be open for another node by then,
+              // and would close if the focus left it.
+              if (!listed && !isOpen.current) last.element.focus();
             }}
           >
             <ResponsiveDropdownMenuLabel className="space-y-0.5">
@@ -118,6 +144,15 @@ export function PathNodeMenu({
             <ResponsiveDropdownMenuItem onSelect={() => setListed(last)}>
               <RiFileList3Line /> {labels.viewSessions}
             </ResponsiveDropdownMenuItem>
+            {isEverywhere ? null : (
+              <ResponsiveDropdownMenuItem
+                onSelect={() =>
+                  onThrough(isOnly ? others : [...others, position])
+                }
+              >
+                <RiFocus3Line /> {isOnly ? labels.showAll : labels.showOnly}
+              </ResponsiveDropdownMenuItem>
+            )}
             {node !== null && node !== start ? (
               <ResponsiveDropdownMenuItem
                 onSelect={() => onAnchor("start", node)}
@@ -132,42 +167,22 @@ export function PathNodeMenu({
                 <RiFlagLine /> {labels.setAsEnd}
               </ResponsiveDropdownMenuItem>
             ) : null}
+            {onExclude && node !== null && node !== start && node !== end ? (
+              <ResponsiveDropdownMenuItem onSelect={() => onExclude(node)}>
+                <RiEyeOffLine /> {labels.excludeNode}
+              </ResponsiveDropdownMenuItem>
+            ) : null}
           </ResponsiveDropdownMenuContent>
         </ResponsiveDropdownMenu>
       ) : null}
-      {listed ? (
-        <DetailDrawer
-          ariaLabel={labels.viewSessions}
-          drawerKey="path-sessions"
-          open
-          onOpenChange={(open) => {
-            if (!open) setListed(null);
-          }}
-        >
-          <div className="min-w-0 space-y-6 p-4 md:p-6">
-            <div className="min-w-0 space-y-2">
-              <h2 className="text-xl font-semibold break-words">
-                {listed.label}
-              </h2>
-              <p className="text-sm text-muted-foreground">{listed.detail}</p>
-            </div>
-            <AnalysisJourneyTable
-              entity="session"
-              siteId={siteId}
-              pathname={pathname}
-              locale={locale}
-              messages={messages}
-              window={listed.window}
-              filters={listed.filters}
-              analysisContext={{
-                type: "path",
-                options: listed.options,
-                position: listed.position,
-              }}
-            />
-          </div>
-        </DetailDrawer>
-      ) : null}
+      <PathSessionsDrawer
+        locale={locale}
+        messages={messages}
+        siteId={siteId}
+        pathname={pathname}
+        listed={listed && { ...listed, selection: listed.position }}
+        onClose={() => setListed(null)}
+      />
     </>
   );
 }

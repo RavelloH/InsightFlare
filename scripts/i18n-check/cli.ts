@@ -17,6 +17,7 @@ import type { NodeInfo } from "./types";
 import { collectTypePaths, parseTsConfig } from "./typescript";
 import { collectUsedKeys } from "./usage-scanner";
 import { collectNodes, readYaml } from "./yaml";
+import { findZhTwTerminologyIssues } from "./zh-tw-terminology";
 
 export async function runCli(
   args: string[] = process.argv.slice(2),
@@ -111,6 +112,9 @@ export async function runCli(
       findUnusedLeaves(leavesByLocale[locale], usedPaths),
     ]),
   );
+  const zhTwTerminologyIssues = findZhTwTerminologyIssues(
+    leavesByLocale["zh-tw"],
+  );
 
   const errors =
     Object.values(shapeDiffs).reduce(
@@ -128,7 +132,8 @@ export async function runCli(
     usedButMissingInEn.length +
     Object.entries(usedButMissingByLocale)
       .filter(([locale]) => locale !== "en")
-      .reduce((total, [, missing]) => total + missing.length, 0);
+      .reduce((total, [, missing]) => total + missing.length, 0) +
+    zhTwTerminologyIssues.length;
 
   if (errors > 0) {
     rlog.error("I18n Check Failed!");
@@ -198,6 +203,15 @@ export async function runCli(
       for (const key of usedButMissing) {
         rlog.warn(`- ${key} (${formatUsageRefs(usageMap.get(key))})`);
       }
+    }
+  }
+
+  if (zhTwTerminologyIssues.length > 0) {
+    rlog.error("\nzh-TW Terminology Issues In zh-tw.yaml");
+    for (const issue of zhTwTerminologyIssues) {
+      rlog.warn(
+        `- ${issue.key}: found "${issue.match}" (prefer "${issue.replacement}")`,
+      );
     }
   }
 

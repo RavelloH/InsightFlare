@@ -1,4 +1,5 @@
 export {
+  MAX_COMPLETED_DATASET_CACHE_ENTRIES,
   MAX_EXPORT_PAGES,
   MAX_EXPORT_ROWS,
   TabbedDataTableCardDataController,

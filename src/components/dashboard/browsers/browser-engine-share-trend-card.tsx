@@ -37,6 +37,7 @@ export const BrowserEngineShareTrendCard = memo(
         queryKey={["browser-engine"]}
         title={messages.browsers.engineTrendTitle}
         fetchTrend={fetchBrowserEngineTrend}
+        visitorsAddUp
       />
     );
   },

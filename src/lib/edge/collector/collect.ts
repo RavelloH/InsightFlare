@@ -1,75 +1,15 @@
-import { permitsAnchorUi } from "@insightflare/sdk-config/anchor-ui";
 import {
-  acceptsCommerce,
-  type CommerceConfig,
-} from "@insightflare/sdk-config/commerce-bridge";
-import {
-  acceptsCustomDom,
-  type CustomDomConfig,
-} from "@insightflare/sdk-config/custom-dom";
-import {
-  acceptsDataLayer,
-  type DataLayerConfig,
-} from "@insightflare/sdk-config/data-layer";
-import { permitsElementObservation } from "@insightflare/sdk-config/element-observations";
-import type { EngagementConfig } from "@insightflare/sdk-config/engagement";
-import { acceptsEngagement } from "@insightflare/sdk-config/engagement";
-import type { FileDownloadConfig } from "@insightflare/sdk-config/file-download";
-import { acceptsFileDownload } from "@insightflare/sdk-config/file-download";
-import { acceptsFileSelection } from "@insightflare/sdk-config/file-selection";
-import { allowsFormCopyEvent } from "@insightflare/sdk-config/form-copy-settings";
-import { permitsLinkEvent } from "@insightflare/sdk-config/link-observations";
-import type { HtmlMediaConfig } from "@insightflare/sdk-config/media";
-import {
-  acceptsHtmlMedia,
-  acceptsRemoteMedia,
-} from "@insightflare/sdk-config/media";
-import { acceptsOutboundUrlTarget } from "@insightflare/sdk-config/outbound-url-hook";
-import {
-  activePlugins,
-  outboundUrlTargets,
-} from "@insightflare/sdk-config/plugin-settings";
-import type {
-  NetworkConfig,
-  PrintConfig,
-} from "@insightflare/sdk-config/print-network";
-import { acceptsPrintNetwork } from "@insightflare/sdk-config/print-network";
+  permittedEvent,
+  permittedForward,
+} from "@insightflare/sdk-config/permitted-events";
+import { activePlugins } from "@insightflare/sdk-config/plugin-settings";
 import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
-import { TRACKER_404_WITHHELD_PATH } from "@insightflare/sdk-config/settings";
-import type { SiteSearchConfig } from "@insightflare/sdk-config/site-search";
-import { acceptsSiteSearch } from "@insightflare/sdk-config/site-search";
-import type { WebMcpConfig } from "@insightflare/sdk-config/webmcp";
+import type { CollectEventV1 } from "@insightflare/sdk-core/collect-batch-v1";
+import { OUTBOUND_EVENT_NAME } from "@insightflare/sdk-core/link-events";
 import {
-  ANCHOR_NAVIGATION,
-  UI_INTERACTION,
-} from "@insightflare/sdk-core/anchor-ui";
-import {
-  ELEMENT_CLICK,
-  ELEMENT_IMPRESSION,
-} from "@insightflare/sdk-core/element-observations";
-import { ENGAGEMENT_EVENT_NAME } from "@insightflare/sdk-core/engagement";
-import {
-  DOWNLOAD_WITHHELD_PATH,
-  FILE_DOWNLOAD_NAME,
-} from "@insightflare/sdk-core/file-download";
-import { FILE_SELECTION_NAME } from "@insightflare/sdk-core/file-selection";
-import { linkFeatureFor } from "@insightflare/sdk-core/link-observations";
-import type { RemoteMediaProvider } from "@insightflare/sdk-core/media";
-import {
-  isMediaEventName,
-  MEDIA_WITHHELD_PATH,
-} from "@insightflare/sdk-core/media";
-import { printNetworkEvent } from "@insightflare/sdk-core/print-network";
-import { isPwaEvent } from "@insightflare/sdk-core/pwa";
-import {
-  NOT_FOUND_EVENT_NAME,
-  OUTBOUND_EVENT_NAME,
+  cleanSystemEvent,
+  systemEventRegistry,
 } from "@insightflare/sdk-core/registry";
-import {
-  SITE_SEARCH_EVENT_NAME,
-  SITE_SEARCH_WITHHELD_PATH,
-} from "@insightflare/sdk-core/site-search";
-import { WEBMCP_EVENT_NAME } from "@insightflare/sdk-core/webmcp";
 
 import {
   BLOCKING_FIELD_IDS,
@@ -102,7 +42,11 @@ import type {
   TrackerClientPayload,
 } from "@/lib/edge/types";
 import type { TrackerPayloadKind } from "@/lib/edge/types";
-import { jsonCloneRecord } from "@/lib/edge/utils";
+import {
+  jsonCloneRecord,
+  normalizeHostnameForComparison,
+  safeHostname,
+} from "@/lib/edge/utils";
 import { assertContentSize, BODY_SIZE_LIMITS } from "@/lib/form-helpers";
 import {
   compileOrdinaryEventRules,
@@ -113,7 +57,6 @@ import {
   normalizeSiteScriptSettings,
   type TrackingStrength,
 } from "@/lib/site-settings";
-import { allowsPathless404 } from "@/lib/tracker-settings";
 const CORS_BASE_HEADERS = {
   "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
   "access-control-allow-headers": "content-type",
@@ -179,9 +122,7 @@ function isSupportedKind(
   );
 }
 function normalizeClientHostname(input: unknown): string {
-  const value = coerceTrimmedString(input, 255)
-    .toLowerCase()
-    .replace(/\.+$/, "");
+  const value = normalizeHostnameForComparison(coerceTrimmedString(input, 255));
   if (!value || value.includes("/") || value.includes(":")) return "";
   return value;
 }
@@ -235,11 +176,7 @@ function parseOrigin(request: Request): string | null {
 }
 function parseOriginHostname(origin: string | null): string {
   if (!origin) return "";
-  try {
-    return new URL(origin).hostname.trim().toLowerCase().replace(/\.+$/, "");
-  } catch {
-    return "";
-  }
+  return normalizeHostnameForComparison(safeHostname(origin));
 }
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -349,38 +286,7 @@ type CollectionDecision =
       scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
     };
 type CollectionPolicy = {
-  readonly fileSelection: TrackerFeatureSettings["fileSelection"];
-  readonly links: Pick<
-    TrackerFeatureSettings,
-    "internalLinks" | "contactLinks" | "shareTracking"
-  >;
-  readonly fileDownloads?: FileDownloadConfig;
-  readonly outboundEnabled: boolean;
-  readonly outboundUrlHookTargets: string[] | null;
-  readonly pageUrlHookEnabled: boolean;
-  readonly siteSearch?: false | SiteSearchConfig;
-  readonly commerce?: false | CommerceConfig;
-  readonly customDom?: false | CustomDomConfig;
-  readonly dataLayer?: false | DataLayerConfig;
-  readonly pwa?: boolean;
-  readonly printTracking?: false | PrintConfig;
-  readonly networkConnectivity?: false | NetworkConfig;
-  readonly engagement?: false | EngagementConfig;
-  readonly webMcp?: false | WebMcpConfig;
-  readonly anchorNavigation: TrackerFeatureSettings["anchorNavigation"];
-  readonly uiInteraction: TrackerFeatureSettings["uiInteraction"];
-  readonly elementClick: TrackerFeatureSettings["elementClick"];
-  readonly elementImpression: TrackerFeatureSettings["elementImpression"];
-  readonly formCopyFeatures: Pick<
-    TrackerFeatureSettings,
-    "formInteraction" | "clipboard" | "formField"
-  >;
-  readonly remoteMedia: Partial<
-    Record<RemoteMediaProvider, HtmlMediaConfig | false>
-  >;
-  readonly htmlMedia?: HtmlMediaConfig | false;
-  readonly notFoundEnabled: boolean;
-  readonly notFoundPaths: readonly string[];
+  readonly plugins: TrackerFeatureSettings;
   readonly pathAliases?: CompiledIngestPathRules;
   readonly ordinaryEventRules?: PreparedOrdinaryRules | false;
   readonly blockingRules: ReturnType<typeof parseBlockingRules>;
@@ -435,33 +341,7 @@ async function readCollectionPolicy(
     ordinaryEventRules,
     blockingRules,
     scriptSettings: normalizeSiteScriptSettings(settings),
-    pageUrlHookEnabled: settings.pageUrlHookEnabled === true,
-    outboundEnabled: !!plugins.outbound,
-    outboundUrlHookTargets: outboundUrlTargets(settings.plugins),
-    fileDownloads: plugins.fileDownloads || undefined,
-    commerce: plugins.commerce,
-    customDom: plugins.customDom,
-    dataLayer: plugins.dataLayer,
-    pwa: plugins.pwa,
-    printTracking: plugins.printTracking,
-    networkConnectivity: plugins.networkConnectivity,
-    engagement: plugins.engagement,
-    webMcp: plugins.webMcp,
-    anchorNavigation: plugins.anchorNavigation,
-    uiInteraction: plugins.uiInteraction,
-    elementClick: plugins.elementClick,
-    elementImpression: plugins.elementImpression,
-    fileSelection: plugins.fileSelection,
-    links: plugins,
-    formCopyFeatures: plugins,
-    htmlMedia: plugins.htmlMedia,
-    siteSearch: plugins.siteSearch,
-    remoteMedia: {
-      youtube: plugins.youtube,
-      vimeo: plugins.vimeo,
-    },
-    notFoundEnabled: Boolean(plugins.notFound),
-    notFoundPaths: plugins.notFound ? plugins.notFound.configuredPaths : [],
+    plugins,
   };
 }
 
@@ -487,7 +367,7 @@ async function decideCollectionPolicy(
   policyFor: ReadCollectionPolicy,
   source: IngestTracePayload["source"],
   attachedEvent: boolean,
-  bridge?: "dataLayer" | "commerce" | "customDom",
+  bridge?: CollectEventV1["bridge"],
 ): Promise<CollectionDecision> {
   const origin = parseOrigin(request);
   const originHostname = parseOriginHostname(origin);
@@ -568,95 +448,6 @@ async function decideCollectionPolicy(
       payload: null,
       reason: "observation_not_allowed",
     };
-  const isFormCopy =
-    kind === "custom_event" &&
-    typeof candidate.eventName === "string" &&
-    ["#form_field", "#copy", "#form_start", "#form_submit"].includes(
-      candidate.eventName,
-    );
-  if (
-    isFormCopy &&
-    (source !== "submit" ||
-      !allowsPathless404(policy.blockingRules) ||
-      !allowsFormCopyEvent(
-        policy.formCopyFeatures,
-        candidate.eventName as string,
-        candidate.eventData,
-      ))
-  ) {
-    return {
-      shouldForward: false,
-      allowOrigin: origin,
-      siteId,
-      payload: null,
-      reason: "observation_not_allowed",
-    };
-  }
-  const isNotFound =
-    kind === "custom_event" && candidate.eventName === NOT_FOUND_EVENT_NAME;
-  if (isNotFound && (source !== "submit" || !policy.notFoundEnabled)) {
-    return {
-      shouldForward: false,
-      allowOrigin: origin,
-      siteId,
-      payload: null,
-      reason: "observation_not_allowed",
-    };
-  }
-
-  const elementName = kind === "custom_event" ? candidate.eventName : undefined;
-  if (
-    (elementName === ELEMENT_CLICK || elementName === ELEMENT_IMPRESSION) &&
-    (source !== "submit" ||
-      payload.pathname !== TRACKER_404_WITHHELD_PATH ||
-      [
-        "query",
-        "hash",
-        "title",
-        "referrerUrl",
-        "userId",
-        "visitorId",
-        "language",
-        "timezone",
-        "uaClientHints",
-        "screenWidth",
-        "screenHeight",
-      ].some((k) => Object.prototype.hasOwnProperty.call(payload, k)) ||
-      !allowsPathless404(policy.blockingRules) ||
-      !permitsElementObservation(
-        elementName,
-        candidate.eventData,
-        policy.elementClick,
-        policy.elementImpression,
-      ))
-  ) {
-    return {
-      shouldForward: false,
-      allowOrigin: origin,
-      siteId,
-      payload: null,
-      reason: "observation_not_allowed",
-    };
-  }
-  if (
-    (elementName === ANCHOR_NAVIGATION || elementName === UI_INTERACTION) &&
-    (source !== "submit" ||
-      payload.pathname !== TRACKER_404_WITHHELD_PATH ||
-      !allowsPathless404(policy.blockingRules) ||
-      !permitsAnchorUi(
-        elementName,
-        candidate.eventData,
-        policy.anchorNavigation,
-        policy.uiInteraction,
-      ))
-  )
-    return {
-      shouldForward: false,
-      allowOrigin: origin,
-      siteId,
-      payload: null,
-      reason: "observation_not_allowed",
-    };
   const parsedBlockingRules = policy.blockingRules;
   const legacyDomainRules = parsedBlockingRules.fields.domains;
   if (
@@ -683,171 +474,62 @@ async function decideCollectionPolicy(
     kind,
   );
   const eventData = candidate.eventData;
-  const outbound = policy.outboundUrlHookTargets;
+  const systemEvent =
+    kind === "custom_event" && typeof candidate.eventName === "string"
+      ? systemEventRegistry.get(candidate.eventName)
+      : null;
   if (
-    kind === "custom_event" &&
-    candidate.eventName === OUTBOUND_EVENT_NAME &&
-    (outbound === null ||
-      (outbound.length &&
-        (source !== "submit" ||
-          !policy.outboundEnabled ||
-          !policy.pageUrlHookEnabled ||
-          !allowsPathless404(parsedBlockingRules) ||
-          requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
-          !acceptsOutboundUrlTarget(
-            outbound,
-            eventData,
-            candidate.hostname ?? originHostname,
-          ))))
-  )
-    return {
-      shouldForward: false,
-      allowOrigin: origin,
-      siteId,
-      payload: null,
-      reason: "observation_not_allowed",
-    };
-  const link = linkFeatureFor(candidate.eventName);
-  if (
-    kind === "custom_event" &&
-    isMediaEventName(candidate.eventName) &&
-    (source !== "submit" ||
-      !allowsPathless404(parsedBlockingRules) ||
-      requestContext.pathname !== MEDIA_WITHHELD_PATH ||
-      !(
-        acceptsHtmlMedia(policy.htmlMedia, candidate.eventName, eventData) ||
-        acceptsRemoteMedia(policy.remoteMedia, candidate.eventName, eventData)
-      ))
-  )
-    return {
-      shouldForward: false,
-      allowOrigin: origin,
-      siteId,
-      payload: null,
-      reason: "observation_not_allowed",
-    };
-  if (
-    kind === "custom_event" &&
-    ((bridge &&
-      (source !== "submit" ||
-        !allowsPathless404(parsedBlockingRules) ||
-        !(bridge === "customDom"
-          ? acceptsCustomDom(policy.customDom, candidate.eventName, eventData)
-          : bridge === "commerce"
-            ? acceptsCommerce(policy.commerce, candidate.eventName, eventData)
-            : acceptsDataLayer(
-                policy.dataLayer,
-                candidate.eventName,
-                eventData,
-              )))) ||
-      (link &&
-        (source !== "submit" ||
-          requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
-          !allowsPathless404(parsedBlockingRules) ||
-          !permitsLinkEvent(
-            link,
-            policy.links[link] || undefined,
-            eventData,
-          ))) ||
-      (candidate.eventName === FILE_SELECTION_NAME &&
-        (source !== "submit" ||
-          requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
-          !allowsPathless404(parsedBlockingRules) ||
-          !acceptsFileSelection(policy.fileSelection, eventData))) ||
-      (candidate.eventName === FILE_DOWNLOAD_NAME &&
-        (source !== "submit" ||
-          requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
-          !allowsPathless404(parsedBlockingRules) ||
-          !acceptsFileDownload(
-            policy.fileDownloads,
-            eventData,
-            requestContext.hostname,
-          ))) ||
-      (candidate.eventName === SITE_SEARCH_EVENT_NAME &&
-        (source !== "submit" ||
-          !allowsPathless404(parsedBlockingRules) ||
-          requestContext.pathname !== SITE_SEARCH_WITHHELD_PATH ||
-          !acceptsSiteSearch(policy.siteSearch, eventData))) ||
-      (isPwaEvent(candidate.eventName) &&
-        (source !== "submit" ||
-          !policy.pwa ||
-          !allowsPathless404(parsedBlockingRules) ||
-          requestContext.pathname !== TRACKER_404_WITHHELD_PATH)) ||
-      (printNetworkEvent(candidate.eventName) &&
-        (source !== "submit" ||
-          !acceptsPrintNetwork(
-            candidate.eventName,
-            eventData,
-            policy.printTracking,
-            policy.networkConnectivity,
-          ) ||
-          !allowsPathless404(parsedBlockingRules) ||
-          requestContext.pathname !== TRACKER_404_WITHHELD_PATH)) ||
-      (candidate.eventName === ENGAGEMENT_EVENT_NAME &&
-        (source !== "submit" ||
-          !acceptsEngagement(policy.engagement, eventData) ||
-          !allowsPathless404(parsedBlockingRules) ||
-          requestContext.pathname !== TRACKER_404_WITHHELD_PATH)) ||
-      (candidate.eventName === WEBMCP_EVENT_NAME &&
-        (source !== "submit" ||
-          !policy.webMcp ||
-          !allowsPathless404(parsedBlockingRules) ||
-          requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
-          !eventData ||
-          typeof eventData !== "object" ||
-          !("toolKey" in eventData) ||
-          typeof eventData.toolKey !== "string" ||
-          !policy.webMcp.toolKeys.includes(eventData.toolKey) ||
-          ("errorCode" in eventData && !policy.webMcp.recordErrors))))
+    systemEvent?.automatic &&
+    // Scripts of v0.8 still send this one the old way.
+    (source === "submit" || systemEvent.name !== OUTBOUND_EVENT_NAME)
   ) {
-    return {
-      shouldForward: false,
-      allowOrigin: origin,
-      siteId,
-      payload: null,
-      reason: "observation_not_allowed",
-    };
+    const permitted =
+      source === "submit" &&
+      permittedEvent(
+        systemEvent.name,
+        policy.plugins,
+        {
+          hostname: requestContext.hostname,
+          pathname: requestContext.pathname,
+        },
+        eventData as Record<string, unknown>,
+      );
+    // The page has cleaned these fields, but it is not trusted to.
+    const cleaned = permitted && cleanSystemEvent(systemEvent, permitted);
+    if (!cleaned)
+      return {
+        shouldForward: false,
+        allowOrigin: origin,
+        siteId,
+        payload: null,
+        reason: "observation_not_allowed",
+      };
+    candidate.eventData = cleaned;
   }
-  if (
-    isNotFound &&
-    requestContext.pathname === TRACKER_404_WITHHELD_PATH &&
-    (!allowsPathless404(parsedBlockingRules) ||
-      (eventData !== null &&
-        typeof eventData === "object" &&
-        "requestedPath" in eventData))
-  ) {
-    return {
-      shouldForward: false,
-      allowOrigin: origin,
-      siteId,
-      payload: null,
-      reason: "observation_not_allowed",
-    };
+  if (bridge) {
+    const permitted =
+      source === "submit" &&
+      permittedForward(
+        bridge,
+        String(candidate.eventName),
+        policy.plugins,
+        eventData as Record<string, unknown>,
+      );
+    if (!permitted)
+      return {
+        shouldForward: false,
+        allowOrigin: origin,
+        siteId,
+        payload: null,
+        reason: "observation_not_allowed",
+      };
+    candidate.eventData = permitted;
   }
-  if (
-    isNotFound &&
-    eventData !== null &&
-    typeof eventData === "object" &&
-    "detection" in eventData &&
-    eventData.detection === "configured_path" &&
-    (typeof requestContext.pathname !== "string" ||
-      !policy.notFoundPaths.includes(requestContext.pathname))
-  ) {
-    return {
-      shouldForward: false,
-      allowOrigin: origin,
-      siteId,
-      payload: null,
-      reason: "observation_not_allowed",
-    };
-  }
-  const alternatePath =
-    isNotFound &&
-    eventData !== null &&
-    typeof eventData === "object" &&
-    "requestedPath" in eventData
-      ? eventData.requestedPath
-      : undefined;
+  // Another page an event is about: a blocked one is not recorded either.
+  const alternatePath = systemEvent?.automatic
+    ? (candidate.eventData as { requestedPath?: unknown } | undefined)
+        ?.requestedPath
+    : undefined;
   const checkPath = (pathname: string) =>
     matchBlockingRules(parsedBlockingRules, { ...requestContext, pathname });
   let blocking = matchBlockingRules(parsedBlockingRules, requestContext);
@@ -888,7 +570,7 @@ async function decideCollectionPolicy(
       (attachedEvent &&
         kind === "custom_event" &&
         candidate.eventName &&
-        !/^[@#]/.test(candidate.eventName)))
+        (systemEvent?.automatic || !/^[@#]/.test(candidate.eventName))))
   ) {
     candidate.pathname = normalized;
   }
@@ -1084,7 +766,7 @@ export async function prepareCollectForward(
     policyFor?: ReadCollectionPolicy;
     diagnostics?: "transport-only";
     attachedEvent?: boolean;
-    bridge?: "dataLayer" | "commerce" | "customDom";
+    bridge?: CollectEventV1["bridge"];
   } = {},
 ): Promise<PreparedCollectForward> {
   const origin = parseOrigin(requestWithCf);

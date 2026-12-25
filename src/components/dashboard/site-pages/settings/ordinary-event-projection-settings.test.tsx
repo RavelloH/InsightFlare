@@ -42,7 +42,6 @@ describe("Tracking Settings ordinary event mapping", () => {
     const features = activePlugins(
       pluginSettings({
         customDom: {
-          maxPerMinute: 5,
           rules: [
             {
               source: "if:analytics:card",

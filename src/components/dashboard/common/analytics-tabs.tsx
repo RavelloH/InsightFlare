@@ -399,7 +399,7 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
       >
         <nav
           ref={navRef}
-          aria-label={label}
+          aria-label={label?.trim() || "Section navigation"}
           className="relative flex w-max items-center gap-4"
         >
           {items.map((item) => {
@@ -417,6 +417,7 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
                   }
                 }}
                 href={hrefForItem(item)}
+                aria-current={isActive ? "page" : undefined}
                 className={cn(
                   "relative inline-flex items-center gap-1.5 px-2 py-3 text-xs whitespace-nowrap transition-colors",
                   isActive

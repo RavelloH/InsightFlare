@@ -19,6 +19,7 @@ import {
   nextLogAlarmAt,
   recoverD1RetryState,
 } from "./scheduler";
+import { StreamEpochFencedError } from "./stream-receipt";
 import { readWalRange, type WalStorage } from "./wal";
 
 const LIFECYCLE_BUDGET = 128;
@@ -111,6 +112,9 @@ export class LogDoMaintenance {
   // The D1 owner retains its single-flight receipt/cursor lock, but network
   // waits must not monopolize local lifecycle deadlines.
   private awaitingD1 = false;
+  // Non-alarm manual flushes lack Cloudflare alarm retry and must arm a
+  // coarse fallback alarm if no physical alarm is scheduled before awaiting D1.
+  private awaitingD1Manual = false;
   private readonly dependencyEffectKeys = new Set<string>();
   private alarmQueue: Promise<unknown> = Promise.resolve();
   private effectQueue: Promise<void> = Promise.resolve();
@@ -431,7 +435,13 @@ export class LogDoMaintenance {
         const now = this.host.now();
         const next =
           target === null
-            ? null
+            ? this.awaitingD1
+              ? current !== null
+                ? current
+                : this.awaitingD1Manual
+                  ? now + D1_FLUSH_INTERVAL_MS
+                  : null
+              : null
             : current !== null &&
                 ((target <= now && current <= now) ||
                   (this.running && current > now && current <= target))
@@ -620,6 +630,7 @@ export class LogDoMaintenance {
       throw new Error("LogDO force flush requires exclusive maintenance");
     this.recoveringDeadline = false;
     this.running = true;
+    let fenced = false;
     const { engine, now, storage } = this.host;
     try {
       await this.lifecycle(now());
@@ -676,6 +687,11 @@ export class LogDoMaintenance {
       // threshold. Use the same coalesced collection path as normal D1.
       this.requestGC(now(), true);
     } catch (error) {
+      if (error instanceof StreamEpochFencedError) {
+        fenced = true;
+        this.host.report("fatal", error);
+        throw error;
+      }
       this.recordFailure(now(), error);
       if (hasPendingD1Work(engine.state)) this.d1At = now();
       this.refreshDependency();
@@ -683,7 +699,7 @@ export class LogDoMaintenance {
       throw error;
     } finally {
       this.running = false;
-      await this.confirm();
+      if (!fenced) await this.confirm();
     }
     // E2E must not report a fully successful flush when a historical
     // payload remains isolated for manual recovery.
@@ -692,7 +708,8 @@ export class LogDoMaintenance {
   }
 
   /** One bounded maintenance invocation; D1 failures only defer D1 work. */
-  async run(): Promise<void> {
+  async run(options?: { manual?: boolean }): Promise<void> {
+    const manual = Boolean(options?.manual);
     // Even an overlapping callback consumes the physical alarm. Invalidate
     // before the single-flight guard so the current owner can re-arm it.
     this.recoveringDeadline = false;
@@ -700,6 +717,7 @@ export class LogDoMaintenance {
     this.alarmGeneration++;
     if (this.running) {
       if (this.awaitingD1) {
+        if (manual) this.awaitingD1Manual = true;
         // Synchronous local append/reduce is safe alongside a fixed D1
         // horizon; a later revision remains dirty after the older ACK.
         // Never enter the consumer, demote, checkpoint or collect here.
@@ -711,6 +729,7 @@ export class LogDoMaintenance {
       return;
     }
     this.running = true;
+    let fenced = false;
     try {
       const { engine, now } = this.host;
       // Do local maintenance before potentially slow network calls.
@@ -747,8 +766,9 @@ export class LogDoMaintenance {
         (this.retryAt === null || this.retryAt <= at)
       ) {
         this.awaitingD1 = true;
-        // Persist the next local lifecycle alarm BEFORE potentially
-        // unbounded D1 I/O. No ingress is required to rearm it.
+        this.awaitingD1Manual = manual;
+        // Persist the next local lifecycle alarm (or preserve/fallback alarm)
+        // BEFORE potentially unbounded D1 I/O. No ingress is required to rearm it.
         await this.confirm();
         try {
           const { db, sitePk } = await this.host.resolveDatabase();
@@ -779,10 +799,16 @@ export class LogDoMaintenance {
                 : null;
           this.requestGC(now());
         } catch (error) {
+          if (error instanceof StreamEpochFencedError) {
+            fenced = true;
+            this.host.report("fatal", error);
+            throw error;
+          }
           this.recordFailure(now(), error);
           this.host.report("d1", error);
         } finally {
           this.awaitingD1 = false;
+          this.awaitingD1Manual = false;
         }
       }
       const maintenanceAt = now();
@@ -858,8 +884,9 @@ export class LogDoMaintenance {
     } finally {
       this.localResumeAt = this.host.now() + CONTINUE_MS;
       this.awaitingD1 = false;
+      this.awaitingD1Manual = false;
       this.running = false;
-      await this.confirm();
+      if (!fenced) await this.confirm();
     }
   }
 }

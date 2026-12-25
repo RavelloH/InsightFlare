@@ -438,15 +438,15 @@ export function SettingsClientPage({
                     saved={config.saved.plugins}
                     issues={config.pluginIssues}
                     onChange={(plugins) => editConfig({ plugins })}
-                    outboundUrlHookAvailable={
+                    pageUrlHookAvailable={
                       config.saved.pageUrlHookEnabled &&
                       config.pageUrlHookAllowed
                     }
-                    withheldUrlsAllowed={config.pageUrlHookAllowed}
                     trackingStrength={config.saved.trackingStrength}
                     respectPrivacySignals={config.saved.respectPrivacySignals}
                     locked={disabled}
                     unavailable={serverOnly}
+                    locale={locale}
                     copy={copy.plugins}
                   />
                 </SettingsSection>

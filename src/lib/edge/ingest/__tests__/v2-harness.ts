@@ -1,5 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
 
+import {
+  assertD1Bindings,
+  assertD1PreparedSql,
+} from "@/lib/db/__tests__/d1-limits";
+
 type Binding = string | number | null;
 type Row = Record<string, unknown>;
 
@@ -103,9 +108,12 @@ export class D1StatementHarness {
   constructor(
     private readonly owner: D1Harness,
     readonly query: string,
-  ) {}
+  ) {
+    assertD1PreparedSql(query);
+  }
 
   bind(...bindings: Binding[]): this {
+    assertD1Bindings(bindings);
     this.bindings = bindings;
     return this;
   }

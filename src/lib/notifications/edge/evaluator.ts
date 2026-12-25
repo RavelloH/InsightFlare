@@ -1,5 +1,7 @@
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
+import { DEFAULT_LOCALE, type Locale } from "@/lib/i18n/config";
+import { formatNotificationNumber } from "@/lib/notifications/email-format";
 import type { NotificationMessageDraft } from "@/lib/notifications/message";
 
 import type { NotificationInvocationCache } from "./notification-cache";
@@ -57,8 +59,11 @@ const REPORT_TYPES = new Set<NotificationReportType>([
 ]);
 const CHANGE_MODES = new Set<ChangeMode>(["absolute", "percent"]);
 
-function numberWithCommas(value: number): string {
-  return Math.trunc(value).toLocaleString("en-US");
+function numberWithCommas(
+  value: number,
+  locale: Locale = DEFAULT_LOCALE,
+): string {
+  return formatNotificationNumber(value, locale);
 }
 
 function conditionString(
@@ -157,7 +162,7 @@ function reportTypeLabel(reportType: NotificationReportType) {
   return "daily";
 }
 
-function reportBody(input: ReportData | null) {
+function reportBody(input: ReportData | null, locale: Locale = DEFAULT_LOCALE) {
   if (!input) return "";
   const reportLabel = reportTypeLabel(input.reportType);
   const pageLines =
@@ -165,7 +170,7 @@ function reportBody(input: ReportData | null) {
       ? input.topPages
           .map(
             (page, index) =>
-              `${index + 1}. ${page.path} - ${numberWithCommas(page.views)} views`,
+              `${index + 1}. ${page.path} - ${numberWithCommas(page.views, locale)} views`,
           )
           .join("\n")
       : "No page data.";
@@ -174,7 +179,7 @@ function reportBody(input: ReportData | null) {
       ? input.topReferrers
           .map(
             (referrer, index) =>
-              `${index + 1}. ${referrer.referrer} - ${numberWithCommas(referrer.visits)} visits`,
+              `${index + 1}. ${referrer.referrer} - ${numberWithCommas(referrer.visits, locale)} visits`,
           )
           .join("\n")
       : "No referrer data.";
@@ -183,9 +188,9 @@ function reportBody(input: ReportData | null) {
 Range: ${input.range.label}
 
 Core metrics:
-- Views: ${numberWithCommas(input.metrics.views)}
-- Visitors: ${numberWithCommas(input.metrics.visitors)}
-- Sessions: ${numberWithCommas(input.metrics.sessions)}
+- Views: ${numberWithCommas(input.metrics.views, locale)}
+- Visitors: ${numberWithCommas(input.metrics.visitors, locale)}
+- Sessions: ${numberWithCommas(input.metrics.sessions, locale)}
 
 Top Pages:
 ${pageLines}
@@ -199,6 +204,7 @@ async function evaluateReportRule(
   rule: NotificationRule,
   now: number,
   cache?: NotificationInvocationCache,
+  locale: Locale = DEFAULT_LOCALE,
 ): Promise<NotificationRuleEvaluationResult> {
   if (!rule.siteId) {
     return { status: "skipped", reason: "missing_site_id" };
@@ -224,8 +230,8 @@ async function evaluateReportRule(
       severity: "info",
       requiresAttention: false,
       title: `${displayName} ${reportLabel} traffic report`,
-      summary: `${data.range.label}: ${numberWithCommas(data.metrics.visitors)} visitors and ${numberWithCommas(data.metrics.views)} views.`,
-      bodyText: reportBody(data),
+      summary: `${data.range.label}: ${numberWithCommas(data.metrics.visitors, locale)} visitors and ${numberWithCommas(data.metrics.views, locale)} views.`,
+      bodyText: reportBody(data, locale),
       data: {
         ruleId: rule.id,
         siteId: rule.siteId,
@@ -294,11 +300,14 @@ function combineTriggered(
     : items.every((item) => item.triggered);
 }
 
-function conditionSummary(evaluations: MetricConditionEvaluation[]) {
+function conditionSummary(
+  evaluations: MetricConditionEvaluation[],
+  locale: Locale = DEFAULT_LOCALE,
+) {
   return evaluations
     .map(
       (item) =>
-        `${item.window.replaceAll("_", " ")} ${item.metric} ${numberWithCommas(item.value)} ${item.operator} ${numberWithCommas(item.target)}`,
+        `${item.window.replaceAll("_", " ")} ${item.metric} ${numberWithCommas(item.value, locale)} ${item.operator} ${numberWithCommas(item.target, locale)}`,
     )
     .join("; ");
 }
@@ -345,6 +354,7 @@ async function evaluateThresholdRule(
   rule: NotificationRule,
   now: number,
   cache?: NotificationInvocationCache,
+  locale: Locale = DEFAULT_LOCALE,
 ): Promise<NotificationRuleEvaluationResult> {
   if (!rule.siteId) return { status: "skipped", reason: "missing_site_id" };
   const site = await getSiteDisplay(env, rule.siteId, cache);
@@ -410,17 +420,17 @@ async function evaluateThresholdRule(
     return {
       status: "checked",
       triggered: false,
-      summary: `Threshold conditions did not match: ${conditionSummary(evaluations)}.`,
+      summary: `Threshold conditions did not match: ${conditionSummary(evaluations, locale)}.`,
       data,
     };
   }
-  const summary = `${combinator.toUpperCase()} threshold matched: ${conditionSummary(evaluations)}.`;
+  const summary = `${combinator.toUpperCase()} threshold matched: ${conditionSummary(evaluations, locale)}.`;
   const triggerKey = thresholdTriggerKey(combinator, evaluations);
   if (ruleStateSection(rule.state, "threshold").lastTriggerKey === triggerKey) {
     return {
       status: "checked",
       triggered: false,
-      summary: `Threshold conditions already triggered for this window: ${conditionSummary(evaluations)}.`,
+      summary: `Threshold conditions already triggered for this window: ${conditionSummary(evaluations, locale)}.`,
       data: { ...data, duplicate: true, triggerKey },
     };
   }
@@ -512,6 +522,7 @@ async function evaluateChangeRule(
   rule: NotificationRule,
   now: number,
   cache?: NotificationInvocationCache,
+  locale: Locale = DEFAULT_LOCALE,
 ): Promise<NotificationRuleEvaluationResult> {
   if (!rule.siteId) return { status: "skipped", reason: "missing_site_id" };
   const site = await getSiteDisplay(env, rule.siteId, cache);
@@ -566,7 +577,7 @@ async function evaluateChangeRule(
   const summary = evaluations
     .map(
       (item) =>
-        `${item.window.replaceAll("_", " ")} ${item.metric} changed ${numberWithCommas(item.change)}${item.mode === "percent" ? "%" : ""} (${numberWithCommas(item.previous)} to ${numberWithCommas(item.current)})`,
+        `${item.window.replaceAll("_", " ")} ${item.metric} changed ${numberWithCommas(item.change, locale)}${item.mode === "percent" ? "%" : ""} (${numberWithCommas(item.previous, locale)} to ${numberWithCommas(item.current, locale)})`,
     )
     .join("; ");
   const data = {
@@ -634,6 +645,7 @@ async function evaluateMilestoneRule(
   rule: NotificationRule,
   now: number,
   cache?: NotificationInvocationCache,
+  locale: Locale = DEFAULT_LOCALE,
 ): Promise<NotificationRuleEvaluationResult> {
   if (!rule.siteId) return { status: "skipped", reason: "missing_site_id" };
   const site = await getSiteDisplay(env, rule.siteId, cache);
@@ -691,7 +703,7 @@ async function evaluateMilestoneRule(
     return {
       status: "checked",
       triggered: false,
-      summary: `${metric} total ${numberWithCommas(value)} has not crossed the next ${numberWithCommas(step)} milestone.`,
+      summary: `${metric} total ${numberWithCommas(value, locale)} has not crossed the next ${numberWithCommas(step, locale)} milestone.`,
       data,
     };
   }
@@ -703,13 +715,13 @@ async function evaluateMilestoneRule(
       type: "milestone",
       severity: "success",
       requiresAttention: false,
-      title: `${site} reached ${numberWithCommas(bucket)} ${metric}`,
-      summary: `${site} reached ${numberWithCommas(bucket)} total ${metric}.`,
+      title: `${site} reached ${numberWithCommas(bucket, locale)} ${metric}`,
+      summary: `${site} reached ${numberWithCommas(bucket, locale)} total ${metric}.`,
       bodyText: `${site} reached a traffic milestone.
 
 Metric: ${metric}
-Milestone: ${numberWithCommas(bucket)}
-Current value: ${numberWithCommas(value)}`,
+Milestone: ${numberWithCommas(bucket, locale)}
+Current value: ${numberWithCommas(value, locale)}`,
       data,
     },
   };
@@ -780,6 +792,7 @@ export async function evaluateNotificationRule(
   rule: NotificationRule,
   now: number,
   cache?: NotificationInvocationCache,
+  locale: Locale = DEFAULT_LOCALE,
 ): Promise<NotificationRuleEvaluationResult> {
   if (rule.siteId) {
     const site = await loadSiteInfo(env, rule.siteId, cache);
@@ -791,12 +804,14 @@ export async function evaluateNotificationRule(
     }
   }
   if (rule.type === "test") return testRule();
-  if (rule.type === "report") return evaluateReportRule(env, rule, now, cache);
+  if (rule.type === "report")
+    return evaluateReportRule(env, rule, now, cache, locale);
   if (rule.type === "milestone")
-    return evaluateMilestoneRule(env, rule, now, cache);
+    return evaluateMilestoneRule(env, rule, now, cache, locale);
   if (rule.type === "threshold")
-    return evaluateThresholdRule(env, rule, now, cache);
-  if (rule.type === "change") return evaluateChangeRule(env, rule, now, cache);
+    return evaluateThresholdRule(env, rule, now, cache, locale);
+  if (rule.type === "change")
+    return evaluateChangeRule(env, rule, now, cache, locale);
   if (rule.type === "health") return evaluateHealthRule(env, rule, now, cache);
   return {
     status: "skipped",

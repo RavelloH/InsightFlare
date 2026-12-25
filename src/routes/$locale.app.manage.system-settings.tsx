@@ -33,6 +33,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { toast } from "sonner";
 
+import { AiSettingsClient } from "@/components/dashboard/system-settings/ai-settings-client";
 import {
   AnalyticsEngineSettingsClient,
   analyticsEngineSettingsQueryOptions,
@@ -510,6 +511,11 @@ function Page() {
         messages={messages}
         userId={dashboardRoot.user.id}
         deferredData={data.analyticsEngine}
+      />
+      <AiSettingsClient
+        locale={locale}
+        messages={messages}
+        userId={dashboardRoot.user.id}
       />
       <LoginTurnstileSettingsClient
         messages={messages}

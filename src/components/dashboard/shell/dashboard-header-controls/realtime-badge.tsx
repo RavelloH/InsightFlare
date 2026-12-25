@@ -15,7 +15,7 @@ import {
 import { realtimeStatusText } from "@/components/dashboard/realtime/realtime-status-indicator";
 import { useRealtimeChannelSelector } from "@/hooks/use-realtime-channel";
 import { intlLocale } from "@/lib/dashboard/format";
-import type { Locale } from "@/lib/i18n/config";
+import { isValidLocale, type Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { selectRealtimeCoverage } from "@/lib/realtime/coverage";
 import type {
@@ -209,7 +209,13 @@ export function RealtimePanelTrend({
     [events, minute],
   );
   const max = Math.max(1, ...values);
-  const format = useMemo(() => new Intl.NumberFormat(locale), [locale]);
+  const format = useMemo(
+    () =>
+      new Intl.NumberFormat(
+        isValidLocale(locale) ? intlLocale(locale) : locale,
+      ),
+    [locale],
+  );
   return (
     <div className="space-y-1.5">
       <p className="text-xs text-muted-foreground">{label}</p>

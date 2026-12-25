@@ -44,6 +44,7 @@ import {
 } from "@/lib/dashboard/filter-state";
 import { numberFormat } from "@/lib/dashboard/format";
 import { normalizePagePath } from "@/lib/dashboard/page-detail";
+import { localizedPlaceLabel } from "@/lib/dashboard/place-label";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import {
   type FilterScope,
@@ -104,7 +105,9 @@ import {
   type ClientDimensionCardTab,
   type GeoDimensionCardTab,
   type OverviewComparisonMetric,
+  type OverviewPagesSectionCardDataOverride,
   type OverviewPagesSectionCardKind,
+  type OverviewPagesSectionLazyCardData,
   type OverviewPagesSectionProps,
   type PageCardDetailClickResolver,
   type PageCardDetailTab,
@@ -116,6 +119,30 @@ import {
   type SourceCardRow,
   type SourceCardTab,
 } from "./types";
+
+let nextLazyOverrideFallbackId = 0;
+const lazyOverrideFallbackIds = new WeakMap<
+  OverviewPagesSectionLazyCardData,
+  number
+>();
+
+function isLazyCardDataOverride(
+  override: OverviewPagesSectionCardDataOverride,
+): override is OverviewPagesSectionLazyCardData {
+  return "getPageRows" in override;
+}
+
+function getLazyOverrideFallbackKey(
+  override: OverviewPagesSectionLazyCardData,
+): string {
+  let id = lazyOverrideFallbackIds.get(override);
+  if (id === undefined) {
+    id = ++nextLazyOverrideFallbackId;
+    lazyOverrideFallbackIds.set(override, id);
+  }
+  return `lazy:${id}`;
+}
+
 export function OverviewPagesSection({
   locale,
   messages,
@@ -127,6 +154,7 @@ export function OverviewPagesSection({
   transport,
   queryEnabled,
   cardDataOverride,
+  cardDataOverrideKey,
   liveDimensions,
   liveDimensionDeltas,
   comparisonEnabled = true,
@@ -194,13 +222,22 @@ export function OverviewPagesSection({
       (filterScopePreferenceFromDocument(filters) === "session" ||
         filterScopePreferenceFromDocument(filters) === "visitor"));
   const hasCardDataOverride = Boolean(cardDataOverride);
-  const cardDataOverrideKey = useMemo(
-    () => (cardDataOverride ? JSON.stringify(cardDataOverride) : "remote"),
-    [cardDataOverride],
-  );
+  const resolvedCardDataOverrideKey = useMemo(() => {
+    if (!cardDataOverride) return "remote";
+    if (cardDataOverrideKey !== undefined) return String(cardDataOverrideKey);
+    if (isLazyCardDataOverride(cardDataOverride)) {
+      return getLazyOverrideFallbackKey(cardDataOverride);
+    }
+    return JSON.stringify(cardDataOverride);
+  }, [cardDataOverride, cardDataOverrideKey]);
+  const hasOverrideSourceChannel = cardDataOverride
+    ? isLazyCardDataOverride(cardDataOverride)
+      ? Boolean(cardDataOverride.hasSourceChannel)
+      : cardDataOverride.source.channel !== undefined
+    : false;
   const resolvedSourceCardTabs = useMemo(() => {
     const hasChannelData =
-      cardDataOverride?.source.channel !== undefined ||
+      hasOverrideSourceChannel ||
       Boolean(sourceCardFetchers?.channel) ||
       (!hasCardDataOverride && !sourceCardFetchers);
     const tabs = hasChannelData
@@ -208,8 +245,8 @@ export function OverviewPagesSection({
       : SOURCE_CARD_TABS.filter((tab) => tab !== "channel");
     return showSourceLinkTab ? tabs : tabs.filter((tab) => tab !== "link");
   }, [
-    cardDataOverride?.source.channel,
     hasCardDataOverride,
+    hasOverrideSourceChannel,
     showSourceLinkTab,
     sourceCardFetchers,
   ]);
@@ -953,7 +990,9 @@ export function OverviewPagesSection({
       const rawPage =
         cardDataOverride && !comparisonQuery
           ? loadLocalOverviewTablePage(
-              cardDataOverride.page[tab],
+              isLazyCardDataOverride(cardDataOverride)
+                ? cardDataOverride.getPageRows(tab)
+                : cardDataOverride.page[tab],
               sort,
               tab,
               limit,
@@ -1066,7 +1105,9 @@ export function OverviewPagesSection({
       const rawPage =
         cardDataOverride && !comparisonQuery
           ? loadLocalOverviewTablePage(
-              cardDataOverride.source[tab] ?? [],
+              (isLazyCardDataOverride(cardDataOverride)
+                ? cardDataOverride.getSourceRows(tab)
+                : cardDataOverride.source[tab]) ?? [],
               sort,
               tab,
               limit,
@@ -1172,7 +1213,9 @@ export function OverviewPagesSection({
       const rawPage =
         cardDataOverride && !comparisonQuery
           ? loadLocalOverviewTablePage(
-              cardDataOverride.client[tab],
+              isLazyCardDataOverride(cardDataOverride)
+                ? cardDataOverride.getClientRows(tab)
+                : cardDataOverride.client[tab],
               sort,
               tab,
               limit,
@@ -1272,7 +1315,9 @@ export function OverviewPagesSection({
       const rawPage =
         cardDataOverride && !comparisonQuery
           ? loadLocalOverviewTablePage(
-              cardDataOverride.geo[tab],
+              isLazyCardDataOverride(cardDataOverride)
+                ? cardDataOverride.getGeoRows(tab)
+                : cardDataOverride.geo[tab],
               sort,
               tab,
               limit,
@@ -1573,6 +1618,8 @@ export function OverviewPagesSection({
         ),
       getSearchText: (row) => row.label,
       getExportLabel: (row) => row.label,
+      getDisplayLabel: (row) => row.displayLabel ?? row.label,
+      getLabelKind: (row) => (row.hasTitle ? "named" : undefined),
       getActive: (row, tab) =>
         pageCardFilterValue(tab) === (row.filterValue ?? row.label),
       getInteractive: (row, tab) =>
@@ -1703,6 +1750,7 @@ export function OverviewPagesSection({
       },
       getSearchText: (row) => row.label,
       getExportLabel: (row) => row.label,
+      getDisplayLabel: (row) => row.displayLabel ?? row.label,
       getActive: (row, tab) =>
         sourceCardFilterValue(tab) !== null &&
         sourceCardFilterValue(tab) === row.filterValue,
@@ -1753,6 +1801,7 @@ export function OverviewPagesSection({
         ),
       getSearchText: (row) => row.rawLabel?.trim() || row.label,
       getExportLabel: (row) => row.rawLabel?.trim() || row.label,
+      getDisplayLabel: (row) => row.label,
       getActive: (row, tab) =>
         clientDimensionCardFilterValue(tab) === (row.filterValue ?? row.label),
       getInteractive: () => true,
@@ -1839,6 +1888,17 @@ export function OverviewPagesSection({
       },
       getSearchText: (row) => row.rawLabel?.trim() || row.label,
       getExportLabel: (row) => row.rawLabel?.trim() || row.label,
+      getDisplayLabel: (row, tab) => {
+        const place =
+          tab === "region"
+            ? row.regionBreadcrumb
+            : tab === "city"
+              ? row.cityBreadcrumb
+              : undefined;
+        return place
+          ? localizedPlaceLabel(locale, place, messages.common.unknown)
+          : row.label;
+      },
       getActive: (row, tab) => {
         const filterValue = geoDimensionCardFilterValue(tab);
         const activeGeoHighlightValue = isGeoLocationTab(tab)
@@ -1860,6 +1920,7 @@ export function OverviewPagesSection({
       geoDimensionCardFilterValue,
       locale,
       messages.common.search,
+      messages.common.unknown,
       openGeoDimensionLocationTarget,
       setGeoDimensionCardFilter,
     ],
@@ -1888,7 +1949,7 @@ export function OverviewPagesSection({
                   ? { key: "current", direction: "desc" }
                   : undefined
               }
-              requestKey={`${siteId}:${window.from}:${window.to}:${window.interval}:${window.timeZone}:${filtersKey}:${comparisonKey}:${locale}:page:${pageCardRequestNamespace ?? "overview"}:${pageComparisonMetric}:${hasCardDataOverride ? cardDataOverrideKey : "remote"}`}
+              requestKey={`${siteId}:${window.from}:${window.to}:${window.interval}:${window.timeZone}:${filtersKey}:${comparisonKey}:${locale}:page:${pageCardRequestNamespace ?? "overview"}:${pageComparisonMetric}:${hasCardDataOverride ? resolvedCardDataOverrideKey : "remote"}`}
               columns={pageCardMetricColumns}
               rowAdapter={pageCardRowAdapter}
               filterRows={filterPageCardRows}
@@ -1927,7 +1988,7 @@ export function OverviewPagesSection({
                   ? { key: "current", direction: "desc" }
                   : undefined
               }
-              requestKey={`${siteId}:${window.from}:${window.to}:${window.interval}:${window.timeZone}:${filtersKey}:${comparisonKey}:${locale}:source:${sourceComparisonMetric}:${hasCardDataOverride ? cardDataOverrideKey : "remote"}`}
+              requestKey={`${siteId}:${window.from}:${window.to}:${window.interval}:${window.timeZone}:${filtersKey}:${comparisonKey}:${locale}:source:${sourceComparisonMetric}:${hasCardDataOverride ? resolvedCardDataOverrideKey : "remote"}`}
               columns={
                 comparisonQuery
                   ? sourceComparisonColumns
@@ -1978,7 +2039,7 @@ export function OverviewPagesSection({
                   ? { key: "current", direction: "desc" }
                   : undefined
               }
-              requestKey={`${siteId}:${window.from}:${window.to}:${window.interval}:${window.timeZone}:${filtersKey}:${comparisonKey}:${locale}:client:${clientComparisonMetric}:${hasCardDataOverride ? cardDataOverrideKey : "remote"}`}
+              requestKey={`${siteId}:${window.from}:${window.to}:${window.interval}:${window.timeZone}:${filtersKey}:${comparisonKey}:${locale}:client:${clientComparisonMetric}:${hasCardDataOverride ? resolvedCardDataOverrideKey : "remote"}`}
               columns={
                 comparisonQuery
                   ? clientComparisonColumns
@@ -2029,7 +2090,7 @@ export function OverviewPagesSection({
                   ? { key: "current", direction: "desc" }
                   : undefined
               }
-              requestKey={`${siteId}:${window.from}:${window.to}:${window.interval}:${window.timeZone}:${filtersKey}:${comparisonKey}:${locale}:geo:${geoComparisonMetric}:${hasCardDataOverride ? cardDataOverrideKey : "remote"}`}
+              requestKey={`${siteId}:${window.from}:${window.to}:${window.interval}:${window.timeZone}:${filtersKey}:${comparisonKey}:${locale}:geo:${geoComparisonMetric}:${hasCardDataOverride ? resolvedCardDataOverrideKey : "remote"}`}
               columns={
                 comparisonQuery ? geoComparisonColumns : overviewMetricColumns
               }

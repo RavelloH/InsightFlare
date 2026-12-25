@@ -114,6 +114,31 @@ export async function readStreamReceipt(
   return db.first<StreamReceipt>(streamReceiptStatement(sitePk));
 }
 
+export class StreamEpochFencedError extends Error {
+  readonly sitePk: number;
+  readonly localEpoch: number;
+  readonly remoteEpoch: number | null;
+  readonly remoteSeq: number | null;
+
+  constructor(
+    message: string,
+    details: {
+      sitePk: number;
+      localEpoch: number;
+      remoteEpoch: number | null;
+      remoteSeq?: number | null;
+    },
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+    this.name = "StreamEpochFencedError";
+    this.sitePk = details.sitePk;
+    this.localEpoch = details.localEpoch;
+    this.remoteEpoch = details.remoteEpoch;
+    this.remoteSeq = details.remoteSeq ?? null;
+  }
+}
+
 export async function registerStreamEpoch(
   db: DatabaseRuntime,
   sitePk: number,
@@ -121,8 +146,28 @@ export async function registerStreamEpoch(
 ): Promise<StreamReceipt> {
   await db.run(streamRegistrationStatement(sitePk, epoch));
   const receipt = await readStreamReceipt(db, sitePk);
-  if (!receipt || receipt.epoch !== epoch)
-    throw new Error("LogDO stream epoch fenced during registration");
+  if (!receipt) {
+    throw new Error("LogDO stream receipt missing after registration");
+  }
+  if (!Number.isSafeInteger(receipt.epoch)) {
+    throw new Error("LogDO stream receipt epoch is invalid after registration");
+  }
+  if (receipt.epoch > epoch) {
+    throw new StreamEpochFencedError(
+      "LogDO stream epoch fenced during registration",
+      {
+        sitePk,
+        localEpoch: epoch,
+        remoteEpoch: receipt.epoch,
+        remoteSeq: Number.isSafeInteger(receipt.to_seq) ? receipt.to_seq : null,
+      },
+    );
+  }
+  if (receipt.epoch < epoch) {
+    throw new Error(
+      "LogDO stream epoch registration did not advance remote receipt",
+    );
+  }
   return receipt;
 }
 

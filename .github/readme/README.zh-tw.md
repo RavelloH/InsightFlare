@@ -36,14 +36,14 @@
 
 ## 為什麼選擇 InsightFlare？
 
-- **新增一段指令碼，自動開始統計。** 不到 4 KB 的無 Cookie 指令碼自動採集網頁瀏覽、來源、UTM、裝置、地區及 Core Web Vitals；修改追蹤設定無須重新發布前端。
+- **新增一段指令碼，自動開始統計。** 不到 4 KB 的無 Cookie 指令碼自動收集網頁瀏覽、來源、UTM、裝置、地區及 Core Web Vitals；修改追蹤設定無須重新發布前端。
 - **從同一份資料看見全貌。** 在同一個儀表板中了解即時訪客、網頁、行銷管道與真實使用者效能。
 - **每張報表都能直接比較。** 指標卡、趨勢圖、表格、漏斗與留存均可在原位置顯示比較資料；為比較設定獨立篩選條件，直接比較兩群訪客。
 - **產品分析功能，不按事件收取軟體費用。** 從帶屬性的自訂事件，到轉換漏斗、目標及群組留存，無須另外訂閱產品分析平台。
-- **用進階篩選精確圈定受眾。** 依訪客做過什麼、做了幾次、順序與間隔來篩選。透過視覺化建構器或運算式組合巢狀 AND / OR / NOT、事件屬性、聚合與有序行為序列；篩選後，從趨勢到留存的適用報表皆聚焦這群人。
+- **用進階篩選精確圈定受眾。** 依訪客做過什麼、做了幾次、順序與間隔來篩選。透過視覺化建構器或運算式組合巢狀 AND / OR / NOT、事件屬性、彙總與有序行為序列；篩選後，從趨勢到留存的適用報表皆聚焦這群人。
 - **每位訪客，一條完整的時間軸。** 開啟任意訪客，依時間順序查看工作階段、來源、瀏覽網頁、事件與完整事件屬性。
 - **讓 AI 代理查詢你的資料。** 透過 Skills、版本化 OpenAPI 與限定權限的 API 金鑰，讓代理分析資料並在授權範圍內管理已儲存的分析。
-- **自己的基礎設施，自己的資料。** 一鍵部署至自己的 Cloudflare 帳戶，Workers 自動擴展，訪客識別可設定，自行託管軟體採用 MIT 開源授權。
+- **自己的基礎設施，自己的資料。** 一鍵部署至自己的 Cloudflare 帳戶，Workers 自動擴充，訪客識別可設定，自行託管軟體採用 MIT 開源授權。
 - **為團隊協作而設計。** 管理多個團隊與網站、分享唯讀報表、設定通知，並單獨觀測機器人流量。
 
 [線上體驗真實進階篩選引擎](https://insightflare.net/zh-tw/features/filters?utm_source=github&utm_medium=referral&utm_campaign=features&utm_content=readme_why_filters) · [了解週期與受眾比較](https://insightflare.net/zh-tw/docs/usage/comparison?utm_source=github&utm_medium=referral&utm_campaign=docs&utm_content=readme_why_compare)
@@ -106,9 +106,9 @@
     <td width="33%" align="center"><a href="/.github/screenshot/009.webp"><img src="/.github/screenshot/009.webp" width="100%" alt="追蹤訪客的真實造訪效能" title="追蹤訪客的真實造訪效能"></a></td>
   </tr>
   <tr>
-    <td width="33%" align="center"><a href="/.github/screenshot/010.webp"><img src="/.github/screenshot/010.webp" width="100%" alt="對比各個來源的造訪品質" title="對比各個來源的造訪品質"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/011.webp"><img src="/.github/screenshot/011.webp" width="100%" alt="對比各個來源的造訪品質" title="對比各個來源的造訪品質"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/012.webp"><img src="/.github/screenshot/012.webp" width="100%" alt="對比各個來源的造訪品質" title="對比各個來源的造訪品質"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/010.webp"><img src="/.github/screenshot/010.webp" width="100%" alt="比較各個來源的造訪品質" title="比較各個來源的造訪品質"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/011.webp"><img src="/.github/screenshot/011.webp" width="100%" alt="比較各個來源的造訪品質" title="比較各個來源的造訪品質"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/012.webp"><img src="/.github/screenshot/012.webp" width="100%" alt="比較各個來源的造訪品質" title="比較各個來源的造訪品質"></a></td>
   </tr>
   <tr>
     <td width="33%" align="center"><a href="/.github/screenshot/013.webp"><img src="/.github/screenshot/013.webp" width="100%" alt="追蹤 UTM 活動效果" title="追蹤 UTM 活動效果"></a></td>
@@ -132,12 +132,12 @@
   </tr>
   <tr>
     <td width="33%" align="center"><a href="/.github/screenshot/021.webp"><img src="/.github/screenshot/021.webp" width="100%" alt="洞察每一次工作階段" title="洞察每一次工作階段"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/022.webp"><img src="/.github/screenshot/022.webp" width="100%" alt="瞭解你的每一位訪客" title="瞭解你的每一位訪客"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/023.webp"><img src="/.github/screenshot/023.webp" width="100%" alt="瞭解你的每一位訪客" title="瞭解你的每一位訪客"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/022.webp"><img src="/.github/screenshot/022.webp" width="100%" alt="了解你的每一位訪客" title="了解你的每一位訪客"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/023.webp"><img src="/.github/screenshot/023.webp" width="100%" alt="了解你的每一位訪客" title="了解你的每一位訪客"></a></td>
   </tr>
   <tr>
-    <td width="33%" align="center"><a href="/.github/screenshot/024.webp"><img src="/.github/screenshot/024.webp" width="100%" alt="追蹤站點的回訪情況" title="追蹤站點的回訪情況"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/025.webp"><img src="/.github/screenshot/025.webp" width="100%" alt="追蹤站點的回訪情況" title="追蹤站點的回訪情況"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/024.webp"><img src="/.github/screenshot/024.webp" width="100%" alt="追蹤網站的回訪情況" title="追蹤網站的回訪情況"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/025.webp"><img src="/.github/screenshot/025.webp" width="100%" alt="追蹤網站的回訪情況" title="追蹤網站的回訪情況"></a></td>
     <td width="33%"></td>
   </tr>
 </table>
@@ -146,9 +146,9 @@
 
 <table>
   <tr>
-    <td width="33%" align="center"><a href="/.github/screenshot/026.webp"><img src="/.github/screenshot/026.webp" width="100%" alt="瞭解訪客的地理分佈與市場情報" title="瞭解訪客的地理分佈與市場情報"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/027.webp"><img src="/.github/screenshot/027.webp" width="100%" alt="瞭解訪客的地理分佈與市場情報" title="瞭解訪客的地理分佈與市場情報"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/028.webp"><img src="/.github/screenshot/028.webp" width="100%" alt="瞭解訪客的地理分佈與市場情報" title="瞭解訪客的地理分佈與市場情報"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/026.webp"><img src="/.github/screenshot/026.webp" width="100%" alt="了解訪客的地理分布與市場情報" title="了解訪客的地理分布與市場情報"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/027.webp"><img src="/.github/screenshot/027.webp" width="100%" alt="了解訪客的地理分布與市場情報" title="了解訪客的地理分布與市場情報"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/028.webp"><img src="/.github/screenshot/028.webp" width="100%" alt="了解訪客的地理分布與市場情報" title="了解訪客的地理分布與市場情報"></a></td>
   </tr>
   <tr>
     <td width="33%" align="center"><a href="/.github/screenshot/029.webp"><img src="/.github/screenshot/029.webp" width="100%" alt="檢視訪客的裝置情況" title="檢視訪客的裝置情況"></a></td>
@@ -156,13 +156,13 @@
     <td width="33%" align="center"><a href="/.github/screenshot/031.webp"><img src="/.github/screenshot/031.webp" width="100%" alt="檢視訪客的裝置情況" title="檢視訪客的裝置情況"></a></td>
   </tr>
   <tr>
-    <td width="33%" align="center"><a href="/.github/screenshot/032.webp"><img src="/.github/screenshot/032.webp" width="100%" alt="瞭解使用者的瀏覽器及其能力" title="瞭解使用者的瀏覽器及其能力"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/033.webp"><img src="/.github/screenshot/033.webp" width="100%" alt="瞭解使用者的瀏覽器及其能力" title="瞭解使用者的瀏覽器及其能力"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/034.webp"><img src="/.github/screenshot/034.webp" width="100%" alt="瞭解使用者的瀏覽器及其能力" title="瞭解使用者的瀏覽器及其能力"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/032.webp"><img src="/.github/screenshot/032.webp" width="100%" alt="了解使用者的瀏覽器及其能力" title="了解使用者的瀏覽器及其能力"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/033.webp"><img src="/.github/screenshot/033.webp" width="100%" alt="了解使用者的瀏覽器及其能力" title="了解使用者的瀏覽器及其能力"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/034.webp"><img src="/.github/screenshot/034.webp" width="100%" alt="了解使用者的瀏覽器及其能力" title="了解使用者的瀏覽器及其能力"></a></td>
   </tr>
   <tr>
-    <td width="33%" align="center"><a href="/.github/screenshot/035.webp"><img src="/.github/screenshot/035.webp" width="100%" alt="瞭解使用者的瀏覽器及其能力" title="瞭解使用者的瀏覽器及其能力"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/036.webp"><img src="/.github/screenshot/036.webp" width="100%" alt="瞭解使用者的瀏覽器及其能力" title="瞭解使用者的瀏覽器及其能力"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/035.webp"><img src="/.github/screenshot/035.webp" width="100%" alt="了解使用者的瀏覽器及其能力" title="了解使用者的瀏覽器及其能力"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/036.webp"><img src="/.github/screenshot/036.webp" width="100%" alt="了解使用者的瀏覽器及其能力" title="了解使用者的瀏覽器及其能力"></a></td>
     <td width="33%"></td>
   </tr>
 </table>
@@ -171,14 +171,14 @@
 
 <table>
   <tr>
-    <td width="33%" align="center"><a href="/.github/screenshot/037.webp"><img src="/.github/screenshot/037.webp" width="100%" alt="隨時調整你的追蹤設定，無需修改前端 SDK" title="隨時調整你的追蹤設定，無需修改前端 SDK"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/038.webp"><img src="/.github/screenshot/038.webp" width="100%" alt="隨時調整你的追蹤設定，無需修改前端 SDK" title="隨時調整你的追蹤設定，無需修改前端 SDK"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/037.webp"><img src="/.github/screenshot/037.webp" width="100%" alt="隨時調整你的追蹤設定，無須修改前端 SDK" title="隨時調整你的追蹤設定，無須修改前端 SDK"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/038.webp"><img src="/.github/screenshot/038.webp" width="100%" alt="隨時調整你的追蹤設定，無須修改前端 SDK" title="隨時調整你的追蹤設定，無須修改前端 SDK"></a></td>
     <td width="33%" align="center"><a href="/.github/screenshot/039.webp"><img src="/.github/screenshot/039.webp" width="100%" alt="為團隊協作而設計" title="為團隊協作而設計"></a></td>
   </tr>
   <tr>
     <td width="33%" align="center"><a href="/.github/screenshot/040.webp"><img src="/.github/screenshot/040.webp" width="100%" alt="為團隊協作而設計" title="為團隊協作而設計"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/041.webp"><img src="/.github/screenshot/041.webp" width="100%" alt="輕鬆瞭解系統的執行狀況" title="輕鬆瞭解系統的執行狀況"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/042.webp"><img src="/.github/screenshot/042.webp" width="100%" alt="輕鬆瞭解系統的執行狀況" title="輕鬆瞭解系統的執行狀況"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/041.webp"><img src="/.github/screenshot/041.webp" width="100%" alt="輕鬆了解系統的執行狀況" title="輕鬆了解系統的執行狀況"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/042.webp"><img src="/.github/screenshot/042.webp" width="100%" alt="輕鬆了解系統的執行狀況" title="輕鬆了解系統的執行狀況"></a></td>
   </tr>
   <tr>
     <td width="33%" align="center"><a href="/.github/screenshot/043.webp"><img src="/.github/screenshot/043.webp" width="100%" alt="完整的多語言翻譯" title="完整的多語言翻譯"></a></td>
@@ -188,7 +188,7 @@
   <tr>
     <td width="33%" align="center"><a href="/.github/screenshot/046.webp"><img src="/.github/screenshot/046.webp" width="100%" alt="公開分享系統" title="公開分享系統"></a></td>
     <td width="33%" align="center"><a href="/.github/screenshot/047.webp"><img src="/.github/screenshot/047.webp" width="100%" alt="作用域分明的 API 系統" title="作用域分明的 API 系統"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/048.webp"><img src="/.github/screenshot/048.webp" width="100%" alt="定時任務" title="定時任務"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/048.webp"><img src="/.github/screenshot/048.webp" width="100%" alt="排程工作" title="排程工作"></a></td>
   </tr>
 </table>
 
@@ -211,9 +211,9 @@
 
 <table>
   <tr>
-    <td width="33%" align="center"><a href="/.github/screenshot/055.webp"><img src="/.github/screenshot/055.webp" width="100%" alt="定時 / 按條件接收通知郵件" title="定時 / 按條件接收通知郵件"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/056.webp"><img src="/.github/screenshot/056.webp" width="100%" alt="定時 / 按條件接收通知郵件" title="定時 / 按條件接收通知郵件"></a></td>
-    <td width="33%" align="center"><a href="/.github/screenshot/057.webp"><img src="/.github/screenshot/057.webp" width="100%" alt="定時 / 按條件接收通知郵件" title="定時 / 按條件接收通知郵件"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/055.webp"><img src="/.github/screenshot/055.webp" width="100%" alt="排程 / 依條件接收通知郵件" title="排程 / 依條件接收通知郵件"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/056.webp"><img src="/.github/screenshot/056.webp" width="100%" alt="排程 / 依條件接收通知郵件" title="排程 / 依條件接收通知郵件"></a></td>
+    <td width="33%" align="center"><a href="/.github/screenshot/057.webp"><img src="/.github/screenshot/057.webp" width="100%" alt="排程 / 依條件接收通知郵件" title="排程 / 依條件接收通知郵件"></a></td>
   </tr>
   <tr>
     <td width="33%" align="center"><a href="/.github/screenshot/058.webp"><img src="/.github/screenshot/058.webp" width="100%" alt="多維度的機器人防護與觀測系統" title="多維度的機器人防護與觀測系統"></a></td>
@@ -241,22 +241,22 @@
 >
 > 代理可以比較裝置漏斗、檢查效能及流量來源，並在具備相應權限時儲存漏斗，以便後續比較。
 
-[AI 代理接入](https://insightflare.net/zh-tw/docs/ai-and-api/connect-an-agent?utm_source=github&utm_medium=referral&utm_campaign=docs&utm_content=readme_guide) · [API 參考](https://insightflare.net/zh-tw/docs/api?utm_source=github&utm_medium=referral&utm_campaign=docs&utm_content=readme_guide)
+[連接 AI 代理](https://insightflare.net/zh-tw/docs/ai-and-api/connect-an-agent?utm_source=github&utm_medium=referral&utm_campaign=docs&utm_content=readme_guide) · [API 參考](https://insightflare.net/zh-tw/docs/api?utm_source=github&utm_medium=referral&utm_campaign=docs&utm_content=readme_guide)
 
 ## 自行託管與成本
 
-InsightFlare 運行在 Cloudflare Workers、Durable Objects、D1 與 KV 上，Analytics Engine 和 R2 為選用項目。採集資料經過緩衝及批次寫入，由邊緣網路提供採集及儀表板服務。
+InsightFlare 運行在 Cloudflare Workers、Durable Objects、D1 與 KV 上，Analytics Engine 和 R2 為選用項目。收集的資料經過緩衝及批次寫入，由邊緣網路提供收集及儀表板服務。
 
 ```mermaid
 flowchart TD
   B["訪客瀏覽器"] --> W
   subgraph CF["Cloudflare"]
-    W["Workers：採集、儀表板、API"] --> DO["Durable Objects：緩衝與即時資料"]
+    W["Workers：收集、儀表板、API"] --> DO["Durable Objects：緩衝與即時資料"]
     DO --> D1["D1：分析與查詢"]
     W --> D1
     W --> KV["KV：網站設定"]
     W -.-> AE["Analytics Engine：觀測（選用）"]
-    W -.-> R2["R2：歸檔（選用）"]
+    W -.-> R2["R2：封存（選用）"]
   end
   U["你與你的 AI 代理"] --> W
 ```
@@ -267,7 +267,7 @@ flowchart TD
 
 ## 隱私與資料自主
 
-追蹤器不設定也不讀取 Cookie，正常訪客的原始 IP 不隨造訪記錄儲存。啟用 Analytics Engine 後，被判定為機器人且遭攔截的請求可能記錄 IP，以便排查。您也可以在網站設定中變更追蹤模式，以適應適用法規。
+追蹤器不設定也不讀取 Cookie，正常訪客的原始 IP 不隨造訪記錄儲存。啟用 Analytics Engine 後，被判定為機器人且遭攔截的請求可能記錄 IP，以便除錯。你也可以在網站設定中變更追蹤模式，以配合適用法規。
 
 [成本與隱私](https://insightflare.net/zh-tw/docs/getting-started/cost-and-privacy?utm_source=github&utm_medium=referral&utm_campaign=docs&utm_content=readme_guide) · [訪客識別機制](https://insightflare.net/zh-tw/docs/tracking/privacy?utm_source=github&utm_medium=referral&utm_campaign=docs&utm_content=readme_guide)
 
@@ -283,7 +283,7 @@ flowchart TD
     <td><a href="https://insightflare.net/zh-tw/docs/usage/filters?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=docs&amp;utm_content=readme_guide">進階篩選</a> · <a href="https://insightflare.net/zh-tw/docs/usage/funnels-and-goals?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=docs&amp;utm_content=readme_guide">漏斗與目標</a> · <a href="https://insightflare.net/zh-tw/docs/usage/retention?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=docs&amp;utm_content=readme_guide">留存分析</a></td>
   </tr>
   <tr>
-    <td><strong>資料採集</strong></td>
+    <td><strong>資料收集</strong></td>
     <td><a href="https://insightflare.net/zh-tw/docs/tracking/custom-events?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=docs&amp;utm_content=readme_guide">自訂事件</a> · <a href="https://insightflare.net/zh-tw/docs/tracking/identify?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=docs&amp;utm_content=readme_guide">使用者識別</a> · <a href="https://insightflare.net/zh-tw/docs/tracking/tracking-settings?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=docs&amp;utm_content=readme_guide">追蹤設定</a></td>
   </tr>
   <tr>
@@ -292,11 +292,11 @@ flowchart TD
   </tr>
   <tr>
     <td><strong>整合與開發</strong></td>
-    <td><a href="https://insightflare.net/zh-tw/docs/ai-and-api/connect-an-agent?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=docs&amp;utm_content=readme_guide">AI 代理接入</a> · <a href="https://insightflare.net/zh-tw/docs/api?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=docs&amp;utm_content=readme_guide">API 參考</a> · <a href="https://insightflare.net/zh-tw/docs/deployment/local-development?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=docs&amp;utm_content=readme_guide">本機開發</a></td>
+    <td><a href="https://insightflare.net/zh-tw/docs/ai-and-api/connect-an-agent?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=docs&amp;utm_content=readme_guide">連接 AI 代理</a> · <a href="https://insightflare.net/zh-tw/docs/api?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=docs&amp;utm_content=readme_guide">API 參考</a> · <a href="https://insightflare.net/zh-tw/docs/deployment/local-development?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=docs&amp;utm_content=readme_guide">本機開發</a></td>
   </tr>
 </table>
 
-[設定參考](https://insightflare.net/zh-tw/docs/reference/configuration?utm_source=github&utm_medium=referral&utm_campaign=docs&utm_content=readme_guide) · [R2 歸檔](https://insightflare.net/zh-tw/docs/deployment/r2-archive?utm_source=github&utm_medium=referral&utm_campaign=docs&utm_content=readme_guide) · [指令參考](https://insightflare.net/zh-tw/docs/reference/commands?utm_source=github&utm_medium=referral&utm_campaign=docs&utm_content=readme_guide) · [常見問題](https://insightflare.net/zh-tw/docs/reference/faq?utm_source=github&utm_medium=referral&utm_campaign=docs&utm_content=readme_guide)
+[設定參考](https://insightflare.net/zh-tw/docs/reference/configuration?utm_source=github&utm_medium=referral&utm_campaign=docs&utm_content=readme_guide) · [R2 封存](https://insightflare.net/zh-tw/docs/deployment/r2-archive?utm_source=github&utm_medium=referral&utm_campaign=docs&utm_content=readme_guide) · [指令參考](https://insightflare.net/zh-tw/docs/reference/commands?utm_source=github&utm_medium=referral&utm_campaign=docs&utm_content=readme_guide) · [常見問題](https://insightflare.net/zh-tw/docs/reference/faq?utm_source=github&utm_medium=referral&utm_campaign=docs&utm_content=readme_guide)
 
 ## 本機開發
 

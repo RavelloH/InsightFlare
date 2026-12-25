@@ -9,6 +9,7 @@ import {
 } from "@/lib/edge/admin/response";
 import { SCHEDULED_TASKS } from "@/lib/edge/scheduled-tasks/registry";
 import {
+  loadRetentionConfig,
   readRetentionConfig,
   writeRetentionConfig,
 } from "@/lib/edge/scheduled-tasks/retention-config";
@@ -742,7 +743,7 @@ export async function handleScheduledTasksAdmin(
       retentionPatch.scheduledTaskLogsDays = body.retentionDays;
     }
     if (Object.keys(retentionPatch).length > 0) {
-      const current = await readRetentionConfig(env);
+      const current = await loadRetentionConfig(env);
       await writeRetentionConfig(
         env,
         mergeRetentionConfig(current, retentionPatch),
