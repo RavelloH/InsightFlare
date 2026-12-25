@@ -29,7 +29,12 @@ import {
   queryD1All,
   visitSourceBindings,
 } from "./core";
-import { buildFunnelMembershipSqlPlan } from "./funnel-planner";
+import { fitsConversionBatch } from "./core-sources";
+import {
+  assertHistoricalConfigShape,
+  buildFunnelMembershipSqlPlan,
+} from "./funnel-planner";
+import { buildFunnelTrailMembership } from "./funnel-trails";
 import {
   buildSessionAggregationSql,
   buildVisitorAggregationSql,
@@ -410,6 +415,39 @@ ${visitors} AS (
     scope: base.scope,
   };
 }
+/** The most that a list binds itself: a search, a cursor, a target, a limit. */
+const LIST_BINDINGS = 31;
+
+function funnelMembership(
+  { config, stepIndex, outcome }: JourneyListAnalysis & { type: "funnel" },
+  base: ScopedDatasetSql,
+) {
+  assertHistoricalConfigShape(config);
+  if (base.uniqueObservationIds === true) {
+    // The first form reads less, but needs a bound parameter per listed value.
+    for (const inlineTextLists of [true, false]) {
+      const plan = buildFunnelTrailMembership(
+        config,
+        base,
+        stepIndex,
+        outcome,
+        inlineTextLists,
+      );
+      if (
+        plan &&
+        fitsConversionBatch(
+          base.ctes + plan.ctes,
+          base.bindings.length + plan.bindings.length + LIST_BINDINGS,
+        )
+      )
+        return plan;
+    }
+  }
+  return buildFunnelMembershipSqlPlan(config, base, stepIndex, {
+    allowHistoricalOverLimit: true,
+    outcome,
+  });
+}
 function analysisDatasetFor(
   siteId: string,
   window: QueryWindow,
@@ -445,15 +483,7 @@ function analysisDatasetFor(
       ),
     );
 
-  const funnel = buildFunnelMembershipSqlPlan(
-    analysis.config,
-    base,
-    analysis.stepIndex,
-    {
-      allowHistoricalOverLimit: true,
-      outcome: analysis.outcome,
-    },
-  );
+  const funnel = funnelMembership(analysis, base);
   return analysisEntityDataset(base, {
     ctes: funnel.ctes,
     bindings: funnel.bindings,
