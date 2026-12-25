@@ -149,6 +149,8 @@ describe("paths page", () => {
       start: null,
       end: null,
       mergeIds: true,
+      exclude: [],
+      through: [],
     });
     await shows("2 other paths");
     const rows = Array.from(
@@ -181,6 +183,8 @@ describe("paths page", () => {
       start: null,
       end: "page:/orders/:id",
       mergeIds: true,
+      exclude: [],
+      through: [],
     });
     expect(document.body.textContent).toContain(labels.passiveEvents);
   });
@@ -326,6 +330,137 @@ describe("paths page", () => {
     await shows("Step 2 · 5 sessions");
     await act(async () => menuItem(labels.setAsStart)!.click());
     await vi.waitFor(() => expect(lastRequest().start).toBe("page:/pricing"));
+  });
+
+  const button = (name: string) =>
+    container.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+
+  const settled = (conditions: number) =>
+    vi.waitFor(async () => {
+      await act(async () => {});
+      expect(
+        container.querySelectorAll('[aria-label^="Remove condition"]'),
+      ).toHaveLength(conditions);
+    });
+
+  it("limits the page to the sessions of several steps", async () => {
+    await render();
+    await shows("50%");
+    await open("/pricing");
+    await shows("Step 2 · 5 sessions");
+    await act(async () => menuItem(labels.showOnly)!.click());
+    await vi.waitFor(() =>
+      expect(lastRequest().through).toEqual([
+        { step: 2, node: "page:/pricing" },
+      ]),
+    );
+    await shows(labels.sessionsThrough);
+    await open("signup");
+    await shows("Step 3 · 5 sessions");
+    await act(async () => menuItem(labels.showOnly)!.click());
+    await vi.waitFor(() => expect(lastRequest().through).toHaveLength(2));
+    expect(new URLSearchParams(window.location.search).get("through")).toBe(
+      '[[2,"page:/pricing"],[3,"event:custom:signup"]]',
+    );
+    // The conditions of before fade out first.
+    await settled(2);
+    await act(async () =>
+      button("Remove condition: Step 2: /pricing")!.click(),
+    );
+    await vi.waitFor(() =>
+      expect(lastRequest().through).toEqual([
+        { step: 3, node: "event:custom:signup" },
+      ]),
+    );
+    // The same menu shows all sessions again.
+    await open("signup");
+    await shows(labels.showAll);
+    await act(async () => menuItem(labels.showAll)!.click());
+    await vi.waitFor(() => expect(lastRequest().through).toEqual([]));
+  });
+
+  it("leaves out a step, after which the others have new numbers", async () => {
+    window.history.replaceState(null, "", '?through=[[2,"page:/pricing"]]');
+    await render();
+    await shows("50%");
+    await open("/pricing");
+    await shows("Step 2 · 5 sessions");
+    await act(async () => menuItem(labels.excludeNode)!.click());
+    await vi.waitFor(() =>
+      expect(lastRequest()).toMatchObject({
+        exclude: ["page:/pricing"],
+        through: [],
+      }),
+    );
+    await shows(labels.excludedNotice);
+    // It is not offered twice.
+    await act(async () =>
+      button(`${labels.exclude}: ${labels.exclude}`)!.click(),
+    );
+    await shows("/orders/:id");
+    await act(async () =>
+      Array.from(
+        document.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"),
+      )
+        .find((item) => item.textContent === "/orders/:id")!
+        .click(),
+    );
+    await vi.waitFor(() =>
+      expect(lastRequest().exclude).toEqual([
+        "page:/pricing",
+        "page:/orders/:id",
+      ]),
+    );
+    await settled(2);
+    await shows(labels.clearConditions);
+    await act(async () =>
+      Array.from(container.querySelectorAll("button"))
+        .find((item) => item.textContent === labels.clearConditions)!
+        .click(),
+    );
+    await vi.waitFor(() => expect(lastRequest().exclude).toEqual([]));
+  });
+
+  it("keeps what is excluded for other kinds of steps", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      '?start=page:/a&exclude=["event:custom:signup","page:/a","page:/b"]',
+    );
+    await render();
+    await shows("50%");
+    expect(lastRequest().exclude).toEqual(["page:/b"]);
+    await act(async () => button("Remove condition: /b")!.click());
+    await vi.waitFor(() => expect(lastRequest().exclude).toEqual([]));
+    expect(new URLSearchParams(window.location.search).get("exclude")).toBe(
+      '["event:custom:signup","page:/a"]',
+    );
+  });
+
+  it("compares the common paths with the other period", async () => {
+    window.history.replaceState(null, "", "?compare=previous");
+    vi.mocked(fetchSessionPaths)
+      .mockResolvedValueOnce(REPORT)
+      .mockResolvedValue({
+        ...REPORT,
+        paths: [
+          { steps: ["page:/"], more: false, sessions: 6 },
+          { steps: ["page:/old"], more: false, sessions: 4 },
+        ],
+        other: null,
+      });
+    await render();
+    await shows("/old");
+    const rows = Array.from(container.querySelectorAll("tbody tr"), (row) =>
+      Array.from(row.querySelectorAll("td"), (cell) => cell.textContent),
+    );
+    expect(rows).toEqual([
+      ["//pricingsignup…", "0", "5", messages.common.new],
+      ["/", "6", "3", "-50.0%"],
+      [labels.restPaths, "0", "2", "—"],
+      // It may be one of the rest now.
+      ["/old", "4", "—", "—"],
+    ]);
   });
 
   it("saves a path as a funnel", async () => {
@@ -578,6 +713,19 @@ describe("path metrics", () => {
       previous: null,
       comparisonLabel: "",
     });
+    // Others may reach the end as well.
+    expect(
+      createPathMetricItems({
+        locale: "en",
+        messages,
+        start: true,
+        end: true,
+        through: true,
+        report: REPORT,
+        previous: null,
+        comparisonLabel: "",
+      })[1],
+    ).toMatchObject({ id: "share", value: "50%" });
     expect(between.map(({ id, value }) => [id, value])).toEqual([
       ["sessions", "10"],
       ["reached", "25%"],

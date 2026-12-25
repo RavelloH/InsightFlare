@@ -331,6 +331,75 @@ describe("session paths", () => {
     });
   });
 
+  it("leaves out pages and events, and joins what is around them", async () => {
+    session("a", "/", "/login", "/", "/pricing");
+    session("b", "/login");
+    session("c", "/", "signup", "/p/1", "/pricing");
+    const exclude = (...nodes: string[]) => ({
+      exclude: JSON.stringify(nodes),
+    });
+    const report = await read(exclude("page:/login"));
+    expect(report).toMatchObject({ total: 3, sessions: 2 });
+    expect(paths(report)).toEqual({
+      "/ > /pricing": 1,
+      "/ > /p/:id > /pricing": 1,
+    });
+    // The rule for numbers also holds here.
+    expect(
+      paths(
+        await read({
+          nodes: "both",
+          ...exclude("page:/login", "page:/p/2", "event:custom:signup"),
+        }),
+      ),
+    ).toEqual({ "/ > /pricing": 2 });
+    // It can still start a path, but is no step after that.
+    expect(
+      paths(await read({ start: "page:/", ...exclude("page:/") })),
+    ).toEqual({ "/ > /login > /pricing": 1, "/ > /p/:id > /pricing": 1 });
+    expect(await listed(exclude("page:/login"))).toEqual(["a", "c"]);
+  });
+
+  it("only counts the sessions through all chosen steps", async () => {
+    session("a", "/", "/pricing", "/signup");
+    session("b", "/", "/pricing");
+    session("c", "/blog", "/pricing", "/signup");
+    session("d", "/");
+    const through = (...items: [number, string | null][]) => ({
+      through: JSON.stringify(items),
+    });
+    const report = await read(through([2, "page:/pricing"]));
+    expect(report).toMatchObject({ total: 4, started: 4, sessions: 3 });
+    const both = through([3, null], [2, "page:/pricing"]);
+    expect(paths(await read(both))).toEqual({ "/ > /pricing": 1 });
+    expect(await listed(both)).toEqual(["b"]);
+    expect(
+      await listed(through([1, "page:/"]), { step: 2, node: "page:/pricing" }),
+    ).toEqual(["a", "b"]);
+    // How many have the start does not depend on what comes next.
+    for (const end of [{}, { end: "page:/signup" }] as Record<string, string>[])
+      expect(
+        await read({
+          start: "page:/",
+          ...end,
+          ...through([2, "page:/pricing"]),
+        }),
+      ).toMatchObject({ started: 3, sessions: end.end ? 1 : 2 });
+  });
+
+  it("counts the same sessions in total whatever the paths are", async () => {
+    session("a", "/", "signup");
+    // Its page is from before the period.
+    session("b", "signup");
+    for (const params of [
+      { nodes: "both" },
+      { nodes: "both", start: "page:/" },
+      { nodes: "both", exclude: '["event:custom:signup"]' },
+      { nodes: "both", through: '[[1,"page:/"]]' },
+    ] as Record<string, string>[])
+      expect((await read(params)).total).toBe(2);
+  });
+
   it("merges the numbers and UUIDs of addresses like the interface", async () => {
     const id = "0b8E4c52-9a1f-4c1e-8a57-d2f3a4b5c6d7";
     const addresses = [
@@ -418,7 +487,13 @@ describe("session paths", () => {
     });
     const node = (name: string) =>
       name.startsWith("/") ? mergePathIds(name) : name;
-    for (const nodes of ["pages", "events", "both"])
+    for (const [nodes, excluded] of [
+      ["pages", []],
+      ["events", []],
+      ["both", []],
+      ["both", ["/b", "play"]],
+      ["pages", ["/a", "/p/:id"]],
+    ] as [string, string[]][])
       for (const direction of ["forward", "backward"])
         for (const [start, end] of [
           [null, null],
@@ -432,18 +507,17 @@ describe("session paths", () => {
           ["signup", "/p/:id"],
           ["/c", "play"],
         ] as const) {
+          const isStep = (name: string) =>
+            !excluded.includes(name) &&
+            (nodes === "both" || name.startsWith("/") === (nodes === "pages"));
           const expected = new Map<string, number>();
+          // Sessions with the same second step.
+          const second = new Map<string, number>();
           let started = 0;
           for (const names of sessions) {
             const all = names
               .map(node)
-              .filter(
-                (name) =>
-                  nodes === "both" ||
-                  name.startsWith("/") === (nodes === "pages") ||
-                  name === start ||
-                  name === end,
-              );
+              .filter((name) => isStep(name) || name === start || name === end);
             const from = start === null ? 0 : all.indexOf(start);
             if (from < 0) continue;
             started += 1;
@@ -461,8 +535,7 @@ describe("session paths", () => {
               (name, index) =>
                 index >= from &&
                 index <= to &&
-                (nodes === "both" ||
-                  name.startsWith("/") === (nodes === "pages") ||
+                (isStep(name) ||
                   (start !== null && index === from) ||
                   index === to),
             );
@@ -485,15 +558,31 @@ describe("session paths", () => {
                   : steps.slice(-5);
             const key = shown.join(" > ") + (cut ? " …" : "");
             expected.set(key, (expected.get(key) ?? 0) + 1);
+            const next = steps.at(forward ? 1 : -2);
+            if (next !== undefined && steps.length > (bounded ? 2 : 1))
+              second.set(next, (second.get(next) ?? 0) + 1);
           }
           const anchor = (name: string) =>
             name.startsWith("/") ? `page:${name}` : `event:custom:${name}`;
-          const report = await read({
+          const params = {
             nodes,
             direction,
             ...(start === null ? {} : { start: anchor(start) }),
             ...(end === null ? {} : { end: anchor(end) }),
-          });
+            ...(excluded.length
+              ? { exclude: JSON.stringify(excluded.map(anchor)) }
+              : {}),
+          };
+          const report = await read(params);
+          const [next, count2] = [...second][0] ?? ["/none", 0];
+          expect(
+            (
+              await read({
+                ...params,
+                through: JSON.stringify([[2, anchor(next)]]),
+              })
+            ).sessions,
+          ).toBe(count2);
           if (start && end) expect(report.started).toBe(started);
           expect(paths(report)).toEqual(Object.fromEntries(expected));
           // Everything that reaches a step leaves it, or ends there.
@@ -569,6 +658,11 @@ describe("session paths", () => {
       { nodes: "both", steps: "3", end: "event:custom:signup" },
       { start: "page:/p/:id", end: "page:/a", direction: "backward" },
       { start: "page:/p/1", ids: "keep" },
+      {
+        nodes: "both",
+        exclude: '["page:/b","event:custom:play"]',
+        through: '[[2,"page:/a"]]',
+      },
     ] as Record<string, string>[]) {
       const report = await read(params);
       const direction =
@@ -620,6 +714,19 @@ describe("session paths", () => {
       { start: "event:signup" },
       { end: "/pricing" },
       { ids: "1" },
+      { exclude: "page:/" },
+      { exclude: '["purchase"]' },
+      { exclude: "[1]" },
+      {
+        exclude: JSON.stringify(
+          Array.from({ length: 21 }, (_, index) => `page:/a${index}`),
+        ),
+      },
+      { through: '[["1","page:/"]]' },
+      { through: "[[1,null]]" },
+      { through: '[[6,"page:/"]]' },
+      { through: '[[2,"page:/"],[2,"page:/a"]]' },
+      { through: '[2,"page:/"]' },
     ];
     for (const params of invalid)
       await expect(read(params)).rejects.toThrow("400");

@@ -9,8 +9,10 @@ import {
   ResponsiveDropdownMenuTrigger,
 } from "@insightflare/ui/responsive-dropdown-menu";
 import {
+  RiEyeOffLine,
   RiFileList3Line,
   RiFlagLine,
+  RiFocus3Line,
   RiPlayCircleLine,
 } from "@remixicon/react";
 
@@ -62,8 +64,11 @@ export function PathNodeMenu({
   chosen,
   start,
   end,
+  through,
   onClose,
   onAnchor,
+  onThrough,
+  onExclude,
 }: {
   readonly locale: Locale;
   readonly messages: AppMessages;
@@ -73,8 +78,13 @@ export function PathNodeMenu({
   readonly chosen: ChosenPathNode | null;
   readonly start: string | null;
   readonly end: string | null;
+  readonly through: readonly SessionPathPosition[];
   readonly onClose: () => void;
   readonly onAnchor: (side: "start" | "end", node: string) => void;
+  /** Limits the page to certain sessions. */
+  readonly onThrough: (through: readonly SessionPathPosition[]) => void;
+  /** Not set if nothing more can be left out. */
+  readonly onExclude?: (node: string) => void;
 }) {
   const labels = messages.sessionPaths;
   // Stays while the menu fades out.
@@ -82,6 +92,16 @@ export function PathNodeMenu({
   if (chosen && chosen !== last) setLast(chosen);
   const [listed, setListed] = useState<ChosenPathNode | null>(null);
   const node = last?.node ?? null;
+  const position = last?.position ?? null;
+  const others = through.filter(({ step }) => step !== position?.step);
+  const isOnly = through.some(
+    (item) => item.step === position?.step && item.node === position.node,
+  );
+  // All paths are at the chosen start or end.
+  const isEverywhere =
+    position === null ||
+    (position.step === 1 &&
+      position.node === (last?.options.direction === "backward" ? end : start));
   return (
     <>
       {last ? (
@@ -118,6 +138,15 @@ export function PathNodeMenu({
             <ResponsiveDropdownMenuItem onSelect={() => setListed(last)}>
               <RiFileList3Line /> {labels.viewSessions}
             </ResponsiveDropdownMenuItem>
+            {isEverywhere ? null : (
+              <ResponsiveDropdownMenuItem
+                onSelect={() =>
+                  onThrough(isOnly ? others : [...others, position])
+                }
+              >
+                <RiFocus3Line /> {isOnly ? labels.showAll : labels.showOnly}
+              </ResponsiveDropdownMenuItem>
+            )}
             {node !== null && node !== start ? (
               <ResponsiveDropdownMenuItem
                 onSelect={() => onAnchor("start", node)}
@@ -130,6 +159,11 @@ export function PathNodeMenu({
                 onSelect={() => onAnchor("end", node)}
               >
                 <RiFlagLine /> {labels.setAsEnd}
+              </ResponsiveDropdownMenuItem>
+            ) : null}
+            {onExclude && node !== null && node !== start && node !== end ? (
+              <ResponsiveDropdownMenuItem onSelect={() => onExclude(node)}>
+                <RiEyeOffLine /> {labels.excludeNode}
               </ResponsiveDropdownMenuItem>
             ) : null}
           </ResponsiveDropdownMenuContent>
