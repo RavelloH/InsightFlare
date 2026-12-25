@@ -6,10 +6,13 @@ import type { VisitBindingRow } from "@/lib/edge/ingest/sql";
 import {
   CREATE_BUFFERED_CUSTOM_EVENTS_SQL,
   INSERT_VISIT_SQL,
+  logdoFinalizedVisitDetailBindings,
   UPSERT_ACTIVE_VISIT_SQL,
   UPSERT_FINALIZED_VISIT_SQL,
   VISIT_D1_COLUMNS,
   visitBindings,
+  visitDetailBindings,
+  visitIdentityBindings,
   visitUpsertSql,
 } from "@/lib/edge/ingest/sql";
 function visitRow(overrides: Partial<VisitBindingRow> = {}): VisitBindingRow {
@@ -120,6 +123,36 @@ describe("ingest visit SQL bindings", () => {
     expect(values.exit_reason).toBeNull();
     expect(values.user_id).toBeNull();
     expect(values.user_name).toBeNull();
+  });
+
+  it("normalizes empty or falsy user identity bindings to null consistently", () => {
+    expect(visitIdentityBindings({ userId: "", userName: "" })).toEqual([
+      null,
+      null,
+    ]);
+    expect(
+      visitIdentityBindings({ userId: null, userName: undefined }),
+    ).toEqual([null, null]);
+    expect(visitIdentityBindings({ userId: "user-1", userName: "" })).toEqual([
+      "user-1",
+      null,
+    ]);
+    expect(
+      visitIdentityBindings({ userId: "user-1", userName: "Ada" }),
+    ).toEqual(["user-1", "Ada"]);
+
+    const clearedRow = visitRow({ userId: "", userName: "" });
+    const bindings = visitBindings(clearedRow);
+    const userIdIndex = VISIT_D1_COLUMNS.indexOf("user_id");
+    const userNameIndex = VISIT_D1_COLUMNS.indexOf("user_name");
+    expect([bindings[userIdIndex], bindings[userNameIndex]]).toEqual(
+      visitIdentityBindings(clearedRow),
+    );
+    expect(visitDetailBindings(clearedRow).slice(0, 2)).toEqual([null, null]);
+    expect(logdoFinalizedVisitDetailBindings(clearedRow).slice(5, 7)).toEqual([
+      null,
+      null,
+    ]);
   });
 
   it("keeps visit SQL columns and split upsert assignments in sync", () => {
