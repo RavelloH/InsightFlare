@@ -38,7 +38,10 @@ import {
   VISIT_SOURCE_COLUMNS,
 } from "./core-sources";
 import type { QueryWindow } from "./core-types";
-import { compileFilterDocument } from "./filter-compiler";
+import {
+  compileFilterDocument,
+  compileRegisteredFieldScalar,
+} from "./filter-compiler";
 import {
   boundCte,
   type BoundCteDefinition,
@@ -50,6 +53,7 @@ import {
   compileCollectionSqlQualification,
   type SqlQualificationSources,
 } from "./filter-sql-collections";
+import { normalizedSqlColumn } from "./filter-sql-scalar-compare";
 import type { SqlScalarTimeContext } from "./filter-sql-scalars";
 
 export type { SqlBinding } from "./filter-qualification";
@@ -665,6 +669,52 @@ export function assertSafeScopedObservationCtePrefix(prefix: string): string {
   return safeSqlIdentifier(prefix, "observation CTE prefix");
 }
 /**
+ * Reads the text columns that several predicates compare once per row.
+ * Trimming a value costs more than comparing it, and a predicate of a few
+ * prefixes already trims the same path once for each of them.
+ */
+function shareTextColumns(
+  sql: string,
+  source: string,
+  alias: string,
+  predicates: readonly ObservationPredicatePlan[],
+): { readonly sql: string; readonly source: string } {
+  const columns = new Set<string>();
+  const collect = (expression: FilterExpression): void => {
+    if (expression.kind === "not") return collect(expression.child);
+    if (expression.kind !== "condition")
+      return expression.children.forEach(collect);
+    if (expression.target.kind !== "field") return;
+    const field = analyticsFilterDefinition(expression.target.field);
+    if (!field || field.profile === "session-boundary") return;
+    const raw = compileRegisteredFieldScalar(field.id, alias);
+    const text = normalizedSqlColumn(field, raw);
+    // A value that takes a lookup stays behind the conditions before it.
+    if (text !== raw && !raw.includes("SELECT")) columns.add(text);
+  };
+  for (const predicate of predicates)
+    if (predicate.kind === "expression") collect(predicate.expression);
+
+  const shared: string[] = [];
+  let result = sql;
+  // One expression can hold another, so replace the longest first.
+  for (const text of [...columns].sort((a, b) => b.length - a.length)) {
+    const parts = result.split(text);
+    if (parts.length < 3) continue;
+    const name = `shared_text_${shared.length}`;
+    shared.push(`${text} AS ${name}`);
+    result = parts.join(`${alias}.${name}`);
+  }
+  return {
+    sql: result,
+    // Without the OFFSET, SQLite folds this into its reader and trims again
+    // for each use.
+    source: shared.length
+      ? `(SELECT ${alias}.*, ${shared.join(", ")} FROM ${source} LIMIT -1 OFFSET 0) ${alias}`
+      : source,
+  };
+}
+/**
  * Keep base observations and conversion flags in one stream. Both domains
  * use the same projected predicates as the matched-relation compiler.
  * CASE treats SQL NULL exactly like a failed WHERE predicate.
@@ -740,15 +790,24 @@ export function compileMarkedObservationSource(
       options.funnel && plans.every((plan) => plan[domain].kind === "none")
         ? " WHERE 0"
         : "";
-    return `SELECT ${markers.join(", ")}, ${alias}.site_pk, ${timestamp}${own}${alias}.session_id, ${alias}.visitor_id${witness}
-  FROM ${visit ? visitSource : eventSource} ${alias}${unused}`;
+    const source = `${visit ? visitSource : eventSource} ${alias}`;
+    const marked = options.funnel
+      ? shareTextColumns(
+          markers.join(", "),
+          source,
+          alias,
+          plans.map((plan) => plan[domain]),
+        )
+      : { sql: markers.join(", "), source };
+    return `SELECT ${marked.sql}, ${alias}.site_pk, ${timestamp}${own}${alias}.session_id, ${alias}.visitor_id${witness}
+  FROM ${marked.source}${unused}`;
   };
   const visits = select("visit");
   const events = select("event");
   return {
     cte: options.funnel
-      ? `batch_visits AS MATERIALIZED (${visits}),
-batch_events AS MATERIALIZED (${events})`
+      ? `batch_visits AS (${visits}),
+batch_events AS (${events})`
       : `source_observations AS (
   ${visits}
   UNION ALL
