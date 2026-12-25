@@ -39,6 +39,7 @@ uiGallery:
   expandCode: 展開程式碼
   collapseCode: 收起程式碼
 navigation:
+  primary: 主導航
   overview: 總覽
   realtime: 即時
   pages: 頁面

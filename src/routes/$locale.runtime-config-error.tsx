@@ -34,7 +34,11 @@ function Page() {
   const { locale, messages } = Route.useRouteContext();
   const copy = messages.runtimeConfigError;
   return (
-    <main className="min-h-svh bg-background text-foreground">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="min-h-svh bg-background text-foreground outline-none"
+    >
       <section className="mx-auto grid min-h-svh w-full max-w-5xl place-items-center px-4 py-8">
         <Card className="w-full border-destructive/30">
           <CardHeader className="gap-5 border-b border-destructive/20 px-6 py-6 md:px-8">

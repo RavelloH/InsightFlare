@@ -137,7 +137,12 @@ export function CustomDashboardsSidebarGroup({
                   isActive={item.id === activeDashboardId}
                   tooltip={item.name}
                 >
-                  <Link href={hrefFor(item.id)}>
+                  <Link
+                    href={hrefFor(item.id)}
+                    aria-current={
+                      item.id === activeDashboardId ? "page" : undefined
+                    }
+                  >
                     <RiDashboardLine />
                     <span className="truncate">{item.name}</span>
                     {item.visibility === "team" ? (
@@ -159,7 +164,12 @@ export function CustomDashboardsSidebarGroup({
                   isActive={activeDashboardId === "new"}
                   tooltip={createLabel}
                 >
-                  <Link href={hrefFor("new")}>
+                  <Link
+                    href={hrefFor("new")}
+                    aria-current={
+                      activeDashboardId === "new" ? "page" : undefined
+                    }
+                  >
                     <RiAddLine />
                     <span>{createLabel}</span>
                   </Link>
