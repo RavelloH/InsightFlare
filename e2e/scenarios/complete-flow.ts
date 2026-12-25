@@ -3,6 +3,7 @@ import { test } from "@playwright/test";
 import { createFlowContext } from "../support/flow-context";
 import { registerAccountTopologyScenarios } from "./account-topology";
 import { registerAnalyticsArchiveScenarios } from "./analytics-archive";
+import { registerAuthLinkAccessibilityScenario } from "./auth-link-accessibility";
 import { registerBootstrapScenarios } from "./bootstrap";
 import { registerCardPresetScenario } from "./card-presets";
 import { registerLayerSystemScenarios } from "./layer-system";
@@ -72,4 +73,5 @@ test.describe("InsightFlare independent E2E", () => {
   registerRealtimeRevocationScenario(context);
   registerP2AnalyticsScenario(context);
   registerCardPresetScenario(context);
+  registerAuthLinkAccessibilityScenario(context);
 });

@@ -41,6 +41,11 @@ import {
   LazyGeoCityBreadcrumbLabel,
   LazyGeoRegionBreadcrumbLabel,
 } from "@/components/dashboard/geo/lazy-geo-location-label";
+import {
+  handleSkipToMainContent,
+  isTokenFragmentAuthRoute,
+  MAIN_CONTENT_ID,
+} from "@/lib/skip-link";
 
 describe("shell landmarks and navigation accessibility", () => {
   let host: HTMLDivElement;
@@ -229,5 +234,62 @@ describe("shell landmarks and navigation accessibility", () => {
     expect(host.textContent).toContain("San Francisco");
     const separators = host.querySelectorAll('[aria-hidden="true"]');
     expect(separators.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("scopes the root skip link off token-fragment auth routes", () => {
+    expect(isTokenFragmentAuthRoute("/en/invite")).toBe(true);
+    expect(isTokenFragmentAuthRoute("/zh/invite")).toBe(true);
+    expect(isTokenFragmentAuthRoute("/invite")).toBe(true);
+    expect(isTokenFragmentAuthRoute("/en/reset-password")).toBe(true);
+    expect(isTokenFragmentAuthRoute("/ja/reset-password/")).toBe(true);
+    expect(isTokenFragmentAuthRoute("/reset-password")).toBe(true);
+
+    expect(isTokenFragmentAuthRoute("/en/login")).toBe(false);
+    expect(isTokenFragmentAuthRoute("/en/authorize")).toBe(false);
+    expect(isTokenFragmentAuthRoute("/en/app")).toBe(false);
+    expect(isTokenFragmentAuthRoute("/en/app/team/manage/invites")).toBe(false);
+    expect(isTokenFragmentAuthRoute("/en/ui/button")).toBe(false);
+  });
+
+  it("moves focus to #main-content without altering window.location.hash", async () => {
+    window.history.replaceState(null, "", "/en/login#preserved-token");
+
+    await act(async () => {
+      root.render(
+        <div>
+          <a
+            href={`#${MAIN_CONTENT_ID}`}
+            data-skip-to-main="true"
+            onClick={handleSkipToMainContent}
+          >
+            Skip to main content
+          </a>
+          <main id={MAIN_CONTENT_ID} tabIndex={-1}>
+            Main content
+          </main>
+        </div>,
+      );
+    });
+
+    const link = host.querySelector(
+      'a[data-skip-to-main="true"]',
+    ) as HTMLAnchorElement;
+    const main = host.querySelector(`#${MAIN_CONTENT_ID}`) as HTMLElement;
+    expect(link).not.toBeNull();
+    expect(main).not.toBeNull();
+
+    let defaultPrevented = false;
+    await act(async () => {
+      const event = new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+      });
+      link.dispatchEvent(event);
+      defaultPrevented = event.defaultPrevented;
+    });
+
+    expect(defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(main);
+    expect(window.location.hash).toBe("#preserved-token");
   });
 });

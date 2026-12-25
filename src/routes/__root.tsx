@@ -44,6 +44,12 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { preloadPathMessages } from "@/lib/i18n/runtime-messages";
 import { resolveUiLabels } from "@/lib/i18n/ui-labels";
 import Link from "@/lib/router";
+import {
+  handleSkipToMainContent,
+  isTokenFragmentAuthRoute,
+  MAIN_CONTENT_ID,
+  SKIP_LINK_INIT_SCRIPT,
+} from "@/lib/skip-link";
 // Stress fixtures are exclusively for development / E2E. They must never
 // pull event detail drawers into the production root chunk.
 const DevLayerFixture = import.meta.env.DEV
@@ -124,6 +130,7 @@ function RootDocument() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const locale = resolveLocale(pathname.split("/")[1]);
   const uiLabels = resolveUiLabels(locale);
+  const showSkipLink = !isTokenFragmentAuthRoute(pathname);
 
   return (
     <html lang={localeToHtmlLang(locale)} suppressHydrationWarning>
@@ -131,14 +138,19 @@ function RootDocument() {
         <ScriptOnce>{SCROLLBAR_POLICY_INIT_SCRIPT}</ScriptOnce>
         <HeadContent />
         <ScriptOnce>{THEME_INIT_SCRIPT}</ScriptOnce>
+        <ScriptOnce>{SKIP_LINK_INIT_SCRIPT}</ScriptOnce>
       </head>
       <body className="antialiased font-mono">
-        <a
-          href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-40 focus:border focus:border-border focus:bg-background focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-foreground focus:shadow-md focus:outline-none focus:ring-2 focus:ring-ring"
-        >
-          {SKIP_TO_MAIN_CONTENT_LABELS[locale]}
-        </a>
+        {showSkipLink ? (
+          <a
+            href={`#${MAIN_CONTENT_ID}`}
+            data-skip-to-main="true"
+            onClick={handleSkipToMainContent}
+            className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-40 focus:border focus:border-border focus:bg-background focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-foreground focus:shadow-md focus:outline-none focus:ring-2 focus:ring-ring"
+          >
+            {SKIP_TO_MAIN_CONTENT_LABELS[locale]}
+          </a>
+        ) : null}
         <GlobalScrollbars>
           <ScriptOnce>{ESBUILD_NAME_HELPER_SCRIPT}</ScriptOnce>
           <FlagAssetProvider resolve={flagAssetResolver}>
