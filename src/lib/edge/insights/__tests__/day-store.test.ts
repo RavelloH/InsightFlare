@@ -249,6 +249,20 @@ describe("insight days", () => {
     });
   });
 
+  it("reads a busy day in parts without losing or repeating a visit", async () => {
+    // All at the same time, so the time alone cannot tell where to go on.
+    db.exec("BEGIN");
+    for (let index = 0; index < 10_001; index += 1)
+      visit("2026-12-10T10:00:00Z", { visitor_id: `visitor-${index}` });
+    db.exec("COMMIT");
+    statements.length = 0;
+    const [day] = await count("2026-12-10");
+    expect(day).toMatchObject({ visits: 10_001, visitors: 10_001 });
+    expect(
+      statements.filter((sql) => sql.includes("ORDER BY started_at, rowid")),
+    ).toHaveLength(3);
+  });
+
   it("counts many goals in few statements", async () => {
     const id = visit("2026-12-10T10:00:00Z");
     visit("2026-12-10T10:00:00Z", { visitor_id: "visitor-2" });
