@@ -3,15 +3,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
+import { pathToFileURL } from "node:url";
 
 import { type Locale, SUPPORTED_LOCALES } from "../src/lib/i18n/config";
 import {
+  assertBuildConfigAllowed,
   type CommonOptions,
   createRuntime,
   hasFlag,
   localCli,
   parseCommonOptions,
+  resolveConfigPath,
   resolveViteBuildMode,
   type StageResult,
   targetEnv,
@@ -43,7 +45,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 ** index).toFixed(2)} ${units[index]}`;
 }
 
-function prebuildArgs(options: CommonOptions): string[] {
+export function prebuildArgs(options: CommonOptions): string[] {
   const args = [
     localCli(ROOT_DIR, "tsx", path.join("dist", "cli.mjs")),
     path.join(ROOT_DIR, "scripts", "prebuild.ts"),
@@ -51,11 +53,18 @@ function prebuildArgs(options: CommonOptions): string[] {
     options.target,
     "--config",
     options.config,
-    "--database",
-    options.database,
   ];
+  if (options.database) {
+    args.push("--database", options.database);
+  }
   if (options.envName) {
     args.push("--env", options.envName);
+  }
+  if (options.dryRun) {
+    args.push("--dry-run");
+  }
+  if (options.allowRemote) {
+    args.push("--allow-remote");
   }
   if (options.skipSdk) {
     args.push("--skip-sdk");
@@ -63,14 +72,13 @@ function prebuildArgs(options: CommonOptions): string[] {
   return args;
 }
 
-let buildRuntime: ReturnType<typeof createRuntime> | undefined;
+type BuildRuntime = ReturnType<typeof createRuntime>;
 
-function getRuntime(): ReturnType<typeof createRuntime> {
-  return (buildRuntime ??= createRuntime("build", "Build"));
-}
-
-async function verifySkillsManifest(options: CommonOptions): Promise<void> {
-  await getRuntime().runCommand(
+async function verifySkillsManifest(
+  runtime: BuildRuntime,
+  options: CommonOptions,
+): Promise<void> {
+  await runtime.runCommand(
     process.execPath,
     [
       localCli(ROOT_DIR, "tsx", path.join("dist", "cli.mjs")),
@@ -82,17 +90,20 @@ async function verifySkillsManifest(options: CommonOptions): Promise<void> {
   );
 }
 
-async function buildPackages(options: CommonOptions): Promise<void> {
+async function buildPackages(
+  runtime: BuildRuntime,
+  options: CommonOptions,
+): Promise<void> {
   const packageRoot = path.join(ROOT_DIR, "packages");
 
-  await getRuntime().runCommand(
+  await runtime.runCommand(
     process.execPath,
     ["build.mjs"],
     targetEnv(options.target),
     path.join(packageRoot, "ui"),
     "node packages/ui/build.mjs",
   );
-  await getRuntime().runCommand(
+  await runtime.runCommand(
     process.execPath,
     ["build.mjs"],
     targetEnv(options.target),
@@ -101,15 +112,18 @@ async function buildPackages(options: CommonOptions): Promise<void> {
   );
 }
 
-async function runPrebuild(options: CommonOptions): Promise<void> {
+async function runPrebuild(
+  runtime: BuildRuntime,
+  options: CommonOptions,
+): Promise<void> {
   if (options.skipPrebuild) {
-    getRuntime().rlog.info("Prebuild skipped.");
+    runtime.rlog.info("Prebuild skipped.");
     return;
   }
-  await getRuntime().runCommand(
+  await runtime.runCommand(
     process.execPath,
     prebuildArgs(options),
-    targetEnv(options.target),
+    targetEnv(options.target, { envName: options.envName, syncEnv: true }),
   );
 }
 
@@ -159,8 +173,10 @@ export function verifyClientLocaleChunks(
   return matched;
 }
 
-async function runViteBuild(options: CommonOptions): Promise<void> {
-  const runtime = getRuntime();
+async function runViteBuild(
+  runtime: BuildRuntime,
+  options: CommonOptions,
+): Promise<void> {
   const mode = resolveViteBuildMode(options.target);
   fs.rmSync(path.join(ROOT_DIR, "dist"), { recursive: true, force: true });
   await runtime.runCommand(
@@ -172,12 +188,11 @@ async function runViteBuild(options: CommonOptions): Promise<void> {
       mode,
     ],
     {
-      ...targetEnv(options.target),
+      ...targetEnv(options.target, { envName: options.envName, syncEnv: true }),
       CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: path.resolve(
         ROOT_DIR,
         options.config,
       ),
-      ...(options.envName ? { CLOUDFLARE_ENV: options.envName } : {}),
     },
     ROOT_DIR,
     `vite build --mode ${mode}`,
@@ -198,37 +213,46 @@ async function runViteBuild(options: CommonOptions): Promise<void> {
   );
 }
 
-async function main(): Promise<void> {
-  const runtime = getRuntime();
-  const options = parseCommonOptions(process.argv.slice(2));
+export async function buildWorker(
+  argv: string[],
+  runtime: BuildRuntime,
+  env: NodeJS.ProcessEnv = process.env,
+  root = ROOT_DIR,
+): Promise<void> {
+  const options = parseCommonOptions(argv, env);
   const startedAt = Date.now();
   const stages: StageResult[] = [];
 
   runtime.logHeader(options);
   runtime.assertEnvironment(options);
+  assertBuildConfigAllowed(
+    resolveConfigPath(options.config, root),
+    options.envName,
+    root,
+  );
 
   stages.push(
     await runtime.runStage(1, 4, "Verifying skills manifest", () =>
-      verifySkillsManifest(options),
+      verifySkillsManifest(runtime, options),
     ),
   );
   stages.push(
     await runtime.runStage(2, 4, "Building UI packages", async () => {
-      if (hasFlag(process.argv.slice(2), "skip-packages")) {
+      if (hasFlag(argv, "skip-packages")) {
         runtime.rlog.info("Reusing UI packages built earlier in this check.");
         return;
       }
-      await buildPackages(options);
+      await buildPackages(runtime, options);
     }),
   );
   stages.push(
     await runtime.runStage(3, 4, "Preparing build inputs", () =>
-      runPrebuild(options),
+      runPrebuild(runtime, options),
     ),
   );
   stages.push(
     await runtime.runStage(4, 4, "Building Cloudflare worker", () =>
-      runViteBuild(options),
+      runViteBuild(runtime, options),
     ),
   );
 
@@ -239,10 +263,16 @@ async function main(): Promise<void> {
   runtime.rlog.success("InsightFlare build completed successfully.");
 }
 
-const entry = process.argv[1] ? path.resolve(process.argv[1]) : "";
-if (entry && fileURLToPath(import.meta.url) === entry) {
-  main().catch((error: unknown) => {
-    const runtime = getRuntime();
+async function main(runtime: BuildRuntime): Promise<void> {
+  await buildWorker(process.argv.slice(2), runtime);
+}
+
+if (
+  process.argv[1] &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
+) {
+  const runtime = createRuntime("build", "Build");
+  main(runtime).catch((error: unknown) => {
     runtime.rlog.log();
     runtime.rlog.error("InsightFlare build failed");
     runtime.rlog.error(error instanceof Error ? error.message : String(error));
