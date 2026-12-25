@@ -32,6 +32,12 @@ export function buildArgs(options: CommonOptions): string[] {
   if (options.envName) {
     args.push("--env", options.envName);
   }
+  if (options.dryRun) {
+    args.push("--dry-run");
+  }
+  if (options.allowRemote) {
+    args.push("--allow-remote");
+  }
   return args;
 }
 
@@ -64,6 +70,9 @@ export function deployArgs(
   if (options.dryRun) {
     args.push("--dry-run");
   }
+  if (options.allowRemote) {
+    args.push("--allow-remote");
+  }
   return args;
 }
 
@@ -82,16 +91,20 @@ async function runDeploy(
   runtime: PublishRuntime,
   options: CommonOptions,
   argv: string[],
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
   await runtime.runCommand(
     process.execPath,
-    deployArgs(options, argv),
+    deployArgs(options, argv, env),
     targetEnv(options.target),
   );
 }
 
-async function main(runtime: PublishRuntime): Promise<void> {
-  const argv = process.argv.slice(2);
+export async function publishWorker(
+  argv: string[],
+  runtime: PublishRuntime,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
   const options = parseCommonOptions(argv);
   const startedAt = Date.now();
   const stages: StageResult[] = [];
@@ -109,11 +122,15 @@ async function main(runtime: PublishRuntime): Promise<void> {
   );
   stages.push(
     await runtime.runStage(2, 2, "Publishing Worker", () =>
-      runDeploy(runtime, options, argv),
+      runDeploy(runtime, options, argv, env),
     ),
   );
   runtime.logSummary(stages, startedAt);
   runtime.rlog.success("InsightFlare publish completed successfully.");
+}
+
+async function main(runtime: PublishRuntime): Promise<void> {
+  await publishWorker(process.argv.slice(2), runtime);
 }
 
 if (

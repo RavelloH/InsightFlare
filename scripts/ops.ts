@@ -58,6 +58,10 @@ export function isInteractiveAction(action: OpsAction): boolean {
   return action === "secret" || action === "tail";
 }
 
+export function isReadOnlyAction(action: OpsAction): boolean {
+  return action === "tail";
+}
+
 export function wranglerArgs(
   options: OpsOptions,
   env: NodeJS.ProcessEnv = process.env,
@@ -116,7 +120,9 @@ async function main(runtime: OpsRuntime): Promise<void> {
   runtime.logHeader(options);
   runtime.rlog.info(`Action: ${options.action}`);
   if (options.name) runtime.rlog.info(`Name: ${options.name}`);
-  runtime.assertEnvironment(options);
+  runtime.assertEnvironment(options, {
+    readOnly: isReadOnlyAction(options.action),
+  });
 
   stages.push(
     await runtime.runStage(1, 1, "Running operations command", () =>

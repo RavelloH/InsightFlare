@@ -21,7 +21,11 @@ import { applyWranglerEnvOverrides } from "./wrangler-env-overrides";
 
 type PrebuildRuntime = ReturnType<typeof createRuntime>;
 
-function migrationMode(target: DeployTarget): "local" | "none" | "remote" {
+function migrationMode(
+  target: DeployTarget,
+  dryRun = false,
+): "local" | "none" | "remote" {
+  if (dryRun) return "none";
   if (target === "local") return "local";
   if (target === "cf") return "remote";
   return "none";
@@ -53,7 +57,7 @@ export function migrationArgs(
   options: CommonOptions,
   configPath: string,
 ): string[] {
-  const mode = migrationMode(options.target);
+  const mode = migrationMode(options.target, options.dryRun);
   if (mode === "none") return [];
 
   const databaseTarget = resolveD1DatabaseTarget(
@@ -125,13 +129,17 @@ async function runMigration(
 ): Promise<void> {
   const args = migrationArgs(options, configPath);
   if (args.length === 0) {
-    runtime.rlog.info("D1 migration skipped for this target.");
+    runtime.rlog.info(
+      options.dryRun
+        ? "D1 migration skipped for dry run."
+        : "D1 migration skipped for this target.",
+    );
     return;
   }
 
   await runtime.runCommand(process.execPath, args, targetEnv(options.target));
   runtime.rlog.success(
-    `D1 migrations applied (${migrationMode(options.target)})`,
+    `D1 migrations applied (${migrationMode(options.target, options.dryRun)})`,
   );
 }
 
@@ -162,7 +170,7 @@ async function writeBuildMeta(options: CommonOptions): Promise<void> {
     JSON.stringify(
       {
         finishedAt: Date.now(),
-        migrationMode: migrationMode(options.target),
+        migrationMode: migrationMode(options.target, options.dryRun),
         target: options.target,
       },
       null,

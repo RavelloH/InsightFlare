@@ -99,12 +99,12 @@ describe("D1 target resolution", () => {
     }
   });
 
-  it("rejects ambiguous DB alias collisions in Wrangler config", () => {
+  it("rejects ambiguous DB and selected database_name alias collisions in Wrangler config", () => {
     const dir = mkdtempSync(join(tmpdir(), "insightflare-d1-collision-"));
     try {
-      const configPath = join(dir, "wrangler.toml");
+      const dbCollisionPath = join(dir, "db-collision.toml");
       writeFileSync(
-        configPath,
+        dbCollisionPath,
         [
           'name = "insightflare"',
           "[[d1_databases]]",
@@ -115,8 +115,47 @@ describe("D1 target resolution", () => {
           'database_name = "DB"',
         ].join("\n"),
       );
+      expect(() => resolveD1DatabaseTarget(dbCollisionPath)).toThrow(/unique/);
 
-      expect(() => resolveD1DatabaseTarget(configPath)).toThrow(/unique/);
+      const nameVsBindingPath = join(dir, "name-vs-binding.toml");
+      writeFileSync(
+        nameVsBindingPath,
+        [
+          'name = "insightflare"',
+          "[[d1_databases]]",
+          'binding = "custom-db"',
+          'database_name = "other-db"',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "custom-db"',
+        ].join("\n"),
+      );
+      expect(() => resolveD1DatabaseTarget(nameVsBindingPath)).toThrow(
+        /unique/,
+      );
+      expect(() =>
+        resolveD1DatabaseTarget(nameVsBindingPath, undefined, "custom-db"),
+      ).toThrow(/Ambiguous/);
+
+      const duplicateNamePath = join(dir, "duplicate-name.toml");
+      writeFileSync(
+        duplicateNamePath,
+        [
+          'name = "insightflare"',
+          "[[d1_databases]]",
+          'binding = "OTHER"',
+          'database_name = "shared-db"',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "shared-db"',
+        ].join("\n"),
+      );
+      expect(() => resolveD1DatabaseTarget(duplicateNamePath)).toThrow(
+        /unique/,
+      );
+      expect(() =>
+        resolveD1DatabaseTarget(duplicateNamePath, undefined, "shared-db"),
+      ).toThrow(/Ambiguous/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -193,7 +232,7 @@ describe("D1 target resolution", () => {
 });
 
 describe("execution environment guards and interactive stdio", () => {
-  it("allows local Cloudflare execution for operator scripts and blocks target=local in Cloudflare CI", () => {
+  it("requires --allow-remote for mutating local CF commands, allows dry-run/readOnly locally, and preserves CF CI guards", () => {
     for (const marker of [
       "CF_PAGES",
       "CF_BUILD_ID",
@@ -216,16 +255,52 @@ describe("execution environment guards and interactive stdio", () => {
       const runtime = createRuntime(script, script);
       expect(() =>
         runtime.assertEnvironment(parseCommonOptions(["--target", "cf"])),
+      ).toThrow(/--allow-remote/);
+      expect(() => runtime.assertEnvironment(parseCommonOptions([]))).toThrow(
+        /--allow-remote/,
+      );
+      expect(() =>
+        runtime.assertEnvironment(
+          parseCommonOptions(["--target", "cf", "--allow-remote"]),
+        ),
+      ).not.toThrow();
+    }
+
+    for (const script of ["build", "prebuild", "deploy", "publish"]) {
+      const runtime = createRuntime(script, script);
+      expect(() =>
+        runtime.assertEnvironment(
+          parseCommonOptions(["--target", "cf", "--dry-run"]),
+        ),
+      ).not.toThrow();
+    }
+
+    for (const script of ["db", "ops"]) {
+      const runtime = createRuntime(script, script);
+      expect(() =>
+        runtime.assertEnvironment(
+          parseCommonOptions(["--target", "cf", "--dry-run"]),
+        ),
+      ).toThrow(/--allow-remote/);
+      expect(() =>
+        runtime.assertEnvironment(parseCommonOptions(["--target", "cf"]), {
+          readOnly: true,
+        }),
       ).not.toThrow();
     }
 
     const previewRuntime = createRuntime("preview", "Preview");
     expect(() =>
-      previewRuntime.assertEnvironment(parseCommonOptions(["--target", "cf"])),
+      previewRuntime.assertEnvironment(
+        parseCommonOptions(["--target", "cf", "--allow-remote"]),
+      ),
     ).toThrow(/Refusing to run preview:cf/);
 
     vi.stubEnv("WORKERS_CI", "1");
     const buildRuntime = createRuntime("build", "Build");
+    expect(() =>
+      buildRuntime.assertEnvironment(parseCommonOptions(["--target", "cf"])),
+    ).not.toThrow();
     expect(() =>
       buildRuntime.assertEnvironment(parseCommonOptions(["--target", "local"])),
     ).toThrow(/Refusing to run build:local/);

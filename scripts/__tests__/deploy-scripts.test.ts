@@ -20,6 +20,7 @@ import {
 import { deployWorker } from "../deploy";
 import {
   isInteractiveAction,
+  isReadOnlyAction,
   parseOpsOptions,
   wranglerArgs as opsWranglerArgs,
 } from "../ops";
@@ -28,7 +29,7 @@ import {
   runtimeSecretsAvailable,
   shouldPrecheck,
 } from "../prebuild";
-import { buildArgs, deployArgs } from "../publish";
+import { deployArgs, publishWorker } from "../publish";
 import { createRuntime, parseCommonOptions } from "../shared/deploy-runtime";
 import { ROOT_DIR } from "../shared/paths";
 
@@ -172,10 +173,108 @@ describe("prebuild.ts D1 resolution and secret precheck", () => {
           fixture.configPath,
         ),
       ).toEqual([]);
+      expect(
+        migrationArgs(
+          parseCommonOptions([
+            "--target",
+            "cf",
+            "--config",
+            fixture.configPath,
+            "--dry-run",
+          ]),
+          fixture.configPath,
+        ),
+      ).toEqual([]);
+      expect(
+        migrationArgs(
+          parseCommonOptions([
+            "--target",
+            "local",
+            "--config",
+            fixture.configPath,
+            "--dry-run",
+          ]),
+          fixture.configPath,
+        ),
+      ).toEqual([]);
     } finally {
       fs.rmSync(fixture.dir, { recursive: true, force: true });
     }
   });
+
+  it("blocks routine local prebuild --target cf without --allow-remote and skips remote D1 writes on --dry-run", () => {
+    const fixture = createIsolatedWranglerFixture({
+      databaseName: "remote-safety-db",
+    });
+    try {
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "WORKERS_CI",
+        "MAIN_SECRET",
+        "DAILY_SALT_SECRET",
+        "DEMO_MODE",
+      ]);
+      const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+
+      const refused = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "cf",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: cleanEnv,
+        },
+      );
+      expect(refused.status).not.toBe(0);
+      expect(refused.stdout + refused.stderr).toContain("--allow-remote");
+
+      const dryRun = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "cf",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: cleanEnv,
+        },
+      );
+      expect(dryRun.status, dryRun.stdout + dryRun.stderr).toBe(0);
+      expect(dryRun.stdout + dryRun.stderr).toContain(
+        "D1 migration skipped for dry run.",
+      );
+    } finally {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   it.each([
     {
@@ -279,10 +378,12 @@ describe("prebuild.ts D1 resolution and secret precheck", () => {
   );
 });
 
-describe("build.ts and publish.ts argument forwarding", () => {
-  it("omits --database in build.ts prebuildArgs unless explicitly supplied", () => {
+describe("build.ts, publish.ts, and flattened generated deploy artifacts", () => {
+  it("forwards --database, --dry-run, and --allow-remote only when set in build.ts prebuildArgs", () => {
     const defaultArgs = prebuildArgs(parseCommonOptions(["--target", "cf"]));
     expect(defaultArgs).not.toContain("--database");
+    expect(defaultArgs).not.toContain("--dry-run");
+    expect(defaultArgs).not.toContain("--allow-remote");
 
     const explicitArgs = prebuildArgs(
       parseCommonOptions([
@@ -292,29 +393,97 @@ describe("build.ts and publish.ts argument forwarding", () => {
         "ravelloh",
         "--database",
         "DB",
+        "--dry-run",
+        "--allow-remote",
       ]),
     );
     expect(explicitArgs).toContain("--database");
     expect(explicitArgs[explicitArgs.indexOf("--database") + 1]).toBe("DB");
     expect(explicitArgs).toContain("--env");
+    expect(explicitArgs).toContain("--dry-run");
+    expect(explicitArgs).toContain("--allow-remote");
   });
 
-  it("omits --config and --database in publish.ts deployArgs by default so deploy.ts uses dist/server/wrangler.json", async () => {
-    const argv = ["--target", "cf", "--dry-run"];
-    const options = parseCommonOptions(argv);
-    expect(buildArgs(options)).not.toContain("--database");
+  it("tests the full publish command for local refusal, dry-run zero remote writes, --allow-remote, and CF CI named env", async () => {
+    for (const marker of [
+      "CF_PAGES",
+      "CF_BUILD_ID",
+      "CF_BUILD_TOKEN",
+      "CLOUDFLARE_BUILD_ID",
+      "CLOUDFLARE_BUILD_TOKEN",
+      "WORKERS_CI",
+    ]) {
+      vi.stubEnv(marker, undefined);
+    }
 
-    const forwarded = deployArgs(options, argv, {});
-    expect(forwarded).not.toContain("--config");
-    expect(forwarded).not.toContain("--database");
-    expect(forwarded).toContain("--dry-run");
+    const createMockPublishRuntime = () => {
+      const base = createRuntime("publish", "Publish");
+      const calls: string[][] = [];
+      return {
+        calls,
+        runtime: {
+          ...base,
+          runCommand: async (_command: string, args: string[]) => {
+            calls.push(args);
+          },
+        },
+      };
+    };
 
+    // Routine local publish --target cf without --allow-remote must be refused before running build or deploy.
+    const refused = createMockPublishRuntime();
+    await expect(
+      publishWorker(["--target", "cf"], refused.runtime, {}),
+    ).rejects.toThrow(/--allow-remote/);
+    expect(refused.calls).toHaveLength(0);
+
+    // Local dry-run publish is allowed without --allow-remote and forwards --dry-run to both build.ts and deploy.ts.
+    const dryRun = createMockPublishRuntime();
+    await publishWorker(["--target", "cf", "--dry-run"], dryRun.runtime, {});
+    expect(dryRun.calls).toHaveLength(2);
+    expect(dryRun.calls[0]?.[1]).toMatch(/scripts[/\\]build\.ts$/);
+    expect(dryRun.calls[0]).toContain("--dry-run");
+    expect(dryRun.calls[0]).not.toContain("--database");
+    expect(dryRun.calls[1]?.[1]).toMatch(/scripts[/\\]deploy\.ts$/);
+    expect(dryRun.calls[1]).toContain("--dry-run");
+    expect(dryRun.calls[1]).not.toContain("--config");
+    expect(dryRun.calls[1]).not.toContain("--database");
+
+    // Local publish with explicit --allow-remote forwards --allow-remote to both stages.
+    const allowed = createMockPublishRuntime();
+    await publishWorker(
+      ["--target", "cf", "--allow-remote"],
+      allowed.runtime,
+      {},
+    );
+    expect(allowed.calls).toHaveLength(2);
+    expect(allowed.calls[0]).toContain("--allow-remote");
+    expect(allowed.calls[1]).toContain("--allow-remote");
+
+    // In Cloudflare CI, publish works without --allow-remote and forwards --env cleanly.
+    vi.stubEnv("WORKERS_CI", "1");
+    const ciNamed = createMockPublishRuntime();
+    await publishWorker(
+      ["--target", "cf", "--env", "staging"],
+      ciNamed.runtime,
+      {},
+    );
+    expect(ciNamed.calls).toHaveLength(2);
+    expect(ciNamed.calls[0]).toContain("--env");
+    expect(ciNamed.calls[0]).not.toContain("--allow-remote");
+    expect(ciNamed.calls[1]).toContain("--env");
+    expect(ciNamed.calls[1]).not.toContain("--config");
+  });
+
+  it("handles default and named environments with flattened Vite dist/server/wrangler.json including origin seeding", async () => {
     const root = fs.mkdtempSync(
       path.join(os.tmpdir(), "insightflare-publish-"),
     );
     try {
       const generated = path.join(root, "dist", "server", "wrangler.json");
       fs.mkdirSync(path.dirname(generated), { recursive: true });
+
+      // Default environment flattened artifact
       fs.writeFileSync(
         generated,
         JSON.stringify({
@@ -322,25 +491,138 @@ describe("build.ts and publish.ts argument forwarding", () => {
             {
               binding: "DB",
               database_id: "01234567-89ab-cdef-0123-456789abcdef",
-              database_name: "custom-db",
+              database_name: "default-db",
             },
           ],
+          definedEnvironments: ["staging"],
           main: "./index.js",
+          no_bundle: true,
+          routes: [{ custom_domain: true, pattern: "stats.example.org" }],
         }),
       );
-      const calls: string[][] = [];
+      const defaultCalls: string[][] = [];
       await deployWorker(
-        forwarded.slice(2),
+        deployArgs(
+          parseCommonOptions(["--target", "cf"]),
+          ["--target", "cf"],
+          {},
+        ).slice(2),
         {
-          logFilePath: path.join(root, "deploy.log"),
+          logFilePath: path.join(root, "deploy-default.log"),
           rlog: { info: vi.fn() },
           runCommand: async (_, args) => {
-            calls.push(args.slice(1));
+            defaultCalls.push(args.slice(1));
           },
         },
         root,
       );
-      expect(calls[0]).toEqual(["deploy", "--config", generated, "--dry-run"]);
+      expect(defaultCalls[0]).toEqual(["deploy", "--config", generated]);
+      expect(defaultCalls[1]?.slice(0, -1)).toEqual([
+        "d1",
+        "execute",
+        "DB",
+        "--config",
+        generated,
+        "--remote",
+        "--command",
+      ]);
+      expect(defaultCalls[1]?.at(-1)).toContain(
+        Buffer.from("https://stats.example.org").toString("hex"),
+      );
+
+      // Named environment flattened artifact (produced by vite build with CLOUDFLARE_ENV=staging)
+      vi.stubEnv("CLOUDFLARE_ENV", "staging");
+      fs.writeFileSync(
+        generated,
+        JSON.stringify({
+          analytics_engine_datasets: [{ binding: "AE" }],
+          d1_databases: [
+            {
+              binding: "DB",
+              database_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+              database_name: "staging-db",
+            },
+          ],
+          definedEnvironments: ["staging"],
+          main: "./index.js",
+          no_bundle: true,
+          routes: [{ custom_domain: true, pattern: "staging.example.org" }],
+        }),
+      );
+      const namedCalls: Array<{
+        args: string[];
+        cloudflareEnv: string | undefined;
+      }> = [];
+      let failFirstWithAe = true;
+      await deployWorker(
+        deployArgs(
+          parseCommonOptions(["--target", "cf", "--env", "staging"]),
+          ["--target", "cf", "--env", "staging"],
+          {},
+        ).slice(2),
+        {
+          logFilePath: path.join(root, "deploy-named.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args, env) => {
+            namedCalls.push({
+              args: args.slice(1),
+              cloudflareEnv: env.CLOUDFLARE_ENV,
+            });
+            if (failFirstWithAe) {
+              failFirstWithAe = false;
+              throw new Error("[code: 10089]");
+            }
+          },
+        },
+        root,
+      );
+      const fallback = path.join(
+        root,
+        "dist",
+        "server",
+        "wrangler.ae-disabled.json",
+      );
+      expect(namedCalls[0]).toEqual({
+        args: ["deploy", "--config", generated],
+        cloudflareEnv: undefined,
+      });
+      expect(namedCalls[1]).toEqual({
+        args: ["deploy", "--config", fallback],
+        cloudflareEnv: undefined,
+      });
+      expect(namedCalls[2]?.args.slice(0, -1)).toEqual([
+        "d1",
+        "execute",
+        "DB",
+        "--config",
+        fallback,
+        "--remote",
+        "--command",
+      ]);
+      expect(namedCalls[2]?.cloudflareEnv).toBeUndefined();
+      expect(namedCalls[2]?.args.at(-1)).toContain(
+        Buffer.from("https://staging.example.org").toString("hex"),
+      );
+
+      // Unknown named environment not present in env or definedEnvironments is still rejected
+      await expect(
+        deployWorker(
+          [
+            "--target",
+            "cf",
+            "--env",
+            "unknown",
+            "--public-origin",
+            "https://other.example.org",
+          ],
+          {
+            logFilePath: path.join(root, "deploy-unknown.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async () => {},
+          },
+          root,
+        ),
+      ).rejects.toThrow(/DB/);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -451,7 +733,7 @@ describe("db.ts and ops.ts D1 resolution, safeguards, and interactive stdio", ()
     }
   });
 
-  it("permits explicit local --target cf in db.ts while blocking accidental remote execution when --target is omitted", () => {
+  it("requires --allow-remote for mutating local remote db commands while allowing read-only queries with explicit --target cf", () => {
     for (const marker of [
       "CF_PAGES",
       "CF_BUILD_ID",
@@ -464,9 +746,42 @@ describe("db.ts and ops.ts D1 resolution, safeguards, and interactive stdio", ()
     }
 
     const runtime = createRuntime("db", "Database");
-    const explicitArgv = ["--target", "cf", "--action", "migrate"];
+    const explicitMutateWithoutOptIn = [
+      "--target",
+      "cf",
+      "--action",
+      "migrate",
+    ];
     expect(() =>
-      assertDbEnvironment(parseDbOptions(explicitArgv), explicitArgv, runtime),
+      assertDbEnvironment(
+        parseDbOptions(explicitMutateWithoutOptIn),
+        explicitMutateWithoutOptIn,
+        runtime,
+      ),
+    ).toThrow(/--allow-remote/);
+
+    const explicitMutateWithOptIn = [
+      "--target",
+      "cf",
+      "--action",
+      "migrate",
+      "--allow-remote",
+    ];
+    expect(() =>
+      assertDbEnvironment(
+        parseDbOptions(explicitMutateWithOptIn),
+        explicitMutateWithOptIn,
+        runtime,
+      ),
+    ).not.toThrow();
+
+    const readOnlyExplicit = ["--target", "cf", "--action", "audit:events"];
+    expect(() =>
+      assertDbEnvironment(
+        parseDbOptions(readOnlyExplicit),
+        readOnlyExplicit,
+        runtime,
+      ),
     ).not.toThrow();
 
     const implicitArgv = ["--action", "migrate"];
@@ -475,7 +790,7 @@ describe("db.ts and ops.ts D1 resolution, safeguards, and interactive stdio", ()
     ).toThrow(/explicit --target cf/);
   });
 
-  it("resolves ops.ts d1:create target and selects interactive stdio for secret and tail", () => {
+  it("resolves ops.ts d1:create target, interactive stdio, and read-only vs mutating remote opt-in", () => {
     const fixture = createIsolatedWranglerFixture({
       databaseName: "ops-configured-db",
     });
@@ -499,6 +814,9 @@ describe("db.ts and ops.ts D1 resolution, safeguards, and interactive stdio", ()
       expect(isInteractiveAction("secret")).toBe(true);
       expect(isInteractiveAction("tail")).toBe(true);
       expect(isInteractiveAction("d1:create")).toBe(false);
+      expect(isReadOnlyAction("tail")).toBe(true);
+      expect(isReadOnlyAction("secret")).toBe(false);
+      expect(isReadOnlyAction("d1:create")).toBe(false);
     } finally {
       fs.rmSync(fixture.dir, { recursive: true, force: true });
     }

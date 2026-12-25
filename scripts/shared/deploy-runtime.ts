@@ -11,6 +11,7 @@ import { LOGS_DIR, ROOT_DIR } from "./paths";
 export type DeployTarget = "cf" | "demo" | "local";
 
 export interface CommonOptions {
+  allowRemote: boolean;
   config: string;
   database?: string;
   dryRun: boolean;
@@ -18,6 +19,10 @@ export interface CommonOptions {
   skipPrebuild: boolean;
   skipSdk: boolean;
   target: DeployTarget;
+}
+
+export interface AssertEnvironmentOptions {
+  readOnly?: boolean;
 }
 
 export interface RunCommandOptions {
@@ -40,6 +45,13 @@ const LOCAL_CLOUDFLARE_SCRIPTS = new Set([
   "db",
   "deploy",
   "ops",
+  "prebuild",
+  "publish",
+]);
+
+const DRY_RUN_SAFE_SCRIPTS = new Set([
+  "build",
+  "deploy",
   "prebuild",
   "publish",
 ]);
@@ -70,10 +82,16 @@ export function readD1EnvOverride(
   return undefined;
 }
 
-function findUniqueDbBinding(
+interface D1DatabaseEntry {
+  binding: string;
+  database_name?: string;
+  database_id?: string;
+}
+
+function readD1Databases(
   configPath: string,
   envName?: string,
-): { binding: string; database_name?: string; database_id?: string } | null {
+): D1DatabaseEntry[] {
   const { rawConfig } = experimental_readRawConfig({
     config: configPath,
   });
@@ -83,22 +101,25 @@ function findUniqueDbBinding(
       `Wrangler environment "${envName}" was not found in ${configPath}.`,
     );
   }
-  const databases: Array<{
-    binding: string;
-    database_name?: string;
-    database_id?: string;
-  }> = selected.d1_databases ?? [];
+  return (selected.d1_databases ?? []) as D1DatabaseEntry[];
+}
+
+function findUniqueDbBindingWithList(
+  configPath: string,
+  envName?: string,
+): { db: D1DatabaseEntry | null; databases: D1DatabaseEntry[] } {
+  const databases = readD1Databases(configPath, envName);
   const matches = databases.filter(
     (entry) => entry.binding === "DB" || entry.database_name === "DB",
   );
-  if (matches.length === 0) return null;
+  if (matches.length === 0) return { db: null, databases };
   const db = matches[0];
   if (matches.length !== 1 || db?.binding !== "DB") {
     throw new Error(
       "Cannot identify a unique Worker DB binding in Wrangler config.",
     );
   }
-  return db;
+  return { db, databases };
 }
 
 export function resolveD1DatabaseTarget(
@@ -107,15 +128,38 @@ export function resolveD1DatabaseTarget(
   explicitDatabase?: string,
 ): string {
   const explicit = explicitDatabase?.trim();
-  if (explicit) return explicit;
+  if (explicit) {
+    if (fs.existsSync(configPath)) {
+      const databases = readD1Databases(configPath, envName);
+      const matches = databases.filter(
+        (entry) =>
+          entry.binding === explicit || entry.database_name === explicit,
+      );
+      if (matches.length > 1) {
+        throw new Error(
+          `Ambiguous D1 database target "${explicit}" matches multiple bindings or database names in Wrangler config.`,
+        );
+      }
+    }
+    return explicit;
+  }
 
-  const db = findUniqueDbBinding(configPath, envName);
+  const { db, databases } = findUniqueDbBindingWithList(configPath, envName);
   if (!db) {
     throw new Error(
       "Cannot identify a unique Worker DB binding in Wrangler config.",
     );
   }
-  return db.database_name?.trim() || "DB";
+  const target = db.database_name?.trim() || "DB";
+  const aliasMatches = databases.filter(
+    (entry) => entry.binding === target || entry.database_name === target,
+  );
+  if (aliasMatches.length !== 1 || aliasMatches[0] !== db) {
+    throw new Error(
+      `Cannot identify a unique Worker DB target "${target}" in Wrangler config.`,
+    );
+  }
+  return target;
 }
 
 export function resolveD1CreateName(options: {
@@ -138,7 +182,10 @@ export function resolveD1CreateName(options: {
   if (envOverride) return envOverride;
 
   if (fs.existsSync(options.configPath)) {
-    const db = findUniqueDbBinding(options.configPath, options.envName);
+    const { db } = findUniqueDbBindingWithList(
+      options.configPath,
+      options.envName,
+    );
     const configuredName = db?.database_name?.trim();
     if (configuredName) return configuredName;
   }
@@ -191,6 +238,7 @@ export function parseCommonOptions(argv: string[]): CommonOptions {
     (target === "demo" ? "wrangler.demo.toml" : "wrangler.toml");
 
   return {
+    allowRemote: hasFlag(argv, "allow-remote"),
     config,
     database: readOption(argv, "database"),
     dryRun: hasFlag(argv, "dry-run"),
@@ -235,17 +283,18 @@ export function targetSuggestion(
   target: DeployTarget,
 ): string {
   if (target === "cf") {
-    if (scriptName === "build") return "Use `pnpm run build:local` locally.";
+    if (scriptName === "build")
+      return "Use `pnpm run build:local` locally, or pass `--allow-remote` to explicitly allow remote Cloudflare operations.";
     if (scriptName === "prebuild")
-      return "Use `pnpm run build:pre:local` locally.";
+      return "Use `pnpm run build:pre:local` locally, or pass `--allow-remote` to explicitly allow remote D1 migrations.";
     if (scriptName === "deploy")
-      return "Run this only as the Cloudflare deploy command, or use a demo/local command.";
+      return "Run this in Cloudflare CI, use `--dry-run`, or pass `--allow-remote` to explicitly deploy from a local terminal.";
     if (scriptName === "publish")
-      return "Run this only from Cloudflare, or use `pnpm run publish:demo` for demo publishing.";
+      return "Run this in Cloudflare CI, use `--dry-run`, or pass `--allow-remote` to explicitly publish from a local terminal.";
     if (scriptName === "db")
-      return "Use `pnpm run db:migrate:local` for local D1, or run the Cloudflare database command in Cloudflare.";
+      return "Use `pnpm run db:migrate:local` for local D1, or pass `--target cf --allow-remote` to explicitly mutate remote D1.";
     if (scriptName === "ops")
-      return "Run Cloudflare operations only in Cloudflare, or use Wrangler directly if you intentionally need an interactive local operation.";
+      return "Pass `--allow-remote` to explicitly run mutating Cloudflare operations from a local terminal.";
   }
 
   if (target === "local") {
@@ -303,6 +352,7 @@ export function createRuntime(scriptName: string, title: string) {
     rlog.info(`Config: ${options.config}`);
     if (options.envName) rlog.info(`Wrangler env: ${options.envName}`);
     if (options.dryRun) rlog.info("Dry run: enabled");
+    if (options.allowRemote) rlog.info("Allow remote: enabled");
     rlog.info(`Log file: ${logFilePath}`);
   }
 
@@ -381,35 +431,57 @@ export function createRuntime(scriptName: string, title: string) {
     rlog.log("----------------------------------------");
   }
 
-  function assertEnvironment(options: CommonOptions): void {
+  function assertEnvironment(
+    options: CommonOptions,
+    assertOptions: AssertEnvironmentOptions = {},
+  ): void {
     const environment = detectExecutionEnvironment();
     const allowLocalCloudflare = LOCAL_CLOUDFLARE_SCRIPTS.has(scriptName);
+    const isNonMutatingLocalCloudflare =
+      Boolean(assertOptions.readOnly) ||
+      (options.dryRun && DRY_RUN_SAFE_SCRIPTS.has(scriptName));
     const wrongCloudflareTarget =
       options.target === "cf" &&
       !environment.isCloudflare &&
       !allowLocalCloudflare;
+    const needsRemoteOptIn =
+      options.target === "cf" &&
+      !environment.isCloudflare &&
+      allowLocalCloudflare &&
+      !isNonMutatingLocalCloudflare &&
+      !options.allowRemote;
     const wrongLocalTarget =
       options.target === "local" && environment.isCloudflare;
 
-    if (!wrongCloudflareTarget && !wrongLocalTarget) {
+    if (!wrongCloudflareTarget && !wrongLocalTarget && !needsRemoteOptIn) {
       if (
         options.target === "cf" &&
         !environment.isCloudflare &&
         allowLocalCloudflare
       ) {
         rlog.info(
-          "Running Cloudflare target locally using existing Wrangler credentials.",
+          isNonMutatingLocalCloudflare
+            ? "Running non-mutating Cloudflare command locally."
+            : "Running remote Cloudflare target locally (--allow-remote).",
         );
       }
       return;
     }
 
-    rlog.error("Target/environment mismatch.");
+    rlog.error(
+      needsRemoteOptIn
+        ? "Remote Cloudflare mutation requires explicit opt-in."
+        : "Target/environment mismatch.",
+    );
     rlog.error(`Target: ${options.target}`);
     rlog.error(`Current environment: ${environment.kind}`);
     rlog.error(`Environment detail: ${environment.details.join(", ")}`);
     rlog.error(targetSuggestion(scriptName, options.target));
-    throw new Error(`Refusing to run ${scriptName}:${options.target} here.`);
+    throw new Error(
+      needsRemoteOptIn
+        ? `Refusing to run remote ${scriptName}:cf locally without --allow-remote.`
+        : `Refusing to run ${scriptName}:${options.target} here.`,
+    );
   }
 
   return {

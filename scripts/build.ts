@@ -57,6 +57,12 @@ export function prebuildArgs(options: CommonOptions): string[] {
   if (options.envName) {
     args.push("--env", options.envName);
   }
+  if (options.dryRun) {
+    args.push("--dry-run");
+  }
+  if (options.allowRemote) {
+    args.push("--allow-remote");
+  }
   if (options.skipSdk) {
     args.push("--skip-sdk");
   }

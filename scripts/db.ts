@@ -53,6 +53,11 @@ type EventAction = keyof typeof EVENT_ACTIONS;
 export type DbAction =
   "create" | "migrate" | "migration:create" | "events:repair" | EventAction;
 
+const READ_ONLY_DB_ACTIONS = new Set<DbAction>([
+  "audit:events",
+  "events:status",
+]);
+
 export interface DbOptions extends CommonOptions {
   action: DbAction;
   name?: string;
@@ -294,7 +299,9 @@ export function assertDbEnvironment(
       "Refusing to run remote D1 command locally without explicit --target cf.",
     );
   }
-  runtime.assertEnvironment(options);
+  runtime.assertEnvironment(options, {
+    readOnly: READ_ONLY_DB_ACTIONS.has(options.action),
+  });
 }
 
 async function runDbAction(

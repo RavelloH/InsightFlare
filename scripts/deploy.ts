@@ -161,6 +161,32 @@ function seedTarget(
   };
 }
 
+function resolveEffectiveEnvName(
+  configPath: string,
+  generatedPath: string,
+  rawConfig: {
+    definedEnvironments?: unknown;
+    env?: Record<string, unknown>;
+    no_bundle?: unknown;
+  },
+  envName: string | undefined,
+): string | undefined {
+  if (!envName) return undefined;
+  if (rawConfig.env && Object.hasOwn(rawConfig.env, envName)) {
+    return envName;
+  }
+  if (
+    configPath === generatedPath &&
+    rawConfig.no_bundle === true &&
+    !rawConfig.env &&
+    Array.isArray(rawConfig.definedEnvironments) &&
+    rawConfig.definedEnvironments.includes(envName)
+  ) {
+    return undefined;
+  }
+  return envName;
+}
+
 export async function deployWorker(
   argv: string[],
   runtime: DeploymentRuntime,
@@ -179,6 +205,8 @@ export async function deployWorker(
   }
   if (argv.some((arg) => arg.startsWith("--dry-run=")))
     throw Error("Use --dry-run without a value");
+  if (argv.some((arg) => arg.startsWith("--allow-remote=")))
+    throw Error("Use --allow-remote without a value");
   const options = parseCommonOptions(argv);
   // Wrangler also accepts CLOUDFLARE_ENV. Pin it on both child commands.
   options.envName ||= process.env.CLOUDFLARE_ENV;
@@ -193,6 +221,28 @@ export async function deployWorker(
     explicitConfig === undefined && fs.existsSync(generated)
       ? generated
       : path.resolve(root, options.config);
+  let effectiveEnvName = options.envName;
+  if (options.envName && fs.existsSync(configPath)) {
+    const { rawConfig } = experimental_readRawConfig({
+      config: configPath,
+    });
+    effectiveEnvName = resolveEffectiveEnvName(
+      configPath,
+      generated,
+      rawConfig as {
+        definedEnvironments?: unknown;
+        env?: Record<string, unknown>;
+        no_bundle?: unknown;
+      },
+      options.envName,
+    );
+  }
+  const flattenedGeneratedEnv =
+    options.envName !== undefined && effectiveEnvName === undefined;
+  const effectiveOptions: CommonOptions = {
+    ...options,
+    envName: effectiveEnvName,
+  };
   const origin = readOption(argv, "public-origin");
   if (origin !== undefined && !canonicalOrigin(origin))
     throw Error(
@@ -201,7 +251,7 @@ export async function deployWorker(
   const requestedDatabase =
     readOption(argv, "database") ?? process.env.INSIGHTFLARE_D1_DATABASE;
   const resolveSeed = () =>
-    seedTarget(configPath, options, origin, requestedDatabase);
+    seedTarget(configPath, effectiveOptions, origin, requestedDatabase);
   const seed = resolveSeed();
   const assertUnchanged = () => {
     if (seed && JSON.stringify(resolveSeed()) !== JSON.stringify(seed))
@@ -209,14 +259,19 @@ export async function deployWorker(
         "Worker DB or origin changed during deployment. Refusing instance initialization.",
       );
   };
-  const run = (args: string[]) =>
-    runtime.runCommand(
+  const run = (args: string[]) => {
+    const childEnv = targetEnv(effectiveOptions.target);
+    if (flattenedGeneratedEnv) {
+      delete childEnv.CLOUDFLARE_ENV;
+    }
+    return runtime.runCommand(
       process.execPath,
       [localCli(ROOT_DIR, "wrangler", "bin/wrangler.js"), ...args],
-      targetEnv(options.target),
+      childEnv,
     );
+  };
   try {
-    await run(deployArgs(options, configPath));
+    await run(deployArgs(effectiveOptions, configPath));
   } catch (error) {
     if (!isAnalyticsEngineNotEnabledError(deployLogText(runtime, error)))
       throw error;
@@ -226,13 +281,13 @@ export async function deployWorker(
     configPath = writeAnalyticsEngineDisabledConfig(
       runtime,
       configPath,
-      options.envName,
+      effectiveOptions.envName,
     );
     assertUnchanged();
-    await run(deployArgs(options, configPath));
+    await run(deployArgs(effectiveOptions, configPath));
   }
   if (!seed) {
-    if (!options.dryRun && options.target === "cf")
+    if (!effectiveOptions.dryRun && effectiveOptions.target === "cf")
       runtime.rlog.info(
         "No unique custom domain detected. For an unconfigured instance, confirm the public address once in System Settings as an administrator.",
       );
@@ -257,7 +312,7 @@ export async function deployWorker(
     "DB",
     "--config",
     configPath,
-    ...(options.envName ? ["--env", options.envName] : []),
+    ...(effectiveOptions.envName ? ["--env", effectiveOptions.envName] : []),
     "--remote",
     "--command",
     sql,
