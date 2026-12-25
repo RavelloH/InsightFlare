@@ -191,6 +191,7 @@ export const CampaignBreakdownCard = memo(function CampaignBreakdownCard({
       ),
       getSearchText: (row) => row.label,
       getExportLabel: (row) => row.label,
+      getLabelKind: (row) => (row.value ? "named" : "unknown"),
       getClassName: () => "hover:brightness-95",
     }),
     [],

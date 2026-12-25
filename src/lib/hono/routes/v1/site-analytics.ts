@@ -6,6 +6,8 @@ import {
   fromZodIssues,
   handlePlannedSavedFilters,
   handlePlannedSiteAnalyticsSchema,
+  handlePlannedSiteAttributionPaths,
+  handlePlannedSiteAttributionReport,
   handlePlannedSiteBreakdown,
   handlePlannedSiteChannels,
   handlePlannedSiteCrossBreakdown,
@@ -33,9 +35,13 @@ import {
   handlePlannedSiteRealtimeSnapshot,
   handlePlannedSiteReferrers,
   handlePlannedSiteRetention,
+  handlePlannedSiteRevenueBreakdown,
+  handlePlannedSiteRevenueOrdersSearch,
   handlePlannedSiteRevenueSummary,
+  handlePlannedSiteRevenueTimeseries,
   handlePlannedSiteSessionDetail,
   handlePlannedSiteSessionEvents,
+  handlePlannedSiteSessionPaths,
   handlePlannedSiteSessionsSearch,
   handlePlannedSiteTimeseries,
   handlePlannedSiteVisitorDetail,
@@ -47,6 +53,7 @@ import {
   handleSiteExplore,
   jsonError,
   SitePerformanceBreakdownDimensionSchema,
+  SiteRevenueBreakdownDimensionSchema,
 } from "@/lib/api-v1";
 import { EVENT_EXPLORE_DEADLINE_MS } from "@/lib/edge/analytics/application/event-explore-policy";
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition";
@@ -360,7 +367,96 @@ export function registerV1SiteAnalyticsRoutes(
       deps.resolvePrincipal(c),
       siteId,
       queryExecutor(c, siteId),
-      { signal: c.req.raw.signal, capturedAtMs: apiQueryCapturedAtMs(c) },
+      queryExecution(c),
+      createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
+    );
+  });
+  routes.post("/sites/:siteId/analytics/revenue/timeseries", (c) => {
+    const siteId = c.req.param("siteId");
+    if (!siteId) return deps.resourceNotFound(c);
+    return handlePlannedSiteRevenueTimeseries(
+      c.req.raw,
+      deps.resolvePrincipal(c),
+      siteId,
+      queryExecutor(c, siteId),
+      queryExecution(c),
+      createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
+    );
+  });
+  routes.post("/sites/:siteId/analytics/revenue/breakdowns/:dimension", (c) => {
+    const siteId = c.req.param("siteId");
+    const dimension = c.req.param("dimension");
+    if (!siteId || !dimension) return deps.resourceNotFound(c);
+    const parsedDimension =
+      SiteRevenueBreakdownDimensionSchema.safeParse(dimension);
+    if (!parsedDimension.success)
+      return jsonError(
+        "validation_failed",
+        "Unsupported revenue breakdown dimension.",
+        400,
+        {
+          dimension,
+          supportedDimensions: SiteRevenueBreakdownDimensionSchema.options,
+        },
+        c.req.raw,
+        fromZodIssues(parsedDimension.error.issues),
+      );
+    return handlePlannedSiteRevenueBreakdown(
+      c.req.raw,
+      deps.resolvePrincipal(c),
+      siteId,
+      queryExecutor(c, siteId),
+      queryExecution(c),
+      createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
+      parsedDimension.data,
+    );
+  });
+  routes.post("/sites/:siteId/analytics/revenue/orders/search", (c) => {
+    const siteId = c.req.param("siteId");
+    if (!siteId) return deps.resourceNotFound(c);
+    return handlePlannedSiteRevenueOrdersSearch(
+      c.req.raw,
+      deps.resolvePrincipal(c),
+      siteId,
+      queryExecutor(c, siteId),
+      queryExecution(c),
+      createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
+    );
+  });
+  routes.post("/sites/:siteId/analytics/attribution/report", (c) => {
+    const siteId = c.req.param("siteId");
+    if (!siteId) return deps.resourceNotFound(c);
+    return handlePlannedSiteAttributionReport(
+      c.req.raw,
+      deps.resolvePrincipal(c),
+      siteId,
+      queryExecutor(c, siteId),
+      queryExecution(c),
+      createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
+    );
+  });
+  routes.post("/sites/:siteId/analytics/attribution/paths", (c) => {
+    const siteId = c.req.param("siteId");
+    if (!siteId) return deps.resourceNotFound(c);
+    return handlePlannedSiteAttributionPaths(
+      c.req.raw,
+      deps.resolvePrincipal(c),
+      siteId,
+      queryExecutor(c, siteId),
+      queryExecution(c),
+      createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
+    );
+  });
+  routes.post("/sites/:siteId/analytics/session-paths", (c) => {
+    const siteId = c.req.param("siteId");
+    if (!siteId) return deps.resourceNotFound(c);
+    return handlePlannedSiteSessionPaths(
+      c.req.raw,
+      deps.resolvePrincipal(c),
+      siteId,
+      queryExecutor(c, siteId),
+      queryExecution(c),
+      createAnalysisDefinitionReader(c.env, deps.resolvePrincipal(c)),
     );
   });
   routes.post("/sites/:siteId/analytics/explore", (c) => {

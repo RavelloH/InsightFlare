@@ -54,9 +54,13 @@ export function createD1TeamProviderRegistry(options: D1TeamRuntimeBindings) {
           allowedSiteIds: request.allowedSiteIds,
           window: timeWindow(request.time),
           filters: request.filters ?? EMPTY_FILTER_DOCUMENT,
+          includeEvents: request.includeEvents,
         });
         return {
-          value: { current: result.data },
+          value: {
+            current: result.data,
+            ...(result.events === undefined ? {} : { events: result.events }),
+          },
           source: result.source,
           approximateVisitors: result.approximateVisitors,
         };

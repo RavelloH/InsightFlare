@@ -1,7 +1,11 @@
 import type { DatabaseRuntime } from "@/lib/db";
 
 // Remove leaves first. Never cascade an unbounded token family in a maintenance run.
-export async function cleanupOAuth(db: DatabaseRuntime, budget = 10000) {
+export async function cleanupOAuth(
+  db: DatabaseRuntime,
+  budget = 10000,
+  shouldStop?: () => unknown,
+) {
   let deleted = 0;
   for (const [table, expiry, guard] of [
     ["oauth_limits", "expires_at", ""],
@@ -21,6 +25,7 @@ export async function cleanupOAuth(db: DatabaseRuntime, budget = 10000) {
     const quota = Math.min(2000, budget - deleted);
     if (quota <= 0) break;
     for (let remaining = quota; remaining > 0;) {
+      if (shouldStop?.()) return deleted;
       const limit = Math.min(250, remaining);
       const result = await db.run({
         sql: `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table}

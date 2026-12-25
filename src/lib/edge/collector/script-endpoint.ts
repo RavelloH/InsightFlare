@@ -126,6 +126,9 @@ export async function handleTrackerScriptRequest(
   }
 
   const incomingUrl = new URL(request.url);
+  const submitEndpoint = /^https?:$/.test(incomingUrl.protocol)
+    ? new URL("/submit", incomingUrl).href
+    : undefined;
   const siteId = normalizeSiteSettingsKey(
     incomingUrl.searchParams.get("siteId"),
   );
@@ -152,6 +155,7 @@ export async function handleTrackerScriptRequest(
   const trackerFeatures = activePlugins(settings.plugins);
   const fingerprint = [
     `sdk-v7-${TRACKER_BUILD}`,
+    submitEndpoint ?? "",
     JSON.stringify(trackerFeatures),
     JSON.stringify([
       settings.allowedHostnames,
@@ -190,6 +194,7 @@ export async function handleTrackerScriptRequest(
     allowsPageUrlHook(parseBlockingRules(settings));
   const plan = planTrackerBuild({
     siteId,
+    ...(submitEndpoint ? { endpoint: submitEndpoint } : {}),
     settings,
     features: trackerFeatures,
     euMode,

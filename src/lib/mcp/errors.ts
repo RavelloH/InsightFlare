@@ -9,7 +9,7 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { InvalidCursorError } from "@/lib/pagination";
 
-import { queryTypes } from "./query-registry";
+import { readQueryType, renamedQuery } from "./query-registry";
 
 // Preserve public validation errors without revealing resource existence,
 // access-control decisions, provider errors or arbitrary exception text.
@@ -43,7 +43,7 @@ const filterIssuePaths = {
   scope: ["scope"],
   filters: ["filter"],
   "current.filters": ["filter"],
-  "reference.filters": ["params", "referenceFilter"],
+  "reference.filters": ["compareTo", "filter"],
 } as const;
 
 const scopeRecovery = {
@@ -73,9 +73,28 @@ function filterIssue(code: string, path: string) {
 }
 
 class McpFilterPlanningError extends Error {
-  constructor(readonly issues: NonNullable<ReturnType<typeof filterIssue>>[]) {
+  constructor(
+    readonly issues: (Omit<
+      NonNullable<ReturnType<typeof filterIssue>>,
+      "path"
+    > & { path: readonly string[] })[],
+  ) {
     super("invalid_filter");
   }
+}
+
+/** The error of a query for the reference, whose filter is in compareTo. */
+export function referenceQueryError(error: unknown) {
+  const issues = filterIssues(error);
+  return issues
+    ? new McpFilterPlanningError(
+        issues.map((issue) => ({
+          ...issue,
+          path:
+            issue.path[0] === "filter" ? ["compareTo", "filter"] : issue.path,
+        })),
+      )
+    : error;
 }
 
 function filterIssues(error: unknown) {
@@ -155,8 +174,8 @@ function safePath(path: readonly PropertyKey[]) {
           : "<field>",
     );
 }
-function missingQueryParam(args: unknown, path: readonly PropertyKey[]) {
-  if (path[0] !== "params") return false;
+/** The value at a path of the arguments, or undefined if there is none. */
+function argumentAt(args: unknown, path: readonly PropertyKey[]) {
   let current = args;
   for (const key of path) {
     if (
@@ -164,19 +183,15 @@ function missingQueryParam(args: unknown, path: readonly PropertyKey[]) {
       typeof current !== "object" ||
       !Object.hasOwn(current, key)
     )
-      return true;
+      return undefined;
     current = (current as Record<PropertyKey, unknown>)[key];
   }
-  return false;
+  return { value: current };
 }
 
 export function describeMcpError(error: unknown, tool: string, args?: unknown) {
   const code = mcpErrorCode(error);
-  const queryType = queryTypes.safeParse(
-    tool === "query" && args && typeof args === "object" && "type" in args
-      ? args.type
-      : undefined,
-  );
+  const queryType = tool === "query" ? readQueryType(args) : undefined;
   // Zod messages, received values, custom refinements and union internals may contain private data.
   // Only emit bounded field paths and stable issue codes.
   const scopedIssues = filterIssues(error);
@@ -191,16 +206,24 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
             : {}),
         }))
       : error instanceof z.ZodError
-        ? error.issues.slice(0, 20).map((issue) => ({
-            path: safePath(issue.path),
-            reason:
-              queryType.success &&
-              (issue.code === "invalid_type" ||
-                issue.code === "invalid_value") &&
-              missingQueryParam(args, issue.path)
-                ? "required"
-                : issue.code,
-          }))
+        ? error.issues.slice(0, 20).map((issue) => {
+            const argument = argumentAt(args, issue.path);
+            const suggestion = renamedQuery(argument?.value);
+            return {
+              path: safePath(issue.path),
+              reason:
+                queryType &&
+                issue.path[0] === "params" &&
+                (issue.code === "invalid_type" ||
+                  issue.code === "invalid_value") &&
+                !argument
+                  ? "required"
+                  : issue.code,
+              ...(issue.code === "invalid_value" && suggestion
+                ? { suggestion }
+                : {}),
+            };
+          })
         : undefined);
   return {
     code,
@@ -216,12 +239,10 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
             recovery:
               "Use a shorter time window or select fewer accessible sites.",
           }
-        : code === "invalid_filter" &&
-            queryType.success &&
-            queryType.data === "explore"
+        : code === "invalid_filter" && queryType === "explore"
           ? {
               recovery:
-                "Use query(type=explore, mode=validate) with the intended source, grain and filter; process_filter validates overview, not Explore.",
+                "Use query(type=explore, mode=validate) with the intended source, grain and filter; process_filter validates traffic queries, not Explore.",
             }
           : recovery[code]
             ? { recovery: recovery[code] }
@@ -231,8 +252,8 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
         ? { ...error.help, detail: "full" }
         : {
             topic: code === "invalid_topic" ? "get_help" : tool,
-            ...(queryType.success && code !== "invalid_topic"
-              ? { item: queryType.data }
+            ...(queryType && code !== "invalid_topic"
+              ? { item: queryType }
               : {}),
             detail: [
               "budget_exceeded",

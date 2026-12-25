@@ -1232,4 +1232,43 @@ describe("hourly visit rollups", () => {
       db.close();
     }
   });
+
+  it("stops between sites and leaves the others for a later run", async () => {
+    const { env, d1 } = createEnv();
+    const scheduledTime = Date.UTC(2026, 4, 25, 12);
+    const oldHour = Math.floor(Date.UTC(2026, 4, 24, 20) / (60 * 60 * 1000));
+    insertVisit(d1, {
+      visitId: "visit-1",
+      startedAt: oldHour * 60 * 60 * 1000 + 10_000,
+      durationMs: 1000,
+    });
+    d1.db
+      .prepare(
+        "INSERT INTO site_identities (site_pk, site_id) VALUES (2, 'site-2')",
+      )
+      .run();
+    d1.db.prepare("INSERT INTO sites (id) VALUES ('site-2')").run();
+    insertVisit(d1, {
+      visitId: "visit-2",
+      siteId: "site-2",
+      sitePk: 2,
+      startedAt: oldHour * 60 * 60 * 1000 + 20_000,
+      durationMs: 2000,
+    });
+    const shouldStop = vi
+      .fn()
+      .mockReturnValueOnce(null)
+      .mockReturnValue("time_limit");
+    const first = await runHourlyAggregation(env, scheduledTime, {
+      shouldStop,
+    });
+    expect(first).toMatchObject({
+      stopped: "time_limit",
+      summary: { sitesProcessed: 1 },
+    });
+    const second = await runHourlyAggregation(env, scheduledTime);
+    expect(second.stopped).toBeUndefined();
+    expect(second.summary).toMatchObject({ sitesProcessed: 1 });
+    d1.close();
+  });
 });

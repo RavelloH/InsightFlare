@@ -19,6 +19,7 @@ import {
   RiDeleteBinLine,
   RiEditLine,
   RiFileList3Line,
+  RiLogoutBoxRLine,
   RiRouteLine,
 } from "@remixicon/react";
 
@@ -147,6 +148,7 @@ function FunnelStepRow({
   comparisonLoading = false,
   selected = false,
   pathsHref,
+  dropOffHref,
 }: {
   readonly locale: Locale;
   readonly labels: AppMessages["funnels"];
@@ -161,6 +163,8 @@ function FunnelStepRow({
   readonly selected?: boolean;
   /** What visitors do after this step; null if paths cannot start with it. */
   readonly pathsHref: string | null;
+  /** The same for the sessions that do not reach the next step. */
+  readonly dropOffHref: string | null;
 }) {
   const stepRate = analysisStep?.progression.stepConversionRate ?? 0;
   const conversionRate = analysisStep?.progression.conversionRate ?? 0;
@@ -218,15 +222,27 @@ function FunnelStepRow({
                   <span className="min-w-0 truncate font-medium">
                     {funnelStepLabel(funnelStep, descriptionMessages)}
                   </span>
-                  {pathsHref ? (
-                    <Link
-                      href={pathsHref}
-                      className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      <RiRouteLine className="size-3.5" />
-                      {labels.pathsAfterStep}
-                    </Link>
-                  ) : null}
+                  <span className="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+                    {pathsHref ? (
+                      <Link
+                        href={pathsHref}
+                        className="inline-flex items-center gap-1 hover:text-foreground"
+                      >
+                        <RiRouteLine className="size-3.5" />
+                        {labels.pathsAfterStep}
+                      </Link>
+                    ) : null}
+                    {dropOffHref ? (
+                      <Link
+                        href={dropOffHref}
+                        title={labels.pathsOfDropOffHint}
+                        className="inline-flex items-center gap-1 hover:text-foreground"
+                      >
+                        <RiLogoutBoxRLine className="size-3.5" />
+                        {labels.pathsOfDropOff}
+                      </Link>
+                    ) : null}
+                  </span>
                 </div>
               )}
             </AutoTransition>
@@ -470,10 +486,11 @@ function FunnelDetailContent({
     comparisonLabel && comparisonAnalysis
       ? `${comparisonLabel}: ${value}`
       : undefined;
-  const pathsHref = (filterDsl: string) => {
+  const pathsHref = (filterDsl: string, missedStep?: string) => {
     const own = pathsAfterFunnelStep(
       filterDsl,
       funnel.steps.map((step) => step.filterDsl),
+      missedStep,
     );
     if (!own) return null;
     const params = new URLSearchParams(searchParams.toString());
@@ -653,6 +670,14 @@ function FunnelDetailContent({
               comparisonLoading={comparisonLoading}
               selected={step.id === selectedStepId}
               pathsHref={pathsHref(step.filterDsl)}
+              dropOffHref={
+                index + 1 < funnel.steps.length
+                  ? pathsHref(
+                      step.filterDsl,
+                      funnel.steps[index + 1]!.filterDsl,
+                    )
+                  : null
+              }
             />
           ))}
         </CardContent>

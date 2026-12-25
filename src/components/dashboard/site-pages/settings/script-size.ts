@@ -40,9 +40,13 @@ function defaultConfig(): Partial<RuntimeConfig> {
   }).config;
 }
 
-/** Stand-in site UUID when the caller plans a script without a site ID. */
-function sampleIdentity(): Pick<RuntimeConfig, "site"> {
-  return { site: "3f0c9a52-7be1-4d86-a2f4-91c5d07e6b38" };
+/** Representative stand-ins used to estimate script size when the real site ID
+ * or collector endpoint origin is not yet available. */
+function sampleIdentity(): Pick<RuntimeConfig, "site" | "endpoint"> {
+  return {
+    site: "3f0c9a52-7be1-4d86-a2f4-91c5d07e6b38",
+    endpoint: "https://analytics.example.com/submit",
+  };
 }
 
 async function gzipSize(bytes: Uint8Array<ArrayBuffer>) {
@@ -76,7 +80,8 @@ export async function measureScript(
     const config: RuntimeConfig = {
       ...defaults,
       ...plan.config,
-      ...(plan.config.site ? {} : identity),
+      site: plan.config.site || identity.site,
+      endpoint: plan.config.endpoint || identity.endpoint,
     };
     return new TextEncoder().encode(
       assembleTracker(TRACKER_FRAGMENTS, features, config),

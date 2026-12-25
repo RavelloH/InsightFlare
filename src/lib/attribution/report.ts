@@ -156,6 +156,8 @@ export interface AttributionReport {
   /** One per currency, most conversions first. */
   readonly groups: readonly AttributionGroup[];
   readonly trend?: AttributionTrend;
+  /** As in the trend, for a report that asks only for them. */
+  readonly visitors?: number | null;
 }
 
 /** Read once for the page, not for each of its tables. */

@@ -31,8 +31,9 @@ vi.mock("@/lib/router", () => ({
   usePathname: () => "/en/app/team-a/site-a/sessions",
 }));
 
+const location = vi.hoisted(() => ({ search: "" }));
 vi.mock("@/lib/dashboard/client/history", () => ({
-  useLiveSearchParams: () => new URLSearchParams(),
+  useLiveSearchParams: () => new URLSearchParams(location.search),
 }));
 
 import { AppShellLayout } from "@/components/app-shell-layout";
@@ -198,6 +199,27 @@ describe("shell landmarks and navigation accessibility", () => {
     );
   });
 
+  it("marks the default tab for an unknown query value, not the last one", async () => {
+    const tab = (value: string, queryDefault = false) => ({
+      key: `perf-${value}` as "perf-overview" | "perf-hotspots" | "perf-errors",
+      href: "/en/app/team-a/site-a/sessions",
+      label: value,
+      queryKey: "perfTab",
+      queryValue: value,
+      queryDefault,
+    });
+    const current = async (search: string) => {
+      location.search = search;
+      // A new list, as the mocked search parameters do not notify.
+      const items = [tab("errors"), tab("overview", true), tab("hotspots")];
+      await act(async () => root.render(<AnalyticsTabs items={items} />));
+      return host.querySelector("[aria-current='page']")?.textContent;
+    };
+    expect(await current("perfTab=hotspots")).toBe("hotspots");
+    expect(await current("perfTab=invalid")).toBe("overview");
+    location.search = "";
+  });
+
   it("renders geo region and city labels as plain spans without nav landmarks", async () => {
     await act(async () => {
       root.render(
@@ -249,6 +271,11 @@ describe("shell landmarks and navigation accessibility", () => {
     expect(isTokenFragmentAuthRoute("/en/app")).toBe(false);
     expect(isTokenFragmentAuthRoute("/en/app/team/manage/invites")).toBe(false);
     expect(isTokenFragmentAuthRoute("/en/ui/button")).toBe(false);
+    // Teams and sites may have these names.
+    expect(isTokenFragmentAuthRoute("/en/app/invite")).toBe(false);
+    expect(isTokenFragmentAuthRoute("/en/app/reset-password/settings")).toBe(
+      false,
+    );
   });
 
   it("moves focus to #main-content without altering window.location.hash", async () => {

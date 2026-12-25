@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createDatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import {
-  queryRevenueSummary,
+  queryRevenueDiagnostics,
   RevenueAmountOverflowError,
 } from "@/lib/edge/events/revenue";
 
@@ -64,8 +64,8 @@ const refund = (
   currency = "USD",
 ) => ({ refundId, orderId, amountMinor, currency });
 
-describe("revenue summary", () => {
-  it("aggregates per currency with exact minor units and diagnostics", async () => {
+describe("revenue diagnostics", () => {
+  it("counts refunds that do not fit an order, in all currencies or one", async () => {
     const { insert, runtime } = database();
     insert(1, -1, 1 * H, purchase("o1", 1000));
     insert(1, -1, 2 * H, purchase("o2", 2001));
@@ -74,114 +74,39 @@ describe("revenue summary", () => {
     insert(1, -2, 3 * H, refund("r2", "o1", 700)); // over-refunds o1 (1100 > 1000)
     insert(1, -2, 3 * H, refund("r3", "missing", 50)); // unmatched
     insert(1, -2, 3 * H, refund("r4", "o2", 1, "EUR")); // currency mismatch
-    insert(1, -1, 1, purchase("old", 9999)); // outside window
-    insert(1, 10, 2 * H, purchase("legacy", 777)); // ordinary legacy "@purchase"
-    insert(2, -1, 2 * H, purchase("o1", 123456)); // other site
+    insert(1, 10, 2 * H, purchase("missing", 777)); // ordinary legacy "@purchase"
+    insert(2, -1, 2 * H, purchase("missing", 123456)); // other site
 
-    const summary = await queryRevenueSummary(runtime, {
-      sitePk: 1,
-      fromMs: H,
-      toMs: 4 * H,
+    const window = { sitePk: 1, fromMs: H, toMs: 4 * H };
+    expect(await queryRevenueDiagnostics(runtime, window)).toEqual({
+      unmatchedRefunds: 1,
+      currencyMismatchedRefunds: 1,
+      overRefundedOrders: 1,
     });
-    expect(summary).toEqual({
-      currencies: [
-        {
-          currency: "EUR",
-          exponent: 2,
-          grossMinor: "0",
-          refundsMinor: "1",
-          netMinor: "-1",
-          orders: 0,
-          refunds: 1,
-          averageOrderValueMinor: null,
-          refundRateSameWindow: null,
-        },
-        {
-          currency: "JPY",
-          exponent: 0,
-          grossMinor: "500",
-          refundsMinor: "0",
-          netMinor: "500",
-          orders: 1,
-          refunds: 0,
-          averageOrderValueMinor: "500",
-          refundRateSameWindow: 0,
-        },
-        {
-          currency: "USD",
-          exponent: 2,
-          grossMinor: "3001",
-          refundsMinor: "1150",
-          netMinor: "1851",
-          orders: 2,
-          refunds: 3,
-          averageOrderValueMinor: "1501",
-          refundRateSameWindow: 0.383205,
-        },
-      ],
-      diagnostics: {
-        unmatchedRefunds: 1,
-        currencyMismatchedRefunds: 1,
-        overRefundedOrders: 1,
-      },
-    });
-    const usd = await queryRevenueSummary(runtime, {
-      sitePk: 1,
-      fromMs: H,
-      toMs: 4 * H,
-      currency: "JPY",
-    });
-    expect(usd.currencies.map((c) => c.currency)).toEqual(["JPY"]);
-    expect(usd.diagnostics).toEqual({
+    expect(
+      await queryRevenueDiagnostics(runtime, { ...window, currency: "JPY" }),
+    ).toEqual({
       unmatchedRefunds: 0,
       currencyMismatchedRefunds: 0,
       overRefundedOrders: 0,
     });
   });
 
-  it("keeps sums above 2^53 exact and refund rates above 1", async () => {
-    const { insert, runtime } = database();
-    insert(1, -1, H, purchase("a", 9007199254740991));
-    insert(1, -1, H, purchase("b", 9007199254740991));
-    insert(1, -1, H, purchase("c", 1));
-    insert(1, -2, H, refund("r", "z", 3));
-    const summary = await queryRevenueSummary(runtime, {
-      sitePk: 1,
-      fromMs: 0,
-      toMs: 2 * H,
-    });
-    expect(summary.currencies[0]).toMatchObject({
-      grossMinor: "18014398509481983",
-      averageOrderValueMinor: "6004799503160661",
-    });
-    const small = database();
-    small.insert(1, -1, H, purchase("a", 2));
-    small.insert(1, -2, H, refund("r", "old-order", 3));
-    expect(
-      (
-        await queryRevenueSummary(small.runtime, {
-          sitePk: 1,
-          fromMs: 0,
-          toMs: 2 * H,
-        })
-      ).currencies[0]?.refundRateSameWindow,
-    ).toBe(1.5);
-  });
-
   it("reports integer overflow explicitly and validates the window", async () => {
     const { insert, runtime } = database();
+    insert(1, -1, H, purchase("o1", 1));
     // Each amount is a safe integer; their sum exceeds SQLite's 64-bit range.
     for (let i = 0; i < 1100; i += 1)
-      insert(1, -1, H, purchase(`o${i}`, 9007199254740991));
+      insert(1, -2, H, refund(`r${i}`, "o1", 9007199254740991));
     await expect(
-      queryRevenueSummary(runtime, { sitePk: 1, fromMs: 0, toMs: 2 * H }),
+      queryRevenueDiagnostics(runtime, { sitePk: 1, fromMs: 0, toMs: 2 * H }),
     ).rejects.toBeInstanceOf(RevenueAmountOverflowError);
     for (const window of [
       { sitePk: 0, fromMs: 0, toMs: 1 },
       { sitePk: 1, fromMs: 2, toMs: 1 },
       { sitePk: 1, fromMs: 0.5, toMs: 1 },
     ])
-      await expect(queryRevenueSummary(runtime, window)).rejects.toThrow(
+      await expect(queryRevenueDiagnostics(runtime, window)).rejects.toThrow(
         "invalid_revenue_window",
       );
     const failing = createDatabaseRuntime({
@@ -190,7 +115,7 @@ describe("revenue summary", () => {
       },
     } as unknown as D1Database);
     await expect(
-      queryRevenueSummary(failing, { sitePk: 1, fromMs: 0, toMs: 1 }),
+      queryRevenueDiagnostics(failing, { sitePk: 1, fromMs: 0, toMs: 1 }),
     ).rejects.toThrow("boom");
   });
 

@@ -1,4 +1,14 @@
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@insightflare/ui/alert-dialog";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Badge } from "@insightflare/ui/badge";
@@ -22,14 +32,24 @@ import {
 } from "@insightflare/ui/select";
 import { Spinner } from "@insightflare/ui/spinner";
 import { TableCell, TableHead, TableRow } from "@insightflare/ui/table";
+import { TableActionButton } from "@insightflare/ui/table-action-button";
 import {
   RiAlarmWarningLine,
   RiCalendarScheduleLine,
   RiCheckboxCircleLine,
+  RiCloseLine,
+  RiPauseCircleLine,
+  RiPlayCircleLine,
   RiRefreshLine,
+  RiStopCircleLine,
   RiTimeLine,
 } from "@remixicon/react";
-import { infiniteQueryOptions, useInfiniteQuery } from "@tanstack/react-query";
+import {
+  infiniteQueryOptions,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { useDashboardTimeZone } from "@/components/dashboard/shell/dashboard-query-provider";
@@ -56,6 +76,7 @@ import {
   ScheduledTaskRunsTable,
   StatusBadge,
 } from "./scheduled-tasks/runs";
+type TaskRow = ScheduledTasksData["tasks"][number];
 interface ScheduledTasksClientProps {
   locale: Locale;
   messages: AppMessages;
@@ -71,6 +92,10 @@ const STATUS_OPTIONS: Array<ScheduledTaskStatus | "all"> = [
   "failed",
   "skipped",
 ];
+/** Most tasks end within seconds; a long one does not need close watching. */
+const ACTIVE_TASK_POLL_MS = 3_000;
+const LONG_TASK_POLL_MS = 15_000;
+const LONG_TASK_AFTER_MS = 30_000;
 const INITIAL_RUN_META = {
   limit: RUN_PAGE_SIZE,
   returned: 0,
@@ -102,6 +127,24 @@ async function fetchScheduledTasks(params: {
     params: query,
     signal: params.signal,
   });
+}
+function newest(
+  left: ScheduledTasksData | null | undefined,
+  right: ScheduledTasksData | null | undefined,
+): ScheduledTasksData | null {
+  if (!left || !right) return left ?? right ?? null;
+  return left.generatedAt > right.generatedAt ? left : right;
+}
+function hasActiveTask(data: ScheduledTasksData | null): boolean {
+  return data?.tasks.some((task) => task.active) ?? false;
+}
+/** True for idle tasks and for those that have been running for a while. */
+function isShortRunOver({ active, lastRun }: TaskRow): boolean {
+  return (
+    !active ||
+    (lastRun?.status === "running" &&
+      Date.now() - lastRun.startedAt > LONG_TASK_AFTER_MS)
+  );
 }
 function appendUniqueRuns(
   current: ScheduledTaskRunGroup[],
@@ -159,6 +202,8 @@ export function ScheduledTasksClient({
   const [selectedRunId, setSelectedRunId] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [updatingTaskKey, setUpdatingTaskKey] = useState<string | null>(null);
+  const [disablingTask, setDisablingTask] = useState<TaskRow | null>(null);
+  const queryClient = useQueryClient();
   const runsQuery = useInfiniteQuery({
     ...scheduledTasksQueryOptions(userId, status, deferredData),
     initialData:
@@ -180,6 +225,30 @@ export function ScheduledTasksClient({
     [runsQuery.data?.pages],
   );
   const data = runsQuery.data?.pages.at(-1) ?? null;
+  // While a task runs, only the task table is refreshed, so the page keeps its
+  // place and does not fall back to skeletons every few seconds.
+  const activeQueryKey = ["dashboard", "scheduled-tasks-active", userId];
+  const { data: activeData } = useQuery({
+    queryKey: activeQueryKey,
+    queryFn: ({ signal }) => fetchScheduledTasks({ limit: 1, signal }),
+    enabled: ({ state }) => hasActiveTask(newest(state.data, data)),
+    staleTime: ACTIVE_TASK_POLL_MS,
+    refetchInterval: ({ state }) =>
+      newest(state.data, data)?.tasks.every(isShortRunOver)
+        ? LONG_TASK_POLL_MS
+        : ACTIVE_TASK_POLL_MS,
+  });
+  const latest = newest(activeData, data);
+  const tasks = latest?.tasks ?? [];
+  // The history and the totals follow once the last task has finished.
+  const finishedAt =
+    latest && latest === activeData && !hasActiveTask(latest)
+      ? latest.generatedAt
+      : 0;
+  const { refetch: refetchRuns } = runsQuery;
+  useEffect(() => {
+    if (finishedAt > 0) void refetchRuns();
+  }, [finishedAt, refetchRuns]);
   const runsMeta = data?.runs.pagination ?? INITIAL_RUN_META;
   const loadingInitial = runsQuery.isPending;
   const loadingMore = runsQuery.isFetchingNextPage;
@@ -265,10 +334,7 @@ export function ScheduledTasksClient({
     setSelectedRunId("");
     setDrawerOpen(false);
   };
-  async function updateDailyTime(
-    task: ScheduledTasksData["tasks"][number],
-    dailyTime: string | null,
-  ) {
+  async function updateDailyTime(task: TaskRow, dailyTime: string | null) {
     setUpdatingTaskKey(task.key);
     try {
       await requestAdminService<ScheduledTasksData>("scheduled-tasks", {
@@ -285,7 +351,29 @@ export function ScheduledTasksClient({
       setUpdatingTaskKey(null);
     }
   }
-  async function toggleTask(task: ScheduledTasksData["tasks"][number]) {
+  async function controlTask(task: TaskRow, action: "run" | "stop") {
+    setUpdatingTaskKey(task.key);
+    try {
+      const current = await requestAdminService<ScheduledTasksData>(
+        "scheduled-tasks",
+        {
+          method: "PATCH",
+          params: { limit: 1 },
+          body: { taskKey: task.key, action },
+        },
+      );
+      queryClient.setQueryData(activeQueryKey, current);
+      toast.success(action === "run" ? t.runStarted : t.stopRequested);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t.actionFailed);
+    } finally {
+      setUpdatingTaskKey(null);
+    }
+  }
+  function disableWarning(task: TaskRow): string | undefined {
+    return t.disableWarnings[task.key as keyof typeof t.disableWarnings];
+  }
+  async function toggleTask(task: TaskRow) {
     setUpdatingTaskKey(task.key);
     try {
       await requestAdminService<ScheduledTasksData>("scheduled-tasks", {
@@ -452,10 +540,10 @@ export function ScheduledTasksClient({
         <CardContent>
           <DataTableSwitch
             loading={replacingRows}
-            hasContent={(data?.tasks.length ?? 0) > 0}
+            hasContent={tasks.length > 0}
             loadingLabel={messages.common.loading}
             emptyLabel={error ? t.loadFailed : t.empty}
-            colSpan={9}
+            colSpan={10}
             header={
               <TableRow>
                 <TableHead>{t.task}</TableHead>
@@ -467,9 +555,10 @@ export function ScheduledTasksClient({
                 <TableHead className="text-right">{t.avgDuration}</TableHead>
                 <TableHead>{t.lastRun}</TableHead>
                 <TableHead>{t.nextRun}</TableHead>
+                <TableHead>{t.actions}</TableHead>
               </TableRow>
             }
-            rows={(data?.tasks ?? []).map((task) => {
+            rows={tasks.map((task) => {
               const taskInfo = localizedTaskInfo(t, task);
               const defaultTime =
                 task.defaultSchedule?.kind === "daily"
@@ -503,9 +592,7 @@ export function ScheduledTasksClient({
                               value === "default" ? null : value,
                             )
                           }
-                          disabled={
-                            updatingTaskKey === task.key || task.running > 0
-                          }
+                          disabled={updatingTaskKey === task.key || task.active}
                         >
                           <SelectTrigger
                             size="sm"
@@ -537,7 +624,11 @@ export function ScheduledTasksClient({
                       className="cursor-pointer disabled:cursor-wait"
                       disabled={updatingTaskKey === task.key}
                       aria-label={`${taskInfo.name}: ${task.enabled ? t.enabledYes : t.enabledNo}`}
-                      onClick={() => void toggleTask(task)}
+                      onClick={() =>
+                        task.enabled && disableWarning(task)
+                          ? setDisablingTask(task)
+                          : void toggleTask(task)
+                      }
                     >
                       <Badge variant={task.enabled ? "secondary" : "outline"}>
                         {updatingTaskKey === task.key
@@ -549,7 +640,9 @@ export function ScheduledTasksClient({
                     </button>
                   </TableCell>
                   <TableCell>
-                    {task.lastRun ? (
+                    {task.active ? (
+                      <StatusBadge status="running" labels={t.status} />
+                    ) : task.lastRun ? (
                       <StatusBadge
                         status={task.lastRun.status}
                         labels={t.status}
@@ -585,6 +678,33 @@ export function ScheduledTasksClient({
                         )
                       : "--"}
                   </TableCell>
+                  <TableCell>
+                    <div className="flex gap-2">
+                      {task.manualRun && (
+                        <TableActionButton
+                          label={`${task.active ? t.status.running : t.runNow}: ${taskInfo.name}`}
+                          disabled={task.active || updatingTaskKey === task.key}
+                          onClick={() => void controlTask(task, "run")}
+                          transitionKey={task.active ? "running" : "run"}
+                        >
+                          {task.active ? (
+                            <Spinner className="size-3.5" />
+                          ) : (
+                            <RiPlayCircleLine className="size-4" />
+                          )}
+                        </TableActionButton>
+                      )}
+                      {task.stoppable && task.active && (
+                        <TableActionButton
+                          label={`${t.stopRun}: ${taskInfo.name}`}
+                          disabled={updatingTaskKey === task.key}
+                          onClick={() => void controlTask(task, "stop")}
+                        >
+                          <RiStopCircleLine className="size-4" />
+                        </TableActionButton>
+                      )}
+                    </div>
+                  </TableCell>
                 </TableRow>
               );
             })}
@@ -614,6 +734,39 @@ export function ScheduledTasksClient({
           onLoadMore={loadNextPage}
         />
       </section>
+
+      <AlertDialog
+        open={disablingTask !== null}
+        onOpenChange={(open) => {
+          if (!open) setDisablingTask(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle icon={RiPauseCircleLine}>
+              {t.disableTitle}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {disablingTask ? disableWarning(disablingTask) : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>
+              <RiCloseLine className="size-4" />
+              <span>{messages.teamSelect.cancel}</span>
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                if (disablingTask) void toggleTask(disablingTask);
+              }}
+            >
+              <RiPauseCircleLine className="size-4" />
+              <span>{t.disable}</span>
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <ScheduledTaskRunLogDrawer
         open={drawerOpen}

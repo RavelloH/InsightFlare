@@ -96,6 +96,44 @@ describe("planned site overview HTTP adapter", () => {
     expect(AnalyticsOverviewResponseSchema.safeParse(body).success).toBe(true);
   });
 
+  it("adds views per session and events only when they are requested", async () => {
+    const { value } = await reader().readOverview({} as never);
+    const provider = vi.fn(async (query: { includeEvents?: boolean }) => ({
+      data: { current: value, ...(query.includeEvents ? { events: 7 } : {}) },
+      source: "raw",
+      approximateVisitors: false,
+    }));
+    const read = async (metrics?: string[]) => {
+      const response = await handlePlannedSiteOverview(
+        new Request("https://app.test/api/v1/sites/site-1/analytics/overview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...input, metrics }),
+        }),
+        principal,
+        "site-1",
+        createTestProviderRegistry(provider as never),
+        {},
+      );
+      const body = await response.json();
+      expect(AnalyticsOverviewResponseSchema.safeParse(body).success).toBe(
+        true,
+      );
+      return (body as { data: Record<string, unknown> }).data;
+    };
+    const plain = await read();
+    expect(plain).not.toHaveProperty("events");
+    expect(plain).not.toHaveProperty("viewsPerSession");
+    expect(await read(["viewsPerSession"])).toEqual({
+      ...plain,
+      viewsPerSession: 2.5,
+    });
+    // The first two share a cached result, which has no events.
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(await read(["events"])).toEqual({ ...plain, events: 7 });
+    expect(provider).toHaveBeenCalledTimes(2);
+  });
+
   it("fails before provider access for invalid method/body and scope", async () => {
     const provider = reader();
     const getResponse = await handlePlannedSiteOverview(

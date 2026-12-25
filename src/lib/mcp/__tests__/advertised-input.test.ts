@@ -52,6 +52,30 @@ describe("the MCP tool list", () => {
     });
   });
 
+  it("refers to the query tool for what a batch shares with it", async () => {
+    const { queries } = advertised("query_batch").properties as Record<
+      string,
+      { items: { properties: Record<string, object>; required: string[] } }
+    >;
+    const { properties, required } = queries!.items;
+    expect(Object.keys(properties).sort()).toEqual(
+      ["id", ...Object.keys(schemas.query.shape)].sort(),
+    );
+    expect(required).toEqual(expect.arrayContaining(["id", "type", "subject"]));
+    expect(properties.filter).toEqual({ description: "As in the query tool." });
+    const query = {
+      id: "a",
+      type: "traffic",
+      subject: { type: "site", id: "s" },
+    };
+    const validate = (more: object) =>
+      advertisedInput("query_batch")["~standard"].validate({
+        queries: [{ ...query, ...more }],
+      });
+    expect(await validate({ scope: "session" })).not.toHaveProperty("issues");
+    expect(await validate({ scope: "unknown" })).toHaveProperty("issues");
+  });
+
   it("still validates calls against the complete schema", async () => {
     const validate = (expression: unknown) =>
       advertisedInput("process_filter")["~standard"].validate({

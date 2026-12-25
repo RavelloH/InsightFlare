@@ -1,6 +1,6 @@
 import type {
   SessionPathOptions,
-  SessionPathPosition,
+  SessionPathSelection,
 } from "@/lib/session-paths/report";
 
 /**
@@ -25,5 +25,5 @@ export type JourneyAnalysisContext =
       readonly type: "path";
       readonly options: SessionPathOptions;
       /** Null for all sessions with a path. */
-      readonly position: SessionPathPosition | null;
+      readonly selection: SessionPathSelection | null;
     };

@@ -1124,9 +1124,15 @@ function TabbedDataTableCardDataControllerImpl<
               : (labelColumnLabel ?? activeTabConfig.label),
           columns: activeColumns,
           rows: activeRows,
-          getRowLabel: rowLabel,
+          getRowLabel: (row, tab) =>
+            rowAdapter?.getDisplayLabel?.(row, tab) ?? rowLabel(row, tab),
+          getLabelKind: (row, tab) => rowAdapter?.getLabelKind?.(row, tab),
           hasMore: activeHasMore,
-          loading: activeLoading || Boolean(activeError),
+          // Kept rows of the previous request do not match the current filters.
+          loading:
+            activeLoading ||
+            Boolean(activeError) ||
+            (isPlaceholderData && !completedRows),
         })
       : null;
   const activeState: TabbedDataTableViewState = activeError

@@ -99,7 +99,7 @@ export const TRACKER_DEPENDENCIES: Readonly<
   cmp: [],
   visitor: [],
   hints: [],
-  pageview: [],
+  pageview: ["hide"],
   spa: [],
   lifecycle: ["hide", "listen"],
   vitals: ["hide"],
