@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardQueryProvider } from "@/components/dashboard/shell/dashboard-query-provider";
 import {
   createRealtimeCardDataResolver,
+  createRealtimeCardRevisionController,
   parseRealtimeCardFilters,
   RealtimeSummaryCardsSection,
 } from "@/components/dashboard/site-pages/realtime/realtime-summary-cards-section";
@@ -373,5 +374,121 @@ describe("RealtimeSummaryCardsSection lazy per-tab resolution", () => {
     expect(reads.hostname).toBeGreaterThan(0);
     expect(reads.startedAt).toBeGreaterThan(0);
     expect(reads.lastActivityAt).toBeGreaterThan(0);
+  });
+
+  it("keeps cardDataOverrideKey stable across unchanged-count updates without reading hidden dimensions or firing redundant queries", async () => {
+    const messages = getMessages("en");
+    const parseGeoSpy = vi.spyOn(geoLocation, "parseGeoLocationValue");
+    const controller = createRealtimeCardRevisionController();
+    const initial = createTrackedVisits();
+
+    const first = controller.resolve(initial.visits, messages);
+    // Request only the 4 default active tabs
+    first.cardDataOverride.getPageRows("path");
+    first.cardDataOverride.getSourceRows("domain");
+    first.cardDataOverride.getClientRows("browser");
+    first.cardDataOverride.getGeoRows("country");
+
+    // 1. New visits array with exact same RealtimeVisit references: 0 extra reads, same key
+    const pathReadsBefore = initial.reads.pathname;
+    const sameRefs = controller.resolve([...initial.visits], messages);
+    expect(sameRefs.cardDataOverrideKey).toBe(first.cardDataOverrideKey);
+    expect(initial.reads.pathname).toBe(pathReadsBefore);
+
+    // 2. New visits array with new RealtimeVisit objects whose active-tab counts are unchanged
+    //    (e.g. heartbeat bumped lastActivityAt / hidden title changed)
+    const unchangedVisits = createTrackedVisits();
+    Object.defineProperty(unchangedVisits.visits[0], "title", {
+      enumerable: true,
+      get() {
+        unchangedVisits.reads.title = (unchangedVisits.reads.title ?? 0) + 1;
+        return "Updated Docs Home Title";
+      },
+    });
+    const unchanged = controller.resolve(unchangedVisits.visits, messages);
+    expect(unchanged.cardDataOverrideKey).toBe(first.cardDataOverrideKey);
+    // Hidden dimensions were NOT touched during the stability check
+    expect(unchangedVisits.reads.title).toBeUndefined();
+    expect(unchangedVisits.reads.hostname).toBeUndefined();
+    expect(unchangedVisits.reads.region).toBeUndefined();
+    expect(unchangedVisits.reads.city).toBeUndefined();
+    expect(unchangedVisits.reads.startedAt).toBeUndefined();
+    expect(unchangedVisits.reads.lastActivityAt).toBeUndefined();
+    expect(parseGeoSpy).not.toHaveBeenCalled();
+
+    // Requesting a previously-unrequested hidden tab reads fresh data from the latest visits
+    expect(unchanged.cardDataOverride.getPageRows("title")).toEqual([
+      { label: "Pricing", views: 1, sessions: 1, visitors: 1 },
+      {
+        label: "Updated Docs Home Title",
+        views: 1,
+        sessions: 1,
+        visitors: 1,
+      },
+    ]);
+
+    // 3. When an active/requested tab's counts DO change, the key advances
+    const changedVisits = [
+      ...unchangedVisits.visits,
+      {
+        ...unchangedVisits.visits[0]!,
+        visitId: "v-3",
+        visitorId: "u-2",
+        sessionId: "s-2",
+        pathname: "/changelog",
+      },
+    ];
+    const changed = controller.resolve(changedVisits, messages);
+    expect(changed.cardDataOverrideKey).not.toBe(first.cardDataOverrideKey);
+
+    // End-to-end component check: unchanged-count re-renders do not add redundant QueryClient entries
+    const mountedInitial = createTrackedVisits();
+    const filters = parseRealtimeCardFilters(new URLSearchParams());
+    await flushRender(
+      <RealtimeSummaryCardsSection
+        locale="en"
+        messages={messages}
+        siteId="site-1"
+        siteDomain="docs.example.com"
+        visits={mountedInitial.visits}
+        filters={filters}
+      />,
+    );
+    const totalFetches = () =>
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .reduce((sum, query) => sum + query.state.dataUpdateCount, 0);
+    expect(totalFetches()).toBe(4);
+
+    // Re-render 5 times with new visit arrays having unchanged counts
+    let queryCountAfterFirstUnchangedTick = 0;
+    for (let tick = 0; tick < 5; tick++) {
+      const nextTick = createTrackedVisits();
+      await flushRender(
+        <RealtimeSummaryCardsSection
+          locale="en"
+          messages={messages}
+          siteId="site-1"
+          siteDomain="docs.example.com"
+          visits={nextTick.visits}
+          filters={filters}
+        />,
+      );
+      expect(nextTick.reads.title).toBeUndefined();
+      expect(nextTick.reads.region).toBeUndefined();
+      expect(nextTick.reads.startedAt).toBeUndefined();
+      if (tick === 0) {
+        queryCountAfterFirstUnchangedTick = queryClient
+          .getQueryCache()
+          .getAll().length;
+      }
+    }
+    // Zero redundant loader fetches and zero new query keys across unchanged ticks
+    expect(totalFetches()).toBe(4);
+    expect(queryClient.getQueryCache().getAll().length).toBe(
+      queryCountAfterFirstUnchangedTick,
+    );
+    expect(parseGeoSpy).not.toHaveBeenCalled();
   });
 });

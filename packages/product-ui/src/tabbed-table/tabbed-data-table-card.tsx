@@ -87,6 +87,34 @@ export interface TabbedDataTableCardDataControllerProps<
 }
 export const MAX_EXPORT_ROWS = 50_000;
 export const MAX_EXPORT_PAGES = 500;
+export const MAX_COMPLETED_DATASET_CACHE_ENTRIES = 24;
+
+function readCompletedDatasetRows<TRow>(
+  cache: Map<string, readonly TRow[]>,
+  key: string,
+): readonly TRow[] | null {
+  const cached = cache.get(key);
+  if (!cached) return null;
+  cache.delete(key);
+  cache.set(key, cached);
+  return cached;
+}
+
+function writeCompletedDatasetRows<TRow>(
+  cache: Map<string, readonly TRow[]>,
+  key: string,
+  rows: readonly TRow[],
+): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  }
+  cache.set(key, rows);
+  while (cache.size > MAX_COMPLETED_DATASET_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+}
 function TabbedDataTableCardDataControllerImpl<
   TTab extends string,
   TRow extends TabbedDataTableRowBase,
@@ -282,8 +310,10 @@ function TabbedDataTableCardDataControllerImpl<
     liveSortKey === undefined || liveSortKey === activeSort.key
       ? liveRows?.[activeTab]
       : undefined;
-  const snapshotRows =
-    completedRowsByDatasetRef.current.get(datasetKey) ?? null;
+  const snapshotRows = readCompletedDatasetRows(
+    completedRowsByDatasetRef.current,
+    datasetKey,
+  );
   const querySortKey = snapshotRows ? "local" : activeSort.key;
   const querySortDirection = snapshotRows ? "local" : activeSort.direction;
   const dataQuery = useDataQuery({
@@ -350,7 +380,8 @@ function TabbedDataTableCardDataControllerImpl<
     ) {
       return;
     }
-    completedRowsByDatasetRef.current.set(
+    writeCompletedDatasetRows(
+      completedRowsByDatasetRef.current,
       datasetKey,
       pages.flatMap((page) => page.items),
     );

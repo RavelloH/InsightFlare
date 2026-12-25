@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState } from "react";
 
 import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview/pages-section";
 import {
@@ -460,6 +460,150 @@ export function createRealtimeCardDataResolver(
     getGeoRows,
   };
 }
+function sameVisitArrayReferences(
+  left: readonly RealtimeVisit[],
+  right: readonly RealtimeVisit[],
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
+function areOverviewTabRowsEqual(
+  left: OverviewTabRows | undefined,
+  right: OverviewTabRows | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    const a = left[i]!;
+    const b = right[i]!;
+    if (
+      a.label !== b.label ||
+      a.views !== b.views ||
+      a.sessions !== b.sessions ||
+      a.visitors !== b.visitors
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function createRealtimeCardRevisionController() {
+  let lastVisits: RealtimeVisit[] | null = null;
+  let lastMessages: AppMessages | null = null;
+  let currentKey = "";
+  let currentOverride: OverviewPagesSectionLazyCardData | null = null;
+  let requestedPageTabs = new Map<PageCardTab, OverviewTabRows>();
+  let requestedSourceTabs = new Map<
+    SourceCardTab,
+    OverviewTabRows | undefined
+  >();
+  let requestedClientTabs = new Map<ClientDimensionCardTab, OverviewTabRows>();
+  let requestedGeoTabs = new Map<GeoDimensionCardTab, OverviewTabRows>();
+
+  const wrapResolver = (
+    resolver: RealtimeCardDataResolver,
+  ): OverviewPagesSectionLazyCardData => ({
+    hasSourceChannel: resolver.hasSourceChannel,
+    getPageRows(tab) {
+      const rows = resolver.getPageRows(tab);
+      requestedPageTabs.set(tab, rows);
+      return rows;
+    },
+    getSourceRows(tab) {
+      const rows = resolver.getSourceRows(tab);
+      requestedSourceTabs.set(tab, rows);
+      return rows;
+    },
+    getClientRows(tab) {
+      const rows = resolver.getClientRows(tab);
+      requestedClientTabs.set(tab, rows);
+      return rows;
+    },
+    getGeoRows(tab) {
+      const rows = resolver.getGeoRows(tab);
+      requestedGeoTabs.set(tab, rows);
+      return rows;
+    },
+  });
+
+  const haveRequestedTabsChanged = (
+    nextResolver: RealtimeCardDataResolver,
+  ): boolean => {
+    for (const [tab, prevRows] of requestedPageTabs) {
+      if (!areOverviewTabRowsEqual(prevRows, nextResolver.getPageRows(tab))) {
+        return true;
+      }
+    }
+    for (const [tab, prevRows] of requestedSourceTabs) {
+      if (!areOverviewTabRowsEqual(prevRows, nextResolver.getSourceRows(tab))) {
+        return true;
+      }
+    }
+    for (const [tab, prevRows] of requestedClientTabs) {
+      if (!areOverviewTabRowsEqual(prevRows, nextResolver.getClientRows(tab))) {
+        return true;
+      }
+    }
+    for (const [tab, prevRows] of requestedGeoTabs) {
+      if (!areOverviewTabRowsEqual(prevRows, nextResolver.getGeoRows(tab))) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  return {
+    resolve(
+      visits: RealtimeVisit[],
+      messages: AppMessages,
+    ): {
+      cardDataOverride: OverviewPagesSectionLazyCardData;
+      cardDataOverrideKey: string;
+    } {
+      if (
+        currentOverride &&
+        lastMessages === messages &&
+        lastVisits !== null &&
+        sameVisitArrayReferences(lastVisits, visits)
+      ) {
+        lastVisits = visits;
+        return {
+          cardDataOverride: currentOverride,
+          cardDataOverrideKey: currentKey,
+        };
+      }
+
+      const nextResolver = createRealtimeCardDataResolver(visits, messages);
+      const shouldKeepKey =
+        currentOverride !== null &&
+        lastMessages === messages &&
+        !haveRequestedTabsChanged(nextResolver);
+
+      if (!shouldKeepKey) {
+        currentKey = nextResolver.key;
+        requestedPageTabs = new Map();
+        requestedSourceTabs = new Map();
+        requestedClientTabs = new Map();
+        requestedGeoTabs = new Map();
+      }
+
+      lastVisits = visits;
+      lastMessages = messages;
+      currentOverride = wrapResolver(nextResolver);
+      return {
+        cardDataOverride: currentOverride,
+        cardDataOverrideKey: currentKey,
+      };
+    },
+  };
+}
+
 export const RealtimeSummaryCardsSection = memo(
   function RealtimeSummaryCardsSection({
     locale,
@@ -469,9 +613,10 @@ export const RealtimeSummaryCardsSection = memo(
     visits,
     filters,
   }: RealtimeSummaryCardsSectionProps) {
-    const cardDataOverride = useMemo(
-      () => createRealtimeCardDataResolver(visits, messages),
-      [messages, visits],
+    const [revisionController] = useState(createRealtimeCardRevisionController);
+    const { cardDataOverride, cardDataOverrideKey } = useMemo(
+      () => revisionController.resolve(visits, messages),
+      [messages, revisionController, visits],
     );
 
     return (
@@ -483,7 +628,7 @@ export const RealtimeSummaryCardsSection = memo(
         pathname=""
         filters={filters}
         cardDataOverride={cardDataOverride}
-        cardDataOverrideKey={cardDataOverride.key}
+        cardDataOverrideKey={cardDataOverrideKey}
         comparisonEnabled={false}
         tableContentTransitionKey="realtime"
       />

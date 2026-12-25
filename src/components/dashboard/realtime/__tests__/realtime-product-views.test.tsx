@@ -2508,6 +2508,64 @@ describe("realtime product views", () => {
     expect(fallbackResult).toEqual(buildRealtimeTrendData(flat3, now3));
   });
 
+  it("preserves buildRealtimeTrendData parity across a 45-minute sliding window and snapshot refreshes", () => {
+    const minute = 60_000;
+    const blockMs = 10_000;
+    const retentionMs = 30 * minute;
+    const base = 1_800_000_000_000 - (1_800_000_000_000 % minute);
+    const makeBlocksCollection = (
+      blocks: readonly (readonly RealtimeEvent[])[],
+    ): RealtimeEventCollection => {
+      const flat = blocks.flat();
+      return {
+        length: flat.length,
+        slice: (start, end) => flat.slice(start, end),
+        find: (predicate) => flat.find(predicate),
+        forEach() {
+          throw new Error("block-backed trend should not call forEach");
+        },
+        forEachBlock(callback) {
+          for (const block of blocks) callback(block);
+        },
+      };
+    };
+
+    const blocksByKey = new Map<number, RealtimeEvent[]>();
+    for (let m = 0; m < 45; m++) {
+      const now = base + m * minute + 20_000;
+      const key = Math.floor((now - 2_000) / blockMs);
+      const prev = blocksByKey.get(key) ?? [];
+      const nextEv = {
+        id: `trend-${m}`,
+        eventAt: now - 2_000,
+        eventType: m % 5 === 0 ? "__presence_leave" : "pageview",
+        eventKind: m % 5 === 0 ? "leave" : "pageview",
+        visitorId: `v-${m % 8}`,
+        visitId: `visit-${m % 8}`,
+      } as RealtimeEvent;
+      blocksByKey.set(key, [nextEv, ...prev]);
+
+      // Simulate snapshot refresh at minute 32 by replacing all block arrays
+      if (m === 32) {
+        for (const [k, blk] of blocksByKey) {
+          blocksByKey.set(k, [...blk]);
+        }
+      }
+
+      const cutoffKey = Math.floor((now - retentionMs) / blockMs);
+      for (const k of Array.from(blocksByKey.keys())) {
+        if (k < cutoffKey) blocksByKey.delete(k);
+      }
+
+      const ordered = Array.from(blocksByKey.keys())
+        .sort((a, b) => b - a)
+        .map((k) => blocksByKey.get(k)!);
+      expect(
+        buildRealtimeTrendData(makeBlocksCollection(ordered), now),
+      ).toEqual(buildRealtimeTrendData(ordered.flat(), now));
+    }
+  });
+
   it("suppresses header readiness when the initial snapshot is incomplete", () => {
     const state = {
       status: "connected" as const,

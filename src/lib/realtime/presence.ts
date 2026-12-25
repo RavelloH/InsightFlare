@@ -63,25 +63,51 @@ interface PresenceEventCollection {
   forEachBlock?(callback: (block: readonly PresenceEvent[]) => void): void;
 }
 
+export const MAX_HISTORICAL_ONLINE_BUCKET_CACHE_ENTRIES = 256;
+
 interface PresenceBlockMeta {
+  id: number;
   minEventAt: number;
   maxEventAt: number;
 }
 
-interface CachedHistoricalOnlineBucket {
-  blocks: readonly (readonly PresenceEvent[])[];
-  online: number;
-}
+let nextPresenceBlockId = 0;
 
 const presenceBlockMetaCache = new WeakMap<
   readonly PresenceEvent[],
   PresenceBlockMeta
 >();
 
-const historicalOnlineBucketCache = new WeakMap<
-  readonly PresenceEvent[],
-  Map<number, CachedHistoricalOnlineBucket>
->();
+// Primitive-only bounded LRU cache (signature -> online count) so historical
+// bucket entries never retain event block references or form transitive chains.
+const historicalOnlineBucketCache = new Map<string, number>();
+
+export function getHistoricalOnlineBucketCacheSize(): number {
+  return historicalOnlineBucketCache.size;
+}
+
+function readCachedHistoricalOnline(signature: string): number | undefined {
+  const cached = historicalOnlineBucketCache.get(signature);
+  if (cached === undefined) return undefined;
+  historicalOnlineBucketCache.delete(signature);
+  historicalOnlineBucketCache.set(signature, cached);
+  return cached;
+}
+
+function writeCachedHistoricalOnline(signature: string, online: number): void {
+  if (historicalOnlineBucketCache.has(signature)) {
+    historicalOnlineBucketCache.delete(signature);
+  }
+  historicalOnlineBucketCache.set(signature, online);
+  while (
+    historicalOnlineBucketCache.size >
+    MAX_HISTORICAL_ONLINE_BUCKET_CACHE_ENTRIES
+  ) {
+    const oldestKey = historicalOnlineBucketCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    historicalOnlineBucketCache.delete(oldestKey);
+  }
+}
 
 function readPresenceBlockMeta(
   block: readonly PresenceEvent[],
@@ -95,32 +121,30 @@ function readPresenceBlockMeta(
     if (eventAt < minEventAt) minEventAt = eventAt;
     if (eventAt > maxEventAt) maxEventAt = eventAt;
   }
-  const meta = { minEventAt, maxEventAt };
+  const meta = { id: ++nextPresenceBlockId, minEventAt, maxEventAt };
   presenceBlockMetaCache.set(block, meta);
   return meta;
 }
 
-function sameBlockReferences(
-  left: readonly (readonly PresenceEvent[])[],
-  right: readonly (readonly PresenceEvent[])[],
-): boolean {
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i++) {
-    if (left[i] !== right[i]) return false;
-  }
-  return true;
+interface PresenceBlockEntry {
+  block: readonly PresenceEvent[];
+  id: number;
+  minEventAt: number;
+  maxEventAt: number;
 }
 
-function computeOnlineCountFromBlocks(
-  blocks: readonly (readonly PresenceEvent[])[],
+function computeOnlineCountFromBlockEntries(
+  blockEntries: readonly PresenceBlockEntry[],
   at: number,
+  cutoff: number,
 ): number {
-  const cutoff = at - REALTIME_ACTIVE_WINDOW_MS;
   const visibility = new Map<string, "hidden" | "visible">();
   const seenVisitors = new Set<string>();
   let online = 0;
-  for (let b = 0; b < blocks.length; b++) {
-    const block = blocks[b]!;
+  for (let b = 0; b < blockEntries.length; b++) {
+    const entry = blockEntries[b]!;
+    if (entry.maxEventAt < cutoff || entry.minEventAt > at) continue;
+    const block = entry.block;
     for (let i = 0; i < block.length; i++) {
       const event = block[i]!;
       if (event.eventAt > at || event.eventAt < cutoff) continue;
@@ -152,10 +176,11 @@ function computeOnlineCountFromBlocks(
 /**
  * Online counts at minute boundaries use the same newest-first visibility,
  * identity and leave rules as the current presence projection. Block-backed
- * collections cache completed historical minute buckets by their overlapping
- * immutable block references and rescan only blocks intersecting `[now - 5m, now]`
- * for the current minute. Collections without `forEachBlock` fall back to a
- * single traversal.
+ * collections cache completed historical minute buckets in a bounded LRU map
+ * keyed by sample timestamp and overlapping immutable block IDs (retaining no
+ * block references) and rescan only blocks intersecting `[now - 5m, now]` for
+ * the current minute. Collections without `forEachBlock` fall back to a single
+ * traversal.
  */
 export function buildRealtimeOnlineSeries(
   events: PresenceEventCollection,
@@ -169,16 +194,13 @@ export function buildRealtimeOnlineSeries(
   const start = end - (minutes - 1) * minute;
 
   if (events.forEachBlock && !onFallbackEvent) {
-    const blockEntries: Array<{
-      block: readonly PresenceEvent[];
-      minEventAt: number;
-      maxEventAt: number;
-    }> = [];
+    const blockEntries: PresenceBlockEntry[] = [];
     events.forEachBlock((block) => {
       if (block.length === 0) return;
       const meta = readPresenceBlockMeta(block);
       blockEntries.push({
         block,
+        id: meta.id,
         minEventAt: meta.minEventAt,
         maxEventAt: meta.maxEventAt,
       });
@@ -191,39 +213,38 @@ export function buildRealtimeOnlineSeries(
       const timestampMs = start + index * minute;
       const at = Math.min(now, timestampMs + minute - 1);
       const cutoff = at - REALTIME_ACTIVE_WINDOW_MS;
-      const overlapping: (readonly PresenceEvent[])[] = [];
-      for (let b = 0; b < blockEntries.length; b++) {
-        const entry = blockEntries[b]!;
-        if (entry.maxEventAt >= cutoff && entry.minEventAt <= at) {
-          overlapping.push(entry.block);
-        }
-      }
-
-      if (overlapping.length === 0) {
-        series[index] = { timestampMs, online: 0 };
-        continue;
-      }
 
       const isHistorical = index < minutes - 1 && at < now;
       if (isHistorical) {
-        const headBlock = overlapping[0]!;
-        let byTimestamp = historicalOnlineBucketCache.get(headBlock);
-        const cached = byTimestamp?.get(at);
-        if (cached && sameBlockReferences(cached.blocks, overlapping)) {
-          series[index] = { timestampMs, online: cached.online };
+        let signature = `${at}`;
+        let overlapCount = 0;
+        for (let b = 0; b < blockEntries.length; b++) {
+          const entry = blockEntries[b]!;
+          if (entry.maxEventAt >= cutoff && entry.minEventAt <= at) {
+            signature += `,${entry.id}`;
+            overlapCount++;
+          }
+        }
+        if (overlapCount === 0) {
+          series[index] = { timestampMs, online: 0 };
           continue;
         }
-        const online = computeOnlineCountFromBlocks(overlapping, at);
-        if (!byTimestamp) {
-          byTimestamp = new Map();
-          historicalOnlineBucketCache.set(headBlock, byTimestamp);
+        const cached = readCachedHistoricalOnline(signature);
+        if (cached !== undefined) {
+          series[index] = { timestampMs, online: cached };
+          continue;
         }
-        byTimestamp.set(at, { blocks: overlapping, online });
+        const online = computeOnlineCountFromBlockEntries(
+          blockEntries,
+          at,
+          cutoff,
+        );
+        writeCachedHistoricalOnline(signature, online);
         series[index] = { timestampMs, online };
       } else {
         series[index] = {
           timestampMs,
-          online: computeOnlineCountFromBlocks(overlapping, at),
+          online: computeOnlineCountFromBlockEntries(blockEntries, at, cutoff),
         };
       }
     }
