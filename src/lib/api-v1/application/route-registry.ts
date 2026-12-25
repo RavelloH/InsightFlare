@@ -2191,6 +2191,8 @@ export const apiV1BatchEligibleRouteIds = [
   "site.analytics.filterValues",
   "site.analytics.retentionCohorts",
   "site.analytics.funnelAnalysis",
+  "site.analytics.goalSummary",
+  "site.analytics.goalTimeseries",
   "site.analytics.performanceSummary",
   "site.analytics.performanceTimeseries",
   "site.analytics.performanceBreakdown",

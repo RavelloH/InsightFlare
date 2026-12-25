@@ -371,7 +371,7 @@ export const TypedBatchResponseSchema = apiV1SuccessEnvelopeSchema(
   ApiV1ResponseMetaSchema.extend({ partialFailure: z.boolean() }),
 );
 export { TypedBatchItemSchema };
-export const AnalyticsOverviewDataSchema = z
+const AnalyticsTrafficTotalsSchema = z
   .object({
     views: z.number(),
     sessions: z.number(),
@@ -383,6 +383,11 @@ export const AnalyticsOverviewDataSchema = z
     approximateVisitors: z.boolean(),
   })
   .strict();
+export const AnalyticsOverviewDataSchema = AnalyticsTrafficTotalsSchema.extend({
+  /** These two only when `metrics` lists them. */
+  viewsPerSession: z.number().nonnegative().optional(),
+  events: z.number().int().nonnegative().optional(),
+}).strict();
 export type AnalyticsOverviewData = z.infer<typeof AnalyticsOverviewDataSchema>;
 export const AnalyticsOverviewResponseSchema = apiV1SuccessEnvelopeSchema(
   AnalyticsOverviewDataSchema,
@@ -402,8 +407,8 @@ const AnalyticsOverviewDeltaSchema = z
   .strict();
 export const AnalyticsComparisonOverviewDataSchema = z
   .object({
-    a: AnalyticsOverviewDataSchema,
-    b: AnalyticsOverviewDataSchema,
+    a: AnalyticsTrafficTotalsSchema,
+    b: AnalyticsTrafficTotalsSchema,
     delta: AnalyticsOverviewDeltaSchema,
   })
   .strict();
@@ -491,7 +496,7 @@ export const TeamAnalyticsSiteSchema = z
     publicSlug: z.string().nullable(),
     createdAt: z.number().int(),
     updatedAt: z.number().int(),
-    metrics: AnalyticsOverviewDataSchema,
+    metrics: AnalyticsTrafficTotalsSchema,
     trend: z.array(AnalyticsTimeseriesPointSchema).optional(),
     lastEventAt: z.string().datetime({ offset: true }).nullable(),
   })
@@ -892,7 +897,8 @@ const AnalyticsGoalMetricSchema = z
   .strict();
 export const AnalyticsGoalSummaryDataSchema = z
   .object({
-    goal: AnalyticsGoalDefinitionSchema,
+    /** Null for a condition that is not saved. */
+    goal: AnalyticsGoalDefinitionSchema.nullable(),
     summary: z
       .object({
         sessions: AnalyticsGoalMetricSchema,
@@ -917,7 +923,7 @@ const AnalyticsGoalTimeseriesPointSchema = z
   .strict();
 export const AnalyticsGoalTimeseriesDataSchema = z
   .object({
-    goal: AnalyticsGoalDefinitionSchema,
+    goal: AnalyticsGoalDefinitionSchema.nullable(),
     interval: z.enum(["minute", "hour", "day", "week", "month"]),
     timeseries: z.array(AnalyticsGoalTimeseriesPointSchema),
   })

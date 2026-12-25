@@ -296,7 +296,7 @@ paths:
                             description: Exact requested key for scoped Event queries only.
                             type: string
                           timeRange:
-                            $ref: "#/components/schemas/AnalyticsValue4"
+                            $ref: "#/components/schemas/AnalyticsValue3"
                           observationScope:
                             description: Present only for a histogram qualified by pageObservations. Counts
                               describe the matching raw Pages, not complete
@@ -336,7 +336,7 @@ paths:
                             description: Exact requested key for scoped Event queries only.
                             type: string
                           timeRange:
-                            $ref: "#/components/schemas/AnalyticsValue4"
+                            $ref: "#/components/schemas/AnalyticsValue3"
                           observationScope:
                             description: Present only for a histogram qualified by pageObservations. Counts
                               describe the matching raw Pages, not complete
@@ -381,7 +381,7 @@ paths:
                             description: Exact requested key for scoped Event queries only.
                             type: string
                           timeRange:
-                            $ref: "#/components/schemas/AnalyticsValue4"
+                            $ref: "#/components/schemas/AnalyticsValue3"
                           mode:
                             type: string
                             const: execute
@@ -407,7 +407,7 @@ paths:
                               - sites
                               - team
                           timeRange:
-                            $ref: "#/components/schemas/AnalyticsValue4"
+                            $ref: "#/components/schemas/AnalyticsValue3"
                           mode:
                             type: string
                             const: execute
@@ -448,7 +448,7 @@ paths:
                               - sites
                               - team
                           timeRange:
-                            $ref: "#/components/schemas/AnalyticsValue4"
+                            $ref: "#/components/schemas/AnalyticsValue3"
                           mode:
                             type: string
                             const: execute
@@ -509,7 +509,7 @@ paths:
                             type: string
                             const: execute
                           timeRange:
-                            $ref: "#/components/schemas/AnalyticsValue4"
+                            $ref: "#/components/schemas/AnalyticsValue3"
                           capability:
                             $ref: "#/components/schemas/TeamAnalyticsExploreValue5"
                           eventKey:
@@ -561,7 +561,7 @@ paths:
                             type: string
                             const: execute
                           timeRange:
-                            $ref: "#/components/schemas/AnalyticsValue4"
+                            $ref: "#/components/schemas/AnalyticsValue3"
                           capability:
                             $ref: "#/components/schemas/TeamAnalyticsExploreValue5"
                           eventKey:
@@ -634,7 +634,7 @@ paths:
                               - sites
                               - team
                           timeRange:
-                            $ref: "#/components/schemas/AnalyticsValue4"
+                            $ref: "#/components/schemas/AnalyticsValue3"
                           mode:
                             type: string
                             const: execute
@@ -704,7 +704,7 @@ paths:
                             type: string
                             const: execute
                           timeRange:
-                            $ref: "#/components/schemas/AnalyticsValue4"
+                            $ref: "#/components/schemas/AnalyticsValue3"
                           capability:
                             $ref: "#/components/schemas/TeamAnalyticsExploreValue2"
                           status:
@@ -748,7 +748,7 @@ paths:
                             type: string
                             const: execute
                           timeRange:
-                            $ref: "#/components/schemas/AnalyticsValue4"
+                            $ref: "#/components/schemas/AnalyticsValue3"
                           capability:
                             $ref: "#/components/schemas/TeamAnalyticsExploreValue2"
                           status:
@@ -810,7 +810,7 @@ paths:
                             type: string
                             const: execute
                           timeRange:
-                            $ref: "#/components/schemas/AnalyticsValue4"
+                            $ref: "#/components/schemas/AnalyticsValue3"
                           capability:
                             $ref: "#/components/schemas/TeamAnalyticsExploreValue"
                           status:
@@ -854,7 +854,7 @@ paths:
                             type: string
                             const: execute
                           timeRange:
-                            $ref: "#/components/schemas/AnalyticsValue4"
+                            $ref: "#/components/schemas/AnalyticsValue3"
                           capability:
                             $ref: "#/components/schemas/TeamAnalyticsExploreValue"
                           status:
@@ -907,7 +907,7 @@ paths:
                               - sites
                               - team
                           timeRange:
-                            $ref: "#/components/schemas/AnalyticsValue4"
+                            $ref: "#/components/schemas/AnalyticsValue3"
                           mode:
                             type: string
                             const: execute
@@ -1229,8 +1229,8 @@ paths:
     post:
       operationId: site.analytics.overview
       summary: Get site analytics overview
-      description: Returns aggregate metrics for the time range, such as views,
-        sessions, visitors, bounce rate, and average duration.
+      description: Returns aggregate metrics for the time range. Views, sessions,
+        visitors, bounces, bounce rate and durations are always included.
       tags:
         - Analytics
       security:
@@ -1753,9 +1753,8 @@ paths:
                 type: dsl
                 expression: page.path startsWith "/blog"
               metrics:
-                - views
-                - visitors
-                - bounceRate
+                - viewsPerSession
+                - events
       responses:
         "200":
           description: Successful response.
@@ -1779,6 +1778,8 @@ paths:
                   avgDurationMs: 48200
                   bounceRate: 0.42
                   approximateVisitors: false
+                  viewsPerSession: 2.46
+                  events: 17334
                 meta:
                   requestId: req_8020763c9971
                   generatedAt: 2026-11-22T08:30:12Z
@@ -1939,6 +1940,8 @@ paths:
       operationId: team.analytics.overview
       summary: Get team analytics overview
       description: Returns aggregate metrics across all sites the API key can access.
+        Views, sessions, visitors, bounces, bounce rate and durations are always
+        included.
       tags:
         - Analytics
       security:
@@ -2435,8 +2438,8 @@ paths:
                 preset: last_7_days
                 timeZone: UTC
               metrics:
-                - views
-                - visitors
+                - viewsPerSession
+                - events
       responses:
         "200":
           description: Successful response.
@@ -2460,6 +2463,8 @@ paths:
                   avgDurationMs: 48200
                   bounceRate: 0.42
                   approximateVisitors: false
+                  viewsPerSession: 2.46
+                  events: 17334
                 meta:
                   requestId: req_66b3d79ad553
                   generatedAt: 2026-11-22T08:30:12Z
@@ -11018,11 +11023,38 @@ paths:
                               minimum: -9007199254740991
                               maximum: 9007199254740991
                             metrics:
-                              $ref: "#/components/schemas/AnalyticsValue2"
+                              type: object
+                              properties:
+                                views:
+                                  type: number
+                                sessions:
+                                  type: number
+                                visitors:
+                                  type: number
+                                bounces:
+                                  type: number
+                                totalDurationMs:
+                                  type: number
+                                avgDurationMs:
+                                  type: number
+                                bounceRate:
+                                  type: number
+                                approximateVisitors:
+                                  type: boolean
+                              required:
+                                - views
+                                - sessions
+                                - visitors
+                                - bounces
+                                - totalDurationMs
+                                - avgDurationMs
+                                - bounceRate
+                                - approximateVisitors
+                              additionalProperties: false
                             trend:
-                              $ref: "#/components/schemas/AnalyticsValue6"
-                            lastEventAt:
                               $ref: "#/components/schemas/AnalyticsValue5"
+                            lastEventAt:
+                              $ref: "#/components/schemas/AnalyticsValue4"
                           required:
                             - siteId
                             - name
@@ -13431,7 +13463,7 @@ paths:
                     type: object
                     properties:
                       columns:
-                        $ref: "#/components/schemas/AnalyticsValue7"
+                        $ref: "#/components/schemas/AnalyticsValue6"
                       rows:
                         type: array
                         items:
@@ -13448,7 +13480,7 @@ paths:
                             visitors:
                               type: number
                             cells:
-                              $ref: "#/components/schemas/AnalyticsValue7"
+                              $ref: "#/components/schemas/AnalyticsValue6"
                           required:
                             - key
                             - label
@@ -18683,8 +18715,9 @@ paths:
     post:
       operationId: site.analytics.goalSummary
       summary: Get goal summary
-      description: Returns a goal's conversions and conversion rate by sessions and by
-        visitors.
+      description: Returns the conversions and conversion rate of a goal, or of a
+        condition that is not saved, by sessions and by visitors. Send either
+        goalId or expression.
       tags:
         - Goals
       security:
@@ -18770,10 +18803,16 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 512
-                  description: ID of a goal (see List goals).
+                  description: ID of a saved goal (see List goals).
+                expression:
+                  type: string
+                  minLength: 1
+                  maxLength: 16384
+                  description: A condition that is not saved, written like the filter of a goal,
+                    e.g. `event.name eq "signup"`. `goal` is null in the
+                    response.
               required:
                 - timeRange
-                - goalId
               additionalProperties: false
               $defs:
                 __schema0:
@@ -19455,7 +19494,7 @@ paths:
       x-api-v1-scopes: &a30
         - analytics:read
       x-required-scopes: *a30
-      x-api-v1-batch-eligible: false
+      x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
           scopes:
@@ -19465,7 +19504,8 @@ paths:
     post:
       operationId: site.analytics.goalTimeseries
       summary: Get goal time series
-      description: Returns a goal's conversions for each time bucket.
+      description: Returns the conversions of a goal, or of a condition that is not
+        saved, for each time bucket. Send either goalId or expression.
       tags:
         - Goals
       security:
@@ -19551,7 +19591,14 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 512
-                  description: ID of a goal (see List goals).
+                  description: ID of a saved goal (see List goals).
+                expression:
+                  type: string
+                  minLength: 1
+                  maxLength: 16384
+                  description: A condition that is not saved, written like the filter of a goal,
+                    e.g. `event.name eq "signup"`. `goal` is null in the
+                    response.
                 interval:
                   type: string
                   enum:
@@ -19565,7 +19612,6 @@ paths:
                     time range."
               required:
                 - timeRange
-                - goalId
                 - interval
               additionalProperties: false
               $defs:
@@ -20285,7 +20331,7 @@ paths:
       x-api-v1-scopes: &a31
         - analytics:read
       x-required-scopes: *a31
-      x-api-v1-batch-eligible: false
+      x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
           scopes:
@@ -53346,7 +53392,7 @@ components:
         generatedAt:
           $ref: "#/components/schemas/IsoDateTime4"
         timeRange:
-          $ref: "#/components/schemas/AnalyticsValue4"
+          $ref: "#/components/schemas/AnalyticsValue3"
         source:
           type: string
           enum:
@@ -53399,7 +53445,7 @@ components:
         generatedAt:
           $ref: "#/components/schemas/IsoDateTime4"
         timeRange:
-          $ref: "#/components/schemas/AnalyticsValue4"
+          $ref: "#/components/schemas/AnalyticsValue3"
         source:
           type: string
           enum:
@@ -53451,7 +53497,7 @@ components:
         generatedAt:
           $ref: "#/components/schemas/IsoDateTime4"
         timeRange:
-          $ref: "#/components/schemas/AnalyticsValue4"
+          $ref: "#/components/schemas/AnalyticsValue3"
         source:
           type: string
           enum:
@@ -53496,7 +53542,7 @@ components:
       type: object
       properties:
         range:
-          $ref: "#/components/schemas/AnalyticsValue4"
+          $ref: "#/components/schemas/AnalyticsValue3"
         source:
           type: string
           enum:
@@ -54315,35 +54361,6 @@ components:
         - kind
         - anchor
       additionalProperties: false
-    AnalyticsValue2:
-      type: object
-      properties:
-        views:
-          type: number
-        sessions:
-          type: number
-        visitors:
-          type: number
-        bounces:
-          type: number
-        totalDurationMs:
-          type: number
-        avgDurationMs:
-          type: number
-        bounceRate:
-          type: number
-        approximateVisitors:
-          type: boolean
-      required:
-        - views
-        - sessions
-        - visitors
-        - bounces
-        - totalDurationMs
-        - avgDurationMs
-        - bounceRate
-        - approximateVisitors
-      additionalProperties: false
     SiteAnalyticsValue2:
       type: object
       properties:
@@ -54558,7 +54575,7 @@ components:
             - relative
           additionalProperties: false
       additionalProperties: false
-    AnalyticsValue3:
+    AnalyticsValue2:
       type: object
       properties:
         views:
@@ -55461,46 +55478,6 @@ components:
         - updatedAt
         - links
       additionalProperties: false
-    SiteAnalyticsGoal:
-      type: object
-      properties:
-        id:
-          type: string
-          minLength: 1
-          maxLength: 512
-        siteId:
-          type: string
-          minLength: 1
-          maxLength: 512
-        name:
-          type: string
-        filterDslVersion:
-          type: number
-          const: 1
-        filterDsl:
-          type: string
-          minLength: 1
-        semanticFingerprint:
-          type: string
-          minLength: 1
-        createdAt:
-          type: integer
-          minimum: -9007199254740991
-          maximum: 9007199254740991
-        updatedAt:
-          type: integer
-          minimum: -9007199254740991
-          maximum: 9007199254740991
-      required:
-        - id
-        - siteId
-        - name
-        - filterDslVersion
-        - filterDsl
-        - semanticFingerprint
-        - createdAt
-        - updatedAt
-      additionalProperties: false
     AnalyticsMeta2:
       type: object
       properties:
@@ -55610,7 +55587,41 @@ components:
       type: object
       properties:
         data:
-          $ref: "#/components/schemas/AnalyticsValue2"
+          type: object
+          properties:
+            views:
+              type: number
+            sessions:
+              type: number
+            visitors:
+              type: number
+            bounces:
+              type: number
+            totalDurationMs:
+              type: number
+            avgDurationMs:
+              type: number
+            bounceRate:
+              type: number
+            approximateVisitors:
+              type: boolean
+            viewsPerSession:
+              type: number
+              minimum: 0
+            events:
+              type: integer
+              minimum: 0
+              maximum: 9007199254740991
+          required:
+            - views
+            - sessions
+            - visitors
+            - bounces
+            - totalDurationMs
+            - avgDurationMs
+            - bounceRate
+            - approximateVisitors
+          additionalProperties: false
         meta:
           $ref: "#/components/schemas/AnalyticsMeta"
       required:
@@ -55710,9 +55721,9 @@ components:
                   label:
                     type: string
                   current:
-                    $ref: "#/components/schemas/AnalyticsValue3"
+                    $ref: "#/components/schemas/AnalyticsValue2"
                   reference:
-                    $ref: "#/components/schemas/AnalyticsValue3"
+                    $ref: "#/components/schemas/AnalyticsValue2"
                   change:
                     $ref: "#/components/schemas/AnalyticsChange"
                 required:
@@ -55801,7 +55812,7 @@ components:
               type: string
               minLength: 1
             items:
-              $ref: "#/components/schemas/AnalyticsValue7"
+              $ref: "#/components/schemas/AnalyticsValue6"
             pagination:
               $ref: "#/components/schemas/AnalyticsPagination"
           required:
@@ -56024,7 +56035,7 @@ components:
               type: object
               properties:
                 earliestAvailableAt:
-                  $ref: "#/components/schemas/AnalyticsValue5"
+                  $ref: "#/components/schemas/AnalyticsValue4"
                 latestAvailableAt:
                   $ref: "#/components/schemas/IsoDateTime4"
               required:
@@ -56095,7 +56106,7 @@ components:
                 - week
                 - month
             points:
-              $ref: "#/components/schemas/AnalyticsValue6"
+              $ref: "#/components/schemas/AnalyticsValue5"
           required:
             - interval
             - points
@@ -58142,13 +58153,13 @@ components:
         to:
           $ref: "#/components/schemas/IsoDateTime4"
         metrics:
-          $ref: "#/components/schemas/AnalyticsValue3"
+          $ref: "#/components/schemas/AnalyticsValue2"
       required:
         - from
         - to
         - metrics
       additionalProperties: false
-    AnalyticsValue4:
+    AnalyticsValue3:
       type: object
       properties:
         from:
@@ -58315,7 +58326,7 @@ components:
       type: object
       properties:
         metrics:
-          $ref: "#/components/schemas/AnalyticsValue3"
+          $ref: "#/components/schemas/AnalyticsValue2"
       required:
         - metrics
       additionalProperties: false
@@ -58424,6 +58435,48 @@ components:
       required:
         - referenceTimeRange
       additionalProperties: false
+    SiteAnalyticsGoal:
+      anyOf:
+        - type: object
+          properties:
+            id:
+              type: string
+              minLength: 1
+              maxLength: 512
+            siteId:
+              type: string
+              minLength: 1
+              maxLength: 512
+            name:
+              type: string
+            filterDslVersion:
+              type: number
+              const: 1
+            filterDsl:
+              type: string
+              minLength: 1
+            semanticFingerprint:
+              type: string
+              minLength: 1
+            createdAt:
+              type: integer
+              minimum: -9007199254740991
+              maximum: 9007199254740991
+            updatedAt:
+              type: integer
+              minimum: -9007199254740991
+              maximum: 9007199254740991
+          required:
+            - id
+            - siteId
+            - name
+            - filterDslVersion
+            - filterDsl
+            - semanticFingerprint
+            - createdAt
+            - updatedAt
+          additionalProperties: false
+        - type: "null"
     CoreTeamDashboardsGetRange:
       anyOf:
         - type: object
@@ -58476,7 +58529,7 @@ components:
             unknown visit is not an error, but the event then has no visitor.
             Omit it or send null when there is none.
         - type: "null"
-    AnalyticsValue5:
+    AnalyticsValue4:
       anyOf:
         - $ref: "#/components/schemas/IsoDateTime4"
         - type: "null"
@@ -58671,12 +58724,6 @@ components:
           - ref
           - style
         additionalProperties: false
-    TeamAnalyticsExploreTimeRange2:
-      oneOf:
-        - $ref: "#/components/schemas/AnalyticsTimeRange"
-        - $ref: "#/components/schemas/AnalyticsTimeRange2"
-      description: Half-open raw report window, up to 90 days. Execution also checks
-        actual fact volume.
     AnalyticsOverviewMetrics:
       minItems: 1
       maxItems: 20
@@ -58692,8 +58739,14 @@ components:
           - avgDurationMs
           - viewsPerSession
           - events
-      description: Metrics to return. Omit to return the default set (views, sessions,
-        visitors, bounces, bounce rate, average duration, views per session).
+      description: Add `viewsPerSession` or `events` (the number of custom events) to
+        include them. The other metrics are always returned.
+    TeamAnalyticsExploreTimeRange2:
+      oneOf:
+        - $ref: "#/components/schemas/AnalyticsTimeRange"
+        - $ref: "#/components/schemas/AnalyticsTimeRange2"
+      description: Half-open raw report window, up to 90 days. Execution also checks
+        actual fact volume.
     AnalyticsTimeRange4:
       oneOf:
         - $ref: "#/components/schemas/AnalyticsTimeRange"
@@ -59355,7 +59408,7 @@ components:
           - samples
           - timestamp
         additionalProperties: false
-    AnalyticsValue6:
+    AnalyticsValue5:
       type: array
       items:
         type: object
@@ -59821,7 +59874,7 @@ components:
           - nullable
           - suggestionMode
         additionalProperties: false
-    AnalyticsValue7:
+    AnalyticsValue6:
       type: array
       items:
         type: object

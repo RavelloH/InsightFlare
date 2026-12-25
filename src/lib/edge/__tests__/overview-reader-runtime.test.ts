@@ -28,6 +28,7 @@ const window = {
 };
 const filters = { version: 1 as const, root: null };
 
+const countEvents = vi.fn(async () => 7);
 describe("D1 overview reader", () => {
   beforeEach(() => vi.clearAllMocks());
 
@@ -109,7 +110,10 @@ describe("D1 overview reader", () => {
       viewsBaseline: baseline,
       detailRows: [],
     } as never);
-    const provider = overviewProvider(createOverviewReader(env, "site-1"));
+    const provider = overviewProvider(
+      createOverviewReader(env, "site-1"),
+      countEvents,
+    );
     const query = {
       context: siteQueryContext("site-1", "private-dashboard"),
       time: toQueryTime(window),
@@ -124,6 +128,7 @@ describe("D1 overview reader", () => {
         detail: { interval: "hour", points: [] },
       },
     });
+    expect(countEvents).not.toHaveBeenCalled();
     expect(queryOverviewAggregate).toHaveBeenCalledTimes(1);
     expect(queryOverviewAggregate).toHaveBeenCalledWith(
       env,
@@ -148,6 +153,9 @@ describe("D1 overview reader", () => {
       value: { detail: { interval: "hour", points: [] } },
     });
     expect(queryTrendAggregate).toHaveBeenCalledTimes(1);
+    await expect(
+      provider.execute({ ...query, includeEvents: true }),
+    ).resolves.toMatchObject({ value: { current: { views: 4 }, events: 7 } });
   });
 
   it.each([
@@ -186,6 +194,7 @@ describe("D1 overview reader", () => {
     } as never);
     const result = overviewProvider(
       createOverviewReader(env, "site-1"),
+      countEvents,
     ).execute({
       context: siteQueryContext("site-1", "private-dashboard"),
       time: toQueryTime(window),

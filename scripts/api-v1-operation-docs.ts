@@ -212,6 +212,12 @@ const last7DaysExampleMeta = (
 
 /* ---------- Operations ---------- */
 
+const goalTargetFields = {
+  goalId: "ID of a saved goal (see List goals).",
+  expression:
+    'A condition that is not saved, written like the filter of a goal, e.g. `event.name eq "signup"`. `goal` is null in the response.',
+};
+
 export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   /* Discovery, token, team */
   "core.root": {
@@ -447,11 +453,15 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.overview": {
     summary: "Get site analytics overview",
     description:
-      "Returns aggregate metrics for the time range, such as views, sessions, visitors, bounce rate, and average duration.",
+      "Returns aggregate metrics for the time range. Views, sessions, visitors, bounces, bounce rate and durations are always included.",
+    fields: {
+      metrics:
+        "Add `viewsPerSession` or `events` (the number of custom events) to include them. The other metrics are always returned.",
+    },
     requestExample: {
       timeRange: last7Days,
       filter: blogFilter,
-      metrics: ["views", "visitors", "bounceRate"],
+      metrics: ["viewsPerSession", "events"],
     },
   },
   "site.analytics.timeseries": {
@@ -588,8 +598,15 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "team.analytics.overview": {
     summary: "Get team analytics overview",
     description:
-      "Returns aggregate metrics across all sites the API key can access.",
-    requestExample: { timeRange: last7Days, metrics: ["views", "visitors"] },
+      "Returns aggregate metrics across all sites the API key can access. Views, sessions, visitors, bounces, bounce rate and durations are always included.",
+    fields: {
+      metrics:
+        "Add `viewsPerSession` or `events` (the number of custom events) to include them. The other metrics are always returned.",
+    },
+    requestExample: {
+      timeRange: last7Days,
+      metrics: ["viewsPerSession", "events"],
+    },
   },
   "team.analytics.timeseries": {
     summary: "Get team analytics time series",
@@ -1449,12 +1466,15 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.goalSummary": {
     summary: "Get goal summary",
     description:
-      "Returns a goal's conversions and conversion rate by sessions and by visitors.",
+      "Returns the conversions and conversion rate of a goal, or of a condition that is not saved, by sessions and by visitors. Send either goalId or expression.",
+    fields: goalTargetFields,
     requestExample: { timeRange: last7Days, goalId: "gol_123" },
   },
   "site.analytics.goalTimeseries": {
     summary: "Get goal time series",
-    description: "Returns a goal's conversions for each time bucket.",
+    description:
+      "Returns the conversions of a goal, or of a condition that is not saved, for each time bucket. Send either goalId or expression.",
+    fields: goalTargetFields,
     requestExample: {
       timeRange: last7Days,
       goalId: "gol_123",
