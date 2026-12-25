@@ -22,42 +22,27 @@ export interface ScriptSizes {
  * form the browser gets them. */
 function defaultConfig(): Partial<RuntimeConfig> {
   const configs = Object.fromEntries(
-    Object.entries(readPlugins({})).map(([name, { config }]) => [name, config]),
+    Object.entries(readPlugins({})).map(([name, { config }]) => [
+      name,
+      Object.keys(config).length > 0 ? config : true,
+    ]),
   );
-  return {
-    ...configs,
-    ...planTrackerBuild({
-      siteId: "",
-      settings: {
-        trackQueryParams: false,
-        trackHash: false,
-        respectPrivacySignals: false,
-      },
-      features: configs as unknown as TrackerFeatureSettings,
-      euMode: false,
-      sessionWindowMs: 1,
-    }).config,
-  };
+  return planTrackerBuild({
+    siteId: "",
+    settings: {
+      trackQueryParams: false,
+      trackHash: false,
+      respectPrivacySignals: false,
+    },
+    features: configs as unknown as TrackerFeatureSettings,
+    euMode: false,
+    sessionWindowMs: 1,
+  }).config;
 }
 
-/** Stand-ins as long, and as hard to compress, as the values really sent. */
-function sampleIdentity() {
-  const siteId = "3f0c9a52-7be1-4d86-a2f4-91c5d07e6b38";
-  const signature = Array.from({ length: 32 }, (_, i) =>
-    String.fromCharCode((i * i * 37 + i * 101 + 59) % 256),
-  ).join("");
-  const token = [
-    JSON.stringify({ alg: "HS256", typ: "JWT", kid: "sample" }),
-    JSON.stringify({
-      aud: "sample",
-      siteId,
-      ip: "203.0.113.42",
-      iat: 1_800_000_000,
-      exp: 1_800_086_400,
-    }),
-    signature,
-  ].map((part) => btoa(part));
-  return { site: siteId, token: token.join("."), policy: "9b41e07d5ac2f836" };
+/** Stand-in site UUID when the caller plans a script without a site ID. */
+function sampleIdentity(): Pick<RuntimeConfig, "site"> {
+  return { site: "3f0c9a52-7be1-4d86-a2f4-91c5d07e6b38" };
 }
 
 async function gzipSize(bytes: Uint8Array<ArrayBuffer>) {
@@ -88,7 +73,11 @@ export async function measureScript(
   const identity = sampleIdentity();
   const defaults = defaultConfig();
   const encode = (features: readonly TrackerFeature[]) => {
-    const config: RuntimeConfig = { ...defaults, ...plan.config, ...identity };
+    const config: RuntimeConfig = {
+      ...defaults,
+      ...plan.config,
+      ...(plan.config.site ? {} : identity),
+    };
     return new TextEncoder().encode(
       assembleTracker(TRACKER_FRAGMENTS, features, config),
     );
