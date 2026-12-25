@@ -54,12 +54,15 @@ function normalize(text: string): string {
 interface Quoted {
   /** "2026-12-16", or only the parts that were written: "12-16" or "16". */
   dates: string[];
+  /** Dates after a month name, whose year may be a value: "May 3, 2000 views". */
+  looseDates: Set<string>;
   times: string[];
   numbers: string[];
 }
 
 function readQuoted(source: string): Quoted {
   const dates: string[] = [];
+  const looseDates = new Set<string>();
   const times: string[] = [];
   const numbers: string[] = [];
   const day = (
@@ -68,6 +71,11 @@ function readQuoted(source: string): Quoted {
     date: string,
   ) => {
     dates.push([...(year ? [year] : []), month, date].map(Number).join("-"));
+    return " ";
+  };
+  const looseDay = (year: string | undefined, name: string, date: string) => {
+    day(year, month(name.toLowerCase()), date);
+    looseDates.add(dates.at(-1)!);
     return " ";
   };
   const month = (name: string) =>
@@ -85,14 +93,14 @@ function readQuoted(source: string): Quoted {
         `\\b${MONTH_NAME}\\s+(\\d{1,2})(?!,\\d{3}(?!\\d))(?:st|nd|rd|th)?\\b${YEAR}`,
         "gi",
       ),
-      (_, name: string, d, y) => day(y, month(name.toLowerCase()), d),
+      (_, name: string, d, y) => looseDay(y, name, d),
     )
     .replace(
       new RegExp(
         `\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH_NAME}\\b${YEAR}`,
         "gi",
       ),
-      (_, d, name: string, y) => day(y, month(name.toLowerCase()), d),
+      (_, d, name: string, y) => looseDay(y, name, d),
     )
     .replace(/(\d{1,2})\s*日(?!間|间)/g, (_, d) => {
       dates.push(String(Number(d)));
@@ -115,7 +123,7 @@ function readQuoted(source: string): Quoted {
         : `${value}${unit ?? ""}`,
     );
   }
-  return { dates, times, numbers };
+  return { dates, looseDates, times, numbers };
 }
 
 /**
@@ -165,8 +173,9 @@ export function findUnknownNumbers(
     for (const date of quoted.dates) {
       // "On December 17, 2000 views": the year is a value of the data.
       const [, count = "", day = ""] = /^(\d{4})-(.+)$/.exec(date) ?? [];
-      if (!dates.has(date) && !(dates.has(day) && numbers.has(count)))
-        unknown.add(date);
+      const yearIsCount =
+        quoted.looseDates.has(date) && dates.has(day) && numbers.has(count);
+      if (!dates.has(date) && !yearIsCount) unknown.add(date);
     }
     for (const time of quoted.times) if (!times.has(time)) unknown.add(time);
     for (const number of quoted.numbers) {
