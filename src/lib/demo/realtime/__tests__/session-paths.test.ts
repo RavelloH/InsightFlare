@@ -113,6 +113,25 @@ describe("demo session paths", () => {
     ).toBe(only.sessions);
   });
 
+  it("shows the sessions that miss the end, and merges directories", () => {
+    const start = "page:/";
+    const end = "page:/checkout";
+    const reached = read({ start, end });
+    const missed = read({ start, end, missed: 1 });
+    expect(missed.sessions).toBeGreaterThan(0);
+    expect(missed.sessions + reached.sessions).toBe(reached.started);
+    expect(missed.started).toBe(reached.started);
+    expect(missed.paths.some(({ steps }) => steps.includes(end))).toBe(false);
+    expect(read({ start, missed: 1 })).toBeUndefined();
+
+    const nodes = read({ directories: 1 }).paths.flatMap(({ steps }) => steps);
+    expect(nodes.some((node) => node.endsWith("/*"))).toBe(true);
+    expect(nodes.every((node) => /^page:\/[^/]*(?:\/\*?)?$/.test(node))).toBe(
+      true,
+    );
+    expect(read({ directories: 3 })).toBeUndefined();
+  });
+
   it("lists the sessions behind a number", () => {
     const listed = (params: Record<string, string | number>) => {
       const { data } = generateDemoSessions(SITE, {
@@ -145,6 +164,20 @@ describe("demo session paths", () => {
     expect(demoSessionsOnPath(SITE, { ...params, analysisStep: 2 }).size).toBe(
       read().single,
     );
+    for (const options of [
+      {},
+      { steps: 3 },
+      { steps: 3, end: node, direction: "backward" },
+      { steps: 3, start: "page:/", end: node },
+    ] as Record<string, string | number>[])
+      for (const { steps, more, sessions } of read(options).paths.slice(0, 8))
+        expect(
+          demoSessionsOnPath(SITE, {
+            ...params,
+            ...options,
+            analysisPath: JSON.stringify([steps, more]),
+          }).size,
+        ).toBe(sessions);
     expect(listed({ analysisStep: 2, analysisNode: node })).toBe(1);
     expect(listed({ analysisStep: 2, analysisNode: "page:/none" })).toBe(0);
     expect(listed({ analysisStep: 9 })).toBe(0);

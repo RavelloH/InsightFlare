@@ -1575,6 +1575,8 @@ funnels:
   visitors: 訪問者
   conversion: コンバージョン
   pathsAfterStep: "この後の経路"
+  pathsOfDropOff: "離脱後の経路"
+  pathsOfDropOffHint: "同じセッションでこのステップを通過し、その後次のステップに到達しなかったセッションを表示します。前のステップは確認しないため、ファネルの離脱数と異なる場合があります。"
   stepConversion: ステップコンバージョン率
   dropOff: 離脱
   updated: 更新
@@ -1708,7 +1710,11 @@ sessionPaths:
   stepCount: "{count} ステップ"
   ids: "URL 内の ID"
   mergeIds: "URL 内の ID をまとめる"
-  keepIds: "元の URL を保持"
+  keepIds: "URL 内の ID をまとめない"
+  directories: "ディレクトリ"
+  keepDirectories: "ディレクトリをまとめない"
+  mergeDirectories: "{count} 階層目のディレクトリでまとめる"
+  directoriesNotice: "* の付いたステップは、そのディレクトリ内のすべてのページを含みます。連続して閲覧した場合は 1 回と数えます。"
   searchAnchor: "ページとイベントを検索"
   sessionShare: "全セッションに占める割合"
   sessionShareDetail: "全 {total} セッション"
@@ -1731,8 +1737,13 @@ sessionPaths:
   sessionsStart: "始点を通ったセッション"
   sessionsEnd: "終点に到達したセッション"
   sessionsBoth: "始点の後に終点へ到達したセッション"
+  sessionsStartMissed: "始点を通り、終点に到達しなかったセッション"
   reached: "到達率"
   reachedDetail: "始点を通った {total} セッションのうち"
+  outcome: "終点への到達"
+  missedEnd: "終点に到達しなかったセッション"
+  missedRate: "未到達率"
+  missedNotice: "終点に到達しなかったセッションのみを、最後のステップまで表示します。"
   direct: "直接到達"
   directDetail: "{count} セッションは途中にステップがありません"
   singleDetail: "{count} セッションにはほかのステップがありません"

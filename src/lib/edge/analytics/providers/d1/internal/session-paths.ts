@@ -10,6 +10,7 @@ import {
   type SessionPathOptions,
   type SessionPathPosition,
   type SessionPathReport,
+  type SessionPathSelection,
   sessionPathTarget,
 } from "@/lib/session-paths/report";
 
@@ -33,6 +34,16 @@ const mergedPathSql = (path: string) => `CASE
       FROM json_each('[' || replace(json_quote(${path}), '/', '","') || ']') part)
     ELSE ${path} END`;
 
+/** Cuts addresses off after some directories, as `mergePath` does. */
+function directoryPathSql(path: string, directories: number) {
+  // Where the slash after the last of them is.
+  let slash = "1";
+  for (let index = 0; index < directories; index += 1)
+    slash = `(${slash} + instr(substr(${path}, ${slash} + 1), '/'))`;
+  return `CASE WHEN ${path} GLOB '/${"*/".repeat(directories)}?*'
+        THEN substr(${path}, 1, ${slash}) || '*' ELSE ${path} END`;
+}
+
 const HAS_SESSION = "TRIM(COALESCE(o.session_id, '')) != ''";
 
 /**
@@ -44,10 +55,11 @@ const HAS_SESSION = "TRIM(COALESCE(o.session_id, '')) != ''";
  */
 function sessionPathStepsSql(
   dataset: ScopedDatasetSql,
-  { nodes, direction, mergeIds, exclude, ...options }: SessionPathOptions,
+  options: SessionPathOptions,
 ) {
-  const start = normalizeSessionPathAnchor(options.start, mergeIds);
-  const end = normalizeSessionPathAnchor(options.end, mergeIds);
+  const { nodes, direction, mergeIds, directories, exclude, missed } = options;
+  const start = normalizeSessionPathAnchor(options.start, options);
+  const end = normalizeSessionPathAnchor(options.end, options);
   const anchored = (kind: string) =>
     [start, end].some((anchor) => anchor?.startsWith(kind));
   // A page can start or end a path of events, and the other way round. It is
@@ -62,7 +74,15 @@ function sessionPathStepsSql(
           `SELECT o.session_id, o.started_at AS at, 0 AS kind, 0 AS sequence, o.visit_id AS id,
     'page:' || ${mergeIds ? mergedPathSql("o.pathname") : "o.pathname"} AS node,
     ${Number(showsPages)} AS shown
-  FROM ${dataset.visitRelation} o WHERE ${HAS_SESSION}`,
+  FROM ${
+    directories
+      ? `(
+    SELECT v.session_id, v.started_at, v.visit_id,
+      ${directoryPathSql("v.pathname", directories)} AS pathname
+    FROM ${dataset.visitRelation} v
+  )`
+      : dataset.visitRelation
+  } o WHERE ${HAS_SESSION}`,
         ]
       : []),
     ...(readsEvents
@@ -81,7 +101,7 @@ function sessionPathStepsSql(
   return {
     start,
     end,
-    target: sessionPathTarget({ direction, start, end }),
+    target: sessionPathTarget({ direction, start, end, missed }),
     readsEvents,
     /** Whether `path_started` has to answer how many sessions have the start. */
     countsStarted,
@@ -119,8 +139,11 @@ path_distinct AS (
   SELECT session_id, node, position,
     lag(node) OVER (PARTITION BY session_id ORDER BY position) AS previous
   FROM path_bounded
-  WHERE (shown = 1 OR position = start_at OR position = end_at)
-    AND position >= start_at AND position <= end_at
+  WHERE position >= start_at AND ${
+    missed
+      ? "(shown = 1 OR position = start_at) AND end_at IS NULL"
+      : "(shown = 1 OR position = start_at OR position = end_at) AND position <= end_at"
+  }
 ),
 path_steps AS (
   SELECT session_id, node, row_number() OVER (
@@ -160,26 +183,58 @@ function pathPositionsSql(
   };
 }
 
-/** The sessions at one place of the paths, or all with a path. */
+/** Selects the sessions with exactly this path, in the same query. */
+function pathShapeSql(
+  { steps, more }: Exclude<SessionPathSelection, SessionPathPosition>,
+  target: string | null,
+  direction: SessionPathOptions["direction"],
+) {
+  const nodes = direction === "backward" ? [...steps].reverse() : steps;
+  // All paths have the target as their last step.
+  const checked = target === null ? nodes : nodes.slice(0, -1);
+  return {
+    condition: [
+      ...checked.map(
+        (_, index) => `max(CASE WHEN step = ${index + 1} THEN node END) = ?`,
+      ),
+      `count(*) ${more ? ">" : "="} ${nodes.length}`,
+    ].join(" AND "),
+    bindings: checked.map((value) => ({ value })),
+  };
+}
+
+/** The sessions at one place of the paths, those with one path, or all. */
 export function sessionPathMembershipSql(
   siteId: string,
   dataset: ScopedDatasetSql,
   options: SessionPathOptions,
-  position: SessionPathPosition | null,
+  selection: SessionPathSelection | null,
 ) {
   const { ctes, bindings, target } = sessionPathStepsSql(dataset, options);
   const relation = "path_matches";
-  const matches = pathPositionsSql(
-    [...options.through, ...(position ? [position] : [])],
-    target,
-  );
+  const matches = [
+    pathPositionsSql(
+      [
+        ...options.through,
+        ...(selection && "step" in selection ? [selection] : []),
+      ],
+      target,
+    ),
+    ...(selection && "steps" in selection
+      ? [pathShapeSql(selection, target, options.direction)]
+      : []),
+  ];
   return {
     ctes: `${ctes},
 ${relation} AS MATERIALIZED (
   SELECT ${SITE_PK_FROM_SITE_ID_SQL} AS site_pk, session_id
-  FROM path_steps GROUP BY session_id HAVING ${matches.condition}
+  FROM path_steps GROUP BY session_id HAVING ${matches.map(({ condition }) => condition).join(" AND ")}
 )`,
-    bindings: [...bindings, { value: siteId }, ...matches.bindings],
+    bindings: [
+      ...bindings,
+      { value: siteId },
+      ...matches.flatMap(({ bindings }) => bindings),
+    ],
     relation,
     column: "session_id" as const,
   };

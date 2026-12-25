@@ -1,5 +1,4 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
-import { DetailDrawer } from "@insightflare/product-ui/detail-drawer";
 import {
   ResponsiveDropdownMenu,
   ResponsiveDropdownMenuContent,
@@ -16,7 +15,6 @@ import {
   RiPlayCircleLine,
 } from "@remixicon/react";
 
-import { AnalysisJourneyTable } from "@/components/dashboard/site-pages/journeys/analysis-journey-table";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { FilterDocument } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
@@ -25,6 +23,8 @@ import type {
   SessionPathOptions,
   SessionPathPosition,
 } from "@/lib/session-paths/report";
+
+import { PathSessionsDrawer } from "./path-sessions-drawer";
 
 /** A node that was chosen, with what the diagram said about it. */
 export interface ChosenPathNode {
@@ -175,39 +175,14 @@ export function PathNodeMenu({
           </ResponsiveDropdownMenuContent>
         </ResponsiveDropdownMenu>
       ) : null}
-      {listed ? (
-        <DetailDrawer
-          ariaLabel={labels.viewSessions}
-          drawerKey="path-sessions"
-          open
-          onOpenChange={(open) => {
-            if (!open) setListed(null);
-          }}
-        >
-          <div className="min-w-0 space-y-6 p-4 md:p-6">
-            <div className="min-w-0 space-y-2">
-              <h2 className="text-xl font-semibold break-words">
-                {listed.label}
-              </h2>
-              <p className="text-sm text-muted-foreground">{listed.detail}</p>
-            </div>
-            <AnalysisJourneyTable
-              entity="session"
-              siteId={siteId}
-              pathname={pathname}
-              locale={locale}
-              messages={messages}
-              window={listed.window}
-              filters={listed.filters}
-              analysisContext={{
-                type: "path",
-                options: listed.options,
-                position: listed.position,
-              }}
-            />
-          </div>
-        </DetailDrawer>
-      ) : null}
+      <PathSessionsDrawer
+        locale={locale}
+        messages={messages}
+        siteId={siteId}
+        pathname={pathname}
+        listed={listed && { ...listed, selection: listed.position }}
+        onClose={() => setListed(null)}
+      />
     </>
   );
 }

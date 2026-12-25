@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { SankeyChart } from "@insightflare/product-ui/charts";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
@@ -40,15 +40,18 @@ import { formatI18nTemplate } from "@/lib/i18n/template";
 import {
   DEFAULT_SESSION_PATH_STEPS,
   formatPathsThrough,
-  isMergedAnchor,
+  isAnchorOfGrouping,
   normalizeSessionPathAnchor,
   parseExcludedNodes,
   parsePathsThrough,
   parseSessionPathAnchor,
   SESSION_PATH_DIRECTIONS,
+  SESSION_PATH_DIRECTORIES,
   SESSION_PATH_EXCLUDE_LIMIT,
   SESSION_PATH_NODES,
   SESSION_PATH_STEPS,
+  type SessionPath,
+  type SessionPathGrouping,
   type SessionPathOptions,
   sessionPathTarget,
 } from "@/lib/session-paths/report";
@@ -62,6 +65,10 @@ import { PathConditions } from "./path-conditions";
 import { createPathDiagram } from "./path-diagram";
 import { createPathMetricItems } from "./path-metrics";
 import { boxWithin, type ChosenPathNode, PathNodeMenu } from "./path-node-menu";
+import {
+  type ListedPathSessions,
+  PathSessionsDrawer,
+} from "./path-sessions-drawer";
 import { PathTable } from "./path-table";
 import { SavePathAsFunnel } from "./save-path-as-funnel";
 
@@ -72,7 +79,9 @@ const PATH_PARAMS = [
   "steps",
   "start",
   "end",
+  "missed",
   "ids",
+  "directories",
   "exclude",
   "through",
 ];
@@ -105,6 +114,38 @@ const pathsQuery = (
   }),
 });
 
+/** More choices among the actions of the page, which are not always there. */
+function OptionalAction({
+  shown,
+  children,
+}: {
+  readonly shown: boolean;
+  readonly children: ReactNode;
+}) {
+  // The margins take back the gap and the room for focus rings.
+  return (
+    <AutoResizer
+      initial={false}
+      duration={0.2}
+      animateWidth
+      animateHeight={false}
+      className="-my-0.5 -mr-0.5 -ml-2"
+    >
+      <AutoTransition
+        initial={false}
+        duration={0.15}
+        transitionKey={shown ? "shown" : "hidden"}
+      >
+        {shown ? (
+          <div className="flex items-center gap-2 py-0.5 pr-0.5 pl-2">
+            {children}
+          </div>
+        ) : null}
+      </AutoTransition>
+    </AutoResizer>
+  );
+}
+
 export function PathsClientPage({
   locale,
   messages,
@@ -125,11 +166,17 @@ export function PathsClientPage({
   const queryClient = useQueryClient();
 
   const options = useMemo((): SessionPathOptions => {
-    const mergeIds = searchParams.get("ids") !== "keep";
+    const grouping: SessionPathGrouping = {
+      mergeIds: searchParams.get("ids") !== "keep",
+      directories:
+        SESSION_PATH_DIRECTORIES.find(
+          (item) => String(item) === searchParams.get("directories"),
+        ) ?? 0,
+    };
     const read = (name: "start" | "end") => {
       const anchor = searchParams.get(name);
       return anchor !== null && parseSessionPathAnchor(anchor)
-        ? normalizeSessionPathAnchor(anchor, mergeIds)
+        ? normalizeSessionPathAnchor(anchor, grouping)
         : null;
     };
     const nodes =
@@ -146,7 +193,7 @@ export function PathsClientPage({
       node !== start &&
       node !== end &&
       (nodes === "both" || node.startsWith("page:") === (nodes === "pages")) &&
-      (mergeIds || !isMergedAnchor(node));
+      isAnchorOfGrouping(node, grouping);
     return {
       nodes,
       direction:
@@ -156,17 +203,21 @@ export function PathsClientPage({
       steps,
       start,
       end,
-      mergeIds,
+      missed: end !== null && searchParams.get("missed") === "1",
+      ...grouping,
       exclude: (
-        parseExcludedNodes(searchParams.get("exclude"), mergeIds) ?? []
+        parseExcludedNodes(searchParams.get("exclude"), grouping) ?? []
       ).filter(matters),
       through:
-        parsePathsThrough(searchParams.get("through"), { steps, mergeIds }) ??
-        [],
+        parsePathsThrough(searchParams.get("through"), {
+          steps,
+          ...grouping,
+        }) ?? [],
     };
   }, [searchParams]);
-  const { nodes, direction, steps, start, end, mergeIds, exclude, through } =
+  const { nodes, direction, steps, start, end, missed, exclude, through } =
     options;
+  const { mergeIds, directories } = options;
 
   const keep = <Report,>(
     data: Report | undefined,
@@ -243,7 +294,7 @@ export function PathsClientPage({
   // All excluded ones, also those that make no difference now.
   const setExclude = (next: readonly string[]) => {
     const rest = (
-      parseExcludedNodes(searchParams.get("exclude"), mergeIds) ?? []
+      parseExcludedNodes(searchParams.get("exclude"), options) ?? []
     ).filter((node) => !exclude.includes(node));
     const all = [...new Set([...rest, ...next])];
     setParam(
@@ -256,8 +307,40 @@ export function PathsClientPage({
   const setThrough = (next: SessionPathOptions["through"]) =>
     setParam("through", next.length ? formatPathsThrough(next) : "", "");
   const canExclude =
-    (parseExcludedNodes(searchParams.get("exclude"), mergeIds) ?? []).length <
+    (parseExcludedNodes(searchParams.get("exclude"), options) ?? []).length <
     SESSION_PATH_EXCLUDE_LIMIT;
+  const setAnchor = (
+    side: "start" | "end",
+    value: string,
+    remove: readonly string[] = [],
+  ) =>
+    setParam(side, value, "", [
+      ...NUMBERED_PARAMS,
+      // Nothing can be missed without an end.
+      ...(side === "end" && !value ? ["missed"] : []),
+      ...remove,
+    ]);
+  const setGrouping = (
+    name: "ids" | "directories",
+    value: string,
+    fallback: string,
+    change: Partial<SessionPathGrouping>,
+  ) => {
+    const grouping = { mergeIds, directories, ...change };
+    // No page is a merged one of another grouping.
+    const gone = (["start", "end"] as const).filter((side) => {
+      const anchor = normalizeSessionPathAnchor(
+        searchParams.get(side),
+        grouping,
+      );
+      return anchor !== null && !isAnchorOfGrouping(anchor, grouping);
+    });
+    setParam(name, value, fallback, [
+      ...NUMBERED_PARAMS,
+      ...gone,
+      ...(gone.includes("end") ? ["missed"] : []),
+    ]);
+  };
   const excludeNode = (node: string) => setExclude([...exclude, node]);
 
   const formatValue = useCallback(
@@ -333,6 +416,28 @@ export function PathsClientPage({
   const [funnelSteps, setFunnelSteps] = useState<readonly string[] | null>(
     null,
   );
+  const [listed, setListed] = useState<ListedPathSessions | null>(null);
+  const reportQuery = query.data;
+  const listPath = useCallback(
+    ({ steps, more, sessions }: SessionPath, label: string) => {
+      if (!reportQuery) return;
+      const { options, window, filters, report } = reportQuery;
+      setListed({
+        label,
+        detail: [
+          formatI18nTemplate(labels.nodeSessions, {
+            count: formatValue(sessions),
+          }),
+          formatRatio(sessions / report.sessions, locale),
+        ].join(" · "),
+        selection: { steps, more },
+        options,
+        window,
+        filters,
+      });
+    },
+    [formatValue, labels, locale, reportQuery],
+  );
   const chooseNode = (id: string, element: SVGElement) => {
     const choice = diagram.choices.get(id);
     const node = diagram.nodes.find((item) => item.id === id);
@@ -407,13 +512,29 @@ export function PathsClientPage({
                   window={window}
                   side={item}
                   value={options[item] ?? ""}
-                  mergeIds={mergeIds}
+                  grouping={options}
                   enabled={queryReady}
-                  onChange={(value) =>
-                    setParam(item, value, "", NUMBERED_PARAMS)
-                  }
+                  onChange={(value) => setAnchor(item, value)}
                 />
               ))}
+              <OptionalAction shown={end !== null}>
+                <SectionSelect
+                  label={labels.outcome}
+                  value={missed ? "missed" : "reached"}
+                  options={[
+                    ["reached", labels.sessionsEnd],
+                    ["missed", labels.missedEnd],
+                  ]}
+                  onChange={(value) =>
+                    setParam(
+                      "missed",
+                      value === "missed" ? "1" : "",
+                      "",
+                      NUMBERED_PARAMS,
+                    )
+                  }
+                />
+              </OptionalAction>
               <PathNodePicker
                 messages={messages}
                 siteId={siteId}
@@ -422,7 +543,7 @@ export function PathsClientPage({
                 display={labels.exclude}
                 nodes={nodes}
                 hidden={hidden}
-                mergeIds={mergeIds}
+                grouping={options}
                 enabled={queryReady}
                 disabled={!canExclude}
                 onChange={excludeNode}
@@ -448,44 +569,43 @@ export function PathsClientPage({
                   )
                 }
               />
-              {/* The margins take back the gap and the room for focus rings. */}
-              <AutoResizer
-                initial={false}
-                duration={0.2}
-                animateWidth
-                animateHeight={false}
-                className="-my-0.5 -mr-0.5 -ml-2"
-              >
-                <AutoTransition
-                  initial={false}
-                  duration={0.15}
-                  transitionKey={nodes === "events" ? "events" : "pages"}
-                >
-                  {nodes === "events" ? null : (
-                    <div className="py-0.5 pr-0.5 pl-2">
-                      <SectionSelect
-                        label={labels.ids}
-                        value={mergeIds ? "merge" : "keep"}
-                        options={[
-                          ["merge", labels.mergeIds],
-                          ["keep", labels.keepIds],
-                        ]}
-                        onChange={(value) =>
-                          setParam("ids", value, "merge", [
-                            ...NUMBERED_PARAMS,
-                            // No original address is a merged one.
-                            ...(value === "keep"
-                              ? (["start", "end"] as const).filter((item) =>
-                                  isMergedAnchor(searchParams.get(item)),
-                                )
-                              : []),
-                          ])
-                        }
-                      />
-                    </div>
+              <OptionalAction shown={nodes !== "events"}>
+                <SectionSelect
+                  label={labels.ids}
+                  value={mergeIds ? "merge" : "keep"}
+                  options={[
+                    ["merge", labels.mergeIds],
+                    ["keep", labels.keepIds],
+                  ]}
+                  onChange={(value) =>
+                    setGrouping("ids", value, "merge", {
+                      mergeIds: value === "merge",
+                    })
+                  }
+                />
+                <SectionSelect
+                  label={labels.directories}
+                  value={String(directories)}
+                  options={SESSION_PATH_DIRECTORIES.map(
+                    (item) =>
+                      [
+                        String(item),
+                        item
+                          ? formatI18nTemplate(labels.mergeDirectories, {
+                              count: item,
+                            })
+                          : labels.keepDirectories,
+                      ] as const,
                   )}
-                </AutoTransition>
-              </AutoResizer>
+                  onChange={(value) =>
+                    setGrouping("directories", value, "0", {
+                      directories: SESSION_PATH_DIRECTORIES.find(
+                        (item) => String(item) === value,
+                      ),
+                    })
+                  }
+                />
+              </OptionalAction>
             </>
           }
         />
@@ -531,6 +651,7 @@ export function PathsClientPage({
                 messages,
                 start: shown.start !== null,
                 end: shown.end !== null,
+                missed: shown.missed,
                 through: shown.through.length > 0,
                 report,
                 previous: comparison ? comparisonQuery.data?.report : null,
@@ -548,6 +669,10 @@ export function PathsClientPage({
                     labels.diagramDescription,
                     ...(nodes === "pages" ? [] : [labels.passiveEvents]),
                     ...(start || end ? [labels.firstVisit] : []),
+                    ...(missed ? [labels.missedNotice] : []),
+                    ...(nodes !== "events" && directories
+                      ? [labels.directoriesNotice]
+                      : []),
                     ...(exclude.length ? [labels.excludedNotice] : []),
                   ].join(" ")}
                 </p>
@@ -583,7 +708,8 @@ export function PathsClientPage({
                     onClose={() => setChosen(null)}
                     through={through}
                     onAnchor={(side, node) =>
-                      setParam(side, node, "", NUMBERED_PARAMS)
+                      // A new end is chosen to see how sessions get there.
+                      setAnchor(side, node, side === "end" ? ["missed"] : [])
                     }
                     onThrough={setThrough}
                     onExclude={canExclude ? excludeNode : undefined}
@@ -600,11 +726,20 @@ export function PathsClientPage({
               comparison={tableComparison}
               requestKey={JSON.stringify(main.queryKey)}
               enabled={queryReady}
+              onSelect={listPath}
               onSaveAsFunnel={canManage ? setFunnelSteps : undefined}
             />
           </div>
         )}
       </AutoTransition>
+      <PathSessionsDrawer
+        locale={locale}
+        messages={messages}
+        siteId={siteId}
+        pathname={pathname}
+        listed={listed}
+        onClose={() => setListed(null)}
+      />
       {canManage ? (
         <SavePathAsFunnel
           messages={messages}

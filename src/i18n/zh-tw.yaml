@@ -1574,6 +1574,8 @@ funnels:
   visitors: 訪客
   conversion: 轉換率
   pathsAfterStep: "後續路徑"
+  pathsOfDropOff: "流失去向"
+  pathsOfDropOffHint: "查看同一次工作階段中經過這一步、但之後沒有到達下一步的工作階段。不檢查更早的步驟，所以數量可能與漏斗的流失不同。"
   stepConversion: 步驟轉換率
   dropOff: 流失
   updated: 更新於
@@ -1707,7 +1709,11 @@ sessionPaths:
   stepCount: "{count} 步"
   ids: "網址中的編號"
   mergeIds: "合併網址編號"
-  keepIds: "保留原始網址"
+  keepIds: "不合併網址編號"
+  directories: "目錄"
+  keepDirectories: "不合併目錄"
+  mergeDirectories: "合併到 {count} 級目錄"
+  directoriesNotice: "帶 * 的步驟包含該目錄下的全部頁面，連續瀏覽其中多個頁面只計一次。"
   searchAnchor: "搜尋頁面和事件"
   sessionShare: "占全部工作階段"
   sessionShareDetail: "共 {total} 次工作階段"
@@ -1730,8 +1736,13 @@ sessionPaths:
   sessionsStart: "經過起點的工作階段"
   sessionsEnd: "到達終點的工作階段"
   sessionsBoth: "經過起點後到達終點的工作階段"
+  sessionsStartMissed: "經過起點但未到達終點的工作階段"
   reached: "到達率"
   reachedDetail: "共 {total} 次工作階段經過起點"
+  outcome: "是否到達終點"
+  missedEnd: "未到達終點的工作階段"
+  missedRate: "未到達率"
+  missedNotice: "只含未到達終點的工作階段，顯示到工作階段的最後一步。"
   direct: "直接到達"
   directDetail: "{count} 次工作階段中間沒有其他步驟"
   singleDetail: "{count} 次工作階段沒有其他步驟"
