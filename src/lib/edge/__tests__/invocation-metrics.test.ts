@@ -281,6 +281,43 @@ describe("AE invocation recording v1 compatibility and v2 production", () => {
     expect(detail.coverage.unknownStatements).toBe(0);
   });
 
+  it("records both tries of an API key lookup that D1 first refused", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const f = fixture();
+    const statement = {
+      bind: vi.fn((..._bindings: unknown[]) => statement),
+      all: vi
+        .fn()
+        .mockRejectedValueOnce(
+          new Error("D1_ERROR: D1 DB is overloaded. Try again later."),
+        )
+        .mockResolvedValue({
+          results: [{ id: "key-1" }],
+          meta: { rows_read: 1, rows_written: 0, total_attempts: 1 },
+        }),
+    };
+    f.env.DB = { prepare: vi.fn(() => statement) } as unknown as D1Database;
+    registerInvocationMetrics(f.env, f.logger);
+    const found = await getApiKeyByPrefix(
+      instrumentEnv(f.env, f.logger),
+      "safe-prefix",
+    );
+    expect(found?.id).toBe("key-1");
+    await f.emit();
+    const point = f.written[0];
+    expect(point.doubles[3]).toBe(2);
+    expect(point.doubles[5]).toBe(1);
+    expect(v2CoverageFlag(point.doubles[18], "d1RowsRead")).toBe("partial");
+    const detail = JSON.parse(point.blobs[18]) as {
+      queries: Array<{ id: string }>;
+      coverage: { unknownStatements: number };
+    };
+    expect(detail.queries.map(({ id }) => id)).toEqual([
+      "auth.api_keys.lookup_by_prefix",
+    ]);
+    expect(detail.coverage.unknownStatements).toBe(0);
+  });
+
   it("resolves DO site identities with D1 meta, without a second lookup", async () => {
     const f = fixture("do", "alarm");
     const statement = {
