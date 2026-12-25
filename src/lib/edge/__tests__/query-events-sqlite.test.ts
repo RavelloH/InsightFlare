@@ -1009,7 +1009,7 @@ describe("event detail D1 SQL", () => {
     }
   });
 
-  it("executes the funnel plan as one staged SQLite statement", async () => {
+  it("executes the funnel plan as one SQLite statement", async () => {
     const { env, d1 } = createSqliteEventEnv();
 
     try {
@@ -1031,8 +1031,7 @@ describe("event detail D1 SQL", () => {
       expect(analysis.summary.totalProgressions).toBe(1);
       expect(analysis.summary.convertedProgressions).toBe(1);
       expect(d1.calls).toHaveLength(1);
-      expect(d1.calls[0]?.sql).toContain("reached_0 AS");
-      expect(d1.calls[0]?.sql).toContain("reached_1 AS");
+      expect(d1.calls[0]?.sql).toContain("GLOB '*a*|*b*'");
     } finally {
       d1.close();
     }

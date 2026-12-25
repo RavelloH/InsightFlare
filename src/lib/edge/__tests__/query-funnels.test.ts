@@ -150,7 +150,7 @@ describe("funnel v2 query handler", () => {
     ).toBe(true);
   });
 
-  it("runs one staged SQL statement and returns zero rows for later steps", async () => {
+  it("runs one SQL statement and returns zero rows for later steps", async () => {
     const { env, calls } = createEnv((sql) => {
       if (sql.includes("analysis_definitions")) {
         return [
@@ -165,10 +165,14 @@ describe("funnel v2 query handler", () => {
           },
         ];
       }
-      if (sql.includes("stepIndex"))
+      if (sql.includes("funnel_trails"))
         return [
-          { stepIndex: 0, sessions: 2, visitors: 1 },
-          { stepIndex: 1, sessions: 0, visitors: 0 },
+          {
+            sessions_0_0: 2,
+            visitors_0_0: 1,
+            sessions_0_1: 0,
+            visitors_0_1: 0,
+          },
         ];
       return [];
     });
@@ -187,7 +191,7 @@ describe("funnel v2 query handler", () => {
       progression: { count: 0, dropOffCount: 2 },
     });
     const queryCalls = calls.filter(
-      (call) => call.method === "all" && call.sql.includes("reached_0"),
+      (call) => call.method === "all" && call.sql.includes("funnel_trails"),
     );
     expect(queryCalls).toHaveLength(1);
   });
