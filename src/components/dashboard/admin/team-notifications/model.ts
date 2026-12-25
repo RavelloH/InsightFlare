@@ -343,7 +343,7 @@ function metricConditionPayload(
       : { compare: "value" as const }),
     operator: form.operator,
     value: formNumber(form.value),
-    minSample: usesMinSample(type, form) ? Number(form.minSample) : 0,
+    minSample: usesMinSample(type, form) ? formNumber(form.minSample) : 0,
   };
 }
 /** A limit and a change are different numbers, so the number starts over. */

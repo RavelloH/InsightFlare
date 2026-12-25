@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import {
   ResponsiveDialog,
   ResponsiveDialogBody,
@@ -32,11 +33,21 @@ export function GoalFilterDialog({
   readonly onOpenChange: (open: boolean) => void;
   readonly onApply: (filterDsl: string) => void;
 }) {
+  // The buttons that open this are not its trigger, so it cannot know them.
+  const opener = useRef<Element | null>(null);
   return (
     <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
       <ResponsiveDialogContent
         desktopClassName="max-w-xl"
         onPointerDown={(event) => event.stopPropagation()}
+        onOpenAutoFocus={() => {
+          opener.current = document.activeElement;
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!(opener.current instanceof HTMLElement)) return;
+          event.preventDefault();
+          opener.current.focus();
+        }}
       >
         <ResponsiveDialogHeader>
           <ResponsiveDialogTitle icon={RiFilter2Line}>

@@ -206,11 +206,15 @@ describe("notification rule form", () => {
 
   it("edits the filter of one condition and keeps the form open", async () => {
     await click(`${copy.edit}: ${rule.name}`);
+    const opener = named("Conditions: 1")[0]!;
+    opener.focus();
     await click("Conditions: 1");
+    expect(document.activeElement).not.toBe(opener);
     const editor = named("Apply filter")[0]!;
     expect(editor.dataset.filter).toBe('geo.country eq "JP"');
     expect(editor.dataset.observationOnly).toBe("false");
     await click("Apply filter");
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
     await type("Change value (percentage points)", "12.5");
     await click(copy.removeCondition, 1);
     expect(named(copy.removeCondition)).toHaveLength(0);

@@ -546,6 +546,10 @@ describe("team notification rule model", () => {
     expect(formConditionError(form({ minSample: "1.5" }))).toBe(
       "invalid_min_sample",
     );
+    expect(formConditionError(form({ minSample: "" }))).toBe(
+      "invalid_min_sample",
+    );
+    expect(formConditionError(form({ minSample: "0" }))).toBeNull();
     expect(
       formConditionError(form({ window: "custom", windowHours: "" })),
     ).toBe("invalid_window");

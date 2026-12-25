@@ -231,6 +231,30 @@ describe("notification email content", () => {
         mode: "percent",
       },
     });
+    const thresholdMessage = {
+      type: "threshold" as const,
+      data: {
+        ruleName: "Traffic peak",
+        siteName: "Demo",
+        metric: "views",
+        window: "last_1h",
+        operator: ">",
+        value: 12,
+        target: 10,
+      },
+    };
+    expect(
+      renderNotificationEmailText({
+        message: message(thresholdMessage),
+        content: buildNotificationContent({
+          ...thresholdMessage,
+          severity: "warning",
+          locale: "en",
+        }),
+        locale: "en",
+      }),
+    ).toContain("Traffic peak: views for Last 1 hour is 12");
+
     const changeText = renderNotificationEmailText({
       content: changeContent,
       locale: "en",

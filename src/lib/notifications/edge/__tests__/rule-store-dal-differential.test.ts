@@ -548,6 +548,66 @@ describe("notification rule Typed DAL differential checks", () => {
       });
     }
 
+    // A calendar day is another one after a new time zone.
+    const calendar = {
+      version: 2,
+      timezone: "UTC",
+      combinator: "all",
+      repeat: "after_recovery",
+      cooldownMinutes: 60,
+      conditions: [
+        {
+          metric: "views",
+          window: { kind: "previous", unit: "day" },
+          compare: "value",
+          operator: ">=",
+          value: 1,
+          minSample: 0,
+        },
+      ],
+    };
+    const inZone = (timezone: string) => ({
+      kind: "daily" as const,
+      time: "08:00",
+      timezone,
+    });
+    const calendarResult = (checkedAt: number) => ({
+      rule: {
+        ...ruleForSchedule,
+        condition: calendar,
+        schedule: inZone("UTC"),
+      },
+      checkedAt,
+      cooldownUntil: 9_000,
+      state: { old: "result" },
+    });
+    for (const [timezone, stateJson] of [
+      ["Asia/Tokyo", '{"fresh":true}'],
+      ["UTC", '{"old":"result"}'],
+    ] as const) {
+      setRow.run(
+        JSON.stringify(calendar),
+        JSON.stringify(inZone(timezone)),
+        updateRow.id,
+      );
+      await advanceNotificationRuleSchedule(env, calendarResult(2_000));
+      expect(saved()?.stateJson).toBe(stateJson);
+    }
+
+    // A slow check does not replace what a later one saved.
+    setRow.run(
+      JSON.stringify(calendar),
+      JSON.stringify(inZone("UTC")),
+      updateRow.id,
+    );
+    await advanceNotificationRuleSchedule(env, calendarResult(1_999));
+    expect(saved()).toMatchObject({
+      stateJson: '{"fresh":true}',
+      cooldownUntil: null,
+      lastCheckedAt: 2_000,
+      nextRunAt: 7_000,
+    });
+
     // The other way round: an edit keeps what a check wrote after the edit
     // read the rule.
     setRow.run("{}", schedule, updateRow.id);
@@ -560,9 +620,10 @@ describe("notification rule Typed DAL differential checks", () => {
             database
               .prepare(
                 `UPDATE notification_rules SET state_json = '{"late":true}',
-                   cooldown_until = 8000, next_run_at = 9000 WHERE id = ?`,
+                   cooldown_until = 8000, next_run_at = 9000,
+                   schedule_json = ? WHERE id = ?`,
               )
-              .run(updateRow.id);
+              .run(daily, updateRow.id);
           }
           return prepare(sql);
         },
@@ -576,12 +637,15 @@ describe("notification rule Typed DAL differential checks", () => {
       stateJson: JSON.stringify({ late: true }),
       cooldownUntil: 8_000,
       nextRunAt: 9_000,
+      name: "Renamed again",
+      // Somebody else changed the schedule in the meantime.
+      scheduleJson: daily,
     });
     database
       .prepare(
-        "UPDATE notification_rules SET state_json = ?, updated_at = 2000 WHERE id = ?",
+        "UPDATE notification_rules SET state_json = ?, schedule_json = ?, updated_at = 2000 WHERE id = ?",
       )
-      .run(JSON.stringify({ advanced: true }), updateRow.id);
+      .run(JSON.stringify({ advanced: true }), schedule, updateRow.id);
 
     const expiredCooldownRule = await getNotificationRule(env, updateRow.id);
     if (!expiredCooldownRule) throw new Error("missing_expired_cooldown_rule");
@@ -632,7 +696,7 @@ describe("notification rule Typed DAL differential checks", () => {
     const beforeManualFuture = trace.preparedSql.length;
     await applyNotificationRuleManualRunResult(env, {
       rule: { ...manualFutureRule, nextRunAt: 8_000 },
-      checkedAt: 2_002,
+      checkedAt: 3_002,
       cooldownUntil: 9_000,
     });
     expect(trace.preparedSql).toHaveLength(beforeManualFuture + 1);
@@ -648,13 +712,13 @@ describe("notification rule Typed DAL differential checks", () => {
     const beforeManualDue = trace.preparedSql.length;
     await applyNotificationRuleManualRunResult(env, {
       rule: manualDueRule,
-      checkedAt: 2_003,
+      checkedAt: 3_003,
     });
     expect(trace.preparedSql).toHaveLength(beforeManualDue + 1);
     expect(legacyGet(database, updateRow.id)?.nextRunAt).toBe(
       computeNextNotificationRunAt(
         { kind: "interval", everyMinutes: 60 },
-        2_003,
+        3_003,
       ),
     );
 
