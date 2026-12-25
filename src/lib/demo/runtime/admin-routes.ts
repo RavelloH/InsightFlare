@@ -23,6 +23,7 @@ import {
   generateDemoNotificationTest,
 } from "@/lib/demo/admin/notifications";
 import {
+  controlDemoScheduledTask,
   generateDemoScheduledTasks,
   updateDemoScheduledTasks,
 } from "@/lib/demo/admin/scheduled-tasks";
@@ -138,6 +139,11 @@ export function handleDemoAdminRoutes(
     method === "DELETE"
   ) {
     if (path.includes("/admin/scheduled-tasks")) {
+      if (
+        bodyRecord.action !== undefined &&
+        !controlDemoScheduledTask(bodyRecord.taskKey, bodyRecord.action)
+      )
+        return demoBadRequest("The task cannot do this now");
       const retentionPatch =
         bodyRecord.retention &&
         typeof bodyRecord.retention === "object" &&

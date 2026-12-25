@@ -33,6 +33,12 @@ export interface ScheduledTaskDefinitionInfo {
   trigger: "cron" | "manual" | "event";
   enabled: boolean;
   internalSchedule: DefaultInternalSchedule;
+  /** Administrators can start it at any time. */
+  manualRun?: boolean;
+  /** Safe to repeat soon after a failure. */
+  retryable?: boolean;
+  /** Works in batches and can stop between them. */
+  stoppable?: boolean;
 }
 
 export interface ScheduledTaskRun {
@@ -96,6 +102,10 @@ export interface ScheduledTaskSummary {
   trigger: "cron" | "manual" | "event";
   enabled: boolean;
   nextRunAt: number | null;
+  /** A run holds the task right now. */
+  active: boolean;
+  manualRun: boolean;
+  stoppable: boolean;
   scheduleConfig?: InternalSchedule;
   defaultSchedule?: InternalSchedule;
   lastRun: ScheduledTaskRun | null;

@@ -1,24 +1,4 @@
-import {
-  and,
-  compileD1Mutation,
-  compileD1Query,
-  createD1DatabaseClient,
-  eq,
-  filter,
-  isNull,
-  lt,
-  lte,
-  or,
-  param,
-  project,
-  scan,
-  unixepoch,
-  update,
-} from "@/lib/db";
 import { createDatabaseRuntime } from "@/lib/db";
-import { schema } from "@/lib/db/schema";
-import { runEventAggregationTask } from "@/lib/edge/events/aggregation/task";
-import { runLegacyEventCleanup } from "@/lib/edge/events/legacy-cleanup";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
 import { readAutomaticIssueFeedbackConfig } from "@/lib/edge/performance-report/config";
 import {
@@ -27,242 +7,75 @@ import {
 } from "@/lib/edge/performance-report/do";
 import { runAutomaticIssueFeedback } from "@/lib/edge/performance-report/sender";
 import type { Env } from "@/lib/edge/types";
-import { runNotificationTick } from "@/lib/notifications/edge/notification-task";
 import {
   nextTaskRunAt,
   resolveTaskSchedule,
 } from "@/lib/scheduled-task-schedule";
 import { rootSecret } from "@/lib/secrets";
 
-import { runDatabaseMaintenance } from "./database-maintenance";
-import { runHourlyAggregation } from "./hourly-rollup";
-import { SCHEDULED_TASKS, type ScheduledTaskKey } from "./registry";
 import {
-  runScheduledTask,
-  type ScheduledTaskContext,
-  type ScheduledTaskOutcome,
-  STALE_RUNNING_MS,
-} from "./runner";
+  claimTask,
+  loadScheduleStates,
+  nextRegularRunAt,
+  runClaimedTask,
+  type ScheduleStateRow,
+  TASK_HANDLERS,
+} from "./execution";
+import { SCHEDULED_TASKS, type ScheduledTaskKey } from "./registry";
+import { taskRunner } from "./task-runner";
 
-const TASK_HANDLERS = {
-  notification_tick: runNotificationTick,
-  background_upgrade: runBackgroundUpgrade,
-  visit_hourly_rollup: ({ env, scheduledTime, startedAt, logger }) =>
-    runHourlyAggregation(env, scheduledTime ?? startedAt, { logger }),
-  database_maintenance: runDatabaseMaintenance,
-  event_hourly_rollup: runEventAggregationTask,
-  performance_report: runAutomaticIssueFeedback,
-} satisfies Record<
-  ScheduledTaskKey,
-  (context: ScheduledTaskContext) => Promise<ScheduledTaskOutcome | undefined>
->;
-
-interface ScheduleStateRow {
-  taskKey: ScheduledTaskKey;
-  enabled: number;
-  nextRunAt: number;
-  scheduleJson: string;
-  scheduleAnchorAt: number;
-}
-
-function nowSeconds(scheduledTime: number): number {
-  return Math.max(0, Math.trunc(scheduledTime / 1000));
-}
-
-async function loadDueStates(
+/** Tasks added by a release start at their next regular time. */
+async function registerMissingTasks(
   env: Env,
+  states: readonly ScheduleStateRow[],
   now: number,
-): Promise<ScheduleStateRow[]> {
-  const scheduleState = schema.scheduled_task_schedule_state;
-  const states = scan(scheduleState);
-  const dueStates = filter(
-    states,
-    and(
-      eq(states.columns.enabled, param(1)),
-      lte(states.columns.next_run_at, param(now)),
-    ),
-  );
-  const query = project(dueStates, {
-    taskKey: dueStates.columns.task_key,
-    enabled: dueStates.columns.enabled,
-    nextRunAt: dueStates.columns.next_run_at,
-    scheduleJson: dueStates.columns.schedule_json,
-    scheduleAnchorAt: dueStates.columns.schedule_anchor_at,
-  });
-  const result = await createD1DatabaseClient(env.DB).all(
-    compileD1Query(query, {
-      tag: "scheduled-tasks.scheduled_task_schedule_state.all",
-    }),
-  );
-  const due = new Map<string, (typeof result.results)[number]>();
-  for (const row of result.results) {
-    if (typeof row.taskKey !== "string") continue;
-    due.set(row.taskKey, row);
+): Promise<void> {
+  const known = new Set<string>(states.map((state) => state.taskKey));
+  for (const task of SCHEDULED_TASKS) {
+    if (known.has(task.key)) continue;
+    const schedule = resolveTaskSchedule(task.internalSchedule, {}, now);
+    await createDatabaseRuntime(env.DB).run({
+      sql: `INSERT OR IGNORE INTO scheduled_task_schedule_state
+          (task_key, enabled, next_run_at, schedule_anchor_at)
+        VALUES (?, ?, ?, ?)`,
+      bindings: [
+        task.key,
+        task.enabled ? 1 : 0,
+        nextTaskRunAt(schedule, now),
+        now,
+      ],
+      tag: "scheduled_tasks.dispatcher.register",
+    });
   }
-  return (Object.keys(TASK_HANDLERS) as ScheduledTaskKey[]).flatMap((key) => {
-    const row = due.get(key);
-    // Only known scheduled tasks survive this allowlisted key lookup, so the
-    // nullable PK reported by generated schema metadata is refined here.
-    return row ? [{ ...row, taskKey: key }] : [];
-  });
 }
 
-async function claimTask(
-  env: Env,
-  state: ScheduleStateRow,
+/** Known tasks only, in the order of TASK_HANDLERS. */
+function dueTasks(
+  states: readonly ScheduleStateRow[],
   now: number,
-  claimToken: string,
-): Promise<boolean> {
-  try {
-    const scheduleState = schema.scheduled_task_schedule_state;
-    const result = await createD1DatabaseClient(env.DB).run(
-      compileD1Mutation(
-        update(scheduleState, (columns) => ({
-          set: {
-            claim_token: claimToken,
-            claim_expires_at: now + Math.trunc(STALE_RUNNING_MS / 1000),
-            updated_at: unixepoch(),
-          },
-          where: and(
-            eq(columns.task_key, param(state.taskKey)),
-            eq(columns.schedule_json, param(state.scheduleJson)),
-            eq(columns.next_run_at, param(state.nextRunAt)),
-            eq(columns.enabled, param(1)),
-            lte(columns.next_run_at, param(now)),
-            or(
-              isNull(columns.claim_token),
-              isNull(columns.claim_expires_at),
-              lt(columns.claim_expires_at, param(now)),
-            ),
-          ),
-        })),
-        { tag: "scheduled_tasks.dispatcher.claim" },
-      ),
-    );
-    return Number(result.meta?.changes ?? 0) === 1;
-  } catch {
-    // Claiming is fail-closed: a database error must not turn into duplicate
-    // work by allowing the task handler to run without ownership.
-    return false;
-  }
-}
-
-async function releaseTask(
-  env: Env,
-  taskKey: string,
-  claimToken: string,
-  scheduledTime: number,
-  error: unknown,
-  next: number,
-): Promise<void> {
-  const now = nowSeconds(scheduledTime);
-  const lastError = error ? String(error).slice(0, 1000) : null;
-  const scheduleState = schema.scheduled_task_schedule_state;
-  await createD1DatabaseClient(env.DB).run(
-    compileD1Mutation(
-      update(scheduleState, (columns) => ({
-        set: {
-          last_run_at: now,
-          next_run_at: next,
-          claim_token: null,
-          claim_expires_at: null,
-          last_error: lastError,
-          updated_at: unixepoch(),
-        },
-        where: and(
-          eq(columns.task_key, param(taskKey)),
-          eq(columns.claim_token, param(claimToken)),
-        ),
-      })),
-      { tag: "scheduled_tasks.dispatcher.complete" },
-    ),
+): ScheduleStateRow[] {
+  const due = new Map(
+    states
+      .filter((state) => state.enabled === 1 && state.nextRunAt <= now)
+      .map((state) => [state.taskKey, state]),
+  );
+  return (Object.keys(TASK_HANDLERS) as ScheduledTaskKey[]).flatMap(
+    (key) => due.get(key) ?? [],
   );
 }
 
-async function executeTask(
-  env: Env,
-  state: ScheduleStateRow,
-  scheduledTime: number,
-  observability: InvocationLogger,
-  prepared?: { claimToken: string; diagnostics?: Promise<DoReport> },
-): Promise<void> {
-  const { taskKey } = state;
-  const definition = SCHEDULED_TASKS.find((task) => task.key === taskKey);
-  const handler = TASK_HANDLERS[taskKey];
-  if (!definition || !handler) return;
-  const claimToken = prepared?.claimToken ?? crypto.randomUUID();
-  const now = nowSeconds(scheduledTime);
-  if (!prepared && !(await claimTask(env, state, now, claimToken))) return;
-  const schedule = resolveTaskSchedule(
-    definition.internalSchedule,
-    state.scheduleJson,
-    state.scheduleAnchorAt,
-  );
-  const next = nextTaskRunAt(schedule, now);
-
-  try {
-    const taskDefinition = {
-      key: definition.key,
-      name: definition.name,
-      triggerType: "cron" as const,
-    };
-    await runScheduledTask(
-      env,
-      taskDefinition,
-      scheduledTime,
-      taskKey === "performance_report"
-        ? (context) => runAutomaticIssueFeedback(context, prepared?.diagnostics)
-        : handler,
-      observability,
-    );
-    await releaseTask(env, taskKey, claimToken, scheduledTime, null, next);
-  } catch (error) {
-    try {
-      await releaseTask(env, taskKey, claimToken, scheduledTime, error, next);
-    } catch {
-      observability.warn("scheduled_task.claim_release_failed");
-    }
-    observability.error("scheduled_task.handler_failed");
-  }
-}
-
-/** Background upgrades use the same schedule, claim and run log as other tasks. */
-async function runBackgroundUpgrade(
-  context: ScheduledTaskContext,
-): Promise<ScheduledTaskOutcome> {
-  const outcome = await runLegacyEventCleanup(
-    createDatabaseRuntime(context.env.DB),
-    context.scheduledTime ?? context.startedAt,
-  );
-  const summary = { ...outcome };
-  if (outcome.status === "blocked") {
-    await context.logger.warn(
-      "background_upgrade_blocked",
-      "Background upgrade blocked",
-      summary,
-    );
-    return { status: "partial", summary };
-  }
-  await context.logger.info(
-    "background_upgrade_checked",
-    "Background upgrade checked",
-    summary,
-  );
-  return {
-    status:
-      outcome.status === "absent" || outcome.status === "waiting"
-        ? "skipped"
-        : "success",
-    summary,
-  };
-}
-
+/**
+ * Cron only decides what is due and hands each task to its own TaskRunner. The
+ * exception is the issue feedback: it needs the diagnostics that the sweep of
+ * this same invocation collects.
+ */
 export async function dispatchInternalScheduledTasks(
   env: Env,
   scheduledTime: number,
   observability: InvocationLogger,
   sweep?: (collector?: Promise<DoReportCollector | undefined>) => Promise<void>,
 ): Promise<void> {
+  const now = Math.max(0, Math.trunc(scheduledTime / 1000));
   // Start the ordinary sweep immediately; only its optional diagnostic selection
   // waits for the reporting decision, and that wait has a small hard deadline.
   let decisionOpen = true;
@@ -284,37 +97,54 @@ export async function dispatchInternalScheduledTasks(
     collector?.finish();
   });
   try {
-    const dueStates = await loadDueStates(env, nowSeconds(scheduledTime));
-    const reportState = dueStates.find(
-      (state) => state.taskKey === "performance_report",
-    );
-    let prepared:
-      { claimToken: string; diagnostics?: Promise<DoReport> } | undefined;
-    if (sweep && reportState) {
-      const claimToken = crypto.randomUUID();
-      if (
-        await claimTask(env, reportState, nowSeconds(scheduledTime), claimToken)
-      ) {
-        prepared = { claimToken };
-        const config = await readAutomaticIssueFeedbackConfig(env);
-        if (decisionOpen && config.effective && rootSecret(env)) {
-          collector = new DoReportCollector(scheduledTime);
-          prepared.diagnostics = collector.result();
-        }
+    const states = await loadScheduleStates(env);
+    const due = dueTasks(states, now);
+    const report = due.find((state) => state.taskKey === "performance_report");
+    const claimToken = crypto.randomUUID();
+    const reportClaimed =
+      report !== undefined && (await claimTask(env, report, claimToken, now));
+    let diagnostics: Promise<DoReport> | undefined;
+    if (sweep && reportClaimed) {
+      const config = await readAutomaticIssueFeedbackConfig(env);
+      if (decisionOpen && config.effective && rootSecret(env)) {
+        collector = new DoReportCollector(scheduledTime);
+        diagnostics = collector.result();
       }
     }
     decide(collector);
-    for (const state of dueStates) {
-      if (sweep && state.taskKey === "performance_report" && !prepared)
-        continue;
-      await executeTask(
-        env,
-        state,
-        scheduledTime,
-        observability,
-        state.taskKey === "performance_report" ? prepared : undefined,
-      );
+
+    for (const { taskKey } of due) {
+      if (taskKey === "performance_report") continue;
+      try {
+        // A task that could not be started stays due for the next tick.
+        await taskRunner(env, taskKey).start({
+          taskKey,
+          trigger: "cron",
+          scheduledTime,
+        });
+      } catch {
+        observability.error("scheduled_task.start_failed");
+      }
     }
+    try {
+      await registerMissingTasks(env, states, now);
+    } catch {
+      observability.warn("scheduled_task.registration_failed");
+    }
+
+    if (!report || !reportClaimed) return;
+    await runClaimedTask(
+      env,
+      {
+        taskKey: "performance_report",
+        claimToken,
+        triggerType: "cron",
+        scheduledTime,
+        nextRunAt: nextRegularRunAt(report, scheduledTime),
+        handler: (context) => runAutomaticIssueFeedback(context, diagnostics),
+      },
+      observability,
+    );
   } finally {
     decide();
     await sweepWork;

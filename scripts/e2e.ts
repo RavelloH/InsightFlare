@@ -195,9 +195,13 @@ SCRIPT_CACHE_TTL_SECONDS = "600"
 name = "INGEST_DO"
 class_name = "IngestDurableObject"
 
+[[durable_objects.bindings]]
+name = "TASK_RUNNER_DO"
+class_name = "TaskRunner"
+
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["IngestDurableObject"]
+new_sqlite_classes = ["IngestDurableObject", "TaskRunner"]
 
 [[d1_databases]]
 binding = "DB"

@@ -21,6 +21,10 @@ class_name = "IngestDurableObject"
 name = "AI_LEDGER_DO"
 class_name = "AiUsageLedger"
 
+[[durable_objects.bindings]]
+name = "TASK_RUNNER_DO"
+class_name = "TaskRunner"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["IngestDurableObject"]
@@ -36,6 +40,10 @@ deleted_classes = ["DiagnosticsSampler"]
 [[migrations]]
 tag = "v4"
 new_sqlite_classes = ["AiUsageLedger"]
+
+[[migrations]]
+tag = "v5"
+new_sqlite_classes = ["TaskRunner"]
 
 [[d1_databases]]
 binding = "DB"
