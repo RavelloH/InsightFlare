@@ -1,6 +1,8 @@
 import {
+  type InsightCounts,
   type InsightDay,
   type InsightDimension,
+  MAX_INSIGHT_NAMES,
   UNKNOWN_COUNTRY,
 } from "./day-summary";
 import {
@@ -32,7 +34,7 @@ export interface InsightSignal {
   /** Visitors or events; percent for rates; seconds for the duration. */
   readonly value: number;
   readonly expected: number;
-  /** Relative to the expected value, which counts as at least 1 here. */
+  /** Relative to the expected value, which is at least 1 except for goals. */
   readonly change: number;
   readonly strong: boolean;
 }
@@ -85,6 +87,18 @@ const sum = (values: readonly number[]) =>
 /** 0 is Sunday. Day 0, 1970-01-01, was a Thursday. */
 const weekdayOf = (day: number) => (((day + 4) % 7) + 7) % 7;
 
+const leastKept = new WeakMap<InsightCounts, number>();
+/** What a name that was not kept may have had at most. */
+function missingCount(counts: InsightCounts): number {
+  let least = leastKept.get(counts);
+  if (least === undefined) {
+    const values = Object.values(counts);
+    least = values.length < MAX_INSIGHT_NAMES ? 0 : Math.min(...values);
+    leastKept.set(counts, least);
+  }
+  return least;
+}
+
 function countOf(
   day: InsightDay,
   metric: "visitors" | InsightDimension,
@@ -92,7 +106,7 @@ function countOf(
 ): number {
   if (metric === "visitors") return day.visitors;
   const counts = day.counts[metric];
-  return Object.hasOwn(counts, name) ? counts[name]! : 0;
+  return Object.hasOwn(counts, name) ? counts[name]! : missingCount(counts);
 }
 
 /** The days since the first one with any data. */
@@ -211,6 +225,8 @@ function testGoal(
     const end = days.length - length;
     const counts = (day: InsightDay) =>
       day.goals[goalId] ?? { visitors: 0, converted: 0 };
+    // A week that was only partly counted again would look like a loss.
+    if (days.slice(end).some((day) => !day.goals[goalId])) continue;
     const now = days.slice(end).map(counts);
     const before = days
       .slice(end - baselineDays, end)
@@ -371,8 +387,8 @@ function isImportant(
 ): boolean {
   if (family === "unknownCountry" || family === "stopped") return true;
   if (!lead.strong) return false;
+  if (family === "goal") return lead.change >= 1 || lead.change <= -0.5;
   const ratio = lead.value / Math.max(lead.expected, 1);
-  if (family === "goal") return ratio >= 2 || ratio <= 0.5;
   // A few visitors more or less are worth a line, but not a message.
   if (perDay(lead) < 20) return false;
   if (family === "event") return ratio >= 3 || ratio <= 0.3;
@@ -437,7 +453,10 @@ export function detectInsights(
         window: length,
         value,
         expected,
-        change: (value - expected) / Math.max(expected, 1),
+        // Goals often convert less than 1 %, and never start from nothing.
+        change:
+          (value - expected) /
+          (metric === "goal" ? expected : Math.max(expected, 1)),
         strong:
           score <
           (metric === "visitors" || familyOf(metric) === "quality"
@@ -483,7 +502,7 @@ export function detectInsights(
         // An event that was only just added has no usual count yet.
         if (
           metric === "event" &&
-          !older.some((day) => countOf(day, metric, name) > 0)
+          !older.some((day) => Object.hasOwn(day.counts[metric], name))
         )
           continue;
         add(
@@ -568,8 +587,9 @@ export function looksAutomated(days: readonly InsightDay[]): boolean {
       totals.set(kind, (totals.get(kind) ?? 0) + count);
   const growth = Object.entries(today.clients)
     .map(([kind, count]) => count - (totals.get(kind) ?? 0) / before.length)
+    .filter((count) => count > 0)
     .sort((left, right) => right - left);
-  const grown = sum(growth.filter((count) => count > 0));
+  const grown = sum(growth);
   if (grown < 10) return false;
 
   const share = sum(growth.slice(0, 2)) / grown;

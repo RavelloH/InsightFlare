@@ -204,6 +204,9 @@ describe("insight days", () => {
       "127.0.0.1",
       "[::1]",
       "192.168.1.20",
+      "172.16.0.5",
+      "172.31.255.1",
+      'odd"name.local',
       "10.0.0.5",
       "nas.local",
       "app.localhost",
@@ -218,17 +221,32 @@ describe("insight days", () => {
         }),
       ),
     );
-    const real = visit("2026-12-10T10:00:00Z", { hostname: "10.example" });
-    event("click", "2026-12-10T10:00:00Z", real);
+    const publicHosts = [
+      "10.example",
+      "10.1.example.com",
+      "192.168.example.com",
+      "172.32.0.1",
+      "172.15.0.1",
+    ];
+    publicHosts.forEach((hostname, index) =>
+      event(
+        "click",
+        "2026-12-10T10:00:00Z",
+        visit("2026-12-10T10:00:00Z", {
+          hostname,
+          visitor_id: `visitor-${index}`,
+        }),
+      ),
+    );
     event("paid", "2026-12-10T10:00:00Z");
     goal("clicked", 'event.name eq "click"');
     goal("paid", 'event.name eq "paid"');
 
     const [day] = await count("2026-12-10");
     expect(day).toMatchObject({
-      visitors: 1,
-      counts: { event: { click: 1, paid: 1 } },
-      goals: { clicked: { visitors: 1, converted: 1 }, paid: { converted: 0 } },
+      visitors: 5,
+      counts: { event: { click: 5, paid: 1 } },
+      goals: { clicked: { visitors: 5, converted: 5 }, paid: { converted: 0 } },
     });
   });
 
@@ -284,6 +302,23 @@ describe("insight days", () => {
     expect(
       await readInsightDays(env, { ...range, timeZone: TIME_ZONE }),
     ).toEqual([]);
+  });
+
+  it("adds up events that share a name with a built-in one", async () => {
+    // Sites could record an ordinary "@purchase" before it was built in.
+    event("@purchase", "2026-12-10T10:00:00Z");
+    event("@purchase", "2026-12-10T10:00:00Z");
+    db.prepare(
+      `INSERT INTO events (site_pk, event_id, event_name_id, occurred_at,
+         received_at, source, properties_json, node_count, payload_bytes)
+       VALUES (?, 'purchase', -1, ?, 1, 'server', ?, 4, 60)`,
+    ).run(
+      sitePk(SITE),
+      Date.parse("2026-12-10T10:00:00Z"),
+      JSON.stringify({ orderId: "o", amountMinor: 1, currency: "EUR" }),
+    );
+    const [day] = await count("2026-12-10");
+    expect(day!.counts.event).toEqual({ "@purchase": 3 });
   });
 
   it("refuses ranges that are empty or too long", async () => {

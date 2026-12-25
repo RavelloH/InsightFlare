@@ -308,6 +308,43 @@ describe("detectInsights", () => {
     expect(goal((visitors) => [visitors, 7])).toEqual([]);
   });
 
+  it("sees a rate below one percent, but not in half a week", () => {
+    const rare = (counted: number) =>
+      detectInsights(
+        site(80, (n): DayChange => ({
+          visitors: 2000,
+          goals:
+            n > 0 && n < 7 && n >= counted
+              ? {}
+              : {
+                  rare: { visitors: 2000, converted: n < 7 ? 0 : 9 + (n % 3) },
+                },
+        })),
+      ).filter(({ family }) => family === "goal");
+    expect(summary(rare(7))).toMatchObject([
+      { direction: "down", important: true },
+    ]);
+    expect(rare(7)[0]!.lead.change).toBe(-1);
+    expect(rare(3).flatMap(({ signals }) => signals)).not.toContainEqual(
+      expect.objectContaining({ window: "week" }),
+    );
+  });
+
+  it("does not take a name that was not kept for one that stopped", () => {
+    const many = (amount: number, length: number) =>
+      Object.fromEntries(
+        Array.from({ length }, (_, index) => [`other-${index}`, amount]),
+      );
+    const events = (now: InsightCounts) =>
+      detectInsights(
+        site(80, (n) => ({
+          counts: { event: n === 0 ? now : { ...many(99, 199), steady: 100 } },
+        })),
+      ).flatMap(({ signals }) => signals.map(({ name }) => name));
+    expect(events(many(101, 200))).not.toContain("steady");
+    expect(events(many(101, 199))).toContain("steady");
+  });
+
   it("reads names that are also properties of every object", () => {
     const days = site(80, (n) =>
       n === 0
@@ -340,6 +377,20 @@ describe("looksAutomated", () => {
         spike({ bounces: 130, clients: { [VISITOR]: 60, [BOT]: 200 } }),
       ),
     ).toBe(false);
+    // Fewer visitors of another kind do not hide what grew.
+    const other = JSON.stringify(["Safari", "iOS", "DE", "Europe/Berlin"]);
+    expect(
+      looksAutomated(
+        site(40, (n) => ({
+          sessions: n === 0 ? 260 : 60,
+          bounces: n === 0 ? 240 : 30,
+          clients:
+            n === 0
+              ? { [VISITOR]: 1, [other]: 1, [BOT]: 200 }
+              : { [VISITOR]: 100, [other]: 100 },
+        })),
+      ),
+    ).toBe(true);
     const kinds = Object.fromEntries(
       Array.from({ length: 20 }, (_, index) => [`kind-${index}`, 13]),
     );

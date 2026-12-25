@@ -22,6 +22,7 @@ import {
   sort,
 } from "@/lib/db";
 import {
+  EMPTY_FILTER_DOCUMENT,
   parseGoalFilter,
   prepareScopedQuery,
   queryWindowToTime,
@@ -38,6 +39,7 @@ import {
   type InsightDay,
   type InsightDaySummary,
   type InsightGoalCounts,
+  MAX_INSIGHT_NAMES,
 } from "@/lib/insights/day-summary";
 
 const DAY_MS = 86_400_000;
@@ -45,12 +47,8 @@ const DAY_MS = 86_400_000;
 export const INSIGHT_DAY_CHUNK = 7;
 /** More goals than this are not checked for insights. */
 export const MAX_INSIGHT_GOALS = 20;
-/**
- * Names kept per day. Every name past this has a share far below what an
- * insight needs, so leaving it out equals 0.
- */
-const MAX_NAMES = 200;
 const MAX_CLIENTS = 100;
+const MAX_LOCAL_HOSTS = 20;
 
 /** The number of a calendar day: days since 1970-01-01. */
 export function insightDayAt(timestampMs: number, timeZone: string): number {
@@ -69,31 +67,20 @@ export function insightDayStartMs(day: number, timeZone: string): number {
 }
 
 /** Hosts of a developer's own machine or network. */
-const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]", "::1"];
-const LOCAL_HOST_STARTS = [
-  "192.168.",
-  // With a digit, because 10.example is a public name.
-  ...Array.from({ length: 10 }, (_, digit) => `10.${digit}`),
-];
-const LOCAL_HOST_ENDS = [".local", ".localhost"];
 const localHostSql = (column: string) =>
-  `(${[
-    `${column} IN (${LOCAL_HOSTS.map((host) => `'${host}'`).join(", ")})`,
-    ...LOCAL_HOST_STARTS.map((start) => `${column} GLOB '${start}*'`),
-    ...LOCAL_HOST_ENDS.map((end) => `${column} GLOB '*${end}'`),
-  ].join(" OR ")})`;
-const WITHOUT_LOCAL_HOSTS = parseFilterDsl(
-  `NOT (${[
-    ...LOCAL_HOSTS.map((host) => `eq "${host}"`),
-    ...LOCAL_HOST_STARTS.map((start) => `startsWith "${start}"`),
-    ...LOCAL_HOST_ENDS.map((end) => `endsWith "${end}"`),
-  ]
-    .map((condition) => `page.hostname ${condition}`)
-    .join(" OR ")})`,
-  analyticsFilterRegistry,
-);
+  `(${column} IN ('localhost', '127.0.0.1', '[::1]', '::1')
+    OR ${column} GLOB '*.local' OR ${column} GLOB '*.localhost'
+    OR (${column} NOT GLOB '*[^0-9.]*' AND (${[
+      "10.*",
+      "192.168.*",
+      "172.1[6-9].*",
+      "172.2[0-9].*",
+      "172.3[01].*",
+    ]
+      .map((range) => `${column} GLOB '${range}'`)
+      .join(" OR ")})))`;
 
-const countsSql = (name: string, where = "1", limit = MAX_NAMES) =>
+const countsSql = (name: string, where = "1", limit = MAX_INSIGHT_NAMES) =>
   `(SELECT json_group_object(name, amount) FROM (
     SELECT ${name} AS name, COUNT(DISTINCT visitor_id) AS amount
     FROM day_visits WHERE ${where}
@@ -102,7 +89,7 @@ const countsSql = (name: string, where = "1", limit = MAX_NAMES) =>
 
 /** One pass over the visits of the day; all numbers come from the copy. */
 const VISITS_SQL = `
-WITH day_visits AS MATERIALIZED (
+WITH all_visits AS MATERIALIZED (
   SELECT visitor_id, session_id, MAX(COALESCE(duration_ms, 0), 0) AS duration_ms,
     COALESCE(hostname, '') AS hostname, COALESCE(pathname, '') AS pathname,
     COALESCE(referrer_host, '') AS referrer_host,
@@ -113,9 +100,13 @@ WITH day_visits AS MATERIALIZED (
   FROM visits
   WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
     AND started_at >= ? AND started_at < ?
-    AND NOT ${localHostSql("COALESCE(hostname, '')")}
-)
+),
+day_visits AS (SELECT * FROM all_visits WHERE NOT ${localHostSql("hostname")})
 SELECT
+  (SELECT json_group_array(hostname) FROM (
+    SELECT DISTINCT hostname FROM all_visits
+    WHERE ${localHostSql("hostname")} ORDER BY hostname LIMIT ${MAX_LOCAL_HOSTS}
+  )) AS localHosts,
   (SELECT COUNT(DISTINCT visitor_id) FROM day_visits) AS visitors,
   (SELECT COUNT(*) FROM day_visits) AS visits,
   (SELECT COUNT(DISTINCT session_id) FROM day_visits) AS sessions,
@@ -144,9 +135,10 @@ SELECT json_group_object(name, amount) AS event FROM (
   WHERE events.site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
     AND events.occurred_at >= ? AND events.occurred_at < ?
     AND NOT ${localHostSql("COALESCE(visits.hostname, '')")}
-  GROUP BY names.id ORDER BY amount DESC, names.id LIMIT ${MAX_NAMES}
+  GROUP BY names.name ORDER BY amount DESC, names.name LIMIT ${MAX_INSIGHT_NAMES}
 )`;
 
+type RowValues = Record<string, unknown>;
 interface StoredGoal extends InsightGoalCounts {
   readonly fingerprint: string;
 }
@@ -156,7 +148,7 @@ async function countGoals(
   env: Env,
   siteId: string,
   timeZone: string,
-  days: readonly number[],
+  days: readonly { readonly day: number; readonly localHosts: string[] }[],
 ): Promise<StoredGoals[]> {
   const { items } = await queryGoalDefinitionsPage(
     env,
@@ -166,7 +158,7 @@ async function countGoals(
   if (items.length === 0) return days.map(() => ({}));
   const conditions = items.map(parseGoalFilter);
   const result: StoredGoals[] = [];
-  for (const day of days) {
+  for (const { day, localHosts } of days) {
     const endExclusiveMs = insightDayStartMs(day + 1, timeZone);
     const window = {
       startMs: insightDayStartMs(day, timeZone),
@@ -174,17 +166,23 @@ async function countGoals(
       nowMs: endExclusiveMs,
       timeZone,
     };
+    // An event without a visit has no host and still counts.
     const { filters } = prepareScopedQuery("goal-summary", {
       // The planner reads only the subject of the context.
       context: { subject: { kind: "site", siteId } } as never,
-      filters: WITHOUT_LOCAL_HOSTS,
+      filters: parseFilterDsl(
+        localHosts.length > 0
+          ? `NOT (page.hostname in ${JSON.stringify(localHosts)})`
+          : "",
+        analyticsFilterRegistry,
+      ),
       time: queryWindowToTime(window),
     });
     const rows = await queryGoalSummariesFromD1(
       env,
       siteId,
       window,
-      filters ?? WITHOUT_LOCAL_HOSTS,
+      filters ?? EMPTY_FILTER_DOCUMENT,
       conditions,
     );
     result.push(
@@ -235,13 +233,23 @@ export async function buildInsightDays(
       ];
     }),
   );
-  const goals = await countGoals(env, siteId, timeZone, days);
+  const goals = await countGoals(
+    env,
+    siteId,
+    timeZone,
+    days.map((day, index) => ({
+      day,
+      localHosts: JSON.parse(
+        String((results[2 * index]!.results[0] as RowValues).localHosts),
+      ) as string[],
+    })),
+  );
   const { columns } = schema.site_insight_days;
 
   await database.batch(
     days.map((day, index) => {
       const row = (offset: number) =>
-        results[2 * index + offset]!.results[0] as Record<string, unknown>;
+        results[2 * index + offset]!.results[0] as RowValues;
       const visits = row(0);
       const counts = (value: unknown) =>
         JSON.parse(String(value)) as InsightCounts;

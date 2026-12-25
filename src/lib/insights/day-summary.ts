@@ -28,6 +28,11 @@ export interface InsightDay extends InsightDaySummary {
   readonly goals: Readonly<Record<string, InsightGoalCounts>>;
 }
 
+/**
+ * Names kept per day and dimension. When a day has this many, a name that is
+ * missing had at most as many as the last one that was kept.
+ */
+export const MAX_INSIGHT_NAMES = 200;
 /** Raised when a stored day no longer means the same. */
 export const INSIGHT_DAY_VERSION = 1;
 export const UNKNOWN_COUNTRY = "";
