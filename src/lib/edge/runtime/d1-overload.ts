@@ -30,14 +30,17 @@ export function isD1Overload(error: unknown): boolean {
  */
 export async function retryD1Overload<T>(read: () => Promise<T>): Promise<T> {
   const invocation = currentInvocationLogger();
-  let deadline = invocation && deadlines.get(invocation);
+  let deadline: number | undefined;
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await read();
     } catch (error) {
       if (attempt >= RETRY_DELAYS_MS.length || !isD1Overload(error))
         throw error;
-      deadline ??= Date.now() + MAX_TOTAL_WAIT_MS;
+      // Read it only now: a parallel read may have been refused first.
+      deadline ??=
+        (invocation && deadlines.get(invocation)) ??
+        Date.now() + MAX_TOTAL_WAIT_MS;
       if (invocation) deadlines.set(invocation, deadline);
       // Without the random part, refused requests would all return together.
       const delay = RETRY_DELAYS_MS[attempt]! * (0.75 + Math.random() / 2);
