@@ -1581,6 +1581,7 @@ funnels:
   sessions: Sessions
   visitors: Visitors
   conversion: Conversion
+  pathsAfterStep: "Paths after this"
   stepConversion: Step conversion rate
   dropOff: Drop-off
   updated: Updated
@@ -1631,6 +1632,16 @@ attribution:
   compareTitle: "Model comparison"
   compareDescription: "How each model divides the same conversions. The difference between first and last touch hints at the stage where a channel tends to appear."
   compareBy: "Compared value"
+  selectionTitle: "Conversions credited to {dimension} {value}"
+  selectionHint: "Select a row of a table to see how the conversions credited to it are divided in the other tables. The page filter does not change."
+  selectionNote: "Numbers and shares in the other tables only count these conversions. The metrics, trend and paths still show all of them."
+  clearSelection: "Clear selection"
+  restValues: "Others"
+  notListed: "Not among the top values of this conversion, so it is part of “Others”."
+  conversionsTitle: "Conversion comparison"
+  conversionsDescription: "Where up to 4 conversions come from, side by side, with the same model and lookback. Purchases count per order, all others: {counting}."
+  addConversion: "Add conversion"
+  removeConversion: "Remove {name}"
   conversions: "Conversions"
   share: "Share"
   converted: "Converted visitors"
@@ -1676,6 +1687,8 @@ attribution:
     fourth: "4th to last"
     earlier: "Earlier sessions"
   dimensions:
+    referrer_site: "Site"
+    referrer: "Domain"
     landing: "Entry page"
     platform: "Ad platform"
     source: "UTM source"
@@ -1733,6 +1746,13 @@ sessionPaths:
   moreSteps: "More steps"
   noOtherStep: "No other step"
   empty: "No session matches this start and end in the selected period."
+  viewSessions: "View sessions"
+  setAsStart: "Set as start"
+  setAsEnd: "Set as end"
+  nodeSessions: "{count} sessions"
+  saveAsFunnel: "Save as funnel"
+  funnelNotice: "A funnel allows other steps in between, while the steps of a path follow each other directly. So the numbers of the funnel can be higher."
+  funnelMergedNotice: "Funnels cannot merge IDs in addresses. Steps with :id match the start and end of the address instead, which can include other pages. You can change this in the filter."
   nodes:
     pages: "Pages"
     events: "Events"

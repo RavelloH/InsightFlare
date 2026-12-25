@@ -887,6 +887,7 @@ export function toolsFor(
             {
               ...baseQuery,
               ...attribution!,
+              match: options.attribution.parse(params).creditedTo,
               // Visitors are only read together with a trend.
               interval: "month",
             },

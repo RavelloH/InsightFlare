@@ -19,6 +19,8 @@ export type AttributionModel = (typeof ATTRIBUTION_MODELS)[number];
 
 export const ATTRIBUTION_DIMENSIONS = [
   "channel",
+  /** The referrer with all domains of a known site in one. */
+  "referrer_site",
   "referrer",
   "platform",
   "landing",
@@ -71,6 +73,28 @@ export function parseAttributionConversion(
     : null;
 }
 
+/** The sessions with this value of a dimension; "" if it is empty. */
+export interface AttributionMatch {
+  readonly dimension: AttributionDimension;
+  readonly value: string;
+}
+
+/** `<dimension>:<value>`, else null. */
+export function parseAttributionMatch(value: string): AttributionMatch | null {
+  const split = value.indexOf(":");
+  const dimension = ATTRIBUTION_DIMENSIONS.find(
+    (item) => item === value.slice(0, Math.max(split, 0)),
+  );
+  return dimension && value.length <= 4096
+    ? { dimension, value: value.slice(split + 1) }
+    : null;
+}
+
+export const formatAttributionMatch = ({
+  dimension,
+  value,
+}: AttributionMatch): string => `${dimension}:${value}`;
+
 export interface AttributionCredit {
   /** Not a whole number if a model shares conversions between touches. */
   readonly conversions: number;
@@ -118,7 +142,9 @@ export interface AttributionGroup {
   /** From the first touch to the conversion. */
   readonly averageDelayMs: number | null;
   /** Most conversions first; the row without a touch comes last. Holds the
-   * largest values by conversions, by gross and by net, under any model. */
+   * largest values by conversions, by gross and by net, under any model. In a
+   * report about the credits of some sessions, only those credits, while the
+   * totals above still cover all conversions. */
   readonly items: readonly AttributionRow[];
   /** The values that did not fit, added up. */
   readonly other: (AttributionRow & { readonly values: number }) | null;

@@ -2,6 +2,7 @@ import { SYSTEM_EVENT_IDS } from "@insightflare/sdk-core/protocol";
 
 import {
   buildAdPlatformSqlExpression,
+  buildReferrerSiteSqlExpression,
   buildTrafficChannelSqlExpression,
 } from "@/lib/analytics/traffic-channel-rules";
 import {
@@ -15,12 +16,14 @@ import {
   ATTRIBUTION_MODELS,
   type AttributionCounting,
   type AttributionDimension,
+  type AttributionMatch,
   type AttributionModel,
   type AttributionReport,
   type AttributionValueCredits,
   buildAttributionReport,
 } from "@/lib/attribution/report";
 import type { EventTargetInput } from "@/lib/edge/analytics/contract/event-identity";
+import { runWithQueryIdentity } from "@/lib/edge/analytics-engine/query-registry";
 import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import type { RevenueReporting } from "@/lib/revenue/report";
@@ -32,6 +35,7 @@ import {
   EVENT_VISITOR_ID_SQL,
   queryD1All,
 } from "./core";
+import { createConversionBatch, fitsConversionBatch } from "./core-sources";
 import { buildTimeBuckets, timeBucketCase } from "./core-time";
 import type { Interval } from "./core-types";
 import { baseGoalDataset } from "./goal-timeseries";
@@ -49,6 +53,7 @@ import {
   type RevenueConversion,
 } from "./revenue-report";
 import { compileMarkedObservationSource } from "./scoped-dataset";
+import { unionRowsSql } from "./union-rows";
 
 const DAY_MS = 86_400_000;
 
@@ -227,6 +232,7 @@ ${goal.cte},${visitorConversions(
 
 const DIMENSION_SQL: Readonly<Record<AttributionDimension, string>> = {
   channel: buildTrafficChannelSqlExpression("e."),
+  referrer_site: buildReferrerSiteSqlExpression("e."),
   referrer: "TRIM(COALESCE(e.referrer_host, ''))",
   platform: buildAdPlatformSqlExpression("e."),
   landing: "COALESCE(e.pathname, '')",
@@ -240,8 +246,20 @@ const DIMENSION_SQL: Readonly<Record<AttributionDimension, string>> = {
 };
 
 const GROUP = "visitor_id, currency, bucket";
-/** Follows the time and session in a packed touch. */
+/** Follows the time and session in a packed touch, before its values. */
 const SEPARATOR = "char(31)";
+const valuesSql = (touch: string) =>
+  `substr(${touch}, instr(${touch}, ${SEPARATOR}) + 1)`;
+const valueSql = (values: string, index: string) =>
+  `json_extract(${values}, '$[' || ${index} || ']')`;
+/** What a report reads of a touch: its value of a dimension. */
+interface TouchValue {
+  readonly dimension: AttributionDimension;
+  /** Only of these sessions. */
+  readonly match?: AttributionMatch;
+}
+/** The value of touches that a report leaves out. They still take part. */
+const UNMATCHED = "\u001e";
 
 /** The converting session counts even if it began before the lookback. */
 const ownTouchSql = (lookbackMs: number) =>
@@ -254,7 +272,7 @@ const touchesWindow = (lookbackMs: number) =>
  * `attribution_stream`: the conversions (with an ID) and the touches around
  * them (without one).
  *
- * A touch is packed as its time, session and value, so that texts compare in
+ * A touch is packed as its time, session and values, so that texts compare in
  * the order of touches. Entries of sessions and conversions form one stream
  * for each visitor. Window frames then find the touches of a conversion, and
  * the conversions of a touch, so the work does not grow with the number of
@@ -264,7 +282,8 @@ const touchesWindow = (lookbackMs: number) =>
  * Buckets only divide the stream. They have no influence on the touches.
  */
 const streamCte = (
-  dimension: AttributionDimension,
+  /** The value of each match is a binding of this part. */
+  values: readonly TouchValue[],
   lookbackMs: number,
   bucketSql: (column: string) => string,
 ) => `
@@ -287,7 +306,13 @@ attribution_lookups AS (
 ),
 attribution_stream AS MATERIALIZED (
   SELECT k.*, COALESCE(k.anchor_at, e.started_at) AS at, e.started_at AS entered_at,
-    printf('%015d', e.started_at) || e.session_id || ${SEPARATOR} || ${DIMENSION_SQL[dimension]} AS touch,
+    printf('%015d', e.started_at) || e.session_id || ${SEPARATOR} || json_array(${values
+      .map(({ dimension, match }) =>
+        match
+          ? `CASE WHEN ${DIMENSION_SQL[match.dimension]} = ? THEN ${DIMENSION_SQL[dimension]} ELSE char(${UNMATCHED.charCodeAt(0)}) END`
+          : DIMENSION_SQL[dimension],
+      )
+      .join(", ")}) AS touch,
     ${DIMENSION_SQL.channel} = 'direct' AS direct
   FROM attribution_lookups k LEFT JOIN visits e
     ON e.rowid = (SELECT f.rowid FROM visits f
@@ -362,8 +387,8 @@ const creditSql = (model: AttributionModel) => {
   const sum = (value: string) =>
     `sum(CASE WHEN model = '${model}' THEN ${value} ELSE 0 END)`;
   return `${sum("conversions")} AS ${model}_conversions,
-    CAST(${sum("amount")} AS TEXT) AS ${model}_gross,
-    CAST(${sum("refunded")} AS TEXT) AS ${model}_refunds`;
+    ${sum("amount")} AS ${model}_gross,
+    ${sum("refunded")} AS ${model}_refunds`;
 };
 
 const STEPS = Array.from(
@@ -374,9 +399,9 @@ const STEP_COLUMNS = STEPS.map((step) => `step${step}`).join(", ");
 
 /** A step of a path, counted back from the conversion. A converting session
  * that began before the lookback comes before all others. */
-const stepSql = (step: number) => `CASE
+const stepSql = (step: number, valueIndex: number) => `CASE
       WHEN known >= ${step} THEN json_extract(recent, '$[${step - 1}]')
-      WHEN known = ${step - 1} THEN substr(own, instr(own, ${SEPARATOR}) + 1) END`;
+      WHEN known = ${step - 1} THEN ${valueSql(valuesSql("own"), String(valueIndex))} END`;
 
 /**
  * `attribution_paths`: conversions by the last touches before them. Each touch
@@ -384,7 +409,7 @@ const stepSql = (step: number) => `CASE
  * a conversion holds the path. The number of touches in the window tells how
  * much of it belongs to the conversion.
  */
-const pathsCte = (lookbackMs: number) => `
+const pathsCte = (lookbackMs: number, valueIndex: number) => `
 attribution_chained AS (
   SELECT s.*, CASE WHEN id IS NULL THEN substr(touch, 1, instr(touch, ${SEPARATOR})) || json_array(
       ${STEPS.map((step) =>
@@ -394,13 +419,14 @@ attribution_chained AS (
       ).join(",\n      ")}
     ) END AS chain
   FROM (
-    SELECT *, substr(touch, instr(touch, ${SEPARATOR}) + 1) AS value FROM attribution_stream
+    SELECT *, ${valueSql(valuesSql("touch"), String(valueIndex))} AS value
+    FROM attribution_stream
   ) s
 ),
 attribution_journeys AS MATERIALIZED (
   SELECT currency, amount, refunded, known + (own IS NOT NULL) AS touches,
     max(0, occurred_at - CAST(substr(COALESCE(own, first_known), 1, 15) AS INTEGER)) AS delay,
-    ${STEPS.map((step) => `${stepSql(step)} AS step${step}`).join(",\n    ")}
+    ${STEPS.map((step) => `${stepSql(step, valueIndex)} AS step${step}`).join(",\n    ")}
   FROM (
     SELECT *, substr(last_chain, instr(last_chain, ${SEPARATOR}) + 1) AS recent FROM (
       SELECT s.*, ${ownTouchSql(lookbackMs)} AS own,
@@ -426,6 +452,18 @@ const boundSql = (value: string, bounds: readonly number[]) =>
     .reverse()
     .join(" ")} END`;
 
+const PATH_COLUMNS = [
+  "section",
+  "currency",
+  "position",
+  ...STEPS.map((step) => `step${step}`),
+  "earlier",
+  "paths",
+  "conversions",
+  "gross",
+  "refunds",
+  "delay",
+];
 /** Everything in rows with the same columns, so that one query reads it. */
 const pathRowsSql = (limit: number, flows: boolean) => {
   // The path without a known session does not take the place of another one.
@@ -525,6 +563,195 @@ type Row = Record<string, string | number | null>;
 const text = (value: string | number | null | undefined) =>
   value === null || value === undefined ? null : String(value);
 
+const TOTAL_COLUMNS = [
+  "conversions",
+  "visitors",
+  "attributed",
+  "gross",
+  "refunds",
+  "touches",
+  "delay",
+];
+const CREDIT_COLUMNS = ATTRIBUTION_MODELS.flatMap((model) =>
+  ["conversions", "gross", "refunds"].map((name) => `${model}_${name}`),
+);
+
+/**
+ * `attribution_reports`: the credits by the values of each report, next to the
+ * totals of the currency. All reports share the credits, which are added up by
+ * the combinations of their values first.
+ */
+const reportsCte = (
+  lookbackMs: number,
+  reports: readonly { readonly valueIndex: number; readonly trend: boolean }[],
+) => `${touchesCte(lookbackMs)},
+attribution_totals AS (
+  SELECT currency, count(*) AS conversions,
+    count(DISTINCT NULLIF(visitor_id, '')) AS visitors,
+    sum(touches > 0) AS attributed, CAST(sum(amount) AS TEXT) AS gross,
+    CAST(sum(refunded) AS TEXT) AS refunds, sum(touches) AS touches,
+    sum(CASE WHEN touches > 0 THEN max(0,
+      occurred_at - CAST(substr(first_touch, 1, 15) AS INTEGER)) ELSE 0 END) AS delay
+  FROM attribution_touched GROUP BY currency
+),
+attribution_credits AS MATERIALIZED (
+  SELECT currency, ${valuesSql("touch")} AS touch_values, bucket,
+    ${ATTRIBUTION_MODELS.map(creditSql).join(",\n    ")}
+  FROM (${CREDITS_SQL}) GROUP BY 1, 2, 3
+),
+attribution_reports AS (
+  SELECT c.*, ${TOTAL_COLUMNS.map((name) => `t.${name}`).join(", ")}
+  FROM (
+    SELECT r.key AS report, currency,
+      ${valueSql("touch_values", "json_extract(r.value, '$.valueIndex')")} AS value,
+      CASE WHEN json_extract(r.value, '$.trend') THEN bucket ELSE 0 END AS bucket,
+      ${CREDIT_COLUMNS.map((name) =>
+        name.endsWith("_conversions")
+          ? `sum(${name}) AS ${name}`
+          : `CAST(sum(${name}) AS TEXT) AS ${name}`,
+      ).join(",\n      ")}
+    FROM attribution_credits
+      CROSS JOIN json_each('${JSON.stringify(reports)}') r
+    GROUP BY 1, 2, 3, 4
+  ) c INNER JOIN attribution_totals t ON t.currency IS c.currency
+)`;
+
+/** What one card of the page asks of the same conversions. */
+type AttributionReading = TouchValue & {
+  readonly kind: "report" | "paths";
+  readonly limit: number;
+  /** Also read the trend. */
+  readonly interval?: Interval;
+};
+
+interface AttributionInput {
+  readonly env: Env;
+  readonly window: QueryWindow;
+  readonly conversions: ConversionSource;
+  readonly lookbackMs: number;
+  readonly reading: AttributionReading;
+}
+
+/**
+ * The rows of each reading. The conversions, the sessions before them and the
+ * entries of these sessions are read once for all of them.
+ */
+async function readAttributions(
+  inputs: readonly AttributionInput[],
+): Promise<Row[][] | "budgetFallback" | "sourceFallback"> {
+  const { env, window, conversions, lookbackMs } = inputs[0]!;
+  const readings = inputs.map(({ reading }) => reading);
+  const [interval, ...otherIntervals] = new Set(
+    readings.flatMap((reading) => reading.interval ?? []),
+  );
+  const [paths, ...otherPaths] = readings.filter(
+    ({ kind }) => kind === "paths",
+  );
+  if (
+    otherIntervals.length ||
+    otherPaths.length ||
+    inputs.some((input) => input.env.DB !== env.DB)
+  )
+    return "sourceFallback";
+
+  const values: TouchValue[] = [];
+  const valueIndex = ({ dimension, match }: TouchValue) => {
+    const index = values.findIndex(
+      (value) =>
+        value.dimension === dimension &&
+        value.match?.dimension === match?.dimension &&
+        value.match?.value === match?.value,
+    );
+    return index < 0 ? values.push({ dimension, match }) - 1 : index;
+  };
+  const indexes = readings.map(valueIndex);
+  const buckets = interval ? buildTimeBuckets(window, interval) : null;
+  const reports = readings.flatMap(({ kind, interval: trend }, index) =>
+    kind === "report"
+      ? [{ valueIndex: indexes[index]!, trend: Boolean(trend) }]
+      : [],
+  );
+  const sql = `${[
+    conversions.cte,
+    streamCte(values, lookbackMs, (column) =>
+      buckets
+        ? timeBucketCase(buckets, column, { compactUniform: true }).sql
+        : "0",
+    ),
+    ...(reports.length ? [reportsCte(lookbackMs, reports)] : []),
+    ...(paths ? [pathsCte(lookbackMs, indexes[readings.indexOf(paths)]!)] : []),
+  ].join(",")}
+${unionRowsSql([
+  ...(reports.length
+    ? [
+        {
+          columns: [
+            "report",
+            "currency",
+            "value",
+            "bucket",
+            ...CREDIT_COLUMNS,
+            ...TOTAL_COLUMNS,
+          ],
+          rows: "attribution_reports",
+        },
+      ]
+    : []),
+  ...(paths
+    ? [
+        {
+          columns: PATH_COLUMNS,
+          rows: `(${pathRowsSql(paths.limit, paths.dimension === "channel")})`,
+        },
+      ]
+    : []),
+])}`;
+  const bindings = [
+    ...conversions.bindings,
+    ...values.flatMap(({ match }) => (match ? [match.value] : [])),
+  ];
+  if (inputs.length > 1 && !fitsConversionBatch(sql, bindings.length))
+    return "budgetFallback";
+  const rows = await queryD1All<Row>(env, sql, bindings);
+  let report = 0;
+  return readings.map(({ kind }) => {
+    if (kind === "paths")
+      return rows.filter((row) => typeof row.section === "string");
+    const own = report++;
+    return rows.filter((row) => row.report === own);
+  });
+}
+
+const attributionBatch = createConversionBatch<AttributionInput, Row[]>(
+  (inputs) =>
+    runWithQueryIdentity(
+      { id: "analytics.attribution-report", variant: "batch" },
+      () => readAttributions(inputs),
+    ),
+);
+/** Lets the attribution reports of one request share a statement. */
+export const runWithAttributionBatch = attributionBatch.run;
+
+function readAttribution(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  source: AttributionSource,
+  lookbackDays: number,
+  reading: AttributionReading,
+): Promise<Row[]> {
+  const conversions = conversionSource(siteId, window, filters, source);
+  const lookbackMs = lookbackDays * DAY_MS;
+  const input = { env, window, conversions, lookbackMs, reading };
+  return attributionBatch.read(
+    siteId,
+    window,
+    { input, group: JSON.stringify([conversions, lookbackMs]) },
+    async () => ((await readAttributions([input])) as Row[][])[0]!,
+  );
+}
+
 /** The last sessions before the conversions, in order. */
 export async function queryAttributionPathsFromD1(
   env: Env,
@@ -538,15 +765,17 @@ export async function queryAttributionPathsFromD1(
     readonly limit: number;
   },
 ): Promise<AttributionPathReport> {
-  const conversions = conversionSource(siteId, window, filters, source);
   const lookbackMs = options.lookbackDays * DAY_MS;
-  const flows = options.dimension === "channel";
-  const rows = await queryD1All<Row>(
+  const { dimension, limit } = options;
+  const flows = dimension === "channel";
+  const rows = await readAttribution(
     env,
-    `${conversions.cte},${streamCte(options.dimension, lookbackMs, () => "0")},${pathsCte(
-      lookbackMs,
-    )}${pathRowsSql(options.limit, flows)}`,
-    [...conversions.bindings],
+    siteId,
+    window,
+    filters,
+    source,
+    options.lookbackDays,
+    { kind: "paths", dimension, limit },
   );
   const section = (name: string) => rows.filter((row) => row.section === name);
   const amounts = (row: Row) => ({
@@ -596,6 +825,8 @@ export async function queryAttributionReportFromD1(
     readonly dimension: AttributionDimension;
     readonly lookbackDays: number;
     readonly limit: number;
+    /** Only what the models credit to these sessions. */
+    readonly match?: AttributionMatch;
     /** Also read the trend and the visitors under the filter. */
     readonly interval?: Interval;
   },
@@ -603,44 +834,24 @@ export async function queryAttributionReportFromD1(
   const buckets = options.interval
     ? buildTimeBuckets(window, options.interval)
     : null;
-  const bucketSql = (column: string) =>
-    buckets
-      ? timeBucketCase(buckets, column, { compactUniform: true }).sql
-      : "0";
-  const conversions = conversionSource(siteId, window, filters, source);
-  const lookbackMs = options.lookbackDays * DAY_MS;
   const readVisitors = async () =>
     buckets && countsVisitors(filters)
       ? (await queryOverviewAggregate(env, siteId, window, filters)).value
           .visitors
       : null;
-  const readRows = () =>
-    queryD1All<Row>(
+  const { dimension, match, interval, limit } = options;
+  const [rows, visitors] = await Promise.all([
+    readAttribution(
       env,
-      `${conversions.cte},${streamCte(
-        options.dimension,
-        lookbackMs,
-        bucketSql,
-      )},${touchesCte(lookbackMs)},
-attribution_totals AS (
-  SELECT currency, count(*) AS conversions,
-    count(DISTINCT NULLIF(visitor_id, '')) AS visitors,
-    sum(touches > 0) AS attributed, CAST(sum(amount) AS TEXT) AS gross,
-    CAST(sum(refunded) AS TEXT) AS refunds, sum(touches) AS touches,
-    sum(CASE WHEN touches > 0 THEN max(0,
-      occurred_at - CAST(substr(first_touch, 1, 15) AS INTEGER)) ELSE 0 END) AS delay
-  FROM attribution_touched GROUP BY currency
-),
-attribution_credits AS (
-  SELECT currency, substr(touch, instr(touch, ${SEPARATOR}) + 1) AS value, bucket,
-    ${ATTRIBUTION_MODELS.map(creditSql).join(",\n    ")}
-  FROM (${CREDITS_SQL}) GROUP BY 1, 2, 3
-)
-SELECT c.*, t.conversions, t.visitors, t.attributed, t.gross, t.refunds, t.touches, t.delay
-FROM attribution_credits c INNER JOIN attribution_totals t ON t.currency IS c.currency`,
-      [...conversions.bindings],
-    );
-  const [rows, visitors] = await Promise.all([readRows(), readVisitors()]);
+      siteId,
+      window,
+      filters,
+      source,
+      options.lookbackDays,
+      { kind: "report", dimension, match, interval, limit },
+    ),
+    readVisitors(),
+  ]);
   const totals = new Map(
     rows.map((row) => [
       text(row.currency),
@@ -656,9 +867,12 @@ FROM attribution_credits c INNER JOIN attribution_totals t ON t.currency IS c.cu
       },
     ]),
   );
+  const credited = match
+    ? rows.filter(({ value }) => value !== null && value !== UNMATCHED)
+    : rows;
   return buildAttributionReport(
     [...totals.values()],
-    rows.map((row) => ({
+    credited.map((row) => ({
       currency: text(row.currency),
       value: text(row.value),
       bucket: Number(row.bucket),
@@ -674,7 +888,7 @@ FROM attribution_credits c INNER JOIN attribution_totals t ON t.currency IS c.cu
       ) as AttributionValueCredits["models"],
     })),
     source.kind === "purchase" ? source.reporting : null,
-    options.limit,
+    limit,
     buckets
       ? { timestamps: buckets.map((item) => item.timestampMs), visitors }
       : undefined,

@@ -9,7 +9,18 @@ import {
   OTHER_NODE,
   type SessionPathDirection,
   type SessionPathFlow,
+  type SessionPathPosition,
 } from "@/lib/session-paths/report";
+
+/** What can be chosen in the diagram. */
+export interface PathDiagramNode {
+  /** The page or event; null if there is none, so the path is over. */
+  readonly node: string | null;
+  /** Its sessions; null for all that have a path. */
+  readonly position: SessionPathPosition | null;
+  readonly column: number;
+  readonly label: string;
+}
 
 export interface PathDiagramLabels {
   readonly node: (node: string) => string;
@@ -53,6 +64,8 @@ export function createPathDiagram(
   /** Sessions with a page or event in each column, in the same order. Null for
    * the steps that are left out. */
   readonly columnSessions: readonly (number | null)[];
+  /** By the ID of their node. The other nodes add up several things. */
+  readonly choices: ReadonlyMap<string, PathDiagramNode>;
 } {
   const inner = Math.max(
     target?.single ? 1 : 0,
@@ -158,22 +171,45 @@ export function createPathDiagram(
     }));
   const stepOf = (column: number) =>
     direction === "forward" ? column + 1 : last - column;
+  const choices = new Map<string, PathDiagramNode>();
+  for (const { id: key, column, label } of shown) {
+    const { step, node } = nodes.get(key)!;
+    if (node !== OTHER_NODE)
+      choices.set(key, { node, position: { step, node }, column, label });
+  }
+  if (target) {
+    choices.set(TARGET, {
+      node: target.node,
+      position: null,
+      column: columnOf(targetStep),
+      label: labels.node(target.node),
+    });
+    // Only the target, so there is no second step.
+    choices.set(SINGLE, {
+      node: null,
+      position: { step: 2, node: null },
+      column: columnOf(1),
+      label: labels.single,
+    });
+  }
+  const all = [
+    ...shown,
+    ...(target?.single ? [extra(SINGLE, 1, labels.single, muted(30))] : []),
+    ...(hidden ? [extra(MORE, moreStep, labels.more, muted(55))] : []),
+    ...(target && last
+      ? [
+          extra(
+            TARGET,
+            targetStep,
+            labels.node(target.node),
+            "var(--color-foreground)",
+          ),
+        ]
+      : []),
+  ];
   return {
-    nodes: [
-      ...shown,
-      ...(target?.single ? [extra(SINGLE, 1, labels.single, muted(30))] : []),
-      ...(hidden ? [extra(MORE, moreStep, labels.more, muted(55))] : []),
-      ...(target && last
-        ? [
-            extra(
-              TARGET,
-              targetStep,
-              labels.node(target.node),
-              "var(--color-foreground)",
-            ),
-          ]
-        : []),
-    ],
+    nodes: all.map((node) => ({ ...node, selectable: choices.has(node.id) })),
+    choices,
     links: [
       ...flows.map(({ step, source, target: next, sessions }) =>
         link(

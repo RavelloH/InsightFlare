@@ -1,6 +1,6 @@
 import { memo, useMemo } from "react";
 import { BrowserCrossBreakdownCardView } from "@insightflare/product-ui/technology";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import {
   type DeviceTypeIcon,
@@ -132,6 +132,58 @@ function emptyBreakdownUnlessAborted(
   if (error instanceof Error && error.name === "AbortError") throw error;
   return emptyBrowserCrossBreakdown();
 }
+export function browserCrossBreakdownQueryOptions({
+  siteId,
+  window,
+  filters,
+  transport,
+  comparisonQuery,
+}: Pick<
+  BrowserCrossBreakdownGridProps,
+  "siteId" | "window" | "filters" | "transport" | "comparisonQuery"
+>) {
+  const filtersKey = filterQueryKey(filters);
+  const comparisonFiltersKey = comparisonQuery
+    ? filterQueryKey(comparisonQuery.filters)
+    : "none";
+  return queryOptions({
+    queryKey: [
+      "dashboard",
+      "browser-cross-breakdown",
+      siteId,
+      window.from,
+      window.to,
+      window.interval,
+      window.timeZone,
+      filtersKey,
+      comparisonQuery?.mode ?? "none",
+      comparisonQuery?.window.from ?? "none",
+      comparisonQuery?.window.to ?? "none",
+      comparisonQuery?.window.interval ?? "none",
+      comparisonQuery?.window.timeZone ?? "none",
+      comparisonFiltersKey,
+    ],
+    queryFn: async ({ signal }) => {
+      const fetchBreakdown = (
+        requestedWindow: TimeWindow,
+        requestedFilters: FilterDocument,
+      ) =>
+        fetchBrowserCrossBreakdown(siteId, requestedWindow, requestedFilters, {
+          signal,
+          ...(transport ? { transport } : {}),
+        }).catch(emptyBreakdownUnlessAborted);
+
+      const [current, comparison] = await Promise.all([
+        fetchBreakdown(window, filters),
+        comparisonQuery
+          ? fetchBreakdown(comparisonQuery.window, comparisonQuery.filters)
+          : Promise.resolve(null),
+      ]);
+
+      return { current, comparison };
+    },
+  });
+}
 export const BrowserCrossBreakdownGrid = memo(
   function BrowserCrossBreakdownGrid({
     locale,
@@ -143,50 +195,14 @@ export const BrowserCrossBreakdownGrid = memo(
     comparisonQuery,
   }: BrowserCrossBreakdownGridProps) {
     const queryReady = useDashboardQueryReady();
-    const filtersKey = useMemo(() => filterQueryKey(filters), [filters]);
-    const comparisonFiltersKey = useMemo(
-      () =>
-        comparisonQuery ? filterQueryKey(comparisonQuery.filters) : "none",
-      [comparisonQuery],
-    );
     const { data, isFetching, isPending } = useQuery({
-      queryKey: [
-        "dashboard",
-        "browser-cross-breakdown",
+      ...browserCrossBreakdownQueryOptions({
         siteId,
-        window.from,
-        window.to,
-        window.interval,
-        window.timeZone,
-        filtersKey,
-        comparisonQuery?.mode ?? "none",
-        comparisonQuery?.window.from ?? "none",
-        comparisonQuery?.window.to ?? "none",
-        comparisonQuery?.window.interval ?? "none",
-        comparisonQuery?.window.timeZone ?? "none",
-        comparisonFiltersKey,
-      ],
-      queryFn: async ({ signal }) => {
-        const fetchBreakdown = (
-          requestedWindow: TimeWindow,
-          requestedFilters: FilterDocument,
-        ) =>
-          fetchBrowserCrossBreakdown(
-            siteId,
-            requestedWindow,
-            requestedFilters,
-            { signal, ...(transport ? { transport } : {}) },
-          ).catch(emptyBreakdownUnlessAborted);
-
-        const [current, comparison] = await Promise.all([
-          fetchBreakdown(window, filters),
-          comparisonQuery
-            ? fetchBreakdown(comparisonQuery.window, comparisonQuery.filters)
-            : Promise.resolve(null),
-        ]);
-
-        return { current, comparison };
-      },
+        window,
+        filters,
+        transport,
+        comparisonQuery,
+      }),
       enabled: queryReady,
     });
     const currentData = data?.current;

@@ -1,23 +1,16 @@
-import {
-  memo,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { sortLocalTableRows } from "@insightflare/product-ui/tabbed-table";
-import { AutoTransition } from "@insightflare/ui/auto-transition";
+import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
 
-import {
-  TabbedDataTableCard,
-  type TabbedDataTableColumn,
-  type TabbedDataTableLoader,
-  type TabbedDataTableSortState,
+import type {
+  TabbedDataTableColumn,
+  TabbedDataTableSortState,
 } from "@/components/dashboard/common/tabbed-data-table-card";
-import { CategoryLabel } from "@/components/dashboard/custom-dashboards/category-labels";
-import { plainPresentation } from "@/components/dashboard/site-pages/revenue/revenue-labels";
+import {
+  type ComparableRow,
+  compareRows,
+  type ComparisonTableSortKey,
+  createSideColumns,
+  MeasureSelect,
+} from "@/components/dashboard/comparison/comparison-table";
 import {
   ATTRIBUTION_MODELS,
   type AttributionCredit,
@@ -26,30 +19,29 @@ import {
   type AttributionReport,
   type AttributionRow,
 } from "@/lib/attribution/report";
-import { numberFormat } from "@/lib/dashboard/format";
 import {
   formatMinorAmount,
   formatMinorAverage,
   formatRatio,
 } from "@/lib/dashboard-api/client/revenue-format";
 import type { Locale } from "@/lib/i18n/config";
-import type { AppMessages } from "@/lib/i18n/messages";
-import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import { formatCredit } from "./attribution-metrics";
+import type { Dimensions } from "./attribution-values";
 import {
-  type Dimensions,
-  dimensionTabs,
-  useValuePresentation,
-} from "./attribution-values";
-import { SectionSelect } from "./section-select";
+  type DimensionRow,
+  DimensionTable,
+  type DimensionTableContext,
+  matchFor,
+} from "./dimension-table";
 
-interface CreditRow extends AttributionRow {
+interface CreditRow
+  extends AttributionRow, DimensionRow, ComparableRow<CreditRow> {
   readonly key: string;
-  /** Set on the row that adds up the values beyond the limit. */
-  readonly otherValues?: number;
-  /** All conversions of the report, for shares. */
-  readonly total: number;
+  readonly value: string | null;
+  readonly otherValues?: number | null;
+  /** All conversions that the models credit in the table, for shares. */
+  readonly totals: Readonly<Record<AttributionModel, number>>;
 }
 
 type Column<Key extends string> = TabbedDataTableColumn<
@@ -58,27 +50,35 @@ type Column<Key extends string> = TabbedDataTableColumn<
   AttributionDimension
 >;
 
-export interface AttributionTablesProps {
-  readonly locale: Locale;
-  readonly messages: AppMessages;
+export interface AttributionTablesProps extends DimensionTableContext {
   /** Reads the report by one dimension; the page may already have it. */
   readonly load: (
     dimension: AttributionDimension,
   ) => Promise<AttributionReport>;
-  /** Changes with everything that the report depends on. */
-  readonly requestKey: string;
+  /** Set while the page compares two periods or filters. */
+  readonly comparison: {
+    readonly label: string;
+    readonly requestKey: string;
+    readonly load: AttributionTablesProps["load"];
+  } | null;
   /** Null for conversions without an amount. */
   readonly currency: string | null;
   readonly exponent: number;
-  readonly enabled: boolean;
   readonly model: AttributionModel;
 }
 
-const SOURCES: Dimensions = ["channel", "referrer", "platform", "landing"];
+const SOURCES: Dimensions = [
+  "channel",
+  "referrer_site",
+  "referrer",
+  "platform",
+  "landing",
+];
 const UTM: Dimensions = ["source", "medium", "campaign", "term", "content"];
 const VISITORS: Dimensions = ["country", "device"];
 const COMPARED: Dimensions = [
   "channel",
+  "referrer_site",
   "referrer",
   "platform",
   "landing",
@@ -108,130 +108,90 @@ function amountColumn<Key extends string>(
   };
 }
 
+const NO_CREDIT: AttributionCredit = {
+  conversions: 0,
+  grossMinor: "0",
+  refundsMinor: "0",
+  netMinor: "0",
+};
+const NO_CREDITS = Object.fromEntries(
+  ATTRIBUTION_MODELS.map((model) => [model, NO_CREDIT]),
+) as AttributionRow["models"];
+
+/** The rows of one report, and what stands for a value that has none. */
+function creditRows(
+  { groups }: AttributionReport,
+  currency: string | null,
+  matched: boolean,
+) {
+  const group = groups.find((item) => item.currency === currency);
+  const items = group?.items ?? [];
+  const other = group?.other ?? null;
+  const all = [...items, ...(other ? [other] : [])];
+  const totals = Object.fromEntries(
+    ATTRIBUTION_MODELS.map((model) => [
+      model,
+      // Each model credits another number of conversions to a selection.
+      matched
+        ? all.reduce((sum, row) => sum + row.models[model].conversions, 0)
+        : (group?.conversions ?? 0),
+    ]),
+  ) as CreditRow["totals"];
+  const rows = items.map((row): CreditRow => ({
+    ...row,
+    totals,
+    key: row.value === null ? "unattributed" : `value:${row.value}`,
+  }));
+  if (other)
+    rows.push({ ...other, totals, key: "other", otherValues: other.values });
+  const empty = ({ key, value }: CreditRow): CreditRow => ({
+    key,
+    value,
+    totals,
+    models: NO_CREDITS,
+  });
+  return { rows, empty };
+}
+
 function CreditTable<Key extends string>({
-  locale,
-  messages,
   load,
+  comparison,
   requestKey,
   currency,
-  enabled,
-  dimensions,
-  columns,
-  shownKey,
-  defaultSort,
+  ...table
 }: Pick<
   AttributionTablesProps,
-  "locale" | "messages" | "load" | "requestKey" | "currency" | "enabled"
+  "load" | "comparison" | "currency" | keyof DimensionTableContext
 > & {
   readonly dimensions: Dimensions;
   readonly columns: readonly Column<Key>[];
-  /** What the columns show, which changes without a new report. */
   readonly shownKey: string;
   readonly defaultSort: TabbedDataTableSortState<Key>;
+  readonly headerRight?: ReactNode;
 }) {
-  const labels = messages.attribution;
-  const [dimension, setDimension] = useState<AttributionDimension>(
-    dimensions[0],
-  );
-  const tabs = useMemo(
-    () => dimensionTabs(dimensions, messages),
-    [dimensions, messages],
-  );
-  const presentValue = useValuePresentation(dimension, locale, messages);
-  const present = useCallback(
-    (row: CreditRow) =>
-      row.otherValues !== undefined
-        ? plainPresentation(
-            formatI18nTemplate(messages.revenue.otherValues, {
-              count: numberFormat(locale, row.otherValues),
-            }),
-          )
-        : row.value === null
-          ? plainPresentation(labels.unattributed)
-          : presentValue(row.value),
-    [labels, locale, messages, presentValue],
-  );
-  // The model can change while the report is on its way.
-  const latestColumns = useRef(columns);
-  useEffect(() => {
-    latestColumns.current = columns;
-  }, [columns]);
-  const loader = useCallback<
-    TabbedDataTableLoader<AttributionDimension, CreditRow, Key>
-  >(
-    async ({ tab, search, sort }) => {
-      const { groups } = await load(tab);
-      const group = groups.find((item) => item.currency === currency);
-      const total = group?.conversions ?? 0;
-      const rows = (group?.items ?? []).map((row): CreditRow => ({
-        ...row,
-        total,
-        key: row.value === null ? "unattributed" : `value:${row.value}`,
-      }));
-      if (group?.other)
-        rows.push({
-          ...group.other,
-          total,
-          key: "other",
-          otherValues: group.other.values,
-        });
-      const term = search.trim().toLowerCase();
-      const matches = term
-        ? rows.filter(
-            (row) =>
-              // May hold a match, because it adds up values by total only.
-              row.otherValues !== undefined ||
-              present(row).label.toLowerCase().includes(term),
-          )
-        : rows;
-      return {
-        // The report has one order for all models and columns.
-        items: sortLocalTableRows(
-          matches,
-          sort,
-          latestColumns.current,
-          tab,
-          (row) => present(row).label,
-        ),
-        pagination: { hasMore: false, nextCursor: null },
-      };
+  const { match } = table;
+  const loadRows = useCallback(
+    async (dimension: AttributionDimension) => {
+      const matched = matchFor(match, dimension) !== undefined;
+      const [current, reference] = (
+        await Promise.all([
+          load(dimension),
+          ...(comparison ? [comparison.load(dimension)] : []),
+        ])
+      ).map((report) => creditRows(report, currency, matched));
+      return reference ? compareRows(current!, reference) : current!.rows;
     },
-    [currency, load, present],
+    [comparison, currency, load, match],
   );
   return (
-    <TabbedDataTableCard<AttributionDimension, CreditRow, Key>
-      tabs={tabs}
-      value={dimension}
-      onValueChange={setDimension}
-      columns={columns}
-      loader={loader}
-      queryEnabled={enabled}
-      requestKey={JSON.stringify([requestKey, currency])}
-      contentTransitionKey={JSON.stringify([requestKey, currency, shownKey])}
-      defaultSort={defaultSort}
-      rowAdapter={{
-        renderLabel: (row) => <CategoryLabel presentation={present(row)} />,
-        getKey: (row) => row.key,
-        getSearchText: (row) => present(row).label,
-        getExportLabel: (row) => present(row).label,
-        // The page filter selects conversions, not their sources.
-        getInteractive: () => false,
-      }}
-      sortActionLabel={(label) =>
-        formatI18nTemplate(messages.common.sortBy, { label })
-      }
-      loadingLabel={messages.common.loading}
-      emptyLabel={messages.common.noData}
-      errorLabel={labels.loadFailed}
-      search={{
-        actionLabel: messages.common.search,
-        placeholder: (tab) =>
-          formatI18nTemplate(messages.overview.searchInTab, {
-            tab: tab.label,
-          }),
-      }}
-      export={{ labels: messages.common.tableExport }}
-      className="h-full"
+    <DimensionTable<CreditRow, Key>
+      {...table}
+      requestKey={JSON.stringify([
+        requestKey,
+        currency,
+        comparison?.requestKey,
+      ])}
+      loadRows={loadRows}
     />
   );
 }
@@ -239,35 +199,79 @@ function CreditTable<Key extends string>({
 function Section({
   title,
   description,
-  action,
   children,
 }: {
   readonly title: string;
   readonly description?: string;
-  readonly action?: ReactNode;
   readonly children: ReactNode;
 }) {
   // The headings share a row of the grid, so that the tables start together.
   return (
     <section className="row-span-2 grid min-w-0 grid-rows-subgrid gap-3">
-      <div className="flex min-w-0 items-start justify-between gap-4">
-        <div className="min-w-0 flex-1 space-y-1">
-          <h2 className="text-sm font-medium tracking-tight">{title}</h2>
-          {description ? (
-            <p className="text-xs text-muted-foreground">{description}</p>
-          ) : null}
-        </div>
-        <AutoTransition
-          initial={false}
-          duration={0.15}
-          transitionKey={action ? "action" : "none"}
-          className="shrink-0"
-        >
-          {action}
-        </AutoTransition>
+      <div className="min-w-0 space-y-1">
+        <h2 className="text-sm font-medium tracking-tight">{title}</h2>
+        {description ? (
+          <p className="text-xs text-muted-foreground">{description}</p>
+        ) : null}
       </div>
       <div className="min-w-0">{children}</div>
     </section>
+  );
+}
+
+/** What the sources of one kind are credited with, now and before. */
+function ResultSection({
+  title,
+  description,
+  dimensions,
+  columns,
+  ...props
+}: AttributionTablesProps & {
+  readonly title: string;
+  readonly description?: string;
+  readonly dimensions: Dimensions;
+  readonly columns: readonly Column<ResultKey>[];
+}) {
+  const { comparison, messages, model } = props;
+  const [chosen, setChosen] = useState<ResultKey>("conversions");
+  // Without amounts, there are fewer columns to choose from.
+  const column = columns.find(({ key }) => key === chosen) ?? columns[0]!;
+  const comparisonLabel = comparison?.label;
+  const compared = useMemo(
+    () =>
+      comparisonLabel === undefined
+        ? null
+        : createSideColumns<CreditRow, AttributionDimension>({
+            column,
+            tab: dimensions[0],
+            comparisonLabel,
+            messages,
+          }),
+    [column, comparisonLabel, dimensions, messages],
+  );
+  return (
+    <Section title={title} description={description}>
+      <CreditTable<ResultKey | ComparisonTableSortKey>
+        {...props}
+        dimensions={dimensions}
+        columns={compared ?? columns}
+        shownKey={JSON.stringify([model, compared && column.key])}
+        defaultSort={{
+          key: compared ? "current" : "conversions",
+          direction: "desc",
+        }}
+        headerRight={
+          <MeasureSelect
+            label={messages.attribution.compareBy}
+            value={column.key}
+            options={
+              compared && columns.map(({ key, label }) => [key, label] as const)
+            }
+            onChange={setChosen}
+          />
+        }
+      />
+    </Section>
   );
 }
 
@@ -325,7 +329,7 @@ export const AttributionTables = memo(function AttributionTables(
         key: "share",
         label: labels.share,
         getValue: (row) =>
-          row.total ? credit(row).conversions / row.total : 0,
+          row.totals[model] ? credit(row).conversions / row.totals[model] : 0,
         format: (value) => formatRatio(value, locale),
       },
       ...(purchases
@@ -371,40 +375,43 @@ export const AttributionTables = memo(function AttributionTables(
           [labels.visitorsTitle, VISITORS, labels.visitorsDescription],
         ] as const
       ).map(([title, dimensions, description]) => (
-        <Section key={dimensions[0]} title={title} description={description}>
-          <CreditTable
-            {...props}
-            dimensions={dimensions}
-            columns={resultColumns}
-            shownKey={model}
-            defaultSort={{ key: "conversions", direction: "desc" }}
-          />
-        </Section>
+        <ResultSection
+          key={dimensions[0]}
+          {...props}
+          title={title}
+          description={description}
+          dimensions={dimensions}
+          columns={resultColumns}
+        />
       ))}
       <Section
         title={labels.compareTitle}
         description={labels.compareDescription}
-        action={
-          purchases ? (
-            <SectionSelect<Measure>
-              label={labels.compareBy}
-              value={measure}
-              options={[
-                ["grossMinor", messages.revenue.gross],
-                ["netMinor", messages.revenue.net],
-                ["conversions", messages.revenue.orders],
-              ]}
-              onChange={setMeasure}
-            />
-          ) : undefined
-        }
       >
         <CreditTable
           {...props}
+          // Its columns compare the models already.
+          comparison={null}
           dimensions={COMPARED}
           columns={modelColumns}
           shownKey={measure}
           defaultSort={{ key: ATTRIBUTION_MODELS[0], direction: "desc" }}
+          headerRight={
+            <MeasureSelect<Measure>
+              label={labels.compareBy}
+              value={measure}
+              options={
+                purchases
+                  ? [
+                      ["grossMinor", messages.revenue.gross],
+                      ["netMinor", messages.revenue.net],
+                      ["conversions", messages.revenue.orders],
+                    ]
+                  : null
+              }
+              onChange={setMeasure}
+            />
+          }
         />
       </Section>
     </div>

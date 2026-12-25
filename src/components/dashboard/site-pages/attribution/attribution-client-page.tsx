@@ -35,10 +35,13 @@ import {
   ATTRIBUTION_LOOKBACKS,
   ATTRIBUTION_MODELS,
   type AttributionDimension,
+  type AttributionMatch,
   type AttributionReport,
   DEFAULT_ATTRIBUTION_COUNTING,
   DEFAULT_ATTRIBUTION_LOOKBACK,
+  formatAttributionMatch,
   parseAttributionConversion,
+  parseAttributionMatch,
 } from "@/lib/attribution/report";
 import {
   type AttributionRequest,
@@ -63,9 +66,15 @@ import { createAttributionMetricItems } from "./attribution-metrics";
 import { AttributionPaths } from "./attribution-paths";
 import { AttributionTables } from "./attribution-tables";
 import { AttributionTrendCard } from "./attribution-trend-card";
-import { ConversionPicker } from "./conversion-picker";
+import {
+  ConversionComparison,
+  MAX_COMPARED_CONVERSIONS,
+} from "./conversion-comparison";
+import { ConversionPicker, useConversionName } from "./conversion-picker";
+import { matchFor } from "./dimension-table";
 import { SaveGoalButton } from "./save-goal-button";
 import { SectionSelect } from "./section-select";
+import { SelectionBar } from "./selection-bar";
 
 const PURCHASE = "purchase";
 const DEFAULT_MODEL = ATTRIBUTION_MODELS[0];
@@ -104,21 +113,23 @@ const attributionQuery = (
   period: Period,
   request: AttributionRequest,
   currencyMode: string,
+  match?: AttributionMatch,
 ) => {
   const { window, filters } = period;
   // The channels are read once for the numbers, the chart and the tables.
-  const trend = request.dimension === "channel";
+  const trend = request.dimension === "channel" && !match;
   return {
     queryKey: [
       ...reportKey("attribution-report", siteId, period, request, currencyMode),
       trend ? window.interval : null,
+      match ? formatAttributionMatch(match) : null,
     ],
     queryFn: ({ signal }: { signal: AbortSignal }) =>
       fetchAttributionReport(
         siteId,
         window,
         filters,
-        { ...request, trend },
+        { ...request, trend, ...(match && { match }) },
         signal,
       ),
   };
@@ -228,20 +239,39 @@ export function AttributionClientPage({
     () => currencyRequest(searchParams),
     [searchParams],
   );
+  const credited = searchParams.get("credited");
+  const match = useMemo(
+    () => (credited === null ? null : parseAttributionMatch(credited)),
+    [credited],
+  );
+  /** The conversion of the page, and the ones to compare it with. */
+  const comparedKey = JSON.stringify(
+    [
+      ...new Set([
+        conversion,
+        ...searchParams.getAll("versus").filter(parseAttributionConversion),
+      ]),
+    ].slice(0, MAX_COMPARED_CONVERSIONS),
+  );
+  const compared = useMemo(
+    () => JSON.parse(comparedKey) as string[],
+    [comparedKey],
+  );
+  const nameOf = useConversionName(messages, siteId);
   const requestFor = useCallback(
-    (dimension: AttributionDimension) =>
+    (dimension: AttributionDimension, of = conversion) =>
       [
         {
-          conversion,
+          conversion: of,
           dimension,
           lookback,
           counting,
           renewals,
           source: currencyChoice.source,
         },
-        purchases ? currencyChoice.mode : "",
+        of === PURCHASE ? currencyChoice.mode : "",
       ] as const,
-    [conversion, counting, currencyChoice, lookback, purchases, renewals],
+    [conversion, counting, currencyChoice, lookback, renewals],
   );
   const queryFor = useCallback(
     (dimension: AttributionDimension, period: Period) =>
@@ -306,10 +336,23 @@ export function AttributionClientPage({
   const exponent = currencyExponent(currency ?? "") ?? 0;
 
   const requestKey = JSON.stringify(main.queryKey);
+  /** For the tables, to which the selected value applies. */
+  const loadIn = useCallback(
+    (period: Period, dimension: AttributionDimension, of?: string) =>
+      queryClient.fetchQuery(
+        attributionQuery(
+          siteId,
+          period,
+          ...requestFor(dimension, of),
+          matchFor(match, dimension),
+        ),
+      ),
+    [match, queryClient, requestFor, siteId],
+  );
   const load = useCallback(
-    (dimension: AttributionDimension) =>
-      queryClient.fetchQuery(queryFor(dimension, { window, filters })),
-    [filters, queryClient, queryFor, window],
+    (dimension: AttributionDimension, of?: string) =>
+      loadIn({ window, filters }, dimension, of),
+    [filters, loadIn, window],
   );
 
   const pathsKey = JSON.stringify(
@@ -355,8 +398,42 @@ export function AttributionClientPage({
     [replaceSearch, searchParams],
   );
 
+  const setMatch = useCallback(
+    (next: AttributionMatch | null) =>
+      setParam("credited", next ? formatAttributionMatch(next) : "", ""),
+    [setParam],
+  );
+  const setCompared = useCallback(
+    (others: readonly string[]) => {
+      const params = new URLSearchParams(searchParams.toString());
+      // `compare` is the comparison with another period or filter.
+      params.delete("versus");
+      for (const other of others) params.append("versus", other);
+      replaceSearch(params);
+    },
+    [replaceSearch, searchParams],
+  );
+  const removeCompared = useCallback(
+    (removed: string) =>
+      setCompared(compared.slice(1).filter((item) => item !== removed)),
+    [compared, setCompared],
+  );
+
   const canSave = canManage && condition !== null;
   const comparisonLabel = dashboardComparisonLabel(messages, comparison);
+  const comparedPeriod = comparable ? comparison : null;
+  const tableComparison = useMemo(
+    () =>
+      comparedPeriod && {
+        label: comparisonLabel,
+        requestKey: JSON.stringify(
+          queryFor("channel", comparedPeriod).queryKey,
+        ),
+        load: (dimension: AttributionDimension) =>
+          loadIn(comparedPeriod, dimension),
+      },
+    [comparedPeriod, comparisonLabel, loadIn, queryFor],
+  );
   const heading = (
     <PageHeading
       title={labels.title}
@@ -472,6 +549,14 @@ export function AttributionClientPage({
   );
 
   const failed = query.isError && !report;
+  const tables = {
+    locale,
+    messages,
+    requestKey,
+    enabled: queryReady && currency !== "",
+    match,
+    onMatch: setMatch,
+  };
   return (
     <div className="space-y-6">
       <div>
@@ -542,15 +627,46 @@ export function AttributionClientPage({
                 annotations={annotations}
               />
             </div>
-            <AttributionTables
-              locale={locale}
-              messages={messages}
+            <div className="space-y-4">
+              <SelectionBar
+                locale={locale}
+                messages={messages}
+                match={match}
+                onClear={() => setMatch(null)}
+              />
+              <AttributionTables
+                {...tables}
+                load={load}
+                comparison={tableComparison}
+                currency={currency}
+                exponent={exponent}
+                model={model}
+              />
+            </div>
+            <ConversionComparison
+              {...tables}
+              conversions={compared}
+              nameOf={nameOf}
               load={load}
-              requestKey={requestKey}
               currency={currency}
-              exponent={exponent}
-              enabled={queryReady && currency !== ""}
               model={model}
+              counting={counting}
+              picker={
+                <ConversionPicker
+                  messages={messages}
+                  siteId={siteId}
+                  window={window}
+                  value=""
+                  label={labels.conversionsTitle}
+                  placeholder={labels.addConversion}
+                  exclude={compared}
+                  enabled={queryReady}
+                  onChange={(value) =>
+                    setCompared([...compared.slice(1), value])
+                  }
+                />
+              }
+              onRemove={removeCompared}
             />
             <AttributionPaths
               locale={locale}

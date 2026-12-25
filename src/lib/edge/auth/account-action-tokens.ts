@@ -6,6 +6,7 @@ import {
   createD1DatabaseClient,
   eq,
   filter,
+  gt,
   insert,
   isNull,
   limit,
@@ -340,6 +341,59 @@ export async function getValidAccountActionToken(
   if (!row) return null;
   if (input.type && row.type !== input.type) return null;
   return accountActionTokenStatus(row) === "active" ? row : null;
+}
+
+const IN_TRANSACTION_CLAIM_SENTINEL = -1;
+
+export function compileClaimAccountActionTokenInBatch(input: {
+  tokenId: string;
+  tag?: string;
+}) {
+  return compileD1Mutation(
+    update(schema.account_action_tokens, (columns) => ({
+      set: {
+        used_at: param(IN_TRANSACTION_CLAIM_SENTINEL),
+      },
+      where: and(
+        eq(columns.id, param(input.tokenId)),
+        isNull(columns.used_at),
+        isNull(columns.revoked_at),
+        gt(columns.expires_at, unixepoch()),
+      ),
+    })),
+    { tag: input.tag ?? "auth.account_action_tokens.claim_in_batch" },
+  );
+}
+
+export function claimedAccountActionToken(tokenId: string) {
+  const tokens = scan(schema.account_action_tokens);
+  return filter(
+    tokens,
+    and(
+      eq(tokens.columns.id, param(tokenId)),
+      eq(tokens.columns.used_at, param(IN_TRANSACTION_CLAIM_SENTINEL)),
+    ),
+  );
+}
+
+export function compileFinalizeAccountActionTokenInBatch(input: {
+  tokenId: string;
+  usedByUserId?: string | null;
+  tag?: string;
+}) {
+  return compileD1Mutation(
+    update(schema.account_action_tokens, (columns) => ({
+      set: {
+        used_at: unixepoch(),
+        used_by_user_id: param(normalizeNullableString(input.usedByUserId)),
+      },
+      where: and(
+        eq(columns.id, param(input.tokenId)),
+        eq(columns.used_at, param(IN_TRANSACTION_CLAIM_SENTINEL)),
+      ),
+    })),
+    { tag: input.tag ?? "auth.account_action_tokens.finalize_in_batch" },
+  );
 }
 
 export async function markAccountActionTokenUsed(

@@ -158,6 +158,16 @@ describe("browser-client mock coverage", () => {
       }),
     ]);
 
+    // A limit of 0 lists all versions.
+    const [all] = (
+      generateDemoBrowserVersionBreakdown(SITE_ID, {
+        browserLimit: 1,
+        versionLimit: 0,
+      }) as typeof versions
+    ).data;
+    expect(all!.versions.length).toBeGreaterThan(2);
+    expect(all!.versions.some((version) => version.isOther)).toBe(false);
+
     const cross = generateDemoBrowserCrossBreakdown(SITE_ID, {
       browserLimit: 1,
       osLimit: 2,

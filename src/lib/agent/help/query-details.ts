@@ -338,12 +338,14 @@ export const queryDetails = {
       conversion:
         'One of {kind:"purchase",includeRenewals?}, {kind:"event",eventKey}, {kind:"page",path}, {kind:"goal",goalId} or {kind:"filter",expression}. The expression is filter DSL for single visits or events, such as event.name eq "signup" AND event.payload("/plan") eq "pro", and is not saved. A goal requires analysis:read; event.payload may require more permissions.',
       dimension:
-        "A property of the first visit of each session: channel, referrer (host), platform (ad platform), landing (path), source/medium/campaign/term/content (UTM values), country or device; default channel.",
+        "A property of the first visit of each session: channel, referrer_site (referrer with the domains of a known site in one, such as bing.com for cn.bing.com), referrer (host), platform (ad platform), landing (path), source/medium/campaign/term/content (UTM values), country or device; default channel.",
       counting:
         "visitor (once per visitor, default), session (once per session) or every (each occurrence). Purchases always count one by one.",
       lookbackDays: "7, 30 or 90 days before each conversion; default 30.",
       models:
         "Any of last_non_direct (default), last, first and linear. The first one orders the items.",
+      creditedTo:
+        'Optional {dimension,value}: only what each model credits to sessions with this value, to combine two dimensions. For example {dimension:"channel",value:"organic_search"} with dimension=landing shows where search visitors entered. "" selects an empty value. Totals of the group still cover all conversions.',
       limit:
         "Largest values to keep, 1–100, default 20; for purchases by conversions, gross and net each. The rest is in other.",
     },
@@ -372,7 +374,7 @@ export const queryDetails = {
       conversion:
         'One of {kind:"purchase",includeRenewals?}, {kind:"event",eventKey}, {kind:"page",path}, {kind:"goal",goalId} or {kind:"filter",expression}. The expression is filter DSL for single visits or events, such as event.name eq "signup" AND event.payload("/plan") eq "pro", and is not saved. A goal requires analysis:read; event.payload may require more permissions.',
       dimension:
-        "A property of the first visit of each session: channel, referrer (host), platform (ad platform), landing (path), source/medium/campaign/term/content (UTM values), country or device; default channel.",
+        "A property of the first visit of each session: channel, referrer_site (referrer with the domains of a known site in one, such as bing.com for cn.bing.com), referrer (host), platform (ad platform), landing (path), source/medium/campaign/term/content (UTM values), country or device; default channel.",
       counting:
         "visitor (once per visitor, default), session (once per session) or every (each occurrence). Purchases always count one by one.",
       lookbackDays: "7, 30 or 90 days before each conversion; default 30.",

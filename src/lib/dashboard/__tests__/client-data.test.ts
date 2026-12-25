@@ -1099,6 +1099,33 @@ describe("Dashboard Client Data Processing Utilities", () => {
       ).toBe(5000);
     });
 
+    it("reads the first cards and the map together when nothing is filtered", () => {
+      const inBatch: string[] = [];
+      let batching = false;
+      startOverviewInitialReads(
+        "site-stream",
+        mockWindow,
+        new URLSearchParams(),
+        async <T>(path: string) => {
+          if (batching) inBatch.push(path.replace("/api/private/", ""));
+          return {} as T;
+        },
+        async (action) => {
+          batching = true;
+          const result = action();
+          batching = false;
+          return result;
+        },
+      );
+      expect(inBatch).toEqual([
+        "overview-source-domain",
+        "overview-geo-points",
+        "overview-page-path",
+        "overview-client-browser",
+        "overview-geo-country",
+      ]);
+    });
+
     it("plans the page list with its default previous comparison and the separate current-only share trend", () => {
       const calls: Array<{ path: string; params?: PrivateRequestParams }> = [];
       const transport: PrivateReadTransport = async <T>(
@@ -1188,6 +1215,7 @@ describe("Dashboard Client Data Processing Utilities", () => {
     it.each([false, true])(
       "plans only default referrer reads, comparison=%s",
       (compare) => {
+        const batches: number[] = [];
         const calls: Array<{ path: string; params?: PrivateRequestParams }> =
           [];
         const transport: PrivateReadTransport = async <T>(
@@ -1218,7 +1246,13 @@ describe("Dashboard Client Data Processing Utilities", () => {
                 : ""),
           ),
           transport,
+          (reads) => {
+            batches.push(reads.length);
+            return Promise.all(reads.map((read) => read()));
+          },
         );
+        // The tables that compare periods cannot share the statement.
+        expect(batches).toEqual([calls.length - (compare ? 2 : 0)]);
         expect(calls).toHaveLength(compare ? 8 : 5);
         expect(calls.slice(0, 3).map((call) => call.path)).toEqual([
           "/api/private/referrer-summary",
@@ -1277,6 +1311,7 @@ describe("Dashboard Client Data Processing Utilities", () => {
     it.each([false, true])(
       "plans only default campaign tables and five independent trends, comparison=%s",
       (compare) => {
+        const batches: number[] = [];
         const calls: Array<{ path: string; params?: PrivateRequestParams }> =
           [];
         const transport: PrivateReadTransport = async <T>(
@@ -1307,7 +1342,13 @@ describe("Dashboard Client Data Processing Utilities", () => {
                 : ""),
           ),
           transport,
+          (reads) => {
+            batches.push(reads.length);
+            return Promise.all(reads.map((read) => read()));
+          },
         );
+        // The tables that compare periods cannot share the statement.
+        expect(batches).toEqual([calls.length - (compare ? 2 : 0)]);
         expect(calls).toHaveLength(compare ? 12 : 7);
         const trends = calls.filter(
           (x) => x.path === "/api/private/utm-dimension-trend",
@@ -1367,6 +1408,7 @@ describe("Dashboard Client Data Processing Utilities", () => {
       (page) => {
         const calls: Array<{ path: string; params?: PrivateRequestParams }> =
           [];
+        const batches: number[] = [];
         const transport: PrivateReadTransport = async <T>(
           path: string,
           params?: PrivateRequestParams,
@@ -1387,7 +1429,13 @@ describe("Dashboard Client Data Processing Utilities", () => {
                   : ""),
             ),
             transport,
+            (reads) => {
+              batches.push(reads.length);
+              return Promise.all(reads.map((read) => read()));
+            },
           );
+          // All of them start together, so that they can share a statement.
+          expect(batches.splice(0)).toEqual([calls.length]);
           expect(calls).toHaveLength(
             page === "browsers" ? (compare ? 11 : 6) : compare ? 10 : 5,
           );

@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  fetchOverviewGeoDimensionTabPage,
+  fetchOverviewGeoPoints,
+} from "@/lib/dashboard/client/data/geo";
+import {
+  fetchOverviewClientDimensionTab,
+  fetchOverviewPageCardTab,
+  fetchOverviewSourceCardTab,
+} from "@/lib/dashboard/client/data/tabs";
+import {
   createDeferredPrivateReadTransport,
   fetchPrivateJson,
   fetchPrivateJsonMutate,
@@ -406,6 +415,78 @@ describe("batched overview reads", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("sends the first cards and the map of an unfiltered overview together", async () => {
+    const paths = [
+      "overview-page-path",
+      "overview-source-domain",
+      "overview-client-browser",
+      "overview-geo-country",
+      "overview-geo-points",
+    ];
+    const fetchMock = respond({
+      ok: true,
+      items: paths.map((path) => ({ status: 200, body: path })),
+    });
+    const window = {
+      preset: "custom" as const,
+      from: 1,
+      to: 2,
+      interval: "day" as const,
+      timeZone: "UTC",
+    };
+    const none = { version: 1 as const, root: null };
+    const options = {
+      batchOverview: true,
+      resolvedScope: "event" as const,
+      sort: "views" as const,
+      direction: "desc" as const,
+      limit: 100,
+    };
+    // Only the request matters here, not how the cards read the answer.
+    await Promise.allSettled([
+      fetchOverviewPageCardTab("site-1", window, "path", none, options),
+      fetchOverviewSourceCardTab("site-1", window, "domain", none, options),
+      fetchOverviewClientDimensionTab(
+        "site-1",
+        window,
+        "browser",
+        none,
+        options,
+      ),
+      fetchOverviewGeoDimensionTabPage(
+        "site-1",
+        window,
+        "country",
+        none,
+        options,
+      ),
+      fetchOverviewGeoPoints("site-1", window, none, {
+        batchOverview: true,
+        resolvedScope: "event",
+        limit: 5000,
+      }),
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, init] = fetchMock.mock.calls[0]! as unknown as [
+      string,
+      RequestInit,
+    ];
+    const { items } = JSON.parse(String(init.body)) as {
+      items: { path: string }[];
+    };
+    expect(items.map((item) => item.path)).toEqual(paths);
+    // A filter keeps the map and the source card out of the group.
+    fetchMock.mockClear();
+    expect(
+      await Promise.all(
+        ["overview-geo-points", "overview-source-domain"].map((path) =>
+          read(path, 100),
+        ),
+      ),
+    ).toEqual([{ single: true }, { single: true }]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("fails every caller when the batch is not authorized", async () => {
     const fetchMock = respond({}, 403);
     const results = await pair(12);
@@ -477,6 +558,91 @@ describe("batched overview reads", () => {
       fetchMock.mock.calls.slice(1).every(([url]) => url.includes("id=")),
     ).toBe(true);
   });
+
+  it.each([
+    [
+      "technology",
+      [
+        ["browser-trend", { interval: "day", limit: 5 }],
+        ["browser-engine-trend", { interval: "day", limit: 5 }],
+        ["browser-radar", {}],
+        ["browser-version-breakdown", { browserLimit: 0, versionLimit: 5 }],
+        ["browser-cross-breakdown", { browserLimit: 8, osLimit: 6 }],
+        ["client-dimension-trend", { dimension: "deviceType" }],
+      ],
+    ],
+    [
+      "UTM",
+      [
+        ["utm-dimension-trend", { dimension: "source", interval: "day" }],
+        ["utm-dimension-trend", { dimension: "medium", interval: "day" }],
+        ["utm-dimension-trend", { dimension: "campaign", interval: "day" }],
+        ["utm-dimension-trend", { dimension: "term", interval: "day" }],
+        ["utm-dimension-trend", { dimension: "content", interval: "day" }],
+        ["utm-source", { limit: 100, sort: "views", direction: "desc" }],
+        ["utm-term", { limit: 100, sort: "views", direction: "desc" }],
+      ],
+    ],
+    [
+      "sources",
+      [
+        ["referrer-summary", { topN: 5 }],
+        ["referrer-channel-dimension-trend", { interval: "day", limit: 5 }],
+        ["referrer-radar", { limit: 24 }],
+        ["overview-source-domain", { limit: 100, sort: "views" }],
+        ["overview-source-channel", { limit: 100, sort: "views" }],
+      ],
+    ],
+    [
+      "attribution",
+      [
+        ["attribution-report", { dimension: "channel", interval: "day" }],
+        ["attribution-report", { dimension: "source" }],
+        ["attribution-paths", { dimension: "channel", limit: 200 }],
+      ],
+    ],
+  ] as const)(
+    "sends the %s reports of one period and filter together",
+    async (_, reports) => {
+      const report = (
+        [path, own]: readonly [string, Record<string, string | number>],
+        shared: Record<string, string | number> = {},
+      ) =>
+        fetchPrivateJson("/api/private/" + path, {
+          siteId: "site-1",
+          from: 1,
+          to: 2,
+          "filter[country]": "US",
+          ...own,
+          ...shared,
+        });
+      const fetchMock = respond({
+        ok: true,
+        items: reports.map((_, id) => ({ status: 200, body: { id } })),
+      });
+      const together = Promise.all(reports.map((item) => report(item)));
+      const other = report(reports[0], { "filter[country]": "DE" });
+      expect(await together).toEqual(reports.map((_, id) => ({ id })));
+      expect(await other).toEqual({ single: true });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      // Reports whose merged read failed are read alone from then on.
+      const failing = respond({
+        ok: true,
+        items: reports.map(() => ({ status: 500, body: null })),
+      });
+      const again = () =>
+        Promise.allSettled(reports.map((item) => report(item, { from: 0 })));
+      expect(new Set((await again()).map((result) => result.status))).toEqual(
+        new Set(["rejected"]),
+      );
+      expect(failing).toHaveBeenCalledTimes(1);
+      expect(new Set((await again()).map((result) => result.status))).toEqual(
+        new Set(["fulfilled"]),
+      );
+      expect(failing).toHaveBeenCalledTimes(1 + reports.length);
+    },
+  );
 
   it("sends at most two conversion requests at once and drops cancelled ones", async () => {
     const answers: (() => void)[] = [];

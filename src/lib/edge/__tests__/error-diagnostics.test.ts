@@ -234,7 +234,31 @@ describe("safe invocation error diagnostics", () => {
     ["no such table: " + secret, "Missing database table"],
     ["UNIQUE constraint failed: " + secret, "Database constraint violation"],
     ["deadline exceeded: " + secret, "Operation timed out"],
-    ["too many terms in compound SELECT " + secret, "Resource limit exceeded"],
+    [
+      "too many terms in compound SELECT " + secret,
+      "Too many terms in compound SELECT",
+    ],
+    ["too many SQL variables at " + secret, "Too many SQL variables"],
+    [
+      "D1 DB is overloaded. Too many requests queued. " + secret,
+      "Database overloaded",
+    ],
+    [
+      "D1 DB exceeded its CPU time limit and was reset. " + secret,
+      "Database CPU limit exceeded",
+    ],
+    [
+      "D1 DB's isolate exceeded its memory limit and was reset. " + secret,
+      "Database memory limit exceeded",
+    ],
+    [
+      "D1 DB storage operation exceeded timeout which caused object to be reset. " +
+        secret,
+      "Operation timed out",
+    ],
+    ["Exceeded maximum DB size. " + secret, "Resource limit exceeded"],
+    ["D1 DB reset because its code was updated. " + secret, "Database reset"],
+    ["Network connection lost. " + secret, "Connection or network failure"],
     ["database is locked " + secret, "Database busy or locked"],
     ["fetch failed " + secret, "Connection or network failure"],
     ["Cannot read properties of " + secret, "Invalid property access"],

@@ -181,8 +181,41 @@ const REFERRER_DOMAINS = {
     "pinterest.com",
     "weibo.com",
     "zhihu.com",
+    // Links in posts pass through these, so they are the referrer.
+    "t.co",
+    "lnkd.in",
+    "youtu.be",
   ],
 } as const satisfies ChannelRules;
+
+/** Further domains of a site, which reports show under the first one. */
+const SITE_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  "google.com": REFERRER_DOMAINS.organic_search.filter(
+    (domain) => domain.startsWith("google.") && domain !== "google.com",
+  ),
+  "yandex.com": ["yandex.ru"],
+  "x.com": ["twitter.com", "t.co"],
+  "facebook.com": ["fb.com"],
+  "linkedin.com": ["lnkd.in"],
+  "youtube.com": ["youtu.be"],
+  "chatgpt.com": ["chat.openai.com"],
+  "gemini.google.com": ["bard.google.com"],
+  "copilot.microsoft.com": ["copilot.com"],
+  "kimi.com": ["kimi.moonshot.cn"],
+};
+
+/** Every known domain with its site. The longest one that matches counts:
+ * gemini.google.com is a site of its own. */
+const SITE_OF_DOMAIN: ReadonlyMap<string, string> = new Map(
+  [
+    ...[PAYMENT_DOMAINS, ...Object.values(REFERRER_DOMAINS)].flatMap(
+      (domains) => domains.map((domain) => [domain, domain] as const),
+    ),
+    ...Object.entries(SITE_ALIASES).flatMap(([site, domains]) =>
+      domains.map((domain) => [domain, site] as const),
+    ),
+  ].sort(([a], [b]) => b.length - a.length),
+);
 
 function entries<Key extends string>(
   rules: Readonly<Record<Key, readonly string[]>>,
@@ -219,6 +252,51 @@ const normalized = (value: string | null | undefined) =>
   String(value ?? "")
     .trim()
     .toLowerCase();
+
+/**
+ * The site that a row of `visits` came from: the referrer without the parts
+ * that only tell apart the countries, languages and devices of a known site.
+ */
+export function buildReferrerSiteSqlExpression(prefix = ""): string {
+  const column = `${prefix}referrer_host`;
+  const host = visitSql(prefix).text("referrer_host");
+  // One comparison for all domains with the same length and result.
+  const rules = new Map<
+    string,
+    { readonly length: number; readonly result: string; suffixes: string[] }
+  >();
+  for (const [domain, site] of SITE_OF_DOMAIN) {
+    const { length } = domain;
+    // Most domains are the site, so the end of the host is the result.
+    const result =
+      domain === site ? `substr(${column}, -${length})` : `'${site}'`;
+    const key = `${length} ${result}`;
+    const rule = rules.get(key) ?? { length, result, suffixes: [] };
+    rule.suffixes.push(`'.${domain}'`);
+    rules.set(key, rule);
+  }
+  return `CASE
+    WHEN ${host} = '' THEN ''
+    ${[...rules.values()]
+      .map(
+        ({ length, result, suffixes }) =>
+          `WHEN substr('.' || ${column}, -${length + 1}) IN (${suffixes.join(", ")}) THEN ${result}`,
+      )
+      .join("\n    ")}
+    WHEN substr(${column}, 1, 4) = 'www.' THEN substr(${column}, 5)
+    ELSE ${host}
+  END`;
+}
+
+/** The same for one host in memory. */
+export function classifyReferrerSite(
+  referrerHost: string | null | undefined,
+): string {
+  const host = normalized(referrerHost);
+  for (const [domain, site] of SITE_OF_DOMAIN)
+    if (`.${host}`.endsWith(`.${domain}`)) return site;
+  return host.replace(/^www\./u, "");
+}
 
 /** The ad platform whose click led to a row of `visits`, else "". */
 export function buildAdPlatformSqlExpression(prefix = ""): string {

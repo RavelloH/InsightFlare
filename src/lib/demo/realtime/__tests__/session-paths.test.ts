@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { generateDemoSessionPaths } from "@/lib/demo/realtime/session-paths";
+import { generateDemoSessions } from "@/lib/demo/realtime/journeys";
+import {
+  demoSessionsOnPath,
+  generateDemoSessionPaths,
+} from "@/lib/demo/realtime/session-paths";
 import type {
   SessionPathFlow,
   SessionPathReport,
@@ -83,6 +87,44 @@ describe("demo session paths", () => {
     expect(read({ start, end, direction: "backward" }).sessions).toBe(
       report.sessions,
     );
+  });
+
+  it("lists the sessions behind a number", () => {
+    const listed = (params: Record<string, string | number>) => {
+      const { data } = generateDemoSessions(SITE, {
+        from: FROM,
+        to: TO,
+        limit: 1,
+        analysisType: "path",
+        ...params,
+        resolvedScope: "session",
+      }) as { data: { items: unknown[] } };
+      return data.items.length;
+    };
+    const { flows, sessions } = read();
+    const through = (step: number, node: string) =>
+      sum(flows.filter((flow) => flow.step === step && flow.source === node));
+    const { source: node } = at(read(), 2).find(({ source }) => source)!;
+    const params = {
+      from: FROM,
+      to: TO,
+      resolvedScope: "session",
+    };
+    expect(demoSessionsOnPath(SITE, params).size).toBe(sessions);
+    expect(
+      demoSessionsOnPath(SITE, {
+        ...params,
+        analysisStep: 2,
+        analysisNode: node,
+      }).size,
+    ).toBe(through(2, node));
+    expect(demoSessionsOnPath(SITE, { ...params, analysisStep: 2 }).size).toBe(
+      read().single,
+    );
+    expect(listed({ analysisStep: 2, analysisNode: node })).toBe(1);
+    expect(listed({ analysisStep: 2, analysisNode: "page:/none" })).toBe(0);
+    expect(listed({ analysisStep: 9 })).toBe(0);
+    expect(listed({ steps: 4 })).toBe(0);
   });
 
   it("shows as many steps as asked for and rejects unknown options", () => {

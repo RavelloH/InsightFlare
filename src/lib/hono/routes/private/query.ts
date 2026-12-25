@@ -7,9 +7,11 @@ import { executeAuthorizedExplore } from "@/lib/api-v1/analytics/explore";
 import { SiteExploreQueryDtoSchema } from "@/lib/api-v1/contract/dto/explore";
 import { EVENT_EXPLORE_DEADLINE_MS } from "@/lib/edge/analytics/application/event-explore-policy";
 import {
+  runWithAttributionBatch,
   runWithDimensionPageBatch,
   runWithFunnelBatch,
   runWithGoalBatch,
+  runWithVisitReportBatch,
 } from "@/lib/edge/analytics/composition";
 import { withDashboardCache } from "@/lib/edge/analytics/composition/dashboard-cache";
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition/edge-runtime";
@@ -207,14 +209,53 @@ privateQueryRoutes.post(
   },
 );
 const PRIVATE_BATCH_ITEM_MAX_BYTES = 512 * 1024;
-const PRIVATE_BATCH_PATHS = new Set([
-  FUNNEL_PATH,
-  "goal-summary",
+/** A map, or a report whose length depends on the number of buckets. */
+const PRIVATE_BATCH_LARGE_ITEM_MAX_BYTES = 2 * 1024 * 1024;
+/** Reports whose reads merge if they share the period and the filters. */
+const PRIVATE_REPORT_BATCHES = [
+  {
+    paths: [
+      "browser-trend",
+      "browser-engine-trend",
+      "browser-radar",
+      "browser-version-breakdown",
+      "browser-cross-breakdown",
+      "client-dimension-trend",
+      "client-cross-breakdown",
+    ],
+    run: runWithVisitReportBatch,
+  },
+  {
+    paths: [
+      "utm-dimension-trend",
+      "utm-source",
+      "utm-medium",
+      "utm-campaign",
+      "utm-term",
+      "utm-content",
+      "referrer-channel-dimension-trend",
+      "referrer-radar",
+      "referrer-summary",
+      "overview-source-domain",
+      "overview-source-channel",
+    ],
+    run: runWithVisitReportBatch,
+  },
+  {
+    paths: ["attribution-report", "attribution-paths"],
+    run: runWithAttributionBatch,
+  },
+] as const;
+const PRIVATE_BATCH_MAX_ITEMS = 7;
+const PRIVATE_CARD_BATCH_MAX_ITEMS = 5;
+const PRIVATE_CONVERSION_BATCH_MAX_ITEMS = 4;
+const PRIVATE_CARD_PATHS = new Set<string>([
   "overview-page-path",
   "overview-page-title",
   "overview-page-hostname",
   "page-query",
   "overview-source-channel",
+  "overview-source-domain",
   "overview-client-browser",
   "overview-client-os-version",
   "overview-client-device-type",
@@ -226,6 +267,13 @@ const PRIVATE_BATCH_PATHS = new Set([
   "overview-geo-continent",
   "overview-geo-timezone",
   "overview-geo-organization",
+  "overview-geo-points",
+]);
+const PRIVATE_BATCH_PATHS = new Set<string>([
+  ...PRIVATE_REPORT_BATCHES.flatMap((batch) => batch.paths),
+  ...PRIVATE_CARD_PATHS,
+  FUNNEL_PATH,
+  "goal-summary",
 ]);
 const privateBatchSchema = z
   .object({
@@ -239,7 +287,7 @@ const privateBatchSchema = z
           .strict(),
       )
       .min(2)
-      .max(4),
+      .max(PRIVATE_BATCH_MAX_ITEMS),
   })
   .strict();
 
@@ -290,12 +338,18 @@ privateQueryRoutes.post(
     const firstPath = body.data.items[0]!.path;
     const conversion =
       firstPath === FUNNEL_PATH || firstPath === "goal-summary";
+    const reportBatch = PRIVATE_REPORT_BATCHES.find(({ paths }) =>
+      body.data.items.every(({ path }) =>
+        (paths as readonly string[]).includes(path),
+      ),
+    );
     const items = body.data.items.map((item) => {
       const url = new URL(parentUrl);
       url.pathname = "/api/private/" + item.path;
       url.search = item.query;
       const siteIds = url.searchParams.getAll("siteId");
       const limit = Number(url.searchParams.get("limit"));
+      const map = item.path === "overview-geo-points";
       if (
         siteIds.length !== 1 ||
         siteIds[0] !== site.id ||
@@ -304,11 +358,12 @@ privateQueryRoutes.post(
             url.searchParams.getAll("id").length !== 1 ||
             !url.searchParams.get("id")?.trim() ||
             url.searchParams.has("cursor")
-          : item.path === FUNNEL_PATH ||
-            item.path === "goal-summary" ||
-            !Number.isInteger(limit) ||
-            limit < 1 ||
-            limit > 100) ||
+          : !reportBatch &&
+            (!PRIVATE_CARD_PATHS.has(item.path) ||
+              !Number.isInteger(limit) ||
+              limit < 1 ||
+              limit > (map ? 5000 : 100) ||
+              url.searchParams.has("liveGeoCut"))) ||
         !url.searchParams.has("from") ||
         !url.searchParams.has("to") ||
         url.searchParams.has("compare")
@@ -316,7 +371,15 @@ privateQueryRoutes.post(
         return null;
       return { path: item.path, url };
     });
-    if (items.some((item) => item === null))
+    if (
+      items.some((item) => item === null) ||
+      items.length >
+        (conversion
+          ? PRIVATE_CONVERSION_BATCH_MAX_ITEMS
+          : reportBatch
+            ? PRIVATE_BATCH_MAX_ITEMS
+            : PRIVATE_CARD_BATCH_MAX_ITEMS)
+    )
       return fail(400, "invalid_batch_item");
 
     const capturedAtMs = appNow();
@@ -355,7 +418,9 @@ privateQueryRoutes.post(
               });
         const result = await readBoundedBody(
           response,
-          PRIVATE_BATCH_ITEM_MAX_BYTES,
+          reportBatch || item.path === "overview-geo-points"
+            ? PRIVATE_BATCH_LARGE_ITEM_MAX_BYTES
+            : PRIVATE_BATCH_ITEM_MAX_BYTES,
         );
         if (!result.ok)
           return {
@@ -382,10 +447,12 @@ privateQueryRoutes.post(
       ? runWithFunnelBatch(items, read, request.signal)
       : firstPath === "goal-summary"
         ? runWithGoalBatch(items, read, request.signal)
-        : runWithDimensionPageBatch(
-            () => Promise.all(items.map(read)),
-            "private-dashboard",
-          ));
+        : reportBatch
+          ? reportBatch.run(items, read, request.signal)
+          : runWithDimensionPageBatch(
+              () => Promise.all(items.map(read)),
+              "private-dashboard",
+            ));
     return c.json({ ok: true, items: results }, 200, headers);
   },
 );

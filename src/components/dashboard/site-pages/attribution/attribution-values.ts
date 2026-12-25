@@ -25,8 +25,8 @@ export function dimensionTabs(
   messages: AppMessages,
 ) {
   const names = {
-    ...messages.attribution.dimensions,
     ...revenueDimensionLabels(messages),
+    ...messages.attribution.dimensions,
   };
   const tab = (value: AttributionDimension) => ({
     value,
@@ -43,12 +43,14 @@ export function useValuePresentation(
   messages: AppMessages,
 ): (value: string) => CategoryPresentation {
   const shared =
-    dimension === "channel" ||
-    dimension === "referrer" ||
-    dimension === "country" ||
-    dimension === "device"
-      ? dimension
-      : null;
+    dimension === "referrer_site"
+      ? "referrer"
+      : dimension === "channel" ||
+          dimension === "referrer" ||
+          dimension === "country" ||
+          dimension === "device"
+        ? dimension
+        : null;
   const present = useRevenueValuePresentation(
     shared ?? "campaign",
     locale,

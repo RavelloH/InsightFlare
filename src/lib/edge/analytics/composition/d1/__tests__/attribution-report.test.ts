@@ -13,6 +13,7 @@ import {
   type AttributionReport,
 } from "@/lib/attribution/report";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import { runWithAttributionBatch } from "@/lib/edge/analytics/composition";
 import { handleAttributionContract } from "@/lib/edge/analytics/interfaces/dashboard/protocol/attribution";
 import { operationForQueryRoute } from "@/lib/edge/analytics/interfaces/dashboard/protocol/router";
 import { clearExchangeRates } from "@/lib/edge/events/exchange-rates";
@@ -336,6 +337,59 @@ describe("attribution report", () => {
       expect(credits(await read({ dimension }), "last")).toEqual({
         [value]: [1, 100, 0],
       });
+  });
+
+  it("shows the credits of some sessions by another dimension", async () => {
+    journey();
+    // Of another visitor, who only came from Bing.
+    visit("b", "w", "s-bing", FROM + 1, { host: "cn.bing.com", path: "/a" });
+    purchase("2", FROM + 2, 500, { visitId: "b" });
+    // Without a known session, which no selection holds.
+    purchase("3", FROM + 3, 50);
+    const search = { credited: "channel:organic_search" };
+    const report = await read({ ...search, dimension: "referrer_site" });
+    const bing = { "bing.com": [1, 500, 0] };
+    expect(credits(report, "first")).toEqual({
+      ...bing,
+      "google.com": [1, 1000, 0],
+    });
+    // The order of the first visitor belongs to the email here.
+    expect(credits(report, "last_non_direct")).toEqual(bing);
+    expect(credits(report, "linear")).toEqual({
+      ...bing,
+      "google.com": [0.333333, 334, 0],
+    });
+    expect(report.groups[0]).toMatchObject({ conversions: 3, attributed: 2 });
+    const none = await read({ credited: "campaign:none" });
+    expect(none.groups[0]).toMatchObject({ conversions: 3, items: [] });
+    // An empty value is one, too.
+    expect(
+      credits(await read({ credited: "referrer:" }), "last_non_direct"),
+    ).toEqual({ email: [1, 1000, 0] });
+    for (const credited of ["", "channel", "unknown:x"])
+      await expect(read({ credited })).rejects.toThrow("400");
+  });
+
+  it("divides the credits of every value without a rest", async () => {
+    randomOrders();
+    const all = await read({ lookback: "7" });
+    for (const model of ATTRIBUTION_MODELS) {
+      const parts = Object.entries(credits(all, model));
+      expect(parts.length).toBeGreaterThan(2);
+      for (const [channel, [conversions, gross, refunds]] of parts) {
+        const part = credits(
+          await read({
+            lookback: "7",
+            dimension: "landing",
+            credited: `channel:${channel}`,
+          }),
+          model,
+        );
+        expect(Object.keys(part)).toEqual(["/"]);
+        expect(part["/"]![0]).toBeCloseTo(conversions!, 4);
+        expect(part["/"]!.slice(1)).toEqual([gross, refunds]);
+      }
+    }
   });
 
   it("counts visitors of a page, from the first view in the window", async () => {
@@ -689,6 +743,43 @@ describe("attribution report", () => {
       1,
     );
   });
+
+  it.each<[string, Record<string, string>, string?]>([
+    ["purchases", { currency: "USD" }],
+    ["a page", { conversion: "page:/thanks" }],
+    [
+      "filtered visitors",
+      { conversion: "page:/thanks" },
+      'geo.country eq "FR"',
+    ],
+  ])(
+    "reads all reports of %s with one statement",
+    async (_, params, filter) => {
+      randomOrders();
+      for (const [index, country] of ["FR", "DE", "FR"].entries())
+        visit(`t${index}`, `v${index}`, `s-t${index}`, FROM + index * HOUR, {
+          path: "/thanks",
+          campaign: "august",
+          country,
+        });
+      const reports: (() => Promise<unknown>)[] = [
+        () => read({ ...params, interval: "day" }, filter),
+        () => read({ ...params, dimension: "source" }, filter),
+        () => read({ ...params, dimension: "country" }, filter),
+        () => readPaths(params, filter),
+      ];
+      const alone: unknown[] = [];
+      for (const report of reports) alone.push(await report());
+      const trace = { preparedSql: [] as string[], bindings: [] };
+      env.DB = createSqliteD1Database(db, trace);
+      expect(
+        await runWithAttributionBatch(reports, (report) => report()),
+      ).toEqual(alone);
+      expect(
+        trace.preparedSql.filter((sql) => sql.includes("attribution_touched")),
+      ).toHaveLength(1);
+    },
+  );
 
   it("adds a trend and the visitors for the page", async () => {
     journey();

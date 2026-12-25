@@ -1,4 +1,5 @@
 import { eventKeySql } from "@/lib/edge/analytics/contract/event-identity";
+import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import {
   MORE_STEPS,
@@ -7,6 +8,7 @@ import {
   PASSIVE_EVENT_KEYS,
   SESSION_PATH_NODE_LIMIT,
   type SessionPathOptions,
+  type SessionPathPosition,
   type SessionPathReport,
   sessionPathTarget,
 } from "@/lib/session-paths/report";
@@ -14,6 +16,7 @@ import {
 import type { FilterDocument, QueryWindow } from "./core";
 import { queryD1All } from "./core";
 import { baseGoalDataset } from "./goal-timeseries";
+import type { ScopedDatasetSql } from "./scoped-dataset";
 
 /** `mergePathIds` in SQL. Most addresses have no such segment, and the first
  * condition is quick to check. */
@@ -30,39 +33,27 @@ const mergedPathSql = (path: string) => `CASE
       FROM json_each('[' || replace(json_quote(${path}), '/', '","') || ']') part)
     ELSE ${path} END`;
 
-type Row = Record<string, string | number | null>;
+const HAS_SESSION = "TRIM(COALESCE(o.session_id, '')) != ''";
 
 /**
- * The paths of the sessions that the filter selects.
+ * `path_steps` has the steps of each session from its start to its end,
+ * numbered in the direction of the report and without a limit.
  *
- * Window functions number the steps of each session, so the work grows with
- * the pages and events, not with their pairs. Equal paths are then added up
- * before anything else is counted.
+ * Window functions number them, so the work grows with the pages and events,
+ * not with their pairs. Its bindings come after those of the dataset.
  */
-export async function querySessionPathsFromD1(
-  env: Env,
-  siteId: string,
-  window: QueryWindow,
-  filters: FilterDocument,
-  options: SessionPathOptions & { readonly limit: number },
-): Promise<SessionPathReport> {
-  const dataset = baseGoalDataset(siteId, window, filters);
-  const { nodes, steps: length, mergeIds } = options;
-  const backward = options.direction === "backward";
+function sessionPathStepsSql(
+  dataset: ScopedDatasetSql,
+  { nodes, direction, mergeIds, ...options }: SessionPathOptions,
+) {
   const start = normalizeSessionPathAnchor(options.start, mergeIds);
   const end = normalizeSessionPathAnchor(options.end, mergeIds);
   const anchored = (kind: string) =>
     [start, end].some((anchor) => anchor?.startsWith(kind));
-  const target = sessionPathTarget({
-    direction: options.direction,
-    start,
-    end,
-  });
   // A page can start or end a path of events, and the other way round. It is
   // no other step then.
   const showsPages = nodes !== "events";
   const showsEvents = nodes !== "pages";
-  const hasSession = "TRIM(COALESCE(o.session_id, '')) != ''";
   const passive = PASSIVE_EVENT_KEYS.map((key) => `'event:${key}'`).join(", ");
   const observations = [
     ...(showsPages || anchored("page:")
@@ -70,7 +61,7 @@ export async function querySessionPathsFromD1(
           `SELECT o.session_id, o.started_at AS at, 0 AS kind, 0 AS sequence, o.visit_id AS id,
     'page:' || ${mergeIds ? mergedPathSql("o.pathname") : "o.pathname"} AS node,
     ${Number(showsPages)} AS shown
-  FROM ${dataset.visitRelation} o WHERE ${hasSession}`,
+  FROM ${dataset.visitRelation} o WHERE ${HAS_SESSION}`,
         ]
       : []),
     ...(showsEvents || anchored("event:")
@@ -80,19 +71,16 @@ export async function querySessionPathsFromD1(
   FROM (
     SELECT o.session_id, o.occurred_at AS at, 1 AS kind, COALESCE(o.sequence, 0) AS sequence,
       o.event_id AS id, 'event:' || ${eventKeySql("o")} AS node
-    FROM ${dataset.eventRelation} o WHERE ${hasSession}
+    FROM ${dataset.eventRelation} o WHERE ${HAS_SESSION}
   )`,
         ]
       : []),
   ].join("\n  UNION ALL\n  ");
-  const indexes = Array.from({ length }, (_, index) => index + 1);
-  const columns = indexes.map((step) => `step${step}`).join(", ");
-  const noColumns = indexes.map(() => "NULL").join(", ");
-
-  const rows = await queryD1All<Row>(
-    env,
-    `WITH ${dataset.ctes.trim()},
-path_observations AS (
+  return {
+    start,
+    end,
+    target: sessionPathTarget({ direction, start, end }),
+    ctes: `path_observations AS (
   ${observations}
 ),
 path_numbered AS (
@@ -127,10 +115,78 @@ path_distinct AS (
 ),
 path_steps AS (
   SELECT session_id, node, row_number() OVER (
-    PARTITION BY session_id ORDER BY position ${backward ? "DESC" : "ASC"}
+    PARTITION BY session_id ORDER BY position ${direction === "backward" ? "DESC" : "ASC"}
   ) AS step
   FROM path_distinct WHERE previous IS NOT node
-),
+)`,
+    bindings: [start, end].map((value) => ({ value })),
+  };
+}
+
+/** The sessions at one place of the paths, or all with a path. */
+export function sessionPathMembershipSql(
+  siteId: string,
+  dataset: ScopedDatasetSql,
+  options: SessionPathOptions,
+  position: SessionPathPosition | null,
+) {
+  const { ctes, bindings, target } = sessionPathStepsSql(dataset, options);
+  const relation = "path_matches";
+  const step = position?.step ?? 0;
+  const matches =
+    position === null
+      ? "1"
+      : position.node === null
+        ? `count(*) = ${step - 1}`
+        : `max(CASE WHEN step = ${step} THEN node END) = ?${
+            // The target is no step in the diagram.
+            target === null ? "" : ` AND count(*) > ${step}`
+          }`;
+  return {
+    ctes: `${ctes},
+${relation} AS MATERIALIZED (
+  SELECT ${SITE_PK_FROM_SITE_ID_SQL} AS site_pk, session_id
+  FROM path_steps GROUP BY session_id HAVING ${matches}
+)`,
+    bindings: [
+      ...bindings,
+      { value: siteId },
+      ...(typeof position?.node === "string" ? [{ value: position.node }] : []),
+    ],
+    relation,
+    column: "session_id" as const,
+  };
+}
+
+type Row = Record<string, string | number | null>;
+
+/**
+ * The paths of the sessions that the filter selects.
+ * Equal paths are added up before anything else is counted.
+ */
+export async function querySessionPathsFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  options: SessionPathOptions & { readonly limit: number },
+): Promise<SessionPathReport> {
+  const dataset = baseGoalDataset(siteId, window, filters);
+  const { steps: length } = options;
+  const backward = options.direction === "backward";
+  const { start, end, target, ctes, bindings } = sessionPathStepsSql(
+    dataset,
+    options,
+  );
+  const indexes = Array.from({ length }, (_, index) => index + 1);
+  const columns = indexes.map((step) => `step${step}`).join(", ");
+  const noColumns = indexes.map(() => "NULL").join(", ");
+
+  // D1 accepts at most five terms in a compound SELECT, so the sums share a row.
+  const rows = await queryD1All<Row>(
+    env,
+    `WITH ${dataset.ctes.trim()},
+${ctes},
 path_sessions AS MATERIALIZED (
   SELECT session_id, count(*) AS length,
     ${indexes
@@ -186,7 +242,7 @@ path_flows AS (
 SELECT 'total' AS section, count(*) AS sessions, 0 AS steps, 0 AS more, 0 AS paths,
   ${indexes.map((step) => `NULL AS step${step}`).join(", ")}
 FROM (
-  SELECT o.session_id FROM ${dataset.visitRelation} o WHERE ${hasSession}
+  SELECT o.session_id FROM ${dataset.visitRelation} o WHERE ${HAS_SESSION}
   UNION SELECT session_id FROM path_sessions
 )
 ${
@@ -200,38 +256,34 @@ FROM path_started WHERE start_at IS NOT NULL
 SELECT 'path', sessions, steps, more, 1, ${columns}
 FROM path_groups WHERE id <= ${options.limit}
 UNION ALL
-SELECT 'other', sum(sessions), sum(steps), 0, count(*), ${noColumns}
-FROM path_groups WHERE id > ${options.limit}
-UNION ALL
-SELECT 'single', sum(sessions), 0, 0, 0, ${noColumns}
-FROM path_groups WHERE step2 IS NULL
-UNION ALL
-SELECT 'direct', sum(sessions), 0, 0, 0, ${noColumns}
-FROM path_groups WHERE step2 IS NOT NULL AND step3 IS NULL
+SELECT 'groups', sum(sessions) FILTER (WHERE id > ${options.limit}),
+  sum(steps) FILTER (WHERE id > ${options.limit}), 0,
+  count(*) FILTER (WHERE id > ${options.limit}),
+  sum(sessions) FILTER (WHERE step2 IS NULL),
+  sum(sessions) FILTER (WHERE step2 IS NOT NULL AND step3 IS NULL)${", NULL".repeat(length - 2)}
+FROM path_groups
 UNION ALL
 SELECT 'flow', sum(sessions), step, 0, 0, node, target${", NULL".repeat(length - 2)}
 FROM path_flows WHERE step < ${length} GROUP BY step, node, target`,
     [
-      ...dataset.bindings.map(({ value }) => value),
-      start,
-      end,
+      ...[...dataset.bindings, ...bindings].map(({ value }) => value),
       ...(target === null ? [] : [target]),
     ],
   );
   const section = (name: string) => rows.filter((row) => row.section === name);
   const sum = (name: string, key = "sessions") =>
     section(name).reduce((total, row) => total + Number(row[key]), 0);
-  const sessions = sum("path") + sum("other");
-  const otherPaths = sum("other", "paths");
+  const sessions = sum("path") + sum("groups");
+  const otherPaths = sum("groups", "paths");
   return {
     total: sum("total"),
     started: start === null ? sum("total") : end ? sum("started") : sessions,
     sessions,
     averageSteps: sessions
-      ? (sum("path", "steps") + sum("other", "steps")) / sessions
+      ? (sum("path", "steps") + sum("groups", "steps")) / sessions
       : null,
-    single: sum("single"),
-    direct: sum("direct"),
+    single: sum("groups", "step1"),
+    direct: sum("groups", "step2"),
     flows: section("flow")
       .map((row) => ({
         step: Number(row.steps),
@@ -253,6 +305,6 @@ FROM path_flows WHERE step < ${length} GROUP BY step, node, target`,
         };
       })
       .sort((a, b) => b.sessions - a.sessions),
-    other: otherPaths ? { paths: otherPaths, sessions: sum("other") } : null,
+    other: otherPaths ? { paths: otherPaths, sessions: sum("groups") } : null,
   };
 }

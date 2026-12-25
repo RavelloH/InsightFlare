@@ -1571,6 +1571,7 @@ funnels:
   sessions: セッション
   visitors: 訪問者
   conversion: コンバージョン
+  pathsAfterStep: "この後の経路"
   stepConversion: ステップコンバージョン率
   dropOff: 離脱
   updated: 更新
@@ -1621,6 +1622,16 @@ attribution:
   compareTitle: "モデルの比較"
   compareDescription: "同じコンバージョンを各モデルで割り当てた結果です。最初と最後の接点の差から、チャネルがどの段階に現れやすいかがわかります。"
   compareBy: "比較する指標"
+  selectionTitle: "{dimension} {value} に割り当てられたコンバージョン"
+  selectionHint: "表の行を選択すると、その行に割り当てられたコンバージョンの内訳がほかの表に表示されます。ページのフィルターは変わりません。"
+  selectionNote: "ほかの表の数値と割合は、これらのコンバージョンだけを集計します。指標、推移、経路はすべてのコンバージョンのままです。"
+  clearSelection: "選択を解除"
+  restValues: "その他"
+  notListed: "このコンバージョンでは上位に入らないため、「その他」に含まれています。"
+  conversionsTitle: "コンバージョンの比較"
+  conversionsDescription: "同じモデルとルックバック期間で、最大 4 つのコンバージョンの流入元を並べて比較します。購入は注文ごと、その他は「{counting}」で集計します。"
+  addConversion: "コンバージョンを追加"
+  removeConversion: "{name} を削除"
   conversions: "コンバージョン数"
   share: "割合"
   converted: "コンバージョンした訪問者"
@@ -1666,6 +1677,8 @@ attribution:
     fourth: "4 回前"
     earlier: "以前のセッション"
   dimensions:
+    referrer_site: "参照元サイト"
+    referrer: "参照元ドメイン"
     landing: "入口ページ"
     platform: "広告プラットフォーム"
     source: "UTM ソース"
@@ -1723,6 +1736,13 @@ sessionPaths:
   moreSteps: "その他のステップ"
   noOtherStep: "ほかのステップなし"
   empty: "選択した期間に、この始点と終点に一致するセッションはありません。"
+  viewSessions: "セッションを見る"
+  setAsStart: "始点にする"
+  setAsEnd: "終点にする"
+  nodeSessions: "{count} セッション"
+  saveAsFunnel: "ファネルとして保存"
+  funnelNotice: "ファネルではステップの間に別の操作があってもかまいませんが、経路のステップは連続しています。そのため、ファネルの数値のほうが大きくなることがあります。"
+  funnelMergedNotice: "ファネルでは URL 内の ID をまとめられません。:id を含むステップは URL の先頭と末尾で照合するため、ほかのページが含まれることがあります。フィルターで調整できます。"
   nodes:
     pages: "ページ"
     events: "イベント"

@@ -21,12 +21,23 @@ import {
   type ResponseContext,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/responses";
 import type { Env } from "@/lib/edge/types";
+import {
+  readSessionPathOptions,
+  readSessionPathPosition,
+} from "@/lib/session-paths/report";
 type JourneyCollectionPath =
   "visitor-events" | "visitor-sessions" | "session-events";
 function parseJourneyAnalysisContext(
   url: URL,
 ): JourneyAnalysisContext | undefined | null {
   const type = url.searchParams.get("analysisType")?.trim();
+  if (type === "path") {
+    const read = (name: string) => url.searchParams.get(name);
+    const options = readSessionPathOptions(read);
+    if (typeof options === "string") return null;
+    const position = readSessionPathPosition(read, options);
+    return typeof position === "string" ? null : { type, options, position };
+  }
   const id = url.searchParams.get("analysisId")?.trim();
   const stepId = url.searchParams.get("analysisStepId")?.trim();
   const outcome = url.searchParams.get("analysisOutcome")?.trim();
@@ -61,7 +72,9 @@ export async function handleVisitorsContract(
   const rawCursor = url.searchParams.get("cursor");
   const filters = parseFilterUrlForAudience(queryContext.policy.audience, url);
   const analysisContext = parseJourneyAnalysisContext(url);
-  if (analysisContext === null) return badRequest("Invalid analysis context");
+  // Paths belong to sessions.
+  if (analysisContext === null || analysisContext?.type === "path")
+    return badRequest("Invalid analysis context");
   const result = await createEdgeSiteAnalyticsRuntime({ env, siteId }).execute(
     "visitors",
     {
