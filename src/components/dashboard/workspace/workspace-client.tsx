@@ -38,7 +38,7 @@ import {
   RiSearchLine,
   RiWindow2Line,
 } from "@remixicon/react";
-import { queryOptions, useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 
 import {
   AnalyticsDetailsTooltipTarget,
@@ -57,11 +57,12 @@ import {
   numberFormat,
   percentFormat,
 } from "@/lib/dashboard/format";
-import { buildSitePath } from "@/lib/dashboard/paths";
 import {
-  loadWorkspaceSiteInventory,
-  WORKSPACE_TEAM_LIMIT,
-} from "@/lib/dashboard/route-data";
+  type WorkspaceInventory,
+  workspaceInventoryQueryOptions,
+} from "@/lib/dashboard/management-query-options";
+import { buildSitePath } from "@/lib/dashboard/paths";
+import { WORKSPACE_TEAM_LIMIT } from "@/lib/dashboard/route-data";
 import type { DashboardRootContext } from "@/lib/dashboard/server";
 import {
   sameTeamDashboardWindow,
@@ -69,7 +70,6 @@ import {
   type TeamDashboardSnapshot,
   type TeamDashboardWindow,
 } from "@/lib/dashboard/team-dashboard-query";
-import type { SiteData } from "@/lib/dashboard-api/client/edge";
 import { fetchNotificationMessages } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -91,20 +91,6 @@ import { AttentionRow, ChangeText, greeting } from "./parts";
 import { WorkspaceProjectCreate } from "./workspace-project-create";
 
 const TEAM_LIMIT = WORKSPACE_TEAM_LIMIT;
-type WorkspaceInventory = Record<string, SiteData[] | null>;
-export function workspaceInventoryQueryOptions(
-  userId: string,
-  teamIds: string[],
-  readDeferred?: () => Promise<WorkspaceInventory | null> | undefined,
-) {
-  return queryOptions({
-    queryKey: ["workspace", "inventory", userId, ...teamIds],
-    queryFn: async () =>
-      (await readDeferred?.()?.catch(() => null)) ??
-      loadWorkspaceSiteInventory({ data: { teamIds } }),
-    staleTime: 15_000,
-  });
-}
 
 function WorkspaceMetric({
   status,

@@ -1,10 +1,8 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 
-import {
-  AdminUsersManagementClient,
-  adminUsersQueryOptions,
-} from "@/components/dashboard/admin/admin-users-management-client";
+import { AdminUsersManagementClient } from "@/components/dashboard/admin/admin-users-management-client";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
+import { adminUsersQueryOptions } from "@/lib/dashboard/management-query-options";
 import { loadAdminUsersInitialData } from "@/lib/dashboard/route-data";
 import { dashboardPageTitle } from "@/lib/page-title";
 export const Route = createFileRoute("/$locale/app/manage/users")({

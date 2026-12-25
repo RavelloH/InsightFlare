@@ -44,10 +44,8 @@ import {
   REQUEST_ANALYTICS_DATASET,
   TRAFFIC_ANALYTICS_DATASET,
 } from "@/lib/analytics-engine-config";
-import {
-  managementQueryOptions,
-  type SystemSettingsInitialData,
-} from "@/lib/dashboard/management-data";
+import { type SystemSettingsInitialData } from "@/lib/dashboard/management-data";
+import { analyticsEngineSettingsQueryOptions } from "@/lib/dashboard/management-query-options";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -84,16 +82,6 @@ function toFormState(config: PublicAnalyticsEngineConfig): FormState {
     accountId: config.accountId,
   };
 }
-async function fetchConfig(
-  signal?: AbortSignal,
-): Promise<PublicAnalyticsEngineConfig> {
-  return requestAdminService<PublicAnalyticsEngineConfig>(
-    "analytics-engine-config",
-    {
-      signal,
-    },
-  );
-}
 async function saveConfig(
   body: Record<string, unknown>,
 ): Promise<PublicAnalyticsEngineConfig> {
@@ -111,27 +99,6 @@ async function deleteConfig(): Promise<PublicAnalyticsEngineConfig> {
     {
       method: "DELETE",
     },
-  );
-}
-export function analyticsEngineSettingsQueryOptions(
-  userId: string,
-  deferred?: Promise<Pick<
-    SystemSettingsInitialData,
-    "analyticsEngine" | "fetchedAt"
-  > | null> | null,
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    ["dashboard", "analytics-engine-config", userId],
-    fetchConfig,
-    (
-      snapshot: Pick<
-        SystemSettingsInitialData,
-        "analyticsEngine" | "fetchedAt"
-      >,
-    ) => snapshot.analyticsEngine,
-    deferred,
-    retainInFlight,
   );
 }
 export function AnalyticsEngineSettingsClient({

@@ -1,12 +1,11 @@
 import { memo, useMemo } from "react";
 import { BrowserVersionBreakdownView } from "@insightflare/product-ui/technology";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
-import { fetchBrowserVersionBreakdown } from "@/lib/dashboard/client/data/index";
+import { browserVersionBreakdownQueryOptions } from "@/lib/dashboard/client/data/browser";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
-import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type {
   BrowserVersionBreakdownBrowser,
@@ -61,68 +60,6 @@ function buildVersionCardData(
       share: browser.visitors > 0 ? slice.visitors / browser.visitors : 0,
     })),
   }));
-}
-function emptyBreakdownUnlessAborted(
-  error: unknown,
-): BrowserVersionBreakdownData {
-  if (error instanceof Error && error.name === "AbortError") throw error;
-  return emptyBrowserVersionBreakdown();
-}
-export function browserVersionBreakdownQueryOptions({
-  siteId,
-  window,
-  filters,
-  transport,
-  comparisonQuery,
-}: Pick<
-  BrowserVersionBreakdownGridProps,
-  "siteId" | "window" | "filters" | "transport" | "comparisonQuery"
->) {
-  const filtersKey = filterQueryKey(filters);
-  const comparisonFiltersKey = comparisonQuery
-    ? filterQueryKey(comparisonQuery.filters)
-    : "none";
-  return queryOptions({
-    queryKey: [
-      "dashboard",
-      "browser-version-breakdown",
-      siteId,
-      window.from,
-      window.to,
-      window.timeZone,
-      filtersKey,
-      comparisonQuery?.mode ?? "none",
-      comparisonQuery?.window.from ?? "none",
-      comparisonQuery?.window.to ?? "none",
-      comparisonQuery?.window.timeZone ?? "none",
-      comparisonFiltersKey,
-    ],
-    queryFn: async ({ signal }) => {
-      const fetchBreakdown = (
-        requestedWindow: TimeWindow,
-        requestedFilters: FilterDocument,
-      ) =>
-        fetchBrowserVersionBreakdown(
-          siteId,
-          requestedWindow,
-          requestedFilters,
-          {
-            browserLimit: 0,
-            versionLimit: 5,
-            signal,
-            ...(transport ? { transport } : {}),
-          },
-        ).catch(emptyBreakdownUnlessAborted);
-
-      const [current, comparison] = await Promise.all([
-        fetchBreakdown(window, filters),
-        comparisonQuery
-          ? fetchBreakdown(comparisonQuery.window, comparisonQuery.filters)
-          : Promise.resolve(null),
-      ]);
-      return { current, comparison };
-    },
-  });
 }
 export const BrowserVersionBreakdownGrid = memo(
   function BrowserVersionBreakdownGrid({

@@ -40,10 +40,8 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import {
-  managementQueryOptions,
-  type SystemSettingsInitialData,
-} from "@/lib/dashboard/management-data";
+import { type SystemSettingsInitialData } from "@/lib/dashboard/management-data";
+import { emailSettingsQueryOptions } from "@/lib/dashboard/management-query-options";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -97,14 +95,6 @@ function toFormState(config: PublicNotificationEmailConfig): FormState {
     replyTo: config.replyTo,
   };
 }
-async function fetchEmailConfig(
-  signal?: AbortSignal,
-): Promise<PublicNotificationEmailConfig> {
-  return requestAdminService<PublicNotificationEmailConfig>(
-    "notification-email",
-    { signal },
-  );
-}
 async function saveEmailConfig(
   body: Record<string, unknown>,
 ): Promise<PublicNotificationEmailConfig> {
@@ -125,27 +115,6 @@ async function sendTestEmail(to: string): Promise<TestEmailResponse> {
     method: "POST",
     body,
   });
-}
-export function emailSettingsQueryOptions(
-  userId: string,
-  deferred?: Promise<Pick<
-    SystemSettingsInitialData,
-    "notificationEmail" | "fetchedAt"
-  > | null> | null,
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    ["dashboard", "notification-email-config", userId],
-    fetchEmailConfig,
-    (
-      snapshot: Pick<
-        SystemSettingsInitialData,
-        "notificationEmail" | "fetchedAt"
-      >,
-    ) => snapshot.notificationEmail,
-    deferred,
-    retainInFlight,
-  );
 }
 export function NotificationEmailSettingsClient({
   messages,

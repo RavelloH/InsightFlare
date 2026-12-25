@@ -1,10 +1,8 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 
-import {
-  accountPreferencesQueryOptions,
-  AccountSettingsClient,
-} from "@/components/dashboard/admin/account-settings-client";
+import { AccountSettingsClient } from "@/components/dashboard/admin/account-settings-client";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
+import { accountPreferencesQueryOptions } from "@/lib/dashboard/management-query-options";
 import { loadAccountNotificationPreferences } from "@/lib/dashboard/route-data";
 import { dashboardPageTitle } from "@/lib/page-title";
 

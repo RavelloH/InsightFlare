@@ -5,9 +5,6 @@ import {
 } from "@tanstack/react-query";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { deviceCrossBreakdownQueryOptions } from "@/components/dashboard/devices/device-cross-breakdown-grid";
-import { shareTrendQueryOptions } from "@/components/dashboard/sharing/share-trend-card";
-import { pagesListQueryOptions } from "@/components/dashboard/site-pages/pages/pages-client-page";
 import {
   decodeHashLabel,
   decodeQueryLabel,
@@ -60,9 +57,11 @@ import {
   withFilters,
 } from "@/lib/dashboard/client/data";
 import { startTechnologyInitialReads } from "@/lib/dashboard/client/data/browser";
+import { deviceCrossBreakdownQueryOptions } from "@/lib/dashboard/client/data/devices";
 import { startEventsInitialReads } from "@/lib/dashboard/client/data/events";
 import { startGeoInitialReads } from "@/lib/dashboard/client/data/geo";
 import { startOverviewInitialReads } from "@/lib/dashboard/client/data/overview";
+import { pagesListQueryOptions } from "@/lib/dashboard/client/data/pages";
 import { startPagesInitialReads } from "@/lib/dashboard/client/data/pages";
 import { startPerformanceInitialReads } from "@/lib/dashboard/client/data/performance";
 import {
@@ -74,6 +73,7 @@ import {
   sessionsListQueryOptions,
 } from "@/lib/dashboard/client/data/sessions";
 import { startSessionsInitialReads } from "@/lib/dashboard/client/data/sessions";
+import { shareTrendQueryOptions } from "@/lib/dashboard/client/data/share-trend";
 import type {
   PrivateReadTransport,
   PrivateRequestParams,

@@ -24,7 +24,7 @@ import {
   RiComputerLine,
   RiExternalLinkLine,
 } from "@remixicon/react";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import {
   TabbedDataTableCard,
@@ -37,7 +37,7 @@ import {
   createComparisonTableColumns,
 } from "@/components/dashboard/comparison/comparison-table";
 import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
-import { fetchClientDimensionTrend } from "@/lib/dashboard/client/data/index";
+import { deviceScreenBreakdownQueryOptions } from "@/lib/dashboard/client/data/devices";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import {
@@ -689,58 +689,6 @@ interface DeviceScreenBreakdownCardProps {
   transport?: PrivateReadTransport;
   comparisonQuery?: DashboardComparisonQuery | null;
   comparisonLabel?: string;
-}
-export function deviceScreenBreakdownQueryOptions({
-  siteId,
-  window,
-  filters,
-  transport,
-  comparisonQuery,
-}: Pick<
-  DeviceScreenBreakdownCardProps,
-  "siteId" | "window" | "filters" | "transport" | "comparisonQuery"
->) {
-  return queryOptions({
-    queryKey: [
-      "dashboard",
-      "device-screen-breakdown",
-      siteId,
-      window.from,
-      window.to,
-      window.timeZone,
-      window.interval,
-      filterQueryKey(filters),
-      comparisonQuery?.mode ?? "none",
-      comparisonQuery?.window.from ?? "none",
-      comparisonQuery?.window.to ?? "none",
-      comparisonQuery?.window.timeZone ?? "none",
-      comparisonQuery ? filterQueryKey(comparisonQuery.filters) : "none",
-    ],
-    queryFn: async ({ signal }) => {
-      try {
-        const [current, comparison] = await Promise.all([
-          fetchClientDimensionTrend(siteId, window, "screenSize", filters, {
-            limit: 10,
-            signal,
-            ...(transport ? { transport } : {}),
-          }),
-          comparisonQuery
-            ? fetchClientDimensionTrend(
-                siteId,
-                comparisonQuery.window,
-                "screenSize",
-                comparisonQuery.filters,
-                { limit: 10, signal, ...(transport ? { transport } : {}) },
-              )
-            : Promise.resolve(null),
-        ]);
-        return { current, comparison };
-      } catch (error) {
-        if (error instanceof Error && error.name === "AbortError") throw error;
-        return { current: EMPTY_TREND, comparison: null };
-      }
-    },
-  });
 }
 export const DeviceScreenBreakdownCard = memo(
   function DeviceScreenBreakdownCard({

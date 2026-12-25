@@ -36,10 +36,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { shortDateTime } from "@/lib/dashboard/format";
-import {
-  managementQueryOptions,
-  type NotificationCenterInitialData,
-} from "@/lib/dashboard/management-data";
+import { type NotificationCenterInitialData } from "@/lib/dashboard/management-data";
+import { notificationCenterQueryOptions } from "@/lib/dashboard/management-query-options";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import { type NotificationMessageData } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
@@ -307,39 +305,6 @@ function NotificationMessageList({
         );
       })}
     </div>
-  );
-}
-export function notificationCenterQueryOptions(
-  userId: string,
-  locale: Locale,
-  teamId: string | undefined,
-  ruleId: string,
-  deferred?: Promise<NotificationCenterInitialData | null> | null,
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    [
-      "dashboard",
-      "notification-messages",
-      teamId ?? "",
-      ruleId,
-      locale,
-      userId,
-    ],
-    (signal) =>
-      requestAdminService<{
-        messages: NotificationMessageData[];
-        unreadAttentionCount: number;
-      }>("notifications", {
-        params: { teamId, ruleId: ruleId || undefined, locale, limit: 80 },
-        signal,
-      }),
-    (snapshot: NotificationCenterInitialData) => ({
-      messages: snapshot.messages as NotificationMessageData[],
-      unreadAttentionCount: snapshot.unreadAttentionCount,
-    }),
-    deferred,
-    retainInFlight,
   );
 }
 export function NotificationCenterClient({
