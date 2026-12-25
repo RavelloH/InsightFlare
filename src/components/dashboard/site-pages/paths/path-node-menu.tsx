@@ -1,4 +1,4 @@
-import { type RefObject, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { DetailDrawer } from "@insightflare/product-ui/detail-drawer";
 import {
   ResponsiveDropdownMenu,
@@ -90,6 +90,10 @@ export function PathNodeMenu({
   // Stays while the menu fades out.
   const [last, setLast] = useState(chosen);
   if (chosen && chosen !== last) setLast(chosen);
+  const isOpen = useRef(false);
+  useEffect(() => {
+    isOpen.current = chosen !== null;
+  }, [chosen]);
   const [listed, setListed] = useState<ChosenPathNode | null>(null);
   const node = last?.node ?? null;
   const position = last?.position ?? null;
@@ -123,7 +127,9 @@ export function PathNodeMenu({
             className="w-56"
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              if (!listed) last.element.focus();
+              // This comes late. The menu may be open for another node by then,
+              // and would close if the focus left it.
+              if (!listed && !isOpen.current) last.element.focus();
             }}
           >
             <ResponsiveDropdownMenuLabel className="space-y-0.5">

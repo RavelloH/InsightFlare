@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import { sortLocalTableRows } from "@insightflare/product-ui/tabbed-table";
-import { Button } from "@insightflare/ui/button";
+import { Clickable } from "@insightflare/ui/clickable";
 import { RiArrowRightSLine, RiFilterLine } from "@remixicon/react";
 
 import {
@@ -250,17 +250,19 @@ export const PathTable = memo(function PathTable({
               </span>
               {/* A funnel has at least two steps. */}
               {onSaveAsFunnel && row.steps.length > 1 ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="shrink-0 text-muted-foreground"
-                  aria-label={`${labels.saveAsFunnel}: ${describe(row)}`}
+                // The margins keep it from making the row higher.
+                <span
+                  className="-my-1 flex shrink-0"
                   title={labels.saveAsFunnel}
-                  onClick={() => onSaveAsFunnel(row.steps)}
                 >
-                  <RiFilterLine />
-                </Button>
+                  <Clickable
+                    className="size-6 text-muted-foreground hover:text-foreground"
+                    aria-label={`${labels.saveAsFunnel}: ${describe(row)}`}
+                    onClick={() => onSaveAsFunnel(row.steps)}
+                  >
+                    <RiFilterLine className="size-4" />
+                  </Clickable>
+                </span>
               ) : null}
             </span>
           ) : (
