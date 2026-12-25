@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { runDatabaseMaintenance } from "@/lib/edge/scheduled-tasks/database-maintenance";
 import { readConfig } from "@/lib/edge/system-config";
+import { cleanupOAuth } from "@/lib/oauth/maintenance";
 import { DEFAULT_RETENTION_CONFIG } from "@/lib/retention";
 
 vi.mock("@/lib/edge/system-config", () => ({
@@ -190,5 +191,14 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
       stopped: "requested",
     });
     d1.close();
+  });
+
+  it("does not start another OAuth batch after a stop", async () => {
+    const run = vi.fn(async () => ({ meta: { changes: 250 } }));
+    const shouldStop = vi.fn().mockReturnValueOnce(null).mockReturnValue(true);
+    expect(await cleanupOAuth({ run } as never, undefined, shouldStop)).toBe(
+      250,
+    );
+    expect(run).toHaveBeenCalledOnce();
   });
 });

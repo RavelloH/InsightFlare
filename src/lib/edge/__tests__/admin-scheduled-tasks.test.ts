@@ -888,6 +888,7 @@ describe("handleScheduledTasksAdmin", () => {
       { taskKey: "cleanup", action: "stop" },
       { taskKey: "missing", action: "run" },
       { taskKey: "hourly-rollup", action: "pause" },
+      { taskKey: "hourly-rollup", action: "run", dailyTime: "invalid" },
     ])("rejects $action for $taskKey", async (body) => {
       start.mockReset();
       stop.mockReset();

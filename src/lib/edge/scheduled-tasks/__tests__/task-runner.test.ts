@@ -10,8 +10,14 @@ vi.mock("@/lib/edge/scheduled-tasks/runner", async (importOriginal) => ({
   runScheduledTask,
 }));
 
-const { MAX_CONTINUATIONS, RETRY_DELAY_MS, RUN_TIME_LIMIT_MS, TaskRunner } =
-  await import("@/lib/edge/scheduled-tasks/task-runner");
+const {
+  CLAIM_RETRY_MS,
+  MAX_CLAIM_ATTEMPTS,
+  MAX_CONTINUATIONS,
+  RETRY_DELAY_MS,
+  RUN_TIME_LIMIT_MS,
+  TaskRunner,
+} = await import("@/lib/edge/scheduled-tasks/task-runner");
 const { CLAIM_LEASE_SECONDS, CLAIM_RENEW_MS } =
   await import("@/lib/edge/scheduled-tasks/execution");
 
@@ -279,5 +285,38 @@ describe("TaskRunner", () => {
     storage.alarmAt = Date.now();
     await runners.settle();
     expect(triggers()).toEqual(["cron"]);
+  });
+
+  it("keeps a manual run until another holder gives the task back", async () => {
+    d1.seed(HOURLY, SECONDS + 900);
+    d1.db.exec(
+      `UPDATE scheduled_task_schedule_state SET claim_token = 'other', claim_expires_at = ${SECONDS + 90}`,
+    );
+    const { runner } = runners.instance(HOURLY);
+    await runner.start({ taskKey: HOURLY, trigger: "manual" });
+    for (const calls of [0, 0, 1]) {
+      await runners.settle();
+      expect(runScheduledTask).toHaveBeenCalledTimes(calls);
+      vi.setSystemTime(Date.now() + CLAIM_RETRY_MS);
+    }
+    await runners.settle();
+    expect(runScheduledTask).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up when the task is never given back", async () => {
+    d1.seed(HOURLY, SECONDS + 900);
+    d1.db.exec(
+      `UPDATE scheduled_task_schedule_state SET claim_token = 'other', claim_expires_at = ${SECONDS + 86400}`,
+    );
+    const { runner, storage } = runners.instance(HOURLY);
+    await runner.start({ taskKey: HOURLY, trigger: "manual" });
+    for (let attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt += 1) {
+      expect(storage.alarmAt).not.toBeNull();
+      await runners.settle();
+      vi.setSystemTime(Date.now() + CLAIM_RETRY_MS);
+    }
+    expect(storage.alarmAt).toBeNull();
+    expect(storage.values.get("state")).toEqual({});
+    expect(runScheduledTask).not.toHaveBeenCalled();
   });
 });

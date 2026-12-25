@@ -28,6 +28,10 @@ export const MAX_RETRIES = 2;
 /** A task that never finishes its backlog waits for its next regular run. */
 export const MAX_CONTINUATIONS = 50;
 
+/** Longer than the claim of a run that ended without giving it back. */
+export const CLAIM_RETRY_MS = 60_000;
+export const MAX_CLAIM_ATTEMPTS = 15;
+
 const STATE_KEY = "state";
 
 export interface TaskStartInput {
@@ -45,6 +49,7 @@ interface TaskJob extends Omit<TaskStartInput, "trigger"> {
   runAt: number;
   retries: number;
   continuations: number;
+  claimAttempts?: number;
 }
 
 interface ActiveRun {
@@ -171,9 +176,9 @@ export class TaskRunner extends DurableObject<Env> {
     );
     const onSchedule = trigger === "cron" && !job.followUp;
     const claimToken = crypto.randomUUID();
+    const allowed = row && (trigger === "manual" || row.enabled !== 0);
     if (
-      !row ||
-      (trigger !== "manual" && row.enabled === 0) ||
+      !allowed ||
       !(await claimTask(
         env,
         row,
@@ -181,9 +186,12 @@ export class TaskRunner extends DurableObject<Env> {
         onSchedule ? Math.trunc(scheduledTime / 1000) : undefined,
       ))
     ) {
-      // A task that is still due is offered again by the next Cron tick.
       logger.warn("scheduled_task.not_claimed");
-      await this.schedule(undefined);
+      // A task that is still due is offered again by the next Cron tick. Other
+      // runs exist only here, so they wait until the claim is free.
+      await this.schedule(
+        allowed && !onSchedule ? this.claimLater(job) : undefined,
+      );
       return;
     }
 
@@ -238,6 +246,13 @@ export class TaskRunner extends DurableObject<Env> {
     return this.retryOf(active.job);
   }
 
+  private claimLater(job: TaskJob): TaskJob | undefined {
+    const claimAttempts = (job.claimAttempts ?? 0) + 1;
+    return claimAttempts < MAX_CLAIM_ATTEMPTS
+      ? { ...job, claimAttempts, runAt: Date.now() + CLAIM_RETRY_MS }
+      : undefined;
+  }
+
   private retryOf(job: TaskJob): TaskJob | undefined {
     if (
       this.stopRequested ||
@@ -252,6 +267,7 @@ export class TaskRunner extends DurableObject<Env> {
       followUp: true,
       runAt: Date.now() + RETRY_DELAY_MS,
       retries: job.retries + 1,
+      claimAttempts: 0,
     };
   }
 
@@ -263,6 +279,7 @@ export class TaskRunner extends DurableObject<Env> {
       followUp: true,
       runAt: Date.now(),
       continuations: job.continuations + 1,
+      claimAttempts: 0,
     };
   }
 }

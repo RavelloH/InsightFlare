@@ -557,9 +557,23 @@ describe("demo admin route dispatch", () => {
         ok: false,
       });
       // A run that is left alone ends by itself.
-      call(path, "PATCH", { taskKey, action: "run" });
+      const restarted = call(path, "PATCH", { taskKey, action: "run" });
+      expect(isActive(restarted)).toBe(true);
+      const manualLogs = (index: number) =>
+        generateDemoScheduledTasks({
+          runId: `demo-manual-run-${index}`,
+        }).logs.items.map((log) => log.message);
+      expect(manualLogs(0)).toContain("Task run finished");
+      expect(manualLogs(0)).not.toContain("A subtask failed");
+      expect(manualLogs(1)).toEqual(["Task run started"]);
       clock.mockReturnValue(start + 60_000);
       expect(isActive({ data: generateDemoScheduledTasks({}) })).toBe(false);
+      // A later regular run replaces the manual one as the last run.
+      clock.mockReturnValue(start + 2 * 60 * 60_000);
+      expect(
+        generateDemoScheduledTasks({}).tasks.find(({ key }) => key === taskKey)
+          ?.lastRun?.triggerType,
+      ).toBe("cron");
       for (const body of [
         { taskKey: "performance_report", action: "run" },
         { taskKey: "missing", action: "run" },

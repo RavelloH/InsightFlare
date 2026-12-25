@@ -3,7 +3,11 @@ import { aiLedger } from "@/lib/edge/ai/workers-ai";
 import { cleanupOAuth } from "@/lib/oauth/maintenance";
 
 import { loadRetentionConfig } from "./retention-config";
-import type { ScheduledTaskContext, ScheduledTaskOutcome } from "./runner";
+import type {
+  ScheduledTaskContext,
+  ScheduledTaskOutcome,
+  ScheduledTaskStopReason,
+} from "./runner";
 
 const DELETE_BATCH_SIZE = 100;
 const MAX_DELETE_BATCHES_PER_TABLE = 1000;
@@ -57,6 +61,19 @@ async function deleteOldAiUsage({
   }
 }
 
+async function stoppedOutcome(
+  { logger }: ScheduledTaskContext,
+  summary: Record<string, number>,
+  stopped: ScheduledTaskStopReason,
+): Promise<ScheduledTaskOutcome> {
+  await logger.info(
+    "database_maintenance_stopped",
+    "Database maintenance stopped before it was complete",
+    { ...summary, reason: stopped },
+  );
+  return { status: "success", summary, stopped };
+}
+
 export async function runDatabaseMaintenance(
   context: ScheduledTaskContext,
 ): Promise<ScheduledTaskOutcome> {
@@ -79,16 +96,9 @@ export async function runDatabaseMaintenance(
     "notification_messages",
   );
 
-  const stopped = context.shouldStop?.();
-  if (stopped) {
-    const summary = { logsDeleted, runsDeleted, notificationsDeleted };
-    await logger.info(
-      "database_maintenance_stopped",
-      "Database maintenance stopped before it was complete",
-      { ...summary, reason: stopped },
-    );
-    return { status: "success", summary, stopped };
-  }
+  const deleted = { logsDeleted, runsDeleted, notificationsDeleted };
+  let stopped = context.shouldStop?.();
+  if (stopped) return stoppedOutcome(context, deleted, stopped);
 
   const now = Date.now();
   const staleResult = await createDatabaseRuntime(env.DB).run({
@@ -117,14 +127,23 @@ export async function runDatabaseMaintenance(
     sql: "PRAGMA optimize",
     tag: "scheduled_tasks.maintenance.optimize",
   });
-  const oauthDeleted = await cleanupOAuth(createDatabaseRuntime(env.DB));
+  const oauthDeleted = await cleanupOAuth(
+    createDatabaseRuntime(env.DB),
+    undefined,
+    context.shouldStop,
+  );
+  stopped = context.shouldStop?.();
+  if (stopped)
+    return stoppedOutcome(
+      context,
+      { ...deleted, staleRunsMarkedFailed, oauthDeleted },
+      stopped,
+    );
   const aiUsageDaysDeleted = await deleteOldAiUsage(context);
   const summary = {
     oauthDeleted,
     ...(aiUsageDaysDeleted === null ? {} : { aiUsageDaysDeleted }),
-    logsDeleted,
-    runsDeleted,
-    notificationsDeleted,
+    ...deleted,
     staleRunsMarkedFailed,
   };
   await logger.info(

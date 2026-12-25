@@ -648,6 +648,15 @@ export async function handleScheduledTasksAdmin(
     const task = getScheduledTaskDefinition(taskKey);
     if (body.action !== undefined) {
       const { action } = body;
+      // Otherwise a rejected setting would leave a task that already started.
+      if (
+        Object.keys(body).some((key) => key !== "taskKey" && key !== "action")
+      )
+        return badRequest(
+          "An action cannot be combined with other changes",
+          undefined,
+          req,
+        );
       if (
         !task ||
         !(action === "run"

@@ -173,7 +173,7 @@ function demoScheduledRuns(now: number): ScheduledTaskRun[] {
     const finishedAt =
       manual.stoppedAt ?? manual.startedAt + DEMO_MANUAL_RUN_MS;
     const running = now < finishedAt;
-    runs.unshift({
+    runs.push({
       id: `demo-manual-run-${index}`,
       invocationId: `demo-manual-invocation-${index}`,
       taskKey: manual.taskKey,
@@ -357,7 +357,7 @@ function demoScheduledRuns(now: number): ScheduledTaskRun[] {
       });
     }
   }
-  return runs;
+  return runs.sort((left, right) => right.startedAt - left.startedAt);
 }
 function demoScheduledLogs(run: ScheduledTaskRun): ScheduledTaskRunLog[] {
   if (run.status === "skipped") return [];
@@ -430,7 +430,11 @@ function demoScheduledLogs(run: ScheduledTaskRun): ScheduledTaskRunLog[] {
       createdAt: base + 120,
     },
   ];
-  if (run.status === "partial" || run.status === "failed") {
+  if (run.finishedAt === null) return rows.slice(0, 1);
+  if (
+    run.status === "failed" ||
+    (run.status === "partial" && run.summary.stopped === undefined)
+  ) {
     rows.push({
       id: `${run.id}-log-extra`,
       runId: run.id,
