@@ -84,7 +84,7 @@ common:
   event: イベント
   location: 地域
   browser: ブラウザー
-  operatingSystem: オペレーティングシステム
+  operatingSystem: OS
   deviceType: デバイス種別
   country: 国
   region: 地域
@@ -144,6 +144,7 @@ common:
     fileNameLabel: ファイル名
     download: CSV をエクスポート
     empty: エクスポートできる行がありません。
+    budgetExceeded: エクスポートの上限に達しました。期間を狭めるかフィルターを追加して再試行してください。
   tableColumns:
     action: 列設定
     title: 表の列を設定
@@ -430,6 +431,7 @@ filterBuilder:
     sequence([EVENT { $.name eq "signup" }, EVENT { $.name eq "purchase" }]) {
       $span lte 14d AND $gap(1, 2) lte 7d AND $same($.payload("/productId"))
     } exists
+    periods(EVENT, 1w) { count($items) gte 3 } exists
   advancedEditor:
     not: NOT
     removeNot: NOT を削除
@@ -507,7 +509,7 @@ filterBuilder:
       periods: 期間コレクション
       sequence: シーケンス
       adjacent: 隣接シーケンス
-      without: アクティビティを除外するシーケンス
+      without: 除外シーケンス
   savedFiltersLoading: 保存済みフィルターを取得中...
   noSavedFilter: 保存済みフィルターを使用しない
   systemPresets: システムプリセット
@@ -907,7 +909,7 @@ filterBuilder:
       description: "異なる4ページ以上を閲覧したセッションに該当するセッションを抽出します。"
     docsDeepSession:
       name: "ドキュメントの深い閲覧（3回）"
-      description: "ドキュメントの深い閲覧（3回）に該当するセッションを抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
+      description: "ドキュメントの深い閲覧（3回）に該当するセッションを抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
     avgPageDuration:
       name: "平均ページ滞在時間1分以上"
       description: "平均ページ滞在時間1分以上に該当するセッションを抽出します。"
@@ -919,13 +921,13 @@ filterBuilder:
       description: "合計ページ滞在時間3分以上に該当するセッションを抽出します。"
     firstPricingPage:
       name: "最初のページが料金ページ"
-      description: "最初のページが料金ページに該当するセッションを抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "最初のページが料金ページに該当するセッションを抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     lastPricingPage:
       name: "最後のページが料金ページ"
-      description: "最後のページが料金ページに該当するセッションを抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "最後のページが料金ページに該当するセッションを抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     secondDocsPage:
       name: "2回目のページ閲覧がドキュメント"
-      description: "2回目のページ閲覧がドキュメントに該当するセッションを抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
+      description: "2回目のページ閲覧がドキュメントに該当するセッションを抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
     pageQueryActivity:
       name: "クエリパラメーター付きページ"
       description: "クエリパラメーター付きページに該当するイベントまたはページ活動を抽出します。"
@@ -934,40 +936,40 @@ filterBuilder:
       description: "複数ホスト名の訪問者に該当する訪問者を抽出します。"
     purchaseCount:
       name: "リピート購入（2回以上）"
-      description: "リピート購入（2回以上）に該当する訪問者を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
+      description: "リピート購入（2回以上）に該当する訪問者を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
     purchaseAmount:
       name: "購入金額合計100以上"
-      description: "購入金額合計100以上に該当する訪問者を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
+      description: "購入金額合計100以上に該当する訪問者を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
     avgPurchaseAmount:
       name: "平均購入金額50以上"
-      description: "平均購入金額50以上に該当する訪問者を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
+      description: "平均購入金額50以上に該当する訪問者を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
     distinctPurchasedSku:
       name: "異なるSKUを3種類以上購入"
-      description: "異なるSKUを3種類以上購入に該当する訪問者を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
+      description: "異なるSKUを3種類以上購入に該当する訪問者を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
     morePurchasesThanRefunds:
       name: "返金回数より購入回数が多い"
-      description: "返金回数より購入回数が多いに該当する訪問者を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
+      description: "返金回数より購入回数が多いに該当する訪問者を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
     eventNamesSession:
       name: "異なるイベント名が3種類以上のセッション"
       description: "異なるイベント名が3種類以上のセッションに該当するセッションを抽出します。"
     eventWithPayload:
       name: "ID属性があるイベント"
-      description: "ID属性があるイベントに該当するイベントまたはページ活動を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
+      description: "ID属性があるイベントに該当するイベントまたはページ活動を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
     successfulEvent:
       name: "success=trueのイベント"
-      description: "success=trueのイベントに該当するイベントまたはページ活動を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
+      description: "success=trueのイベントに該当するイベントまたはページ活動を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
     largeTransaction:
       name: "1回の購入金額100以上"
-      description: "1回の購入金額100以上に該当するイベントまたはページ活動を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
+      description: "1回の購入金額100以上に該当するイベントまたはページ活動を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
     errorEvents:
       name: "エラーイベントが複数回のセッション"
-      description: "エラーイベントが複数回のセッションに該当するセッションを抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
+      description: "エラーイベントが複数回のセッションに該当するセッションを抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
     signupNoPurchase:
       name: "登録したが未購入"
-      description: "登録したが未購入に該当する訪問者を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
+      description: "登録したが未購入に該当する訪問者を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
     purchaseWithoutRefund:
       name: "返金記録のない購入者"
-      description: "返金記録のない購入者に該当する訪問者を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
+      description: "返金記録のない購入者に該当する訪問者を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
     confirmedOrders:
       name: "確定済みの注文"
       description: "サーバーが @purchase として報告した注文を抽出します。"
@@ -1003,67 +1005,67 @@ filterBuilder:
       description: "1ページ閲覧でイベントがあるセッションに該当するセッションを抽出します。"
     recentPageVisitor:
       name: "直近7日以内にページ閲覧"
-      description: "直近7日以内にページ閲覧に該当する訪問者を抽出します。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "直近7日以内にページ閲覧に該当する訪問者を抽出します。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     inactivePageVisitor:
       name: "最終ページ閲覧が30日より前"
-      description: "最終ページ閲覧が30日より前に該当する訪問者を抽出します。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "最終ページ閲覧が30日より前に該当する訪問者を抽出します。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     activeFiveDays:
       name: "5日以上の暦日で活動"
-      description: "5日以上の暦日で活動に該当する訪問者を抽出します。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "5日以上の暦日で活動に該当する訪問者を抽出します。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     activeThreeWeeks:
       name: "週3回以上の閲覧がある週が3週以上"
-      description: "週3回以上の閲覧がある週が3週以上に該当する訪問者を抽出します。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "週3回以上の閲覧がある週が3週以上に該当する訪問者を抽出します。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     weeklyBurst:
       name: "週10回以上閲覧した週がある"
-      description: "週10回以上閲覧した週があるに該当する訪問者を抽出します。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "週10回以上閲覧した週があるに該当する訪問者を抽出します。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     monthActivity:
       name: "2か月以上の暦月で活動"
-      description: "2か月以上の暦月で活動に該当する訪問者を抽出します。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "2か月以上の暦月で活動に該当する訪問者を抽出します。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     longActivitySpan:
       name: "ページ活動期間が30日以上"
-      description: "ページ活動期間が30日以上に該当する訪問者を抽出します。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "ページ活動期間が30日以上に該当する訪問者を抽出します。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     recentEventVisitor:
       name: "直近7日以内にカスタムイベント"
-      description: "直近7日以内にカスタムイベントに該当する訪問者を抽出します。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "直近7日以内にカスタムイベントに該当する訪問者を抽出します。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     recentFirstPage:
       name: "範囲終了前7日以内の最初のページ閲覧"
-      description: "範囲終了前7日以内の最初のページ閲覧に該当する訪問者を抽出します。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "範囲終了前7日以内の最初のページ閲覧に該当する訪問者を抽出します。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     signupToPurchase14d:
       name: "登録後14日以内に購入"
-      description: "登録後14日以内に購入に該当する訪問者を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "登録後14日以内に購入に該当する訪問者を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     pricingAdjacentPurchase:
       name: "料金ページの直後に購入"
-      description: "料金ページの直後に購入に該当するセッションを抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "料金ページの直後に購入に該当するセッションを抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     signupPurchaseNoCancel:
       name: "登録から7日以内の購入（途中キャンセルなし）"
-      description: "登録から7日以内の購入（途中キャンセルなし）に該当する訪問者を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "登録から7日以内の購入（途中キャンセルなし）に該当する訪問者を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     sameProductPurchase:
       name: "閲覧後7日以内に同じ商品を購入"
-      description: "閲覧後7日以内に同じ商品を購入に該当する訪問者を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "閲覧後7日以内に同じ商品を購入に該当する訪問者を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     purchaseNoRefundWindow:
       name: "最初の購入後1週間以内に返金なし"
-      description: "最初の購入後1週間以内に返金なしに該当する訪問者を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "最初の購入後1週間以内に返金なしに該当する訪問者を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     homeDocsJourney:
       name: "ホームページからドキュメントへ"
-      description: "ホームページからドキュメントへに該当するセッションを抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "ホームページからドキュメントへに該当するセッションを抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     docsPricingJourney:
       name: "ドキュメントから料金ページへ"
-      description: "ドキュメントから料金ページへに該当するセッションを抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "ドキュメントから料金ページへに該当するセッションを抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     docsPricingQuick:
       name: "5分以内にドキュメントから料金ページへ"
-      description: "5分以内にドキュメントから料金ページへに該当するセッションを抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "5分以内にドキュメントから料金ページへに該当するセッションを抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     signupActivationPurchase:
       name: "登録・有効化・購入の3ステップ"
-      description: "登録・有効化・購入の3ステップに該当する訪問者を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "登録・有効化・購入の3ステップに該当する訪問者を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     cartPurchaseJourney:
       name: "カート追加後に購入"
-      description: "カート追加後に購入に該当するセッションを抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "カート追加後に購入に該当するセッションを抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     signupLaterVisit:
       name: "登録1～7日後にページ閲覧"
-      description: "登録1～7日後にページ閲覧に該当する訪問者を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "登録1～7日後にページ閲覧に該当する訪問者を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     purchaseFollowup:
       name: "初回購入1～30日後に再購入"
-      description: "初回購入1～30日後に再購入に該当する訪問者を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。 利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
+      description: "初回購入1～30日後に再購入に該当する訪問者を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。利用可能な活動履歴とクエリの時間範囲に基づき、必ずしも全期間を表しません。"
     slowPagesSession:
       name: "LCPが遅いページを複数閲覧"
       description: "LCPが遅いページを複数閲覧に該当するセッションを抽出します。"
@@ -1102,7 +1104,7 @@ filterBuilder:
       description: "キャンペーンあり・メディア欠損に該当するイベントまたはページ活動を抽出します。"
     missingPayloadAmount:
       name: "購入イベントに金額属性がない"
-      description: "購入イベントに金額属性がないに該当するイベントまたはページ活動を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
+      description: "購入イベントに金額属性がないに該当するイベントまたはページ活動を抽出します。分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
     countryChanges:
       name: "複数の国が記録された訪問者"
       description: "複数の国が記録された訪問者に該当する訪問者を抽出します。"
@@ -1310,8 +1312,8 @@ pages:
   otherPages: その他のページ
   hashTab: アンカー
   noHash: アンカーなし
-  queryTab: クエリパラメータ
-  noQuery: クエリパラメータなし
+  queryTab: クエリパラメーター
+  noQuery: クエリパラメーターなし
   eventTab: イベント
   eventsMetric: イベント数
   viewDetails: 詳細を表示
@@ -1563,8 +1565,8 @@ funnels:
   overallConversion: 全体コンバージョン
   startedSessions: 開始セッション数
   startedVisitors: 開始訪問者数
-  convertedSessions: コンバージョンセッション数
-  convertedVisitors: コンバージョン訪問者数
+  convertedSessions: 達成セッション数
+  convertedVisitors: 達成訪問者数
   largestDropOff: 最大離脱
   noDropOff: 離脱なし
   step: ステップ
@@ -1617,7 +1619,7 @@ attribution:
   trendBy: "推移の指標"
   cumulativeConversions: "累計コンバージョン数"
   sourcesTitle: "参照元"
-  utmTitle: "UTM パラメータ"
+  utmTitle: "UTM パラメーター"
   visitorsTitle: "訪問者"
   compareTitle: "モデルの比較"
   compareDescription: "同じコンバージョンを各モデルで割り当てた結果です。最初と最後の接点の差から、チャネルがどの段階に現れやすいかがわかります。"
@@ -1735,7 +1737,7 @@ sessionPaths:
   singleDetail: "{count} セッションにはほかのステップがありません"
   moreSteps: "その他のステップ"
   noOtherStep: "ほかのステップなし"
-  empty: "選択した期間に、この始点と終点に一致するセッションはありません。"
+  empty: "選択した期間に条件に合うセッションはありません。"
   viewSessions: "セッションを見る"
   setAsStart: "始点にする"
   setAsEnd: "終点にする"
@@ -1743,6 +1745,17 @@ sessionPaths:
   saveAsFunnel: "ファネルとして保存"
   funnelNotice: "ファネルではステップの間に別の操作があってもかまいませんが、経路のステップは連続しています。そのため、ファネルの数値のほうが大きくなることがあります。"
   funnelMergedNotice: "ファネルでは URL 内の ID をまとめられません。:id を含むステップは URL の先頭と末尾で照合するため、ほかのページが含まれることがあります。フィルターで調整できます。"
+  restPaths: "残りの経路"
+  exclude: "ステップを除外"
+  excludeNode: "経路から除外"
+  excluded: "除外中"
+  excludedNotice: "除外した項目はステップに数えず、その前後のステップを直接つなげます。"
+  showOnly: "これらのセッションだけ表示"
+  showAll: "絞り込みを解除"
+  onlyThrough: "通過したステップ"
+  removeCondition: "条件を削除：{name}"
+  clearConditions: "すべてクリア"
+  sessionsThrough: "選択したステップを通ったセッション"
   nodes:
     pages: "ページ"
     events: "イベント"
@@ -1857,7 +1870,7 @@ revenue:
     visit:
       title: "訪問者との関連付け"
       description: "注文時に訪問 ID を取得すると、注文の流入元と訪問者がわかります。"
-      usage: "注文の作成時に取得し、注文と一緒に保存します。決済のコールバックにはブラウザがないため、後から取得できません。"
+      usage: "注文の作成時に取得し、注文と一緒に保存します。決済のコールバックにはブラウザーがないため、後から取得できません。"
       missing: "訪問者が計測に同意していない場合や、計測スクリプトが動作していない場合は null になります。注文は収益に含まれますが、流入元は表示されません。"
     setup:
       title: "サーバー SDK のインストール"
@@ -2195,7 +2208,7 @@ siteSettings:
       title: "ページ URL を書き換える"
       description: "たとえば、注文番号を共通のパスに置き換えます。"
       required: "先に「{section}」で「{setting}」を有効にしてください。有効にせずにこのコードを追加すると、訪問が記録されなくなります。"
-      usage: "変わるのは記録される URL だけで、訪問者が開くページには影響しません。パスは変更できますが、クエリパラメータとハッシュは削除のみ可能です。"
+      usage: "変わるのは記録される URL だけで、訪問者が開くページには影響しません。パスは変更できますが、クエリパラメーターとハッシュは削除のみ可能です。"
     disable:
       title: "一部のページでプラグインを無効にする"
       description: "このコードを追加したページにのみ影響します。"
@@ -2258,7 +2271,7 @@ siteSettings:
       minSegmentMs: "記録する最短時間（ミリ秒）"
       notFoundPaths: "エラーページのパス（カンマ区切り、任意）"
       notFoundPathsHint: "/404 のような専用のエラーページがある場合に入力します。"
-      searchParams: "検索語が入る URL パラメータ（カンマ区切り）"
+      searchParams: "検索語が入る URL パラメーター（カンマ区切り）"
       recordQuery: "検索語を記録"
       instantSearch: "入力中に結果を表示する検索ボックスも含める"
       invalid: "赤く表示された項目を確認してください。同じ値は重複できません。パスは / で始め、空白、?、# は使えません。"
@@ -2436,7 +2449,7 @@ siteSettings:
         usage: "アップロード欄は設定なしで計測できます。ドラッグ＆ドロップの場合は、drop イベントで reportFileDrop(element, event) を呼び出してください。"
       fileDownloads:
         behavior: "ファイル拡張子または download 属性からダウンロードリンクを認識し、クリックごとにファイルのパスと形式を記録します。"
-        impact: "ダウンロードの完了にかかわらず、クリック数を数えます。クエリパラメータは記録しません。"
+        impact: "ダウンロードの完了にかかわらず、クリック数を数えます。クエリパラメーターは記録しません。"
         usage: "設定は不要です。コードでダウンロードを開始する場合は、ファイルの名前を渡して reportFileDownload を呼び出します。レポートで見分けやすい名前を付けるには、リンクに data-insightflare-name を追加します。"
       youtube:
         behavior: "再生の開始、実際の再生時間、視聴した割合、エラーを、動画のタイトルとともに記録します。"
@@ -2452,8 +2465,8 @@ siteSettings:
         usage: "設定は不要です。video と audio 要素は自動で認識されます。data-insightflare-name を付けると名前を固定できます。"
       siteSearch:
         behavior: "検索結果ページが開かれたとき、検索フォームが送信されたとき、検索ボックスが使われたときに、検索を 1 回記録します。再読み込み、ページ送り、絞り込みの変更は数えません。"
-        impact: "検索語はレポートに表示されます。メールアドレス、電話番号、その他の長い番号に見える検索語は記録しませんが、氏名などは判別できません。機密情報が入力される可能性がある場合は「検索語を記録」をオフにしてください。ページ URL に含まれる検索語は、ページのレポートに表示されることがあります。「ページ URL」でクエリパラメータをオフにできます。"
-        usage: "ほとんどのサイトでは設定不要です。検索結果ページが別の URL パラメータを使う場合は、一覧に追加してください。結果が見つからなかった検索を把握するには、結果が届いたらすぐに reportSiteSearch を呼び出します。検索ボックスに data-insightflare-ignore を付けると、計測の対象外になります。"
+        impact: "検索語はレポートに表示されます。メールアドレス、電話番号、その他の長い番号に見える検索語は記録しませんが、氏名などは判別できません。機密情報が入力される可能性がある場合は「検索語を記録」をオフにしてください。ページ URL に含まれる検索語は、ページのレポートに表示されることがあります。「ページ URL」でクエリパラメーターをオフにできます。"
+        usage: "ほとんどのサイトでは設定不要です。検索結果ページが別の URL パラメーターを使う場合は、一覧に追加してください。結果が見つからなかった検索を把握するには、結果が届いたらすぐに reportSiteSearch を呼び出します。検索ボックスに data-insightflare-ignore を付けると、計測の対象外になります。"
       cmp:
         behavior: "訪問者の同意をサイト側で確認するまで、計測は行われません。同意が取り消されると計測を停止し、未送信の記録を消去します。"
         impact: "回答がない間は計測しません。待ち時間を過ぎると getAnalyticsConsent() がタイムアウトを返すので、バナーの動作確認に使えます。"
@@ -2475,11 +2488,11 @@ siteSettings:
         impact: "インストールを通知しないブラウザーもあります。別の方法で確認できる場合は、reportPwaInstalled を呼び出してください。"
         usage: "インストールと起動の計測に設定は不要です。独自のインストール案内を計測するには、表示時に reportPwaPrompt を呼び出し、選択の結果でもう一度呼び出します。"
       printTracking:
-        behavior: "ブラウザの印刷ダイアログが開いた回数を記録します。"
-        impact: "実際に印刷したかどうかはブラウザから分からないため、印刷への関心を示すデータです。"
+        behavior: "ブラウザーの印刷ダイアログが開いた回数を記録します。"
+        impact: "実際に印刷したかどうかはブラウザーから分からないため、印刷への関心を示すデータです。"
         usage: "有効にするだけで計測できます。独自の印刷ボタンがある場合は、印刷の直前に名前を渡して reportPrintDialog を呼び出すと、印刷した内容を区別できます。"
       networkConnectivity:
-        behavior: "接続が戻ったときに、オフラインだった時間を記録します。ブラウザが接続の種類を提供する場合は、それも記録します。"
+        behavior: "接続が戻ったときに、オフラインだった時間を記録します。ブラウザーが接続の種類を提供する場合は、それも記録します。"
         impact: "オフラインのままページを閉じた場合は記録されません。"
         usage: "追加の設定は不要です。"
       engagement:
@@ -2507,7 +2520,7 @@ siteSettings:
         impact: "バックグラウンドのタブにある間は数えません。後から読み込まれた要素も対象です。1 回のページ表示につき、最大 50 回まで記録します。"
         usage: "要素に data-insightflare-impression を追加し、名前を指定します。id か name 属性がある要素は、ここにセレクターを入力するだけでも計測できます。"
       formInteraction:
-        behavior: "フォームの入力開始と送信、かかった時間、どの入力欄で離脱したかを記録します。未入力や誤りのためにブラウザが止めた送信は別に数えます。"
+        behavior: "フォームの入力開始と送信、かかった時間、どの入力欄で離脱したかを記録します。未入力や誤りのためにブラウザーが止めた送信は別に数えます。"
         impact: "入力内容は収集しません。検索フォームは「サイト内検索」プラグインで計測します。submit イベントを発生させずにコードで送信するフォームは、報告しないと離脱として扱われます。「フォームイベント」も使う場合は、同じ送信が両方に記録されます。"
         usage: "フォームは設定なしで計測できます。名前には data-insightflare-name、id、name 属性、または送信先のアドレスを使います。送信の成否を記録するには、送信処理で beginFormAttempt(form) を呼び出し、返された関数に success または failure を渡してください。"
       formField:
@@ -2536,7 +2549,7 @@ siteSettings:
         usage: "設定は不要です。訪問として数えるタイミングをアプリ側で決めたい場合は、このプラグインを無効にして page() を呼び出してください。"
       spa:
         behavior: "再読み込みなしでアドレスが変わったときに、新しい訪問を記録します。戻る・進むの操作も含みます。"
-        impact: "クエリパラメータやハッシュの変化は、「ページ URL」で残す設定にしている場合だけ数えます。"
+        impact: "クエリパラメーターやハッシュの変化は、「ページ URL」で残す設定にしている場合だけ数えます。"
         usage: "どのフレームワークでも、設定なしで使えます。ルートの変更時に page() を呼び出している場合は、二重に数えないよう無効にしてください。"
       lifecycle:
         behavior: "ページを離れたとき、タブを切り替えたとき、戻ったときを記録します。しばらく離れてから戻った場合は、新しい訪問として数えます。"
@@ -2552,7 +2565,7 @@ siteSettings:
         usage: "フォームの data-insightflare-event にイベント名を、data-insightflare-event-trigger に submit を設定します。イベントのプロパティに個人情報を含めないでください。"
       outbound:
         behavior: "ほかのサイトへのリンクがクリックされると、リンク先のアドレス、ドメイン、リンクの文字を #outbound_click イベントとして記録します。"
-        impact: "アドレスからは、クエリパラメータと個人情報に見える部分を取り除きます。サブドメインは、「内部リンク」で指定しない限り、ほかのサイトとして扱います。"
+        impact: "アドレスからは、クエリパラメーターと個人情報に見える部分を取り除きます。サブドメインは、「内部リンク」で指定しない限り、ほかのサイトとして扱います。"
         usage: "設定は不要です。"
       vitals:
         behavior: "一部の訪問を対象に、読み込み速度、応答性、レイアウトの安定性を計測します。"
@@ -2673,15 +2686,15 @@ siteSettings:
   hostingProxyBlockingEnabledLabel: ホスティング・プロキシネットワークをブロック
   hostingProxyBlockingEnabledHint: 有効にするとホスティングまたはプロキシネットワークからの疑わしいボットリクエストをブロックします。デフォルトはオフです。
   queryHashGroupTitle: "URL の記録方法"
-  queryHashGroupDescription: "ページ URL を記録するときに、クエリパラメータとハッシュを残すかどうかを選びます。"
-  queryRulesInert: "クエリパラメータを記録しない場合、クエリパラメータのブロックルールは機能しません。記録を有効にするか、ルールを削除してください。"
+  queryHashGroupDescription: "ページ URL を記録するときに、クエリパラメーターとハッシュを残すかどうかを選びます。"
+  queryRulesInert: "クエリパラメーターを記録しない場合、クエリパラメーターのブロックルールは機能しません。記録を有効にするか、ルールを削除してください。"
   queryHashPreviewOriginal: "アクセスしたパス"
   queryHashPreviewResult: "記録される内容"
   pageUrlHookLabel: "コードでページ URL を書き換える"
   pageUrlHookDescription: "サイトに transformUrl 関数を追加すると、注文番号を取り除くなど、記録する前にページ URL を変更できます。先にこの設定を有効にしてから、関数を追加してください。"
-  pageUrlHookPolicy: "パス、クエリパラメータ、参照元のブロックルールとは併用できません。"
-  pageUrlHookBlocked: "パス、クエリパラメータ、参照元のブロックルールがあるため使用できません。transformUrl を使っているページの訪問は、ルールか関数のどちらかを削除するまで記録されません。"
-  trackQueryParamsLabel: "クエリパラメータを記録"
+  pageUrlHookPolicy: "パス、クエリパラメーター、参照元のブロックルールとは併用できません。"
+  pageUrlHookBlocked: "パス、クエリパラメーター、参照元のブロックルールがあるため使用できません。transformUrl を使っているページの訪問は、ルールか関数のどちらかを削除するまで記録されません。"
+  trackQueryParamsLabel: "クエリパラメーターを記録"
   trackHashLabel: "URL ハッシュを記録"
   blockingRulesDialogs:
     testButton: テスト
@@ -2775,7 +2788,7 @@ siteSettings:
       testPlaceholder: /admin/settings
       testHint: 先頭のスラッシュを含む pathname のみを入力します。
     queryParameters:
-      title: クエリパラメータ
+      title: クエリパラメーター
       label: クエリルール（1 行に 1 件）
       placeholder: |
         utm_*
@@ -2952,7 +2965,7 @@ siteSettings:
   copiedScript: スクリプトをコピーしました。
   loadingScript: スクリプトを読み込み中...
   scriptUnavailable: 現在スクリプトを利用できません。
-  serverOnlyHint: このプロジェクトにはドメインがなく、サーバー専用モードで動作します。ブラウザ用スクリプトとブラウザ Origin からの収集は有効になりません。
+  serverOnlyHint: このプロジェクトにはドメインがなく、サーバー専用モードで動作します。ブラウザー用スクリプトとブラウザー Origin からの収集は有効になりません。
   deleteTitle: "プロジェクトを削除"
   deleteSubtitle: "この操作により、プロジェクトはこのチームから削除されます。"
   delete: "プロジェクトを削除"
@@ -3178,9 +3191,9 @@ notificationEmail:
       quarterly: 四半期
       yearly: 年次
   milestone:
-    subject: "{site} が {bucket} {metric} に到達しました"
-    title: "{site} が {bucket} {metric} に到達しました"
-    summary: トラフィックのマイルストーンに到達しました：{bucket} {metric}。
+    subject: "{site} の {metric} が {bucket} に到達しました"
+    title: "{site} の {metric} が {bucket} に到達しました"
+    summary: トラフィックのマイルストーンに到達しました：{metric} {bucket}。
   threshold:
     subject: "{site} のトラフィックがしきい値に達しました"
     title: "{site} のトラフィックがしきい値に達しました"
@@ -3287,6 +3300,8 @@ errorPage:
   homeAction: ホームに戻る
   reportAction: GitHub で報告
   reportHint: 内容を確認できるよう、入力済みの GitHub Issue が開きます。
+  defaultErrorName: エラー
+  defaultErrorMessage: 予期しないアプリケーションエラーが発生しました
 actions:
   logout: ログアウト
   switchToEnglish: English
@@ -3772,6 +3787,7 @@ managementPages:
     unknown: 不明
     oneClickUpdate: ワンクリック更新
     oneClickUpdateHint: InsightFlare Deploy で最新の公式ビルドに更新
+    unknownError: 不明なエラー
   scheduledTasks:
     subtitle: システムのスケジュールタスクを表示・管理します。
     empty: スケジュールタスクはまだありません。
@@ -4055,7 +4071,7 @@ requestObservation:
     custom_block: カスタムブロックルールに一致
     blocked_domains: ブロック対象ドメイン
     blocked_paths: ブロック対象パス
-    blocked_query_parameters: ブロック対象クエリパラメータ
+    blocked_query_parameters: ブロック対象クエリパラメーター
     blocked_referrers: ブロック対象リファラー
     blocked_user_agents: ブロック対象 User-Agent
     blocked_ips: ブロック対象 IP
@@ -4230,7 +4246,7 @@ systemSettings:
   loginTurnstileDeleteConfirm: ログイン Turnstile 設定を削除しますか？ログイン保護は無効になります。
   loginTurnstileLoadFailed: ログイン Turnstile 設定を読み込めません。
   loginTurnstilePrivacyNotice: Cloudflare Turnstile コンソールで Invisible
-    ウィジェットを作成してください。 セルフホスト環境では、プライバシーポリシーが Cloudflare Turnstile
+    ウィジェットを作成してください。セルフホスト環境では、プライバシーポリシーが Cloudflare Turnstile
     の要件に合っていることを確認してください。
   loginTurnstileGuideTitle: Turnstile 認証情報を取得
   loginTurnstileGuideDescription: ログイン保護には Cloudflare Turnstile の Site Key と Secret Key が必要です。
@@ -4549,7 +4565,7 @@ workspace:
   changesHint: "横軸は訪問者数、縦軸は前期比です。±{percent}% を超えるプロジェクトにラベルを表示します。"
   noChanges: "前期と比べて訪問者数が大きく変化したプロジェクトはありません"
   partial: "一部のチームのデータを読み込めませんでした：{teams}"
-  demoInsecure: "デモはブラウザ内で動作するため、安全な接続が必要です。HTTPS または localhost で開いてください。HTTP のネットワークアドレスではデータを読み込めません。"
+  demoInsecure: "デモはブラウザー内で動作するため、安全な接続が必要です。HTTPS または localhost で開いてください。HTTP のネットワークアドレスではデータを読み込めません。"
   limited: "最初の {count} チームのデータのみ表示しています"
   backToWorkspace: 個人ワークスペースへ戻る
   personal: 個人
@@ -4825,13 +4841,13 @@ customDashboards:
     today: "今日"
   templateDescriptions:
     blank: "ゼロからカードを追加"
-    traffic-overview: "主要指標、訪問者の推移、人気ページ、参照元、国、チャネル、デバイス、ブラウザ"
+    traffic-overview: "主要指標、訪問者の推移、人気ページ、参照元、国、チャネル、デバイス、ブラウザー"
     content: "人気ページとその変化、入口と離脱ページ、読まれた時間"
     acquisition: "参照元の推移と質、キャンペーン、チャネル、ランディングページ"
-    audience: "デバイス別ブラウザ、OS、言語、地域、訪問頻度とセッションの深さ"
+    audience: "デバイス別ブラウザー、OS、言語、地域、訪問頻度とセッションの深さ"
     engagement: "再訪問、イベントと参加率、訪問頻度、セッションの深さ、離脱ページ"
     web-vitals: "LCP、INP、CLS、FCP、TTFB の評価と推移、モバイルの指標"
-    site-comparison: "2 つのサイトの推移と内訳の比較：訪問者、閲覧、直帰率、滞在時間、デバイス、チャネル、国、ブラウザ、OS、言語"
+    site-comparison: "2 つのサイトの推移と内訳の比較：訪問者、閲覧、直帰率、滞在時間、デバイス、チャネル、国、ブラウザー、OS、言語"
     team-overview: "チーム全体または選んだサイトの合計指標、サイトの比較、流入の内訳"
     today: "リアルタイム訪問者、今日の時間別トラフィック、人気ページ、参照元、キャンペーン、イベント"
     geography: "地図、大陸、国、地域、都市、言語、タイムゾーン"
@@ -4959,13 +4975,13 @@ customDashboards:
       world-map: "世界地図"
       top-places: "主な地域"
       device-share: "デバイス構成"
-      top-technology: "ブラウザと OS"
-      browser-share: "ブラウザの割合"
+      top-technology: "ブラウザーと OS"
+      browser-share: "ブラウザーの割合"
       language-profile: "オーディエンスの輪郭"
       device-mix: "100 閲覧のデバイス"
-      browsers-by-device: "デバイス別ブラウザ"
+      browsers-by-device: "デバイス別ブラウザー"
       places-breakdown: "国と地域の内訳"
-      technology-breakdown: "デバイスとブラウザの内訳"
+      technology-breakdown: "デバイスとブラウザーの内訳"
       country-by-device: "国とデバイスのクロス表"
       returning-visitors: "再訪問"
       visit-frequency: "訪問頻度"
@@ -5034,13 +5050,13 @@ customDashboards:
       world-map: "国別の訪問者の分布"
       top-places: "国、地域、都市、タイムゾーン、ネットワーク"
       device-share: "デスクトップ、モバイル、タブレットの割合"
-      top-technology: "ブラウザ、OS、画面、言語"
-      browser-share: "利用ブラウザの小さな円グラフ"
+      top-technology: "ブラウザー、OS、画面、言語"
+      browser-share: "利用ブラウザーの小さな円グラフ"
       language-profile: "内訳を形で見て、ひと目で比較"
       device-mix: "100 閲覧あたりの各デバイスの数"
-      browsers-by-device: "各デバイスで使われるブラウザ"
+      browsers-by-device: "各デバイスで使われるブラウザー"
       places-breakdown: "国の中に地域を入れ子で表示"
-      technology-breakdown: "デバイスとその下のブラウザ"
+      technology-breakdown: "デバイスとその下のブラウザー"
       country-by-device: "国とデバイスを掛け合わせた表"
       returning-visitors: "各グループがその後どれだけ戻るか"
       visit-frequency: "1 回、2 回、それ以上訪れた人の数"
@@ -5071,7 +5087,7 @@ customDashboards:
       site-comparison: "2 サイトの同じ指標を同じ目盛りで"
       site-comparison-bars: "2 サイトの内訳を棒で並べて比較"
       site-differences: "もう一方のサイトで多い項目"
-      site-by-device: "各サイトのデバイス、ブラウザ、国"
+      site-by-device: "各サイトのデバイス、ブラウザー、国"
       site-read-time: "各サイトの中央半分の閲覧時間"
       traffic-gap: "いつ、どれだけリードしているか"
       daily-change: "前日からの増加と減少"
@@ -5797,7 +5813,7 @@ customDashboards:
       durationViews: "計測ページビュー"
       avgDurationMs: "平均滞在時間"
       bounceRate: "直帰率"
-      viewsPerSession: "セッションあたりのページビュー"
+      viewsPerSession: "ページビュー / セッション"
       pathname: "ページパス"
       title: "ページタイトル"
       hostname: "ホスト名"
@@ -5972,7 +5988,7 @@ customDashboards:
       domain: "ドメイン"
       link: "リンク"
       channel: "チャネル"
-      browser: "ブラウザ"
+      browser: "ブラウザー"
       os: "OS"
       device: "デバイスの種類"
       language: "言語"
@@ -6007,7 +6023,7 @@ search:
     eventRecord: イベントレコード
     id: 訪問者またはイベントレコード
     campaign: キャンペーン
-    browser: ブラウザ
+    browser: ブラウザー
   lookup:
     value: 「{value}」を {site} で検索
     retry: 「{value}」を再検索
@@ -6182,6 +6198,7 @@ integrations:
   instanceTitle: "インスタンス情報"
   manualRegister: "手動登録"
   manualRegisterHint: "自動登録に対応するアプリは手動設定不要です。クライアントが事前登録を必要とする場合のみ使用します。"
+  clientId: "クライアント ID"
   manualClientIdHint: "自動生成された ID は編集できます。manual: を含む完全な Client ID をクライアントに設定してください。"
   manualRedirectHint: "クライアントが指定する OAuth コールバック URL を入力してください。"
   manualScopeHint: "クライアントが要求できる権限を選択します。実際のアクセスにはユーザーの同意が必要で、ロールにより制限されます。"

@@ -943,14 +943,7 @@ paths:
                           - rows
                         additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -998,6 +991,7 @@ paths:
                       additiveAcrossTime: true
                 meta:
                   requestId: req_a7a49420ff98
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -2718,14 +2712,7 @@ paths:
                       - links
                     additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -2744,6 +2731,7 @@ paths:
                     batch: /api/v1/batch
                 meta:
                   requestId: req_602ad6c5a783
+                  generatedAt: 2026-11-22T08:30:12Z
         "405":
           description: "API v1 error: method_not_allowed."
           headers:
@@ -2874,14 +2862,7 @@ paths:
                       - siteAccess
                     additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -2909,6 +2890,7 @@ paths:
                       - site_c07e5b13
                 meta:
                   requestId: req_d18cb14444c0
+                  generatedAt: 2026-11-22T08:30:12Z
         "403":
           description: "API v1 error: missing_scope."
           headers:
@@ -3057,14 +3039,7 @@ paths:
                       - checks
                     additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -3086,6 +3061,7 @@ paths:
                       reason: missing_scope
                 meta:
                   requestId: req_d63a80284078
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -3202,14 +3178,7 @@ paths:
                       - links
                     additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -3233,6 +3202,7 @@ paths:
                     batch: /api/v1/batch
                 meta:
                   requestId: req_a4ccb1abeda6
+                  generatedAt: 2026-11-22T08:30:12Z
         "405":
           description: "API v1 error: method_not_allowed."
           headers:
@@ -3322,14 +3292,7 @@ paths:
                       - links
                     additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -3345,6 +3308,7 @@ paths:
                     analyticsOverview: /api/v1/team/analytics/overview
                 meta:
                   requestId: req_f69cb68a8d20
+                  generatedAt: 2026-11-22T08:30:12Z
         "405":
           description: "API v1 error: method_not_allowed."
           headers:
@@ -3421,14 +3385,7 @@ paths:
                       - sites
                     additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -3438,6 +3395,7 @@ paths:
                   sites: 3
                 meta:
                   requestId: req_c23fc2192a0f
+                  generatedAt: 2026-11-22T08:30:12Z
         "405":
           description: "API v1 error: method_not_allowed."
           headers:
@@ -3620,14 +3578,7 @@ paths:
                       - pagination
                     additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -3684,6 +3635,7 @@ paths:
                     nextCursor: eyJvZmZzZXQiOjN9
                 meta:
                   requestId: req_78213ccb26f0
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed, invalid_cursor."
           headers:
@@ -4029,14 +3981,7 @@ paths:
                           - cardCount
                         additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -8573,6 +8518,7 @@ paths:
                     overview: /api/v1/sites/site_8f2c41a9/analytics/overview
                 meta:
                   requestId: req_db43f8b84686
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -8900,6 +8846,7 @@ paths:
                     overview: /api/v1/sites/site_8f2c41a9/analytics/overview
                 meta:
                   requestId: req_914ff832dacd
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -38891,14 +38838,7 @@ paths:
                       - pagination
                     additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -38961,6 +38901,7 @@ paths:
                     nextCursor: eyJvZmZzZXQiOjN9
                 meta:
                   requestId: req_1fab015c5bff
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: invalid_cursor."
           headers:
@@ -39122,6 +39063,7 @@ paths:
                     analyticsOverview: /api/v1/sites/site_8f2c41a9/analytics/overview
                 meta:
                   requestId: req_a7c0a604792f
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -39330,6 +39272,7 @@ paths:
                     analyticsOverview: /api/v1/sites/site_8f2c41a9/analytics/overview
                 meta:
                   requestId: req_77875afcb9b9
+                  generatedAt: 2026-11-22T08:30:12Z
         "403":
           description: "API v1 error: missing_scope."
           headers:
@@ -39485,6 +39428,7 @@ paths:
                     analyticsOverview: /api/v1/sites/site_8f2c41a9/analytics/overview
                 meta:
                   requestId: req_ca1349418877
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -39828,14 +39772,7 @@ paths:
                       - pagination
                     additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -39886,6 +39823,7 @@ paths:
                     nextCursor: eyJvZmZzZXQiOjN9
                 meta:
                   requestId: req_6bfb7c1e6474
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: invalid_cursor."
           headers:
@@ -40043,6 +39981,7 @@ paths:
                   links: {}
                 meta:
                   requestId: req_a88ff1723439
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -40252,6 +40191,7 @@ paths:
                   links: {}
                 meta:
                   requestId: req_7e110392d35f
+                  generatedAt: 2026-11-22T08:30:12Z
         "403":
           description: "API v1 error: missing_scope."
           headers:
@@ -40421,6 +40361,7 @@ paths:
                   links: {}
                 meta:
                   requestId: req_80241c4f1f0d
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -40770,6 +40711,7 @@ paths:
                     - /admin/*
                 meta:
                   requestId: req_787402ece770
+                  generatedAt: 2026-11-22T08:30:12Z
         "403":
           description: "API v1 error: missing_scope."
           headers:
@@ -40941,6 +40883,7 @@ paths:
                     - /admin/*
                 meta:
                   requestId: req_525ee8d14b92
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -41142,6 +41085,7 @@ paths:
                   dataRetentionDays: 180
                 meta:
                   requestId: req_1e179bd36456
+                  generatedAt: 2026-11-22T08:30:12Z
         "403":
           description: "API v1 error: missing_scope."
           headers:
@@ -41278,6 +41222,7 @@ paths:
                   dataRetentionDays: 180
                 meta:
                   requestId: req_ba7dcabca92c
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -41472,6 +41417,7 @@ paths:
                   publicSlug: acme-marketing
                 meta:
                   requestId: req_2a7624e72a7a
+                  generatedAt: 2026-11-22T08:30:12Z
         "403":
           description: "API v1 error: missing_scope."
           headers:
@@ -41607,6 +41553,7 @@ paths:
                   publicSlug: acme-marketing
                 meta:
                   requestId: req_3ed883e05705
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -41834,14 +41781,7 @@ paths:
                       - snippet
                     additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -41854,6 +41794,7 @@ paths:
                     data-site-id="site_8f2c41a9"></script>
                 meta:
                   requestId: req_4d1735432cfd
+                  generatedAt: 2026-11-22T08:30:12Z
         "403":
           description: "API v1 error: missing_scope."
           headers:
@@ -42000,14 +41941,7 @@ paths:
                       - pagination
                     additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -42079,6 +42013,7 @@ paths:
                     nextCursor: eyJvZmZzZXQiOjN9
                 meta:
                   requestId: req_03c14fdfacb7
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: invalid_cursor."
           headers:
@@ -42311,6 +42246,7 @@ paths:
                     analysis: /api/v1/sites/site_8f2c41a9/analytics/funnel-analysis
                 meta:
                   requestId: req_0aa8db53929c
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -42537,6 +42473,7 @@ paths:
                     analysis: /api/v1/sites/site_8f2c41a9/analytics/funnel-analysis
                 meta:
                   requestId: req_bc3cbb0119f4
+                  generatedAt: 2026-11-22T08:30:12Z
         "403":
           description: "API v1 error: missing_scope."
           headers:
@@ -42727,6 +42664,7 @@ paths:
                     analysis: /api/v1/sites/site_8f2c41a9/analytics/funnel-analysis
                 meta:
                   requestId: req_67b44a1a6123
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -43138,14 +43076,7 @@ paths:
                       - pagination
                     additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -43181,6 +43112,7 @@ paths:
                     nextCursor: eyJvZmZzZXQiOjN9
                 meta:
                   requestId: req_5c5b023ec87b
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: invalid_cursor, validation_failed."
           headers:
@@ -43347,6 +43279,7 @@ paths:
                   updatedAt: 2026-11-18T14:02:37Z
                 meta:
                   requestId: req_fb530612816f
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -43554,6 +43487,7 @@ paths:
                   updatedAt: 2026-11-18T14:02:37Z
                 meta:
                   requestId: req_09d0b3b2317a
+                  generatedAt: 2026-11-22T08:30:12Z
         "403":
           description: "API v1 error: missing_scope."
           headers:
@@ -43705,6 +43639,7 @@ paths:
                   updatedAt: 2026-11-18T14:02:37Z
                 meta:
                   requestId: req_b99a7befee2b
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -44036,14 +43971,7 @@ paths:
                       - pagination
                     additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -44094,6 +44022,7 @@ paths:
                     nextCursor: eyJvZmZzZXQiOjN9
                 meta:
                   requestId: req_99cb2de4983e
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: invalid_cursor."
           headers:
@@ -44286,6 +44215,7 @@ paths:
                     timeseries: /api/v1/sites/site_8f2c41a9/analytics/goals/timeseries
                 meta:
                   requestId: req_6c06e46c665f
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -44502,6 +44432,7 @@ paths:
                     timeseries: /api/v1/sites/site_8f2c41a9/analytics/goals/timeseries
                 meta:
                   requestId: req_ed39bcd4f1d2
+                  generatedAt: 2026-11-22T08:30:12Z
         "403":
           description: "API v1 error: missing_scope."
           headers:
@@ -44670,6 +44601,7 @@ paths:
                     timeseries: /api/v1/sites/site_8f2c41a9/analytics/goals/timeseries
                 meta:
                   requestId: req_2052ba894c3a
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed."
           headers:
@@ -45174,14 +45106,7 @@ paths:
                               - child
                             additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -45244,6 +45169,7 @@ paths:
                     returned: 3
                 meta:
                   requestId: req_01a76d7ea966
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: invalid_cursor."
           headers:
@@ -45473,14 +45399,7 @@ paths:
                               - child
                             additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                    required:
-                      - requestId
-                    additionalProperties: false
+                    $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
                   - data
                   - meta
@@ -45505,6 +45424,7 @@ paths:
                   updatedAt: 2026-11-18T14:02:37Z
                 meta:
                   requestId: req_ee8322f289a1
+                  generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: invalid_cursor."
           headers:
@@ -46244,6 +46164,8 @@ paths:
                       requestId:
                         type: string
                         minLength: 1
+                      generatedAt:
+                        $ref: "#/components/schemas/IsoDateTime4"
                       partialFailure:
                         type: boolean
                     required:
@@ -46283,6 +46205,7 @@ paths:
                           requestId: req_5d1e07b2a9c4
                 meta:
                   requestId: req_b186632a7a7c
+                  generatedAt: 2026-11-22T08:30:12Z
                   partialFailure: false
         "400":
           description: "API v1 error: validation_failed, invalid_json."
@@ -48932,14 +48855,7 @@ components:
             - excludedPaths
           additionalProperties: false
         meta:
-          type: object
-          properties:
-            requestId:
-              type: string
-              minLength: 1
-          required:
-            - requestId
-          additionalProperties: false
+          $ref: "#/components/schemas/ApiV1ResponseMeta"
       required:
         - data
         - meta
@@ -48971,14 +48887,7 @@ components:
             - dataRetentionDays
           additionalProperties: false
         meta:
-          type: object
-          properties:
-            requestId:
-              type: string
-              minLength: 1
-          required:
-            - requestId
-          additionalProperties: false
+          $ref: "#/components/schemas/ApiV1ResponseMeta"
       required:
         - data
         - meta
@@ -49063,14 +48972,7 @@ components:
         data:
           $ref: "#/components/schemas/FunnelsValue"
         meta:
-          type: object
-          properties:
-            requestId:
-              type: string
-              minLength: 1
-          required:
-            - requestId
-          additionalProperties: false
+          $ref: "#/components/schemas/ApiV1ResponseMeta"
       required:
         - data
         - meta
@@ -49137,14 +49039,7 @@ components:
         data:
           $ref: "#/components/schemas/AnnotationsValue"
         meta:
-          type: object
-          properties:
-            requestId:
-              type: string
-              minLength: 1
-          required:
-            - requestId
-          additionalProperties: false
+          $ref: "#/components/schemas/ApiV1ResponseMeta"
       required:
         - data
         - meta
@@ -49155,14 +49050,7 @@ components:
         data:
           $ref: "#/components/schemas/ProjectsValue"
         meta:
-          type: object
-          properties:
-            requestId:
-              type: string
-              minLength: 1
-          required:
-            - requestId
-          additionalProperties: false
+          $ref: "#/components/schemas/ApiV1ResponseMeta"
       required:
         - data
         - meta
@@ -49173,14 +49061,7 @@ components:
         data:
           $ref: "#/components/schemas/SitesValue"
         meta:
-          type: object
-          properties:
-            requestId:
-              type: string
-              minLength: 1
-          required:
-            - requestId
-          additionalProperties: false
+          $ref: "#/components/schemas/ApiV1ResponseMeta"
       required:
         - data
         - meta
@@ -49191,14 +49072,7 @@ components:
         data:
           $ref: "#/components/schemas/GoalsValue"
         meta:
-          type: object
-          properties:
-            requestId:
-              type: string
-              minLength: 1
-          required:
-            - requestId
-          additionalProperties: false
+          $ref: "#/components/schemas/ApiV1ResponseMeta"
       required:
         - data
         - meta
@@ -49487,14 +49361,7 @@ components:
             - links
           additionalProperties: false
         meta:
-          type: object
-          properties:
-            requestId:
-              type: string
-              minLength: 1
-          required:
-            - requestId
-          additionalProperties: false
+          $ref: "#/components/schemas/ApiV1ResponseMeta"
       required:
         - data
         - meta
@@ -49673,14 +49540,7 @@ components:
             - publicSlug
           additionalProperties: false
         meta:
-          type: object
-          properties:
-            requestId:
-              type: string
-              minLength: 1
-          required:
-            - requestId
-          additionalProperties: false
+          $ref: "#/components/schemas/ApiV1ResponseMeta"
       required:
         - data
         - meta
@@ -51404,19 +51264,17 @@ components:
                   - code
                   - message
                 additionalProperties: false
+            details:
+              type: object
+              propertyNames:
+                type: string
+              additionalProperties: {}
           required:
             - code
             - message
           additionalProperties: false
         meta:
-          type: object
-          properties:
-            requestId:
-              type: string
-              minLength: 1
-          required:
-            - requestId
-          additionalProperties: false
+          $ref: "#/components/schemas/ApiV1ResponseMeta"
       required:
         - error
         - meta
@@ -51578,6 +51436,17 @@ components:
         - from
         - to
         - timeZone
+      additionalProperties: false
+    ApiV1ResponseMeta:
+      type: object
+      properties:
+        requestId:
+          type: string
+          minLength: 1
+        generatedAt:
+          $ref: "#/components/schemas/IsoDateTime4"
+      required:
+        - requestId
       additionalProperties: false
     AnalyticsPagination:
       type: object

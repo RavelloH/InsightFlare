@@ -9,6 +9,7 @@ import type {
 } from "@/lib/edge/analytics/contract";
 export interface ApiV1ResponseMeta {
   readonly requestId: string;
+  readonly generatedAt?: string;
 }
 export interface ApiV1AnalyticsResponseMeta extends ApiV1ResponseMeta {
   readonly generatedAt: string;

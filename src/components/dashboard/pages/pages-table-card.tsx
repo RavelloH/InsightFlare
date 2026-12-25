@@ -68,7 +68,7 @@ export const PAGES_TABLE_COLUMNS_STORAGE_KEY =
   "insightflare:analytics-table-columns:pages:v2";
 export const LEGACY_PAGES_TABLE_COLUMNS_STORAGE_KEY =
   "insightflare:analytics-table-columns:pages";
-const PAGES_PER_SESSION_FORMATTERS = new Map<Locale, Intl.NumberFormat>();
+const PAGES_PER_SESSION_FORMATTERS = new Map<string, Intl.NumberFormat>();
 const CHANGE_FORMATTERS = new Map<Locale, Intl.NumberFormat>();
 export type PagesSortState = {
   key: PagesDashboardMetric;
@@ -278,10 +278,11 @@ function metricValue(
   if (value === null) return "—";
   if (metric === "bounceRate") return percentFormat(locale, value);
   if (metric === "pagesPerSession") {
-    let formatter = PAGES_PER_SESSION_FORMATTERS.get(locale);
+    const key = intlLocale(locale);
+    let formatter = PAGES_PER_SESSION_FORMATTERS.get(key);
     if (!formatter) {
-      formatter = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
-      PAGES_PER_SESSION_FORMATTERS.set(locale, formatter);
+      formatter = new Intl.NumberFormat(key, { maximumFractionDigits: 2 });
+      PAGES_PER_SESSION_FORMATTERS.set(key, formatter);
     }
     return formatter.format(value);
   }

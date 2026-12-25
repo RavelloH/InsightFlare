@@ -144,6 +144,7 @@ common:
     fileNameLabel: File name
     download: Export CSV
     empty: No rows available to export.
+    budgetExceeded: Export limit reached. Narrow the time range or add filters and try again.
   tableColumns:
     action: Columns
     title: Configure columns
@@ -1745,7 +1746,7 @@ sessionPaths:
   singleDetail: "{count} sessions have no other step"
   moreSteps: "More steps"
   noOtherStep: "No other step"
-  empty: "No session matches this start and end in the selected period."
+  empty: "No session matches these conditions in the selected period."
   viewSessions: "View sessions"
   setAsStart: "Set as start"
   setAsEnd: "Set as end"
@@ -1753,6 +1754,17 @@ sessionPaths:
   saveAsFunnel: "Save as funnel"
   funnelNotice: "A funnel allows other steps in between, while the steps of a path follow each other directly. So the numbers of the funnel can be higher."
   funnelMergedNotice: "Funnels cannot merge IDs in addresses. Steps with :id match the start and end of the address instead, which can include other pages. You can change this in the filter."
+  restPaths: "Remaining paths"
+  exclude: "Exclude a step"
+  excludeNode: "Exclude from paths"
+  excluded: "Excluded"
+  excludedNotice: "What is excluded is not a step, so the steps before and after it follow each other."
+  showOnly: "Only show these sessions"
+  showAll: "Stop showing only these"
+  onlyThrough: "Only through"
+  removeCondition: "Remove condition: {name}"
+  clearConditions: "Clear all"
+  sessionsThrough: "Sessions through the chosen steps"
   nodes:
     pages: "Pages"
     events: "Events"
@@ -3358,6 +3370,8 @@ errorPage:
   homeAction: Return home
   reportAction: Report on GitHub
   reportHint: The report opens a pre-filled GitHub issue. Review it before submitting.
+  defaultErrorName: Error
+  defaultErrorMessage: Unexpected application error
 actions:
   logout: Logout
   switchToEnglish: English
@@ -3849,6 +3863,7 @@ managementPages:
     commitCount: Commits
     source: Data source
     loadFailed: Failed to load the release index.
+    unknownError: Unknown error
     unknown: Unknown
     oneClickUpdate: One-click update
     oneClickUpdateHint: Update to the latest official build via InsightFlare Deploy
@@ -6289,6 +6304,7 @@ integrations:
   instanceTitle: "Instance information"
   manualRegister: "Register manually"
   manualRegisterHint: "Apps that register automatically need no manual setup. Use this only when a client requires pre-registration."
+  clientId: "Client ID"
   manualClientIdHint: "Generated automatically and editable. Use the full Client ID in the client, including the manual: prefix."
   manualRedirectHint: "Enter the OAuth callback URL provided by the client."
   manualScopeHint: "Choose which permissions the client may request. Actual access still requires user consent and is limited by their role."

@@ -464,7 +464,18 @@ function schemaNameHint(schema: Record<string, unknown>): string | undefined {
   if (names.has("visualization") && names.has("slots"))
     return "DashboardCardV1";
   if (names.has("error") && names.has("meta")) return "ApiV1ErrorEnvelope";
-  if (names.size === 1 && names.has("requestId")) return "ApiV1ResponseMeta";
+  if (
+    names.has("requestId") &&
+    (names.size === 1 ||
+      (names.size === 2 &&
+        names.has("generatedAt") &&
+        !(
+          Array.isArray(schema.required) &&
+          schema.required.includes("generatedAt")
+        )))
+  ) {
+    return "ApiV1ResponseMeta";
+  }
   if (
     names.size === 3 &&
     names.has("path") &&
