@@ -29,6 +29,7 @@ import {
   generateDemoOverviewClientTab,
   generateDemoOverviewGeoTab,
 } from "@/lib/demo/realtime/utm-overview";
+import { isNormalizedCrossBreakdownDimensionAllowedForAudience } from "@/lib/edge/analytics/contract/dimensions";
 
 import type { DemoRuntimeContext } from "./context";
 import {
@@ -87,7 +88,7 @@ export function handleDemoPublicRoutes(
     if (subPath === "filter-values")
       return generateDemoFilterValues(siteId, params, "public-share");
     if (subPath === "overview-geo-points")
-      return generateDemoGeoPoints(siteId, params);
+      return generateDemoGeoPoints(siteId, params, false, "public-share");
     if (subPath.startsWith("overview-client-")) {
       if (subPath === "overview-client-browser") {
         return generateDemoOverviewClientTab(siteId, params, "browser");
@@ -107,14 +108,7 @@ export function handleDemoPublicRoutes(
     }
     if (subPath.startsWith("overview-geo-")) {
       const tab = subPath.replace("overview-geo-", "");
-      if (
-        tab === "country" ||
-        tab === "region" ||
-        tab === "city" ||
-        tab === "continent" ||
-        tab === "timezone" ||
-        tab === "organization"
-      ) {
+      if (tab === "country" || tab === "continent" || tab === "timezone") {
         return paginateDemoEnvelope(
           generateDemoOverviewGeoTab(siteId, params, tab),
           params,
@@ -150,8 +144,19 @@ export function handleDemoPublicRoutes(
       return generateDemoReferrerTrend(siteId, params);
     if (subPath === "client-dimension-trend")
       return generateDemoClientDimensionTrend(siteId, params);
-    if (subPath === "client-cross-breakdown")
+    if (subPath === "client-cross-breakdown") {
+      const dimensions = [params.primaryDimension, params.secondaryDimension];
+      const requestsHiddenDimension = dimensions.some(
+        (dimension) =>
+          dimension !== undefined &&
+          !isNormalizedCrossBreakdownDimensionAllowedForAudience(
+            String(dimension),
+            "public-share",
+          ),
+      );
+      if (requestsHiddenDimension) return demoNotFoundResponse();
       return generateDemoClientCrossBreakdown(siteId, params);
+    }
     return demoNotFoundResponse();
   }
   return undefined;

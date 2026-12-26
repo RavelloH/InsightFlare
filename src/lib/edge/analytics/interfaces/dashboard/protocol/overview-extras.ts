@@ -57,14 +57,23 @@ export async function handleOverviewGeoPointsContract(
   );
   if (!result.ok) return queryErrorResponse(result.error);
   const { points, ...summary } = result.data;
+  const isPublicAudience = queryContext.policy.audience === "public-share";
   return jsonResponseWith(
     ctx!,
-    {
-      ok: true,
-      ...summary,
-      data: points,
-      ...(liveCutMs === undefined ? {} : { liveCutMs }),
-    },
+    isPublicAudience
+      ? {
+          ok: true,
+          countryCounts: summary.countryCounts,
+          regionCounts: [],
+          cityCounts: [],
+          data: [],
+        }
+      : {
+          ok: true,
+          ...summary,
+          data: points,
+          ...(liveCutMs === undefined ? {} : { liveCutMs }),
+        },
     200,
     liveCutRequested ? PRIVATE_CACHE_HEADERS : undefined,
   );

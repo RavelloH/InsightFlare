@@ -68,6 +68,7 @@ interface GeoClientPageProps {
   siteId: string;
   deferredReads?: DeferredPrivateReads | null;
   realtimeAuthorizationScope?: string;
+  allowSubCountryDrilldown?: boolean;
 }
 // World Bank, World, GDP per capita (current US$), most recent value for 2024.
 
@@ -77,6 +78,7 @@ export function GeoClientPage({
   siteId,
   deferredReads,
   realtimeAuthorizationScope,
+  allowSubCountryDrilldown = true,
 }: GeoClientPageProps) {
   const isMobile = useIsMobile();
   const { window, filters, queryReady } = useDashboardQuery();
@@ -87,8 +89,11 @@ export function GeoClientPage({
   const geoInvestigationMessages = geoMessages.investigation;
   const locationValue = searchParams.get("location");
   const { location: activeLocation } = useMemo(
-    () => resolveGeoPageRequest(filters, comparisonQuery, locationValue),
-    [filters, comparisonQuery, locationValue],
+    () =>
+      resolveGeoPageRequest(filters, comparisonQuery, locationValue, {
+        allowSubCountryDrilldown,
+      }),
+    [allowSubCountryDrilldown, filters, comparisonQuery, locationValue],
   );
   const locationKey = activeLocation?.canonical ?? "";
   const options = geoAnalyticsQueryOptions({
@@ -100,6 +105,7 @@ export function GeoClientPage({
     transport,
     enabled: queryReady,
     realtime: Boolean(realtimeAuthorizationScope),
+    allowSubCountryDrilldown,
   });
   const pointsQuery = useQuery(options.points);
   const fallbackStats =
@@ -223,8 +229,9 @@ export function GeoClientPage({
   );
 
   const statsEntries = useMemo<GeoStatsEntry[]>(() => {
-    const fallbackRows: GeoDimensionCount[] =
-      activeLocation?.level === "country"
+    const fallbackRows: GeoDimensionCount[] = !allowSubCountryDrilldown
+      ? []
+      : activeLocation?.level === "country"
         ? geoPointsData.regionCounts
         : geoPointsData.cityCounts;
     const fallbackMap = new globalThis.Map(
@@ -291,6 +298,7 @@ export function GeoClientPage({
       .filter((row): row is GeoStatsEntry => Boolean(row))
       .filter((row) => row.key.length > 0 && row.label.length > 0);
   }, [
+    allowSubCountryDrilldown,
     geoDirectoryEntries,
     geoPointsData.cityCounts,
     geoPointsData.countryCounts,
@@ -419,10 +427,10 @@ export function GeoClientPage({
   );
   const handleSelectEntry = useMemo(
     () =>
-      statsEntries.length > 0
+      allowSubCountryDrilldown && statsEntries.length > 0
         ? (key: string) => updateLocation(key)
         : undefined,
-    [statsEntries.length, updateLocation],
+    [allowSubCountryDrilldown, statsEntries.length, updateLocation],
   );
 
   const statsPanel = (
@@ -455,7 +463,7 @@ export function GeoClientPage({
         viewsLabel={messages.common.views}
         visitorsLabel={messages.common.visitors}
         sessionsLabel={messages.common.sessions}
-        onSelectLocation={updateLocation}
+        onSelectLocation={allowSubCountryDrilldown ? updateLocation : undefined}
       />
 
       <div className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-background via-background/60 to-transparent" />
