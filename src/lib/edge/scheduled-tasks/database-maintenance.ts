@@ -61,6 +61,12 @@ async function deleteOldAiUsage({
   }
 }
 
+/**
+ * The analysis looks back at insights of the last 63 days, from up to 30 days
+ * ago. Without them it would count days as usual that were marked as normal.
+ */
+const LEAST_INSIGHT_DAYS = 100;
+
 /** Null when the settings could not be read. */
 async function deleteOldInsights({
   env,
@@ -69,7 +75,9 @@ async function deleteOldInsights({
 }: ScheduledTaskContext): Promise<number | null> {
   try {
     const { insightDays } = await loadRetentionConfig(env);
-    const firstKept = Math.floor(Date.now() / 86_400_000) - insightDays;
+    const firstKept =
+      Math.floor(Date.now() / 86_400_000) -
+      Math.max(insightDays, LEAST_INSIGHT_DAYS);
     let deleted = 0;
     for (let batch = 0; batch < MAX_DELETE_BATCHES_PER_TABLE; batch += 1) {
       if (shouldStop?.()) break;
@@ -181,6 +189,8 @@ export async function runDatabaseMaintenance(
     ...deleted,
     staleRunsMarkedFailed,
   };
+  stopped = context.shouldStop?.();
+  if (stopped) return stoppedOutcome(context, summary, stopped);
   await logger.info(
     "database_maintenance_finish",
     "Database maintenance finished",

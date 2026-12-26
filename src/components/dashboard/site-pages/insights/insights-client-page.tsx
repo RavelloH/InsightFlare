@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useInfiniteTableSentinel } from "@insightflare/product-ui/tables";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
@@ -115,6 +115,16 @@ export function InsightsClientPage({
   });
   const pages = list.data?.pages;
   const settings = pages?.[0]?.settings ?? null;
+  // The dot on the tab is not read again by itself when an analysis is done.
+  const lastRunAt = pages ? (settings?.lastRunAt ?? null) : undefined;
+  const seenRunAt = useRef(lastRunAt);
+  useEffect(() => {
+    if (seenRunAt.current !== undefined && seenRunAt.current !== lastRunAt)
+      void queryClient.invalidateQueries({
+        queryKey: insightKeys.important(siteId),
+      });
+    seenRunAt.current = lastRunAt;
+  }, [lastRunAt, queryClient, siteId]);
   const items = useMemo(
     () => pages?.flatMap((page) => page.items) ?? [],
     [pages],

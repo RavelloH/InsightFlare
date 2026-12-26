@@ -37,6 +37,7 @@ export interface InsightSettingsRow {
   readonly lastRunAt: number | null;
   readonly failedAt: number | null;
   readonly levels: string;
+  readonly decisions: number;
 }
 
 /** The others follow half an hour later. */
@@ -44,7 +45,8 @@ const NEW_SITES_PER_RUN = 50;
 
 const SETTINGS_COLUMNS = `site_id AS siteId, enabled, time_zone AS timeZone,
   run_slot AS runSlot, pending, first_day AS firstDay, last_day AS lastDay,
-  last_run_at AS lastRunAt, failed_at AS failedAt, levels_json AS levels`;
+  last_run_at AS lastRunAt, failed_at AS failedAt, levels_json AS levels,
+  decisions`;
 
 /** The most common one of the latest visits. */
 async function readVisitorTimeZone(
@@ -231,6 +233,7 @@ interface InsightRow {
   readonly handledAt: number | null;
   readonly handledBy: string | null;
   readonly createdAt: number;
+  readonly updatedAt: number;
 }
 
 const INSIGHT_COLUMNS = `site_insights.id, site_id AS siteId, family, direction, status, important,
@@ -238,11 +241,12 @@ const INSIGHT_COLUMNS = `site_insights.id, site_id AS siteId, family, direction,
   data_json AS data, handling, handled_at AS handledAt,
   (SELECT COALESCE(NULLIF(users.name, ''), users.username) FROM users
     WHERE users.id = handled_by_user_id) AS handledBy,
-  site_insights.created_at AS createdAt`;
+  site_insights.created_at AS createdAt,
+  site_insights.updated_at AS updatedAt`;
 
 type InsightData = Pick<
   InsightRecord,
-  "signals" | "peak" | "automated" | "weekly" | "rebased"
+  "signals" | "peak" | "automated" | "weekly" | "rebased" | "decidedPeak"
 >;
 
 function recordOf(row: InsightRow): InsightRecord {
@@ -279,8 +283,9 @@ export async function readRecentInsights(
 /**
  * Stores what one analysis found and that these days are done, all or nothing.
  * An insight keeps the time zone in which it was found.
- * Nothing is stored when the settings changed in the meantime. The result of
- * the last statement tells whether it was.
+ * Nothing is stored when the settings changed or someone decided about an
+ * insight in the meantime. The result of the last statement tells whether it
+ * was.
  */
 export async function storeInsightAnalysis(
   env: DatabaseEnv,
@@ -301,11 +306,12 @@ export async function storeInsightAnalysis(
   },
 ): Promise<boolean> {
   const { settings, insights, changes } = input;
-  const { siteId, timeZone, lastDay, pending } = settings;
+  const { siteId, timeZone, lastDay, pending, decisions } = settings;
   const now = Date.now();
   const unchanged = `EXISTS (SELECT 1 FROM site_insight_settings
-    WHERE site_id = ?1 AND enabled = 1 AND time_zone = ?2 AND last_day IS ?3)`;
-  const guard = [siteId, timeZone, lastDay];
+    WHERE site_id = ?1 AND enabled = 1 AND time_zone = ?2 AND last_day IS ?3
+      AND decisions = ?4)`;
+  const guard = [siteId, timeZone, lastDay, decisions];
   const field = (path: string) => `json_extract(value, '$.${path}')`;
   const statements: DatabaseStatement[] = [];
   if (insights.length > 0)
@@ -315,8 +321,8 @@ export async function storeInsightAnalysis(
           updated_at)
         SELECT ${field("id")}, ?1, ${field("family")}, ${field("direction")},
           ${field("status")}, ${field("important")}, ${field("startDay")},
-          ${field("lastDay")}, ?2, ${field("data")}, ?4, ?4
-        FROM json_each(?5) WHERE ${unchanged}
+          ${field("lastDay")}, ?2, ${field("data")}, ?5, ?5
+        FROM json_each(?6) WHERE ${unchanged}
         ON CONFLICT(id) DO UPDATE SET status = excluded.status,
           important = excluded.important, last_day = excluded.last_day,
           data_json = excluded.data_json, updated_at = excluded.updated_at`,
@@ -325,10 +331,10 @@ export async function storeInsightAnalysis(
         now,
         JSON.stringify(
           insights.map((insight) => {
-            // Someone may have decided about it since it was read.
             const {
               signals,
               peak,
+              decidedPeak,
               automated,
               weekly,
               rebased,
@@ -338,6 +344,7 @@ export async function storeInsightAnalysis(
             const data: InsightData = {
               signals,
               peak,
+              decidedPeak,
               automated,
               weekly,
               rebased,
@@ -352,7 +359,7 @@ export async function storeInsightAnalysis(
     statements.push({
       sql: `UPDATE site_insights SET handling = NULL, handled_at = NULL,
           handled_by_user_id = NULL
-        WHERE site_id = ?1 AND id IN (SELECT value FROM json_each(?4))
+        WHERE site_id = ?1 AND id IN (SELECT value FROM json_each(?5))
           AND ${unchanged}`,
       bindings: [...guard, JSON.stringify(input.reopened)],
       tag: "insights.reopen",
@@ -362,8 +369,8 @@ export async function storeInsightAnalysis(
       sql: `INSERT INTO site_insight_changes (insight_id, site_id, kind, day,
           notifiable, data_json, created_at)
         SELECT ${field("insightId")}, ?1, ${field("kind")}, ${field("day")},
-          ${field("notifiable")}, ${field("data")}, ?4
-        FROM json_each(?5) WHERE ${unchanged} ORDER BY key`,
+          ${field("notifiable")}, ${field("data")}, ?5
+        FROM json_each(?6) WHERE ${unchanged} ORDER BY key`,
       bindings: [
         ...guard,
         now,
@@ -382,16 +389,16 @@ export async function storeInsightAnalysis(
   statements.push(
     {
       sql: `DELETE FROM site_insight_days
-        WHERE site_id = ?1 AND day < ?4 AND ${unchanged}`,
+        WHERE site_id = ?1 AND day < ?5 AND ${unchanged}`,
       bindings: [...guard, input.keepDaysFrom],
       tag: "insights.days.purge",
     },
     {
-      sql: `UPDATE site_insight_settings SET first_day = ?4, last_day = ?5,
-          last_run_at = ?6, failed_at = NULL, levels_json = ?7,
-          pending = CASE WHEN pending IS ?8 THEN NULL ELSE pending END
+      sql: `UPDATE site_insight_settings SET first_day = ?5, last_day = ?6,
+          last_run_at = ?7, failed_at = NULL, levels_json = ?8,
+          pending = CASE WHEN pending IS ?9 THEN NULL ELSE pending END
         WHERE site_id = ?1 AND enabled = 1 AND time_zone = ?2
-          AND last_day IS ?3`,
+          AND last_day IS ?3 AND decisions = ?4`,
       bindings: [
         ...guard,
         input.firstDay,
@@ -460,13 +467,19 @@ export async function listInsights(
   const last = rows.at(-1);
   return {
     items: rows.map((row) => {
-      const { peak: _peak, rebased: _rebased, ...item } = recordOf(row);
-      const { timeZone, createdAt, handledAt, handledBy } = row;
+      const {
+        peak: _peak,
+        decidedPeak: _decidedPeak,
+        rebased: _rebased,
+        ...item
+      } = recordOf(row);
+      const { timeZone, createdAt, updatedAt, handledAt, handledBy } = row;
       return {
         ...item,
         siteId: row.siteId,
         timeZone,
         createdAt,
+        updatedAt,
         handledAt,
         handledBy,
       };
@@ -492,30 +505,47 @@ export async function readInsight(
   return row ? { ...recordOf(row), timeZone: row.timeZone } : null;
 }
 
-/** False when there is no such insight. Null takes the decision back. */
+/**
+ * Null takes the decision back. "changed" when an analysis has updated the
+ * insight since the person saw it.
+ */
 export async function saveInsightHandling(
   env: DatabaseEnv,
   input: {
     readonly siteId: string;
     readonly id: string;
     readonly handling: InsightHandling | null;
+    /** `updatedAt` of the insight that the person saw. */
+    readonly seenAt: number;
     readonly userId: string;
   },
-): Promise<boolean> {
-  const { siteId, id, handling, userId } = input;
-  const result = await createDatabaseRuntime(env.DB).run({
-    sql: `UPDATE site_insights SET handling = ?, handled_by_user_id = ?,
-        handled_at = ? WHERE id = ? AND site_id = ?`,
-    bindings: [
-      handling,
-      handling && userId,
-      handling && Date.now(),
-      id,
-      siteId,
-    ],
-    tag: "insights.handle",
-  });
-  return Number(result.meta.changes) > 0;
+): Promise<"saved" | "changed" | "missing"> {
+  const { siteId, id, handling, seenAt, userId } = input;
+  const [result] = await createDatabaseRuntime(env.DB).batch([
+    {
+      // The next analysis notes the size that the decision was about.
+      sql: `UPDATE site_insights SET handling = ?, handled_by_user_id = ?,
+          handled_at = ?, data_json = json_remove(data_json, '$.decidedPeak')
+        WHERE id = ? AND site_id = ? AND updated_at = ?`,
+      bindings: [
+        handling,
+        handling && userId,
+        handling && Date.now(),
+        id,
+        siteId,
+        seenAt,
+      ],
+      tag: "insights.handle",
+    },
+    {
+      sql: `UPDATE site_insight_settings SET decisions = decisions + 1
+        WHERE site_id = ?`,
+      bindings: [siteId],
+      tag: "insights.handle.count",
+    },
+  ]);
+  if (Number(result?.meta.changes) > 0) return "saved";
+  return (await readInsight(env, siteId, id)) ? "changed" : "missing";
 }
 
 export async function readInsightChanges(

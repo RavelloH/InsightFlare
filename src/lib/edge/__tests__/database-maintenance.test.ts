@@ -182,10 +182,10 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
       family, direction, status, start_day, last_day, time_zone, data_json,
       created_at, updated_at)
       VALUES (?, 's', 'traffic', 'up', ?, 1, ?, 'UTC', '{}', 1, 1)`);
-    insight.run("open", "open", today - 40);
-    insight.run("kept", "recovered", today - 20);
+    insight.run("open", "open", today - 140);
+    insight.run("kept", "recovered", today - 99);
     for (let index = 0; index < 101; index += 1) {
-      insight.run(`old-${index}`, "level", today - 31);
+      insight.run(`old-${index}`, "level", today - 101);
       d1.db
         .prepare(
           `INSERT INTO site_insight_changes (insight_id, site_id, kind,
@@ -193,9 +193,19 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
         )
         .run(`old-${index}`);
     }
+    // Fewer days than the analysis needs.
     vi.mocked(readConfig).mockResolvedValue({ insightDays: 30 });
-    expect(await runDatabaseMaintenance(context(d1))).toMatchObject({
+    const left = () =>
+      Number(d1.db.prepare("SELECT COUNT(*) AS n FROM site_insights").get()!.n);
+    // Stopped only after the last batch.
+    expect(
+      await runDatabaseMaintenance({
+        ...(context(d1) as object),
+        shouldStop: () => (left() === 2 ? "time_limit" : null),
+      } as never),
+    ).toMatchObject({
       status: "success",
+      stopped: "time_limit",
       summary: { insightsDeleted: 101 },
     });
     expect(

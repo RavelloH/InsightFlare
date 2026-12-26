@@ -282,10 +282,22 @@ describe("the insight task", () => {
     tomorrow();
     await run();
     const [{ id }] = await insights();
-    const handle = (handling: "ignored" | "normal" | null, siteId = SITE) =>
-      saveInsightHandling(env, { siteId, id: id!, handling, userId: "user-1" });
-    expect(await handle("ignored", "site-2")).toBe(false);
-    expect(await handle("ignored")).toBe(true);
+    const handle = async (
+      handling: "ignored" | "normal" | null,
+      siteId = SITE,
+      seenAt?: number,
+    ) =>
+      saveInsightHandling(env, {
+        siteId,
+        id: id!,
+        handling,
+        seenAt: seenAt ?? (await insights())[0]!.updatedAt,
+        userId: "user-1",
+      });
+    expect(await handle("ignored", "site-2")).toBe("missing");
+    expect(await handle("ignored", SITE, NOW)).toBe("changed");
+    expect(await insights()).toMatchObject([{ handling: null }]);
+    expect(await handle("ignored")).toBe("saved");
     expect(await insights()).toMatchObject([
       { handling: "ignored", handledBy: "owner", handledAt: NOW + DAY_MS },
     ]);
@@ -326,6 +338,41 @@ describe("the insight task", () => {
     expect(await insights()).toMatchObject([
       { handling: null, handledAt: null },
     ]);
+  });
+
+  it("starts over when someone decides while it runs", async () => {
+    history(60);
+    await enable({});
+    await run();
+    visitors(-1, 100);
+    tomorrow();
+    await run();
+    visitors(-2, 400);
+    tomorrow(2);
+    const [seen] = await insights();
+    // Right before the first attempt is stored.
+    const batch = env.DB.batch.bind(env.DB);
+    let decided: string | undefined;
+    env.DB.batch = async (statements) => {
+      if (!decided) {
+        decided = "started";
+        decided = await saveInsightHandling(env, {
+          siteId: SITE,
+          id: seen!.id,
+          handling: "ignored",
+          seenAt: seen!.updatedAt,
+          userId: "user-1",
+        });
+      }
+      return batch(statements);
+    };
+    await run();
+    expect(decided).toBe("saved");
+    // The decision was about the smaller change.
+    expect(await insights()).toMatchObject([
+      { handling: null, handledAt: null },
+    ]);
+    expect(changes()).toMatchObject([{ kind: "new" }, { kind: "bigger" }]);
   });
 
   it("goes on where it was stopped", async () => {
@@ -574,6 +621,7 @@ describe("reading insights", () => {
     expect(first.items[0]).toEqual({
       id: "b",
       siteId: SITE,
+      updatedAt: 1,
       handling: null,
       handledAt: null,
       handledBy: null,

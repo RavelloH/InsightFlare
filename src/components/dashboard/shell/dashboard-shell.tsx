@@ -544,7 +544,7 @@ export function DashboardShell({
           ? systemPerformanceSections
           : integrationSections;
   const importantInsight = useQuery({
-    queryKey: [...insightKeys.site(activeSiteId ?? ""), "important"],
+    queryKey: insightKeys.important(activeSiteId ?? ""),
     queryFn: async ({ signal }) =>
       (
         await fetchInsights(

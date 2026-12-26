@@ -25,6 +25,9 @@ export const insightKeys = {
   ) => [...insightKeys.feeds, teamIds, siteId ?? "", filters] as const,
   settings: (siteId: string) =>
     [...insightKeys.site(siteId), "settings"] as const,
+  /** Whether the site has an important change; for the dot on its tab. */
+  important: (siteId: string) =>
+    [...insightKeys.site(siteId), "important"] as const,
   list: (siteId: string, filters: InsightFilters) =>
     [...insightKeys.site(siteId), "list", filters] as const,
   /** Read again when an analysis has changed the insight. */
@@ -100,15 +103,19 @@ export function fetchInsightFeed(
 
 export const saveInsightHandling = (
   siteId: string,
-  insightId: string,
+  { id, updatedAt }: Pick<InsightItem, "id" | "updatedAt">,
   handling: InsightHandling | null,
 ) =>
   fetchPrivateJsonMutate<{ handling: InsightHandling | null }>(
-    `${PATH}/${encodeURIComponent(insightId)}/handling`,
+    `${PATH}/${encodeURIComponent(id)}/handling`,
     "PUT",
     { siteId },
-    { handling },
+    { handling, seenAt: updatedAt },
   );
+
+/** An analysis has updated the insight since it was read. */
+export const isInsightConflict = (error: Error) =>
+  error.message.startsWith("Request failed (409 ");
 
 export const fetchInsightDetail = (
   siteId: string,

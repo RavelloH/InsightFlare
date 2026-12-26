@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { TooltipProvider } from "@insightflare/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SiteAnnotationsProvider } from "@/components/dashboard/annotations/site-annotations-context";
@@ -91,7 +92,7 @@ beforeEach(() => {
       demoInsightFeed(teamIds, siteId, { ...filters, current, limit }),
   );
   vi.mocked(saveInsightHandling).mockImplementation(
-    async (_siteId, id, handling) => {
+    async (_siteId, { id }, handling) => {
       saveDemoInsightHandling(id, handling);
       return { handling };
     },
@@ -355,12 +356,23 @@ describe("decisions about an insight", () => {
     await act(async () => button(copy.handling.markNormal).click());
     expect(saveInsightHandling).toHaveBeenCalledWith(
       SITE,
-      expect.any(String),
+      expect.objectContaining({ updatedAt: expect.any(Number) }),
       "normal",
     );
     await shows("Demo marked this change as normal");
     await act(async () => button(copy.handling.undo).click());
     await shows(copy.handling.ignore);
+
+    const failed = vi.spyOn(toast, "error");
+    vi.mocked(fetchInsights).mockClear();
+    vi.mocked(saveInsightHandling).mockRejectedValueOnce(
+      new Error("Request failed (409 /api/private/insights): changed"),
+    );
+    await act(async () => button(copy.handling.ignore).click());
+    await vi.waitFor(() =>
+      expect(failed).toHaveBeenCalledWith(copy.handling.outdated),
+    );
+    expect(fetchInsights).toHaveBeenCalled();
   });
 
   it("are only shown to others", async () => {

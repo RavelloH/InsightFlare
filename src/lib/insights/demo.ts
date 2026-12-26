@@ -192,6 +192,7 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
         createdAt:
           insightDayStartMs(lastDay - insight.start + 1, timeZone) +
           3 * 3_600_000,
+        updatedAt: insightDayStartMs(lastSeen + 1, timeZone) + 3 * 3_600_000,
         signals: insight.signals.map(
           ([metric, name, value, expected, window]) => ({
             metric,
@@ -387,10 +388,10 @@ export function saveDemoInsightSettings(
 export function saveDemoInsightHandling(
   id: string,
   how: InsightHandling | null,
-): boolean {
+): "saved" {
   if (how) handlingById.set(id, { how, at: Date.now() });
   else handlingById.delete(id);
-  return true;
+  return "saved";
 }
 
 /** Null when insights are off. */

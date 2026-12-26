@@ -1839,6 +1839,7 @@ insights:
     reasonPlaceholder: "For example: published a new article"
     reasonSave: "Save as annotation"
     reasonSaved: "Saved as an annotation of that day."
+    outdated: "This change has just been updated. Please have another look."
     markNormal: "This is normal"
   team:
     subtitle: "Clear changes on the sites of this team compared with what is usual."
@@ -4573,7 +4574,7 @@ systemSettings:
     - Enter the sender name, sender email, Reply-To, and Resend API key here.
     - Save the configuration, then send a test email to confirm delivery works.
   retentionTitle: Operational data retention
-  retentionDescription: "Set how long task runs, task logs, notification messages and AI usage are kept. Changes apply to new records only, except for AI usage: the next daily maintenance deletes all older days."
+  retentionDescription: "Set how long task runs, task logs, notification messages, AI usage and insights are kept. Changes apply to new records only, except for AI usage and insights: the next daily maintenance deletes the older ones. Ongoing insights stay, and all others stay for at least 100 days because the analysis needs them."
   scheduledTaskLogsDaysLabel: Scheduled task logs and runs (days)
   notificationTestDaysLabel: Test notifications (days)
   notificationAttentionDaysLabel: Warning and critical notifications (days)

@@ -1826,6 +1826,7 @@ insights:
     reasonPlaceholder: "例如：发布了新文章"
     reasonSave: "保存为标注"
     reasonSaved: "已保存为当天的标注。"
+    outdated: "这条变化刚刚更新过，请重新查看后再选择。"
     markNormal: "这属于正常"
   team:
     subtitle: "团队各站点与往常相比的明显变化。"
@@ -4455,7 +4456,7 @@ systemSettings:
     - 回到这里填写发件人名称、发件邮箱、Reply-To 和 Resend API Key。
     - 保存后使用测试收件人发送一封测试邮件，确认投递链路正常。
   retentionTitle: 运行数据保留期
-  retentionDescription: "配置任务运行记录、任务日志、通知消息和 AI 用量的保留时间。修改只影响新建记录，但 AI 用量除外：超出天数的用量会在下一次每日维护时删除。"
+  retentionDescription: "配置任务运行记录、任务日志、通知消息、AI 用量和洞察的保留时间。修改只影响新建记录，但 AI 用量和洞察除外：超出天数的会在下一次每日维护时删除。进行中的洞察不会删除，其他洞察因分析需要至少保留 100 天。"
   scheduledTaskLogsDaysLabel: 计划任务运行记录和日志（天）
   notificationTestDaysLabel: 测试通知（天）
   notificationAttentionDaysLabel: 警告和严重通知（天）

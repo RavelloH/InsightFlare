@@ -716,7 +716,8 @@ CREATE TABLE site_insight_settings (
   -- Levels that became normal and scale the days before them.
   levels_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(levels_json)),
   updated_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  decisions INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE site_insights (

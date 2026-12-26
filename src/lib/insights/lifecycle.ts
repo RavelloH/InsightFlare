@@ -60,6 +60,8 @@ export interface InsightRecord {
   /** The usual level was moved: a further change is a new matter. */
   rebased: boolean;
   handling: InsightHandling | null;
+  /** The peak when the team decided; set by the first analysis after that. */
+  decidedPeak?: number;
 }
 
 export interface InsightChange {
@@ -129,15 +131,17 @@ function addedChange(
   finding: InsightFinding,
 ): "bigger" | "cause" | "important" | null {
   const important = finding.important && !record.important ? "important" : null;
+  // A decision was about the size at that time.
+  const peak = record.decidedPeak ?? record.peak;
   const clear = finding.signals.some(
     ({ window, strong }) => window === "day" && strong,
   );
   if (!clear || finding.lead.window !== "day" || finding.size < 10)
     return important;
-  if (finding.size >= 2 * record.peak) return "bigger";
+  if (finding.size >= 2 * peak) return "bigger";
   const cause = mainCause(finding);
   return cause &&
-    perDay(cause) >= Math.max(LEAST_NEW_CAUSE, record.peak / 2) &&
+    perDay(cause) >= Math.max(LEAST_NEW_CAUSE, peak / 2) &&
     record.signals.some(({ metric }) => metric === cause.metric) &&
     !record.signals.some((signal) => sameName(signal, cause))
     ? "cause"
@@ -424,8 +428,12 @@ export function analyzeInsightDays(input: {
         log(record, "new", lead);
         continue;
       }
+      if (known.handling) known.decidedPeak ??= known.peak;
       const added = addedChange(known, finding);
-      if (added) known.handling = null;
+      if (added) {
+        known.handling = null;
+        delete known.decidedPeak;
+      }
       if (added)
         log(known, added, (added === "cause" && mainCause(finding)) || lead);
       else if (known.status !== "open") log(known, "returned", lead);
@@ -437,8 +445,7 @@ export function analyzeInsightDays(input: {
       );
       known.status = "open";
       known.lastDay = today;
-      // The decision was about this size, also when it grows a little a day.
-      if (!known.handling) known.peak = Math.max(known.peak, size);
+      known.peak = Math.max(known.peak, size);
       known.important ||= important;
       known.automated ||= automated;
       known.weekly &&= weekly;

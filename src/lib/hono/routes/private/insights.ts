@@ -34,7 +34,7 @@ import {
   saveDemoInsightSettings,
 } from "@/lib/insights/demo";
 import { insightDayValue } from "@/lib/insights/lifecycle";
-import { bad, forb, jsonResponseFor, nf } from "@/lib/response";
+import { bad, conflict, forb, jsonResponseFor, nf } from "@/lib/response";
 
 const isDemoBuild = import.meta.env.VITE_DEMO_MODE === "1";
 /** Days that the chart shows before and after a change. */
@@ -71,6 +71,7 @@ const settingsSchema = z.strictObject({
 
 const handlingSchema = z.strictObject({
   handling: z.enum(["ignored", "normal"]).nullable(),
+  seenAt: z.number().int(),
 });
 
 export const privateInsightRoutes = new Hono<AppEnv>();
@@ -161,18 +162,21 @@ privateInsightRoutes.put("/:insightId/handling", async (c) => {
   );
   if (!parsed.success)
     return bad("Invalid insight handling", undefined, c.req.raw);
-  const { handling } = parsed.data;
-  const saved = isDemoBuild
+  const { handling, seenAt } = parsed.data;
+  const result = isDemoBuild
     ? saveDemoInsightHandling(id, handling)
     : await saveInsightHandling(c.env, {
         siteId,
         id,
         handling,
+        seenAt,
         userId: c.get("session")!.userId,
       });
-  return saved
-    ? jsonResponseFor(c.req.raw, { handling })
-    : nf("Insight not found", undefined, c.req.raw);
+  if (result === "missing")
+    return nf("Insight not found", undefined, c.req.raw);
+  return result === "changed"
+    ? conflict("The insight has changed", undefined, c.req.raw)
+    : jsonResponseFor(c.req.raw, { handling });
 });
 
 privateInsightRoutes.get("/:insightId", async (c) => {

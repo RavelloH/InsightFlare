@@ -1829,6 +1829,7 @@ insights:
     reasonPlaceholder: "例如：發布了新文章"
     reasonSave: "儲存為標註"
     reasonSaved: "已儲存為當天的標註。"
+    outdated: "這項變化剛剛更新過，請重新查看後再選擇。"
     markNormal: "這屬於正常"
   team:
     subtitle: "團隊各網站與往常相比的明顯變化。"
@@ -4458,7 +4459,7 @@ systemSettings:
     - 回到這裡填寫發件人名稱、發件電子郵件、Reply-To 和 Resend API Key。
     - 儲存後使用測試收件人傳送一封測試郵件，確認投遞鏈路正常。
   retentionTitle: 執行資料保留期
-  retentionDescription: "設定任務執行記錄、輸出記錄、通知訊息和 AI 用量的保留時間。修改只影響新增記錄，但 AI 用量除外：超出天數的用量會在下一次每日維護時刪除。"
+  retentionDescription: "設定任務執行記錄、輸出記錄、通知訊息、AI 用量和洞察的保留時間。修改只影響新增記錄，但 AI 用量和洞察除外：超出天數的會在下一次每日維護時刪除。進行中的洞察不會刪除，其他洞察因分析需要至少保留 100 天。"
   scheduledTaskLogsDaysLabel: 排程任務執行與輸出記錄（天）
   notificationTestDaysLabel: 測試通知（天）
   notificationAttentionDaysLabel: 警告和嚴重通知（天）

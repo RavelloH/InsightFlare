@@ -12,6 +12,7 @@ import { loadScheduleStates } from "@/lib/edge/scheduled-tasks/execution";
 import { taskRunner } from "@/lib/edge/scheduled-tasks/task-runner";
 import { privateInsightRoutes } from "@/lib/hono/routes/private/insights";
 import type { AppEnv } from "@/lib/hono/types";
+import type { InsightPage } from "@/lib/insights/api";
 
 vi.mock("@/lib/edge/auth/site-access", async (importOriginal) => ({
   ...(await importOriginal<typeof SiteAccessModule>()),
@@ -227,8 +228,11 @@ describe("found insights", () => {
   );
 
   it("take a decision of managers", async () => {
-    const decide = (id: string, handling: unknown) =>
-      send(`/${id}/handling?siteId=site-1`, "PUT", { handling });
+    const { items } = (await send("?siteId=site-1")).body as InsightPage;
+    const { updatedAt } = items.find(({ id }) => id === "a")!;
+    const decide = (id: string, handling: unknown, seenAt = updatedAt) =>
+      send(`/${id}/handling?siteId=site-1`, "PUT", { handling, seenAt });
+    expect((await decide("a", "ignored", updatedAt - 1)).status).toBe(409);
     expect((await decide("a", "ignored")).status).toBe(200);
     expect((await decide("a", "later")).status).toBe(400);
     expect((await decide("other", "ignored")).status).toBe(404);

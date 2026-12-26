@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { useSiteAnnotationAccess } from "@/components/dashboard/annotations/site-annotations-context";
 import {
   insightKeys,
+  isInsightConflict,
   saveInsightHandling,
 } from "@/lib/dashboard/client/data/insights";
 import { shortDateTime } from "@/lib/dashboard/format";
@@ -40,14 +41,19 @@ export function InsightDecision({
   const queryClient = useQueryClient();
   const save = useMutation({
     mutationFn: (handling: InsightHandling | null) =>
-      saveInsightHandling(siteId, item.id, handling),
-    onSuccess: () =>
+      saveInsightHandling(siteId, item, handling),
+    onSettled: () =>
       Promise.all(
         [insightKeys.site(siteId), insightKeys.feeds].map((queryKey) =>
           queryClient.invalidateQueries({ queryKey }),
         ),
       ),
-    onError: () => toast.error(messages.insights.actionFailed),
+    onError: (error) =>
+      toast.error(
+        isInsightConflict(error)
+          ? copy.outdated
+          : messages.insights.actionFailed,
+      ),
   });
   const { handling } = item;
   if (!handling && !canManage) return null;

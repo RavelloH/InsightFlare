@@ -460,7 +460,6 @@ export function detectInsights(
   const today = window.at(-1)!;
   const recent = window.slice(-SHORT_BASELINE_DAYS - 1, -1);
   const weekdays = window.map(({ day }) => weekdayOf(day));
-  const siteLevel = sum(window.map((day) => day.visitors)) / window.length;
   const isExcluded: IsExcluded = (day, family, name = "") =>
     day !== today &&
     exclusions.some(
@@ -496,6 +495,14 @@ export function detectInsights(
       return median(alike.length > 0 ? alike : kept);
     });
   };
+  const siteLevel =
+    sum(
+      withoutNormal(
+        window.map((day) => day.visitors),
+        "visitors",
+        "",
+      ),
+    ) / window.length;
   const series = (metric: "visitors" | InsightDimension, name: string) =>
     withoutNormal(scaled(metric, name), metric, name);
   const scaled = (metric: "visitors" | InsightDimension, name: string) =>

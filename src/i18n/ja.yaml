@@ -1830,6 +1830,7 @@ insights:
     reasonPlaceholder: "例：新しい記事を公開"
     reasonSave: "注釈として保存"
     reasonSaved: "その日の注釈として保存しました。"
+    outdated: "この変化は更新されました。もう一度ご確認ください。"
     markNormal: "これは正常です"
   team:
     subtitle: "チームの各サイトで普段と大きく異なる変化です。"
@@ -4469,7 +4470,7 @@ systemSettings:
     - ここに送信者名、送信者メール、Reply-To、Resend API キーを入力します。
     - 設定を保存し、テストメールを送信して配信を確認します。
   retentionTitle: 運用データの保持期間
-  retentionDescription: "タスク実行、タスクログ、通知メッセージ、AI 使用量の保持期間を設定します。変更は新しいレコードにのみ適用されます。ただし AI 使用量は、期間を過ぎた日の分が次回の日次メンテナンスで削除されます。"
+  retentionDescription: "タスク実行、タスクログ、通知メッセージ、AI 使用量、インサイトの保持期間を設定します。変更は新しいレコードにのみ適用されます。ただし AI 使用量とインサイトは、期間を過ぎた分が次回の日次メンテナンスで削除されます。継続中のインサイトは削除されず、その他のインサイトも分析に必要なため 100 日以上保持されます。"
   scheduledTaskLogsDaysLabel: スケジュールタスクの実行とログ（日）
   notificationTestDaysLabel: テスト通知（日）
   notificationAttentionDaysLabel: 警告・重大通知（日）

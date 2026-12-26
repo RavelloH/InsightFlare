@@ -4,3 +4,8 @@ ALTER TABLE site_insights ADD COLUMN handling TEXT
 ALTER TABLE site_insights ADD COLUMN handled_by_user_id TEXT
   REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE site_insights ADD COLUMN handled_at INTEGER;
+
+-- Counts the decisions, so that an analysis that has not seen the latest one
+-- starts over instead of being stored.
+ALTER TABLE site_insight_settings
+  ADD COLUMN decisions INTEGER NOT NULL DEFAULT 0;

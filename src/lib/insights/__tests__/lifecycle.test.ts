@@ -97,6 +97,30 @@ describe("what the team decided", () => {
     expect(log[1]).toBe("insight-1 bigger 82");
   });
 
+  it("compares a later decision with the size it was about", () => {
+    const days = then([300, 480, 510]);
+    const until = (count: number, insights: InsightRecord[]) =>
+      analyzeInsightDays({
+        days: days.slice(0, count),
+        firstDay: days[count - 1]!.day,
+        insights,
+        levels: [],
+        createId: () => "insight",
+      }).insights;
+    const decided = (insights: InsightRecord[]) =>
+      insights.map(({ decidedPeak: _before, ...insight }) => ({
+        ...insight,
+        handling: "normal" as const,
+      }));
+    const grown = until(82, decided(until(81, [])));
+    expect(grown).toMatchObject([{ handling: "normal" }]);
+    expect(grown[0]!.peak).toBeGreaterThan(grown[0]!.decidedPeak!);
+    // Taken back and decided again.
+    expect(until(83, decided(grown))).toMatchObject([
+      { handling: "normal", decidedPeak: grown[0]!.peak },
+    ]);
+  });
+
   it("does not tell a normal change again the day after", () => {
     const { insights, log } = decide(
       then([...high(5), ...usual(20)]),
@@ -138,6 +162,23 @@ describe("what the team decided", () => {
       return signals.find(({ metric }) => metric === "visitors")!.expected;
     };
     expect(expectedOn("normal")).toBeLessThan(expectedOn(null));
+
+    // Nor do they hide what is small next to them.
+    const quiet = site(90, (fromEnd) =>
+      fromEnd >= 4 && fromEnd <= 9
+        ? { visitors: 40_000 }
+        : fromEnd === 0
+          ? { counts: { source: { "new.example": 80 } } }
+          : undefined,
+    );
+    const names = (from: number) =>
+      detectInsights(
+        quiet,
+        [],
+        [{ family: "traffic", names: [], from, to: FIRST_DAY + 85 }],
+      ).flatMap(({ signals }) => signals.map(({ name }) => name));
+    expect(names(FIRST_DAY + 85)).not.toContain("new.example");
+    expect(names(FIRST_DAY + 80)).toContain("new.example");
   });
 });
 

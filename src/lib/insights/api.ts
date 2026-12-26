@@ -51,6 +51,8 @@ export interface InsightItem extends Pick<
   /** Days are counted from 1970-01-01 on the calendar of this time zone. */
   readonly timeZone: string;
   readonly createdAt: number;
+  /** Tells a decision which state of the insight it was about. */
+  readonly updatedAt: number;
   readonly handledAt: number | null;
   /** Null as well when the person is gone. */
   readonly handledBy: string | null;
