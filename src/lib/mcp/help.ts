@@ -46,7 +46,10 @@ import {
   type Extra,
   extra,
   goalWriteSchemas,
+  querySystemHelpSchema,
   requiredScopes,
+  siteSettingsWriteSchemas,
+  updateSiteSettingsHelpSchema,
 } from "./operations";
 import { renamedQuery } from "./query-registry";
 
@@ -588,10 +591,17 @@ function describeHelp(
       : {}),
     ...(detail === "schema"
       ? {
-          schema: z.toJSONSchema(schemas[tool], { io: "input" }),
+          schema:
+            tool === "query_system"
+              ? querySystemHelpSchema()
+              : tool === "update_site_settings"
+                ? updateSiteSettingsHelpSchema()
+                : z.toJSONSchema(schemas[tool], { io: "input" }),
           ...(tool === "save_resource"
             ? { dataSchemas: goalWriteSchemas() }
-            : {}),
+            : tool === "update_site_settings"
+              ? { dataSchemas: siteSettingsWriteSchemas() }
+              : {}),
         }
       : {}),
   };

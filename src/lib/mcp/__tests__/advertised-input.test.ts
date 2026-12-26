@@ -16,9 +16,28 @@ describe("the MCP tool list", () => {
   it("leaves room in one response for every tool", () => {
     const total = names.reduce((sum, name) => sum + size(advertised(name)), 0);
     // A response holds 64 KiB. Move details to get_help before raising this.
-    expect(total).toBeLessThan(32 * 1024);
+    expect(total).toBeLessThan(20 * 1024);
     for (const name of names)
       expect(size(advertised(name)), name).toBeLessThan(5 * 1024);
+  });
+
+  it("emits strict object schemas without top-level unions or $defs/$ref", () => {
+    for (const name of names) {
+      const short = advertised(name) as Record<string, unknown>;
+      const serialized = JSON.stringify(short);
+      expect(short.type, name).toBe("object");
+      expect(
+        typeof short.properties === "object" &&
+          short.properties !== null &&
+          !Array.isArray(short.properties),
+        name,
+      ).toBe(true);
+      expect(short, name).not.toHaveProperty("oneOf");
+      expect(short, name).not.toHaveProperty("anyOf");
+      expect(short, name).not.toHaveProperty("allOf");
+      expect(serialized, name).not.toContain('"$defs"');
+      expect(serialized, name).not.toContain('"$ref"');
+    }
   });
 
   it("keeps every parameter and every way to write a filter", () => {
@@ -31,11 +50,6 @@ describe("the MCP tool list", () => {
         Object.keys(full.properties ?? {}),
       );
       expect(short.required).toEqual(full.required);
-      // Nothing may point at a definition that was left out.
-      for (const [, id] of JSON.stringify(short).matchAll(
-        /"#\/\$defs\/([^"]+)"/g,
-      ))
-        expect(short.$defs).toHaveProperty([id!]);
     }
     const { filter } = advertised("query").properties as Record<
       string,
@@ -92,5 +106,70 @@ describe("the MCP tool list", () => {
       }),
     ).not.toHaveProperty("issues");
     expect(await validate({ kind: "unknown" })).toHaveProperty("issues");
+
+    const validateSettings = (input: unknown) =>
+      advertisedInput("update_site_settings")["~standard"].validate(input);
+    const baseSettings = {
+      subject: { type: "site", id: "s" },
+      id: "s",
+      expectedVersion: "v1",
+    };
+    expect(
+      await validateSettings({
+        ...baseSettings,
+        type: "tracking",
+        data: { trackQuery: true },
+      }),
+    ).not.toHaveProperty("issues");
+    // Mismatched type/data payload (privacy key under tracking)
+    expect(
+      await validateSettings({
+        ...baseSettings,
+        type: "tracking",
+        data: { euMode: true },
+      }),
+    ).toHaveProperty("issues");
+    // Unknown key in data and at top level
+    expect(
+      await validateSettings({
+        ...baseSettings,
+        type: "privacy",
+        data: { unknownField: true },
+      }),
+    ).toHaveProperty("issues");
+    expect(
+      await validateSettings({
+        ...baseSettings,
+        type: "privacy",
+        data: { euMode: true },
+        extraKey: true,
+      }),
+    ).toHaveProperty("issues");
+    // Empty blocking patch rejected
+    expect(
+      await validateSettings({
+        ...baseSettings,
+        type: "blocking",
+        data: {},
+      }),
+    ).toHaveProperty("issues");
+
+    const validateSystem = (input: unknown) =>
+      advertisedInput("query_system")["~standard"].validate(input);
+    expect(await validateSystem({ type: "tasks" })).toEqual({
+      value: { type: "tasks" },
+    });
+    expect(await validateSystem({ type: "task_runs" })).toEqual({
+      value: { type: "task_runs", limit: 20 },
+    });
+    for (const invalid of [
+      { type: "tasks", taskKey: "visit_hourly_rollup" },
+      { type: "tasks", status: "failed" },
+      { type: "tasks", limit: 10 },
+      { type: "tasks", cursor: "abc" },
+      { type: "tasks", unknownKey: true },
+    ]) {
+      expect(await validateSystem(invalid)).toHaveProperty("issues");
+    }
   });
 });

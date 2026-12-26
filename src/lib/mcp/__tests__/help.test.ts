@@ -36,6 +36,7 @@ import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filte
 import { normalizeExploreEventTarget } from "@/lib/edge/analytics/contract/operations/explore";
 import { SCHEDULED_TASKS } from "@/lib/edge/scheduled-tasks/registry";
 import { FILTER_DSL_SYNTAX } from "@/lib/filter-contract/filter-dsl";
+import { advertisedInput } from "@/lib/mcp/advertised-input";
 import {
   describeMcpDiscovery,
   describeMcpTool,
@@ -914,4 +915,655 @@ it("keeps API project deletion out of the MCP skill intent", () => {
     skillDirectory("mcp").find((skill) => skill.id === id)?.intent,
   ).not.toMatch(/delete/i);
   expect(readAgentSkill(id, "api")?.intent).toMatch(/delete/i);
+});
+
+it("returns complete detail=schema documentation for update_site_settings, query_system, and query_scoped_explore", () => {
+  const settingsHelp = help({
+    topic: "update_site_settings",
+    detail: "schema",
+  });
+  expect(settingsHelp.schema).toMatchObject({
+    oneOf: [
+      {
+        type: "object",
+        properties: {
+          subject: expect.any(Object),
+          id: expect.any(Object),
+          expectedVersion: expect.any(Object),
+          dryRun: expect.objectContaining({ type: "boolean", default: true }),
+          type: { type: "string", const: "tracking" },
+          data: expect.objectContaining({
+            type: "object",
+            properties: expect.objectContaining({
+              trackQuery: expect.any(Object),
+            }),
+            additionalProperties: false,
+            minProperties: 1,
+          }),
+        },
+        required: ["subject", "id", "expectedVersion", "type", "data"],
+        additionalProperties: false,
+      },
+      {
+        type: "object",
+        properties: {
+          subject: expect.any(Object),
+          id: expect.any(Object),
+          expectedVersion: expect.any(Object),
+          dryRun: expect.objectContaining({ type: "boolean", default: true }),
+          type: { type: "string", const: "privacy" },
+          data: expect.objectContaining({
+            type: "object",
+            properties: expect.objectContaining({
+              euMode: expect.any(Object),
+              respectDoNotTrack: expect.any(Object),
+            }),
+            additionalProperties: false,
+            minProperties: 1,
+          }),
+        },
+        required: ["subject", "id", "expectedVersion", "type", "data"],
+        additionalProperties: false,
+      },
+      {
+        type: "object",
+        properties: {
+          subject: expect.any(Object),
+          id: expect.any(Object),
+          expectedVersion: expect.any(Object),
+          dryRun: expect.objectContaining({ type: "boolean", default: true }),
+          type: { type: "string", const: "blocking" },
+          data: expect.objectContaining({
+            type: "object",
+            propertyNames: expect.objectContaining({
+              type: "string",
+              enum: expect.arrayContaining(["domains", "paths", "countries"]),
+            }),
+            additionalProperties: expect.objectContaining({
+              type: "array",
+              maxItems: 200,
+              items: expect.objectContaining({
+                type: "string",
+                maxLength: 1024,
+              }),
+            }),
+            minProperties: 1,
+          }),
+        },
+        required: ["subject", "id", "expectedVersion", "type", "data"],
+        additionalProperties: false,
+      },
+    ],
+  });
+  expect(settingsHelp.dataSchemas).toMatchObject({
+    tracking: expect.objectContaining({
+      type: "object",
+      properties: expect.objectContaining({
+        trackQuery: expect.any(Object),
+      }),
+      additionalProperties: false,
+      minProperties: 1,
+    }),
+    privacy: expect.objectContaining({
+      type: "object",
+      properties: expect.objectContaining({
+        euMode: expect.any(Object),
+        respectDoNotTrack: expect.any(Object),
+      }),
+      additionalProperties: false,
+      minProperties: 1,
+    }),
+    blocking: expect.objectContaining({
+      type: "object",
+      minProperties: 1,
+    }),
+  });
+
+  const systemHelp = help({ topic: "query_system", detail: "schema" });
+  expect(systemHelp.schema).toMatchObject({
+    oneOf: [
+      {
+        type: "object",
+        properties: {
+          type: { type: "string", const: "tasks" },
+        },
+        required: ["type"],
+        additionalProperties: false,
+      },
+      {
+        type: "object",
+        properties: {
+          type: { type: "string", const: "task_runs" },
+          taskKey: expect.objectContaining({ type: "string" }),
+          status: expect.objectContaining({
+            type: "string",
+            enum: ["running", "success", "partial", "failed", "skipped"],
+          }),
+          limit: expect.objectContaining({
+            type: "integer",
+            minimum: 1,
+            maximum: 100,
+            default: 20,
+          }),
+          cursor: expect.objectContaining({ type: "string" }),
+        },
+        required: ["type"],
+        additionalProperties: false,
+      },
+    ],
+  });
+  expect(Object.keys(systemHelp.schema.oneOf[0].properties)).toEqual(["type"]);
+
+  const scopedHelp = help({ topic: "query_scoped_explore", detail: "schema" });
+  expect(scopedHelp.schema).toMatchObject({
+    type: "object",
+    properties: {
+      request: expect.objectContaining({
+        type: "object",
+        properties: expect.objectContaining({
+          mode: expect.any(Object),
+          subject: expect.any(Object),
+          query: expect.objectContaining({
+            oneOf: expect.any(Array),
+          }),
+        }),
+      }),
+      teamId: expect.any(Object),
+    },
+  });
+  expect(
+    scopedHelp.schema.properties.request.properties.query.oneOf.length,
+  ).toBeGreaterThanOrEqual(5);
+});
+
+it("keeps query_system detailed help JSON Schema and execution validation in agreement", async () => {
+  const systemHelpSchema = help({
+    topic: "query_system",
+    detail: "schema",
+  }).schema as {
+    oneOf: Array<{
+      type: "object";
+      properties: Record<
+        string,
+        {
+          type?: string;
+          const?: unknown;
+          enum?: unknown[];
+          minLength?: number;
+          maxLength?: number;
+          minimum?: number;
+          maximum?: number;
+        }
+      >;
+      required?: string[];
+      additionalProperties?: boolean;
+    }>;
+  };
+
+  function matchesProperty(
+    value: unknown,
+    prop: (typeof systemHelpSchema.oneOf)[number]["properties"][string],
+  ): boolean {
+    if ("const" in prop && value !== prop.const) return false;
+    if (prop.enum && !prop.enum.includes(value)) return false;
+    if (prop.type === "string") {
+      if (typeof value !== "string") return false;
+      if (prop.minLength !== undefined && value.length < prop.minLength)
+        return false;
+      if (prop.maxLength !== undefined && value.length > prop.maxLength)
+        return false;
+    } else if (prop.type === "integer") {
+      if (typeof value !== "number" || !Number.isInteger(value)) return false;
+      if (prop.minimum !== undefined && value < prop.minimum) return false;
+      if (prop.maximum !== undefined && value > prop.maximum) return false;
+    }
+    return true;
+  }
+
+  function matchesHelpSchema(input: Record<string, unknown>): boolean {
+    const matched = systemHelpSchema.oneOf.filter((variant) => {
+      for (const req of variant.required ?? []) {
+        if (!(req in input)) return false;
+      }
+      for (const [key, val] of Object.entries(input)) {
+        const prop = variant.properties[key];
+        if (!prop) {
+          if (variant.additionalProperties === false) return false;
+          continue;
+        }
+        if (!matchesProperty(val, prop)) return false;
+      }
+      return true;
+    });
+    return matched.length === 1;
+  }
+
+  // Advertised tools/list schema remains flat while help schema is a strict discriminated union.
+  const advertised = advertisedInput("query_system")[
+    "~standard"
+  ].jsonSchema.input({
+    target: "draft-2020-12",
+  }) as Record<string, unknown>;
+  expect(advertised.type).toBe("object");
+  expect(advertised).not.toHaveProperty("oneOf");
+  expect(systemHelpSchema.oneOf).toHaveLength(2);
+
+  const cases: Array<{
+    label: string;
+    input: Record<string, unknown>;
+    expected: boolean;
+  }> = [
+    { label: "tasks bare", input: { type: "tasks" }, expected: true },
+    {
+      label: "tasks rejects taskKey",
+      input: { type: "tasks", taskKey: "visit_hourly_rollup" },
+      expected: false,
+    },
+    {
+      label: "tasks rejects status",
+      input: { type: "tasks", status: "failed" },
+      expected: false,
+    },
+    {
+      label: "tasks rejects limit",
+      input: { type: "tasks", limit: 10 },
+      expected: false,
+    },
+    {
+      label: "tasks rejects cursor",
+      input: { type: "tasks", cursor: "opaque" },
+      expected: false,
+    },
+    {
+      label: "tasks rejects unknown key",
+      input: { type: "tasks", extra: true },
+      expected: false,
+    },
+    { label: "task_runs bare", input: { type: "task_runs" }, expected: true },
+    {
+      label: "task_runs accepts taskKey",
+      input: { type: "task_runs", taskKey: "visit_hourly_rollup" },
+      expected: true,
+    },
+    {
+      label: "task_runs accepts status",
+      input: { type: "task_runs", status: "failed" },
+      expected: true,
+    },
+    {
+      label: "task_runs accepts limit",
+      input: { type: "task_runs", limit: 10 },
+      expected: true,
+    },
+    {
+      label: "task_runs accepts cursor",
+      input: { type: "task_runs", cursor: "opaque" },
+      expected: true,
+    },
+    {
+      label: "task_runs accepts all legal options",
+      input: {
+        type: "task_runs",
+        taskKey: "visit_hourly_rollup",
+        status: "partial",
+        limit: 50,
+        cursor: "opaque",
+      },
+      expected: true,
+    },
+    {
+      label: "task_runs rejects invalid status",
+      input: { type: "task_runs", status: "unknown" },
+      expected: false,
+    },
+    {
+      label: "task_runs rejects out-of-range limit",
+      input: { type: "task_runs", limit: 101 },
+      expected: false,
+    },
+    {
+      label: "task_runs rejects unknown key",
+      input: { type: "task_runs", extra: true },
+      expected: false,
+    },
+  ];
+
+  for (const { label, input, expected } of cases) {
+    const helpValid = matchesHelpSchema(input);
+    const executeValid = schemas.query_system.safeParse(input).success;
+    const standardResult =
+      await advertisedInput("query_system")["~standard"].validate(input);
+    const advertisedValid = !("issues" in standardResult);
+    expect(helpValid, `help schema: ${label}`).toBe(expected);
+    expect(executeValid, `execute schema: ${label}`).toBe(expected);
+    expect(advertisedValid, `advertised validate: ${label}`).toBe(expected);
+  }
+});
+
+it("keeps update_site_settings detailed help JSON Schema and execution validation in agreement", async () => {
+  type JsonSchemaNode = {
+    type?: string;
+    const?: unknown;
+    enum?: unknown[];
+    oneOf?: JsonSchemaNode[];
+    properties?: Record<string, JsonSchemaNode>;
+    required?: string[];
+    additionalProperties?: boolean | JsonSchemaNode;
+    propertyNames?: JsonSchemaNode;
+    minProperties?: number;
+    minLength?: number;
+    maxLength?: number;
+    minimum?: number;
+    maximum?: number;
+    items?: JsonSchemaNode;
+    maxItems?: number;
+  };
+
+  function matchesJsonSchema(value: unknown, schema: JsonSchemaNode): boolean {
+    if (schema.oneOf) {
+      return (
+        schema.oneOf.filter((branch) => matchesJsonSchema(value, branch))
+          .length === 1
+      );
+    }
+    if ("const" in schema && value !== schema.const) return false;
+    if (schema.enum && !schema.enum.includes(value)) return false;
+
+    if (schema.type === "string") {
+      if (typeof value !== "string") return false;
+      if (schema.minLength !== undefined && value.length < schema.minLength)
+        return false;
+      if (schema.maxLength !== undefined && value.length > schema.maxLength)
+        return false;
+    } else if (schema.type === "boolean") {
+      if (typeof value !== "boolean") return false;
+    } else if (schema.type === "integer") {
+      if (typeof value !== "number" || !Number.isInteger(value)) return false;
+      if (schema.minimum !== undefined && value < schema.minimum) return false;
+      if (schema.maximum !== undefined && value > schema.maximum) return false;
+    } else if (schema.type === "array") {
+      if (!Array.isArray(value)) return false;
+      if (schema.maxItems !== undefined && value.length > schema.maxItems)
+        return false;
+      if (schema.items) {
+        for (const item of value) {
+          if (!matchesJsonSchema(item, schema.items)) return false;
+        }
+      }
+    } else if (schema.type === "object") {
+      if (typeof value !== "object" || value === null || Array.isArray(value))
+        return false;
+      const entries = Object.entries(value as Record<string, unknown>);
+      if (
+        schema.minProperties !== undefined &&
+        entries.length < schema.minProperties
+      ) {
+        return false;
+      }
+      for (const req of schema.required ?? []) {
+        if (!(req in (value as Record<string, unknown>))) return false;
+      }
+      for (const [key, entryValue] of entries) {
+        if (
+          schema.propertyNames &&
+          !matchesJsonSchema(key, schema.propertyNames)
+        ) {
+          return false;
+        }
+        const propSchema = schema.properties?.[key];
+        if (propSchema) {
+          if (!matchesJsonSchema(entryValue, propSchema)) return false;
+        } else if (schema.additionalProperties === false) {
+          return false;
+        } else if (
+          schema.additionalProperties &&
+          typeof schema.additionalProperties === "object"
+        ) {
+          if (!matchesJsonSchema(entryValue, schema.additionalProperties))
+            return false;
+        }
+      }
+    }
+
+    return true;
+  }
+
+  const settingsHelpSchema = help({
+    topic: "update_site_settings",
+    detail: "schema",
+  }).schema as JsonSchemaNode;
+
+  // Advertised tools/list schema remains flat while detailed help.schema is a strict discriminated union.
+  const advertised = advertisedInput("update_site_settings")[
+    "~standard"
+  ].jsonSchema.input({
+    target: "draft-2020-12",
+  }) as Record<string, unknown>;
+  expect(advertised.type).toBe("object");
+  expect(advertised).not.toHaveProperty("oneOf");
+  expect(advertised).not.toHaveProperty("anyOf");
+  expect(advertised).not.toHaveProperty("allOf");
+  expect(JSON.stringify(advertised)).not.toContain('"$defs"');
+  expect(JSON.stringify(advertised)).not.toContain('"$ref"');
+  expect(settingsHelpSchema.oneOf).toHaveLength(3);
+
+  const base = {
+    subject: { type: "site", id: "s" },
+    id: "s",
+    expectedVersion: "v1",
+  };
+
+  const matrix: Array<{
+    label: string;
+    input: Record<string, unknown>;
+    expected: boolean;
+  }> = [
+    // Legal payloads per variant
+    {
+      label: "tracking legal single field",
+      input: { ...base, type: "tracking", data: { trackQuery: true } },
+      expected: true,
+    },
+    {
+      label: "tracking legal multiple fields with dryRun=false",
+      input: {
+        ...base,
+        dryRun: false,
+        type: "tracking",
+        data: {
+          trackingStrength: "smart",
+          allowedDomains: ["example.com"],
+          excludedPaths: ["/admin"],
+        },
+      },
+      expected: true,
+    },
+    {
+      label: "privacy legal single field",
+      input: { ...base, type: "privacy", data: { euMode: true } },
+      expected: true,
+    },
+    {
+      label: "privacy legal both fields",
+      input: {
+        ...base,
+        type: "privacy",
+        data: { euMode: true, respectDoNotTrack: false },
+      },
+      expected: true,
+    },
+    {
+      label: "blocking legal single field",
+      input: {
+        ...base,
+        type: "blocking",
+        data: { domains: ["spam.example"] },
+      },
+      expected: true,
+    },
+    {
+      label: "blocking legal multiple fields",
+      input: {
+        ...base,
+        type: "blocking",
+        data: { countries: ["XX"], paths: ["/bot"] },
+      },
+      expected: true,
+    },
+
+    // Cross-variant invalid payloads
+    {
+      label: "tracking rejects privacy-only key (euMode)",
+      input: { ...base, type: "tracking", data: { euMode: true } },
+      expected: false,
+    },
+    {
+      label: "tracking rejects blocking-only key (domains)",
+      input: {
+        ...base,
+        type: "tracking",
+        data: { domains: ["spam.example"] },
+      },
+      expected: false,
+    },
+    {
+      label: "privacy rejects tracking-only key (trackQuery)",
+      input: { ...base, type: "privacy", data: { trackQuery: true } },
+      expected: false,
+    },
+    {
+      label: "privacy rejects blocking-only key (paths)",
+      input: { ...base, type: "privacy", data: { paths: ["/bot"] } },
+      expected: false,
+    },
+    {
+      label: "blocking rejects tracking-only key (trackQuery)",
+      input: { ...base, type: "blocking", data: { trackQuery: true } },
+      expected: false,
+    },
+    {
+      label: "blocking rejects privacy-only key (euMode)",
+      input: { ...base, type: "blocking", data: { euMode: true } },
+      expected: false,
+    },
+
+    // Mixed valid + cross-variant invalid payloads
+    {
+      label: "tracking rejects mixed valid + privacy key",
+      input: {
+        ...base,
+        type: "tracking",
+        data: { trackQuery: true, euMode: true },
+      },
+      expected: false,
+    },
+    {
+      label: "privacy rejects mixed valid + tracking key",
+      input: {
+        ...base,
+        type: "privacy",
+        data: { euMode: true, trackHash: false },
+      },
+      expected: false,
+    },
+    {
+      label: "blocking rejects mixed valid + privacy key",
+      input: {
+        ...base,
+        type: "blocking",
+        data: { domains: ["spam.example"], euMode: true },
+      },
+      expected: false,
+    },
+
+    // Empty patch objects rejected across all three variants
+    {
+      label: "tracking rejects empty data",
+      input: { ...base, type: "tracking", data: {} },
+      expected: false,
+    },
+    {
+      label: "privacy rejects empty data",
+      input: { ...base, type: "privacy", data: {} },
+      expected: false,
+    },
+    {
+      label: "blocking rejects empty data",
+      input: { ...base, type: "blocking", data: {} },
+      expected: false,
+    },
+
+    // Invalid types, values, and envelope constraints
+    {
+      label: "tracking rejects invalid trackingStrength enum",
+      input: {
+        ...base,
+        type: "tracking",
+        data: { trackingStrength: "invalid" },
+      },
+      expected: false,
+    },
+    {
+      label: "privacy rejects non-boolean euMode",
+      input: { ...base, type: "privacy", data: { euMode: "yes" } },
+      expected: false,
+    },
+    {
+      label: "blocking rejects non-array rule value",
+      input: { ...base, type: "blocking", data: { domains: "spam.example" } },
+      expected: false,
+    },
+    {
+      label: "blocking rejects unknown field name",
+      input: { ...base, type: "blocking", data: { notAField: ["x"] } },
+      expected: false,
+    },
+    {
+      label: "rejects unknown top-level key",
+      input: {
+        ...base,
+        type: "tracking",
+        data: { trackQuery: true },
+        unexpected: true,
+      },
+      expected: false,
+    },
+    {
+      label: "rejects unknown variant type",
+      input: { ...base, type: "unknown", data: { trackQuery: true } },
+      expected: false,
+    },
+    {
+      label: "rejects non-site subject",
+      input: {
+        ...base,
+        subject: { type: "team", id: "t" },
+        type: "privacy",
+        data: { euMode: true },
+      },
+      expected: false,
+    },
+    {
+      label: "rejects missing expectedVersion",
+      input: {
+        subject: { type: "site", id: "s" },
+        id: "s",
+        type: "privacy",
+        data: { euMode: true },
+      },
+      expected: false,
+    },
+  ];
+
+  for (const { label, input, expected } of matrix) {
+    const helpValid = matchesJsonSchema(input, settingsHelpSchema);
+    const executeValid = schemas.update_site_settings.safeParse(input).success;
+    const standardResult = await advertisedInput("update_site_settings")[
+      "~standard"
+    ].validate(input);
+    const advertisedValid = !("issues" in standardResult);
+    expect(helpValid, `help schema: ${label}`).toBe(expected);
+    expect(executeValid, `execute schema: ${label}`).toBe(expected);
+    expect(advertisedValid, `advertised validate: ${label}`).toBe(expected);
+  }
 });

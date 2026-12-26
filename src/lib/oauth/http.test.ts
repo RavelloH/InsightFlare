@@ -827,15 +827,37 @@ for (const method of ["none", "client_secret_post"]) {
         const list = await rpc("tools/list", {});
         const names = await list.text();
         expect(names).toContain("query_batch");
-        const listed = JSON.parse(names).result.tools.map(
-          ({ name }: { name: string }) => name,
-        ) as string[];
+        const listResult = JSON.parse(names).result as {
+          tools: {
+            name: string;
+            inputSchema: Record<string, unknown>;
+            annotations?: { readOnlyHint?: boolean };
+          }[];
+        };
+        const listed = listResult.tools.map(({ name }) => name);
         expect(
           listed.filter((name) => name === "query_scoped_explore"),
         ).toEqual(["query_scoped_explore"]);
         expect(
           listed.filter((name) => name !== "query_scoped_explore"),
         ).toHaveLength(elevated ? 18 : 6);
+        for (const entry of listResult.tools) {
+          const serializedSchema = JSON.stringify(entry.inputSchema);
+          expect(entry.inputSchema.type, entry.name).toBe("object");
+          expect(
+            typeof entry.inputSchema.properties === "object" &&
+              entry.inputSchema.properties !== null &&
+              !Array.isArray(entry.inputSchema.properties),
+            entry.name,
+          ).toBe(true);
+          expect(entry.inputSchema, entry.name).not.toHaveProperty("oneOf");
+          expect(entry.inputSchema, entry.name).not.toHaveProperty("anyOf");
+          expect(entry.inputSchema, entry.name).not.toHaveProperty("allOf");
+          expect(serializedSchema, entry.name).not.toContain('"$defs"');
+          expect(serializedSchema, entry.name).not.toContain('"$ref"');
+        }
+        const listResultBytes = Buffer.byteLength(JSON.stringify(listResult));
+        expect(listResultBytes).toBeLessThan(24_000);
         expect(
           await (
             await rpc(
