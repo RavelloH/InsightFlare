@@ -617,7 +617,10 @@ function divergingRows(props: CanvasPlotProps): CanvasBarsScene | null {
   const base = measured(props);
   if (!base) return null;
   const { cat, value, rows } = base;
-  const shown = signedRows(cat, rows, dataCap(props, 18));
+  // Show a full month of daily differences in chronological order. Only
+  // category rankings should be trimmed to the available row height.
+  const overTime = cat.column.type === "instant";
+  const shown = signedRows(cat, rows, dataCap(props, overTime ? 31 : 18));
   const previous = referenceByRow(props, value);
   const referenceOf = (row: DatasetRow): Record<string, ReferenceCell> => {
     const cell = previous?.get(createDatasetKey(row.key));
@@ -626,6 +629,7 @@ function divergingRows(props: CanvasPlotProps): CanvasBarsScene | null {
   return {
     kind: "rows",
     mode: "diverging-bar",
+    orientation: overTime ? "vertical" : "horizontal",
     parts: [
       {
         key: "v",

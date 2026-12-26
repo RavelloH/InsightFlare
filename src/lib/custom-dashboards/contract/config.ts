@@ -291,14 +291,6 @@ export const dashboardConfigSchema = z
   });
 export type DashboardConfig = z.infer<typeof dashboardConfigSchema>;
 
-export function emptyDashboardConfig(): DashboardConfig {
-  return dashboardConfigSchema.parse({
-    defaults: {},
-    cards: [],
-    layout: { baseColumns: BASE_LAYOUT_COLUMNS, items: [] },
-  });
-}
-
 export type DashboardConfigParseResult =
   | { readonly ok: true; readonly config: DashboardConfig }
   | {

@@ -19,6 +19,7 @@ import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import {
   chartReferenceLabels,
   chartReferenceRows,
+  isChartDurationUnit,
 } from "./canvas-chart-chrome";
 import { resolveCanvasColor } from "./canvas-palette";
 import type { CanvasPlotProps } from "./canvas-render";
@@ -298,7 +299,9 @@ export function tickText(
 }
 export function unit(field: CanvasBoundField | undefined) {
   const own = field?.column.unit;
-  return own && own !== "count" ? own : field?.column.label;
+  return own && own !== "count" && !isChartDurationUnit(own)
+    ? own
+    : field?.column.label;
 }
 /**
  * An axis title for a field. A statistic column is named after its statistic

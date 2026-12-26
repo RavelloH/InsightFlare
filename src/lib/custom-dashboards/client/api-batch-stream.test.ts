@@ -9,18 +9,14 @@ import {
 import {
   canvasDashboardDetailQueryOptions,
   createCanvasDashboard,
-  createDashboard,
-  dashboardDetailQueryOptions,
   DashboardRequestError,
   deleteDashboard,
   getCanvasDashboard,
-  getDashboard,
   listDashboards,
   normalizeCanvasDetail,
   readCanvasCard,
   readCanvasCardBatch,
   updateCanvasDashboard,
-  updateDashboard,
 } from "./api";
 
 afterEach(() => {
@@ -327,10 +323,8 @@ describe("Canvas dashboard client", () => {
       ),
     ).resolves.toMatchObject({ dashboard: { storedConfigVersion: 1 } });
     expect(fetchMock).not.toHaveBeenCalled();
-    for (const options of [
-      canvasDashboardDetailQueryOptions("u", "d"),
-      dashboardDetailQueryOptions("u", "d"),
-    ]) {
+    {
+      const options = canvasDashboardDetailQueryOptions("u", "d");
       await expect(run(options)).resolves.toMatchObject({
         dashboard: { id: "d" },
       });
@@ -372,13 +366,15 @@ describe("Canvas dashboard client", () => {
         super("demo");
       }
     }
-    const fetchDemoBrowserJson = vi.fn(async (): Promise<unknown> => ({}));
+    const fetchDemoBrowserJson = vi.fn(async (): Promise<unknown> => ({
+      dashboard: stored,
+    }));
     vi.doMock("@/lib/demo/transport/client", () => ({
       DemoQueryError,
       fetchDemoBrowserJson,
     }));
     await deleteDashboard("d");
-    await createDashboard({ name: "n" } as never);
+    await createCanvasDashboard({ name: "n" } as never);
     await listDashboards("team 1");
     expect(fetchDemoBrowserJson.mock.calls).toHaveLength(3);
     fetchDemoBrowserJson.mockRejectedValueOnce(
@@ -386,18 +382,20 @@ describe("Canvas dashboard client", () => {
         error: { code: "revision_conflict", currentRevision: 4 },
       }),
     );
-    await expect(updateDashboard("d", {} as never)).rejects.toMatchObject({
-      status: 409,
-      code: "revision_conflict",
-      currentRevision: 4,
-    });
+    await expect(updateCanvasDashboard("d", {} as never)).rejects.toMatchObject(
+      {
+        status: 409,
+        code: "revision_conflict",
+        currentRevision: 4,
+      },
+    );
     fetchDemoBrowserJson.mockRejectedValueOnce(new DemoQueryError(500, null));
-    await expect(getDashboard("d")).rejects.toMatchObject({
+    await expect(getCanvasDashboard("d")).rejects.toMatchObject({
       status: 500,
       code: "request_failed",
     });
     fetchDemoBrowserJson.mockRejectedValueOnce(new TypeError("boom"));
-    await expect(getDashboard("d")).rejects.toThrow("boom");
+    await expect(getCanvasDashboard("d")).rejects.toThrow("boom");
     vi.doUnmock("@/lib/demo/transport/client");
   });
 });

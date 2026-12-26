@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
+import type { z } from "zod";
 
-import type { CreateDashboardInput } from "../../src/lib/custom-dashboards/contract/resource";
+import type { createCanvasDashboardInputSchema } from "../../src/lib/custom-dashboards/contract/resource-v2";
 import type { OverviewTabData } from "../../src/lib/dashboard-api/contract/types";
 import { pluginPatch } from "../../src/test/plugins";
 import { apiRequest } from "../support/api";
@@ -185,35 +186,42 @@ export function registerTrackerCanvasObservation(x: E2eContext) {
         await context.close();
       }
 
-      const dashboard: CreateDashboardInput = {
+      const dashboard: z.input<typeof createCanvasDashboardInputSchema> = {
         teamId,
         name: "Canvas SDK system-event fixture",
         visibility: "private",
         config: {
+          version: 2,
           defaults: { range: { preset: "30m" } },
           cards: [
             {
               id: cardId,
               title: label,
-              visualization: { type: "ranking" },
-              slots: {
-                items: {
-                  type: {
-                    definitionId: "event.count",
-                    shape: "category-series",
-                    semanticParams: { dimension: "event.name" },
+              queries: [
+                {
+                  id: "events",
+                  kind: "fixed",
+                  definitionId: "event.count",
+                  shape: "category-series",
+                  semanticParams: { dimension: "event.name" },
+                  source: { type: "site", siteId },
+                  context: {
+                    filterMode: "independent",
+                    range: { preset: "custom", from, to },
                   },
-                  bindings: [
-                    {
-                      id: "canvas-sdk-binding",
-                      source: { type: "site", siteId },
-                      context: {
-                        filterMode: "independent",
-                        range: { preset: "custom", from, to },
-                      },
-                    },
-                  ],
                 },
+              ],
+              transforms: [],
+              visualization: {
+                mode: "preset",
+                presetId: "table",
+                presetVersion: 1,
+                bindings: {
+                  dimensions: [{ datasetId: "events", fieldId: "category" }],
+                  measures: [{ datasetId: "events", fieldId: "value" }],
+                },
+                options: {},
+                overrides: [],
               },
             },
           ],

@@ -57,6 +57,11 @@ export function canvasValueAxis(
   };
 }
 
+/** Leave room for the axis title and legend, then one readable line per category. */
+export function canvasCategoryRows(height: number) {
+  return Math.max(3, Math.floor((height - 72) / 22));
+}
+
 /** Width for a value axis that fits its widest tick label. */
 export function canvasAxisWidth(labels: readonly string[], max = 80) {
   return Math.round(

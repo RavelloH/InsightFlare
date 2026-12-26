@@ -22,7 +22,7 @@ import {
   dashboardConfigV2Schema,
   migrateDashboardConfigV1,
 } from "@/lib/custom-dashboards/contract/config-v2";
-import { demoOverviewConfig } from "@/lib/custom-dashboards/demo/store";
+import { demoOverviewConfig } from "@/lib/custom-dashboards/presets/__tests__/answers";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
 import {
   dashboardReferences,
@@ -2726,7 +2726,7 @@ describe("shared dashboard application service", () => {
           const result = await read(limitedAccess, id, requested);
           expect(result).toMatchObject({
             version: "1",
-            data: { id, configVersion: requested ?? storedVersion },
+            data: { id, configVersion: 2 },
           });
           expect(JSON.stringify(result)).not.toContain("site-a2");
         } else {
@@ -2736,12 +2736,16 @@ describe("shared dashboard application service", () => {
         }
         await expect(read(access, id, requested)).resolves.toMatchObject({
           version: "1",
-          data: { id, configVersion: requested ?? storedVersion },
+          data: { id, configVersion: 2 },
         });
       }
     }
     await expect(read(access, "a-hidden")).resolves.toMatchObject({
-      data: { configVersion: 1, config },
+      data: {
+        configVersion: 2,
+        storedConfigVersion: 1,
+        config: migrateDashboardConfigV1(config),
+      },
     });
     const projected = await read(access, "a-hidden", 2);
     expect(projected).toMatchObject({

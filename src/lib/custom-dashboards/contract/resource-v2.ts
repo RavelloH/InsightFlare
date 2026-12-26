@@ -11,14 +11,14 @@ import {
   dashboardConfigV2Schema,
 } from "./config-v2";
 import {
-  createDashboardInputSchema,
+  dashboardCreateFields,
   type DashboardDetail,
-  updateDashboardInputSchema,
+  dashboardUpdateFields,
 } from "./resource";
 
 export const createCanvasDashboardInputSchema = z
   .strictObject({
-    ...createDashboardInputSchema.shape,
+    ...dashboardCreateFields,
     config: dashboardConfigInputSchema,
   })
   .refine((input) => input.teamId !== null || input.visibility === "private", {
@@ -26,7 +26,7 @@ export const createCanvasDashboardInputSchema = z
     path: ["visibility"],
   });
 export const updateCanvasDashboardInputSchema = z.strictObject({
-  ...updateDashboardInputSchema.shape,
+  ...dashboardUpdateFields,
   config: dashboardConfigInputSchema.optional(),
 });
 

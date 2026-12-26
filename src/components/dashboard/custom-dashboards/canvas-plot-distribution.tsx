@@ -489,7 +489,7 @@ export function CanvasDistributionPlot(props: CanvasPlotProps) {
   return (
     <CanvasDistributionChart
       scene={scene}
-      showAxes={chartShowsAxes(props.size, props.focus)}
+      showAxes={props.size === "fat" || chartShowsAxes(props.size, props.focus)}
       legend={
         scene.groups.length > 1
           ? scene.groups.map(({ key, name, color }) => ({

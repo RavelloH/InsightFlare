@@ -41,7 +41,7 @@ import {
   REALTIME_ONLINE_TREND_MINUTES,
 } from "@/lib/realtime/presence";
 
-import { executeDemoExplore } from "./explore";
+import { executeDemoExplore, isTeamViewSeries } from "./explore";
 
 const counts = z.object({
   views: z.number().finite(),
@@ -461,6 +461,7 @@ export async function readDemoCanvasCardData(input: {
   readonly scheduler?: CanvasCardReadOptions["scheduler"];
 }) {
   const nowMs = input.nowMs ?? Date.now();
+  let demoSampled = false;
   const result = await readCanvasCardData(input.config, input.card, {
     nowMs,
     privateDashboard: true,
@@ -487,6 +488,7 @@ export async function readDemoCanvasCardData(input: {
     },
     executeExplore: async (siteId, dto, _filters, signal, factBrush) => {
       signal.throwIfAborted();
+      demoSampled = true;
       return executeDemoExplore([siteId], dto, nowMs, factBrush).payload;
     },
     resolveScopedExplore: async (source) => {
@@ -503,10 +505,14 @@ export async function readDemoCanvasCardData(input: {
       );
       if (teams.size !== 1 || teams.has(undefined)) return null;
       return {
-        identity: ["demo-canvas-fixture", "sites", siteIds],
+        identity: ["demo-canvas-fixture", source.type, siteIds],
         execute: async (dto, _filters, signal, factBrush) => {
           signal.throwIfAborted();
-          return executeDemoExplore(siteIds, dto, nowMs, factBrush).payload;
+          const curves =
+            source.type === "team" && !factBrush && isTeamViewSeries(dto);
+          if (!curves) demoSampled = true;
+          return executeDemoExplore(siteIds, dto, nowMs, factBrush, curves)
+            .payload;
         },
       };
     },
@@ -514,7 +520,8 @@ export async function readDemoCanvasCardData(input: {
   // Some demo providers synthesize values even for a historical date with
   // no seeded observations. Give the UI fixture an empty result with the
   // same schema so it exercises the ordinary empty-card rendering path.
-  if (!/^ui-empty-(cube|fat|tall|bigCube)$/.test(input.card.id)) return result;
+  if (!/^ui-empty-(cube|fat|tall|bigCube)$/.test(input.card.id))
+    return demoSampled ? { ...result, demoSampled } : result;
   return {
     ...result,
     datasets: result.datasets.map((dataset) => ({

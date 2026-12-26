@@ -103,7 +103,7 @@ export const extra = {
   get_resource: {
     scope: "analysis:read",
     description:
-      "Read a definition, data or both. For dashboards, cardId selects one card for data/both; configVersion=2 selects Canvas V2 even for a stored V1 dashboard without writing. Use a matching site ID for a site overview (view=data) or a site or Project definition (site:read), includeConfig=true for site management metadata, or tracking_settings for the current tracking configuration.",
+      "Read a definition, data or both. For dashboards, cardId selects one card for data/both; Canvas V2 is returned by default, including for historical V1 rows, without writing. Use a matching site ID for a site overview (view=data) or a site or Project definition (site:read), includeConfig=true for site management metadata, or tracking_settings for the current tracking configuration.",
     schema: z
       .strictObject({
         subject: resourceSubject,
