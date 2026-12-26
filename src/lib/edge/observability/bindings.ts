@@ -5,6 +5,7 @@ import {
   currentQueryIdentity,
   type TrustedQueryIdentity,
 } from "@/lib/edge/analytics-engine/query-registry";
+import { isD1Overload } from "@/lib/edge/runtime/d1-overload";
 import type { Env } from "@/lib/edge/types";
 
 import type {
@@ -12,7 +13,7 @@ import type {
   InvocationLogData,
   InvocationLogger,
 } from "./logger";
-import { errorLogData } from "./logger";
+import { currentD1OverloadTelemetry, errorLogData } from "./logger";
 const INSTRUMENTED_ENV = Symbol("insightflare.instrumented-env");
 const INVOCATION_LOGGER = Symbol("insightflare.invocation-logger");
 const RAW_D1_STATEMENT = new WeakMap<object, D1PreparedStatement>();
@@ -264,6 +265,9 @@ async function measureD1<T>(
     span.end({ statementCount });
     return result;
   } catch (error) {
+    const overloadScope = currentD1OverloadTelemetry();
+    const suppressOverload =
+      overloadScope.mode !== "normal" && isD1Overload(error);
     if (resultIsBatch) {
       collector?.recordBatchApiWall(
         (globalThis.performance?.now() ?? Date.now()) - started,
@@ -271,7 +275,7 @@ async function measureD1<T>(
       for (let i = 0; i < statementCount; i++)
         collector?.record({
           identity: batchIdentities[i] ?? identity,
-          failed: true,
+          ...(!suppressOverload ? { failed: true } : {}),
           batchSharedWall: true,
           ...((batchFilters[i] ?? filter)
             ? { filter: batchFilters[i] ?? filter }
@@ -280,13 +284,42 @@ async function measureD1<T>(
     } else {
       collector?.record({
         identity,
-        failed: true,
+        ...(!suppressOverload ? { failed: true } : {}),
         apiWallMs: (globalThis.performance?.now() ?? Date.now()) - started,
         ...(filter ? { filter } : {}),
       });
     }
     markUnobservedD1Results(logger, statementCount);
     logger.increment("d1SettledOperations");
+    if (suppressOverload) {
+      if (overloadScope.mode === "retry") {
+        logger.increment("d1Retries", statementCount);
+      }
+      const suffix =
+        overloadScope.mode === "retry"
+          ? "overload_retried"
+          : "overload_ignored";
+      logger.warn(`${operation}.${suffix}`, {
+        statementCount,
+        ...(!resultIsBatch
+          ? { queryId: identity.id, variant: identity.variant }
+          : {}),
+      });
+      span.end({ statementCount, overload: overloadScope.mode });
+      if (overloadScope.mode === "retry") {
+        overloadScope.onSuppressedOverload?.(() => {
+          logger.increment("failedStatements", statementCount);
+          logger.error(`${operation}.failed`, {
+            statementCount,
+            ...(!resultIsBatch
+              ? { queryId: identity.id, variant: identity.variant }
+              : {}),
+            ...errorLogData(error),
+          });
+        });
+      }
+      throw error;
+    }
     logger.increment("failedStatements", statementCount);
     span.fail({
       statementCount,

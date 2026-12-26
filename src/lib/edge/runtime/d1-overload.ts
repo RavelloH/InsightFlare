@@ -5,7 +5,10 @@ import {
   type DatabaseRuntime,
   type DatabaseStatement,
 } from "@/lib/db";
-import { currentInvocationLogger } from "@/lib/edge/observability/logger";
+import {
+  currentInvocationLogger,
+  runWithD1OverloadTelemetry,
+} from "@/lib/edge/observability/logger";
 
 /** D1 refuses queries for a few seconds after it used too much CPU or memory
  * within ten seconds. The waits cover such a phase, but not a longer outage. */
@@ -32,8 +35,24 @@ export async function retryD1Overload<T>(read: () => Promise<T>): Promise<T> {
   const invocation = currentInvocationLogger();
   let deadline: number | undefined;
   for (let attempt = 0; ; attempt += 1) {
+    const activeDeadline =
+      deadline ?? (invocation && deadlines.get(invocation));
+    const canRetry =
+      attempt < RETRY_DELAYS_MS.length &&
+      (activeDeadline === undefined || activeDeadline > Date.now());
+    const promoteTerminalFailures: Array<() => void> = [];
     try {
-      return await read();
+      return await runWithD1OverloadTelemetry(
+        canRetry
+          ? {
+              mode: "retry",
+              onSuppressedOverload: (promote) => {
+                promoteTerminalFailures.push(promote);
+              },
+            }
+          : "normal",
+        read,
+      );
     } catch (error) {
       if (attempt >= RETRY_DELAYS_MS.length || !isD1Overload(error))
         throw error;
@@ -45,7 +64,10 @@ export async function retryD1Overload<T>(read: () => Promise<T>): Promise<T> {
       // Without the random part, refused requests would all return together.
       const delay = RETRY_DELAYS_MS[attempt]! * (0.75 + Math.random() / 2);
       const wait = Math.min(delay, deadline - Date.now());
-      if (wait <= 0) throw error;
+      if (wait <= 0) {
+        for (const promote of promoteTerminalFailures) promote();
+        throw error;
+      }
       await new Promise((resolve) => setTimeout(resolve, wait));
     }
   }
@@ -77,9 +99,11 @@ export function createAccessDatabaseClient(
 
 /** Waits for the "last used" time of a credential. If D1 refuses it because of
  * overload, the accepted request goes on and a later one writes the time. */
-export async function writeLastUsed(write: Promise<unknown>): Promise<void> {
+export async function writeLastUsed(
+  write: () => Promise<unknown>,
+): Promise<void> {
   try {
-    await write;
+    await runWithD1OverloadTelemetry("ignore", write);
   } catch (error) {
     if (!isD1Overload(error)) throw error;
   }
