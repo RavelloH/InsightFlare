@@ -86,7 +86,7 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
       const weekly = insight.signals.every(([, , , , window]) => window);
       const id = `${siteId}-insight-${index + 1}`;
       const handled = decisionOf(id, insight, lastDay);
-      const item: InsightItem = {
+      const item: Omit<InsightItem, "series"> = {
         id,
         family: insight.family,
         direction: insight.direction,
@@ -123,7 +123,11 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
           },
         ),
       };
-      return { item, course: insight.course };
+      const steps = stepsOf(insight, lastDay);
+      return {
+        item: { ...item, series: demoSeries(item, steps, lastDay) },
+        steps,
+      };
     })
     .sort(
       (left, right) =>
@@ -222,6 +226,66 @@ export function demoInsightFeed(
   };
 }
 
+function stepsOf(insight: DemoInsight, lastDay: number) {
+  const { status, start, last } = insight;
+  const course: NonNullable<DemoInsight["course"]> =
+    insight.course ??
+    (status === "recovered"
+      ? [
+          ["new", start],
+          ["recovered", last - 2],
+        ]
+      : [["new", start]]);
+  return course.map(([kind, before, index = 0, share = 1]) => ({
+    kind,
+    day: lastDay - before,
+    index,
+    share,
+  }));
+}
+
+function demoSeries(
+  item: Omit<InsightItem, "series">,
+  steps: ReturnType<typeof stepsOf>,
+  today: number,
+): InsightItem["series"] {
+  const lead = item.signals[0]!;
+  const isShare = isRate(lead.metric);
+  const length = lead.window === "month" ? 28 : lead.window === "week" ? 7 : 1;
+  const perDay = (value: number) => (isShare ? value : value / length);
+  const random = mulberry32(fnv1a(item.id));
+  const isTrend = item.family === "trend";
+  const first = item.startDay - (isTrend ? 55 : 28);
+  const last = Math.min(today, item.lastDay + 7);
+  const start = item.startDay - length + 1;
+  const end = item.status === "level" || isTrend ? last : item.lastDay;
+  /** How much of the change was there on a day; none while it was over. */
+  const shareOn = (day: number) => {
+    if (day < start || day > end) return 0;
+    // A long trend does not start from one day to the next.
+    if (isTrend) return Math.min(1, 0.4 + (day - start) / length);
+    // That it was over is told two days after the last unusual one.
+    const step = steps
+      .filter((other) => other.day - Number(other.kind === "recovered") <= day)
+      .at(-1);
+    return step?.kind === "recovered" ? 0 : (step?.share ?? 1);
+  };
+  return {
+    first,
+    values: Array.from({ length: last - first + 1 }, (_, index) => {
+      const day = first + index;
+      const weekend = [0, 6].includes(weekdayOf(day)) && !isShare ? 0.8 : 1.05;
+      const noise = weekend * (0.93 + 0.14 * random());
+      const level = perDay(
+        lead.expected + (lead.value - lead.expected) * shareOn(day),
+      );
+      const value =
+        day === item.lastDay && lead.window === "day" ? level : level * noise;
+      return isShare ? Math.round(value * 100) / 100 : Math.round(value);
+    }),
+  };
+}
+
 export function demoInsightDetail(
   siteId: string,
   id: string,
@@ -234,42 +298,10 @@ export function demoInsightDetail(
           ({ item }) => item.id === id,
         );
   if (!found) return null;
-  const { item, course } = found;
-  const lead = item.signals[0]!;
-  const days = lead.window === "month" ? 28 : lead.window === "week" ? 7 : 1;
-  const isShare = isRate(lead.metric);
-  const perDay = (value: number) => (isShare ? value : value / days);
-  const random = mulberry32(fnv1a(id));
-  const first = item.startDay - (item.family === "trend" ? 56 : 28);
-  const last = Math.min(settings.lastDay!, item.lastDay + 14);
-  const end = item.status === "level" ? last : item.lastDay;
-  const start = item.family === "trend" ? item.startDay - 27 : item.startDay;
-  const steps = (
-    course ??
-    (item.status === "recovered"
-      ? ([
-          ["new", settings.lastDay! - item.startDay],
-          ["recovered", settings.lastDay! - item.lastDay - 2],
-        ] as const)
-      : ([["new", settings.lastDay! - item.startDay]] as const))
-  ).map(([kind, before, index = 0, share = 1]) => ({
-    kind,
-    day: settings.lastDay! - before,
-    index,
-    share,
-  }));
-  /** How much of the change was there on a day; none while it was over. */
-  const shareOn = (day: number) => {
-    if (day < start || day > end) return 0;
-    // That it was over is told two days after the last unusual one.
-    const step = steps
-      .filter((other) => other.day - Number(other.kind === "recovered") <= day)
-      .at(-1);
-    return step?.kind === "recovered" ? 0 : (step?.share ?? 1);
-  };
+  const { item, steps } = found;
   return {
     changes: steps.map(({ kind, day, index, share }) => {
-      const signal = item.signals[index] ?? lead;
+      const signal = item.signals[index] ?? item.signals[0]!;
       const { value, expected } = signal;
       return {
         kind,
@@ -284,16 +316,6 @@ export function demoInsightDetail(
                   : Math.round(expected + (value - expected) * share),
               },
       };
-    }),
-    series: Array.from({ length: last - first + 1 }, (_, index) => {
-      const day = first + index;
-      const weekend = [0, 6].includes(weekdayOf(day)) && !isShare ? 0.8 : 1.05;
-      const noise = weekend * (0.93 + 0.14 * random());
-      const level = perDay(
-        lead.expected + (lead.value - lead.expected) * shareOn(day),
-      );
-      const value = day === item.lastDay ? level : level * noise;
-      return { day, value: isShare ? value : Math.round(value) };
     }),
   };
 }

@@ -41,14 +41,14 @@ import type { InsightEvidence } from "@/lib/insights/lifecycle";
 import { navigateWithTransition } from "@/lib/page-transition";
 import { useRouter } from "@/lib/router";
 
+import { InsightCard } from "./insight-card";
 import { insightDataTarget } from "./insight-data-target";
 import {
   ALL_INSIGHTS,
-  InsightDays,
   InsightFilterSelects,
+  InsightGrid,
   useInsightFilters,
 } from "./insight-list";
-import { InsightRow } from "./insight-row";
 import { type InsightTextContext, isNewInsight } from "./insight-text";
 
 interface TeamSite {
@@ -205,11 +205,10 @@ export function TeamInsightsClientPage({
                 type="fade"
               >
                 {items.length > 0 ? (
-                  <InsightDays
+                  <InsightGrid
                     items={items}
-                    locale={locale}
                     renderItem={(item) => (
-                      <InsightRow
+                      <InsightCard
                         siteId={item.siteId}
                         siteName={known.get(item.siteId)?.name}
                         item={item}

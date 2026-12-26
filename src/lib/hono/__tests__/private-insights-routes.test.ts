@@ -257,10 +257,7 @@ describe("found insights", () => {
   it("tell their course, but never the ones of another site", async () => {
     expect(await send("/a?siteId=site-1")).toMatchObject({
       status: 200,
-      body: {
-        changes: [{ kind: "new", day: 100, lead: signal }],
-        series: [],
-      },
+      body: { changes: [{ kind: "new", day: 100, lead: signal }] },
     });
     expect((await send("/other?siteId=site-1")).status).toBe(404);
   });

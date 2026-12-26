@@ -40,6 +40,12 @@ export interface InsightEvidence extends InsightSignal {
   readonly day: number;
 }
 
+/** What the leading signal counted on the days around a change. */
+export interface InsightSeries {
+  readonly first: number;
+  readonly values: readonly (number | null)[];
+}
+
 export interface InsightRecord {
   readonly id: string;
   readonly family: InsightFamily | "trend";
@@ -62,6 +68,8 @@ export interface InsightRecord {
   handling: InsightHandling | null;
   /** The peak when the team decided. */
   handledPeak: number | null;
+  /** Kept with the insight, which outlives the counted days. */
+  series?: InsightSeries;
 }
 
 export interface InsightChange {
@@ -212,6 +220,32 @@ export function insightDayValue(
           ? day.visitors
           : 1;
   return of ? measure([day], signal) : null;
+}
+
+const SERIES_DAYS_AFTER = 7;
+const MAX_SERIES_DAYS = 90;
+
+/** Goes on for a week, to show what became of it. */
+function seriesOf(
+  days: readonly InsightDay[],
+  { family, startDay, lastDay, signals, series }: InsightRecord,
+): InsightSeries | undefined {
+  const until = lastDay + SERIES_DAYS_AFTER;
+  if (series && series.first + series.values.length > until) return series;
+  const last = Math.min(until, days.at(-1)?.day ?? 0);
+  const from = Math.max(
+    startDay - (family === "trend" ? 55 : 28),
+    last - MAX_SERIES_DAYS + 1,
+  );
+  const shown = days.filter(({ day }) => day >= from && day <= last);
+  if (shown.length === 0) return series;
+  return {
+    first: shown[0]!.day,
+    values: shown.map((day) => {
+      const value = insightDayValue(day, signals[0]!);
+      return value === null ? null : Math.round(value * 100) / 100;
+    }),
+  };
 }
 
 /**
@@ -520,6 +554,11 @@ export function analyzeInsightDays(input: {
       const { day: _day, ...lead } = signals[0]!;
       log(record, "new", lead);
     }
+  }
+
+  for (const insight of insights) {
+    const series = seriesOf(input.days, insight);
+    if (series) insight.series = series;
   }
 
   // A level only scales the days before it.

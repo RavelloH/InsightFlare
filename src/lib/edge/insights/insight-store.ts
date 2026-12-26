@@ -253,7 +253,7 @@ const INSIGHT_COLUMNS = `site_insights.id, site_id AS siteId, family, direction,
 
 type InsightData = Pick<
   InsightRecord,
-  "signals" | "peak" | "automated" | "weekly" | "rebased"
+  "signals" | "peak" | "automated" | "weekly" | "rebased" | "series"
 >;
 
 function recordOf(row: InsightRow): InsightRecord {
@@ -346,6 +346,7 @@ export async function storeInsightAnalysis(
               automated,
               weekly,
               rebased,
+              series,
               handling: _handling,
               handledPeak: _handledPeak,
               ...columns
@@ -356,6 +357,7 @@ export async function storeInsightAnalysis(
               automated,
               weekly,
               rebased,
+              series,
             };
             return { ...columns, data: JSON.stringify(data) };
           }),

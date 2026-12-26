@@ -169,14 +169,15 @@ describe("the insights page", () => {
   it("lists changes and opens one with its data", async () => {
     await page();
     await shows("Visitors: clearly up");
-    expect(container.textContent).toContain("Main source: reddit.com");
+    expect(container.textContent).toContain("Main sourcereddit.com");
+    expect(container.textContent).toContain("+155%");
     expect(container.textContent).toContain(
       "Conversion rate of goal Signup completed: clearly down",
     );
     await act(async () => button("Visitors: clearly up").click());
     await shows(copy.detail.course);
     expect(container.textContent).toContain("Visitors from reddit.com");
-    expect(container.textContent).toContain(copy.changes.bigger);
+    await shows(copy.changes.bigger);
     const views = container.querySelectorAll<HTMLElement>(
       `[role="button"][aria-label="${copy.detail.view}"]`,
     );

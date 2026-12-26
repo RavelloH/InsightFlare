@@ -418,6 +418,31 @@ describe("analyzeInsightDays", () => {
   });
 });
 
+describe("the days around a change", () => {
+  it("are kept with it, from four weeks before to one week after", () => {
+    const days = then([400, ...usual(12)]);
+    const [{ series, startDay }] = follow(days, 1).insights as [InsightRecord];
+    expect(series!.first).toBe(startDay - 28);
+    expect(series!.values).toHaveLength(28 + 1 + 7);
+    expect(series!.values[28]).toBe(400);
+    // The same as when all days are looked at together.
+    expect(follow(days).insights[0]!.series).toEqual(series);
+  });
+
+  it("stay when the counted days are gone", () => {
+    const { insights, levels } = follow(then([400, ...usual(12)]));
+    const later = site(200);
+    const { insights: after } = analyzeInsightDays({
+      days: later.slice(150),
+      firstDay: later.at(-1)!.day,
+      insights,
+      levels,
+      createId: () => "later",
+    });
+    expect(after[0]!.series).toEqual(insights[0]!.series);
+  });
+});
+
 describe("insightDayValue", () => {
   const [day] = site(1, () => ({
     visitors: 40,

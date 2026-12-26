@@ -9,6 +9,7 @@ import {
 import { analyticsTooltipContract } from "@insightflare/product-ui/analytics-tooltip";
 import { canvasPairsChartContract } from "@insightflare/product-ui/canvas-charts";
 import {
+  changeBarChartContract,
   changeQuadrantChartContract,
   donutChartContract,
   eventTrendBarChartContract,
@@ -2351,6 +2352,9 @@ const galleryContracts = {
   analyticsTooltip: registerPropCards(analyticsTooltipContract, [
     propCard("retentionMode", [propValue("target"), propValue("table-column")]),
   ]),
+  changeBarChart: registerPropCards(changeBarChartContract, [
+    propCard("label", [propValue("Visitors"), propValue("Views")]),
+  ]),
   metricAreaChart: registerPropCards(metricAreaChartContract, [
     propCard("label", [propValue("Visitors"), propValue("Views")]),
     propCard("comparisonPoints", [
@@ -2901,6 +2905,14 @@ export const uiGalleryRegistry: readonly UiGalleryEntry[] = [
     apiEntry: "@insightflare/product-ui/charts",
     maxValuesPerRow: 2,
     contract: galleryContracts.donutChart,
+  },
+  {
+    slug: "change-bar-chart",
+    packageType: "product-ui",
+    apiEntry: "@insightflare/product-ui/charts",
+    maxValuesPerRow: 2,
+    previewAlignment: "start",
+    contract: galleryContracts.changeBarChart,
   },
   {
     slug: "metric-area-chart",

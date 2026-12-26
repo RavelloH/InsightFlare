@@ -3,7 +3,6 @@ import { z } from "zod";
 
 import { normalizeTimeZone } from "@/lib/analytics/time-zone";
 import { readBoundedJson } from "@/lib/api-v1/application/request-budget";
-import { readInsightDays } from "@/lib/edge/insights/day-store";
 import {
   type InsightCursor,
   listInsights,
@@ -33,13 +32,10 @@ import {
   saveDemoInsightHandling,
   saveDemoInsightSettings,
 } from "@/lib/insights/demo";
-import { insightDayValue } from "@/lib/insights/lifecycle";
 import { bad, conflict, forb, jsonResponseFor, nf } from "@/lib/response";
 
 const isDemoBuild = import.meta.env.VITE_DEMO_MODE === "1";
 /** Days that the chart shows before and after a change. */
-const DAYS_BEFORE = 28;
-const DAYS_AFTER = 14;
 
 export const insightListSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
@@ -196,24 +192,9 @@ privateInsightRoutes.get("/:insightId", async (c) => {
       ? jsonResponseFor(c.req.raw, detail)
       : nf("Insight not found", undefined, c.req.raw);
   }
-  const insight = await readInsight(c.env, siteId, id);
-  if (!insight) return nf("Insight not found", undefined, c.req.raw);
-  const { startDay, lastDay, family } = insight;
-  const lead = insight.signals[0]!;
-  const [changes, days] = await Promise.all([
-    readInsightChanges(c.env, id),
-    // Counted again for another time zone, the days still show the course.
-    readInsightDays(c.env, {
-      siteId,
-      firstDay: startDay - (family === "trend" ? 2 : 1) * DAYS_BEFORE,
-      lastDay: lastDay + DAYS_AFTER,
-    }),
-  ]);
+  if (!(await readInsight(c.env, siteId, id)))
+    return nf("Insight not found", undefined, c.req.raw);
   return jsonResponseFor(c.req.raw, {
-    changes,
-    series: days.map((day) => ({
-      day: day.day,
-      value: insightDayValue(day, lead),
-    })),
+    changes: await readInsightChanges(c.env, id),
   } satisfies InsightDetail);
 });

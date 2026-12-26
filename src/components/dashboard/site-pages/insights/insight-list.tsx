@@ -1,5 +1,4 @@
 import { Fragment, type ReactNode, useMemo } from "react";
-import { Card } from "@insightflare/ui/card";
 
 import { SectionSelect } from "@/components/dashboard/site-pages/attribution/section-select";
 import {
@@ -7,7 +6,6 @@ import {
   useLiveSearchParams,
 } from "@/lib/dashboard/client/history";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
-import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import {
   INSIGHT_CATEGORIES,
@@ -15,8 +13,6 @@ import {
   type InsightFilters,
   type InsightItem,
 } from "@/lib/insights/api";
-
-import { insightDayLabel } from "./insight-text";
 
 export const ALL_INSIGHTS = "all";
 
@@ -92,41 +88,24 @@ export function InsightFilterSelects({
   );
 }
 
-function groupByDay<Item extends InsightItem>(items: readonly Item[]) {
-  const groups: { day: number; items: Item[] }[] = [];
-  for (const item of items) {
-    const last = groups.at(-1);
-    if (last?.day === item.lastDay) last.items.push(item);
-    else groups.push({ day: item.lastDay, items: [item] });
-  }
-  return groups;
-}
-
-export function InsightDays<Item extends InsightItem>({
+/** The latest first, and of those from the same day the important ones. */
+export function InsightGrid<Item extends InsightItem>({
   items,
-  locale,
   renderItem,
 }: {
   readonly items: readonly Item[];
-  readonly locale: Locale;
   readonly renderItem: (item: Item) => ReactNode;
 }) {
+  const isPressing = ({ important, handling }: Item) =>
+    Number(important && !handling);
+  const sorted = [...items].sort(
+    (left, right) =>
+      right.lastDay - left.lastDay || isPressing(right) - isPressing(left),
+  );
   return (
-    <div className="space-y-6">
-      {groupByDay(items).map(({ day, items: ofDay }) => (
-        <section key={day} className="space-y-2">
-          <h2 className="text-xs font-medium text-muted-foreground">
-            {insightDayLabel(locale, day, {
-              year: "numeric",
-              weekday: "short",
-            })}
-          </h2>
-          <Card className="gap-0 py-0">
-            {ofDay.map((item) => (
-              <Fragment key={item.id}>{renderItem(item)}</Fragment>
-            ))}
-          </Card>
-        </section>
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {sorted.map((item) => (
+        <Fragment key={item.id}>{renderItem(item)}</Fragment>
       ))}
     </div>
   );

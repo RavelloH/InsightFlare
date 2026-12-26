@@ -47,6 +47,7 @@ export interface InsightItem extends Pick<
   | "automated"
   | "weekly"
   | "handling"
+  | "series"
 > {
   /** Days are counted from 1970-01-01 on the calendar of this time zone. */
   readonly timeZone: string;
@@ -108,11 +109,6 @@ export interface InsightDetail {
     readonly day: number;
     /** What led on that day; null when the change was over. */
     readonly lead: InsightSignal | null;
-  }[];
-  /** The leading number per day around the change; empty when it is too old. */
-  readonly series: readonly {
-    readonly day: number;
-    readonly value: number | null;
   }[];
 }
 

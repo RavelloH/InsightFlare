@@ -2,6 +2,7 @@ import { RiArrowDownLine, RiArrowUpLine } from "@remixicon/react";
 
 import { epochSecondsToMs } from "@/components/dashboard/admin/team-management/model";
 import {
+  insightChange,
   insightNumbers,
   type InsightTextContext,
   insightTitle,
@@ -152,6 +153,16 @@ export function WorkspaceInsightRow({
               .filter(Boolean)
               .join(" · ")}
           </span>
+        </span>
+        <span
+          className={cn(
+            "shrink-0 font-medium tabular-nums",
+            item.direction === "up"
+              ? "text-metric-positive"
+              : "text-metric-negative",
+          )}
+        >
+          {insightChange(item.signals[0]!, text)}
         </span>
       </Link>
     </li>
