@@ -32,6 +32,10 @@ let last: FieldUse | undefined;
 let paused: FieldUse | undefined;
 /** Fields that were a password at some point, whatever they show now. */
 const passwords = new WeakSet<Element>();
+/** Tracked fields cached after passing privacy checks; cleared on submit/reset. */
+let seen = new WeakMap<Element, FieldUse>();
+/** Forms already scanned for initial password inputs; cleared on submit/reset. */
+let scanned = new WeakSet<HTMLFormElement>();
 
 const TYPES =
   "text textarea select checkbox radio number range url color file".split(" ");
@@ -78,11 +82,19 @@ function touched(event: Event): FieldUse | undefined {
   if (!visited(event)) return;
   settle();
   const field = event.target as HTMLInputElement;
+  if (passwords.has(field)) return;
   const form = field.matches("input,select,textarea") && formOf(field);
   if (!form) return;
-  form
-    .querySelectorAll('[type="password"]')
-    .forEach((item) => passwords.add(item));
+  if (!scanned.has(form)) {
+    scanned.add(form);
+    form
+      .querySelectorAll('[type="password"]')
+      .forEach((item) => passwords.add(item));
+  }
+  if (field.type == "password") {
+    passwords.add(field);
+    return;
+  }
   const type = typeOf(field);
   if (!type || passwords.has(field) || isSensitiveField(describes(field)))
     return;
@@ -109,6 +121,7 @@ function touched(event: Event): FieldUse | undefined {
     // It already had the focus.
     if (event.type != "focusin") begin(use);
   }
+  seen.set(field, use);
   return use;
 }
 
@@ -128,6 +141,9 @@ listen("visibilitychange", FEATURE, () => {
 
 for (const type of ["input", "change"])
   listen(type, FEATURE, (event) => {
+    const field = event.target as HTMLInputElement;
+    if (!event.isTrusted || passwords.has(field) || seen.get(field)?.changed_)
+      return;
     const use = touched(event);
     if (!use || use.changed_) return;
     use.changed_ = true;
@@ -137,6 +153,8 @@ for (const type of ["input", "change"])
 function finish(form: HTMLFormElement) {
   stop();
   paused = undefined;
+  seen = new WeakMap();
+  scanned = new WeakSet();
   const fields = filled.get(form);
   filled.delete(form);
   fields?.forEach((use, field) =>
@@ -164,5 +182,7 @@ onLeave(() => [...filled.keys()].forEach(finish));
 S.modes_.push((mode) => {
   if (mode == "active") return;
   filled.clear();
+  seen = new WeakMap();
+  scanned = new WeakSet();
   active = last = paused = undefined;
 });

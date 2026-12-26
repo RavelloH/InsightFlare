@@ -231,6 +231,58 @@ describe("using a form", () => {
     page.pagehide();
     expect(await page.named("#form_submit")).toEqual([]);
   });
+
+  it("skips repeated form queries on subsequent keystrokes and field switches", async () => {
+    const page = use();
+    const form = page.doc.querySelector("form")!;
+    page.fire("input", "focusin");
+    page.fire("input", "input");
+    const querySelectorSpy = vi.spyOn(form, "querySelector");
+    for (let i = 0; i < 10; i++) page.fire("input", "input");
+    page.fire("select", "change");
+    page.fire("select", "change");
+    expect(querySelectorSpy).not.toHaveBeenCalled();
+    page.pagehide();
+    expect(await page.named("#form_start")).toHaveLength(1);
+    expect(await page.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "size" },
+    ]);
+  });
+
+  it("tracks a new start on the same input after consent disable and re-enable", async () => {
+    const page = use();
+    page.fire("input", "input");
+    page.api().setMode("disabled");
+    page.api().setMode("active");
+    page.fire("input", "input");
+    page.pagehide();
+    expect(await page.named("#form_start")).toHaveLength(2);
+    expect(await page.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+  });
+
+  it("respects dynamic data-insightflare-ignore before first input and on switched fields", async () => {
+    const blocked = use();
+    blocked.fire("input", "focusin");
+    blocked.doc
+      .querySelector("input")!
+      .setAttribute("data-insightflare-ignore", "");
+    blocked.fire("input", "input");
+    blocked.pagehide();
+    expect(await blocked.named("#form_start")).toEqual([]);
+
+    const switched = use();
+    switched.fire("input", "input");
+    switched.doc
+      .querySelector("select")!
+      .setAttribute("data-insightflare-ignore", "");
+    switched.fire("select", "change");
+    switched.pagehide();
+    expect(await switched.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+  });
 });
 
 describe("fields", () => {
@@ -342,6 +394,102 @@ describe("fields", () => {
     page.fire("form", "submit");
     expect((await page.named("#form_field")).map((p) => p.field)).toEqual([
       "hotel",
+    ]);
+  });
+
+  it("skips repeated password scans and DOM queries on subsequent keystrokes", async () => {
+    const page = fill(
+      '<input name="company"><input type="password" name="secret">',
+    );
+    const form = page.doc.querySelector("form")!;
+    page.fire('input[name="company"]', "focusin");
+    page.wait(150);
+    page.fire('input[name="company"]', "input");
+    const qsaSpy = vi.spyOn(form, "querySelectorAll");
+    const qsSpy = vi.spyOn(form, "querySelector");
+    for (let i = 0; i < 20; i++) page.fire('input[name="company"]', "input");
+    page.wait(250);
+    page.fire("form", "submit");
+    expect(qsaSpy).not.toHaveBeenCalled();
+    expect(qsSpy).not.toHaveBeenCalled();
+    expect(await page.named("#form_field")).toEqual([
+      {
+        field: "company",
+        type: "text",
+        changed: true,
+        focusMs: 400,
+        hesitationMs: 150,
+        refocusCount: 0,
+      },
+    ]);
+  });
+
+  it("tracks fields again on resubmission after submit and after consent reset", async () => {
+    const page = fill('<input name="company">');
+    page.fire("input", "focusin");
+    page.fire("input", "input");
+    page.fire("form", "submit");
+
+    // Second submission on the same element must bypass stale seen cache.
+    page.fire("input", "input");
+    page.fire("form", "submit");
+
+    // Consent disable/re-enable must clear seen cache before next input.
+    page.fire("input", "input");
+    page.api().setMode("disabled");
+    page.api().setMode("active");
+    page.fire("input", "input");
+    page.fire("form", "submit");
+
+    const fields = await page.named("#form_field");
+    expect(fields).toHaveLength(3);
+    expect(fields.every((f) => f.field === "company" && f.changed)).toBe(true);
+  });
+
+  it("blocks change tracking when data-insightflare-ignore is added before first input", async () => {
+    const page = fill('<input name="company">');
+    const input = page.doc.querySelector("input")!;
+    page.fire(input, "focusin");
+    input.setAttribute("data-insightflare-ignore", "");
+    page.fire(input, "input");
+    page.fire("form", "submit");
+    expect(await page.named("#form_field")).toEqual([
+      {
+        field: "company",
+        type: "text",
+        changed: false,
+        focusMs: 0,
+        refocusCount: 0,
+      },
+    ]);
+  });
+
+  it("never tracks dynamically added or toggled password inputs after initial scan", async () => {
+    const page = fill('<input name="company">');
+    const form = page.doc.querySelector("form")!;
+    page.fire('input[name="company"]', "focusin");
+    page.fire('input[name="company"]', "input");
+
+    const dyn1 = page.doc.createElement("input");
+    dyn1.type = "password";
+    dyn1.name = "pin_one";
+    form.appendChild(dyn1);
+    page.fire(dyn1, "focusin");
+    dyn1.type = "text";
+    page.fire(dyn1, "input");
+    page.fire(dyn1, "input");
+
+    const dyn2 = page.doc.createElement("input");
+    dyn2.type = "password";
+    dyn2.name = "pin_two";
+    form.appendChild(dyn2);
+    page.fire(dyn2, "input");
+    dyn2.type = "text";
+    page.fire(dyn2, "input");
+
+    page.fire("form", "submit");
+    expect((await page.named("#form_field")).map((p) => p.field)).toEqual([
+      "company",
     ]);
   });
 });
