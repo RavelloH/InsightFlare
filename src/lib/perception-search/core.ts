@@ -39,6 +39,7 @@ export const SITE_SEARCH_SECTIONS = [
   "referrers",
   "campaigns",
   "attribution",
+  "patterns",
   "sessions",
   "paths",
   "visitors",

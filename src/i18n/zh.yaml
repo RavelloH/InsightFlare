@@ -54,6 +54,7 @@ navigation:
   revenue: 收入
   campaigns: 推广
   attribution: 归因
+  patterns: 流量特征
   visitors: 访客
   retention: 留存
   geo: 位置
@@ -202,6 +203,7 @@ dashboardHeader:
   compareCustomFilterDescription: 为对比单独设置筛选条件。
   compareApply: 应用对比
   compareCancel: 取消
+  compareClose: "关闭对比"
   compareDisabled: 当前页面中对比不可用。
   filterButton: 筛选
   filterButtonEvent: 筛选 (事件)
@@ -2178,6 +2180,62 @@ visitorDetail:
   geoLocationTitle: 地理位置
   performanceTitle: 当前访客性能
   range: 范围
+trafficPatterns:
+  current: "本期"
+  difference: "差值"
+  differenceNote: "本期减去{label}，每小时平均{metric}。"
+  moreNow: "本期更多"
+  moreBefore: "{label}更多"
+  differenceCell: "{day} {hour}：{change}（本期 {now}，{label} {before}）"
+  comparisonUnclear: "有一个时段的规律不够稳定，无法比较"
+  sameWeekday: "近一年{weekday}的中位数 {value}"
+  singlePageDetail: "{count} 个会话只看了一页"
+  less: "少"
+  more: "多"
+  title: "流量特征"
+  subtitle: "访客什么时候来，流量是否平稳"
+  sessions: "会话"
+  views: "浏览量"
+  reportTime: "报告时区"
+  visitorTime: "访客当地时间"
+  loading: "正在加载"
+  loadError: "数据加载失败"
+  retry: 重试
+  shortPeriod: "当前时间范围不足两周，规律仅供参考。"
+  busiest: "最忙时段"
+  quietest: "最闲时段"
+  shareOfTraffic: "占全部流量 {share}"
+  unclear: "规律不明显"
+  insufficient: "数据不足"
+  weekendTitle: "周末与工作日"
+  noDifference: "没有稳定差异"
+  weekendHigher: "周末更高"
+  weekdayHigher: "工作日更高"
+  weekendDetail: "日均：工作日 {weekday}，周末 {weekend}"
+  burst: "突发依赖"
+  burstDetail: "流量最高的 {days} 天所占比例"
+  weekTitle: "星期与小时"
+  hoursTitle: "一天中的时段"
+  averageNote: "每小时平均{metric}。"
+  unplaced: "另有 {count} 缺少访客时区，未计入。"
+  allDays: "全部日期"
+  slot: "{day} {hour}：{value}"
+  typicalTitle: "典型的一天"
+  typicalNote: "依据最近 8 周，按报告时区。"
+  todayHigher: "今天高于平时：目前 {value}，平时此时为 {low}–{high}。"
+  todayUsual: "今天在平时范围内：目前 {value}，平时此时为 {low}–{high}。"
+  todayLower: "今天低于平时：目前 {value}，平时此时为 {low}–{high}。"
+  weekdays: "工作日"
+  weekends: "周末"
+  usual: "平时"
+  usualRange: "平时范围"
+  today: "今天"
+  calendarTitle: "每日流量"
+  calendarNote: "最近一年，按报告时区。点击某天查看详情。"
+  calendarDay: "{day}：{value}"
+  topDay: "所选范围内最高的一天"
+  direct: "直接访问"
+  singlePage: "单页会话占比"
 retention:
   title: 留存分析
   subtitle: 基于群组的访客回访分析。

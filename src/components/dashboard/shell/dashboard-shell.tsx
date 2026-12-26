@@ -277,6 +277,7 @@ export function DashboardShell({
             { key: "referrers", href: `${activeSiteBase}/referrers` },
             { key: "campaigns", href: `${activeSiteBase}/campaigns` },
             { key: "attribution", href: `${activeSiteBase}/attribution` },
+            { key: "patterns", href: `${activeSiteBase}/patterns` },
             { key: "sessions", href: `${activeSiteBase}/sessions` },
             { key: "paths", href: `${activeSiteBase}/paths` },
             { key: "visitors", href: `${activeSiteBase}/visitors` },

@@ -6,7 +6,7 @@ const SITE_NAVIGATION = [
   { key: "insights", sections: ["insights"] },
   {
     key: "traffic",
-    sections: ["pages", "referrers", "campaigns", "attribution"],
+    sections: ["pages", "referrers", "campaigns", "attribution", "patterns"],
   },
   {
     key: "audience",

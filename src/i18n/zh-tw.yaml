@@ -54,6 +54,7 @@ navigation:
   revenue: 收入
   campaigns: 推廣
   attribution: 歸因
+  patterns: 流量特徵
   visitors: 訪客
   retention: 留存
   geo: 位置
@@ -202,6 +203,7 @@ dashboardHeader:
   compareCustomFilterDescription: 為對比單獨設定篩選條件。
   compareApply: 應用對比
   compareCancel: 取消
+  compareClose: "關閉對比"
   compareDisabled: 目前頁面中對比不可用。
   filterButton: 篩選
   filterButtonEvent: 篩選 (事件)
@@ -2181,6 +2183,62 @@ visitorDetail:
   geoLocationTitle: 地理位置
   performanceTitle: 目前訪客效能
   range: 範圍
+trafficPatterns:
+  current: "本期"
+  difference: "差值"
+  differenceNote: "本期減去{label}，每小時平均{metric}。"
+  moreNow: "本期更多"
+  moreBefore: "{label}更多"
+  differenceCell: "{day} {hour}：{change}（本期 {now}，{label} {before}）"
+  comparisonUnclear: "有一個時段的規律不夠穩定，無法比較"
+  sameWeekday: "近一年{weekday}的中位數 {value}"
+  singlePageDetail: "{count} 個工作階段只看了一頁"
+  less: "少"
+  more: "多"
+  title: "流量特徵"
+  subtitle: "訪客什麼時候來，流量是否平穩"
+  sessions: "工作階段"
+  views: "瀏覽量"
+  reportTime: "報表時區"
+  visitorTime: "訪客當地時間"
+  loading: "正在載入"
+  loadError: "資料載入失敗"
+  retry: 重試
+  shortPeriod: "目前時間範圍不足兩週，規律僅供參考。"
+  busiest: "最忙時段"
+  quietest: "最閒時段"
+  shareOfTraffic: "占全部流量 {share}"
+  unclear: "規律不明顯"
+  insufficient: "資料不足"
+  weekendTitle: "週末與工作日"
+  noDifference: "沒有穩定差異"
+  weekendHigher: "週末較高"
+  weekdayHigher: "工作日較高"
+  weekendDetail: "日均：工作日 {weekday}，週末 {weekend}"
+  burst: "突發依賴"
+  burstDetail: "流量最高的 {days} 天所占比例"
+  weekTitle: "星期與小時"
+  hoursTitle: "一天中的時段"
+  averageNote: "每小時平均{metric}。"
+  unplaced: "另有 {count} 缺少訪客時區，未計入。"
+  allDays: "全部日期"
+  slot: "{day} {hour}：{value}"
+  typicalTitle: "典型的一天"
+  typicalNote: "依據最近 8 週，按報表時區。"
+  todayHigher: "今天高於平時：目前 {value}，平時此時為 {low}–{high}。"
+  todayUsual: "今天在平時範圍內：目前 {value}，平時此時為 {low}–{high}。"
+  todayLower: "今天低於平時：目前 {value}，平時此時為 {low}–{high}。"
+  weekdays: "工作日"
+  weekends: "週末"
+  usual: "平時"
+  usualRange: "平時範圍"
+  today: "今天"
+  calendarTitle: "每日流量"
+  calendarNote: "最近一年，按報表時區。點選某天查看詳情。"
+  calendarDay: "{day}：{value}"
+  topDay: "所選範圍內最高的一天"
+  direct: "直接造訪"
+  singlePage: "單頁工作階段占比"
 retention:
   title: 留存分析
   subtitle: 基於群組的訪客回訪分析。

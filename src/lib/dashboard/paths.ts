@@ -9,6 +9,7 @@ export type SiteSection =
   | "paths"
   | "campaigns"
   | "attribution"
+  | "patterns"
   | "events"
   | "funnels"
   | "goals"
