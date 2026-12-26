@@ -486,6 +486,8 @@ export type VisitExploreQuery = BaseQuery &
     | "statistics"
   > & {
     readonly source: "visit";
+    /** Trusted Canvas reads can consume all bounded groups in one result. */
+    readonly canvasGroups?: boolean;
     readonly grain: "visit";
     readonly measures: readonly VisitExploreMeasure[];
     readonly statistics?: readonly ExploreStatistic<

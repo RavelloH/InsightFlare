@@ -12,6 +12,7 @@ import {
   SOURCES,
 } from "@/lib/custom-dashboards/presets/__tests__/answers";
 import {
+  NOW,
   openPresetDatabase,
   readPresetCard,
   REPORT,
@@ -135,6 +136,135 @@ describe("dashboard presets over real data", () => {
     60_000,
   );
 });
+
+it("preserves fractional visit durations in a single-site average", async () => {
+  const fixture = openPresetDatabase();
+  try {
+    fixture.db.exec(`DELETE FROM events; DELETE FROM visits;
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,duration_ms)
+      SELECT 1,'site-a',id,id,id,'/docs',${NOW}-1,${NOW},'complete','a.test',0.5
+      FROM (SELECT 'first' AS id UNION ALL SELECT 'second')`);
+    const result = instantiateCardPreset(
+      getCardPreset("typical-read-time")!,
+      { source: SOURCES.site },
+      { title: "Duration" },
+    );
+    if (!result.ok) throw new Error(JSON.stringify(result.issues));
+    const read = await readPresetCard(fixture.env, result.card, result.size);
+    expect(read.status).toBe("ok");
+    const table = read.datasets[0];
+    if (table?.kind !== "table") throw new Error("Expected a table");
+    expect(readDatasetValue(table.rows[0]!, "mean")).toEqual({
+      kind: "value",
+      value: 0.5,
+    });
+  } finally {
+    fixture.db.close();
+  }
+});
+
+it("keeps a month of grouped Canvas results complete across 18 sites", async () => {
+  const large = openPresetDatabase();
+  try {
+    // Reuse visitor IDs across sites. The largest site alone exceeds the
+    // raw visit limit, and 540 daily site groups span multiple API pages.
+    large.db.exec(`DELETE FROM events; DELETE FROM visits;
+      WITH RECURSIVE seq(n) AS (SELECT 3 UNION ALL SELECT n+1 FROM seq WHERE n<18)
+      INSERT INTO sites(id,team_id,name,domain) SELECT 'site-'||n,'team-a','S'||n,n||'.test' FROM seq;
+      INSERT INTO site_identities(site_pk,site_id) SELECT CAST(substr(id,6) AS INTEGER),id FROM sites WHERE id NOT IN ('site-a','site-b');
+      WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<73356)
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,device_type,referrer_host,utm_campaign,duration_ms,country)
+      SELECT site_pk, site_id,'big'||n,'s'||(n/3),'v'||(n%20),'/page'||(n%4),${NOW}-1-(n%30)*86400000,${NOW}-1-(n%30)*86400000,'complete','a.test','mobile','test.net','post',CASE WHEN n%3=0 THEN 4000 ELSE 1000 END,'US' FROM seq JOIN site_identities ON site_pk=CASE WHEN n<=55912 THEN 1 ELSE 2+n%17 END;`);
+    const report = { from: NOW - 30 * 86_400_000, to: NOW };
+    const overview = DASHBOARD_PRESETS.find(
+      ({ id }) => id === "team-overview",
+    )!;
+    const built = instantiateDashboardPreset(
+      overview,
+      dashboardSources(overview)[0]!,
+      { cards: {}, titles: {} },
+    );
+    if (!built.ok) throw new Error(JSON.stringify(built.issues));
+    for (const name of [
+      "site-trend",
+      "top-pages",
+      "top-sources",
+      "top-places",
+    ]) {
+      const i = overview.cards.findIndex((c) => c.preset === name);
+      const card = built.config.cards[i]!;
+      const size = built.config.layout.items[i]!.size;
+      const read = await readPresetCard(large.env, card, size, report);
+      expect(read.status, name).toBe("ok");
+      const model = buildCanvasViewModel(
+        card.visualization,
+        read.datasets,
+        read.referenceDatasets,
+        size,
+      );
+      expect(canvasReadyStatus(model, read.datasets), name).toBe("ready");
+      const table = read.datasets[0];
+      if (table?.kind !== "table") throw new Error(name);
+      const values = table.rows.map((row) => {
+        const cell = readDatasetValue(row, "value");
+        if (cell.kind !== "value") throw new Error(name);
+        return Number(cell.value);
+      });
+      if (name === "site-trend") {
+        expect(values).toHaveLength(540);
+        expect(values.reduce((a, b) => a + b, 0)).toBe(73_356);
+      } else if (name === "top-pages")
+        expect(values).toEqual([18339, 18339, 18339, 18339]);
+      else expect(values).toEqual([18 * 20]);
+    }
+    for (const name of [
+      "typical-read-time",
+      "read-time-distribution",
+      "session-depth",
+      "visit-frequency",
+      "session-length-by-device",
+      "source-quality",
+    ]) {
+      const result = instantiateCardPreset(
+        getCardPreset(name)!,
+        { source: SOURCES.site },
+        { title: name },
+      );
+      if (!result.ok) throw new Error(JSON.stringify(result.issues));
+      const read = await readPresetCard(
+        large.env,
+        result.card,
+        result.size,
+        report,
+      );
+      expect(read.status, name).toBe("ok");
+      if (name === "typical-read-time") {
+        const table = read.datasets[0];
+        if (table?.kind !== "table") throw new Error(name);
+        expect(table.rows).toHaveLength(4);
+        for (const row of table.rows)
+          expect(readDatasetValue(row, "median")).toMatchObject({
+            kind: "value",
+            value: "1000",
+          });
+      }
+    }
+    // A wide ranking must fail explicitly, never return a plausible prefix.
+    large.db.exec("UPDATE visits SET pathname='/'||visit_id WHERE site_pk=2");
+    const pages = overview.cards.findIndex((c) => c.preset === "top-pages");
+    const overflow = await readPresetCard(
+      large.env,
+      built.config.cards[pages]!,
+      built.config.layout.items[pages]!.size,
+      report,
+    );
+    expect(overflow.queries).toMatchObject([
+      { status: "error", code: "query-cost-exceeded" },
+    ]);
+  } finally {
+    large.db.close();
+  }
+}, 30_000);
 
 /** What a preset's card shows: one row of bound values per data row. */
 async function shown(id: string, answers: CardPresetValues, role = "value") {

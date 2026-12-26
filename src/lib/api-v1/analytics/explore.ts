@@ -142,6 +142,8 @@ export function explorePrincipalIdentity(principal: AnalyticsPrincipal) {
 }
 
 export interface AuthorizedExploreRequest {
+  /** Internal Canvas consumer, never a wire parameter. */
+  readonly canvasGroups?: boolean;
   readonly input: SiteExploreQueryDto;
   readonly context: QueryContext;
   /** Server-side identity, including credential/grant, tenant and ACL revision.
@@ -366,6 +368,9 @@ async function executeExplore(
     if (!scopePreference) return invalid("scope", "scope_narrower_than_rows");
     const query: ExploreQuery = {
       ...canonicalParams,
+      ...(canonicalParams.source !== "event"
+        ? { canvasGroups: options.canvasGroups === true }
+        : {}),
       context,
       authorizationFingerprint,
       // Its saved scope would otherwise conflict with the one rows need.

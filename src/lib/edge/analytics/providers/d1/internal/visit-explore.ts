@@ -85,8 +85,10 @@ import {
 } from "./core";
 import {
   attachExploreStatistics,
+  MAX_GROUPED_VISITS,
   numericStatisticSql,
   readExploreStatistics,
+  supportsFrequencyProjection,
 } from "./explore-statistics";
 import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
 import { reportSingleVisitSessionSql } from "./report-bounces";
@@ -1121,6 +1123,31 @@ export async function readRawVisitSiteMetricPartitionsFromD1(
   );
 }
 
+// Only trusted Canvas reads of the complete visit window qualify. Filtered
+// sessions, arbitrary reducers and raw parity readers retain the raw budget.
+function canGroupCanvasVisits(input: VisitExploreQuery) {
+  return (
+    input.canvasGroups &&
+    input.context.policy.audience === "private-dashboard" &&
+    (input.dimensions?.length ?? 0) <= 2 &&
+    (input.statistics?.length
+      ? supportsFrequencyProjection(input.statistics)
+      : !!input.dimensions?.length) &&
+    !input.factBrush &&
+    !input.filters?.root &&
+    scopedFilterMetadata(input.filters ?? EMPTY_FILTER_DOCUMENT)?.plan.mode !==
+      "entity" &&
+    (!input.scopePreference ||
+      input.scopePreference === "auto" ||
+      input.scopePreference === "event") &&
+    input.measures.every(
+      (m) =>
+        m.operation === "avg" ||
+        (m.operation === "metric" && supportedTeamVisitMetrics.has(m.metric)),
+    )
+  );
+}
+
 function planTeamVisitAggregates(
   siteIds: readonly string[],
   input: VisitExploreQuery,
@@ -1200,6 +1227,7 @@ function planTeamVisitAggregates(
     brush,
     shards,
     atoms,
+    canvasGroups: !options && canGroupCanvasVisits(input),
     currentRawTeam: options?.currentRawTeam,
     proveObservedLowerBound: options?.proveObservedLowerBound,
   };
@@ -1228,6 +1256,7 @@ async function readTeamVisitAggregates(
     brush,
     shards,
     atoms,
+    canvasGroups,
     currentRawTeam,
     proveObservedLowerBound,
   } = plan;
@@ -1287,7 +1316,7 @@ async function readTeamVisitAggregates(
     ...(usesVisitors ? ["q.visitor_id"] : []),
     ...(readsDuration ? [VALID_VISIT_DURATION + " AS explore_duration"] : []),
     ...direct.flatMap(({ source }) => (source ? [source] : [])),
-    ...(statistics.length
+    ...(statistics.length && !canvasGroups
       ? [
           "q.started_at AS fact_time",
           "json_array(q.site_pk,q.visit_id) AS fact_id",
@@ -1302,7 +1331,10 @@ async function readTeamVisitAggregates(
     // Visit writers store integer milliseconds, but historical SQLite rows
     // may still hold REAL values. Integral shard totals alone do not prove
     // an exact merge when contributing fractions can cancel or disappear.
-    ...(usesDurationSum
+    // A single-site Canvas chart needs only the original safe-integer
+    // check on the group total. It never merges duration subtotals.
+    ...(usesDurationSum &&
+    !(canvasGroups && input.context.subject.kind === "site")
       ? [
           "max(CASE WHEN f.explore_duration <> CAST(f.explore_duration AS INTEGER) THEN 1 ELSE 0 END) AS unsafeDuration",
         ]
@@ -1316,12 +1348,20 @@ async function readTeamVisitAggregates(
   ];
   // Statistics may be all a query asks for, so neither list can assume that
   // a projection precedes the candidate count.
+  const streamGroups = canvasGroups && !usesBounces && !statistics.length;
+  const visitLimit = canvasGroups ? MAX_GROUPED_VISITS : MAX_VISITS;
+  // Counting each group avoids a second reference that would force SQLite
+  // to materialize the projected visits. Reject group overflow before use.
   const select = [
     ...projections,
-    "(SELECT count(*) FROM qualified) AS candidate_count",
+    streamGroups || !names.length
+      ? "count(*) AS candidate_count"
+      : "(SELECT count(*) FROM qualified) AS candidate_count",
   ].join(",");
   const absent = projections.map(() => "NULL,").join("");
-  // Qualification (including factBrush) determines the contributing sessions,
+  // Unfiltered Canvas groups cover the entire report so a session's own
+  // row count suffices. Otherwise qualification (including factBrush)
+  // determines the contributing sessions,
   // never their bounce status. Probe at most two raw visits in the report
   // window per distinct candidate, sharing the single-site eligibility test.
   const bounceCte = usesBounces
@@ -1329,7 +1369,7 @@ async function readTeamVisitAggregates(
         SELECT q.site_pk, q.session_id FROM qualified q
         WHERE trim(coalesce(q.session_id,''))<>''
         GROUP BY q.site_pk,q.session_id
-        HAVING ${reportSingleVisitSessionSql("q.session_id", "q.site_pk")}
+        HAVING ${canvasGroups ? "count(*)=1" : reportSingleVisitSessionSql("q.session_id", "q.site_pk")}
       )`
     : "";
   const bounceJoin = usesBounces
@@ -1374,18 +1414,18 @@ async function readTeamVisitAggregates(
           WHERE site_pk IN (SELECT site_pk FROM authorized_visit_sites)
             AND started_at >= ? AND started_at < ?
             AND (SELECT covered FROM observed_visit_window)=${chunk.length}
-          LIMIT ${MAX_VISITS + 1})`
+          LIMIT ${visitLimit + 1})`
       : currentRawTeam
         ? `WITH authorized_visit_sites AS MATERIALIZED ${set}
         SELECT count(*) AS n, (SELECT count(*) FROM authorized_visit_sites) AS authorized
         FROM (SELECT 1 FROM visits
           WHERE site_pk IN (SELECT site_pk FROM authorized_visit_sites)
             AND started_at >= ? AND started_at < ?
-          LIMIT ${MAX_VISITS + 1})`
+          LIMIT ${visitLimit + 1})`
         : `
       SELECT count(*) AS n FROM (SELECT 1 FROM visits
         WHERE site_pk IN ${set} AND started_at >= ? AND started_at < ?
-        LIMIT ${MAX_VISITS + 1})
+        LIMIT ${visitLimit + 1})
     `;
     const [visitBudget] = await queryD1All<{
       n: number;
@@ -1397,7 +1437,7 @@ async function readTeamVisitAggregates(
       denyChangedVisitPartitionScope();
     if (proveObservedLowerBound && visitBudget?.covered !== chunk.length)
       unavailableObservedVisitWindow();
-    if (!visitBudget || (visits += visitBudget.n) > MAX_VISITS) expensive();
+    if (!visitBudget || (visits += visitBudget.n) > visitLimit) expensive();
     if (dataset?.visitReadsEventFacts) {
       const [eventBudget] = await queryD1All<{
         n: number;
@@ -1441,11 +1481,11 @@ async function readTeamVisitAggregates(
         : aggregate;
     const ctes = `
       WITH ${dataset?.ctes ?? buildVisitSourceCteForSites(chunk.length, authority)},
-      qualified AS MATERIALIZED (
+      qualified AS ${streamGroups ? "NOT MATERIALIZED" : "MATERIALIZED"} (
         SELECT ${qualifiedColumns.length ? qualifiedColumns.join(", ") : "1"}
         FROM ${dataset?.visitRelation ?? "visit_source"} q
         ${brush ? "WHERE q.started_at >= ? AND q.started_at < ?" : ""}
-        LIMIT ${MAX_VISITS + 1}
+        LIMIT ${visitLimit + 1}
       )${bounceCte}`;
     const sql = `${ctes}
       ${sealedAggregate}`;
@@ -1459,7 +1499,7 @@ async function readTeamVisitAggregates(
             proveObservedLowerBound,
           )),
       ...(brush ? [brush.fromMs, brush.toMs] : []),
-      ...(usesBounces ? [w.startMs, w.endExclusiveMs] : []),
+      ...(usesBounces && !canvasGroups ? [w.startMs, w.endExclusiveMs] : []),
     ];
     if (new TextEncoder().encode(sql).byteLength > D1_MAX_SQL_UTF8_BYTES)
       expensive();
@@ -1478,6 +1518,7 @@ async function readTeamVisitAggregates(
           groupBy: names,
           from: "qualified",
           chronological: "fact_time,fact_id",
+          frequencies: canvasGroups,
           values: statistics.map((stat): [string, string?] =>
             stat.operation === "weighted_avg" ||
             stat.operation === "histogram_2d"
@@ -1503,13 +1544,15 @@ async function readTeamVisitAggregates(
       raw.some((row) => row.candidate_count === -2)
     )
       unavailableObservedVisitWindow();
-    candidates += Number(raw[0]?.candidate_count ?? 0);
+    candidates += streamGroups
+      ? raw.reduce((sum, row) => sum + Number(row.candidate_count), 0)
+      : Number(raw[0]?.candidate_count ?? 0);
     if (
-      candidates > MAX_VISITS ||
+      candidates > visitLimit ||
       raw.length > MAX_GROUPS ||
       raw.some(
         (r) =>
-          Number(r.candidate_count) > MAX_VISITS ||
+          Number(r.candidate_count) > visitLimit ||
           dimSql.some((d) => Number(r["bytes_" + d.alias]) > MAX_VALUE_BYTES),
       )
     )
@@ -1690,7 +1733,16 @@ export async function queryVisitExploreFromD1(
     [siteId],
     input,
     guard,
-    (side) => readRows(env, siteId, side, guard),
+    (side) => {
+      if (!canGroupCanvasVisits(side))
+        return readRows(env, siteId, side, guard);
+      const plan = planTeamVisitAggregates(
+        [siteId],
+        side,
+        createTeamExploreFactStatementBudget(),
+      );
+      return readTeamVisitAggregates(env, side, plan, guard);
+    },
   );
 }
 
@@ -1748,7 +1800,15 @@ export async function presentVisitExplore<
         ) => ExploreReader<Q> | Promise<ExploreReader<Q>>;
       },
 ): Promise<TypedQueryProviderResult<ExploreResult>> {
-  const limit = input.page?.limit ?? 50;
+  // Canvas already accepts 1,000 rows under its own byte budget. Returning
+  // team and comparison groups together avoids repeated window scans.
+  // Ordinary site reads retain pagination for filter pushdown.
+  const limit =
+    input.source === "visit" &&
+    (input.comparison || input.context.subject.kind === "team") &&
+    canGroupCanvasVisits(input)
+      ? MAX_GROUPS
+      : (input.page?.limit ?? 50);
   if (input.page?.cursor && !input.authorizationFingerprint)
     throw new InvalidCursorError("visit-explore");
   const binding = await paginationBinding([
