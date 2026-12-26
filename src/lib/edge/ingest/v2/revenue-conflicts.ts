@@ -4,6 +4,7 @@ import type { DatabaseRuntime } from "@/lib/db";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 
 import type { M3EventRecord } from "./writers/event-writer";
+import { DELETED_STREAM_EPOCH } from "./stream-receipt";
 
 const SYSTEM_IDS: readonly number[] = [
   SYSTEM_EVENT_IDS["@purchase"],
@@ -44,7 +45,9 @@ export async function noteRevenueConflicts(
       {
         sql: `INSERT INTO revenue_conflicts
             (site_pk, event_name_id, order_id, refund_id, currency, amount_minor, occurred_at, recorded_event_id)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          SELECT ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE NOT EXISTS
+            (SELECT 1 FROM ingest_streams WHERE site_pk = ? AND epoch = ?)
           ON CONFLICT (site_pk, order_id, event_name_id, refund_id, currency, amount_minor)
           DO UPDATE SET occurred_at = max(occurred_at, excluded.occurred_at),
             recorded_event_id = coalesce(recorded_event_id, excluded.recorded_event_id)`,
@@ -60,6 +63,8 @@ export async function noteRevenueConflicts(
           amountMinor,
           record.occurredAt,
           recordedEventId,
+          sitePk,
+          DELETED_STREAM_EPOCH,
         ],
         tag: "ingest.m3.revenue_conflict",
       },

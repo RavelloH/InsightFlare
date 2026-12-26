@@ -1,5 +1,8 @@
 import type { DatabaseRuntime, DatabaseStatement } from "@/lib/db";
 
+/** No stream can register above this epoch: the site of the stream is gone. */
+export const DELETED_STREAM_EPOCH = Number.MAX_SAFE_INTEGER;
+
 export interface StreamReceipt {
   epoch: number;
   to_seq: number;
@@ -112,6 +115,35 @@ export async function readStreamReceipt(
   sitePk: number,
 ): Promise<StreamReceipt | null> {
   return db.first<StreamReceipt>(streamReceiptStatement(sitePk));
+}
+
+/**
+ * Run before deleting the data of sites. What their Durable Objects still hold
+ * then fails in the same D1 transaction that would have written it.
+ */
+export async function fenceDeletedSiteStreams(
+  db: DatabaseRuntime,
+  siteIds: readonly string[],
+): Promise<void> {
+  // One binding is left for the epoch.
+  for (let offset = 0; offset < siteIds.length; offset += 99) {
+    const ids = siteIds.slice(offset, offset + 99);
+    const marks = ids.map(() => "?").join(",");
+    // A site that never flushed has no identity yet, and could still do so.
+    await db.run({
+      sql: `INSERT OR IGNORE INTO site_identities (site_id)
+        SELECT id FROM sites WHERE id IN (${marks})`,
+      bindings: ids,
+      tag: "ingest.v2.stream.delete_identity",
+    });
+    await db.run({
+      sql: `INSERT INTO ingest_streams (site_pk, epoch, to_seq)
+        SELECT site_pk, ?, 0 FROM site_identities WHERE site_id IN (${marks})
+        ON CONFLICT(site_pk) DO UPDATE SET epoch = excluded.epoch`,
+      bindings: [DELETED_STREAM_EPOCH, ...ids],
+      tag: "ingest.v2.stream.delete_fence",
+    });
+  }
 }
 
 export class StreamEpochFencedError extends Error {
