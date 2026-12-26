@@ -35,6 +35,7 @@ import {
   resolveCanvasColor,
 } from "./canvas-palette";
 import {
+  axisUnit,
   cappedRows,
   dataCap,
   label,
@@ -50,7 +51,6 @@ import {
   selectCategory,
   tickLabel,
   tickText,
-  unit,
 } from "./canvas-plot-fields";
 import {
   PlotEmpty,
@@ -523,7 +523,7 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
       false,
     ),
     format: (value) => tickText(props, first, value, stack === "percent"),
-    unitName: stack === "percent" ? "%" : unit(first),
+    unitName: stack === "percent" ? "%" : axisUnit(first),
     shown: [shown.length, entries.length],
     rows: filled.map(({ key, row, values, reference, tipRows }) => {
       const total = Object.values(values).reduce((sum, v) => sum + v, 0);
@@ -654,7 +654,7 @@ function divergingRows(props: CanvasPlotProps): CanvasBarsScene | null {
       false,
     ),
     format: (v) => tickText(props, value, v),
-    unitName: unit(value),
+    unitName: axisUnit(value),
     shown: [shown.length, rows.length],
     rows: shown.map(({ row, count }) => ({
       key: createDatasetKey(row.key),
@@ -861,7 +861,7 @@ function waterfall(props: CanvasPlotProps): CanvasBarsScene | null {
     shareFormat: (v) =>
       new Intl.NumberFormat(props.locale, { style: "percent" }).format(v),
     // Several measures share the axis, so it names no single one.
-    unitName: single ? unit(value) : (value.column.unit ?? undefined),
+    unitName: single ? axisUnit(value) : (value.column.unit ?? undefined),
     primary: PRIMARY,
     shareColor: SHARE,
     comparison: COMPARISON,
@@ -1064,7 +1064,7 @@ function pareto(props: CanvasPlotProps): CanvasBarsScene | null {
     format: (v) => tickText(props, value, v),
     shareFormat: (v) =>
       new Intl.NumberFormat(props.locale, { style: "percent" }).format(v),
-    unitName: unit(value),
+    unitName: axisUnit(value),
     primary: PRIMARY,
     shareColor: SHARE,
     comparison: COMPARISON,

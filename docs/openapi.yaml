@@ -3797,194 +3797,219 @@ paths:
                 type: object
                 properties:
                   data:
-                    oneOf:
-                      - type: object
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      teamId:
+                        type: string
+                      visibility:
+                        type: string
+                        const: team
+                      name:
+                        type: string
+                      description:
+                        type: string
+                      icon:
+                        type: string
+                      isOwner:
+                        type: boolean
+                        const: false
+                      canEdit:
+                        type: boolean
+                        const: false
+                      canDelete:
+                        type: boolean
+                        const: false
+                      revision:
+                        type: integer
+                        minimum: -9007199254740991
+                        maximum: 9007199254740991
+                      createdAt:
+                        type: number
+                      updatedAt:
+                        type: number
+                      configVersion:
+                        type: number
+                        const: 2
+                      cardCount:
+                        type: integer
+                        minimum: -9007199254740991
+                        maximum: 9007199254740991
+                      storedConfigVersion:
+                        type: number
+                        const: 1
+                      config:
+                        type: object
                         properties:
-                          id:
-                            type: string
-                          teamId:
-                            type: string
-                          visibility:
-                            type: string
-                            const: team
-                          name:
-                            type: string
-                          description:
-                            type: string
-                          icon:
-                            type: string
-                          isOwner:
-                            type: boolean
-                            const: false
-                          canEdit:
-                            type: boolean
-                            const: false
-                          canDelete:
-                            type: boolean
-                            const: false
-                          revision:
-                            type: integer
-                            minimum: -9007199254740991
-                            maximum: 9007199254740991
-                          createdAt:
-                            type: number
-                          updatedAt:
-                            type: number
-                          configVersion:
-                            type: number
-                            const: 1
-                          cardCount:
-                            type: integer
-                            minimum: -9007199254740991
-                            maximum: 9007199254740991
-                          config:
-                            type: object
-                            properties:
-                              defaults:
-                                $ref: "#/components/schemas/CoreTeamDashboardsGetDefaults"
-                              cards:
-                                maxItems: 256
-                                type: array
-                                items:
-                                  $ref: "#/components/schemas/DashboardCardV1"
-                              layout:
-                                $ref: "#/components/schemas/CoreTeamDashboardsGetLayout"
-                            required:
-                              - defaults
-                              - cards
-                              - layout
-                            additionalProperties: false
-                          card:
-                            $ref: "#/components/schemas/DashboardCardV1"
-                          cards:
-                            type: array
-                            items:
-                              type: object
-                              properties:
-                                id:
-                                  type: string
-                                title:
-                                  type: string
-                                visualization:
-                                  type: string
-                              required:
-                                - id
-                                - title
-                                - visualization
-                              additionalProperties: false
-                        required:
-                          - id
-                          - teamId
-                          - visibility
-                          - name
-                          - description
-                          - icon
-                          - isOwner
-                          - canEdit
-                          - canDelete
-                          - revision
-                          - createdAt
-                          - updatedAt
-                          - configVersion
-                          - cardCount
-                        additionalProperties: false
-                      - type: object
-                        properties:
-                          id:
-                            type: string
-                          teamId:
-                            type: string
-                          visibility:
-                            type: string
-                            const: team
-                          name:
-                            type: string
-                          description:
-                            type: string
-                          icon:
-                            type: string
-                          isOwner:
-                            type: boolean
-                            const: false
-                          canEdit:
-                            type: boolean
-                            const: false
-                          canDelete:
-                            type: boolean
-                            const: false
-                          revision:
-                            type: integer
-                            minimum: -9007199254740991
-                            maximum: 9007199254740991
-                          createdAt:
-                            type: number
-                          updatedAt:
-                            type: number
-                          configVersion:
+                          version:
                             type: number
                             const: 2
-                          cardCount:
-                            type: integer
-                            minimum: -9007199254740991
-                            maximum: 9007199254740991
-                          storedConfigVersion:
-                            type: number
-                            const: 1
-                          config:
+                          defaults:
                             type: object
                             properties:
-                              version:
+                              range:
+                                default:
+                                  preset: 30d
+                                type: object
+                                properties:
+                                  preset:
+                                    type: string
+                                    enum:
+                                      - 30m
+                                      - 1h
+                                      - today
+                                      - yesterday
+                                      - thisWeek
+                                      - thisMonth
+                                      - thisYear
+                                      - 24h
+                                      - 7d
+                                      - 30d
+                                      - 90d
+                                      - 6m
+                                      - 12m
+                                required:
+                                  - preset
+                                additionalProperties: false
+                              filterDsl:
+                                default: ""
+                                type: string
+                                maxLength: 65536
+                              scopePreference:
+                                default: auto
+                                type: string
+                                enum:
+                                  - auto
+                                  - event
+                                  - session
+                                  - visitor
+                              comparison:
+                                default:
+                                  mode: off
+                                type: object
+                                properties:
+                                  mode:
+                                    type: string
+                                    enum:
+                                      - off
+                                      - previous
+                                required:
+                                  - mode
+                                additionalProperties: false
+                            required:
+                              - range
+                              - filterDsl
+                              - scopePreference
+                              - comparison
+                            additionalProperties: false
+                          layout:
+                            type: object
+                            properties:
+                              baseColumns:
                                 type: number
-                                const: 2
-                              defaults:
-                                $ref: "#/components/schemas/CoreTeamDashboardsGetDefaults"
-                              layout:
-                                $ref: "#/components/schemas/CoreTeamDashboardsGetLayout"
-                              cards:
-                                maxItems: 256
+                                const: 6
+                              items:
                                 type: array
                                 items:
-                                  $ref: "#/components/schemas/DashboardCard"
+                                  type: object
+                                  properties:
+                                    cardId:
+                                      type: string
+                                      pattern: ^[A-Za-z0-9_-]{1,64}$
+                                    size:
+                                      type: string
+                                      enum:
+                                        - cube
+                                        - fat
+                                        - tall
+                                        - bigCube
+                                  required:
+                                    - cardId
+                                    - size
+                                  additionalProperties: false
+                              overrides:
+                                default: {}
+                                type: object
+                                propertyNames:
+                                  type: string
+                                  enum:
+                                    - "2"
+                                    - "4"
+                                additionalProperties:
+                                  type: object
+                                  properties:
+                                    order:
+                                      type: array
+                                      items:
+                                        type: string
+                                        pattern: ^[A-Za-z0-9_-]{1,64}$
+                                    sizes:
+                                      default: {}
+                                      type: object
+                                      propertyNames:
+                                        type: string
+                                        pattern: ^[A-Za-z0-9_-]{1,64}$
+                                      additionalProperties:
+                                        type: string
+                                        enum:
+                                          - cube
+                                          - fat
+                                          - tall
+                                          - bigCube
+                                  required:
+                                    - sizes
+                                  additionalProperties: false
                             required:
-                              - version
-                              - defaults
-                              - layout
-                              - cards
+                              - baseColumns
+                              - items
+                              - overrides
                             additionalProperties: false
-                          card:
-                            $ref: "#/components/schemas/DashboardCard"
                           cards:
+                            maxItems: 256
                             type: array
                             items:
-                              type: object
-                              properties:
-                                id:
-                                  type: string
-                                title:
-                                  type: string
-                                visualization:
-                                  type: string
-                              required:
-                                - id
-                                - title
-                                - visualization
-                              additionalProperties: false
+                              $ref: "#/components/schemas/DashboardCard"
                         required:
-                          - id
-                          - teamId
-                          - visibility
-                          - name
-                          - description
-                          - icon
-                          - isOwner
-                          - canEdit
-                          - canDelete
-                          - revision
-                          - createdAt
-                          - updatedAt
-                          - configVersion
-                          - cardCount
+                          - version
+                          - defaults
+                          - layout
+                          - cards
                         additionalProperties: false
+                      card:
+                        $ref: "#/components/schemas/DashboardCard"
+                      cards:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                            title:
+                              type: string
+                            visualization:
+                              type: string
+                          required:
+                            - id
+                            - title
+                            - visualization
+                          additionalProperties: false
+                    required:
+                      - id
+                      - teamId
+                      - visibility
+                      - name
+                      - description
+                      - icon
+                      - isOwner
+                      - canEdit
+                      - canDelete
+                      - revision
+                      - createdAt
+                      - updatedAt
+                      - configVersion
+                      - cardCount
+                    additionalProperties: false
                   meta:
                     $ref: "#/components/schemas/ApiV1ResponseMeta"
                 required:
@@ -54825,68 +54850,6 @@ components:
             - number
             - "null"
       additionalProperties: false
-    CoreTeamDashboardsGetLayout:
-      type: object
-      properties:
-        baseColumns:
-          type: number
-          const: 6
-        items:
-          type: array
-          items:
-            type: object
-            properties:
-              cardId:
-                type: string
-                pattern: ^[A-Za-z0-9_-]{1,64}$
-              size:
-                type: string
-                enum:
-                  - cube
-                  - fat
-                  - tall
-                  - bigCube
-            required:
-              - cardId
-              - size
-            additionalProperties: false
-        overrides:
-          default: {}
-          type: object
-          propertyNames:
-            type: string
-            enum:
-              - "2"
-              - "4"
-          additionalProperties:
-            type: object
-            properties:
-              order:
-                type: array
-                items:
-                  type: string
-                  pattern: ^[A-Za-z0-9_-]{1,64}$
-              sizes:
-                default: {}
-                type: object
-                propertyNames:
-                  type: string
-                  pattern: ^[A-Za-z0-9_-]{1,64}$
-                additionalProperties:
-                  type: string
-                  enum:
-                    - cube
-                    - fat
-                    - tall
-                    - bigCube
-            required:
-              - sizes
-            additionalProperties: false
-      required:
-        - baseColumns
-        - items
-        - overrides
-      additionalProperties: false
     SiteAnalyticsContext:
       type: object
       properties:
@@ -55266,64 +55229,6 @@ components:
         - cls
         - inp
       additionalProperties: false
-    CoreTeamDashboardsGetDefaults:
-      type: object
-      properties:
-        range:
-          default:
-            preset: 30d
-          type: object
-          properties:
-            preset:
-              type: string
-              enum:
-                - 30m
-                - 1h
-                - today
-                - yesterday
-                - thisWeek
-                - thisMonth
-                - thisYear
-                - 24h
-                - 7d
-                - 30d
-                - 90d
-                - 6m
-                - 12m
-          required:
-            - preset
-          additionalProperties: false
-        filterDsl:
-          default: ""
-          type: string
-          maxLength: 65536
-        scopePreference:
-          default: auto
-          type: string
-          enum:
-            - auto
-            - event
-            - session
-            - visitor
-        comparison:
-          default:
-            mode: off
-          type: object
-          properties:
-            mode:
-              type: string
-              enum:
-                - off
-                - previous
-          required:
-            - mode
-          additionalProperties: false
-      required:
-        - range
-        - filterDsl
-        - scopePreference
-        - comparison
-      additionalProperties: false
     CoreTeamDashboardsGetContext:
       type: object
       properties:
@@ -55345,7 +55250,46 @@ components:
             - session
             - visitor
         range:
-          $ref: "#/components/schemas/CoreTeamDashboardsGetRange"
+          anyOf:
+            - type: object
+              properties:
+                preset:
+                  type: string
+                  enum:
+                    - 30m
+                    - 1h
+                    - today
+                    - yesterday
+                    - thisWeek
+                    - thisMonth
+                    - thisYear
+                    - 24h
+                    - 7d
+                    - 30d
+                    - 90d
+                    - 6m
+                    - 12m
+              required:
+                - preset
+              additionalProperties: false
+            - type: object
+              properties:
+                preset:
+                  type: string
+                  const: custom
+                from:
+                  type: integer
+                  minimum: 0
+                  maximum: 8640000000000000
+                to:
+                  type: integer
+                  exclusiveMinimum: 0
+                  maximum: 8640000000000000
+              required:
+                - preset
+                - from
+                - to
+              additionalProperties: false
         comparison:
           type: string
           enum:
@@ -58011,161 +57955,6 @@ components:
         - transforms
         - visualization
       additionalProperties: false
-    DashboardCardV1:
-      type: object
-      properties:
-        id:
-          type: string
-          pattern: ^[A-Za-z0-9_-]{1,64}$
-        title:
-          default: ""
-          type: string
-          maxLength: 120
-        description:
-          default: ""
-          type: string
-          maxLength: 500
-        visualization:
-          type: object
-          properties:
-            type:
-              type: string
-              enum:
-                - metric
-                - metric-list
-                - time-series
-                - category-bar
-                - ranking
-                - donut
-                - ratio-bar
-                - table
-                - funnel
-                - geo-map
-                - heatmap
-                - retention
-                - radar
-                - text
-            options:
-              default: {}
-              type: object
-              propertyNames:
-                type: string
-                maxLength: 64
-              additionalProperties: {}
-          required:
-            - type
-            - options
-          additionalProperties: false
-        slots:
-          type: object
-          propertyNames:
-            type: string
-            pattern: ^[A-Za-z0-9_-]{1,64}$
-          additionalProperties:
-            type: object
-            properties:
-              type:
-                anyOf:
-                  - type: object
-                    properties:
-                      definitionId:
-                        type: string
-                        pattern: ^[a-z][a-z0-9-]*(\.[a-z0-9-]+)*$
-                      shape:
-                        type: string
-                        enum:
-                          - scalar
-                          - time-series
-                          - category-series
-                          - geo-series
-                          - ordered-steps
-                          - matrix
-                          - cohort-matrix
-                          - table
-                      semanticParams:
-                        default: {}
-                        type: object
-                        propertyNames:
-                          type: string
-                          maxLength: 64
-                        additionalProperties: {}
-                    required:
-                      - definitionId
-                      - shape
-                      - semanticParams
-                    additionalProperties: false
-                  - type: "null"
-              bindings:
-                maxItems: 8
-                type: array
-                items:
-                  type: object
-                  properties:
-                    id:
-                      type: string
-                      pattern: ^[A-Za-z0-9_-]{1,64}$
-                    label:
-                      type: string
-                      maxLength: 80
-                    source:
-                      $ref: "#/components/schemas/CoreTeamDashboardsGetSource"
-                    sourceParams:
-                      default: {}
-                      type: object
-                      propertyNames:
-                        type: string
-                        maxLength: 64
-                      additionalProperties:
-                        anyOf:
-                          - type: string
-                            maxLength: 2000
-                          - type: number
-                          - type: boolean
-                          - type: "null"
-                    context:
-                      type: object
-                      properties:
-                        filterMode:
-                          type: string
-                          enum:
-                            - inherit
-                            - independent
-                        filterDsl:
-                          default: ""
-                          type: string
-                          maxLength: 65536
-                        scopePreference:
-                          default: auto
-                          type: string
-                          enum:
-                            - auto
-                            - event
-                            - session
-                            - visitor
-                        range:
-                          $ref: "#/components/schemas/CoreTeamDashboardsGetRange"
-                      required:
-                        - filterMode
-                        - filterDsl
-                        - scopePreference
-                      additionalProperties: false
-                  required:
-                    - id
-                    - source
-                    - sourceParams
-                    - context
-                  additionalProperties: false
-            required:
-              - type
-              - bindings
-            additionalProperties: false
-      required:
-        - id
-        - title
-        - description
-        - visualization
-        - slots
-      additionalProperties: false
     ApiV1ErrorEnvelope:
       type: object
       properties:
@@ -58683,47 +58472,6 @@ components:
             - updatedAt
           additionalProperties: false
         - type: "null"
-    CoreTeamDashboardsGetRange:
-      anyOf:
-        - type: object
-          properties:
-            preset:
-              type: string
-              enum:
-                - 30m
-                - 1h
-                - today
-                - yesterday
-                - thisWeek
-                - thisMonth
-                - thisYear
-                - 24h
-                - 7d
-                - 30d
-                - 90d
-                - 6m
-                - 12m
-          required:
-            - preset
-          additionalProperties: false
-        - type: object
-          properties:
-            preset:
-              type: string
-              const: custom
-            from:
-              type: integer
-              minimum: 0
-              maximum: 8640000000000000
-            to:
-              type: integer
-              exclusiveMinimum: 0
-              maximum: 8640000000000000
-          required:
-            - preset
-            - from
-            - to
-          additionalProperties: false
     EventsIngestVisitId:
       anyOf:
         - type: string

@@ -6,6 +6,7 @@ import {
 } from "@/components/dashboard/custom-dashboards/canvas-plot-fields";
 import {
   axisName,
+  axisUnit,
   cappedRows,
   padded,
   range,
@@ -940,6 +941,18 @@ describe("Canvas field readers against a previous period", () => {
     expect(unit(field)).toBe("Count");
     expect(unit({ ...field, column: { ...weight, unit: "ms" } })).toBe("ms");
     expect(unit(undefined)).toBeUndefined();
+
+    const duration = {
+      ...field,
+      column: { ...weight, label: "Read time", unit: "ms" },
+    };
+    expect(unit(duration)).toBe("ms");
+    expect(axisUnit(duration)).toBe("Read time");
+    expect(axisUnit(field)).toBe("Count");
+    expect(axisUnit({ ...field, column: { ...weight, unit: "MB" } })).toBe(
+      "MB",
+    );
+    expect(axisUnit(undefined)).toBeUndefined();
 
     const locale = { locale: "en" as const };
     expect(axisName(locale, undefined)).toBeUndefined();
