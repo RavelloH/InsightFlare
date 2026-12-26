@@ -6,10 +6,6 @@ import { defineConfig } from "vitest/config";
 const VITEST_MAX_WORKERS = Math.min(16, Math.max(1, osCpus().length));
 
 export default defineConfig({
-  oxc: false,
-  esbuild: {
-    jsx: "automatic",
-  },
   test: {
     environment:
       "./packages/sdk-browser/tests/fixtures/next-tracker-environment.ts",
@@ -30,9 +26,9 @@ export default defineConfig({
       "**/e2e/**",
     ],
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
       "cloudflare:workers": path.resolve(
-        __dirname,
+        import.meta.dirname,
         "./src/test/shims/cloudflare-workers.ts",
       ),
     },
@@ -47,9 +43,9 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
       "cloudflare:workers": path.resolve(
-        __dirname,
+        import.meta.dirname,
         "./src/test/shims/cloudflare-workers.ts",
       ),
     },
