@@ -6081,6 +6081,7 @@ customDashboards:
       unmatched: "{count} not on the map"
       hiddenSteps: "{count} more steps"
       pivotTooLarge: "More than 32,000 cells. Narrow the date range or use fewer dimensions"
+      noCampaign: "No visits with utm_campaign in this selection"
       rankLimit: "Showing the {count} most viewed pages"
       partial: "Partial data"
       approximate: "Approximate"

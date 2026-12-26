@@ -45,7 +45,7 @@ export function canvasExploreExecutor(
   resolveSite: (siteId: string) => Promise<AuthorizedCanvasExploreSite | null>,
   nowMs: number,
 ): NonNullable<CanvasCardReadOptions["executeExplore"]> {
-  return async (siteId, input, filters, signal, factBrush) => {
+  return async (siteId, input, filters, signal, factBrush, pageSeriesLimit) => {
     if (signal.aborted)
       return { ok: false, error: { kind: "request-cancelled" } };
     const authority = await resolveSite(siteId);
@@ -57,6 +57,7 @@ export function canvasExploreExecutor(
       return { ok: false, error: { kind: "not-found", resource: "site" } };
     return executeAuthorizedExplore({
       canvasGroups: true,
+      pageSeriesLimit,
       input,
       filters,
       factBrush,

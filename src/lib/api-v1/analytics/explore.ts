@@ -144,6 +144,7 @@ export function explorePrincipalIdentity(principal: AnalyticsPrincipal) {
 export interface AuthorizedExploreRequest {
   /** Internal Canvas consumer, never a wire parameter. */
   readonly canvasGroups?: boolean;
+  readonly pageSeriesLimit?: number;
   readonly input: SiteExploreQueryDto;
   readonly context: QueryContext;
   /** Server-side identity, including credential/grant, tenant and ACL revision.
@@ -369,7 +370,10 @@ async function executeExplore(
     const query: ExploreQuery = {
       ...canonicalParams,
       ...(canonicalParams.source !== "event"
-        ? { canvasGroups: options.canvasGroups === true }
+        ? {
+            canvasGroups: options.canvasGroups === true,
+            pageSeriesLimit: options.pageSeriesLimit,
+          }
         : {}),
       context,
       authorizationFingerprint,

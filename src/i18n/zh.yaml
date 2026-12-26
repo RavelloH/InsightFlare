@@ -5958,6 +5958,7 @@ customDashboards:
       unmatched: "{count} 项无法在地图上匹配"
       hiddenSteps: "另有 {count} 步"
       pivotTooLarge: "行列组合超过 32000 个单元格，请缩小时间范围或减少维度"
+      noCampaign: "所选范围内没有带 utm_campaign 的访问"
       rankLimit: "仅显示浏览量最高的前 {count} 个页面"
       partial: "数据不完整"
       approximate: "近似值"

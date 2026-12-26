@@ -195,6 +195,100 @@ it("shows an empty campaign chart when all visits are untagged", async () => {
   }
 });
 
+it("renders the content dashboard with distinct millisecond durations and thousands of paths", async () => {
+  const fixture = openPresetDatabase();
+  try {
+    fixture.db.exec(`DELETE FROM events; DELETE FROM visits;
+      WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<54359)
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,duration_ms)
+      SELECT 1,'site-a','v'||n,'s'||n,'u'||n,
+        CASE WHEN n%3=0 THEN '/z'||(n%5) ELSE '/a'||(n%2017) END,
+        ${NOW}-1-(n%29)*86400000,${NOW}-1-(n%29)*86400000,'complete','a.test',n FROM seq;`);
+    const preset = DASHBOARD_PRESETS.find((p) => p.id === "content")!;
+    const built = instantiateDashboardPreset(
+      preset,
+      dashboardSources(preset)[0]!,
+      { cards: {}, titles: {} },
+    );
+    if (!built.ok) throw new Error(JSON.stringify(built.issues));
+    for (const name of [
+      "page-trend",
+      "page-quality",
+      "typical-read-time",
+      "read-time-range",
+      "read-time-distribution",
+    ]) {
+      const index = preset.cards.findIndex((c) => c.preset === name);
+      const card = built.config.cards[index]!;
+      const size = built.config.layout.items[index]!.size;
+      const read = await readPresetCard(fixture.env, card, size, {
+        from: NOW - 30 * 86400000,
+        to: NOW,
+      });
+      const model = buildCanvasViewModel(
+        card.visualization,
+        read.datasets,
+        read.referenceDatasets,
+        size,
+      );
+      expect
+        .soft(read.status, name)
+        .toBe(
+          ["page-quality", "typical-read-time"].includes(name)
+            ? "partial"
+            : "ok",
+        );
+      expect.soft(canvasReadyStatus(model, read.datasets), name).toBe("ready");
+      const table = read.datasets.at(-1)!;
+      const values = (id: string) =>
+        table.rows.map((row) => {
+          const cell = readDatasetValue(row, id);
+          if (cell.kind !== "value") throw new Error(id);
+          return cell.value;
+        });
+      if (name === "page-trend") {
+        expect([...new Set(values("series"))].sort()).toEqual([
+          "/z0",
+          "/z1",
+          "/z2",
+          "/z3",
+          "/z4",
+        ]);
+        expect(
+          values("value")
+            .map(Number)
+            .reduce((a, b) => a + b, 0),
+        ).toBe(Math.floor(54359 / 3));
+        expect(table.totals).toBeUndefined();
+      } else if (name === "read-time-distribution") {
+        expect(
+          values("duration_frequency")
+            .map(Number)
+            .reduce((a, b) => a + b, 0),
+        ).toBe(54359);
+      } else if (name === "read-time-range") {
+        expect(table.rows).toHaveLength(29);
+        // First day has the arithmetic sequence 28,57,...,54345.
+        expect(Number(values("center")[0])).toBe(27186.5);
+        expect(Number(values("lower")[0])).toBe(13607.25);
+        expect(Number(values("upper")[0])).toBe(40765.75);
+      } else {
+        expect(table.rows).toHaveLength(1000);
+        expect(table.totals).toBeUndefined();
+        expect(values("page")[0]).toBe("/z1");
+        expect(values("views")[0]).toBe(3624);
+        expect(
+          Number(values(name === "page-quality" ? "duration" : "mean")[0]),
+        ).toBe(27178.5);
+        if (name === "typical-read-time")
+          expect(Number(values("median")[0])).toBe(27178.5);
+      }
+    }
+  } finally {
+    fixture.db.close();
+  }
+}, 30000);
+
 it("keeps a month of grouped Canvas results complete across 18 sites", async () => {
   const large = openPresetDatabase();
   try {
