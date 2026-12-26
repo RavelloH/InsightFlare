@@ -38,7 +38,7 @@ import { InsightCard } from "./insight-card";
 import { insightDataTarget } from "./insight-data-target";
 import {
   InsightFilterSelects,
-  InsightGrid,
+  InsightGroups,
   useInsightFilters,
 } from "./insight-list";
 import {
@@ -297,8 +297,10 @@ export function InsightsClientPage({
                 type="fade"
               >
                 {items.length > 0 ? (
-                  <InsightGrid
+                  <InsightGroups
                     items={items}
+                    now={list.dataUpdatedAt}
+                    copy={copy}
                     renderItem={(item) => (
                       <InsightCard
                         siteId={siteId}

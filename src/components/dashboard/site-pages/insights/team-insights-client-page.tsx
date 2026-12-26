@@ -46,7 +46,7 @@ import { insightDataTarget } from "./insight-data-target";
 import {
   ALL_INSIGHTS,
   InsightFilterSelects,
-  InsightGrid,
+  InsightGroups,
   useInsightFilters,
 } from "./insight-list";
 import { type InsightTextContext, isNewInsight } from "./insight-text";
@@ -205,8 +205,10 @@ export function TeamInsightsClientPage({
                 type="fade"
               >
                 {items.length > 0 ? (
-                  <InsightGrid
+                  <InsightGroups
                     items={items}
+                    now={list.dataUpdatedAt}
+                    copy={copy}
                     renderItem={(item) => (
                       <InsightCard
                         siteId={item.siteId}

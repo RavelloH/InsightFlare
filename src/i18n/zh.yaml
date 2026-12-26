@@ -1838,6 +1838,11 @@ insights:
     allOn: "全部开启"
     allOff: "全部关闭"
     save: "保存"
+  groups:
+    open: "进行中"
+    week: "最近 7 天"
+    month: "最近 30 天"
+    older: "更早"
   status:
     open: "进行中"
     recovered: "已恢复"

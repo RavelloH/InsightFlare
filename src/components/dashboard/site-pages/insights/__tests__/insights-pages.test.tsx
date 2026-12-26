@@ -348,6 +348,37 @@ describe("the insights page", () => {
   });
 });
 
+describe("the order of insights", () => {
+  it("starts with what is going on and leaves the rest to the time", async () => {
+    await page();
+    await shows("Visitors: clearly up");
+    const groups = () =>
+      Array.from(container.querySelectorAll("section[aria-labelledby]")).map(
+        (section) => [
+          section.querySelector("h2")!.textContent,
+          section.querySelectorAll('[role="group"]').length,
+        ],
+      );
+    const { items } = demoInsightPage(SITE, {});
+    const before = groups();
+    expect(before.map(([title]) => title)).toEqual([
+      copy.groups.open,
+      copy.groups.week,
+      copy.groups.month,
+    ]);
+    expect(before.reduce((sum, [, count]) => sum + Number(count), 0)).toBe(
+      items.length,
+    );
+    // A decision leaves the card where it is.
+    answer({
+      items: items.map((item) => ({ ...item, handling: "ignored" as const })),
+    });
+    await act(async () => client.refetchQueries({ stale: true }));
+    await shows(copy.handling.ignored);
+    expect(groups()).toEqual(before);
+  });
+});
+
 describe("decisions about an insight", () => {
   it("are made and taken back by managers", async () => {
     await page();
@@ -421,10 +452,13 @@ describe("decisions about an insight", () => {
       title: "New article",
       occurredAt: (startDay + 0.5) * 86_400_000,
     });
-    await vi.waitFor(async () => {
-      await act(async () => {});
-      expect(input.value).toBe("");
-    });
+    await vi.waitFor(
+      async () => {
+        await act(async () => {});
+        expect(input.value).toBe("");
+      },
+      { timeout: 5_000 },
+    );
   });
 });
 

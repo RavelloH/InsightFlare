@@ -1842,6 +1842,11 @@ insights:
     allOn: "すべて有効"
     allOff: "すべて無効"
     save: "保存"
+  groups:
+    open: "継続中"
+    week: "過去7日間"
+    month: "過去30日間"
+    older: "それ以前"
   status:
     open: "継続中"
     recovered: "普段の水準に回復"

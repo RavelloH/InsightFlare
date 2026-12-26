@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useMemo } from "react";
+import { Fragment, type ReactNode, useId, useMemo } from "react";
 
 import { SectionSelect } from "@/components/dashboard/site-pages/attribution/section-select";
 import {
@@ -88,25 +88,65 @@ export function InsightFilterSelects({
   );
 }
 
-/** The latest first, and of those from the same day the important ones. */
-export function InsightGrid<Item extends InsightItem>({
+const DAY_MS = 86_400_000;
+const GROUPS = ["open", "week", "month", "older"] as const;
+
+/**
+ * What is going on comes first, and the rest by time. A decision does not move
+ * a card, which would be gone from under the hand that made it.
+ */
+function groupOf(
+  { status, lastDay }: InsightItem,
+  today: number,
+): (typeof GROUPS)[number] {
+  if (status === "open") return "open";
+  const age = today - lastDay;
+  return age <= 7 ? "week" : age <= 30 ? "month" : "older";
+}
+
+export function InsightGroups<Item extends InsightItem>({
   items,
+  now,
+  copy,
   renderItem,
 }: {
+  /** The latest first. */
   readonly items: readonly Item[];
+  readonly now: number;
+  readonly copy: AppMessages["insights"];
   readonly renderItem: (item: Item) => ReactNode;
 }) {
-  const isPressing = ({ important, handling }: Item) =>
-    Number(important && !handling);
-  const sorted = [...items].sort(
-    (left, right) =>
-      right.lastDay - left.lastDay || isPressing(right) - isPressing(left),
-  );
+  const id = useId();
+  const today = Math.floor(now / DAY_MS);
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      {sorted.map((item) => (
-        <Fragment key={item.id}>{renderItem(item)}</Fragment>
-      ))}
+    <div className="space-y-8">
+      {GROUPS.map((group) => {
+        const ofGroup = items.filter((item) => groupOf(item, today) === group);
+        if (ofGroup.length === 0) return null;
+        const sorted =
+          group === "open"
+            ? ofGroup.sort(
+                (left, right) =>
+                  Number(right.important) - Number(left.important),
+              )
+            : ofGroup;
+        return (
+          <section
+            key={group}
+            aria-labelledby={`${id}-${group}`}
+            className="space-y-3"
+          >
+            <h2 id={`${id}-${group}`} className="text-sm font-medium">
+              {copy.groups[group]}
+            </h2>
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {sorted.map((item) => (
+                <Fragment key={item.id}>{renderItem(item)}</Fragment>
+              ))}
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 }

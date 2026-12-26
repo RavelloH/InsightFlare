@@ -1851,6 +1851,11 @@ insights:
     allOn: "Turn all on"
     allOff: "Turn all off"
     save: "Save"
+  groups:
+    open: "Ongoing"
+    week: "Last 7 days"
+    month: "Last 30 days"
+    older: "Older"
   status:
     open: "Ongoing"
     recovered: "Back to usual"
