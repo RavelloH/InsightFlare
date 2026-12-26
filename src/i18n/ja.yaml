@@ -1817,13 +1817,45 @@ insights:
   new: "新着"
   important: "重要"
   automated: "自動アクセスの可能性"
+  openImportant: "進行中の重要な変化があります"
+  handling:
+    ignore: "無視"
+    undo: "元に戻す"
+    ignored: "無視済み"
+    normal: "正常な変化"
+    ignoredBy: "{name}さんが{time}にこの変化を無視しました。大幅に拡大した場合や新しい主な参照元が現れた場合は、再び表示します。"
+    normalBy: "{name}さんが{time}に正常な変化としました。この期間は普段の水準に含めません。大幅に拡大した場合は、再び表示します。"
+    someone: "チームメンバー"
+    reason: "原因をご存じですか？"
+    reasonPlaceholder: "例：新しい記事を公開"
+    reasonSave: "注釈として保存"
+    reasonSaved: "その日の注釈として保存しました。"
+    outdated: "この変化は更新されました。もう一度ご確認ください。"
+    markNormal: "これは正常です"
+  team:
+    subtitle: "チームの各サイトで普段と大きく異なる変化です。"
+    site: "サイト"
+    allSites: "すべてのサイト"
+    empty: "目立った変化はありません"
+    manage: "サイトを管理"
+    manageHint: "毎日自動で分析するサイトを選択します。"
+    allOn: "すべて有効"
+    allOff: "すべて無効"
+    save: "保存"
+  groups:
+    open: "継続中"
+    week: "過去7日間"
+    month: "過去30日間"
+    older: "それ以前"
   status:
     open: "継続中"
     recovered: "普段の水準に回復"
     level: "新しい通常水準"
+    handled: "対応済み"
     stopped: "引き続きデータがほとんどなし"
-  lasted: "{count}日間継続"
-  mainSource: "主な参照元：{name}"
+  lasted: "継続期間"
+  days: "{count}日間"
+  mainSource: "主な参照元"
   filters:
     category: "カテゴリー"
     importance: "重要度"
@@ -1863,8 +1895,11 @@ insights:
     week: "7日間で{value}、普段は約{expected}"
     month: "28日間で{value}、その前の28日間は{expected}"
   detail:
-    chart: "1日ごとの{subject}"
-    noChart: "当時の日別データは削除されています。"
+    show: "詳細を表示"
+    hide: "詳細を隠す"
+    noChart: "次回の分析後にグラフが表示されます。"
+    before: "その前の28日間"
+    inWindow: "{label}（{window}）"
     signals: "関連する変化"
     what: "内容"
     day: "日付"
@@ -4444,12 +4479,13 @@ systemSettings:
     - ここに送信者名、送信者メール、Reply-To、Resend API キーを入力します。
     - 設定を保存し、テストメールを送信して配信を確認します。
   retentionTitle: 運用データの保持期間
-  retentionDescription: "タスク実行、タスクログ、通知メッセージ、AI 使用量の保持期間を設定します。変更は新しいレコードにのみ適用されます。ただし AI 使用量は、期間を過ぎた日の分が次回の日次メンテナンスで削除されます。"
+  retentionDescription: "タスク実行、タスクログ、通知メッセージ、AI 使用量、インサイトの保持期間を設定します。変更は新しいレコードにのみ適用されます。ただし AI 使用量とインサイトは、期間を過ぎた分が次回の日次メンテナンスで削除されます。継続中のインサイトは削除されず、その他のインサイトも分析に必要なため 100 日以上保持されます。"
   scheduledTaskLogsDaysLabel: スケジュールタスクの実行とログ（日）
   notificationTestDaysLabel: テスト通知（日）
   notificationAttentionDaysLabel: 警告・重大通知（日）
   notificationDefaultDaysLabel: その他の通知（日）
   aiUsageDaysLabel: "AI 使用量（日）"
+  insightDaysLabel: "インサイト（日）"
   retentionRangeHint: 1〜3650 の整数日を入力してください。
   retentionSave: "設定を保存"
   retentionSaving: 保存中...
@@ -4782,6 +4818,7 @@ workspace:
   totalsHint: "アクセスできる全プロジェクトを前の期間と比較します"
   summary: "{teams} チーム · {sites} プロジェクト"
   recentSites: 作業を再開
+  insights: "最近の変化"
   attention: 未対応
   noAttention: 対応が必要な通知はありません
   viewAllNotifications: すべての通知

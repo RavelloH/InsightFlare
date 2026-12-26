@@ -1816,13 +1816,45 @@ insights:
   new: "新"
   important: "重要"
   automated: "疑似自動流量"
+  openImportant: "有進行中的重要變化"
+  handling:
+    ignore: "忽略"
+    undo: "復原"
+    ignored: "已忽略"
+    normal: "正常變化"
+    ignoredBy: "{name}於 {time} 忽略了這項變化。變化明顯擴大或出現新的主要來源時，會重新提示。"
+    normalBy: "{name}於 {time} 標為正常變化。這些天不計入往常水準；變化明顯擴大時，會重新提示。"
+    someone: "團隊成員"
+    reason: "知道原因？"
+    reasonPlaceholder: "例如：發布了新文章"
+    reasonSave: "儲存為標註"
+    reasonSaved: "已儲存為當天的標註。"
+    outdated: "這項變化剛剛更新過，請重新查看後再選擇。"
+    markNormal: "這屬於正常"
+  team:
+    subtitle: "團隊各網站與往常相比的明顯變化。"
+    site: "網站"
+    allSites: "全部網站"
+    empty: "沒有明顯變化"
+    manage: "管理網站"
+    manageHint: "選擇哪些網站每天自動分析。"
+    allOn: "全部開啟"
+    allOff: "全部關閉"
+    save: "儲存"
+  groups:
+    open: "進行中"
+    week: "最近 7 天"
+    month: "最近 30 天"
+    older: "更早"
   status:
     open: "進行中"
     recovered: "已恢復"
     level: "已成為新的常態"
+    handled: "已處理"
     stopped: "仍幾乎沒有資料"
-  lasted: "持續 {count} 天"
-  mainSource: "主要來源：{name}"
+  lasted: "持續"
+  days: "{count} 天"
+  mainSource: "主要來源"
   filters:
     category: "類別"
     importance: "重要程度"
@@ -1862,8 +1894,11 @@ insights:
     week: "7 天 {value}，往常約 {expected}"
     month: "28 天 {value}，之前 28 天 {expected}"
   detail:
-    chart: "每天的{subject}"
-    noChart: "當時的每日資料已清理。"
+    show: "檢視詳情"
+    hide: "收起詳情"
+    noChart: "下次分析後會顯示圖表。"
+    before: "之前 28 天"
+    inWindow: "{label}（{window}）"
     signals: "相關變化"
     what: "內容"
     day: "日期"
@@ -4433,12 +4468,13 @@ systemSettings:
     - 回到這裡填寫發件人名稱、發件電子郵件、Reply-To 和 Resend API Key。
     - 儲存後使用測試收件人傳送一封測試郵件，確認投遞鏈路正常。
   retentionTitle: 執行資料保留期
-  retentionDescription: "設定任務執行記錄、輸出記錄、通知訊息和 AI 用量的保留時間。修改只影響新增記錄，但 AI 用量除外：超出天數的用量會在下一次每日維護時刪除。"
+  retentionDescription: "設定任務執行記錄、輸出記錄、通知訊息、AI 用量和洞察的保留時間。修改只影響新增記錄，但 AI 用量和洞察除外：超出天數的會在下一次每日維護時刪除。進行中的洞察不會刪除，其他洞察因分析需要至少保留 100 天。"
   scheduledTaskLogsDaysLabel: 排程任務執行與輸出記錄（天）
   notificationTestDaysLabel: 測試通知（天）
   notificationAttentionDaysLabel: 警告和嚴重通知（天）
   notificationDefaultDaysLabel: 其他通知（天）
   aiUsageDaysLabel: "AI 用量（天）"
+  insightDaysLabel: "洞察（天）"
   retentionRangeHint: 請輸入 1 到 3650 之間的整數天數。
   retentionSave: "儲存設定"
   retentionSaving: 儲存中...
@@ -4768,6 +4804,7 @@ workspace:
   totalsHint: "比較所有可存取專案的上一期資料"
   summary: "{teams} 個團隊 · {sites} 個專案"
   recentSites: 繼續工作
+  insights: "近期變化"
   attention: 待處理
   noAttention: 沒有需要處理的通知
   viewAllNotifications: 全部通知

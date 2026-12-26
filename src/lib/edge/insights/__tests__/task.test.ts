@@ -11,6 +11,7 @@ import {
   readInsightGoalNames,
   readInsightSettings,
   requestInsightRun,
+  saveInsightHandling,
   saveInsightSettings,
 } from "@/lib/edge/insights/insight-store";
 import { runInsightTask } from "@/lib/edge/insights/task";
@@ -273,6 +274,205 @@ describe("the insight task", () => {
     ]);
   });
 
+  it("keeps what the team decided until a change doubles", async () => {
+    history(60);
+    await enable({});
+    await run();
+    visitors(-1, 100);
+    tomorrow();
+    await run();
+    const [{ id }] = await insights();
+    const handle = async (
+      handling: "ignored" | "normal" | null,
+      siteId = SITE,
+      seenAt?: number,
+    ) =>
+      saveInsightHandling(env, {
+        siteId,
+        id: id!,
+        handling,
+        seenAt: seenAt ?? (await insights())[0]!.updatedAt,
+        userId: "user-1",
+      });
+    expect(await handle("ignored", "site-2")).toBe("missing");
+    expect(await handle("ignored", SITE, NOW)).toBe("changed");
+    // Nothing was decided, so no analysis has to start over.
+    expect(
+      db.prepare("SELECT SUM(decisions) AS n FROM site_insight_settings").get(),
+    ).toMatchObject({ n: 0 });
+    expect(await insights()).toMatchObject([{ handling: null }]);
+    expect(await handle("ignored")).toBe("saved");
+    const about = () =>
+      db
+        .prepare(
+          "SELECT handled_peak IS json_extract(data_json, '$.peak') AS same, handled_peak AS peak FROM site_insights",
+        )
+        .get();
+    expect(about()).toMatchObject({ same: 1 });
+    expect(await insights()).toMatchObject([
+      { handling: "ignored", handledBy: "owner", handledAt: NOW + DAY_MS },
+    ]);
+    const filtered = async (status: "open" | "handled") =>
+      (await listInsights(env, SITE, { limit: 5, status })).items.length;
+    expect([await filtered("open"), await filtered("handled")]).toEqual([0, 1]);
+
+    visitors(-2, 110);
+    tomorrow(2);
+    await run();
+    expect(await insights()).toMatchObject([{ handling: "ignored" }]);
+    expect(changes()).toHaveLength(1);
+
+    visitors(-3, 400);
+    tomorrow(3);
+    await run();
+    expect(await insights()).toMatchObject([
+      { handling: null, handledBy: null, handledAt: null, status: "open" },
+    ]);
+    expect(about()).toMatchObject({ peak: null });
+    expect(changes().at(-1)).toEqual({
+      kind: "bigger",
+      day: -3,
+      notifiable: 1,
+    });
+
+    // Over again, but nobody has to hear about it.
+    await handle("normal");
+    visitors(-4, 21);
+    visitors(-5, 21);
+    tomorrow(5);
+    await run();
+    expect(changes().at(-1)).toEqual({
+      kind: "recovered",
+      day: -5,
+      notifiable: 0,
+    });
+    await handle(null);
+    expect(await insights()).toMatchObject([
+      { handling: null, handledAt: null },
+    ]);
+  });
+
+  it("does not take back what has become the usual level", async () => {
+    history(60);
+    await enable({});
+    await run();
+    visitors(-1, 100);
+    tomorrow();
+    await run();
+    const [{ id, updatedAt }] = await insights();
+    const handle = (handling: "ignored" | "normal" | null) =>
+      saveInsightHandling(env, {
+        siteId: SITE,
+        id: id!,
+        handling,
+        seenAt: updatedAt!,
+        userId: "user-1",
+      });
+    expect(await handle("normal")).toBe("saved");
+    db.exec("UPDATE site_insights SET status = 'level'");
+    expect(await handle(null)).toBe("changed");
+    expect(await insights()).toMatchObject([{ handling: "normal" }]);
+
+    // One that is already the usual level needs no such decision.
+    db.exec("UPDATE site_insights SET handling = NULL");
+    expect(await handle("normal")).toBe("changed");
+    expect(await insights()).toMatchObject([{ handling: null }]);
+    expect(await handle("ignored")).toBe("saved");
+    expect(await handle(null)).toBe("saved");
+  });
+
+  it("does not start over for a decision that was already made", async () => {
+    history(60);
+    await enable({});
+    await run();
+    visitors(-1, 100);
+    tomorrow();
+    await run();
+    const [{ id, updatedAt }] = await insights();
+    const counted = [];
+    for (const handling of [null, "ignored", "ignored", null, null] as const) {
+      const result = await saveInsightHandling(env, {
+        siteId: SITE,
+        id: id!,
+        handling,
+        seenAt: updatedAt!,
+        userId: "user-1",
+      });
+      expect(result).toBe("saved");
+      counted.push(
+        (
+          db
+            .prepare("SELECT SUM(decisions) AS n FROM site_insight_settings")
+            .get() as { n: number }
+        ).n,
+      );
+    }
+    expect(counted).toEqual([0, 1, 1, 2, 2]);
+  });
+
+  it("keeps the first of two equal decisions", async () => {
+    history(60);
+    await enable({});
+    await run();
+    visitors(-1, 100);
+    tomorrow();
+    await run();
+    const [{ id, updatedAt }] = await insights();
+    const ignore = () =>
+      saveInsightHandling(env, {
+        siteId: SITE,
+        id: id!,
+        handling: "ignored",
+        seenAt: updatedAt!,
+        userId: "user-1",
+      });
+    expect(await ignore()).toBe("saved");
+    db.exec("UPDATE site_insights SET handled_at = 1, handled_peak = 2");
+    expect(await ignore()).toBe("saved");
+    expect(
+      db
+        .prepare(
+          "SELECT handled_at AS at, handled_peak AS peak FROM site_insights",
+        )
+        .get(),
+    ).toMatchObject({ at: 1, peak: 2 });
+  });
+
+  it("starts over when someone decides while it runs", async () => {
+    history(60);
+    await enable({});
+    await run();
+    visitors(-1, 100);
+    tomorrow();
+    await run();
+    visitors(-2, 400);
+    tomorrow(2);
+    const [seen] = await insights();
+    // Right before the first attempt is stored.
+    const batch = env.DB.batch.bind(env.DB);
+    let decided: string | undefined;
+    env.DB.batch = async (statements) => {
+      if (!decided) {
+        decided = "started";
+        decided = await saveInsightHandling(env, {
+          siteId: SITE,
+          id: seen!.id,
+          handling: "ignored",
+          seenAt: seen!.updatedAt,
+          userId: "user-1",
+        });
+      }
+      return batch(statements);
+    };
+    await run();
+    expect(decided).toBe("saved");
+    // The decision was about the smaller change.
+    expect(await insights()).toMatchObject([
+      { handling: null, handledAt: null },
+    ]);
+    expect(changes()).toMatchObject([{ kind: "new" }, { kind: "bigger" }]);
+  });
+
   it("goes on where it was stopped", async () => {
     history(100, { 20: 200 });
     await enable({});
@@ -518,6 +718,11 @@ describe("reading insights", () => {
     // Only what the page needs.
     expect(first.items[0]).toEqual({
       id: "b",
+      siteId: SITE,
+      updatedAt: 1,
+      handling: null,
+      handledAt: null,
+      handledBy: null,
       family: "event",
       direction: "up",
       status: "recovered",

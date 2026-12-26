@@ -40,6 +40,7 @@ import {
   RiPlugLine,
   RiSettings3Line,
 } from "@remixicon/react";
+import { useQuery } from "@tanstack/react-query";
 
 import { AppShellLayout } from "@/components/app-shell-layout";
 import { AppSidebarBrand } from "@/components/app-sidebar-brand";
@@ -67,6 +68,10 @@ import {
 import { HeaderReveal } from "@/components/header-reveal";
 import { useAccountPreferencesFromUser } from "@/components/time-zone-provider";
 import { APP_WEBSITE_URL } from "@/lib/constants";
+import {
+  fetchInsights,
+  insightKeys,
+} from "@/lib/dashboard/client/data/insights";
 import { canManageTeam } from "@/lib/dashboard/permissions";
 import {
   parseFilterDocumentFromSearchParams,
@@ -538,6 +543,19 @@ export function DashboardShell({
         : systemPerformanceSections.length > 0
           ? systemPerformanceSections
           : integrationSections;
+  const importantInsight = useQuery({
+    queryKey: insightKeys.important(activeSiteId ?? ""),
+    queryFn: async ({ signal }) =>
+      (
+        await fetchInsights(
+          activeSiteId!,
+          { status: "open", important: true },
+          { limit: 1, signal },
+        )
+      ).items.length > 0,
+    enabled: hasActiveSite && Boolean(activeSiteId),
+    staleTime: 10 * 60_000,
+  });
   const unsavedSections = useUnsavedSections();
   // The second row, for sections that are split further.
   const settingsTitles = settingsSectionTitles(messages.siteSettings);
@@ -551,7 +569,10 @@ export function DashboardShell({
           queryValue: section,
           queryDefault: section === "basic",
           notice: unsavedSections.includes(section)
-            ? messages.siteSettings.unsaved.message
+            ? {
+                label: messages.siteSettings.unsaved.message,
+                tone: "pending" as const,
+              }
             : undefined,
         }))
       : siteNavigation.pages.map((page) => ({
@@ -1337,6 +1358,7 @@ export function DashboardShell({
                       !isNewDashboardRoute &&
                       // Insights come with their own days.
                       currentAnalyticsSection !== "insights" &&
+                      routeState.activeTeamSectionKey !== "insights" &&
                       (Boolean(liveActiveTeamSlug) ||
                         isAdminObservabilityRoute ||
                         isWorkspace ||
@@ -1374,6 +1396,13 @@ export function DashboardShell({
                   queryKey: item.queryKey,
                   queryValue: item.queryValue,
                   queryDefault: item.queryDefault,
+                  notice:
+                    item.key === "insights" && importantInsight.data
+                      ? {
+                          label: messages.insights.openImportant,
+                          tone: "news" as const,
+                        }
+                      : undefined,
                 }))}
               />
             </HeaderReveal>

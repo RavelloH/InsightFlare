@@ -716,7 +716,8 @@ CREATE TABLE site_insight_settings (
   -- Levels that became normal and scale the days before them.
   levels_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(levels_json)),
   updated_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  decisions INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE site_insights (
@@ -732,7 +733,13 @@ CREATE TABLE site_insights (
   time_zone TEXT NOT NULL,
   data_json TEXT NOT NULL CHECK (json_valid(data_json)),
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  handling TEXT
+  CHECK (handling IN ('ignored', 'normal')),
+  handled_by_user_id TEXT
+  REFERENCES users(id) ON DELETE SET NULL,
+  handled_at INTEGER,
+  handled_peak REAL
 );
 
 CREATE INDEX idx_site_insights_site_day
@@ -1020,4 +1027,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0065_visit_active_partial_indexes.sql'),
   ('0066_revenue_conflicts.sql'),
   ('0067_site_insight_days.sql'),
-  ('0068_site_insights.sql');
+  ('0068_site_insights.sql'),
+  ('0069_site_insight_handling.sql');

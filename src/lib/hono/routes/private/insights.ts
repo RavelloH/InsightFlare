@@ -3,7 +3,6 @@ import { z } from "zod";
 
 import { normalizeTimeZone } from "@/lib/analytics/time-zone";
 import { readBoundedJson } from "@/lib/api-v1/application/request-budget";
-import { readInsightDays } from "@/lib/edge/insights/day-store";
 import {
   type InsightCursor,
   listInsights,
@@ -12,6 +11,7 @@ import {
   readInsightGoalNames,
   readInsightSettings,
   requestInsightRun,
+  saveInsightHandling,
   saveInsightSettings,
 } from "@/lib/edge/insights/insight-store";
 import { startInsightTask } from "@/lib/edge/insights/start";
@@ -29,17 +29,15 @@ import {
   demoInsightDetail,
   demoInsightPage,
   requestDemoInsightRun,
+  saveDemoInsightHandling,
   saveDemoInsightSettings,
 } from "@/lib/insights/demo";
-import { insightDayValue } from "@/lib/insights/lifecycle";
-import { bad, forb, jsonResponseFor, nf } from "@/lib/response";
+import { bad, conflict, forb, jsonResponseFor, nf } from "@/lib/response";
 
 const isDemoBuild = import.meta.env.VITE_DEMO_MODE === "1";
 /** Days that the chart shows before and after a change. */
-const DAYS_BEFORE = 28;
-const DAYS_AFTER = 14;
 
-const listSchema = z.object({
+export const insightListSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
   cursor: z
     .string()
@@ -65,6 +63,13 @@ const settingsSchema = z.strictObject({
     .min(0)
     .max(INSIGHT_RUN_SLOTS - 1)
     .optional(),
+  /** Keeps the time zone and time that a site has. */
+  onlySwitch: z.boolean().optional(),
+});
+
+const handlingSchema = z.strictObject({
+  handling: z.enum(["ignored", "normal"]).nullable(),
+  seenAt: z.number().int(),
 });
 
 export const privateInsightRoutes = new Hono<AppEnv>();
@@ -82,7 +87,7 @@ const requireManager = (c: Context<AppEnv>) =>
 
 privateInsightRoutes.get("/", async (c) => {
   const { id: siteId } = siteOf(c);
-  const parsed = listSchema.safeParse(
+  const parsed = insightListSchema.safeParse(
     Object.fromEntries(requestUrl(c).searchParams),
   );
   if (!parsed.success)
@@ -111,11 +116,16 @@ privateInsightRoutes.put("/settings", async (c) => {
   const timeZone = normalizeTimeZone(parsed.data?.timeZone);
   if (!parsed.success || !timeZone)
     return bad("Invalid insight settings", undefined, c.req.raw);
-  const { enabled, runSlot } = parsed.data;
+  const { enabled, runSlot, onlySwitch } = parsed.data;
   if (isDemoBuild)
     return jsonResponseFor(
       c.req.raw,
-      saveDemoInsightSettings(siteId, { enabled, timeZone, runSlot }),
+      saveDemoInsightSettings(siteId, {
+        enabled,
+        timeZone,
+        runSlot,
+        onlySwitch,
+      }),
     );
   const before = await readInsightSettings(c.env, siteId);
   await saveInsightSettings(c.env, {
@@ -123,6 +133,7 @@ privateInsightRoutes.put("/settings", async (c) => {
     enabled,
     timeZone,
     runSlot: runSlot ?? before?.runSlot ?? randomInsightSlot(),
+    onlySwitch,
     userId: c.get("session")!.userId,
   });
   const settings = await readInsightSettings(c.env, siteId);
@@ -145,6 +156,33 @@ privateInsightRoutes.post("/run", async (c) => {
   );
 });
 
+privateInsightRoutes.put("/:insightId/handling", async (c) => {
+  const denied = requireManager(c);
+  if (denied) return denied;
+  const { id: siteId } = siteOf(c);
+  const id = c.req.param("insightId");
+  const parsed = handlingSchema.safeParse(
+    await readBoundedJson(c.req.raw).catch(() => null),
+  );
+  if (!parsed.success)
+    return bad("Invalid insight handling", undefined, c.req.raw);
+  const { handling, seenAt } = parsed.data;
+  const result = isDemoBuild
+    ? saveDemoInsightHandling(id, handling)
+    : await saveInsightHandling(c.env, {
+        siteId,
+        id,
+        handling,
+        seenAt,
+        userId: c.get("session")!.userId,
+      });
+  if (result === "missing")
+    return nf("Insight not found", undefined, c.req.raw);
+  return result === "changed"
+    ? conflict("The insight has changed", undefined, c.req.raw)
+    : jsonResponseFor(c.req.raw, { handling });
+});
+
 privateInsightRoutes.get("/:insightId", async (c) => {
   const { id: siteId } = siteOf(c);
   const id = c.req.param("insightId");
@@ -154,24 +192,9 @@ privateInsightRoutes.get("/:insightId", async (c) => {
       ? jsonResponseFor(c.req.raw, detail)
       : nf("Insight not found", undefined, c.req.raw);
   }
-  const insight = await readInsight(c.env, siteId, id);
-  if (!insight) return nf("Insight not found", undefined, c.req.raw);
-  const { startDay, lastDay, family } = insight;
-  const lead = insight.signals[0]!;
-  const [changes, days] = await Promise.all([
-    readInsightChanges(c.env, id),
-    // Counted again for another time zone, the days still show the course.
-    readInsightDays(c.env, {
-      siteId,
-      firstDay: startDay - (family === "trend" ? 2 : 1) * DAYS_BEFORE,
-      lastDay: lastDay + DAYS_AFTER,
-    }),
-  ]);
+  if (!(await readInsight(c.env, siteId, id)))
+    return nf("Insight not found", undefined, c.req.raw);
   return jsonResponseFor(c.req.raw, {
-    changes,
-    series: days.map((day) => ({
-      day: day.day,
-      value: insightDayValue(day, lead),
-    })),
+    changes: await readInsightChanges(c.env, id),
   } satisfies InsightDetail);
 });

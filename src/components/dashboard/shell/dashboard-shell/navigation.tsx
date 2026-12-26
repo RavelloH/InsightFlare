@@ -7,6 +7,7 @@ import {
   RiGlobalLine,
   RiGroupLine,
   RiKey2Line,
+  RiLightbulbLine,
   RiLinksLine,
   RiNotification3Line,
   RiRobot2Line,
@@ -185,6 +186,7 @@ export interface SidebarRouteState {
 }
 export function getTeamSectionIcon(key: string) {
   if (key === "sites") return RiBarChartBoxLine;
+  if (key === "insights") return RiLightbulbLine;
   if (key === "site-management") return RiWindow2Line;
   if (key === "widgets") return RiApps2Line;
   if (key === "notifications") return RiNotification3Line;
@@ -390,6 +392,9 @@ export function parseSidebarRouteState(
         mode: "team",
         activeManagementSectionKey: "manage-users",
       };
+    }
+    if (localPath[1] === "insights") {
+      return { mode: "team", activeTeamSectionKey: "insights" };
     }
     if (localPath[1] === "sites") {
       return {

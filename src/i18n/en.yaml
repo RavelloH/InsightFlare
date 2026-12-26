@@ -1826,13 +1826,45 @@ insights:
   new: "New"
   important: "Important"
   automated: "Likely automated"
+  openImportant: "An important change is ongoing"
+  handling:
+    ignore: "Ignore"
+    undo: "Undo"
+    ignored: "Ignored"
+    normal: "Normal"
+    ignoredBy: "{name} ignored this change on {time}. It is reported again if it grows a lot or gets a new main source."
+    normalBy: "{name} marked this change as normal on {time}. These days do not count as usual; it is reported again if it grows a lot."
+    someone: "A team member"
+    reason: "Do you know why?"
+    reasonPlaceholder: "For example: published a new article"
+    reasonSave: "Save as annotation"
+    reasonSaved: "Saved as an annotation of that day."
+    outdated: "This change has just been updated. Please have another look."
+    markNormal: "This is normal"
+  team:
+    subtitle: "Clear changes on the sites of this team compared with what is usual."
+    site: "Site"
+    allSites: "All sites"
+    empty: "Nothing unusual"
+    manage: "Manage sites"
+    manageHint: "Choose the sites that are analyzed every day."
+    allOn: "Turn all on"
+    allOff: "Turn all off"
+    save: "Save"
+  groups:
+    open: "Ongoing"
+    week: "Last 7 days"
+    month: "Last 30 days"
+    older: "Older"
   status:
     open: "Ongoing"
     recovered: "Back to usual"
     level: "New normal"
+    handled: "Decided"
     stopped: "Still almost no data"
-  lasted: "For {count} days"
-  mainSource: "Main source: {name}"
+  lasted: "Lasted"
+  days: "{count} days"
+  mainSource: "Main source"
   filters:
     category: "Category"
     importance: "Importance"
@@ -1872,8 +1904,11 @@ insights:
     week: "{value} in 7 days, usually about {expected}"
     month: "{value} in 28 days, {expected} in the 28 days before"
   detail:
-    chart: "{subject} per day"
-    noChart: "The daily numbers from that time are no longer stored."
+    show: "Show details"
+    hide: "Hide details"
+    noChart: "The chart will be here after the next analysis."
+    before: "28 days before"
+    inWindow: "{label} ({window})"
     signals: "Related changes"
     what: "What"
     day: "Date"
@@ -4548,12 +4583,13 @@ systemSettings:
     - Enter the sender name, sender email, Reply-To, and Resend API key here.
     - Save the configuration, then send a test email to confirm delivery works.
   retentionTitle: Operational data retention
-  retentionDescription: "Set how long task runs, task logs, notification messages and AI usage are kept. Changes apply to new records only, except for AI usage: the next daily maintenance deletes all older days."
+  retentionDescription: "Set how long task runs, task logs, notification messages, AI usage and insights are kept. Changes apply to new records only, except for AI usage and insights: the next daily maintenance deletes the older ones. Ongoing insights stay, and all others stay for at least 100 days because the analysis needs them."
   scheduledTaskLogsDaysLabel: Scheduled task logs and runs (days)
   notificationTestDaysLabel: Test notifications (days)
   notificationAttentionDaysLabel: Warning and critical notifications (days)
   notificationDefaultDaysLabel: Other notifications (days)
   aiUsageDaysLabel: "AI usage (days)"
+  insightDaysLabel: "Insights (days)"
   retentionRangeHint: Enter an integer from 1 to 3650 days.
   retentionSave: "Save configuration"
   retentionSaving: Saving...
@@ -4888,6 +4924,7 @@ workspace:
   totalsHint: "Projects you can access, compared with the previous period"
   summary: "{teams} teams · {sites} projects"
   recentSites: Continue working
+  insights: "Recent changes"
   attention: Needs attention
   noAttention: Nothing needs your attention
   viewAllNotifications: All notifications

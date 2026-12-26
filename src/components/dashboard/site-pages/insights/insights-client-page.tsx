@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useInfiniteTableSentinel } from "@insightflare/product-ui/tables";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
@@ -18,7 +18,6 @@ import { toast } from "sonner";
 import { PageNotes } from "@/components/dashboard/common/page-notes";
 import { ResourceEmptyState } from "@/components/dashboard/common/resource-empty-state";
 import { useDashboardQueryControls } from "@/components/dashboard/shell/dashboard-query-provider";
-import { SectionSelect } from "@/components/dashboard/site-pages/attribution/section-select";
 import { useReportingTimeZone } from "@/components/time-zone-provider";
 import {
   fetchInsights,
@@ -26,28 +25,23 @@ import {
   runInsights,
   saveInsightSettings,
 } from "@/lib/dashboard/client/data/insights";
-import {
-  replaceUrlWithoutNavigation,
-  useLiveSearchParams,
-} from "@/lib/dashboard/client/history";
-import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
-import {
-  INSIGHT_CATEGORIES,
-  INSIGHT_STATUSES,
-  type InsightFilters,
-  type InsightItem,
-  type InsightSettings,
-} from "@/lib/insights/api";
+import type { InsightSettings } from "@/lib/insights/api";
 import { MIN_INSIGHT_DAYS } from "@/lib/insights/detect";
 import type { InsightEvidence } from "@/lib/insights/lifecycle";
 import { navigateWithTransition } from "@/lib/page-transition";
 import { useRouter } from "@/lib/router";
 
+import { InsightCard } from "./insight-card";
 import { insightDataTarget } from "./insight-data-target";
-import { InsightRow } from "./insight-row";
+import {
+  InsightFilterSelects,
+  InsightGroups,
+  InsightsLoading,
+  useInsightFilters,
+} from "./insight-list";
 import {
   insightDayLabel,
   insightSlotLabel,
@@ -60,21 +54,6 @@ const LONG_HISTORY_DAYS = 63;
 const PENDING_REFETCH_MS = 15_000;
 /** The task starts insights at most half an hour after the first data. */
 const START_REFETCH_MS = 2 * 60_000;
-const ALL = "all";
-
-function readFilters(params: URLSearchParams): InsightFilters {
-  const category = INSIGHT_CATEGORIES.find(
-    (value) => value === params.get("category"),
-  );
-  const status = INSIGHT_STATUSES.find(
-    (value) => value === params.get("status"),
-  );
-  return {
-    ...(category ? { category } : {}),
-    ...(status ? { status } : {}),
-    ...(params.get("important") === "1" ? { important: true } : {}),
-  };
-}
 
 /** What to know about the results, the most pressing first. */
 function insightNotes(
@@ -99,16 +78,6 @@ function insightNotes(
   ];
 }
 
-function groupByDay(items: readonly InsightItem[]) {
-  const groups: { day: number; items: InsightItem[] }[] = [];
-  for (const item of items) {
-    const last = groups.at(-1);
-    if (last?.day === item.lastDay) last.items.push(item);
-    else groups.push({ day: item.lastDay, items: [item] });
-  }
-  return groups;
-}
-
 export function InsightsClientPage({
   locale,
   messages,
@@ -126,10 +95,9 @@ export function InsightsClientPage({
   const copy = messages.insights;
   const router = useRouter();
   const queryClient = useQueryClient();
-  const searchParams = useLiveSearchParams();
   const { timeZone } = useReportingTimeZone();
   const { setCustomRange } = useDashboardQueryControls();
-  const filters = useMemo(() => readFilters(searchParams), [searchParams]);
+  const { filters, setFilter } = useInsightFilters(`${sitePath}/insights`);
   const isFiltered = Object.keys(filters).length > 0;
 
   const list = useInfiniteQuery({
@@ -148,6 +116,16 @@ export function InsightsClientPage({
   });
   const pages = list.data?.pages;
   const settings = pages?.[0]?.settings ?? null;
+  // The dot on the tab may be older than this list.
+  const lastRunAt = pages ? (settings?.lastRunAt ?? null) : undefined;
+  const seenRunAt = useRef(lastRunAt);
+  useEffect(() => {
+    if (seenRunAt.current !== lastRunAt)
+      void queryClient.invalidateQueries({
+        queryKey: insightKeys.important(siteId),
+      });
+    seenRunAt.current = lastRunAt;
+  }, [lastRunAt, queryClient, siteId]);
   const items = useMemo(
     () => pages?.flatMap((page) => page.items) ?? [],
     [pages],
@@ -167,22 +145,18 @@ export function InsightsClientPage({
         ? runInsights(siteId)
         : saveInsightSettings(siteId, {
             enabled: true,
-            timeZone: settings?.timeZone ?? timeZone,
+            timeZone,
+            onlySwitch: true,
           }),
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: insightKeys.site(siteId) }),
+      Promise.all(
+        [insightKeys.site(siteId), insightKeys.feeds].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
+      ),
     onError: () => toast.error(copy.actionFailed),
   });
 
-  const setFilter = (key: string, value: string) => {
-    const params = new URLSearchParams(globalThis.location.search);
-    if (value === ALL) params.delete(key);
-    else params.set(key, value);
-    const query = serializeDashboardSearchParams(params);
-    replaceUrlWithoutNavigation(
-      `${sitePath}/insights${query ? `?${query}` : ""}`,
-    );
-  };
   const view = useCallback(
     (signal: InsightEvidence, zone: string) => {
       const { path, range } = insightDataTarget(signal, zone);
@@ -233,9 +207,7 @@ export function InsightsClientPage({
         className="min-w-0 pt-6"
       >
         {state === "loading" ? (
-          <div className="flex min-h-60 items-center justify-center">
-            <Spinner className="size-5" aria-label={messages.common.loading} />
-          </div>
+          <InsightsLoading label={messages.common.loading} />
         ) : state === "error" ? (
           <Card>
             <CardContent className="space-y-3 p-6 text-center text-muted-foreground">
@@ -273,36 +245,10 @@ export function InsightsClientPage({
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap gap-2">
-                <SectionSelect
-                  label={copy.filters.category}
-                  value={filters.category ?? ALL}
-                  options={[
-                    [ALL, copy.filters.all],
-                    ...INSIGHT_CATEGORIES.map(
-                      (key) => [key, copy.categories[key]] as const,
-                    ),
-                  ]}
-                  onChange={(value) => setFilter("category", value)}
-                />
-                <SectionSelect
-                  label={copy.filters.importance}
-                  value={filters.important ? "1" : ALL}
-                  options={[
-                    [ALL, copy.filters.allImportance],
-                    ["1", copy.filters.important],
-                  ]}
-                  onChange={(value) => setFilter("important", value)}
-                />
-                <SectionSelect
-                  label={copy.filters.status}
-                  value={filters.status ?? ALL}
-                  options={[
-                    [ALL, copy.filters.allStatus],
-                    ...INSIGHT_STATUSES.map(
-                      (key) => [key, copy.status[key]] as const,
-                    ),
-                  ]}
-                  onChange={(value) => setFilter("status", value)}
+                <InsightFilterSelects
+                  filters={filters}
+                  copy={copy}
+                  onChange={setFilter}
                 />
               </div>
               {canManage ? (
@@ -350,34 +296,22 @@ export function InsightsClientPage({
                 type="fade"
               >
                 {items.length > 0 ? (
-                  <div className="space-y-6">
-                    {groupByDay(items).map(({ day, items: ofDay }) => (
-                      <section key={day} className="space-y-2">
-                        <h2 className="text-xs font-medium text-muted-foreground">
-                          {insightDayLabel(locale, day, {
-                            year: "numeric",
-                            weekday: "short",
-                          })}
-                        </h2>
-                        <Card className="gap-0 py-0">
-                          {ofDay.map((item) => (
-                            <InsightRow
-                              key={item.id}
-                              siteId={siteId}
-                              item={item}
-                              isNew={isNewInsight(
-                                item,
-                                settings,
-                                list.dataUpdatedAt,
-                              )}
-                              text={text}
-                              onView={view}
-                            />
-                          ))}
-                        </Card>
-                      </section>
-                    ))}
-                  </div>
+                  <InsightGroups
+                    items={items}
+                    now={list.dataUpdatedAt}
+                    copy={copy}
+                    isLoadingMore={list.isFetchingNextPage}
+                    renderItem={(item) => (
+                      <InsightCard
+                        siteId={siteId}
+                        item={item}
+                        isNew={isNewInsight(item, settings, list.dataUpdatedAt)}
+                        canManage={canManage}
+                        text={text}
+                        onView={view}
+                      />
+                    )}
+                  />
                 ) : isFiltered ? (
                   <p className="py-16 text-center text-sm text-muted-foreground">
                     {copy.filteredEmpty}

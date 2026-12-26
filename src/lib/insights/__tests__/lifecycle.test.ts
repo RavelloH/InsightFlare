@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { InsightDay } from "@/lib/insights/day-summary";
-import type { InsightLevel } from "@/lib/insights/detect";
+import { detectInsights, type InsightLevel } from "@/lib/insights/detect";
 import {
   analyzeInsightDays,
   insightDayValue,
+  type InsightHandling,
   type InsightRecord,
 } from "@/lib/insights/lifecycle";
 
@@ -33,6 +34,39 @@ function follow(days: readonly InsightDay[], step = days.length) {
   return { insights, levels, log };
 }
 
+/** Day by day; the team decides after the day with this number. */
+function decide(
+  days: readonly InsightDay[],
+  decidedOn: number,
+  handling: InsightHandling,
+) {
+  let insights: InsightRecord[] = [];
+  let levels: InsightLevel[] = [];
+  const log: string[] = [];
+  let id = 0;
+  for (let index = 35; index < days.length; index += 1) {
+    const result = analyzeInsightDays({
+      days: days.slice(0, index + 1),
+      firstDay: days[index]!.day,
+      insights,
+      levels,
+      createId: () => `insight-${(id += 1)}`,
+    });
+    ({ insights, levels } = result);
+    for (const { insightId, kind, day, handled } of result.changes)
+      log.push(
+        `${insightId} ${kind} ${day - FIRST_DAY}${handled ? " handled" : ""}`,
+      );
+    if (index === decidedOn)
+      insights = insights.map((insight) => ({
+        ...insight,
+        handling,
+        handledPeak: insight.peak,
+      }));
+  }
+  return { insights, levels, log };
+}
+
 /** 80 days of history and then the given visitors per day. */
 const then = (visitors: readonly (number | null)[], rest: DayChange = {}) =>
   site(80 + visitors.length, (fromEnd) => {
@@ -40,6 +74,132 @@ const then = (visitors: readonly (number | null)[], rest: DayChange = {}) =>
     return value == null ? undefined : { visitors: value, ...rest };
   });
 const usual = (length: number) => Array<null>(length).fill(null);
+
+describe("what the team decided", () => {
+  const high = (length: number, value = 300) =>
+    Array.from({ length }, (_, index) => value + (index % 5));
+
+  it("is kept for an ignored change, but not when it doubles", () => {
+    const same = decide(then([...high(4), ...usual(12)]), 80, "ignored");
+    expect(same.log).toEqual([
+      "insight-1 new 80",
+      expect.stringMatching(/^insight-1 recovered \d+ handled$/u),
+    ]);
+    expect(same.insights).toMatchObject([{ handling: "ignored" }]);
+    const grown = decide(then([...high(3), 900, ...usual(3)]), 80, "ignored");
+    expect(grown.log).toEqual(["insight-1 new 80", "insight-1 bigger 83"]);
+    expect(grown.insights).toMatchObject([{ handling: null }]);
+  });
+
+  it("compares with the size at that time, not with the day before", () => {
+    // Each day grows by less than half.
+    const { log } = decide(
+      then([300, 400, 540, 740, ...usual(3)]),
+      80,
+      "ignored",
+    );
+    expect(log[1]).toBe("insight-1 bigger 82");
+  });
+
+  it("compares a later decision with the size it was about", () => {
+    const days = then([300, 480, 510]);
+    const until = (count: number, insights: InsightRecord[]) =>
+      analyzeInsightDays({
+        days: days.slice(0, count),
+        firstDay: days[count - 1]!.day,
+        insights,
+        levels: [],
+        createId: () => "insight",
+      }).insights;
+    const decided = (insights: InsightRecord[]) =>
+      insights.map((insight) => ({
+        ...insight,
+        handling: "normal" as const,
+        handledPeak: insight.peak,
+      }));
+    const grown = until(82, decided(until(81, [])));
+    expect(grown).toMatchObject([{ handling: "normal" }]);
+    expect(grown[0]!.peak).toBeGreaterThan(grown[0]!.handledPeak!);
+    // Taken back and decided again.
+    expect(until(83, decided(grown))).toMatchObject([
+      { handling: "normal", handledPeak: grown[0]!.peak },
+    ]);
+  });
+
+  it("is asked again when a first main source appears", () => {
+    // Many small sources, and then one that brings half of the visitors.
+    const days = site(82, (fromEnd) =>
+      fromEnd === 1
+        ? { visitors: 300 }
+        : fromEnd === 0
+          ? { visitors: 300, counts: { source: { "new.example": 200 } } }
+          : undefined,
+    );
+    const { insights, log } = decide(days, 80, "ignored");
+    expect(log).toContain("insight-1 cause 81");
+    expect(insights[0]).toMatchObject({ handling: null, handledPeak: null });
+  });
+
+  it("does not tell a normal change again the day after", () => {
+    const { insights, log } = decide(
+      then([...high(5), ...usual(20)]),
+      80,
+      "normal",
+    );
+    expect(log).toEqual(["insight-1 new 80", "insight-1 recovered 86 handled"]);
+    expect(insights).toHaveLength(1);
+  });
+
+  it("moves the usual level after a steady week, not after two", () => {
+    const { insights, levels, log } = decide(then(high(20)), 82, "normal");
+    expect(log).toEqual(["insight-1 new 80", "insight-1 level 87 handled"]);
+    expect(insights).toMatchObject([{ status: "level", rebased: true }]);
+    expect(levels[0]).toMatchObject({
+      metric: "visitors",
+      since: FIRST_DAY + 80,
+    });
+  });
+
+  it("keeps normal days out of what is usual", () => {
+    // Without the decision ten high days raise what is usual afterwards.
+    const days = then([...high(6), ...usual(4), 300]);
+    const expectedOn = (handling: InsightHandling | null) => {
+      const { signals } = detectInsights(
+        days,
+        [],
+        handling
+          ? [
+              {
+                family: "traffic",
+                names: [],
+                from: FIRST_DAY + 80,
+                to: FIRST_DAY + 85,
+              },
+            ]
+          : [],
+      )[0]!;
+      return signals.find(({ metric }) => metric === "visitors")!.expected;
+    };
+    expect(expectedOn("normal")).toBeLessThan(expectedOn(null));
+
+    // Nor do they hide what is small next to them.
+    const quiet = site(90, (fromEnd) =>
+      fromEnd >= 4 && fromEnd <= 9
+        ? { visitors: 40_000 }
+        : fromEnd === 0
+          ? { counts: { source: { "new.example": 80 } } }
+          : undefined,
+    );
+    const names = (from: number) =>
+      detectInsights(
+        quiet,
+        [],
+        [{ family: "traffic", names: [], from, to: FIRST_DAY + 85 }],
+      ).flatMap(({ signals }) => signals.map(({ name }) => name));
+    expect(names(FIRST_DAY + 85)).not.toContain("new.example");
+    expect(names(FIRST_DAY + 80)).toContain("new.example");
+  });
+});
 
 describe("analyzeInsightDays", () => {
   it("tells one spike once and that it went back", () => {
@@ -255,6 +415,31 @@ describe("analyzeInsightDays", () => {
       createId: () => "x",
     });
     expect(levels).toEqual([level(FIRST_DAY + 5)]);
+  });
+});
+
+describe("the days around a change", () => {
+  it("are kept with it, from four weeks before to one week after", () => {
+    const days = then([400, ...usual(12)]);
+    const [{ series, startDay }] = follow(days, 1).insights as [InsightRecord];
+    expect(series!.first).toBe(startDay - 28);
+    expect(series!.values).toHaveLength(28 + 1 + 7);
+    expect(series!.values[28]).toBe(400);
+    // The same as when all days are looked at together.
+    expect(follow(days).insights[0]!.series).toEqual(series);
+  });
+
+  it("stay when the counted days are gone", () => {
+    const { insights, levels } = follow(then([400, ...usual(12)]));
+    const later = site(200);
+    const { insights: after } = analyzeInsightDays({
+      days: later.slice(150),
+      firstDay: later.at(-1)!.day,
+      insights,
+      levels,
+      createId: () => "later",
+    });
+    expect(after[0]!.series).toEqual(insights[0]!.series);
   });
 });
 

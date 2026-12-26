@@ -4,6 +4,7 @@ import {
   detectInsights,
   detectTrends,
   type InsightDirection,
+  type InsightExclusion,
   type InsightFamily,
   type InsightFinding,
   type InsightLevel,
@@ -19,6 +20,12 @@ import { median } from "./statistics";
  * must never be told as a recovery. A trend is told once and has no course.
  */
 export type InsightStatus = "open" | "recovered" | "level" | "trend";
+/**
+ * What the team decided. Ignored changes are not told again, normal ones are
+ * also kept out of what is usual. Both only hold for the change as it was: when
+ * it grows or gets another cause, it is told again.
+ */
+export type InsightHandling = "ignored" | "normal";
 export type InsightChangeKind =
   | "new"
   | "bigger"
@@ -31,6 +38,12 @@ export type InsightChangeKind =
 
 export interface InsightEvidence extends InsightSignal {
   readonly day: number;
+}
+
+/** What the leading signal counted on the days around a change. */
+export interface InsightSeries {
+  readonly first: number;
+  readonly values: readonly (number | null)[];
 }
 
 export interface InsightRecord {
@@ -52,6 +65,11 @@ export interface InsightRecord {
   weekly: boolean;
   /** The usual level was moved: a further change is a new matter. */
   rebased: boolean;
+  handling: InsightHandling | null;
+  /** The peak when the team decided. */
+  handledPeak: number | null;
+  /** Kept with the insight, which outlives the counted days. */
+  series?: InsightSeries;
 }
 
 export interface InsightChange {
@@ -60,6 +78,8 @@ export interface InsightChange {
   readonly day: number;
   /** What led on that day; missing when the change was over. */
   readonly lead?: InsightSignal;
+  /** The team has already decided about it. */
+  readonly handled: boolean;
 }
 
 const MAX_SIGNALS = 20;
@@ -68,7 +88,7 @@ const LEAST_NEW_CAUSE = 20;
 /** An ended change that is seen again this soon is still the same one. */
 const RETURN_DAYS = 9;
 /** Days before an analyzed day whose insights still have a say. */
-export const INSIGHT_MEMORY_DAYS = 56;
+export const INSIGHT_MEMORY_DAYS = 63;
 
 const sameName = (left: InsightSignal, right: InsightSignal) =>
   left.metric === right.metric && left.name === right.name;
@@ -119,16 +139,20 @@ function addedChange(
   finding: InsightFinding,
 ): "bigger" | "cause" | "important" | null {
   const important = finding.important && !record.important ? "important" : null;
+  // A decision was about the size at that time.
+  const peak = record.handledPeak ?? record.peak;
   const clear = finding.signals.some(
     ({ window, strong }) => window === "day" && strong,
   );
   if (!clear || finding.lead.window !== "day" || finding.size < 10)
     return important;
-  if (finding.size >= 2 * record.peak) return "bigger";
+  if (finding.size >= 2 * peak) return "bigger";
   const cause = mainCause(finding);
   return cause &&
-    perDay(cause) >= Math.max(LEAST_NEW_CAUSE, record.peak / 2) &&
-    record.signals.some(({ metric }) => metric === cause.metric) &&
+    perDay(cause) >= Math.max(LEAST_NEW_CAUSE, peak / 2) &&
+    // A decision about a change without a main source did not know this one.
+    (record.handling !== null ||
+      record.signals.some(({ metric }) => metric === cause.metric)) &&
     !record.signals.some((signal) => sameName(signal, cause))
     ? "cause"
     : important;
@@ -198,6 +222,32 @@ export function insightDayValue(
   return of ? measure([day], signal) : null;
 }
 
+const SERIES_DAYS_AFTER = 7;
+const MAX_SERIES_DAYS = 90;
+
+/** Goes on for a week, to show what became of it. */
+function seriesOf(
+  days: readonly InsightDay[],
+  { family, startDay, lastDay, signals, series }: InsightRecord,
+): InsightSeries | undefined {
+  const until = lastDay + SERIES_DAYS_AFTER;
+  if (series && series.first + series.values.length > until) return series;
+  const last = Math.min(until, days.at(-1)?.day ?? 0);
+  const from = Math.max(
+    startDay - (family === "trend" ? 55 : 28),
+    last - MAX_SERIES_DAYS + 1,
+  );
+  const shown = days.filter(({ day }) => day >= from && day <= last);
+  if (shown.length === 0) return series;
+  return {
+    first: shown[0]!.day,
+    values: shown.map((day) => {
+      const value = insightDayValue(day, signals[0]!);
+      return value === null ? null : Math.round(value * 100) / 100;
+    }),
+  };
+}
+
 /**
  * Whether a change that is no longer unusual is still there. After about ten
  * days the usual level has followed it, although nothing went back. A quarter
@@ -229,10 +279,7 @@ function isStillThere(
   });
 }
 
-/**
- * The middle of the last two weeks, if the last day and at least nine others
- * were close to it.
- */
+/** The middle of the days, if the last one and most others were close to it. */
 function steadyMiddle(
   days: readonly InsightDay[],
   metric: InsightLevel["metric"],
@@ -244,18 +291,19 @@ function steadyMiddle(
     Math.abs(value - middle) <= Math.max(0.35 * middle, 2 * Math.sqrt(middle));
   return middle > 0 &&
     isNear(values.at(-1)!) &&
-    values.filter(isNear).length >= 10
+    values.filter(isNear).length >= (days.length * 5) / 7
     ? middle
     : null;
 }
 
-/** The levels to move when a change has been steady for two weeks. */
+/** The levels to move when a change has been steady for so many days. */
 function steadyLevels(
   days: readonly InsightDay[],
   record: InsightRecord,
   levels: readonly InsightLevel[],
+  length: number,
 ): InsightLevel[] | null {
-  const recent = days.slice(-14);
+  const recent = days.slice(-length);
   const names = new Map<string, [InsightLevel["metric"], string]>();
   const add = (metric: InsightLevel["metric"], name: string) =>
     names.set(JSON.stringify([metric, name]), [metric, name]);
@@ -300,6 +348,31 @@ function steadyLevels(
 }
 
 /**
+ * Normal days that differ from what is usual. A change that did not go back
+ * has become usual by itself.
+ */
+const exclusionsOf = (insights: readonly InsightRecord[]): InsightExclusion[] =>
+  insights.flatMap(
+    ({ family, handling, status, rebased, signals, startDay, lastDay }) =>
+      handling === "normal" &&
+      !rebased &&
+      family !== "trend" &&
+      (status === "open" || status === "recovered")
+        ? [
+            {
+              family,
+              names:
+                family === "event" || family === "goal"
+                  ? signals.map(({ name }) => name)
+                  : [],
+              from: startDay,
+              to: lastDay,
+            },
+          ]
+        : [],
+  );
+
+/**
  * Goes through the days from `firstDay` on, one after the other, and follows
  * the course of what is found. `days` has no gaps and includes the history
  * before `firstDay`; `insights` are the open ones and those of the last
@@ -333,10 +406,15 @@ export function analyzeInsightDays(input: {
         insightId: record.id,
         kind,
         day: today,
+        handled: record.handling !== null,
         ...(lead ? { lead } : {}),
       });
 
-    for (const finding of detectInsights(days, levels)) {
+    for (const finding of detectInsights(
+      days,
+      levels,
+      exclusionsOf(insights),
+    )) {
       const { family, direction, lead, size, important } = finding;
       const weekly = finding.signals.every(({ window }) => window === "week");
       const alike = insights.filter((insight) => insight.family === family);
@@ -380,12 +458,18 @@ export function analyzeInsightDays(input: {
           automated,
           weekly,
           rebased: false,
+          handling: null,
+          handledPeak: null,
         };
         insights.push(record);
         log(record, "new", lead);
         continue;
       }
       const added = addedChange(known, finding);
+      if (added) {
+        known.handling = null;
+        known.handledPeak = null;
+      }
       if (added)
         log(known, added, (added === "cause" && mainCause(finding)) || lead);
       else if (known.status !== "open") log(known, "returned", lead);
@@ -410,12 +494,13 @@ export function analyzeInsightDays(input: {
         log(record, record.status);
         continue;
       }
+      const steadyDays = record.handling === "normal" ? 7 : 14;
       if (
-        today - record.startDay < 14 ||
+        today - record.startDay < steadyDays ||
         (record.family !== "traffic" && record.family !== "event")
       )
         continue;
-      const moved = steadyLevels(days, record, levels);
+      const moved = steadyLevels(days, record, levels, steadyDays);
       if (!moved) continue;
       levels = [...levels, ...moved];
       record.status = "level";
@@ -462,11 +547,18 @@ export function analyzeInsightDays(input: {
         automated: false,
         weekly: false,
         rebased: false,
+        handling: null,
+        handledPeak: null,
       };
       insights.push(record);
       const { day: _day, ...lead } = signals[0]!;
       log(record, "new", lead);
     }
+  }
+
+  for (const insight of insights) {
+    const series = seriesOf(input.days, insight);
+    if (series) insight.series = series;
   }
 
   // A level only scales the days before it.

@@ -1,6 +1,7 @@
 import type { InsightFamily, InsightSignal } from "./detect";
 import type {
   InsightChangeKind,
+  InsightHandling,
   InsightRecord,
   InsightStatus,
 } from "./lifecycle";
@@ -30,7 +31,8 @@ export const INSIGHT_STATUSES = [
   "open",
   "recovered",
   "level",
-] as const satisfies readonly InsightStatus[];
+  "handled",
+] as const satisfies readonly (InsightStatus | "handled")[];
 
 export interface InsightItem extends Pick<
   InsightRecord,
@@ -44,11 +46,20 @@ export interface InsightItem extends Pick<
   | "signals"
   | "automated"
   | "weekly"
+  | "handling"
+  | "series"
 > {
   /** Days are counted from 1970-01-01 on the calendar of this time zone. */
   readonly timeZone: string;
   readonly createdAt: number;
+  /** Tells a decision which state of the insight it was about. */
+  readonly updatedAt: number;
+  readonly handledAt: number | null;
+  /** Null as well when the person is gone. */
+  readonly handledBy: string | null;
 }
+
+export type { InsightHandling };
 
 export interface InsightSettings {
   readonly enabled: boolean;
@@ -72,17 +83,32 @@ export interface InsightPage {
   readonly next: string | null;
 }
 
+export interface InsightFeedItem extends InsightItem {
+  readonly siteId: string;
+}
+
+export interface InsightFeedSite {
+  readonly id: string;
+  readonly enabled: boolean;
+  /** Null until insights have started. */
+  readonly timeZone: string | null;
+  readonly lastDay: number | null;
+}
+
+/** The insights of all sites of some teams that a person may see. */
+export interface InsightFeed {
+  readonly sites: readonly InsightFeedSite[];
+  readonly items: readonly InsightFeedItem[];
+  readonly goals: Readonly<Record<string, string>>;
+  readonly next: string | null;
+}
+
 export interface InsightDetail {
   readonly changes: readonly {
     readonly kind: InsightChangeKind;
     readonly day: number;
     /** What led on that day; null when the change was over. */
     readonly lead: InsightSignal | null;
-  }[];
-  /** The leading number per day around the change; empty when it is too old. */
-  readonly series: readonly {
-    readonly day: number;
-    readonly value: number | null;
   }[];
 }
 

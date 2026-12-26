@@ -4,38 +4,30 @@ import { fnv1a, mulberry32 } from "@/lib/demo/generators/utils";
 import {
   INSIGHT_CATEGORY_FAMILIES,
   type InsightDetail,
+  type InsightFeed,
+  type InsightFeedItem,
   type InsightFilters,
   type InsightItem,
   type InsightPage,
   type InsightSettings,
 } from "./api";
 import { dueInsightDay, insightDayAt, insightDayStartMs } from "./calendar";
+import {
+  DEMO_INSIGHT_GOALS,
+  DEMO_INSIGHTS,
+  type DemoInsight,
+} from "./demo-insights";
 import { type InsightMetric, weekdayOf } from "./detect";
-import type { InsightChangeKind } from "./lifecycle";
+import type { InsightHandling } from "./lifecycle";
 
 /** Shows what the page looks like when insights are turned off. */
 const OFF_SITE = "demo-site-006";
 const settingsBySite = new Map<string, InsightSettings>();
-
-type Signal = readonly [
-  metric: InsightMetric,
-  name: string,
-  value: number,
-  expected: number,
-  window?: "day" | "week" | "month",
-];
-interface DemoInsight extends Pick<
-  InsightItem,
-  "family" | "direction" | "status"
-> {
-  readonly important?: boolean;
-  readonly automated?: boolean;
-  /** Days before the last analyzed one. */
-  readonly start: number;
-  readonly last: number;
-  readonly signals: readonly Signal[];
-  readonly course?: readonly (readonly [InsightChangeKind, number])[];
-}
+/** Null once a decision that the demo starts with was taken back. */
+const handlingById = new Map<
+  string,
+  { how: InsightHandling; by: string; at: number } | null
+>();
 
 function demoSettings(siteId: string): InsightSettings {
   const known = settingsBySite.get(siteId);
@@ -66,112 +58,36 @@ function demoSettings(siteId: string): InsightSettings {
   };
 }
 
-/** Made up, but with the names that the other pages of the site show. */
-function demoInsights(siteId: string): DemoInsight[] {
-  const profile = DEMO_SITE_PROFILES.find(({ id }) => id === siteId);
-  if (!profile) return [];
-  const usual = Math.round(profile.dailyPvRange[0] / 4);
-  const part = (share: number) => Math.round(usual * share);
-  const page = (index: number) =>
-    profile.paths[index % profile.paths.length] ?? "/";
-  const event = profile.eventNames[1] ?? profile.eventNames[0] ?? "signup";
-  const country = profile.topCountries[0]?.code ?? "US";
-  return [
-    {
-      family: "traffic",
-      direction: "up",
-      status: "open",
-      important: true,
-      start: 1,
-      last: 0,
-      signals: [
-        ["visitors", "", part(2.6), part(1.02)],
-        ["source", "reddit.com", part(1.42), part(0.03)],
-        ["page", page(7), part(1.5), part(0.06)],
-        ["country", country, part(1.1), part(0.34)],
-        ["bounceRate", "", 64, 47],
-      ],
-      course: [
-        ["new", 1],
-        ["bigger", 0],
-      ],
-    },
-    ...(siteId === "demo-site-001"
-      ? [
-          {
-            family: "goal",
-            direction: "down",
-            status: "open",
-            important: true,
-            start: 3,
-            last: 0,
-            signals: [["goal", "demo-goal-signup", 1.3, 3.2, "week"]],
-          } satisfies DemoInsight,
-        ]
-      : []),
-    {
-      family: "event",
-      direction: "up",
-      status: "recovered",
-      start: 7,
-      last: 6,
-      signals: [["event", event, part(0.09), part(0.03)]],
-    },
-    {
-      family: "traffic",
-      direction: "up",
-      status: "level",
-      start: 26,
-      last: 12,
-      signals: [
-        ["page", page(3), part(0.42), part(0.14)],
-        ["source", "google.com", part(0.5), part(0.3)],
-      ],
-      course: [
-        ["new", 26],
-        ["level", 12],
-      ],
-    },
-    {
-      family: "traffic",
-      direction: "up",
-      status: "recovered",
-      automated: true,
-      start: 15,
-      last: 15,
-      signals: [
-        ["visitors", "", part(1.7), part(0.98)],
-        ["source", "", part(0.95), part(0.25)],
-        ["bounceRate", "", 78, 46],
-      ],
-    },
-    {
-      family: "trend",
-      direction: "up",
-      status: "trend",
-      start: 19,
-      last: 19,
-      signals: [["visitors", "", usual * 31, usual * 24, "month"]],
-    },
-    {
-      family: "stopped",
-      direction: "down",
-      status: "recovered",
-      important: true,
-      start: 24,
-      last: 24,
-      signals: [["stopped", "", 0, part(1.01)]],
-    },
-  ];
+const isRate = (metric: InsightMetric) =>
+  metric === "goal" ||
+  metric === "bounceRate" ||
+  metric === "duration" ||
+  metric === "unknownCountry";
+
+function decisionOf(id: string, { handled, last }: DemoInsight, today: number) {
+  const known = handlingById.get(id);
+  if (known !== undefined) return known;
+  return (
+    handled && {
+      how: handled[0],
+      by: handled[1],
+      // In the morning after the change was found.
+      at: insightDayStartMs(today - last + 1, "UTC") + 9.4 * 3_600_000,
+    }
+  );
 }
 
 function demoItems(siteId: string, lastDay: number, timeZone: string) {
-  return demoInsights(siteId)
+  const profile = DEMO_SITE_PROFILES.find(({ id }) => id === siteId);
+  const usual = (profile?.dailyPvRange[0] ?? 0) / 4;
+  return (DEMO_INSIGHTS[siteId] ?? [])
     .map((insight, index) => {
       const lastSeen = lastDay - insight.last;
       const weekly = insight.signals.every(([, , , , window]) => window);
-      const item: InsightItem = {
-        id: `${siteId}-insight-${index + 1}`,
+      const id = `${siteId}-insight-${index + 1}`;
+      const handled = decisionOf(id, insight, lastDay);
+      const item: Omit<InsightItem, "series"> = {
+        id,
         family: insight.family,
         direction: insight.direction,
         status: insight.status,
@@ -181,23 +97,37 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
         startDay: lastDay - insight.start,
         lastDay: lastSeen,
         timeZone,
+        handling: handled?.how ?? null,
+        handledAt: handled?.at ?? null,
+        handledBy: handled?.by ?? null,
         createdAt:
           insightDayStartMs(lastDay - insight.start + 1, timeZone) +
           3 * 3_600_000,
+        updatedAt: insightDayStartMs(lastSeen + 1, timeZone) + 3 * 3_600_000,
         signals: insight.signals.map(
-          ([metric, name, value, expected, window]) => ({
-            metric,
-            name,
-            value,
-            expected,
-            window: window ?? "day",
-            change: (value - expected) / Math.max(expected, 1),
-            strong: true,
-            day: lastSeen,
-          }),
+          ([metric, name, share, expectedShare, window]) => {
+            const count = (of: number) =>
+              isRate(metric) ? of : Math.round(usual * of);
+            const value = count(share);
+            const expected = count(expectedShare);
+            return {
+              metric,
+              name,
+              value,
+              expected,
+              window: window ?? "day",
+              change: (value - expected) / Math.max(expected, 1),
+              strong: true,
+              day: lastSeen,
+            };
+          },
         ),
       };
-      return { item, course: insight.course };
+      const steps = stepsOf(insight, lastDay);
+      return {
+        item: { ...item, series: demoSeries(item, steps, lastDay) },
+        steps,
+      };
     })
     .sort(
       (left, right) =>
@@ -220,14 +150,139 @@ export function demoInsightPage(
             (item) =>
               (!category ||
                 INSIGHT_CATEGORY_FAMILIES[category].includes(item.family)) &&
-              (!status || item.status === status) &&
+              (!status ||
+                (status === "handled"
+                  ? item.handling !== null
+                  : item.status === status &&
+                    (status !== "open" || item.handling === null))) &&
               (!important || item.important),
           );
   return {
     settings,
     items,
-    goals: { "demo-goal-signup": "Signup completed" },
+    goals: DEMO_INSIGHT_GOALS,
     next: null,
+  };
+}
+
+/** All demo sites belong to teams that everyone may see. */
+export function demoInsightFeed(
+  teamIds: readonly string[],
+  siteId: string | undefined,
+  {
+    current,
+    limit,
+    cursor,
+    ...filters
+  }: InsightFilters & {
+    readonly current?: boolean;
+    readonly limit: number;
+    readonly cursor?: { readonly day: number; readonly id: string };
+  },
+): InsightFeed {
+  const sites = DEMO_SITE_PROFILES.filter(({ teamId }) =>
+    teamIds.includes(teamId),
+  ).map(({ id }) => id);
+  const today = insightDayAt(Date.now(), "UTC");
+  const found = sites
+    .filter((id) => !siteId || id === siteId)
+    .flatMap((id) =>
+      demoInsightPage(id, filters).items.map((item): InsightFeedItem => ({
+        ...item,
+        siteId: id,
+      })),
+    )
+    .filter(
+      (item) =>
+        !current ||
+        (item.handling === null &&
+          (item.status === "open" || item.lastDay >= today - 7)),
+    )
+    .sort(
+      (left, right) =>
+        (current ? Number(right.important) - Number(left.important) : 0) ||
+        right.lastDay - left.lastDay ||
+        (left.id < right.id ? 1 : -1),
+    )
+    .filter(
+      ({ lastDay, id }) =>
+        !cursor ||
+        lastDay < cursor.day ||
+        (lastDay === cursor.day && id < cursor.id),
+    );
+  const items = found.slice(0, limit);
+  const last = items.at(-1);
+  return {
+    sites: sites.map((id) => {
+      const { enabled, timeZone, lastDay } = demoSettings(id);
+      return { id, enabled, timeZone, lastDay };
+    }),
+    items,
+    goals: DEMO_INSIGHT_GOALS,
+    next:
+      found.length > limit && last && !current
+        ? `${last.lastDay}.${last.id}`
+        : null,
+  };
+}
+
+function stepsOf(insight: DemoInsight, lastDay: number) {
+  const { status, start, last } = insight;
+  const course: NonNullable<DemoInsight["course"]> =
+    insight.course ??
+    (status === "recovered"
+      ? [
+          ["new", start],
+          ["recovered", last - 2],
+        ]
+      : [["new", start]]);
+  return course.map(([kind, before, index = 0, share = 1]) => ({
+    kind,
+    day: lastDay - before,
+    index,
+    share,
+  }));
+}
+
+function demoSeries(
+  item: Omit<InsightItem, "series">,
+  steps: ReturnType<typeof stepsOf>,
+  today: number,
+): InsightItem["series"] {
+  const lead = item.signals[0]!;
+  const isShare = isRate(lead.metric);
+  const length = lead.window === "month" ? 28 : lead.window === "week" ? 7 : 1;
+  const perDay = (value: number) => (isShare ? value : value / length);
+  const random = mulberry32(fnv1a(item.id));
+  const isTrend = item.family === "trend";
+  const first = item.startDay - (isTrend ? 55 : 28);
+  const last = Math.min(today, item.lastDay + 7);
+  const start = item.startDay - length + 1;
+  const end = item.status === "level" || isTrend ? last : item.lastDay;
+  /** How much of the change was there on a day; none while it was over. */
+  const shareOn = (day: number) => {
+    if (day < start || day > end) return 0;
+    // A long trend does not start from one day to the next.
+    if (isTrend) return Math.min(1, 0.4 + (day - start) / length);
+    // That it was over is told two days after the last unusual one.
+    const step = steps
+      .filter((other) => other.day - Number(other.kind === "recovered") <= day)
+      .at(-1);
+    return step?.kind === "recovered" ? 0 : (step?.share ?? 1);
+  };
+  return {
+    first,
+    values: Array.from({ length: last - first + 1 }, (_, index) => {
+      const day = first + index;
+      const weekend = [0, 6].includes(weekdayOf(day)) && !isShare ? 0.8 : 1.05;
+      const noise = weekend * (0.93 + 0.14 * random());
+      const level = perDay(
+        lead.expected + (lead.value - lead.expected) * shareOn(day),
+      );
+      const value =
+        day === item.lastDay && lead.window === "day" ? level : level * noise;
+      return isShare ? Math.round(value * 100) / 100 : Math.round(value);
+    }),
   };
 }
 
@@ -243,39 +298,24 @@ export function demoInsightDetail(
           ({ item }) => item.id === id,
         );
   if (!found) return null;
-  const { item, course } = found;
-  const lead = item.signals[0]!;
-  const days = lead.window === "month" ? 28 : lead.window === "week" ? 7 : 1;
-  const isRate = lead.metric === "goal" || lead.metric === "bounceRate";
-  const perDay = (value: number) => (isRate ? value : value / days);
-  const random = mulberry32(fnv1a(id));
-  const first = item.startDay - (item.family === "trend" ? 56 : 28);
-  const last = Math.min(settings.lastDay!, item.lastDay + 14);
-  const end = item.status === "level" ? last : item.lastDay;
-  const start = item.family === "trend" ? item.startDay - 27 : item.startDay;
-  const kinds: (readonly [InsightChangeKind, number])[] =
-    course?.map(([kind, before]) => [kind, settings.lastDay! - before]) ??
-    (item.status === "recovered"
-      ? [
-          ["new", item.startDay],
-          ["recovered", item.lastDay + 2],
-        ]
-      : [["new", item.startDay]]);
+  const { item, steps } = found;
   return {
-    changes: kinds.map(([kind, day]) => ({
-      kind,
-      day,
-      lead: kind === "level" || kind === "recovered" ? null : lead,
-    })),
-    series: Array.from({ length: last - first + 1 }, (_, index) => {
-      const day = first + index;
-      const weekend = [0, 6].includes(weekdayOf(day)) && !isRate ? 0.8 : 1.05;
-      const noise = weekend * (0.93 + 0.14 * random());
-      const level = perDay(
-        day >= start && day <= end ? lead.value : lead.expected,
-      );
-      const value = day === item.lastDay ? level : level * noise;
-      return { day, value: isRate ? value : Math.round(value) };
+    changes: steps.map(({ kind, day, index, share }) => {
+      const signal = item.signals[index] ?? item.signals[0]!;
+      const { value, expected } = signal;
+      return {
+        kind,
+        day,
+        lead:
+          kind === "level" || kind === "recovered"
+            ? null
+            : {
+                ...signal,
+                value: isRate(signal.metric)
+                  ? value
+                  : Math.round(expected + (value - expected) * share),
+              },
+      };
     }),
   };
 }
@@ -286,17 +326,19 @@ export function saveDemoInsightSettings(
     readonly enabled: boolean;
     readonly timeZone: string;
     readonly runSlot?: number;
+    readonly onlySwitch?: boolean;
   },
 ): InsightSettings {
   const before = demoSettings(siteId);
+  const timeZone = input.onlySwitch ? before.timeZone : input.timeZone;
   const settings: InsightSettings = {
     enabled: input.enabled,
-    timeZone: input.timeZone,
-    runSlot: input.runSlot ?? before.runSlot,
+    timeZone,
+    runSlot: (input.onlySwitch ? undefined : input.runSlot) ?? before.runSlot,
     pending: null,
     ...(input.enabled
       ? {
-          lastDay: insightDayAt(Date.now(), input.timeZone) - 1,
+          lastDay: insightDayAt(Date.now(), timeZone) - 1,
           lastRunAt: before.lastRunAt ?? Date.now(),
           historyDays: 180,
         }
@@ -309,6 +351,14 @@ export function saveDemoInsightSettings(
   };
   settingsBySite.set(siteId, settings);
   return settings;
+}
+
+export function saveDemoInsightHandling(
+  id: string,
+  how: InsightHandling | null,
+): "saved" {
+  handlingById.set(id, how && { how, by: "Demo User", at: Date.now() });
+  return "saved";
 }
 
 /** Null when insights are off. */

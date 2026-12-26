@@ -179,6 +179,8 @@ async function analyzeSite(
       .filter(({ status }) => status === "open")
       .map(({ id }) => id),
   );
+  const isReopened = (id: string) =>
+    analysis.insights.find((insight) => insight.id === id)?.handling === null;
   const stored = await storeInsightAnalysis(env, {
     settings,
     firstDay,
@@ -186,12 +188,17 @@ async function analyzeSite(
     insights: analysis.insights.filter(
       (insight) => before.get(insight.id) !== JSON.stringify(insight),
     ),
+    reopened: known
+      .filter(({ id, handling }) => handling && isReopened(id))
+      .map(({ id }) => id),
     levels: analysis.levels,
     // Old news is not sent, unless it is still going on.
     changes: analysis.changes.map((change) => ({
       ...change,
       notifiable:
-        !isHistory && (change.day === lastDay || open.has(change.insightId)),
+        !isHistory &&
+        !change.handled &&
+        (change.day === lastDay || open.has(change.insightId)),
     })),
     keepDaysFrom: lastDay - DAYS_KEPT,
   });

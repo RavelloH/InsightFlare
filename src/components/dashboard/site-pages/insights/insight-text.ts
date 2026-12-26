@@ -40,6 +40,17 @@ export function insightDayLabel(
   }).format(day * DAY_MS);
 }
 
+export function insightDayRange(
+  locale: Locale,
+  { startDay, lastDay }: Pick<InsightItem, "startDay" | "lastDay">,
+): string {
+  return new Intl.DateTimeFormat(intlLocale(locale), {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).formatRange(startDay * DAY_MS, lastDay * DAY_MS);
+}
+
 export const insightSlotLabel = (slot: number) =>
   `${String(Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}`;
 
