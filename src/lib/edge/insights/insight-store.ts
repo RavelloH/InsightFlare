@@ -290,6 +290,25 @@ export async function readRecentInsights(
 }
 
 /**
+ * Insights from before there were charts, or from before the chart could be
+ * made. Days are only counted in the present time zone.
+ */
+export async function readInsightsWithoutSeries(
+  env: DatabaseEnv,
+  { siteId, timeZone }: Pick<InsightSettingsRow, "siteId" | "timeZone">,
+): Promise<InsightRecord[]> {
+  const { results } = await createDatabaseRuntime(env.DB).all<InsightRow>({
+    sql: `SELECT ${INSIGHT_COLUMNS} FROM site_insights
+      WHERE site_id = ? AND time_zone = ?
+        AND json_extract(data_json, '$.series') IS NULL
+      ORDER BY start_day, id`,
+    bindings: [siteId, timeZone],
+    tag: "insights.without_series",
+  });
+  return results.map(recordOf);
+}
+
+/**
  * Stores what one analysis found and that these days are done, all or nothing.
  * An insight keeps the time zone in which it was found.
  * Nothing is stored when the settings changed or someone decided about an
@@ -647,17 +666,14 @@ export async function readInsightGoalNames(
   return Object.fromEntries(results.map(({ id, name }) => [id, name]));
 }
 
-/** One site, or all that a team has at the moment. */
-export type InsightScope =
-  { readonly siteId: string } | { readonly teamId: string };
+/** One site of a team, or all that it has at the moment. */
+export interface InsightScope {
+  readonly teamId: string;
+  readonly siteId: string | null;
+}
 
-const scopeSql = (scope: InsightScope) =>
-  "siteId" in scope
-    ? { sql: "= ?", binding: scope.siteId }
-    : {
-        sql: "IN (SELECT id FROM sites WHERE team_id = ?)",
-        binding: scope.teamId,
-      };
+const SCOPE_SQL = `IN (SELECT id FROM sites
+  WHERE team_id = ?1 AND (?2 IS NULL OR id = ?2))`;
 
 /** Numbers only go up, for all sites together. */
 export async function readLastInsightChangeId(
@@ -675,7 +691,6 @@ export async function readFollowedInsightSettings(
   env: DatabaseEnv,
   scope: InsightScope,
 ): Promise<{ timeZone: string; runSlot: number; lastDay: number }[]> {
-  const sites = scopeSql(scope);
   const { results } = await createDatabaseRuntime(env.DB).all<{
     timeZone: string;
     runSlot: number;
@@ -683,9 +698,9 @@ export async function readFollowedInsightSettings(
   }>({
     sql: `SELECT time_zone AS timeZone, run_slot AS runSlot, last_day AS lastDay
       FROM site_insight_settings
-      WHERE site_id ${sites.sql} AND enabled = 1 AND failed_at IS NULL
+      WHERE site_id ${SCOPE_SQL} AND enabled = 1 AND failed_at IS NULL
         AND last_day IS NOT NULL`,
-    bindings: [sites.binding],
+    bindings: [scope.teamId, scope.siteId],
     tag: "insights.settings.followed",
   });
   return results;
@@ -719,8 +734,6 @@ export async function readInsightChangesToTell(
     readonly limit: number;
   },
 ): Promise<InsightChangeToTell[]> {
-  const sites = scopeSql(input.scope);
-  const { direction } = input;
   const { results } = await createDatabaseRuntime(
     env.DB,
   ).all<InsightChangeToTell>({
@@ -734,21 +747,23 @@ export async function readInsightChangesToTell(
       FROM site_insight_changes AS changes
       JOIN site_insights AS insights ON insights.id = changes.insight_id
       JOIN sites ON sites.id = changes.site_id
-      WHERE changes.site_id ${sites.sql}
-        AND changes.id > ? AND changes.id <= ?
+      WHERE changes.site_id ${SCOPE_SQL}
+        AND changes.id > ?3 AND changes.id <= ?4
         AND changes.notifiable = 1 AND insights.handling IS NULL
-        AND changes.kind IN (SELECT value FROM json_each(?))
-        AND insights.family IN (SELECT value FROM json_each(?))
-        ${direction ? "AND insights.direction = ?" : ""}
-        ${input.importantOnly ? "AND insights.important = 1" : ""}
-      ORDER BY changes.id LIMIT ?`,
+        AND changes.kind IN (SELECT value FROM json_each(?5))
+        AND insights.family IN (SELECT value FROM json_each(?6))
+        AND (?7 IS NULL OR insights.direction = ?7)
+        AND (?8 = 0 OR insights.important = 1)
+      ORDER BY changes.id LIMIT ?9`,
     bindings: [
-      sites.binding,
+      input.scope.teamId,
+      input.scope.siteId,
       input.after,
       input.upTo,
       JSON.stringify(input.kinds),
       JSON.stringify(input.families),
-      ...(direction ? [direction] : []),
+      input.direction,
+      Number(input.importantOnly),
       input.limit,
     ],
     tag: "insights.changes.to_tell",

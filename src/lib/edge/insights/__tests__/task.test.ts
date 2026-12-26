@@ -280,6 +280,34 @@ describe("the insight task", () => {
     expect(await settings()).toMatchObject({ pending: null, failed: false });
   });
 
+  it("only adds charts that can be made as they would have been", async () => {
+    history(125, { 20: 200 });
+    await enable({});
+    await run();
+    const [spike] = await insights();
+    const copy = (id: string, daysBefore: number, timeZone = TIME_ZONE) =>
+      db
+        .prepare(
+          `INSERT INTO site_insights (id, site_id, family, direction, status,
+             important, start_day, last_day, time_zone, data_json, created_at,
+             updated_at)
+           SELECT ?2, site_id, family, direction, status, important, ?1, ?1,
+             ?3, json_remove(data_json, '$.series'), created_at, updated_at
+           FROM site_insights WHERE id = ?4`,
+        )
+        .run(YESTERDAY - daysBefore, id, timeZone, spike!.id);
+    copy("old", 80);
+    copy("too-old", 129);
+    copy("elsewhere", 20, "Asia/Tokyo");
+    await requestInsightRun(env, SITE);
+    await run();
+    const chart = async (id: string) =>
+      (await readInsight(env, SITE, id))!.series;
+    expect(await chart("old")).toMatchObject({ first: YESTERDAY - 91 });
+    expect(await chart("too-old")).toBeUndefined();
+    expect(await chart("elsewhere")).toBeUndefined();
+  });
+
   it("makes up for a week and tells only what is still going on", async () => {
     history(60);
     await enable({});

@@ -14,6 +14,7 @@ import {
   runNotificationTick,
 } from "@/lib/notifications/edge/notification-task";
 import {
+  advanceNotificationRuleSchedule,
   createNotificationRule,
   getNotificationRule,
   type NotificationRecipientConfig,
@@ -394,6 +395,39 @@ describe("a rule about insights", () => {
     found("d");
     await update({ teamId: "other", siteId: null });
     expect(await cursor()).toBe(4);
+  });
+
+  it("is not set back by a check from before it was turned on", async () => {
+    const { id } = await create();
+    const before = (await getNotificationRule(env, id))!;
+    await updateNotificationRule(env, actor, { ruleId: id, enabled: false });
+    found("a");
+    await updateNotificationRule(env, actor, { ruleId: id, enabled: true });
+    at(NOW);
+    db.exec("UPDATE notification_rules SET updated_at = updated_at + 1");
+    await advanceNotificationRuleSchedule(env, {
+      rule: before,
+      checkedAt: NOW,
+      state: before.state,
+    });
+    expect((await getNotificationRule(env, id))!.state).toEqual({
+      insight: { cursor: 1 },
+    });
+  });
+
+  it("tells what an analysis found that ended just now", async () => {
+    await create();
+    let isDone = false;
+    const prepare = env.DB.prepare.bind(env.DB);
+    vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
+      if (sql.includes("FROM site_insight_settings") && !isDone) {
+        isDone = true;
+        found("a");
+      }
+      return prepare(sql);
+    });
+    await tick();
+    expect(messages()).toHaveLength(4);
   });
 
   it("starts now when it is not known what was told", async () => {

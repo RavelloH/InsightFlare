@@ -747,10 +747,7 @@ describe("notification rule Typed DAL differential checks", () => {
     await expect(
       resolveNotificationRecipients(env, creatorRule),
     ).resolves.toEqual([legacyCreatorRecipient(database, "owner-1")]);
-    // Whoever is chosen, the sites that they may see are read after them.
-    expect(trace.preparedSql).toHaveLength(2);
-    expect(trace.preparedSql[1]).toContain("site_ids_json");
-    expect(trace.bindings[1]).toEqual(["team-1", "admin"]);
+    expect(trace.preparedSql).toHaveLength(1);
 
     const adminBefore = trace.preparedSql.length;
     const typedAdmins = await resolveNotificationRecipients(
@@ -775,7 +772,7 @@ describe("notification rule Typed DAL differential checks", () => {
       /ORDER BY .+ ASC\) AS "q\d+"$/,
     );
     expect(trace.preparedSql[adminBefore]).toContain("created_at");
-    expect(trace.preparedSql).toHaveLength(adminBefore + 2);
+    expect(trace.preparedSql).toHaveLength(adminBefore + 1);
 
     const membersBefore = trace.preparedSql.length;
     const typedMembers = await resolveNotificationRecipients(
@@ -804,7 +801,7 @@ describe("notification rule Typed DAL differential checks", () => {
     expect(typedMembers.map((recipient) => recipient.id)).not.toContain(
       "unrelated-1",
     );
-    expect(trace.preparedSql).toHaveLength(membersBefore + 2);
+    expect(trace.preparedSql).toHaveLength(membersBefore + 1);
 
     const normalizedUsers = normalizeNotificationRecipientConfig({
       mode: "users",
@@ -834,7 +831,7 @@ describe("notification rule Typed DAL differential checks", () => {
     expect(typedUsers.map((recipient) => recipient.id)).not.toContain(
       "unrelated-1",
     );
-    expect(trace.preparedSql).toHaveLength(usersBefore + 2);
+    expect(trace.preparedSql).toHaveLength(usersBefore + 1);
 
     const emptyUsersBefore = trace.preparedSql.length;
     await expect(
@@ -881,21 +878,14 @@ describe("notification rule Typed DAL differential checks", () => {
         makeRecipientRule({ mode: "users", userIds: chunkIds }),
       );
       expect(chunked).toHaveLength(count);
-      const siteQueries = count > 0 ? 1 : 0;
-      expect(trace.preparedSql).toHaveLength(
-        Math.ceil(count / 90) + siteQueries,
-      );
-      const userBindings = trace.bindings.slice(0, Math.ceil(count / 90));
-      expect(trace.bindings.slice(userBindings.length)).toEqual(
-        Array.from({ length: siteQueries }, () => ["team-1", "admin"]),
-      );
-      expect(userBindings.map((bindings) => bindings.length)).toEqual(
+      expect(trace.preparedSql).toHaveLength(Math.ceil(count / 90));
+      expect(trace.bindings.map((bindings) => bindings.length)).toEqual(
         Array.from(
           { length: Math.ceil(count / 90) },
           (_, index) => 5 + Math.min(90, count - index * 90),
         ),
       );
-      for (const [index, bindings] of userBindings.entries()) {
+      for (const [index, bindings] of trace.bindings.entries()) {
         expect(bindings.filter((value) => value === "")).toHaveLength(2);
         expect(bindings).toEqual(
           expect.arrayContaining([
@@ -912,7 +902,7 @@ describe("notification rule Typed DAL differential checks", () => {
         expect(chunked.map((recipient) => recipient.id).sort()).toEqual(
           requestedIds.slice().sort(),
         );
-        expect(trace.preparedSql).toHaveLength(4);
+        expect(trace.preparedSql).toHaveLength(3);
         expect(trace.preparedSql.join("\n")).not.toContain("json_each");
       }
     }

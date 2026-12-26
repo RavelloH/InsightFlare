@@ -127,11 +127,16 @@ export interface NotificationRecipient {
 }
 interface NotificationRecipientStorageRow extends Omit<
   NotificationRecipient,
-  "id"
+  "id" | "siteIds"
 > {
   id: string | null;
   email: string;
   preferencesJson: string;
+  systemRole: string;
+  teamOwnerId: string;
+  /** Null for people who are not members of the team. */
+  teamRole: string | null;
+  siteIdsJson: string | null;
 }
 export interface CreateNotificationRuleInput {
   teamId: string;
@@ -180,12 +185,21 @@ function requireNotificationRecipientRow(
   ) {
     throw new Error("notification_recipient_row_invalid_preferences");
   }
+  // Owners and admins see every site, whatever is stored for them.
+  const siteIds =
+    row.systemRole !== "admin" &&
+    row.teamOwnerId !== row.id &&
+    row.teamRole !== null &&
+    toTeamRole(row.teamRole) === "member"
+      ? parseMemberSiteIdsJson(row.siteIdsJson)
+      : [];
   return {
     id: row.id,
     email: row.email,
     preferencesJson: row.preferencesJson,
     preferredLocale: row.preferredLocale,
     timeZone: row.timeZone,
+    ...(hasFullMemberSiteAccess(siteIds) ? {} : { siteIds }),
   };
 }
 function cleanUserIds(input: unknown): string[] {
@@ -514,6 +528,10 @@ function stillEvaluates(
           : eq(columns.site_id, param(rule.siteId)),
         eq(columns.condition_json, param(safeJsonStringify(rule.condition))),
         ...schedule,
+        // Turning it on again starts over without another condition.
+        ...(isInsightRule(rule.type, rule.condition)
+          ? [eq(columns.state_json, param(safeJsonStringify(rule.state)))]
+          : []),
       ),
     ),
   );
@@ -901,70 +919,16 @@ export async function updateNotificationRuleState(
     ),
   );
 }
-/** Owners and admins see every site, whatever is stored for them. */
-async function readMemberSiteLimits(
-  env: Env,
-  teamId: string,
-): Promise<ReadonlyMap<string, string[]>> {
-  const members = scan(schema.team_members);
-  const teams = scan(schema.teams);
-  const users = scan(schema.users);
-  const withTeam = join(
-    members,
-    teams,
-    eq(members.columns.team_id, teams.columns.id),
-  );
-  const withUser = join(
-    withTeam,
-    users,
-    eq(withTeam.columns.left_user_id, users.columns.id),
-  );
-  const limited = filter(
-    withUser,
-    and(
-      eq(withUser.columns.left_left_team_id, param(teamId)),
-      neq(
-        withUser.columns.left_left_user_id,
-        withUser.columns.left_right_owner_user_id,
-      ),
-      neq(withUser.columns.right_system_role, param("admin")),
-    ),
-  );
-  const { results } = await notificationRuleDatabase(env).all(
-    compileD1Query(
-      project(limited, {
-        userId: limited.columns.left_left_user_id,
-        role: limited.columns.left_left_role,
-        siteIdsJson: limited.columns.left_left_site_ids_json,
-      }),
-      { tag: "notifications.team_members.site_limits" },
-    ),
-  );
-  return new Map(
-    results.flatMap(({ userId, role, siteIdsJson }) => {
-      const siteIds = parseMemberSiteIdsJson(siteIdsJson);
-      return toTeamRole(role) === "member" && !hasFullMemberSiteAccess(siteIds)
-        ? [[userId, siteIds] as const]
-        : [];
-    }),
-  );
-}
-
-/** Nobody hears about a site that they may not see. */
+/** The people a rule is for, without those who may not see its site. */
 export async function resolveNotificationRecipients(
   env: Env,
   rule: NotificationRule,
 ): Promise<NotificationRecipient[]> {
   const chosen = await chosenRecipients(env, rule);
-  if (chosen.length === 0) return [];
-  const limits = await readMemberSiteLimits(env, rule.teamId);
-  return chosen.flatMap((recipient) => {
-    const siteIds = limits.get(recipient.id);
-    if (!siteIds) return [recipient];
-    return rule.siteId === null || canAccessMemberSite(siteIds, rule.siteId)
-      ? [{ ...recipient, siteIds }]
-      : [];
-  });
+  return chosen.filter(
+    ({ siteIds = [] }) =>
+      rule.siteId === null || canAccessMemberSite(siteIds, rule.siteId),
+  );
 }
 
 async function chosenRecipients(
@@ -1023,6 +987,10 @@ async function chosenRecipients(
       preferencesJson: creator.columns.left_left_left_preferencesJson,
       preferredLocale: creator.columns.left_left_left_preferredLocale,
       timeZone: creator.columns.left_left_left_timeZone,
+      systemRole: creator.columns.left_left_left_systemRole,
+      teamOwnerId: creator.columns.left_right_owner_user_id,
+      teamRole: creator.columns.right_role,
+      siteIdsJson: creator.columns.right_site_ids_json,
     });
     const row = await database.first(
       compileD1Query(limit(projected, 1), { tag: "notifications.users.first" }),
@@ -1071,6 +1039,10 @@ async function chosenRecipients(
           preferencesJson: selected.columns.left_left_preferencesJson,
           preferredLocale: selected.columns.left_left_preferredLocale,
           timeZone: selected.columns.left_left_timeZone,
+          systemRole: selected.columns.left_left_systemRole,
+          teamOwnerId: selected.columns.left_right_owner_user_id,
+          teamRole: selected.columns.right_role,
+          siteIdsJson: selected.columns.right_site_ids_json,
         }),
       );
       const rows = await database.all(
@@ -1127,6 +1099,10 @@ async function chosenRecipients(
     preferencesJson: matching.columns.left_left_left_preferencesJson,
     preferredLocale: matching.columns.left_left_left_preferredLocale,
     timeZone: matching.columns.left_left_left_timeZone,
+    systemRole: matching.columns.left_left_left_systemRole,
+    teamOwnerId: matching.columns.right_owner_user_id,
+    teamRole: matching.columns.left_right_role,
+    siteIdsJson: matching.columns.left_right_site_ids_json,
     createdAt: matching.columns.left_left_right_created_at,
   });
   const uniqueRecipients = distinct(withOrdering);

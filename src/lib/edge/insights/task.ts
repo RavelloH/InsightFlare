@@ -24,6 +24,7 @@ import {
   type InsightSettingsRow,
   markInsightFailure,
   readEnabledInsightSettings,
+  readInsightsWithoutSeries,
   readRecentInsights,
   startInsightsOfNewSites,
   storeInsightAnalysis,
@@ -88,26 +89,33 @@ interface RunState {
 }
 type SiteResult = "done" | "superseded" | "stopped" | "budget";
 
-async function withSeries(
+/**
+ * Insights that get the chart they do not have, as far as the days from before
+ * they started are still there.
+ */
+async function addMissingSeries(
   env: Env,
-  { siteId, timeZone }: InsightSettingsRow,
-  known: readonly InsightRecord[],
+  settings: InsightSettingsRow,
   lastDay: number,
 ): Promise<InsightRecord[]> {
+  const insights = await readInsightsWithoutSeries(env, settings);
+  if (insights.length === 0) return [];
   const days = withoutGaps(
     await readInsightDays(env, {
-      siteId,
-      timeZone,
-      firstDay: lastDay - DAYS_READ,
+      siteId: settings.siteId,
+      timeZone: settings.timeZone,
+      firstDay: lastDay - DAYS_KEPT,
       lastDay,
     }),
     lastDay,
   );
-  return known.map((insight) =>
-    insight.series
-      ? insight
-      : { ...insight, series: insightSeriesOf(days, insight) },
-  );
+  return insights.flatMap((insight) => {
+    const series =
+      days.length > 0 && days[0]!.day < insight.startDay
+        ? insightSeriesOf(days, insight)
+        : undefined;
+    return series ? [{ ...insight, series }] : [];
+  });
 }
 
 async function analyzeSite(
@@ -203,8 +211,8 @@ async function analyzeSite(
           // Someone who asks for it on a day that is done gets the charts of
           // insights from before there were any.
           insights:
-            settings.pending === "run" && known.some(({ series }) => !series)
-              ? await withSeries(env, settings, known, lastDay)
+            settings.pending === "run"
+              ? await addMissingSeries(env, settings, lastDay)
               : [],
           levels,
           changes: [],

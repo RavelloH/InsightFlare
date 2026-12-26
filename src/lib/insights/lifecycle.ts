@@ -472,7 +472,10 @@ export function analyzeInsightDays(input: {
       }
       if (added)
         log(known, added, (added === "cause" && mainCause(finding)) || lead);
-      else if (known.status !== "open") log(known, "returned", lead);
+      // Someone who only follows important ones has not heard of it so far.
+      if (added && added !== "important" && important && !known.important)
+        log(known, "important", lead);
+      if (!added && known.status !== "open") log(known, "returned", lead);
       known.signals = mergeSignals(
         known.signals,
         finding,

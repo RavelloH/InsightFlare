@@ -14,7 +14,6 @@ import {
 } from "@/lib/db";
 import {
   type InsightChangeToTell,
-  type InsightScope,
   readFollowedInsightSettings,
   readInsightChangesToTell,
   readInsightGoalNames,
@@ -71,16 +70,13 @@ function stateOf(rule: NotificationRule): InsightRuleState | null {
   return typeof state?.cursor === "number" ? (state as InsightRuleState) : null;
 }
 
-const scopeOf = (rule: NotificationRule): InsightScope =>
-  rule.siteId === null ? { teamId: rule.teamId } : { siteId: rule.siteId };
-
 /** Whether a site has not been analyzed yet although it was time to. */
 async function isAnalysisLate(
   env: DatabaseEnv,
   rule: NotificationRule,
   now: number,
 ): Promise<boolean> {
-  const settings = await readFollowedInsightSettings(env, scopeOf(rule));
+  const settings = await readFollowedInsightSettings(env, rule);
   return settings.some(
     ({ timeZone, runSlot, lastDay }) =>
       lastDay < dueInsightDay(now * 1000, timeZone, runSlot),
@@ -140,7 +136,6 @@ export async function evaluateInsightRule(
 ): Promise<NotificationRuleEvaluationResult> {
   const condition = readInsightCondition(rule.condition);
   if (!condition) return { status: "skipped", reason: "invalid_insight" };
-  const last = await readLastInsightChangeId(env);
   const state = stateOf(rule);
   const stateWith = (insight: InsightRuleState) => ({ ...rule.state, insight });
   if (!state)
@@ -148,7 +143,7 @@ export async function evaluateInsightRule(
       status: "checked",
       triggered: false,
       summary: "Insights are followed from now on.",
-      state: stateWith({ cursor: last }),
+      state: stateWith({ cursor: await readLastInsightChangeId(env) }),
     };
 
   if (isScheduled && rule.schedule.kind !== "interval") {
@@ -167,8 +162,10 @@ export async function evaluateInsightRule(
       };
   }
 
+  // Not before it is known that nothing is missing, or it would be left out.
+  const last = await readLastInsightChangeId(env);
   const rows = await readInsightChangesToTell(env, {
-    scope: scopeOf(rule),
+    scope: rule,
     after: state.cursor,
     upTo: last,
     kinds: insightConditionKinds(condition),

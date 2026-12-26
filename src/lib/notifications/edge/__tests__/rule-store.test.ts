@@ -574,15 +574,11 @@ describe("notification rule store", () => {
       ),
     ).resolves.toEqual([]);
 
-    // Each time that there is somebody, their sites are read as well.
-    const [, , users, , team] = preparedSql;
-    expect(preparedSql).toHaveLength(6);
-    expect(users).toContain("IN (?, ?)");
-    expect(team).toContain('"team_members"');
-    expect(team).toContain('"teams"');
-    expect(team).toContain('"owner_user_id"');
-    for (const index of [1, 3, 5])
-      expect(preparedSql[index]).toContain("site_ids_json");
+    expect(preparedSql).toHaveLength(3);
+    expect(preparedSql[1]).toContain("IN (?, ?)");
+    expect(preparedSql[2]).toContain('"team_members"');
+    expect(preparedSql[2]).toContain('"teams"');
+    expect(preparedSql[2]).toContain('"owner_user_id"');
   });
 
   it("preserves omitted fields when partially updating rule state", async () => {
