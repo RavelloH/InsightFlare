@@ -56,7 +56,7 @@ async function readVisitorTimeZone(
         WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
         ORDER BY started_at DESC LIMIT 500
       ) WHERE timezone <> ''
-      GROUP BY timezone ORDER BY COUNT(*) DESC, timezone LIMIT 5`,
+      GROUP BY timezone ORDER BY COUNT(*) DESC, timezone`,
     bindings: [siteId],
     tag: "insights.settings.visitor_time_zone",
   });
@@ -100,8 +100,9 @@ export async function startInsightsOfNewSites(env: DatabaseEnv): Promise<void> {
     await database.run({
       sql: `INSERT INTO site_insight_settings (site_id, enabled, time_zone,
           run_slot, pending, updated_at)
-        VALUES (?, 1, ?, ?, 'history', ?) ON CONFLICT(site_id) DO NOTHING`,
-      bindings: [siteId, timeZone, randomInsightSlot(), Date.now()],
+        SELECT id, 1, ?, ?, 'history', ? FROM sites WHERE id = ?
+        ON CONFLICT(site_id) DO NOTHING`,
+      bindings: [timeZone, randomInsightSlot(), Date.now(), siteId],
       tag: "insights.settings.start",
     });
   }
@@ -350,8 +351,9 @@ export async function storeInsightAnalysis(
     });
   statements.push(
     {
-      sql: "DELETE FROM site_insight_days WHERE site_id = ? AND day < ?",
-      bindings: [siteId, input.keepDaysFrom],
+      sql: `DELETE FROM site_insight_days
+        WHERE site_id = ?1 AND day < ?4 AND ${unchanged}`,
+      bindings: [...guard, input.keepDaysFrom],
       tag: "insights.days.purge",
     },
     {

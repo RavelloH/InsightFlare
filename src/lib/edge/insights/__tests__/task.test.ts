@@ -121,14 +121,14 @@ describe("the insight task", () => {
 
   it("starts by itself once a site has data", async () => {
     history(60, { 5: 200 });
-    db.exec("UPDATE visits SET timezone = 'Mars/Base'");
+    db.exec("UPDATE visits SET timezone = 'Mars/Base-' || visitor_id");
     db.exec(`UPDATE visits SET timezone = 'Asia/Tokyo'
       WHERE started_at = (SELECT MAX(started_at) FROM visits)`);
     await expect(run()).resolves.toMatchObject({
       status: "success",
       summary: { sitesProcessed: 1 },
     });
-    // The most common one is not a time zone.
+    // The more common ones are not time zones.
     const started = await settings();
     expect(started).toMatchObject({
       enabled: true,

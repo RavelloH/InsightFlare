@@ -311,9 +311,8 @@ export function saveDemoInsightSettings(
   return settings;
 }
 
-export function requestDemoInsightRun(siteId: string): InsightSettings {
-  return saveDemoInsightSettings(siteId, {
-    ...demoSettings(siteId),
-    enabled: true,
-  });
+/** Null when insights are off. */
+export function requestDemoInsightRun(siteId: string): InsightSettings | null {
+  const settings = demoSettings(siteId);
+  return settings.enabled ? saveDemoInsightSettings(siteId, settings) : null;
 }

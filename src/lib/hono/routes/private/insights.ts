@@ -134,9 +134,9 @@ privateInsightRoutes.post("/run", async (c) => {
   const denied = requireManager(c);
   if (denied) return denied;
   const { id: siteId } = siteOf(c);
-  if (isDemoBuild)
-    return jsonResponseFor(c.req.raw, requestDemoInsightRun(siteId));
-  if (!(await requestInsightRun(c.env, siteId)))
+  const demo = isDemoBuild ? requestDemoInsightRun(siteId) : null;
+  if (demo) return jsonResponseFor(c.req.raw, demo);
+  if (isDemoBuild || !(await requestInsightRun(c.env, siteId)))
     return bad("Insights are turned off", undefined, c.req.raw);
   await startInsightTask(c.env);
   return jsonResponseFor(

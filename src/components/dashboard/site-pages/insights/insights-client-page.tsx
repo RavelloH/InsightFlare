@@ -58,6 +58,8 @@ import {
 /** From then on the past 8 weeks are what is usual. */
 const LONG_HISTORY_DAYS = 63;
 const PENDING_REFETCH_MS = 15_000;
+/** The task starts insights at most half an hour after the first data. */
+const START_REFETCH_MS = 2 * 60_000;
 const ALL = "all";
 
 function readFilters(params: URLSearchParams): InsightFilters {
@@ -137,10 +139,12 @@ export function InsightsClientPage({
       fetchInsights(siteId, filters, { cursor: pageParam, signal }),
     getNextPageParam: (page) => page.next ?? undefined,
     placeholderData: keepPreviousData,
-    refetchInterval: (query) =>
-      query.state.data?.pages[0]?.settings?.pending
-        ? PENDING_REFETCH_MS
-        : false,
+    refetchInterval: ({ state: { data } }) => {
+      if (!data) return false;
+      const current = data.pages[0]?.settings;
+      if (!current) return START_REFETCH_MS;
+      return current.pending ? PENDING_REFETCH_MS : false;
+    },
   });
   const pages = list.data?.pages;
   const settings = pages?.[0]?.settings ?? null;

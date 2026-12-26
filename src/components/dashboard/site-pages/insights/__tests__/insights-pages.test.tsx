@@ -211,6 +211,7 @@ describe("the insights page", () => {
     saveDemoInsightSettings(OFF_SITE, { enabled: false, timeZone: "UTC" });
     await page(OFF_SITE, false);
     await shows(copy.offManagers);
+    expect(requestDemoInsightRun(OFF_SITE)).toBeNull();
     expect(button(copy.turnOn)).toBeUndefined();
     await page(OFF_SITE);
     await act(async () => button(copy.turnOn).click());
