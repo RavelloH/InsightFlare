@@ -21,6 +21,7 @@ import {
   markInsightFailure,
   readEnabledInsightSettings,
   readRecentInsights,
+  startInsightsOfNewSites,
   storeInsightAnalysis,
 } from "./insight-store";
 
@@ -233,6 +234,7 @@ export async function runInsightTask(
   let run: RunState | undefined;
   let rowsBefore = 0;
   let stopped = stopReason();
+  if (!stopped) await startInsightsOfNewSites(env);
 
   while (!stopped) {
     const now = Date.now();

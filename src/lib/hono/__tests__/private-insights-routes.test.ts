@@ -91,7 +91,7 @@ const enable = (values: object = {}) =>
   });
 
 describe("insight settings", () => {
-  it("are null until someone turns insights on", async () => {
+  it("are null until the site has data", async () => {
     expect(await send("?siteId=site-1")).toMatchObject({
       status: 200,
       body: { settings: null, items: [], goals: {}, next: null },

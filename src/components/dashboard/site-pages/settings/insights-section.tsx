@@ -44,7 +44,7 @@ import { SettingsSection, SettingsSwitch } from "./settings-fields";
 interface InsightSettingsDraft {
   readonly enabled: boolean;
   readonly timeZone: string;
-  /** Undefined until the server has chosen one. */
+  /** Undefined until the task has chosen one. */
   readonly runSlot?: number;
 }
 
@@ -59,8 +59,9 @@ export function useInsightSettings(siteId: string, copy: AppMessages) {
       (await fetchInsights(siteId, {}, { limit: 1, signal })).settings,
     refetchInterval: ({ state }) => (state.data?.pending ? 15_000 : false),
   });
+  // Without settings insights start by themselves with the first data.
   const saved: InsightSettingsDraft = query.data ?? {
-    enabled: false,
+    enabled: true,
     timeZone,
   };
   const draft: InsightSettingsDraft = {

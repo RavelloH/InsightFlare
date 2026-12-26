@@ -64,7 +64,7 @@ export interface InsightSettings {
 }
 
 export interface InsightPage {
-  /** Null for a site that never turned insights on. */
+  /** Null until the first data of a site; insights are on from then. */
   readonly settings: InsightSettings | null;
   readonly items: readonly InsightItem[];
   /** Names of the goals in the items by ID. */

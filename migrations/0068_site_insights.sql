@@ -1,5 +1,5 @@
 -- Automatic insights: who gets them and what was found. Sites without a row
--- have never turned insights on.
+-- get one with insights turned on as soon as they have data.
 CREATE TABLE site_insight_settings (
   site_id TEXT PRIMARY KEY NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
   enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),

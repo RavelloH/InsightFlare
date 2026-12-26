@@ -76,9 +76,10 @@ function readFilters(params: URLSearchParams): InsightFilters {
 
 /** What to know about the results, the most pressing first. */
 function insightNotes(
-  settings: InsightSettings,
+  settings: InsightSettings | null,
   copy: AppMessages["insights"],
 ): string[] {
+  if (!settings) return [copy.notStarted];
   if (!settings.enabled) return [copy.offNote];
   const { failed, historyDays } = settings;
   if (settings.pending === "history")
@@ -193,7 +194,7 @@ export function InsightsClientPage({
     onReachEnd: () => void list.fetchNextPage(),
   });
 
-  const isOff = !settings?.enabled;
+  const isOff = settings?.enabled === false;
   const isBusy = change.isPending || Boolean(settings?.pending);
   const state = list.isPending
     ? "loading"
@@ -217,9 +218,7 @@ export function InsightsClientPage({
     <div className="min-w-0 max-w-full">
       <PageHeading title={copy.title} subtitle={copy.subtitle} />
       <PageNotes
-        notes={
-          state === "ready" && settings ? insightNotes(settings, copy) : []
-        }
+        notes={state === "ready" ? insightNotes(settings, copy) : []}
       />
       <AutoTransition
         initial={false}
@@ -322,7 +321,7 @@ export function InsightsClientPage({
                       </Button>
                       <Button
                         type="button"
-                        disabled={isBusy}
+                        disabled={isBusy || !settings}
                         onClick={() => change.mutate("run")}
                       >
                         {isBusy ? <Spinner data-icon="inline-start" /> : null}

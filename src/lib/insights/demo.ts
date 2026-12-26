@@ -13,7 +13,7 @@ import { dueInsightDay, insightDayAt, insightDayStartMs } from "./calendar";
 import { type InsightMetric, weekdayOf } from "./detect";
 import type { InsightChangeKind } from "./lifecycle";
 
-/** Shows what the page looks like before insights are turned on. */
+/** Shows what the page looks like when insights are turned off. */
 const OFF_SITE = "demo-site-006";
 const settingsBySite = new Map<string, InsightSettings>();
 
@@ -37,12 +37,22 @@ interface DemoInsight extends Pick<
   readonly course?: readonly (readonly [InsightChangeKind, number])[];
 }
 
-function demoSettings(siteId: string): InsightSettings | null {
+function demoSettings(siteId: string): InsightSettings {
   const known = settingsBySite.get(siteId);
   if (known) return known;
-  if (siteId === OFF_SITE) return null;
   const timeZone = "UTC";
   const runSlot = 6;
+  if (siteId === OFF_SITE)
+    return {
+      enabled: false,
+      timeZone,
+      runSlot,
+      pending: null,
+      lastDay: null,
+      lastRunAt: null,
+      failed: false,
+      historyDays: null,
+    };
   const lastDay = dueInsightDay(Date.now(), timeZone, runSlot);
   return {
     enabled: true,
@@ -202,7 +212,7 @@ export function demoInsightPage(
 ): InsightPage {
   const settings = demoSettings(siteId);
   const items =
-    settings?.lastDay == null
+    settings.lastDay === null
       ? []
       : demoItems(siteId, settings.lastDay, settings.timeZone)
           .map(({ item }) => item)
@@ -227,12 +237,12 @@ export function demoInsightDetail(
 ): InsightDetail | null {
   const settings = demoSettings(siteId);
   const found =
-    settings?.lastDay == null
+    settings.lastDay === null
       ? undefined
       : demoItems(siteId, settings.lastDay, settings.timeZone).find(
           ({ item }) => item.id === id,
         );
-  if (!settings || !found) return null;
+  if (!found) return null;
   const { item, course } = found;
   const lead = item.signals[0]!;
   const days = lead.window === "month" ? 28 : lead.window === "week" ? 7 : 1;
@@ -282,18 +292,18 @@ export function saveDemoInsightSettings(
   const settings: InsightSettings = {
     enabled: input.enabled,
     timeZone: input.timeZone,
-    runSlot: input.runSlot ?? before?.runSlot ?? 7,
+    runSlot: input.runSlot ?? before.runSlot,
     pending: null,
     ...(input.enabled
       ? {
           lastDay: insightDayAt(Date.now(), input.timeZone) - 1,
-          lastRunAt: before?.lastRunAt ?? Date.now(),
+          lastRunAt: before.lastRunAt ?? Date.now(),
           historyDays: 180,
         }
       : {
-          lastDay: before?.lastDay ?? null,
-          lastRunAt: before?.lastRunAt ?? null,
-          historyDays: before?.historyDays ?? null,
+          lastDay: before.lastDay,
+          lastRunAt: before.lastRunAt,
+          historyDays: before.historyDays,
         }),
     failed: false,
   };
@@ -301,9 +311,9 @@ export function saveDemoInsightSettings(
   return settings;
 }
 
-export function requestDemoInsightRun(siteId: string): InsightSettings | null {
-  const settings = demoSettings(siteId);
-  return settings
-    ? saveDemoInsightSettings(siteId, { ...settings, enabled: true })
-    : null;
+export function requestDemoInsightRun(siteId: string): InsightSettings {
+  return saveDemoInsightSettings(siteId, {
+    ...demoSettings(siteId),
+    enabled: true,
+  });
 }

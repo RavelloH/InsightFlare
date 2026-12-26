@@ -110,12 +110,58 @@ const changes = () =>
 const tomorrow = (days = 1) => vi.setSystemTime(NOW + days * DAY_MS);
 
 describe("the insight task", () => {
-  it("has nothing to do without a site", async () => {
+  it("has nothing to do without data or when it is turned off", async () => {
+    await expect(run()).resolves.toMatchObject({ status: "skipped" });
+    expect(await settings()).toBeNull();
+    await enable({ enabled: false });
     visitors(0, 3);
     await expect(run()).resolves.toMatchObject({ status: "skipped" });
-    await enable({ enabled: false });
-    await expect(run()).resolves.toMatchObject({ status: "skipped" });
     expect(await settings()).toMatchObject({ enabled: false, pending: null });
+  });
+
+  it("starts by itself once a site has data", async () => {
+    history(60, { 5: 200 });
+    db.exec("UPDATE visits SET timezone = 'Mars/Base'");
+    db.exec(`UPDATE visits SET timezone = 'Asia/Tokyo'
+      WHERE started_at = (SELECT MAX(started_at) FROM visits)`);
+    await expect(run()).resolves.toMatchObject({
+      status: "success",
+      summary: { sitesProcessed: 1 },
+    });
+    // The most common one is not a time zone.
+    const started = await settings();
+    expect(started).toMatchObject({
+      enabled: true,
+      timeZone: "Asia/Tokyo",
+      pending: null,
+    });
+    expect(started!.runSlot).toBeGreaterThanOrEqual(4);
+    expect(started!.runSlot).toBeLessThanOrEqual(15);
+    expect(await insights()).toMatchObject([{ family: "traffic" }]);
+    expect(changes()).not.toContainEqual(
+      expect.objectContaining({ notifiable: 1 }),
+    );
+    // The other site has no data yet.
+    expect(await readInsightSettings(env, "site-2")).toBeNull();
+  });
+
+  it("prefers the time zone of the team owner", async () => {
+    visitors(0, 3);
+    visitors(0, 3, "site-2");
+    db.exec("UPDATE visits SET timezone = 'Asia/Tokyo'");
+    db.exec(
+      `UPDATE users SET preferences_json = '{"timeZone":"Europe/Paris"}'`,
+    );
+    await run();
+    expect(await settings()).toMatchObject({ timeZone: "Europe/Paris" });
+    db.exec("DELETE FROM site_insight_settings");
+    db.exec("UPDATE users SET preferences_json = '{}'");
+    db.exec("UPDATE visits SET timezone = '' WHERE site_id = 'site-2'");
+    await run();
+    expect(await settings()).toMatchObject({ timeZone: "Asia/Tokyo" });
+    expect(await readInsightSettings(env, "site-2")).toMatchObject({
+      timeZone: "UTC",
+    });
   });
 
   it("shows the last 30 days when it is turned on, without messages", async () => {

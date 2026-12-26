@@ -247,6 +247,16 @@ describe("the insights page", () => {
     await shows(text);
   });
 
+  it("says that it starts by itself when there is no data yet", async () => {
+    answer({ settings: null });
+    await page();
+    await shows(copy.notStarted);
+    await shows(copy.analyze);
+    expect(container.textContent).not.toContain(copy.empty);
+    expect(button(copy.turnOn)).toBeUndefined();
+    expect(button(copy.analyze)).toHaveProperty("disabled", true);
+  });
+
   it("does not claim that nothing happened before it has looked", async () => {
     answer({ settings: settings({ historyDays: 30 }) });
     await page();
@@ -357,8 +367,9 @@ describe("the insight settings of a site", () => {
     vi.mocked(saveInsightSettings).mockRejectedValue(new Error("down"));
     await render(<Settings siteId="site-1" />);
     await shows(copy.settings.notAnalyzed);
-    expect(state.draft).toMatchObject({ enabled: false, runSlot: undefined });
-    await act(async () => state.edit({ enabled: true }));
+    expect(state.draft).toMatchObject({ enabled: true, runSlot: undefined });
+    expect(state.dirty).toBe(false);
+    await act(async () => state.edit({ enabled: false }));
     await act(async () => state.save());
     expect(state.dirty).toBe(true);
   });

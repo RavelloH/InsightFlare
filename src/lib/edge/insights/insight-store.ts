@@ -1,4 +1,9 @@
+import {
+  FALLBACK_TIME_ZONE,
+  normalizeTimeZone,
+} from "@/lib/analytics/time-zone";
 import { createDatabaseRuntime, type DatabaseStatement } from "@/lib/db";
+import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import {
   INSIGHT_CATEGORY_FAMILIES,
@@ -7,6 +12,7 @@ import {
   type InsightItem,
   type InsightSettings,
 } from "@/lib/insights/api";
+import { randomInsightSlot } from "@/lib/insights/calendar";
 import type { InsightLevel, InsightSignal } from "@/lib/insights/detect";
 import {
   INSIGHT_MEMORY_DAYS,
@@ -30,9 +36,76 @@ export interface InsightSettingsRow {
   readonly levels: string;
 }
 
+/** The others follow half an hour later. */
+const NEW_SITES_PER_RUN = 50;
+
 const SETTINGS_COLUMNS = `site_id AS siteId, enabled, time_zone AS timeZone,
   run_slot AS runSlot, pending, first_day AS firstDay, last_day AS lastDay,
   last_run_at AS lastRunAt, failed_at AS failedAt, levels_json AS levels`;
+
+/** The most common one of the latest visits. */
+async function readVisitorTimeZone(
+  env: DatabaseEnv,
+  siteId: string,
+): Promise<string> {
+  const { results } = await createDatabaseRuntime(env.DB).all<{
+    timeZone: string;
+  }>({
+    sql: `SELECT timezone AS timeZone FROM (
+        SELECT timezone FROM visits
+        WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
+        ORDER BY started_at DESC LIMIT 500
+      ) WHERE timezone <> ''
+      GROUP BY timezone ORDER BY COUNT(*) DESC, timezone LIMIT 5`,
+    bindings: [siteId],
+    tag: "insights.settings.visitor_time_zone",
+  });
+  return (
+    results.map((row) => normalizeTimeZone(row.timeZone)).find(Boolean) ?? ""
+  );
+}
+
+/**
+ * Insights are on without anyone asking for them once a site has data. Sites
+ * that already have settings, also ones that turned insights off, stay as they
+ * are. Days start in the time zone that the team owner has chosen, or else in
+ * the one of most visitors.
+ */
+export async function startInsightsOfNewSites(env: DatabaseEnv): Promise<void> {
+  const database = createDatabaseRuntime(env.DB);
+  const { results } = await database.all<{
+    siteId: string;
+    ownerTimeZone: string | null;
+  }>({
+    sql: `SELECT sites.id AS siteId,
+        json_extract(users.preferences_json, '$.timeZone') AS ownerTimeZone
+      FROM sites
+      JOIN site_identities ON site_identities.site_id = sites.id
+      LEFT JOIN teams ON teams.id = sites.team_id
+      LEFT JOIN users ON users.id = teams.owner_user_id
+      WHERE NOT EXISTS (SELECT 1 FROM site_insight_settings
+          WHERE site_insight_settings.site_id = sites.id)
+        AND (EXISTS (SELECT 1 FROM visits
+            WHERE visits.site_pk = site_identities.site_pk)
+          OR EXISTS (SELECT 1 FROM events
+            WHERE events.site_pk = site_identities.site_pk))
+      ORDER BY sites.id LIMIT ${NEW_SITES_PER_RUN}`,
+    tag: "insights.settings.new_sites",
+  });
+  for (const { siteId, ownerTimeZone } of results) {
+    const timeZone =
+      normalizeTimeZone(ownerTimeZone) ||
+      (await readVisitorTimeZone(env, siteId)) ||
+      FALLBACK_TIME_ZONE;
+    await database.run({
+      sql: `INSERT INTO site_insight_settings (site_id, enabled, time_zone,
+          run_slot, pending, updated_at)
+        VALUES (?, 1, ?, ?, 'history', ?) ON CONFLICT(site_id) DO NOTHING`,
+      bindings: [siteId, timeZone, randomInsightSlot(), Date.now()],
+      tag: "insights.settings.start",
+    });
+  }
+}
 
 export async function readEnabledInsightSettings(
   env: DatabaseEnv,
