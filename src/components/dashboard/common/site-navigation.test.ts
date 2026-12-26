@@ -10,6 +10,7 @@ const pages = (...keys: SiteNavigationSection[]) =>
 const ALL = pages(
   "overview",
   "realtime",
+  "insights",
   "pages",
   "referrers",
   "campaigns",
@@ -35,6 +36,7 @@ describe("site navigation groups", () => {
     expect(tabs.map(({ key, href }) => [key, href])).toEqual([
       ["overview", "/site/overview"],
       ["realtime", "/site/realtime"],
+      ["insights", "/site/insights"],
       ["traffic", "/site/pages"],
       ["audience", "/site/visitors"],
       ["events", "/site/events"],

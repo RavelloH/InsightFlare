@@ -883,6 +883,7 @@ describe("mock — handleDemoRequest", () => {
         "visit_hourly_rollup",
         "event_hourly_rollup",
         "notification_tick",
+        "site_insights",
         "database_maintenance",
         "performance_report",
       ]);
@@ -920,8 +921,8 @@ describe("mock — handleDemoRequest", () => {
       const skippedGroup = runs.find((group) => group.status === "skipped");
       expect(skippedGroup).toMatchObject({
         status: "skipped",
-        taskCount: 3,
-        skippedCount: 3,
+        taskCount: 4,
+        skippedCount: 4,
         logsCount: 0,
         runs: expect.arrayContaining([
           expect.objectContaining({
@@ -935,6 +936,10 @@ describe("mock — handleDemoRequest", () => {
           }),
           expect.objectContaining({
             taskKey: "notification_tick",
+            status: "skipped",
+          }),
+          expect.objectContaining({
+            taskKey: "site_insights",
             status: "skipped",
           }),
         ]),

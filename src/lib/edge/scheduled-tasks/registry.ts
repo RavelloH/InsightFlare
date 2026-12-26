@@ -48,6 +48,19 @@ export const SCHEDULED_TASKS = [
     manualRun: true,
   },
   {
+    key: "site_insights",
+    name: "Automatic insights",
+    description:
+      "Analyzes each site with insights once a day at its own time and records unusual changes.",
+    schedule: "Every 30 minutes",
+    trigger: "cron",
+    enabled: true,
+    internalSchedule: { kind: "interval", everyMinutes: 30 },
+    manualRun: true,
+    retryable: true,
+    stoppable: true,
+  },
+  {
     key: "database_maintenance",
     name: "Database maintenance",
     description:

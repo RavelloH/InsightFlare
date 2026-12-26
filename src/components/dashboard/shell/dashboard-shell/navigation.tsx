@@ -69,6 +69,7 @@ export type AnalyticsNavKey =
   | "integration-grants";
 export const VALID_ANALYTICS_SECTIONS = new Set([
   "realtime",
+  "insights",
   "pages",
   "referrers",
   "sessions",

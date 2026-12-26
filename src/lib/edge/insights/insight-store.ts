@@ -1,0 +1,484 @@
+import {
+  FALLBACK_TIME_ZONE,
+  normalizeTimeZone,
+} from "@/lib/analytics/time-zone";
+import { createDatabaseRuntime, type DatabaseStatement } from "@/lib/db";
+import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
+import type { Env } from "@/lib/edge/types";
+import {
+  INSIGHT_CATEGORY_FAMILIES,
+  type InsightDetail,
+  type InsightFilters,
+  type InsightItem,
+  type InsightSettings,
+} from "@/lib/insights/api";
+import { randomInsightSlot } from "@/lib/insights/calendar";
+import type { InsightLevel, InsightSignal } from "@/lib/insights/detect";
+import {
+  INSIGHT_MEMORY_DAYS,
+  type InsightChange,
+  type InsightChangeKind,
+  type InsightRecord,
+} from "@/lib/insights/lifecycle";
+
+type DatabaseEnv = Pick<Env, "DB">;
+
+export interface InsightSettingsRow {
+  readonly siteId: string;
+  readonly enabled: number;
+  readonly timeZone: string;
+  readonly runSlot: number;
+  readonly pending: "history" | "run" | null;
+  readonly firstDay: number | null;
+  readonly lastDay: number | null;
+  readonly lastRunAt: number | null;
+  readonly failedAt: number | null;
+  readonly levels: string;
+}
+
+/** The others follow half an hour later. */
+const NEW_SITES_PER_RUN = 50;
+
+const SETTINGS_COLUMNS = `site_id AS siteId, enabled, time_zone AS timeZone,
+  run_slot AS runSlot, pending, first_day AS firstDay, last_day AS lastDay,
+  last_run_at AS lastRunAt, failed_at AS failedAt, levels_json AS levels`;
+
+/** The most common one of the latest visits. */
+async function readVisitorTimeZone(
+  env: DatabaseEnv,
+  siteId: string,
+): Promise<string> {
+  const { results } = await createDatabaseRuntime(env.DB).all<{
+    timeZone: string;
+  }>({
+    sql: `SELECT timezone AS timeZone FROM (
+        SELECT timezone FROM visits
+        WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
+        ORDER BY started_at DESC LIMIT 500
+      ) WHERE timezone <> ''
+      GROUP BY timezone ORDER BY COUNT(*) DESC, timezone`,
+    bindings: [siteId],
+    tag: "insights.settings.visitor_time_zone",
+  });
+  return (
+    results.map((row) => normalizeTimeZone(row.timeZone)).find(Boolean) ?? ""
+  );
+}
+
+/**
+ * Insights are on without anyone asking for them once a site has data. Sites
+ * that already have settings, also ones that turned insights off, stay as they
+ * are. Days start in the time zone that the team owner has chosen, or else in
+ * the one of most visitors.
+ */
+export async function startInsightsOfNewSites(env: DatabaseEnv): Promise<void> {
+  const database = createDatabaseRuntime(env.DB);
+  const { results } = await database.all<{
+    siteId: string;
+    ownerTimeZone: string | null;
+  }>({
+    sql: `SELECT sites.id AS siteId,
+        json_extract(users.preferences_json, '$.timeZone') AS ownerTimeZone
+      FROM sites
+      JOIN site_identities ON site_identities.site_id = sites.id
+      LEFT JOIN teams ON teams.id = sites.team_id
+      LEFT JOIN users ON users.id = teams.owner_user_id
+      WHERE NOT EXISTS (SELECT 1 FROM site_insight_settings
+          WHERE site_insight_settings.site_id = sites.id)
+        AND (EXISTS (SELECT 1 FROM visits
+            WHERE visits.site_pk = site_identities.site_pk)
+          OR EXISTS (SELECT 1 FROM events
+            WHERE events.site_pk = site_identities.site_pk))
+      ORDER BY sites.id LIMIT ${NEW_SITES_PER_RUN}`,
+    tag: "insights.settings.new_sites",
+  });
+  for (const { siteId, ownerTimeZone } of results) {
+    const timeZone =
+      normalizeTimeZone(ownerTimeZone) ||
+      (await readVisitorTimeZone(env, siteId)) ||
+      FALLBACK_TIME_ZONE;
+    await database.run({
+      sql: `INSERT INTO site_insight_settings (site_id, enabled, time_zone,
+          run_slot, pending, updated_at)
+        SELECT id, 1, ?, ?, 'history', ? FROM sites WHERE id = ?
+        ON CONFLICT(site_id) DO NOTHING`,
+      bindings: [timeZone, randomInsightSlot(), Date.now(), siteId],
+      tag: "insights.settings.start",
+    });
+  }
+}
+
+export async function readEnabledInsightSettings(
+  env: DatabaseEnv,
+): Promise<InsightSettingsRow[]> {
+  const { results } = await createDatabaseRuntime(
+    env.DB,
+  ).all<InsightSettingsRow>({
+    sql: `SELECT ${SETTINGS_COLUMNS} FROM site_insight_settings
+      WHERE enabled = 1 ORDER BY site_id`,
+    tag: "insights.settings.enabled",
+  });
+  return results;
+}
+
+export async function readInsightSettings(
+  env: DatabaseEnv,
+  siteId: string,
+): Promise<InsightSettings | null> {
+  const row = await createDatabaseRuntime(env.DB).first<InsightSettingsRow>({
+    sql: `SELECT ${SETTINGS_COLUMNS} FROM site_insight_settings WHERE site_id = ?`,
+    bindings: [siteId],
+    tag: "insights.settings.get",
+  });
+  return row
+    ? {
+        enabled: row.enabled === 1,
+        timeZone: row.timeZone,
+        runSlot: row.runSlot,
+        pending: row.pending,
+        lastDay: row.lastDay,
+        lastRunAt: row.lastRunAt,
+        failed: row.failedAt !== null,
+        historyDays:
+          row.lastDay === null || row.firstDay === null
+            ? null
+            : Math.max(0, row.lastDay - row.firstDay + 1),
+      }
+    : null;
+}
+
+/**
+ * Turning insights on asks for the history, and a new time zone for a new
+ * count of the days, because both have other days than what is stored.
+ */
+export async function saveInsightSettings(
+  env: DatabaseEnv,
+  input: {
+    readonly siteId: string;
+    readonly enabled: boolean;
+    readonly timeZone: string;
+    readonly runSlot: number;
+    readonly userId: string;
+  },
+): Promise<void> {
+  const now = Date.now();
+  const { siteId, enabled, timeZone, runSlot, userId } = input;
+  await createDatabaseRuntime(env.DB).run({
+    sql: `INSERT INTO site_insight_settings (site_id, enabled, time_zone,
+        run_slot, pending, updated_by_user_id, updated_at)
+      VALUES (?1, ?2, ?3, ?4, CASE WHEN ?2 = 1 THEN 'history' END, ?5, ?6)
+      ON CONFLICT(site_id) DO UPDATE SET
+        pending = CASE
+          WHEN excluded.enabled = 0 THEN NULL
+          WHEN enabled = 0 THEN 'history'
+          WHEN time_zone <> excluded.time_zone THEN COALESCE(pending, 'run')
+          ELSE pending END,
+        failed_at = CASE WHEN enabled = excluded.enabled
+          AND time_zone = excluded.time_zone THEN failed_at END,
+        enabled = excluded.enabled,
+        time_zone = excluded.time_zone,
+        run_slot = excluded.run_slot,
+        updated_by_user_id = excluded.updated_by_user_id,
+        updated_at = excluded.updated_at`,
+    bindings: [siteId, enabled ? 1 : 0, timeZone, runSlot, userId, now],
+    tag: "insights.settings.save",
+  });
+}
+
+/** False when insights are off. */
+export async function requestInsightRun(
+  env: DatabaseEnv,
+  siteId: string,
+): Promise<boolean> {
+  const result = await createDatabaseRuntime(env.DB).run({
+    sql: `UPDATE site_insight_settings
+      SET pending = COALESCE(pending, 'run'), failed_at = NULL
+      WHERE site_id = ? AND enabled = 1`,
+    bindings: [siteId],
+    tag: "insights.settings.request",
+  });
+  return Number(result.meta.changes) > 0;
+}
+
+/** Says nothing about settings that were changed in the meantime. */
+export async function markInsightFailure(
+  env: DatabaseEnv,
+  { siteId, timeZone, lastDay }: InsightSettingsRow,
+): Promise<void> {
+  await createDatabaseRuntime(env.DB).run({
+    sql: `UPDATE site_insight_settings SET failed_at = ?
+      WHERE site_id = ? AND enabled = 1 AND time_zone = ? AND last_day IS ?`,
+    bindings: [Date.now(), siteId, timeZone, lastDay],
+    tag: "insights.settings.fail",
+  });
+}
+
+interface InsightRow {
+  readonly id: string;
+  readonly family: InsightRecord["family"];
+  readonly direction: InsightRecord["direction"];
+  readonly status: InsightRecord["status"];
+  readonly important: number;
+  readonly startDay: number;
+  readonly lastDay: number;
+  readonly timeZone: string;
+  readonly data: string;
+  readonly createdAt: number;
+}
+
+const INSIGHT_COLUMNS = `id, family, direction, status, important,
+  start_day AS startDay, last_day AS lastDay, time_zone AS timeZone,
+  data_json AS data, created_at AS createdAt`;
+
+type InsightData = Pick<
+  InsightRecord,
+  "signals" | "peak" | "automated" | "weekly" | "rebased"
+>;
+
+function recordOf(row: InsightRow): InsightRecord {
+  const { id, family, direction, status, startDay, lastDay } = row;
+  return {
+    id,
+    family,
+    direction,
+    status,
+    important: row.important === 1,
+    startDay,
+    lastDay,
+    ...(JSON.parse(row.data) as InsightData),
+  };
+}
+
+/** The insights that still have a say on the days from `firstDay` on. */
+export async function readRecentInsights(
+  env: DatabaseEnv,
+  siteId: string,
+  firstDay: number,
+): Promise<InsightRecord[]> {
+  const { results } = await createDatabaseRuntime(env.DB).all<InsightRow>({
+    sql: `SELECT ${INSIGHT_COLUMNS} FROM site_insights
+      WHERE site_id = ? AND (last_day >= ? OR status = 'open')
+      ORDER BY start_day, id`,
+    bindings: [siteId, firstDay - INSIGHT_MEMORY_DAYS],
+    tag: "insights.recent",
+  });
+  return results.map(recordOf);
+}
+
+/**
+ * Stores what one analysis found and that these days are done, all or nothing.
+ * An insight keeps the time zone in which it was found.
+ * Nothing is stored when the settings changed in the meantime. The result of
+ * the last statement tells whether it was.
+ */
+export async function storeInsightAnalysis(
+  env: DatabaseEnv,
+  input: {
+    readonly settings: InsightSettingsRow;
+    readonly firstDay: number | null;
+    readonly lastDay: number;
+    /** Only the ones that are new or different. */
+    readonly insights: readonly InsightRecord[];
+    readonly levels: readonly InsightLevel[];
+    readonly changes: readonly (InsightChange & {
+      readonly notifiable: boolean;
+    })[];
+    /** Stored days before this one are not needed anymore. */
+    readonly keepDaysFrom: number;
+  },
+): Promise<boolean> {
+  const { settings, insights, changes } = input;
+  const { siteId, timeZone, lastDay, pending } = settings;
+  const now = Date.now();
+  const unchanged = `EXISTS (SELECT 1 FROM site_insight_settings
+    WHERE site_id = ?1 AND enabled = 1 AND time_zone = ?2 AND last_day IS ?3)`;
+  const guard = [siteId, timeZone, lastDay];
+  const field = (path: string) => `json_extract(value, '$.${path}')`;
+  const statements: DatabaseStatement[] = [];
+  if (insights.length > 0)
+    statements.push({
+      sql: `INSERT INTO site_insights (id, site_id, family, direction, status,
+          important, start_day, last_day, time_zone, data_json, created_at,
+          updated_at)
+        SELECT ${field("id")}, ?1, ${field("family")}, ${field("direction")},
+          ${field("status")}, ${field("important")}, ${field("startDay")},
+          ${field("lastDay")}, ?2, ${field("data")}, ?4, ?4
+        FROM json_each(?5) WHERE ${unchanged}
+        ON CONFLICT(id) DO UPDATE SET status = excluded.status,
+          important = excluded.important, last_day = excluded.last_day,
+          data_json = excluded.data_json, updated_at = excluded.updated_at`,
+      bindings: [
+        ...guard,
+        now,
+        JSON.stringify(
+          insights.map((insight) => {
+            const { signals, peak, automated, weekly, rebased, ...columns } =
+              insight;
+            const data: InsightData = {
+              signals,
+              peak,
+              automated,
+              weekly,
+              rebased,
+            };
+            return { ...columns, data: JSON.stringify(data) };
+          }),
+        ),
+      ],
+      tag: "insights.store",
+    });
+  if (changes.length > 0)
+    statements.push({
+      sql: `INSERT INTO site_insight_changes (insight_id, site_id, kind, day,
+          notifiable, data_json, created_at)
+        SELECT ${field("insightId")}, ?1, ${field("kind")}, ${field("day")},
+          ${field("notifiable")}, ${field("data")}, ?4
+        FROM json_each(?5) WHERE ${unchanged} ORDER BY key`,
+      bindings: [
+        ...guard,
+        now,
+        JSON.stringify(
+          changes.map(({ insightId, kind, day, notifiable, lead }) => ({
+            insightId,
+            kind,
+            day,
+            notifiable,
+            data: JSON.stringify(lead ? { lead } : {}),
+          })),
+        ),
+      ],
+      tag: "insights.changes.store",
+    });
+  statements.push(
+    {
+      sql: `DELETE FROM site_insight_days
+        WHERE site_id = ?1 AND day < ?4 AND ${unchanged}`,
+      bindings: [...guard, input.keepDaysFrom],
+      tag: "insights.days.purge",
+    },
+    {
+      sql: `UPDATE site_insight_settings SET first_day = ?4, last_day = ?5,
+          last_run_at = ?6, failed_at = NULL, levels_json = ?7,
+          pending = CASE WHEN pending IS ?8 THEN NULL ELSE pending END
+        WHERE site_id = ?1 AND enabled = 1 AND time_zone = ?2
+          AND last_day IS ?3`,
+      bindings: [
+        ...guard,
+        input.firstDay,
+        input.lastDay,
+        now,
+        JSON.stringify(input.levels),
+        pending,
+      ],
+      tag: "insights.settings.done",
+    },
+  );
+  const results = await createDatabaseRuntime(env.DB).batch(statements);
+  return Number(results.at(-1)?.meta.changes) > 0;
+}
+
+export interface InsightCursor {
+  readonly day: number;
+  readonly id: string;
+}
+
+/** Newest first. Callers must have checked the access to the site. */
+export async function listInsights(
+  env: DatabaseEnv,
+  siteId: string,
+  options: InsightFilters & {
+    readonly limit: number;
+    readonly cursor?: InsightCursor;
+  },
+): Promise<{ items: InsightItem[]; next: InsightCursor | null }> {
+  const { category, status, important, limit, cursor } = options;
+  const families = category ? INSIGHT_CATEGORY_FAMILIES[category] : [];
+  const { results } = await createDatabaseRuntime(env.DB).all<InsightRow>({
+    sql: `SELECT ${INSIGHT_COLUMNS} FROM site_insights
+      WHERE site_id = ?
+        ${families.length > 0 ? `AND family IN (${families.map(() => "?").join(", ")})` : ""}
+        ${status ? "AND status = ?" : ""}
+        ${important ? "AND important = 1" : ""}
+        ${cursor ? "AND (last_day, id) < (?, ?)" : ""}
+      ORDER BY last_day DESC, id DESC LIMIT ?`,
+    bindings: [
+      siteId,
+      ...families,
+      ...(status ? [status] : []),
+      ...(cursor ? [cursor.day, cursor.id] : []),
+      limit + 1,
+    ],
+    tag: "insights.list",
+  });
+  const rows = results.slice(0, limit);
+  const last = rows.at(-1);
+  return {
+    items: rows.map((row) => {
+      const { peak: _peak, rebased: _rebased, ...item } = recordOf(row);
+      return { ...item, timeZone: row.timeZone, createdAt: row.createdAt };
+    }),
+    next:
+      results.length > limit && last
+        ? { day: last.lastDay, id: last.id }
+        : null,
+  };
+}
+
+export async function readInsight(
+  env: DatabaseEnv,
+  siteId: string,
+  id: string,
+): Promise<(InsightRecord & { readonly timeZone: string }) | null> {
+  const row = await createDatabaseRuntime(env.DB).first<InsightRow>({
+    sql: `SELECT ${INSIGHT_COLUMNS} FROM site_insights
+      WHERE id = ? AND site_id = ?`,
+    bindings: [id, siteId],
+    tag: "insights.get",
+  });
+  return row ? { ...recordOf(row), timeZone: row.timeZone } : null;
+}
+
+export async function readInsightChanges(
+  env: DatabaseEnv,
+  insightId: string,
+): Promise<InsightDetail["changes"][number][]> {
+  const { results } = await createDatabaseRuntime(env.DB).all<{
+    kind: InsightChangeKind;
+    day: number;
+    lead: string | null;
+  }>({
+    sql: `SELECT kind, day, json_extract(data_json, '$.lead') AS lead
+      FROM site_insight_changes WHERE insight_id = ? ORDER BY id LIMIT 200`,
+    bindings: [insightId],
+    tag: "insights.changes.list",
+  });
+  return results.map(({ kind, day, lead }) => ({
+    kind,
+    day,
+    lead: lead ? (JSON.parse(lead) as InsightSignal) : null,
+  }));
+}
+
+/** Goals that were deleted since keep their name. */
+export async function readInsightGoalNames(
+  env: DatabaseEnv,
+  siteId: string,
+  items: readonly Pick<InsightItem, "signals">[],
+): Promise<Record<string, string>> {
+  const ids = new Set(
+    items.flatMap(({ signals }) =>
+      signals.flatMap(({ metric, name }) => (metric === "goal" ? [name] : [])),
+    ),
+  );
+  if (ids.size === 0) return {};
+  const { results } = await createDatabaseRuntime(env.DB).all<{
+    id: string;
+    name: string;
+  }>({
+    sql: `SELECT id, name FROM analysis_definitions
+      WHERE site_id = ? AND id IN (SELECT value FROM json_each(?))`,
+    bindings: [siteId, JSON.stringify([...ids])],
+    tag: "insights.goal_names",
+  });
+  return Object.fromEntries(results.map(({ id, name }) => [id, name]));
+}

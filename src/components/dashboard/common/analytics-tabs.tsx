@@ -23,6 +23,7 @@ import {
   RiFlashlightLine,
   RiGlobalLine,
   RiGroupLine,
+  RiLightbulbLine,
   RiLineChartLine,
   RiListCheck3,
   RiMapPin2Line,
@@ -51,6 +52,7 @@ import { usePathname } from "@/lib/router";
 import { cn } from "@/lib/utils";
 type AnalyticsTabKey =
   | "overview"
+  | "insights"
   | "realtime"
   | "traffic"
   | "audience"
@@ -87,6 +89,7 @@ type AnalyticsTabKey =
   | "settings-plugins"
   | "settings-rules"
   | "settings-reports"
+  | "settings-insights"
   | "settings-danger";
 interface AnalyticsTabItem {
   key: AnalyticsTabKey;
@@ -117,6 +120,7 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "perf-do") return RiStackLine;
   if (key === "integration-mcp") return RiPlugLine;
   if (key === "integration-grants") return RiShieldCheckLine;
+  if (key === "insights" || key === "settings-insights") return RiLightbulbLine;
   if (key === "realtime") return RiPulseLine;
   if (key === "traffic") return RiLineChartLine;
   if (key === "audience") return RiGroupLine;

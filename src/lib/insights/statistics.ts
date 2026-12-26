@@ -24,9 +24,18 @@ export function median(values: readonly number[]): number {
 const sum = (values: readonly number[]) =>
   values.reduce((total, value) => total + value, 0);
 
+const outlierWeight = (difference: number, variance: number) =>
+  Math.min(1, (2.58 ** 2 * variance) / Math.max(difference ** 2, NEARLY_ZERO));
+
 /**
- * Fits 28 or more days in two passes. Days that were unusual in the first pass
- * count less in the second, so an old spike does not become the usual value.
+ * Enough for one very large day among 28 to lose its influence. After two it
+ * still hides a second one a week later.
+ */
+const PASSES = 4;
+
+/**
+ * Fits 28 or more days in several passes. Days that were unusual in one pass
+ * count less in the next, so an old spike does not become the usual value.
  */
 export function fitBaseline(
   values: readonly number[],
@@ -36,13 +45,17 @@ export function fitBaseline(
   const weeks = length / 7;
   // A few weeks say little about single weekdays, so stay closer to 1 then.
   const trust = weeks / (weeks + 2);
-  let weights = values.map(() => 1);
+  const usual = Math.max(median(values), 1e-6);
+  const stray = 1.4826 * median(values.map((value) => Math.abs(value - usual)));
+  let weights = values.map((value) =>
+    outlierWeight(value - usual, Math.max(stray ** 2, usual, 1)),
+  );
   let baseline: Baseline = {
     level: 0,
     weekday: Array.from({ length: 7 }, () => 1),
     dispersion: 0.1,
   };
-  for (let pass = 0; pass < 2; pass += 1) {
+  for (let pass = 0; pass < PASSES; pass += 1) {
     const totals = Array.from({ length: 7 }, () => ({ value: 0, weight: 0 }));
     values.forEach((value, index) => {
       const total = totals[weekdays[index]!]!;
@@ -80,9 +93,7 @@ export function fitBaseline(
     const dispersion = Math.max(0.01, excess / Math.max(scale, NEARLY_ZERO));
     weights = values.map((current, index) => {
       const mean = expected[index]!;
-      const deviation =
-        Math.abs(current - mean) / Math.sqrt(mean + dispersion * mean ** 2);
-      return Math.min(1, (2.58 / Math.max(deviation, NEARLY_ZERO)) ** 2);
+      return outlierWeight(current - mean, mean + dispersion * mean ** 2);
     });
     baseline = { level, weekday, dispersion };
   }

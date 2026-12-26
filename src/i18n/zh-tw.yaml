@@ -42,6 +42,7 @@ uiGallery:
 navigation:
   primary: 主導航
   overview: 總覽
+  insights: 洞察
   realtime: 即時
   pages: 頁面
   referrers: 來源
@@ -1790,6 +1791,123 @@ sessionPaths:
   end:
     anchor: "終點"
     session: "工作階段結束"
+insights:
+  title: "洞察"
+  subtitle: "每天自動與往常對比，列出值得注意的變化。"
+  filteredEmpty: "沒有符合條件的洞察。"
+  empty: "已分析，沒有明顯變化"
+  emptyHint: "有值得注意的變化時會顯示在這裡。"
+  loadFailed: "無法載入洞察。"
+  actionFailed: "操作失敗，請重試。"
+  offTitle: "自動洞察未開啟"
+  offHint: "開啟後，每天自動把造訪量、來源、頁面、國家/地區、事件和目標與往常對比，列出不尋常的變化，並補看過去 30 天。不使用 AI 模型。"
+  offManagers: "請團隊擁有者或管理員在網站設定中開啟。"
+  turnOn: "開啟"
+  offNote: "自動洞察已關閉，以下是之前的結果。"
+  notStarted: "網站有資料後，會在半小時內自動開始分析。"
+  preparing: "正在準備過去的資料，可能需要一些時間，可以離開此頁面。"
+  analyzing: "正在分析…"
+  failed: "上次分析失敗，稍後會自動重試。"
+  waiting: "還需要約 {count} 天的資料才能開始分析。"
+  short: "歷史資料較短，目前與過去 4 週對比；累積滿 9 週後，改為與過去 8 週對比。"
+  schedule: "已分析到 {day}，每天 {time}（{timeZone}）更新"
+  openSettings: "設定"
+  analyze: "立即分析"
+  new: "新"
+  important: "重要"
+  automated: "疑似自動流量"
+  status:
+    open: "進行中"
+    recovered: "已恢復"
+    level: "已成為新的常態"
+    stopped: "仍幾乎沒有資料"
+  lasted: "持續 {count} 天"
+  mainSource: "主要來源：{name}"
+  filters:
+    category: "類別"
+    importance: "重要程度"
+    status: "狀態"
+    all: "全部類別"
+    allImportance: "全部程度"
+    important: "僅重要"
+    allStatus: "全部狀態"
+  categories:
+    traffic: "流量"
+    event: "事件"
+    goal: "目標"
+    quality: "造訪品質"
+    trend: "長期趨勢"
+    data: "資料異常"
+  subjects:
+    visitors: "訪客數"
+    source: "來自 {name} 的訪客數"
+    direct: "無引薦來源的訪客數"
+    page: "造訪 {name} 的訪客數"
+    country: "來自 {name} 的訪客數"
+    campaign: "推廣活動 {name} 的訪客數"
+    event: "事件 {name} 的次數"
+    goal: "目標 {name} 的轉化率"
+    bounceRate: "跳出率"
+    duration: "平均停留時長"
+    unknownCountry: "未知國家/地區的訪客占比"
+  deletedGoal: "已刪除的目標"
+  titles:
+    up: "{subject}明顯上升"
+    down: "{subject}明顯下降"
+    trendUp: "近 4 週{subject}持續上升"
+    trendDown: "近 4 週{subject}持續下降"
+    stopped: "幾乎沒有收到資料"
+  numbers:
+    day: "{value}，往常約 {expected}"
+    week: "7 天 {value}，往常約 {expected}"
+    month: "28 天 {value}，之前 28 天 {expected}"
+  detail:
+    chart: "每天的{subject}"
+    noChart: "當時的每日資料已清理。"
+    signals: "相關變化"
+    what: "內容"
+    day: "日期"
+    value: "實際"
+    expected: "往常"
+    change: "變化"
+    firstSeen: "新出現"
+    course: "經過"
+    annotations: "附近的標註"
+    view: "查看當時的資料"
+    loadFailed: "無法載入詳情。"
+  windows:
+    week: "7 天"
+    month: "28 天"
+  changes:
+    new: "首次發現"
+    bigger: "變化進一步擴大"
+    cause: "主要變化轉為其他來源或項目"
+    important: "變為重要"
+    returned: "再次出現"
+    recovered: "恢復到往常水準"
+    level: "沒有回落，已成為新的常態"
+    stopped: "仍幾乎沒有資料，不再重複提示"
+  settings:
+    enable: "開啟自動洞察"
+    enableHint: "預設開啟。首次分析時會補看過去 30 天。"
+    time: "分析時間"
+    timeHint: "分析前一個完整的日期。更改後不會重複分析同一天。"
+    timeZone: "時區"
+    timeZoneHint: "決定每天從何時開始。更改後會按新時區重新統計，已有的洞察保持不變。"
+    scheduleTitle: "分析時間"
+    scheduleHint: "各網站可以使用不同的時間。"
+    autoTime: "首次分析時自動選擇"
+    statusTitle: "狀態"
+    statusHint: "最近一次分析的情況。"
+    analyzed: "已分析到"
+    notAnalyzed: "尚未分析"
+    lastRun: "上次分析"
+    nextRun: "下次分析"
+    history: "可用歷史"
+    historyDays: "{count} 天"
+    saved: "已儲存。"
+    saveFailed: "儲存失敗，請重試。"
+    never: "—"
 revenue:
   title: "收入"
   subtitle: "統計伺服器回報的已確認購買與退款。為分析口徑，並非會計帳目。"
@@ -2670,6 +2788,9 @@ siteSettings:
     reports:
       title: "報表"
       description: "設定報表的預設顯示方式。"
+    insights:
+      title: "自動洞察"
+      description: "每天自動分析資料，找出不尋常的變化。"
     danger:
       title: "危險操作"
       description: "轉移或刪除專案。"
@@ -3906,6 +4027,7 @@ managementPages:
     disableWarnings:
       visit_hourly_rollup: "新的小時資料將不再彙總，儀表板需要讀取更多原始資料，造訪量增長後會變慢。"
       event_hourly_rollup: "新的小時資料將不再彙總，事件報告需要讀取更多原始資料，新的事件欄位也不會收錄。"
+      site_insights: "將不再發現新的洞察，已要求的分析會等到任務重新啟用後再進行。"
       database_maintenance: "過期的記錄、通知和 AI 用量將不再刪除，資料庫會持續增大。"
       notification_tick: "通知規則將不再檢查，也不會傳送報告或提醒。"
     triggers:
@@ -3952,6 +4074,10 @@ managementPages:
       background_upgrade:
         name: "背景升級"
         description: "完成待處理的資料庫升級，並安全清理廢棄的資料庫結構。"
+        schedule: "每 30 分鐘"
+      site_insights:
+        name: "自動洞察"
+        description: "每天在各網站設定的時間分析一次資料，記錄不尋常的變化。"
         schedule: "每 30 分鐘"
       event_hourly_rollup:
         name: "每小時事件彙總"
