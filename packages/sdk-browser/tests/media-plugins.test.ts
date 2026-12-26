@@ -458,3 +458,213 @@ describe("Vimeo players", () => {
     expect(await media(page)).toEqual([]);
   });
 });
+
+describe("embedded player caching, polling, and shared listeners", () => {
+  const YT_SRC = "https://www.youtube.com/embed/jNQXAC9IVRw?enablejsapi=1";
+  const YT_SRC_2 = "https://www.youtube.com/embed/dQw4w9WgXcQ?enablejsapi=1";
+  const VIMEO_SRC = "https://player.vimeo.com/video/824804225";
+  const ytInfo = (info: object) => ({ event: "infoDelivery", info });
+
+  function visitBoth(html: string, options: LoadOptions = {}) {
+    const page = load(["pageview", "spa", "lifecycle", "youtube", "vimeo"], {
+      monotonicNow: () => now,
+      ...options,
+    });
+    page.doc.body.innerHTML = html;
+    open.push(page);
+    return page;
+  }
+
+  it("registers one shared message and one shared blur listener and honors per-provider disable", async () => {
+    const page = visitBoth(
+      `<iframe src="${YT_SRC}"></iframe><iframe src="${VIMEO_SRC}"></iframe>`,
+    );
+    expect(page.listeners.window.filter((t) => t === "message")).toHaveLength(
+      1,
+    );
+    expect(page.listeners.window.filter((t) => t === "blur")).toHaveLength(1);
+
+    const yt = embed(page, 0);
+    const vimeo = embed(page, 1);
+
+    // Disable YouTube at runtime; Vimeo still tracks.
+    (page.win as any).insightflareOptions = { disable: ["youtube"] };
+    yt.say(ytInfo({ playerState: 1, currentTime: 0 }));
+    vimeo.say({ event: "playing", data: { seconds: 0, duration: 10 } });
+    expect((await media(page)).map((r) => r.properties.provider)).toEqual([
+      "vimeo",
+    ]);
+
+    // Switch disable to Vimeo; YouTube now tracks while Vimeo stops.
+    (page.win as any).insightflareOptions = { disable: ["vimeo"] };
+    yt.say(ytInfo({ playerState: 1, currentTime: 0 }));
+    now += 2000;
+    vimeo.say({ event: "ended", data: { seconds: 2, duration: 10 } });
+    expect(
+      (await media(page)).map((r) => [r.name, r.properties.provider]),
+    ).toEqual([
+      ["#media_start", "vimeo"],
+      ["#media_start", "youtube"],
+    ]);
+  });
+
+  it("dispatches steady-state messages from the WeakMap cache without querySelectorAll or closest", async () => {
+    const nonMedia = Array.from(
+      { length: 19 },
+      (_, i) => `<iframe src="https://ads.example.com/frame-${i}"></iframe>`,
+    ).join("");
+    const page = visitBoth(`${nonMedia}<iframe src="${YT_SRC}"></iframe>`);
+    const player = embed(page, 19);
+
+    // Warm the cache with the initial play message.
+    player.say(ytInfo({ playerState: 1, currentTime: 0, duration: 30 }));
+
+    const querySpy = vi.spyOn(page.doc, "querySelectorAll");
+    const closestSpy = vi.spyOn(player.frame, "closest");
+
+    for (let i = 1; i <= 20; i++) {
+      now += 1000;
+      player.say(ytInfo({ currentTime: i }));
+    }
+    player.say(ytInfo({ playerState: 0, currentTime: 20 }));
+
+    expect(querySpy).not.toHaveBeenCalled();
+    expect(closestSpy).not.toHaveBeenCalled();
+
+    const [start, end] = await media(page);
+    expect(start.name).toBe("#media_start");
+    expect(end.properties).toMatchObject({
+      provider: "youtube",
+      videoId: "jNQXAC9IVRw",
+      playedMs: 20000,
+    });
+  });
+
+  it("invalidates cached sources when an iframe is detached or its src changes", async () => {
+    // 1. Mutated src to a different video finishes old play and starts new play.
+    const page = visitBoth(`<iframe src="${YT_SRC}"></iframe>`);
+    const player = embed(page, 0);
+    player.say(ytInfo({ playerState: 1, currentTime: 0, duration: 20 }));
+    now += 3000;
+    player.say(ytInfo({ currentTime: 3 }));
+
+    player.frame.src = YT_SRC_2;
+    player.say(ytInfo({ playerState: 1, currentTime: 0, duration: 25 }));
+    now += 2000;
+    player.say(ytInfo({ currentTime: 2 }));
+
+    // 2. Mutated src to a non-media URL finishes active play and ignores further messages.
+    player.frame.src = "https://other.example/page";
+    player.say(
+      ytInfo({ playerState: 1, currentTime: 5 }),
+      "https://www.youtube.com",
+    );
+
+    const rows = await media(page);
+    expect(
+      rows.map((r) => [r.name, r.properties.videoId, r.properties.playedMs]),
+    ).toEqual([
+      ["#media_start", "jNQXAC9IVRw", undefined],
+      ["#media_end", "jNQXAC9IVRw", 3000],
+      ["#media_start", "dQw4w9WgXcQ", undefined],
+      ["#media_end", "dQw4w9WgXcQ", 2000],
+    ]);
+
+    // 3. Detached iframe invalidates cache and ignores subsequent messages.
+    const page2 = visitBoth(`<iframe src="${YT_SRC}"></iframe>`);
+    const player2 = embed(page2, 0);
+    player2.say(ytInfo({ playerState: 1, currentTime: 0, duration: 20 }));
+    player2.frame.remove();
+    now += 5000;
+    player2.say(
+      ytInfo({ playerState: 0, currentTime: 5 }),
+      "https://www.youtube.com",
+    );
+    expect(await summary(page2)).toEqual([["start"]]);
+  });
+
+  it("does not warm the cache on malformed messages and respects ignore and private attributes", async () => {
+    const page = visitBoth(
+      `<div id="wrap"><iframe src="${YT_SRC}"></iframe></div>`,
+    );
+    const player = embed(page, 0);
+    const play = ytInfo({ playerState: 1, currentTime: 0 });
+    player.say("not json");
+    player.say(null);
+    player.say(42);
+    page.doc
+      .querySelector("#wrap")!
+      .setAttribute("data-insightflare-private", "");
+    player.say(play);
+    expect(await media(page)).toEqual([]);
+
+    const page2 = visitBoth(
+      `<div data-insightflare-ignore><iframe src="${VIMEO_SRC}"></iframe></div>` +
+        `<div data-insightflare-private><iframe src="${VIMEO_SRC}"></iframe></div>`,
+    );
+    const [ignored, priv] = [embed(page2, 0), embed(page2, 1)];
+    ignored.click();
+    priv.click();
+    expect(ignored.asked()).toEqual([]);
+    expect(priv.asked()).toEqual([]);
+    ignored.say({ event: "playing", data: { seconds: 0, duration: 10 } });
+    priv.say({ event: "playing", data: { seconds: 0, duration: 10 } });
+    expect(await media(page2)).toEqual([]);
+  });
+
+  it("supports multi-iframe Vimeo focus handoff and stops polling once heard", () => {
+    const page = visitBoth(
+      `<iframe src="${VIMEO_SRC}"></iframe><iframe src="${VIMEO_SRC}"></iframe>`,
+    );
+    const [first, second] = [embed(page, 0), embed(page, 1)];
+    first.click();
+    expect(first.asked().length).toBeGreaterThan(5);
+    second.focus();
+    vi.advanceTimersByTime(1000);
+    expect(second.asked().length).toBeGreaterThan(5);
+    second.say({ event: "ready" });
+    vi.advanceTimersByTime(1000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("bounds focus polling timers on non-media, already-heard, unheard, and disabled iframes", () => {
+    // Non-media iframe: 0 follow-up timers after initial blur check.
+    const page = visitBoth(
+      `<iframe src="https://ads.example.com/ad"></iframe>` +
+        `<iframe src="${VIMEO_SRC}"></iframe>`,
+    );
+    const nonMedia = embed(page, 0);
+    const vimeo = embed(page, 1);
+
+    nonMedia.click();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(60000);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Already-heard media iframe: 0 follow-up timers after initial blur check.
+    vimeo.say({ event: "ready" });
+    vimeo.click();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(60000);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Unheard media iframe: strictly bounded to 5 polls (4 1-second follow-ups).
+    const page2 = visitBoth(`<iframe src="${VIMEO_SRC}"></iframe>`);
+    const unheard = embed(page2, 0);
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    unheard.click();
+    vi.advanceTimersByTime(60000);
+    expect(setTimeoutSpy.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(vi.getTimerCount()).toBe(0);
+    setTimeoutSpy.mockRestore();
+
+    // Disabling collection mid-poll stops polling on the next tick.
+    const page3 = visitBoth(`<iframe src="${VIMEO_SRC}"></iframe>`);
+    const unheard3 = embed(page3, 0);
+    unheard3.click();
+    expect(vi.getTimerCount()).toBe(1);
+    page3.api().setMode("disabled");
+    vi.advanceTimersByTime(1000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

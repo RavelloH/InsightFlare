@@ -1,6 +1,7 @@
 // Players of other sites, which answer messages about what they are playing.
 // Their own scripts are not needed for that.
 import { cleanText } from "@insightflare/sdk-core/privacy";
+import { allowed, off, syncMode } from "../kernel";
 import { isPrivate, MASKED, nameOf } from "./elements";
 import { listen } from "./listen";
 import { finish, type Player } from "./playback";
@@ -19,19 +20,144 @@ export interface Embed extends Player {
   silent_: boolean;
 }
 
+type Provider = [
+  feature: "youtube" | "vimeo",
+  src: RegExp,
+  receive: (embed: Embed, message: Record<string, unknown>) => void,
+  clicked: (embed: Embed) => void,
+];
+
+const MAX_POLLS = 5;
 const embeds = new WeakMap<HTMLIFrameElement, Embed>();
-const visits: Array<(frame: HTMLIFrameElement) => void> = [];
+const sources = new WeakMap<MessageEventSource, Embed>();
+const providers: Provider[] = [];
+
+function embedOf(
+  [feature, src]: Provider,
+  frame: HTMLIFrameElement,
+): Embed | undefined {
+  const id = src.exec(frame.src);
+  if (!id || isPrivate(frame)) return;
+  let embed = embeds.get(frame);
+  if (embed && (embed.feature_ != feature || embed.src_ != frame.src)) {
+    finish(embed);
+    embed = undefined;
+  }
+  if (!embed)
+    embeds.set(
+      frame,
+      (embed = {
+        feature_: feature,
+        frame_: frame,
+        src_: frame.src,
+        id_: id[1],
+        silent_:
+          /[?&]background=1/.test(frame.src) ||
+          (/[?&]autoplay=1/.test(frame.src) &&
+            /[?&]mute[d]?=1/.test(frame.src)),
+        describe_: () => ({
+          provider: feature,
+          type: "video",
+          name: nameOf(frame),
+          videoId: embed!.id_,
+          title:
+            embed!.title_ && !frame.closest(MASKED)
+              ? cleanText(embed!.title_)
+              : undefined,
+        }),
+      }),
+    );
+  return embed;
+}
 
 /** The page does not see a click on a player, only that it lost the focus, and
  * not even that when the visitor goes on to another player. */
-let looking: unknown;
-function look() {
-  const frame = document.activeElement;
-  looking = frame?.localName == "iframe";
-  if (!looking) return;
-  for (const visit of visits) visit(frame as HTMLIFrameElement);
-  setTimeout(look, 1000);
+let looking: ReturnType<typeof setTimeout> | undefined;
+let polledFrame: HTMLIFrameElement | undefined;
+let polls = 0;
+
+function stopLooking() {
+  polledFrame = undefined;
+  polls = 0;
 }
+
+function look() {
+  looking = undefined;
+  syncMode();
+  const frame = document.activeElement;
+  if (!allowed() || frame?.localName != "iframe") return stopLooking();
+  let matched: Embed | undefined;
+  for (const provider of providers) {
+    if (off(provider[0])) continue;
+    const embed = embedOf(provider, frame as HTMLIFrameElement);
+    if (!embed) continue;
+    matched = embed;
+    if (!embed.heard_ && !embed.asked_) {
+      embed.asked_ = true;
+      provider[3](embed);
+    }
+    break;
+  }
+  if (!matched || matched.heard_) return stopLooking();
+  if (polledFrame != frame) {
+    polledFrame = frame as HTMLIFrameElement;
+    polls = 0;
+  }
+  if (++polls < MAX_POLLS) looking = setTimeout(look, 1000);
+  else stopLooking();
+}
+
+listen("message", "embeds", (event) => {
+  const { origin, source, data } = event as MessageEvent;
+  if (!source) return;
+  const prefix = origin + "/";
+  const provider = providers.find(
+    ([feature, src]) => !off(feature) && src.test(prefix),
+  );
+  if (!provider) return;
+  let message: unknown = data;
+  try {
+    if (typeof data == "string") message = JSON.parse(data);
+  } catch {
+    return;
+  }
+  if (!message || typeof message != "object") return;
+  let embed = sources.get(source);
+  if (embed) {
+    const frame = embed.frame_;
+    if (
+      embed.feature_ != provider[0] ||
+      !frame.isConnected ||
+      frame.contentWindow != source ||
+      embed.src_ != frame.src ||
+      !frame.src.startsWith(prefix)
+    ) {
+      sources.delete(source);
+      if (embed.src_ != frame.src) {
+        finish(embed);
+        embeds.delete(frame);
+      }
+      embed = undefined;
+    }
+  }
+  if (!embed) {
+    const frame = Array.from(document.querySelectorAll("iframe")).find(
+      (item) => item.contentWindow == source && item.src.startsWith(prefix),
+    );
+    embed = frame && embedOf(provider, frame);
+    if (!embed) return;
+    sources.set(source, embed);
+  }
+  embed.heard_ = true;
+  provider[2](embed, message as Record<string, unknown>);
+});
+
+listen("blur", "embeds", (event) => {
+  if (event.target != window) return;
+  stopLooking();
+  if (looking) clearTimeout(looking);
+  looking = setTimeout(look);
+});
 
 /** `src` matches the address of a player and finds the ID in it. */
 export function watchEmbeds(
@@ -41,72 +167,7 @@ export function watchEmbeds(
   /** The visitor has clicked on a player that has not sent anything yet. */
   clicked: (embed: Embed) => void,
 ) {
-  function embedOf(frame: HTMLIFrameElement) {
-    const id = src.exec(frame.src);
-    if (!id || isPrivate(frame)) return;
-    let embed = embeds.get(frame);
-    if (embed && embed.src_ != frame.src) {
-      finish(embed);
-      embed = undefined;
-    }
-    if (!embed)
-      embeds.set(
-        frame,
-        (embed = {
-          feature_: feature,
-          frame_: frame,
-          src_: frame.src,
-          id_: id[1],
-          silent_:
-            /[?&]background=1/.test(frame.src) ||
-            (/[?&]autoplay=1/.test(frame.src) &&
-              /[?&]mute[d]?=1/.test(frame.src)),
-          describe_: () => ({
-            provider: feature,
-            type: "video",
-            name: nameOf(frame),
-            videoId: embed!.id_,
-            title:
-              embed!.title_ && !frame.closest(MASKED)
-                ? cleanText(embed!.title_)
-                : undefined,
-          }),
-        }),
-      );
-    return embed;
-  }
-
-  listen("message", feature, (event) => {
-    const { origin, source, data } = event as MessageEvent;
-    if (!src.test(origin + "/")) return;
-    const frame = Array.from(document.querySelectorAll("iframe")).find(
-      (item) =>
-        item.contentWindow == source && item.src.startsWith(origin + "/"),
-    );
-    const embed = frame && embedOf(frame);
-    if (!embed) return;
-    let message: unknown = data;
-    try {
-      if (typeof data == "string") message = JSON.parse(data);
-    } catch {
-      return;
-    }
-    if (!message || typeof message != "object") return;
-    embed.heard_ = true;
-    receive(embed, message as Record<string, unknown>);
-  });
-
-  visits.push((frame) => {
-    const embed = embedOf(frame);
-    if (!embed || embed.heard_ || embed.asked_) return;
-    embed.asked_ = true;
-    clicked(embed);
-  });
-  listen("blur", feature, (event) => {
-    if (event.target != window || looking) return;
-    looking = true;
-    setTimeout(look);
-  });
+  providers.push([feature, src, receive, clicked]);
 }
 
 /** The player shows this video now. */
