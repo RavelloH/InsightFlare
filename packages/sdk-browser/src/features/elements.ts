@@ -35,10 +35,12 @@ export const groupOf = (element: Element) =>
 
 export function textOf(element: Element, max = 64) {
   if (element.closest(MASKED) || element.querySelector(MASKED)) return;
-  const { innerText, value } = element as HTMLInputElement;
   const text =
     element.getAttribute("aria-label")?.trim() ||
-    (element.matches("input") ? value : innerText)?.trim() ||
+    (element.matches("input")
+      ? (element as HTMLInputElement).value
+      : (element as HTMLElement).innerText
+    )?.trim() ||
     element.getAttribute("title") ||
     element.querySelector("img[alt]")?.getAttribute("alt");
   return text ? cleanText(text.slice(0, 1000), max) : undefined;
