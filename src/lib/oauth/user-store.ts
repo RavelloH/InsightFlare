@@ -234,7 +234,7 @@ export class UserOAuthStore implements ExchangeStore {
       );
     if (!scopes.includes(scope) || !validScopes(scopes.join(" "))) return null;
     if (!row.last_used_at || row.last_used_at <= Date.now() / 1000 - 300)
-      await writeLastUsed(
+      await writeLastUsed(() =>
         this.db.run({
           sql: "UPDATE oauth_grants SET last_used_at=unixepoch() WHERE id=? AND version=? AND revoked_at IS NULL AND (last_used_at IS NULL OR last_used_at<=unixepoch()-300)",
           bindings: [row.grant_id, row.version],

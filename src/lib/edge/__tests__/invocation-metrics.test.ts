@@ -26,7 +26,10 @@ import {
   encodeInvocationMetricsPointV2,
   registerInvocationMetrics,
 } from "@/lib/edge/analytics-engine/invocation-writer";
-import { getApiKeyByPrefix } from "@/lib/edge/auth/api-key-store";
+import {
+  getApiKeyByPrefix,
+  markApiKeyUsed,
+} from "@/lib/edge/auth/api-key-store";
 import {
   type IngestFlushContext,
   resolveSitePk,
@@ -37,7 +40,9 @@ import {
   type InvocationLogger,
   type InvocationSource,
   type InvocationTrigger,
+  runWithInvocationLogger,
 } from "@/lib/edge/observability/logger";
+import { retryD1Overload, writeLastUsed } from "@/lib/edge/runtime/d1-overload";
 import type { Env } from "@/lib/edge/types";
 import { dispatchInternalPageRequest } from "@/lib/hono/internal-page-dispatch";
 import { observabilityMiddleware } from "@/lib/hono/middleware/observability";
@@ -298,16 +303,34 @@ describe("AE invocation recording v1 compatibility and v2 production", () => {
     };
     f.env.DB = { prepare: vi.fn(() => statement) } as unknown as D1Database;
     registerInvocationMetrics(f.env, f.logger);
-    const found = await getApiKeyByPrefix(
-      instrumentEnv(f.env, f.logger),
-      "safe-prefix",
+    const found = await runWithInvocationLogger(f.logger, () =>
+      getApiKeyByPrefix(instrumentEnv(f.env, f.logger), "safe-prefix"),
     );
     expect(found?.id).toBe("key-1");
     await f.emit();
     const point = f.written[0];
+    expect(point.blobs[5]).toBe("ok");
+    expect(point.blobs[11]).toBe("");
+    expect(point.indexes[0]).toMatch(/:ok$/);
     expect(point.doubles[3]).toBe(2);
+    expect(point.doubles[4]).toBe(0);
     expect(point.doubles[5]).toBe(1);
+    expect(point.doubles[9]).toBe(1);
     expect(v2CoverageFlag(point.doubles[18], "d1RowsRead")).toBe("partial");
+    expect(console.error).not.toHaveBeenCalled();
+    expect(console.warn).toHaveBeenCalledOnce();
+    const record = f.logger.build();
+    expect(record.logs.some((event) => event.level === "error")).toBe(false);
+    expect(record.logs).toContainEqual(
+      expect.objectContaining({
+        level: "warn",
+        message: "d1.all.overload_retried",
+        data: expect.objectContaining({
+          statementCount: 1,
+          queryId: "auth.api_keys.lookup_by_prefix",
+        }),
+      }),
+    );
     const detail = JSON.parse(point.blobs[18]) as {
       queries: Array<{ id: string }>;
       coverage: { unknownStatements: number };
@@ -316,6 +339,167 @@ describe("AE invocation recording v1 compatibility and v2 production", () => {
       "auth.api_keys.lookup_by_prefix",
     ]);
     expect(detail.coverage.unknownStatements).toBe(0);
+  });
+
+  it("reports a failure when D1 overload exhausts all retry attempts", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      const f = fixture();
+      const overloadError = new Error(
+        "D1_ERROR: D1 DB is overloaded. Try again later.",
+      );
+      const statement = {
+        bind: vi.fn((..._bindings: unknown[]) => statement),
+        all: vi.fn().mockRejectedValue(overloadError),
+      };
+      f.env.DB = { prepare: vi.fn(() => statement) } as unknown as D1Database;
+      registerInvocationMetrics(f.env, f.logger);
+      const pending = runWithInvocationLogger(f.logger, () =>
+        getApiKeyByPrefix(instrumentEnv(f.env, f.logger), "safe-prefix"),
+      ).catch((error: unknown) => error);
+      await vi.runAllTimersAsync();
+      expect(await pending).toBe(overloadError);
+      expect(statement.all).toHaveBeenCalledTimes(4);
+      await f.emit();
+      const point = f.written[0];
+      expect(point.blobs[5]).toBe("failure");
+      expect(point.blobs[11]).toBe("d1_operation_failed");
+      expect(point.indexes[0]).toMatch(/:failure$/);
+      expect(point.doubles[3]).toBe(4);
+      expect(point.doubles[4]).toBeGreaterThanOrEqual(1);
+      expect(point.doubles[9]).toBe(3);
+      expect(console.error).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports a failure when MAX_TOTAL_WAIT_MS expires while a retried read is in flight", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      const f = fixture();
+      const overloadError = new Error(
+        "D1_ERROR: D1 DB is overloaded. Try again later.",
+      );
+      let callCount = 0;
+      const statement = {
+        bind: vi.fn((..._bindings: unknown[]) => statement),
+        all: vi.fn(() => {
+          callCount += 1;
+          if (callCount === 1) return Promise.reject(overloadError);
+          return new Promise((_resolve, reject) =>
+            setTimeout(() => reject(overloadError), 7_000),
+          );
+        }),
+      };
+      f.env.DB = { prepare: vi.fn(() => statement) } as unknown as D1Database;
+      registerInvocationMetrics(f.env, f.logger);
+      const wrapped = instrumentEnv(f.env, f.logger);
+      const pending = runWithInvocationLogger(f.logger, () =>
+        retryD1Overload(() => wrapped.DB.prepare("SELECT 1").all()),
+      ).catch((error: unknown) => error);
+      await vi.runAllTimersAsync();
+      expect(await pending).toBe(overloadError);
+      expect(statement.all).toHaveBeenCalledTimes(2);
+      await f.emit();
+      const point = f.written[0];
+      expect(point.blobs[5]).toBe("failure");
+      expect(point.blobs[11]).toBe("d1_operation_failed");
+      expect(point.indexes[0]).toMatch(/:failure$/);
+      expect(point.doubles[4]).toBeGreaterThanOrEqual(1);
+      expect(console.error).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("suppresses failure telemetry when writeLastUsed swallows a D1 overload error", async () => {
+    const f = fixture();
+    const statement = {
+      bind: vi.fn((..._bindings: unknown[]) => statement),
+      run: vi
+        .fn()
+        .mockRejectedValue(
+          new Error("D1_ERROR: D1 DB is overloaded. Try again later."),
+        ),
+    };
+    f.env.DB = { prepare: vi.fn(() => statement) } as unknown as D1Database;
+    registerInvocationMetrics(f.env, f.logger);
+    request(f.logger, 200, "ok");
+    const wrapped = instrumentEnv(f.env, f.logger);
+    await expect(
+      runWithInvocationLogger(f.logger, () =>
+        writeLastUsed(() => markApiKeyUsed(wrapped, "key-1")),
+      ),
+    ).resolves.toBeUndefined();
+    await f.emit();
+    const point = f.written[0];
+    expect(point.blobs[5]).toBe("ok");
+    expect(point.blobs[11]).toBe("");
+    expect(point.indexes[0]).toMatch(/:ok$/);
+    expect(point.doubles[3]).toBe(1);
+    expect(point.doubles[4]).toBe(0);
+    expect(console.error).not.toHaveBeenCalled();
+    expect(console.warn).toHaveBeenCalledOnce();
+    const record = f.logger.build();
+    expect(record.logs.some((event) => event.level === "error")).toBe(false);
+    expect(record.logs).toContainEqual(
+      expect.objectContaining({
+        level: "warn",
+        message: "d1.run.overload_ignored",
+      }),
+    );
+  });
+
+  it("reports non-overload D1 errors immediately inside retryD1Overload and writeLastUsed", async () => {
+    const sqlError = new Error("D1_ERROR: no such table: api_keys");
+
+    const retryFixture = fixture();
+    const retryStatement = {
+      bind: vi.fn((..._bindings: unknown[]) => retryStatement),
+      all: vi.fn().mockRejectedValue(sqlError),
+    };
+    retryFixture.env.DB = {
+      prepare: vi.fn(() => retryStatement),
+    } as unknown as D1Database;
+    registerInvocationMetrics(retryFixture.env, retryFixture.logger);
+    await expect(
+      runWithInvocationLogger(retryFixture.logger, () =>
+        getApiKeyByPrefix(
+          instrumentEnv(retryFixture.env, retryFixture.logger),
+          "safe-prefix",
+        ),
+      ),
+    ).rejects.toBe(sqlError);
+    expect(retryStatement.all).toHaveBeenCalledOnce();
+    await retryFixture.emit();
+    expect(retryFixture.written[0].blobs[5]).toBe("failure");
+    expect(retryFixture.written[0].blobs[11]).toBe("d1_operation_failed");
+    expect(retryFixture.written[0].doubles[4]).toBe(1);
+
+    const writeFixture = fixture();
+    const writeStatement = {
+      bind: vi.fn((..._bindings: unknown[]) => writeStatement),
+      run: vi.fn().mockRejectedValue(sqlError),
+    };
+    writeFixture.env.DB = {
+      prepare: vi.fn(() => writeStatement),
+    } as unknown as D1Database;
+    registerInvocationMetrics(writeFixture.env, writeFixture.logger);
+    const wrapped = instrumentEnv(writeFixture.env, writeFixture.logger);
+    await expect(
+      runWithInvocationLogger(writeFixture.logger, () =>
+        writeLastUsed(() => markApiKeyUsed(wrapped, "key-1")),
+      ),
+    ).rejects.toBe(sqlError);
+    expect(writeStatement.run).toHaveBeenCalledOnce();
+    await writeFixture.emit();
+    expect(writeFixture.written[0].blobs[5]).toBe("failure");
+    expect(writeFixture.written[0].blobs[11]).toBe("d1_operation_failed");
+    expect(writeFixture.written[0].doubles[4]).toBe(1);
+    expect(console.error).toHaveBeenCalledTimes(2);
   });
 
   it("resolves DO site identities with D1 meta, without a second lookup", async () => {
