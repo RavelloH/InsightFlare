@@ -144,6 +144,13 @@ export function canApplyVisibility(
 ): visit is VisitState {
   if (!visit || (visit.status !== "open" && visit.status !== "hidden_pending"))
     return false;
+  if (!revisionIsCurrent(visit.revisions?.vis, r.revision)) return false;
+  if (r.visibilityState === "visible" && visit.status === "open") {
+    const advancesRevision = r.revision !== undefined;
+    const advancesVisibilityAt =
+      visit.visibilityAt === null || r.eventAt > visit.visibilityAt;
+    return advancesRevision || advancesVisibilityAt;
+  }
   if (visit.visibilityAt !== null && r.eventAt < visit.visibilityAt)
     return false;
   if (r.visibilityState === "hidden")
@@ -349,8 +356,15 @@ function applyVisibility(
   const r = line.r;
   const visit = state.visits.get(r.visitId);
   if (!canApplyVisibility(visit, r)) return;
-  if (!revisionIsCurrent(visit.revisions?.vis, r.revision)) return;
   recordRevision(visit, "vis", r.revision);
+  if (r.visibilityState === "visible" && visit.status === "open") {
+    visit.visibilityAt =
+      visit.visibilityAt === null
+        ? r.eventAt
+        : Math.max(visit.visibilityAt, r.eventAt);
+    result.changed = true;
+    return;
+  }
   if (r.visibilityState === "hidden") {
     if (visit.status === "open") {
       adjustOpenCount(state, visit, -1);
@@ -365,7 +379,10 @@ function applyVisibility(
     visit.hiddenAt = null;
   }
   visit.lastActivityAt = Math.max(visit.lastActivityAt, r.eventAt);
-  visit.visibilityAt = r.eventAt;
+  visit.visibilityAt =
+    visit.visibilityAt === null
+      ? r.eventAt
+      : Math.max(visit.visibilityAt, r.eventAt);
   visit.lastSeq = line.s;
   result.effects.push({
     kind: "visibility",

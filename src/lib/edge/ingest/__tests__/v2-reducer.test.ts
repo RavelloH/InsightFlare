@@ -218,7 +218,186 @@ describe("LogDO deterministic reducer", () => {
         receivedAt: T + 300,
       },
     });
-    expect(repeatedVisible.changed).toBe(false);
+    expect(repeatedVisible.changed).toBe(true);
+    expect(repeatedVisible.effects).toEqual([]);
+    expect(state.visits.get("one")).toMatchObject({
+      status: "open",
+      visibilityAt: T + 300,
+      lastSeq: 3,
+    });
+    expect(state.dirtyWatermark.get("one")).toBe(3);
+    expect(state.openByVisitor.get("site-1\u0000visitor-1")).toBe(1);
+    const duplicateVisible = applyCoreLine(state, {
+      s: 5,
+      t: T + 300,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        visibilityState: "visible",
+        eventAt: T + 300,
+        receivedAt: T + 300,
+      },
+    });
+    expect(duplicateVisible.changed).toBe(false);
+    expect(duplicateVisible.effects).toEqual([]);
+  });
+
+  it("records legacy visible watermarks on open visits to block delayed hidden beacons", () => {
+    const state = createReducerState();
+    applyCoreLine(state, pvLine(1, pageview("one")));
+    const visible = applyCoreLine(state, {
+      s: 2,
+      t: T + 300,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        visibilityState: "visible",
+        eventAt: T + 300,
+        receivedAt: T + 300,
+      },
+    });
+    expect(visible.changed).toBe(true);
+    expect(visible.effects).toEqual([]);
+    expect(state.visits.get("one")).toMatchObject({
+      status: "open",
+      visibilityAt: T + 300,
+      lastSeq: 1,
+    });
+    expect(state.dirtyWatermark.get("one")).toBe(1);
+    expect(state.openByVisitor.get("site-1\u0000visitor-1")).toBe(1);
+
+    const staleHidden = applyCoreLine(state, {
+      s: 3,
+      t: T + 350,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        visibilityState: "hidden",
+        eventAt: T + 200,
+        receivedAt: T + 350,
+      },
+    });
+    expect(staleHidden.changed).toBe(false);
+    expect(staleHidden.effects).toEqual([]);
+    expect(state.visits.get("one")?.status).toBe("open");
+    expect(state.visits.get("one")?.hiddenAt).toBeNull();
+  });
+
+  it("records revisioned visible watermarks on open visits, handles clock skew, and preserves presence counts", () => {
+    const state = createReducerState();
+    applyCoreLine(state, pvLine(1, pageview("one")));
+
+    const visibleRev2 = applyCoreLine(state, {
+      s: 2,
+      t: T + 300,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        revision: 2,
+        visibilityState: "visible",
+        eventAt: T + 300,
+        receivedAt: T + 300,
+      },
+    });
+    expect(visibleRev2.changed).toBe(true);
+    expect(visibleRev2.effects).toEqual([]);
+    expect(state.visits.get("one")).toMatchObject({
+      status: "open",
+      visibilityAt: T + 300,
+      lastSeq: 1,
+      revisions: { vis: 2 },
+    });
+    expect(state.dirtyWatermark.get("one")).toBe(1);
+    expect(state.openByVisitor.get("site-1\u0000visitor-1")).toBe(1);
+
+    // Higher revision with earlier eventAt (clock skew) advances revision and keeps visibilityAt monotonic.
+    const skewedRev3 = applyCoreLine(state, {
+      s: 3,
+      t: T + 320,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        revision: 3,
+        visibilityState: "visible",
+        eventAt: T + 250,
+        receivedAt: T + 320,
+      },
+    });
+    expect(skewedRev3.changed).toBe(true);
+    expect(skewedRev3.effects).toEqual([]);
+    expect(state.visits.get("one")).toMatchObject({
+      status: "open",
+      visibilityAt: T + 300,
+      lastSeq: 1,
+      revisions: { vis: 3 },
+    });
+
+    // Delayed older hidden revision is blocked even with a newer timestamp.
+    const delayedHiddenRev1 = applyCoreLine(state, {
+      s: 4,
+      t: T + 400,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        revision: 1,
+        visibilityState: "hidden",
+        eventAt: T + 400,
+        receivedAt: T + 400,
+      },
+    });
+    expect(delayedHiddenRev1.changed).toBe(false);
+    expect(state.visits.get("one")?.status).toBe("open");
+
+    // Duplicate revision is rejected even with a newer timestamp.
+    const dupRev3 = applyCoreLine(state, {
+      s: 5,
+      t: T + 500,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        revision: 3,
+        visibilityState: "visible",
+        eventAt: T + 500,
+        receivedAt: T + 500,
+      },
+    });
+    expect(dupRev3.changed).toBe(false);
+
+    // Finalizing the open visit still emits presence_leave (openByVisitor was never double-counted).
+    const leave = applyCoreLine(state, {
+      s: 6,
+      t: T + 600,
+      k: "leave",
+      r: {
+        kind: "leave",
+        siteId: "site-1",
+        visitId: "one",
+        performanceVisitId: "one",
+        receivedAt: T + 600,
+        leaveAt: T + 600,
+        durationMs: null,
+        exitReason: "pagehide",
+        performance: null,
+      },
+    });
+    expect(leave.effects.map((effect) => effect.kind)).toContain(
+      "presence_leave",
+    );
+    expect(state.openByVisitor.size).toBe(0);
   });
 
   it("uses hiddenAt for a late leave beyond the hidden grace window", () => {

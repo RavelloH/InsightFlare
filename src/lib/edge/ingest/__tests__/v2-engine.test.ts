@@ -1,4 +1,4 @@
-﻿import { readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -1990,6 +1990,14 @@ describe("LogDO redundant lifecycle admission", () => {
       await skip(visibility("missing", "hidden", now));
       await skip(leave("missing", now));
       await f.engine.ingest(request(pv("visit")));
+      const effectsBeforeVisible = f.writeDataPoint.mock.calls.length;
+      expect(
+        await (
+          await f.engine.ingest(visibility("visit", "visible", now))
+        ).text(),
+      ).toBe("ok");
+      expect(core.state.visits.get("visit")?.visibilityAt).toBe(now);
+      expect(f.writeDataPoint.mock.calls.length).toBe(effectsBeforeVisible);
       await skip(visibility("visit", "visible", now));
       f.setTime(now + 2000);
       await f.engine.ingest(visibility("visit", "hidden", now + 2000));
