@@ -1331,7 +1331,10 @@ async function readTeamVisitAggregates(
     // Visit writers store integer milliseconds, but historical SQLite rows
     // may still hold REAL values. Integral shard totals alone do not prove
     // an exact merge when contributing fractions can cancel or disappear.
-    ...(usesDurationSum
+    // A single-site Canvas chart needs only the original safe-integer
+    // check on the group total. It never merges duration subtotals.
+    ...(usesDurationSum &&
+    !(canvasGroups && input.context.subject.kind === "site")
       ? [
           "max(CASE WHEN f.explore_duration <> CAST(f.explore_duration AS INTEGER) THEN 1 ELSE 0 END) AS unsafeDuration",
         ]
@@ -1798,12 +1801,11 @@ export async function presentVisitExplore<
       },
 ): Promise<TypedQueryProviderResult<ExploreResult>> {
   // Canvas already accepts 1,000 rows under its own byte budget. Returning
-  // the groups together avoids rescanning the same visits for every page.
+  // team and comparison groups together avoids repeated window scans.
+  // Ordinary site reads retain pagination for filter pushdown.
   const limit =
     input.source === "visit" &&
-    (input.interval ||
-      input.comparison ||
-      input.context.subject.kind === "team") &&
+    (input.comparison || input.context.subject.kind === "team") &&
     canGroupCanvasVisits(input)
       ? MAX_GROUPS
       : (input.page?.limit ?? 50);

@@ -2004,9 +2004,19 @@ async function exploreCanvasQuery(
   };
   const result = admittedFirstPage ?? (await readPage(input));
   options.signal?.throwIfAborted();
-  // A native comparison holds one page of each period; more groups than that
-  // are read period by period instead.
-  if (!result.ok && compare && result.error.kind === "query-cost-exceeded")
+  const encoder = new TextEncoder();
+  const pageBytes = (data: ExploreResult) =>
+    encoder.encode(JSON.stringify([data.rows, data.comparison?.rows]))
+      .byteLength;
+  let bytes = result.ok ? pageBytes(result.data) : 0;
+  // Retry periods independently when their combined page exceeds the
+  // provider's group limit or the card's byte budget.
+  if (
+    compare &&
+    (result.ok
+      ? bytes > 2 * 1024 * 1024
+      : result.error.kind === "query-cost-exceeded")
+  )
     return exploreCanvasQuery(
       config,
       query,
@@ -2037,11 +2047,6 @@ async function exploreCanvasQuery(
   let nextCursor = result.data.pagination.nextCursor;
   let hasMore = result.data.pagination.hasMore;
   const cursorKeys = new Set<string>();
-  const encoder = new TextEncoder();
-  const pageBytes = (data: ExploreResult) =>
-    encoder.encode(JSON.stringify([data.rows, data.comparison?.rows]))
-      .byteLength;
-  let bytes = pageBytes(result.data);
   let continuationReason: string | undefined;
   const columnsKey = canonicalCanvasQueryKey(result.data.columns);
   const timeKey = canonicalCanvasQueryKey(result.meta.time);

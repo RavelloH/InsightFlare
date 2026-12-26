@@ -137,6 +137,32 @@ describe("dashboard presets over real data", () => {
   );
 });
 
+it("preserves fractional visit durations in a single-site average", async () => {
+  const fixture = openPresetDatabase();
+  try {
+    fixture.db.exec(`DELETE FROM events; DELETE FROM visits;
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,duration_ms)
+      SELECT 1,'site-a',id,id,id,'/docs',${NOW}-1,${NOW},'complete','a.test',0.5
+      FROM (SELECT 'first' AS id UNION ALL SELECT 'second')`);
+    const result = instantiateCardPreset(
+      getCardPreset("typical-read-time")!,
+      { source: SOURCES.site },
+      { title: "Duration" },
+    );
+    if (!result.ok) throw new Error(JSON.stringify(result.issues));
+    const read = await readPresetCard(fixture.env, result.card, result.size);
+    expect(read.status).toBe("ok");
+    const table = read.datasets[0];
+    if (table?.kind !== "table") throw new Error("Expected a table");
+    expect(readDatasetValue(table.rows[0]!, "mean")).toEqual({
+      kind: "value",
+      value: 0.5,
+    });
+  } finally {
+    fixture.db.close();
+  }
+});
+
 it("keeps a month of grouped Canvas results complete across 18 sites", async () => {
   const large = openPresetDatabase();
   try {
