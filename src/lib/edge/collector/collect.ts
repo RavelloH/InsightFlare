@@ -130,7 +130,7 @@ function normalizePayloadPathname(input: unknown): string {
   let value = coerceTrimmedString(input, 4096);
   if (!value) value = "/";
 
-  if (value.includes("://")) {
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(value)) {
     try {
       value = new URL(value).pathname || "/";
     } catch {

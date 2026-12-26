@@ -2032,6 +2032,35 @@ describe("POST /submit private stage is invisible to the client", () => {
     expect(response.status).toBe(204);
     expect(await response.text()).toBe("");
   });
+
+  it("forwards all six record kinds when pathname embeds a URL scheme", async () => {
+    const embeddedContext = {
+      hostname: "example.com",
+      pathname: "/proxy/https://example.com/page",
+    };
+    const recs = records().map((record) => ({
+      ...record,
+      context: embeddedContext,
+    }));
+
+    const response = await submit(req(await batch(recs)));
+    expect(response.status).toBe(204);
+    expect(await response.text()).toBe("");
+
+    const forwarded = sent();
+    expect(forwarded).toHaveLength(6);
+    expect(forwarded.map((item) => item.body.client.kind)).toEqual([
+      "pageview",
+      "custom_event",
+      "visibility",
+      "performance",
+      "identify",
+      "leave",
+    ]);
+    for (const item of forwarded) {
+      expect(item.body.client.pathname).toBe("/proxy/https:/example.com/page");
+    }
+  });
 });
 describe("/collect isolation", () => {
   it("does not let a legacy client set submit-only fields or the performance kind", async () => {
