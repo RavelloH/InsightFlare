@@ -599,9 +599,12 @@ describe("something that goes on right now", () => {
     const { items } = demoInsightPage("demo-site-003", {});
     const { hourly: _hourly, ...live } = items.find(({ live }) => live)!;
     const daily = demoInsightPage(SITE, { category: "traffic" }).items[0]!;
-    answer({ items: [{ ...daily, live: live.live }] });
+    answer({
+      items: [{ ...daily, live: { ...live.live, source: "lobste.rs" } }],
+    });
     await page();
     await shows(copy.detail.now);
+    expect(container.textContent).toContain(" · lobste.rs");
     expect(container.textContent).toContain(copy.status.live);
   });
 });

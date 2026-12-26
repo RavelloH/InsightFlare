@@ -71,6 +71,9 @@ export interface InsightLive {
   readonly toldAt: number | null;
   readonly peak: number;
   readonly signal: InsightSignal;
+  /** What is behind it, which can be another one than on the days before. */
+  readonly source?: string;
+  readonly hourly?: InsightHours;
   /** That it was over was told already; it may come and go for some days. */
   readonly isEndTold?: boolean;
 }

@@ -325,6 +325,31 @@ describe("the last hours of a site", () => {
     ]);
   });
 
+  it("have a source and a course of their own on top of older ones", async () => {
+    await start();
+    ordinary(TODAY + 4 * HOUR, TODAY + DAY + 15 * HOUR);
+    crowd(TODAY + 13.6 * HOUR, 60);
+    await run(TODAY + DAY + 4 * HOUR);
+    vi.setSystemTime(TODAY + DAY + 5 * HOUR);
+    await createRule(["live"]);
+    crowd(TODAY + DAY + 14.6 * HOUR, 250, "news.example");
+    await run(TODAY + DAY + 15 * HOUR);
+    const { data } = db
+      .prepare("SELECT data_json AS data FROM notification_messages")
+      .get() as { data: string };
+    const [item, ...others] = JSON.parse(data).insights;
+    expect(others).toEqual([]);
+    expect(item).toMatchObject({
+      kind: "live",
+      source: "news.example",
+      signal: { window: "hours", value: 252 },
+      hourly: { timeZone: "UTC" },
+    });
+    expect(item.hourly.values.at(-1)).toBe(252);
+    // Days say nothing about an hour.
+    expect(item.series).toBeUndefined();
+  });
+
   it("are found among many others", async () => {
     await start();
     ordinary(TODAY + 4 * HOUR, TODAY + 14 * HOUR);

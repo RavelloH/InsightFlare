@@ -219,6 +219,9 @@ export function InsightCard({
           {item.live?.active && !isLiveOnly(item) ? (
             <Fact label={copy.detail.now}>
               {insightNumbers(item.live.signal, text)}
+              {item.live.source === undefined
+                ? null
+                : ` · ${insightName({ metric: "source", name: item.live.source }, text)}`}
             </Fact>
           ) : null}
           {source ? (

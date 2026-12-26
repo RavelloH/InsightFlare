@@ -308,6 +308,13 @@ export function followLiveInsights(input: {
     }
 
     const { signal, source, hourly } = finding;
+    const seen = {
+      active: true,
+      seenAt: now,
+      signal,
+      ...(source ? { source: source.name } : {}),
+      ...(hourly ? { hourly } : {}),
+    };
     const size = perDay(signal);
     const evidence = [signal, ...(source ? [source] : [])].map((item) => ({
       ...item,
@@ -337,7 +344,7 @@ export function followLiveInsights(input: {
         rebased: false,
         handling: null,
         handledPeak: null,
-        live: { active: true, seenAt: now, toldAt: now, peak: size, signal },
+        live: { ...seen, toldAt: now, peak: size },
         ...(hourly ? { hourly } : {}),
       };
       touched.push(record);
@@ -355,8 +362,7 @@ export function followLiveInsights(input: {
       status: "open",
       lastDay: Math.max(known.lastDay, day),
       live: {
-        active: true,
-        seenAt: now,
+        ...seen,
         toldAt: isTold ? now : toldAt,
         peak:
           isTold || !before || toldAt === null
@@ -364,7 +370,6 @@ export function followLiveInsights(input: {
             : isRecent
               ? Math.max(before.peak, size)
               : before.peak,
-        signal,
         isEndTold: isTold ? false : before?.isEndTold,
       },
     };

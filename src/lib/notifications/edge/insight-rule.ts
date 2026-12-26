@@ -104,18 +104,22 @@ async function itemsOf(
 ): Promise<InsightNotificationItem[]> {
   const items = new Map<string, InsightNotificationItem>();
   for (const row of rows) {
-    const { signals, automated, series, hourly } = JSON.parse(row.data) as Pick<
+    const { signals, automated, series, live } = JSON.parse(row.data) as Pick<
       InsightRecord,
-      "signals" | "automated" | "series" | "hourly"
+      "signals" | "automated" | "series" | "live"
     >;
     const known = items.get(row.insightId);
-    const source = insightMainSource({ signals })?.name;
     const signal = row.lead
       ? (JSON.parse(row.lead) as InsightSignal)
       : (known?.signal ?? signals[0]!);
+    // The last hours have a course and a source of their own.
+    const isLive = signal.window === "hours";
+    const source = isLive ? live?.source : insightMainSource({ signals })?.name;
     // The days are those of the first signal, which can be another one.
     const isCounted =
-      signal.metric === signals[0]!.metric && signal.name === signals[0]!.name;
+      !isLive &&
+      signal.metric === signals[0]!.metric &&
+      signal.name === signals[0]!.name;
     items.set(row.insightId, {
       changeId: row.id,
       insightId: row.insightId,
@@ -134,8 +138,8 @@ async function itemsOf(
       lastDay: row.lastDay,
       signal,
       ...(series && isCounted ? { series: recentSeries(series) } : {}),
-      ...(hourly && signal.window === "hours"
-        ? { hourly: { ...hourly, timeZone: row.timeZone } }
+      ...(isLive && live?.hourly
+        ? { hourly: { ...live.hourly, timeZone: row.timeZone } }
         : {}),
       ...(source === undefined ? {} : { source }),
     });
@@ -264,7 +268,14 @@ export async function evaluateInsightRule(
   const toldLive = new Map<string, number>();
   if (insightLiveKinds(condition).length > 0)
     for (const { insightId, live, data } of rows)
-      toldLive.set(insightId, live ? toldAtOf(data) : Infinity);
+      toldLive.set(
+        insightId,
+        // One change that was not told is enough to tell about the insight.
+        Math.max(
+          toldLive.get(insightId) ?? 0,
+          live ? toldAtOf(data) : Infinity,
+        ),
+      );
   return message
     ? {
         status: "triggered",
