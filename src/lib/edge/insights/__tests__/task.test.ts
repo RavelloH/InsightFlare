@@ -11,6 +11,7 @@ import {
   readInsightGoalNames,
   readInsightSettings,
   requestInsightRun,
+  saveInsightHandling,
   saveInsightSettings,
 } from "@/lib/edge/insights/insight-store";
 import { runInsightTask } from "@/lib/edge/insights/task";
@@ -273,6 +274,60 @@ describe("the insight task", () => {
     ]);
   });
 
+  it("keeps what the team decided until a change doubles", async () => {
+    history(60);
+    await enable({});
+    await run();
+    visitors(-1, 100);
+    tomorrow();
+    await run();
+    const [{ id }] = await insights();
+    const handle = (handling: "ignored" | "normal" | null, siteId = SITE) =>
+      saveInsightHandling(env, { siteId, id: id!, handling, userId: "user-1" });
+    expect(await handle("ignored", "site-2")).toBe(false);
+    expect(await handle("ignored")).toBe(true);
+    expect(await insights()).toMatchObject([
+      { handling: "ignored", handledBy: "owner", handledAt: NOW + DAY_MS },
+    ]);
+    const filtered = async (status: "open" | "handled") =>
+      (await listInsights(env, SITE, { limit: 5, status })).items.length;
+    expect([await filtered("open"), await filtered("handled")]).toEqual([0, 1]);
+
+    visitors(-2, 110);
+    tomorrow(2);
+    await run();
+    expect(await insights()).toMatchObject([{ handling: "ignored" }]);
+    expect(changes()).toHaveLength(1);
+
+    visitors(-3, 400);
+    tomorrow(3);
+    await run();
+    expect(await insights()).toMatchObject([
+      { handling: null, handledBy: null, handledAt: null, status: "open" },
+    ]);
+    expect(changes().at(-1)).toEqual({
+      kind: "bigger",
+      day: -3,
+      notifiable: 1,
+    });
+
+    // Over again, but nobody has to hear about it.
+    await handle("normal");
+    visitors(-4, 21);
+    visitors(-5, 21);
+    tomorrow(5);
+    await run();
+    expect(changes().at(-1)).toEqual({
+      kind: "recovered",
+      day: -5,
+      notifiable: 0,
+    });
+    await handle(null);
+    expect(await insights()).toMatchObject([
+      { handling: null, handledAt: null },
+    ]);
+  });
+
   it("goes on where it was stopped", async () => {
     history(100, { 20: 200 });
     await enable({});
@@ -518,6 +573,9 @@ describe("reading insights", () => {
     // Only what the page needs.
     expect(first.items[0]).toEqual({
       id: "b",
+      handling: null,
+      handledAt: null,
+      handledBy: null,
       family: "event",
       direction: "up",
       status: "recovered",

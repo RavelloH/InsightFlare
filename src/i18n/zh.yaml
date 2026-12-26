@@ -1817,6 +1817,7 @@ insights:
     open: "进行中"
     recovered: "已恢复"
     level: "已成为新的常态"
+    handled: "已处理"
     stopped: "仍几乎没有数据"
   lasted: "持续 {count} 天"
   mainSource: "主要来源：{name}"

@@ -1830,6 +1830,7 @@ insights:
     open: "Ongoing"
     recovered: "Back to usual"
     level: "New normal"
+    handled: "Decided"
     stopped: "Still almost no data"
   lasted: "For {count} days"
   mainSource: "Main source: {name}"

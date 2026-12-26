@@ -732,7 +732,12 @@ CREATE TABLE site_insights (
   time_zone TEXT NOT NULL,
   data_json TEXT NOT NULL CHECK (json_valid(data_json)),
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  handling TEXT
+  CHECK (handling IN ('ignored', 'normal')),
+  handled_by_user_id TEXT
+  REFERENCES users(id) ON DELETE SET NULL,
+  handled_at INTEGER
 );
 
 CREATE INDEX idx_site_insights_site_day
@@ -1020,4 +1025,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0065_visit_active_partial_indexes.sql'),
   ('0066_revenue_conflicts.sql'),
   ('0067_site_insight_days.sql'),
-  ('0068_site_insights.sql');
+  ('0068_site_insights.sql'),
+  ('0069_site_insight_handling.sql');

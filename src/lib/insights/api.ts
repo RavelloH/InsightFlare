@@ -1,6 +1,7 @@
 import type { InsightFamily, InsightSignal } from "./detect";
 import type {
   InsightChangeKind,
+  InsightHandling,
   InsightRecord,
   InsightStatus,
 } from "./lifecycle";
@@ -30,7 +31,8 @@ export const INSIGHT_STATUSES = [
   "open",
   "recovered",
   "level",
-] as const satisfies readonly InsightStatus[];
+  "handled",
+] as const satisfies readonly (InsightStatus | "handled")[];
 
 export interface InsightItem extends Pick<
   InsightRecord,
@@ -44,11 +46,17 @@ export interface InsightItem extends Pick<
   | "signals"
   | "automated"
   | "weekly"
+  | "handling"
 > {
   /** Days are counted from 1970-01-01 on the calendar of this time zone. */
   readonly timeZone: string;
   readonly createdAt: number;
+  readonly handledAt: number | null;
+  /** Null as well when the person is gone. */
+  readonly handledBy: string | null;
 }
+
+export type { InsightHandling };
 
 export interface InsightSettings {
   readonly enabled: boolean;

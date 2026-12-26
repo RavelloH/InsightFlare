@@ -18,6 +18,7 @@ import {
   INSIGHT_MEMORY_DAYS,
   type InsightChange,
   type InsightChangeKind,
+  type InsightHandling,
   type InsightRecord,
 } from "@/lib/insights/lifecycle";
 
@@ -223,12 +224,18 @@ interface InsightRow {
   readonly lastDay: number;
   readonly timeZone: string;
   readonly data: string;
+  readonly handling: InsightHandling | null;
+  readonly handledAt: number | null;
+  readonly handledBy: string | null;
   readonly createdAt: number;
 }
 
-const INSIGHT_COLUMNS = `id, family, direction, status, important,
+const INSIGHT_COLUMNS = `site_insights.id, family, direction, status, important,
   start_day AS startDay, last_day AS lastDay, time_zone AS timeZone,
-  data_json AS data, created_at AS createdAt`;
+  data_json AS data, handling, handled_at AS handledAt,
+  (SELECT COALESCE(NULLIF(users.name, ''), users.username) FROM users
+    WHERE users.id = handled_by_user_id) AS handledBy,
+  site_insights.created_at AS createdAt`;
 
 type InsightData = Pick<
   InsightRecord,
@@ -236,7 +243,7 @@ type InsightData = Pick<
 >;
 
 function recordOf(row: InsightRow): InsightRecord {
-  const { id, family, direction, status, startDay, lastDay } = row;
+  const { id, family, direction, status, startDay, lastDay, handling } = row;
   return {
     id,
     family,
@@ -245,6 +252,7 @@ function recordOf(row: InsightRow): InsightRecord {
     important: row.important === 1,
     startDay,
     lastDay,
+    handling,
     ...(JSON.parse(row.data) as InsightData),
   };
 }
@@ -279,6 +287,8 @@ export async function storeInsightAnalysis(
     readonly lastDay: number;
     /** Only the ones that are new or different. */
     readonly insights: readonly InsightRecord[];
+    /** Insights that changed so much that a decision does not hold anymore. */
+    readonly reopened: readonly string[];
     readonly levels: readonly InsightLevel[];
     readonly changes: readonly (InsightChange & {
       readonly notifiable: boolean;
@@ -312,8 +322,16 @@ export async function storeInsightAnalysis(
         now,
         JSON.stringify(
           insights.map((insight) => {
-            const { signals, peak, automated, weekly, rebased, ...columns } =
-              insight;
+            // Someone may have decided about it since it was read.
+            const {
+              signals,
+              peak,
+              automated,
+              weekly,
+              rebased,
+              handling: _handling,
+              ...columns
+            } = insight;
             const data: InsightData = {
               signals,
               peak,
@@ -326,6 +344,15 @@ export async function storeInsightAnalysis(
         ),
       ],
       tag: "insights.store",
+    });
+  if (input.reopened.length > 0)
+    statements.push({
+      sql: `UPDATE site_insights SET handling = NULL, handled_at = NULL,
+          handled_by_user_id = NULL
+        WHERE site_id = ?1 AND id IN (SELECT value FROM json_each(?4))
+          AND ${unchanged}`,
+      bindings: [...guard, JSON.stringify(input.reopened)],
+      tag: "insights.reopen",
     });
   if (changes.length > 0)
     statements.push({
@@ -382,6 +409,14 @@ export interface InsightCursor {
   readonly id: string;
 }
 
+/** What was decided about is not open anymore, whatever its numbers do. */
+const STATUS_SQL: Record<NonNullable<InsightFilters["status"]>, string> = {
+  open: "AND status = 'open' AND handling IS NULL",
+  recovered: "AND status = 'recovered'",
+  level: "AND status = 'level'",
+  handled: "AND handling IS NOT NULL",
+};
+
 /** Newest first. Callers must have checked the access to the site. */
 export async function listInsights(
   env: DatabaseEnv,
@@ -397,14 +432,13 @@ export async function listInsights(
     sql: `SELECT ${INSIGHT_COLUMNS} FROM site_insights
       WHERE site_id = ?
         ${families.length > 0 ? `AND family IN (${families.map(() => "?").join(", ")})` : ""}
-        ${status ? "AND status = ?" : ""}
+        ${status ? STATUS_SQL[status] : ""}
         ${important ? "AND important = 1" : ""}
         ${cursor ? "AND (last_day, id) < (?, ?)" : ""}
       ORDER BY last_day DESC, id DESC LIMIT ?`,
     bindings: [
       siteId,
       ...families,
-      ...(status ? [status] : []),
       ...(cursor ? [cursor.day, cursor.id] : []),
       limit + 1,
     ],
@@ -415,7 +449,8 @@ export async function listInsights(
   return {
     items: rows.map((row) => {
       const { peak: _peak, rebased: _rebased, ...item } = recordOf(row);
-      return { ...item, timeZone: row.timeZone, createdAt: row.createdAt };
+      const { timeZone, createdAt, handledAt, handledBy } = row;
+      return { ...item, timeZone, createdAt, handledAt, handledBy };
     }),
     next:
       results.length > limit && last
@@ -436,6 +471,32 @@ export async function readInsight(
     tag: "insights.get",
   });
   return row ? { ...recordOf(row), timeZone: row.timeZone } : null;
+}
+
+/** False when there is no such insight. Null takes the decision back. */
+export async function saveInsightHandling(
+  env: DatabaseEnv,
+  input: {
+    readonly siteId: string;
+    readonly id: string;
+    readonly handling: InsightHandling | null;
+    readonly userId: string;
+  },
+): Promise<boolean> {
+  const { siteId, id, handling, userId } = input;
+  const result = await createDatabaseRuntime(env.DB).run({
+    sql: `UPDATE site_insights SET handling = ?, handled_by_user_id = ?,
+        handled_at = ? WHERE id = ? AND site_id = ?`,
+    bindings: [
+      handling,
+      handling && userId,
+      handling && Date.now(),
+      id,
+      siteId,
+    ],
+    tag: "insights.handle",
+  });
+  return Number(result.meta.changes) > 0;
 }
 
 export async function readInsightChanges(

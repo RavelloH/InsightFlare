@@ -1820,6 +1820,7 @@ insights:
     open: "進行中"
     recovered: "已恢復"
     level: "已成為新的常態"
+    handled: "已處理"
     stopped: "仍幾乎沒有資料"
   lasted: "持續 {count} 天"
   mainSource: "主要來源：{name}"

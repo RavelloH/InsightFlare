@@ -226,6 +226,19 @@ describe("found insights", () => {
     },
   );
 
+  it("take a decision of managers", async () => {
+    const decide = (id: string, handling: unknown) =>
+      send(`/${id}/handling?siteId=site-1`, "PUT", { handling });
+    expect((await decide("a", "ignored")).status).toBe(200);
+    expect((await decide("a", "later")).status).toBe(400);
+    expect((await decide("other", "ignored")).status).toBe(404);
+    expect((await send("?siteId=site-1&status=handled")).body).toMatchObject({
+      items: [{ id: "a", handling: "ignored", handledBy: "owner" }],
+    });
+    access(false);
+    expect((await decide("a", null)).status).toBe(403);
+  });
+
   it("tell their course, but never the ones of another site", async () => {
     expect(await send("/a?siteId=site-1")).toMatchObject({
       status: 200,

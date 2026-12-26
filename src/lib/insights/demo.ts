@@ -11,11 +11,12 @@ import {
 } from "./api";
 import { dueInsightDay, insightDayAt, insightDayStartMs } from "./calendar";
 import { type InsightMetric, weekdayOf } from "./detect";
-import type { InsightChangeKind } from "./lifecycle";
+import type { InsightChangeKind, InsightHandling } from "./lifecycle";
 
 /** Shows what the page looks like when insights are turned off. */
 const OFF_SITE = "demo-site-006";
 const settingsBySite = new Map<string, InsightSettings>();
+const handlingById = new Map<string, { how: InsightHandling; at: number }>();
 
 type Signal = readonly [
   metric: InsightMetric,
@@ -170,8 +171,10 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
     .map((insight, index) => {
       const lastSeen = lastDay - insight.last;
       const weekly = insight.signals.every(([, , , , window]) => window);
+      const id = `${siteId}-insight-${index + 1}`;
+      const handled = handlingById.get(id);
       const item: InsightItem = {
-        id: `${siteId}-insight-${index + 1}`,
+        id,
         family: insight.family,
         direction: insight.direction,
         status: insight.status,
@@ -181,6 +184,9 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
         startDay: lastDay - insight.start,
         lastDay: lastSeen,
         timeZone,
+        handling: handled?.how ?? null,
+        handledAt: handled?.at ?? null,
+        handledBy: handled ? "Demo" : null,
         createdAt:
           insightDayStartMs(lastDay - insight.start + 1, timeZone) +
           3 * 3_600_000,
@@ -220,7 +226,11 @@ export function demoInsightPage(
             (item) =>
               (!category ||
                 INSIGHT_CATEGORY_FAMILIES[category].includes(item.family)) &&
-              (!status || item.status === status) &&
+              (!status ||
+                (status === "handled"
+                  ? item.handling !== null
+                  : item.status === status &&
+                    (status !== "open" || item.handling === null))) &&
               (!important || item.important),
           );
   return {
@@ -309,6 +319,15 @@ export function saveDemoInsightSettings(
   };
   settingsBySite.set(siteId, settings);
   return settings;
+}
+
+export function saveDemoInsightHandling(
+  id: string,
+  how: InsightHandling | null,
+): boolean {
+  if (how) handlingById.set(id, { how, at: Date.now() });
+  else handlingById.delete(id);
+  return true;
 }
 
 /** Null when insights are off. */

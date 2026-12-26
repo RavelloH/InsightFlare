@@ -12,6 +12,7 @@ import {
   readInsightGoalNames,
   readInsightSettings,
   requestInsightRun,
+  saveInsightHandling,
   saveInsightSettings,
 } from "@/lib/edge/insights/insight-store";
 import { startInsightTask } from "@/lib/edge/insights/start";
@@ -29,6 +30,7 @@ import {
   demoInsightDetail,
   demoInsightPage,
   requestDemoInsightRun,
+  saveDemoInsightHandling,
   saveDemoInsightSettings,
 } from "@/lib/insights/demo";
 import { insightDayValue } from "@/lib/insights/lifecycle";
@@ -65,6 +67,10 @@ const settingsSchema = z.strictObject({
     .min(0)
     .max(INSIGHT_RUN_SLOTS - 1)
     .optional(),
+});
+
+const handlingSchema = z.strictObject({
+  handling: z.enum(["ignored", "normal"]).nullable(),
 });
 
 export const privateInsightRoutes = new Hono<AppEnv>();
@@ -143,6 +149,30 @@ privateInsightRoutes.post("/run", async (c) => {
     c.req.raw,
     (await readInsightSettings(c.env, siteId)) ?? {},
   );
+});
+
+privateInsightRoutes.put("/:insightId/handling", async (c) => {
+  const denied = requireManager(c);
+  if (denied) return denied;
+  const { id: siteId } = siteOf(c);
+  const id = c.req.param("insightId");
+  const parsed = handlingSchema.safeParse(
+    await readBoundedJson(c.req.raw).catch(() => null),
+  );
+  if (!parsed.success)
+    return bad("Invalid insight handling", undefined, c.req.raw);
+  const { handling } = parsed.data;
+  const saved = isDemoBuild
+    ? saveDemoInsightHandling(id, handling)
+    : await saveInsightHandling(c.env, {
+        siteId,
+        id,
+        handling,
+        userId: c.get("session")!.userId,
+      });
+  return saved
+    ? jsonResponseFor(c.req.raw, { handling })
+    : nf("Insight not found", undefined, c.req.raw);
 });
 
 privateInsightRoutes.get("/:insightId", async (c) => {

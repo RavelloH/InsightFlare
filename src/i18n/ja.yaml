@@ -1821,6 +1821,7 @@ insights:
     open: "継続中"
     recovered: "普段の水準に回復"
     level: "新しい通常水準"
+    handled: "対応済み"
     stopped: "引き続きデータがほとんどなし"
   lasted: "{count}日間継続"
   mainSource: "主な参照元：{name}"
