@@ -5946,6 +5946,7 @@ customDashboards:
       unmatched: "{count} 項無法在地圖上對應"
       hiddenSteps: "另有 {count} 步"
       pivotTooLarge: "列欄組合超過 32000 個儲存格，請縮小時間範圍或減少維度"
+      rankLimit: "僅顯示瀏覽量最高的前 {count} 個頁面"
       partial: "資料不完整"
       approximate: "近似值"
       precision: "未回報精度"

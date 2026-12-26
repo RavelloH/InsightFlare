@@ -1346,17 +1346,34 @@ async function readTeamVisitAggregates(
         ]
       : []),
   ];
-  // Statistics may be all a query asks for, so neither list can assume that
-  // a projection precedes the candidate count.
+  // Rank only when a single SQL statement sees the entire authorized
+  // population. A path below the cutoff on each shard could win globally.
+  const measure = input.measures[0];
+  const rankPaths =
+    canvasGroups &&
+    input.context.subject.kind === "team" &&
+    shards.length === 1 &&
+    dims.length === 1 &&
+    dims[0]?.field.field === "pathname" &&
+    !statistics.length &&
+    input.measures.length === 1 &&
+    measure?.operation === "metric" &&
+    measure.metric === "views" &&
+    input.sort?.id === measure.id &&
+    input.sort.direction === "desc";
+  const groupLimit = rankPaths ? MAX_GROUPS + 1 : MAX_GROUPS;
   const streamGroups = canvasGroups && !usesBounces && !statistics.length;
   const visitLimit = canvasGroups ? MAX_GROUPED_VISITS : MAX_VISITS;
   // Counting each group avoids a second reference that would force SQLite
   // to materialize the projected visits. Reject group overflow before use.
   const select = [
     ...projections,
-    streamGroups || !names.length
-      ? "count(*) AS candidate_count"
-      : "(SELECT count(*) FROM qualified) AS candidate_count",
+    // Include visits outside the ranking in the same-statement scan guard.
+    rankPaths
+      ? "sum(count(*)) OVER () AS candidate_count"
+      : streamGroups || !names.length
+        ? "count(*) AS candidate_count"
+        : "(SELECT count(*) FROM qualified) AS candidate_count",
   ].join(",");
   const absent = projections.map(() => "NULL,").join("");
   // Unfiltered Canvas groups cover the entire report so a session's own
@@ -1466,7 +1483,9 @@ async function readTeamVisitAggregates(
     }
 
     const aggregate = `SELECT ${select}
-      FROM qualified f ${bounceJoin} ${groupBy} LIMIT ${MAX_GROUPS + 1}`;
+      FROM qualified f ${bounceJoin} ${groupBy}
+      ${rankPaths ? "ORDER BY views DESC, json_quote(d0)" : ""}
+      LIMIT ${MAX_GROUPS + 1}`;
     // The sentinel couples full site coverage to the same statement that
     // produced the atoms. A move away and back cannot look like an empty site.
     const sealedAggregate = proveObservedLowerBound
@@ -1544,16 +1563,27 @@ async function readTeamVisitAggregates(
       raw.some((row) => row.candidate_count === -2)
     )
       unavailableObservedVisitWindow();
-    candidates += streamGroups
-      ? raw.reduce((sum, row) => sum + Number(row.candidate_count), 0)
-      : Number(raw[0]?.candidate_count ?? 0);
+    candidates +=
+      streamGroups && !rankPaths
+        ? raw.reduce((sum, row) => sum + Number(row.candidate_count), 0)
+        : Number(raw[0]?.candidate_count ?? 0);
+    // A stored pathname can be 2,048 characters. Share the existing
+    // dimension byte budget across the ranked paths so a single long URL
+    // does not fail a chart full of short ones.
+    if (
+      rankPaths &&
+      raw.reduce((sum, row) => sum + Number(row.bytes_d0), 0) >
+        MAX_GROUPS * MAX_VALUE_BYTES
+    )
+      expensive();
+    const valueLimit = rankPaths ? 2048 * 4 : MAX_VALUE_BYTES;
     if (
       candidates > visitLimit ||
-      raw.length > MAX_GROUPS ||
+      raw.length > groupLimit ||
       raw.some(
         (r) =>
           Number(r.candidate_count) > visitLimit ||
-          dimSql.some((d) => Number(r["bytes_" + d.alias]) > MAX_VALUE_BYTES),
+          dimSql.some((d) => Number(r["bytes_" + d.alias]) > valueLimit),
       )
     )
       expensive();
@@ -1590,7 +1620,7 @@ async function readTeamVisitAggregates(
           direct: Object.create(null),
         };
         groups.set(key, group);
-        if (groups.size > MAX_GROUPS) expensive();
+        if (groups.size > groupLimit) expensive();
       }
       if (captureDurationExtrema) {
         if (
@@ -1881,7 +1911,10 @@ export async function presentVisitExplore<
   const start = cursor ? rows.findIndex((r) => r.key === cursor.key) + 1 : 0;
   if (cursor && !start) throw new InvalidCursorError("visit-explore");
   const page = rows.slice(start, start + limit);
-  const hasMore = start + page.length < rows.length;
+  // The extra ranked group is an overflow sentinel, not a cursor page.
+  const rankedOverflow = rows.length > MAX_GROUPS;
+  const hasMore = !rankedOverflow && start + page.length < rows.length;
+  let referenceOverflow = false;
   if (hasMore && input.comparison) expensive();
   if (hasMore && !input.authorizationFingerprint)
     invalid("page", "authorization_fingerprint_required");
@@ -1905,10 +1938,11 @@ export async function presentVisitExplore<
       columns,
       input.sort,
     );
-    if (refRows.length > limit) expensive();
+    referenceOverflow = refRows.length > MAX_GROUPS;
+    if (!referenceOverflow && refRows.length > limit) expensive();
     comparison = {
       referenceTime: input.comparison.referenceTime,
-      rows: refRows,
+      rows: referenceOverflow ? refRows.slice(0, MAX_GROUPS) : refRows,
     };
   }
   const nextCursor =
@@ -1922,6 +1956,14 @@ export async function presentVisitExplore<
       source: input.source,
       columns,
       rows: page,
+      ...(rankedOverflow || referenceOverflow
+        ? {
+            canvasRankTruncated: {
+              current: rankedOverflow,
+              reference: referenceOverflow,
+            },
+          }
+        : {}),
       pagination: { limit, returned: page.length, hasMore, nextCursor },
       ...(comparison ? { comparison } : {}),
     },

@@ -5960,6 +5960,7 @@ customDashboards:
       unmatched: "地図に対応しない項目 {count} 件"
       hiddenSteps: "ほか {count} ステップ"
       pivotTooLarge: "行と列の組み合わせが 32000 セルを超えています。期間を短くするか分類軸を減らしてください"
+      rankLimit: "閲覧数の多い上位 {count} ページのみ表示"
       partial: "一部のデータ"
       approximate: "近似値"
       precision: "精度は未報告"
