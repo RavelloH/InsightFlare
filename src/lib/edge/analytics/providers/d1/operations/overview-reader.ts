@@ -5,13 +5,17 @@ import type {
   OverviewMetrics,
   OverviewReader,
   OverviewReaderInput,
+  QueryTime,
   TrendPoint,
   TrendReaderInput,
   TrendReaderResult,
 } from "@/lib/edge/analytics/contract";
 import type { QueryWindow } from "@/lib/edge/analytics/contract";
 import { queryWindowToTime } from "@/lib/edge/analytics/contract";
-import type { TrendAggregateRow } from "@/lib/edge/analytics/providers/d1/internal/core";
+import type {
+  OverviewAggregateRow,
+  TrendAggregateRow,
+} from "@/lib/edge/analytics/providers/d1/internal/core";
 import {
   createD1ReadDiagnostics,
   type D1ReadDiagnostics,
@@ -28,6 +32,20 @@ function sourceFromDiagnostic(
 ): "raw" | "rollup" {
   return result?.diagnosticSource ?? "raw";
 }
+const mapWindow = (time: QueryTime): QueryWindow => ({
+  startMs: time.range.startMs,
+  endExclusiveMs: time.range.endExclusiveMs,
+  nowMs: time.capturedAtMs,
+  timeZone: time.reportingTimeZone,
+});
+const mapMetrics = (row: OverviewAggregateRow): OverviewMetrics => ({
+  views: row.views,
+  sessions: row.sessions,
+  visitors: row.visitors,
+  bounces: row.bounces,
+  totalDurationMs: row.totalDuration,
+  durationViews: row.durationViews,
+});
 function mapTrendPoint(row: TrendAggregateRow): TrendPoint {
   return {
     bucket: row.bucket,
@@ -50,31 +68,23 @@ export function createOverviewReader(
       const result = await queryOverviewAggregate(
         env,
         siteId,
-        {
-          startMs: input.time.range.startMs,
-          endExclusiveMs: input.time.range.endExclusiveMs,
-          nowMs: input.time.capturedAtMs,
-          timeZone: input.time.reportingTimeZone,
-        },
+        mapWindow(input.time),
         input.filters,
         diagnostics,
         input.viewsBaselineTailFromMs === undefined &&
-          input.detailInterval === undefined
+          input.detailInterval === undefined &&
+          input.previousTime === undefined
           ? undefined
           : {
               viewsBaselineTailFromMs: input.viewsBaselineTailFromMs,
               detailInterval: input.detailInterval,
+              ...(input.previousTime
+                ? { previousWindow: mapWindow(input.previousTime) }
+                : {}),
             },
       );
       return {
-        value: {
-          views: result.value.views,
-          sessions: result.value.sessions,
-          visitors: result.value.visitors,
-          bounces: result.value.bounces,
-          totalDurationMs: result.value.totalDuration,
-          durationViews: result.value.durationViews,
-        },
+        value: mapMetrics(result.value),
         source: sourceFromDiagnostic(result),
         approximateVisitors: Boolean(result.approximateVisitors),
         ...(result.detailRows && input.detailInterval
@@ -85,6 +95,7 @@ export function createOverviewReader(
               },
             }
           : {}),
+        ...(result.previous ? { previous: mapMetrics(result.previous) } : {}),
         ...(result.viewsBaseline
           ? { viewsBaseline: result.viewsBaseline }
           : {}),
@@ -94,12 +105,7 @@ export function createOverviewReader(
       const result = await queryTrendAggregate(
         env,
         siteId,
-        {
-          startMs: input.time.range.startMs,
-          endExclusiveMs: input.time.range.endExclusiveMs,
-          nowMs: input.time.capturedAtMs,
-          timeZone: input.time.reportingTimeZone,
-        },
+        mapWindow(input.time),
         input.interval,
         input.filters,
         diagnostics,

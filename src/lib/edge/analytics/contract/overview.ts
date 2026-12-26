@@ -20,6 +20,8 @@ export interface OverviewReaderInput {
   readonly filters: FilterDocument;
   readonly viewsBaselineTailFromMs?: number;
   readonly detailInterval?: TrendQuery["interval"];
+  /** Also wanted, if the reader can answer it in the same request. */
+  readonly previousTime?: QueryTime;
 }
 export interface TrendReaderInput extends OverviewReaderInput {
   readonly interval: TrendQuery["interval"];
@@ -30,6 +32,8 @@ export interface OverviewReaderResult {
   readonly approximateVisitors: boolean;
   readonly viewsBaseline?: RealtimeViewsBaseline;
   readonly detail?: TrendResult;
+  /** The value of `previousTime`. Without it, that time needs its own read. */
+  readonly previous?: OverviewMetrics;
 }
 export interface TrendReaderResult {
   readonly value: readonly TrendPoint[];

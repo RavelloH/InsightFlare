@@ -161,7 +161,11 @@ function createEnv(options: MockEnvOptions = {}) {
     createStatement(sql, matches, fallbackAll, statements),
   );
   const env = {
-    DB: { prepare } as unknown as D1Database,
+    DB: {
+      prepare,
+      batch: (prepared: { all: () => Promise<unknown> }[]) =>
+        Promise.all(prepared.map((statement) => statement.all())),
+    } as unknown as D1Database,
     DAILY_SALT_SECRET: "test-pagination-secret",
   } as Env;
   return { env, prepare, statements };
