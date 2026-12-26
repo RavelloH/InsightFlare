@@ -9,7 +9,10 @@ import {
   normalizeNotificationEmailConfig,
   SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY,
 } from "@/lib/notifications/email-config";
-import { notificationSiteIds } from "@/lib/notifications/links";
+import {
+  NO_NOTIFICATION_PLACES,
+  notificationSiteIds,
+} from "@/lib/notifications/links";
 import { resolveNotificationMessageLocale } from "@/lib/notifications/locale";
 import type { NotificationMessage } from "@/lib/notifications/message";
 
@@ -78,13 +81,15 @@ function placesFor(
   cache?: NotificationInvocationCache,
 ) {
   const load = () => loadNotificationPlaces(env, [message]);
-  return cache
+  const places = cache
     ? getOrCreateCachedPromise(
         cache.places,
         notificationCacheKey([message.teamId, notificationSiteIds(message)]),
         load,
       )
     : load();
+  // Without them there is no button, but everything else.
+  return places.catch(() => NO_NOTIFICATION_PLACES);
 }
 export async function deliverNotificationMessage(
   env: Env,

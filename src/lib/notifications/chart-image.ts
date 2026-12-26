@@ -159,6 +159,9 @@ export function drawNotificationChart(shape: NotificationChartShape): string {
     return found.filter((run) => run.length > 0);
   };
 
+  const dot = ([left, top]: Point, size: number, fill: string) =>
+    `<circle cx="${left}" cy="${top}" r="${size}" fill="${fill}"/>`;
+
   const parts: string[] = [];
   if (range) {
     const from = isLines ? x(range[0]) : range[0] * slot;
@@ -169,18 +172,23 @@ export function drawNotificationChart(shape: NotificationChartShape): string {
   }
   if (isLines) {
     for (const run of previous ? runs(previous) : [])
-      parts.push(stroke(path(run), DASHED));
-    for (const run of runs(values))
+      parts.push(
+        run.length > 1 ? stroke(path(run), DASHED) : dot(run[0]!, 2, LINE),
+      );
+    for (const run of runs(values)) {
+      if (run.length === 1) {
+        parts.push(dot(run[0]!, 3, color));
+        continue;
+      }
       parts.push(
         `<path d="${path(run)}L${run.at(-1)![0]} ${bottom}L${run[0]![0]} ${bottom}Z" fill="${color}" fill-opacity="0.12"/>`,
         stroke(path(run), `stroke="${color}" stroke-width="2.5"`),
       );
+    }
     for (const at of marks) {
       const value = values[at];
       if (typeof value === "number")
-        parts.push(
-          `<circle cx="${x(at)}" cy="${y(value)}" r="4" fill="${color}"/>`,
-        );
+        parts.push(dot([x(at), y(value)], 4, color));
     }
   } else {
     values.forEach((value, at) => {

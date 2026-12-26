@@ -116,8 +116,7 @@ export function NotificationDetailView({
                 key={`${siteId}:${item.key}`}
                 item={item}
                 locale={locale}
-                // The title names the only one.
-                {...(insights.length > 1 ? { site } : {})}
+                site={site}
               />
             )),
           )}
@@ -190,7 +189,7 @@ function Insight({
   locale,
 }: {
   readonly item: NotificationInsightDetail;
-  readonly site?: string;
+  readonly site: string | null;
   readonly locale: Locale;
 }) {
   return (

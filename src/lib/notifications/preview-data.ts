@@ -19,7 +19,7 @@ import {
 const PREVIEW_TIME = Date.parse("2026-06-30T08:00:00Z") / 1000;
 export const NOTIFICATION_PREVIEW_PLACES: NotificationPlaces = {
   teams: { "team-preview": "example" },
-  sites: { "site-preview": "example-com" },
+  sites: { "site-preview": { teamId: "team-preview", slug: "example-com" } },
 };
 
 function baseMessage(

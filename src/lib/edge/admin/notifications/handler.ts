@@ -4,6 +4,7 @@ import {
   canReadSite,
   canReadTeam,
   isTeamMemberOrOwner,
+  readableSitesOf,
   siteTeam,
 } from "@/lib/edge/admin/access";
 import { type Actor, requireActor } from "@/lib/edge/admin/auth";
@@ -48,6 +49,10 @@ import {
   updateNotificationRule,
   type UpdateNotificationRuleInput,
 } from "@/lib/notifications/edge/rule-store";
+import {
+  NO_NOTIFICATION_PLACES,
+  type NotificationPlaces,
+} from "@/lib/notifications/links";
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
 import type { NotificationMessage } from "@/lib/notifications/message";
 import { isNotificationEmailPreviewType } from "@/lib/notifications/message-types";
@@ -278,6 +283,39 @@ export async function handleNotificationEmailPreviewAdmin(
     headers: { "content-type": "text/html; charset=utf-8" },
   });
 }
+/**
+ * Links are an extra: messages stay readable without them, and also after
+ * their reader has lost access to what they are about.
+ */
+async function readablePlaces(
+  env: Env,
+  actor: Actor,
+  messages: readonly NotificationMessage[],
+): Promise<NotificationPlaces> {
+  try {
+    const { teams, sites } = await loadNotificationPlaces(env, messages);
+    const access = new Map(
+      await Promise.all(
+        Object.keys(teams).map(
+          async (id) => [id, await readableSitesOf(env, actor, id)] as const,
+        ),
+      ),
+    );
+    return {
+      teams: Object.fromEntries(
+        Object.entries(teams).filter(([id]) => access.get(id)),
+      ),
+      sites: Object.fromEntries(
+        Object.entries(sites).filter(([id, { teamId }]) =>
+          access.get(teamId)?.(id),
+        ),
+      ),
+    };
+  } catch (error) {
+    console.error("notification_places_failed", error);
+    return NO_NOTIFICATION_PLACES;
+  }
+}
 export async function handleNotifications(
   req: Request,
   env: Env,
@@ -319,7 +357,7 @@ export async function handleNotifications(
         ok: true,
         data: {
           messages,
-          places: await loadNotificationPlaces(env, messages),
+          places: await readablePlaces(env, actor, messages),
           unreadAttentionCount: await countUnreadAttentionMessages(
             env,
             actor.user.id,
@@ -344,7 +382,7 @@ export async function handleNotifications(
       ok: true,
       data: {
         messages,
-        places: await loadNotificationPlaces(env, messages),
+        places: await readablePlaces(env, actor, messages),
         unreadAttentionCount: await countUnreadAttentionMessages(
           env,
           actor.user.id,

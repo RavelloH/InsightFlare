@@ -676,12 +676,21 @@ describe("admin notification email handlers", () => {
     });
 
     it("is added to settings from before it was known", async () => {
-      const upsert = statement();
+      const update = statement();
+      const stored = row({ enabled: true });
       const response = await handleNotificationEmailConfigAdmin(
         request(),
-        createEnv([statement({ first: row({ enabled: true }) }), upsert]),
+        createEnv([statement({ first: stored }), update]),
       );
-      expect(savedUrl(upsert)).toBe("https://app.test");
+      // Only what was read is replaced: not a newer one, and nothing deleted.
+      const values = update.bind.mock.calls[0]!;
+      expect(values).toContain(stored.value_json);
+      expect(values).toContain(
+        JSON.stringify({
+          ...JSON.parse(stored.value_json),
+          baseUrl: "https://app.test",
+        }),
+      );
       expect((await jsonOf(response)).data.baseUrl).toBe("https://app.test");
     });
   });

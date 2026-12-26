@@ -375,7 +375,10 @@ export function demoNotificationPlaces(teamId: string): NotificationPlaces {
   return {
     teams: { [team.id]: team.slug },
     sites: Object.fromEntries(
-      getDemoSites(team.id).map(({ id, projectSlug }) => [id, projectSlug]),
+      getDemoSites(team.id).map(({ id, projectSlug }) => [
+        id,
+        { teamId: team.id, slug: projectSlug },
+      ]),
     ),
   };
 }

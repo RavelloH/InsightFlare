@@ -657,5 +657,11 @@ describe("notification delivery", () => {
     ).toMatch(/^https:\/\/app\.test\/api\/public\/notification-image\?v=1&/);
     await deliverNotificationMessage(env, message(), user, {});
     expect(loadNotificationPlaces).toHaveBeenCalledTimes(2);
+    loadNotificationPlaces.mockRejectedValueOnce(new Error("busy"));
+    await deliverNotificationMessage(env, message(), user, {});
+    expect(renderNotificationEmail.mock.lastCall![0].places).toEqual({
+      teams: {},
+      sites: {},
+    });
   });
 });

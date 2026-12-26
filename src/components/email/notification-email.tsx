@@ -177,10 +177,7 @@ export function NotificationEmail({
         ))}
         {insights.map(({ siteId, site, items }) => (
           <React.Fragment key={siteId}>
-            {/* The title names the only one. */}
-            {insights.length > 1 ? (
-              <p style={textStyles.sectionTitle}>{site}</p>
-            ) : null}
+            {site ? <p style={textStyles.sectionTitle}>{site}</p> : null}
             <table
               role="presentation"
               cellPadding="0"

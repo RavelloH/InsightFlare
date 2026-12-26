@@ -190,6 +190,21 @@ describe("the notification center", () => {
     expect(patches()).toEqual([]);
   });
 
+  it("marks a message once, however fast it is opened again", async () => {
+    await render([message("report")]);
+    let answer = () => {};
+    vi.mocked(requestAdminService).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve({ ...message("report"), readAt: NOW });
+        }),
+    );
+    for (let clicks = 0; clicks < 3; clicks += 1)
+      await act(async () => triggers()[0]!.click());
+    expect(patches()).toHaveLength(1);
+    await act(async () => answer());
+  });
+
   it("only points out deliveries that failed", async () => {
     await render([
       message("threshold", {
@@ -219,5 +234,33 @@ describe("the notification center", () => {
     vi.mocked(requestAdminService).mockRejectedValueOnce(new Error("offline"));
     await open(0);
     expect(error).toHaveBeenCalledWith(copy.markReadFailed);
+  });
+
+  it("names days anew once midnight has passed", async () => {
+    const local = (day: number) => new Date(2026, 2, day, 12).getTime();
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      vi.setSystemTime(local(9));
+      const at = (time: number) => Math.floor(time / 1000);
+      await render([
+        message("report", { createdAt: at(local(9)) }),
+        message("test", { id: "b", createdAt: at(local(8)) }),
+      ]);
+      const days = () =>
+        Array.from(container.querySelectorAll("h2")).map(
+          ({ textContent }) => textContent,
+        );
+      const before = days();
+      expect(before).toContain(messages.ranges.today);
+      expect(before).toContain(messages.ranges.yesterday);
+      // Two days later, nothing else has changed.
+      vi.setSystemTime(local(12));
+      await act(async () => vi.advanceTimersByTime(60_000));
+      expect(days()).toHaveLength(2);
+      expect(days()).not.toContain(messages.ranges.today);
+      expect(days()).not.toContain(messages.ranges.yesterday);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

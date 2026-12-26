@@ -55,7 +55,10 @@ describe("where messages lead to", () => {
       ]);
       expect(places).toEqual({
         teams: { "team-1": "first" },
-        sites: { "site-1": "one", "site-2": "two" },
+        sites: {
+          "site-1": { teamId: "team-1", slug: "one" },
+          "site-2": { teamId: "team-1", slug: "two" },
+        },
       });
       expect(trace.preparedSql).toHaveLength(2);
 
@@ -80,7 +83,10 @@ describe("where messages lead to", () => {
   it("opens the site, its insights, or those of the team", () => {
     const places = {
       teams: { "team-1": "first" },
-      sites: { "site-1": "one", "site-2": "two" },
+      sites: {
+        "site-1": { teamId: "team-1", slug: "one" },
+        "site-2": { teamId: "team-1", slug: "two" },
+      },
     };
     const open = (of: ReturnType<typeof message>) =>
       notificationLinks(of as never, "en", places);
@@ -95,6 +101,13 @@ describe("where messages lead to", () => {
       "/en/app/first/manage/insights",
     );
     expect(open(message("team-1", "gone")).open).toBeNull();
+    // It moved to another team, where this one may have the same name.
+    expect(
+      notificationLinks(message("team-1", "site-1") as never, "en", {
+        ...places,
+        sites: { "site-1": { teamId: "team-2", slug: "one" } },
+      }).open,
+    ).toBeNull();
     expect(open(message("gone", "site-1"))).toEqual({
       open: null,
       rules: null,

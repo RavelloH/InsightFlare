@@ -14,6 +14,7 @@ import {
 import {
   deleteConfig,
   readConfig,
+  replaceConfig,
   upsertConfig,
 } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
@@ -95,16 +96,16 @@ export async function handleNotificationEmailConfigAdmin(
   }
 
   if (req.method === "GET") {
-    const config = await readNotificationEmailConfig(env);
+    const stored = await readConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY);
+    const config = normalizeNotificationEmailConfig(stored);
     const baseUrl = cleanBaseUrl(requestBaseUrl(req));
-    if (config.enabled && !config.baseUrl && baseUrl) {
+    if (stored && config.enabled && !config.baseUrl && baseUrl) {
       // Saved by a version that did not know the address yet.
       config.baseUrl = baseUrl;
-      await upsertConfig(
-        env,
-        SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY,
-        config as unknown as Record<string, unknown>,
-      );
+      await replaceConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY, stored, {
+        ...stored,
+        baseUrl,
+      });
     }
     return jsonResponseFor(req, responseData(config));
   }

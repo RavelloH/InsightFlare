@@ -6,6 +6,7 @@ import { type NotificationChart, notificationChartOf } from "./chart";
 import type { NotificationTone } from "./chart-image";
 import {
   buildNotificationContent,
+  notificationChangeLabel,
   type NotificationContent,
   notificationMetricLabel,
   notificationWindowLabel,
@@ -104,7 +105,8 @@ export interface NotificationDetail {
   readonly rankings: readonly NotificationRanking[];
   readonly insights: readonly {
     readonly siteId: string;
-    readonly site: string;
+    /** Null when the title already names the only one. */
+    readonly site: string | null;
     readonly items: readonly NotificationInsightDetail[];
   }[];
   readonly more: string | null;
@@ -296,10 +298,9 @@ function conditionLines(locale: Locale, data: Data) {
     const format = (value: unknown) =>
       formatNotificationMetricValue(metric, value, locale);
     const isChange = change !== undefined;
-    const limit =
-      isChange && condition.mode === "percent"
-        ? `${formatNotificationNumber(target, locale)}%`
-        : format(target);
+    const limit = isChange
+      ? notificationChangeLabel(locale, { ...condition, change: target })
+      : format(target);
     return {
       text: `${asLabel(notificationMetricLabel(locale, metric, condition))} · ${notificationWindowLabel(locale, condition.window)}: ${
         isChange
@@ -417,11 +418,14 @@ function insightDetail(reader: Reader, data: Data): Shown {
   const messages = NOTIFICATION_EMAIL_MESSAGES[locale];
   const items = insightItemsOf(data);
   if (items.length === 0) return {};
+  const groups = insightItemsBySite(items);
+  // Those that were left out can be of other sites.
+  const isOneSite = groups.length === 1 && !(Number(data.siteCount) > 1);
   return {
     lead: null,
-    insights: insightItemsBySite(items).map((group) => ({
+    insights: groups.map((group) => ({
       siteId: group.items[0]!.siteId,
-      site: group.site,
+      site: isOneSite ? null : group.site,
       items: group.items.map((item) => {
         const direction = item.direction === "up" ? "positive" : "negative";
         const found = insightPicture(locale, item);

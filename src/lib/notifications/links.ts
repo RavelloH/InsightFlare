@@ -7,7 +7,10 @@ import type { NotificationMessage } from "./message";
 /** The parts of addresses for the teams and sites that messages are about. */
 export interface NotificationPlaces {
   readonly teams: Readonly<Record<string, string>>;
-  readonly sites: Readonly<Record<string, string>>;
+  /** With the team of today, as sites can move to another one. */
+  readonly sites: Readonly<
+    Record<string, { readonly teamId: string; readonly slug: string }>
+  >;
 }
 
 export const NO_NOTIFICATION_PLACES: NotificationPlaces = {
@@ -35,7 +38,8 @@ export function notificationLinks(
   if (!team) return { open: null, rules: null };
   const base = `/${locale}/app/${team}`;
   const siteIds = notificationSiteIds(message);
-  const site = siteIds.length === 1 ? sites[siteIds[0]!] : undefined;
+  const found = siteIds.length === 1 ? sites[siteIds[0]!] : undefined;
+  const site = found?.teamId === message.teamId ? found.slug : undefined;
   const isInsight = message.type === "insight";
   return {
     open: site

@@ -18,6 +18,7 @@ const canReadSite = vi.hoisted(() => vi.fn());
 const canReadTeam = vi.hoisted(() => vi.fn());
 const isTeamMemberOrOwner = vi.hoisted(() => vi.fn());
 const siteTeam = vi.hoisted(() => vi.fn());
+const readableSitesOf = vi.hoisted(() => vi.fn());
 const createNotificationRule = vi.hoisted(() => vi.fn());
 const deleteNotificationRule = vi.hoisted(() => vi.fn());
 const listNotificationRules = vi.hoisted(() => vi.fn());
@@ -45,6 +46,7 @@ vi.mock("@/lib/edge/admin/access", () => ({
   canReadSite,
   canReadTeam,
   isTeamMemberOrOwner,
+  readableSitesOf,
   siteTeam,
 }));
 vi.mock("@/lib/notifications/edge/rule-store", () => ({
@@ -125,6 +127,7 @@ describe("admin notification handlers", () => {
       isAdmin: false,
     });
     siteTeam.mockResolvedValue("team-1");
+    readableSitesOf.mockResolvedValue(() => true);
     canReadSite.mockResolvedValue(true);
     canManageSite.mockResolvedValue(true);
     isTeamMemberOrOwner.mockResolvedValue(true);
@@ -1034,5 +1037,41 @@ describe("admin notification handlers", () => {
       undefined,
       expect.any(Function),
     );
+  });
+
+  it("lists messages without places their reader may not see or that fail", async () => {
+    const list = async () => {
+      const response = await handleNotifications(
+        getRequest("/api/private/notifications"),
+        {} as never,
+        new URL("https://edge.test/api/private/notifications"),
+      );
+      expect(response.status).toBe(200);
+      const { data } = (await response.json()) as {
+        data: { messages: unknown[]; places: unknown };
+      };
+      expect(data.messages).toEqual([{ id: "msg-user" }]);
+      return data.places;
+    };
+    loadNotificationPlaces.mockResolvedValue({
+      teams: { mine: "mine", left: "left" },
+      sites: {
+        a: { teamId: "mine", slug: "a" },
+        b: { teamId: "mine", slug: "b" },
+        c: { teamId: "left", slug: "c" },
+        d: { teamId: "elsewhere", slug: "d" },
+      },
+    });
+    readableSitesOf.mockImplementation(async (_env, _actor, teamId) =>
+      teamId === "mine" ? (siteId: string) => siteId === "a" : null,
+    );
+    expect(await list()).toEqual({
+      teams: { mine: "mine" },
+      sites: { a: { teamId: "mine", slug: "a" } },
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    loadNotificationPlaces.mockRejectedValue(new Error("busy"));
+    expect(await list()).toEqual({ teams: {}, sites: {} });
+    expect(error).toHaveBeenCalled();
   });
 });

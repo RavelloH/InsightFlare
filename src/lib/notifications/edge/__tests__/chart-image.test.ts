@@ -153,10 +153,12 @@ describe("the picture of a chart", () => {
 
   it("draws lines with gaps, the time before, and points", () => {
     const svg = drawNotificationChart(notificationChartShape(lines, "neutral"));
-    // Two runs before, and two now with an area each.
-    expect(count(svg, "stroke-dasharray")).toBe(2);
-    expect(count(svg, "<path")).toBe(6);
-    expect(count(svg, "<circle")).toBe(1);
+    // Each has a line, and one value on its own; now with an area below.
+    expect(count(svg, "stroke-dasharray")).toBe(1);
+    expect(count(svg, "<path")).toBe(3);
+    expect(count(svg, 'r="2"')).toBe(1);
+    expect(count(svg, 'r="3"')).toBe(1);
+    expect(count(svg, 'r="4"')).toBe(1);
     expect(svg).not.toContain("NaN");
   });
 });

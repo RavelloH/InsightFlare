@@ -42,6 +42,7 @@ export async function loadNotificationPlaces(
   const allSites = scan(schema.sites);
   const sites = project(allSites, {
     id: allSites.columns.id,
+    teamId: allSites.columns.team_id,
     domain: allSites.columns.domain,
     projectSlug: allSites.columns.project_slug,
   });
@@ -74,10 +75,13 @@ export async function loadNotificationPlaces(
     sites: Object.fromEntries(
       siteRows.flatMap(({ results }) =>
         results.map(
-          ({ id, domain, projectSlug }) =>
+          ({ id, teamId, domain, projectSlug }) =>
             [
               id,
-              getProjectSlug({ id: String(id), domain, projectSlug }),
+              {
+                teamId,
+                slug: getProjectSlug({ id: String(id), domain, projectSlug }),
+              },
             ] as const,
         ),
       ),

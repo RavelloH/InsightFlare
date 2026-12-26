@@ -236,6 +236,19 @@ describe("the chart of a change", () => {
     expect(day).toMatchObject({ interval: "hour", values: { length: 24 } });
   });
 
+  it("begins with a part of a day where the window does", async () => {
+    const window = { kind: "rolling", hours: 95 };
+    await load("change", {}, rule([{ ...change, window }]));
+    for (const [, , { startMs, endExclusiveMs }, buckets] of queryHours.mock
+      .calls) {
+      expect(endExclusiveMs - startMs).toBe(95 * HOUR * 1000);
+      expect(buckets).toHaveLength(4);
+      expect(buckets[0].startMs).toBe(startMs);
+      expect(buckets[0].endExclusiveMs - startMs).toBe(23 * HOUR * 1000);
+      expect(buckets[3].endExclusiveMs).toBe(endExclusiveMs);
+    }
+  });
+
   it("shows short windows one after the other instead", async () => {
     const chart = await load("change", { value: 300 }, rule([change]));
     expect(chart).toMatchObject({ kind: "bars", marks: [23] });

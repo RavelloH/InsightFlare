@@ -64,6 +64,8 @@ async function readHours(
     readonly end: number;
     readonly hours: number;
     readonly count: number;
+    /** Shorter than all periods together: the first one is cut. */
+    readonly total?: number;
     readonly metric: TrendMetric;
     /** What had been reached at the end of each period since the beginning. */
     readonly isTotal?: boolean;
@@ -71,13 +73,12 @@ async function readHours(
 ): Promise<TrendCourse | null> {
   const { end, hours, count, metric, isTotal = false } = input;
   const width = hours * HOUR_MS;
-  const start = end - count * width;
-  const buckets: TimeBucket[] = Array.from({ length: count }, (_, index) => ({
-    index,
-    startMs: start + index * width,
-    timestampMs: start + index * width,
-    endExclusiveMs: start + (index + 1) * width,
-  }));
+  const start = end - (input.total ?? count * hours) * HOUR_MS;
+  const buckets: TimeBucket[] = Array.from({ length: count }, (_, index) => {
+    const endExclusiveMs = end - (count - 1 - index) * width;
+    const startMs = Math.max(start, endExclusiveMs - width);
+    return { index, startMs, timestampMs: startMs, endExclusiveMs };
+  });
   if (isTotal)
     buckets.unshift({
       index: -1,
@@ -182,7 +183,7 @@ async function comparisonChart(
   let interval: Interval;
   if (window.kind === "rolling") {
     const hours = window.hours <= 72 ? 1 : 24;
-    const count = Math.floor(window.hours / hours);
+    const count = Math.ceil(window.hours / hours);
     interval = hours === 1 ? "hour" : "day";
     for (const { endExclusiveMs } of windows)
       reads.push(
@@ -190,6 +191,7 @@ async function comparisonChart(
           end: lastFullHour(endExclusiveMs),
           hours,
           count,
+          total: window.hours,
           metric,
         }),
       );

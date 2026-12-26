@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@insightflare/ui/badge";
 import { Button } from "@insightflare/ui/button";
 import { Card } from "@insightflare/ui/card";
@@ -77,22 +77,34 @@ const labelOf = (labels: Record<string, string>, value: string) =>
 export function NotificationList(props: NotificationListProps) {
   const { items, locale, messages } = props;
   const { timeZone } = useReportingTimeZone();
+  const dayOf = useMemo(
+    () =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }),
+    [timeZone],
+  );
+  // The list can stay open past midnight.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const today = dayOf.format(now);
   const days = useMemo(() => {
-    const dayOf = new Intl.DateTimeFormat("en-CA", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    });
     const label = new Intl.DateTimeFormat(intlLocale(locale), {
       timeZone,
       month: "long",
       day: "numeric",
       weekday: "short",
     });
-    const now = Date.now();
-    const today = dayOf.format(now);
-    const yesterday = dayOf.format(now - 86_400_000);
+    // Days differ in length where clocks change, dates do not.
+    const yesterday = new Date(Date.parse(today) - 86_400_000)
+      .toISOString()
+      .slice(0, 10);
     const groups = new Map<
       string,
       { label: string; items: NotificationMessageData[] }
@@ -113,7 +125,7 @@ export function NotificationList(props: NotificationListProps) {
       groups.set(day, group);
     }
     return [...groups];
-  }, [items, locale, messages, timeZone]);
+  }, [dayOf, items, locale, messages, timeZone, today]);
   return (
     <div className="space-y-6">
       {days.map(([day, group]) => (

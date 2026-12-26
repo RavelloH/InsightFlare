@@ -1,4 +1,4 @@
-import { createElement, useEffect, useMemo, useState } from "react";
+import { createElement, useEffect, useMemo, useRef, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
@@ -124,6 +124,7 @@ export function NotificationCenterClient({
   // Read by now, but they stay where they were opened.
   const [openedIds, setOpenedIds] = useState<ReadonlySet<string>>(new Set());
   const [markingAll, setMarkingAll] = useState(false);
+  const markingIds = useRef(new Set<string>());
   const messagesQueryKey = useMemo(
     () =>
       [
@@ -209,6 +210,8 @@ export function NotificationCenterClient({
     // Those of others can be looked at, but only they have read them.
     if (!isUnread(target) || target.userId !== userId) return;
     const messageId = target.id;
+    if (markingIds.current.has(messageId)) return;
+    markingIds.current.add(messageId);
     setOpenedIds((current) => new Set(current).add(messageId));
     try {
       const updated = await requestAdminService<NotificationMessageData | null>(
@@ -235,6 +238,8 @@ export function NotificationCenterClient({
       );
     } catch {
       toast.error(copy.markReadFailed);
+    } finally {
+      markingIds.current.delete(messageId);
     }
   }
 

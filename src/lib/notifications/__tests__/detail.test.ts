@@ -93,10 +93,20 @@ describe("what a message shows", () => {
           change: 12,
           triggered: false,
         },
+        {
+          metric: "avgDuration",
+          window,
+          operator: "<=",
+          target: -5,
+          mode: "absolute",
+          change: -8,
+          triggered: true,
+        },
         "broken",
       ],
     }).conditions;
-    expect(several).toHaveLength(2);
+    expect(several).toHaveLength(3);
+    expect(several[2]!.text).toMatch(/: -8s <= -5s$/);
     expect(several[0]!.text).toMatch(/^Visitors · .*: 80 < 100$/);
     expect(several[0]!.met).toBe(true);
     expect(several[1]!.text).toMatch(/>= 50%$/);
@@ -141,6 +151,11 @@ describe("what a message shows", () => {
     const { insights, lead } = show("insight");
     expect(lead).toBeNull();
     expect(insights).toHaveLength(1);
+    // The title names it, unless it counts others that were left out.
+    expect(insights[0]!.site).toBeNull();
+    expect(show("insight", { siteCount: 2 }).insights[0]!.site).toBe(
+      "example.com",
+    );
     const [up, down] = insights[0]!.items;
     expect(up).toMatchObject({ direction: "positive", change: "+160%" });
     expect(up!.picture!.formatValue(1234)).toBe("1,234");
