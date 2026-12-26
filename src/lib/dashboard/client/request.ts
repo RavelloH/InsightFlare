@@ -285,14 +285,13 @@ function queuePrivateRead<T>(
     import.meta.env.VITE_DEMO_MODE === "1" ||
     !params ||
     (report < 0 &&
-      (conversion
-        ? filtered
-        : !(filtered
-            ? batchableOverviewPath(endpoint)
-            : isUnfilteredOverviewPath(endpoint)) ||
-          !Number.isInteger(Number(params.limit)) ||
-          Number(params.limit) < 1 ||
-          Number(params.limit) > maxLimit)) ||
+      !conversion &&
+      (!(filtered
+        ? batchableOverviewPath(endpoint)
+        : isUnfilteredOverviewPath(endpoint)) ||
+        !Number.isInteger(Number(params.limit)) ||
+        Number(params.limit) < 1 ||
+        Number(params.limit) > maxLimit)) ||
     params.compare != null ||
     params.cursor ||
     params.search ||
@@ -307,6 +306,7 @@ function queuePrivateRead<T>(
   if (
     filtered &&
     report < 0 &&
+    !conversion &&
     params.scope !== "session" &&
     params.scope !== "visitor"
   ) {

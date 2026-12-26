@@ -286,7 +286,7 @@ describe("conversion batches", () => {
             .read(
               "site",
               window,
-              id < 2 ? { skip: "filtered" } : { input: id },
+              id < 2 ? { skip: "stepLimit" } : { input: id },
               id === 0
                 ? async () => {
                     controller.abort();
@@ -304,7 +304,7 @@ describe("conversion batches", () => {
     expect(execute).not.toHaveBeenCalled();
     expect(second).not.toHaveBeenCalled();
     expect(outcomes).toEqual({
-      filtered: { events: 2, items: 2 },
+      stepLimit: { events: 2, items: 2 },
       cancelled: { events: 2, items: 3 },
     });
   });

@@ -237,12 +237,16 @@ function analysisFromRows(
     },
   };
 }
-/** One statement that reads the visits and events of all these funnels once. */
+/**
+ * One statement that reads the visits and events of all these funnels once. A
+ * dataset of `baseFunnelDataset` never repeats an observation, whatever its
+ * filter. `uniqueObservationIds` is stricter: it also leaves out filters on
+ * session and visitor facts, for the sake of other query plans.
+ */
 function trailPlan(
   configs: readonly FunnelConfigV2[],
   dataset: ReturnType<typeof baseFunnelDataset>,
 ) {
-  if (dataset.uniqueObservationIds !== true) return null;
   // The first form reads less, but needs a bound parameter per listed value.
   for (const inlineTextLists of [true, false]) {
     const plan = buildFunnelTrailPlan(configs, dataset, inlineTextLists);
@@ -307,13 +311,7 @@ export async function queryFunnelAnalysis(
   return funnelBatch.read(
     siteId,
     window,
-    filters.root
-      ? { skip: "filtered" }
-      : overLimit
-        ? { skip: "stepLimit" }
-        : dataset.uniqueObservationIds === true
-          ? { input: { env, config, dataset } }
-          : { skip: "unshareable" },
+    overLimit ? { skip: "stepLimit" } : { input: { env, config, dataset } },
     async () => {
       const read = <Row extends object>(plan: {
         readonly sql: string;
