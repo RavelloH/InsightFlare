@@ -119,7 +119,10 @@ function trustedErrorSignal(
       severity: "error",
     };
   }
-  if (message === "scheduled.failed") {
+  if (
+    message === "scheduled.failed" ||
+    message === "scheduled_task.start_failed"
+  ) {
     return {
       category: "infrastructure",
       code: "scheduled_failed",

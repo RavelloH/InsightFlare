@@ -59,6 +59,14 @@ function createIsolatedWranglerFixture(options?: {
     'name = "insightflare"',
     'compatibility_date = "2026-03-01"',
     "",
+    "[[durable_objects.bindings]]",
+    'name = "TASK_RUNNER_DO"',
+    'class_name = "TaskRunner"',
+    "",
+    "[[migrations]]",
+    'tag = "v5"',
+    'new_sqlite_classes = ["TaskRunner"]',
+    "",
     "[[d1_databases]]",
     'binding = "DB"',
     `database_name = "${options?.databaseName ?? "insightflare"}"`,
@@ -71,6 +79,12 @@ function createIsolatedWranglerFixture(options?: {
       "",
       `[env.${options.envBlock.name}]`,
       `name = "insightflare-${options.envBlock.name}"`,
+      `[[env.${options.envBlock.name}.durable_objects.bindings]]`,
+      'name = "TASK_RUNNER_DO"',
+      'class_name = "TaskRunner"',
+      `[[env.${options.envBlock.name}.migrations]]`,
+      'tag = "v5"',
+      'new_sqlite_classes = ["TaskRunner"]',
       `[[env.${options.envBlock.name}.d1_databases]]`,
       'binding = "DB"',
       `database_name = "${options.envBlock.databaseName}"`,
@@ -584,7 +598,11 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
             },
           ],
           definedEnvironments: ["staging"],
+          durable_objects: {
+            bindings: [{ name: "TASK_RUNNER_DO", class_name: "TaskRunner" }],
+          },
           main: "./index.js",
+          migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
           no_bundle: true,
           routes: [{ custom_domain: true, pattern: "stats.example.org" }],
         }),
@@ -672,7 +690,11 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
             },
           ],
           definedEnvironments: ["staging", "preview"],
+          durable_objects: {
+            bindings: [{ name: "TASK_RUNNER_DO", class_name: "TaskRunner" }],
+          },
           main: "./index.js",
+          migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
           no_bundle: true,
           routes: [{ custom_domain: true, pattern: "staging.example.org" }],
           targetEnvironment: "staging",
@@ -804,7 +826,7 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
       );
       fs.writeFileSync(
         path.join(root, "worker.ts"),
-        'export default { fetch() { return new Response("ok"); } };\n',
+        'export class TaskRunner {}\nexport default { fetch() { return new Response("ok"); } };\n',
       );
       const configPath = path.join(root, "wrangler.toml");
       fs.writeFileSync(
@@ -813,6 +835,12 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
           'name = "test-app"',
           'main = "worker.ts"',
           'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
           "[[d1_databases]]",
           'binding = "DB"',
           'database_name = "default-db"',
@@ -822,6 +850,12 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
           "custom_domain = true",
           "[env.staging]",
           'name = "test-app-staging"',
+          "[[env.staging.durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[env.staging.migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
           "[[env.staging.d1_databases]]",
           'binding = "DB"',
           'database_name = "staging-db"',
@@ -831,6 +865,12 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
           "custom_domain = true",
           "[env.preview]",
           'name = "test-app-preview"',
+          "[[env.preview.durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[env.preview.migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
           "[[env.preview.d1_databases]]",
           'binding = "DB"',
           'database_name = "preview-db"',
@@ -990,7 +1030,11 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
             },
           ],
           definedEnvironments: ["staging", "preview"],
+          durable_objects: {
+            bindings: [{ name: "TASK_RUNNER_DO", class_name: "TaskRunner" }],
+          },
           main: "./index.js",
+          migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
           no_bundle: true,
           routes: [{ custom_domain: true, pattern: "staging.example.org" }],
           targetEnvironment: "staging",
@@ -1008,7 +1052,11 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
             },
           ],
           definedEnvironments: ["staging", "preview"],
+          durable_objects: {
+            bindings: [{ name: "TASK_RUNNER_DO", class_name: "TaskRunner" }],
+          },
           main: "./index.js",
+          migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
           no_bundle: true,
           routes: [{ custom_domain: true, pattern: "stats.example.org" }],
           topLevelName: "insightflare",
@@ -1208,7 +1256,11 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
             },
           ],
           definedEnvironments: ["staging"],
+          durable_objects: {
+            bindings: [{ name: "TASK_RUNNER_DO", class_name: "TaskRunner" }],
+          },
           main: "./index.js",
+          migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
           no_bundle: true,
           routes: [{ custom_domain: true, pattern: "stats.example.org" }],
         }),
@@ -1224,7 +1276,11 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
             },
           ],
           definedEnvironments: ["staging"],
+          durable_objects: {
+            bindings: [{ name: "TASK_RUNNER_DO", class_name: "TaskRunner" }],
+          },
           main: "./index.js",
+          migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
           no_bundle: true,
           routes: [{ custom_domain: true, pattern: "staging.example.org" }],
           targetEnvironment: "staging",
@@ -1331,7 +1387,11 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
             },
           ],
           definedEnvironments: ["staging", "preview"],
+          durable_objects: {
+            bindings: [{ name: "TASK_RUNNER_DO", class_name: "TaskRunner" }],
+          },
           main: "./index.js",
+          migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
           no_bundle: true,
           routes: [{ custom_domain: true, pattern: "staging.example.org" }],
           targetEnvironment: "staging",
@@ -1591,7 +1651,11 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
             },
           ],
           definedEnvironments: ["staging", "preview"],
+          durable_objects: {
+            bindings: [{ name: "TASK_RUNNER_DO", class_name: "TaskRunner" }],
+          },
           main: "./index.js",
+          migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
           no_bundle: true,
           routes: [{ custom_domain: true, pattern: "staging.example.org" }],
           targetEnvironment: "staging",
@@ -2102,5 +2166,74 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
       pkg.cloudflare?.bindings?.MAIN_SECRET?.description ?? "";
     expect(description).toContain("32 characters");
     expect(description).not.toContain("16 characters");
+  });
+
+  it("rejects deployWorker on a v0.8.0 config missing TASK_RUNNER_DO and allows DISABLE_CRON_TASKS = 1", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-deploy-task-runner-"),
+    );
+    try {
+      const v080Config = path.join(root, "wrangler.v080.toml");
+      fs.writeFileSync(
+        v080Config,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "INGEST_DO"',
+          'class_name = "IngestDurableObject"',
+          "[[migrations]]",
+          'tag = "v1"',
+          'new_sqlite_classes = ["IngestDurableObject"]',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "insightflare"',
+          'database_id = "01234567-89ab-cdef-0123-456789abcdef"',
+        ].join("\n"),
+      );
+
+      const calls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "cf", "--config", v080Config, "--dry-run"],
+          {
+            logFilePath: path.join(root, "deploy-v080.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              calls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(
+        /TASK_RUNNER_DO[\s\S]*class_name = "TaskRunner"[\s\S]*v5/,
+      );
+      expect(calls).toHaveLength(0);
+
+      const disabledCronConfig = path.join(root, "wrangler.disabled-cron.toml");
+      fs.writeFileSync(
+        disabledCronConfig,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          'DISABLE_CRON_TASKS = "1"',
+        ].join("\n"),
+      );
+      await deployWorker(
+        ["--target", "cf", "--config", disabledCronConfig, "--dry-run"],
+        {
+          logFilePath: path.join(root, "deploy-disabled.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            calls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(calls).toHaveLength(1);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

@@ -23,7 +23,9 @@ import {
   resolveViteBuildMode,
   targetEnv,
   validateEffectiveWranglerEnv,
+  validateTaskRunnerBinding,
 } from "./deploy-runtime";
+import { ROOT_DIR } from "./paths";
 
 const envDir = mkdtempSync(join(tmpdir(), "insightflare-build-mode-"));
 afterAll(() => rmSync(envDir, { recursive: true, force: true }));
@@ -521,5 +523,112 @@ describe("execution environment guards and interactive stdio", () => {
       "node piped-output-check",
     );
     expect(readFileSync(runtime.logFilePath, "utf8")).toContain(capturedMarker);
+  });
+});
+
+describe("validateTaskRunnerBinding", () => {
+  it("passes for repository wrangler.toml, wrangler.dev.toml, and wrangler.demo.toml", () => {
+    expect(() =>
+      validateTaskRunnerBinding(join(ROOT_DIR, "wrangler.toml"), {
+        target: "cf",
+      }),
+    ).not.toThrow();
+    expect(() =>
+      validateTaskRunnerBinding(join(ROOT_DIR, "wrangler.toml"), {
+        envName: "ravelloh",
+        target: "cf",
+      }),
+    ).not.toThrow();
+    expect(() =>
+      validateTaskRunnerBinding(join(ROOT_DIR, "wrangler.dev.toml"), {
+        target: "local",
+      }),
+    ).not.toThrow();
+    expect(() =>
+      validateTaskRunnerBinding(join(ROOT_DIR, "wrangler.demo.toml"), {
+        target: "demo",
+      }),
+    ).not.toThrow();
+    // wrangler.demo.toml also sets DISABLE_CRON_TASKS = "1", so it passes even for non-demo targets
+    expect(() =>
+      validateTaskRunnerBinding(join(ROOT_DIR, "wrangler.demo.toml"), {
+        target: "cf",
+      }),
+    ).not.toThrow();
+  });
+
+  it("rejects v0.8.0 configs missing TASK_RUNNER_DO or migration v5 with an error naming both requirements", () => {
+    const dir = mkdtempSync(join(tmpdir(), "insightflare-task-runner-check-"));
+    try {
+      const v080Config = join(dir, "wrangler-v080.toml");
+      writeFileSync(
+        v080Config,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "INGEST_DO"',
+          'class_name = "IngestDurableObject"',
+          "[[migrations]]",
+          'tag = "v1"',
+          'new_sqlite_classes = ["IngestDurableObject"]',
+        ].join("\n"),
+      );
+      expect(() =>
+        validateTaskRunnerBinding(v080Config, { target: "cf" }),
+      ).toThrow(/TASK_RUNNER_DO[\s\S]*class_name = "TaskRunner"[\s\S]*v5/);
+
+      const missingMigrationConfig = join(dir, "wrangler-no-v5.toml");
+      writeFileSync(
+        missingMigrationConfig,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[migrations]]",
+          'tag = "v1"',
+          'new_sqlite_classes = ["IngestDurableObject"]',
+        ].join("\n"),
+      );
+      expect(() =>
+        validateTaskRunnerBinding(missingMigrationConfig, { target: "cf" }),
+      ).toThrow(/TASK_RUNNER_DO[\s\S]*class_name = "TaskRunner"[\s\S]*v5/);
+
+      const missingBindingConfig = join(dir, "wrangler-no-binding.toml");
+      writeFileSync(
+        missingBindingConfig,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[[migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+        ].join("\n"),
+      );
+      expect(() =>
+        validateTaskRunnerBinding(missingBindingConfig, { target: "cf" }),
+      ).toThrow(/TASK_RUNNER_DO[\s\S]*class_name = "TaskRunner"[\s\S]*v5/);
+
+      const disabledCronConfig = join(dir, "wrangler-disabled-cron.toml");
+      writeFileSync(
+        disabledCronConfig,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          'DISABLE_CRON_TASKS = "1"',
+        ].join("\n"),
+      );
+      expect(() =>
+        validateTaskRunnerBinding(disabledCronConfig, { target: "cf" }),
+      ).not.toThrow();
+      expect(() =>
+        validateTaskRunnerBinding(v080Config, { target: "demo" }),
+      ).not.toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

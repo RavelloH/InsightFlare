@@ -18,8 +18,8 @@ vi.mock("@/lib/edge/admin/response", () => ({
       new Response(JSON.stringify({ ok: false, error: msg }), { status: 403 }),
   ),
   jsonResponseFor: vi.fn(
-    (_req: Request, data: unknown) =>
-      new Response(JSON.stringify(data), { status: 200 }),
+    (_req: Request, data: unknown, status = 200) =>
+      new Response(JSON.stringify(data), { status }),
   ),
   na: vi.fn(
     (_req: Request) =>
@@ -925,6 +925,63 @@ describe("handleScheduledTasksAdmin", () => {
         false,
         false,
       ]);
+    });
+
+    it("marks manualRun and stoppable false on GET and returns 503 on PATCH actions when TASK_RUNNER_DO is missing", async () => {
+      const env = createEnv();
+      const getReq = new Request(
+        "https://app.test/api/private/admin/scheduled-tasks",
+      );
+      const getRes = await handleScheduledTasksAdmin(
+        getReq,
+        env,
+        new URL(getReq.url),
+        resolveAdmin,
+      );
+      expect(getRes.status).toBe(200);
+      const { tasks } = (await getRes.json()) as {
+        tasks: Array<{ key: string; manualRun: boolean; stoppable: boolean }>;
+      };
+      expect(
+        tasks.map(({ key, manualRun, stoppable }) => ({
+          key,
+          manualRun,
+          stoppable,
+        })),
+      ).toEqual([
+        { key: "hourly-rollup", manualRun: false, stoppable: false },
+        { key: "cleanup", manualRun: false, stoppable: false },
+        { key: "report", manualRun: false, stoppable: false },
+      ]);
+
+      for (const action of ["run", "stop"] as const) {
+        const patchReq = new Request(
+          "https://app.test/api/private/admin/scheduled-tasks",
+          {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ taskKey: "hourly-rollup", action }),
+          },
+        );
+        const patchRes = await handleScheduledTasksAdmin(
+          patchReq,
+          env,
+          new URL(patchReq.url),
+          async () => ({ isAdmin: true, user: { id: "admin-1" } }),
+        );
+        expect(patchRes.status).toBe(503);
+        const payload = (await patchRes.json()) as {
+          ok: boolean;
+          error: { code: string; message: string };
+        };
+        expect(payload).toEqual({
+          ok: false,
+          error: {
+            code: "task_runner_binding_missing",
+            message: expect.stringContaining("TASK_RUNNER_DO"),
+          },
+        });
+      }
     });
   });
 });

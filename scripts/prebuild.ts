@@ -15,6 +15,7 @@ import {
   resolveD1DatabaseTarget,
   targetEnv,
   validateEffectiveWranglerEnv,
+  validateTaskRunnerBinding,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 import { checkEnvironmentVariables } from "./check-env";
@@ -131,6 +132,11 @@ async function applyConfigOverrides(
     );
   }
 
+  validateTaskRunnerBinding(configPath, {
+    envName: options.envName,
+    target: options.target,
+  });
+
   return configPath;
 }
 
@@ -206,10 +212,12 @@ async function main(runtime: PrebuildRuntime): Promise<void> {
 
   runtime.logHeader(options);
   runtime.assertEnvironment(options);
-  validateEffectiveWranglerEnv(
-    resolveConfigPath(options.config),
-    options.envName,
-  );
+  const initialConfigPath = resolveConfigPath(options.config);
+  validateEffectiveWranglerEnv(initialConfigPath, options.envName);
+  validateTaskRunnerBinding(initialConfigPath, {
+    envName: options.envName,
+    target: options.target,
+  });
 
   stages.push(
     await runtime.runStage(1, 4, "Checking environment", () =>

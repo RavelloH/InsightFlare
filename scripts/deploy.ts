@@ -18,6 +18,7 @@ import {
   type StageResult,
   targetEnv,
   validateEffectiveWranglerEnv,
+  validateTaskRunnerBinding,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 import {
@@ -196,6 +197,10 @@ export async function deployWorker(
       ? generated
       : path.resolve(root, options.config);
   const resolvedEnv = validateEffectiveWranglerEnv(configPath, options.envName);
+  validateTaskRunnerBinding(configPath, {
+    envName: options.envName,
+    target: options.target,
+  });
   const effectiveOptions: CommonOptions = {
     ...options,
     envName: resolvedEnv.effectiveEnvName,

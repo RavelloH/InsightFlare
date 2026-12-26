@@ -51,11 +51,17 @@ function fixture() {
       compatibility_date: "2026-01-01",
       compatibility_flags: ["nodejs_compat"],
       durable_objects: {
-        bindings: [{ name: "INGEST_DO", class_name: "IngestDurableObject" }],
+        bindings: [
+          { name: "INGEST_DO", class_name: "IngestDurableObject" },
+          { name: "TASK_RUNNER_DO", class_name: "TaskRunner" },
+        ],
       },
       d1_databases: [{ binding: "DB" }],
       kv_namespaces: [{ binding: "SITE_SETTINGS_KV" }],
-      migrations: [{ tag: "v1", new_sqlite_classes: ["IngestDurableObject"] }],
+      migrations: [
+        { tag: "v1", new_sqlite_classes: ["IngestDurableObject"] },
+        { tag: "v5", new_sqlite_classes: ["TaskRunner"] },
+      ],
     }),
   );
   write("dist/server/index.js", "export default {};");
@@ -135,5 +141,60 @@ describe("Nightly deploy artifact", () => {
     expect(result.stderr).toContain(
       "unexpected Worker output assets/unexpected.txt",
     );
+  });
+
+  it("rejects a v0.8.0 config missing TASK_RUNNER_DO or migration v5", () => {
+    const baseConfig = {
+      name: "insightflare",
+      main: "index.js",
+      no_bundle: true,
+      assets: { directory: "../client" },
+      compatibility_date: "2026-01-01",
+      compatibility_flags: ["nodejs_compat"],
+      d1_databases: [{ binding: "DB" }],
+      kv_namespaces: [{ binding: "SITE_SETTINGS_KV" }],
+    };
+
+    for (const variant of [
+      {
+        durable_objects: {
+          bindings: [{ name: "INGEST_DO", class_name: "IngestDurableObject" }],
+        },
+        migrations: [
+          { tag: "v1", new_sqlite_classes: ["IngestDurableObject"] },
+        ],
+      },
+      {
+        durable_objects: {
+          bindings: [
+            { name: "INGEST_DO", class_name: "IngestDurableObject" },
+            { name: "TASK_RUNNER_DO", class_name: "TaskRunner" },
+          ],
+        },
+        migrations: [
+          { tag: "v1", new_sqlite_classes: ["IngestDurableObject"] },
+        ],
+      },
+      {
+        durable_objects: {
+          bindings: [{ name: "INGEST_DO", class_name: "IngestDurableObject" }],
+        },
+        migrations: [
+          { tag: "v1", new_sqlite_classes: ["IngestDurableObject"] },
+          { tag: "v5", new_sqlite_classes: ["TaskRunner"] },
+        ],
+      },
+    ]) {
+      const { write, run } = fixture();
+      write(
+        "dist/server/wrangler.json",
+        JSON.stringify({ ...baseConfig, ...variant }),
+      );
+      const result = run();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("TASK_RUNNER_DO");
+      expect(result.stderr).toContain('class_name = "TaskRunner"');
+      expect(result.stderr).toContain("v5");
+    }
   });
 });
