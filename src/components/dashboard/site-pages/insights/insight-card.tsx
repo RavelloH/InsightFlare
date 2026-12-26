@@ -4,6 +4,7 @@ import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Badge } from "@insightflare/ui/badge";
 import { Card, CardHeader, CardTitle } from "@insightflare/ui/card";
 import { Disclosure } from "@insightflare/ui/disclosure";
+import { Skeleton } from "@insightflare/ui/skeleton";
 import { Spinner } from "@insightflare/ui/spinner";
 import {
   Table,
@@ -120,7 +121,16 @@ export function InsightCard({
   const badges = [
     isNew && <Badge key="new">{copy.new}</Badge>,
     isPressing && (
-      <Badge key="important" variant="destructive">
+      // Red is for bad news only.
+      <Badge
+        key="important"
+        variant={item.direction === "up" ? "outline" : "destructive"}
+        className={
+          item.direction === "up"
+            ? "border-success-border bg-success-surface text-success-text"
+            : undefined
+        }
+      >
         {copy.important}
       </Badge>
     ),
@@ -156,9 +166,11 @@ export function InsightCard({
               aria-hidden
               className={cn(
                 "grid size-9 shrink-0 place-items-center",
-                isPressing
-                  ? "bg-destructive/10 text-destructive"
-                  : "bg-muted text-foreground",
+                !isPressing
+                  ? "bg-muted text-foreground"
+                  : item.direction === "up"
+                    ? "bg-success-surface text-success-text"
+                    : "bg-danger-surface text-danger-text",
               )}
             >
               <Icon className="size-5" />
@@ -246,6 +258,46 @@ export function InsightCard({
           onView={onView}
         />
       </Disclosure>
+    </Card>
+  );
+}
+
+/** Bars as high as those of an ordinary week. */
+const SKELETON_BARS = [52, 60, 57, 64, 55, 38, 41];
+
+/** Takes the place of a card that is being read. */
+export function InsightCardSkeleton() {
+  return (
+    <Card aria-hidden className="h-full min-w-0 gap-0 pb-0">
+      <CardHeader className="gap-4 pb-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <Skeleton className="size-9 shrink-0" />
+            <div className="min-w-0 flex-1 space-y-2">
+              <Skeleton className="h-4 w-3/5" />
+              <Skeleton className="h-3 w-2/5" />
+            </div>
+          </div>
+          <Skeleton className="h-6 w-20 shrink-0" />
+        </div>
+        <Skeleton className="h-5 w-16" />
+        <div className="flex h-28 items-end gap-1 pb-5">
+          {Array.from({ length: 28 }, (_, index) => (
+            <Skeleton
+              key={index}
+              className="min-w-0 flex-1"
+              style={{ height: `${SKELETON_BARS[index % 7]}%` }}
+            />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 gap-x-6 gap-y-2 border-t pt-3 sm:grid-cols-2">
+          <Skeleton className="h-4 w-full" />
+          <Skeleton className="h-4 w-full" />
+        </div>
+      </CardHeader>
+      <div className="mt-auto flex min-h-11 items-center border-t border-foreground/10 px-4">
+        <Skeleton className="h-3 w-16" />
+      </div>
     </Card>
   );
 }

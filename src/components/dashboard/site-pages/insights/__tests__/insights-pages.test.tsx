@@ -379,6 +379,61 @@ describe("the order of insights", () => {
   });
 });
 
+describe("insights that are read later", () => {
+  it("have placeholders where they will be", async () => {
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private readonly tell: (entries: object[]) => void) {}
+        observe(target: Element) {
+          const boundingClientRect = target.getBoundingClientRect();
+          queueMicrotask(() =>
+            this.tell([{ target, isIntersecting: true, boundingClientRect }]),
+          );
+        }
+        disconnect() {}
+      },
+    );
+    const { items } = demoInsightPage(SITE, {});
+    let more: (() => void) | undefined;
+    vi.mocked(fetchInsights).mockImplementation(
+      async (_siteId, _filters, { cursor } = {}) => {
+        if (cursor) await new Promise<void>((resolve) => (more = resolve));
+        return {
+          settings: settings({}),
+          items: cursor ? items.slice(3) : items.slice(0, 3),
+          goals: {},
+          next: cursor ? null : "1.a",
+        };
+      },
+    );
+    await page();
+    await shows("Visitors: clearly up");
+    const cards = () => container.querySelectorAll('[role="group"]').length;
+    const placeholders = () =>
+      container.querySelectorAll('[data-slot="card"][aria-hidden="true"]');
+    const settle = (check: () => void) =>
+      vi.waitFor(
+        async () => {
+          await act(async () => {});
+          check();
+        },
+        { timeout: 5_000 },
+      );
+    await settle(() => expect(placeholders().length).toBeGreaterThan(0));
+    expect(cards()).toBe(3);
+    // They also fill up the last row of the last group.
+    const sections = container.querySelectorAll("section[aria-labelledby]");
+    const last = sections[sections.length - 1]!;
+    expect(last.contains(placeholders()[0]!)).toBe(true);
+    expect(last.querySelectorAll('[data-slot="card"]').length % 2).toBe(0);
+
+    await act(async () => more!());
+    await settle(() => expect(cards()).toBe(items.length));
+    expect(placeholders()).toHaveLength(0);
+  });
+});
+
 describe("decisions about an insight", () => {
   it("are made and taken back by managers", async () => {
     await page();

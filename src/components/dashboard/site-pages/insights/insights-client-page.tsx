@@ -39,6 +39,7 @@ import { insightDataTarget } from "./insight-data-target";
 import {
   InsightFilterSelects,
   InsightGroups,
+  InsightsLoading,
   useInsightFilters,
 } from "./insight-list";
 import {
@@ -206,9 +207,7 @@ export function InsightsClientPage({
         className="min-w-0 pt-6"
       >
         {state === "loading" ? (
-          <div className="flex min-h-60 items-center justify-center">
-            <Spinner className="size-5" aria-label={messages.common.loading} />
-          </div>
+          <InsightsLoading label={messages.common.loading} />
         ) : state === "error" ? (
           <Card>
             <CardContent className="space-y-3 p-6 text-center text-muted-foreground">
@@ -301,6 +300,7 @@ export function InsightsClientPage({
                     items={items}
                     now={list.dataUpdatedAt}
                     copy={copy}
+                    isLoadingMore={list.isFetchingNextPage}
                     renderItem={(item) => (
                       <InsightCard
                         siteId={siteId}

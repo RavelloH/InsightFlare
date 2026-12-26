@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode, useId, useMemo } from "react";
+import { Skeleton } from "@insightflare/ui/skeleton";
 
 import { SectionSelect } from "@/components/dashboard/site-pages/attribution/section-select";
 import {
@@ -13,6 +14,8 @@ import {
   type InsightFilters,
   type InsightItem,
 } from "@/lib/insights/api";
+
+import { InsightCardSkeleton } from "./insight-card";
 
 export const ALL_INSIGHTS = "all";
 
@@ -108,16 +111,22 @@ export function InsightGroups<Item extends InsightItem>({
   items,
   now,
   copy,
+  isLoadingMore,
   renderItem,
 }: {
   /** The latest first. */
   readonly items: readonly Item[];
   readonly now: number;
   readonly copy: AppMessages["insights"];
+  readonly isLoadingMore: boolean;
   readonly renderItem: (item: Item) => ReactNode;
 }) {
   const id = useId();
   const today = Math.floor(now / DAY_MS);
+  // What is read next is older, so it goes on where the last group ends.
+  const lastGroup = GROUPS.filter((group) =>
+    items.some((item) => groupOf(item, today) === group),
+  ).at(-1);
   return (
     <div className="space-y-8">
       {GROUPS.map((group) => {
@@ -143,10 +152,32 @@ export function InsightGroups<Item extends InsightItem>({
               {sorted.map((item) => (
                 <Fragment key={item.id}>{renderItem(item)}</Fragment>
               ))}
+              {isLoadingMore && group === lastGroup ? (
+                <InsightSkeletons count={2 + (sorted.length % 2)} />
+              ) : null}
             </div>
           </section>
         );
       })}
+    </div>
+  );
+}
+
+function InsightSkeletons({ count }: { readonly count: number }) {
+  return Array.from({ length: count }, (_, index) => (
+    <InsightCardSkeleton key={index} />
+  ));
+}
+
+/** The first look at the page, before anything is known. */
+export function InsightsLoading({ label }: { readonly label: string }) {
+  return (
+    <div role="status" className="space-y-3">
+      <span className="sr-only">{label}</span>
+      <Skeleton className="h-5 w-24" />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <InsightSkeletons count={4} />
+      </div>
     </div>
   );
 }
