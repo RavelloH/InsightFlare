@@ -360,17 +360,19 @@ export function saveDemoInsightSettings(
     readonly enabled: boolean;
     readonly timeZone: string;
     readonly runSlot?: number;
+    readonly onlySwitch?: boolean;
   },
 ): InsightSettings {
   const before = demoSettings(siteId);
+  const timeZone = input.onlySwitch ? before.timeZone : input.timeZone;
   const settings: InsightSettings = {
     enabled: input.enabled,
-    timeZone: input.timeZone,
+    timeZone,
     runSlot: input.runSlot ?? before.runSlot,
     pending: null,
     ...(input.enabled
       ? {
-          lastDay: insightDayAt(Date.now(), input.timeZone) - 1,
+          lastDay: insightDayAt(Date.now(), timeZone) - 1,
           lastRunAt: before.lastRunAt ?? Date.now(),
           historyDays: 180,
         }

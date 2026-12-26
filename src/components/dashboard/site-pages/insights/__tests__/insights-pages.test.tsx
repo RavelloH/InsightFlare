@@ -478,7 +478,10 @@ describe("the insights of a team", () => {
     // The other one was on already.
     await vi.waitFor(() =>
       expect(vi.mocked(saveInsightSettings).mock.calls).toEqual([
-        [OFF_SITE, { enabled: true, timeZone: "UTC" }],
+        [
+          OFF_SITE,
+          { enabled: true, timeZone: expect.any(String), onlySwitch: true },
+        ],
       ]),
     );
   });

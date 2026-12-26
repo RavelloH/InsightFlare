@@ -138,6 +138,17 @@ describe("insight settings", () => {
     expect(start).not.toHaveBeenCalled();
   });
 
+  it("keep their time zone and time when they are only switched", async () => {
+    await enable({ runSlot: 9 });
+    const other = { timeZone: "Asia/Tokyo", onlySwitch: true };
+    for (const enabled of [false, true])
+      expect((await enable({ ...other, enabled })).body).toMatchObject({
+        enabled,
+        timeZone: "Europe/Berlin",
+        runSlot: 9,
+      });
+  });
+
   it("reject a body that is not JSON", async () => {
     expect((await send("/settings?siteId=site-1", "PUT")).status).toBe(400);
   });

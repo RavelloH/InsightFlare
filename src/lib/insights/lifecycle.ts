@@ -60,8 +60,8 @@ export interface InsightRecord {
   /** The usual level was moved: a further change is a new matter. */
   rebased: boolean;
   handling: InsightHandling | null;
-  /** The peak when the team decided; set by the first analysis after that. */
-  decidedPeak?: number;
+  /** The peak when the team decided. */
+  handledPeak: number | null;
 }
 
 export interface InsightChange {
@@ -132,7 +132,7 @@ function addedChange(
 ): "bigger" | "cause" | "important" | null {
   const important = finding.important && !record.important ? "important" : null;
   // A decision was about the size at that time.
-  const peak = record.decidedPeak ?? record.peak;
+  const peak = record.handledPeak ?? record.peak;
   const clear = finding.signals.some(
     ({ window, strong }) => window === "day" && strong,
   );
@@ -142,7 +142,9 @@ function addedChange(
   const cause = mainCause(finding);
   return cause &&
     perDay(cause) >= Math.max(LEAST_NEW_CAUSE, peak / 2) &&
-    record.signals.some(({ metric }) => metric === cause.metric) &&
+    // A decision about a change without a main source did not know this one.
+    (record.handling !== null ||
+      record.signals.some(({ metric }) => metric === cause.metric)) &&
     !record.signals.some((signal) => sameName(signal, cause))
     ? "cause"
     : important;
@@ -423,16 +425,16 @@ export function analyzeInsightDays(input: {
           weekly,
           rebased: false,
           handling: null,
+          handledPeak: null,
         };
         insights.push(record);
         log(record, "new", lead);
         continue;
       }
-      if (known.handling) known.decidedPeak ??= known.peak;
       const added = addedChange(known, finding);
       if (added) {
         known.handling = null;
-        delete known.decidedPeak;
+        known.handledPeak = null;
       }
       if (added)
         log(known, added, (added === "cause" && mainCause(finding)) || lead);
@@ -512,6 +514,7 @@ export function analyzeInsightDays(input: {
         weekly: false,
         rebased: false,
         handling: null,
+        handledPeak: null,
       };
       insights.push(record);
       const { day: _day, ...lead } = signals[0]!;

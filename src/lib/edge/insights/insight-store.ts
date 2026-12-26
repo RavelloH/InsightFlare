@@ -155,6 +155,8 @@ export async function readInsightSettings(
 /**
  * Turning insights on asks for the history, and a new time zone for a new
  * count of the days, because both have other days than what is stored.
+ * A mere switch leaves the time zone and time as they are; its values are only
+ * for sites without settings.
  */
 export async function saveInsightSettings(
   env: DatabaseEnv,
@@ -163,11 +165,14 @@ export async function saveInsightSettings(
     readonly enabled: boolean;
     readonly timeZone: string;
     readonly runSlot: number;
+    readonly onlySwitch?: boolean;
     readonly userId: string;
   },
 ): Promise<void> {
   const now = Date.now();
-  const { siteId, enabled, timeZone, runSlot, userId } = input;
+  const { siteId, enabled, timeZone, runSlot, onlySwitch, userId } = input;
+  const chosen = (column: string) =>
+    `${onlySwitch ? "site_insight_settings" : "excluded"}.${column}`;
   await createDatabaseRuntime(env.DB).run({
     sql: `INSERT INTO site_insight_settings (site_id, enabled, time_zone,
         run_slot, pending, updated_by_user_id, updated_at)
@@ -176,13 +181,13 @@ export async function saveInsightSettings(
         pending = CASE
           WHEN excluded.enabled = 0 THEN NULL
           WHEN enabled = 0 THEN 'history'
-          WHEN time_zone <> excluded.time_zone THEN COALESCE(pending, 'run')
+          WHEN time_zone <> ${chosen("time_zone")} THEN COALESCE(pending, 'run')
           ELSE pending END,
         failed_at = CASE WHEN enabled = excluded.enabled
-          AND time_zone = excluded.time_zone THEN failed_at END,
+          AND time_zone = ${chosen("time_zone")} THEN failed_at END,
         enabled = excluded.enabled,
-        time_zone = excluded.time_zone,
-        run_slot = excluded.run_slot,
+        time_zone = ${chosen("time_zone")},
+        run_slot = ${chosen("run_slot")},
         updated_by_user_id = excluded.updated_by_user_id,
         updated_at = excluded.updated_at`,
     bindings: [siteId, enabled ? 1 : 0, timeZone, runSlot, userId, now],
@@ -231,6 +236,7 @@ interface InsightRow {
   readonly data: string;
   readonly handling: InsightHandling | null;
   readonly handledAt: number | null;
+  readonly handledPeak: number | null;
   readonly handledBy: string | null;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -239,6 +245,7 @@ interface InsightRow {
 const INSIGHT_COLUMNS = `site_insights.id, site_id AS siteId, family, direction, status, important,
   start_day AS startDay, last_day AS lastDay, time_zone AS timeZone,
   data_json AS data, handling, handled_at AS handledAt,
+  handled_peak AS handledPeak,
   (SELECT COALESCE(NULLIF(users.name, ''), users.username) FROM users
     WHERE users.id = handled_by_user_id) AS handledBy,
   site_insights.created_at AS createdAt,
@@ -246,11 +253,12 @@ const INSIGHT_COLUMNS = `site_insights.id, site_id AS siteId, family, direction,
 
 type InsightData = Pick<
   InsightRecord,
-  "signals" | "peak" | "automated" | "weekly" | "rebased" | "decidedPeak"
+  "signals" | "peak" | "automated" | "weekly" | "rebased"
 >;
 
 function recordOf(row: InsightRow): InsightRecord {
-  const { id, family, direction, status, startDay, lastDay, handling } = row;
+  const { id, family, direction, status, startDay, lastDay } = row;
+  const { handling, handledPeak } = row;
   return {
     id,
     family,
@@ -260,6 +268,7 @@ function recordOf(row: InsightRow): InsightRecord {
     startDay,
     lastDay,
     handling,
+    handledPeak,
     ...(JSON.parse(row.data) as InsightData),
   };
 }
@@ -334,17 +343,16 @@ export async function storeInsightAnalysis(
             const {
               signals,
               peak,
-              decidedPeak,
               automated,
               weekly,
               rebased,
               handling: _handling,
+              handledPeak: _handledPeak,
               ...columns
             } = insight;
             const data: InsightData = {
               signals,
               peak,
-              decidedPeak,
               automated,
               weekly,
               rebased,
@@ -358,6 +366,7 @@ export async function storeInsightAnalysis(
   if (input.reopened.length > 0)
     statements.push({
       sql: `UPDATE site_insights SET handling = NULL, handled_at = NULL,
+          handled_peak = NULL,
           handled_by_user_id = NULL
         WHERE site_id = ?1 AND id IN (SELECT value FROM json_each(?5))
           AND ${unchanged}`,
@@ -469,7 +478,7 @@ export async function listInsights(
     items: rows.map((row) => {
       const {
         peak: _peak,
-        decidedPeak: _decidedPeak,
+        handledPeak: _handledPeak,
         rebased: _rebased,
         ...item
       } = recordOf(row);
@@ -523,14 +532,15 @@ export async function saveInsightHandling(
   const { siteId, id, handling, seenAt, userId } = input;
   const [result] = await createDatabaseRuntime(env.DB).batch([
     {
-      // The next analysis notes the size that the decision was about.
       sql: `UPDATE site_insights SET handling = ?, handled_by_user_id = ?,
-          handled_at = ?, data_json = json_remove(data_json, '$.decidedPeak')
+          handled_at = ?, handled_peak = CASE WHEN ? IS NOT NULL
+            THEN json_extract(data_json, '$.peak') END
         WHERE id = ? AND site_id = ? AND updated_at = ?`,
       bindings: [
         handling,
         handling && userId,
         handling && Date.now(),
+        handling,
         id,
         siteId,
         seenAt,

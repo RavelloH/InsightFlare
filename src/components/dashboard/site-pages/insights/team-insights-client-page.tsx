@@ -286,7 +286,8 @@ function ManageSites({
       for (const site of changed)
         await saveInsightSettings(site.id, {
           enabled: site.isOn,
-          timeZone: site.timeZone ?? timeZone,
+          timeZone,
+          onlySwitch: true,
         });
     },
     onSuccess: () => {

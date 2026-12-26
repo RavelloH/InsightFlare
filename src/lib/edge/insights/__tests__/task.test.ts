@@ -298,6 +298,13 @@ describe("the insight task", () => {
     expect(await handle("ignored", SITE, NOW)).toBe("changed");
     expect(await insights()).toMatchObject([{ handling: null }]);
     expect(await handle("ignored")).toBe("saved");
+    const about = () =>
+      db
+        .prepare(
+          "SELECT handled_peak IS json_extract(data_json, '$.peak') AS same, handled_peak AS peak FROM site_insights",
+        )
+        .get();
+    expect(about()).toMatchObject({ same: 1 });
     expect(await insights()).toMatchObject([
       { handling: "ignored", handledBy: "owner", handledAt: NOW + DAY_MS },
     ]);
@@ -317,6 +324,7 @@ describe("the insight task", () => {
     expect(await insights()).toMatchObject([
       { handling: null, handledBy: null, handledAt: null, status: "open" },
     ]);
+    expect(about()).toMatchObject({ peak: null });
     expect(changes().at(-1)).toEqual({
       kind: "bigger",
       day: -3,

@@ -738,7 +738,8 @@ CREATE TABLE site_insights (
   CHECK (handling IN ('ignored', 'normal')),
   handled_by_user_id TEXT
   REFERENCES users(id) ON DELETE SET NULL,
-  handled_at INTEGER
+  handled_at INTEGER,
+  handled_peak REAL
 );
 
 CREATE INDEX idx_site_insights_site_day

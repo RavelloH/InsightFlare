@@ -134,6 +134,8 @@ export const saveInsightSettings = (
     readonly enabled: boolean;
     readonly timeZone: string;
     readonly runSlot?: number;
+    /** Uses the time zone only for a site that has no settings yet. */
+    readonly onlySwitch?: boolean;
   },
 ) =>
   fetchPrivateJsonMutate<InsightSettings>(

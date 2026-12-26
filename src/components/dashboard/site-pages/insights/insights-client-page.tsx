@@ -115,11 +115,11 @@ export function InsightsClientPage({
   });
   const pages = list.data?.pages;
   const settings = pages?.[0]?.settings ?? null;
-  // The dot on the tab is not read again by itself when an analysis is done.
+  // The dot on the tab may be older than this list.
   const lastRunAt = pages ? (settings?.lastRunAt ?? null) : undefined;
   const seenRunAt = useRef(lastRunAt);
   useEffect(() => {
-    if (seenRunAt.current !== undefined && seenRunAt.current !== lastRunAt)
+    if (seenRunAt.current !== lastRunAt)
       void queryClient.invalidateQueries({
         queryKey: insightKeys.important(siteId),
       });
@@ -144,7 +144,8 @@ export function InsightsClientPage({
         ? runInsights(siteId)
         : saveInsightSettings(siteId, {
             enabled: true,
-            timeZone: settings?.timeZone ?? timeZone,
+            timeZone,
+            onlySwitch: true,
           }),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: insightKeys.site(siteId) }),

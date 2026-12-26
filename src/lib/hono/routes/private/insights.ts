@@ -67,6 +67,8 @@ const settingsSchema = z.strictObject({
     .min(0)
     .max(INSIGHT_RUN_SLOTS - 1)
     .optional(),
+  /** Keeps the time zone and time that a site has. */
+  onlySwitch: z.boolean().optional(),
 });
 
 const handlingSchema = z.strictObject({
@@ -118,11 +120,16 @@ privateInsightRoutes.put("/settings", async (c) => {
   const timeZone = normalizeTimeZone(parsed.data?.timeZone);
   if (!parsed.success || !timeZone)
     return bad("Invalid insight settings", undefined, c.req.raw);
-  const { enabled, runSlot } = parsed.data;
+  const { enabled, runSlot, onlySwitch } = parsed.data;
   if (isDemoBuild)
     return jsonResponseFor(
       c.req.raw,
-      saveDemoInsightSettings(siteId, { enabled, timeZone, runSlot }),
+      saveDemoInsightSettings(siteId, {
+        enabled,
+        timeZone,
+        runSlot,
+        onlySwitch,
+      }),
     );
   const before = await readInsightSettings(c.env, siteId);
   await saveInsightSettings(c.env, {
@@ -130,6 +137,7 @@ privateInsightRoutes.put("/settings", async (c) => {
     enabled,
     timeZone,
     runSlot: runSlot ?? before?.runSlot ?? randomInsightSlot(),
+    onlySwitch,
     userId: c.get("session")!.userId,
   });
   const settings = await readInsightSettings(c.env, siteId);

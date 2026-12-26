@@ -58,7 +58,11 @@ function decide(
         `${insightId} ${kind} ${day - FIRST_DAY}${handled ? " handled" : ""}`,
       );
     if (index === decidedOn)
-      insights = insights.map((insight) => ({ ...insight, handling }));
+      insights = insights.map((insight) => ({
+        ...insight,
+        handling,
+        handledPeak: insight.peak,
+      }));
   }
   return { insights, levels, log };
 }
@@ -108,17 +112,32 @@ describe("what the team decided", () => {
         createId: () => "insight",
       }).insights;
     const decided = (insights: InsightRecord[]) =>
-      insights.map(({ decidedPeak: _before, ...insight }) => ({
+      insights.map((insight) => ({
         ...insight,
         handling: "normal" as const,
+        handledPeak: insight.peak,
       }));
     const grown = until(82, decided(until(81, [])));
     expect(grown).toMatchObject([{ handling: "normal" }]);
-    expect(grown[0]!.peak).toBeGreaterThan(grown[0]!.decidedPeak!);
+    expect(grown[0]!.peak).toBeGreaterThan(grown[0]!.handledPeak!);
     // Taken back and decided again.
     expect(until(83, decided(grown))).toMatchObject([
-      { handling: "normal", decidedPeak: grown[0]!.peak },
+      { handling: "normal", handledPeak: grown[0]!.peak },
     ]);
+  });
+
+  it("is asked again when a first main source appears", () => {
+    // Many small sources, and then one that brings half of the visitors.
+    const days = site(82, (fromEnd) =>
+      fromEnd === 1
+        ? { visitors: 300 }
+        : fromEnd === 0
+          ? { visitors: 300, counts: { source: { "new.example": 200 } } }
+          : undefined,
+    );
+    const { insights, log } = decide(days, 80, "ignored");
+    expect(log).toContain("insight-1 cause 81");
+    expect(insights[0]).toMatchObject({ handling: null, handledPeak: null });
   });
 
   it("does not tell a normal change again the day after", () => {
