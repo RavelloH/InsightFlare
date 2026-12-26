@@ -15,16 +15,15 @@ import {
   serializeDashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
-import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
-import { instantiateTemplate } from "@/lib/custom-dashboards/templates";
+import {
+  legacyDashboards,
+  legacyFixture,
+} from "@/lib/custom-dashboards/presets/__tests__/answers";
 
 // The presets no longer use metric-list or radar, so those two old shapes
 // come from a test-only template built the way the presets were.
-const legacyOnly = instantiateTemplate(
+const legacyOnly = legacyFixture(
   {
-    id: "legacy-only",
-    version: 1,
-    sourceSlots: ["primary"],
     cards: [
       {
         visualization: "metric-list",
@@ -59,7 +58,7 @@ const legacyOnly = instantiateTemplate(
   { primary: { type: "site", siteId: "demo-site-001" } },
 );
 const fixtures = [
-  ...demoShowcaseDashboards(),
+  ...legacyDashboards(),
   ...(legacyOnly ? [{ name: "Legacy-only shapes", config: legacyOnly }] : []),
 ];
 const pairs = Object.values(VISUALIZATIONS).flatMap((type) =>

@@ -354,8 +354,8 @@ export const topSeries = (
   },
 });
 
-/** Only the rows whose field has a value. */
-export const present = (
+/** Keep named categories only. The comparison also excludes missing and null cells. */
+export const nonEmptyText = (
   id: string,
   input: string,
   fieldId: string,
@@ -363,7 +363,7 @@ export const present = (
   id,
   kind: "filter",
   inputs: [input],
-  params: { mode: "all", predicates: [{ fieldId, operator: "isPresent" }] },
+  params: { mode: "all", predicates: [{ fieldId, operator: "ne", value: "" }] },
 });
 
 /** Good, needs improvement and poor, as on the performance page. */

@@ -1,20 +1,16 @@
 import { parseCanvasCardBatchIds } from "@/lib/custom-dashboards/contract/canvas-http";
 import type { DashboardConfig } from "@/lib/custom-dashboards/contract/config";
-import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
 import {
   type DashboardConfigV2,
   isDashboardConfigV2,
   migrateDashboardConfigV1,
   serializeDashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
-import type {
-  DashboardDetail,
-  DashboardSummary,
-} from "@/lib/custom-dashboards/contract/resource";
+import type { DashboardSummary } from "@/lib/custom-dashboards/contract/resource";
 import {
   applyCanvasCardSelection,
+  type CanvasDashboardDetail,
   createCanvasDashboardInputSchema,
-  type DashboardTransportDetail,
   parseCanvasCardReference,
   parseCanvasCardSelection,
   previewCanvasCardSchema,
@@ -40,6 +36,7 @@ import {
   sessionDashboardId,
   sessionRecord,
 } from "@/lib/demo/transport/dashboard-session";
+import { type Locale, resolveLocale } from "@/lib/i18n/config";
 
 /**
  * In-memory dashboards for the public demo. Per-isolate and reset on deploy,
@@ -48,84 +45,41 @@ import {
  */
 const DEMO_USER_ID = "demo-user-001";
 const DEMO_USER_NAME = "Demo User";
-const DEMO_SITE_ID = "demo-site-001";
 
 interface StoredDashboard {
-  detail: DashboardTransportDetail;
+  detail: CanvasDashboardDetail;
 }
 
 const store = new Map<string, StoredDashboard>();
 let seeded = false;
+let presetLocale: Locale | undefined;
 
 function now(): number {
   return Math.floor(Date.now() / 1000);
 }
 
-function metricCard(
-  id: string,
-  title: string,
-  definitionId: string,
-  trend: "area" | "sparkline" | "off" = "area",
-) {
-  return {
-    id,
-    title,
-    visualization: { type: "metric" as const, options: { trend } },
-    slots: {
-      value: {
-        type: { definitionId, shape: "scalar" as const, semanticParams: {} },
-        bindings: [
-          {
-            id: `${id}-b1`,
-            source: { type: "site" as const, siteId: DEMO_SITE_ID },
-            context: { filterMode: "inherit" as const },
-          },
-        ],
-      },
-    },
-  };
+/** Only untouched seeds follow the visitor's language. Never replace edits. */
+function localizePresets(locale: Locale) {
+  if (presetLocale === locale) return;
+  for (const { id, config } of demoShowcaseDashboards(locale)) {
+    const saved = store.get(id);
+    if (saved?.detail.revision === 1)
+      saved.detail = { ...saved.detail, config };
+  }
+  presetLocale = locale;
 }
 
-export function demoOverviewConfig(): DashboardConfig {
-  return dashboardConfigSchema.parse({
-    defaults: { range: { preset: "7d" }, comparison: { mode: "previous" } },
-    cards: [
-      metricCard("visitors", "", "traffic.visitors"),
-      metricCard("views", "", "traffic.views"),
-      metricCard("sessions", "", "traffic.sessions"),
-      metricCard("bounce", "", "traffic.bounce-rate"),
-      metricCard("duration", "", "traffic.avg-duration", "sparkline"),
-      metricCard("per-session", "", "traffic.views-per-session", "sparkline"),
-    ],
-    layout: {
-      baseColumns: 6,
-      items: [
-        { cardId: "visitors", size: "cube" },
-        { cardId: "views", size: "cube" },
-        { cardId: "sessions", size: "bigCube" },
-        { cardId: "bounce", size: "fat" },
-        { cardId: "duration", size: "cube" },
-        { cardId: "per-session", size: "cube" },
-      ],
-    },
-  });
-}
-
-/**
- * The gallery reads in the visitor's language, the rest of the demo in
- * English. An edited gallery keeps what its visitor saved.
- */
 function localizeGallery(locale: CanvasGalleryLocale): void {
   const stored = store.get(CANVAS_GALLERY_DASHBOARD_ID);
   if (!stored || stored.detail.revision !== 1) return;
   const gallery = canvasGalleryDashboard(locale);
   if (stored.detail.name !== gallery.name)
     store.set(gallery.id, {
-      detail: { ...stored.detail, ...gallery } as DashboardTransportDetail,
+      detail: { ...stored.detail, ...gallery },
     });
 }
 
-function seed(): void {
+function seed(locale: Locale = "en"): void {
   if (seeded) return;
   const createdAt = now() - 3_600;
   const fixtures = new Map<string, StoredDashboard>();
@@ -138,13 +92,15 @@ function seed(): void {
     revision: 1,
     createdAt,
     updatedAt: createdAt,
-    configVersion: 1,
+    configVersion: 2 as const,
+    storedConfigVersion: 2 as const,
     description: "",
     icon: "",
   };
-  for (const dashboard of demoShowcaseDashboards()) {
+  presetLocale = locale;
+  for (const dashboard of demoShowcaseDashboards(locale)) {
     const { sharedBy, ...rest } = dashboard;
-    const detail: DashboardDetail = {
+    const detail: CanvasDashboardDetail = {
       ...base,
       ...rest,
       ...(sharedBy
@@ -160,7 +116,7 @@ function seed(): void {
     fixtures.set(detail.id, { detail });
   }
   for (const dashboard of demoCanvasShowcases()) {
-    const detail: DashboardTransportDetail = {
+    const detail: CanvasDashboardDetail = {
       ...base,
       // The newest, so the gallery leads the list.
       ...(dashboard.id === CANVAS_GALLERY_DASHBOARD_ID
@@ -178,26 +134,14 @@ function seed(): void {
   seeded = true;
 }
 
-function summary(detail: DashboardTransportDetail): DashboardSummary {
-  const { config: _config, configVersion: _version, ...rest } = detail;
-  if ("storedConfigVersion" in rest) {
-    const { storedConfigVersion: _stored, ...visible } = rest;
-    return visible;
-  }
-  return rest;
-}
-
-function visibleDetail(
-  detail: DashboardTransportDetail,
-  requested?: number,
-): DashboardTransportDetail {
-  if (requested !== 2 || isDashboardConfigV2(detail.config)) return detail;
-  return {
-    ...detail,
-    configVersion: 2,
-    storedConfigVersion: 1,
-    config: migrateDashboardConfigV1(detail.config),
-  };
+function summary(detail: CanvasDashboardDetail): DashboardSummary {
+  const {
+    config: _config,
+    configVersion: _version,
+    storedConfigVersion: _stored,
+    ...visible
+  } = detail;
+  return visible;
 }
 
 function demoConfig(
@@ -244,9 +188,12 @@ export function handleDemoDashboards(input: {
   readonly body: unknown;
   readonly locale?: string | null;
 }): DemoResult {
-  seed();
-  if (input.method === "GET")
-    localizeGallery(input.locale?.startsWith("zh") ? "zh" : "en");
+  const locale = resolveLocale(input.locale);
+  seed(locale);
+  if (input.method === "GET") {
+    localizePresets(locale);
+    localizeGallery(locale.startsWith("zh") ? "zh" : "en");
+  }
   const { method, dashboardId } = input;
   if (!dashboardId) {
     if (method === "GET") {
@@ -267,7 +214,7 @@ export function handleDemoDashboards(input: {
       const config = demoConfig(parsed.data.config);
       if ("status" in config) return config;
       const timestamp = now();
-      const detail: DashboardTransportDetail = {
+      const detail: CanvasDashboardDetail = {
         id: crypto.randomUUID(),
         teamId: parsed.data.teamId,
         visibility: parsed.data.visibility,
@@ -296,7 +243,7 @@ export function handleDemoDashboards(input: {
   if (method === "GET")
     return {
       status: 200,
-      body: { dashboard: visibleDetail(entry.detail, input.configVersion) },
+      body: { dashboard: entry.detail },
     };
   if (method === "DELETE") {
     store.delete(dashboardId);
@@ -326,11 +273,7 @@ export function handleDemoDashboards(input: {
     } = parsed.data;
     if (entry.detail.teamId === null && changes.visibility === "team")
       return error(400, "invalid_dashboard");
-    if (
-      inputConfig &&
-      isDashboardConfigV2(entry.detail.config) &&
-      !isDashboardConfigV2(inputConfig)
-    )
+    if (inputConfig && !isDashboardConfigV2(inputConfig))
       return error(409, "dashboard_revision_conflict");
     const config = inputConfig ? demoConfig(inputConfig) : null;
     if (config && "status" in config) return config;
@@ -348,7 +291,7 @@ export function handleDemoDashboards(input: {
       : common;
     return {
       status: 200,
-      body: { dashboard: visibleDetail(entry.detail, input.configVersion) },
+      body: { dashboard: entry.detail },
     };
   }
   return error(405, "method_not_allowed");
@@ -377,9 +320,7 @@ export async function handleDemoCanvasCardData(input: {
         input.params.getAll("cardId").length !== 1
   )
     return error(400, "invalid_dashboard");
-  let config = isDashboardConfigV2(entry.detail.config)
-    ? entry.detail.config
-    : migrateDashboardConfigV1(entry.detail.config);
+  let config = entry.detail.config;
   let selection = parseCanvasCardSelection(input.params);
   if (input.method === "POST") {
     if (!entry.detail.canEdit) return error(403, "dashboard_forbidden");
@@ -505,6 +446,13 @@ export function restoreDemoDashboardSession(input: readonly unknown[]): void {
       config,
     });
     if (!validated.success) continue;
+    // Import an old tab over an untouched seed, never over an edited Canvas.
+    if (
+      existing &&
+      existing.revision > 1 &&
+      !isDashboardConfigV2(validated.data.config)
+    )
+      continue;
     const base = {
       id,
       ownerUserId: DEMO_USER_ID,
@@ -518,34 +466,28 @@ export function restoreDemoDashboardSession(input: readonly unknown[]): void {
       createdAt,
       updatedAt,
     };
-    if (isDashboardConfigV2(validated.data.config)) {
-      const normalized = demoConfig(validated.data.config);
-      if ("status" in normalized) continue;
-      store.set(id, {
-        detail: {
-          ...base,
-          config: normalized,
-          configVersion: 2,
-          storedConfigVersion: 2,
-        },
-      });
-    } else if (existing && !isDashboardConfigV2(existing.config)) {
-      // A metadata-only save on V1 must not promote the stored config.
-      store.set(id, {
-        detail: { ...base, config: validated.data.config, configVersion: 1 },
-      });
-    }
+    const normalized = demoConfig(validated.data.config);
+    if ("status" in normalized) continue;
+    store.set(id, {
+      detail: {
+        ...base,
+        config: normalized,
+        configVersion: 2,
+        storedConfigVersion: 2,
+      },
+    });
   }
 }
 
 /** The tab-local checkpoint shares the lifetime of referenced goal/funnel definitions. */
-export function snapshotDemoDashboards(): DashboardTransportDetail[] {
+export function snapshotDemoDashboards(): CanvasDashboardDetail[] {
   seed();
   return structuredClone([...store.values()].map((entry) => entry.detail));
 }
 
-export function restoreDemoDashboards(items: DashboardTransportDetail[]): void {
+export function restoreDemoDashboards(items: CanvasDashboardDetail[]): void {
   seeded = true;
   store.clear();
+  presetLocale = undefined;
   for (const detail of structuredClone(items)) store.set(detail.id, { detail });
 }

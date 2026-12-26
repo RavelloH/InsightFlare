@@ -9,9 +9,9 @@ import {
   formula,
   hasReport,
   metric,
+  nonEmptyText,
   overTime,
   percentile,
-  present,
   property,
   ratio,
   type RecipeQuery,
@@ -283,21 +283,14 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
   },
   {
     id: "activity-calendar",
-    version: 1,
+    version: 2,
     category: "overview",
     chart: "calendar-heatmap",
     size: "bigCube",
     params: [source()],
     build: (ctx) => ({
       chart: "calendar-heatmap",
-      queries: [
-        // Always by the day, whatever interval the dashboard reads at.
-        explore("days", ctx.source(), "visit", {
-          dimensions: time,
-          measures: { value: views },
-          interval: "day",
-        }),
-      ],
+      queries: [overTime("days", ctx.source(), "traffic.views")],
       bind: { date: ["time"], value: ["value"] },
     }),
   },
@@ -365,11 +358,11 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
   },
   {
     id: "top-sources",
-    version: 1,
+    version: 2,
     category: "acquisition",
     featured: true,
     chart: "table",
-    size: "tall",
+    size: "fat",
     params: [
       source(),
       dimension(["source.domain", "source.link"]),
@@ -379,7 +372,7 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
   },
   {
     id: "campaigns",
-    version: 1,
+    version: 2,
     category: "acquisition",
     chart: "category-bar",
     size: "fat",
@@ -394,13 +387,13 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
           dimensions: {
             category: visitField(ctx.text("dimension") as "utmCampaign"),
           },
-          measures: { value: metric("visitors") },
-          top: "value",
+          measures: { visitors: metric("visitors") },
+          top: "visitors",
         }),
       ],
       // Most visits carry no campaign; they would hide the ones that do.
-      transforms: [present("tagged", "all", "category")],
-      bind: { category: ["category"], value: ["value"] },
+      transforms: [nonEmptyText("tagged", "all", "category")],
+      bind: { category: ["category"], value: ["visitors"] },
       options: { orientation: "horizontal", displayLimit: 10 },
     }),
   },
@@ -518,10 +511,10 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
   },
   {
     id: "entry-exit-pages",
-    version: 1,
+    version: 2,
     category: "content",
     chart: "lollipop",
-    size: "tall",
+    size: "fat",
     params: [
       site,
       choice("dimension", "dimension", ["page.entry", "page.exit"]),
@@ -600,10 +593,10 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
   },
   {
     id: "typical-read-time",
-    version: 1,
+    version: 2,
     category: "content",
     chart: "dumbbell",
-    size: "tall",
+    size: "fat",
     params: [source()],
     build: (ctx) => ({
       chart: "dumbbell",
@@ -1055,11 +1048,11 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
   },
   {
     id: "top-events",
-    version: 1,
+    version: 2,
     category: "events",
     featured: true,
     chart: "table",
-    size: "tall",
+    size: "fat",
     params: [site],
     build: (ctx) => ({
       chart: "table",
@@ -1441,40 +1434,51 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
   // Several sites, or the whole team. Visitors are counted within each site.
   {
     id: "site-ranking",
-    version: 1,
+    version: 2,
     category: "sites",
     featured: true,
     chart: "table",
-    size: "tall",
+    size: "fat",
     params: [group, figure(VIEWS_FIRST)],
     build: (ctx) => ranking(ctx, "site"),
   },
   {
     id: "site-scoreboard",
-    version: 1,
+    version: 2,
     category: "sites",
     chart: "table",
     size: "bigCube",
     params: [group],
-    build: (ctx) => ({
-      chart: "table",
-      queries: [
-        explore("sites", ctx.source(), "visit", {
-          dimensions: { site: visitField("site") },
-          measures: {
-            views,
-            visitors: metric("visitors"),
-            sessions: metric("sessions"),
-            bounceRate: metric("bounceRate"),
+    build: (ctx) =>
+      ctx.source().type === "team"
+        ? {
+            // Site totals come from the same rollups as the team KPI and share.
+            chart: "table",
+            queries: [
+              byCategory("sites", ctx.source(), "traffic.views", "site"),
+            ],
+            bind: {
+              dimensions: ["category"],
+              measures: ["views", "visitors"],
+            },
+          }
+        : {
+            chart: "table",
+            queries: [
+              explore("sites", ctx.source(), "visit", {
+                dimensions: { site: visitField("site") },
+                measures: {
+                  views,
+                  visitors: metric("visitors"),
+                },
+                top: "views",
+              }),
+            ],
+            bind: {
+              dimensions: ["site"],
+              measures: ["views", "visitors"],
+            },
           },
-          top: "views",
-        }),
-      ],
-      bind: {
-        dimensions: ["site"],
-        measures: ["views", "visitors", "sessions", "bounceRate"],
-      },
-    }),
   },
   {
     id: "site-share",
@@ -1557,6 +1561,7 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
           ["baseline", "value"],
         ],
       },
+      options: { orientation: "horizontal" },
       titledByData: true,
     }),
   },
@@ -1638,7 +1643,7 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
   // Advanced: calculations worth starting from.
   {
     id: "traffic-gap",
-    version: 1,
+    version: 2,
     category: "advanced",
     chart: "diverging-bar",
     size: "fat",
@@ -1654,11 +1659,12 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
         formula("gap", "both", "gap", "value - other", ["value", "other"]),
       ],
       bind: { category: ["time"], signedValue: ["gap"] },
+      styles: [{ field: "gap", style: { label: ctx.title } }],
     }),
   },
   {
     id: "daily-change",
-    version: 1,
+    version: 2,
     category: "advanced",
     chart: "waterfall",
     size: "bigCube",
@@ -1668,11 +1674,12 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
       queries: [overTime("trend", ctx.source(), ctx.text("metric"))],
       transforms: [along("change", "trend", "difference", "change")],
       bind: { order: ["time"], delta: ["change"] },
+      styles: [{ field: "change", style: { label: ctx.title } }],
     }),
   },
   {
     id: "moving-average",
-    version: 1,
+    version: 2,
     category: "advanced",
     chart: "line",
     size: "bigCube",
@@ -1684,7 +1691,10 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
         along("smooth", "trend", "rollingAvg", "average", { frame: 7 }),
       ],
       bind: { time: ["time"], value: ["value", "average"] },
-      styles: [{ field: "value", style: { lineStyle: "dot" } }],
+      styles: [
+        { field: "value", style: { lineStyle: "dot" } },
+        { field: "average", style: { label: ctx.title } },
+      ],
     }),
   },
   {

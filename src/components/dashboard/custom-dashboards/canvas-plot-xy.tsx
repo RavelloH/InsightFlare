@@ -13,11 +13,13 @@ import {
   type DatasetRow,
   datasetValue,
 } from "@/lib/analytics/dataset";
+import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 import {
   type ChartLegendItem,
   chartReferenceLabels,
   chartShowsAxes,
+  isChartDurationUnit,
 } from "./canvas-chart-chrome";
 import { canvasMetricPolarity } from "./canvas-metric-presentation";
 import {
@@ -57,7 +59,10 @@ const COLOR_STEPS = 5;
 
 /** An axis is named for its field, with a unit its ticks do not imply. */
 function axisName({ column }: CanvasBoundField) {
-  return column.unit && column.unit !== "count" && column.unit !== "ratio"
+  return column.unit &&
+    column.unit !== "count" &&
+    column.unit !== "ratio" &&
+    !isChartDurationUnit(column.unit)
     ? `${column.label} (${column.unit})`
     : column.label;
 }
@@ -132,6 +137,35 @@ function xyLegend(
   const compared = groups.some(({ points }) =>
     points.some(({ prior }) => prior),
   );
+  // Identify the largest named bubble without requiring pointer hover.
+  if (
+    !compared &&
+    !coloured &&
+    props.model.presetId === "bubble" &&
+    role(props, "label")
+  ) {
+    const group = groups[0];
+    const points = group?.points ?? [];
+    const largest = points.reduce<CanvasXyPoint | undefined>(
+      (best, point) => (!best || point.area > best.area ? point : best),
+      undefined,
+    );
+    if (
+      group &&
+      largest?.title &&
+      points.some(({ area }) => area < largest.area)
+    ) {
+      const copy = getRuntimeMessages(props.locale).customDashboards.canvas
+        .render;
+      return [
+        {
+          key: "largest",
+          label: copy.largestBubble + " · " + largest.title,
+          color: group.color,
+        },
+      ];
+    }
+  }
   const named =
     coloured && groups.length > 1
       ? groups.slice(0, MAX_LEGEND)

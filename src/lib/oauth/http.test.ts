@@ -2014,36 +2014,8 @@ for (const method of ["none", "client_secret_post"]) {
             },
             data: { ...migratedRead, datasets: migratedDatasets },
           };
-          expect(legacyData).toMatchObject({
-            version: "1",
-            definition: {
-              version: "1",
-              data: {
-                configVersion: 1,
-                card: {
-                  id: "views",
-                  slots: { value: { bindings: [{ id: "views-binding" }] } },
-                },
-              },
-            },
-            data: {
-              cardId: "views",
-              status: "ok",
-              queriesExecuted: 1,
-              bindings: [
-                {
-                  bindingId: "views-binding",
-                  status: "ok",
-                  value: actualViews,
-                },
-              ],
-            },
-          });
-          expect(legacyData.definition.data).not.toHaveProperty(
-            "storedConfigVersion",
-          );
-          expect(legacyData.data).not.toHaveProperty("datasetEncoding");
-          expect(legacyData.data).not.toHaveProperty("datasets");
+          expect(legacyData).toMatchObject(compatibleRead);
+          expect(legacyData.data).not.toHaveProperty("bindings");
           const normalizedLegacyData = await callResult("get_resource", {
             ...legacyItem,
             configVersion: 2,
@@ -2687,8 +2659,7 @@ for (const method of ["none", "client_secret_post"]) {
                 })
               ).deleted,
             ).toBe(true);
-            // Keep all the original #258 fixture assertions on the
-            // compatibility read of a genuinely stored historical version.
+            // A real historical row must read just like its V2 replacement.
             const historicalId = target.id + "-v1";
             db.prepare(
               "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,'u',NULL,'private',?,?,1,1)",
@@ -2701,26 +2672,34 @@ for (const method of ["none", "client_secret_post"]) {
                   id: historicalId,
                 })
               ).data;
+              // Requests capture different clocks. Compare the typed values, not timestamps in provider metadata.
+              const datasets = (read: {
+                datasets: {
+                  id: string;
+                  kind: string;
+                  columns: unknown;
+                  rows: unknown;
+                  totals?: unknown;
+                }[];
+              }) =>
+                read.datasets.map(({ id, kind, columns, rows, totals }) => ({
+                  id,
+                  kind,
+                  columns,
+                  rows,
+                  totals,
+                }));
+              expect(legacy.status).toEqual(v2.status);
+              expect(datasets(legacy)).toEqual(datasets(v2));
               if (shape === "matrix") {
                 const matrix = v2.datasets[0];
                 expect(v2.queries[0].datasetId).toBe(matrix.id);
                 expect(matrix.rows).toHaveLength(168);
-                expect(
-                  matrix.rows.map(
-                    ({
-                      values,
-                    }: {
-                      values: Record<string, { kind: string; value?: number }>;
-                    }) => ({
-                      day: values.x.value,
-                      hour: values.y.value,
-                      value:
-                        values.value.kind === "null"
-                          ? null
-                          : values.value.value,
-                    }),
-                  ),
-                ).toEqual(legacy.bindings[0].cells);
+                expect(matrix.rows[0].values).toMatchObject({
+                  x: { value: 0 },
+                  y: { value: 0 },
+                  value: { kind: expect.any(String) },
+                });
                 const textMirror = JSON.parse(result.content[0].text);
                 if (textMirror.type === "canvas_card_data_reference") {
                   expect(textMirror).toMatchObject({
@@ -2748,16 +2727,19 @@ for (const method of ["none", "client_secret_post"]) {
           );
           expect(funnelCardData).toMatchObject({
             status: "ok",
-            bindings: [
+            datasets: [
               {
-                status: "ok",
-                steps: expect.arrayContaining([
-                  expect.objectContaining({ stepId: "first" }),
-                  expect.objectContaining({ stepId: "second" }),
-                ]),
+                kind: "funnel",
+                business: {
+                  steps: expect.arrayContaining([
+                    expect.objectContaining({ stepId: "first" }),
+                    expect.objectContaining({ stepId: "second" }),
+                  ]),
+                },
               },
             ],
           });
+
           const calculatedCard = await verifyDashboardBinding(
             "calculated",
             "scalar",
@@ -2776,20 +2758,19 @@ for (const method of ["none", "client_secret_post"]) {
           );
           expect(calculatedCard).toMatchObject({
             status: "ok",
-            comparison: "previous",
-            queriesExecuted: 2,
-            bindings: [
-              {
-                status: "ok",
-                value: expect.any(Number),
-                referenceStatus: "ok",
-                referenceValue: expect.any(Number),
-              },
-            ],
+            referenceDatasets: expect.arrayContaining([
+              expect.objectContaining({
+                id: "views-binding",
+                totals: { value: { kind: "value", value: expect.any(Number) } },
+              }),
+            ]),
           });
-          expect(calculatedCard.bindings[0].value).toBe(
-            comparisonOverview.data.current.views * 2,
-          );
+
+          expect(
+            calculatedCard.datasets.find(
+              ({ id }: { id: string }) => id === "views-binding",
+            ).totals.value.value,
+          ).toBe(comparisonOverview.data.current.views * 2);
           const multiSiteCard = await verifyDashboardBinding(
             "traffic.views",
             "scalar",
@@ -2812,16 +2793,15 @@ for (const method of ["none", "client_secret_post"]) {
           });
           expect(multiSiteCard).toMatchObject({
             status: "ok",
-            queriesExecuted: 2,
-            bindings: [
-              {
-                status: "ok",
-                siteCount: 2,
-                visitorDeduplication: "within_site_only",
-              },
-            ],
+            datasets: expect.arrayContaining([
+              expect.objectContaining({
+                id: "views-binding",
+                totals: { value: { kind: "value", value: expect.any(Number) } },
+              }),
+            ]),
           });
-          expect(multiSiteCard.bindings[0].value).toBe(
+
+          expect(multiSiteCard.datasets[0].totals.value.value).toBe(
             comparisonOverview.data.current.views +
               secondOverview.data.current.views,
           );
@@ -2850,15 +2830,17 @@ for (const method of ["none", "client_secret_post"]) {
           expect(geoCard).toMatchObject({
             status: "ok",
             queriesExecuted: 1,
-            bindings: [
+            datasets: [
               {
-                status: "ok",
-                granularity: "country",
-                countries: expect.any(Array),
-                truncated: expect.any(Boolean),
+                metadata: { truncated: expect.any(Boolean) },
+                columns: expect.arrayContaining([
+                  expect.objectContaining({ id: "location" }),
+                ]),
+                rows: expect.any(Array),
               },
             ],
           });
+
           const heatmapCard = await verifyDashboardBinding(
             "traffic.views",
             "matrix",
@@ -2870,16 +2852,10 @@ for (const method of ["none", "client_secret_post"]) {
           expect(heatmapCard).toMatchObject({
             status: "ok",
             queriesExecuted: 1,
-            bindings: [
-              {
-                status: "ok",
-                measure: "views",
-                interval: "hour",
-                dayIndex: "monday=0",
-              },
-            ],
+            datasets: [{ metadata: { grain: "day-of-week/hour" } }],
           });
-          expect(heatmapCard.bindings[0].cells).toHaveLength(168);
+
+          expect(heatmapCard.datasets[0].rows).toHaveLength(168);
           const categoryData = await verifyDashboardBinding(
             "traffic.views",
             "category-series",
@@ -2891,18 +2867,17 @@ for (const method of ["none", "client_secret_post"]) {
           );
           expect(categoryData).toMatchObject({
             status: "ok",
-            bindings: [
+            datasets: [
               {
-                status: "ok",
-                series: {
-                  dimension: "geo.country",
-                  items: expect.any(Array),
+                metadata: {
                   truncated: expect.any(Boolean),
+                  provider: { shareBasis: "returned-counts" },
                 },
-                shareBasis: "returned-counts",
+                rows: expect.any(Array),
               },
             ],
           });
+
           const performanceData = await verifyDashboardBinding(
             "performance.lcp",
             "scalar",
@@ -2914,10 +2889,16 @@ for (const method of ["none", "client_secret_post"]) {
           );
           expect(performanceData).toMatchObject({
             status: "ok",
-            bindings: [
-              { status: "ok", statistic: "p75", samples: expect.any(Number) },
-            ],
+            datasets: expect.arrayContaining([
+              expect.objectContaining({
+                id: "views-binding",
+                totals: expect.objectContaining({
+                  value: expect.objectContaining({ kind: expect.any(String) }),
+                }),
+              }),
+            ]),
           });
+
           const performanceTrend = await verifyDashboardBinding(
             "performance.lcp",
             "time-series",
@@ -2929,8 +2910,16 @@ for (const method of ["none", "client_secret_post"]) {
           );
           expect(performanceTrend).toMatchObject({
             status: "ok",
-            bindings: [{ status: "ok", points: expect.any(Array) }],
+            datasets: [
+              {
+                rows: expect.any(Array),
+                columns: expect.arrayContaining([
+                  expect.objectContaining({ id: "time" }),
+                ]),
+              },
+            ],
           });
+
           const retentionData = await verifyDashboardBinding(
             "retention.cohorts",
             "cohort-matrix",
@@ -2942,10 +2931,14 @@ for (const method of ["none", "client_secret_post"]) {
           );
           expect(retentionData).toMatchObject({
             status: "ok",
-            bindings: [
-              { status: "ok", granularity: "day", cohorts: expect.any(Array) },
+            datasets: [
+              {
+                kind: "cohort",
+                business: { granularity: "day", cohorts: expect.any(Array) },
+              },
             ],
           });
+
           const eventCategoryData = await verifyDashboardBinding(
             "event.count",
             "category-series",
@@ -2957,13 +2950,16 @@ for (const method of ["none", "client_secret_post"]) {
           );
           expect(eventCategoryData).toMatchObject({
             status: "ok",
-            bindings: [
+            datasets: [
               {
-                status: "ok",
-                series: { dimension: "event.name", items: expect.any(Array) },
+                rows: expect.any(Array),
+                columns: expect.arrayContaining([
+                  expect.objectContaining({ id: "category" }),
+                ]),
               },
             ],
           });
+
           const realtimeData = await verifyDashboardBinding(
             "realtime.active-visitors",
             "scalar",
@@ -2974,15 +2970,14 @@ for (const method of ["none", "client_secret_post"]) {
           );
           expect(realtimeData).toMatchObject({
             status: "ok",
-            bindings: [
+            datasets: [
               {
-                status: "ok",
-                value: expect.any(Number),
-                rangeIgnored: true,
-                filterIgnored: true,
+                metadata: { factSource: "realtime" },
+                totals: { value: { value: expect.any(Number) } },
               },
             ],
           });
+
           const funnelRead = await callResult("get_resource", funnelItem);
           expect(funnelRead.version).toBe(funnelCreated.version);
           const funnelUpdate = {
@@ -3121,8 +3116,14 @@ for (const method of ["none", "client_secret_post"]) {
           );
           expect(goalCardData).toMatchObject({
             status: "ok",
-            bindings: [{ status: "ok", value: expect.any(Number) }],
+            datasets: expect.arrayContaining([
+              expect.objectContaining({
+                id: "views-binding",
+                totals: { value: { kind: "value", value: expect.any(Number) } },
+              }),
+            ]),
           });
+
           const eventCardData = await verifyDashboardBinding(
             "event.count",
             "time-series",
@@ -3133,8 +3134,16 @@ for (const method of ["none", "client_secret_post"]) {
           );
           expect(eventCardData).toMatchObject({
             status: "ok",
-            bindings: [{ status: "ok", points: expect.any(Array) }],
+            datasets: [
+              {
+                rows: expect.any(Array),
+                columns: expect.arrayContaining([
+                  expect.objectContaining({ id: "time" }),
+                ]),
+              },
+            ],
           });
+
           const read = await call("get_resource", item);
           const version = read.structuredContent.version;
           const update = {

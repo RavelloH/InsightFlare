@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   DASHBOARD_LIMITS,
   type DashboardConfig,
-  emptyDashboardConfig,
   parseDashboardConfig,
 } from "@/lib/custom-dashboards/contract/config";
 
@@ -72,7 +71,16 @@ describe("dashboard config contract", () => {
   });
 
   it("round-trips the empty config", () => {
-    const empty = emptyDashboardConfig();
+    const empty = {
+      defaults: {
+        range: { preset: "30d" },
+        comparison: { mode: "off" },
+        filterDsl: "",
+        scopePreference: "auto",
+      },
+      cards: [],
+      layout: { baseColumns: 6, items: [], overrides: {} },
+    };
     expect(parse(empty)).toEqual({ ok: true, config: empty });
   });
 

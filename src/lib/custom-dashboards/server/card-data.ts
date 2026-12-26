@@ -1589,6 +1589,8 @@ export type CanvasQueryRead =
     };
 
 export interface CanvasCardRead {
+  /** Demo Explore used a sample of visit or event facts for this result. */
+  readonly demoSampled?: boolean;
   readonly cardId: string;
   readonly status: "ok" | "partial" | "unavailable" | "not_applicable";
   readonly queriesExecuted: number;

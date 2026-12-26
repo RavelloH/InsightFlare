@@ -19,6 +19,7 @@ import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import {
   chartReferenceLabels,
   chartReferenceRows,
+  isChartDurationUnit,
 } from "./canvas-chart-chrome";
 import { resolveCanvasColor } from "./canvas-palette";
 import type { CanvasPlotProps } from "./canvas-render";
@@ -299,6 +300,14 @@ export function tickText(
 export function unit(field: CanvasBoundField | undefined) {
   const own = field?.column.unit;
   return own && own !== "count" ? own : field?.column.label;
+}
+
+/** Duration ticks already include their display unit, which can change
+ * with scale. Name the axis after the measure instead of its storage unit. */
+export function axisUnit(field: CanvasBoundField | undefined) {
+  return field && isChartDurationUnit(field.column.unit)
+    ? field.column.label
+    : unit(field);
 }
 /**
  * An axis title for a field. A statistic column is named after its statistic

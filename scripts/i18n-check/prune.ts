@@ -158,6 +158,19 @@ async function writeAllMessages(
     header +
       "export default " +
       JSON.stringify(dashboardPresetCopy(parsedYamlByLocale.en), null, 2) +
+      ";\nexport const localizedPresetNames = " +
+      JSON.stringify(
+        Object.fromEntries(
+          LOCALES.map((locale) => {
+            const { titles, templateCardTitles } = dashboardPresetCopy(
+              parsedYamlByLocale[locale],
+            );
+            return [locale, { cards: titles, titles: templateCardTitles }];
+          }),
+        ),
+        null,
+        2,
+      ) +
       ";\n",
     path.join(directory, "dashboard-presets.ts"),
   );
@@ -165,9 +178,9 @@ async function writeAllMessages(
 }
 
 /** The names agents choose dashboard presets by, without the whole language. */
-function dashboardPresetCopy(english: unknown) {
+function dashboardPresetCopy(messages: unknown) {
   const { presets, templates, templateDescriptions, templateCardTitles } = (
-    english as {
+    messages as {
       customDashboards: Record<string, Record<string, unknown>>;
     }
   ).customDashboards;

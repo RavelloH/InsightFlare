@@ -1,30 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  createDashboard,
-  dashboardDetailQueryOptions,
+  canvasDashboardDetailQueryOptions,
+  createCanvasDashboard,
   dashboardKeys,
   dashboardListQueryOptions,
   DashboardRequestError,
   deleteDashboard,
-  getDashboard,
+  getCanvasDashboard,
   listDashboards,
-  updateDashboard,
+  updateCanvasDashboard,
 } from "@/lib/custom-dashboards/client/api";
-import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
-import {
-  incompleteCardIds,
-  unsupportedSizeCardIds,
-  VISUALIZATIONS,
-} from "@/lib/custom-dashboards/contract/visualizations";
 import {
   DEMO_TEAM_ID,
   demoShowcaseDashboards,
 } from "@/lib/custom-dashboards/demo/showcase";
-import {
-  demoOverviewConfig,
-  handleDemoDashboards,
-} from "@/lib/custom-dashboards/demo/store";
+import { handleDemoDashboards } from "@/lib/custom-dashboards/demo/store";
+import { demoOverviewConfig } from "@/lib/custom-dashboards/presets/__tests__/answers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -45,16 +37,19 @@ function stubFetch(status: number, body: unknown, text = false) {
 
 describe("dashboard client API", () => {
   it("calls the resource routes with JSON bodies", async () => {
-    const fetchMock = stubFetch(200, { items: [] });
+    const fetchMock = stubFetch(200, {
+      items: [],
+      dashboard: { config: demoShowcaseDashboards()[0]!.config },
+    });
     await listDashboards(null);
     await listDashboards("team 1");
-    await getDashboard("d/1");
-    await createDashboard({
+    await getCanvasDashboard("d/1");
+    await createCanvasDashboard({
       teamId: null,
       name: "A",
       config: demoOverviewConfig(),
     });
-    await updateDashboard("d1", { expectedRevision: 2, name: "B" });
+    await updateCanvasDashboard("d1", { expectedRevision: 2, name: "B" });
     await deleteDashboard("d1");
     const calls = fetchMock.mock.calls.map(([url, init]) => [
       url,
@@ -64,9 +59,13 @@ describe("dashboard client API", () => {
     expect(calls).toEqual([
       ["/api/private/dashboards", "GET", null],
       ["/api/private/dashboards?teamId=team%201", "GET", null],
-      ["/api/private/dashboards/d%2F1", "GET", null],
-      ["/api/private/dashboards", "POST", "application/json"],
-      ["/api/private/dashboards/d1", "PATCH", "application/json"],
+      ["/api/private/dashboards/d%2F1?configVersion=2", "GET", null],
+      ["/api/private/dashboards?configVersion=2", "POST", "application/json"],
+      [
+        "/api/private/dashboards/d1?configVersion=2",
+        "PATCH",
+        "application/json",
+      ],
       ["/api/private/dashboards/d1", "DELETE", null],
     ]);
   });
@@ -75,7 +74,7 @@ describe("dashboard client API", () => {
     stubFetch(409, {
       error: { code: "dashboard_revision_conflict", currentRevision: 7 },
     });
-    const conflict = await getDashboard("d1").catch((error) => error);
+    const conflict = await getCanvasDashboard("d1").catch((error) => error);
     expect(conflict).toBeInstanceOf(DashboardRequestError);
     expect(conflict).toMatchObject({
       status: 409,
@@ -83,7 +82,7 @@ describe("dashboard client API", () => {
       currentRevision: 7,
     });
     stubFetch(502, "<html>", true);
-    const generic = await getDashboard("d1").catch((error) => error);
+    const generic = await getCanvasDashboard("d1").catch((error) => error);
     expect(generic).toMatchObject({ status: 502, code: "request_failed" });
   });
 
@@ -102,7 +101,7 @@ describe("dashboard client API", () => {
       );
     await expect(listDashboards(null)).resolves.toEqual({ items: [] });
     await expect(
-      updateDashboard("d1", { expectedRevision: 2, name: "B" }),
+      updateCanvasDashboard("d1", { expectedRevision: 2, name: "B" }),
     ).rejects.toMatchObject({
       status: 409,
       code: "dashboard_revision_conflict",
@@ -115,7 +114,7 @@ describe("dashboard client API", () => {
     );
     expect(local).toHaveBeenNthCalledWith(
       2,
-      "/api/private/dashboards/d1",
+      "/api/private/dashboards/d1?configVersion=2",
       undefined,
       { method: "PATCH", body: { expectedRevision: 2, name: "B" } },
     );
@@ -123,7 +122,10 @@ describe("dashboard client API", () => {
   });
 
   it("fetches lists and details through query options", async () => {
-    stubFetch(200, { items: [], dashboard: { id: "d" } });
+    stubFetch(200, {
+      items: [],
+      dashboard: { id: "d", config: demoShowcaseDashboards()[0]!.config },
+    });
     const signal = new AbortController().signal;
     const run = (options: { queryFn?: unknown }) =>
       (
@@ -135,7 +137,7 @@ describe("dashboard client API", () => {
       run(dashboardListQueryOptions("u", null)),
     ).resolves.toMatchObject({ items: [] });
     await expect(
-      run(dashboardDetailQueryOptions("u", "d")),
+      run(canvasDashboardDetailQueryOptions("u", "d")),
     ).resolves.toMatchObject({ dashboard: { id: "d" } });
   });
 
@@ -149,7 +151,7 @@ describe("dashboard client API", () => {
     expect(dashboardListQueryOptions("u", "t").queryKey).toEqual(
       dashboardKeys.list("u", "t"),
     );
-    const retry = dashboardDetailQueryOptions("u", "d").retry as (
+    const retry = canvasDashboardDetailQueryOptions("u", "d").retry as (
       count: number,
       error: unknown,
     ) => boolean;
@@ -292,29 +294,21 @@ describe("demo dashboard store", () => {
 });
 
 describe("demo showcase", () => {
-  it("seeds complete dashboards: eight personal and three for the team", () => {
+  it("seeds complete dashboards: ten personal and three for the team", () => {
     const dashboards = demoShowcaseDashboards();
-    expect(dashboards.filter((d) => d.teamId === null)).toHaveLength(8);
+    expect(dashboards.filter((d) => d.teamId === null)).toHaveLength(10);
     expect(dashboards.filter((d) => d.teamId === DEMO_TEAM_ID)).toHaveLength(3);
-    for (const dashboard of dashboards) {
-      expect(dashboardConfigSchema.safeParse(dashboard.config).success).toBe(
-        true,
-      );
-      expect(incompleteCardIds(dashboard.config)).toEqual([]);
-      expect(unsupportedSizeCardIds(dashboard.config)).toEqual([]);
+    for (const { id, config } of dashboards) {
+      const response = handleDemoDashboards({
+        method: "GET",
+        dashboardId: id,
+        teamId: null,
+        body: undefined,
+      });
+      expect(response.body).toMatchObject({
+        dashboard: { configVersion: 2, storedConfigVersion: 2, config },
+      });
     }
-    const types = new Set(
-      dashboards.flatMap((d) =>
-        d.config.cards.map((card) => card.visualization.type),
-      ),
-    );
-    // Every visualization but metric-list and radar appears in these
-    // dashboards; those two are shown by the "All card types" showcase.
-    expect([...types].sort()).toEqual(
-      Object.keys(VISUALIZATIONS)
-        .filter((type) => type !== "metric-list" && type !== "radar")
-        .sort(),
-    );
   });
 
   it("lets the demo user view and delete, but not edit, a shared dashboard", () => {

@@ -34,6 +34,7 @@ import { HoverHint } from "../charts/hover-hint";
 import { cn } from "../utils/cn";
 import {
   canvasAxisWidth,
+  canvasCategoryRows,
   canvasCategoryTick,
   CanvasChartFrame,
   type CanvasChartSelect,
@@ -445,10 +446,12 @@ function RowsChart({
           <XAxis
             type="category"
             dataKey="key"
-            tick={columnTick}
+            tick={scene.mode === "diverging-bar" ? CHART_TICK : columnTick}
             tickLine={false}
             axisLine={false}
-            interval={0}
+            tickFormatter={(key) => byKey.get(String(key))?.label ?? ""}
+            interval={scene.mode === "diverging-bar" ? "preserveStartEnd" : 0}
+            minTickGap={CHART_MIN_TICK_GAP}
           />
         ) : (
           <XAxis
@@ -974,28 +977,25 @@ function RatioView({
  * The bar presets that have no time axis, on the shared Recharts chrome:
  * category and diverging bars, waterfall, Pareto and ratio bar.
  */
-/** The least width of an upright category, and height of a sideways one. */
+/** The least width of an upright category. */
 const CATEGORY_WIDTH = 28;
-const CATEGORY_HEIGHT = 22;
-/** Room the title and legend take from a chart's height. */
-const CHROME_HEIGHT = 72;
 
 type RowsSceneOf = Extract<CanvasBarsChartProps["scene"], { kind: "rows" }>;
 
-/** Settles an "auto" direction for the measured size, keeping the rows that
- * still have a line each once turned. */
+/** Fit one label per horizontal category, including explicit horizontal
+ * rankings. Time-ordered signed bars can still thin their date ticks. */
 function orient(
   scene: RowsSceneOf,
   box: { readonly width: number; readonly height: number },
 ): RowsSceneOf {
-  if (scene.orientation !== "auto") return scene;
-  if (box.width / Math.max(1, scene.rows.length) >= CATEGORY_WIDTH)
+  if (scene.mode !== "category-bar" || scene.orientation === "vertical")
+    return scene;
+  if (
+    scene.orientation === "auto" &&
+    box.width / Math.max(1, scene.rows.length) >= CATEGORY_WIDTH
+  )
     return { ...scene, orientation: "vertical" };
-  const fit = Math.max(
-    3,
-    Math.floor((box.height - CHROME_HEIGHT) / CATEGORY_HEIGHT),
-  );
-  const rows = scene.rows.slice(0, fit);
+  const rows = scene.rows.slice(0, canvasCategoryRows(box.height));
   return {
     ...scene,
     orientation: "horizontal",
@@ -1041,7 +1041,7 @@ export function CanvasBarsChart({
         <RowsChart
           scene={rows}
           showAxes={showAxes}
-          everyRow={scene.orientation === "auto" && !vertical}
+          everyRow={!vertical && scene.mode === "category-bar"}
           onSelect={onSelect}
         />
       </CanvasChartFrame>
