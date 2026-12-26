@@ -190,7 +190,7 @@ export function canvasPairsScene(
       string,
     ],
     paired: Boolean(after),
-    unitName: axisUnit(before),
+    unitName: axisUnit(before, props.model.visual),
     previousLabel: chartReferenceLabels(props.messages).previous,
     shown: [shown.length, all.length],
     rows: shown.map(({ row, a, b }, index) => {

@@ -175,6 +175,8 @@ export async function runDashboardResource(
   access: DashboardAccess,
   operation: "discover" | "get_resource" | "save_resource" | "delete_resource",
   input: Input,
+  // Server-only reference scans need bindings omitted by V1 migration.
+  onStoredDefinition?: (config: DashboardConfig | DashboardConfigV2) => void,
 ) {
   const db = createDatabaseRuntime(env.DB);
   const target = input.subject;
@@ -289,17 +291,17 @@ export async function runDashboardResource(
     checkSourceSet(configSources(config).values());
   async function getConfig(row: Row) {
     // Migration can omit historical operands. Authorize the original graph too.
-    if (
-      row.configVersion === DASHBOARD_CONFIG_VERSION &&
-      !(await getLegacyConfig(row))
-    )
-      return null;
+    const legacy =
+      row.configVersion === DASHBOARD_CONFIG_VERSION
+        ? await getLegacyConfig(row)
+        : undefined;
+    if (legacy === null) return null;
     const normalized = normalizeDashboardConfig(
       row.configJson,
       row.configVersion,
     );
     return normalized.ok && (await checkSources(normalized.config))
-      ? normalized
+      ? { ...normalized, stored: legacy ?? normalized.config }
       : null;
   }
   async function getLegacyConfig(row: Row) {
@@ -691,7 +693,9 @@ export async function runDashboardResource(
       (input.includeConfig && input.cardId)
     )
       throw Error("invalid_input");
-    return detail(row, config);
+    const definition = detail(row, config);
+    if (input.includeConfig) onStoredDefinition?.(normalized.stored);
+    return definition;
   }
   if (operation === "delete_resource") {
     if (row.ownerUserId !== actor && row.visibility !== "team")

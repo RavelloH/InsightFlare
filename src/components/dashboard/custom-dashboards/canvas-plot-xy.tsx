@@ -19,7 +19,6 @@ import {
   type ChartLegendItem,
   chartReferenceLabels,
   chartShowsAxes,
-  isChartDurationUnit,
 } from "./canvas-chart-chrome";
 import { canvasMetricPolarity } from "./canvas-metric-presentation";
 import {
@@ -45,6 +44,7 @@ import type { CanvasPlotProps } from "./canvas-render";
 import {
   type CanvasBoundField,
   canvasFieldValue,
+  durationValueHasUnit,
   formatCanvasFieldCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
@@ -58,11 +58,12 @@ const MAX_LEGEND = 8;
 const COLOR_STEPS = 5;
 
 /** An axis is named for its field, with a unit its ticks do not imply. */
-function axisName({ column }: CanvasBoundField) {
+function axisName(props: CanvasPlotProps, field: CanvasBoundField) {
+  const { column } = field;
   return column.unit &&
     column.unit !== "count" &&
     column.unit !== "ratio" &&
-    !isChartDurationUnit(column.unit)
+    !durationValueHasUnit(field, props.model.visual)
     ? `${column.label} (${column.unit})`
     : column.label;
 }
@@ -345,8 +346,8 @@ export function canvasXyScene(props: CanvasPlotProps): CanvasXyScene | null {
     referenceColor: gold,
     formatX: (value) => tickText(props, xf, value),
     formatY: (value) => tickText(props, yf, value),
-    xName: axisName(xf),
-    yName: axisName(yf),
+    xName: axisName(props, xf),
+    yName: axisName(props, yf),
     // Zero-size bubbles are not drawn, so they count as not shown.
     shown: [drawn, all.length],
     ...(list.length > MAX_LEGEND ? { more: list.length - MAX_LEGEND } : {}),

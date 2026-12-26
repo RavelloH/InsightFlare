@@ -1194,6 +1194,51 @@ describe("dashboard write and dependency guardrails", () => {
     ).toEqual([]);
   });
 
+  it("scans authorized stored bindings even when the V2 tile omits them", async () => {
+    const { database, env, access } = fixture();
+    try {
+      const config = legacyMetric();
+      const slot = config.cards[0]!.slots.value!;
+      slot.type!.definitionId = "goal.converted";
+      slot.bindings[0]!.sourceParams.goalId = "first";
+      slot.bindings.push({
+        ...slot.bindings[0]!,
+        id: "second",
+        sourceParams: { goalId: "checkout" },
+      });
+      const target = {
+        type: "goal" as const,
+        siteId: "site-a",
+        id: "checkout",
+      };
+      expect(
+        dashboardReferences(migrateDashboardConfigV1(config), target),
+      ).toEqual([]);
+      insertRow(database, "legacy", config, 1);
+      const before = snapshot(database, "legacy");
+      const hidden = structuredClone(config);
+      // Only the omitted binding is inaccessible. Authorize the stored graph
+      // before reporting even the visible first binding.
+      const hiddenBindings = hidden.cards[0]!.slots.value!.bindings;
+      hiddenBindings[0]!.sourceParams.goalId = target.id;
+      hiddenBindings[1]!.source = { type: "site", siteId: "forbidden" };
+      insertRow(database, "hidden", hidden, 1);
+      const scan = await scanVisibleDashboardReferences(
+        env,
+        access,
+        team.id,
+        target,
+        new AbortController().signal,
+      );
+      expect(scan.items).toEqual([
+        expect.objectContaining({ dashboardId: "legacy", bindingId: "second" }),
+      ]);
+      expect(snapshot(database, "legacy")).toEqual(before);
+    } finally {
+      database.close();
+    }
+  });
+
   it("caps the visible dependency scan before it exposes extra bindings or claims completeness", async () => {
     const { database, env, access } = fixture();
     try {

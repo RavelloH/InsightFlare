@@ -26,6 +26,7 @@ import {
   type OperandKey,
   parseFormula,
 } from "@/lib/custom-dashboards/calc/formula";
+import { calendarDateSources } from "@/lib/custom-dashboards/contract/canvas-http";
 import type {
   Binding,
   DashboardCard,
@@ -1569,12 +1570,18 @@ export interface CanvasCardReadOptions {
     filters: FilterDocument,
     signal: AbortSignal,
     factBrush?: ExploreFactBrush,
-  ) => Promise<AnalyticsResult<ExploreResult>>;
+  ) => Promise<CanvasExploreResult>;
 }
+
+// The scheduler shares the page across cards, including its sampling provenance.
+export type CanvasExploreResult = AnalyticsResult<ExploreResult> & {
+  readonly demoSampled?: true;
+};
 
 export type CanvasQueryRead =
   | {
       readonly status: "ok" | "partial";
+      readonly demoSampled?: true;
       readonly queryId: string;
       readonly current: TypedDataset;
       readonly reference?: TypedDataset;
@@ -1838,7 +1845,7 @@ async function exploreCanvasQuery(
   runResolved: ResolvedCanvasRead,
   hasContinuationBudget: (reserve?: number) => boolean | Promise<boolean>,
   resolvedScope?: ResolvedCanvasScopedExplore,
-  admittedFirstPage?: AnalyticsResult<ExploreResult>,
+  admittedFirstPage?: CanvasExploreResult,
   /** A condition that may stand in for reading every further page. */
   pushedFilter?: (window: TimeWindow, pageSize: number) => string | undefined,
   /** A step needs a reference period read as completely as the current one,
@@ -1950,6 +1957,7 @@ async function exploreCanvasQuery(
           ...current,
           ...(ref.status === "partial" ? { status: "partial" as const } : {}),
           reference: ref.current,
+          ...(ref.demoSampled ? { demoSampled: true } : {}),
           ...(!current.continuationReason && ref.continuationReason
             ? { continuationReason: ref.continuationReason }
             : {}),
@@ -1967,7 +1975,7 @@ async function exploreCanvasQuery(
   const readPage = (
     pageInput: SiteExploreQueryDto,
     pageFilters = filters,
-  ): Promise<AnalyticsResult<ExploreResult>> => {
+  ): Promise<CanvasExploreResult> => {
     if (scoped)
       return runResolved(
         scoped.identity,
@@ -2170,6 +2178,7 @@ async function exploreCanvasQuery(
       datasets.current.metadata.completeness === "partial" ? "partial" : "ok",
     queryId: query.id,
     ...datasets,
+    ...(result.demoSampled ? { demoSampled: true } : {}),
     ...(continuationReason ? { continuationReason } : {}),
   };
 }
@@ -2189,12 +2198,19 @@ const REREAD_COMPARISON_SHAPES: readonly string[] = [
 async function fixedCanvasQuery(
   config: CanvasReadableConfig,
   query: Exclude<DashboardQueryV2, { kind: "explore" }>,
-  sourceCard: Pick<DashboardCardV2, "id">,
+  sourceCard: Pick<DashboardCardV2, "id" | "visualization">,
   options: CanvasCardReadOptions,
   run: CanvasExecute,
   runResolved: ResolvedCanvasRead,
 ): Promise<CanvasQueryRead> {
-  const cardId = sourceCard.id;
+  const { id: cardId, visualization } = sourceCard;
+  // A calendar cell is one local date, even when a sibling chart groups by week.
+  // Pin the fixed provider and its dataset grain together, including comparisons.
+  if (
+    query.shape === "time-series" &&
+    calendarDateSources(visualization)?.includes(query.id)
+  )
+    options = { ...options, interval: "day" };
   const { context } = query;
   const header = headerReference(query, options);
   const comparability =

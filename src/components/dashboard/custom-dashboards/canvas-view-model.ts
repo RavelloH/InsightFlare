@@ -761,6 +761,24 @@ export function canvasFieldOverride(
   )?.style;
 }
 
+/** A duration rendered as a plain number needs its unit in the caption.
+ * A converted display unit is already suffixed by formatCanvasFieldCell. */
+export function durationValueHasUnit(
+  field: CanvasBoundField,
+  visual?: VisualizationV2,
+) {
+  const unit = field.column.unit;
+  if (resolveCanvasUnit(unit)?.dimension !== "duration") return false;
+  const style = visual && canvasFieldOverride(field, visual);
+  return (
+    !style?.format ||
+    style.format === "auto" ||
+    style.format === "duration" ||
+    (style.displayUnit !== unit &&
+      resolveCanvasUnit(style.displayUnit ?? null)?.dimension === "duration")
+  );
+}
+
 /** Pass the decimal string itself: ECMA-402 uses its exact mathematical value. */
 function formatCanvasNumericText(
   locale: Locale,
@@ -888,7 +906,7 @@ export function formatCanvasFieldCell(
   }
   if (
     mode === "duration" ||
-    (mode === undefined &&
+    ((mode === undefined || mode === "auto") &&
       resolveCanvasUnit(displayUnit)?.dimension === "duration")
   ) {
     const unit = resolveCanvasUnit(displayUnit);

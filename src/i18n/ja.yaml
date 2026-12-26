@@ -5075,7 +5075,7 @@ customDashboards:
     events: "イベント分析"
   templateDescriptions:
     blank: "ゼロからカードを追加"
-    traffic-overview: "過去 7 日間と前週を比較し、人気ページと主な参照元を確認"
+    traffic-overview: "直近 7 日間とその前の 7 日間を比較し、人気ページと主な参照元を確認"
     today: "現在のオンライン人数、時間別の流入、参照リンク、今日のイベントを追跡"
     trends: "90 日間のカレンダー、移動平均、活発な時間帯から周期と変動を把握"
     content: "入口と離脱ページ、閲覧時間から読者の関心を引く記事を特定"

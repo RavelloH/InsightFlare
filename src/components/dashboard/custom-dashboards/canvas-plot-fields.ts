@@ -19,7 +19,6 @@ import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import {
   chartReferenceLabels,
   chartReferenceRows,
-  isChartDurationUnit,
 } from "./canvas-chart-chrome";
 import { resolveCanvasColor } from "./canvas-palette";
 import type { CanvasPlotProps } from "./canvas-render";
@@ -29,6 +28,7 @@ import {
   canvasNumber,
   canvasPreviousShareWhole,
   canvasShareWhole,
+  durationValueHasUnit,
   formatCanvasFieldCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
@@ -302,10 +302,11 @@ export function unit(field: CanvasBoundField | undefined) {
   return own && own !== "count" ? own : field?.column.label;
 }
 
-/** Duration ticks already include their display unit, which can change
- * with scale. Name the axis after the measure instead of its storage unit. */
-export function axisUnit(field: CanvasBoundField | undefined) {
-  return field && isChartDurationUnit(field.column.unit)
+export function axisUnit(
+  field: CanvasBoundField | undefined,
+  visual?: CanvasPlotProps["model"]["visual"],
+) {
+  return field && durationValueHasUnit(field, visual)
     ? field.column.label
     : unit(field);
 }

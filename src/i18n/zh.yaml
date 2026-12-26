@@ -5058,7 +5058,7 @@ customDashboards:
     events: "事件分析"
   templateDescriptions:
     blank: "从零开始添加卡片"
-    traffic-overview: "查看近七天流量与上周的差异，找出热门页面和主要来源"
+    traffic-overview: "对比最近七天与此前七天的流量，找出热门页面和主要来源"
     today: "跟踪当前在线人数、逐时流量、来源链接和今日事件"
     trends: "从 90 天日历、移动平均和活跃时段中识别周期与波动"
     content: "结合入口、退出页面和阅读时长，判断哪些内容留住了读者"

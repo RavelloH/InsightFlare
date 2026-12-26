@@ -9,7 +9,6 @@ import type { SiteExploreQueryDto } from "@/lib/api-v1/contract/dto/explore";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
 import type {
-  AnalyticsResult,
   FilterDocument,
   QueryContext,
 } from "@/lib/edge/analytics/contract";
@@ -18,7 +17,6 @@ import {
   parseEventKey,
 } from "@/lib/edge/analytics/contract/event-identity";
 import {
-  type ExploreResult,
   isEntityExplore,
   normalizeExploreEventTarget,
 } from "@/lib/edge/analytics/contract/operations/explore";
@@ -27,7 +25,11 @@ import type { SemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic
 import type { FilterExpression } from "@/lib/filter-contract";
 import type { SecretSource } from "@/lib/secrets";
 
-import type { CanvasCardReadOptions, CanvasQueryIntent } from "./card-data";
+import type {
+  CanvasCardReadOptions,
+  CanvasExploreResult,
+  CanvasQueryIntent,
+} from "./card-data";
 
 export interface AuthorizedCanvasExploreSite {
   readonly context: QueryContext;
@@ -86,7 +88,7 @@ export interface ResolvedCanvasScopedExplore {
     filters: FilterDocument,
     signal: AbortSignal,
     factBrush?: ExploreFactBrush,
-  ) => Promise<AnalyticsResult<ExploreResult>>;
+  ) => Promise<CanvasExploreResult>;
 }
 
 /** Only the authenticated private host supplies this resolver. The resolved

@@ -5181,7 +5181,7 @@ customDashboards:
     events: "Event activity"
   templateDescriptions:
     blank: "Start from scratch"
-    traffic-overview: "Compare this week with last week and find top pages and referrers"
+    traffic-overview: "Compare traffic over the last seven days with the previous seven and find top pages and referrers"
     today: "Track live visitors, hourly traffic, referring links and events today"
     trends: "Spot patterns across 90 days with a calendar, moving average and active hours"
     content: "See which pages hold attention using entry, exit and reading time"
