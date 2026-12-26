@@ -553,6 +553,11 @@ export interface ExploreColumn extends Omit<
   readonly operation?: EventExploreColumn["operation"] | "metric";
 }
 export interface ExploreResult extends Omit<EventExploreResult, "columns"> {
+  /** Private Canvas ranking over the full window, with no continuation. */
+  readonly canvasRankTruncated?: {
+    readonly current: boolean;
+    readonly reference: boolean;
+  };
   readonly source: ExploreQuery["source"];
   readonly columns: readonly ExploreColumn[];
 }

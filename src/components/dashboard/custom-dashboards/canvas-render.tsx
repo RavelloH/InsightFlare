@@ -14,6 +14,7 @@ import dynamic from "@/lib/dynamic";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import {
   canvasMetricPolarity,
@@ -101,6 +102,11 @@ export function canvasReadyStatus(
   if (model.issues.length)
     return datasets.length && nothingRead ? "empty" : "error";
   if (model.family === "content") return "ready";
+  // A transform may discard every row while its input still has data.
+  // Only the current datasets bound to the chart can supply marks.
+  const bound = Object.values(model.roles).flat();
+  if (bound.length && bound.every(({ dataset }) => !dataset.rows.length))
+    return "empty";
   return nothingRead ||
     (METER_PRESETS.has(model.presetId ?? "") &&
       datasets.every((set) => !set.rows.length || matchedNothing(set)))
@@ -280,10 +286,20 @@ export function CanvasRender({
   const returnedShare =
     model.roles.weight?.[0]?.dataset.metadata.categoryShare?.basis ===
     "returned-counts";
+  const rankLimit =
+    model.family === "table"
+      ? model.roles.measures?.[0]?.dataset.metadata.rankLimit
+      : undefined;
   const caveats = [
     note,
     returnedShare ? messages.customDashboards.returnedCategoryShare : null,
-    model.partial ? copy.partial : null,
+    rankLimit
+      ? formatI18nTemplate(copy.rankLimit, {
+          count: rankLimit.toLocaleString(locale),
+        })
+      : model.partial
+        ? copy.partial
+        : null,
     model.approximate ? copy.approximate : null,
     model.precisionUnknown ? copy.precision : null,
     demoSampled ? copy.demoSampleHint : model.mock ? copy.mock : null,

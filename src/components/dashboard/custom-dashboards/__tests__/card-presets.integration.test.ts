@@ -163,6 +163,38 @@ it("preserves fractional visit durations in a single-site average", async () => 
   }
 });
 
+it("shows an empty campaign chart when all visits are untagged", async () => {
+  const fixture = openPresetDatabase();
+  try {
+    const result = instantiateCardPreset(
+      getCardPreset("campaigns")!,
+      { source: SOURCES.site, dimension: "utmCampaign" },
+      { title: "Campaigns" },
+    );
+    if (!result.ok) throw new Error(JSON.stringify(result.issues));
+    const status = async () => {
+      const read = await readPresetCard(fixture.env, result.card, result.size);
+      expect(read.status).toBe("ok");
+      expect(read.datasets.some((set) => set.rows.length)).toBe(true);
+      const model = buildCanvasViewModel(
+        result.card.visualization,
+        read.datasets,
+        read.referenceDatasets,
+        result.size,
+      );
+      expect(model.issues).toEqual([]);
+      return canvasReadyStatus(model, read.datasets);
+    };
+    expect(await status()).toBe("ready");
+    fixture.db.exec(
+      "UPDATE visits SET utm_campaign='' WHERE started_at >= " + REPORT.from,
+    );
+    expect(await status()).toBe("empty");
+  } finally {
+    fixture.db.close();
+  }
+});
+
 it("keeps a month of grouped Canvas results complete across 18 sites", async () => {
   const large = openPresetDatabase();
   try {
@@ -249,8 +281,14 @@ it("keeps a month of grouped Canvas results complete across 18 sites", async () 
           });
       }
     }
-    // A wide ranking must fail explicitly, never return a plausible prefix.
-    large.db.exec("UPDATE visits SET pathname='/'||visit_id WHERE site_pk=2");
+    // More than 1,000 paths. The most viewed path sorts after all the
+    // one-off paths, so limiting groups before ranking loses it.
+    large.db.exec(
+      "UPDATE visits SET pathname=CASE WHEN site_pk=2 THEN '/'||visit_id ELSE '/z-popular' END",
+    );
+    large.db
+      .prepare("UPDATE visits SET pathname=? WHERE site_pk=3")
+      .run("/" + "a".repeat(2047));
     const pages = overview.cards.findIndex((c) => c.preset === "top-pages");
     const overflow = await readPresetCard(
       large.env,
@@ -258,7 +296,59 @@ it("keeps a month of grouped Canvas results complete across 18 sites", async () 
       built.config.layout.items[pages]!.size,
       report,
     );
-    expect(overflow.queries).toMatchObject([
+    expect(overflow.status).toBe("partial");
+    const ranked = overflow.datasets[0]!;
+    expect(ranked.metadata).toMatchObject({
+      completeness: "partial",
+      truncated: true,
+      rankLimit: 1000,
+    });
+    expect(ranked.totals).toBeUndefined();
+    expect(ranked.rows).toHaveLength(1000);
+    const expected = large.db
+      .prepare(
+        "SELECT pathname, count(*) AS views FROM visits GROUP BY pathname ORDER BY views DESC, pathname LIMIT 1000",
+      )
+      .all();
+    expect(ranked.rows.map((row) => row.values)).toEqual(
+      expected.map(({ pathname, views }) => ({
+        category: { kind: "value", value: pathname },
+        value: { kind: "value", value: views },
+      })),
+    );
+    const model = buildCanvasViewModel(
+      built.config.cards[pages]!.visualization,
+      overflow.datasets,
+      overflow.referenceDatasets,
+      built.config.layout.items[pages]!.size,
+    );
+    expect(canvasReadyStatus(model, overflow.datasets)).toBe("ready");
+    expect(model.partial).toBe(true);
+    expect(model.roles.measures?.[0]?.dataset.metadata.rankLimit).toBe(1000);
+    // An ascending query must not be silently answered with the top paths.
+    const unranked = structuredClone(built.config.cards[pages]!);
+    const query = unranked.queries[0]!;
+    if (query.kind !== "explore") throw new Error("Expected Explore");
+    query.definition.sort = { id: "value", direction: "asc" };
+    const rejected = await readPresetCard(
+      large.env,
+      unranked,
+      built.config.layout.items[pages]!.size,
+      report,
+    );
+    expect(rejected.queries).toMatchObject([
+      { status: "error", code: "query-cost-exceeded" },
+    ]);
+    large.db
+      .prepare("UPDATE visits SET pathname=? || visit_id WHERE site_pk=2")
+      .run("/" + "a".repeat(600));
+    const tooWide = await readPresetCard(
+      large.env,
+      built.config.cards[pages]!,
+      built.config.layout.items[pages]!.size,
+      report,
+    );
+    expect(tooWide.queries).toMatchObject([
       { status: "error", code: "query-cost-exceeded" },
     ]);
   } finally {
