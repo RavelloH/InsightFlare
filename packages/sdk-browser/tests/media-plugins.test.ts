@@ -385,6 +385,36 @@ describe("YouTube players", () => {
       ),
     ).toEqual([]);
   });
+
+  it("stops focus polling and cancels the handshake when collection is disabled", () => {
+    const page = visit("youtube", FRAME);
+    const player = embed(page);
+    player.click();
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    page.api().setMode("disabled");
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(5000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(player.asked()).toEqual([]);
+  });
+
+  it("fails silently if iframe.src is cleared during the handshake delay", () => {
+    for (const clear of [
+      (frame: HTMLIFrameElement) => {
+        frame.src = "";
+      },
+      (frame: HTMLIFrameElement) => {
+        frame.removeAttribute("src");
+      },
+    ]) {
+      const page = visit("youtube", FRAME);
+      const player = embed(page);
+      player.click();
+      clear(player.frame);
+      expect(() => vi.advanceTimersByTime(1000)).not.toThrow();
+      expect(player.asked()).toEqual([]);
+    }
+  });
 });
 
 describe("Vimeo players", () => {
@@ -456,5 +486,28 @@ describe("Vimeo players", () => {
     );
     embed(page).say({ event: "playing", data: { seconds: 0, duration: 9 } });
     expect(await media(page)).toEqual([]);
+  });
+
+  it("stops focus polling and sends no messages after collection is disabled", () => {
+    const page = visit("vimeo", FRAME + FRAME);
+    const [first, second] = [embed(page, 0), embed(page, 1)];
+    first.focus();
+    page.win.dispatchEvent(new page.win.Event("blur"));
+    page.api().setMode("disabled");
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(5000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(first.asked()).toEqual([]);
+    expect(second.asked()).toEqual([]);
+
+    page.api().setMode("active");
+    first.click();
+    expect(first.asked().length).toBeGreaterThan(5);
+    page.api().setMode("disabled");
+    expect(vi.getTimerCount()).toBe(0);
+    second.focus();
+    vi.advanceTimersByTime(5000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(second.asked()).toEqual([]);
   });
 });

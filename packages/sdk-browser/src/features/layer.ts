@@ -57,12 +57,21 @@ S.onVisit_ = (visit) => {
     if (epoch == S.epoch_) read(name, item);
 };
 
+{
+  const nextSkip = S.onSkip_;
+  S.onSkip_ = () => {
+    nextSkip?.();
+    early = [];
+  };
+}
+
 /** Handlers are asked in the order they were added. */
 export function onLayer(name: string, handler: Handler) {
   if (handlers[name]) return void handlers[name].push(handler);
   handlers[name] = [handler];
   let started: unknown;
   S.modes_.push(() => {
+    if (!allowed()) early = [];
     if (started) return;
     started = 1;
     // Many sites set the array up later, and some replace it.
