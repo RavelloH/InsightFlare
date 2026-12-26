@@ -10,6 +10,7 @@ import {
   RiFileList3Line,
   RiFlagLine,
   RiLightbulbLine,
+  RiMailCloseLine,
   RiNotification3Line,
   RiPulseLine,
   RiSendPlaneLine,
@@ -188,7 +189,7 @@ function NotificationRow({
       triggerClassName="px-4 font-normal"
       contentClassName="space-y-5 px-4 sm:pl-16"
       title={
-        <span className="flex items-start gap-3">
+        <span className="flex items-center gap-3">
           <span
             aria-hidden
             className={cn(
@@ -201,11 +202,13 @@ function NotificationRow({
               <span className="absolute -top-1 -right-1 size-2.5 rounded-full border-2 border-card bg-primary" />
             ) : null}
           </span>
+          {/* One line each while closed, so that all rows are equally high. */}
           <span className="min-w-0 flex-1 space-y-0.5">
-            <span className="flex items-baseline justify-between gap-3">
+            <span className="flex min-h-5 items-center gap-2">
               <span
                 className={cn(
-                  "min-w-0 text-sm break-words text-foreground",
+                  "min-w-0 text-sm text-foreground",
+                  open ? "break-words" : "truncate",
                   isUnread && "font-semibold",
                 )}
               >
@@ -214,25 +217,30 @@ function NotificationRow({
                 ) : null}
                 {title}
               </span>
-              <time
-                dateTime={new Date(item.createdAt * 1000).toISOString()}
-                className="shrink-0 text-muted-foreground tabular-nums"
-              >
-                {time}
-              </time>
+              {textOf(email.status) === "failed" ? (
+                <Badge variant="destructive" className="shrink-0">
+                  <RiMailCloseLine aria-hidden className="sm:hidden" />
+                  <span className="sr-only sm:not-sr-only">
+                    {copy.emailFailed}
+                  </span>
+                </Badge>
+              ) : null}
             </span>
             <span
               className={cn(
-                "block break-words text-muted-foreground",
-                !open && "line-clamp-2 sm:line-clamp-1",
+                "block text-muted-foreground",
+                open ? "break-words" : "truncate",
               )}
             >
               {summary}
             </span>
-            {textOf(email.status) === "failed" ? (
-              <Badge variant="destructive">{copy.emailFailed}</Badge>
-            ) : null}
           </span>
+          <time
+            dateTime={new Date(item.createdAt * 1000).toISOString()}
+            className="shrink-0 text-right text-muted-foreground tabular-nums"
+          >
+            {time}
+          </time>
         </span>
       }
     >

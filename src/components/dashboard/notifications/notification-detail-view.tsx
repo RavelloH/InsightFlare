@@ -47,17 +47,33 @@ export function NotificationDetailView({
       {lead && !content.summary.startsWith(lead) ? (
         <p className="break-words whitespace-pre-line">{lead}</p>
       ) : null}
-      {figures.length > 0 ? (
-        <div className="space-y-2">
-          <dl className="flex flex-wrap gap-x-10 gap-y-3">
-            {figures.map((figure) => (
-              <Figure key={figure.label} {...figure} />
-            ))}
-          </dl>
-          {note ? <p>{note}</p> : null}
+      {figures.length > 0 || picture ? (
+        <div
+          className={cn(
+            "grid gap-x-10 gap-y-5",
+            figures.length > 0 &&
+              picture &&
+              "lg:grid-cols-[minmax(9rem,13rem)_minmax(0,1fr)]",
+          )}
+        >
+          {figures.length > 0 ? (
+            <div className="space-y-3">
+              <dl
+                className={cn(
+                  "flex flex-wrap gap-x-10 gap-y-3",
+                  picture && "lg:flex-col",
+                )}
+              >
+                {figures.map((figure) => (
+                  <Figure key={figure.label} {...figure} />
+                ))}
+              </dl>
+              {note ? <p>{note}</p> : null}
+            </div>
+          ) : null}
+          {picture ? <Picture picture={picture} locale={locale} /> : null}
         </div>
       ) : null}
-      {picture ? <Picture picture={picture} locale={locale} /> : null}
       {conditions.length > 0 ? (
         <section className="space-y-2">
           <h3 className="font-medium text-foreground">{common.conditions}</h3>
@@ -246,7 +262,7 @@ function Picture({
     [chart.range, times],
   );
   return (
-    <figure className="min-w-0 space-y-2">
+    <figure className="flex min-w-0 flex-col gap-2">
       <figcaption className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <span>{caption}</span>
         {dashed ? (
@@ -262,43 +278,46 @@ function Picture({
           </span>
         ) : null}
       </figcaption>
-      <div className="h-32 min-w-0">
-        {kind === "bars" ? (
-          <ChangeBarChart
-            points={points}
-            interval={interval}
-            range={range}
-            color={color}
-            label={label}
-            {...(level === undefined
-              ? {}
-              : { expected: level, expectedLabel: dashed })}
-            locale={locale}
-            timeZone={timeZone}
-            formatValue={formatValue}
-          />
-        ) : (
-          <MetricAreaChart
-            points={points}
-            {...(comparison
-              ? {
-                  comparisonPoints: comparison,
-                  comparisonColor: "var(--color-muted-foreground)",
-                  comparisonLabel: dashed,
-                }
-              : {})}
-            color={color}
-            label={label}
-            locale={locale}
-            timeZone={timeZone}
-            interval={interval}
-            formatValue={formatValue}
-            animationKey={caption}
-            valueDomain={chart.total ? "data" : "zero"}
-            showAxes={!chart.total}
-            edgeFade={false}
-          />
-        )}
+      {/* As high as the numbers next to it, if they need more. */}
+      <div className="relative min-h-32 min-w-0 flex-1">
+        <div className="absolute inset-0">
+          {kind === "bars" ? (
+            <ChangeBarChart
+              points={points}
+              interval={interval}
+              range={range}
+              color={color}
+              label={label}
+              {...(level === undefined
+                ? {}
+                : { expected: level, expectedLabel: dashed })}
+              locale={locale}
+              timeZone={timeZone}
+              formatValue={formatValue}
+            />
+          ) : (
+            <MetricAreaChart
+              points={points}
+              {...(comparison
+                ? {
+                    comparisonPoints: comparison,
+                    comparisonColor: "var(--color-muted-foreground)",
+                    comparisonLabel: dashed,
+                  }
+                : {})}
+              color={color}
+              label={label}
+              locale={locale}
+              timeZone={timeZone}
+              interval={interval}
+              formatValue={formatValue}
+              animationKey={caption}
+              valueDomain={chart.total ? "data" : "zero"}
+              showAxes={!chart.total}
+              edgeFade={false}
+            />
+          )}
+        </div>
       </div>
     </figure>
   );
