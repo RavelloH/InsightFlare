@@ -279,6 +279,15 @@ describe("delivery queue", () => {
     ]);
   });
 
+  it("sends a pageview again without keepalive if the browser refuses it", async () => {
+    const t = load(["pageview"], {
+      status: (call) => (call === 0 ? -1 : 204),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.sent.map((entry) => entry.init?.keepalive)).toEqual([true, false]);
+    expect(t.sent[1].body).toEqual(t.sent[0].body);
+  });
+
   it("flushes everything with keepalive when the page is hidden", async () => {
     const t = load(["pageview", "lifecycle", "queue"]);
     t.api().track("a");
