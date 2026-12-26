@@ -3,7 +3,6 @@ import {
   type DataSource,
 } from "@/lib/custom-dashboards/contract/config";
 import {
-  type DashboardCardV2,
   type DashboardConfigV2,
   dashboardConfigV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -24,10 +23,12 @@ export interface DashboardPresetSlot {
 
 export interface DashboardPresetCard {
   readonly preset: string;
+  readonly titleKey?: string;
+  readonly fixedRange?: DashboardRangePreset;
   readonly answers?: CardPresetValues;
   readonly size?: CardSize;
   /** Read under this filter alone, and named for it. */
-  readonly only?: { readonly filterDsl: string; readonly titleKey: string };
+  readonly filterDsl?: string;
 }
 
 /**
@@ -36,8 +37,8 @@ export interface DashboardPresetCard {
  * configuration that later versions never touch.
  *
  * Cards are listed in reading order and sized to fill every row of the
- * six-column grid: a row of small figures, then bands of one large card
- * beside lists and trends. Four and two columns reflow the same order.
+ * six-column grid. Pairs of small figures and two-column charts let the
+ * same reading order flow across narrower screens.
  */
 export interface DashboardPreset {
   readonly id: string;
@@ -52,6 +53,15 @@ const card = (
   answers?: CardPresetValues,
   size?: CardSize,
 ): DashboardPresetCard => ({ preset, answers, size });
+const named = (
+  preset: string,
+  titleKey: string,
+  answers?: CardPresetValues,
+): DashboardPresetCard => ({
+  preset,
+  titleKey,
+  answers,
+});
 const figures = (...metrics: readonly string[]) =>
   metrics.map((metric) => card("traffic-kpi", { metric }));
 const by = (preset: string, dimension: string, size?: CardSize) =>
@@ -65,227 +75,257 @@ const mobile = (
 ): DashboardPresetCard => ({
   preset,
   answers: { metric },
-  only: { filterDsl: 'client.deviceType eq "mobile"', titleKey },
+  filterDsl: 'client.deviceType eq "mobile"',
+  titleKey,
 });
 
-const FIGURES = figures(
+const SITE: DashboardPresetSlot = { id: "primary", accepts: ["site"] };
+const traffic = figures(
   "traffic.visitors",
   "traffic.views",
   "traffic.sessions",
   "traffic.bounce-rate",
-  "traffic.avg-duration",
-  "traffic.views-per-session",
 );
-const SITE: DashboardPresetSlot = { id: "primary", accepts: ["site"] };
+const depth = figures("traffic.avg-duration", "traffic.views-per-session");
+const wide = (preset: string) => card(preset, undefined, "fat");
+const pages = by("top-pages", "page.path");
+const referrers = by("top-sources", "source.domain", "fat");
+const links = by("top-sources", "source.link", "fat");
+const countries = by("top-places", "geo.country", "fat");
+const devices = card("device-share", { metric: "traffic.visitors" });
+const entry = by("entry-exit-pages", "page.entry", "fat");
+const exit = by("entry-exit-pages", "page.exit", "fat");
+const events = (...metrics: string[]) =>
+  metrics.map((metric) => card("event-kpi", { metric: "event." + metric }));
 
 export const DASHBOARD_PRESETS: readonly DashboardPreset[] = [
   { id: "blank", version: 2, slots: [], cards: [] },
   {
-    // Is the site healthy this week, and where is the traffic coming from?
     id: "traffic-overview",
-    version: 6,
+    version: 7,
     slots: [SITE],
     range: "7d",
     cards: [
-      ...FIGURES,
+      ...traffic,
+      card("previous-period"),
       card("views-and-visitors"),
       by("top-pages", "page.path", "bigCube"),
-      by("top-sources", "source.domain"),
-      by("top-places", "geo.country"),
+      ...depth,
+      referrers,
       card("channel-share"),
-      card("device-share", { metric: "traffic.visitors" }),
-      by("top-technology", "client.browser", "fat"),
+      countries,
+      devices,
     ],
   },
   {
-    // Which pages are read, for how long, and how people enter and leave.
-    id: "content",
-    version: 6,
-    slots: [SITE],
-    range: "30d",
-    cards: [
-      ...FIGURES,
-      by("top-pages", "page.path", "bigCube"),
-      by("entry-exit-pages", "page.entry"),
-      by("entry-exit-pages", "page.exit"),
-      card("read-time-range"),
-      card("read-time-distribution"),
-      card("page-trend"),
-      card("typical-read-time"),
-      by("top-pages", "page.title", "tall"),
-      trend("traffic.avg-duration"),
-      card("device-share"),
-    ],
-  },
-  {
-    // Which sources and campaigns bring visitors, and which of them stay.
-    id: "acquisition",
-    version: 6,
-    slots: [SITE],
-    range: "30d",
-    cards: [
-      ...FIGURES,
-      card("source-trend"),
-      by("top-sources", "source.domain"),
-      by("top-sources", "source.link"),
-      card("channel-share"),
-      card("campaigns"),
-      card("source-quality"),
-      by("entry-exit-pages", "page.entry"),
-      by("top-places", "geo.country"),
-      trend("traffic.bounce-rate"),
-      card("device-share", { metric: "traffic.visitors" }),
-    ],
-  },
-  {
-    // Who the visitors are, what they browse with and how far they go.
-    id: "audience",
-    version: 4,
-    slots: [SITE],
-    range: "30d",
-    cards: [
-      ...FIGURES,
-      card("browsers-by-device"),
-      by("top-technology", "client.osVersion"),
-      by("top-technology", "client.screenSize"),
-      card("device-share", { metric: "traffic.visitors" }),
-      card("daily-traffic"),
-      card("session-length-by-device"),
-      by("top-technology", "client.language"),
-      by("top-places", "geo.country"),
-      card("visit-frequency"),
-      card("session-depth"),
-    ],
-  },
-  {
-    // What visitors do on the site, and whether they come back.
-    id: "engagement",
-    version: 4,
-    slots: [SITE],
-    range: "30d",
-    cards: [
-      card("event-kpi", { metric: "event.count" }),
-      card("event-kpi", { metric: "event.visitors" }),
-      card("event-participation"),
-      card("event-kpi", { metric: "event.sessions" }),
-      ...figures("traffic.avg-duration", "traffic.views-per-session"),
-      card("returning-visitors"),
-      card("top-events"),
-      by("entry-exit-pages", "page.exit"),
-      card("events-over-time"),
-      card("visit-frequency"),
-      card("session-depth"),
-      trend("traffic.avg-duration"),
-      trend("traffic.bounce-rate"),
-    ],
-  },
-  {
-    // Do pages feel fast? p75 against the Core Web Vitals thresholds.
-    id: "web-vitals",
-    version: 4,
-    slots: [SITE],
-    range: "30d",
-    cards: [
-      ...["lcp", "inp", "cls", "fcp", "ttfb"].map((name) =>
-        card("vital-gauge", { metric: "performance." + name }),
-      ),
-      mobile("vital-kpi", "performance.lcp", "mobileLcp"),
-      card("vital-range", { metric: "performance.lcp" }),
-      ...["inp", "cls", "fcp", "ttfb"].map((name) =>
-        card("vital-trend", { metric: "performance." + name }),
-      ),
-      mobile("vital-trend", "performance.inp", "mobileInp"),
-      mobile("vital-trend", "performance.cls", "mobileCls"),
-      // How much of the traffic the mobile figures speak for.
-      card("device-share", { metric: "traffic.visitors" }),
-    ],
-  },
-  {
-    // Two sites side by side on the same scale.
-    id: "site-comparison",
-    version: 5,
-    slots: [SITE, { id: "secondary", accepts: ["site"] }],
-    range: "30d",
-    cards: [
-      card("site-comparison", { metric: "traffic.visitors" }, "bigCube"),
-      ...[
-        "traffic.views",
-        "traffic.bounce-rate",
-        "traffic.avg-duration",
-        "traffic.views-per-session",
-      ].map((metric) => card("site-comparison", { metric })),
-      ...[
-        "client.deviceType",
-        "source.channel",
-        "geo.country",
-        "client.browser",
-        "client.osVersion",
-        "client.language",
-      ].map((dimension) => by("site-comparison-bars", dimension)),
-    ],
-  },
-  {
-    // A whole team, or some of its sites: how it does, and which site
-    // carries it.
-    id: "team-overview",
-    version: 6,
-    slots: [{ id: "team", accepts: ["team", "sites"] }],
-    range: "30d",
-    cards: [
-      ...FIGURES,
-      card("site-scoreboard"),
-      card("site-trend"),
-      card("site-share"),
-      card("views-and-visitors", undefined, "fat"),
-      by("top-sources", "source.domain", "fat"),
-      by("top-pages", "page.path", "fat"),
-      by("top-places", "geo.country", "fat"),
-    ],
-  },
-  {
-    // Which countries, regions and languages to serve and localize for.
-    id: "geography",
-    version: 2,
-    slots: [SITE],
-    range: "30d",
-    cards: [
-      ...FIGURES.slice(0, 4),
-      by("top-places", "geo.continent", "fat"),
-      card("world-map"),
-      by("top-places", "geo.country"),
-      by("top-places", "geo.region"),
-      by("top-places", "geo.city"),
-      by("top-technology", "client.language"),
-      card("daily-traffic"),
-      by("top-places", "geo.timezone", "fat"),
-      by("top-places", "geo.organization", "fat"),
-    ],
-  },
-  {
-    // A launch or campaign day: who is here now and what brought them.
     id: "today",
-    version: 4,
+    version: 5,
     slots: [SITE],
     range: "today",
     cards: [
       card("online-now"),
-      ...FIGURES.slice(0, 5),
-      card("daily-traffic", undefined, "bigCube"),
-      by("top-pages", "page.path", "bigCube"),
-      by("top-sources", "source.link"),
-      card("top-events"),
+      ...figures("traffic.visitors", "traffic.views", "traffic.sessions"),
+      { ...named("daily-traffic", "hourlyVisitors"), size: "bigCube" },
       card("channel-share"),
-      by("top-sources", "source.domain", "fat"),
-      by("top-places", "geo.country", "fat"),
+      devices,
+      pages,
+      links,
+      countries,
+      ...events("count", "visitors"),
       card("events-over-time"),
+      wide("top-events"),
+    ],
+  },
+  {
+    id: "trends",
+    version: 1,
+    slots: [SITE],
+    range: "90d",
+    cards: [
+      ...traffic,
+      named("moving-average", "rollingViews"),
+      card("activity-calendar"),
+      card("previous-period"),
+      { ...wide("active-hours"), fixedRange: "7d", titleKey: "activeWeek" },
+      wide("daily-change"),
+      card("cumulative-traffic"),
+      trend("traffic.bounce-rate"),
+      trend("traffic.avg-duration"),
+    ],
+  },
+  {
+    id: "content",
+    version: 7,
+    slots: [SITE],
+    range: "30d",
+    cards: [
+      by("top-pages", "page.path", "bigCube"),
+      ...figures("traffic.views", "traffic.visitors"),
+      ...depth,
+      entry,
+      exit,
+      {
+        ...named("page-trend", "weeklyPages", { interval: "week" }),
+        size: "fat",
+      },
+      card("page-quality"),
+      card("read-time-range"),
+      wide("typical-read-time"),
+      card("read-time-distribution"),
+    ],
+  },
+  {
+    id: "acquisition",
+    version: 7,
+    slots: [SITE],
+    range: "30d",
+    cards: [
+      card("channel-share"),
+      ...traffic,
+      referrers,
+      named("source-quality", "sourceBubble"),
+      named("source-trend", "sourceViews"),
+      links,
       card("campaigns"),
-      card("device-share", { metric: "traffic.visitors" }),
+      entry,
+      trend("traffic.bounce-rate"),
+    ],
+  },
+  {
+    id: "audience",
+    version: 5,
+    slots: [SITE],
+    range: "30d",
+    cards: [
+      ...figures("traffic.visitors", "traffic.sessions"),
+      devices,
+      by("top-technology", "client.language", "fat"),
+      card("browsers-by-device"),
+      by("top-technology", "client.osVersion", "fat"),
+      by("top-technology", "client.screenSize", "fat"),
+      by("top-technology", "client.browser", "fat"),
+      countries,
+      wide("session-length-by-device"),
+      card("visit-frequency"),
+      card("session-depth"),
+    ],
+  },
+  {
+    id: "engagement",
+    version: 5,
+    slots: [SITE],
+    range: "30d",
+    cards: [
+      ...depth,
+      card("returning-visitors"),
+      ...figures("traffic.sessions", "traffic.bounce-rate"),
+      card("session-depth"),
+      card("visit-frequency"),
+      trend("traffic.avg-duration"),
+      card("session-length-by-device"),
+      trend("traffic.bounce-rate"),
+      card("read-time-share"),
+      exit,
+    ],
+  },
+  {
+    id: "events",
+    version: 1,
+    slots: [SITE],
+    range: "30d",
+    cards: [
+      ...events("count", "types", "visitors"),
+      card("event-participation"),
+      card("events-over-time", undefined, "bigCube"),
+      { ...named("top-events", "eventRanking"), size: "bigCube" },
+      ...events("sessions", "avg-per-session"),
+      named("traffic-trend", "siteVisitors", { metric: "traffic.visitors" }),
+      named("traffic-trend", "siteSessions", { metric: "traffic.sessions" }),
+      named("channel-share", "siteChannels"),
+      { ...pages, titleKey: "sitePages" },
+      { ...devices, titleKey: "siteDevices" },
+    ],
+  },
+  {
+    id: "web-vitals",
+    version: 5,
+    slots: [SITE],
+    range: "30d",
+    cards: [
+      ...["lcp", "inp", "cls"].map((name) =>
+        named("vital-gauge", name + "P75", { metric: "performance." + name }),
+      ),
+      ...["fcp", "ttfb"].map((name) =>
+        card("vital-kpi", { metric: "performance." + name }),
+      ),
+      mobile("vital-kpi", "performance.lcp", "mobileLcp"),
+      named("vital-range", "lcpRange", { metric: "performance.lcp" }),
+      named("vital-trend", "inpP75", { metric: "performance.inp" }),
+      mobile("vital-trend", "performance.inp", "mobileInp"),
+      named("vital-trend", "clsP75", { metric: "performance.cls" }),
+      mobile("vital-trend", "performance.cls", "mobileCls"),
+      card("vital-trend", { metric: "performance.fcp" }),
+      card("vital-trend", { metric: "performance.ttfb" }),
+      devices,
+    ],
+  },
+  {
+    id: "geography",
+    version: 3,
+    slots: [SITE],
+    range: "30d",
+    cards: [
+      countries,
+      card("world-map"),
+      by("top-places", "geo.continent", "fat"),
+      by("top-places", "geo.region", "fat"),
+      by("top-places", "geo.city", "fat"),
+      by("top-technology", "client.language", "fat"),
+      by("top-places", "geo.timezone", "fat"),
+      named("places-breakdown", "regionViews"),
+      by("top-places", "geo.organization", "fat"),
+      devices,
+    ],
+  },
+  {
+    id: "site-comparison",
+    version: 6,
+    slots: [SITE, { id: "secondary", accepts: ["site"] }],
+    range: "30d",
+    cards: [
+      named("growth-index", "viewsIndex"),
+      card("site-comparison"),
+      named("traffic-gap", "viewsGap"),
+      card("site-comparison", { metric: "traffic.bounce-rate" }),
+      card("site-comparison", { metric: "traffic.avg-duration" }),
+      by("site-comparison-bars", "source.channel", "fat"),
+      named("site-differences", "deviceVisitors"),
+      by("site-comparison-bars", "geo.country", "fat"),
+      by("site-comparison-bars", "client.browser", "fat"),
+      by("site-comparison-bars", "client.language", "fat"),
+    ],
+  },
+  {
+    id: "team-overview",
+    version: 7,
+    slots: [{ id: "team", accepts: ["team", "sites"] }],
+    range: "30d",
+    cards: [
+      ...traffic,
+      named("site-share", "viewsShare"),
+      card("site-scoreboard"),
+      named("site-trend", "siteViews"),
+      ...depth,
+      card("previous-period"),
+      referrers,
+      pages,
+      countries,
     ],
   },
 ];
 
 export interface DashboardPresetNames {
-  /** Card preset names by id, and the names of filtered cards by key. */
+  /** Card preset names by id, and dashboard-specific titles by key. */
   readonly cards: Readonly<Record<string, string>>;
   readonly titles: Readonly<Record<string, string>>;
   readonly source?: (source: DataSource) => string;
@@ -329,18 +369,6 @@ function checkSlots(
   return issues;
 }
 
-const filtered = (card: DashboardCardV2, filterDsl: string) => ({
-  ...card,
-  queries: card.queries.map((query) => ({
-    ...query,
-    context: {
-      ...query.context,
-      filterMode: "independent" as const,
-      filterDsl,
-    },
-  })),
-});
-
 /**
  * Builds the whole dashboard, or says what is in the way. A card that cannot
  * be built is reported rather than left out: a dashboard that is silently
@@ -356,12 +384,16 @@ export function instantiateDashboardPreset(
   const [first, second] = preset.slots.map(({ id }) => sources[id]);
   const issues: DashboardPresetIssue[] = [];
   const built = preset.cards.flatMap(
-    ({ preset: id, answers = {}, size, only }, index) => {
+    (
+      { preset: id, answers = {}, size, filterDsl, titleKey, fixedRange },
+      index,
+    ) => {
       const definition = getCardPreset(id);
       if (!definition) {
         issues.push({ code: "invalid_card", card: index, detail: id });
         return [];
       }
+      const title = titleKey ? names.titles[titleKey] : undefined;
       const result = instantiateCardPreset(
         definition,
         { source: first, baseline: second, ...answers },
@@ -378,12 +410,20 @@ export function instantiateDashboardPreset(
         );
         return [];
       }
-      const card = only
-        ? {
-            ...filtered(result.card, only.filterDsl),
-            title: names.titles[only.titleKey] ?? result.card.title,
-          }
-        : result.card;
+      const card = {
+        ...result.card,
+        title: title ?? result.card.title,
+        queries: result.card.queries.map((query) => ({
+          ...query,
+          context: {
+            ...query.context,
+            ...(filterDsl
+              ? { filterMode: "independent" as const, filterDsl }
+              : {}),
+            ...(fixedRange ? { range: { preset: fixedRange } } : {}),
+          },
+        })),
+      };
       return [{ card, size: result.size }];
     },
   );

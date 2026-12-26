@@ -124,6 +124,12 @@ describe("geo category labels", () => {
     expect(city.node).toBeTruthy();
   });
 
+  it("distinguishes locales in language rankings without merging visitor counts", () => {
+    expect(present("language", "en-US").label).toBe("英语 (en-US)");
+    expect(present("language", "en_GB").label).toBe("英语 (en-GB)");
+    expect(present("language", "en").label).toBe("英语");
+  });
+
   it("names time zones in the reader's language with their offset", () => {
     const zone = present("timezone", "Asia/Tokyo");
     expect(zone.label).not.toBe("Asia/Tokyo");

@@ -623,23 +623,6 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
         cardId: "views",
       } as const;
       const legacyRead = await execute("get_resource", cardRead);
-      expect(legacyRead).toMatchObject({
-        version: "1",
-        definition: {
-          version: "1",
-          data: { configVersion: 1, card: legacy.cards[0] },
-        },
-        data: {
-          cardId: "views",
-          status: "ok",
-          queriesExecuted: 1,
-          bindings: [{ bindingId: "views-binding", status: "ok", value: 2 }],
-        },
-      });
-      expect(legacyRead).not.toHaveProperty(
-        "definition.data.storedConfigVersion",
-      );
-      expect(legacyRead).not.toHaveProperty("data.datasets");
       const normalized = await execute("get_resource", {
         ...cardRead,
         configVersion: 2,
@@ -661,6 +644,7 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
           ],
         },
       });
+      expect(legacyRead).toEqual(normalized);
       expect(normalized).not.toHaveProperty("data.bindings");
       expect(snapshot(database, "legacy")).toEqual(baseline);
       await expect(
@@ -733,7 +717,7 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
     }
   });
 
-  it("preserves the released REST legacy read and explicitly projects V2 without writing", async () => {
+  it("serves V2 for legacy REST resources with either selector without writing", async () => {
     const { database, env } = fixture();
     try {
       const id = "historical";
@@ -772,7 +756,8 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
       };
       const summary = await check("", {
         id,
-        configVersion: 1,
+        configVersion: 2,
+        storedConfigVersion: 1,
         revision: 1,
         cards: [{ id: "views", visualization: "metric" }],
         canEdit: false,
@@ -782,11 +767,16 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
       expect(summary).not.toHaveProperty("card");
       const full = await check("?includeConfig=true", {
         id,
-        configVersion: 1,
-        config: legacy,
+        configVersion: 2,
+        storedConfigVersion: 1,
+        config: migrateDashboardConfigV1(legacy),
       });
-      expect(full).not.toHaveProperty("storedConfigVersion");
-      await check("?cardId=views", { configVersion: 1, card: legacy.cards[0] });
+      expect(full).toHaveProperty("storedConfigVersion", 1);
+      await check("?cardId=views", {
+        configVersion: 2,
+        storedConfigVersion: 1,
+        card: migrateDashboardConfigV1(legacy).cards[0],
+      });
       await check("?includeConfig=true&configVersion=2", {
         configVersion: 2,
         storedConfigVersion: 1,

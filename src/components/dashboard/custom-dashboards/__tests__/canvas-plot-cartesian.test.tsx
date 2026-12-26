@@ -735,6 +735,33 @@ describe("Canvas plot rendered coordinates", () => {
     expect(bands?.shown).toEqual([1, 2]);
   });
 
+  it("keeps a month of signed daily differences on the time axis", () => {
+    const data = source(
+      "daily",
+      [col("time", "instant"), col("gap", "number", "measure")],
+      Array.from({ length: 31 }, (_, i) => ({
+        time: Date.UTC(2026, 0, i + 1),
+        gap: i - 15,
+      })),
+    );
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "diverging-bar",
+      presetVersion: 1,
+      bindings: {
+        category: [{ datasetId: data.id, fieldId: "time" }],
+        signedValue: [{ datasetId: data.id, fieldId: "gap" }],
+      },
+    });
+    const scene = canvasBarsScene({
+      model: buildCanvasViewModel(visual, [data], [], "fat"),
+      size: "fat",
+      locale: "en",
+      messages,
+    });
+    expect(scene).toMatchObject({ orientation: "vertical", shown: [31, 31] });
+  });
+
   it("preserves all typed horizontal chart groups instead of picking the first measure", () => {
     const data = source(
       "groups",

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { CanvasDashboardDetail } from "@/lib/custom-dashboards/contract/resource-v2";
-import { demoOverviewConfig } from "@/lib/custom-dashboards/demo/store";
+import { demoOverviewConfig } from "@/lib/custom-dashboards/presets/__tests__/answers";
 import { executeDemoBrowserQuery } from "@/lib/demo/runtime/browser-query";
 import { restoreDemoState, snapshotDemoState } from "@/lib/demo/runtime/state";
 import type { DemoMutationMethod } from "@/lib/demo/transport/protocol";

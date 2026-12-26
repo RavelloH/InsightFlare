@@ -170,7 +170,7 @@ export function NewDashboardPage({
         <div
           role="radiogroup"
           aria-label={copy.create.templates}
-          className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3"
+          className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3"
         >
           {DASHBOARD_PRESETS.map((item) => (
             <button
@@ -186,16 +186,10 @@ export function NewDashboardPage({
                   : "border-border hover:border-foreground/30",
               )}
             >
-              <div className="border-b border-border bg-muted/40 p-3">
-                {item.cards.length ? (
-                  <TemplateThumbnail template={item} />
-                ) : (
-                  <div className="flex h-28 items-center justify-center border border-dashed border-border text-muted-foreground">
-                    <RiAddLine className="size-5" aria-hidden />
-                  </div>
-                )}
+              <div className="@container w-full border-b border-border bg-muted/40 p-3">
+                <TemplateThumbnail template={item} />
               </div>
-              <div className="flex items-start gap-2 p-3">
+              <div className="flex w-full items-start gap-2 p-3">
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium">{templateName(item.id)}</p>
                   <p className="line-clamp-2 text-xs text-muted-foreground">

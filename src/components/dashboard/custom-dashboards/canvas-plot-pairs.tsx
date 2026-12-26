@@ -19,6 +19,7 @@ import {
   resolveCanvasColor,
 } from "./canvas-palette";
 import {
+  axisUnit,
   cappedRows,
   dataCap,
   drawMode,
@@ -32,7 +33,6 @@ import {
   selectCategory,
   tickLabel,
   tickText,
-  unit,
 } from "./canvas-plot-fields";
 import {
   PlotEmpty,
@@ -190,7 +190,7 @@ export function canvasPairsScene(
       string,
     ],
     paired: Boolean(after),
-    unitName: unit(before),
+    unitName: axisUnit(before),
     previousLabel: chartReferenceLabels(props.messages).previous,
     shown: [shown.length, all.length],
     rows: shown.map(({ row, a, b }, index) => {

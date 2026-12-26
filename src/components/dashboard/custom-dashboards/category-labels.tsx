@@ -315,12 +315,16 @@ export function presentCategory(
         mono: false,
       };
     }
-    case "language":
+    case "language": {
+      // Keep distinct browser locales separate even when they share a language name.
+      const { label, code } = resolveLanguageLabel(value, locale, unknown);
+      const tag = value.trim().replaceAll("_", "-");
       return {
-        label: resolveLanguageLabel(value, locale, unknown).label,
+        label: code && tag.toLowerCase() !== code ? `${label} (${tag})` : label,
         icon: null,
         mono: false,
       };
+    }
     case "country": {
       const country = resolveCountryLabel(value, locale, unknown);
       const flag = resolveCountryFlagCode(country.code, locale);
