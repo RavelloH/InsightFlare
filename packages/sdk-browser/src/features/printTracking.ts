@@ -1,5 +1,5 @@
 // The print dialog opened. Browsers do not say whether anything was printed.
-import { cleanIdentifier } from "@insightflare/sdk-core/privacy";
+import { cleanIdentifier } from "@insightflare/sdk-core/privacy-identifier";
 import { api } from "../kernel";
 import { listen } from "./listen";
 import { record } from "./record";

@@ -1,7 +1,9 @@
 // Players of other sites, which answer messages about what they are playing.
 // Their own scripts are not needed for that.
-import { cleanText } from "@insightflare/sdk-core/privacy";
-import { isPrivate, MASKED, nameOf } from "./elements";
+import { cleanText } from "@insightflare/sdk-core/privacy-text";
+import { isPrivate } from "./elementsCore";
+import { nameOf } from "./elementsName";
+import { MASKED } from "./elementsText";
 import { listen } from "./listen";
 import { finish, type Player } from "./playback";
 

@@ -36,9 +36,15 @@ type Fragment = (typeof TRACKER_MODULES)[number];
 
 /** Checks that browsers and servers both run, delivered like a plugin. */
 const SHARED_CORE: Partial<Record<Fragment, string>> = {
-  privacy: "privacy",
+  privacyPersonal: "privacy-personal",
+  privacyText: "privacy-text",
+  privacyQuery: "privacy-query",
+  privacyIdentifier: "privacy-identifier",
+  privacyUrl: "privacy-url",
+  privacyPath: "privacy-path",
   sensitiveFields: "sensitive-fields",
-  external: "external",
+  externalMap: "external-map",
+  externalAuto: "external-auto",
   commerceItems: "commerce",
 };
 

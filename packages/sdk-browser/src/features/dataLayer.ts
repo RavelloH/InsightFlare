@@ -2,8 +2,8 @@ import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 import {
   cleanEventName,
   cleanExternalFields,
-  mapFields,
-} from "@insightflare/sdk-core/external";
+} from "@insightflare/sdk-core/external-auto";
+import { mapFields } from "@insightflare/sdk-core/external-map";
 import { S } from "../kernel";
 import { onLayer } from "./layer";
 import { record, viewOf } from "./record";

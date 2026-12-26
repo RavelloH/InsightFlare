@@ -1,5 +1,7 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { groupOf, nameOf, textOf, visited } from "./elements";
+import { visited } from "./elementsCore";
+import { groupOf, nameOf } from "./elementsName";
+import { textOf } from "./elementsText";
 import { listen } from "./listen";
 import { record } from "./record";
 
