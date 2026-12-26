@@ -203,6 +203,7 @@ dashboardHeader:
   compareCustomFilterDescription: Set separate filter conditions for the comparison.
   compareApply: Apply comparison
   compareCancel: Cancel
+  compareClose: "Turn off comparison"
   compareDisabled: Comparison is unavailable on this page.
   filterButton: Filter
   filterButtonEvent: Filter (Event)

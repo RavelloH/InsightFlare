@@ -203,6 +203,7 @@ dashboardHeader:
   compareCustomFilterDescription: 為對比單獨設定篩選條件。
   compareApply: 應用對比
   compareCancel: 取消
+  compareClose: "關閉對比"
   compareDisabled: 目前頁面中對比不可用。
   filterButton: 篩選
   filterButtonEvent: 篩選 (事件)
