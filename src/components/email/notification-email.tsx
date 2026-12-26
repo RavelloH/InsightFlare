@@ -31,6 +31,12 @@ import {
   formatNotificationNumber,
 } from "@/lib/notifications/email-format";
 import { NOTIFICATION_EMAIL_MESSAGES } from "@/lib/notifications/email-i18n";
+import {
+  insightItemsBySite,
+  insightItemsOf,
+  insightItemText,
+  insightMoreText,
+} from "@/lib/notifications/insight-message";
 import type { NotificationMessage } from "@/lib/notifications/message";
 
 export interface NotificationEmailProps {
@@ -320,6 +326,88 @@ function HealthEmail({
   );
 }
 
+function InsightEmail({ locale, message }: NotificationEmailProps) {
+  const textStyles = createEmailTextStyles();
+  const more = insightMoreText(locale, message.data);
+  const line = {
+    margin: "2px 0 0",
+    color: emailTheme.colors.mutedForeground,
+    fontSize: "12px",
+    lineHeight: "18px",
+    ...emailBreakTextStyle,
+  };
+  return (
+    <>
+      <EmailBadge severity={message.severity}>
+        {NOTIFICATION_EMAIL_MESSAGES[locale].common.severity[message.severity]}
+      </EmailBadge>
+      {insightItemsBySite(insightItemsOf(message.data)).map(
+        ({ site, items }) => (
+          <React.Fragment key={items[0]!.siteId}>
+            <p style={textStyles.sectionTitle}>{site}</p>
+            <table
+              role="presentation"
+              cellPadding="0"
+              cellSpacing="0"
+              width="100%"
+              style={{
+                width: "100%",
+                margin: "8px 0 0",
+                borderTop: `1px solid ${emailTheme.colors.border}`,
+                ...emailTableResetStyle,
+              }}
+            >
+              <tbody>
+                {items.map((item) => {
+                  const { title, labels, numbers, details } = insightItemText(
+                    locale,
+                    item,
+                  );
+                  return (
+                    <tr key={item.changeId}>
+                      <td
+                        style={{
+                          padding: "10px 0",
+                          borderBottom: `1px solid ${emailTheme.colors.border}`,
+                        }}
+                      >
+                        <p
+                          style={{
+                            margin: 0,
+                            color: emailTheme.colors.foreground,
+                            fontSize: "14px",
+                            fontWeight: "500",
+                            lineHeight: "20px",
+                            ...emailBreakTextStyle,
+                          }}
+                        >
+                          {title}
+                        </p>
+                        <p
+                          style={{
+                            ...line,
+                            color: emailTheme.colors.foreground,
+                          }}
+                        >
+                          {numbers}
+                        </p>
+                        <p style={line}>
+                          {[...labels, ...details].join(" · ")}
+                        </p>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </React.Fragment>
+        ),
+      )}
+      {more ? <p style={{ ...line, margin: "12px 0 0" }}>{more}</p> : null}
+    </>
+  );
+}
+
 function FallbackEmail({ content }: { content: NotificationContent }) {
   return (
     <table
@@ -353,6 +441,7 @@ function FallbackEmail({ content }: { content: NotificationContent }) {
 
 export function NotificationEmail(props: NotificationEmailProps) {
   const { locale, content, message } = props;
+  const hasInsights = insightItemsOf(message.data).length > 0;
   return (
     <EmailLayout locale={locale} preview={content.summary}>
       <EmailCard>
@@ -362,7 +451,9 @@ export function NotificationEmail(props: NotificationEmailProps) {
         {message.type === "threshold" ? <ThresholdEmail {...props} /> : null}
         {message.type === "change" ? <ChangeEmail {...props} /> : null}
         {message.type === "health" ? <HealthEmail {...props} /> : null}
-        {message.type !== "report" &&
+        {hasInsights ? <InsightEmail {...props} /> : null}
+        {!hasInsights &&
+        message.type !== "report" &&
         message.type !== "milestone" &&
         message.type !== "threshold" &&
         message.type !== "change" &&

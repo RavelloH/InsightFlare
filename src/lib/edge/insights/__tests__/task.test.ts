@@ -240,6 +240,46 @@ describe("the insight task", () => {
     expect(await requestInsightRun(env, SITE)).toBe(false);
   });
 
+  it("adds missing charts on request without judging again", async () => {
+    history(60, { 5: 200 });
+    await enable({});
+    await run();
+    const [before] = await insights();
+    const { id } = before!;
+    const told = changes();
+    expect(
+      await saveInsightHandling(env, {
+        siteId: SITE,
+        id,
+        handling: "ignored",
+        seenAt: before!.updatedAt,
+        userId: "user-1",
+      }),
+    ).toBe("saved");
+    const withChart = (await readInsight(env, SITE, id))!.series!;
+    expect(withChart.values.length).toBeGreaterThan(5);
+    db.exec(
+      "UPDATE site_insights SET data_json = json_remove(data_json, '$.series')",
+    );
+    await run();
+    expect((await readInsight(env, SITE, id))!.series).toBeUndefined();
+
+    await requestInsightRun(env, SITE);
+    await expect(run()).resolves.toMatchObject({ summary: { days: 0 } });
+    expect((await readInsight(env, SITE, id))!.series).toEqual(withChart);
+    expect(await insights()).toEqual([
+      {
+        ...before,
+        updatedAt: expect.any(Number),
+        handling: "ignored",
+        handledAt: NOW,
+        handledBy: "owner",
+      },
+    ]);
+    expect(changes()).toEqual(told);
+    expect(await settings()).toMatchObject({ pending: null, failed: false });
+  });
+
   it("makes up for a week and tells only what is still going on", async () => {
     history(60);
     await enable({});

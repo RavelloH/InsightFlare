@@ -3393,6 +3393,7 @@ notificationCenter:
     threshold: Threshold
     change: Change
     health: Health
+    insight: "Insights"
     system: System
     test: Test
   severities:
@@ -3441,7 +3442,7 @@ notificationCenter:
   milestonesUnreadLabel: Milestones unread
   milestonesUnreadDescription: Reserve unread state for milestones.
   alertsUnreadLabel: Alerts unread
-  alertsUnreadDescription: Keep threshold and health alerts unread.
+  alertsUnreadDescription: "Keep threshold, change, health and insight alerts unread."
   preferencesSaved: Notification preferences saved.
   preferencesSaveFailed: Failed to save notification preferences.
   detailFields: {}
@@ -3479,6 +3480,11 @@ notificationEmail:
       success: Success
       warning: Warning
       critical: Critical
+  insight:
+    titleOne: "{site} · {title}"
+    titleSite: "{count} insights for {site}"
+    titleSites: "{count} insights from {sites} sites"
+    more: "{count} more are on the insights page."
   test:
     subject: InsightFlare notification test
     title: InsightFlare notification test
@@ -3824,7 +3830,37 @@ teamManagement:
     repeatModes:
       after_recovery: "Once, until it recovers"
       cooldown: "Again after the cooldown"
+    recipientsWithoutAccess: "Cannot see this project and will not be notified: {names}"
+    recipientsWithSomeAccess: "Will only hear about the projects they can see: {names}"
+    insight:
+      allSites: "All projects"
+      allSitesHint: "Includes projects that are added later."
+      categories: "Categories"
+      direction: "Direction"
+      directions:
+        both: "Any"
+        up: "For the better"
+        down: "For the worse"
+      importance: "Importance"
+      importances:
+        all: "Any"
+        important: "Important only"
+      moment: "Tell me about"
+      moments:
+        new: "New insights"
+        bigger: "Changes that grow or get another main cause"
+        recovered: "Changes that are back to usual"
+      send: "Send"
+      sendDaily: "At a fixed time every day"
+      sendSoon: "As soon as the analysis is done"
+      dailyHint: "One message with everything new. If an analysis is late, the message waits for up to 3 hours. Nothing is sent when there is nothing new."
+      soonHint: "Checked every 30 minutes. Nothing is sent when there is nothing new."
+      lateHint: "Analyzed later than this time, so their insights arrive a day later: {sites}"
+      offHint: "Automatic insights are off for: {sites}"
+      turnOn: "Turn on"
+      turnOnFailed: "Automatic insights could not be turned on."
     conditionErrors:
+      invalid_insight: "Choose at least one category and one moment."
       invalid_event: "Choose an event again."
       invalid_filter: "A filter is not valid. Open it and check its conditions."
       filter_full_history: "A filter needs the full history of each visitor. Rules can only filter by what happened inside the time window."
@@ -3838,6 +3874,7 @@ teamManagement:
     summaryHealthCondition: No data for {hours} hours
     defaultNames:
       report: "{site} daily report"
+      insight: "Insights for {site}"
       milestone: "{site} traffic milestone"
       threshold: "{site} traffic threshold"
       change: "{site} traffic change"
@@ -3871,6 +3908,7 @@ teamManagement:
       noHtmlPreview: This preview has no HTML content.
     ruleTypes:
       report: Report
+      insight: "Insights"
       milestone: Milestone
       threshold: Threshold
       change: Change
@@ -3878,6 +3916,7 @@ teamManagement:
       test: Test
     ruleTypeDescriptions:
       report: "Send a project overview on a schedule"
+      insight: "Notify when a change stands out from what is usual"
       milestone: Notify when a metric reaches each step
       threshold: Notify when a metric crosses a limit
       change: Notify on period-over-period movement

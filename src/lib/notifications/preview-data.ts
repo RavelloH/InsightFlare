@@ -1,5 +1,10 @@
 import type { Locale } from "@/lib/i18n/config";
+import {
+  insightMessageDraft,
+  type InsightNotificationItem,
+} from "@/lib/notifications/insight-message";
 import type { NotificationMessage } from "@/lib/notifications/message";
+import type { NotificationEmailPreviewType } from "@/lib/notifications/message-types";
 
 function baseMessage(
   input: Partial<NotificationMessage> & Pick<NotificationMessage, "type">,
@@ -36,6 +41,53 @@ function baseMessage(
   };
 }
 
+const PREVIEW_DAY = Date.parse("2026-06-29") / 86_400_000;
+const previewInsights: InsightNotificationItem[] = [
+  {
+    changeId: 2,
+    siteId: "site-preview",
+    site: "example.com",
+    kind: "new",
+    family: "traffic",
+    direction: "up",
+    important: true,
+    automated: false,
+    startDay: PREVIEW_DAY,
+    lastDay: PREVIEW_DAY,
+    signal: {
+      metric: "visitors",
+      name: "",
+      window: "day",
+      value: 5330,
+      expected: 2050,
+      change: 1.6,
+      strong: true,
+    },
+    source: "news.ycombinator.com",
+  },
+  {
+    changeId: 1,
+    siteId: "site-preview",
+    site: "example.com",
+    kind: "recovered",
+    family: "event",
+    direction: "down",
+    important: false,
+    automated: false,
+    startDay: PREVIEW_DAY - 5,
+    lastDay: PREVIEW_DAY - 2,
+    signal: {
+      metric: "event",
+      name: "signup",
+      window: "day",
+      value: 12,
+      expected: 48,
+      change: -0.75,
+      strong: true,
+    },
+  },
+];
+
 export const notificationEmailPreviewMessages = {
   test: baseMessage({
     type: "test",
@@ -63,6 +115,13 @@ export const notificationEmailPreviewMessages = {
       locale: "en",
     },
   }),
+  insight: baseMessage(
+    insightMessageDraft(
+      { id: "rule-preview", name: "Insights" },
+      previewInsights,
+      2,
+    )!,
+  ),
   threshold: baseMessage({
     type: "threshold",
     severity: "warning",
@@ -116,9 +175,6 @@ export const notificationEmailPreviewMessages = {
     },
   }),
 };
-
-export type NotificationEmailPreviewType =
-  keyof typeof notificationEmailPreviewMessages;
 
 export function notificationEmailPreviewMessage(
   type: NotificationEmailPreviewType,

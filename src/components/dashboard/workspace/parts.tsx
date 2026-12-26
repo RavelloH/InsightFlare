@@ -1,18 +1,18 @@
 import { RiArrowDownLine, RiArrowUpLine } from "@remixicon/react";
 
 import { epochSecondsToMs } from "@/components/dashboard/admin/team-management/model";
-import {
-  insightChange,
-  insightNumbers,
-  type InsightTextContext,
-  insightTitle,
-} from "@/components/dashboard/site-pages/insights/insight-text";
 import { intlLocale } from "@/lib/dashboard/format";
 import type { NotificationMessageData } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightFeedItem } from "@/lib/insights/api";
+import {
+  insightChange,
+  insightNumbers,
+  type InsightTextContext,
+  insightTitle,
+} from "@/lib/insights/text";
 import Link from "@/lib/router";
 import { cn } from "@/lib/utils";
 

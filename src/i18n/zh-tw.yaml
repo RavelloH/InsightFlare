@@ -3329,6 +3329,7 @@ notificationCenter:
     threshold: 閾值
     change: 變化
     health: 健康
+    insight: "洞察"
     system: 系統
     test: 測試
   severities:
@@ -3375,7 +3376,7 @@ notificationCenter:
   milestonesUnreadLabel: 里程碑保持未讀
   milestonesUnreadDescription: 將未讀狀態保留給里程碑訊息。
   alertsUnreadLabel: 警示保持未讀
-  alertsUnreadDescription: 閾值和健康警示保持未讀。
+  alertsUnreadDescription: "閾值、變化、健康警示和洞察保持未讀。"
   preferencesSaved: 通知偏好已儲存。
   preferencesSaveFailed: 儲存通知偏好失敗。
   detailFields: {}
@@ -3412,6 +3413,11 @@ notificationEmail:
       success: 成功
       warning: 警告
       critical: 嚴重
+  insight:
+    titleOne: "{site}：{title}"
+    titleSite: "{site} 有 {count} 則洞察"
+    titleSites: "{sites} 個網站共有 {count} 則洞察"
+    more: "還有 {count} 則，請在洞察頁面檢視。"
   test:
     subject: InsightFlare 通知測試
     title: InsightFlare 通知測試
@@ -3741,7 +3747,37 @@ teamManagement:
     repeatModes:
       after_recovery: "提醒一次，恢復後再提醒"
       cooldown: "冷卻時間過後再次提醒"
+    recipientsWithoutAccess: "以下成員不能檢視此專案，不會收到通知：{names}"
+    recipientsWithSomeAccess: "以下成員只會收到自己能檢視的專案的通知：{names}"
+    insight:
+      allSites: "全部專案"
+      allSitesHint: "包括以後新增的專案。"
+      categories: "類別"
+      direction: "方向"
+      directions:
+        both: "全部"
+        up: "變好"
+        down: "變差"
+      importance: "重要程度"
+      importances:
+        all: "全部"
+        important: "僅重要"
+      moment: "通知時機"
+      moments:
+        new: "新出現"
+        bigger: "變化加大或主要原因改變"
+        recovered: "恢復到往常水準"
+      send: "傳送時間"
+      sendDaily: "每天固定時間"
+      sendSoon: "分析完成後儘快"
+      dailyHint: "所有新洞察合併為一則通知。如果分析尚未完成，最多等待 3 小時；沒有新洞察時不傳送。"
+      soonHint: "每 30 分鐘檢查一次，沒有新洞察時不傳送。"
+      lateHint: "以下專案的分析時間晚於傳送時間，洞察會晚一天送達：{sites}"
+      offHint: "以下專案未開啟自動洞察：{sites}"
+      turnOn: "開啟"
+      turnOnFailed: "無法開啟自動洞察。"
     conditionErrors:
+      invalid_insight: "請至少選擇一個類別和一個通知時機。"
       invalid_event: "請重新選擇事件。"
       invalid_filter: "有篩選條件無效，請開啟篩選檢查。"
       filter_full_history: "有篩選需要讀取訪客的全部歷史。規則只能按時間視窗內發生的內容篩選。"
@@ -3755,6 +3791,7 @@ teamManagement:
     summaryHealthCondition: "{hours} 小時無資料"
     defaultNames:
       report: "{site} 每日報告"
+      insight: "{site} 洞察"
       milestone: "{site} 流量里程碑"
       threshold: "{site} 造訪閾值"
       change: "{site} 流量變化"
@@ -3788,6 +3825,7 @@ teamManagement:
       noHtmlPreview: 目前預覽沒有 HTML 內容。
     ruleTypes:
       report: 報告
+      insight: "洞察"
       milestone: 里程碑
       threshold: 閾值
       change: 變化
@@ -3795,6 +3833,7 @@ teamManagement:
       test: 測試
     ruleTypeDescriptions:
       report: "定期傳送專案概覽"
+      insight: "出現與往常明顯不同的變化時通知"
       milestone: 指標達到階段值時通知
       threshold: 指標高於或低於閾值時通知
       change: 指標相對上個週期變化時通知

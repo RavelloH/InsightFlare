@@ -8,8 +8,13 @@ import {
   notificationWindowLabel,
 } from "@/lib/notifications/content";
 import { renderNotificationEmailText } from "@/lib/notifications/email-text";
+import {
+  insightMessageDraft,
+  type InsightNotificationItem,
+} from "@/lib/notifications/insight-message";
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
 import type { NotificationMessage } from "@/lib/notifications/message";
+import { notificationEmailPreviewMessage } from "@/lib/notifications/preview-data";
 
 function message(input: Partial<NotificationMessage>): NotificationMessage {
   return {
@@ -44,6 +49,126 @@ function message(input: Partial<NotificationMessage>): NotificationMessage {
     ...input,
   };
 }
+
+describe("a message about insights", () => {
+  const RULE = { id: "rule", name: "Insights" };
+  const item = (
+    changeId: number,
+    values: Partial<InsightNotificationItem> = {},
+  ): InsightNotificationItem => ({
+    changeId,
+    siteId: "s1",
+    site: "one.example",
+    kind: "new",
+    family: "traffic",
+    direction: "up",
+    important: false,
+    automated: false,
+    startDay: 20_000,
+    lastDay: 20_000,
+    signal: {
+      metric: "visitors",
+      name: "",
+      window: "day",
+      value: 300,
+      expected: 100,
+      change: 2,
+      strong: true,
+    },
+    ...values,
+  });
+
+  it.each([
+    [
+      "en",
+      "2 insights for example.com",
+      "- Visitors: clearly up [First seen · Important]",
+      "Main source: news.ycombinator.com",
+    ],
+    [
+      "zh",
+      "example.com 有 2 条洞察",
+      "访客数",
+      "主要来源：news.ycombinator.com",
+    ],
+    ["zh-tw", "example.com", "訪客", "：news.ycombinator.com"],
+    ["ja", "example.com", "訪問者", "：news.ycombinator.com"],
+  ] as const)("is written in %s", (locale, title, change, source) => {
+    const sample = notificationEmailPreviewMessage("insight", locale);
+    const content = buildNotificationContent({
+      type: sample.type,
+      severity: sample.severity,
+      locale,
+      data: sample.data,
+    });
+    expect(content.title).toContain(title);
+    const text = renderNotificationEmailText({
+      content,
+      locale,
+      message: sample,
+    });
+    for (const part of [title, change, source, "signup", "5,330"])
+      expect(text).toContain(part);
+  });
+
+  it("starts with what is important and counts what it leaves out", () => {
+    const items = Array.from({ length: 23 }, (_, index) =>
+      item(index + 1, {
+        ...(index === 1 ? { important: true, direction: "down" } : {}),
+        ...(index > 20 ? { siteId: "s2", site: "two.example" } : {}),
+      }),
+    );
+    const draft = insightMessageDraft(RULE, items, 99)!;
+    expect(draft).toMatchObject({
+      type: "insight",
+      severity: "warning",
+      requiresAttention: true,
+      title: "23 insights from 2 sites",
+      data: { more: 3, siteCount: 2, upTo: 99, ruleId: "rule" },
+    });
+    const told = draft.data!.insights as InsightNotificationItem[];
+    expect(told.map(({ changeId }) => changeId)).toEqual([
+      2,
+      ...Array.from({ length: 19 }, (_, index) => 23 - index),
+    ]);
+    const text = renderNotificationEmailText({
+      content: buildNotificationContent({
+        type: "insight",
+        severity: "warning",
+        locale: "en",
+        data: draft.data!,
+      }),
+      locale: "en",
+      message: message({ type: "insight", data: draft.data! }),
+    });
+    expect(text).toContain("3 more are on the insights page.");
+  });
+
+  it("is good news when something bad is over", () => {
+    const severity = (values: Partial<InsightNotificationItem>) =>
+      insightMessageDraft(RULE, [item(1, values)], 1)!.severity;
+    expect(severity({})).toBe("success");
+    expect(severity({ kind: "recovered" })).toBe("info");
+    expect(severity({ direction: "down" })).toBe("info");
+    expect(severity({ direction: "down", important: true })).toBe("warning");
+    expect(
+      severity({ direction: "down", important: true, kind: "recovered" }),
+    ).toBe("success");
+    expect(insightMessageDraft(RULE, [], 1)).toBeNull();
+  });
+
+  it("falls back to its saved text when it has no insights", () => {
+    const content = buildNotificationContent({
+      type: "insight",
+      severity: "info",
+      locale: "en",
+      data: { insights: [null, {}] },
+      fallbackTitle: "Saved",
+      fallbackSummary: "Text",
+    });
+    expect(content).toMatchObject({ title: "Saved", summary: "Text" });
+  });
+});
 
 describe("notification email content", () => {
   it("formats common labels and locale fallbacks", () => {

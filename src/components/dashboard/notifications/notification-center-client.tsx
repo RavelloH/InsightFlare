@@ -68,6 +68,7 @@ const MESSAGE_TYPE_FILTERS = [
   "threshold",
   "change",
   "health",
+  "insight",
   "test",
 ] as const;
 const SEVERITY_FILTERS = [

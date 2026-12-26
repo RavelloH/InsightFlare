@@ -6,6 +6,7 @@ import {
   formatNotificationNumber,
 } from "./email-format";
 import { NOTIFICATION_EMAIL_MESSAGES } from "./email-i18n";
+import { insightContent } from "./insight-message";
 import type {
   NotificationMessageType,
   NotificationSeverity,
@@ -278,6 +279,17 @@ export function buildNotificationContent(
   if (input.type === "threshold") return thresholdContent(input);
   if (input.type === "change") return changeContent(input);
   if (input.type === "health") return healthContent(input);
+
+  if (input.type === "insight") {
+    const content = insightContent(input.locale, input.data);
+    if (content)
+      return {
+        subject: content.title,
+        title: content.title,
+        summary: content.summary,
+        bodyText: content.summary,
+      };
+  }
 
   const title = input.fallbackTitle || messages.common.fallbackSubject;
   const summary = input.fallbackSummary || title;

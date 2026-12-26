@@ -7,7 +7,11 @@ import type { Env } from "@/lib/edge/types";
 import { dueInsightDay, insightDayAt } from "@/lib/insights/calendar";
 import type { InsightDay } from "@/lib/insights/day-summary";
 import { type InsightLevel, MIN_INSIGHT_DAYS } from "@/lib/insights/detect";
-import { analyzeInsightDays } from "@/lib/insights/lifecycle";
+import {
+  analyzeInsightDays,
+  type InsightRecord,
+  insightSeriesOf,
+} from "@/lib/insights/lifecycle";
 
 import {
   buildInsightDays,
@@ -83,6 +87,28 @@ interface RunState {
   readonly shouldStop: () => boolean;
 }
 type SiteResult = "done" | "superseded" | "stopped" | "budget";
+
+async function withSeries(
+  env: Env,
+  { siteId, timeZone }: InsightSettingsRow,
+  known: readonly InsightRecord[],
+  lastDay: number,
+): Promise<InsightRecord[]> {
+  const days = withoutGaps(
+    await readInsightDays(env, {
+      siteId,
+      timeZone,
+      firstDay: lastDay - DAYS_READ,
+      lastDay,
+    }),
+    lastDay,
+  );
+  return known.map((insight) =>
+    insight.series
+      ? insight
+      : { ...insight, series: insightSeriesOf(days, insight) },
+  );
+}
 
 async function analyzeSite(
   env: Env,
@@ -173,7 +199,16 @@ async function analyzeSite(
           levels,
           createId: () => crypto.randomUUID(),
         })
-      : { insights: [], levels, changes: [] };
+      : {
+          // Someone who asks for it on a day that is done gets the charts of
+          // insights from before there were any.
+          insights:
+            settings.pending === "run" && known.some(({ series }) => !series)
+              ? await withSeries(env, settings, known, lastDay)
+              : [],
+          levels,
+          changes: [],
+        };
   const open = new Set(
     analysis.insights
       .filter(({ status }) => status === "open")

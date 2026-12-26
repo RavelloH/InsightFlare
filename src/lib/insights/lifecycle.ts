@@ -226,7 +226,7 @@ const SERIES_DAYS_AFTER = 7;
 const MAX_SERIES_DAYS = 90;
 
 /** Goes on for a week, to show what became of it. */
-function seriesOf(
+export function insightSeriesOf(
   days: readonly InsightDay[],
   { family, startDay, lastDay, signals, series }: InsightRecord,
 ): InsightSeries | undefined {
@@ -557,7 +557,7 @@ export function analyzeInsightDays(input: {
   }
 
   for (const insight of insights) {
-    const series = seriesOf(input.days, insight);
+    const series = insightSeriesOf(input.days, insight);
     if (series) insight.series = series;
   }
 

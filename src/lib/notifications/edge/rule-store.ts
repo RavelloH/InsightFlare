@@ -1,3 +1,4 @@
+import { toTeamRole } from "@/lib/dashboard/permissions";
 import {
   and,
   caseWhen,
@@ -33,6 +34,11 @@ import {
   teamById,
 } from "@/lib/edge/admin/access";
 import type { Actor } from "@/lib/edge/admin/auth";
+import {
+  canAccessMemberSite,
+  hasFullMemberSiteAccess,
+  parseMemberSiteIdsJson,
+} from "@/lib/edge/auth/member-site-access";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
@@ -40,6 +46,7 @@ import {
   notificationRecipientRows,
   notificationRuleRows,
 } from "@/lib/notifications/edge/database-projections";
+import { isInsightRule } from "@/lib/notifications/insight-condition";
 import { safeJsonStringify, safeParseRecord } from "@/lib/notifications/json";
 import {
   normalizeNotificationRuleType,
@@ -55,6 +62,7 @@ import {
   type NotificationScheduleConfig,
 } from "@/lib/notifications/schedule";
 
+import { initialInsightRuleState } from "./insight-rule";
 import {
   NotificationConditionError,
   notificationConditionError,
@@ -108,12 +116,14 @@ interface RuleRow {
 interface NotificationRuleStorageRow extends Omit<RuleRow, "id"> {
   id: string | null;
 }
-interface NotificationRecipient {
+export interface NotificationRecipient {
   id: string;
   email: string;
   preferencesJson: string;
   preferredLocale?: string | null;
   timeZone?: string | null;
+  /** The only sites this person may see; missing when there is no limit. */
+  siteIds?: string[];
 }
 interface NotificationRecipientStorageRow extends Omit<
   NotificationRecipient,
@@ -381,7 +391,9 @@ export async function createNotificationRule(
         schedule_json: safeJsonStringify(schedule),
         condition_json: safeJsonStringify(condition),
         recipient_json: safeJsonStringify(recipient),
-        state_json: safeJsonStringify(initialRuleState(type)),
+        state_json: safeJsonStringify(
+          await initialRuleState(env, type, condition),
+        ),
         next_run_at: nextRunAt,
         created_by_user_id: actor.user.id,
         created_at: now,
@@ -452,11 +464,15 @@ export async function listNotificationRules(
     mapNotificationRule(requireNotificationRuleRow(row)),
   );
 }
-/**
- * Tells the first check of a milestone rule from one an older version already
- * checked: those left no milestone state behind.
- */
-function initialRuleState(type: string): Record<string, unknown> {
+async function initialRuleState(
+  env: Env,
+  type: string,
+  condition: object,
+): Promise<Record<string, unknown>> {
+  if (isInsightRule(type, condition as Record<string, unknown>))
+    return initialInsightRuleState(env);
+  // Tells the first check of a milestone rule from one an older version
+  // already checked: those left no milestone state behind.
   return type === "milestone" ? { milestone: {} } : {};
 }
 type RuleColumns = Parameters<
@@ -688,11 +704,22 @@ export async function updateNotificationRule(
   ) {
     throw new Error("Forbidden");
   }
+  const isInsight = isInsightRule(
+    nextType,
+    nextCondition as Record<string, unknown>,
+  );
   const stateShouldReset =
     nextType !== current.type ||
     siteId !== current.siteId ||
+    // What happened while the rule was off, or to another team, is old news.
+    (isInsight &&
+      (teamId !== current.teamId ||
+        (input.enabled === true && !current.enabled))) ||
     comparableCondition(nextType, nextCondition, schedule) !==
       comparableCondition(current.type, current.condition, current.schedule);
+  const newState = stateShouldReset
+    ? await initialRuleState(env, nextType, nextCondition)
+    : null;
   await notificationRuleDatabase(env).run(
     compileD1Mutation(
       update(schema.notification_rules, (columns) => ({
@@ -724,8 +751,8 @@ export async function updateNotificationRule(
               ? safeJsonStringify(recipient)
               : columns.recipient_json,
           // A check may have written these since the rule was read.
-          state_json: stateShouldReset
-            ? safeJsonStringify(initialRuleState(nextType))
+          state_json: newState
+            ? safeJsonStringify(newState)
             : columns.state_json,
           cooldown_until: stateShouldReset ? null : columns.cooldown_until,
           next_run_at:
@@ -809,12 +836,13 @@ export async function advanceNotificationRuleSchedule(
     triggeredAt?: number | null;
     cooldownUntil?: number | null;
     state?: Record<string, unknown>;
+    /** Before the next time of the schedule. */
+    retryAt?: number;
   },
 ): Promise<void> {
-  const nextRunAt = computeNextNotificationRunAt(
-    input.rule.schedule,
-    input.checkedAt,
-  );
+  const nextRunAt =
+    input.retryAt ??
+    computeNextNotificationRunAt(input.rule.schedule, input.checkedAt);
   await notificationRuleDatabase(env).run(
     compileD1Mutation(
       update(schema.notification_rules, (columns) => ({
@@ -873,7 +901,73 @@ export async function updateNotificationRuleState(
     ),
   );
 }
+/** Owners and admins see every site, whatever is stored for them. */
+async function readMemberSiteLimits(
+  env: Env,
+  teamId: string,
+): Promise<ReadonlyMap<string, string[]>> {
+  const members = scan(schema.team_members);
+  const teams = scan(schema.teams);
+  const users = scan(schema.users);
+  const withTeam = join(
+    members,
+    teams,
+    eq(members.columns.team_id, teams.columns.id),
+  );
+  const withUser = join(
+    withTeam,
+    users,
+    eq(withTeam.columns.left_user_id, users.columns.id),
+  );
+  const limited = filter(
+    withUser,
+    and(
+      eq(withUser.columns.left_left_team_id, param(teamId)),
+      neq(
+        withUser.columns.left_left_user_id,
+        withUser.columns.left_right_owner_user_id,
+      ),
+      neq(withUser.columns.right_system_role, param("admin")),
+    ),
+  );
+  const { results } = await notificationRuleDatabase(env).all(
+    compileD1Query(
+      project(limited, {
+        userId: limited.columns.left_left_user_id,
+        role: limited.columns.left_left_role,
+        siteIdsJson: limited.columns.left_left_site_ids_json,
+      }),
+      { tag: "notifications.team_members.site_limits" },
+    ),
+  );
+  return new Map(
+    results.flatMap(({ userId, role, siteIdsJson }) => {
+      const siteIds = parseMemberSiteIdsJson(siteIdsJson);
+      return toTeamRole(role) === "member" && !hasFullMemberSiteAccess(siteIds)
+        ? [[userId, siteIds] as const]
+        : [];
+    }),
+  );
+}
+
+/** Nobody hears about a site that they may not see. */
 export async function resolveNotificationRecipients(
+  env: Env,
+  rule: NotificationRule,
+): Promise<NotificationRecipient[]> {
+  const chosen = await chosenRecipients(env, rule);
+  if (chosen.length === 0) return [];
+  const limits = await readMemberSiteLimits(env, rule.teamId);
+  return chosen.flatMap((recipient) => {
+    const siteIds = limits.get(recipient.id);
+    if (!siteIds) return [recipient];
+    return rule.siteId === null || canAccessMemberSite(siteIds, rule.siteId)
+      ? [{ ...recipient, siteIds }]
+      : [];
+  });
+}
+
+async function chosenRecipients(
   env: Env,
   rule: NotificationRule,
 ): Promise<NotificationRecipient[]> {

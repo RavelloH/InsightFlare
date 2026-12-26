@@ -48,9 +48,6 @@ import type { InsightDetail, InsightItem } from "@/lib/insights/api";
 import { insightDayStartMs } from "@/lib/insights/calendar";
 import type { InsightMetric } from "@/lib/insights/detect";
 import type { InsightEvidence } from "@/lib/insights/lifecycle";
-import { cn } from "@/lib/utils";
-
-import { InsightDecision, InsightReason } from "./insight-actions";
 import {
   insightChange,
   insightDayLabel,
@@ -63,7 +60,10 @@ import {
   insightTitle,
   insightValue,
   isInsightShare,
-} from "./insight-text";
+} from "@/lib/insights/text";
+import { cn } from "@/lib/utils";
+
+import { InsightDecision, InsightReason } from "./insight-actions";
 
 const METRIC_ICONS: Record<InsightMetric, RemixiconComponentType> = {
   visitors: RiUserLine,
