@@ -1,3 +1,4 @@
+import { readAccountPreferences } from "@/lib/account-preferences";
 import { requireActor } from "@/lib/edge/admin/auth";
 import {
   bad,
@@ -13,15 +14,18 @@ import {
 import {
   deleteConfig,
   readConfig,
+  replaceConfig,
   upsertConfig,
 } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
+import { renderNotificationEmail } from "@/lib/notifications/edge/email-renderer";
 import {
   buildResendFromAddress,
   sanitizeProviderError,
   sendResendEmailWithRetry,
 } from "@/lib/notifications/edge/resend-client";
 import {
+  cleanBaseUrl,
   defaultNotificationEmailConfig,
   isValidEmail,
   makeSecretHint,
@@ -33,11 +37,10 @@ import {
   validateNotificationEmailConfig,
   validateNotificationEmailUpdateInput,
 } from "@/lib/notifications/email-config";
-const TEST_EMAIL_SUBJECT = "InsightFlare email test";
-const TEST_EMAIL_TEXT =
-  "This is a test email from InsightFlare. Your Resend email configuration is working.";
-const TEST_EMAIL_HTML =
-  "<p>This is a test email from InsightFlare.</p><p>Your Resend email configuration is working.</p>";
+import { NO_NOTIFICATION_PLACES } from "@/lib/notifications/links";
+import { resolveNotificationLocale } from "@/lib/notifications/locale";
+import { notificationEmailPreviewMessage } from "@/lib/notifications/preview-data";
+import { requestBaseUrl } from "@/lib/request-base-url";
 type NotificationEmailTestOptions = {
   fetchImpl?: typeof fetch;
   deadlineMs?: number;
@@ -53,6 +56,7 @@ function applyUpdateInput(
   if (input.fromName !== undefined) next.fromName = input.fromName;
   if (input.fromEmail !== undefined) next.fromEmail = input.fromEmail;
   if (input.replyTo !== undefined) next.replyTo = input.replyTo;
+  if (input.baseUrl !== undefined) next.baseUrl = input.baseUrl;
   if (input.clearResendApiKey) {
     next.resend = {
       apiKeyEncrypted: "",
@@ -92,7 +96,17 @@ export async function handleNotificationEmailConfigAdmin(
   }
 
   if (req.method === "GET") {
-    const config = await readNotificationEmailConfig(env);
+    const stored = await readConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY);
+    const config = normalizeNotificationEmailConfig(stored);
+    const baseUrl = cleanBaseUrl(requestBaseUrl(req));
+    if (stored && config.enabled && !config.baseUrl && baseUrl) {
+      // Saved by a version that did not know the address yet.
+      config.baseUrl = baseUrl;
+      await replaceConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY, stored, {
+        ...stored,
+        baseUrl,
+      });
+    }
     return jsonResponseFor(req, responseData(config));
   }
 
@@ -126,6 +140,8 @@ export async function handleNotificationEmailConfigAdmin(
       );
     }
   }
+  // Emails are sent without a request that would tell the address.
+  next.baseUrl ||= cleanBaseUrl(requestBaseUrl(req));
   next.updatedAt = Date.now();
   next.updatedByUserId = actor.user.id;
 
@@ -186,12 +202,21 @@ export async function handleNotificationEmailTestAdmin(
     );
   }
 
+  // The same as other messages, so it shows whether they arrive in one piece.
+  const preferences = readAccountPreferences(actor.user.preferences_json);
+  const locale = resolveNotificationLocale(preferences.preferredLocale);
+  const baseUrl = config.baseUrl || cleanBaseUrl(requestBaseUrl(req));
+  const rendered = await renderNotificationEmail({
+    message: notificationEmailPreviewMessage("test", locale),
+    locale,
+    timeZone: preferences.timeZone,
+    baseUrl,
+    places: NO_NOTIFICATION_PLACES,
+  });
   const resendBody = {
     from: buildResendFromAddress(config),
     to: [to],
-    subject: TEST_EMAIL_SUBJECT,
-    text: TEST_EMAIL_TEXT,
-    html: TEST_EMAIL_HTML,
+    ...rendered,
   };
   const emailBody = config.replyTo
     ? { ...resendBody, reply_to: config.replyTo }

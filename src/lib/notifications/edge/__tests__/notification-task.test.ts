@@ -17,6 +17,7 @@ const applyNotificationRuleManualRunResult = vi.hoisted(() => vi.fn());
 const evaluateNotificationRule = vi.hoisted(() => vi.fn());
 const createNotificationMessage = vi.hoisted(() => vi.fn());
 const deliverNotificationMessage = vi.hoisted(() => vi.fn());
+const loadNotificationChart = vi.hoisted(() => vi.fn());
 const CLOCK_KEY = "__insightflare_e2e_clock__";
 afterEach(() => {
   Reflect.deleteProperty(globalThis, CLOCK_KEY);
@@ -34,6 +35,9 @@ vi.mock("@/lib/notifications/edge/evaluator", () => ({
 vi.mock("@/lib/notifications/edge/message-store", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   createNotificationMessage,
+}));
+vi.mock("@/lib/notifications/edge/chart-data", () => ({
+  loadNotificationChart,
 }));
 vi.mock("@/lib/notifications/edge/delivery", () => ({
   deliverNotificationMessage,
@@ -729,5 +733,47 @@ describe("notification task", () => {
     expect(enInput.data.locale).toBe("en");
     expect(defaultInput.title).toContain("notification test");
     expect(defaultInput.data.locale).toBe("en");
+  });
+
+  it("adds the course to a message, which is sent even without it", async () => {
+    listDueNotificationRules.mockResolvedValue([rule()]);
+    evaluateNotificationRule.mockResolvedValue({
+      status: "triggered",
+      message: {
+        type: "threshold",
+        severity: "warning",
+        requiresAttention: true,
+        title: "Traffic threshold",
+        summary: "Summary",
+        bodyText: "Body",
+        data: { value: 5 },
+      },
+    });
+    resolveNotificationRecipients.mockResolvedValue([
+      { id: "user-1", email: "user@example.test", preferencesJson: "{}" },
+      { id: "user-2", email: "other@example.test", preferencesJson: "{}" },
+    ]);
+    createNotificationMessage.mockResolvedValue(message());
+    deliverNotificationMessage.mockResolvedValue(message());
+    const chart = { kind: "bars", values: [1, 5] };
+    loadNotificationChart.mockResolvedValueOnce(chart);
+
+    await runNotificationTick(context());
+    expect(loadNotificationChart).toHaveBeenCalledTimes(1);
+    const saved = createNotificationMessage.mock.calls.map(
+      ([, input]) => input.data,
+    );
+    expect(saved).toHaveLength(2);
+    for (const data of saved) expect(data).toMatchObject({ value: 5, chart });
+
+    createNotificationMessage.mockClear();
+    loadNotificationChart.mockRejectedValueOnce(new Error("busy"));
+    const ctx = context();
+    const outcome = await runNotificationTick(ctx);
+    expect(outcome.summary).toMatchObject({ messagesCreated: 2 });
+    expect(ctx.events).toContain("notification_chart_failed");
+    expect(createNotificationMessage.mock.calls[0]![1].data).not.toHaveProperty(
+      "chart",
+    );
   });
 });

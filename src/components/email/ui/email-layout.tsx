@@ -48,9 +48,6 @@ function createStyles() {
       fontWeight: "500",
       lineHeight: "28px",
     },
-    brandVersion: {
-      color: emailTheme.colors.mutedForeground,
-    },
     footer: {
       margin: "0",
       color: emailTheme.colors.mutedForeground,
@@ -72,9 +69,17 @@ function createStyles() {
 export interface EmailLayoutProps extends PropsWithChildren {
   locale: Locale;
   preview: string;
+  footer: string;
+  footerLink?: { readonly href: string; readonly label: string };
 }
 
-export function EmailLayout({ children, locale, preview }: EmailLayoutProps) {
+export function EmailLayout({
+  children,
+  locale,
+  preview,
+  footer,
+  footerLink,
+}: EmailLayoutProps) {
   const messages = NOTIFICATION_EMAIL_MESSAGES[locale];
   const styles = createStyles();
   return (
@@ -109,10 +114,7 @@ export function EmailLayout({ children, locale, preview }: EmailLayoutProps) {
                   <tbody>
                     <tr>
                       <td style={styles.headerCell}>
-                        <p style={styles.brandText}>
-                          {messages.common.brand}{" "}
-                          <span style={styles.brandVersion}>v1</span>
-                        </p>
+                        <p style={styles.brandText}>{messages.common.brand}</p>
                       </td>
                     </tr>
                     <tr>
@@ -120,7 +122,20 @@ export function EmailLayout({ children, locale, preview }: EmailLayoutProps) {
                     </tr>
                     <tr>
                       <td style={styles.footerCell}>
-                        <p style={styles.footer}>{messages.common.footer}</p>
+                        <p style={styles.footer}>
+                          {footer}
+                          {footerLink ? (
+                            <>
+                              {" "}
+                              <a
+                                href={footerLink.href}
+                                style={{ color: emailTheme.colors.primaryDark }}
+                              >
+                                {footerLink.label}
+                              </a>
+                            </>
+                          ) : null}
+                        </p>
                       </td>
                     </tr>
                   </tbody>

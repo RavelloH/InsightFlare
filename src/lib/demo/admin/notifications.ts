@@ -9,11 +9,19 @@ import { insightMainSource } from "@/lib/insights/text";
 import { buildNotificationContent } from "@/lib/notifications/content";
 import { renderNotificationPlainText } from "@/lib/notifications/email-text";
 import { insightMessageDraft } from "@/lib/notifications/insight-message";
+import type { NotificationPlaces } from "@/lib/notifications/links";
 import type { NotificationMessage } from "@/lib/notifications/message";
 import type {
   NotificationMessageType,
   NotificationSeverity,
 } from "@/lib/notifications/message-types";
+import {
+  sampleComparison,
+  sampleReport,
+  sampleSilence,
+  sampleTotal,
+  sampleWindows,
+} from "@/lib/notifications/sample-charts";
 
 import {
   getDemoSites,
@@ -100,6 +108,7 @@ export function demoInsightDraft(teamId: string) {
         signal,
         source: insightMainSource(item)?.name,
         goal: signal.metric === "goal" ? goals[signal.name] : undefined,
+        series: item.series,
       };
     }),
     items.length,
@@ -359,6 +368,20 @@ export function createDemoNotificationRule(
     updatedAt: now,
   };
 }
+/** Where the messages of a team lead to. */
+export function demoNotificationPlaces(teamId: string): NotificationPlaces {
+  const team =
+    getDemoTeams().find(({ id }) => id === teamId) ?? getDemoTeams()[0]!;
+  return {
+    teams: { [team.id]: team.slug },
+    sites: Object.fromEntries(
+      getDemoSites(team.id).map(({ id, projectSlug }) => [
+        id,
+        { teamId: team.id, slug: projectSlug },
+      ]),
+    ),
+  };
+}
 export function generateDemoNotificationMessages(
   teamId: string,
   locale: Locale = "en",
@@ -406,6 +429,15 @@ export function generateDemoNotificationMessages(
         value: 84,
         operator: "<",
         target: 120,
+        ruleName: "Checkout conversion guard",
+        chart: sampleWindows({
+          metric: "sessions",
+          now,
+          hours: 1,
+          usual: 176,
+          current: 84,
+          level: 120,
+        }),
       },
       readAt: null,
       createdAt: now - 25 * 60,
@@ -427,6 +459,13 @@ export function generateDemoNotificationMessages(
         current: 1860,
         change: 102.1,
         mode: "percent",
+        ruleName: "Large changes",
+        chart: sampleComparison({
+          metric: "visitors",
+          now,
+          current: 1860,
+          previous: 920,
+        }),
       },
       deliveryStatus: "partial",
       deliveryResults: {
@@ -452,6 +491,13 @@ export function generateDemoNotificationMessages(
         value: 50240,
         step: 10000,
         bucket: 50000,
+        ruleName: "Every 10,000 visitors",
+        chart: sampleTotal({
+          metric: "visitors",
+          now,
+          value: 50240,
+          bucket: 50000,
+        }),
       },
       readAt: null,
       createdAt: now - 82 * 60,
@@ -468,7 +514,9 @@ export function generateDemoNotificationMessages(
       data: {
         siteDomain: docsDomain,
         hours: 6,
-        lastSeenAt: now - 7 * 60 * 60,
+        lastSeenAt: now - 16 * 60 * 60,
+        ruleName: "No data health check",
+        chart: sampleSilence(now - 9 * 60 * 60, now - 16 * 60 * 60),
       },
       readAt: null,
       createdAt: now - 9 * 60 * 60,
@@ -484,9 +532,10 @@ export function generateDemoNotificationMessages(
       locale,
       data: {
         siteDomain: primaryDomain,
-        reportType: "daily",
-        range: { label: "2026-06-29" },
+        ruleName: "Daily traffic report",
+        ...sampleReport("daily", now - 3 * 60 * 60, 1240),
         metrics: { views: 3820, visitors: 1240, sessions: 1510 },
+        previous: { views: 3410, visitors: 1066, sessions: 1534 },
         topPages: [
           { path: "/", views: 1200 },
           { path: "/pricing", views: 420 },
@@ -512,9 +561,10 @@ export function generateDemoNotificationMessages(
       locale,
       data: {
         siteDomain: docsDomain,
-        reportType: "weekly",
-        range: { label: "2026-06-23 - 2026-06-29" },
+        ruleName: "Weekly growth summary",
+        ...sampleReport("weekly", now - 28 * 60 * 60, 6940),
         metrics: { views: 18240, visitors: 6940, sessions: 7810 },
+        previous: { views: 15320, visitors: 5970, sessions: 6604 },
         topPages: [
           { path: "/docs", views: 3600 },
           { path: "/docs/api", views: 2100 },
@@ -546,6 +596,14 @@ export function generateDemoNotificationMessages(
         current: 688,
         change: 67.8,
         mode: "percent",
+        ruleName: "Hourly changes",
+        chart: sampleWindows({
+          metric: "sessions",
+          now: now - 95 * 60,
+          hours: 1,
+          usual: 402,
+          current: 688,
+        }),
       },
       readAt: null,
       createdAt: now - 95 * 60,
@@ -566,6 +624,15 @@ export function generateDemoNotificationMessages(
         value: 15680,
         operator: ">=",
         target: 12000,
+        ruleName: "Busy days",
+        chart: sampleWindows({
+          metric: "views",
+          now: now - 2 * 60 * 60,
+          hours: 24,
+          usual: 9300,
+          current: 15680,
+          level: 12000,
+        }),
       },
       readAt: null,
       createdAt: now - 2 * 60 * 60,
@@ -581,9 +648,10 @@ export function generateDemoNotificationMessages(
       locale,
       data: {
         siteDomain: apiDomain,
-        reportType: "monthly",
-        range: { label: "2026-06" },
+        ruleName: "Monthly traffic report",
+        ...sampleReport("monthly", now - 4 * 24 * 60 * 60, 21840),
         metrics: { views: 72400, visitors: 21840, sessions: 28910 },
+        previous: { views: 74100, visitors: 18780, sessions: 27440 },
         topPages: [
           { path: "/api", views: 14200 },
           { path: "/api/auth", views: 9800 },
@@ -599,23 +667,6 @@ export function generateDemoNotificationMessages(
       createdAt: now - 4 * 24 * 60 * 60 - 20 * 60,
     }),
     demoTypedNotificationMessage({
-      id: "demo-notification-message-recovery",
-      teamId: tid,
-      siteId: docsSite?.id ?? null,
-      ruleId: "demo-notification-rule-no-data",
-      type: "health",
-      severity: "success",
-      requiresAttention: false,
-      locale,
-      data: {
-        siteDomain: docsDomain,
-        hours: 6,
-        lastSeenAt: now - 8 * 60,
-      },
-      readAt: now - 6 * 60 * 60,
-      createdAt: now - 7 * 60 * 60,
-    }),
-    demoTypedNotificationMessage({
       id: "demo-notification-message-test",
       teamId: tid,
       ruleId: null,
@@ -629,7 +680,7 @@ export function generateDemoNotificationMessages(
       readAt: now - 65 * 60,
       createdAt: now - 70 * 60,
     }),
-  ];
+  ].sort((left, right) => right.createdAt - left.createdAt);
 }
 export function generateDemoNotificationTest(body: unknown): {
   message: NotificationMessageData;

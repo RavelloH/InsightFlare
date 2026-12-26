@@ -1,4 +1,5 @@
 import type { Locale } from "@/lib/i18n/config";
+import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import type { NotificationContent } from "./content";
 import {
@@ -19,18 +20,20 @@ import {
   insightMoreText,
 } from "./insight-message";
 import type { NotificationMessage } from "./message";
+import {
+  notificationReportDate,
+  reportChange,
+  reportNumbers,
+  reportPeriod,
+} from "./report-content";
 
 interface RenderNotificationEmailTextInput {
   content: NotificationContent;
   message: NotificationMessage;
   locale: Locale;
   timeZone?: string | null;
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
+  /** Complete addresses, which only emails need. */
+  links?: { readonly open?: string; readonly rules?: string };
 }
 
 function rows(value: unknown): Array<Record<string, unknown>> {
@@ -64,11 +67,17 @@ function usesFullwidthPunctuation(locale: Locale): boolean {
 function renderReportText(input: RenderNotificationEmailTextInput): string {
   const messages = NOTIFICATION_EMAIL_MESSAGES[input.locale];
   const data = input.message.data;
-  const range = record(data.range);
-  const metrics = record(data.metrics);
+  const { metrics, previous } = reportNumbers(data);
   const topPages = rows(data.topPages);
   const topReferrers = rows(data.topReferrers);
-  const date = textValue(range.label);
+  const line = (metric: "views" | "visitors" | "sessions") => {
+    const change = reportChange(
+      input.locale,
+      metrics[metric],
+      previous?.[metric],
+    );
+    return `- ${messages.common[metric]}${colon} ${formatNotificationNumber(metrics[metric], input.locale)}${change ? ` (${change})` : ""}`;
+  };
   const pageLines =
     topPages.length > 0
       ? topPages.map((page, index) => {
@@ -80,7 +89,9 @@ function renderReportText(input: RenderNotificationEmailTextInput): string {
   const referrerLines =
     topReferrers.length > 0
       ? topReferrers.map((referrer, index) => {
-          const name = textValue(referrer.referrer, messages.common.direct);
+          const known = textValue(referrer.referrer);
+          const name =
+            known && known !== "Direct" ? known : messages.common.direct;
           const visits = formatNotificationNumber(
             referrer.visits,
             input.locale,
@@ -93,12 +104,19 @@ function renderReportText(input: RenderNotificationEmailTextInput): string {
   return [
     input.content.title,
     "",
-    `${messages.common.date}${colon} ${date}`,
+    `${messages.common.date}${colon} ${notificationReportDate(input.locale, data)}`,
     "",
     `${messages.common.coreMetrics}${colon}`,
-    `- ${messages.common.views}${colon} ${formatNotificationNumber(metrics.views, input.locale)}`,
-    `- ${messages.common.visitors}${colon} ${formatNotificationNumber(metrics.visitors, input.locale)}`,
-    `- ${messages.common.sessions}${colon} ${formatNotificationNumber(metrics.sessions, input.locale)}`,
+    line("visitors"),
+    line("views"),
+    line("sessions"),
+    ...(previous
+      ? [
+          formatI18nTemplate(messages.report.compared, {
+            period: messages.report.before[reportPeriod(data)],
+          }),
+        ]
+      : []),
     "",
     `${messages.common.topPages}${colon}`,
     ...pageLines,
@@ -196,13 +214,13 @@ function renderInsightText({
       "",
       site,
       ...items.flatMap((item) => {
-        const { title, labels, numbers, details } = insightItemText(
+        const { title, labels, numbers, change, details } = insightItemText(
           locale,
           item,
         );
         return [
           `- ${title} [${labels.join(" · ")}]`,
-          `  ${numbers}`,
+          `  ${numbers} (${change})`,
           `  ${details.join(" · ")}`,
         ];
       }),
@@ -211,9 +229,7 @@ function renderInsightText({
   ].join("\n");
 }
 
-export function renderNotificationPlainText(
-  input: RenderNotificationEmailTextInput,
-): string {
+function renderBody(input: RenderNotificationEmailTextInput): string {
   if (input.message.type === "report") return renderReportText(input);
   if (input.message.type === "milestone") return renderMilestoneText(input);
   if (input.message.type === "threshold") return renderThresholdText(input);
@@ -222,6 +238,25 @@ export function renderNotificationPlainText(
   if (insightItemsOf(input.message.data).length > 0)
     return renderInsightText(input);
   return [input.content.title, "", input.content.bodyText].join("\n").trim();
+}
+
+/** The same as the picture of a message, for whoever reads only text. */
+export function renderNotificationPlainText(
+  input: RenderNotificationEmailTextInput,
+): string {
+  const { locale, message, links } = input;
+  const { common } = NOTIFICATION_EMAIL_MESSAGES[locale];
+  const colon = usesFullwidthPunctuation(locale) ? "：" : ": ";
+  // Several rules can watch one site, so say which of them this is about.
+  const rule = textValue(message.data.ruleName);
+  const more = [
+    ...(rule ? [`${common.rule}${colon}${rule}`] : []),
+    ...(links?.open ? [`${common.open}${colon}${links.open}`] : []),
+    ...(links?.rules ? [`${common.manageRule}${colon}${links.rules}`] : []),
+  ];
+  return [renderBody(input), ...(more.length > 0 ? ["", ...more] : [])].join(
+    "\n",
+  );
 }
 
 export const renderNotificationEmailText = renderNotificationPlainText;

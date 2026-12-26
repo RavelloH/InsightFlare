@@ -521,6 +521,8 @@ describe("what a rule about insights tells", () => {
       "- Visitors: clearly up [First seen]",
       "  900, usually about 100 (+800%)",
       "  Dec 9 · Main source: No referrer",
+      "",
+      "Rule: Insights",
     ]);
   });
 

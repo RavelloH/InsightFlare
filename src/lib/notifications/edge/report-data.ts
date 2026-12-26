@@ -16,11 +16,15 @@ import type {
   FilterDocument,
   QueryWindow,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
-import { queryOverviewAggregate } from "@/lib/edge/analytics/providers/d1/internal/overview";
+import {
+  queryOverviewAggregate,
+  queryTrendAggregate,
+} from "@/lib/edge/analytics/providers/d1/internal/overview";
 import { queryTopPagesFromD1 } from "@/lib/edge/analytics/providers/d1/internal/pages";
 import { queryTopReferrersFromD1 } from "@/lib/edge/analytics/providers/d1/internal/referrers";
 import { sitePkForSiteId } from "@/lib/edge/sites/identity-query";
 import type { Env } from "@/lib/edge/types";
+import type { NotificationChart } from "@/lib/notifications/chart";
 
 import {
   getOrCreateCachedPromise,
@@ -29,6 +33,8 @@ import {
   type NotificationReportCacheKey,
   type NotificationSiteInfo,
 } from "./notification-cache";
+import { alignedTo, calendarCourse, type TrendCourse } from "./trend-values";
+
 export type NotificationMetric = "views" | "visitors" | "sessions";
 export type NotificationReportType =
   "daily" | "weekly" | "monthly" | "quarterly" | "yearly";
@@ -42,11 +48,10 @@ export interface ReportData {
   siteDomain: string;
   reportType: NotificationReportType;
   range: NotificationReportRange;
-  metrics: {
-    views: number;
-    visitors: number;
-    sessions: number;
-  };
+  metrics: Record<NotificationMetric, number>;
+  /** The same period before this one, unless it could not be read. */
+  previous?: Record<NotificationMetric, number>;
+  chart?: NotificationChart;
   topPages: Array<{
     path: string;
     views: number;
@@ -364,6 +369,56 @@ export async function loadReportData(
   }
   return loadReportDataUncached(env, input);
 }
+const REPORT_INTERVALS = {
+  daily: "hour",
+  weekly: "day",
+  monthly: "day",
+  quarterly: "week",
+  yearly: "month",
+} as const satisfies Record<NotificationReportType, string>;
+
+/** The totals of a period and how many visitors came when. */
+async function loadReportPeriod(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  interval: NotificationChart["interval"],
+): Promise<{
+  metrics: ReportData["metrics"];
+  course: TrendCourse | null;
+}> {
+  const { value, detailRows } = await queryOverviewAggregate(
+    env,
+    siteId,
+    window,
+    EMPTY_FILTER_DOCUMENT,
+    undefined,
+    { detailInterval: interval },
+  );
+  const { views, visitors, sessions } = value;
+  const metrics = { views, visitors, sessions };
+  try {
+    const rows =
+      detailRows ??
+      (
+        await queryTrendAggregate(
+          env,
+          siteId,
+          window,
+          interval,
+          EMPTY_FILTER_DOCUMENT,
+        )
+      ).value;
+    return {
+      metrics,
+      course: calendarCourse(rows, window, interval, "visitors"),
+    };
+  } catch {
+    // The numbers are worth sending without the picture.
+    return { metrics, course: null };
+  }
+}
+
 async function loadReportDataUncached(
   env: Env,
   input: {
@@ -381,13 +436,16 @@ async function loadReportDataUncached(
     now: input.now,
     timezone: input.timezone,
   });
-  const [overview, pages, referrers] = await Promise.all([
-    loadOverviewAggregate(
-      env,
-      input.siteId,
-      window,
-      EMPTY_FILTER_DOCUMENT,
-      input.cache,
+  const interval = REPORT_INTERVALS[input.reportType];
+  const windowBefore = notificationReportWindowFor({
+    reportType: input.reportType,
+    now: window.startMs / 1000,
+    timezone: input.timezone,
+  });
+  const [current, before, pages, referrers] = await Promise.all([
+    loadReportPeriod(env, input.siteId, window, interval),
+    loadReportPeriod(env, input.siteId, windowBefore, interval).catch(
+      () => null,
     ),
     queryTopPagesFromD1(
       env,
@@ -415,11 +473,27 @@ async function loadReportDataUncached(
       to: Math.floor(window.endExclusiveMs / 1000),
       label: window.label,
     },
-    metrics: {
-      views: overview.value.views,
-      visitors: overview.value.visitors,
-      sessions: overview.value.sessions,
-    },
+    metrics: current.metrics,
+    ...(before ? { previous: before.metrics } : {}),
+    ...(current.course
+      ? {
+          chart: {
+            kind: "lines",
+            metric: "visitors",
+            interval,
+            timeZone: window.timeZone,
+            ...current.course,
+            ...(before?.course && before.metrics.visitors > 0
+              ? {
+                  previous: alignedTo(
+                    current.course.values,
+                    before.course.values,
+                  ),
+                }
+              : {}),
+          },
+        }
+      : {}),
     topPages: pages.map((row) => ({
       path: row.pathname || "/",
       views: row.views,

@@ -3303,23 +3303,19 @@ notificationCenter:
   subtitle: すべての通知とレポートを確認します。
   empty: 通知はまだありません。
   loading: 通知を読み込み中
-  markRead: 既読にする
   markAllRead: すべて既読にする
   refresh: 更新
-  attention: 要対応
   loadFailed: 通知を読み込めません。
   markReadFailed: 通知を既読にできません。
   markAllReadSuccess: 通知を既読にしました。
   markAllReadFailed: すべての通知を既読にできません。
   ruleFilterActive: このルールで作成された通知を表示しています。
   ruleFilterClear: ルールフィルターをクリア
-  sections:
-    importantTitle: 重要な通知
-    importantDescription: "{count} 件の未読要対応項目があります。"
-    importantEmpty: 現在、重要な通知はありません。
-    reportsTitle: レポート
-    reportsDescription: 通知ルールで生成された定期レポートを確認します。
-    reportsEmpty: 現在、レポートはありません。
+  openProject: "プロジェクトを開く"
+  viewInsights: "インサイトを見る"
+  manageRules: "ルールを管理"
+  fromRule: "ルール：{rule}"
+  emailFailed: "メール送信失敗"
   tabs:
     all: すべて
     unread: 未読
@@ -3344,13 +3340,6 @@ notificationCenter:
     success: 成功
     warning: 警告
     critical: 重大
-  deliveryStatuses:
-    created: 作成済み
-    sending: 送信中
-    sent: 送信済み
-    partial: 一部完了
-    failed: 失敗
-    skipped: スキップ
   channels:
     inApp: アプリ内
     email: メール
@@ -3367,9 +3356,6 @@ notificationCenter:
     provider_failed: プロバイダーがメッセージを拒否しました
     network_failed: メールプロバイダーに接続できません
     unknown: 不明な理由
-  emailAttempts: "試行回数：{count}"
-  emailRetryCount: "再試行：{count}"
-  emailDuration: "{duration} ms"
   typeFilterLabel: 種別
   severityFilterLabel: 重要度
   allTypes: すべての種別
@@ -3415,6 +3401,13 @@ notificationEmail:
     footer: このメールは InsightFlare の通知システムから送信されました。
     fallbackSubject: InsightFlare 通知
     trackingHint: トラッキングスクリプトが正しく設置されているか、またはサイトに引き続きトラフィックがあるかを確認してください。
+    rule: "ルール"
+    open: "InsightFlare で見る"
+    manageRule: "ルールを管理"
+    footerRule: "このメールはルール「{rule}」により送信されました。"
+    conditions: "条件"
+    met: "一致"
+    notMet: "不一致"
     severity:
       info: 情報
       success: 成功
@@ -3425,6 +3418,18 @@ notificationEmail:
     titleSite: "{site} のインサイト {count} 件"
     titleSites: "{sites} サイトのインサイト {count} 件"
     more: "ほか {count} 件はインサイトページで確認できます。"
+  chart:
+    dashed: "破線：{label}"
+    per:
+      hour: "1 時間ごとの{metric}"
+      day: "1 日ごとの{metric}"
+      week: "週ごとの{metric}"
+      month: "月ごとの{metric}"
+    perWindow: "{metric}（棒 1 本がルールの 1 期間）"
+    total: "累計{metric}"
+    previousPeriod: "前の期間"
+    lastWeek: "先週の同じ時間帯"
+    usual: "通常の水準"
   test:
     subject: InsightFlare 通知テスト
     title: InsightFlare 通知テスト
@@ -3434,6 +3439,14 @@ notificationEmail:
     subject: "{site} の{periodLabel}トラフィックレポート"
     title: "{site} の{periodLabel}トラフィックレポート"
     summary: "{date}：訪問者 {visitors}、表示回数 {views}。"
+    summaryChange: "{date}：訪問者 {visitors}（{change}）、表示回数 {views}。"
+    compared: "変化率は{period}との比較です。"
+    before:
+      daily: "前日"
+      weekly: "前週"
+      monthly: "前月"
+      quarterly: "前四半期"
+      yearly: "前年"
     periodLabels:
       daily: 日次
       weekly: 週次
@@ -4630,6 +4643,8 @@ systemSettings:
   fromEmailLabel: 送信者メール
   replyToLabel: Reply-To メール
   replyToPlaceholder: 任意。未指定の場合は送信者メールを使用
+  baseUrlLabel: "このインスタンスの URL"
+  baseUrlDescription: "メール内のリンクとグラフに使います。設定を保存すると現在の URL が記録されます。空にして保存すると、現在の URL に戻ります。"
   resendApiKeyLabel: Resend API Key
   resendApiKeyPlaceholder: ガイドを見て Resend API キーを取得
   testRecipientLabel: テスト宛先

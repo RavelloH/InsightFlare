@@ -1,13 +1,6 @@
-import {
-  createElement,
-  type ReactNode,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { createElement, useEffect, useMemo, useRef, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
-import { Badge } from "@insightflare/ui/badge";
 import { Button } from "@insightflare/ui/button";
 import { Card, CardContent } from "@insightflare/ui/card";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
@@ -24,7 +17,6 @@ import {
   type RemixiconComponentType,
   RiAlertLine,
   RiCheckDoubleLine,
-  RiCheckLine,
   RiFileList3Line,
   RiFilterOffLine,
   RiInboxLine,
@@ -35,15 +27,17 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { shortDateTime } from "@/lib/dashboard/format";
 import { type NotificationCenterInitialData } from "@/lib/dashboard/management-data";
 import { notificationCenterQueryOptions } from "@/lib/dashboard/management-query-options";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import { type NotificationMessageData } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { formatI18nTemplate } from "@/lib/i18n/template";
+import { NO_NOTIFICATION_PLACES } from "@/lib/notifications/links";
 import { usePathname, useRouter, useSearchParams } from "@/lib/router";
+
+import { NotificationList } from "./notification-list";
+
 interface NotificationCenterClientProps {
   locale: Locale;
   messages: AppMessages;
@@ -54,7 +48,6 @@ interface NotificationCenterClientProps {
   deferredRuleId?: string;
 }
 type NotificationTab = "all" | "unread" | "attention" | "report";
-type NotificationCenterCopy = AppMessages["notificationCenter"];
 const NOTIFICATION_TABS: readonly NotificationTab[] = [
   "all",
   "unread",
@@ -78,34 +71,12 @@ const SEVERITY_FILTERS = [
   "warning",
   "critical",
 ] as const;
-function severityVariant(
-  severity: string,
-): "default" | "secondary" | "destructive" {
-  if (severity === "critical") return "destructive";
-  if (severity === "warning") return "secondary";
-  return "default";
-}
 function dictionaryLabel<T extends Record<string, string>>(
   labels: T,
   value: string,
 ): string {
   if (value in labels) return labels[value as keyof T];
   return value;
-}
-function record(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-function compactText(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
-}
-function compactNumber(value: unknown): number | null {
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-}
-function truncateMessage(value: string): string {
-  return value.length > 96 ? `${value.slice(0, 95)}...` : value;
 }
 function isUnread(item: NotificationMessageData): boolean {
   return item.readAt === null;
@@ -132,182 +103,6 @@ function tabIcon(tab: NotificationTab): RemixiconComponentType {
   if (tab === "report") return RiFileList3Line;
   return RiInboxLine;
 }
-function NotificationSectionHeading({
-  actions,
-  subtitle,
-  title,
-}: {
-  actions?: ReactNode;
-  subtitle: string;
-  title: string;
-}) {
-  return (
-    <div className="flex min-w-0 max-w-full flex-col gap-3 md:flex-row md:items-end md:justify-between">
-      <div className="min-w-0 space-y-1">
-        <h2 className="break-words text-xl font-semibold tracking-tight">
-          {title}
-        </h2>
-        <p className="max-w-prose break-words text-xs text-muted-foreground">
-          {subtitle}
-        </p>
-      </div>
-      {actions ? (
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-          {actions}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-function NotificationMessageList({
-  copy,
-  empty,
-  items,
-  locale,
-  onRead,
-  updatingId,
-}: {
-  copy: NotificationCenterCopy;
-  empty: string;
-  items: NotificationMessageData[];
-  locale: Locale;
-  onRead: (messageId: string) => void;
-  updatingId: string;
-}) {
-  if (items.length === 0) {
-    return (
-      <Card>
-        <CardContent className="flex flex-col items-center gap-3 py-10 text-center text-sm text-muted-foreground">
-          <RiNotification3Line className="size-8 text-muted-foreground/70" />
-          <p>{empty}</p>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  return (
-    <div className="space-y-3">
-      {items.map((item) => {
-        const email = record(item.deliveryResults.email);
-        const emailStatus = compactText(email?.status);
-        const emailReason = compactText(email?.reason);
-        const attempts = compactNumber(email?.attempts);
-        const retryCount = compactNumber(email?.retryCount);
-        const durationMs = compactNumber(email?.durationMs);
-        const errorMessage = truncateMessage(compactText(email?.errorMessage));
-        const inAppStatus =
-          compactText(record(item.deliveryResults.inApp)?.status) || "sent";
-        const reasonLabel = emailReason
-          ? dictionaryLabel(copy.emailSkipReasons, emailReason)
-          : "";
-        return (
-          <Card key={item.id}>
-            <CardContent className="space-y-4 p-4 md:p-5">
-              <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                <div className="min-w-0 space-y-2">
-                  <h2 className="truncate text-sm font-semibold">
-                    {item.title}
-                  </h2>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
-                    <span>{shortDateTime(locale, item.createdAt * 1000)}</span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant={severityVariant(item.severity)}>
-                        {dictionaryLabel(copy.severities, item.severity)}
-                      </Badge>
-                      <Badge variant="outline">
-                        {dictionaryLabel(copy.messageTypes, item.type)}
-                      </Badge>
-                      <Badge variant="outline">
-                        {dictionaryLabel(
-                          copy.deliveryStatuses,
-                          item.deliveryStatus,
-                        )}
-                      </Badge>
-                      {item.requiresAttention ? (
-                        <Badge variant="secondary">{copy.attention}</Badge>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] leading-5 text-muted-foreground">
-                    <Badge variant="outline" className="font-normal">
-                      {copy.channels.inApp}:{" "}
-                      {dictionaryLabel(copy.channelStatuses, inAppStatus)}
-                    </Badge>
-                    {email ? (
-                      <Badge variant="outline" className="font-normal">
-                        {copy.channels.email}:{" "}
-                        {dictionaryLabel(
-                          copy.channelStatuses,
-                          emailStatus || "skipped",
-                        )}
-                        {reasonLabel ? `, ${reasonLabel}` : ""}
-                      </Badge>
-                    ) : null}
-                    {attempts !== null ? (
-                      <span>
-                        {formatI18nTemplate(copy.emailAttempts, {
-                          count: attempts,
-                        })}
-                      </span>
-                    ) : null}
-                    {retryCount !== null && retryCount > 0 ? (
-                      <span>
-                        {formatI18nTemplate(copy.emailRetryCount, {
-                          count: retryCount,
-                        })}
-                      </span>
-                    ) : null}
-                    {durationMs !== null ? (
-                      <span>
-                        {formatI18nTemplate(copy.emailDuration, {
-                          duration: durationMs,
-                        })}
-                      </span>
-                    ) : null}
-                    {errorMessage ? <span>{errorMessage}</span> : null}
-                  </div>
-                </div>
-                {item.readAt === null ? (
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={updatingId === item.id}
-                      onClick={() => onRead(item.id)}
-                    >
-                      {updatingId === item.id ? (
-                        <Spinner data-icon="inline-start" />
-                      ) : (
-                        <RiCheckLine data-icon="inline-start" />
-                      )}
-                      <span>{copy.markRead}</span>
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-              {item.summary || item.bodyText ? (
-                <div className="space-y-4 border-t pt-4">
-                  {item.summary ? (
-                    <blockquote className="border-l-2 border-primary/55 bg-muted/35 px-4 py-3 text-sm leading-6 text-foreground/90">
-                      <p className="whitespace-pre-wrap break-words">
-                        {item.summary}
-                      </p>
-                    </blockquote>
-                  ) : null}
-                  {item.bodyText ? (
-                    <div className="whitespace-pre-wrap break-words text-sm leading-6 text-foreground/85">
-                      {item.bodyText}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-            </CardContent>
-          </Card>
-        );
-      })}
-    </div>
-  );
-}
 export function NotificationCenterClient({
   locale,
   messages,
@@ -326,8 +121,10 @@ export function NotificationCenterClient({
   const [activeTab, setActiveTab] = useState<NotificationTab>("all");
   const [typeFilter, setTypeFilter] = useState("all");
   const [severityFilter, setSeverityFilter] = useState("all");
-  const [updatingId, setUpdatingId] = useState("");
+  // Read by now, but they stay where they were opened.
+  const [openedIds, setOpenedIds] = useState<ReadonlySet<string>>(new Set());
   const [markingAll, setMarkingAll] = useState(false);
+  const markingIds = useRef(new Set<string>());
   const messagesQueryKey = useMemo(
     () =>
       [
@@ -352,6 +149,7 @@ export function NotificationCenterClient({
       initialData && !ruleIdFilter
         ? {
             messages: initialData.messages,
+            places: initialData.places,
             unreadAttentionCount: initialData.unreadAttentionCount,
           }
         : undefined,
@@ -371,23 +169,14 @@ export function NotificationCenterClient({
       if (severityFilter !== "all" && item.severity !== severityFilter) {
         return false;
       }
-      if (activeTab === "unread") return isUnread(item);
-      if (activeTab === "attention") {
-        return item.requiresAttention && isUnread(item);
-      }
+      const isWaiting = isUnread(item) || openedIds.has(item.id);
+      if (activeTab === "unread") return isWaiting;
+      if (activeTab === "attention") return item.requiresAttention && isWaiting;
       if (activeTab === "report") return isReport(item);
       return true;
     });
-  }, [activeTab, messagesList, severityFilter, typeFilter]);
+  }, [activeTab, messagesList, openedIds, severityFilter, typeFilter]);
 
-  const importantMessages = useMemo(
-    () => filteredMessages.filter((item) => !isReport(item)),
-    [filteredMessages],
-  );
-  const reportMessages = useMemo(
-    () => filteredMessages.filter(isReport),
-    [filteredMessages],
-  );
   const unreadCount = useMemo(
     () => messagesList.filter(isUnread).length,
     [messagesList],
@@ -399,7 +188,7 @@ export function NotificationCenterClient({
       ? "error"
       : filteredMessages.length === 0
         ? `empty:${activeTab}`
-        : `${activeTab}:${filteredMessages.map((item) => item.id).join(":")}`;
+        : `${activeTab}:${typeFilter}:${severityFilter}:${ruleIdFilter}`;
 
   useEffect(() => {
     if (messagesQuery.isError) toast.error(copy.loadFailed);
@@ -412,9 +201,18 @@ export function NotificationCenterClient({
     router.push(query ? `${pathname}?${query}` : pathname);
   }
 
-  async function handleRead(messageId: string) {
-    const target = messagesList.find((item) => item.id === messageId);
-    setUpdatingId(messageId);
+  function selectTab(tab: NotificationTab) {
+    setActiveTab(tab);
+    setOpenedIds(new Set());
+  }
+
+  async function handleOpen(target: NotificationMessageData) {
+    // Those of others can be looked at, but only they have read them.
+    if (!isUnread(target) || target.userId !== userId) return;
+    const messageId = target.id;
+    if (markingIds.current.has(messageId)) return;
+    markingIds.current.add(messageId);
+    setOpenedIds((current) => new Set(current).add(messageId));
     try {
       const updated = await requestAdminService<NotificationMessageData | null>(
         `notifications/${encodeURIComponent(messageId)}`,
@@ -427,22 +225,26 @@ export function NotificationCenterClient({
         messagesQueryKey,
         (current: typeof messagesQuery.data) => {
           if (!current) return current;
+          // A refresh in the meantime has counted it already.
+          const isCounted = current.messages.some(
+            (item) =>
+              item.id === messageId && item.requiresAttention && isUnread(item),
+          );
           return {
             ...current,
             messages: current.messages.map((item) =>
               item.id === messageId && updated ? updated : item,
             ),
-            unreadAttentionCount:
-              target?.requiresAttention && target.readAt === null
-                ? Math.max(0, current.unreadAttentionCount - 1)
-                : current.unreadAttentionCount,
+            unreadAttentionCount: isCounted
+              ? Math.max(0, current.unreadAttentionCount - 1)
+              : current.unreadAttentionCount,
           };
         },
       );
     } catch {
       toast.error(copy.markReadFailed);
     } finally {
-      setUpdatingId("");
+      markingIds.current.delete(messageId);
     }
   }
 
@@ -564,7 +366,7 @@ export function NotificationCenterClient({
           ...(messagesQuery.isError && !messagesQuery.data
             ? { value: "—" }
             : {}),
-          onClick: () => setActiveTab(tab),
+          onClick: () => selectTab(tab),
           pressed: activeTab === tab,
         }))}
       />
@@ -620,41 +422,14 @@ export function NotificationCenterClient({
               </CardContent>
             </Card>
           ) : (
-            <div key="messages" className="space-y-8">
-              <section className="space-y-3">
-                <NotificationSectionHeading
-                  title={copy.sections.importantTitle}
-                  subtitle={formatI18nTemplate(
-                    copy.sections.importantDescription,
-                    {
-                      count: unreadAttentionCount,
-                    },
-                  )}
-                />
-                <NotificationMessageList
-                  copy={copy}
-                  empty={copy.sections.importantEmpty}
-                  items={importantMessages}
-                  locale={locale}
-                  updatingId={updatingId}
-                  onRead={(messageId) => void handleRead(messageId)}
-                />
-              </section>
-              <section className="space-y-3">
-                <NotificationSectionHeading
-                  title={copy.sections.reportsTitle}
-                  subtitle={copy.sections.reportsDescription}
-                />
-                <NotificationMessageList
-                  copy={copy}
-                  empty={copy.sections.reportsEmpty}
-                  items={reportMessages}
-                  locale={locale}
-                  updatingId={updatingId}
-                  onRead={(messageId) => void handleRead(messageId)}
-                />
-              </section>
-            </div>
+            <NotificationList
+              key="messages"
+              items={filteredMessages}
+              places={messagesQuery.data?.places ?? NO_NOTIFICATION_PLACES}
+              locale={locale}
+              messages={messages}
+              onOpen={(item) => void handleOpen(item)}
+            />
           )}
         </AutoTransition>
       </AutoResizer>

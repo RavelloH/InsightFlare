@@ -1,4 +1,5 @@
 import {
+  and,
   compileD1Mutation,
   compileD1Query,
   createD1DatabaseClient,
@@ -13,6 +14,7 @@ import {
   project,
   scan,
   unixepoch,
+  update,
 } from "@/lib/db";
 import { schema } from "@/lib/db/schema";
 
@@ -74,6 +76,27 @@ export async function upsertConfig(
         },
       ),
       { tag: "system.configs.upsert" },
+    ),
+  );
+}
+
+/** Leaves the config alone if it is no longer what was read. */
+export async function replaceConfig(
+  env: Pick<Env, "DB">,
+  key: string,
+  before: Record<string, unknown>,
+  value: Record<string, unknown>,
+): Promise<void> {
+  await database(env).run(
+    compileD1Mutation(
+      update(schema.configs, (columns) => ({
+        set: { value_json: JSON.stringify(value), updated_at: unixepoch() },
+        where: and(
+          eq(columns.config_key, param(key)),
+          eq(columns.value_json, param(JSON.stringify(before))),
+        ),
+      })),
+      { tag: "system.configs.replace" },
     ),
   );
 }

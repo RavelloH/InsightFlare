@@ -222,6 +222,7 @@ async function evaluateReportRule(
       bodyText: reportBody(data, locale),
       data: {
         ruleId: rule.id,
+        ruleName: rule.name,
         siteId: rule.siteId,
         siteName: data.siteName,
         siteDomain: data.siteDomain,
@@ -229,6 +230,8 @@ async function evaluateReportRule(
         reportType,
         range: data.range,
         metrics: data.metrics,
+        ...(data.previous ? { previous: data.previous } : {}),
+        ...(data.chart ? { chart: data.chart } : {}),
         topPages: data.topPages,
         topReferrers: data.topReferrers,
       },
@@ -618,6 +621,7 @@ async function evaluateMilestoneRule(
   };
   const data = {
     ruleId: rule.id,
+    ruleName: rule.name,
     siteId: rule.siteId,
     siteName: site,
     siteDomain: site,
@@ -685,6 +689,7 @@ async function evaluateHealthRule(
   const triggered = lastSeenAt === null || now - lastSeenAt >= thresholdSeconds;
   const data = {
     ruleId: rule.id,
+    ruleName: rule.name,
     siteId: rule.siteId,
     siteName: site,
     siteDomain: site,

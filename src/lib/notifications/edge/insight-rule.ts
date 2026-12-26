@@ -22,7 +22,7 @@ import {
 import type { Env } from "@/lib/edge/types";
 import { dueInsightDay } from "@/lib/insights/calendar";
 import type { InsightSignal } from "@/lib/insights/detect";
-import type { InsightRecord } from "@/lib/insights/lifecycle";
+import type { InsightRecord, InsightSeries } from "@/lib/insights/lifecycle";
 import { insightMainSource } from "@/lib/insights/text";
 import {
   insightConditionFamilies,
@@ -83,6 +83,15 @@ async function isAnalysisLate(
   );
 }
 
+/** Longer than the longest change that is looked for, with some days before. */
+const SERIES_DAYS = 36;
+
+/** The days before a change and the change itself, but not all of the past. */
+function recentSeries({ first, values }: InsightSeries): InsightSeries {
+  const skipped = Math.max(0, values.length - SERIES_DAYS);
+  return { first: first + skipped, values: values.slice(skipped) };
+}
+
 /** Several changes of one insight are one item. */
 async function itemsOf(
   env: DatabaseEnv,
@@ -90,12 +99,18 @@ async function itemsOf(
 ): Promise<InsightNotificationItem[]> {
   const items = new Map<string, InsightNotificationItem>();
   for (const row of rows) {
-    const { signals, automated } = JSON.parse(row.data) as Pick<
+    const { signals, automated, series } = JSON.parse(row.data) as Pick<
       InsightRecord,
-      "signals" | "automated"
+      "signals" | "automated" | "series"
     >;
     const known = items.get(row.insightId);
     const source = insightMainSource({ signals })?.name;
+    const signal = row.lead
+      ? (JSON.parse(row.lead) as InsightSignal)
+      : (known?.signal ?? signals[0]!);
+    // The days are those of the first signal, which can be another one.
+    const isCounted =
+      signal.metric === signals[0]!.metric && signal.name === signals[0]!.name;
     items.set(row.insightId, {
       changeId: row.id,
       siteId: row.siteId,
@@ -108,9 +123,8 @@ async function itemsOf(
       automated,
       startDay: row.startDay,
       lastDay: row.lastDay,
-      signal: row.lead
-        ? (JSON.parse(row.lead) as InsightSignal)
-        : (known?.signal ?? signals[0]!),
+      signal,
+      ...(series && isCounted ? { series: recentSeries(series) } : {}),
       ...(source === undefined ? {} : { source }),
     });
   }
