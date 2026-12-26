@@ -600,7 +600,7 @@ describe("something that goes on right now", () => {
     const { hourly: _hourly, ...live } = items.find(({ live }) => live)!;
     const daily = demoInsightPage(SITE, { category: "traffic" }).items[0]!;
     answer({
-      items: [{ ...daily, live: { ...live.live, source: "lobste.rs" } }],
+      items: [{ ...daily, live: { ...live.live!, source: "lobste.rs" } }],
     });
     await page();
     await shows(copy.detail.now);
