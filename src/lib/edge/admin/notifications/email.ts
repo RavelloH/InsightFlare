@@ -11,6 +11,7 @@ import {
   decryptNotificationSecret,
   encryptNotificationSecret,
 } from "@/lib/edge/auth/secret-encryption";
+import { readPublicOrigin } from "@/lib/edge/public-origin";
 import {
   deleteConfig,
   readConfig,
@@ -56,7 +57,6 @@ function applyUpdateInput(
   if (input.fromName !== undefined) next.fromName = input.fromName;
   if (input.fromEmail !== undefined) next.fromEmail = input.fromEmail;
   if (input.replyTo !== undefined) next.replyTo = input.replyTo;
-  if (input.baseUrl !== undefined) next.baseUrl = input.baseUrl;
   if (input.clearResendApiKey) {
     next.resend = {
       apiKeyEncrypted: "",
@@ -66,8 +66,17 @@ function applyUpdateInput(
   }
   return next;
 }
-function responseData(config: NotificationEmailConfig) {
-  return { ok: true, data: redactNotificationEmailConfig(config) };
+async function responseData(
+  req: Request,
+  env: Env,
+  config: NotificationEmailConfig,
+) {
+  const data = redactNotificationEmailConfig(config);
+  data.baseUrl =
+    (await readPublicOrigin(env)) ||
+    data.baseUrl ||
+    cleanBaseUrl(requestBaseUrl(req));
+  return { ok: true, data };
 }
 async function readNotificationEmailConfig(
   env: Env,
@@ -107,12 +116,15 @@ export async function handleNotificationEmailConfigAdmin(
         baseUrl,
       });
     }
-    return jsonResponseFor(req, responseData(config));
+    return jsonResponseFor(req, await responseData(req, env, config));
   }
 
   if (req.method === "DELETE") {
     await deleteConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY);
-    return jsonResponseFor(req, responseData(defaultNotificationEmailConfig()));
+    return jsonResponseFor(
+      req,
+      await responseData(req, env, defaultNotificationEmailConfig()),
+    );
   }
 
   if (req.method !== "POST" && req.method !== "PATCH") return na(req);
@@ -141,7 +153,7 @@ export async function handleNotificationEmailConfigAdmin(
     }
   }
   // Emails are sent without a request that would tell the address.
-  next.baseUrl ||= cleanBaseUrl(requestBaseUrl(req));
+  next.baseUrl = cleanBaseUrl(requestBaseUrl(req)) || next.baseUrl;
   next.updatedAt = Date.now();
   next.updatedByUserId = actor.user.id;
 
@@ -153,7 +165,7 @@ export async function handleNotificationEmailConfigAdmin(
     SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY,
     next as unknown as Record<string, unknown>,
   );
-  return jsonResponseFor(req, responseData(next));
+  return jsonResponseFor(req, await responseData(req, env, next));
 }
 export async function handleNotificationEmailTestAdmin(
   req: Request,
@@ -205,7 +217,10 @@ export async function handleNotificationEmailTestAdmin(
   // The same as other messages, so it shows whether they arrive in one piece.
   const preferences = readAccountPreferences(actor.user.preferences_json);
   const locale = resolveNotificationLocale(preferences.preferredLocale);
-  const baseUrl = config.baseUrl || cleanBaseUrl(requestBaseUrl(req));
+  const baseUrl =
+    (await readPublicOrigin(env)) ||
+    config.baseUrl ||
+    cleanBaseUrl(requestBaseUrl(req));
   const rendered = await renderNotificationEmail({
     message: notificationEmailPreviewMessage("test", locale),
     locale,

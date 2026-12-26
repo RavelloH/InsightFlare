@@ -34,16 +34,48 @@ export type InsightChangeKind =
   | "important"
   | "returned"
   | "recovered"
-  | "level";
+  | "level"
+  /** Seen while the day was not over yet. */
+  | "live"
+  /** Over before a whole day was unusual. */
+  | "ended";
 
 export interface InsightEvidence extends InsightSignal {
   readonly day: number;
+  /** When the last hours were looked at, in milliseconds. */
+  readonly at?: number;
 }
 
 /** What the leading signal counted on the days around a change. */
 export interface InsightSeries {
   readonly first: number;
   readonly values: readonly (number | null)[];
+}
+
+/** Different visitors in each of the hours before a change was seen. */
+export interface InsightHours {
+  /** When the first hour starts, in milliseconds. */
+  readonly from: number;
+  readonly values: readonly number[];
+}
+
+/** What was seen while a day was not over yet. */
+export interface InsightLive {
+  readonly active: boolean;
+  /** When it was seen last, in milliseconds. */
+  readonly seenAt: number;
+  /**
+   * When people were told, if they were, and the largest difference in the day
+   * after it.
+   */
+  readonly toldAt: number | null;
+  readonly peak: number;
+  readonly signal: InsightSignal;
+  /** What is behind it, which can be another one than on the days before. */
+  readonly source?: string;
+  readonly hourly?: InsightHours;
+  /** That it was over was told already; it may come and go for some days. */
+  readonly isEndTold?: boolean;
 }
 
 export interface InsightRecord {
@@ -70,7 +102,15 @@ export interface InsightRecord {
   handledPeak: number | null;
   /** Kept with the insight, which outlives the counted days. */
   series?: InsightSeries;
+  live?: InsightLive;
+  /** Until the analysis of a day has days to show. */
+  hourly?: InsightHours;
 }
+
+/** Nothing but some hours were unusual so far. */
+export const isLiveOnly = ({
+  signals,
+}: Pick<InsightRecord, "signals">): boolean => signals[0]?.window === "hours";
 
 export interface InsightChange {
   readonly insightId: string;
@@ -80,6 +120,8 @@ export interface InsightChange {
   readonly lead?: InsightSignal;
   /** The team has already decided about it. */
   readonly handled: boolean;
+  /** Whoever hears about changes while they happen knows it already. */
+  readonly live?: true;
 }
 
 const MAX_SIGNALS = 20;
@@ -230,6 +272,7 @@ export function insightSeriesOf(
   days: readonly InsightDay[],
   { family, startDay, lastDay, signals, series }: InsightRecord,
 ): InsightSeries | undefined {
+  if (isLiveOnly({ signals })) return undefined;
   const until = lastDay + SERIES_DAYS_AFTER;
   if (series && series.first + series.values.length > until) return series;
   const last = Math.min(until, days.at(-1)?.day ?? 0);
@@ -401,6 +444,7 @@ export function analyzeInsightDays(input: {
       record: InsightRecord,
       kind: InsightChangeKind,
       lead?: InsightSignal,
+      live?: true,
     ) =>
       changes.push({
         insightId: record.id,
@@ -408,6 +452,7 @@ export function analyzeInsightDays(input: {
         day: today,
         handled: record.handling !== null,
         ...(lead ? { lead } : {}),
+        ...(live ? { live } : {}),
       });
 
     for (const finding of detectInsights(
@@ -424,6 +469,7 @@ export function analyzeInsightDays(input: {
         direction === "down" &&
         insights.some(
           (insight) =>
+            !isLiveOnly(insight) &&
             insight.lastDay > today - 35 &&
             (insight.family === "stopped" ||
               (insight.family === family &&
@@ -442,7 +488,8 @@ export function analyzeInsightDays(input: {
         same.find((insight) => insight.status === "open") ??
         same.find(
           (insight) =>
-            !insight.rebased && today - insight.lastDay <= RETURN_DAYS,
+            !insight.rebased &&
+            today - insight.lastDay <= (isLiveOnly(insight) ? 1 : RETURN_DAYS),
         );
       if (!known) {
         const record: InsightRecord = {
@@ -465,13 +512,40 @@ export function analyzeInsightDays(input: {
         log(record, "new", lead);
         continue;
       }
+      if (isLiveOnly(known)) {
+        // The same matter, now with what a whole day has to say about it.
+        known.signals = mergeSignals([], finding, today, true);
+        known.peak = size;
+        if (known.handling) known.handledPeak = size;
+        known.status = "open";
+        known.important = important;
+        known.automated = automated;
+        known.weekly = weekly;
+        known.startDay = Math.min(known.startDay, today);
+        known.lastDay = Math.max(known.lastDay, today);
+        delete known.hourly;
+        log(known, "new", lead, true);
+        continue;
+      }
       const added = addedChange(known, finding);
       if (added) {
         known.handling = null;
         known.handledPeak = null;
       }
+      // Told at once already, unless the whole day was much more than that.
+      const { live } = known;
+      const isTold =
+        added === "bigger" &&
+        live !== undefined &&
+        live.toldAt !== null &&
+        size < 2 * live.peak;
       if (added)
-        log(known, added, (added === "cause" && mainCause(finding)) || lead);
+        log(
+          known,
+          added,
+          (added === "cause" && mainCause(finding)) || lead,
+          isTold || undefined,
+        );
       // Someone who only follows important ones has not heard of it so far.
       if (added && added !== "important" && important && !known.important)
         log(known, "important", lead);
@@ -483,7 +557,8 @@ export function analyzeInsightDays(input: {
         size > known.peak,
       );
       known.status = "open";
-      known.lastDay = today;
+      // It may have been seen after the day that is analyzed as well.
+      known.lastDay = Math.max(known.lastDay, today);
       known.peak = Math.max(known.peak, size);
       known.important ||= important;
       known.automated ||= automated;
@@ -492,6 +567,15 @@ export function analyzeInsightDays(input: {
 
     for (const record of insights) {
       if (record.status !== "open") continue;
+      if (isLiveOnly(record)) {
+        // The whole day was nothing special. What still goes on can wait.
+        if (record.lastDay > today) continue;
+        record.status = "recovered";
+        const { live } = record;
+        if (live && !live.isEndTold) log(record, "ended", live.signal, true);
+        if (live) record.live = { ...live, active: false, isEndTold: true };
+        continue;
+      }
       if (today - record.lastDay >= 2) {
         record.status = isStillThere(days, record) ? "level" : "recovered";
         log(record, record.status);
@@ -518,13 +602,14 @@ export function analyzeInsightDays(input: {
       const found = trends.filter((trend) => trend.direction === direction);
       const told = insights.some(
         (insight) =>
-          (insight.family === "stopped" && insight.lastDay > today - 56) ||
-          (insight.family === "traffic" &&
-            insight.lastDay >
-              today - (insight.direction === direction ? 28 : 56)) ||
-          (insight.family === "trend" &&
-            insight.direction === direction &&
-            insight.lastDay > today - 28),
+          !isLiveOnly(insight) &&
+          ((insight.family === "stopped" && insight.lastDay > today - 56) ||
+            (insight.family === "traffic" &&
+              insight.lastDay >
+                today - (insight.direction === direction ? 28 : 56)) ||
+            (insight.family === "trend" &&
+              insight.direction === direction &&
+              insight.lastDay > today - 28)),
       );
       if (found.length === 0 || told) continue;
       const signals = found.map(({ metric, name, value, expected }) => ({

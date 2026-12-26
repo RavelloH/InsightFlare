@@ -30,8 +30,10 @@ export interface InsightSignal {
   readonly metric: InsightMetric;
   /** Source, page, country, campaign, event or goal ID; empty for the site. */
   readonly name: string;
-  /** 1, 7 or 28 days. */
-  readonly window: "day" | "week" | "month";
+  /** 1, 7 or 28 days, or some hours of a day that is not over yet. */
+  readonly window: "day" | "week" | "month" | "hours";
+  /** How many hours; only for those. */
+  readonly hours?: number;
   /** Visitors or events; percent for rates; seconds for the duration. */
   readonly value: number;
   readonly expected: number;

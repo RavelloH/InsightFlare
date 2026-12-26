@@ -60,6 +60,37 @@ function baseMessage(
 const PREVIEW_DAY = Date.parse("2026-06-29") / 86_400_000;
 const previewInsights: InsightNotificationItem[] = [
   {
+    changeId: 3,
+    siteId: "site-preview",
+    site: "example.com",
+    kind: "live",
+    family: "traffic",
+    direction: "up",
+    important: true,
+    automated: false,
+    startDay: PREVIEW_DAY + 1,
+    lastDay: PREVIEW_DAY + 1,
+    signal: {
+      metric: "visitors",
+      name: "",
+      window: "hours",
+      hours: 3,
+      value: 912,
+      expected: 214,
+      change: 3.26,
+      strong: true,
+    },
+    source: "reddit.com",
+    hourly: {
+      from: (PREVIEW_DAY + 1) * 86_400_000 - 12 * 3_600_000,
+      timeZone: "UTC",
+      values: [
+        81, 92, 104, 99, 88, 80, 74, 69, 61, 48, 33, 21, 14, 11, 12, 18, 29, 46,
+        63, 71, 77, 190, 341, 402,
+      ],
+    },
+  },
+  {
     changeId: 2,
     siteId: "site-preview",
     site: "example.com",
@@ -149,7 +180,7 @@ export const notificationEmailPreviewMessages = {
     insightMessageDraft(
       { id: "rule-preview", name: "Insights" },
       previewInsights,
-      2,
+      { upTo: 3 },
     )!,
   ),
   threshold: baseMessage({

@@ -128,10 +128,13 @@ async function render(children: ReactNode) {
   );
 }
 const shows = (text: string) =>
-  vi.waitFor(async () => {
-    await act(async () => {});
-    expect(container.textContent).toContain(text);
-  });
+  vi.waitFor(
+    async () => {
+      await act(async () => {});
+      expect(container.textContent).toContain(text);
+    },
+    { timeout: 5_000 },
+  );
 const button = (text: string) =>
   Array.from(container.querySelectorAll<HTMLElement>("button")).find((item) =>
     item.textContent?.includes(text),
@@ -578,6 +581,31 @@ describe("decisions about an insight", () => {
       },
       { timeout: 5_000 },
     );
+  });
+});
+
+describe("something that goes on right now", () => {
+  it("is shown by the hour and as not over yet", async () => {
+    await page("demo-site-003");
+    await shows("Visitors: sudden rise");
+    expect(container.textContent).toContain(copy.status.live);
+    expect(container.textContent).toContain("Actual (last 3 h)");
+    expect(container.textContent).toContain("Main sourcereddit.com");
+    await act(async () => button("Visitors: sudden rise").click());
+    await shows(copy.changes.live);
+  });
+
+  it("stands next to what the day before has found", async () => {
+    const { items } = demoInsightPage("demo-site-003", {});
+    const { hourly: _hourly, ...live } = items.find(({ live }) => live)!;
+    const daily = demoInsightPage(SITE, { category: "traffic" }).items[0]!;
+    answer({
+      items: [{ ...daily, live: { ...live.live!, source: "lobste.rs" } }],
+    });
+    await page();
+    await shows(copy.detail.now);
+    expect(container.textContent).toContain(" · lobste.rs");
+    expect(container.textContent).toContain(copy.status.live);
   });
 });
 

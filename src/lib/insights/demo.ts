@@ -22,6 +22,10 @@ import type { InsightHandling } from "./lifecycle";
 
 /** Shows what the page looks like when insights are turned off. */
 const OFF_SITE = "demo-site-006";
+/** Has something that goes on right now. */
+const LIVE_SITE = "demo-site-003";
+const LIVE_HOURS = 3;
+const HOUR_MS = 3_600_000;
 const settingsBySite = new Map<string, InsightSettings>();
 /** Null once a decision that the demo starts with was taken back. */
 const handlingById = new Map<
@@ -77,63 +81,136 @@ function decisionOf(id: string, { handled, last }: DemoInsight, today: number) {
   );
 }
 
+/** Visitors of the last 24 hours, of which the last ones are far too many. */
+function demoLiveItem(siteId: string, timeZone: string, usual: number) {
+  const now = Date.now();
+  const endMs = now - (now % (HOUR_MS / 2));
+  const from = endMs - 24 * HOUR_MS;
+  const perHour = usual / 24;
+  const random = mulberry32(fnv1a(siteId));
+  const values = Array.from({ length: 24 }, (_, index) =>
+    Math.round(
+      perHour *
+        (0.85 + 0.3 * random()) *
+        (index < 24 - LIVE_HOURS ? 1 : 3 + index - 21),
+    ),
+  );
+  const count = (all: readonly number[]) =>
+    all.reduce((sum, value) => sum + value, 0);
+  const day = insightDayAt(endMs - 1, timeZone);
+  const id = `${siteId}-insight-live`;
+  const handled = handlingById.get(id);
+  const value = count(values.slice(-LIVE_HOURS));
+  const signal = {
+    metric: "visitors",
+    name: "",
+    window: "hours",
+    hours: LIVE_HOURS,
+    value,
+    expected: Math.round(LIVE_HOURS * perHour),
+    change: value / (LIVE_HOURS * perHour) - 1,
+    strong: true,
+  } as const;
+  const source = {
+    ...signal,
+    metric: "source",
+    name: "reddit.com",
+    value: Math.round(value * 0.7),
+    expected: Math.round(signal.expected * 0.03),
+  } as const;
+  const item: InsightItem = {
+    id,
+    family: "traffic",
+    direction: "up",
+    status: "open",
+    important: true,
+    automated: false,
+    weekly: false,
+    startDay: day,
+    lastDay: day,
+    timeZone,
+    handling: handled?.how ?? null,
+    handledAt: handled?.at ?? null,
+    handledBy: handled?.by ?? null,
+    createdAt: endMs - HOUR_MS,
+    updatedAt: endMs,
+    signals: [
+      { ...signal, day },
+      { ...source, day },
+    ],
+    live: {
+      active: true,
+      seenAt: endMs,
+      toldAt: endMs - HOUR_MS,
+      peak: value - signal.expected,
+      signal,
+    },
+    hourly: { from, values },
+  };
+  return {
+    item,
+    steps: [{ kind: "live" as const, day, index: 0, share: 1 }],
+  };
+}
+
 function demoItems(siteId: string, lastDay: number, timeZone: string) {
   const profile = DEMO_SITE_PROFILES.find(({ id }) => id === siteId);
   const usual = (profile?.dailyPvRange[0] ?? 0) / 4;
-  return (DEMO_INSIGHTS[siteId] ?? [])
-    .map((insight, index) => {
-      const lastSeen = lastDay - insight.last;
-      const weekly = insight.signals.every(([, , , , window]) => window);
-      const id = `${siteId}-insight-${index + 1}`;
-      const handled = decisionOf(id, insight, lastDay);
-      const item: Omit<InsightItem, "series"> = {
-        id,
-        family: insight.family,
-        direction: insight.direction,
-        status: insight.status,
-        important: insight.important ?? false,
-        automated: insight.automated ?? false,
-        weekly,
-        startDay: lastDay - insight.start,
-        lastDay: lastSeen,
-        timeZone,
-        handling: handled?.how ?? null,
-        handledAt: handled?.at ?? null,
-        handledBy: handled?.by ?? null,
-        createdAt:
-          insightDayStartMs(lastDay - insight.start + 1, timeZone) +
-          3 * 3_600_000,
-        updatedAt: insightDayStartMs(lastSeen + 1, timeZone) + 3 * 3_600_000,
-        signals: insight.signals.map(
-          ([metric, name, share, expectedShare, window]) => {
-            const count = (of: number) =>
-              isRate(metric) ? of : Math.round(usual * of);
-            const value = count(share);
-            const expected = count(expectedShare);
-            return {
-              metric,
-              name,
-              value,
-              expected,
-              window: window ?? "day",
-              change: (value - expected) / Math.max(expected, 1),
-              strong: true,
-              day: lastSeen,
-            };
-          },
-        ),
-      };
-      const steps = stepsOf(insight, lastDay);
-      return {
-        item: { ...item, series: demoSeries(item, steps, lastDay) },
-        steps,
-      };
-    })
-    .sort(
-      (left, right) =>
-        right.item.lastDay - left.item.lastDay ||
-        (left.item.id < right.item.id ? 1 : -1),
-    );
+  const live =
+    siteId === LIVE_SITE ? [demoLiveItem(siteId, timeZone, usual)] : [];
+  const daily = (DEMO_INSIGHTS[siteId] ?? []).map((insight, index) => {
+    const lastSeen = lastDay - insight.last;
+    const weekly = insight.signals.every(([, , , , window]) => window);
+    const id = `${siteId}-insight-${index + 1}`;
+    const handled = decisionOf(id, insight, lastDay);
+    const item: Omit<InsightItem, "series"> = {
+      id,
+      family: insight.family,
+      direction: insight.direction,
+      status: insight.status,
+      important: insight.important ?? false,
+      automated: insight.automated ?? false,
+      weekly,
+      startDay: lastDay - insight.start,
+      lastDay: lastSeen,
+      timeZone,
+      handling: handled?.how ?? null,
+      handledAt: handled?.at ?? null,
+      handledBy: handled?.by ?? null,
+      createdAt:
+        insightDayStartMs(lastDay - insight.start + 1, timeZone) +
+        3 * 3_600_000,
+      updatedAt: insightDayStartMs(lastSeen + 1, timeZone) + 3 * 3_600_000,
+      signals: insight.signals.map(
+        ([metric, name, share, expectedShare, window]) => {
+          const count = (of: number) =>
+            isRate(metric) ? of : Math.round(usual * of);
+          const value = count(share);
+          const expected = count(expectedShare);
+          return {
+            metric,
+            name,
+            value,
+            expected,
+            window: window ?? "day",
+            change: (value - expected) / Math.max(expected, 1),
+            strong: true,
+            day: lastSeen,
+          };
+        },
+      ),
+    };
+    const steps = stepsOf(insight, lastDay);
+    return {
+      item: { ...item, series: demoSeries(item, steps, lastDay) },
+      steps,
+    };
+  });
+  return [...live, ...daily].sort(
+    (left, right) =>
+      right.item.lastDay - left.item.lastDay ||
+      (left.item.id < right.item.id ? 1 : -1),
+  );
 }
 
 export function demoInsightPage(

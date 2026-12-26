@@ -5,8 +5,11 @@ import {
 } from "@/lib/insights/api";
 import type { InsightChangeKind } from "@/lib/insights/lifecycle";
 
-/** What can happen to an insight that a rule tells about. */
-export const INSIGHT_MOMENTS = ["new", "bigger", "recovered"] as const;
+/**
+ * What can happen to an insight that a rule tells about. `live` ones are sent
+ * as soon as they are seen, all others at the time of the rule.
+ */
+export const INSIGHT_MOMENTS = ["live", "new", "bigger", "recovered"] as const;
 export type InsightMoment = (typeof INSIGHT_MOMENTS)[number];
 /** `up` is a change for the better, `down` one for the worse. */
 export const INSIGHT_DIRECTIONS = ["both", "up", "down"] as const;
@@ -72,3 +75,11 @@ export function insightConditionKinds({
     ...(moments.includes("recovered") ? (["recovered"] as const) : []),
   ];
 }
+
+/** What is told at once, and that it is over for who wants to know that. */
+export const insightLiveKinds = ({
+  moments,
+}: InsightRuleCondition): InsightChangeKind[] =>
+  moments.includes("live")
+    ? ["live", ...(moments.includes("recovered") ? (["ended"] as const) : [])]
+    : [];

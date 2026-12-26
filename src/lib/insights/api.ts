@@ -48,6 +48,8 @@ export interface InsightItem extends Pick<
   | "weekly"
   | "handling"
   | "series"
+  | "live"
+  | "hourly"
 > {
   /** Days are counted from 1970-01-01 on the calendar of this time zone. */
   readonly timeZone: string;
