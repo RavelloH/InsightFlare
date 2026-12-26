@@ -69,6 +69,16 @@ export const EVENT_VISITOR_ID_SQL =
   "CASE WHEN ce.visit_id IS NULL THEN ce.visitor_id ELSE v.visitor_id END";
 export const EVENT_USER_ID_SQL =
   "CASE WHEN ce.visit_id IS NULL THEN ce.user_id ELSE v.user_id END";
+/**
+ * The same identities as columns of an event source. A CASE has no type, and
+ * SQLite indexes no untyped column for a comparison with a text column: a join
+ * of visits with the sessions of some events then compares every pair.
+ */
+export const EVENT_IDENTITY_COLUMNS_SQL = {
+  visitor: `CAST(${EVENT_VISITOR_ID_SQL} AS TEXT) AS visitor_id`,
+  session: `CAST(${EVENT_SESSION_ID_SQL} AS TEXT) AS session_id`,
+  user: `CAST(${EVENT_USER_ID_SQL} AS TEXT) AS user_id`,
+} as const;
 /** Events joined to their names, site and (optional) linked Visit. */
 export const EVENT_RELATION_SQL = `events ce
   INNER JOIN event_names cen
@@ -215,8 +225,8 @@ export function buildEventAnalyticsSourceCte(options?: {
     ce.received_at,
     ce.sequence,
     ce.node_count,
-    ${EVENT_VISITOR_ID_SQL} AS visitor_id,
-    ${EVENT_SESSION_ID_SQL} AS session_id,
+    ${EVENT_IDENTITY_COLUMNS_SQL.visitor},
+    ${EVENT_IDENTITY_COLUMNS_SQL.session},
     v.pathname,
     v.query_string,
     v.hash_fragment,
@@ -230,7 +240,7 @@ export function buildEventAnalyticsSourceCte(options?: {
     v.utm_term,
     v.utm_content,
     v.duration_ms,
-    ${EVENT_USER_ID_SQL} AS user_id,
+    ${EVENT_IDENTITY_COLUMNS_SQL.user},
     v.user_name,
     v.is_eu,
     v.country,
