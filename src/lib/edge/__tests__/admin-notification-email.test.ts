@@ -346,11 +346,8 @@ describe("admin notification email handlers", () => {
         }),
       }),
     );
-    // It looks like any other message, with a picture and a link.
+    // It looks like any other message and leads back here.
     const sent = JSON.parse(String(fetchMock.mock.calls[0]![1]!.body));
-    expect(sent.html).toContain(
-      'src="https://app.test/api/public/notification-image?v=1&amp;',
-    );
     expect(sent.html).toContain('href="https://app.test/en/app/inbox"');
     expect(sent.text).toContain("https://app.test/en/app/inbox");
     fetchMock.mockRestore();

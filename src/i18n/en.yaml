@@ -3479,7 +3479,6 @@ notificationEmail:
     titleSites: "{count} insights from {sites} sites"
     more: "{count} more are on the insights page."
   chart:
-    sample: "Sample chart"
     dashed: "Dashed line: {label}"
     per:
       hour: "{metric} per hour"

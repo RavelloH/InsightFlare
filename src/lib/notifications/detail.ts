@@ -35,7 +35,6 @@ import {
   reportNumbers,
   reportPeriod,
 } from "./report-content";
-import { sampleTestChart } from "./sample-charts";
 
 export type NotificationDirection = "positive" | "negative" | "neutral";
 
@@ -446,26 +445,9 @@ function insightDetail(reader: Reader, data: Data): Shown {
   };
 }
 
-/** Tells whether pictures arrive as well. */
-function testDetail(reader: Reader, createdAt: number): Shown {
-  const { chart, test } = NOTIFICATION_EMAIL_MESSAGES[reader.locale];
-  return {
-    lead: test.body,
-    picture: pictureOf(reader, sampleTestChart(createdAt), "neutral", {
-      label: chart.sample,
-      caption: chart.sample,
-      dashed: chart.previousPeriod,
-    }),
-  };
-}
-
 function shownOf(
   reader: Reader,
-  {
-    type,
-    data,
-    createdAt,
-  }: Pick<NotificationMessage, "type" | "data" | "createdAt">,
+  { type, data }: Pick<NotificationMessage, "type" | "data">,
 ): Shown {
   if (type === "report") return reportDetail(reader, data);
   if (type === "threshold") return thresholdDetail(reader, data);
@@ -473,20 +455,15 @@ function shownOf(
   if (type === "milestone") return milestoneDetail(reader, data);
   if (type === "health") return silenceDetail(reader, data);
   if (type === "insight") return insightDetail(reader, data);
-  if (type === "test") return testDetail(reader, createdAt);
+  if (type === "test")
+    return { lead: NOTIFICATION_EMAIL_MESSAGES[reader.locale].test.body };
   return {};
 }
 
 export function notificationDetail(
   message: Pick<
     NotificationMessage,
-    | "type"
-    | "severity"
-    | "data"
-    | "title"
-    | "summary"
-    | "bodyText"
-    | "createdAt"
+    "type" | "severity" | "data" | "title" | "summary" | "bodyText"
   >,
   reader: Reader,
 ): NotificationDetail {

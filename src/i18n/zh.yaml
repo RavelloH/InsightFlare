@@ -3409,7 +3409,6 @@ notificationEmail:
     titleSites: "{sites} 个网站共有 {count} 条洞察"
     more: "还有 {count} 条，请在洞察页面查看。"
   chart:
-    sample: "示例图表"
     dashed: "虚线：{label}"
     per:
       hour: "每小时{metric}"

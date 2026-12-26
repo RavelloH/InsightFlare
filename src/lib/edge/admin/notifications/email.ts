@@ -17,7 +17,6 @@ import {
   upsertConfig,
 } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
-import { notificationImageUrl } from "@/lib/notifications/edge/chart-image-endpoint";
 import { renderNotificationEmail } from "@/lib/notifications/edge/email-renderer";
 import {
   buildResendFromAddress,
@@ -212,7 +211,6 @@ export async function handleNotificationEmailTestAdmin(
     timeZone: preferences.timeZone,
     baseUrl,
     places: NO_NOTIFICATION_PLACES,
-    imageUrl: (chart, tone) => notificationImageUrl(env, baseUrl, chart, tone),
   });
   const resendBody = {
     from: buildResendFromAddress(config),

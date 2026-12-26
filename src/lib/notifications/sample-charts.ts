@@ -173,9 +173,3 @@ export function sampleInsightSeries(input: {
     ),
   };
 }
-
-/** For messages that only test whether they arrive. */
-export function sampleTestChart(now: number): NotificationChart {
-  const { chart } = sampleReport("monthly", now, 6200);
-  return chart;
-}

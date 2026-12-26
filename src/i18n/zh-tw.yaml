@@ -3412,7 +3412,6 @@ notificationEmail:
     titleSites: "{sites} 個網站共有 {count} 則洞察"
     more: "還有 {count} 則，請在洞察頁面檢視。"
   chart:
-    sample: "範例圖表"
     dashed: "虛線：{label}"
     per:
       hour: "每小時{metric}"

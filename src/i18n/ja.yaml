@@ -3419,7 +3419,6 @@ notificationEmail:
     titleSites: "{sites} サイトのインサイト {count} 件"
     more: "ほか {count} 件はインサイトページで確認できます。"
   chart:
-    sample: "サンプルグラフ"
     dashed: "破線：{label}"
     per:
       hour: "1 時間ごとの{metric}"

@@ -169,7 +169,7 @@ describe("what a message shows", () => {
           reader,
         ),
       ).toMatchObject({ lead: "Saved text", figures: [], ruleName: null });
-    expect(show("test").picture!.caption).not.toBe("");
+    expect(show("test")).toMatchObject({ figures: [], picture: null });
   });
 
   it("writes times in the zone of the rule, or else of the reader", () => {
