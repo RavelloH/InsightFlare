@@ -297,6 +297,18 @@ export function executePrivateQuery(
         ),
     );
   }
+  if (input.pathname === "traffic-patterns") {
+    return import("./protocol/traffic-patterns").then(
+      ({ handleTrafficPatternsContract }) =>
+        handleTrafficPatternsContract(
+          input.env,
+          input.siteId,
+          input.url,
+          ctx,
+          queryContext,
+        ),
+    );
+  }
   if (input.pathname === "events-summary") {
     return import("./protocol/events").then(({ handleEventsSummaryContract }) =>
       handleEventsSummaryContract(

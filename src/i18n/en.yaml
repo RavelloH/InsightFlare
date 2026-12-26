@@ -54,6 +54,7 @@ navigation:
   revenue: Revenue
   campaigns: Campaigns
   attribution: Attribution
+  patterns: Patterns
   visitors: Visitors
   retention: Retention
   geo: Location
@@ -2194,6 +2195,62 @@ visitorDetail:
   geoLocationTitle: Geo location
   performanceTitle: Current visitor performance
   range: Range
+trafficPatterns:
+  current: "Current"
+  difference: "Difference"
+  differenceNote: "Current period minus {label}, average {metric} per hour."
+  moreNow: "More now"
+  moreBefore: "More in {label}"
+  differenceCell: "{day} {hour}: {change} (now {now}, {label} {before})"
+  comparisonUnclear: "One of the periods has no stable enough pattern to compare"
+  sameWeekday: "Median {weekday} in the last year: {value}"
+  singlePageDetail: "{count} sessions saw one page"
+  less: "Less"
+  more: "More"
+  title: "Traffic patterns"
+  subtitle: "When visitors come, and how steady the traffic is"
+  sessions: "Sessions"
+  views: "Views"
+  reportTime: "Report time"
+  visitorTime: "Visitor local time"
+  loading: "Loading"
+  loadError: "Could not load the data"
+  retry: Retry
+  shortPeriod: "This period is shorter than two weeks, so treat patterns with caution."
+  busiest: "Busiest hours"
+  quietest: "Quietest hours"
+  shareOfTraffic: "{share} of traffic"
+  unclear: "No clear pattern"
+  insufficient: "Not enough data"
+  weekendTitle: "Weekends and weekdays"
+  noDifference: "No steady difference"
+  weekendHigher: "Weekends are busier"
+  weekdayHigher: "Weekdays are busier"
+  weekendDetail: "Per day: weekdays {weekday}, weekends {weekend}"
+  burst: "Burst days"
+  burstDetail: "Share of traffic from the busiest {days} days"
+  weekTitle: "Weekday and hour"
+  hoursTitle: "Hour of day"
+  averageNote: "Average {metric} per hour."
+  unplaced: "{count} are left out for lack of a visitor time zone."
+  allDays: "All days"
+  slot: "{day} {hour}: {value}"
+  typicalTitle: "A typical day"
+  typicalNote: "Based on the last 8 weeks, in report time."
+  todayHigher: "Today is above usual: {value} so far, usually {low}–{high} by now."
+  todayUsual: "Today is within the usual range: {value} so far, usually {low}–{high} by now."
+  todayLower: "Today is below usual: {value} so far, usually {low}–{high} by now."
+  weekdays: "Weekdays"
+  weekends: "Weekends"
+  usual: "Usual"
+  usualRange: "Usual range"
+  today: "Today"
+  calendarTitle: "Daily traffic"
+  calendarNote: "The last year in report time. Select a day to see it."
+  calendarDay: "{day}: {value}"
+  topDay: "Busiest day of the period"
+  direct: "Direct"
+  singlePage: "Single-page sessions"
 retention:
   title: Retention
   subtitle: Cohort-based visitor return analysis.

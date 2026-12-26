@@ -15,6 +15,7 @@ import {
 } from "@insightflare/ui/overlay-scrollbar";
 import {
   RiAlertLine,
+  RiCalendar2Line,
   RiComputerLine,
   RiDashboardLine,
   RiDatabase2Line,
@@ -65,6 +66,7 @@ type AnalyticsTabKey =
   | "paths"
   | "campaigns"
   | "attribution"
+  | "patterns"
   | "events"
   | "funnels"
   | "goals"
@@ -138,6 +140,7 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "paths") return RiRouteLine;
   if (key === "campaigns") return RiMegaphoneLine;
   if (key === "attribution") return RiNodeTree;
+  if (key === "patterns") return RiCalendar2Line;
   if (key === "events") return RiFlashlightLine;
   if (key === "funnels") return RiFilter2Line;
   if (key === "goals") return RiTargetLine;

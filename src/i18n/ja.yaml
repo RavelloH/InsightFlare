@@ -54,6 +54,7 @@ navigation:
   revenue: 収益
   campaigns: キャンペーン
   attribution: アトリビューション
+  patterns: 傾向
   visitors: 訪問者
   retention: リテンション
   geo: 地域
@@ -2182,6 +2183,62 @@ visitorDetail:
   geoLocationTitle: 地理的位置
   performanceTitle: 現在の訪問者パフォーマンス
   range: 範囲
+trafficPatterns:
+  current: "今期"
+  difference: "差分"
+  differenceNote: "今期から{label}を引いた、1時間あたりの平均{metric}。"
+  moreNow: "今期が多い"
+  moreBefore: "{label}が多い"
+  differenceCell: "{day} {hour}：{change}（今期 {now}、{label} {before}）"
+  comparisonUnclear: "いずれかの期間の傾向が安定していないため比較できません"
+  sameWeekday: "過去1年の{weekday}曜日の中央値 {value}"
+  singlePageDetail: "1ページのみのセッション {count} 件"
+  less: "少"
+  more: "多"
+  title: "トラフィックの傾向"
+  subtitle: "訪問者が来る時間帯と、流入の安定性"
+  sessions: "セッション"
+  views: "閲覧数"
+  reportTime: "レポートの時刻"
+  visitorTime: "訪問者の現地時刻"
+  loading: "読み込み中"
+  loadError: "データを読み込めませんでした"
+  retry: 再試行
+  shortPeriod: "期間が 2 週間未満のため、傾向は参考値です。"
+  busiest: "最も多い時間帯"
+  quietest: "最も少ない時間帯"
+  shareOfTraffic: "全体の {share}"
+  unclear: "明確な傾向なし"
+  insufficient: "データ不足"
+  weekendTitle: "週末と平日"
+  noDifference: "安定した差はありません"
+  weekendHigher: "週末の方が多い"
+  weekdayHigher: "平日の方が多い"
+  weekendDetail: "1 日平均：平日 {weekday}、週末 {weekend}"
+  burst: "急増への依存"
+  burstDetail: "最も多い {days} 日が占める割合"
+  weekTitle: "曜日と時間"
+  hoursTitle: "時間帯"
+  averageNote: "1 時間あたりの平均{metric}。"
+  unplaced: "訪問者のタイムゾーンがない {count} 件は除外しています。"
+  allDays: "全日"
+  slot: "{day} {hour}：{value}"
+  typicalTitle: "典型的な 1 日"
+  typicalNote: "直近 8 週間、レポートの時刻に基づきます。"
+  todayHigher: "今日は普段より多い：現在 {value}、普段この時点では {low}–{high}。"
+  todayUsual: "今日は普段の範囲内：現在 {value}、普段この時点では {low}–{high}。"
+  todayLower: "今日は普段より少ない：現在 {value}、普段この時点では {low}–{high}。"
+  weekdays: "平日"
+  weekends: "週末"
+  usual: "普段"
+  usualRange: "普段の範囲"
+  today: "今日"
+  calendarTitle: "日ごとの流入"
+  calendarNote: "直近 1 年、レポートの時刻。日を選ぶと詳細を表示します。"
+  calendarDay: "{day}：{value}"
+  topDay: "期間内で最も多い日"
+  direct: "直接"
+  singlePage: "1 ページのセッション"
 retention:
   title: リテンション
   subtitle: コホートベースの訪問者再訪分析です。
