@@ -1,9 +1,10 @@
 // How visitors get along with each field of a form, never what is in it.
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { cleanIdentifier } from "@insightflare/sdk-core/privacy";
+import { cleanIdentifier } from "@insightflare/sdk-core/privacy-identifier";
 import { isSensitiveField } from "@insightflare/sdk-core/sensitive-fields";
 import { S, settle, type Visit } from "../kernel";
-import { nameOf, visited } from "./elements";
+import { visited } from "./elementsCore";
+import { nameOf } from "./elementsName";
 import { formOf, identify, since, type FormIdentity } from "./forms";
 import { onLeave } from "./leave";
 import { listen } from "./listen";

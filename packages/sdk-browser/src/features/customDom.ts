@@ -1,5 +1,5 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { mapFields } from "@insightflare/sdk-core/external";
+import { mapFields } from "@insightflare/sdk-core/external-map";
 import { listen } from "./listen";
 import { record } from "./record";
 

@@ -1,6 +1,7 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 import type { NotFoundDetection } from "@insightflare/sdk-core/page-events";
-import { cleanUrl, excludesPath } from "@insightflare/sdk-core/privacy";
+import { excludesPath } from "@insightflare/sdk-core/privacy-path";
+import { cleanUrl } from "@insightflare/sdk-core/privacy-url";
 import { allowed, api, off, S, settle, syncMode, type Visit } from "../kernel";
 import { hideHooks } from "./hide";
 import { record, viewOf } from "./record";

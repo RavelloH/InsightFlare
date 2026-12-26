@@ -2,7 +2,7 @@
 // counted once, by the first plugin that recognizes it; only a link to another
 // site is counted as that as well.
 import { off, settle } from "../kernel";
-import { visited } from "./elements";
+import { visited } from "./elementsCore";
 import { listen } from "./listen";
 
 export interface LinkClick {

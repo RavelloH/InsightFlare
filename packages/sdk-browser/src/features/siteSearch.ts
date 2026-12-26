@@ -2,11 +2,11 @@
 // One search can show up in several of these ways and in the site's own report
 // of the result count, so each is held briefly and sent once.
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
+import { excludesPath } from "@insightflare/sdk-core/privacy-path";
 import {
   cleanQuery,
-  excludesPath,
   normalizeQuery,
-} from "@insightflare/sdk-core/privacy";
+} from "@insightflare/sdk-core/privacy-query";
 import type { SiteSearchMethod } from "@insightflare/sdk-core/site-search";
 import { allowed, api, off, S, settle, syncMode, type Visit } from "../kernel";
 import { hideHooks } from "./hide";

@@ -1,5 +1,5 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { nameOf } from "./elements";
+import { nameOf } from "./elementsName";
 import { onLink } from "./linkActivation";
 import { messenger } from "./messengerLinks";
 import { record } from "./record";
