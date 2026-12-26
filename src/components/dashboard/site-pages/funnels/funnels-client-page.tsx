@@ -294,9 +294,6 @@ function FunnelsClientPageContent({
       ? null
       : analysisReadKey(timeWindow, filterKey, comparisonQuery),
     queryKey: ["dashboard", "funnel-detail", siteId],
-    // The server merges only reads without filters, and the cards also read the
-    // comparison, which can have its own.
-    mergeable: !filters.root && !comparisonQuery?.filters.root,
   });
   const selected = funnels.find((funnel) => funnel.id === detailId);
   const { fetchNextPage, hasNextPage, isFetchingNextPage } = list;

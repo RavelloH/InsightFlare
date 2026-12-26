@@ -75,6 +75,7 @@ export const CONVERSION_BATCH_OUTCOMES = [
   "queryFailure",
   "singleton",
   "cancelled",
+  // Older records only: reads with a filter share a statement now too.
   "filtered",
   "stepLimit",
   "unshareable",

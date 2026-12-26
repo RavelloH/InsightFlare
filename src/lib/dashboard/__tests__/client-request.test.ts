@@ -388,6 +388,42 @@ describe("batched overview reads", () => {
     },
   );
 
+  it.each(["funnels", "goal-summary"])(
+    "batches private %s reads with the same filter and scope",
+    async (path) => {
+      const fetchMock = respond({
+        ok: true,
+        items: [
+          { status: 200, body: "one" },
+          { status: 200, body: "two" },
+        ],
+      });
+      const get = (id: string, value: string, scope?: string) =>
+        fetchPrivateJson(
+          "/api/private/" + path,
+          {
+            siteId: "site-1",
+            from: 1,
+            to: 30,
+            id,
+            // A session fact, which the cards of the overview read alone.
+            "filter[session.views][gte]": value,
+            ...(scope ? { scope } : {}),
+          },
+          { dedupe: false },
+        );
+      expect(
+        await Promise.all([
+          get("one", "2"),
+          get("two", "2"),
+          get("three", "3"),
+          get("four", "2", "visitor"),
+        ]),
+      ).toEqual(["one", "two", { single: true }, { single: true }]);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    },
+  );
+
   it("sends full groups at once and maps each item to its caller", async () => {
     const fetchMock = respond({
       ok: true,

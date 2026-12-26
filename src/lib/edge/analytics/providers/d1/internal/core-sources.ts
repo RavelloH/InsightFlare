@@ -662,7 +662,7 @@ export function createConversionBatch<Input, Output>(
             /** Only reads of the same group can share a statement. */
             readonly group?: string;
           }
-        | { readonly skip: "filtered" | "stepLimit" | "unshareable" },
+        | { readonly skip: "stepLimit" | "unshareable" },
       single: () => Promise<Output>,
     ): Promise<Output> {
       const scope = scopes.getStore();
