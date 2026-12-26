@@ -1,6 +1,7 @@
 // Players of other sites, which answer messages about what they are playing.
 // Their own scripts are not needed for that.
 import { cleanText } from "@insightflare/sdk-core/privacy";
+import { allowed, S, syncMode } from "../kernel";
 import { isPrivate, MASKED, nameOf } from "./elements";
 import { listen } from "./listen";
 import { finish, type Player } from "./playback";
@@ -24,14 +25,22 @@ const visits: Array<(frame: HTMLIFrameElement) => void> = [];
 
 /** The page does not see a click on a player, only that it lost the focus, and
  * not even that when the visitor goes on to another player. */
-let looking: unknown;
+let looking: ReturnType<typeof setTimeout> | undefined;
 function look() {
+  looking = undefined;
+  syncMode();
+  if (!allowed()) return;
   const frame = document.activeElement;
-  looking = frame?.localName == "iframe";
-  if (!looking) return;
+  if (frame?.localName != "iframe") return;
   for (const visit of visits) visit(frame as HTMLIFrameElement);
-  setTimeout(look, 1000);
+  if (allowed()) looking = setTimeout(look, 1000);
 }
+
+S.modes_.push(() => {
+  if (allowed()) return;
+  clearTimeout(looking);
+  looking = undefined;
+});
 
 /** `src` matches the address of a player and finds the ID in it. */
 export function watchEmbeds(
@@ -104,8 +113,7 @@ export function watchEmbeds(
   });
   listen("blur", feature, (event) => {
     if (event.target != window || looking) return;
-    looking = true;
-    setTimeout(look);
+    looking = setTimeout(look);
   });
 }
 
@@ -118,8 +126,15 @@ export function showing(embed: Embed, id: unknown) {
   embed.failed_ = false;
 }
 
-export const post = (embed: Embed, message: object) =>
-  embed.frame_.contentWindow?.postMessage(
-    JSON.stringify(message),
-    new URL(embed.frame_.src).origin,
-  );
+export const post = (embed: Embed, message: object) => {
+  syncMode();
+  if (!allowed() || embed.frame_.src != embed.src_) return;
+  try {
+    embed.frame_.contentWindow?.postMessage(
+      JSON.stringify(message),
+      new URL(embed.frame_.src).origin,
+    );
+  } catch {
+    // Frame src may be cleared or invalid during SPA unmount.
+  }
+};

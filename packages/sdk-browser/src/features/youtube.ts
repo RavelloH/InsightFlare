@@ -1,3 +1,4 @@
+import { allowed, S, syncMode } from "../kernel";
 import { post, showing, watchEmbeds } from "./embeds";
 import { failed, finish, paused, playing } from "./playback";
 
@@ -14,6 +15,13 @@ interface Info {
 }
 
 const states = new WeakMap<object, number | undefined>();
+const pending = new Set<ReturnType<typeof setTimeout>>();
+
+S.modes_.push(() => {
+  if (allowed()) return;
+  for (const timer of pending) clearTimeout(timer);
+  pending.clear();
+});
 
 watchEmbeds(
   "youtube",
@@ -50,14 +58,19 @@ watchEmbeds(
     // A player only answers the last one who asked. The page's own script must
     // stay that one, or it never learns that its player is ready. It gets some
     // time to ask, because scripts often load with the first click.
-    if (/[?&]enablejsapi=1/.test(embed.frame_.src))
-      setTimeout(() => {
+    if (/[?&]enablejsapi=1/.test(embed.frame_.src)) {
+      const timer = setTimeout(() => {
+        pending.delete(timer);
+        syncMode();
         if (
+          allowed() &&
           !embed.heard_ &&
           !(window as { YT?: unknown }).YT &&
           !document.querySelector('script[src*="youtube.com/iframe_api"]')
         )
           post(embed, { event: "listening", channel: "widget" });
       }, 1000);
+      pending.add(timer);
+    }
   },
 );
