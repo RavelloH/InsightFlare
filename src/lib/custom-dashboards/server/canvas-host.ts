@@ -56,6 +56,7 @@ export function canvasExploreExecutor(
     )
       return { ok: false, error: { kind: "not-found", resource: "site" } };
     return executeAuthorizedExplore({
+      canvasGroups: true,
       input,
       filters,
       factBrush,
@@ -142,9 +143,15 @@ export function canvasScopedExploreResolver(
           secrets,
         };
         if (isEntityExplore(input))
-          return executePrivateEntitySubjectExplore(options);
+          return executePrivateEntitySubjectExplore({
+            ...options,
+            canvasGroups: true,
+          });
         return input.source === "visit"
-          ? executePrivateVisitSubjectExplore(options)
+          ? executePrivateVisitSubjectExplore({
+              ...options,
+              canvasGroups: true,
+            })
           : executePrivateEventSubjectExplore(options);
       },
     };
