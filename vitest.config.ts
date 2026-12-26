@@ -5,8 +5,7 @@ import path from "path";
 import { defineConfig } from "vitest/config";
 import { parse } from "yaml";
 
-import { BalancedCISequencer } from "./scripts/ci-test-sequencer";
-import { regenerateAppMessages } from "./scripts/i18n-check/prune";
+import { BalancedCISequencer } from "./scripts/ci-test-sequencer.ts";
 
 // Keep the test pool bounded on high-core machines.  V8 coverage writes one
 // temporary file per worker; an unbounded pool makes that merge flaky under
@@ -35,7 +34,7 @@ const NODE_TEST_FILES = [
   NODE_TEST_SCOPES[NODE_TEST_SCOPES.length - 1],
 ];
 
-const config = defineConfig({
+export default defineConfig({
   plugins: [
     {
       name: "yaml-as-json",
@@ -48,12 +47,9 @@ const config = defineConfig({
       },
     },
   ],
-  oxc: false,
-  esbuild: {
-    jsx: "automatic",
-  },
   test: {
     environment: "happy-dom",
+    globalSetup: ["./scripts/vitest-global-setup.ts"],
     projects: [
       {
         extends: true,
@@ -91,13 +87,13 @@ const config = defineConfig({
       ? { sequence: { sequencer: BalancedCISequencer } }
       : {}),
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
       "@insightflare/server": path.resolve(
-        __dirname,
+        import.meta.dirname,
         "./packages/sdk-server/src/index.ts",
       ),
       "cloudflare:workers": path.resolve(
-        __dirname,
+        import.meta.dirname,
         "./src/test/shims/cloudflare-workers.ts",
       ),
     },
@@ -176,20 +172,15 @@ const config = defineConfig({
   },
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
       "@insightflare/server": path.resolve(
-        __dirname,
+        import.meta.dirname,
         "./packages/sdk-server/src/index.ts",
       ),
       "cloudflare:workers": path.resolve(
-        __dirname,
+        import.meta.dirname,
         "./src/test/shims/cloudflare-workers.ts",
       ),
     },
   },
-});
-
-export default defineConfig(async () => {
-  await regenerateAppMessages();
-  return config;
 });

@@ -5,9 +5,9 @@ import path from "node:path";
 import * as prettier from "prettier";
 import YAML from "yaml";
 
-import { rlog } from "./logger";
-import { APP_MESSAGES_PATH, LOCALE_PATHS, LOCALES } from "./paths";
-import type { JsonLike } from "./types";
+import { rlog } from "./logger.ts";
+import { APP_MESSAGES_PATH, LOCALE_PATHS, LOCALES } from "./paths.ts";
+import type { JsonLike } from "./types.ts";
 
 function tsKey(key: string): string {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key) ? key : JSON.stringify(key);

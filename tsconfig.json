@@ -7,6 +7,7 @@
     },
     "types": ["node", "@cloudflare/workers-types"],
     "allowJs": false,
+    "allowImportingTsExtensions": true,
     "incremental": true,
     "isolatedModules": true,
     "jsx": "react-jsx"
