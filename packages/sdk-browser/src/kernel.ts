@@ -140,7 +140,8 @@ export const S: {
   mode_: "active",
   epoch_: 0,
   props_: {},
-  deliver_: (record) => post([record]),
+  // A visitor may leave before the pageview arrives, and later records need it.
+  deliver_: (record) => post([record], record.kind == "pageview"),
   modes_: [],
   modePolicy_: (mode) => mode,
   ...(IF_URL_PARAMETER_POLICY
@@ -188,15 +189,14 @@ export const body = (records: CaptureRecord[]) =>
     records,
   });
 
-/** One POST, never retried here. Resolves false for a terminal privacy drop
- * or undefined on network failure. Requests started while the page is being
- * hidden use keepalive so they survive unload, and so does a lone pageview:
- * a visitor may leave before it arrives, and later records depend on it. */
-export async function post(records: CaptureRecord[]) {
+/** One POST, never retried after a network failure. Resolves false for a
+ * terminal privacy drop or undefined on network failure. Requests started while
+ * the page is being hidden use keepalive so they survive unload. `outlive` asks
+ * the same of a visible page, and sends plainly if the browser refuses. */
+export async function post(records: CaptureRecord[], outlive?: boolean) {
   if (!endpoint) return false;
   const epoch = S.epoch_;
-  const keepalive =
-    !!S.hiding_ || (records[0]?.kind == "pageview" && !records[1]);
+  const keepalive = !!S.hiding_ || !!outlive;
   const request = {
     // Never send the page's cookies or HTTP credentials, even same-origin.
     credentials: "omit",
@@ -209,11 +209,17 @@ export async function post(records: CaptureRecord[]) {
   try {
     // Timers (Queue) reach here without capture: reread live consent.
     if (!live(epoch)) return false;
-    const response = await fetch(endpoint, {
-      ...request,
-      method: "POST",
-      body: body(records),
-      keepalive,
+    const send = (keepalive: boolean) =>
+      fetch(endpoint, {
+        ...request,
+        method: "POST",
+        body: body(records),
+        keepalive,
+      });
+    // The page's own requests may have used up the shared keepalive quota.
+    const response = await send(keepalive).catch((error) => {
+      if (!outlive || !live(epoch)) throw error;
+      return send(false);
     });
     if (live(epoch)) {
       S.log_?.("status", response.status);
