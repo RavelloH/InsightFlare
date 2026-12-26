@@ -6,9 +6,11 @@ import {
   eq,
   filter,
   gte,
+  isNotNull,
   jsonExtractText,
   max,
   param,
+  project,
   scan,
   schema,
 } from "@/lib/db";
@@ -116,6 +118,7 @@ async function itemsOf(
       signal.metric === signals[0]!.metric && signal.name === signals[0]!.name;
     items.set(row.insightId, {
       changeId: row.id,
+      insightId: row.insightId,
       siteId: row.siteId,
       site: row.site,
       // Something new that has grown since is still new to the reader.
@@ -159,7 +162,9 @@ const scopeOf = (rule: NotificationRule, condition: InsightRuleCondition) => ({
 });
 
 /** What was not sent within this time is no longer news. */
-export const LIVE_SECONDS = 2 * 60 * 60;
+const LIVE_SECONDS = 2 * 60 * 60;
+/** The analysis of the day follows within this time. */
+const LIVE_RECEIPT_SECONDS = 3 * 24 * 60 * 60;
 
 /**
  * What is sent at once, without regard to the schedule of the rule. A rule
@@ -174,6 +179,8 @@ export async function readLiveInsights(
     readonly rule: NotificationRule;
     readonly items: InsightNotificationItem[];
     readonly liveUpTo: number;
+    /** Messages since then tell who has heard of it already. */
+    readonly since: number;
   }[]
 > {
   const since = now - LIVE_SECONDS;
@@ -194,7 +201,7 @@ export async function readLiveInsights(
       rows.filter(({ createdAt }) => createdAt >= rule.createdAt * 1000),
     );
     if (items.length > 0)
-      found.push({ rule, items, liveUpTo: rows.at(-1)!.id });
+      found.push({ rule, items, liveUpTo: rows.at(-1)!.id, since });
   }
   return found;
 }
@@ -241,7 +248,6 @@ export async function evaluateInsightRule(
     after: state.cursor,
     upTo: last,
     kinds: insightConditionKinds(condition),
-    withoutLive: insightLiveKinds(condition).length > 0,
   });
   const upTo =
     rows.length === MAX_CHANGES
@@ -249,13 +255,23 @@ export async function evaluateInsightRule(
       : Math.max(state.cursor, last);
   const items = await itemsOf(env, rows);
   const message = insightMessageDraft(rule, items, { upTo });
+  const others = new Set(
+    rows.flatMap(({ insightId, live }) => (live ? [] : [insightId])),
+  );
+  // Whoever heard of these while they happened need not hear of them again.
+  const toldLive =
+    insightLiveKinds(condition).length > 0
+      ? rows.flatMap(({ insightId }) =>
+          others.has(insightId) ? [] : [insightId],
+        )
+      : [];
   return message
     ? {
         status: "triggered",
         message,
         state: stateWith({ cursor: upTo }),
         data: { insights: items.length, upTo },
-        insights: { items, upTo },
+        insights: { items, upTo, toldLive },
       }
     : {
         status: "checked",
@@ -305,4 +321,46 @@ export async function readToldInsights(
     ),
   );
   return new Map(results.map(({ userId, upTo }) => [userId, Number(upTo)]));
+}
+
+/** The insights that each person was told about while they happened. */
+export async function readLiveReceipts(
+  env: DatabaseEnv,
+  rule: NotificationRule,
+  now: number,
+): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+  const messages = scan(schema.notification_messages);
+  const recent = filter(
+    messages,
+    and(
+      eq(messages.columns.rule_id, param(rule.id)),
+      eq(messages.columns.type, param("insight")),
+      gte(messages.columns.created_at, param(now - LIVE_RECEIPT_SECONDS)),
+      isNotNull(
+        jsonExtractText(messages.columns.data_json, param("$.liveUpTo")),
+      ),
+    ),
+  );
+  const { results } = await createD1DatabaseClient(env.DB).all(
+    compileD1Query(
+      project(recent, {
+        userId: recent.columns.user_id,
+        insights: jsonExtractText(
+          recent.columns.data_json,
+          param("$.insights"),
+        ),
+      }),
+      { tag: "notifications.notification_messages.live_receipts" },
+    ),
+  );
+  const receipts = new Map<string, Set<string>>();
+  for (const { userId, insights } of results) {
+    const told = receipts.get(userId) ?? new Set<string>();
+    receipts.set(userId, told);
+    for (const { insightId } of JSON.parse(
+      insights ?? "[]",
+    ) as InsightNotificationItem[])
+      if (insightId) told.add(insightId);
+  }
+  return receipts;
 }

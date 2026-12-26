@@ -259,7 +259,7 @@ describe("the last hours of a site", () => {
     });
     expect(messages()).toEqual([
       expect.stringContaining("No visits arriving"),
-      expect.stringContaining("Over again"),
+      expect.stringContaining("Ended"),
     ]);
   });
 
@@ -282,6 +282,64 @@ describe("the last hours of a site", () => {
     db.exec("DELETE FROM notification_messages");
     await run(TODAY + 17 * HOUR);
     expect(messages()).toEqual([]);
+  });
+
+  it("are left to the analysis for whoever could not be told", async () => {
+    await start();
+    ordinary(TODAY + 4 * HOUR, TODAY + DAY + 4 * HOUR);
+    crowd(TODAY + 13.6 * HOUR, 60);
+    await createRule(["live", "new"]);
+    await run(TODAY + 14 * HOUR);
+    expect(messages()).toHaveLength(1);
+    // Somebody who joined the team after it was told.
+    db.exec(`INSERT INTO users (id, username, email, system_role)
+        VALUES ('late', 'late', 'late@example.test', 'user');
+      INSERT INTO team_members (team_id, user_id, role, site_ids_json)
+        VALUES ('team', 'late', 'member', '[]')`);
+    await run(TODAY + DAY + 4 * HOUR);
+    vi.setSystemTime(TODAY + DAY + 9 * HOUR);
+    await runNotificationTick(context());
+    expect(messages().slice(1)).toEqual([
+      expect.stringContaining("late: one.example · Visitors: clearly up"),
+    ]);
+  });
+
+  it("are found among many others", async () => {
+    await start();
+    ordinary(TODAY + 4 * HOUR, TODAY + 14 * HOUR);
+    crowd(TODAY + 13.6 * HOUR, 60);
+    vi.setSystemTime(TODAY + 13 * HOUR);
+    for (let index = 0; index < 205; index += 1)
+      db.prepare(
+        `INSERT INTO notification_rules
+           (id, team_id, name, type, condition_json, created_at)
+         VALUES (?, 'team', 'Other', 'health', '{"check":"no_data"}', 0)`,
+      ).run(`0-${String(index).padStart(4, "0")}`);
+    await createRule(["live"]);
+    await run(TODAY + 14 * HOUR);
+    db.exec("DELETE FROM notification_messages");
+    const { id } = (await insights())[0]!;
+    const add = db.prepare(
+      `INSERT INTO site_insight_changes
+         (insight_id, site_id, kind, day, notifiable, data_json, created_at)
+       VALUES (?, 'site-1', 'level', ?, 0, '{}', ?)`,
+    );
+    for (let index = 0; index < 450; index += 1)
+      add.run(id, DAY_NUMBER, Date.now());
+    await run(TODAY + 14.5 * HOUR);
+    expect(messages()).toHaveLength(1);
+  });
+
+  it("are not counted when a decision came first", async () => {
+    await start();
+    ordinary(TODAY + 4 * HOUR, TODAY + 14 * HOUR);
+    crowd(TODAY + 13.6 * HOUR, 60);
+    // Every write of the check is meant for the settings it has read.
+    db.exec(`CREATE TRIGGER meanwhile AFTER INSERT ON site_insights BEGIN
+      UPDATE site_insight_settings SET decisions = decisions + 1; END`);
+    await expect(run(TODAY + 14 * HOUR)).resolves.toMatchObject({
+      summary: { live: 0, failed: 0 },
+    });
   });
 
   it("are not looked at before there are enough days", async () => {

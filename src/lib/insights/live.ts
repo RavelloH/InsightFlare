@@ -13,8 +13,10 @@ export const HOUR_MS = 2 * HALF_HOUR_MS;
 const WINDOW_HOURS = [1, 3] as const;
 /** Visits from this long before a day have a part in its first windows. */
 export const WINDOW_LOOKBACK_MS = 3 * HOUR_MS;
-/** Half hours of a day; more says little about an ongoing silence. */
+/** Half hours of a usual day. */
 const DAY_SLOTS = 48;
+/** Half hours after midnight in which clocks may change. */
+const NIGHT_SLOTS = 6;
 
 const HISTORY_DAYS = 28;
 /** Yesterday may not have been counted yet. */
@@ -97,7 +99,16 @@ export interface LiveMoment {
   readonly day: number;
   /** Half hours of the day before it. */
   readonly slot: number;
+  /** All half hours of the day; clocks may change on it. */
+  readonly slots: number;
 }
+
+/**
+ * The same time on another day. Clocks change in the night, so what comes later
+ * is counted from the end of the day.
+ */
+const slotOn = ({ windows }: LiveDay, { slot, slots }: LiveMoment): number =>
+  slot < NIGHT_SLOTS ? slot : slot + windows.one.length - slots;
 
 /** The last four weeks, or null while there is less than that. */
 function historyOf(days: readonly LiveDay[], { day }: LiveMoment) {
@@ -122,7 +133,7 @@ export function detectSpike(
       const value = counts[window];
       if (value < LEAST_SPIKE) return [];
       const { level, weekday, dispersion } = fitBaseline(
-        history.map(({ windows }) => windows[window][moment.slot] ?? 0),
+        history.map((day) => day.windows[window][slotOn(day, moment)] ?? 0),
         weekdays,
       );
       const expected = level * weekday[weekdayOf(moment.day)]!;
@@ -176,29 +187,32 @@ export function detectSilence(
   const longest = longestSilence(history);
   if (longest === 0 || silentMs < SILENCE_RATIO * longest) return null;
 
-  const slots = Math.min(DAY_SLOTS, Math.floor(silentMs / HALF_HOUR_MS));
+  const silent = Math.floor(silentMs / HALF_HOUR_MS);
+  const slots = Math.min(DAY_SLOTS, silent);
   const byDay = new Map(days.map((day) => [day.day, day.windows]));
-  const expected = median(
-    history.flatMap(({ day }) => {
+  const usual = median(
+    history.flatMap((day) => {
+      const end = slotOn(day, moment);
       let visitors = 0;
-      for (let back = 0; back < slots; back += 1) {
-        const slot = moment.slot - back;
-        const windows = byDay.get(slot < 0 ? day - 1 : day);
+      for (let slot = end; slot > end - slots; slot -= 1) {
+        const windows = slot < 0 ? byDay.get(day.day - 1) : day.windows;
         if (!windows) return [];
         // Every half hour is a part of two hours.
-        visitors += (windows.one[(slot + DAY_SLOTS) % DAY_SLOTS] ?? 0) / 2;
+        visitors += (windows.one.at(slot) ?? 0) / 2;
       }
       return [visitors];
     }),
   );
-  return expected >= LEAST_MISSED
+  // A site with a visitor now and then is often without any for some days, so
+  // no more than one day counts here.
+  return usual >= LEAST_MISSED
     ? {
         metric: "stopped",
         name: "",
         window: "hours",
         hours: Math.floor(silentMs / HOUR_MS),
         value: 0,
-        expected,
+        expected: (usual * silent) / slots,
         change: -1,
         strong: true,
       }
@@ -220,11 +234,12 @@ function isWorthTelling(
 ): boolean {
   // Visits were back in between, so this is another silence.
   if (record.family === "stopped") return record.status !== "open";
-  if (record.live && now - record.live.toldAt < TELL_AGAIN_MS) return false;
-  const told = record.live?.peak ?? 0;
+  const toldAt = record.live?.toldAt ?? null;
+  if (toldAt !== null && now - toldAt < TELL_AGAIN_MS) return false;
+  const told = toldAt === null ? 0 : record.live!.peak;
   if (record.handling)
     return size >= 2 * Math.max(record.handledPeak ?? 0, told);
-  return size >= (record.live ? 2 * told : record.peak);
+  return size >= (toldAt === null ? record.peak : 2 * told);
 }
 
 /**
@@ -297,6 +312,7 @@ export function followLiveInsights(input: {
     const evidence = [signal, ...(source ? [source] : [])].map((item) => ({
       ...item,
       day,
+      at: now,
     }));
     const known =
       alike.find(({ status }) => status === "open") ??
@@ -331,7 +347,9 @@ export function followLiveInsights(input: {
 
     const isTold = isWorthTelling(known, size, now);
     const before = known.live;
-    const isRecent = before && now - before.toldAt < TELL_AGAIN_MS;
+    // Seeing what is not worth a message does not count as telling it.
+    const toldAt = before?.toldAt ?? null;
+    const isRecent = toldAt !== null && now - toldAt < TELL_AGAIN_MS;
     const record: InsightRecord = {
       ...known,
       status: "open",
@@ -339,9 +357,9 @@ export function followLiveInsights(input: {
       live: {
         active: true,
         seenAt: now,
-        toldAt: isTold || !before ? now : before.toldAt,
+        toldAt: isTold ? now : toldAt,
         peak:
-          isTold || !before
+          isTold || !before || toldAt === null
             ? size
             : isRecent
               ? Math.max(before.peak, size)

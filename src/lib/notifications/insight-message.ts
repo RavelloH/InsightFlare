@@ -33,6 +33,8 @@ export interface InsightNotificationItem extends Pick<
 > {
   /** The latest of the changes that are told about. */
   readonly changeId: number;
+  /** Messages from before this was known do not have it. */
+  readonly insightId?: string;
   readonly siteId: string;
   readonly site: string;
   readonly kind: InsightChangeKind;

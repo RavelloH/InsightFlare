@@ -63,7 +63,14 @@ export type NotificationRuleEvaluationResult =
        */
       insights?: {
         readonly items: readonly InsightNotificationItem[];
-      } & ({ readonly upTo: number } | { readonly liveUpTo: number });
+      } & (
+        | {
+            readonly upTo: number;
+            /** Insights that some may have heard of while they happened. */
+            readonly toldLive: readonly string[];
+          }
+        | { readonly liveUpTo: number; readonly since: number }
+      );
     };
 
 const METRICS = new Set<NotificationMetric>(["views", "visitors", "sessions"]);

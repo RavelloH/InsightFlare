@@ -1795,7 +1795,7 @@ sessionPaths:
     session: "工作階段結束"
 insights:
   title: "洞察"
-  subtitle: "每天自動與往常對比，列出值得注意的變化；突然上升和收不到資料會在半小時內發現。"
+  subtitle: "每天自動與往常對比，列出值得注意的變化；突然上升和收不到資料每半小時檢查一次。"
   filteredEmpty: "沒有符合條件的洞察。"
   empty: "已分析，沒有明顯變化"
   emptyHint: "有值得注意的變化時會顯示在這裡。"

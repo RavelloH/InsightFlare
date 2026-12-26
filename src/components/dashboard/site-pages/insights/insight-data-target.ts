@@ -12,6 +12,7 @@ import type { FilterFieldId } from "@/lib/filter-contract";
 import { insightDayStartMs } from "@/lib/insights/calendar";
 import type { InsightMetric } from "@/lib/insights/detect";
 import type { InsightEvidence } from "@/lib/insights/lifecycle";
+import { HALF_HOUR_MS, HOUR_MS } from "@/lib/insights/live";
 
 const FILTER_FIELDS: Partial<Record<InsightMetric, string>> = {
   source: "referrer.domain",
@@ -29,7 +30,7 @@ const WINDOW_DAYS = { day: 1, week: 7, month: 28, hours: 1 };
 
 /** Where the numbers of a signal can be seen, and the time they are from. */
 export function insightDataTarget(
-  { metric, name, window, day }: InsightEvidence,
+  { metric, name, window, day, hours, at }: InsightEvidence,
   timeZone: string,
 ): { path: string; range: { from: number; to: number } } {
   const field = FILTER_FIELDS[metric];
@@ -54,9 +55,14 @@ export function insightDataTarget(
   const query = serializeDashboardSearchParams(params);
   return {
     path: (SECTIONS[metric] ?? "") + (query ? `?${query}` : ""),
-    range: {
-      from: insightDayStartMs(day - WINDOW_DAYS[window] + 1, timeZone),
-      to: insightDayStartMs(day + 1, timeZone),
-    },
+    // The last hours may have begun on the day before. They are full half
+    // hours, so they ended up to one before they were looked at.
+    range:
+      window === "hours" && hours && at
+        ? { from: at - hours * HOUR_MS - HALF_HOUR_MS, to: at }
+        : {
+            from: insightDayStartMs(day - WINDOW_DAYS[window] + 1, timeZone),
+            to: insightDayStartMs(day + 1, timeZone),
+          },
   };
 }

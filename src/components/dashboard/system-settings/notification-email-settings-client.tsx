@@ -190,6 +190,13 @@ export function NotificationEmailSettingsClient({
     configQuery.isPending,
   ]);
 
+  // The address changes with the instance settings, whatever is edited here.
+  const addressInUse = configQuery.data?.baseUrl;
+  useEffect(() => {
+    if (addressInUse !== undefined)
+      setConfig((current) => ({ ...current, baseUrl: addressInUse }));
+  }, [addressInUse]);
+
   function updateForm<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((current) => ({ ...current, [key]: value }));
   }

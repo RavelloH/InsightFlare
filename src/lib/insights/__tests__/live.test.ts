@@ -72,7 +72,7 @@ describe("windows of a day", () => {
 });
 
 describe("sudden rises", () => {
-  const moment = { day: TODAY, slot: 23 };
+  const moment = { day: TODAY, slot: 23, slots: 48 };
   it("needs far more visitors than usual, and not only a few", () => {
     const days = history(30);
     // Two in an hour and six in three are usual.
@@ -100,6 +100,27 @@ describe("sudden rises", () => {
     ).toMatchObject({ hours: 1, value: 200 });
   });
 
+  it("compares the same time when clocks have changed", () => {
+    // Nobody comes before 22:00, and then somebody every minute.
+    const evening = Array.from({ length: 120 }, (_, step) => 1320 + step);
+    const days = Array.from({ length: 28 }, (_, index) =>
+      dayWith(TODAY - 28 + index, evening),
+    );
+    const counts = { one: 60, three: 90 };
+    // 23:30 of a day with 25 hours, and of one with 23.
+    for (const slots of [50, 46])
+      expect(
+        detectSpike(counts, { day: TODAY, slot: slots - 1, slots }, days),
+      ).toBeNull();
+    // The same number is a lot at 20:00.
+    expect(
+      detectSpike(counts, { day: TODAY, slot: 41, slots: 50 }, days),
+    ).not.toBeNull();
+    expect(
+      detectSpike(counts, { day: TODAY, slot: 5, slots: 50 }, days),
+    ).not.toBeNull();
+  });
+
   it("waits for four weeks of days", () => {
     const days = history(30).slice(1);
     expect(detectSpike({ one: 90, three: 90 }, moment, days)).toBeNull();
@@ -108,7 +129,7 @@ describe("sudden rises", () => {
 });
 
 describe("silence", () => {
-  const moment = { day: TODAY, slot: 23 };
+  const moment = { day: TODAY, slot: 23, slots: 48 };
   it("is compared with the longest one so far and with what was missed", () => {
     const days = history(30);
     expect(detectSilence(1.9 * HOUR_MS, moment, days)).toBeNull();
@@ -130,6 +151,21 @@ describe("silence", () => {
     );
     expect(detectSilence(12 * HOUR_MS, moment, nights)).toBeNull();
     expect(detectSilence(13 * HOUR_MS, moment, nights)).not.toBeNull();
+  });
+
+  it("tells who was missed over more than a day", () => {
+    const daily = (minutes: number[]) =>
+      Array.from({ length: 28 }, (_, index) =>
+        dayWith(TODAY - 28 + index, minutes),
+      );
+    const six = daily([100, 300, 500, 700, 900, 1100]);
+    expect(detectSilence(60 * HOUR_MS, moment, six)).toMatchObject({
+      hours: 60,
+      expected: 15,
+    });
+    // Two visitors a day are too few to miss them, however long it lasts.
+    const two = daily([300, 1000]);
+    expect(detectSilence(100 * HOUR_MS, moment, two)).toBeNull();
   });
 
   it("does not see one in days that are missing or never had visits", () => {
@@ -274,6 +310,25 @@ describe("following what goes on", () => {
     expect(site.insights).toHaveLength(1);
   });
 
+  it("does not take seeing something for telling it", () => {
+    const site = follower();
+    site.look(NOW, { spike: signal() });
+    const { live: _live, hourly: _hourly, ...found } = site.insights[0]!;
+    const evidence = [{ ...signal({ window: "day" }), day: TODAY }];
+    site.set([{ ...found, signals: evidence, peak: 100 }]);
+    // Less than the day before had, so nobody hears of it.
+    expect(site.look(NOW, { spike: signal({ value: 60 }) })).toEqual([]);
+    expect(site.insights[0]!.live).toMatchObject({ toldAt: null, peak: 50 });
+    const later = NOW + HOUR_MS;
+    expect(site.look(later, { spike: signal({ value: 310 }) })).toEqual([
+      "live",
+    ]);
+    expect(site.insights[0]!.live).toMatchObject({ toldAt: later, peak: 300 });
+    expect(
+      site.look(later + HOUR_MS, { spike: signal({ value: 900 }) }),
+    ).toEqual([]);
+  });
+
   it("respects a decision until it is twice as large", () => {
     const site = follower();
     site.look(NOW, { spike: signal() });
@@ -313,6 +368,23 @@ describe("the analysis of the day", () => {
     live.look(now, { spike: signal() });
     return { ...live.insights[0]!, ...values };
   };
+
+  it("knows what was told of a change that the days had found before", () => {
+    const known = seen();
+    const evidence = [{ ...signal({ window: "day" }), day: day - 1 }];
+    const bigger = (peak: number, toldAt: number | null) =>
+      analyze({
+        ...known,
+        signals: evidence,
+        startDay: day - 1,
+        peak: 50,
+        live: { ...known.live!, toldAt, peak },
+      }).changes.map(({ kind, live }) => [kind, live]);
+    expect(bigger(180, NOW)).toEqual([["bigger", true]]);
+    // Seen, but nobody was told; or the day was much more than that.
+    expect(bigger(180, null)).toEqual([["bigger", undefined]]);
+    expect(bigger(60, NOW)).toEqual([["bigger", undefined]]);
+  });
 
   it("goes on with the same insight, without telling it twice", () => {
     const { insights, changes } = analyze(

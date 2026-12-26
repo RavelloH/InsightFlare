@@ -45,7 +45,7 @@ const DAY_MS = 86_400_000;
 const CURRENT_DAYS = 7;
 /** Enough for a silence that nobody ended, for example while nothing ran. */
 const LIVE_DAYS = 30;
-const RECENT_CHANGES = 200;
+const CHANGES_PER_PAGE = 200;
 /** The others follow half an hour later. */
 const NEW_SITES_PER_RUN = 50;
 
@@ -475,14 +475,18 @@ export async function storeInsightAnalysis(
   return Number(results.at(-1)?.meta.changes) > 0;
 }
 
-/** Stores what was found while a day is not over; the day stays undone. */
+/**
+ * Stores what was found while a day is not over; the day stays undone. Returns
+ * how many changes were stored: none if somebody decided something meanwhile.
+ */
 export async function storeLiveInsights(
   env: DatabaseEnv,
   input: FoundInsights,
-): Promise<void> {
+): Promise<number> {
   const { statements } = foundInsightStatements(input, Date.now());
-  if (statements.length > 0)
-    await createDatabaseRuntime(env.DB).batch(statements);
+  if (statements.length === 0) return 0;
+  const results = await createDatabaseRuntime(env.DB).batch(statements);
+  return input.changes.length > 0 ? Number(results.at(-1)?.meta.changes) : 0;
 }
 
 /** The sites with a change that was still going on when it was last looked. */
@@ -775,32 +779,44 @@ export interface InsightChangeToTell extends Pick<
   readonly lead: string | null;
   readonly important: number;
   readonly data: string;
+  /** Whether it was told while it happened, to whoever wanted that. */
+  readonly live: number;
   readonly timeZone: string;
   /** In milliseconds. */
   readonly createdAt: number;
 }
 
-/**
- * The last change before a time, so that only the ones since then are read. Of
- * more than `RECENT_CHANGES` the oldest are left out.
- */
+/** The last change before a time, so that only the ones since then are read. */
 export async function readInsightChangeIdBefore(
   env: DatabaseEnv,
   since: number,
 ): Promise<{ after: number; upTo: number } | null> {
-  const row = await createDatabaseRuntime(env.DB).first<{
-    first: number | null;
-    last: number | null;
-  }>({
-    sql: `SELECT MIN(id) AS first, MAX(id) AS last FROM (
-        SELECT id, created_at FROM site_insight_changes
-        ORDER BY id DESC LIMIT ${RECENT_CHANGES}
-      ) WHERE created_at >= ?`,
-    bindings: [since],
-    tag: "insights.changes.since",
-  });
-  return row?.first && row.last
-    ? { after: row.first - 1, upTo: row.last }
+  const database = createDatabaseRuntime(env.DB);
+  let first: number | null = null;
+  let last: number | null = null;
+  // There is no index by time, but later ones have higher numbers.
+  for (;;) {
+    const page: {
+      first: number | null;
+      last: number | null;
+      changes: number;
+    } | null = await database.first({
+      sql: `SELECT MIN(id) AS first, MAX(id) AS last, COUNT(*) AS changes
+        FROM (
+          SELECT id, created_at FROM site_insight_changes
+          WHERE ?1 IS NULL OR id < ?1
+          ORDER BY id DESC LIMIT ${CHANGES_PER_PAGE}
+        ) WHERE created_at >= ?2`,
+      bindings: [first, since],
+      tag: "insights.changes.since",
+    });
+    if (!page?.first) break;
+    first = page.first;
+    last ??= page.last;
+    if (page.changes < CHANGES_PER_PAGE) break;
+  }
+  return first !== null && last !== null
+    ? { after: first - 1, upTo: last }
     : null;
 }
 
@@ -815,8 +831,6 @@ export async function readInsightChangesToTell(
     readonly families: readonly string[];
     readonly direction: InsightRecord["direction"] | null;
     readonly importantOnly: boolean;
-    /** Leaves out what was told while it happened. */
-    readonly withoutLive?: boolean;
     readonly limit: number;
   },
 ): Promise<InsightChangeToTell[]> {
@@ -830,6 +844,7 @@ export async function readInsightChangesToTell(
         insights.family, insights.direction, insights.important,
         insights.start_day AS startDay, insights.last_day AS lastDay,
         insights.data_json AS data, insights.time_zone AS timeZone,
+        COALESCE(json_extract(changes.data_json, '$.live'), 0) AS live,
         changes.created_at AS createdAt
       FROM site_insight_changes AS changes
       JOIN site_insights AS insights ON insights.id = changes.insight_id
@@ -841,8 +856,7 @@ export async function readInsightChangesToTell(
         AND insights.family IN (SELECT value FROM json_each(?6))
         AND (?7 IS NULL OR insights.direction = ?7)
         AND (?8 = 0 OR insights.important = 1)
-        AND (?9 = 0 OR json_extract(changes.data_json, '$.live') IS NULL)
-      ORDER BY changes.id LIMIT ?10`,
+      ORDER BY changes.id LIMIT ?9`,
     bindings: [
       input.scope.teamId,
       input.scope.siteId,
@@ -852,7 +866,6 @@ export async function readInsightChangesToTell(
       JSON.stringify(input.families),
       input.direction,
       Number(input.importantOnly),
-      Number(input.withoutLive ?? false),
       input.limit,
     ],
     tag: "insights.changes.to_tell",

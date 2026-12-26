@@ -1792,7 +1792,7 @@ sessionPaths:
     session: "会话结束"
 insights:
   title: "洞察"
-  subtitle: "每天自动与往常对比，列出值得注意的变化；突然上升和收不到数据会在半小时内发现。"
+  subtitle: "每天自动与往常对比，列出值得注意的变化；突然上升和收不到数据每半小时检查一次。"
   filteredEmpty: "没有符合条件的洞察。"
   empty: "已分析，没有明显变化"
   emptyHint: "有值得注意的变化时会显示在这里。"

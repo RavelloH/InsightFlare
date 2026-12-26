@@ -42,6 +42,8 @@ export type InsightChangeKind =
 
 export interface InsightEvidence extends InsightSignal {
   readonly day: number;
+  /** When the last hours were looked at, in milliseconds. */
+  readonly at?: number;
 }
 
 /** What the leading signal counted on the days around a change. */
@@ -62,8 +64,11 @@ export interface InsightLive {
   readonly active: boolean;
   /** When it was seen last, in milliseconds. */
   readonly seenAt: number;
-  /** When people were told, and the largest difference in the day after it. */
-  readonly toldAt: number;
+  /**
+   * When people were told, if they were, and the largest difference in the day
+   * after it.
+   */
+  readonly toldAt: number | null;
   readonly peak: number;
   readonly signal: InsightSignal;
   /** That it was over was told already; it may come and go for some days. */
@@ -524,8 +529,20 @@ export function analyzeInsightDays(input: {
         known.handling = null;
         known.handledPeak = null;
       }
+      // Told at once already, unless the whole day was much more than that.
+      const { live } = known;
+      const isTold =
+        added === "bigger" &&
+        live !== undefined &&
+        live.toldAt !== null &&
+        size < 2 * live.peak;
       if (added)
-        log(known, added, (added === "cause" && mainCause(finding)) || lead);
+        log(
+          known,
+          added,
+          (added === "cause" && mainCause(finding)) || lead,
+          isTold || undefined,
+        );
       // Someone who only follows important ones has not heard of it so far.
       if (added && added !== "important" && important && !known.important)
         log(known, "important", lead);

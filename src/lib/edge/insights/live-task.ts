@@ -54,18 +54,25 @@ function liveSiteOf(settings: InsightSettingsRow, now: number): LiveSite {
   const endMs = today + Math.floor((now - today) / HALF_HOUR_MS) * HALF_HOUR_MS;
   // At midnight that is the last one of the day before.
   const day = insightDayAt(endMs - 1, timeZone);
-  const slot =
-    Math.ceil((endMs - insightDayStartMs(day, timeZone)) / HALF_HOUR_MS) - 1;
-  return { settings, moment: { day, slot }, endMs };
+  const startMs = insightDayStartMs(day, timeZone);
+  const slotsUntil = (ms: number) => Math.ceil((ms - startMs) / HALF_HOUR_MS);
+  const moment = {
+    day,
+    slot: slotsUntil(endMs) - 1,
+    slots: slotsUntil(insightDayStartMs(day + 1, timeZone)),
+  };
+  return { settings, moment, endMs };
 }
 
 async function countNow(
   env: Env,
   sites: readonly LiveSite[],
   now: number,
+  shouldStop: ScheduledTaskContext["shouldStop"],
 ): Promise<LiveCounts[]> {
   const counted: LiveCounts[] = [];
   for (let start = 0; start < sites.length; start += SITES_PER_BATCH) {
+    if (shouldStop?.()) break;
     const results = await createDatabaseRuntime(env.DB).batch(
       sites
         .slice(start, start + SITES_PER_BATCH)
@@ -234,7 +241,7 @@ async function checkSite(
   const decided = new Set(
     known.flatMap(({ id, handling }) => (handling ? [id] : [])),
   );
-  await storeLiveInsights(env, {
+  return storeLiveInsights(env, {
     settings,
     insights,
     reopened: insights
@@ -245,7 +252,6 @@ async function checkSite(
       notifiable: !change.handled,
     })),
   });
-  return changes.length;
 }
 
 /**
@@ -267,19 +273,20 @@ export async function runLiveInsights({
     .map((settings) => liveSiteOf(settings, now));
   const result = { changes: 0, failed: 0 };
   if (sites.length === 0) return result;
-  const counts = await countNow(env, sites, now);
+  const counts = await countNow(env, sites, now, shouldStop);
   const followed = await readSitesWithLiveInsights(
     env,
     sites.map(({ settings }) => settings.siteId),
   );
   for (const [index, site] of sites.entries()) {
-    if (shouldStop?.()) break;
+    const count = counts[index];
+    if (!count || shouldStop?.()) break;
     const { siteId } = site.settings;
     try {
       result.changes += await checkSite(
         env,
         site,
-        counts[index]!,
+        count,
         followed.has(siteId),
         now,
       );

@@ -39,8 +39,8 @@ import {
   type NotificationRuleEvaluationResult,
 } from "./evaluator";
 import {
-  LIVE_SECONDS,
   readLiveInsights,
+  readLiveReceipts,
   readToldInsights,
 } from "./insight-rule";
 import { createNotificationMessage } from "./message-store";
@@ -149,18 +149,26 @@ async function recipientDrafts(
   const recipients = await resolveNotificationRecipients(env, rule);
   if (!insights || recipients.length === 0)
     return recipients.map((user) => ({ user, draft: message }));
-  const { items: found, ...heard } = insights;
-  const isLive = "liveUpTo" in heard;
+  const isLive = "liveUpTo" in insights;
+  const heard = isLive
+    ? { liveUpTo: insights.liveUpTo }
+    : { upTo: insights.upTo };
   const told = await readToldInsights(
     env,
     rule,
-    isLive ? Math.floor(appNow() / 1000) - LIVE_SECONDS : undefined,
+    isLive ? insights.since : undefined,
   );
+  const toldLive = new Set(isLive ? [] : insights.toldLive);
+  const receipts =
+    toldLive.size > 0
+      ? await readLiveReceipts(env, rule, Math.floor(appNow() / 1000))
+      : null;
   return recipients.flatMap((user) => {
-    const items = found.filter(
-      ({ siteId, changeId }) =>
+    const items = insights.items.filter(
+      ({ siteId, changeId, insightId = "" }) =>
         canAccessMemberSite(user.siteIds ?? [], siteId) &&
-        changeId > (told.get(user.id) ?? 0),
+        changeId > (told.get(user.id) ?? 0) &&
+        !(toldLive.has(insightId) && receipts?.get(user.id)?.has(insightId)),
     );
     const draft = insightMessageDraft(rule, items, heard);
     return draft ? [{ user, draft }] : [];
@@ -450,13 +458,14 @@ export async function sendLiveInsights(
   const rules = await listEnabledHealthRules(env);
   const summary = emptySummary(Date.now());
   let failed = 0;
-  for (const { rule, items, liveUpTo } of await readLiveInsights(
+  for (const { rule, items, liveUpTo, since } of await readLiveInsights(
     env,
     rules,
     now,
   )) {
     const message = insightMessageDraft(rule, items, { liveUpTo });
     if (!message) continue;
+    const failedBefore = summary.emailFailed;
     try {
       await createAndDeliverMessages({
         env,
@@ -466,7 +475,7 @@ export async function sendLiveInsights(
           status: "triggered",
           message,
           data: { insights: items.length, liveUpTo },
-          insights: { items, liveUpTo },
+          insights: { items, liveUpTo, since },
         },
         evaluatedAt: now,
         triggeredAt: now,
@@ -474,6 +483,7 @@ export async function sendLiveInsights(
         cache: createNotificationInvocationCache(),
         retention: context.retention ?? DEFAULT_RETENTION_CONFIG,
       });
+      if (summary.emailFailed > failedBefore) failed += 1;
     } catch (error) {
       failed += 1;
       await logger.error(

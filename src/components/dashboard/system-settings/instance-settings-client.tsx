@@ -28,7 +28,7 @@ import {
   RiGlobalLine,
   RiSave3Line,
 } from "@remixicon/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { ManualClientRegistrationDialog } from "@/components/dashboard/system-settings/manual-client-registration-dialog";
@@ -96,6 +96,7 @@ export function InstanceSettingsClient({
         candidate: window.location.origin,
       }));
   }, [demo]);
+  const queryClient = useQueryClient();
   const path = "/oauth/instance";
   const status = useQuery({
     queryKey: ["instance-settings", userId],
@@ -175,7 +176,13 @@ export function InstanceSettingsClient({
       toast.error(t.failed);
       return false;
     } finally {
-      if (!demo) await status.refetch();
+      if (!demo) {
+        // Links in emails use the public address.
+        void queryClient.invalidateQueries({
+          queryKey: ["dashboard", "notification-email-config", userId],
+        });
+        await status.refetch();
+      }
       setBusy(false);
     }
   }

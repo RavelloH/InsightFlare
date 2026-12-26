@@ -1805,7 +1805,7 @@ sessionPaths:
     session: "Session end"
 insights:
   title: "Insights"
-  subtitle: "Compares every day with what is usual and lists changes worth a look. Sudden rises and missing data are found within half an hour."
+  subtitle: "Compares every day with what is usual and lists changes worth a look. Sudden rises and missing data are looked for every half hour."
   filteredEmpty: "No insights match these filters."
   empty: "Analyzed, nothing unusual"
   emptyHint: "Changes worth a look will appear here."
@@ -1941,7 +1941,7 @@ insights:
     level: "Did not go back and is the new normal"
     stopped: "Still almost no data; not reported again"
     live: "Seen while it began"
-    ended: "Over again"
+    ended: "Ended"
   settings:
     enable: "Turn on automatic insights"
     enableHint: "On by default. The past 30 days are looked at when they start."
