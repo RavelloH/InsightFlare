@@ -90,6 +90,8 @@ interface AsyncDimensionBreakdownCardProps<T extends string> {
   comparisonLabel?: string;
   comparisonCurrentLabel?: string;
   comparisonMetric?: "views" | "visitors";
+  /** False where the dashboard period does not describe the rows. */
+  explainable?: boolean;
 }
 function normalizeRows(
   rows: readonly AsyncDimensionBreakdownRow[],
@@ -249,6 +251,7 @@ export const AsyncDimensionBreakdownCard = memo(
     comparisonLabel,
     comparisonCurrentLabel,
     comparisonMetric = "views",
+    explainable = true,
   }: AsyncDimensionBreakdownCardProps<T>) {
     const resolvedEmptyLabel = emptyLabel ?? messages.common.noData;
     const resolvedSecondaryMetricLabel =
@@ -432,6 +435,7 @@ export const AsyncDimensionBreakdownCard = memo(
         requestKey={requestKey}
         loader={loader}
         normalizeRows={normalizeRows}
+        {...(explainable ? {} : { renderAction: () => null })}
         rowAdapter={rowAdapter}
         labelColumnLabel={labelColumnLabel}
         sortActionLabel={(label) =>

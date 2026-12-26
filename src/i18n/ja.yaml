@@ -42,6 +42,7 @@ uiGallery:
 navigation:
   primary: メインナビゲーション
   overview: 概要
+  insights: インサイト
   realtime: リアルタイム
   pages: ページ
   referrers: 参照元
@@ -53,6 +54,7 @@ navigation:
   revenue: 収益
   campaigns: キャンペーン
   attribution: アトリビューション
+  patterns: 傾向
   visitors: 訪問者
   retention: リテンション
   geo: 地域
@@ -201,6 +203,7 @@ dashboardHeader:
   compareCustomFilterDescription: 比較用に別のフィルター条件を設定します。
   compareApply: 比較を適用
   compareCancel: キャンセル
+  compareClose: "比較をオフ"
   compareDisabled: このページでは比較を利用できません。
   filterButton: フィルター
   filterButtonEvent: フィルター（イベント）
@@ -1791,6 +1794,158 @@ sessionPaths:
   end:
     anchor: "終点"
     session: "セッションの終了"
+insights:
+  title: "インサイト"
+  subtitle: "毎日のデータを普段と比較し、注目すべき変化を表示します。"
+  filteredEmpty: "条件に一致するインサイトはありません。"
+  empty: "分析済み、目立った変化はありません"
+  emptyHint: "注目すべき変化があるとここに表示されます。"
+  loadFailed: "インサイトを読み込めませんでした。"
+  actionFailed: "操作に失敗しました。もう一度お試しください。"
+  offTitle: "自動インサイトは無効です"
+  offHint: "有効にすると、訪問者、参照元、ページ、国・地域、イベント、目標を毎日普段と比較し、いつもと異なる変化を表示します。過去30日間も確認します。AIモデルは使用しません。"
+  offManagers: "サイト設定で有効にするよう、チームの所有者または管理者に依頼してください。"
+  turnOn: "有効にする"
+  offNote: "自動インサイトは無効です。以下は以前の結果です。"
+  notStarted: "サイトにデータが届くと、30分以内に自動で始まります。"
+  preparing: "過去のデータを準備しています。時間がかかることがあります。このページを離れても構いません。"
+  analyzing: "分析中…"
+  failed: "前回の分析に失敗しました。後で自動的に再試行します。"
+  waiting: "分析を始めるには、あと約{count}日分のデータが必要です。"
+  short: "履歴が短いため、現在は過去4週間と比較しています。9週間分たまると、過去8週間との比較に切り替わります。"
+  schedule: "{day}まで分析済み、毎日{time}（{timeZone}）に更新"
+  openSettings: "設定"
+  analyze: "今すぐ分析"
+  new: "新着"
+  important: "重要"
+  automated: "自動アクセスの可能性"
+  openImportant: "進行中の重要な変化があります"
+  handling:
+    ignore: "無視"
+    undo: "元に戻す"
+    ignored: "無視済み"
+    normal: "正常な変化"
+    ignoredBy: "{name}さんが{time}にこの変化を無視しました。大幅に拡大した場合や新しい主な参照元が現れた場合は、再び表示します。"
+    normalBy: "{name}さんが{time}に正常な変化としました。この期間は普段の水準に含めません。大幅に拡大した場合は、再び表示します。"
+    someone: "チームメンバー"
+    reason: "原因をご存じですか？"
+    reasonPlaceholder: "例：新しい記事を公開"
+    reasonSave: "注釈として保存"
+    reasonSaved: "その日の注釈として保存しました。"
+    outdated: "この変化は更新されました。もう一度ご確認ください。"
+    markNormal: "これは正常です"
+  team:
+    subtitle: "チームの各サイトで普段と大きく異なる変化です。"
+    site: "サイト"
+    allSites: "すべてのサイト"
+    empty: "目立った変化はありません"
+    manage: "サイトを管理"
+    manageHint: "毎日自動で分析するサイトを選択します。"
+    allOn: "すべて有効"
+    allOff: "すべて無効"
+    save: "保存"
+  groups:
+    open: "継続中"
+    week: "過去7日間"
+    month: "過去30日間"
+    older: "それ以前"
+  status:
+    open: "継続中"
+    recovered: "普段の水準に回復"
+    level: "新しい通常水準"
+    handled: "対応済み"
+    stopped: "引き続きデータがほとんどなし"
+  lasted: "継続期間"
+  days: "{count}日間"
+  mainSource: "主な参照元"
+  filters:
+    category: "カテゴリー"
+    importance: "重要度"
+    status: "状態"
+    all: "すべてのカテゴリー"
+    allImportance: "すべての重要度"
+    important: "重要のみ"
+    allStatus: "すべての状態"
+  categories:
+    traffic: "トラフィック"
+    event: "イベント"
+    goal: "目標"
+    quality: "訪問の質"
+    trend: "長期傾向"
+    data: "データの問題"
+  subjects:
+    visitors: "訪問者数"
+    source: "{name}からの訪問者数"
+    direct: "参照元なしの訪問者数"
+    page: "{name}の訪問者数"
+    country: "{name}からの訪問者数"
+    campaign: "キャンペーン{name}からの訪問者数"
+    event: "イベント{name}の回数"
+    goal: "目標{name}のコンバージョン率"
+    bounceRate: "直帰率"
+    duration: "平均滞在時間"
+    unknownCountry: "国・地域が不明な訪問者の割合"
+  deletedGoal: "削除された目標"
+  titles:
+    up: "{subject}が大きく上昇"
+    down: "{subject}が大きく低下"
+    trendUp: "過去4週間、{subject}が上昇傾向"
+    trendDown: "過去4週間、{subject}が低下傾向"
+    stopped: "データをほとんど受信していません"
+  numbers:
+    day: "{value}、普段は約{expected}"
+    week: "7日間で{value}、普段は約{expected}"
+    month: "28日間で{value}、その前の28日間は{expected}"
+  detail:
+    show: "詳細を表示"
+    hide: "詳細を隠す"
+    noChart: "次回の分析後にグラフが表示されます。"
+    before: "その前の28日間"
+    inWindow: "{label}（{window}）"
+    signals: "関連する変化"
+    what: "内容"
+    day: "日付"
+    value: "実際"
+    expected: "普段"
+    change: "変化"
+    firstSeen: "新規"
+    course: "経過"
+    annotations: "付近の注釈"
+    view: "当時のデータを見る"
+    loadFailed: "詳細を読み込めませんでした。"
+  windows:
+    week: "7日間"
+    month: "28日間"
+  changes:
+    new: "初めて検出"
+    bigger: "変化がさらに拡大"
+    cause: "主な変化が別の参照元や項目に移行"
+    important: "重要に変更"
+    returned: "再び検出"
+    recovered: "普段の水準に回復"
+    level: "元に戻らず、新しい通常水準に"
+    stopped: "引き続きデータがほとんどなし、再通知なし"
+  settings:
+    enable: "自動インサイトを有効にする"
+    enableHint: "初期設定で有効です。開始時に過去30日間も確認します。"
+    time: "分析時刻"
+    timeHint: "前日の1日分を分析します。変更しても同じ日は再分析しません。"
+    timeZone: "タイムゾーン"
+    timeZoneHint: "1日の始まりを決めます。変更すると新しいタイムゾーンで集計し直します。既存のインサイトは変わりません。"
+    scheduleTitle: "スケジュール"
+    scheduleHint: "サイトごとに異なる時刻を設定できます。"
+    autoTime: "開始時に自動で選択"
+    statusTitle: "状態"
+    statusHint: "直近の分析の状況です。"
+    analyzed: "分析済みの日付"
+    notAnalyzed: "まだ分析していません"
+    lastRun: "前回の分析"
+    nextRun: "次回の分析"
+    history: "利用できる履歴"
+    historyDays: "{count}日分"
+    saved: "保存しました。"
+    saveFailed: "保存できませんでした。もう一度お試しください。"
+    never: "—"
 revenue:
   title: "収益"
   subtitle: "サーバーから報告された確定済みの購入と返金を集計します。会計帳簿ではなく分析用の値です。"
@@ -2029,6 +2184,62 @@ visitorDetail:
   geoLocationTitle: 地理的位置
   performanceTitle: 現在の訪問者パフォーマンス
   range: 範囲
+trafficPatterns:
+  current: "今期"
+  difference: "差分"
+  differenceNote: "今期から{label}を引いた、1時間あたりの平均{metric}。"
+  moreNow: "今期が多い"
+  moreBefore: "{label}が多い"
+  differenceCell: "{day} {hour}：{change}（今期 {now}、{label} {before}）"
+  comparisonUnclear: "いずれかの期間の傾向が安定していないため比較できません"
+  sameWeekday: "過去1年の{weekday}曜日の中央値 {value}"
+  singlePageDetail: "1ページのみのセッション {count} 件"
+  less: "少"
+  more: "多"
+  title: "トラフィックの傾向"
+  subtitle: "訪問者が来る時間帯と、流入の安定性"
+  sessions: "セッション"
+  views: "閲覧数"
+  reportTime: "レポートの時刻"
+  visitorTime: "訪問者の現地時刻"
+  loading: "読み込み中"
+  loadError: "データを読み込めませんでした"
+  retry: 再試行
+  shortPeriod: "期間が 2 週間未満のため、傾向は参考値です。"
+  busiest: "最も多い時間帯"
+  quietest: "最も少ない時間帯"
+  shareOfTraffic: "全体の {share}"
+  unclear: "明確な傾向なし"
+  insufficient: "データ不足"
+  weekendTitle: "週末と平日"
+  noDifference: "安定した差はありません"
+  weekendHigher: "週末の方が多い"
+  weekdayHigher: "平日の方が多い"
+  weekendDetail: "1 日平均：平日 {weekday}、週末 {weekend}"
+  burst: "急増への依存"
+  burstDetail: "最も多い {days} 日が占める割合"
+  weekTitle: "曜日と時間"
+  hoursTitle: "時間帯"
+  averageNote: "1 時間あたりの平均{metric}。"
+  unplaced: "訪問者のタイムゾーンがない {count} 件は除外しています。"
+  allDays: "全日"
+  slot: "{day} {hour}：{value}"
+  typicalTitle: "典型的な 1 日"
+  typicalNote: "直近 8 週間、レポートの時刻に基づきます。"
+  todayHigher: "今日は普段より多い：現在 {value}、普段この時点では {low}–{high}。"
+  todayUsual: "今日は普段の範囲内：現在 {value}、普段この時点では {low}–{high}。"
+  todayLower: "今日は普段より少ない：現在 {value}、普段この時点では {low}–{high}。"
+  weekdays: "平日"
+  weekends: "週末"
+  usual: "普段"
+  usualRange: "普段の範囲"
+  today: "今日"
+  calendarTitle: "日ごとの流入"
+  calendarNote: "直近 1 年、レポートの時刻。日を選ぶと詳細を表示します。"
+  calendarDay: "{day}：{value}"
+  topDay: "期間内で最も多い日"
+  direct: "直接"
+  singlePage: "1 ページのセッション"
 retention:
   title: リテンション
   subtitle: コホートベースの訪問者再訪分析です。
@@ -2673,6 +2884,9 @@ siteSettings:
     reports:
       title: "レポート"
       description: "レポートの既定の表示方法を設定します。"
+    insights:
+      title: "自動インサイト"
+      description: "毎日データを自動で分析し、普段と異なる変化を見つけます。"
     danger:
       title: "危険な操作"
       description: "プロジェクトを移管または削除します。"
@@ -3915,6 +4129,7 @@ managementPages:
     disableWarnings:
       visit_hourly_rollup: "新しい時間帯が集計されなくなり、ダッシュボードが読み取る生データが増えて、訪問数の増加とともに遅くなります。"
       event_hourly_rollup: "新しい時間帯が集計されなくなり、イベントレポートが読み取る生データが増え、新しいイベントフィールドも登録されません。"
+      site_insights: "新しいインサイトは検出されなくなり、要求済みの分析はタスクが再び有効になるまで待機します。"
       database_maintenance: "期限切れのログ、通知、AI 使用量が削除されなくなり、データベースが大きくなり続けます。"
       notification_tick: "通知ルールが確認されなくなり、レポートやアラートは送信されません。"
     triggers:
@@ -3962,6 +4177,10 @@ managementPages:
         name: "バックグラウンドアップグレード"
         description: "保留中のデータベースアップグレードを完了し、不要なスキーマを安全に削除します。"
         schedule: "30 分ごと"
+      site_insights:
+        name: "自動インサイト"
+        description: "各サイトに設定された時刻に1日1回データを分析し、普段と異なる変化を記録します。"
+        schedule: "30分ごと"
       event_hourly_rollup:
         name: "毎時イベント集計"
         description: "終了した時間帯のイベントを時間別集計とフィールドカタログに集約します。"
@@ -4318,12 +4537,13 @@ systemSettings:
     - ここに送信者名、送信者メール、Reply-To、Resend API キーを入力します。
     - 設定を保存し、テストメールを送信して配信を確認します。
   retentionTitle: 運用データの保持期間
-  retentionDescription: "タスク実行、タスクログ、通知メッセージ、AI 使用量の保持期間を設定します。変更は新しいレコードにのみ適用されます。ただし AI 使用量は、期間を過ぎた日の分が次回の日次メンテナンスで削除されます。"
+  retentionDescription: "タスク実行、タスクログ、通知メッセージ、AI 使用量、インサイトの保持期間を設定します。変更は新しいレコードにのみ適用されます。ただし AI 使用量とインサイトは、期間を過ぎた分が次回の日次メンテナンスで削除されます。継続中のインサイトは削除されず、その他のインサイトも分析に必要なため 100 日以上保持されます。"
   scheduledTaskLogsDaysLabel: スケジュールタスクの実行とログ（日）
   notificationTestDaysLabel: テスト通知（日）
   notificationAttentionDaysLabel: 警告・重大通知（日）
   notificationDefaultDaysLabel: その他の通知（日）
   aiUsageDaysLabel: "AI 使用量（日）"
+  insightDaysLabel: "インサイト（日）"
   retentionRangeHint: 1〜3650 の整数日を入力してください。
   retentionSave: "設定を保存"
   retentionSaving: 保存中...
@@ -4656,6 +4876,7 @@ workspace:
   totalsHint: "アクセスできる全プロジェクトを前の期間と比較します"
   summary: "{teams} チーム · {sites} プロジェクト"
   recentSites: 作業を再開
+  insights: "最近の変化"
   attention: 未対応
   noAttention: 対応が必要な通知はありません
   viewAllNotifications: すべての通知
@@ -4728,7 +4949,7 @@ customDashboards:
     event.types: "イベント種類数"
     event.sessions: "イベントのあるセッション"
     event.visitors: "イベントのある訪問者"
-    event.avg-per-session: "セッションあたりイベント数"
+    event.avg-per-session: "イベント発生セッションあたりのイベント数"
     goal.conversion-rate: "目標コンバージョン率"
     goal.converted: "目標コンバージョン数"
     goal.total: "目標の母数"
@@ -4945,19 +5166,51 @@ customDashboards:
     team-overview: "チーム概要"
     geography: "地域と市場"
     today: "今日"
+    trends: "長期トレンド"
+    events: "イベント分析"
   templateDescriptions:
     blank: "ゼロからカードを追加"
-    traffic-overview: "主要指標、訪問者の推移、人気ページ、参照元、国、チャネル、デバイス、ブラウザー"
-    content: "人気ページとその変化、入口と離脱ページ、読まれた時間"
-    acquisition: "参照元の推移と質、キャンペーン、チャネル、ランディングページ"
-    audience: "デバイス別ブラウザー、OS、言語、地域、訪問頻度とセッションの深さ"
-    engagement: "再訪問、イベントと参加率、訪問頻度、セッションの深さ、離脱ページ"
-    web-vitals: "LCP、INP、CLS、FCP、TTFB の評価と推移、モバイルの指標"
-    site-comparison: "2 つのサイトの推移と内訳の比較：訪問者、閲覧、直帰率、滞在時間、デバイス、チャネル、国、ブラウザー、OS、言語"
-    team-overview: "チーム全体または選んだサイトの合計指標、サイトの比較、流入の内訳"
-    today: "リアルタイム訪問者、今日の時間別トラフィック、人気ページ、参照元、キャンペーン、イベント"
-    geography: "地図、大陸、国、地域、都市、言語、タイムゾーン"
+    traffic-overview: "直近 7 日間とその前の 7 日間を比較し、人気ページと主な参照元を確認"
+    today: "現在のオンライン人数、時間別の流入、参照リンク、今日のイベントを追跡"
+    trends: "90 日間のカレンダー、移動平均、活発な時間帯から周期と変動を把握"
+    content: "入口と離脱ページ、閲覧時間から読者の関心を引く記事を特定"
+    acquisition: "流入元の質と推移を参照リンク、キャンペーン、入口ページと照合"
+    audience: "端末とブラウザーの組み合わせ、OS、画面サイズ、言語を確認"
+    engagement: "再訪率、訪問頻度、セッションの深さと長さから閲覧習慣を分析"
+    events: "イベント数と参加率をアクセス数と比較し、頻出イベントを確認"
+    web-vitals: "主要 3 指標、読み込み時間の分布、モバイルでの体験を確認"
+    geography: "国・地域・都市の分布を地図で確認し、言語・時間帯・ネットワークを把握"
+    site-comparison: "2 サイトの成長率、アクセス数の差、端末、チャネルを比較"
+    team-overview: "チーム全体または選択したサイトの貢献度と推移を比較"
   templateCardTitles:
+    hourlyVisitors: "時間別の訪問者"
+    weeklyPages: "人気ページの週間表示回数"
+    rollingViews: "表示回数と 7 日移動平均"
+    sourceBubble: "流入元の質 · 円の大きさは表示回数"
+    sourceViews: "流入元別の表示回数"
+    eventRanking: "上位イベント（ビジネスイベントを含む）"
+    siteVisitors: "サイト全体の訪問者"
+    siteSessions: "サイト全体のセッション"
+    siteChannels: "サイト全体のチャネル"
+    sitePages: "サイト全体の人気ページ"
+    siteDevices: "サイト全体の訪問者のデバイス"
+    lcpP75: "LCP (p75)"
+    inpP75: "INP (p75)"
+    clsP75: "CLS (p75)"
+    lcpRange: "LCP のパーセンタイル推移"
+    regionViews: "国・地域別の表示回数"
+    viewsIndex: "表示回数指数（初日 = 100）"
+    viewsGap: "表示回数の差（基準 − 比較先）"
+    deviceVisitors: "デバイス別の訪問者比較"
+    viewsShare: "サイト別の表示回数の割合"
+    siteViews: "サイト別の表示回数の推移"
+    signupRate: "登録率"
+    purchaseRate: "購入率"
+    purchaseTarget: "購入率と目標"
+    checkoutWindow: "購入ファネル · 7 日以内に購入した訪問者"
+    ctaClicks: "アクションボタンのクリック"
+    demoRequests: "デモのリクエスト"
+    activeWeek: "過去 7 日間のアクティブな時間帯"
     viewsPerVisitor: "訪問者あたりの閲覧数"
     mobileShare: "モバイル訪問者の割合"
     eventParticipation: "イベント参加率"
@@ -5671,6 +5924,9 @@ customDashboards:
       partial: "一部のデータ"
       approximate: "近似値"
       precision: "精度は未報告"
+      largestBubble: "最大のバブル"
+      demoSampleHint: "このグラフはデモデータの標本を使用しています。全体の集計値と直接比較できません。"
+      demoSample: "標本"
       mock: "デモデータ"
       data: "データ"
       chart: "グラフ"

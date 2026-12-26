@@ -28,6 +28,7 @@ import {
   canvasNumber,
   canvasPreviousShareWhole,
   canvasShareWhole,
+  durationValueHasUnit,
   formatCanvasFieldCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
@@ -299,6 +300,15 @@ export function tickText(
 export function unit(field: CanvasBoundField | undefined) {
   const own = field?.column.unit;
   return own && own !== "count" ? own : field?.column.label;
+}
+
+export function axisUnit(
+  field: CanvasBoundField | undefined,
+  visual?: CanvasPlotProps["model"]["visual"],
+) {
+  return field && durationValueHasUnit(field, visual)
+    ? field.column.label
+    : unit(field);
 }
 /**
  * An axis title for a field. A statistic column is named after its statistic

@@ -52,6 +52,7 @@ interface CanvasRenderProps {
   readonly datasets: readonly TypedDataset[];
   readonly reference?: readonly TypedDataset[];
   readonly title: string;
+  readonly demoSampled?: boolean;
   readonly size: CardSize;
   readonly locale: Locale;
   readonly messages: AppMessages;
@@ -199,6 +200,7 @@ export function CanvasRender({
   datasets,
   reference = EMPTY_DATASETS,
   title,
+  demoSampled,
   size,
   locale,
   messages,
@@ -284,7 +286,7 @@ export function CanvasRender({
     model.partial ? copy.partial : null,
     model.approximate ? copy.approximate : null,
     model.precisionUnknown ? copy.precision : null,
-    model.mock ? copy.mock : null,
+    demoSampled ? copy.demoSampleHint : model.mock ? copy.mock : null,
     ...model.issues.map(
       ({ path, suggestion }) => `${path.join(".")}: ${suggestion}`,
     ),
@@ -322,6 +324,7 @@ export function CanvasRender({
   return (
     <CardShell
       bare={focus}
+      meta={demoSampled ? copy.demoSample : undefined}
       title={title}
       status={status === "ready" ? readyStatus : status}
       messages={messages}

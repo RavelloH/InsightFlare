@@ -175,7 +175,7 @@ export const toolDetails = {
       includeConfig:
         "Site metadata or complete dashboard configuration; cannot be combined with cardId.",
       configVersion:
-        "Dashboard only, optional 2 for the Canvas contract. A stored V1 dashboard can be read as V2 without saving or incrementing its revision; omit to keep the stored V1 view. A stored V2 dashboard returns V2 by default.",
+        "Dashboard only. Canvas V2 is the default and the only accepted selector. A V1 row is converted on read without saving or advancing its revision.",
       includeReferences:
         "OAuth definition reads for goal/funnel/saved_filter only. Bounded visible dashboard reference scan; never a global dependency check.",
       cardId: "Single dashboard card; mutually exclusive with includeConfig.",
@@ -183,7 +183,7 @@ export const toolDetails = {
     result:
       "Most analysis definition reads return data and version; project definition returns data (type, slug, domain) only. Use site metadata for the edit version. Dashboard summaries provide card IDs, revision and edit/delete indicators. Tracking settings contain tracking/privacy/blocking and one shared version.",
     limitations: [
-      "Dashboard data/both requires cardId, no includeConfig. V1 returns binding results. V2 MCP responses use typed-dataset-refs-v1: resolve each query's datasetId/referenceDatasetId in datasets/referenceDatasets. If MCP text is a canvas_card_data_reference receipt, read the full result in structuredContent.data. If it is a dashboard_reference, a long dashboard was sent once: read structuredContent. See dashboard/data for limits and statuses.",
+      "Dashboard data/both requires cardId, no includeConfig. Dashboard MCP responses use typed-dataset-refs-v1: resolve each query's datasetId/referenceDatasetId in datasets/referenceDatasets. If MCP text is a canvas_card_data_reference receipt, read the full result in structuredContent.data. If it is a dashboard_reference, a long dashboard was sent once: read structuredContent. See dashboard/data for limits and statuses.",
     ],
   },
   save_resource: {

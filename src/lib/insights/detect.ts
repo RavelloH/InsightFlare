@@ -30,7 +30,8 @@ export interface InsightSignal {
   readonly metric: InsightMetric;
   /** Source, page, country, campaign, event or goal ID; empty for the site. */
   readonly name: string;
-  readonly window: "day" | "week";
+  /** 1, 7 or 28 days. */
+  readonly window: "day" | "week" | "month";
   /** Visitors or events; percent for rates; seconds for the duration. */
   readonly value: number;
   readonly expected: number;
@@ -57,6 +58,20 @@ export interface InsightLevel {
   readonly factor: number;
 }
 
+/** Days that people called normal but that are not what is usual. */
+export interface InsightExclusion {
+  readonly family: InsightFamily;
+  /** Events or goals; empty for all of the site. */
+  readonly names: readonly string[];
+  readonly from: number;
+  readonly to: number;
+}
+type IsExcluded = (
+  day: InsightDay,
+  family: InsightFamily,
+  name?: string,
+) => boolean;
+
 export interface InsightTrend {
   readonly metric: "visitors" | InsightDimension;
   readonly name: string;
@@ -81,11 +96,22 @@ const TOP_NAMES = 20;
 /** The least history that a finding can be based on, the tested day included. */
 export const MIN_INSIGHT_DAYS = SHORT_BASELINE_DAYS + WEEK;
 
+/** With fewer days than this nothing can be left out of what is usual. */
+const LEAST_KEPT_DAYS = 14;
+
 const sum = (values: readonly number[]) =>
   values.reduce((total, value) => total + value, 0);
 
+const withoutExcluded = (
+  days: readonly InsightDay[],
+  isExcluded: (day: InsightDay) => boolean,
+) => {
+  const kept = days.filter((day) => !isExcluded(day));
+  return kept.length < LEAST_KEPT_DAYS ? days : kept;
+};
+
 /** 0 is Sunday. Day 0, 1970-01-01, was a Thursday. */
-const weekdayOf = (day: number) => (((day + 4) % 7) + 7) % 7;
+export const weekdayOf = (day: number) => (((day + 4) % 7) + 7) % 7;
 
 const leastKept = new WeakMap<InsightCounts, number>();
 /** What a name that was not kept may have had at most. */
@@ -99,7 +125,7 @@ function missingCount(counts: InsightCounts): number {
   return least;
 }
 
-function countOf(
+export function countOf(
   day: InsightDay,
   metric: "visitors" | InsightDimension,
   name: string,
@@ -218,6 +244,7 @@ function testGoal(
   days: readonly InsightDay[],
   goalId: string,
   baselineDays: number,
+  isExcluded: IsExcluded,
 ): Hit[] {
   const hits: Hit[] = [];
   for (const window of ["day", "week"] as const) {
@@ -227,9 +254,13 @@ function testGoal(
       day.goals[goalId] ?? { visitors: 0, converted: 0 };
     // A week that was only partly counted again would look like a loss.
     if (days.slice(end).some((day) => !day.goals[goalId])) continue;
+    // Days that were called normal must not come up again as a week.
+    if (days.slice(end).some((day) => isExcluded(day, "goal", goalId)))
+      continue;
     const now = days.slice(end).map(counts);
-    const before = days
-      .slice(end - baselineDays, end)
+    const before = withoutExcluded(days.slice(end - baselineDays, end), (day) =>
+      isExcluded(day, "goal", goalId),
+    )
       .map(counts)
       .filter(({ visitors }) => visitors > 0);
     let visitors = sum(now.map((day) => day.visitors));
@@ -287,13 +318,15 @@ function testGoal(
 
 function testQuality(
   days: readonly InsightDay[],
+  isExcluded: IsExcluded,
 ): { metric: "bounceRate" | "duration"; hit: Hit }[] {
   const today = days.at(-1)!;
-  const before = days
+  const recorded = days
     .slice(-SHORT_BASELINE_DAYS - 1, -1)
     .filter((day) => day.sessions > 0);
+  const before = withoutExcluded(recorded, (day) => isExcluded(day, "quality"));
   const sessions = sum(before.map((day) => day.sessions));
-  if (today.sessions < 50 || before.length < 21 || sessions < 600) return [];
+  if (today.sessions < 50 || recorded.length < 21 || sessions < 600) return [];
   const found: { metric: "bounceRate" | "duration"; hit: Hit }[] = [];
 
   const usual = sum(before.map((day) => day.bounces)) / sessions;
@@ -345,10 +378,16 @@ function testQuality(
   return found;
 }
 
-function testUnknownCountry(days: readonly InsightDay[]): Hit | null {
+function testUnknownCountry(
+  days: readonly InsightDay[],
+  isExcluded: IsExcluded,
+): Hit | null {
   const today = days.at(-1)!;
   const unknown = countOf(today, "country", UNKNOWN_COUNTRY);
-  const before = days.slice(-SHORT_BASELINE_DAYS - 1, -1);
+  const before = withoutExcluded(
+    days.slice(-SHORT_BASELINE_DAYS - 1, -1),
+    (day) => isExcluded(day, "unknownCountry"),
+  );
   const share = unknown / Math.max(today.visitors, 1);
   const usual =
     sum(before.map((day) => countOf(day, "country", UNKNOWN_COUNTRY))) /
@@ -376,7 +415,8 @@ const directionOf = (
 ): InsightDirection =>
   value > expected !== (metric === "bounceRate") ? "up" : "down";
 
-const perDay = (signal: InsightSignal) =>
+/** How far off a signal is; sums of 7 days are divided by the days. */
+export const perDay = (signal: InsightSignal) =>
   Math.abs(signal.value - signal.expected) /
   (signal.window === "week" ? WEEK : 1);
 
@@ -407,6 +447,7 @@ function isImportant(
 export function detectInsights(
   days: readonly InsightDay[],
   levels: readonly InsightLevel[] = [],
+  exclusions: readonly InsightExclusion[] = [],
 ): InsightFinding[] {
   const recorded = recordedDays(days);
   if (recorded.length < MIN_INSIGHT_DAYS) return [];
@@ -419,8 +460,52 @@ export function detectInsights(
   const today = window.at(-1)!;
   const recent = window.slice(-SHORT_BASELINE_DAYS - 1, -1);
   const weekdays = window.map(({ day }) => weekdayOf(day));
-  const siteLevel = sum(window.map((day) => day.visitors)) / window.length;
+  const isExcluded: IsExcluded = (day, family, name = "") =>
+    day !== today &&
+    exclusions.some(
+      (excluded) =>
+        day.day >= excluded.from &&
+        day.day <= excluded.to &&
+        // Without data nothing is as usual, and how visitors behave depends
+        // on who came.
+        (excluded.family === "stopped" ||
+          (excluded.family === "traffic" && family === "quality") ||
+          (excluded.family === family &&
+            (excluded.names.length === 0 || excluded.names.includes(name)))),
+    );
+  /** Days in a row are needed, so a day gets what its weekday usually has. */
+  const withoutNormal = (
+    values: readonly number[],
+    metric: "visitors" | InsightDimension,
+    name: string,
+  ): readonly number[] => {
+    const family = familyOf(metric);
+    const isOut = window.map((day) => isExcluded(day, family, name));
+    const kept = values.filter((_, index) => !isOut[index]);
+    if (kept.length === values.length || kept.length <= LEAST_KEPT_DAYS)
+      return values;
+    return values.map((value, index) => {
+      if (!isOut[index]) return value;
+      const alike = values.filter(
+        (_, other) =>
+          !isOut[other] &&
+          other < window.length - 1 &&
+          weekdays[other] === weekdays[index],
+      );
+      return median(alike.length > 0 ? alike : kept);
+    });
+  };
+  const siteLevel =
+    sum(
+      withoutNormal(
+        window.map((day) => day.visitors),
+        "visitors",
+        "",
+      ),
+    ) / window.length;
   const series = (metric: "visitors" | InsightDimension, name: string) =>
+    withoutNormal(scaled(metric, name), metric, name);
+  const scaled = (metric: "visitors" | InsightDimension, name: string) =>
     window.map((day) =>
       levels.reduce(
         (value, level) =>
@@ -481,7 +566,7 @@ export function detectInsights(
     add("stopped", "", [lastDay]);
   } else {
     add("visitors", "", visitors);
-    const unknownCountry = testUnknownCountry(window);
+    const unknownCountry = testUnknownCountry(window, isExcluded);
     if (unknownCountry) add("unknownCountry", "", [unknownCountry]);
     for (const metric of DIMENSIONS) {
       if (metric === "country" && unknownCountry) continue;
@@ -517,10 +602,11 @@ export function detectInsights(
         );
       }
     }
-    for (const { metric, hit } of testQuality(window)) add(metric, "", [hit]);
+    for (const { metric, hit } of testQuality(window, isExcluded))
+      add(metric, "", [hit]);
     for (const goalId of Object.keys(today.goals))
       if (older.some((day) => (day.goals[goalId]?.converted ?? 0) > 0))
-        add("goal", goalId, testGoal(window, goalId, baselineDays));
+        add("goal", goalId, testGoal(window, goalId, baselineDays, isExcluded));
   }
 
   const groups = new Map<

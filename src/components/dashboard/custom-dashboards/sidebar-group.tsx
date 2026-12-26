@@ -18,7 +18,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 
 import {
-  dashboardDetailQueryOptions,
+  canvasDashboardDetailQueryOptions,
   dashboardListQueryOptions,
 } from "@/lib/custom-dashboards/client/api";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -223,7 +223,7 @@ export function useDashboardBreadcrumbName({
   // dashboard opened outside this list (e.g. a team dashboard reached by a
   // personal link) still names itself.
   const detail = useQuery({
-    ...dashboardDetailQueryOptions(userId, dashboardId ?? ""),
+    ...canvasDashboardDetailQueryOptions(userId, dashboardId ?? ""),
     enabled: false,
   });
   if (!dashboardId) return null;

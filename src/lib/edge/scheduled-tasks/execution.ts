@@ -16,6 +16,7 @@ import { schema } from "@/lib/db/schema";
 import { runEventAggregationTask } from "@/lib/edge/events/aggregation/task";
 import { runLegacyEventCleanup } from "@/lib/edge/events/legacy-cleanup";
 import { runOutboundRename } from "@/lib/edge/events/outbound-rename";
+import { runInsightTask } from "@/lib/edge/insights/task";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
 import { runAutomaticIssueFeedback } from "@/lib/edge/performance-report/sender";
 import type { Env } from "@/lib/edge/types";
@@ -55,6 +56,7 @@ export const TASK_HANDLERS = {
     }),
   database_maintenance: runDatabaseMaintenance,
   event_hourly_rollup: runEventAggregationTask,
+  site_insights: runInsightTask,
   performance_report: runAutomaticIssueFeedback,
 } satisfies Record<ScheduledTaskKey, ScheduledTaskHandler>;
 

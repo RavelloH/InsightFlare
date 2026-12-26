@@ -40,7 +40,8 @@ const FIELDS: Array<{
     | "notificationTestDaysLabel"
     | "notificationAttentionDaysLabel"
     | "notificationDefaultDaysLabel"
-    | "aiUsageDaysLabel";
+    | "aiUsageDaysLabel"
+    | "insightDaysLabel";
 }> = [
   { key: "scheduledTaskLogsDays", label: "scheduledTaskLogsDaysLabel" },
   { key: "notificationTestDays", label: "notificationTestDaysLabel" },
@@ -53,6 +54,7 @@ const FIELDS: Array<{
     label: "notificationDefaultDaysLabel",
   },
   { key: "aiUsageDays", label: "aiUsageDaysLabel" },
+  { key: "insightDays", label: "insightDaysLabel" },
 ];
 const DEFAULTS: ScheduledTaskRetentionConfig = {
   scheduledTaskLogsDays: 30,
@@ -60,6 +62,7 @@ const DEFAULTS: ScheduledTaskRetentionConfig = {
   notificationAttentionDays: 180,
   notificationDefaultDays: 120,
   aiUsageDays: 30,
+  insightDays: 365,
 };
 export function ScheduledTaskRetentionSettingsClient({
   messages,

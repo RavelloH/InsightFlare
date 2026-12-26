@@ -380,7 +380,7 @@ describe("combined cross-plugin startup, SPA, pagehide, and consent behavior", (
       await t.settle();
 
       expect(t.sent).toHaveLength(1);
-      expect(t.sent[0].init?.keepalive).toBe(true);
+      expect(t.sent[0].init?.keepalive).toBe(mode === "Direct");
       const records = await t.records();
       expect(records).toHaveLength(1);
       expect(records[0]).toMatchObject({

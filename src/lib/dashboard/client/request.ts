@@ -120,7 +120,7 @@ function isConversionRead(path: string, params?: PrivateRequestParams) {
 function isScanRead(path: string, params?: PrivateRequestParams): boolean {
   return (
     isConversionRead(path, params) ||
-    /\/(?:performance|retention|visitors|sessions|pages-dashboard|events-summary|events-records|attribution-report|attribution-paths|[a-z-]+-(?:trend|radar|breakdown))$/.test(
+    /\/(?:performance|retention|visitors|sessions|pages-dashboard|events-summary|events-records|attribution-report|attribution-paths|traffic-patterns|[a-z-]+-(?:trend|radar|breakdown))$/.test(
       path,
     ) ||
     Object.keys(params ?? {}).some((key) => key.startsWith("filter["))

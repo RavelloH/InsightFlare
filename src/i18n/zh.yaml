@@ -42,6 +42,7 @@ uiGallery:
 navigation:
   primary: 主导航
   overview: 总览
+  insights: 洞察
   realtime: 实时
   pages: 页面
   referrers: 来源
@@ -53,6 +54,7 @@ navigation:
   revenue: 收入
   campaigns: 推广
   attribution: 归因
+  patterns: 流量特征
   visitors: 访客
   retention: 留存
   geo: 位置
@@ -201,6 +203,7 @@ dashboardHeader:
   compareCustomFilterDescription: 为对比单独设置筛选条件。
   compareApply: 应用对比
   compareCancel: 取消
+  compareClose: "关闭对比"
   compareDisabled: 当前页面中对比不可用。
   filterButton: 筛选
   filterButtonEvent: 筛选 (事件)
@@ -1787,6 +1790,158 @@ sessionPaths:
   end:
     anchor: "终点"
     session: "会话结束"
+insights:
+  title: "洞察"
+  subtitle: "每天自动与往常对比，列出值得注意的变化。"
+  filteredEmpty: "没有符合条件的洞察。"
+  empty: "已分析，没有明显变化"
+  emptyHint: "有值得注意的变化时会显示在这里。"
+  loadFailed: "无法加载洞察。"
+  actionFailed: "操作失败，请重试。"
+  offTitle: "自动洞察未开启"
+  offHint: "开启后，每天自动把访问量、来源、页面、国家/地区、事件和目标与往常对比，列出不寻常的变化，并补看过去 30 天。不使用 AI 模型。"
+  offManagers: "请团队所有者或管理员在站点设置中开启。"
+  turnOn: "开启"
+  offNote: "自动洞察已关闭，以下是之前的结果。"
+  notStarted: "站点有数据后，会在半小时内自动开始分析。"
+  preparing: "正在准备过去的数据，可能需要一些时间，可以离开此页面。"
+  analyzing: "正在分析…"
+  failed: "上次分析失败，稍后会自动重试。"
+  waiting: "还需要约 {count} 天的数据才能开始分析。"
+  short: "历史数据较短，目前与过去 4 周对比；积累满 9 周后，改为与过去 8 周对比。"
+  schedule: "已分析到 {day}，每天 {time}（{timeZone}）更新"
+  openSettings: "设置"
+  analyze: "立即分析"
+  new: "新"
+  important: "重要"
+  automated: "疑似自动流量"
+  openImportant: "有进行中的重要变化"
+  handling:
+    ignore: "忽略"
+    undo: "撤销"
+    ignored: "已忽略"
+    normal: "正常变化"
+    ignoredBy: "{name}于 {time} 忽略了这条变化。变化明显扩大或出现新的主要来源时，会重新提示。"
+    normalBy: "{name}于 {time} 标为正常变化。这些天不计入往常水平；变化明显扩大时，会重新提示。"
+    someone: "团队成员"
+    reason: "知道原因？"
+    reasonPlaceholder: "例如：发布了新文章"
+    reasonSave: "保存为标注"
+    reasonSaved: "已保存为当天的标注。"
+    outdated: "这条变化刚刚更新过，请重新查看后再选择。"
+    markNormal: "这属于正常"
+  team:
+    subtitle: "团队各站点与往常相比的明显变化。"
+    site: "站点"
+    allSites: "全部站点"
+    empty: "没有明显变化"
+    manage: "管理站点"
+    manageHint: "选择哪些站点每天自动分析。"
+    allOn: "全部开启"
+    allOff: "全部关闭"
+    save: "保存"
+  groups:
+    open: "进行中"
+    week: "最近 7 天"
+    month: "最近 30 天"
+    older: "更早"
+  status:
+    open: "进行中"
+    recovered: "已恢复"
+    level: "已成为新的常态"
+    handled: "已处理"
+    stopped: "仍几乎没有数据"
+  lasted: "持续"
+  days: "{count} 天"
+  mainSource: "主要来源"
+  filters:
+    category: "类别"
+    importance: "重要程度"
+    status: "状态"
+    all: "全部类别"
+    allImportance: "全部程度"
+    important: "仅重要"
+    allStatus: "全部状态"
+  categories:
+    traffic: "流量"
+    event: "事件"
+    goal: "目标"
+    quality: "访问质量"
+    trend: "长期趋势"
+    data: "数据异常"
+  subjects:
+    visitors: "访客数"
+    source: "来自 {name} 的访客数"
+    direct: "无引荐来源的访客数"
+    page: "访问 {name} 的访客数"
+    country: "来自 {name} 的访客数"
+    campaign: "推广活动 {name} 的访客数"
+    event: "事件 {name} 的次数"
+    goal: "目标 {name} 的转化率"
+    bounceRate: "跳出率"
+    duration: "平均停留时长"
+    unknownCountry: "未知国家/地区的访客占比"
+  deletedGoal: "已删除的目标"
+  titles:
+    up: "{subject}明显上升"
+    down: "{subject}明显下降"
+    trendUp: "近 4 周{subject}持续上升"
+    trendDown: "近 4 周{subject}持续下降"
+    stopped: "几乎没有收到数据"
+  numbers:
+    day: "{value}，往常约 {expected}"
+    week: "7 天 {value}，往常约 {expected}"
+    month: "28 天 {value}，之前 28 天 {expected}"
+  detail:
+    show: "查看详情"
+    hide: "收起详情"
+    noChart: "下次分析后会显示图表。"
+    before: "之前 28 天"
+    inWindow: "{label}（{window}）"
+    signals: "相关变化"
+    what: "内容"
+    day: "日期"
+    value: "实际"
+    expected: "往常"
+    change: "变化"
+    firstSeen: "新出现"
+    course: "经过"
+    annotations: "附近的标注"
+    view: "查看当时的数据"
+    loadFailed: "无法加载详情。"
+  windows:
+    week: "7 天"
+    month: "28 天"
+  changes:
+    new: "首次发现"
+    bigger: "变化进一步扩大"
+    cause: "主要变化转为其他来源或项目"
+    important: "变为重要"
+    returned: "再次出现"
+    recovered: "恢复到往常水平"
+    level: "没有回落，已成为新的常态"
+    stopped: "仍几乎没有数据，不再重复提示"
+  settings:
+    enable: "开启自动洞察"
+    enableHint: "默认开启。首次分析时会补看过去 30 天。"
+    time: "分析时间"
+    timeHint: "分析前一个完整的日期。更改后不会重复分析同一天。"
+    timeZone: "时区"
+    timeZoneHint: "决定每天从何时开始。更改后会按新时区重新统计，已有的洞察保持不变。"
+    scheduleTitle: "分析时间"
+    scheduleHint: "各站点可以使用不同的时间。"
+    autoTime: "首次分析时自动选择"
+    statusTitle: "状态"
+    statusHint: "最近一次分析的情况。"
+    analyzed: "已分析到"
+    notAnalyzed: "尚未分析"
+    lastRun: "上次分析"
+    nextRun: "下次分析"
+    history: "可用历史"
+    historyDays: "{count} 天"
+    saved: "已保存。"
+    saveFailed: "保存失败，请重试。"
+    never: "—"
 revenue:
   title: "收入"
   subtitle: "统计服务端上报的已确认购买与退款。为分析口径，并非会计账目。"
@@ -2025,6 +2180,62 @@ visitorDetail:
   geoLocationTitle: 地理位置
   performanceTitle: 当前访客性能
   range: 范围
+trafficPatterns:
+  current: "本期"
+  difference: "差值"
+  differenceNote: "本期减去{label}，每小时平均{metric}。"
+  moreNow: "本期更多"
+  moreBefore: "{label}更多"
+  differenceCell: "{day} {hour}：{change}（本期 {now}，{label} {before}）"
+  comparisonUnclear: "有一个时段的规律不够稳定，无法比较"
+  sameWeekday: "近一年{weekday}的中位数 {value}"
+  singlePageDetail: "{count} 个会话只看了一页"
+  less: "少"
+  more: "多"
+  title: "流量特征"
+  subtitle: "访客什么时候来，流量是否平稳"
+  sessions: "会话"
+  views: "浏览量"
+  reportTime: "报告时区"
+  visitorTime: "访客当地时间"
+  loading: "正在加载"
+  loadError: "数据加载失败"
+  retry: 重试
+  shortPeriod: "当前时间范围不足两周，规律仅供参考。"
+  busiest: "最忙时段"
+  quietest: "最闲时段"
+  shareOfTraffic: "占全部流量 {share}"
+  unclear: "规律不明显"
+  insufficient: "数据不足"
+  weekendTitle: "周末与工作日"
+  noDifference: "没有稳定差异"
+  weekendHigher: "周末更高"
+  weekdayHigher: "工作日更高"
+  weekendDetail: "日均：工作日 {weekday}，周末 {weekend}"
+  burst: "突发依赖"
+  burstDetail: "流量最高的 {days} 天所占比例"
+  weekTitle: "星期与小时"
+  hoursTitle: "一天中的时段"
+  averageNote: "每小时平均{metric}。"
+  unplaced: "另有 {count} 缺少访客时区，未计入。"
+  allDays: "全部日期"
+  slot: "{day} {hour}：{value}"
+  typicalTitle: "典型的一天"
+  typicalNote: "依据最近 8 周，按报告时区。"
+  todayHigher: "今天高于平时：目前 {value}，平时此时为 {low}–{high}。"
+  todayUsual: "今天在平时范围内：目前 {value}，平时此时为 {low}–{high}。"
+  todayLower: "今天低于平时：目前 {value}，平时此时为 {low}–{high}。"
+  weekdays: "工作日"
+  weekends: "周末"
+  usual: "平时"
+  usualRange: "平时范围"
+  today: "今天"
+  calendarTitle: "每日流量"
+  calendarNote: "最近一年，按报告时区。点击某天查看详情。"
+  calendarDay: "{day}：{value}"
+  topDay: "所选范围内最高的一天"
+  direct: "直接访问"
+  singlePage: "单页会话占比"
 retention:
   title: 留存分析
   subtitle: 基于群组的访客回访分析。
@@ -2667,6 +2878,9 @@ siteSettings:
     reports:
       title: "报表"
       description: "设置报表的默认显示方式。"
+    insights:
+      title: "自动洞察"
+      description: "每天自动分析数据，找出不寻常的变化。"
     danger:
       title: "危险操作"
       description: "转移或删除项目。"
@@ -3903,6 +4117,7 @@ managementPages:
     disableWarnings:
       visit_hourly_rollup: "新的小时数据将不再汇总，仪表盘需要读取更多原始数据，访问量增长后会变慢。"
       event_hourly_rollup: "新的小时数据将不再汇总，事件报告需要读取更多原始数据，新的事件字段也不会收录。"
+      site_insights: "将不再发现新的洞察，已请求的分析会等到任务重新启用后再进行。"
       database_maintenance: "过期的日志、通知和 AI 用量将不再删除，数据库会持续增大。"
       notification_tick: "通知规则将不再检查，也不会发送报告或提醒。"
     triggers:
@@ -3949,6 +4164,10 @@ managementPages:
       background_upgrade:
         name: "后台升级"
         description: "完成待处理的数据库升级，并安全清理废弃的数据库结构。"
+        schedule: "每 30 分钟"
+      site_insights:
+        name: "自动洞察"
+        description: "每天在各站点设定的时间分析一次数据，记录不寻常的变化。"
         schedule: "每 30 分钟"
       event_hourly_rollup:
         name: "每小时事件聚合"
@@ -4304,12 +4523,13 @@ systemSettings:
     - 回到这里填写发件人名称、发件邮箱、Reply-To 和 Resend API Key。
     - 保存后使用测试收件人发送一封测试邮件，确认投递链路正常。
   retentionTitle: 运行数据保留期
-  retentionDescription: "配置任务运行记录、任务日志、通知消息和 AI 用量的保留时间。修改只影响新建记录，但 AI 用量除外：超出天数的用量会在下一次每日维护时删除。"
+  retentionDescription: "配置任务运行记录、任务日志、通知消息、AI 用量和洞察的保留时间。修改只影响新建记录，但 AI 用量和洞察除外：超出天数的会在下一次每日维护时删除。进行中的洞察不会删除，其他洞察因分析需要至少保留 100 天。"
   scheduledTaskLogsDaysLabel: 计划任务运行记录和日志（天）
   notificationTestDaysLabel: 测试通知（天）
   notificationAttentionDaysLabel: 警告和严重通知（天）
   notificationDefaultDaysLabel: 其他通知（天）
   aiUsageDaysLabel: "AI 用量（天）"
+  insightDaysLabel: "洞察（天）"
   retentionRangeHint: 请输入 1 到 3650 之间的整数天数。
   retentionSave: "保存配置"
   retentionSaving: 保存中...
@@ -4639,6 +4859,7 @@ workspace:
   totalsHint: "对比所有可访问项目的上一周期数据"
   summary: "{teams} 个团队 · {sites} 个项目"
   recentSites: 继续工作
+  insights: "近期变化"
   attention: 待处理
   noAttention: 没有需要处理的通知
   viewAllNotifications: 全部通知
@@ -4711,7 +4932,7 @@ customDashboards:
     event.types: "事件类型数"
     event.sessions: "触发事件的会话"
     event.visitors: "触发事件的访客"
-    event.avg-per-session: "每次会话事件数"
+    event.avg-per-session: "每个事件会话的事件数"
     goal.conversion-rate: "目标转化率"
     goal.converted: "目标转化数"
     goal.total: "目标基数"
@@ -4928,19 +5149,51 @@ customDashboards:
     team-overview: "团队总览"
     geography: "地域与市场"
     today: "今日"
+    trends: "长期趋势"
+    events: "事件分析"
   templateDescriptions:
     blank: "从零开始添加卡片"
-    traffic-overview: "核心指标、访客趋势、热门页面、来源、国家、渠道、设备与浏览器"
-    content: "热门页面及其变化、入口与退出页面，以及人们阅读了多久"
-    acquisition: "来源的变化与质量、推广活动、渠道构成和着陆页"
-    audience: "各设备的浏览器、系统、语言与地区，以及访问频次和会话深度"
-    engagement: "回访留存、事件与参与率、访问频次、会话深度和退出页面"
-    web-vitals: "LCP、INP、CLS、FCP、TTFB 的评级与趋势，以及移动端指标"
-    site-comparison: "两个站点的趋势与细分对比：访客、浏览、跳出率、停留时长、设备、渠道、国家、浏览器、系统与语言"
-    team-overview: "整个团队或所选站点：合计指标、各站点并排对比，以及流量从何而来"
-    today: "实时在线、今日逐时流量、热门页面、来源、推广活动与事件"
-    geography: "地图、大洲、国家、地区、城市、语言与时区"
+    traffic-overview: "对比最近七天与此前七天的流量，找出热门页面和主要来源"
+    today: "跟踪当前在线人数、逐时流量、来源链接和今日事件"
+    trends: "从 90 天日历、移动平均和活跃时段中识别周期与波动"
+    content: "结合入口、退出页面和阅读时长，判断哪些内容留住了读者"
+    acquisition: "对照来源质量与渠道趋势，追溯引荐链接、推广活动和着陆页"
+    audience: "查看设备与浏览器组合、操作系统、屏幕尺寸和访客语言"
+    engagement: "通过回访留存、访问频次、会话深度与时长分析阅读习惯"
+    events: "对照事件次数、参与率和网站流量，找出最常触发的事件"
+    web-vitals: "检查三项核心指标、加载耗时分布和移动端体验"
+    geography: "从地图下钻到国家、地区与城市，查看语言、时区和网络组织"
+    site-comparison: "比较两个站点的增长速度、流量差距、设备与渠道分布"
+    team-overview: "汇总团队或所选站点的流量，查看各站贡献和趋势"
   templateCardTitles:
+    hourlyVisitors: "逐时访客"
+    weeklyPages: "热门页面每周浏览量"
+    rollingViews: "浏览量与 7 日移动平均"
+    sourceBubble: "来源质量 · 气泡大小表示浏览量"
+    sourceViews: "各来源浏览量"
+    eventRanking: "事件排行（含业务事件）"
+    siteVisitors: "全站访客"
+    siteSessions: "全站会话"
+    siteChannels: "全站来源渠道"
+    sitePages: "全站热门页面"
+    siteDevices: "全站访客设备"
+    lcpP75: "LCP (p75)"
+    inpP75: "INP (p75)"
+    clsP75: "CLS (p75)"
+    lcpRange: "LCP 分位走势"
+    regionViews: "各国与地区浏览量"
+    viewsIndex: "浏览量指数（首日 = 100）"
+    viewsGap: "浏览量差（主站 − 对比站）"
+    deviceVisitors: "各设备访客对比"
+    viewsShare: "各站浏览量占比"
+    siteViews: "各站浏览量趋势"
+    signupRate: "注册转化率"
+    purchaseRate: "购买转化率"
+    purchaseTarget: "购买转化率与目标"
+    checkoutWindow: "结账漏斗 · 7 天内完成购买的访客"
+    ctaClicks: "行动按钮点击"
+    demoRequests: "演示申请"
+    activeWeek: "近 7 天活跃时段"
     viewsPerVisitor: "人均浏览量"
     mobileShare: "移动端访客占比"
     eventParticipation: "事件参与率"
@@ -5654,6 +5907,9 @@ customDashboards:
       partial: "数据不完整"
       approximate: "近似值"
       precision: "未报告精度"
+      largestBubble: "最大气泡"
+      demoSampleHint: "此图使用抽样的演示数据，计数不能直接与全量汇总比较。"
+      demoSample: "样本"
       mock: "演示数据"
       data: "数据"
       chart: "图表"

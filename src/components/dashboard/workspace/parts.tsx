@@ -1,11 +1,18 @@
 import { RiArrowDownLine, RiArrowUpLine } from "@remixicon/react";
 
 import { epochSecondsToMs } from "@/components/dashboard/admin/team-management/model";
+import {
+  insightChange,
+  insightNumbers,
+  type InsightTextContext,
+  insightTitle,
+} from "@/components/dashboard/site-pages/insights/insight-text";
 import { intlLocale } from "@/lib/dashboard/format";
 import type { NotificationMessageData } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
+import type { InsightFeedItem } from "@/lib/insights/api";
 import Link from "@/lib/router";
 import { cn } from "@/lib/utils";
 
@@ -99,6 +106,63 @@ export function AttentionRow({
               .filter(Boolean)
               .join(" · ")}
           </span>
+        </span>
+      </Link>
+    </li>
+  );
+}
+
+/** One change; its site has the details. */
+export function WorkspaceInsightRow({
+  item,
+  siteName,
+  href,
+  text,
+}: {
+  item: InsightFeedItem;
+  siteName: string;
+  href: string;
+  text: InsightTextContext;
+}) {
+  const copy = text.messages.insights;
+  return (
+    <li>
+      <Link
+        href={href}
+        className="flex items-start gap-2.5 px-4 py-2.5 text-xs hover:bg-muted/50"
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            "mt-1.5 size-1.5 shrink-0",
+            item.direction === "up"
+              ? "bg-metric-positive"
+              : "bg-metric-negative",
+          )}
+        />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium">
+            {insightTitle(item, text)}
+          </span>
+          <span className="block truncate text-[11px] text-muted-foreground">
+            {[
+              siteName,
+              item.important ? copy.important : "",
+              insightNumbers(item.signals[0]!, text),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        </span>
+        <span
+          className={cn(
+            "shrink-0 font-medium tabular-nums",
+            item.direction === "up"
+              ? "text-metric-positive"
+              : "text-metric-negative",
+          )}
+        >
+          {insightChange(item.signals[0]!, text)}
         </span>
       </Link>
     </li>

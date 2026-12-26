@@ -791,6 +791,14 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
                   messages={messages}
                   onApply={handleComparisonApply}
                   onCancel={handleComparisonCancel}
+                  onClose={
+                    hasActiveComparison
+                      ? () => {
+                          handleComparisonClear();
+                          handleComparisonCancel();
+                        }
+                      : undefined
+                  }
                   resolvedScope={resolvedScope ?? "event"}
                   siteId={siteId}
                   timeWindow={window}
@@ -1060,6 +1068,14 @@ export const DashboardHeaderControls = memo(function DashboardHeaderControls({
                   messages={messages}
                   onApply={handleComparisonApply}
                   onCancel={handleComparisonCancel}
+                  onClose={
+                    hasActiveComparison
+                      ? () => {
+                          handleComparisonClear();
+                          handleComparisonCancel();
+                        }
+                      : undefined
+                  }
                   resolvedScope={resolvedScope ?? "event"}
                   siteId={siteId}
                   timeWindow={window}

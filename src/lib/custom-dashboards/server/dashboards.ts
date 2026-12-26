@@ -618,14 +618,6 @@ async function readBody(request: Request): Promise<unknown | Response> {
   }
 }
 
-export function serializeConfig(config: DashboardConfig): string | null {
-  const json = JSON.stringify(config);
-  return new TextEncoder().encode(json).byteLength >
-    DASHBOARD_LIMITS.configBytes
-    ? null
-    : json;
-}
-
 /** Every dashboard is read as V2; a V1 row is converted as it is read. */
 function detail(
   row: DashboardRow,

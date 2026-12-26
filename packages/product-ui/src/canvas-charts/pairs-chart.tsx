@@ -22,9 +22,10 @@ import {
   ChartTooltipBox,
   useChartAnimation,
 } from "../charts/chart-chrome";
-import { SVG_MARK_GAP } from "../charts/chart-svg-kit";
+import { SVG_MARK_GAP, useSvgBox } from "../charts/chart-svg-kit";
 import {
   canvasAxisWidth,
+  canvasCategoryRows,
   canvasCategoryTick,
   CanvasChartFrame,
   type CanvasChartSelect,
@@ -390,9 +391,7 @@ function BandChart({ scene, showAxes, onSelect }: CanvasPairsChartProps) {
           tickLine={false}
           axisLine={false}
           width={categoryWidth}
-          // Thin labels on short cards instead of stacking them.
-          interval="preserveStart"
-          minTickGap={2}
+          interval={0}
         />
         <ChartTooltip
           cursor={false}
@@ -423,25 +422,33 @@ function BandChart({ scene, showAxes, onSelect }: CanvasPairsChartProps) {
  */
 export function CanvasPairsChart(props: CanvasPairsChartProps) {
   const { scene, legend, more, showAxes } = props;
-  return scene.mode === "slope" ? (
-    <CanvasChartFrame
-      yName={scene.unitName}
-      legend={legend}
-      more={more}
-      shown={scene.shown}
-      flush={!showAxes}
-    >
-      <SlopeChart {...props} />
-    </CanvasChartFrame>
-  ) : (
-    <CanvasChartFrame
-      xName={scene.unitName}
-      legend={legend}
-      more={more}
-      shown={scene.shown}
-      flush={!showAxes}
-    >
-      <BandChart {...props} />
-    </CanvasChartFrame>
+  const { ref, box } = useSvgBox({ width: 400, height: 300 });
+  if (scene.mode === "slope")
+    return (
+      <CanvasChartFrame
+        yName={scene.unitName}
+        legend={legend}
+        more={more}
+        shown={scene.shown}
+        flush={!showAxes}
+      >
+        <SlopeChart {...props} />
+      </CanvasChartFrame>
+    );
+  const rows = scene.rows.slice(0, canvasCategoryRows(box.height));
+  return (
+    <div ref={ref} className="flex min-h-0 flex-1 flex-col">
+      <CanvasChartFrame
+        xName={
+          scene.mode === "dumbbell" && scene.paired ? undefined : scene.unitName
+        }
+        legend={legend}
+        more={more}
+        shown={[rows.length, scene.shown[1]]}
+        flush={!showAxes}
+      >
+        <BandChart {...props} scene={{ ...scene, rows }} />
+      </CanvasChartFrame>
+    </div>
   );
 }

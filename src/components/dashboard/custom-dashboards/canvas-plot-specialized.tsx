@@ -283,9 +283,10 @@ function CanvasGeo({
   });
   markers.sort((first, second) => second.value - first.value);
   const cap = focus ? 1000 : 20;
-  const axis = value.column.unit
-    ? `${value.column.label} (${value.column.unit})`
-    : value.column.label;
+  const axis =
+    value.column.unit && value.column.unit !== "count"
+      ? `${value.column.label} (${value.column.unit})`
+      : value.column.label;
   const projection =
     model.visual.mode === "preset"
       ? (model.visual.options.projection ?? "flat")

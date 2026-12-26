@@ -43,6 +43,7 @@ import {
 import { readTeamAccessForIdentity } from "@/lib/edge/auth/site-access";
 import { deleteLegacyEventCopies } from "@/lib/edge/events/deletion";
 import { IngestPathRulesValidationError } from "@/lib/edge/ingest/processing/path-rules";
+import { fenceDeletedSiteStreams } from "@/lib/edge/ingest/v2/stream-receipt";
 import { createAccessDatabaseClient } from "@/lib/edge/runtime/d1-overload";
 import {
   deleteSiteScriptSettings,
@@ -240,6 +241,7 @@ export async function createSiteWithDefaultSettings(
 }
 export async function deleteSiteData(env: Env, siteId: string): Promise<void> {
   const client = database(env);
+  await fenceDeletedSiteStreams(createDatabaseRuntime(env.DB), [siteId]);
   await deleteLegacyEventCopies(createDatabaseRuntime(env.DB), [siteId]);
   for (const mutation of siteDeletionMutations(siteId))
     await client.run(mutation);

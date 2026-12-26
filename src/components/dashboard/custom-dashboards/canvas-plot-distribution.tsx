@@ -23,13 +23,13 @@ import {
 } from "./canvas-palette";
 import {
   axisName,
+  axisUnit,
   drawMode,
   label,
   number,
   range,
   role,
   tickText,
-  unit,
 } from "./canvas-plot-fields";
 import { PlotEmpty, plotValueAxis } from "./canvas-plot-recharts-kit";
 import type { CanvasPlotProps } from "./canvas-render";
@@ -467,7 +467,7 @@ export function canvasDistributionScene(
       ? // The ticks already read as percentages.
         undefined
       : mode !== "histogram"
-        ? unit(y)
+        ? axisUnit(y, props.model.visual)
         : evenBins || !xInterval
           ? y.column.label
           : // Uneven bins plot count per unit of width, so say so.
@@ -489,7 +489,7 @@ export function CanvasDistributionPlot(props: CanvasPlotProps) {
   return (
     <CanvasDistributionChart
       scene={scene}
-      showAxes={chartShowsAxes(props.size, props.focus)}
+      showAxes={props.size === "fat" || chartShowsAxes(props.size, props.focus)}
       legend={
         scene.groups.length > 1
           ? scene.groups.map(({ key, name, color }) => ({

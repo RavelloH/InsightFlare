@@ -7,12 +7,15 @@ import {
   useRef,
   useState,
 } from "react";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import {
   HORIZONTAL_SCROLLBAR_OPTIONS,
   OverlayScrollbar,
 } from "@insightflare/ui/overlay-scrollbar";
 import {
   RiAlertLine,
+  RiCalendar2Line,
   RiComputerLine,
   RiDashboardLine,
   RiDatabase2Line,
@@ -23,6 +26,7 @@ import {
   RiFlashlightLine,
   RiGlobalLine,
   RiGroupLine,
+  RiLightbulbLine,
   RiLineChartLine,
   RiListCheck3,
   RiMapPin2Line,
@@ -51,6 +55,7 @@ import { usePathname } from "@/lib/router";
 import { cn } from "@/lib/utils";
 type AnalyticsTabKey =
   | "overview"
+  | "insights"
   | "realtime"
   | "traffic"
   | "audience"
@@ -61,6 +66,7 @@ type AnalyticsTabKey =
   | "paths"
   | "campaigns"
   | "attribution"
+  | "patterns"
   | "events"
   | "funnels"
   | "goals"
@@ -87,7 +93,13 @@ type AnalyticsTabKey =
   | "settings-plugins"
   | "settings-rules"
   | "settings-reports"
+  | "settings-insights"
   | "settings-danger";
+interface AnalyticsTabNotice {
+  label: string;
+  /** News is green, something left to do is yellow. */
+  tone: "news" | "pending";
+}
 interface AnalyticsTabItem {
   key: AnalyticsTabKey;
   href: string;
@@ -98,7 +110,7 @@ interface AnalyticsTabItem {
   /** Set for a tab that stands for several pages. */
   active?: boolean;
   /** Marks the tab with a dot and says why. */
-  notice?: string;
+  notice?: AnalyticsTabNotice;
 }
 interface AnalyticsTabsProps {
   items: AnalyticsTabItem[];
@@ -117,6 +129,7 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "perf-do") return RiStackLine;
   if (key === "integration-mcp") return RiPlugLine;
   if (key === "integration-grants") return RiShieldCheckLine;
+  if (key === "insights" || key === "settings-insights") return RiLightbulbLine;
   if (key === "realtime") return RiPulseLine;
   if (key === "traffic") return RiLineChartLine;
   if (key === "audience") return RiGroupLine;
@@ -127,6 +140,7 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "paths") return RiRouteLine;
   if (key === "campaigns") return RiMegaphoneLine;
   if (key === "attribution") return RiNodeTree;
+  if (key === "patterns") return RiCalendar2Line;
   if (key === "events") return RiFlashlightLine;
   if (key === "funnels") return RiFilter2Line;
   if (key === "goals") return RiTargetLine;
@@ -185,6 +199,33 @@ function globalNavigationSearchParams(
     }
   }
   return next;
+}
+/** Makes room for the dot as it comes and takes it back as it goes. */
+function TabNotice({ notice }: { notice?: AnalyticsTabNotice }) {
+  return (
+    <AutoResizer animateWidth animateHeight={false} duration={0.2}>
+      <AutoTransition
+        initial={false}
+        duration={0.15}
+        transitionKey={notice?.tone ?? "none"}
+      >
+        {notice ? (
+          <span className="flex items-center pl-1.5">
+            <span
+              className={cn(
+                "size-1.5 shrink-0",
+                notice.tone === "news"
+                  ? "bg-success-indicator"
+                  : "bg-warning-indicator",
+              )}
+            >
+              <span className="sr-only">{notice.label}</span>
+            </span>
+          </span>
+        ) : null}
+      </AutoTransition>
+    </AutoResizer>
+  );
 }
 export const AnalyticsTabs = memo(function AnalyticsTabs({
   items,
@@ -433,12 +474,10 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
                 )}
               >
                 <AnalyticsIcon className="size-3.5" />
-                <span>{item.label}</span>
-                {item.notice && (
-                  <span className="size-1.5 shrink-0 bg-warning-text">
-                    <span className="sr-only">{item.notice}</span>
-                  </span>
-                )}
+                <span className="inline-flex items-center">
+                  <span>{item.label}</span>
+                  <TabNotice notice={item.notice} />
+                </span>
               </Link>
             );
           })}

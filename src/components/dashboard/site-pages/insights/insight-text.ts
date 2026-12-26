@@ -1,0 +1,165 @@
+import {
+  durationFormat,
+  intlLocale,
+  numberFormat,
+  percentFormat,
+} from "@/lib/dashboard/format";
+import { decodeUrlDisplayValue } from "@/lib/dashboard/url-display";
+import { resolveCountryLabel } from "@/lib/i18n/code-labels";
+import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
+import type { InsightItem, InsightSettings } from "@/lib/insights/api";
+import {
+  type InsightMetric,
+  type InsightSignal,
+  perDay,
+} from "@/lib/insights/detect";
+
+const DAY_MS = 86_400_000;
+
+/** What is needed to turn stored numbers and names into words. */
+export interface InsightTextContext {
+  readonly locale: Locale;
+  readonly messages: AppMessages;
+  readonly goals: Readonly<Record<string, string>>;
+}
+type NamedSignal = Pick<InsightSignal, "metric" | "name">;
+
+/** Days are calendar days already, so no time zone may move them. */
+export function insightDayLabel(
+  locale: Locale,
+  day: number,
+  options: Intl.DateTimeFormatOptions = {},
+): string {
+  return new Intl.DateTimeFormat(intlLocale(locale), {
+    month: "short",
+    day: "numeric",
+    ...options,
+    timeZone: "UTC",
+  }).format(day * DAY_MS);
+}
+
+export function insightDayRange(
+  locale: Locale,
+  { startDay, lastDay }: Pick<InsightItem, "startDay" | "lastDay">,
+): string {
+  return new Intl.DateTimeFormat(intlLocale(locale), {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).formatRange(startDay * DAY_MS, lastDay * DAY_MS);
+}
+
+export const insightSlotLabel = (slot: number) =>
+  `${String(Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}`;
+
+export function insightName(
+  { metric, name }: NamedSignal,
+  { locale, messages, goals }: InsightTextContext,
+): string {
+  if (metric === "country")
+    return resolveCountryLabel(name, locale, messages.common.unknown).label;
+  if (metric === "goal") return goals[name] ?? messages.insights.deletedGoal;
+  if (metric === "source") return name || messages.overview.direct;
+  if (metric === "page") return decodeUrlDisplayValue(name);
+  return name;
+}
+
+/** What was counted, for example "Visitors from reddit.com". */
+export function insightSubject(
+  signal: NamedSignal,
+  context: InsightTextContext,
+): string {
+  const { subjects } = context.messages.insights;
+  const { metric, name } = signal;
+  if (metric === "source" && !name) return subjects.direct;
+  // Nothing arrived at all, and what was missed is told in visitors.
+  if (metric === "stopped") return subjects.visitors;
+  return formatI18nTemplate(subjects[metric], {
+    name: insightName(signal, context),
+  });
+}
+
+export function insightTitle(
+  item: Pick<InsightItem, "family" | "signals">,
+  context: InsightTextContext,
+): string {
+  const { titles } = context.messages.insights;
+  const lead = item.signals[0]!;
+  if (lead.metric === "stopped") return titles.stopped;
+  // The direction of an insight tells good from bad, not more from less.
+  const isMore = lead.value > lead.expected;
+  const template =
+    item.family === "trend"
+      ? isMore
+        ? titles.trendUp
+        : titles.trendDown
+      : isMore
+        ? titles.up
+        : titles.down;
+  return formatI18nTemplate(template, {
+    subject: insightSubject(lead, context),
+  });
+}
+
+export const isInsightShare = (metric: InsightMetric) =>
+  metric === "goal" || metric === "bounceRate" || metric === "unknownCountry";
+
+export function insightValue(
+  metric: InsightMetric,
+  value: number,
+  locale: Locale,
+): string {
+  if (isInsightShare(metric)) return percentFormat(locale, value / 100);
+  if (metric === "duration") return durationFormat(locale, value * 1000);
+  return numberFormat(locale, Math.round(value));
+}
+
+export function insightNumbers(
+  signal: InsightSignal,
+  { locale, messages }: InsightTextContext,
+): string {
+  return formatI18nTemplate(messages.insights.numbers[signal.window], {
+    value: insightValue(signal.metric, signal.value, locale),
+    expected: insightValue(signal.metric, signal.expected, locale),
+  });
+}
+
+export function insightChange(
+  { metric, value, expected }: InsightSignal,
+  { locale, messages }: InsightTextContext,
+): string {
+  // A percentage of next to nothing says nothing.
+  const least = isInsightShare(metric) ? Number.MIN_VALUE : 0.5;
+  if (expected < least) return messages.insights.detail.firstSeen;
+  return new Intl.NumberFormat(intlLocale(locale), {
+    style: "percent",
+    maximumFractionDigits: 0,
+    signDisplay: "exceptZero",
+  }).format(value / expected - 1);
+}
+
+/** The source behind at least half of a change of all visitors. */
+export function insightMainSource({
+  signals,
+}: Pick<InsightItem, "signals">): InsightSignal | undefined {
+  const lead = signals[0]!;
+  if (lead.metric !== "visitors") return undefined;
+  return signals.find(
+    (signal) =>
+      signal.metric === "source" &&
+      signal.value > signal.expected === lead.value > lead.expected &&
+      perDay(signal) >= perDay(lead) / 2,
+  );
+}
+
+/** Found within a day, and not while the past was looked at. */
+export const isNewInsight = (
+  item: Pick<InsightItem, "createdAt" | "startDay">,
+  settings: Pick<InsightSettings, "lastDay"> | null,
+  now: number,
+) =>
+  now - item.createdAt < DAY_MS &&
+  settings?.lastDay != null &&
+  item.startDay >= settings.lastDay - 1;

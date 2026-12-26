@@ -42,6 +42,7 @@ uiGallery:
 navigation:
   primary: Primary navigation
   overview: Overview
+  insights: Insights
   realtime: Real-time
   pages: Pages
   referrers: Referrers
@@ -53,6 +54,7 @@ navigation:
   revenue: Revenue
   campaigns: Campaigns
   attribution: Attribution
+  patterns: Patterns
   visitors: Visitors
   retention: Retention
   geo: Location
@@ -201,6 +203,7 @@ dashboardHeader:
   compareCustomFilterDescription: Set separate filter conditions for the comparison.
   compareApply: Apply comparison
   compareCancel: Cancel
+  compareClose: "Turn off comparison"
   compareDisabled: Comparison is unavailable on this page.
   filterButton: Filter
   filterButtonEvent: Filter (Event)
@@ -1800,6 +1803,158 @@ sessionPaths:
   end:
     anchor: "End"
     session: "Session end"
+insights:
+  title: "Insights"
+  subtitle: "Compares every day with what is usual and lists changes worth a look."
+  filteredEmpty: "No insights match these filters."
+  empty: "Analyzed, nothing unusual"
+  emptyHint: "Changes worth a look will appear here."
+  loadFailed: "Insights could not be loaded."
+  actionFailed: "That did not work. Please try again."
+  offTitle: "Automatic insights are off"
+  offHint: "Once on, visitors, sources, pages, countries, events and goals are compared every day with what is usual, and unusual changes are listed. The past 30 days are looked at as well. No AI model is used."
+  offManagers: "Ask a team owner or admin to turn them on in the site settings."
+  turnOn: "Turn on"
+  offNote: "Automatic insights are off. These are earlier results."
+  notStarted: "Insights start by themselves within half an hour once the site has data."
+  preparing: "Preparing past data. This can take a while, and you can leave this page."
+  analyzing: "Analyzing…"
+  failed: "The last analysis failed. It will be retried automatically."
+  waiting: "About {count} more days of data are needed before the analysis can start."
+  short: "The history is still short, so days are compared with the past 4 weeks. After 9 weeks of data, they are compared with the past 8 weeks."
+  schedule: "Analyzed up to {day}, updated daily at {time} ({timeZone})"
+  openSettings: "Settings"
+  analyze: "Analyze now"
+  new: "New"
+  important: "Important"
+  automated: "Likely automated"
+  openImportant: "An important change is ongoing"
+  handling:
+    ignore: "Ignore"
+    undo: "Undo"
+    ignored: "Ignored"
+    normal: "Normal"
+    ignoredBy: "{name} ignored this change on {time}. It is reported again if it grows a lot or gets a new main source."
+    normalBy: "{name} marked this change as normal on {time}. These days do not count as usual; it is reported again if it grows a lot."
+    someone: "A team member"
+    reason: "Do you know why?"
+    reasonPlaceholder: "For example: published a new article"
+    reasonSave: "Save as annotation"
+    reasonSaved: "Saved as an annotation of that day."
+    outdated: "This change has just been updated. Please have another look."
+    markNormal: "This is normal"
+  team:
+    subtitle: "Clear changes on the sites of this team compared with what is usual."
+    site: "Site"
+    allSites: "All sites"
+    empty: "Nothing unusual"
+    manage: "Manage sites"
+    manageHint: "Choose the sites that are analyzed every day."
+    allOn: "Turn all on"
+    allOff: "Turn all off"
+    save: "Save"
+  groups:
+    open: "Ongoing"
+    week: "Last 7 days"
+    month: "Last 30 days"
+    older: "Older"
+  status:
+    open: "Ongoing"
+    recovered: "Back to usual"
+    level: "New normal"
+    handled: "Decided"
+    stopped: "Still almost no data"
+  lasted: "Lasted"
+  days: "{count} days"
+  mainSource: "Main source"
+  filters:
+    category: "Category"
+    importance: "Importance"
+    status: "Status"
+    all: "All categories"
+    allImportance: "Any importance"
+    important: "Important only"
+    allStatus: "Any status"
+  categories:
+    traffic: "Traffic"
+    event: "Events"
+    goal: "Goals"
+    quality: "Visit quality"
+    trend: "Long-term trend"
+    data: "Data problems"
+  subjects:
+    visitors: "Visitors"
+    source: "Visitors from {name}"
+    direct: "Visitors without a referrer"
+    page: "Visitors to {name}"
+    country: "Visitors from {name}"
+    campaign: "Visitors from campaign {name}"
+    event: "Count of event {name}"
+    goal: "Conversion rate of goal {name}"
+    bounceRate: "Bounce rate"
+    duration: "Average duration"
+    unknownCountry: "Share of visitors from unknown countries"
+  deletedGoal: "Deleted goal"
+  titles:
+    up: "{subject}: clearly up"
+    down: "{subject}: clearly down"
+    trendUp: "{subject}: rising over the past 4 weeks"
+    trendDown: "{subject}: falling over the past 4 weeks"
+    stopped: "Almost no data received"
+  numbers:
+    day: "{value}, usually about {expected}"
+    week: "{value} in 7 days, usually about {expected}"
+    month: "{value} in 28 days, {expected} in the 28 days before"
+  detail:
+    show: "Show details"
+    hide: "Hide details"
+    noChart: "The chart will be here after the next analysis."
+    before: "28 days before"
+    inWindow: "{label} ({window})"
+    signals: "Related changes"
+    what: "What"
+    day: "Date"
+    value: "Actual"
+    expected: "Usual"
+    change: "Change"
+    firstSeen: "New"
+    course: "Timeline"
+    annotations: "Annotations nearby"
+    view: "View the data from that time"
+    loadFailed: "The details could not be loaded."
+  windows:
+    week: "7 days"
+    month: "28 days"
+  changes:
+    new: "First seen"
+    bigger: "Grew further"
+    cause: "Another source or item leads now"
+    important: "Became important"
+    returned: "Seen again"
+    recovered: "Back to usual"
+    level: "Did not go back and is the new normal"
+    stopped: "Still almost no data; not reported again"
+  settings:
+    enable: "Turn on automatic insights"
+    enableHint: "On by default. The past 30 days are looked at when they start."
+    time: "Time of analysis"
+    timeHint: "Analyzes the previous full day. A day is not analyzed again when you change this."
+    timeZone: "Time zone"
+    timeZoneHint: "Decides when a day starts. After a change, days are counted again in the new time zone; existing insights stay as they are."
+    scheduleTitle: "Schedule"
+    scheduleHint: "Every site can use its own time."
+    autoTime: "Chosen at the start"
+    statusTitle: "Status"
+    statusHint: "How the latest analysis went."
+    analyzed: "Analyzed up to"
+    notAnalyzed: "Not analyzed yet"
+    lastRun: "Last analysis"
+    nextRun: "Next analysis"
+    history: "Available history"
+    historyDays: "{count} days"
+    saved: "Saved."
+    saveFailed: "Could not be saved. Please try again."
+    never: "—"
 revenue:
   title: "Revenue"
   subtitle: "Confirmed purchases and refunds reported by your server. Analytics totals, not an accounting ledger."
@@ -2041,6 +2196,62 @@ visitorDetail:
   geoLocationTitle: Geo location
   performanceTitle: Current visitor performance
   range: Range
+trafficPatterns:
+  current: "Current"
+  difference: "Difference"
+  differenceNote: "Current period minus {label}, average {metric} per hour."
+  moreNow: "More now"
+  moreBefore: "More in {label}"
+  differenceCell: "{day} {hour}: {change} (now {now}, {label} {before})"
+  comparisonUnclear: "One of the periods has no stable enough pattern to compare"
+  sameWeekday: "Median {weekday} in the last year: {value}"
+  singlePageDetail: "{count} sessions saw one page"
+  less: "Less"
+  more: "More"
+  title: "Traffic patterns"
+  subtitle: "When visitors come, and how steady the traffic is"
+  sessions: "Sessions"
+  views: "Views"
+  reportTime: "Report time"
+  visitorTime: "Visitor local time"
+  loading: "Loading"
+  loadError: "Could not load the data"
+  retry: Retry
+  shortPeriod: "This period is shorter than two weeks, so treat patterns with caution."
+  busiest: "Busiest hours"
+  quietest: "Quietest hours"
+  shareOfTraffic: "{share} of traffic"
+  unclear: "No clear pattern"
+  insufficient: "Not enough data"
+  weekendTitle: "Weekends and weekdays"
+  noDifference: "No steady difference"
+  weekendHigher: "Weekends are busier"
+  weekdayHigher: "Weekdays are busier"
+  weekendDetail: "Per day: weekdays {weekday}, weekends {weekend}"
+  burst: "Burst days"
+  burstDetail: "Share of traffic from the busiest {days} days"
+  weekTitle: "Weekday and hour"
+  hoursTitle: "Hour of day"
+  averageNote: "Average {metric} per hour."
+  unplaced: "{count} are left out for lack of a visitor time zone."
+  allDays: "All days"
+  slot: "{day} {hour}: {value}"
+  typicalTitle: "A typical day"
+  typicalNote: "Based on the last 8 weeks, in report time."
+  todayHigher: "Today is above usual: {value} so far, usually {low}–{high} by now."
+  todayUsual: "Today is within the usual range: {value} so far, usually {low}–{high} by now."
+  todayLower: "Today is below usual: {value} so far, usually {low}–{high} by now."
+  weekdays: "Weekdays"
+  weekends: "Weekends"
+  usual: "Usual"
+  usualRange: "Usual range"
+  today: "Today"
+  calendarTitle: "Daily traffic"
+  calendarNote: "The last year in report time. Select a day to see it."
+  calendarDay: "{day}: {value}"
+  topDay: "Busiest day of the period"
+  direct: "Direct"
+  singlePage: "Single-page sessions"
 retention:
   title: Retention
   subtitle: Cohort-based visitor return analysis.
@@ -2699,6 +2910,9 @@ siteSettings:
     reports:
       title: "Reports"
       description: "Choose how reports are shown by default."
+    insights:
+      title: "Automatic insights"
+      description: "Analyzes the data every day and finds unusual changes."
     danger:
       title: "Danger zone"
       description: "Transfer or delete this project."
@@ -3994,6 +4208,7 @@ managementPages:
     disableWarnings:
       visit_hourly_rollup: "New hours are no longer aggregated, so dashboards read more raw data and slow down as visits grow."
       event_hourly_rollup: "New hours are no longer aggregated, so event reports read more raw data and new event fields are not cataloged."
+      site_insights: "New insights are no longer found, and requested analyses wait until the task is on again."
       database_maintenance: "Expired logs, notifications and AI usage are no longer deleted, so the database keeps growing."
       notification_tick: "Notification rules are no longer checked and no reports or alerts are sent."
     triggers:
@@ -4040,6 +4255,10 @@ managementPages:
       background_upgrade:
         name: "Background upgrades"
         description: "Completes pending database upgrades and safely removes obsolete schema."
+        schedule: "Every 30 minutes"
+      site_insights:
+        name: "Automatic insights"
+        description: "Analyzes each site with insights once a day at its own time and records unusual changes."
         schedule: "Every 30 minutes"
       event_hourly_rollup:
         name: "Hourly event aggregation"
@@ -4422,12 +4641,13 @@ systemSettings:
     - Enter the sender name, sender email, Reply-To, and Resend API key here.
     - Save the configuration, then send a test email to confirm delivery works.
   retentionTitle: Operational data retention
-  retentionDescription: "Set how long task runs, task logs, notification messages and AI usage are kept. Changes apply to new records only, except for AI usage: the next daily maintenance deletes all older days."
+  retentionDescription: "Set how long task runs, task logs, notification messages, AI usage and insights are kept. Changes apply to new records only, except for AI usage and insights: the next daily maintenance deletes the older ones. Ongoing insights stay, and all others stay for at least 100 days because the analysis needs them."
   scheduledTaskLogsDaysLabel: Scheduled task logs and runs (days)
   notificationTestDaysLabel: Test notifications (days)
   notificationAttentionDaysLabel: Warning and critical notifications (days)
   notificationDefaultDaysLabel: Other notifications (days)
   aiUsageDaysLabel: "AI usage (days)"
+  insightDaysLabel: "Insights (days)"
   retentionRangeHint: Enter an integer from 1 to 3650 days.
   retentionSave: "Save configuration"
   retentionSaving: Saving...
@@ -4762,6 +4982,7 @@ workspace:
   totalsHint: "Projects you can access, compared with the previous period"
   summary: "{teams} teams · {sites} projects"
   recentSites: Continue working
+  insights: "Recent changes"
   attention: Needs attention
   noAttention: Nothing needs your attention
   viewAllNotifications: All notifications
@@ -4834,7 +5055,7 @@ customDashboards:
     event.types: "Event types"
     event.sessions: "Sessions with events"
     event.visitors: "Visitors with events"
-    event.avg-per-session: "Events per session"
+    event.avg-per-session: "Events per session with events"
     goal.conversion-rate: "Goal conversion rate"
     goal.converted: "Goal conversions"
     goal.total: "Goal base"
@@ -5051,19 +5272,51 @@ customDashboards:
     team-overview: "Team overview"
     geography: "Geography & markets"
     today: "Today"
+    trends: "Traffic trends"
+    events: "Event activity"
   templateDescriptions:
     blank: "Start from scratch"
-    traffic-overview: "Key metrics, visitor trend, top pages, referrers, countries, channels, devices and browsers"
-    content: "Top pages and how they change, entry and exit pages, and how long people read"
-    acquisition: "Sources over time and how well they hold visitors, campaigns, channels and landing pages"
-    audience: "Browsers by device, systems, languages and places, visit frequency and session depth"
-    engagement: "Returning visitors, events and participation, visit frequency, session depth and exit pages"
-    web-vitals: "Ratings and trends for LCP, INP, CLS, FCP and TTFB, plus mobile vitals"
-    site-comparison: "Trends and breakdowns of two sites: visitors, views, bounce rate, time on site, devices, channels, countries, browsers, OS and languages"
-    team-overview: "A whole team or chosen sites: combined figures, every site side by side, and what drives them"
-    today: "Live visitors, today's hourly traffic, top pages, sources, campaigns and events"
-    geography: "Map, continents, countries, regions, cities, languages and time zones"
+    traffic-overview: "Compare traffic over the last seven days with the previous seven and find top pages and referrers"
+    today: "Track live visitors, hourly traffic, referring links and events today"
+    trends: "Spot patterns across 90 days with a calendar, moving average and active hours"
+    content: "See which pages hold attention using entry, exit and reading time"
+    acquisition: "Compare source quality and trends with referrals, campaigns and landing pages"
+    audience: "Explore browser and device combinations, systems, screens and languages"
+    engagement: "See who returns, how often they visit and how far they read"
+    events: "Compare participation and event volume with site traffic and find top events"
+    web-vitals: "Check core vitals, loading time distribution and mobile experience"
+    geography: "Map visitors by country, region and city alongside languages, time zones and networks"
+    site-comparison: "Compare growth, traffic gaps, devices and channels across two sites"
+    team-overview: "Track each site's contribution and trends across a team or selected sites"
   templateCardTitles:
+    hourlyVisitors: "Hourly visitors"
+    weeklyPages: "Weekly views of top pages"
+    rollingViews: "Views and 7-day moving average"
+    sourceBubble: "Source quality · bubble size shows views"
+    sourceViews: "Views by source"
+    eventRanking: "Top events including business events"
+    siteVisitors: "Site visitors"
+    siteSessions: "Site sessions"
+    siteChannels: "Site traffic channels"
+    sitePages: "Top pages across the site"
+    siteDevices: "Site visitors by device"
+    lcpP75: "LCP (p75)"
+    inpP75: "INP (p75)"
+    clsP75: "CLS (p75)"
+    lcpRange: "LCP percentiles over time"
+    regionViews: "Views by country and region"
+    viewsIndex: "Views index (first day = 100)"
+    viewsGap: "Views gap (primary − comparison)"
+    deviceVisitors: "Visitors by device and site"
+    viewsShare: "Share of views by site"
+    siteViews: "Views by site over time"
+    signupRate: "Signup rate"
+    purchaseRate: "Purchase rate"
+    purchaseTarget: "Purchase rate vs. target"
+    checkoutWindow: "Checkout · visitors who buy within 7 days"
+    ctaClicks: "Call-to-action clicks"
+    demoRequests: "Demo requests"
+    activeWeek: "Active hours · last 7 days"
     viewsPerVisitor: "Views per visitor"
     mobileShare: "Mobile visitor share"
     eventParticipation: "Event participation"
@@ -5777,6 +6030,9 @@ customDashboards:
       partial: "Partial data"
       approximate: "Approximate"
       precision: "Precision not reported"
+      largestBubble: "Largest bubble"
+      demoSampleHint: "This chart uses sampled demo data. Counts are not directly comparable with full totals."
+      demoSample: "Sample"
       mock: "Demo data"
       data: "Data"
       chart: "Chart"

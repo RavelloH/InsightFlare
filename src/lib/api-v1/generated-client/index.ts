@@ -996,8 +996,8 @@ export function createApiV1GeneratedClient(
       const parsed = DashboardGetQuerySchema.parse({ ...input, dashboardId });
       const query = new URLSearchParams();
       if (parsed.includeConfig) query.set("includeConfig", "true");
-      if (parsed.configVersion)
-        query.set("configVersion", String(parsed.configVersion));
+      // Older servers return stored V1 by default, but support a V2 projection.
+      query.set("configVersion", "2");
       if (parsed.cardId) query.set("cardId", parsed.cardId);
       const suffix = query.toString() ? "?" + query.toString() : "";
       return request(transport, {

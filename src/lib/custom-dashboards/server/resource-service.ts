@@ -35,7 +35,6 @@ import {
   type CanvasCardReadOptions,
   type DashboardQuery,
   readCanvasCardData,
-  readDashboardCardData,
 } from "@/lib/custom-dashboards/server/card-data";
 import {
   canvasConfigProblem,
@@ -176,6 +175,8 @@ export async function runDashboardResource(
   access: DashboardAccess,
   operation: "discover" | "get_resource" | "save_resource" | "delete_resource",
   input: Input,
+  // Server-only reference scans need bindings omitted by V1 migration.
+  onStoredDefinition?: (config: DashboardConfig | DashboardConfigV2) => void,
 ) {
   const db = createDatabaseRuntime(env.DB);
   const target = input.subject;
@@ -289,12 +290,18 @@ export async function runDashboardResource(
   const checkSources = (config: DashboardConfigV2 | DashboardConfig) =>
     checkSourceSet(configSources(config).values());
   async function getConfig(row: Row) {
+    // Migration can omit historical operands. Authorize the original graph too.
+    const legacy =
+      row.configVersion === DASHBOARD_CONFIG_VERSION
+        ? await getLegacyConfig(row)
+        : undefined;
+    if (legacy === null) return null;
     const normalized = normalizeDashboardConfig(
       row.configJson,
       row.configVersion,
     );
     return normalized.ok && (await checkSources(normalized.config))
-      ? normalized
+      ? { ...normalized, stored: legacy ?? normalized.config }
       : null;
   }
   async function getLegacyConfig(row: Row) {
@@ -303,7 +310,7 @@ export async function runDashboardResource(
       ? parsed.config
       : null;
   }
-  function summarize(row: Row, config: DashboardConfigV2 | DashboardConfig) {
+  function summarize(row: Row, config: DashboardConfigV2) {
     const isOwner = row.ownerUserId === actor;
     return {
       id: row.id,
@@ -322,26 +329,23 @@ export async function runDashboardResource(
       revision: row.revision,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
-      configVersion: row.configVersion,
+      configVersion: config.version,
+
       cardCount: config.cards.length,
     };
   }
-  function summarizeCards(config: DashboardConfigV2 | DashboardConfig) {
+  function summarizeCards(config: DashboardConfigV2) {
     return config.cards.map(({ id, title, visualization }) => ({
       id,
       title,
       visualization:
         "presetId" in visualization
           ? visualization.presetId
-          : "type" in visualization
-            ? visualization.type
-            : (visualization.presetHint ?? "spec"),
+          : (visualization.presetHint ?? "spec"),
     }));
   }
-  function detail(row: Row, config: DashboardConfigV2 | DashboardConfig) {
+  function detail(row: Row, config: DashboardConfigV2) {
     const base = summarize(row, config);
-    const version =
-      "version" in config ? config.version : DASHBOARD_CONFIG_VERSION;
     const card = input.cardId
       ? config.cards.find((card) => card.id === input.cardId)
       : undefined;
@@ -349,8 +353,7 @@ export async function runDashboardResource(
     return {
       data: {
         ...base,
-        configVersion: version,
-        ...(row.configVersion !== version
+        ...(row.configVersion !== config.version
           ? { storedConfigVersion: row.configVersion }
           : {}),
         ...(input.includeConfig
@@ -391,10 +394,7 @@ export async function runDashboardResource(
     let processed = 0;
     for (const row of page) {
       try {
-        const config =
-          row.configVersion === DASHBOARD_CONFIG_VERSION
-            ? await getLegacyConfig(row)
-            : (await getConfig(row))?.config;
+        const config = (await getConfig(row))?.config;
         if (config) items.push(summarize(row, config));
         processed++;
       } catch (error) {
@@ -670,43 +670,6 @@ export async function runDashboardResource(
   if (!input.id) throw Error("invalid_input");
   const row = await read(input.id);
   if (!row) throw Error("unavailable");
-  if (
-    operation === "get_resource" &&
-    row.configVersion === DASHBOARD_CONFIG_VERSION
-  ) {
-    // Authorize the original V1 graph even when the caller requests Canvas.
-    // A converted graph need not retain every historical source or operand.
-    const legacy = await getLegacyConfig(row);
-    if (!legacy) throw Error("unavailable");
-    if (input.configVersion === undefined) {
-      if (input.view === "data" || input.view === "both") {
-        const executeQuery = access.executeQuery;
-        if (!input.cardId || input.includeConfig || !executeQuery)
-          throw Error("invalid_input");
-        const card = legacy.cards.find((card) => card.id === input.cardId);
-        if (!card) throw Error("unavailable");
-        const data = await readDashboardCardData(
-          legacy,
-          card,
-          executeQuery,
-          input.timeRange,
-          access.capturedAtMs ?? Date.now(),
-        );
-        return {
-          data,
-          version: revisionVersion(row.revision),
-          ...(input.view === "both" ? { definition: detail(row, legacy) } : {}),
-        };
-      }
-      if (
-        input.view !== "definition" ||
-        input.timeRange ||
-        (input.includeConfig && input.cardId)
-      )
-        throw Error("invalid_input");
-      return detail(row, legacy);
-    }
-  }
   const normalized = await getConfig(row);
   if (!normalized) throw Error("unavailable");
   if (operation === "get_resource") {
@@ -730,7 +693,9 @@ export async function runDashboardResource(
       (input.includeConfig && input.cardId)
     )
       throw Error("invalid_input");
-    return detail(row, config);
+    const definition = detail(row, config);
+    if (input.includeConfig) onStoredDefinition?.(normalized.stored);
+    return definition;
   }
   if (operation === "delete_resource") {
     if (row.ownerUserId !== actor && row.visibility !== "team")

@@ -623,23 +623,6 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
         cardId: "views",
       } as const;
       const legacyRead = await execute("get_resource", cardRead);
-      expect(legacyRead).toMatchObject({
-        version: "1",
-        definition: {
-          version: "1",
-          data: { configVersion: 1, card: legacy.cards[0] },
-        },
-        data: {
-          cardId: "views",
-          status: "ok",
-          queriesExecuted: 1,
-          bindings: [{ bindingId: "views-binding", status: "ok", value: 2 }],
-        },
-      });
-      expect(legacyRead).not.toHaveProperty(
-        "definition.data.storedConfigVersion",
-      );
-      expect(legacyRead).not.toHaveProperty("data.datasets");
       const normalized = await execute("get_resource", {
         ...cardRead,
         configVersion: 2,
@@ -661,6 +644,7 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
           ],
         },
       });
+      expect(legacyRead).toEqual(normalized);
       expect(normalized).not.toHaveProperty("data.bindings");
       expect(snapshot(database, "legacy")).toEqual(baseline);
       await expect(
@@ -733,7 +717,7 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
     }
   });
 
-  it("preserves the released REST legacy read and explicitly projects V2 without writing", async () => {
+  it("serves V2 for legacy REST resources with either selector without writing", async () => {
     const { database, env } = fixture();
     try {
       const id = "historical";
@@ -772,7 +756,8 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
       };
       const summary = await check("", {
         id,
-        configVersion: 1,
+        configVersion: 2,
+        storedConfigVersion: 1,
         revision: 1,
         cards: [{ id: "views", visualization: "metric" }],
         canEdit: false,
@@ -782,11 +767,16 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
       expect(summary).not.toHaveProperty("card");
       const full = await check("?includeConfig=true", {
         id,
-        configVersion: 1,
-        config: legacy,
+        configVersion: 2,
+        storedConfigVersion: 1,
+        config: migrateDashboardConfigV1(legacy),
       });
-      expect(full).not.toHaveProperty("storedConfigVersion");
-      await check("?cardId=views", { configVersion: 1, card: legacy.cards[0] });
+      expect(full).toHaveProperty("storedConfigVersion", 1);
+      await check("?cardId=views", {
+        configVersion: 2,
+        storedConfigVersion: 1,
+        card: migrateDashboardConfigV1(legacy).cards[0],
+      });
       await check("?includeConfig=true&configVersion=2", {
         configVersion: 2,
         storedConfigVersion: 1,
@@ -1202,6 +1192,51 @@ describe("dashboard write and dependency guardrails", () => {
     expect(
       dashboardReferences(migrated, { ...target, siteId: "site-b" }),
     ).toEqual([]);
+  });
+
+  it("scans authorized stored bindings even when the V2 tile omits them", async () => {
+    const { database, env, access } = fixture();
+    try {
+      const config = legacyMetric();
+      const slot = config.cards[0]!.slots.value!;
+      slot.type!.definitionId = "goal.converted";
+      slot.bindings[0]!.sourceParams.goalId = "first";
+      slot.bindings.push({
+        ...slot.bindings[0]!,
+        id: "second",
+        sourceParams: { goalId: "checkout" },
+      });
+      const target = {
+        type: "goal" as const,
+        siteId: "site-a",
+        id: "checkout",
+      };
+      expect(
+        dashboardReferences(migrateDashboardConfigV1(config), target),
+      ).toEqual([]);
+      insertRow(database, "legacy", config, 1);
+      const before = snapshot(database, "legacy");
+      const hidden = structuredClone(config);
+      // Only the omitted binding is inaccessible. Authorize the stored graph
+      // before reporting even the visible first binding.
+      const hiddenBindings = hidden.cards[0]!.slots.value!.bindings;
+      hiddenBindings[0]!.sourceParams.goalId = target.id;
+      hiddenBindings[1]!.source = { type: "site", siteId: "forbidden" };
+      insertRow(database, "hidden", hidden, 1);
+      const scan = await scanVisibleDashboardReferences(
+        env,
+        access,
+        team.id,
+        target,
+        new AbortController().signal,
+      );
+      expect(scan.items).toEqual([
+        expect.objectContaining({ dashboardId: "legacy", bindingId: "second" }),
+      ]);
+      expect(snapshot(database, "legacy")).toEqual(before);
+    } finally {
+      database.close();
+    }
   });
 
   it("caps the visible dependency scan before it exposes extra bindings or claims completeness", async () => {

@@ -9,6 +9,7 @@ export const SETTINGS_SECTIONS = [
   "plugins",
   "rules",
   "reports",
+  "insights",
   "danger",
 ] as const;
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number];
@@ -26,6 +27,7 @@ export function settingsSectionTitles(
     plugins: copy.plugins.title,
     rules: copy.sections.rules.title,
     reports: copy.sections.reports.title,
+    insights: copy.sections.insights.title,
     danger: copy.sections.danger.title,
   };
 }

@@ -22,6 +22,10 @@ import type {
   SessionPathOptions,
   SessionPathReport,
 } from "@/lib/session-paths/report";
+import type {
+  TrafficPatternsBasis,
+  TrafficPatternsReport,
+} from "@/lib/traffic-patterns/report";
 
 import type { ExploreQuery, ExploreResult } from "./operations/explore";
 import type { JourneyAnalysisContext } from "./journey-analysis";
@@ -586,6 +590,13 @@ export interface CanonicalOperationMap {
   readonly "session-paths": {
     readonly query: SessionPathQuery;
     readonly result: SessionPathReport;
+  };
+  readonly "traffic-patterns": {
+    readonly query: BaseQuery & {
+      readonly basis: TrafficPatternsBasis;
+      readonly timeZone: string;
+    };
+    readonly result: TrafficPatternsReport;
   };
   readonly "event-trend": {
     readonly query: LegacyEventQuery;

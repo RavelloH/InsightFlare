@@ -57,6 +57,7 @@ import {
   generateDemoReferrerTrend,
 } from "@/lib/demo/realtime/share-trends";
 import { generateDemoTeamDashboard } from "@/lib/demo/realtime/team-dashboard";
+import { generateDemoTrafficPatterns } from "@/lib/demo/realtime/traffic-patterns";
 import {
   generateDemoFilterValues,
   generateDemoGeoPoints,
@@ -107,7 +108,7 @@ export function handleDemoAnalyticsRoutes(
   // Public shares must not expose private event facts, private geo dimensions, or business data.
   if (
     path.includes("/api/public/share/") &&
-    /\/(?:events-(?:summary|trend|records|compare-[^/]+)|event-(?:type-[^/]+|record-detail)|revenue-(?:report|breakdown|orders)|attribution-(?:report|paths)|overview-geo-(?:region|city|organization))$/.test(
+    /\/(?:events-(?:summary|trend|records|compare-[^/]+)|event-(?:type-[^/]+|record-detail)|revenue-(?:report|breakdown|orders)|attribution-(?:report|paths)|overview-geo-(?:region|city|organization)|traffic-patterns)$/.test(
       path,
     ) &&
     !isPublicDashboardQueryPath(path.split("/").at(-1) ?? "")
@@ -327,6 +328,11 @@ export function handleDemoAnalyticsRoutes(
       return generateDemoAttributionReport(siteId, params);
     if (path.endsWith("/attribution-paths"))
       return generateDemoAttributionPaths(siteId, params);
+    if (path.endsWith("/traffic-patterns"))
+      return generateDemoTrafficPatterns(
+        (input) => generateDemoTrend(siteId, input),
+        params,
+      );
     if (path.endsWith("/session-paths"))
       return generateDemoSessionPaths(siteId, params);
     if (path.endsWith("/revenue-report"))

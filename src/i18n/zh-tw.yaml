@@ -42,6 +42,7 @@ uiGallery:
 navigation:
   primary: 主導航
   overview: 總覽
+  insights: 洞察
   realtime: 即時
   pages: 頁面
   referrers: 來源
@@ -53,6 +54,7 @@ navigation:
   revenue: 收入
   campaigns: 推廣
   attribution: 歸因
+  patterns: 流量特徵
   visitors: 訪客
   retention: 留存
   geo: 位置
@@ -201,6 +203,7 @@ dashboardHeader:
   compareCustomFilterDescription: 為對比單獨設定篩選條件。
   compareApply: 應用對比
   compareCancel: 取消
+  compareClose: "關閉對比"
   compareDisabled: 目前頁面中對比不可用。
   filterButton: 篩選
   filterButtonEvent: 篩選 (事件)
@@ -1790,6 +1793,158 @@ sessionPaths:
   end:
     anchor: "終點"
     session: "工作階段結束"
+insights:
+  title: "洞察"
+  subtitle: "每天自動與往常對比，列出值得注意的變化。"
+  filteredEmpty: "沒有符合條件的洞察。"
+  empty: "已分析，沒有明顯變化"
+  emptyHint: "有值得注意的變化時會顯示在這裡。"
+  loadFailed: "無法載入洞察。"
+  actionFailed: "操作失敗，請重試。"
+  offTitle: "自動洞察未開啟"
+  offHint: "開啟後，每天自動把造訪量、來源、頁面、國家/地區、事件和目標與往常對比，列出不尋常的變化，並補看過去 30 天。不使用 AI 模型。"
+  offManagers: "請團隊擁有者或管理員在網站設定中開啟。"
+  turnOn: "開啟"
+  offNote: "自動洞察已關閉，以下是之前的結果。"
+  notStarted: "網站有資料後，會在半小時內自動開始分析。"
+  preparing: "正在準備過去的資料，可能需要一些時間，可以離開此頁面。"
+  analyzing: "正在分析…"
+  failed: "上次分析失敗，稍後會自動重試。"
+  waiting: "還需要約 {count} 天的資料才能開始分析。"
+  short: "歷史資料較短，目前與過去 4 週對比；累積滿 9 週後，改為與過去 8 週對比。"
+  schedule: "已分析到 {day}，每天 {time}（{timeZone}）更新"
+  openSettings: "設定"
+  analyze: "立即分析"
+  new: "新"
+  important: "重要"
+  automated: "疑似自動流量"
+  openImportant: "有進行中的重要變化"
+  handling:
+    ignore: "忽略"
+    undo: "復原"
+    ignored: "已忽略"
+    normal: "正常變化"
+    ignoredBy: "{name}於 {time} 忽略了這項變化。變化明顯擴大或出現新的主要來源時，會重新提示。"
+    normalBy: "{name}於 {time} 標為正常變化。這些天不計入往常水準；變化明顯擴大時，會重新提示。"
+    someone: "團隊成員"
+    reason: "知道原因？"
+    reasonPlaceholder: "例如：發布了新文章"
+    reasonSave: "儲存為標註"
+    reasonSaved: "已儲存為當天的標註。"
+    outdated: "這項變化剛剛更新過，請重新查看後再選擇。"
+    markNormal: "這屬於正常"
+  team:
+    subtitle: "團隊各網站與往常相比的明顯變化。"
+    site: "網站"
+    allSites: "全部網站"
+    empty: "沒有明顯變化"
+    manage: "管理網站"
+    manageHint: "選擇哪些網站每天自動分析。"
+    allOn: "全部開啟"
+    allOff: "全部關閉"
+    save: "儲存"
+  groups:
+    open: "進行中"
+    week: "最近 7 天"
+    month: "最近 30 天"
+    older: "更早"
+  status:
+    open: "進行中"
+    recovered: "已恢復"
+    level: "已成為新的常態"
+    handled: "已處理"
+    stopped: "仍幾乎沒有資料"
+  lasted: "持續"
+  days: "{count} 天"
+  mainSource: "主要來源"
+  filters:
+    category: "類別"
+    importance: "重要程度"
+    status: "狀態"
+    all: "全部類別"
+    allImportance: "全部程度"
+    important: "僅重要"
+    allStatus: "全部狀態"
+  categories:
+    traffic: "流量"
+    event: "事件"
+    goal: "目標"
+    quality: "造訪品質"
+    trend: "長期趨勢"
+    data: "資料異常"
+  subjects:
+    visitors: "訪客數"
+    source: "來自 {name} 的訪客數"
+    direct: "無引薦來源的訪客數"
+    page: "造訪 {name} 的訪客數"
+    country: "來自 {name} 的訪客數"
+    campaign: "推廣活動 {name} 的訪客數"
+    event: "事件 {name} 的次數"
+    goal: "目標 {name} 的轉化率"
+    bounceRate: "跳出率"
+    duration: "平均停留時長"
+    unknownCountry: "未知國家/地區的訪客占比"
+  deletedGoal: "已刪除的目標"
+  titles:
+    up: "{subject}明顯上升"
+    down: "{subject}明顯下降"
+    trendUp: "近 4 週{subject}持續上升"
+    trendDown: "近 4 週{subject}持續下降"
+    stopped: "幾乎沒有收到資料"
+  numbers:
+    day: "{value}，往常約 {expected}"
+    week: "7 天 {value}，往常約 {expected}"
+    month: "28 天 {value}，之前 28 天 {expected}"
+  detail:
+    show: "檢視詳情"
+    hide: "收起詳情"
+    noChart: "下次分析後會顯示圖表。"
+    before: "之前 28 天"
+    inWindow: "{label}（{window}）"
+    signals: "相關變化"
+    what: "內容"
+    day: "日期"
+    value: "實際"
+    expected: "往常"
+    change: "變化"
+    firstSeen: "新出現"
+    course: "經過"
+    annotations: "附近的標註"
+    view: "查看當時的資料"
+    loadFailed: "無法載入詳情。"
+  windows:
+    week: "7 天"
+    month: "28 天"
+  changes:
+    new: "首次發現"
+    bigger: "變化進一步擴大"
+    cause: "主要變化轉為其他來源或項目"
+    important: "變為重要"
+    returned: "再次出現"
+    recovered: "恢復到往常水準"
+    level: "沒有回落，已成為新的常態"
+    stopped: "仍幾乎沒有資料，不再重複提示"
+  settings:
+    enable: "開啟自動洞察"
+    enableHint: "預設開啟。首次分析時會補看過去 30 天。"
+    time: "分析時間"
+    timeHint: "分析前一個完整的日期。更改後不會重複分析同一天。"
+    timeZone: "時區"
+    timeZoneHint: "決定每天從何時開始。更改後會按新時區重新統計，已有的洞察保持不變。"
+    scheduleTitle: "分析時間"
+    scheduleHint: "各網站可以使用不同的時間。"
+    autoTime: "首次分析時自動選擇"
+    statusTitle: "狀態"
+    statusHint: "最近一次分析的情況。"
+    analyzed: "已分析到"
+    notAnalyzed: "尚未分析"
+    lastRun: "上次分析"
+    nextRun: "下次分析"
+    history: "可用歷史"
+    historyDays: "{count} 天"
+    saved: "已儲存。"
+    saveFailed: "儲存失敗，請重試。"
+    never: "—"
 revenue:
   title: "收入"
   subtitle: "統計伺服器回報的已確認購買與退款。為分析口徑，並非會計帳目。"
@@ -2028,6 +2183,62 @@ visitorDetail:
   geoLocationTitle: 地理位置
   performanceTitle: 目前訪客效能
   range: 範圍
+trafficPatterns:
+  current: "本期"
+  difference: "差值"
+  differenceNote: "本期減去{label}，每小時平均{metric}。"
+  moreNow: "本期更多"
+  moreBefore: "{label}更多"
+  differenceCell: "{day} {hour}：{change}（本期 {now}，{label} {before}）"
+  comparisonUnclear: "有一個時段的規律不夠穩定，無法比較"
+  sameWeekday: "近一年{weekday}的中位數 {value}"
+  singlePageDetail: "{count} 個工作階段只看了一頁"
+  less: "少"
+  more: "多"
+  title: "流量特徵"
+  subtitle: "訪客什麼時候來，流量是否平穩"
+  sessions: "工作階段"
+  views: "瀏覽量"
+  reportTime: "報表時區"
+  visitorTime: "訪客當地時間"
+  loading: "正在載入"
+  loadError: "資料載入失敗"
+  retry: 重試
+  shortPeriod: "目前時間範圍不足兩週，規律僅供參考。"
+  busiest: "最忙時段"
+  quietest: "最閒時段"
+  shareOfTraffic: "占全部流量 {share}"
+  unclear: "規律不明顯"
+  insufficient: "資料不足"
+  weekendTitle: "週末與工作日"
+  noDifference: "沒有穩定差異"
+  weekendHigher: "週末較高"
+  weekdayHigher: "工作日較高"
+  weekendDetail: "日均：工作日 {weekday}，週末 {weekend}"
+  burst: "突發依賴"
+  burstDetail: "流量最高的 {days} 天所占比例"
+  weekTitle: "星期與小時"
+  hoursTitle: "一天中的時段"
+  averageNote: "每小時平均{metric}。"
+  unplaced: "另有 {count} 缺少訪客時區，未計入。"
+  allDays: "全部日期"
+  slot: "{day} {hour}：{value}"
+  typicalTitle: "典型的一天"
+  typicalNote: "依據最近 8 週，按報表時區。"
+  todayHigher: "今天高於平時：目前 {value}，平時此時為 {low}–{high}。"
+  todayUsual: "今天在平時範圍內：目前 {value}，平時此時為 {low}–{high}。"
+  todayLower: "今天低於平時：目前 {value}，平時此時為 {low}–{high}。"
+  weekdays: "工作日"
+  weekends: "週末"
+  usual: "平時"
+  usualRange: "平時範圍"
+  today: "今天"
+  calendarTitle: "每日流量"
+  calendarNote: "最近一年，按報表時區。點選某天查看詳情。"
+  calendarDay: "{day}：{value}"
+  topDay: "所選範圍內最高的一天"
+  direct: "直接造訪"
+  singlePage: "單頁工作階段占比"
 retention:
   title: 留存分析
   subtitle: 基於群組的訪客回訪分析。
@@ -2670,6 +2881,9 @@ siteSettings:
     reports:
       title: "報表"
       description: "設定報表的預設顯示方式。"
+    insights:
+      title: "自動洞察"
+      description: "每天自動分析資料，找出不尋常的變化。"
     danger:
       title: "危險操作"
       description: "轉移或刪除專案。"
@@ -3906,6 +4120,7 @@ managementPages:
     disableWarnings:
       visit_hourly_rollup: "新的小時資料將不再彙總，儀表板需要讀取更多原始資料，造訪量增長後會變慢。"
       event_hourly_rollup: "新的小時資料將不再彙總，事件報告需要讀取更多原始資料，新的事件欄位也不會收錄。"
+      site_insights: "將不再發現新的洞察，已要求的分析會等到任務重新啟用後再進行。"
       database_maintenance: "過期的記錄、通知和 AI 用量將不再刪除，資料庫會持續增大。"
       notification_tick: "通知規則將不再檢查，也不會傳送報告或提醒。"
     triggers:
@@ -3952,6 +4167,10 @@ managementPages:
       background_upgrade:
         name: "背景升級"
         description: "完成待處理的資料庫升級，並安全清理廢棄的資料庫結構。"
+        schedule: "每 30 分鐘"
+      site_insights:
+        name: "自動洞察"
+        description: "每天在各網站設定的時間分析一次資料，記錄不尋常的變化。"
         schedule: "每 30 分鐘"
       event_hourly_rollup:
         name: "每小時事件彙總"
@@ -4307,12 +4526,13 @@ systemSettings:
     - 回到這裡填寫發件人名稱、發件電子郵件、Reply-To 和 Resend API Key。
     - 儲存後使用測試收件人傳送一封測試郵件，確認投遞鏈路正常。
   retentionTitle: 執行資料保留期
-  retentionDescription: "設定任務執行記錄、輸出記錄、通知訊息和 AI 用量的保留時間。修改只影響新增記錄，但 AI 用量除外：超出天數的用量會在下一次每日維護時刪除。"
+  retentionDescription: "設定任務執行記錄、輸出記錄、通知訊息、AI 用量和洞察的保留時間。修改只影響新增記錄，但 AI 用量和洞察除外：超出天數的會在下一次每日維護時刪除。進行中的洞察不會刪除，其他洞察因分析需要至少保留 100 天。"
   scheduledTaskLogsDaysLabel: 排程任務執行與輸出記錄（天）
   notificationTestDaysLabel: 測試通知（天）
   notificationAttentionDaysLabel: 警告和嚴重通知（天）
   notificationDefaultDaysLabel: 其他通知（天）
   aiUsageDaysLabel: "AI 用量（天）"
+  insightDaysLabel: "洞察（天）"
   retentionRangeHint: 請輸入 1 到 3650 之間的整數天數。
   retentionSave: "儲存設定"
   retentionSaving: 儲存中...
@@ -4642,6 +4862,7 @@ workspace:
   totalsHint: "比較所有可存取專案的上一期資料"
   summary: "{teams} 個團隊 · {sites} 個專案"
   recentSites: 繼續工作
+  insights: "近期變化"
   attention: 待處理
   noAttention: 沒有需要處理的通知
   viewAllNotifications: 全部通知
@@ -4714,7 +4935,7 @@ customDashboards:
     event.types: "事件類型數"
     event.sessions: "觸發事件的工作階段"
     event.visitors: "觸發事件的訪客"
-    event.avg-per-session: "每個工作階段事件數"
+    event.avg-per-session: "每個事件工作階段的事件數"
     goal.conversion-rate: "目標轉換率"
     goal.converted: "目標轉換數"
     goal.total: "目標基數"
@@ -4931,19 +5152,51 @@ customDashboards:
     team-overview: "團隊總覽"
     geography: "地域與市場"
     today: "今日"
+    trends: "長期趨勢"
+    events: "事件分析"
   templateDescriptions:
     blank: "從零開始新增卡片"
-    traffic-overview: "核心指標、訪客趨勢、熱門頁面、來源、國家、管道、裝置與瀏覽器"
-    content: "熱門頁面及其變化、入口與離開頁面，以及人們閱讀了多久"
-    acquisition: "來源的變化與品質、推廣活動、管道構成和到達頁"
-    audience: "各裝置的瀏覽器、系統、語言與地區，以及造訪頻率和工作階段深度"
-    engagement: "回訪留存、事件與參與率、造訪頻率、工作階段深度和離開頁面"
-    web-vitals: "LCP、INP、CLS、FCP、TTFB 的評級與趨勢，以及行動裝置指標"
-    site-comparison: "兩個網站的趨勢與細分比較：訪客、瀏覽、跳出率、停留時間、裝置、管道、國家、瀏覽器、系統與語言"
-    team-overview: "整個團隊或所選網站：合計指標、各網站並排比較，以及流量從何而來"
-    today: "即時線上、今日逐時流量、熱門頁面、來源、推廣活動與事件"
-    geography: "地圖、洲、國家、地區、城市、語言與時區"
+    traffic-overview: "比較最近七天與前七天的流量，找出熱門頁面和主要來源"
+    today: "追蹤目前線上人數、逐時流量、來源連結和今日事件"
+    trends: "從 90 天日曆、移動平均和活躍時段中辨識週期與波動"
+    content: "結合入口、離開頁面和閱讀時間，判斷哪些內容留住了讀者"
+    acquisition: "對照來源品質與管道趨勢，追溯推薦連結、推廣活動和到達網頁"
+    audience: "查看裝置與瀏覽器組合、作業系統、螢幕尺寸和訪客語言"
+    engagement: "透過回訪留存、造訪頻率、工作階段深度與時間分析閱讀習慣"
+    events: "對照事件次數、參與率和網站流量，找出最常觸發的事件"
+    web-vitals: "檢查三項核心指標、載入時間分布和行動裝置體驗"
+    geography: "透過地圖查看國家、地區與城市，以及語言、時區和網路組織"
+    site-comparison: "比較兩個網站的成長速度、流量差距、裝置與管道分布"
+    team-overview: "彙整團隊或所選網站的流量，查看各站貢獻和趨勢"
   templateCardTitles:
+    hourlyVisitors: "每小時訪客"
+    weeklyPages: "熱門頁面每週瀏覽量"
+    rollingViews: "瀏覽量與 7 日移動平均"
+    sourceBubble: "來源品質 · 氣泡大小代表瀏覽量"
+    sourceViews: "各來源瀏覽量"
+    eventRanking: "事件排行（含業務事件）"
+    siteVisitors: "全站訪客"
+    siteSessions: "全站工作階段"
+    siteChannels: "全站流量管道"
+    sitePages: "全站熱門頁面"
+    siteDevices: "全站訪客裝置"
+    lcpP75: "LCP (p75)"
+    inpP75: "INP (p75)"
+    clsP75: "CLS (p75)"
+    lcpRange: "LCP 百分位趨勢"
+    regionViews: "各國與地區瀏覽量"
+    viewsIndex: "瀏覽量指數（首日 = 100）"
+    viewsGap: "瀏覽量差（主站 − 比較站）"
+    deviceVisitors: "各裝置訪客比較"
+    viewsShare: "各站瀏覽量占比"
+    siteViews: "各站瀏覽量趨勢"
+    signupRate: "註冊轉換率"
+    purchaseRate: "購買轉換率"
+    purchaseTarget: "購買轉換率與目標"
+    checkoutWindow: "結帳漏斗 · 7 天內完成購買的訪客"
+    ctaClicks: "行動按鈕點擊"
+    demoRequests: "示範申請"
+    activeWeek: "近 7 天活躍時段"
     viewsPerVisitor: "人均瀏覽量"
     mobileShare: "行動裝置訪客占比"
     eventParticipation: "事件參與率"
@@ -5657,6 +5910,9 @@ customDashboards:
       partial: "資料不完整"
       approximate: "近似值"
       precision: "未回報精度"
+      largestBubble: "最大氣泡"
+      demoSampleHint: "此圖使用抽樣的示範資料，計數不能直接與完整彙總比較。"
+      demoSample: "樣本"
       mock: "示範資料"
       data: "資料"
       chart: "圖表"

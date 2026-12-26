@@ -51,6 +51,7 @@ const ALL_OPERATIONS: readonly QueryOperation[] = [
   "attribution-report",
   "attribution-paths",
   "session-paths",
+  "traffic-patterns",
   "event-trend",
   "event-types",
   "event-type-detail",

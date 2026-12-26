@@ -66,7 +66,7 @@ describe("API v1 generated client", () => {
     await client.deleteFunnel("site", "funnel", { ifMatch: tag });
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
       "https://api.test/api/v1/team/dashboards?limit=5&search=Traffic",
-      "https://api.test/api/v1/team/dashboards/dashboard?cardId=views",
+      "https://api.test/api/v1/team/dashboards/dashboard?configVersion=2&cardId=views",
       "https://api.test/api/v1/sites/site/goals",
       "https://api.test/api/v1/sites/site/goals/goal",
       "https://api.test/api/v1/sites/site/funnels/funnel",

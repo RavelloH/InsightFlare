@@ -373,6 +373,7 @@ export function CanvasCard({
           locale={locale}
           messages={messages}
           title={title}
+          demoSampled={data?.demoSampled}
           status={
             noQuery
               ? "ready"
