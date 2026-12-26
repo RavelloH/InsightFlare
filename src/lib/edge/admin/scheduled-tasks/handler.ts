@@ -18,7 +18,10 @@ import {
   readRetentionConfig,
   writeRetentionConfig,
 } from "@/lib/edge/scheduled-tasks/retention-config";
-import { taskRunner } from "@/lib/edge/scheduled-tasks/task-runner";
+import {
+  hasTaskRunnerBinding,
+  taskRunner,
+} from "@/lib/edge/scheduled-tasks/task-runner";
 import type { Env } from "@/lib/edge/types";
 import {
   decodePageCursor,
@@ -664,6 +667,19 @@ export async function handleScheduledTasksAdmin(
           : action === "stop" && task.stoppable)
       )
         return badRequest("This task does not support it", undefined, req);
+      if (!hasTaskRunnerBinding(env))
+        return jsonResponseFor(
+          req,
+          {
+            ok: false,
+            error: {
+              code: "task_runner_binding_missing",
+              message:
+                "Scheduled task controls are unavailable because the TASK_RUNNER_DO Durable Object binding is not configured.",
+            },
+          },
+          503,
+        );
       const runner = taskRunner(env, task.key as ScheduledTaskKey);
       const accepted =
         action === "run"
@@ -1053,6 +1069,7 @@ export async function handleScheduledTasksAdmin(
   const lastRunByTask = new Map(
     latestRows.results.map((row) => [String(row.taskKey ?? ""), mapRun(row)]),
   );
+  const taskRunnerAvailable = hasTaskRunnerBinding(env);
   const definitions: readonly ScheduledTaskDefinitionInfo[] = SCHEDULED_TASKS;
   const tasks: ScheduledTaskSummary[] = definitions.map((task) => {
     const stats = statsByTask.get(task.key);
@@ -1090,8 +1107,8 @@ export async function handleScheduledTasksAdmin(
       active:
         startedTaskKey === task.key ||
         Number(state?.claimExpiresAt ?? 0) * 1000 > generatedAt,
-      manualRun: task.manualRun === true,
-      stoppable: task.stoppable === true,
+      manualRun: taskRunnerAvailable && task.manualRun === true,
+      stoppable: taskRunnerAvailable && task.stoppable === true,
       lastRun: lastRunByTask.get(task.key) ?? null,
       runs30d,
       success30d,

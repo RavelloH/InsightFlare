@@ -187,6 +187,114 @@ export function validateEffectiveWranglerEnv(
   );
 }
 
+interface WranglerDurableObjectBinding {
+  class_name?: unknown;
+  name?: unknown;
+}
+
+interface WranglerMigrationEntry {
+  deleted_classes?: unknown;
+  new_classes?: unknown;
+  new_sqlite_classes?: unknown;
+  renamed_classes?: unknown;
+  tag?: unknown;
+}
+
+interface WranglerEffectiveConfigShape {
+  durable_objects?: {
+    bindings?: WranglerDurableObjectBinding[];
+  };
+  migrations?: WranglerMigrationEntry[];
+  vars?: Record<string, unknown>;
+}
+
+function hasTaskRunnerMigration(
+  migrations: readonly WranglerMigrationEntry[],
+): boolean {
+  let declared = false;
+  for (const entry of migrations) {
+    if (typeof entry?.tag !== "string" || !entry.tag.trim()) continue;
+    const added =
+      (Array.isArray(entry.new_sqlite_classes) &&
+        entry.new_sqlite_classes.includes("TaskRunner")) ||
+      (Array.isArray(entry.new_classes) &&
+        entry.new_classes.includes("TaskRunner")) ||
+      (Array.isArray(entry.renamed_classes) &&
+        entry.renamed_classes.some(
+          (item) =>
+            item &&
+            typeof item === "object" &&
+            (item as { to?: unknown }).to === "TaskRunner",
+        ));
+    if (added) declared = true;
+    const deleted =
+      Array.isArray(entry.deleted_classes) &&
+      entry.deleted_classes.includes("TaskRunner");
+    if (deleted) declared = false;
+  }
+  return declared;
+}
+
+export function validateTaskRunnerBinding(
+  configPath: string,
+  options: { envName?: string; target?: DeployTarget } = {},
+): void {
+  if (options.target === "demo" || !fs.existsSync(configPath)) {
+    return;
+  }
+  const { rawConfig } = experimental_readRawConfig({
+    config: configPath,
+  });
+  const { effectiveEnvName } = resolveEffectiveEnvName(
+    configPath,
+    rawConfig as FlattenedArtifactConfigShape,
+    options.envName,
+  );
+  const selected = (
+    effectiveEnvName ? rawConfig.env?.[effectiveEnvName] : rawConfig
+  ) as WranglerEffectiveConfigShape | undefined;
+  if (!selected) {
+    throw new Error(
+      `Wrangler environment "${effectiveEnvName}" was not found in ${configPath}.`,
+    );
+  }
+  if (String(selected.vars?.DISABLE_CRON_TASKS ?? "").trim() === "1") {
+    return;
+  }
+
+  const bindings = selected.durable_objects?.bindings ?? [];
+  const hasBinding = bindings.some(
+    (entry) =>
+      entry?.name === "TASK_RUNNER_DO" && entry?.class_name === "TaskRunner",
+  );
+  const migrations =
+    selected.migrations ??
+    (rawConfig as WranglerEffectiveConfigShape).migrations ??
+    [];
+  const hasMigration = hasTaskRunnerMigration(migrations);
+
+  if (hasBinding && hasMigration) {
+    return;
+  }
+
+  const missing: string[] = [];
+  if (!hasBinding) {
+    missing.push('TASK_RUNNER_DO binding (class_name = "TaskRunner")');
+  }
+  if (!hasMigration) {
+    missing.push('TaskRunner Durable Object migration (tag = "v5")');
+  }
+  const envLabel = effectiveEnvName
+    ? `environment "${effectiveEnvName}" of ${configPath}`
+    : configPath;
+  throw new Error(
+    `Wrangler config ${envLabel} is missing ${missing.join(" and ")}. ` +
+      `Copy both the [[durable_objects.bindings]] entry for TASK_RUNNER_DO (class_name = "TaskRunner") ` +
+      `and the [[migrations]] v5 block (new_sqlite_classes = ["TaskRunner"]) from wrangler.toml, ` +
+      `or set DISABLE_CRON_TASKS = "1" when background scheduled tasks are intentionally disabled.`,
+  );
+}
+
 function canonicalPath(targetPath: string): string {
   const resolved = path.resolve(targetPath);
   if (fs.existsSync(resolved)) {

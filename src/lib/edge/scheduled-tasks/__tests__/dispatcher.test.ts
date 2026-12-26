@@ -491,11 +491,64 @@ describe("internal scheduled task dispatcher", () => {
     vi.setSystemTime(now);
     await dispatchInternalScheduledTasks(env, now, logger as never);
     await runnersByDatabase.get(d1)!.settle();
-    expect(logger.error).toHaveBeenCalledWith("scheduled_task.start_failed");
+    expect(logger.error).toHaveBeenCalledWith("scheduled_task.start_failed", {
+      taskKey: "notification_tick",
+      reason: "start_failed",
+      errorName: "Error",
+    });
     expect(runScheduledTask.mock.calls.map((call) => call[1].key)).toEqual([
       "visit_hourly_rollup",
     ]);
     expect(d1.state("notification_tick").next_run_at).toBe(0);
+    d1.close();
+  });
+
+  it("logs structured taskKey diagnostics and a typed safe error signal when TASK_RUNNER_DO is missing", async () => {
+    const { createInvocationLogger } =
+      await import("@/lib/edge/observability/logger");
+    const d1 = new FakeD1Database();
+    const now = Date.UTC(2026, 7, 31, 10, 0);
+    seed(d1, "notification_tick", 0);
+    seed(d1, "visit_hourly_rollup", 0);
+    seed(d1, "performance_report", 0);
+    const env = createEnv(d1);
+    delete env.TASK_RUNNER_DO;
+
+    const logger = createInvocationLogger({
+      source: "worker",
+      trigger: "scheduled",
+      now: () => now,
+    });
+    vi.setSystemTime(now);
+    await dispatchInternalScheduledTasks(env, now, logger);
+
+    const record = logger.build();
+    expect(record.failure).toEqual({
+      category: "infrastructure",
+      code: "scheduled_failed",
+      operation: "scheduled.tasks",
+      severity: "error",
+    });
+    const startFailures = record.logs.filter(
+      (entry) =>
+        entry.level === "error" &&
+        entry.message === "scheduled_task.start_failed",
+    );
+    expect(startFailures.map((entry) => entry.data)).toEqual([
+      {
+        taskKey: "notification_tick",
+        reason: "missing_task_runner_binding",
+        binding: "TASK_RUNNER_DO",
+      },
+      {
+        taskKey: "visit_hourly_rollup",
+        reason: "missing_task_runner_binding",
+        binding: "TASK_RUNNER_DO",
+      },
+    ]);
+    expect(runScheduledTask.mock.calls.map((call) => call[1].key)).toEqual([
+      "performance_report",
+    ]);
     d1.close();
   });
 

@@ -137,6 +137,30 @@ function sanitizedConfig(config) {
       doMigrations.every((item) => /^[a-zA-Z0-9_.-]{1,128}$/.test(item.tag)),
     "invalid Durable Object migration history",
   );
+  const hasTaskRunnerBinding = bindings.durableObjects.some(
+    (item) => item.name === "TASK_RUNNER_DO" && item.className === "TaskRunner",
+  );
+  let hasTaskRunnerMigration = false;
+  for (const item of doMigrations) {
+    const added =
+      (Array.isArray(item.new_sqlite_classes) &&
+        item.new_sqlite_classes.includes("TaskRunner")) ||
+      (Array.isArray(item.new_classes) &&
+        item.new_classes.includes("TaskRunner")) ||
+      (Array.isArray(item.renamed_classes) &&
+        item.renamed_classes.some((entry) => entry?.to === "TaskRunner"));
+    if (added) hasTaskRunnerMigration = true;
+    if (
+      Array.isArray(item.deleted_classes) &&
+      item.deleted_classes.includes("TaskRunner")
+    ) {
+      hasTaskRunnerMigration = false;
+    }
+  }
+  assert(
+    hasTaskRunnerBinding && hasTaskRunnerMigration,
+    'missing required TASK_RUNNER_DO binding (class_name = "TaskRunner") and/or TaskRunner migration (v5)',
+  );
   const allowedVars = [
     "SESSION_WINDOW_MINUTES",
     "SCRIPT_CACHE_TTL_SECONDS",
