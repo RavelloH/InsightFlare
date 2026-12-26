@@ -50,6 +50,7 @@ export interface LogDoHost {
   durable: () => Promise<void>;
   abort: (error: unknown) => void;
   resolveDatabase: () => Promise<{ db: DatabaseRuntime; sitePk: number }>;
+  discard?: () => Promise<void>;
   sockets: () => Iterable<WebSocket>;
   report: (kind: "d1" | "effect" | "fatal", error: unknown) => void;
 }
@@ -150,6 +151,7 @@ export class LogDoEngine {
       hasRealtimeViewer: () =>
         hasAuthorizedRealtimeViewer(host.sockets(), host.now()),
       resolveDatabase: host.resolveDatabase,
+      discard: async () => host.discard?.(),
       durable: host.durable,
       prepareEffects: (line, descriptions) =>
         effects.prepare(line, descriptions),

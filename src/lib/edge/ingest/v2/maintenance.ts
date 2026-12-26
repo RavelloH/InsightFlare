@@ -19,7 +19,7 @@ import {
   nextLogAlarmAt,
   recoverD1RetryState,
 } from "./scheduler";
-import { StreamEpochFencedError } from "./stream-receipt";
+import { DELETED_STREAM_EPOCH, StreamEpochFencedError } from "./stream-receipt";
 import { readWalRange, type WalStorage } from "./wal";
 
 const LIFECYCLE_BUDGET = 128;
@@ -56,6 +56,8 @@ interface MaintenanceHost {
   storage: WalStorage & AlarmStorage;
   engine: LogDoStorageEngine;
   resolveDatabase: () => Promise<{ db: DatabaseRuntime; sitePk: number }>;
+  /** Removes everything the object stores, for a deleted site. */
+  discard?: () => Promise<void>;
   now: () => number;
   jitterMs: () => number;
   /** Omitted by standalone maintenance hosts: preserve the 60s contract. */
@@ -622,6 +624,12 @@ export class LogDoMaintenance {
     if (appended.length) await this.deliverConfirmed(appended);
   }
 
+  /** Another owner took the stream over, or its site was deleted. */
+  private async abandon(error: StreamEpochFencedError) {
+    if (error.remoteEpoch === DELETED_STREAM_EPOCH) await this.host.discard?.();
+    this.host.report("fatal", error);
+  }
+
   /** E2E only: host excludes ingress and waits for existing maintenance.
    * Drain the fixed input set, visiting each waiting dependency once even
    * if it was in backoff. A missing parent is not a failure or a spin loop. */
@@ -689,7 +697,7 @@ export class LogDoMaintenance {
     } catch (error) {
       if (error instanceof StreamEpochFencedError) {
         fenced = true;
-        this.host.report("fatal", error);
+        await this.abandon(error);
         throw error;
       }
       this.recordFailure(now(), error);
@@ -801,7 +809,7 @@ export class LogDoMaintenance {
         } catch (error) {
           if (error instanceof StreamEpochFencedError) {
             fenced = true;
-            this.host.report("fatal", error);
+            await this.abandon(error);
             throw error;
           }
           this.recordFailure(now(), error);
