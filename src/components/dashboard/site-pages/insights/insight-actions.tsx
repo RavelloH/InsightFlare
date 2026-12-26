@@ -98,8 +98,10 @@ export function InsightDecision({
         ) : (
           <div className="flex flex-wrap gap-2">
             {button(copy.ignore, "ignored")}
-            {/* A trend is told once and has no days to leave out. */}
-            {item.family === "trend" ? null : button(copy.markNormal, "normal")}
+            {/* A trend is told once, and a new level is usual already. */}
+            {item.family === "trend" || item.status === "level"
+              ? null
+              : button(copy.markNormal, "normal")}
           </div>
         )}
       </AutoTransition>

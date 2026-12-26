@@ -518,8 +518,8 @@ export async function readInsight(
 
 /**
  * Null takes the decision back. "changed" when an analysis has updated the
- * insight since the person saw it, or when a normal change has become the
- * usual level, which cannot be taken back.
+ * insight since the person saw it, or when a change has become the usual
+ * level, which can neither be called normal any more nor be taken back.
  */
 export async function saveInsightHandling(
   env: DatabaseEnv,
@@ -534,14 +534,16 @@ export async function saveInsightHandling(
 ): Promise<"saved" | "changed" | "missing"> {
   const { siteId, id, handling, seenAt, userId } = input;
   const matching = `id = ? AND site_id = ? AND updated_at = ?
-    AND NOT (handling IS 'normal' AND status = 'level')`;
+    AND NOT (status = 'level' AND 'normal' IN (?, IFNULL(handling, '')))`;
+  const matched = [id, siteId, seenAt, handling ?? ""];
   const [, result] = await createDatabaseRuntime(env.DB).batch([
     {
-      // An analysis that is under way starts over, but only for a decision.
+      // An analysis that is under way starts over, but only for a new decision.
       sql: `UPDATE site_insight_settings SET decisions = decisions + 1
         WHERE site_id = ?
-          AND EXISTS (SELECT 1 FROM site_insights WHERE ${matching})`,
-      bindings: [siteId, id, siteId, seenAt],
+          AND EXISTS (SELECT 1 FROM site_insights WHERE ${matching}
+            AND handling IS NOT ?)`,
+      bindings: [siteId, ...matched, handling],
       tag: "insights.handle.count",
     },
     {
@@ -554,9 +556,7 @@ export async function saveInsightHandling(
         handling && userId,
         handling && Date.now(),
         handling,
-        id,
-        siteId,
-        seenAt,
+        ...matched,
       ],
       tag: "insights.handle",
     },

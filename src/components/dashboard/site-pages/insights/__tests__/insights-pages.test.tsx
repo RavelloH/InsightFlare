@@ -462,6 +462,16 @@ describe("decisions about an insight", () => {
     expect(fetchInsights).toHaveBeenCalled();
   });
 
+  it("do not offer to call a new usual level normal", async () => {
+    const [item] = demoInsightPage(SITE, { category: "traffic" }).items;
+    answer({ items: [{ ...item!, status: "level", handling: null }] });
+    await page();
+    await shows("Visitors: clearly up");
+    await act(async () => button("Visitors: clearly up").click());
+    await shows(copy.handling.ignore);
+    expect(button(copy.handling.markNormal)).toBeUndefined();
+  });
+
   it("are only shown to others", async () => {
     const [item] = demoInsightPage(SITE, { category: "traffic" }).items;
     answer({

@@ -360,7 +360,7 @@ describe("the insight task", () => {
     tomorrow();
     await run();
     const [{ id, updatedAt }] = await insights();
-    const handle = (handling: "normal" | null) =>
+    const handle = (handling: "ignored" | "normal" | null) =>
       saveInsightHandling(env, {
         siteId: SITE,
         id: id!,
@@ -372,6 +372,42 @@ describe("the insight task", () => {
     db.exec("UPDATE site_insights SET status = 'level'");
     expect(await handle(null)).toBe("changed");
     expect(await insights()).toMatchObject([{ handling: "normal" }]);
+
+    // One that is already the usual level needs no such decision.
+    db.exec("UPDATE site_insights SET handling = NULL");
+    expect(await handle("normal")).toBe("changed");
+    expect(await insights()).toMatchObject([{ handling: null }]);
+    expect(await handle("ignored")).toBe("saved");
+    expect(await handle(null)).toBe("saved");
+  });
+
+  it("does not start over for a decision that was already made", async () => {
+    history(60);
+    await enable({});
+    await run();
+    visitors(-1, 100);
+    tomorrow();
+    await run();
+    const [{ id, updatedAt }] = await insights();
+    const counted = [];
+    for (const handling of [null, "ignored", "ignored", null, null] as const) {
+      const result = await saveInsightHandling(env, {
+        siteId: SITE,
+        id: id!,
+        handling,
+        seenAt: updatedAt!,
+        userId: "user-1",
+      });
+      expect(result).toBe("saved");
+      counted.push(
+        (
+          db
+            .prepare("SELECT SUM(decisions) AS n FROM site_insight_settings")
+            .get() as { n: number }
+        ).n,
+      );
+    }
+    expect(counted).toEqual([0, 1, 1, 2, 2]);
   });
 
   it("starts over when someone decides while it runs", async () => {
