@@ -66,8 +66,11 @@ export type NotificationRuleEvaluationResult =
       } & (
         | {
             readonly upTo: number;
-            /** Insights that some may have heard of while they happened. */
-            readonly toldLive: readonly string[];
+            /**
+             * When insights were told while they happened, in seconds. Who
+             * heard of them then need not hear of them again.
+             */
+            readonly toldLive: ReadonlyMap<string, number>;
           }
         | { readonly liveUpTo: number; readonly since: number }
       );

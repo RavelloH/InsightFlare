@@ -158,9 +158,9 @@ async function recipientDrafts(
     rule,
     isLive ? insights.since : undefined,
   );
-  const toldLive = new Set(isLive ? [] : insights.toldLive);
+  const toldLive = isLive ? null : insights.toldLive;
   const receipts =
-    toldLive.size > 0
+    toldLive && toldLive.size > 0
       ? await readLiveReceipts(env, rule, Math.floor(appNow() / 1000))
       : null;
   return recipients.flatMap((user) => {
@@ -168,7 +168,8 @@ async function recipientDrafts(
       ({ siteId, changeId, insightId = "" }) =>
         canAccessMemberSite(user.siteIds ?? [], siteId) &&
         changeId > (told.get(user.id) ?? 0) &&
-        !(toldLive.has(insightId) && receipts?.get(user.id)?.has(insightId)),
+        (receipts?.get(user.id)?.get(insightId) ?? 0) <
+          (toldLive?.get(insightId) ?? Infinity),
     );
     const draft = insightMessageDraft(rule, items, heard);
     return draft ? [{ user, draft }] : [];

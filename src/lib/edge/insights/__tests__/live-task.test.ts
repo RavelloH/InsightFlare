@@ -304,6 +304,27 @@ describe("the last hours of a site", () => {
     ]);
   });
 
+  it("are left to the analysis when only an earlier message arrived", async () => {
+    await start();
+    ordinary(TODAY + 4 * HOUR, TODAY + 2 * DAY + 4 * HOUR);
+    crowd(TODAY + 13.6 * HOUR, 60);
+    await createRule(["live", "bigger"]);
+    await run(TODAY + 14 * HOUR);
+    await run(TODAY + DAY + 4 * HOUR);
+    expect(messages()).toHaveLength(1);
+    // Much more on the next day, but nothing can be sent for some hours.
+    crowd(TODAY + DAY + 14.6 * HOUR, 250);
+    db.exec("ALTER TABLE notification_messages RENAME TO broken");
+    await run(TODAY + DAY + 15 * HOUR);
+    db.exec("ALTER TABLE broken RENAME TO notification_messages");
+    await run(TODAY + 2 * DAY + 4 * HOUR);
+    vi.setSystemTime(TODAY + 2 * DAY + 9 * HOUR);
+    await runNotificationTick(context());
+    expect(messages().slice(1)).toEqual([
+      expect.stringContaining("Grew further"),
+    ]);
+  });
+
   it("are found among many others", async () => {
     await start();
     ordinary(TODAY + 4 * HOUR, TODAY + 14 * HOUR);

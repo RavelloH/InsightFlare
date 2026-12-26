@@ -206,6 +206,12 @@ export async function readLiveInsights(
   return found;
 }
 
+/** When an insight was last told while it happened, in seconds. */
+function toldAtOf(data: string): number {
+  const { live } = JSON.parse(data) as Pick<InsightRecord, "live">;
+  return live?.toldAt ? Math.floor(live.toldAt / 1000) : Infinity;
+}
+
 export async function evaluateInsightRule(
   env: DatabaseEnv,
   rule: NotificationRule,
@@ -255,16 +261,10 @@ export async function evaluateInsightRule(
       : Math.max(state.cursor, last);
   const items = await itemsOf(env, rows);
   const message = insightMessageDraft(rule, items, { upTo });
-  const others = new Set(
-    rows.flatMap(({ insightId, live }) => (live ? [] : [insightId])),
-  );
-  // Whoever heard of these while they happened need not hear of them again.
-  const toldLive =
-    insightLiveKinds(condition).length > 0
-      ? rows.flatMap(({ insightId }) =>
-          others.has(insightId) ? [] : [insightId],
-        )
-      : [];
+  const toldLive = new Map<string, number>();
+  if (insightLiveKinds(condition).length > 0)
+    for (const { insightId, live, data } of rows)
+      toldLive.set(insightId, live ? toldAtOf(data) : Infinity);
   return message
     ? {
         status: "triggered",
@@ -323,12 +323,12 @@ export async function readToldInsights(
   return new Map(results.map(({ userId, upTo }) => [userId, Number(upTo)]));
 }
 
-/** The insights that each person was told about while they happened. */
+/** When each person was last told about insights while they happened. */
 export async function readLiveReceipts(
   env: DatabaseEnv,
   rule: NotificationRule,
   now: number,
-): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+): Promise<ReadonlyMap<string, ReadonlyMap<string, number>>> {
   const messages = scan(schema.notification_messages);
   const recent = filter(
     messages,
@@ -345,6 +345,7 @@ export async function readLiveReceipts(
     compileD1Query(
       project(recent, {
         userId: recent.columns.user_id,
+        createdAt: recent.columns.created_at,
         insights: jsonExtractText(
           recent.columns.data_json,
           param("$.insights"),
@@ -353,14 +354,15 @@ export async function readLiveReceipts(
       { tag: "notifications.notification_messages.live_receipts" },
     ),
   );
-  const receipts = new Map<string, Set<string>>();
-  for (const { userId, insights } of results) {
-    const told = receipts.get(userId) ?? new Set<string>();
+  const receipts = new Map<string, Map<string, number>>();
+  for (const { userId, createdAt, insights } of results) {
+    const told = receipts.get(userId) ?? new Map<string, number>();
     receipts.set(userId, told);
     for (const { insightId } of JSON.parse(
       insights ?? "[]",
     ) as InsightNotificationItem[])
-      if (insightId) told.add(insightId);
+      if (insightId)
+        told.set(insightId, Math.max(createdAt, told.get(insightId) ?? 0));
   }
   return receipts;
 }
