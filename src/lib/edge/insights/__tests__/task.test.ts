@@ -299,6 +299,10 @@ describe("the insight task", () => {
     copy("old", 80);
     copy("too-old", 129);
     copy("elsewhere", 20, "Asia/Tokyo");
+    // Long after the chart of the old one.
+    db.prepare("DELETE FROM site_insight_days WHERE day = ?").run(
+      YESTERDAY - 65,
+    );
     await requestInsightRun(env, SITE);
     await run();
     const chart = async (id: string) =>

@@ -519,6 +519,11 @@ function stillEvaluates(
     : [];
   return and(
     isLatestCheck(columns, checkedAt),
+    // Turning it on again starts over without another condition, maybe in the
+    // same second.
+    ...(isInsightRule(rule.type, rule.condition)
+      ? [eq(columns.state_json, param(safeJsonStringify(rule.state)))]
+      : []),
     or(
       eq(columns.updated_at, param(rule.updatedAt)),
       and(
@@ -528,10 +533,6 @@ function stillEvaluates(
           : eq(columns.site_id, param(rule.siteId)),
         eq(columns.condition_json, param(safeJsonStringify(rule.condition))),
         ...schedule,
-        // Turning it on again starts over without another condition.
-        ...(isInsightRule(rule.type, rule.condition)
-          ? [eq(columns.state_json, param(safeJsonStringify(rule.state)))]
-          : []),
       ),
     ),
   );

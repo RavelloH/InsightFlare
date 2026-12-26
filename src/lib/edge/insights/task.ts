@@ -11,6 +11,7 @@ import {
   analyzeInsightDays,
   type InsightRecord,
   insightSeriesOf,
+  SERIES_DAYS_AFTER,
 } from "@/lib/insights/lifecycle";
 
 import {
@@ -100,16 +101,19 @@ async function addMissingSeries(
 ): Promise<InsightRecord[]> {
   const insights = await readInsightsWithoutSeries(env, settings);
   if (insights.length === 0) return [];
-  const days = withoutGaps(
-    await readInsightDays(env, {
-      siteId: settings.siteId,
-      timeZone: settings.timeZone,
-      firstDay: lastDay - DAYS_KEPT,
-      lastDay,
-    }),
+  const stored = await readInsightDays(env, {
+    siteId: settings.siteId,
+    timeZone: settings.timeZone,
+    firstDay: lastDay - DAYS_KEPT,
     lastDay,
-  );
+  });
   return insights.flatMap((insight) => {
+    // Days that are missing later on do not matter.
+    const end = Math.min(lastDay, insight.lastDay + SERIES_DAYS_AFTER);
+    const days = withoutGaps(
+      stored.filter(({ day }) => day <= end),
+      end,
+    );
     const series =
       days.length > 0 && days[0]!.day < insight.startDay
         ? insightSeriesOf(days, insight)

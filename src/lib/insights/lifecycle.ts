@@ -222,7 +222,7 @@ export function insightDayValue(
   return of ? measure([day], signal) : null;
 }
 
-const SERIES_DAYS_AFTER = 7;
+export const SERIES_DAYS_AFTER = 7;
 const MAX_SERIES_DAYS = 90;
 
 /** Goes on for a week, to show what became of it. */

@@ -404,7 +404,6 @@ describe("a rule about insights", () => {
     found("a");
     await updateNotificationRule(env, actor, { ruleId: id, enabled: true });
     at(NOW);
-    db.exec("UPDATE notification_rules SET updated_at = updated_at + 1");
     await advanceNotificationRuleSchedule(env, {
       rule: before,
       checkedAt: NOW,
