@@ -488,6 +488,7 @@ export type VisitExploreQuery = BaseQuery &
     readonly source: "visit";
     /** Trusted Canvas reads can consume all bounded groups in one result. */
     readonly canvasGroups?: boolean;
+    readonly pageSeriesLimit?: number;
     readonly grain: "visit";
     readonly measures: readonly VisitExploreMeasure[];
     readonly statistics?: readonly ExploreStatistic<
@@ -554,6 +555,7 @@ export interface ExploreColumn extends Omit<
 }
 export interface ExploreResult extends Omit<EventExploreResult, "columns"> {
   /** Private Canvas ranking over the full window, with no continuation. */
+  readonly canvasPageSeries?: boolean;
   readonly canvasRankTruncated?: {
     readonly current: boolean;
     readonly reference: boolean;

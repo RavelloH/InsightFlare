@@ -281,15 +281,20 @@ export function CanvasRender({
     [messages, canvasMessages, sameWindow, unknownReference],
   );
   const readyStatus = canvasReadyStatus(model, datasets);
+  const campaignEmpty =
+    readyStatus === "empty" &&
+    model.roles.category?.[0]?.column.dimensionIdentity ===
+      JSON.stringify(["visit", "utmCampaign"]) &&
+    datasets.some((dataset) => dataset.rows.length);
   // Shares of only the returned rows of a breakdown, whose categories may
   // overlap, say so.
   const returnedShare =
     model.roles.weight?.[0]?.dataset.metadata.categoryShare?.basis ===
     "returned-counts";
-  const rankLimit =
-    model.family === "table"
-      ? model.roles.measures?.[0]?.dataset.metadata.rankLimit
-      : undefined;
+  const rankLimit = Object.values(model.roles)
+    .flat()
+    .find((field) => field.dataset.metadata.rankLimit)?.dataset
+    .metadata.rankLimit;
   const caveats = [
     note,
     returnedShare ? messages.customDashboards.returnedCategoryShare : null,
@@ -340,6 +345,7 @@ export function CanvasRender({
   return (
     <CardShell
       bare={focus}
+      emptyText={campaignEmpty ? copy.noCampaign : undefined}
       meta={demoSampled ? copy.demoSample : undefined}
       title={title}
       status={status === "ready" ? readyStatus : status}
