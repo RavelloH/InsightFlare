@@ -109,11 +109,13 @@ async function itemsOf(
       "signals" | "automated" | "series" | "live"
     >;
     const known = items.get(row.insightId);
-    const signal = row.lead
+    const lead = row.lead
       ? (JSON.parse(row.lead) as InsightSignal)
       : (known?.signal ?? signals[0]!);
-    // The last hours have a course and a source of their own.
-    const isLive = signal.window === "hours";
+    // The last hours have a course and a source of their own. A message that is
+    // sent late tells what was seen last, with numbers from the same time.
+    const isLive = lead.window === "hours";
+    const signal = isLive ? (live?.signal ?? lead) : lead;
     const source = isLive ? live?.source : insightMainSource({ signals })?.name;
     // The days are those of the first signal, which can be another one.
     const isCounted =

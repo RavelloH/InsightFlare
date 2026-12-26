@@ -350,6 +350,24 @@ describe("the last hours of a site", () => {
     expect(item.series).toBeUndefined();
   });
 
+  it("are sent late with what was seen last", async () => {
+    await start();
+    ordinary(TODAY + 4 * HOUR, TODAY + 14 * HOUR);
+    crowd(TODAY + 13.6 * HOUR, 60);
+    await createRule(["live"]);
+    db.exec("ALTER TABLE notification_messages RENAME TO broken");
+    await run(TODAY + 14 * HOUR);
+    db.exec("ALTER TABLE broken RENAME TO notification_messages");
+    crowd(TODAY + 14.1 * HOUR, 90, "news.example");
+    await run(TODAY + 14.5 * HOUR);
+    const { data } = db
+      .prepare("SELECT data_json AS data FROM notification_messages")
+      .get() as { data: string };
+    const [item] = JSON.parse(data).insights;
+    expect(item.source).toBe("news.example");
+    expect(item.hourly.values.at(-1)).toBe(item.signal.value);
+  });
+
   it("are found among many others", async () => {
     await start();
     ordinary(TODAY + 4 * HOUR, TODAY + 14 * HOUR);
