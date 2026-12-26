@@ -296,6 +296,10 @@ describe("the insight task", () => {
       });
     expect(await handle("ignored", "site-2")).toBe("missing");
     expect(await handle("ignored", SITE, NOW)).toBe("changed");
+    // Nothing was decided, so no analysis has to start over.
+    expect(
+      db.prepare("SELECT SUM(decisions) AS n FROM site_insight_settings").get(),
+    ).toMatchObject({ n: 0 });
     expect(await insights()).toMatchObject([{ handling: null }]);
     expect(await handle("ignored")).toBe("saved");
     const about = () =>
@@ -346,6 +350,28 @@ describe("the insight task", () => {
     expect(await insights()).toMatchObject([
       { handling: null, handledAt: null },
     ]);
+  });
+
+  it("does not take back what has become the usual level", async () => {
+    history(60);
+    await enable({});
+    await run();
+    visitors(-1, 100);
+    tomorrow();
+    await run();
+    const [{ id, updatedAt }] = await insights();
+    const handle = (handling: "normal" | null) =>
+      saveInsightHandling(env, {
+        siteId: SITE,
+        id: id!,
+        handling,
+        seenAt: updatedAt!,
+        userId: "user-1",
+      });
+    expect(await handle("normal")).toBe("saved");
+    db.exec("UPDATE site_insights SET status = 'level'");
+    expect(await handle(null)).toBe("changed");
+    expect(await insights()).toMatchObject([{ handling: "normal" }]);
   });
 
   it("starts over when someone decides while it runs", async () => {

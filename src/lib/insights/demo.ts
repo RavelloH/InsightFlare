@@ -368,7 +368,7 @@ export function saveDemoInsightSettings(
   const settings: InsightSettings = {
     enabled: input.enabled,
     timeZone,
-    runSlot: input.runSlot ?? before.runSlot,
+    runSlot: (input.onlySwitch ? undefined : input.runSlot) ?? before.runSlot,
     pending: null,
     ...(input.enabled
       ? {

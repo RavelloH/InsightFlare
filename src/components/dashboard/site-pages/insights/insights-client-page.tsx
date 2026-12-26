@@ -148,7 +148,11 @@ export function InsightsClientPage({
             onlySwitch: true,
           }),
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: insightKeys.site(siteId) }),
+      Promise.all(
+        [insightKeys.site(siteId), insightKeys.feeds].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
+      ),
     onError: () => toast.error(copy.actionFailed),
   });
 

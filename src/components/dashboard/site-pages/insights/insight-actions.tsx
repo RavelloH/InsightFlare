@@ -90,7 +90,10 @@ export function InsightDecision({
                 },
               )}
             </p>
-            {canManage ? button(copy.undo, null) : null}
+            {/* Once it is the usual level, there is nothing to take back. */}
+            {canManage && !(handling === "normal" && item.status === "level")
+              ? button(copy.undo, null)
+              : null}
           </div>
         ) : (
           <div className="flex flex-wrap gap-2">
