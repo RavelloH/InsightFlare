@@ -461,7 +461,6 @@ export async function readDemoCanvasCardData(input: {
   readonly scheduler?: CanvasCardReadOptions["scheduler"];
 }) {
   const nowMs = input.nowMs ?? Date.now();
-  let demoSampled = false;
   const result = await readCanvasCardData(input.config, input.card, {
     nowMs,
     privateDashboard: true,
@@ -488,8 +487,10 @@ export async function readDemoCanvasCardData(input: {
     },
     executeExplore: async (siteId, dto, _filters, signal, factBrush) => {
       signal.throwIfAborted();
-      demoSampled = true;
-      return executeDemoExplore([siteId], dto, nowMs, factBrush).payload;
+      return {
+        ...executeDemoExplore([siteId], dto, nowMs, factBrush).payload,
+        demoSampled: true as const,
+      };
     },
     resolveScopedExplore: async (source) => {
       const siteIds =
@@ -510,9 +511,14 @@ export async function readDemoCanvasCardData(input: {
           signal.throwIfAborted();
           const curves =
             source.type === "team" && !factBrush && isTeamViewSeries(dto);
-          if (!curves) demoSampled = true;
-          return executeDemoExplore(siteIds, dto, nowMs, factBrush, curves)
-            .payload;
+          const { payload } = executeDemoExplore(
+            siteIds,
+            dto,
+            nowMs,
+            factBrush,
+            curves,
+          );
+          return curves ? payload : { ...payload, demoSampled: true as const };
         },
       };
     },
@@ -521,7 +527,11 @@ export async function readDemoCanvasCardData(input: {
   // no seeded observations. Give the UI fixture an empty result with the
   // same schema so it exercises the ordinary empty-card rendering path.
   if (!/^ui-empty-(cube|fat|tall|bigCube)$/.test(input.card.id))
-    return demoSampled ? { ...result, demoSampled } : result;
+    return result.queries.some(
+      (query) => query.status !== "error" && query.demoSampled,
+    )
+      ? { ...result, demoSampled: true }
+      : result;
   return {
     ...result,
     datasets: result.datasets.map((dataset) => ({

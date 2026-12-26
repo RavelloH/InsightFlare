@@ -95,7 +95,7 @@ const catalog: SourceCatalog = {
   loading: false,
 };
 
-function host(): CanvasReadHost {
+function host(demoSampled = false): CanvasReadHost {
   return {
     cacheScope: ["frame-test", "viewer", "dashboard", 1],
     read: vi.fn<CanvasReadHost["read"]>(async (cardId) => {
@@ -128,6 +128,7 @@ function host(): CanvasReadHost {
       return {
         cardId,
         status: "ok",
+        demoSampled,
         queriesExecuted: 1,
         queryLimit: 8,
         queries: [{ status: "ok", queryId: "visits", current: dataset }],
@@ -187,6 +188,21 @@ function typeInto(input: HTMLInputElement, value: string) {
   )!.set!.call(input, value);
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
+
+it("marks sampled Demo results in the live preview", async () => {
+  const node = await open(host(true));
+  await vi.waitFor(
+    async () => {
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
+      expect(
+        node.querySelector("[data-card-editor-preview]")?.textContent,
+      ).toContain(messages.customDashboards.canvas.render.demoSample);
+    },
+    { timeout: 12000 },
+  );
+}, 30000);
 
 it("uses the shared card editor frame with one form beside a live preview", async () => {
   const readHost = host();

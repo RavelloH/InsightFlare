@@ -467,7 +467,7 @@ export function canvasDistributionScene(
       ? // The ticks already read as percentages.
         undefined
       : mode !== "histogram"
-        ? axisUnit(y)
+        ? axisUnit(y, props.model.visual)
         : evenBins || !xInterval
           ? y.column.label
           : // Uneven bins plot count per unit of width, so say so.

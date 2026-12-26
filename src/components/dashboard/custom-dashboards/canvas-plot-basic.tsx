@@ -35,7 +35,7 @@ import type { DashboardInterval } from "@/lib/dashboard/query-state";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import { cn } from "@/lib/utils";
 
-import { ChartLegend, isChartDurationUnit } from "./canvas-chart-chrome";
+import { ChartLegend } from "./canvas-chart-chrome";
 import {
   CanvasChangeBadge,
   canvasMetricDisplay,
@@ -68,6 +68,7 @@ import {
   canvasRawNumericLabel,
   canvasScalar,
   canvasShownValue,
+  durationValueHasUnit,
   formatCanvasFieldCell,
   hasCanvasCompletePartition,
   sameCanvasDataset,
@@ -234,9 +235,8 @@ function MetricPlot(props: CanvasPlotProps) {
       ) : null;
     const fieldDescription = [
       canvasFieldOverride(lead, model.visual)?.label ?? lead.column.label,
-      // Values and scale endpoints already carry localized duration units.
       lead.column.unit &&
-      !isChartDurationUnit(lead.column.unit) &&
+      !durationValueHasUnit(lead, model.visual) &&
       !["decimal", "ratio", "count"].includes(lead.column.unit)
         ? lead.column.unit
         : null,
