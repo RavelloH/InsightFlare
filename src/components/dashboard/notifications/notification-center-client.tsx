@@ -225,12 +225,17 @@ export function NotificationCenterClient({
         messagesQueryKey,
         (current: typeof messagesQuery.data) => {
           if (!current) return current;
+          // A refresh in the meantime has counted it already.
+          const isCounted = current.messages.some(
+            (item) =>
+              item.id === messageId && item.requiresAttention && isUnread(item),
+          );
           return {
             ...current,
             messages: current.messages.map((item) =>
               item.id === messageId && updated ? updated : item,
             ),
-            unreadAttentionCount: target.requiresAttention
+            unreadAttentionCount: isCounted
               ? Math.max(0, current.unreadAttentionCount - 1)
               : current.unreadAttentionCount,
           };

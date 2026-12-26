@@ -205,6 +205,36 @@ describe("the notification center", () => {
     await act(async () => answer());
   });
 
+  it("does not count a message twice that a refresh already counted", async () => {
+    const items = [message("threshold", { id: "a" })];
+    await render(items);
+    const attention = () =>
+      Array.from(container.querySelectorAll("[aria-pressed]")).find(
+        ({ textContent }) =>
+          textContent?.includes(copy.tabDescriptions.attention),
+      )!.textContent;
+    expect(attention()).toContain("1");
+    let answer = () => {};
+    vi.mocked(requestAdminService).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve({ ...items[0], readAt: NOW });
+        }),
+    );
+    await act(async () => triggers()[0]!.click());
+    // The one that is left is not in this list.
+    items[0] = { ...items[0]!, readAt: NOW };
+    await act(async () =>
+      Array.from(container.querySelectorAll("button"))
+        .find(({ textContent }) => textContent?.includes(copy.refresh))!
+        .click(),
+    );
+    await settle();
+    await act(async () => answer());
+    await settle();
+    expect(attention()).toContain("1");
+  });
+
   it("only points out deliveries that failed", async () => {
     await render([
       message("threshold", {
