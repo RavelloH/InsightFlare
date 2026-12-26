@@ -21,7 +21,10 @@ import {
   buildTimeBuckets,
   buildVisitFilterSql,
   buildVisitSourceCte,
+  type D1Read,
   queryD1All,
+  readD1,
+  readD1Pair,
   timeBucketCase,
   timeBucketTimestamp,
   visitSourceBindings,
@@ -51,6 +54,18 @@ export async function queryOverviewFromD1(
   filters: FilterDocument,
   diagnostics?: D1ReadDiagnostics,
 ): Promise<OverviewAggregateRow> {
+  return readD1(
+    env,
+    overviewRead(siteId, window, filters, diagnostics),
+    diagnostics,
+  );
+}
+function overviewRead(
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  diagnostics?: D1ReadDiagnostics,
+): D1Read<OverviewAggregateRow> {
   const scopedDataset =
     scopedDatasetFor(siteId, window, filters, undefined, {
       inlineVisitEvidence: true,
@@ -129,31 +144,26 @@ ${entityCounts}
   COALESCE(sum(CASE WHEN ${visitOnly}duration_ms IS NOT NULL AND duration_ms >= 0 THEN 1 ELSE 0 END), 0) AS durationViews
 FROM ${reportSource}
 `;
-  const row =
-    (
-      await queryD1All<Record<string, unknown>>(
-        env,
-        sql,
-        [
-          ...(scopedDataset
-            ? scopedDataset.bindings.map((binding) => binding.value)
-            : [...visitSourceBindings(siteId, window), ...filter.bindings]),
-          ...(verifyBounce ? visitSourceBindings(siteId, window) : []),
-        ],
-        diagnostics,
-        {
-          id: "analytics.overview.raw.summary",
-          variant: filters.root ? "raw.filtered" : "raw.unfiltered",
-        },
-      )
-    )[0] ?? {};
   return {
-    views: Number(row.views ?? 0),
-    sessions: Number(row.sessions ?? 0),
-    visitors: Number(row.visitors ?? 0),
-    bounces: Number(row.bounces ?? 0),
-    totalDuration: Number(row.totalDuration ?? 0),
-    durationViews: Number(row.durationViews ?? 0),
+    sql,
+    bindings: [
+      ...(scopedDataset
+        ? scopedDataset.bindings.map((binding) => binding.value)
+        : [...visitSourceBindings(siteId, window), ...filter.bindings]),
+      ...(verifyBounce ? visitSourceBindings(siteId, window) : []),
+    ],
+    template: {
+      id: "analytics.overview.raw.summary",
+      variant: filters.root ? "raw.filtered" : "raw.unfiltered",
+    },
+    read: ([row = {}]) => ({
+      views: Number(row.views ?? 0),
+      sessions: Number(row.sessions ?? 0),
+      visitors: Number(row.visitors ?? 0),
+      bounces: Number(row.bounces ?? 0),
+      totalDuration: Number(row.totalDuration ?? 0),
+      durationViews: Number(row.durationViews ?? 0),
+    }),
   };
 }
 export async function queryTrendFromD1(
@@ -164,65 +174,53 @@ export async function queryTrendFromD1(
   filters: FilterDocument,
   diagnostics?: D1ReadDiagnostics,
 ): Promise<TrendAggregateRow[]> {
-  const series = await queryTrendSeriesFromD1(
-    env,
-    siteId,
-    window,
-    interval,
-    filters,
-    diagnostics,
-    false,
-  );
-  return series.rows;
+  const read = trendRead(siteId, window, interval, filters, diagnostics, false);
+  return (await readD1(env, read, diagnostics)).rows;
 }
 /**
  * The summary and the trend of one period in one read. Every session belongs
  * to one bucket and every visit to one bucket, so their totals add up. Only
  * a visitor can return in a later bucket and has to be counted separately.
  */
-export async function queryOverviewAndTrendFromD1(
-  env: Env,
+function overviewAndTrendRead(
   siteId: string,
   window: QueryWindow,
   interval: Interval,
   filters: FilterDocument,
   diagnostics?: D1ReadDiagnostics,
-): Promise<{ value: OverviewAggregateRow; detailRows: TrendAggregateRow[] }> {
-  const { rows, visitors } = await queryTrendSeriesFromD1(
-    env,
-    siteId,
-    window,
-    interval,
-    filters,
-    diagnostics,
-    true,
-  );
-  const value: OverviewAggregateRow = {
-    views: 0,
-    sessions: 0,
-    visitors,
-    bounces: 0,
-    totalDuration: 0,
-    durationViews: 0,
+): D1Read<{ value: OverviewAggregateRow; detailRows: TrendAggregateRow[] }> {
+  const trend = trendRead(siteId, window, interval, filters, diagnostics, true);
+  return {
+    ...trend,
+    read: (result) => {
+      const { rows, visitors } = trend.read(result);
+      const value: OverviewAggregateRow = {
+        views: 0,
+        sessions: 0,
+        visitors,
+        bounces: 0,
+        totalDuration: 0,
+        durationViews: 0,
+      };
+      for (const row of rows) {
+        value.views += row.views;
+        value.sessions += row.sessions;
+        value.bounces += row.bounces;
+        value.totalDuration += row.totalDuration;
+        value.durationViews += row.durationViews;
+      }
+      return { value, detailRows: rows };
+    },
   };
-  for (const row of rows) {
-    value.views += row.views;
-    value.sessions += row.sessions;
-    value.bounces += row.bounces;
-    value.totalDuration += row.totalDuration;
-    value.durationViews += row.durationViews;
-  }
-  return { value, detailRows: rows };
 }
-async function queryTrendSeriesFromD1(
-  env: Env,
+function trendRead(
   siteId: string,
   window: QueryWindow,
   interval: Interval,
   filters: FilterDocument,
   diagnostics: D1ReadDiagnostics | undefined,
   withPeriodVisitors: boolean,
-): Promise<{ rows: TrendAggregateRow[]; visitors: number }> {
+): D1Read<{ rows: TrendAggregateRow[]; visitors: number }> {
   const scopedDataset =
     scopedDatasetFor(siteId, window, filters) ??
     scopedDatasetForUnpreparedReader(
@@ -368,10 +366,9 @@ FROM combined
 GROUP BY bucket
 ORDER BY bucket ASC
 `;
-  const result = await queryD1All<Record<string, unknown>>(
-    env,
+  return {
     sql,
-    [
+    bindings: [
       ...(scopedDataset
         ? scopedDataset.bindings.map((binding) => binding.value)
         : [...visitSourceBindings(siteId, window), ...filter.bindings]),
@@ -379,25 +376,26 @@ ORDER BY bucket ASC
       ...sessionBucket.bindings,
       ...(verifyBounce ? visitSourceBindings(siteId, window) : []),
     ],
-    diagnostics,
-    {
+    template: {
       id: withPeriodVisitors
         ? "analytics.overview.raw.summary_trend"
         : "analytics.trend.raw.series",
       variant: filters.root ? "raw.filtered" : "raw.unfiltered",
     },
-  );
-  const rows = result.map((row) => ({
-    bucket: Number(row.bucket ?? 0),
-    timestampMs: timeBucketTimestamp(buckets, Number(row.bucket ?? 0)),
-    views: Number(row.views ?? 0),
-    visitors: Number(row.visitors ?? 0),
-    sessions: Number(row.sessions ?? 0),
-    bounces: Number(row.bounces ?? 0),
-    totalDuration: Number(row.totalDuration ?? 0),
-    durationViews: Number(row.durationViews ?? 0),
-  }));
-  return { rows, visitors: Number(result[0]?.periodVisitors ?? 0) };
+    read: (result) => ({
+      rows: result.map((row) => ({
+        bucket: Number(row.bucket ?? 0),
+        timestampMs: timeBucketTimestamp(buckets, Number(row.bucket ?? 0)),
+        views: Number(row.views ?? 0),
+        visitors: Number(row.visitors ?? 0),
+        sessions: Number(row.sessions ?? 0),
+        bounces: Number(row.bounces ?? 0),
+        totalDuration: Number(row.totalDuration ?? 0),
+        durationViews: Number(row.durationViews ?? 0),
+      })),
+      visitors: Number(result[0]?.periodVisitors ?? 0),
+    }),
+  };
 }
 /**
  * Site-level activity is a composite concern, not a breakdown metric. Keep
@@ -469,9 +467,15 @@ export async function queryOverviewAggregate(
   window: QueryWindow,
   filters: FilterDocument,
   diagnostics?: D1ReadDiagnostics,
-  options?: { viewsBaselineTailFromMs?: number; detailInterval?: Interval },
+  options?: {
+    viewsBaselineTailFromMs?: number;
+    detailInterval?: Interval;
+    /** Answered only together with a raw read, else by a call of its own. */
+    previousWindow?: QueryWindow;
+  },
 ): Promise<
   PreferredSourceResult<OverviewAggregateRow> & {
+    previous?: OverviewAggregateRow;
     viewsBaseline?: RealtimeViewsBaseline;
     detailRows?: TrendAggregateRow[];
   }
@@ -531,27 +535,41 @@ export async function queryOverviewAggregate(
       };
     }
   }
-  if (options?.detailInterval) {
+  const summaryRead = () => {
+    const summary = overviewRead(siteId, window, filters, diagnostics);
     return {
-      ...(await queryOverviewAndTrendFromD1(
-        env,
+      ...summary,
+      read: (rows: Record<string, unknown>[]) => ({
+        value: summary.read(rows),
+      }),
+    };
+  };
+  const current: D1Read<{
+    value: OverviewAggregateRow;
+    detailRows?: TrendAggregateRow[];
+  }> = options?.detailInterval
+    ? overviewAndTrendRead(
         siteId,
         window,
         options.detailInterval,
         filters,
         diagnostics,
-      )),
-      source: "d1",
-      diagnosticSource: "raw",
-      approximateVisitors: false,
-    };
-  }
-  return {
-    value: await queryOverviewFromD1(env, siteId, window, filters, diagnostics),
+      )
+    : summaryRead();
+  const raw = {
     source: "d1",
     diagnosticSource: "raw",
     approximateVisitors: false,
-  };
+  } as const;
+  if (!options?.previousWindow)
+    return { ...(await readD1(env, current, diagnostics)), ...raw };
+  const [result, previous] = await readD1Pair(
+    env,
+    current,
+    overviewRead(siteId, options.previousWindow, filters, diagnostics),
+    diagnostics,
+  );
+  return { ...result, previous, ...raw };
 }
 export async function queryTrendAggregate(
   env: Env,

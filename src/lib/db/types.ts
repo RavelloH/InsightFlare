@@ -8,6 +8,9 @@ export interface DatabaseStatement {
   readonly sql: string;
   readonly bindings?: readonly DatabaseBinding[];
   readonly tag?: string;
+  /** Prepares the statement in a context, which gives it a name in the metrics
+   * when several statements are sent together. */
+  readonly prepareIn?: <T>(prepare: () => T) => T;
 }
 
 export interface DatabaseRuntime {

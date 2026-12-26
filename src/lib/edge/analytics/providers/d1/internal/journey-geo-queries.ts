@@ -172,17 +172,14 @@ LIMIT ${countLimit}
 `;
   let pointRows: Record<string, unknown>[];
   let countRows: Record<string, unknown>[];
+  // The shared statement counts by country.
   const shared =
-    batch && !filters.root && !diagnostics
+    batch && level === "country" && !diagnostics
       ? await readWithVisitCards(
           env,
           siteId,
           window,
-          {
-            ctes: scopedDataset?.ctes ?? buildVisitSourceCte(),
-            relation: source,
-            bindings,
-          },
+          filters,
           { kind: "map", pointLimit: limit },
           batch.audience,
           batch.signal,

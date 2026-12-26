@@ -5,11 +5,6 @@ import type {
 } from "@/lib/dashboard/client/data/types";
 import { toQueryString } from "@/lib/dashboard/client/utils";
 import type { ManagementJsonValue } from "@/lib/dashboard/management-data";
-import {
-  analyticsFilterRegistry,
-  filterDocumentHasSimpleEventFacts,
-  parseFilterParams,
-} from "@/lib/filter-contract";
 import { createTaskSlots } from "@/lib/task-slots";
 // Concurrent identical GET requests share a single in-flight promise so a
 // dashboard page mounting many cards at once does not fan out into multiple
@@ -62,9 +57,9 @@ type PrivateReadGroup = {
   timer?: ReturnType<typeof setTimeout>;
 };
 const privateReadGroups = new Map<string, PrivateReadGroup>();
-const PRIVATE_BATCH_SIZE = 4;
-// Without filters, one statement serves all cards and the map of the overview.
-const UNFILTERED_OVERVIEW_BATCH_SIZE = 5;
+const CONVERSION_BATCH_SIZE = 4;
+// One statement serves all cards and the map of the overview.
+const OVERVIEW_BATCH_SIZE = 5;
 // The technology, sources, UTM and attribution pages: all reports of one page
 // read the same visits or conversions, so one statement serves them.
 const REPORT_BATCH_SIZE = 7;
@@ -93,15 +88,8 @@ const REPORT_PARAMS = [
   "secondaryLimit",
 ];
 function batchableOverviewPath(path: string): boolean {
-  return /^(?:page-query|overview-page-(?:path|title|hostname)|overview-source-channel|overview-client-(?:browser|os-version|device-type|language|screen-size)|overview-geo-(?:country|region|city|continent|timezone|organization))$/.test(
+  return /^(?:page-query|overview-page-(?:path|title|hostname)|overview-source-(?:channel|domain)|overview-client-(?:browser|os-version|device-type|language|screen-size)|overview-geo-(?:points|country|region|city|continent|timezone|organization))$/.test(
     path,
-  );
-}
-function isUnfilteredOverviewPath(path: string): boolean {
-  return (
-    batchableOverviewPath(path) ||
-    path === "overview-source-domain" ||
-    path === "overview-geo-points"
   );
 }
 function abortError(): Error {
@@ -286,9 +274,7 @@ function queuePrivateRead<T>(
     !params ||
     (report < 0 &&
       !conversion &&
-      (!(filtered
-        ? batchableOverviewPath(endpoint)
-        : isUnfilteredOverviewPath(endpoint)) ||
+      (!batchableOverviewPath(endpoint) ||
         !Number.isInteger(Number(params.limit)) ||
         Number(params.limit) < 1 ||
         Number(params.limit) > maxLimit)) ||
@@ -303,35 +289,6 @@ function queuePrivateRead<T>(
   if (query.length > 8192) return undefined;
   if (conversion && unmergeableReads.has(conversionIdentity(endpoint, query)))
     return undefined;
-  if (
-    filtered &&
-    report < 0 &&
-    !conversion &&
-    params.scope !== "session" &&
-    params.scope !== "visitor"
-  ) {
-    if (
-      params.scope != null &&
-      params.scope !== "event" &&
-      params.scope !== "auto"
-    )
-      return undefined;
-    try {
-      if (
-        !filterDocumentHasSimpleEventFacts(
-          parseFilterParams(
-            new URLSearchParams(query),
-            analyticsFilterRegistry,
-          ),
-        )
-      )
-        return undefined;
-    } catch {
-      // The original GET adapter owns validation; do not turn malformed input
-      // into a different client-side error.
-      return undefined;
-    }
-  }
   const shared = new URLSearchParams(query);
   for (const name of ["limit", "sort", "direction"]) shared.delete(name);
   shared.sort();
@@ -354,9 +311,9 @@ function queuePrivateRead<T>(
         size:
           report >= 0
             ? REPORT_BATCH_SIZE
-            : conversion || filtered
-              ? PRIVATE_BATCH_SIZE
-              : UNFILTERED_OVERVIEW_BATCH_SIZE,
+            : conversion
+              ? CONVERSION_BATCH_SIZE
+              : OVERVIEW_BATCH_SIZE,
         unmergeable: conversion
           ? (item) => conversionIdentity(item.path, item.query)
           : report >= 0

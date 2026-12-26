@@ -406,7 +406,6 @@ describe("batched overview reads", () => {
             from: 1,
             to: 30,
             id,
-            // A session fact, which the cards of the overview read alone.
             "filter[session.views][gte]": value,
             ...(scope ? { scope } : {}),
           },
@@ -451,7 +450,7 @@ describe("batched overview reads", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("sends the first cards and the map of an unfiltered overview together", async () => {
+  it("sends the first cards and the map of the overview together", async () => {
     const paths = [
       "overview-page-path",
       "overview-source-domain",
@@ -511,16 +510,19 @@ describe("batched overview reads", () => {
       items: { path: string }[];
     };
     expect(items.map((item) => item.path)).toEqual(paths);
-    // A filter keeps the map and the source card out of the group.
+    // A filter, whatever it asks for, does not split the group.
     fetchMock.mockClear();
     expect(
       await Promise.all(
-        ["overview-geo-points", "overview-source-domain"].map((path) =>
-          read(path, 100),
+        paths.map((path) =>
+          read(path, 100, undefined, {
+            scope: "event",
+            "filter[session.views]": "gte:2",
+          }),
         ),
       ),
-    ).toEqual([{ single: true }, { single: true }]);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    ).toEqual(paths);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("fails every caller when the batch is not authorized", async () => {

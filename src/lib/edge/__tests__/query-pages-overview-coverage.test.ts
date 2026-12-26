@@ -38,7 +38,6 @@ import { queryRetentionFromD1 } from "@/lib/edge/analytics/providers/d1/internal
 import {
   queryLatestSiteActivity,
   queryOverviewAggregate,
-  queryOverviewAndTrendFromD1,
   queryOverviewFromD1,
   queryTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/overview";
@@ -105,10 +104,12 @@ function createD1Env(
       }),
     })),
   }));
+  const batch = (statements: { all: () => Promise<unknown> }[]) =>
+    Promise.all(statements.map((statement) => statement.all()));
 
   return {
     env: {
-      DB: { prepare } as unknown as D1Database,
+      DB: { prepare, batch } as unknown as D1Database,
       DAILY_SALT_SECRET: "test-secret",
       INGEST_DO: {} as DurableObjectNamespace,
     },
@@ -3459,15 +3460,6 @@ describe("edge overview D1 queries and handlers", () => {
             "hour",
             filters,
           );
-          expect(
-            await queryOverviewAndTrendFromD1(
-              env,
-              siteId,
-              window,
-              "hour",
-              filters,
-            ),
-          ).toEqual({ value, detailRows });
           if (detailRows.length > 0) {
             // Visitors of the hours do not add up to those of the period.
             expect(value.visitors).toBeLessThan(
@@ -4032,6 +4024,32 @@ describe("edge overview D1 queries and handlers", () => {
         call.bindings.at(call.sql.includes("bounce_fact") ? -4 : -1),
       ),
     ).toEqual(["/pricing", "/pricing"]);
+  });
+
+  it("sends both periods of a filtered overview to D1 in one request", async () => {
+    const { env, calls } = createD1Env([]);
+    const params = {
+      from: window.startMs,
+      to: window.endExclusiveMs,
+      interval: "hour",
+      includeChange: true,
+      includeDetail: true,
+      "filter[page.path]": "/pricing",
+    };
+    const batch = vi.spyOn(env.DB, "batch");
+    expect(
+      (await handleOverview(env, siteId, url("/overview", params))).ok,
+    ).toBe(true);
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(2);
+
+    // A refusal leaves nothing behind that was read for no answer.
+    calls.length = 0;
+    batch.mockRejectedValue(new Error("D1_ERROR: D1 DB is overloaded."));
+    expect(
+      (await handleOverview(env, siteId, url("/overview", params))).ok,
+    ).toBe(false);
+    expect(calls).toHaveLength(0);
   });
 
   it("maps trend handler rows without optional overview change payload", async () => {
