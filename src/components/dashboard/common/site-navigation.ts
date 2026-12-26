@@ -2,8 +2,8 @@
  * a group opens its first page and lists the others in a second row. */
 const SITE_NAVIGATION = [
   { key: "overview", sections: ["overview"] },
-  { key: "insights", sections: ["insights"] },
   { key: "realtime", sections: ["realtime"] },
+  { key: "insights", sections: ["insights"] },
   {
     key: "traffic",
     sections: ["pages", "referrers", "campaigns", "attribution"],

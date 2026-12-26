@@ -266,8 +266,8 @@ export function DashboardShell({
       hasActiveSite && activeSiteBase
         ? [
             { key: "overview", href: activeSiteBase },
-            { key: "insights", href: `${activeSiteBase}/insights` },
             { key: "realtime", href: `${activeSiteBase}/realtime` },
+            { key: "insights", href: `${activeSiteBase}/insights` },
             { key: "pages", href: `${activeSiteBase}/pages` },
             { key: "referrers", href: `${activeSiteBase}/referrers` },
             { key: "campaigns", href: `${activeSiteBase}/campaigns` },

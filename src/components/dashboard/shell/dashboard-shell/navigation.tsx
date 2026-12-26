@@ -68,8 +68,8 @@ export type AnalyticsNavKey =
   | "integration-mcp"
   | "integration-grants";
 export const VALID_ANALYTICS_SECTIONS = new Set([
-  "insights",
   "realtime",
+  "insights",
   "pages",
   "referrers",
   "sessions",
