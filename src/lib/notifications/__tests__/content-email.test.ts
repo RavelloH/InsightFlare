@@ -368,17 +368,18 @@ describe("notification email content", () => {
         target: 10,
       },
     };
-    expect(
-      renderNotificationEmailText({
-        message: message(thresholdMessage),
-        content: buildNotificationContent({
-          ...thresholdMessage,
-          severity: "warning",
-          locale: "en",
-        }),
+    const thresholdText = renderNotificationEmailText({
+      message: message(thresholdMessage),
+      content: buildNotificationContent({
+        ...thresholdMessage,
+        severity: "warning",
         locale: "en",
       }),
-    ).toContain("Traffic peak: views for Last 1 hour is 12");
+      locale: "en",
+    });
+    expect(thresholdText).toContain("views for Last 1 hour is 12");
+    // Which of the rules of a site it was.
+    expect(thresholdText).toContain("Rule: Traffic peak");
 
     const changeText = renderNotificationEmailText({
       content: changeContent,
@@ -464,7 +465,7 @@ describe("notification email content", () => {
       "signup events for Last 3 days is 1,200, matching threshold > 1,000.",
     );
 
-    // Which of the rules of a site it was.
+    // The rule stands on a line of its own.
     expect(
       threshold({
         ruleName: "Traffic peak",
@@ -473,9 +474,7 @@ describe("notification email content", () => {
         value: 12,
         target: 10,
       }),
-    ).toBe(
-      "Traffic peak: views for Last 1 hour is 12, matching threshold > 10.",
-    );
+    ).toBe("views for Last 1 hour is 12, matching threshold > 10.");
 
     const change = (data: Record<string, unknown>) =>
       buildNotificationContent({

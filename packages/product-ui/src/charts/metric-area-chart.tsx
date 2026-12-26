@@ -45,7 +45,7 @@ export interface MetricAreaChartProps {
   label: string;
   formatValue: (value: number) => string;
   animationKey: string;
-  comparisonPoints?: ReadonlyArray<MetricAreaPoint>;
+  comparisonPoints?: MetricAreaChartProps["points"];
   comparisonColor?: string;
   comparisonLabel?: string;
   /**

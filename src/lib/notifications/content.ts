@@ -12,6 +12,12 @@ import type {
   NotificationSeverity,
 } from "./message-types";
 import { rollingHoursFromKey, RULE_METRICS } from "./metric-condition";
+import {
+  notificationReportDate,
+  reportChange,
+  reportNumbers,
+  reportPeriod,
+} from "./report-content";
 
 export { formatNotificationNumber } from "./email-format";
 
@@ -109,49 +115,39 @@ export function notificationChangeLabel(
   )}`;
 }
 
+/** The same with a plus sign, where it does not follow a verb. */
+export const signedChangeLabel = (
+  locale: Locale,
+  data: Record<string, unknown>,
+): string =>
+  `${Number(data.change) > 0 ? "+" : ""}${notificationChangeLabel(locale, data)}`;
+
 function reportContent(input: NotificationContentInput): NotificationContent {
   const messages = NOTIFICATION_EMAIL_MESSAGES[input.locale];
   const site = notificationSiteName(input.data);
-  const reportType =
-    typeof input.data.reportType === "string" && input.data.reportType
-      ? input.data.reportType
-      : "daily";
-  const periodLabel =
-    messages.report.periodLabels[
-      reportType as keyof typeof messages.report.periodLabels
-    ] ?? reportType;
-  const range =
-    input.data.range && typeof input.data.range === "object"
-      ? (input.data.range as Record<string, unknown>)
-      : {};
-  const date =
-    typeof range.label === "string" && range.label ? range.label : "";
-  const metrics =
-    input.data.metrics && typeof input.data.metrics === "object"
-      ? (input.data.metrics as Record<string, unknown>)
-      : {};
+  const periodLabel = messages.report.periodLabels[reportPeriod(input.data)];
+  const { metrics, previous } = reportNumbers(input.data);
+  const change = reportChange(
+    input.locale,
+    metrics.visitors,
+    previous?.visitors,
+  );
   const subject = format(messages.report.subject, { site, periodLabel });
-  const summary = format(messages.report.summary, {
-    date,
-    visitors: formatNotificationNumber(metrics.visitors, input.locale),
-    views: formatNotificationNumber(metrics.views, input.locale),
-  });
+  const summary = format(
+    change ? messages.report.summaryChange : messages.report.summary,
+    {
+      date: notificationReportDate(input.locale, input.data),
+      visitors: formatNotificationNumber(metrics.visitors, input.locale),
+      views: formatNotificationNumber(metrics.views, input.locale),
+      change: change ?? "",
+    },
+  );
   return {
     subject,
     title: format(messages.report.title, { site, periodLabel }),
     summary,
     bodyText: summary,
   };
-}
-
-/** Several rules can watch one site, so say which of them this is about. */
-function withRuleName(
-  input: NotificationContentInput,
-  summary: string,
-): string {
-  const { ruleName } = input.data;
-  if (typeof ruleName !== "string" || !ruleName.trim()) return summary;
-  return `${ruleName.trim()}${input.locale === "en" ? ": " : "："}${summary}`;
 }
 
 function thresholdContent(
@@ -178,16 +174,13 @@ function thresholdContent(
     input.locale,
   );
   const subject = format(messages.threshold.subject, { site });
-  const summary = withRuleName(
-    input,
-    format(messages.threshold.summary, {
-      window,
-      metric,
-      value,
-      operator,
-      target,
-    }),
-  );
+  const summary = format(messages.threshold.summary, {
+    window,
+    metric,
+    value,
+    operator,
+    target,
+  });
   return {
     subject,
     title: format(messages.threshold.title, { site }),
@@ -241,18 +234,11 @@ function changeContent(input: NotificationContentInput): NotificationContent {
   const window = notificationWindowLabel(input.locale, input.data.window);
   const change = notificationChangeLabel(input.locale, input.data);
   const subject = format(messages.change.subject, { site });
-  const summary = withRuleName(
-    input,
-    format(
-      input.data.compare === "same_period_last_week"
-        ? messages.change.summaryLastWeek
-        : messages.change.summary,
-      {
-        window,
-        metric,
-        change,
-      },
-    ),
+  const summary = format(
+    input.data.compare === "same_period_last_week"
+      ? messages.change.summaryLastWeek
+      : messages.change.summary,
+    { window, metric, change },
   );
   return {
     subject,

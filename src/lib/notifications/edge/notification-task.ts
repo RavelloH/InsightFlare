@@ -20,6 +20,7 @@ import type {
   ScheduledTaskOutcome,
 } from "@/lib/edge/scheduled-tasks/runner";
 import type { Env } from "@/lib/edge/types";
+import type { NotificationChart } from "@/lib/notifications/chart";
 import { insightMessageDraft } from "@/lib/notifications/insight-message";
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
 import { buildLocalizedNotificationMessageFields } from "@/lib/notifications/localized-message";
@@ -30,6 +31,7 @@ import type {
 import { DEFAULT_RETENTION_CONFIG } from "@/lib/retention";
 import type { ScheduledTaskRetentionConfig } from "@/lib/scheduled-tasks";
 
+import { loadNotificationChart } from "./chart-data";
 import { notificationRecipientRows } from "./database-projections";
 import { deliverNotificationMessage } from "./delivery";
 import {
@@ -153,16 +155,53 @@ async function recipientDrafts(
     return draft ? [{ user, draft }] : [];
   });
 }
-async function createAndDeliverMessages(input: {
+interface TriggeredRun {
   env: Env;
   context: ScheduledTaskContext;
   rule: NotificationRule;
   evaluation: TriggeredEvaluation;
+  /** The moment the rule looked at, which can be before it was triggered. */
+  evaluatedAt: number;
   triggeredAt: number;
   summary: NotificationTaskSummary;
   cache: NotificationInvocationCache;
   retention: ScheduledTaskRetentionConfig;
-}): Promise<NotificationMessage[]> {
+}
+/** The numbers of a message without the many of its chart. */
+function loggedData({ chart: _chart, ...data }: Record<string, unknown> = {}) {
+  return data;
+}
+/** A message is sent without a chart rather than not at all. */
+async function chartFor({
+  env,
+  context,
+  rule,
+  evaluation,
+  evaluatedAt,
+}: TriggeredRun): Promise<{ chart?: NotificationChart }> {
+  try {
+    const chart = await loadNotificationChart(
+      env,
+      rule,
+      evaluation.message,
+      evaluatedAt,
+    );
+    return chart ? { chart } : {};
+  } catch (error) {
+    await context.logger.warn(
+      "notification_chart_failed",
+      "Notification chart could not be read; sending without it",
+      {
+        ruleId: rule.id,
+        error: error instanceof Error ? error.message : String(error),
+      },
+    );
+    return {};
+  }
+}
+async function createAndDeliverMessages(
+  input: TriggeredRun,
+): Promise<NotificationMessage[]> {
   const { env, context, rule, evaluation, triggeredAt, summary } = input;
   const { cache, retention } = input;
   const recipients = await recipientDrafts(env, rule, evaluation);
@@ -185,10 +224,13 @@ async function createAndDeliverMessages(input: {
       ruleId: rule.id,
       batchId,
       recipientCount: recipients.length,
-      ...(evaluation.insights ? evaluation.data : evaluation.message.data),
+      ...loggedData(
+        evaluation.insights ? evaluation.data : evaluation.message.data,
+      ),
     },
   );
 
+  const course = await chartFor(input);
   for (const { user, draft } of recipients) {
     const locale = resolveNotificationLocale(user.preferredLocale);
     const localized = buildLocalizedNotificationMessageFields({
@@ -219,7 +261,8 @@ async function createAndDeliverMessages(input: {
       data: {
         ruleId: rule.id,
         batchId,
-        ...(draft.data ?? {}),
+        ...draft.data,
+        ...course,
         locale: localized.locale,
       },
       triggeredAt,
@@ -336,6 +379,7 @@ export async function runNotificationTick(
         context,
         rule,
         evaluation,
+        evaluatedAt: now,
         triggeredAt: checkedAt,
         summary,
         cache,
@@ -474,6 +518,7 @@ export async function runNotificationRuleManually(input: {
     context,
     rule,
     evaluation,
+    evaluatedAt: checkedAt,
     triggeredAt: checkedAt,
     summary,
     cache,

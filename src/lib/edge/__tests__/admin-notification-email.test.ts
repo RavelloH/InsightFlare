@@ -346,6 +346,13 @@ describe("admin notification email handlers", () => {
         }),
       }),
     );
+    // It looks like any other message, with a picture and a link.
+    const sent = JSON.parse(String(fetchMock.mock.calls[0]![1]!.body));
+    expect(sent.html).toContain(
+      'src="https://app.test/api/public/notification-image?v=1&amp;',
+    );
+    expect(sent.html).toContain('href="https://app.test/en/app/inbox"');
+    expect(sent.text).toContain("https://app.test/en/app/inbox");
     fetchMock.mockRestore();
   });
 
@@ -616,5 +623,69 @@ describe("admin notification email handlers", () => {
       expect(response.status).toBe(400);
       fetchMock.mockRestore();
     }
+  });
+
+  describe("the address of this instance", () => {
+    const savedUrl = (upsert: MockStatement) =>
+      JSON.parse(upsert.bind.mock.calls[0]![1]).baseUrl;
+
+    it("is taken from the request until somebody sets it", async () => {
+      const upsert = statement();
+      const response = await handleNotificationEmailConfigAdmin(
+        jsonRequest({ fromName: "Mail" }),
+        createEnv([statement(), upsert]),
+      );
+      expect(savedUrl(upsert)).toBe("https://app.test");
+      expect((await jsonOf(response)).data.baseUrl).toBe("https://app.test");
+
+      const own = statement();
+      await handleNotificationEmailConfigAdmin(
+        jsonRequest({ baseUrl: "https://stats.example.test/en/app" }),
+        createEnv([statement(), own]),
+      );
+      expect(savedUrl(own)).toBe("https://stats.example.test");
+
+      const kept = statement();
+      await handleNotificationEmailConfigAdmin(
+        jsonRequest({ fromName: "Mail" }),
+        createEnv([
+          statement({ first: row({ baseUrl: "https://stats.example.test" }) }),
+          kept,
+        ]),
+      );
+      expect(savedUrl(kept)).toBe("https://stats.example.test");
+
+      const cleared = statement();
+      await handleNotificationEmailConfigAdmin(
+        jsonRequest({ baseUrl: " " }),
+        createEnv([
+          statement({ first: row({ baseUrl: "https://stats.example.test" }) }),
+          cleared,
+        ]),
+      );
+      expect(savedUrl(cleared)).toBe("https://app.test");
+    });
+
+    it("is refused unless it is a web address", async () => {
+      for (const baseUrl of ["example", "javascript:alert(1)"])
+        expect(
+          (
+            await handleNotificationEmailConfigAdmin(
+              jsonRequest({ baseUrl }),
+              createEnv([]),
+            )
+          ).status,
+        ).toBe(400);
+    });
+
+    it("is added to settings from before it was known", async () => {
+      const upsert = statement();
+      const response = await handleNotificationEmailConfigAdmin(
+        request(),
+        createEnv([statement({ first: row({ enabled: true }) }), upsert]),
+      );
+      expect(savedUrl(upsert)).toBe("https://app.test");
+      expect((await jsonOf(response)).data.baseUrl).toBe("https://app.test");
+    });
   });
 });

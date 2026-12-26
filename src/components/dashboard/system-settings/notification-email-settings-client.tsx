@@ -70,7 +70,7 @@ interface TestEmailResponse {
 }
 type FormState = Pick<
   PublicNotificationEmailConfig,
-  "enabled" | "provider" | "fromName" | "fromEmail" | "replyTo"
+  "enabled" | "provider" | "fromName" | "fromEmail" | "replyTo" | "baseUrl"
 >;
 function defaultConfig(): PublicNotificationEmailConfig {
   return {
@@ -79,6 +79,7 @@ function defaultConfig(): PublicNotificationEmailConfig {
     fromName: "InsightFlare",
     fromEmail: "",
     replyTo: "",
+    baseUrl: "",
     resend: {
       configured: false,
       apiKeyHint: "",
@@ -93,6 +94,7 @@ function toFormState(config: PublicNotificationEmailConfig): FormState {
     fromName: config.fromName,
     fromEmail: config.fromEmail,
     replyTo: config.replyTo,
+    baseUrl: config.baseUrl,
   };
 }
 async function saveEmailConfig(
@@ -160,6 +162,7 @@ export function NotificationEmailSettingsClient({
       form.fromName !== persisted.fromName ||
       form.fromEmail !== persisted.fromEmail ||
       form.replyTo !== persisted.replyTo ||
+      form.baseUrl !== persisted.baseUrl ||
       apiKey.trim().length > 0
     );
   }, [apiKey, config, form]);
@@ -201,6 +204,7 @@ export function NotificationEmailSettingsClient({
       fromName: form.fromName,
       fromEmail: form.fromEmail,
       replyTo: form.replyTo,
+      baseUrl: form.baseUrl,
     };
     if (nextApiKey) body.resendApiKey = nextApiKey;
 
@@ -433,6 +437,30 @@ export function NotificationEmailSettingsClient({
                           setApiKey(event.target.value);
                         }}
                       />
+                    </div>
+
+                    <div className="space-y-2 md:col-span-2">
+                      <Label htmlFor="system-email-base-url">
+                        {copy.baseUrlLabel}
+                      </Label>
+                      <Input
+                        id="system-email-base-url"
+                        type="url"
+                        value={form.baseUrl}
+                        placeholder="https://insightflare.example.com"
+                        maxLength={300}
+                        disabled={loading || saving}
+                        aria-describedby="system-email-base-url-hint"
+                        onChange={(event) =>
+                          updateForm("baseUrl", event.target.value)
+                        }
+                      />
+                      <p
+                        id="system-email-base-url-hint"
+                        className="text-xs text-muted-foreground"
+                      >
+                        {copy.baseUrlDescription}
+                      </p>
                     </div>
                   </div>
 

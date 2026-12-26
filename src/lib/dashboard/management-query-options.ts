@@ -32,6 +32,7 @@ import {
 } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
 import type { PublicNotificationEmailConfig } from "@/lib/notifications/email-config";
+import type { NotificationPlaces } from "@/lib/notifications/links";
 import type { ScheduledTasksData } from "@/lib/scheduled-tasks";
 import type { SiteSettingsConfig } from "@/lib/site-settings";
 
@@ -108,6 +109,7 @@ export function notificationCenterQueryOptions(
     (signal) =>
       requestAdminService<{
         messages: NotificationMessageData[];
+        places?: NotificationPlaces;
         unreadAttentionCount: number;
       }>("notifications", {
         params: { teamId, ruleId: ruleId || undefined, locale, limit: 80 },
@@ -115,6 +117,7 @@ export function notificationCenterQueryOptions(
       }),
     (snapshot: NotificationCenterInitialData) => ({
       messages: snapshot.messages as NotificationMessageData[],
+      places: snapshot.places,
       unreadAttentionCount: snapshot.unreadAttentionCount,
     }),
     deferred,

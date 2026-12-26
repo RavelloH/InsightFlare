@@ -2,6 +2,7 @@ import { Hono } from "hono";
 
 import { readAgentSkill, skillDirectory } from "@/lib/agent/skills/registry";
 import type { AppEnv } from "@/lib/hono/types";
+import { requestBaseUrl } from "@/lib/request-base-url";
 
 import skillsSpec from "../../../../docs/skills.json";
 
@@ -23,14 +24,6 @@ Preferred-Languages: en, zh, ja
 Acknowledgments: https://github.com/RavelloH/InsightFlare
 Policy: https://github.com/RavelloH/InsightFlare/blob/main/SECURITY.md
 `;
-
-function getBaseUrl(request: Request): string {
-  const host =
-    request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-  const proto = request.headers.get("x-forwarded-proto") ?? "https";
-  if (!host) return new URL(request.url).origin;
-  return `${proto}://${host}`;
-}
 
 export const wellKnownRoutes = new Hono<AppEnv>();
 
@@ -100,7 +93,7 @@ wellKnownRoutes.get("/.well-known/openapi.json", async (c) => {
     return new Response(null, { status: 200, headers: JSON_HEADERS });
   }
   const { spec } = await loadOpenApiState();
-  const baseUrl = getBaseUrl(c.req.raw);
+  const baseUrl = requestBaseUrl(c.req.raw);
   const dynamicSpec = {
     ...spec,
     servers: spec.servers.map(
@@ -213,7 +206,7 @@ wellKnownRoutes.get("/.well-known/api-operations/:filename", async (c) => {
   const entry = operationsById.get(filename.slice(0, -5));
   if (!entry) return new Response(null, { status: 404 });
   return new Response(
-    JSON.stringify(operationDocument(spec, entry, getBaseUrl(c.req.raw))),
+    JSON.stringify(operationDocument(spec, entry, requestBaseUrl(c.req.raw))),
     {
       status: 200,
       headers: JSON_HEADERS,
@@ -230,7 +223,7 @@ wellKnownRoutes.on(
 wellKnownRoutes.get("/.well-known/skills.json", (c) => {
   const body = JSON.stringify(skillsSpec).replaceAll(
     "${baseUrl}",
-    getBaseUrl(c.req.raw),
+    requestBaseUrl(c.req.raw),
   );
   return new Response(body, { status: 200, headers: JSON_HEADERS });
 });
@@ -286,7 +279,7 @@ wellKnownRoutes.on(
 
 wellKnownRoutes.get("/.well-known/change-password", (c) => {
   if (c.req.raw.method === "HEAD") return new Response(null, { status: 200 });
-  return Response.redirect(`${getBaseUrl(c.req.raw)}/app`, 302);
+  return Response.redirect(`${requestBaseUrl(c.req.raw)}/app`, 302);
 });
 
 wellKnownRoutes.on(
@@ -297,5 +290,5 @@ wellKnownRoutes.on(
 
 wellKnownRoutes.get("/.well-known/health", (c) => {
   if (c.req.raw.method === "HEAD") return new Response(null, { status: 200 });
-  return Response.redirect(`${getBaseUrl(c.req.raw)}/healthz`, 302);
+  return Response.redirect(`${requestBaseUrl(c.req.raw)}/healthz`, 302);
 });

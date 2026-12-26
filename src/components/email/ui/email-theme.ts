@@ -33,6 +33,12 @@ export const emailTheme = {
   shadow: "none",
 } as const;
 
+export const emailDirectionColors = {
+  positive: emailTheme.colors.success,
+  negative: emailTheme.colors.destructive,
+  neutral: emailTheme.colors.mutedForeground,
+} as const;
+
 export const emailTableResetStyle = {
   borderCollapse: "collapse",
   borderSpacing: "0",

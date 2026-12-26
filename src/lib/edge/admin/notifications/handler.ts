@@ -17,6 +17,7 @@ import {
 } from "@/lib/edge/admin/response";
 import { runScheduledTask } from "@/lib/edge/scheduled-tasks/runner";
 import type { Env } from "@/lib/edge/types";
+import { notificationImageUrl } from "@/lib/notifications/edge/chart-image-endpoint";
 import { renderNotificationEmail } from "@/lib/notifications/edge/email-renderer";
 import {
   countUnreadAttentionMessages,
@@ -34,6 +35,7 @@ import {
   type NotificationTaskSummary,
   runNotificationRuleManually,
 } from "@/lib/notifications/edge/notification-task";
+import { loadNotificationPlaces } from "@/lib/notifications/edge/places";
 import {
   getUserNotificationPreferences,
   updateUserNotificationPreferences,
@@ -49,7 +51,11 @@ import {
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
 import type { NotificationMessage } from "@/lib/notifications/message";
 import { isNotificationEmailPreviewType } from "@/lib/notifications/message-types";
-import { notificationEmailPreviewMessage } from "@/lib/notifications/preview-data";
+import {
+  NOTIFICATION_PREVIEW_PLACES,
+  notificationEmailPreviewMessage,
+} from "@/lib/notifications/preview-data";
+import { requestBaseUrl } from "@/lib/request-base-url";
 function stringParam(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -250,10 +256,14 @@ export async function handleNotificationEmailPreviewAdmin(
   const type = isNotificationEmailPreviewType(rawType) ? rawType : "report";
   const locale = resolveNotificationLocale(url.searchParams.get("locale"));
   const format = url.searchParams.get("format")?.trim() || "html";
+  const baseUrl = requestBaseUrl(req);
   const rendered = await renderNotificationEmail({
     message: notificationEmailPreviewMessage(type, locale),
     locale,
     timeZone: "Asia/Shanghai",
+    baseUrl,
+    places: NOTIFICATION_PREVIEW_PLACES,
+    imageUrl: (chart, tone) => notificationImageUrl(env, baseUrl, chart, tone),
   });
 
   if (format === "text") {
@@ -309,6 +319,7 @@ export async function handleNotifications(
         ok: true,
         data: {
           messages,
+          places: await loadNotificationPlaces(env, messages),
           unreadAttentionCount: await countUnreadAttentionMessages(
             env,
             actor.user.id,
@@ -333,6 +344,7 @@ export async function handleNotifications(
       ok: true,
       data: {
         messages,
+        places: await loadNotificationPlaces(env, messages),
         unreadAttentionCount: await countUnreadAttentionMessages(
           env,
           actor.user.id,

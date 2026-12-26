@@ -35,6 +35,7 @@ const createNotificationRulePreview = vi.hoisted(() => vi.fn());
 const runNotificationRuleManually = vi.hoisted(() => vi.fn());
 const runScheduledTask = vi.hoisted(() => vi.fn());
 const renderNotificationEmail = vi.hoisted(() => vi.fn());
+const loadNotificationPlaces = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/edge/admin/auth", () => ({
   requireActor,
 }));
@@ -73,6 +74,9 @@ vi.mock("@/lib/notifications/edge/notification-task", () => ({
 }));
 vi.mock("@/lib/edge/scheduled-tasks/runner", () => ({
   runScheduledTask,
+}));
+vi.mock("@/lib/notifications/edge/places", () => ({
+  loadNotificationPlaces,
 }));
 vi.mock("@/lib/notifications/edge/email-renderer", () => ({
   renderNotificationEmail,
@@ -131,6 +135,10 @@ describe("admin notification handlers", () => {
     listNotificationMessagesForTeam.mockResolvedValue([{ id: "msg-team" }]);
     listNotificationMessagesForUser.mockResolvedValue([{ id: "msg-user" }]);
     countUnreadAttentionMessages.mockResolvedValue(2);
+    loadNotificationPlaces.mockResolvedValue({
+      teams: { t: "team" },
+      sites: {},
+    });
     markNotificationMessageRead.mockResolvedValue({ id: "msg-1", readAt: 1 });
     markAllNotificationMessagesRead.mockResolvedValue(3);
     getUserNotificationPreferences.mockResolvedValue({ channels: {} });
@@ -632,6 +640,13 @@ describe("admin notification handlers", () => {
 
     expect(teamResponse.status).toBe(200);
     expect(userResponse.status).toBe(200);
+    for (const response of [teamResponse, userResponse])
+      expect(await response.json()).toMatchObject({
+        data: { places: { teams: { t: "team" } } },
+      });
+    expect(loadNotificationPlaces).toHaveBeenCalledWith(expect.anything(), [
+      { id: "msg-team" },
+    ]);
     expect(listNotificationMessagesForTeam).toHaveBeenCalledWith(
       expect.anything(),
       {

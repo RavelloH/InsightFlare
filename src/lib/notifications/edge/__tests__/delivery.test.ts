@@ -8,6 +8,7 @@ const updateNotificationDeliveryResult = vi.hoisted(() => vi.fn());
 const readConfig = vi.hoisted(() => vi.fn());
 const decryptNotificationSecret = vi.hoisted(() => vi.fn());
 const renderNotificationEmail = vi.hoisted(() => vi.fn());
+const loadNotificationPlaces = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/notifications/edge/message-store", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -20,6 +21,10 @@ vi.mock("@/lib/edge/system-config", () => ({
 
 vi.mock("@/lib/edge/auth/secret-encryption", () => ({
   decryptNotificationSecret,
+}));
+
+vi.mock("@/lib/notifications/edge/places", () => ({
+  loadNotificationPlaces,
 }));
 
 vi.mock("@/lib/notifications/edge/email-renderer", () => ({
@@ -616,5 +621,41 @@ describe("notification delivery", () => {
     expect(
       updateNotificationDeliveryResult.mock.calls[0]?.[1].errorMessage,
     ).toContain("TypeError: offline");
+  });
+
+  it("tells the email where this instance is, and looks up places once", async () => {
+    readConfig.mockResolvedValue({
+      enabled: true,
+      provider: "resend",
+      fromEmail: "from@example.test",
+      baseUrl: "https://app.test",
+      resend: { configured: true, apiKeyEncrypted: "encrypted" },
+    });
+    decryptNotificationSecret.mockResolvedValue("re_secret");
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(JSON.stringify({ id: "sent" })),
+    );
+    const places = { teams: { "team-1": "first" }, sites: {} };
+    loadNotificationPlaces.mockResolvedValue(places);
+    const user = {
+      id: "user-1",
+      email: "user@example.test",
+      preferencesJson: "{}",
+    };
+    const env = { MAIN_SECRET: "main-secret" } as never;
+    const cache = createNotificationInvocationCache();
+    await deliverNotificationMessage(env, message(), user, { cache });
+    await deliverNotificationMessage(env, message(), user, { cache });
+    expect(loadNotificationPlaces).toHaveBeenCalledTimes(1);
+    const input = renderNotificationEmail.mock.calls[0]![0];
+    expect(input).toMatchObject({ baseUrl: "https://app.test", places });
+    expect(
+      await input.imageUrl(
+        { kind: "bars", times: [1, 2], values: [1, 2] },
+        "neutral",
+      ),
+    ).toMatch(/^https:\/\/app\.test\/api\/public\/notification-image\?v=1&/);
+    await deliverNotificationMessage(env, message(), user, {});
+    expect(loadNotificationPlaces).toHaveBeenCalledTimes(2);
   });
 });

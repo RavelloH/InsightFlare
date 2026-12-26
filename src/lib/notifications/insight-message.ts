@@ -2,18 +2,25 @@ import type { Locale } from "@/lib/i18n/config";
 import { insightText } from "@/lib/i18n/generated/notification-email";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightItem } from "@/lib/insights/api";
+import { insightBars } from "@/lib/insights/bars";
 import type { InsightSignal } from "@/lib/insights/detect";
-import type { InsightChangeKind } from "@/lib/insights/lifecycle";
+import type {
+  InsightChangeKind,
+  InsightSeries,
+} from "@/lib/insights/lifecycle";
 import {
   insightChange,
   insightDayRange,
   insightName,
   insightNumbers,
+  insightSubject,
   type InsightTextContext,
   type InsightTextMessages,
   insightTitle,
+  insightValue,
 } from "@/lib/insights/text";
 
+import type { NotificationChart } from "./chart";
 import { NOTIFICATION_EMAIL_MESSAGES } from "./email-i18n";
 import type { NotificationMessageDraft } from "./message";
 import type { NotificationSeverity } from "./message-types";
@@ -33,6 +40,8 @@ export interface InsightNotificationItem extends Pick<
   readonly source?: string;
   /** Goals are stored by ID, and may be gone when the message is read. */
   readonly goal?: string;
+  /** The days around the change. */
+  readonly series?: InsightSeries;
 }
 
 /** More are only counted, and are on the insights page. */
@@ -58,6 +67,7 @@ export interface InsightItemText {
   readonly title: string;
   readonly labels: readonly string[];
   readonly numbers: string;
+  readonly change: string;
   readonly details: readonly string[];
 }
 
@@ -76,7 +86,8 @@ export function insightItemText(
         : []),
       ...(item.automated ? [insights.automated] : []),
     ],
-    numbers: `${insightNumbers(item.signal, context)} (${insightChange(item.signal, context)})`,
+    numbers: insightNumbers(item.signal, context),
+    change: insightChange(item.signal, context),
     details: [
       insightDayRange(locale, item),
       ...(item.source === undefined
@@ -88,6 +99,41 @@ export function insightItemText(
             )}`,
           ]),
     ],
+  };
+}
+
+const DAY = 86_400;
+
+/** The course of an insight, unless it was sent without one. */
+export function insightPicture(
+  locale: Locale,
+  item: InsightNotificationItem,
+): {
+  readonly chart: NotificationChart & { readonly level: number };
+  readonly label: string;
+  readonly formatValue: (value: number) => string;
+} | null {
+  const { signal, series } = item;
+  if (!series || series.values.length < 2) return null;
+  const { expected, firstDay, bars } = insightBars(signal, series, item);
+  const last = bars.length - 1;
+  const place = (day: number) =>
+    Math.min(last, Math.max(0, day - series.first));
+  return {
+    chart: {
+      kind: "bars",
+      metric: signal.metric,
+      interval: "day",
+      // Days of the site already, whoever looks at them.
+      timeZone: "UTC",
+      times: bars.map(({ day }) => day * DAY),
+      values: bars.map(({ value }) => value),
+      level: expected,
+      marks: bars.flatMap(({ changed }, index) => (changed ? [index] : [])),
+      range: [place(firstDay), place(item.lastDay)],
+    },
+    label: insightSubject(signal, contextOf(locale, item)),
+    formatValue: (value) => insightValue(signal.metric, value, locale),
   };
 }
 
@@ -144,10 +190,10 @@ export function insightContent(
       title: itemTitle(locale, item),
     });
   if (items.length === 1) {
-    const { labels, numbers } = insightItemText(locale, first);
+    const { labels, numbers, change } = insightItemText(locale, first);
     return {
       title: titleWithSite(first),
-      summary: `${labels[0]} · ${numbers}`,
+      summary: `${labels[0]} · ${numbers} (${change})`,
     };
   }
   const siteCount = Number(data.siteCount) || 1;

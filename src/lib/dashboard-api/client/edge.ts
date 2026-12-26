@@ -26,6 +26,7 @@ import {
 } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { PublicNotificationEmailConfig } from "@/lib/notifications/email-config";
+import type { NotificationPlaces } from "@/lib/notifications/links";
 import type { NotificationEmailPreviewType } from "@/lib/notifications/message-types";
 import { requestHeader } from "@/lib/request-headers";
 import type { SiteSettingsConfig } from "@/lib/site-settings";
@@ -682,6 +683,7 @@ export async function fetchNotificationMessages(input: {
   signal?: AbortSignal;
 }): Promise<{
   messages: NotificationMessageData[];
+  places?: NotificationPlaces;
   unreadAttentionCount: number;
 }> {
   const res = await fetchEdgeJson<{
@@ -705,6 +707,7 @@ export async function fetchNotificationMessages(input: {
     res.data && typeof res.data === "object"
       ? (res.data as {
           messages?: unknown;
+          places?: NotificationPlaces;
           unreadAttentionCount?: unknown;
         })
       : {};
@@ -712,6 +715,7 @@ export async function fetchNotificationMessages(input: {
     messages: Array.isArray(data.messages)
       ? (data.messages as NotificationMessageData[])
       : [],
+    ...(data.places ? { places: data.places } : {}),
     unreadAttentionCount:
       typeof data.unreadAttentionCount === "number"
         ? data.unreadAttentionCount
