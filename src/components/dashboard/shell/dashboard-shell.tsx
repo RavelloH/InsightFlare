@@ -569,7 +569,10 @@ export function DashboardShell({
           queryValue: section,
           queryDefault: section === "basic",
           notice: unsavedSections.includes(section)
-            ? messages.siteSettings.unsaved.message
+            ? {
+                label: messages.siteSettings.unsaved.message,
+                tone: "pending" as const,
+              }
             : undefined,
         }))
       : siteNavigation.pages.map((page) => ({
@@ -1395,7 +1398,10 @@ export function DashboardShell({
                   queryDefault: item.queryDefault,
                   notice:
                     item.key === "insights" && importantInsight.data
-                      ? messages.insights.openImportant
+                      ? {
+                          label: messages.insights.openImportant,
+                          tone: "news" as const,
+                        }
                       : undefined,
                 }))}
               />

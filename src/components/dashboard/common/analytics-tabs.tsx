@@ -7,6 +7,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import {
   HORIZONTAL_SCROLLBAR_OPTIONS,
   OverlayScrollbar,
@@ -91,6 +93,11 @@ type AnalyticsTabKey =
   | "settings-reports"
   | "settings-insights"
   | "settings-danger";
+interface AnalyticsTabNotice {
+  label: string;
+  /** News is green, something left to do is yellow. */
+  tone: "news" | "pending";
+}
 interface AnalyticsTabItem {
   key: AnalyticsTabKey;
   href: string;
@@ -101,7 +108,7 @@ interface AnalyticsTabItem {
   /** Set for a tab that stands for several pages. */
   active?: boolean;
   /** Marks the tab with a dot and says why. */
-  notice?: string;
+  notice?: AnalyticsTabNotice;
 }
 interface AnalyticsTabsProps {
   items: AnalyticsTabItem[];
@@ -189,6 +196,33 @@ function globalNavigationSearchParams(
     }
   }
   return next;
+}
+/** Makes room for the dot as it comes and takes it back as it goes. */
+function TabNotice({ notice }: { notice?: AnalyticsTabNotice }) {
+  return (
+    <AutoResizer animateWidth animateHeight={false} duration={0.2}>
+      <AutoTransition
+        initial={false}
+        duration={0.15}
+        transitionKey={notice?.tone ?? "none"}
+      >
+        {notice ? (
+          <span className="flex items-center pl-1.5">
+            <span
+              className={cn(
+                "size-1.5 shrink-0",
+                notice.tone === "news"
+                  ? "bg-success-indicator"
+                  : "bg-warning-indicator",
+              )}
+            >
+              <span className="sr-only">{notice.label}</span>
+            </span>
+          </span>
+        ) : null}
+      </AutoTransition>
+    </AutoResizer>
+  );
 }
 export const AnalyticsTabs = memo(function AnalyticsTabs({
   items,
@@ -437,12 +471,10 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
                 )}
               >
                 <AnalyticsIcon className="size-3.5" />
-                <span>{item.label}</span>
-                {item.notice && (
-                  <span className="size-1.5 shrink-0 bg-warning-text">
-                    <span className="sr-only">{item.notice}</span>
-                  </span>
-                )}
+                <span className="inline-flex items-center">
+                  <span>{item.label}</span>
+                  <TabNotice notice={item.notice} />
+                </span>
               </Link>
             );
           })}

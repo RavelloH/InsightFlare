@@ -220,6 +220,53 @@ describe("shell landmarks and navigation accessibility", () => {
     location.search = "";
   });
 
+  it("marks tabs with a dot in the color of what it stands for", async () => {
+    const show = (noticed: boolean) =>
+      act(async () =>
+        root.render(
+          <AnalyticsTabs
+            items={[
+              {
+                key: "insights",
+                href: "/insights",
+                label: "Insights",
+                notice: noticed
+                  ? { label: "Important changes", tone: "news" }
+                  : undefined,
+              },
+              {
+                key: "settings-basic",
+                href: "/settings",
+                label: "Basic",
+                notice: noticed
+                  ? { label: "Unsaved changes", tone: "pending" }
+                  : undefined,
+              },
+            ]}
+          />,
+        ),
+      );
+    const texts = () =>
+      Array.from(host.querySelectorAll("a")).map((link) => link.textContent);
+
+    await show(false);
+    expect(texts()).toEqual(["Insights", "Basic"]);
+
+    await show(true);
+    await vi.waitFor(() =>
+      expect(texts()).toEqual([
+        "InsightsImportant changes",
+        "BasicUnsaved changes",
+      ]),
+    );
+    const [insights, basic] = Array.from(host.querySelectorAll("a"));
+    expect(insights!.querySelector(".bg-success-indicator")).not.toBeNull();
+    expect(basic!.querySelector(".bg-warning-indicator")).not.toBeNull();
+
+    await show(false);
+    await vi.waitFor(() => expect(texts()).toEqual(["Insights", "Basic"]));
+  });
+
   it("renders geo region and city labels as plain spans without nav landmarks", async () => {
     await act(async () => {
       root.render(
