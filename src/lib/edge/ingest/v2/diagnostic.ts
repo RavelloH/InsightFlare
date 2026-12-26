@@ -12,9 +12,11 @@ import type { DoDiagnosticPayload } from "@/lib/system-performance";
 
 import { dependencyKey } from "./deps";
 import type { LogDoStorageEngine } from "./engine-storage";
-import type { LogDoMaintenance } from "./maintenance";
+import type { LogDoDiagnosticSchedule, LogDoMaintenance } from "./maintenance";
 import type { AlarmStorage } from "./scheduler";
 import { peekLiveWalMeta, readWalMeta, type WalStorage } from "./wal";
+
+export type { LogDoDiagnosticSchedule };
 
 export async function readLogDoDiagnostic(
   storage: WalStorage & Pick<AlarmStorage, "getAlarm">,
@@ -43,7 +45,7 @@ export async function readLogDoDiagnostic(
     maxEntries === undefined ? readWalMeta(storage) : peekLiveWalMeta(storage);
   if (!meta || meta.seq !== state.seq)
     throw new Error("LogDO diagnostic WAL head mismatch");
-  const schedule = maintenance.diagnostics();
+  const schedule: LogDoDiagnosticSchedule = maintenance.diagnostics();
   const byStatus: Record<string, number> = {};
   const open: DoDiagnosticPayload["visits"]["open"] = {
     total: 0,

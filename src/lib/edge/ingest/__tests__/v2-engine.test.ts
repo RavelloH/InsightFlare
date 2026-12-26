@@ -1,4 +1,4 @@
-﻿import { readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -417,7 +417,11 @@ describe("LogDO host engine", () => {
           hotVisits: 0,
           coldVisits: 1,
           flushAttemptsScope: "stream",
-          schedule: { failures: 1, retryAt: now + 90_000 },
+          schedule: {
+            failures: 1,
+            retryAt: now + 90_000,
+            lastError: "offline",
+          },
         },
       });
       expect(f.storage.counters.rowsRead - reads).toBe(0);
@@ -427,7 +431,7 @@ describe("LogDO host engine", () => {
     }
   });
 
-  it("retains D1 retry deadline across reconstruction and clears it after success", async () => {
+  it("retains D1 retry deadline and lastError across reconstruction and clears them after success", async () => {
     const f = fixture();
     try {
       await f.engine.ingest(request(pv("one")));
@@ -437,6 +441,7 @@ describe("LogDO host engine", () => {
       await f.engine.alarm();
       const retry = f.engine.maintenance.diagnostics().retryAt;
       expect(retry).toBe(now + 90_000);
+      expect(f.engine.maintenance.diagnostics().lastError).toBe("offline");
       const recovered = new LogDoEngine({
         ...f.host,
         storage: f.storage.restart(),
@@ -444,6 +449,16 @@ describe("LogDO host engine", () => {
       expect(recovered.maintenance.diagnostics()).toMatchObject({
         failures: 1,
         retryAt: retry,
+        lastError: "offline",
+      });
+      expect(await (await recovered.diagnostic()).json()).toMatchObject({
+        logdo: {
+          schedule: {
+            failures: 1,
+            retryAt: retry,
+            lastError: "offline",
+          },
+        },
       });
       f.setTime(now + 61_000);
       await recovered.alarm();
@@ -454,6 +469,16 @@ describe("LogDO host engine", () => {
       expect(recovered.maintenance.diagnostics()).toMatchObject({
         failures: 0,
         retryAt: null,
+        lastError: null,
+      });
+      expect(await (await recovered.diagnostic()).json()).toMatchObject({
+        logdo: {
+          schedule: {
+            failures: 0,
+            retryAt: null,
+            lastError: null,
+          },
+        },
       });
       expect(
         f.storage.db.prepare("SELECT v FROM meta WHERE k=2").get(),
@@ -461,6 +486,112 @@ describe("LogDO host engine", () => {
       expect(f.d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual([
         { visit_id: "one" },
       ]);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("sanitizes, truncates, overwrites, and recovers persisted D1 lastError edge cases", async () => {
+    const f = fixture();
+    try {
+      await f.engine.ingest(request(pv("one")));
+
+      // 1. Control-character sanitization, whitespace trimming, and 512-char truncation
+      const rawMessage = ` \t\r\nD1\u0000err\u001b\u007f${"x".repeat(600)}\n `;
+      const expectedSanitized = `D1 err  ${"x".repeat(600)}`.slice(0, 512);
+      f.resolveDatabase.mockRejectedValueOnce(new Error(rawMessage));
+      f.setTime(now + 60_000);
+      f.storage.alarmAt = null;
+      await f.engine.alarm();
+
+      expect(f.engine.maintenance.diagnostics().lastError).toBe(
+        expectedSanitized,
+      );
+      expect(f.engine.maintenance.diagnostics().lastError).toHaveLength(512);
+      const persistedAfterFirst = JSON.parse(
+        String(
+          (
+            f.storage.db.prepare("SELECT v FROM meta WHERE k=2").get() as {
+              v: string;
+            }
+          ).v,
+        ),
+      ) as Record<string, unknown>;
+      expect(persistedAfterFirst.lastError).toBe(expectedSanitized);
+
+      // 2. Non-Error failure overwrites stale lastError with null and omits key from meta(k=2)
+      const secondRetryAt = f.engine.maintenance.diagnostics().retryAt!;
+      f.resolveDatabase.mockRejectedValueOnce("non-error string failure");
+      f.setTime(secondRetryAt);
+      f.storage.alarmAt = null;
+      await f.engine.alarm();
+
+      expect(f.engine.maintenance.diagnostics()).toMatchObject({
+        failures: 2,
+        lastError: null,
+      });
+      const persistedAfterNonError = JSON.parse(
+        String(
+          (
+            f.storage.db.prepare("SELECT v FROM meta WHERE k=2").get() as {
+              v: string;
+            }
+          ).v,
+        ),
+      ) as Record<string, unknown>;
+      expect("lastError" in persistedAfterNonError).toBe(false);
+
+      // 3. Control-char-only Error message also normalizes to null and omits key
+      const thirdRetryAt = f.engine.maintenance.diagnostics().retryAt!;
+      f.resolveDatabase.mockRejectedValueOnce(
+        new Error(" \n\r\t\u0000\u007f "),
+      );
+      f.setTime(thirdRetryAt);
+      f.storage.alarmAt = null;
+      await f.engine.alarm();
+      expect(f.engine.maintenance.diagnostics().lastError).toBeNull();
+      const persistedAfterBlank = JSON.parse(
+        String(
+          (
+            f.storage.db.prepare("SELECT v FROM meta WHERE k=2").get() as {
+              v: string;
+            }
+          ).v,
+        ),
+      ) as Record<string, unknown>;
+      expect("lastError" in persistedAfterBlank).toBe(false);
+
+      // 4. Persisted unsanitized meta(k=2) is sanitized and truncated on constructor recovery
+      f.storage.db.prepare("UPDATE meta SET v=? WHERE k=2").run(
+        JSON.stringify({
+          failures: 3,
+          retryAt: thirdRetryAt + 120_000,
+          lastError: `\nlegacy\t\u0007error ${"y".repeat(600)}`,
+        }),
+      );
+      const recoveredLegacy = new LogDoEngine({
+        ...f.host,
+        storage: f.storage.restart(),
+      });
+      expect(recoveredLegacy.maintenance.diagnostics().lastError).toBe(
+        `legacy  error ${"y".repeat(600)}`.slice(0, 512),
+      );
+      expect(recoveredLegacy.maintenance.diagnostics().lastError).toHaveLength(
+        512,
+      );
+
+      // 5. Malformed meta(k=2) rebuilds with lastError: null
+      f.storage.db
+        .prepare("UPDATE meta SET v=? WHERE k=2")
+        .run("{malformed-json");
+      const recoveredMalformed = new LogDoEngine({
+        ...f.host,
+        storage: f.storage.restart(),
+      });
+      expect(recoveredMalformed.maintenance.diagnostics()).toMatchObject({
+        failures: 1,
+        lastError: null,
+      });
     } finally {
       f.close();
     }
