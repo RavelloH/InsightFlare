@@ -45,6 +45,18 @@ export function completeDays(
   };
 }
 
+/** As `completeDays`, for days that run by any zone from UTC-12 to UTC+14. */
+export function completeVisitorDays(
+  fromMs: number,
+  toMs: number,
+  nowMs: number,
+): { first: number; end: number } {
+  return {
+    first: Math.ceil((fromMs + 14 * 3_600_000) / 86_400_000),
+    end: Math.floor((Math.min(toMs + 1, nowMs) - 12 * 3_600_000) / 86_400_000),
+  };
+}
+
 /**
  * Every day of `[first, end)`, with zeros where nothing was recorded. Days
  * before the first recorded one are left out: a new site was not yet quiet.

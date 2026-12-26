@@ -41,7 +41,7 @@ import {
 } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
 import { AnalysisLoadError } from "@/components/dashboard/site-pages/common/analysis-load-error";
 import { useDashboardQuery } from "@/components/dashboard/site-pages/common/use-dashboard-query";
-import { startOfZonedDay } from "@/lib/analytics/time-zone";
+import { startOfZonedDay, zonedParts } from "@/lib/analytics/time-zone";
 import { fetchTrafficPatterns } from "@/lib/dashboard/client/data/traffic-patterns";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { intlLocale } from "@/lib/dashboard/format";
@@ -54,6 +54,7 @@ import {
   BASELINE_DAYS,
   compareToday,
   completeDays,
+  completeVisitorDays,
   daySeries,
   isWeekend,
   localDay,
@@ -173,6 +174,10 @@ export function TrafficPatternsClientPage({
     () => completeDays(timeWindow.from, timeWindow.to, now, timeZone),
     [now, timeWindow.from, timeWindow.to, timeZone],
   );
+  const visitorBounds = useMemo(
+    () => completeVisitorDays(timeWindow.from, timeWindow.to, now),
+    [now, timeWindow.from, timeWindow.to],
+  );
   const profile = useMemo(
     () =>
       period.data
@@ -184,22 +189,25 @@ export function TrafficPatternsClientPage({
   );
   const clock = useMemo(() => {
     if (basis === "report") return profile;
-    // Local days of visitors reach a day past either end of the period.
     return placed.data
       ? trafficProfile(
           daySeries(
             placed.data.cells,
             metric,
-            bounds.first + 1,
-            bounds.end - 1,
+            visitorBounds.first,
+            visitorBounds.end,
           ),
         )
       : null;
-  }, [basis, bounds, metric, placed.data, profile]);
+  }, [basis, metric, placed.data, profile, visitorBounds]);
 
   const otherBounds = useMemo(
     () => completeDays(otherWindow.from, otherWindow.to, now, timeZone),
     [now, otherWindow.from, otherWindow.to, timeZone],
+  );
+  const otherVisitorBounds = useMemo(
+    () => completeVisitorDays(otherWindow.from, otherWindow.to, now),
+    [now, otherWindow.from, otherWindow.to],
   );
   const reference = useMemo(
     () =>
@@ -222,12 +230,19 @@ export function TrafficPatternsClientPage({
           daySeries(
             otherPlaced.data.cells,
             metric,
-            otherBounds.first + 1,
-            otherBounds.end - 1,
+            otherVisitorBounds.first,
+            otherVisitorBounds.end,
           ),
         )
       : null;
-  }, [basis, comparison, metric, otherBounds, otherPlaced.data, reference]);
+  }, [
+    basis,
+    comparison,
+    metric,
+    otherPlaced.data,
+    otherVisitorBounds,
+    reference,
+  ]);
 
   const recent = useMemo(() => {
     if (!year.data) return null;
@@ -240,9 +255,7 @@ export function TrafficPatternsClientPage({
     const past = series.filter((day) => day.day < today);
     const current = series.find((day) => day.day === today) ?? null;
     const baseline = past.slice(-BASELINE_DAYS);
-    const fullHours = Math.floor(
-      (now - startOfZonedDay(now, timeZone)) / HOUR_MS,
-    );
+    const fullHours = zonedParts(now, timeZone).hour;
     return {
       series,
       baseline,
@@ -735,6 +748,7 @@ export function TrafficPatternsClientPage({
                   {recent ? (
                     <DailyCalendar
                       series={recent.series}
+                      today={today}
                       selected={calendarDay}
                       onSelect={setChosenDay}
                       formats={formats}

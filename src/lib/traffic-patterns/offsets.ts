@@ -38,10 +38,11 @@ export function offsetSegments(
     if (after !== current) {
       let low = at;
       let high = next;
-      while (high - low > PRECISION_MS) {
-        const middle =
+      for (;;) {
+        let middle =
           Math.floor((low + high) / (2 * PRECISION_MS)) * PRECISION_MS;
-        if (middle <= low) break;
+        if (middle <= low) middle += PRECISION_MS;
+        if (middle >= high) break;
         if (offsetMs(timeZone, middle) === current) low = middle;
         else high = middle;
       }

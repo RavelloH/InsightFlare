@@ -14,12 +14,14 @@ import { heatColor } from "./heatmap";
 /** A year of days, a column per week. */
 export const DailyCalendar = memo(function DailyCalendar({
   series,
+  today,
   selected,
   onSelect,
   formats,
   cellLabel,
 }: {
   readonly series: readonly DayValues[];
+  readonly today: number;
   readonly selected: number | null;
   readonly onSelect: (day: number) => void;
   readonly formats: PatternFormats;
@@ -37,7 +39,7 @@ export const DailyCalendar = memo(function DailyCalendar({
     total ? (steps.filter((step) => total > step).length + 1) / 4 : 0;
 
   // A full year even for a new site, so that the columns keep their size.
-  const last = series.at(-1)?.day ?? 0;
+  const last = series.at(-1)?.day ?? today;
   const lastMonday = last - weekdayOf(last);
   const start = lastMonday - 52 * 7;
   const totals = new Map(series.map((day) => [day.day, day.total]));

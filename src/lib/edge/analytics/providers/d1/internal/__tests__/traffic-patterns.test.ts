@@ -26,6 +26,7 @@ async function read(
   basis: "report" | "visitor",
   timeZone = "UTC",
   filters = parseFilterDsl("", analyticsFilterRegistry),
+  lateEvent = false,
 ) {
   const db = new DatabaseSync(":memory:");
   try {
@@ -57,6 +58,14 @@ async function read(
         at,
         zone,
       );
+    }
+    // An event inside the period, of a visit that began before it.
+    if (lateEvent) {
+      insert.run(1, "site-a", "early", "s7", "/home", day - HOUR, "Asia/Tokyo");
+      db.exec(`INSERT INTO event_names(id, site_pk, name) VALUES (7, 1, 'signup');
+      INSERT INTO events(site_pk, event_id, event_name_id, occurred_at, received_at,
+        source, visit_id, node_count, payload_bytes)
+      VALUES (1, 'e1', 7, ${day + 5 * HOUR}, ${day + 5 * HOUR}, 'server', 'early', 4, 40);`);
     }
     const env = {
       DB: createSqliteD1Database(db),
@@ -109,6 +118,21 @@ describe("traffic patterns from D1", () => {
         [hourOf(day) + 7, 1, 0],
       ],
       unplaced: { views: 2, sessions: 2 },
+    });
+  });
+
+  it("places a session known only by an event on either clock", async () => {
+    const filters = parseFilterDsl(
+      'event.name eq "signup"',
+      analyticsFilterRegistry,
+    );
+    await expect(read("report", "UTC", filters, true)).resolves.toMatchObject({
+      cells: [[hourOf(day) + 5, 0, 1]],
+    });
+    await expect(read("visitor", "UTC", filters, true)).resolves.toMatchObject({
+      // Tokyo is nine hours ahead.
+      cells: [[hourOf(day) + 14, 0, 1]],
+      unplaced: { views: 0, sessions: 0 },
     });
   });
 

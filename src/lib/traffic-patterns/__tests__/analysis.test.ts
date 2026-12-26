@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   compareToday,
   completeDays,
+  completeVisitorDays,
   daySeries,
   type DayValues,
   isWeekend,
@@ -151,6 +152,34 @@ describe("zone offsets", () => {
     ]);
     expect(offsetSegments("Asia/Kolkata", "", from, to)).toEqual([
       ["", from, to, 5.5 * HOUR],
+    ]);
+  });
+});
+
+describe("edges of zones and clocks", () => {
+  it("keeps only days that are whole for every visitor", () => {
+    const day = 86_400_000;
+    // June 1 to June 30 in UTC: the first and the last day are partial somewhere.
+    const from = Date.UTC(2026, 5, 1);
+    const to = Date.UTC(2026, 6, 1) - 1;
+    expect(completeVisitorDays(from, to, to + 10 * day)).toEqual({
+      first: Date.UTC(2026, 5, 2) / day,
+      end: Date.UTC(2026, 5, 30) / day,
+    });
+  });
+
+  it("finds a clock change inside a range of two minutes", () => {
+    const change = Date.UTC(2026, 2, 8, 7);
+    expect(
+      offsetSegments(
+        "America/New_York",
+        "ny",
+        change - 60_000,
+        change + 60_000,
+      ),
+    ).toEqual([
+      ["ny", change - 60_000, change, -5 * 3_600_000],
+      ["ny", change, change + 60_000, -4 * 3_600_000],
     ]);
   });
 });

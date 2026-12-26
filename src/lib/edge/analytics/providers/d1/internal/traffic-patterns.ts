@@ -52,6 +52,17 @@ filtered_visits AS (SELECT * FROM visit_source ${filter!.clause})`;
   const visits = scoped?.visitRelation ?? "filtered_visits";
   const byVisitor = basis === "visitor";
 
+  const eventZone = byVisitor ? "timezone" : "''";
+  const events = scoped
+    ? `
+  UNION ALL
+  SELECT session_id, occurred_at, ${eventZone}, 0 FROM ${scoped.eventRelation}`
+    : "";
+  const observations = `observations AS (
+  SELECT session_id, started_at AS at, ${byVisitor ? "timezone" : "''"} AS zone, 1 AS is_view
+  FROM ${visits}${events}
+)`;
+
   const segments: OffsetSegment[] = [];
   if (byVisitor) {
     // Only the range each zone has visits in is worth working out.
@@ -61,14 +72,18 @@ filtered_visits AS (SELECT * FROM visit_source ${filter!.clause})`;
       last: number;
     }>(
       env,
-      `WITH ${buildVisitSourceCte()}
-SELECT timezone AS zone, min(started_at) AS first, max(started_at) AS last
-FROM visit_source GROUP BY timezone`,
-      visitSourceBindings(siteId, window),
+      `WITH ${source},
+${observations}
+SELECT zone, min(at) AS first, max(at) AS last FROM observations GROUP BY zone`,
+      sourceBindings,
     );
     for (const { zone, first, last } of zones) {
       const known = normalizeTimeZone(zone);
-      if (known) segments.push(...offsetSegments(known, zone, first, last + 1));
+      if (!known) continue;
+      const found = offsetSegments(known, zone, first, last + 1);
+      // A visit that arrives between the two reads still has to be placed.
+      const [name, from, , offset] = found.pop()!;
+      segments.push(...found, [name, from, window.endExclusiveMs, offset]);
     }
   } else {
     segments.push(
@@ -76,14 +91,6 @@ FROM visit_source GROUP BY timezone`,
     );
   }
 
-  // An event of a matching session has no time zone, so only visits place a
-  // session by the visitor's clock.
-  const events =
-    scoped && !byVisitor
-      ? `
-  UNION ALL
-  SELECT session_id, occurred_at, '', 0 FROM ${scoped.eventRelation}`
-      : "";
   const sql = `
 WITH
 ${source},
@@ -92,10 +99,7 @@ offsets AS MATERIALIZED (
     json_extract(value, '$[2]') AS to_ms, json_extract(value, '$[3]') AS offset_ms
   FROM json_each(?)
 ),
-observations AS (
-  SELECT session_id, started_at AS at, ${byVisitor ? "timezone" : "''"} AS zone, 1 AS is_view
-  FROM ${visits}${events}
-),
+${observations},
 sessions AS (
   -- SQLite takes the bare zone from the row that has the minimum.
   SELECT session_id, min(at) AS at, zone FROM observations
