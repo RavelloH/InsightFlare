@@ -12,6 +12,12 @@ import {
   formatNotificationNumber,
 } from "./email-format";
 import { NOTIFICATION_EMAIL_MESSAGES } from "./email-i18n";
+import {
+  insightItemsBySite,
+  insightItemsOf,
+  insightItemText,
+  insightMoreText,
+} from "./insight-message";
 import type { NotificationMessage } from "./message";
 
 interface RenderNotificationEmailTextInput {
@@ -178,6 +184,33 @@ function renderHealthText(input: RenderNotificationEmailTextInput): string {
   ].join("\n");
 }
 
+function renderInsightText({
+  content,
+  message: { data },
+  locale,
+}: RenderNotificationEmailTextInput): string {
+  const more = insightMoreText(locale, data);
+  return [
+    content.title,
+    ...insightItemsBySite(insightItemsOf(data)).flatMap(({ site, items }) => [
+      "",
+      site,
+      ...items.flatMap((item) => {
+        const { title, labels, numbers, details } = insightItemText(
+          locale,
+          item,
+        );
+        return [
+          `- ${title} [${labels.join(" · ")}]`,
+          `  ${numbers}`,
+          `  ${details.join(" · ")}`,
+        ];
+      }),
+    ]),
+    ...(more ? ["", more] : []),
+  ].join("\n");
+}
+
 export function renderNotificationPlainText(
   input: RenderNotificationEmailTextInput,
 ): string {
@@ -186,6 +219,8 @@ export function renderNotificationPlainText(
   if (input.message.type === "threshold") return renderThresholdText(input);
   if (input.message.type === "change") return renderChangeText(input);
   if (input.message.type === "health") return renderHealthText(input);
+  if (insightItemsOf(input.message.data).length > 0)
+    return renderInsightText(input);
   return [input.content.title, "", input.content.bodyText].join("\n").trim();
 }
 

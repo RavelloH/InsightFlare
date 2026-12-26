@@ -3,8 +3,12 @@ import type {
   NotificationRuleData,
 } from "@/lib/dashboard-api/contract/types/admin";
 import { isValidLocale, type Locale } from "@/lib/i18n/config";
+import { INSIGHT_CATEGORIES } from "@/lib/insights/api";
+import { demoInsightFeed } from "@/lib/insights/demo";
+import { insightMainSource } from "@/lib/insights/text";
 import { buildNotificationContent } from "@/lib/notifications/content";
 import { renderNotificationPlainText } from "@/lib/notifications/email-text";
+import { insightMessageDraft } from "@/lib/notifications/insight-message";
 import type { NotificationMessage } from "@/lib/notifications/message";
 import type {
   NotificationMessageType,
@@ -68,6 +72,38 @@ function demoNotificationMessage(
     failedAt: input.failedAt ?? null,
     expiresAt: input.expiresAt ?? createdAt + 30 * 24 * 60 * 60,
   };
+}
+/** The latest insights of all sites of a team, as its rule would tell them. */
+export function demoInsightDraft(teamId: string) {
+  const { items, goals } = demoInsightFeed([teamId], undefined, {
+    current: true,
+    limit: 6,
+  });
+  const domains = new Map(
+    getDemoSites(teamId).map(({ id, domain }) => [id, domain]),
+  );
+  return insightMessageDraft(
+    { id: "demo-notification-rule-insights", name: "Insights of all sites" },
+    items.map((item, index) => {
+      const signal = item.signals[0]!;
+      return {
+        changeId: items.length - index,
+        siteId: item.siteId,
+        site: domains.get(item.siteId) ?? item.siteId,
+        kind: item.status === "recovered" ? "recovered" : "new",
+        family: item.family,
+        direction: item.direction,
+        important: item.important,
+        automated: item.automated,
+        startDay: item.startDay,
+        lastDay: item.lastDay,
+        signal,
+        source: insightMainSource(item)?.name,
+        goal: signal.metric === "goal" ? goals[signal.name] : undefined,
+      };
+    }),
+    items.length,
+  );
 }
 function demoTypedNotificationMessage(
   input: Omit<
@@ -197,6 +233,32 @@ export function generateDemoNotificationRules(
       updatedAt: now - 42 * 60,
     },
     {
+      id: "demo-notification-rule-insights",
+      teamId: tid,
+      siteId: null,
+      name: "Insights of all sites",
+      description: "Unusual changes, once a day.",
+      type: "health",
+      enabled: true,
+      schedule: { kind: "daily", time: "09:00", timezone: "UTC" },
+      condition: {
+        check: "insight",
+        categories: [...INSIGHT_CATEGORIES],
+        direction: "both",
+        importantOnly: false,
+        moments: ["new", "recovered"],
+      },
+      recipient: { mode: "team_admins" },
+      state: {},
+      lastCheckedAt: now - 5 * 60 * 60,
+      lastTriggeredAt: now - 5 * 60 * 60,
+      nextRunAt: nextHourSeconds(now + 19 * 60 * 60),
+      cooldownUntil: null,
+      createdByUserId: getDemoUser().id,
+      createdAt: now - 6 * 24 * 60 * 60,
+      updatedAt: now - 5 * 60 * 60,
+    },
+    {
       id: "demo-notification-rule-no-data",
       teamId: tid,
       siteId: secondarySite?.id ?? null,
@@ -310,7 +372,24 @@ export function generateDemoNotificationMessages(
   const primaryDomain = primarySite?.domain ?? "demo.insightflare.net";
   const docsDomain = docsSite?.domain ?? "docs.insightflare.net";
   const apiDomain = apiSite?.domain ?? "api.insightflare.net";
+  const insights = demoInsightDraft(tid);
   return [
+    ...(insights
+      ? [
+          demoTypedNotificationMessage({
+            id: "demo-notification-message-insights",
+            teamId: tid,
+            ruleId: "demo-notification-rule-insights",
+            type: insights.type,
+            severity: insights.severity,
+            requiresAttention: true,
+            locale,
+            data: insights.data ?? {},
+            readAt: null,
+            createdAt: now - 5 * 60 * 60,
+          }),
+        ]
+      : []),
     demoTypedNotificationMessage({
       id: "demo-notification-message-attention",
       teamId: tid,

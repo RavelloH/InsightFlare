@@ -214,8 +214,8 @@ export function demoInsightFeed(
   const last = items.at(-1);
   return {
     sites: sites.map((id) => {
-      const { enabled, timeZone, lastDay } = demoSettings(id);
-      return { id, enabled, timeZone, lastDay };
+      const { enabled, timeZone, runSlot, lastDay } = demoSettings(id);
+      return { id, enabled, timeZone, runSlot, lastDay };
     }),
     items,
     goals: DEMO_INSIGHT_GOALS,

@@ -18,12 +18,34 @@ import {
 
 const DAY_MS = 86_400_000;
 
+/** The part of the messages that emails carry along in every language. */
+export interface InsightTextMessages {
+  readonly common: Pick<AppMessages["common"], "unknown">;
+  readonly overview: Pick<AppMessages["overview"], "direct">;
+  readonly insights: Pick<
+    AppMessages["insights"],
+    | "deletedGoal"
+    | "subjects"
+    | "titles"
+    | "numbers"
+    | "changes"
+    | "important"
+    | "automated"
+    | "mainSource"
+  > & {
+    readonly detail: Pick<AppMessages["insights"]["detail"], "firstSeen">;
+  };
+}
+
 /** What is needed to turn stored numbers and names into words. */
-export interface InsightTextContext {
+export interface InsightTextContext<
+  Messages extends InsightTextMessages = AppMessages,
+> {
   readonly locale: Locale;
-  readonly messages: AppMessages;
+  readonly messages: Messages;
   readonly goals: Readonly<Record<string, string>>;
 }
+type TextContext = InsightTextContext<InsightTextMessages>;
 type NamedSignal = Pick<InsightSignal, "metric" | "name">;
 
 /** Days are calendar days already, so no time zone may move them. */
@@ -56,7 +78,7 @@ export const insightSlotLabel = (slot: number) =>
 
 export function insightName(
   { metric, name }: NamedSignal,
-  { locale, messages, goals }: InsightTextContext,
+  { locale, messages, goals }: TextContext,
 ): string {
   if (metric === "country")
     return resolveCountryLabel(name, locale, messages.common.unknown).label;
@@ -69,7 +91,7 @@ export function insightName(
 /** What was counted, for example "Visitors from reddit.com". */
 export function insightSubject(
   signal: NamedSignal,
-  context: InsightTextContext,
+  context: TextContext,
 ): string {
   const { subjects } = context.messages.insights;
   const { metric, name } = signal;
@@ -82,8 +104,10 @@ export function insightSubject(
 }
 
 export function insightTitle(
-  item: Pick<InsightItem, "family" | "signals">,
-  context: InsightTextContext,
+  item: Pick<InsightItem, "family"> & {
+    readonly signals: readonly InsightSignal[];
+  },
+  context: TextContext,
 ): string {
   const { titles } = context.messages.insights;
   const lead = item.signals[0]!;
@@ -118,7 +142,7 @@ export function insightValue(
 
 export function insightNumbers(
   signal: InsightSignal,
-  { locale, messages }: InsightTextContext,
+  { locale, messages }: TextContext,
 ): string {
   return formatI18nTemplate(messages.insights.numbers[signal.window], {
     value: insightValue(signal.metric, signal.value, locale),
@@ -128,7 +152,7 @@ export function insightNumbers(
 
 export function insightChange(
   { metric, value, expected }: InsightSignal,
-  { locale, messages }: InsightTextContext,
+  { locale, messages }: TextContext,
 ): string {
   // A percentage of next to nothing says nothing.
   const least = isInsightShare(metric) ? Number.MIN_VALUE : 0.5;

@@ -26,6 +26,7 @@ import {
 } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { PublicNotificationEmailConfig } from "@/lib/notifications/email-config";
+import type { NotificationEmailPreviewType } from "@/lib/notifications/message-types";
 import { requestHeader } from "@/lib/request-headers";
 import type { SiteSettingsConfig } from "@/lib/site-settings";
 export type * from "@/lib/dashboard-api/contract/types";
@@ -718,7 +719,7 @@ export async function fetchNotificationMessages(input: {
   };
 }
 export async function fetchNotificationEmailPreview(input: {
-  type: "test" | "report" | "milestone" | "threshold" | "change" | "health";
+  type: NotificationEmailPreviewType;
   locale: Locale;
   format: "html" | "text" | "json";
 }): Promise<

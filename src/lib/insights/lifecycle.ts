@@ -222,11 +222,11 @@ export function insightDayValue(
   return of ? measure([day], signal) : null;
 }
 
-const SERIES_DAYS_AFTER = 7;
+export const SERIES_DAYS_AFTER = 7;
 const MAX_SERIES_DAYS = 90;
 
 /** Goes on for a week, to show what became of it. */
-function seriesOf(
+export function insightSeriesOf(
   days: readonly InsightDay[],
   { family, startDay, lastDay, signals, series }: InsightRecord,
 ): InsightSeries | undefined {
@@ -472,7 +472,10 @@ export function analyzeInsightDays(input: {
       }
       if (added)
         log(known, added, (added === "cause" && mainCause(finding)) || lead);
-      else if (known.status !== "open") log(known, "returned", lead);
+      // Someone who only follows important ones has not heard of it so far.
+      if (added && added !== "important" && important && !known.important)
+        log(known, "important", lead);
+      if (!added && known.status !== "open") log(known, "returned", lead);
       known.signals = mergeSignals(
         known.signals,
         finding,
@@ -557,7 +560,7 @@ export function analyzeInsightDays(input: {
   }
 
   for (const insight of insights) {
-    const series = seriesOf(input.days, insight);
+    const series = insightSeriesOf(input.days, insight);
     if (series) insight.series = series;
   }
 

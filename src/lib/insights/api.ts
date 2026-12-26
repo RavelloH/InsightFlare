@@ -92,6 +92,7 @@ export interface InsightFeedSite {
   readonly enabled: boolean;
   /** Null until insights have started. */
   readonly timeZone: string | null;
+  readonly runSlot: number | null;
   readonly lastDay: number | null;
 }
 

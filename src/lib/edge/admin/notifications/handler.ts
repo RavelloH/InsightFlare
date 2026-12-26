@@ -48,10 +48,8 @@ import {
 } from "@/lib/notifications/edge/rule-store";
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
 import type { NotificationMessage } from "@/lib/notifications/message";
-import {
-  notificationEmailPreviewMessage,
-  type NotificationEmailPreviewType,
-} from "@/lib/notifications/preview-data";
+import { isNotificationEmailPreviewType } from "@/lib/notifications/message-types";
+import { notificationEmailPreviewMessage } from "@/lib/notifications/preview-data";
 function stringParam(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -65,16 +63,6 @@ function parseLimit(url: URL): number {
   const raw = Math.trunc(Number(url.searchParams.get("limit") ?? 50));
   if (!Number.isFinite(raw)) return 50;
   return Math.max(1, Math.min(100, raw));
-}
-function isPreviewType(value: string): value is NotificationEmailPreviewType {
-  return (
-    value === "test" ||
-    value === "report" ||
-    value === "milestone" ||
-    value === "threshold" ||
-    value === "change" ||
-    value === "health"
-  );
 }
 async function getManageableRule(env: Env, actor: Actor, ruleId: string) {
   const rule = await getNotificationRule(env, ruleId);
@@ -259,7 +247,7 @@ export async function handleNotificationEmailPreviewAdmin(
   if (!actor.isAdmin) return forb("Forbidden", undefined, req);
 
   const rawType = url.searchParams.get("type")?.trim() || "report";
-  const type = isPreviewType(rawType) ? rawType : "report";
+  const type = isNotificationEmailPreviewType(rawType) ? rawType : "report";
   const locale = resolveNotificationLocale(url.searchParams.get("locale"));
   const format = url.searchParams.get("format")?.trim() || "html";
   const rendered = await renderNotificationEmail({

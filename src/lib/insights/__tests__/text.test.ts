@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { insightDataTarget } from "@/components/dashboard/site-pages/insights/insight-data-target";
+import { getMessages } from "@/lib/i18n/messages";
+import type { InsightMetric } from "@/lib/insights/detect";
+import type { InsightEvidence } from "@/lib/insights/lifecycle";
 import {
   insightChange,
   insightDayLabel,
@@ -11,10 +14,7 @@ import {
   insightTitle,
   insightValue,
   isNewInsight,
-} from "@/components/dashboard/site-pages/insights/insight-text";
-import { getMessages } from "@/lib/i18n/messages";
-import type { InsightMetric } from "@/lib/insights/detect";
-import type { InsightEvidence } from "@/lib/insights/lifecycle";
+} from "@/lib/insights/text";
 
 const context = {
   locale: "en" as const,

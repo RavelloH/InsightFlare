@@ -3336,6 +3336,7 @@ notificationCenter:
     threshold: しきい値
     change: 変化
     health: 健全性
+    insight: "インサイト"
     system: システム
     test: テスト
   severities:
@@ -3382,7 +3383,7 @@ notificationCenter:
   milestonesUnreadLabel: マイルストーンを未読にする
   milestonesUnreadDescription: 未読状態をマイルストーン用に残します。
   alertsUnreadLabel: アラートを未読にする
-  alertsUnreadDescription: しきい値アラートと健全性アラートを未読のままにします。
+  alertsUnreadDescription: "しきい値、変化、健全性、インサイトの通知を未読のままにします。"
   preferencesSaved: 通知設定を保存しました。
   preferencesSaveFailed: 通知設定を保存できません。
   detailFields: {}
@@ -3419,6 +3420,11 @@ notificationEmail:
       success: 成功
       warning: 警告
       critical: 重大
+  insight:
+    titleOne: "{site}：{title}"
+    titleSite: "{site} のインサイト {count} 件"
+    titleSites: "{sites} サイトのインサイト {count} 件"
+    more: "ほか {count} 件はインサイトページで確認できます。"
   test:
     subject: InsightFlare 通知テスト
     title: InsightFlare 通知テスト
@@ -3750,7 +3756,37 @@ teamManagement:
     repeatModes:
       after_recovery: "1 回通知し、回復後に再び通知"
       cooldown: "クールダウン後に再び通知"
+    recipientsWithoutAccess: "次のメンバーはこのプロジェクトを閲覧できないため、通知されません：{names}"
+    recipientsWithSomeAccess: "次のメンバーには、閲覧できるプロジェクトの通知のみ届きます：{names}"
+    insight:
+      allSites: "すべてのプロジェクト"
+      allSitesHint: "今後追加されるプロジェクトも含みます。"
+      categories: "カテゴリ"
+      direction: "方向"
+      directions:
+        both: "すべて"
+        up: "良い変化"
+        down: "悪い変化"
+      importance: "重要度"
+      importances:
+        all: "すべて"
+        important: "重要のみ"
+      moment: "通知のタイミング"
+      moments:
+        new: "新しく検出"
+        bigger: "変化の拡大、または主な要因の変更"
+        recovered: "普段の水準に回復"
+      send: "送信時刻"
+      sendDaily: "毎日決まった時刻"
+      sendSoon: "分析が完了次第"
+      dailyHint: "新しいインサイトを 1 件の通知にまとめます。分析が遅れている場合は最大 3 時間待ちます。新しいインサイトがなければ送信しません。"
+      soonHint: "30 分ごとに確認し、新しいインサイトがなければ送信しません。"
+      lateHint: "次のプロジェクトは送信時刻より後に分析されるため、インサイトは 1 日遅れて届きます：{sites}"
+      offHint: "次のプロジェクトは自動インサイトがオフです：{sites}"
+      turnOn: "オンにする"
+      turnOnFailed: "自動インサイトをオンにできませんでした。"
     conditionErrors:
+      invalid_insight: "カテゴリと通知のタイミングを 1 つ以上選択してください。"
       invalid_event: "イベントを選択し直してください。"
       invalid_filter: "無効なフィルターがあります。開いて条件を確認してください。"
       filter_full_history: "訪問者の全履歴が必要なフィルターがあります。ルールでは、期間内に起きたことだけで絞り込めます。"
@@ -3764,6 +3800,7 @@ teamManagement:
     summaryHealthCondition: "{hours} 時間データなし"
     defaultNames:
       report: "{site} 日次レポート"
+      insight: "{site} のインサイト"
       milestone: "{site} トラフィックマイルストーン"
       threshold: "{site} トラフィックしきい値"
       change: "{site} トラフィック変化"
@@ -3797,6 +3834,7 @@ teamManagement:
       noHtmlPreview: このプレビューには HTML コンテンツがありません。
     ruleTypes:
       report: レポート
+      insight: "インサイト"
       milestone: マイルストーン
       threshold: しきい値
       change: 変化
@@ -3804,6 +3842,7 @@ teamManagement:
       test: テスト
     ruleTypeDescriptions:
       report: "スケジュールに従ってプロジェクト概要を送信"
+      insight: "普段と明らかに異なる変化を通知"
       milestone: 指標が各ステップに到達したときに通知
       threshold: 指標が上限または下限を超えたときに通知
       change: 前期間比の変動を通知

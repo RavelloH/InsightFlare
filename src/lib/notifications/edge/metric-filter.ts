@@ -14,6 +14,11 @@ import {
   parseFilterDsl,
 } from "@/lib/filter-contract";
 import {
+  type InsightRuleCondition,
+  isInsightRule,
+  readInsightCondition,
+} from "@/lib/notifications/insight-condition";
+import {
   isMetricRuleType,
   type MetricCondition,
   type MetricConditionError,
@@ -72,12 +77,14 @@ function filterError(condition: MetricCondition): MetricConditionError | null {
   }
 }
 
-/** Why a threshold or change rule cannot run, or null when it can. */
+/** Why the condition of a rule cannot be used, or null when it can. */
 export function notificationConditionError(
   type: string,
   raw: Record<string, unknown>,
   schedule: NotificationScheduleConfig,
 ): MetricConditionError | null {
+  if (isInsightRule(type, raw))
+    return readInsightCondition(raw) ? null : "invalid_insight";
   const checked = checkNotificationCondition(type, raw, schedule);
   return checked && !checked.ok ? checked.reason : null;
 }
@@ -117,14 +124,19 @@ export class NotificationConditionError extends Error {
 }
 
 /**
- * The condition to store. Threshold and change conditions are always saved in
- * the current version; the other rule types keep what they were given.
+ * The condition to store. Threshold, change and insight conditions are always
+ * saved in the current version; the other rule types keep what they were given.
  */
 export function notificationConditionForWrite(
   type: string,
   raw: Record<string, unknown>,
   schedule: NotificationScheduleConfig,
-): Record<string, unknown> | MetricRuleCondition {
+): Record<string, unknown> | MetricRuleCondition | InsightRuleCondition {
+  if (isInsightRule(type, raw)) {
+    const insight = readInsightCondition(raw);
+    if (!insight) throw new NotificationConditionError("invalid_insight");
+    return insight;
+  }
   const checked = checkNotificationCondition(type, raw, schedule);
   if (!checked) return raw;
   if (!checked.ok) throw new NotificationConditionError(checked.reason);

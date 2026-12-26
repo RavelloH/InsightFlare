@@ -79,7 +79,8 @@ export type MetricConditionError =
   | "invalid_value"
   | "invalid_min_sample"
   | "invalid_repeat"
-  | "filter_interval_too_short";
+  | "filter_interval_too_short"
+  | "invalid_insight";
 
 export type MetricRuleConditionResult =
   | { ok: true; condition: MetricRuleCondition }

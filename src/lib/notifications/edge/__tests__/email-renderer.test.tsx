@@ -56,6 +56,23 @@ describe("renderNotificationEmail", () => {
     expect(rendered.text).not.toContain("[object Object]");
   });
 
+  it.each(["en", "zh", "zh-tw", "ja"] as const)(
+    "renders insights in %s",
+    async (locale) => {
+      const { subject, html, text } = await renderNotificationEmail({
+        message: notificationEmailPreviewMessage("insight", locale),
+        locale,
+        timeZone: "UTC",
+      });
+      expect(subject).toContain("example.com");
+      for (const part of ["5,330", "news.ycombinator.com", "signup"]) {
+        expect(html).toContain(part);
+        expect(text).toContain(part);
+      }
+      expect(html).not.toContain("undefined");
+    },
+  );
+
   it("renders long report rows with wrapping-safe table styles", async () => {
     const previewMessage = notificationEmailPreviewMessage("report", "zh");
     const message: NotificationMessage = {

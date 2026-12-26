@@ -363,16 +363,29 @@ describe("the order of insights", () => {
     answer({
       items: [
         ago("a", "Pacific/Pago_Pago", 7),
-        ago("b", "Pacific/Kiritimati", 8),
+        {
+          ...ago("b", "Pacific/Kiritimati", 8),
+          signals: [{ ...item!.signals[0]!, metric: "bounceRate" as const }],
+        },
       ],
     });
     await page();
     await shows(copy.groups.week);
     expect(
-      Array.from(container.querySelectorAll("section h2")).map(
-        (title) => title.textContent,
+      Array.from(container.querySelectorAll("section[aria-labelledby]")).map(
+        (section) => [
+          section.querySelector("h2")!.textContent,
+          Array.from(
+            section.querySelectorAll('[role="group"]'),
+            (card) =>
+              card.querySelector('[data-slot="card-title"]')?.textContent,
+          ),
+        ],
       ),
-    ).toEqual([copy.groups.week, copy.groups.month]);
+    ).toEqual([
+      [copy.groups.week, ["Visitors: clearly up"]],
+      [copy.groups.month, ["Bounce rate: clearly up"]],
+    ]);
   });
 
   it("starts with what is going on and leaves the rest to the time", async () => {
@@ -481,11 +494,26 @@ describe("decisions about an insight", () => {
     vi.mocked(saveInsightHandling).mockRejectedValueOnce(
       new Error("Request failed (409 /api/private/insights): changed"),
     );
+    // Somebody else has decided in the meantime.
+    const [item] = demoInsightPage(SITE, { category: "traffic" }).items;
+    answer({
+      items: [
+        {
+          ...item!,
+          handling: "ignored",
+          handledAt: Date.now(),
+          handledBy: "Ada",
+        },
+      ],
+    });
     await act(async () => button(copy.handling.ignore).click());
     await vi.waitFor(() =>
       expect(failed).toHaveBeenCalledWith(copy.handling.outdated),
     );
     expect(fetchInsights).toHaveBeenCalled();
+    await shows("Ada ignored this change");
+    expect(button(copy.handling.undo)).toBeDefined();
+    expect(button(copy.handling.ignore)).toBeUndefined();
   });
 
   it("do not offer to call a new usual level normal", async () => {
