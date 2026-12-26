@@ -38,6 +38,7 @@ export type CaptureRecord = CollectRecordV1;
 
 export interface Visit {
   id_: string;
+  restored_?: true;
   /** visit start (ms) */
   at_: number;
   href_: string;
@@ -134,7 +135,7 @@ export const S: {
   /** auto-pageview installed: it opens the first Visit */
   auto_?: boolean;
   onVisit_?: (visit: Visit) => void;
-  finishVitals_?: () => void;
+  finishVitals_?: (timestamp?: number, beforeLeave?: Visit) => void;
   rotate_?: () => void;
 } = {
   mode_: "active",
@@ -473,6 +474,7 @@ export function startVisit(
 ) {
   const visit: Visit = {
     id_: uuid(),
+    restored_: navigation === "restore" ? true : undefined,
     at_: at,
     href_: href,
     ref_: referrer,

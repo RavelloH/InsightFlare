@@ -306,21 +306,21 @@ describe("combined cross-plugin startup, SPA, pagehide, and consent behavior", (
     const records = await t.records();
     expect(records.map((r) => r.kind)).toEqual([
       "pageview",
-      "leave",
       "performance",
+      "leave",
     ]);
     expect(records[0]).toMatchObject({
       navigation: "route",
       context: { pathname: "/public" },
     });
     expect(records[1]).toMatchObject({
+      kind: "performance",
+      visitId: records[0].visitId,
+    });
+    expect(records[2]).toMatchObject({
       reason: "pagehide",
       visitId: records[0].visitId,
       durationMs: 15,
-    });
-    expect(records[2]).toMatchObject({
-      kind: "performance",
-      visitId: records[0].visitId,
     });
     await allValid(t);
   });

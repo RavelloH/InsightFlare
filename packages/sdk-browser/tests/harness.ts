@@ -40,6 +40,9 @@ export interface LoadOptions {
   beacon?: boolean;
   /** "missing": no PerformanceObserver at all (pre-timeline browsers) */
   performance?: "supported" | "unsupported" | "missing";
+  performanceEntryTypes?: string[];
+  interactionCount?: () => number;
+  activationStart?: () => number;
   navigationStatus?: number;
   readyState?: "loading" | "complete";
   before?: (win: Window) => void;
@@ -191,8 +194,22 @@ export function load(
 
   const observers: Array<{ type: string; emit: (entries: object[]) => void }> =
     [];
+  const monotonicNow =
+    opts.monotonicNow ??
+    opts.sampleClock ??
+    (() => win.performance.now() + (features.includes("vitals") ? 10_000 : 0));
   // Real observers stamp entryType; one observer may watch several types.
   class FakeObserver {
+    static supportedEntryTypes =
+      opts.performance === "unsupported"
+        ? []
+        : (opts.performanceEntryTypes ?? [
+            "paint",
+            "largest-contentful-paint",
+            "layout-shift",
+            "event",
+            "first-input",
+          ]);
     constructor(private readonly callback: (list: unknown) => void) {}
     observe(init: { type: string }) {
       if (opts.performance === "unsupported") throw new TypeError("type");
@@ -211,13 +228,17 @@ export function load(
     disconnect() {}
   }
   const performance = {
-    now: opts.monotonicNow ?? opts.sampleClock ?? (() => win.performance.now()),
+    now: monotonicNow,
+    get interactionCount() {
+      return opts.interactionCount?.();
+    },
     getEntriesByType: () =>
       opts.performance && opts.performance !== "supported"
         ? []
         : [
             {
               responseStart: 120.5,
+              activationStart: opts.activationStart?.(),
               name: opts.url ?? "https://example.com/start?x=1#top",
               responseStatus: opts.navigationStatus,
             },
@@ -225,6 +246,11 @@ export function load(
   };
 
   const listeners = { window: [] as string[], document: [] as string[] };
+  function timedEvent(type: string, bubbles = false) {
+    const event = new win.Event(type, { bubbles });
+    Object.defineProperty(event, "timeStamp", { value: monotonicNow() });
+    return event;
+  }
   const addWindow = win.addEventListener.bind(win);
   const winAdd = (type: string, ...rest: unknown[]) => {
     listeners.window.push(type);
@@ -295,14 +321,14 @@ export function load(
     },
     hide() {
       visibility = "hidden";
-      doc.dispatchEvent(new win.Event("visibilitychange", { bubbles: true }));
+      doc.dispatchEvent(timedEvent("visibilitychange", true));
     },
     show() {
       visibility = "visible";
-      doc.dispatchEvent(new win.Event("visibilitychange", { bubbles: true }));
+      doc.dispatchEvent(timedEvent("visibilitychange", true));
     },
     pagehide() {
-      win.dispatchEvent(new win.Event("pagehide"));
+      win.dispatchEvent(timedEvent("pagehide"));
     },
     pageshow(persisted: boolean) {
       const event = new win.Event("pageshow");

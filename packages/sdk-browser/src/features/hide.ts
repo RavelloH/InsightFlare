@@ -4,19 +4,20 @@
 import { S, settle } from "../kernel";
 
 /** Capture hooks run in registration order; unload is true for pagehide. */
-export const hideHooks: Array<(unload: boolean) => void> = [];
+export const hideHooks: Array<(unload: boolean, timestamp: number) => void> =
+  [];
 
-function hide(unload: boolean) {
+function hide(unload: boolean, event: Event) {
   S.hiding_ = true;
   settle();
   // Hooks isolate their own errors (capture never throws). A revocation
   // inside a hook stops the later ones through their mode hooks.
-  for (const hook of hideHooks) hook(unload);
+  for (const hook of hideHooks) hook(unload, event.timeStamp);
   S.drain_?.(unload);
   S.hiding_ = false;
 }
 
-addEventListener("visibilitychange", () => {
-  if (document.hidden) hide(false);
+addEventListener("visibilitychange", (event) => {
+  if (document.hidden) hide(false, event);
 });
-addEventListener("pagehide", () => hide(true));
+addEventListener("pagehide", (event) => hide(true, event));
