@@ -80,6 +80,26 @@ export interface InsightPage {
   readonly next: string | null;
 }
 
+export interface InsightFeedItem extends InsightItem {
+  readonly siteId: string;
+}
+
+export interface InsightFeedSite {
+  readonly id: string;
+  readonly enabled: boolean;
+  /** Null until insights have started. */
+  readonly timeZone: string | null;
+  readonly lastDay: number | null;
+}
+
+/** The insights of all sites of some teams that a person may see. */
+export interface InsightFeed {
+  readonly sites: readonly InsightFeedSite[];
+  readonly items: readonly InsightFeedItem[];
+  readonly goals: Readonly<Record<string, string>>;
+  readonly next: string | null;
+}
+
 export interface InsightDetail {
   readonly changes: readonly {
     readonly kind: InsightChangeKind;

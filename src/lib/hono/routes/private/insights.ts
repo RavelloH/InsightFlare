@@ -41,7 +41,7 @@ const isDemoBuild = import.meta.env.VITE_DEMO_MODE === "1";
 const DAYS_BEFORE = 28;
 const DAYS_AFTER = 14;
 
-const listSchema = z.object({
+export const insightListSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
   cursor: z
     .string()
@@ -88,7 +88,7 @@ const requireManager = (c: Context<AppEnv>) =>
 
 privateInsightRoutes.get("/", async (c) => {
   const { id: siteId } = siteOf(c);
-  const parsed = listSchema.safeParse(
+  const parsed = insightListSchema.safeParse(
     Object.fromEntries(requestUrl(c).searchParams),
   );
   if (!parsed.success)

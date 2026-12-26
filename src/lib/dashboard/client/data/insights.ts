@@ -4,7 +4,9 @@ import {
 } from "@/lib/dashboard/client/request";
 import type {
   InsightDetail,
+  InsightFeed,
   InsightFilters,
+  InsightHandling,
   InsightItem,
   InsightPage,
   InsightSettings,
@@ -14,12 +16,27 @@ const PATH = "/api/private/insights";
 
 export const insightKeys = {
   site: (siteId: string) => ["dashboard", "insights", siteId] as const,
+  /** Of several sites, for a team or for all teams. */
+  feeds: ["dashboard", "insights", "feed"] as const,
+  feed: (
+    teamIds: readonly string[],
+    siteId: string | undefined,
+    filters: InsightFilters | "current",
+  ) => [...insightKeys.feeds, teamIds, siteId ?? "", filters] as const,
   settings: (siteId: string) =>
     [...insightKeys.site(siteId), "settings"] as const,
   list: (siteId: string, filters: InsightFilters) =>
     [...insightKeys.site(siteId), "list", filters] as const,
   /** Read again when an analysis has changed the insight. */
-  detail: (siteId: string, { id, status, lastDay, important }: InsightItem) =>
+  detail: (
+    siteId: string,
+    {
+      id,
+      status,
+      lastDay,
+      important,
+    }: Pick<InsightItem, "id" | "status" | "lastDay" | "important">,
+  ) =>
     [
       ...insightKeys.site(siteId),
       "detail",
@@ -53,6 +70,45 @@ export function fetchInsights(
     { signal: options.signal, dedupe: false },
   );
 }
+
+export function fetchInsightFeed(
+  teamIds: readonly string[],
+  { category, status, important }: InsightFilters,
+  options: {
+    readonly siteId?: string;
+    readonly current?: boolean;
+    readonly cursor?: string | null;
+    readonly limit?: number;
+    readonly signal?: AbortSignal;
+  } = {},
+): Promise<InsightFeed> {
+  return fetchPrivateJson<InsightFeed>(
+    "/api/private/insight-feed",
+    {
+      teamIds: teamIds.join(","),
+      ...(options.siteId ? { siteId: options.siteId } : {}),
+      ...(options.current ? { current: "1" } : {}),
+      ...(category ? { category } : {}),
+      ...(status ? { status } : {}),
+      ...(important ? { important: "1" } : {}),
+      ...(options.cursor ? { cursor: options.cursor } : {}),
+      ...(options.limit ? { limit: options.limit } : {}),
+    },
+    { signal: options.signal, dedupe: false },
+  );
+}
+
+export const saveInsightHandling = (
+  siteId: string,
+  insightId: string,
+  handling: InsightHandling | null,
+) =>
+  fetchPrivateJsonMutate<{ handling: InsightHandling | null }>(
+    `${PATH}/${encodeURIComponent(insightId)}/handling`,
+    "PUT",
+    { siteId },
+    { handling },
+  );
 
 export const fetchInsightDetail = (
   siteId: string,

@@ -573,6 +573,7 @@ describe("reading insights", () => {
     // Only what the page needs.
     expect(first.items[0]).toEqual({
       id: "b",
+      siteId: SITE,
       handling: null,
       handledAt: null,
       handledBy: null,

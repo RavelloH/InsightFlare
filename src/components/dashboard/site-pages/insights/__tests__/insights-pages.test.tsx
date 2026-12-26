@@ -5,7 +5,9 @@ import { TooltipProvider } from "@insightflare/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SiteAnnotationsProvider } from "@/components/dashboard/annotations/site-annotations-context";
 import { InsightsClientPage } from "@/components/dashboard/site-pages/insights/insights-client-page";
+import { TeamInsightsClientPage } from "@/components/dashboard/site-pages/insights/team-insights-client-page";
 import {
   InsightsSection,
   useInsightSettings,
@@ -13,24 +15,31 @@ import {
 import { TimeZoneProvider } from "@/components/time-zone-provider";
 import {
   fetchInsightDetail,
+  fetchInsightFeed,
   fetchInsights,
   runInsights,
+  saveInsightHandling,
   saveInsightSettings,
 } from "@/lib/dashboard/client/data/insights";
 import { getMessages } from "@/lib/i18n/messages";
 import type { InsightPage, InsightSettings } from "@/lib/insights/api";
 import {
   demoInsightDetail,
+  demoInsightFeed,
   demoInsightPage,
   requestDemoInsightRun,
+  saveDemoInsightHandling,
   saveDemoInsightSettings,
 } from "@/lib/insights/demo";
 import { navigateWithTransition } from "@/lib/page-transition";
+import { createAnnotation } from "@/lib/site-annotations/client/api";
 
 const setCustomRange = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/dashboard/client/data/insights", async (original) => ({
   ...(await original<object>()),
   fetchInsights: vi.fn(),
+  fetchInsightFeed: vi.fn(),
+  saveInsightHandling: vi.fn(),
   fetchInsightDetail: vi.fn(),
   saveInsightSettings: vi.fn(),
   runInsights: vi.fn(),
@@ -41,6 +50,11 @@ vi.mock("@/components/dashboard/shell/dashboard-query-provider", () => ({
 vi.mock("@/lib/router", async (original) => ({
   ...(await original<object>()),
   useRouter: () => ({}),
+}));
+vi.mock("@/lib/site-annotations/client/api", async (original) => ({
+  ...(await original<object>()),
+  createAnnotation: vi.fn(async () => ({})),
+  listAnnotations: vi.fn(async () => ({ data: [], nextCursor: null })),
 }));
 vi.mock("@/lib/page-transition", () => ({ navigateWithTransition: vi.fn() }));
 
@@ -71,6 +85,16 @@ beforeEach(() => {
   );
   vi.mocked(saveInsightSettings).mockImplementation(async (siteId, input) =>
     saveDemoInsightSettings(siteId, input),
+  );
+  vi.mocked(fetchInsightFeed).mockImplementation(
+    async (teamIds, filters, { siteId, current, limit = 30 } = {}) =>
+      demoInsightFeed(teamIds, siteId, { ...filters, current, limit }),
+  );
+  vi.mocked(saveInsightHandling).mockImplementation(
+    async (_siteId, id, handling) => {
+      saveDemoInsightHandling(id, handling);
+      return { handling };
+    },
   );
   vi.mocked(runInsights).mockImplementation(async (siteId) =>
     requestDemoInsightRun(siteId)!,
@@ -319,6 +343,152 @@ describe("the insights page", () => {
     await shows(copy.loadFailed);
     await act(async () => button(messages.notificationCenter.refresh).click());
     await shows("Visitors: clearly up");
+  });
+});
+
+describe("decisions about an insight", () => {
+  it("are made and taken back by managers", async () => {
+    await page();
+    await shows("Visitors: clearly up");
+    await act(async () => button("Visitors: clearly up").click());
+    await shows(copy.handling.ignore);
+    await act(async () => button(copy.handling.markNormal).click());
+    expect(saveInsightHandling).toHaveBeenCalledWith(
+      SITE,
+      expect.any(String),
+      "normal",
+    );
+    await shows("Demo marked this change as normal");
+    await act(async () => button(copy.handling.undo).click());
+    await shows(copy.handling.ignore);
+  });
+
+  it("are only shown to others", async () => {
+    const [item] = demoInsightPage(SITE, { category: "traffic" }).items;
+    answer({
+      items: [{ ...item!, handling: "ignored", handledAt: 1, handledBy: null }],
+    });
+    await page(SITE, false);
+    await shows(copy.handling.ignored);
+    await act(async () => button("Visitors: clearly up").click());
+    await shows("A team member ignored this change");
+    expect(button(copy.handling.undo)).toBeUndefined();
+    expect(container.textContent).not.toContain(copy.handling.reason);
+  });
+
+  it("save the reason as an annotation of the first day", async () => {
+    await render(
+      <SiteAnnotationsProvider siteId={SITE} userId="user-1">
+        <InsightsClientPage
+          locale="en"
+          messages={messages}
+          siteId={SITE}
+          sitePath="/en/app/t/s"
+          canManage
+        />
+      </SiteAnnotationsProvider>,
+    );
+    await shows("Visitors: clearly up");
+    await act(async () => button("Visitors: clearly up").click());
+    await shows(copy.handling.reason);
+    const input = container.querySelector<HTMLInputElement>(
+      `input[placeholder="${copy.handling.reasonPlaceholder}"]`,
+    )!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, " New article ");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button(copy.handling.reasonSave).click());
+    const { startDay } = demoInsightPage(SITE, { category: "traffic" })
+      .items[0]!;
+    expect(createAnnotation).toHaveBeenCalledWith(SITE, {
+      title: "New article",
+      occurredAt: (startDay + 0.5) * 86_400_000,
+    });
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(input.value).toBe("");
+    });
+  });
+});
+
+describe("the insights of a team", () => {
+  const sites = [
+    { id: SITE, name: "Shop", slug: "shop" },
+    { id: OFF_SITE, name: "Blog", slug: "blog" },
+  ];
+  const team = (canManage = true) =>
+    render(
+      <TeamInsightsClientPage
+        locale="en"
+        messages={messages}
+        teamId="demo-team-001"
+        teamPath="/en/app/t"
+        sites={sites}
+        canManage={canManage}
+      />,
+    );
+
+  it("name the site and lead to its data", async () => {
+    await team();
+    await shows("Shop · ");
+    await act(async () => button("Shop · ").click());
+    await shows(copy.detail.course);
+    await act(async () =>
+      container
+        .querySelector<HTMLElement>(
+          `[role="button"][aria-label="${copy.detail.view}"]`,
+        )!
+        .click(),
+    );
+    expect(navigateWithTransition).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringMatching(/^\/en\/app\/t\/shop/u),
+    );
+  });
+
+  it("can be turned on and off for many sites together", async () => {
+    saveDemoInsightSettings(OFF_SITE, { enabled: false, timeZone: "UTC" });
+    await team();
+    await shows(copy.team.manage);
+    await act(async () => button(copy.team.manage).click());
+    const find = (text: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>("button")).find(
+        (item) => item.textContent === text,
+      )!;
+    await vi.waitFor(() => expect(find(copy.team.allOn)).toBeDefined());
+    expect(find(copy.team.save)).toHaveProperty("disabled", true);
+    await act(async () => find(copy.team.allOn).click());
+    await act(async () => find(copy.team.save).click());
+    // The other one was on already.
+    await vi.waitFor(() =>
+      expect(vi.mocked(saveInsightSettings).mock.calls).toEqual([
+        [OFF_SITE, { enabled: true, timeZone: "UTC" }],
+      ]),
+    );
+  });
+
+  it("cannot be managed by members, and a failure can be tried again", async () => {
+    vi.mocked(fetchInsightFeed).mockRejectedValueOnce(new Error("down"));
+    await team(false);
+    await shows(copy.loadFailed);
+    await act(async () => button(messages.notificationCenter.refresh).click());
+    await shows("Shop · ");
+    expect(button(copy.team.manage)).toBeUndefined();
+  });
+
+  it("say that there is nothing", async () => {
+    vi.mocked(fetchInsightFeed).mockResolvedValue({
+      sites: [],
+      items: [],
+      goals: {},
+      next: null,
+    });
+    await team();
+    await shows(copy.team.empty);
   });
 });
 

@@ -1813,6 +1813,30 @@ insights:
   new: "新"
   important: "重要"
   automated: "疑似自动流量"
+  openImportant: "有进行中的重要变化"
+  handling:
+    ignore: "忽略"
+    undo: "撤销"
+    ignored: "已忽略"
+    normal: "正常变化"
+    ignoredBy: "{name}于 {time} 忽略了这条变化。变化明显扩大或出现新的主要来源时，会重新提示。"
+    normalBy: "{name}于 {time} 标为正常变化。这些天不计入往常水平；变化明显扩大时，会重新提示。"
+    someone: "团队成员"
+    reason: "知道原因？"
+    reasonPlaceholder: "例如：发布了新文章"
+    reasonSave: "保存为标注"
+    reasonSaved: "已保存为当天的标注。"
+    markNormal: "这属于正常"
+  team:
+    subtitle: "团队各站点与往常相比的明显变化。"
+    site: "站点"
+    allSites: "全部站点"
+    empty: "没有明显变化"
+    manage: "管理站点"
+    manageHint: "选择哪些站点每天自动分析。"
+    allOn: "全部开启"
+    allOff: "全部关闭"
+    save: "保存"
   status:
     open: "进行中"
     recovered: "已恢复"
@@ -4437,6 +4461,7 @@ systemSettings:
   notificationAttentionDaysLabel: 警告和严重通知（天）
   notificationDefaultDaysLabel: 其他通知（天）
   aiUsageDaysLabel: "AI 用量（天）"
+  insightDaysLabel: "洞察（天）"
   retentionRangeHint: 请输入 1 到 3650 之间的整数天数。
   retentionSave: "保存配置"
   retentionSaving: 保存中...
@@ -4766,6 +4791,7 @@ workspace:
   totalsHint: "对比所有可访问项目的上一周期数据"
   summary: "{teams} 个团队 · {sites} 个项目"
   recentSites: 继续工作
+  insights: "近期变化"
   attention: 待处理
   noAttention: 没有需要处理的通知
   viewAllNotifications: 全部通知

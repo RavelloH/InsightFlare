@@ -19,7 +19,10 @@ import {
 } from "@remixicon/react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
-import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
+import {
+  useSiteAnnotationAccess,
+  useSiteChartAnnotations,
+} from "@/components/dashboard/annotations/site-annotations-context";
 import {
   fetchInsightDetail,
   insightKeys,
@@ -30,6 +33,7 @@ import type { InsightDetail, InsightItem } from "@/lib/insights/api";
 import { insightDayStartMs } from "@/lib/insights/calendar";
 import type { InsightEvidence } from "@/lib/insights/lifecycle";
 
+import { InsightDecision, InsightReason } from "./insight-actions";
 import {
   insightChange,
   insightDayLabel,
@@ -47,6 +51,9 @@ interface InsightRowProps {
   readonly siteId: string;
   readonly item: InsightItem;
   readonly isNew: boolean;
+  readonly canManage: boolean;
+  /** Where several sites are listed together. */
+  readonly siteName?: string;
   readonly text: InsightTextContext;
   readonly onView: (signal: InsightEvidence, timeZone: string) => void;
 }
@@ -56,6 +63,8 @@ export function InsightRow({
   siteId,
   item,
   isNew,
+  canManage,
+  siteName,
   text,
   onView,
 }: InsightRowProps) {
@@ -67,13 +76,15 @@ export function InsightRow({
   const days = item.lastDay - item.startDay + 1;
   const isMore = lead.value > lead.expected;
   const Icon = isMore ? RiArrowUpLine : RiArrowDownLine;
-  const status =
-    item.status === "trend"
+  const status = item.handling
+    ? copy.handling[item.handling]
+    : item.status === "trend"
       ? null
       : item.family === "stopped" && item.status === "level"
         ? copy.status.stopped
         : copy.status[item.status];
   const facts = [
+    siteName,
     insightNumbers(lead, text),
     source &&
       formatI18nTemplate(copy.mainSource, { name: insightName(source, text) }),
@@ -106,7 +117,7 @@ export function InsightRow({
                 {insightTitle(item, text)}
               </span>
               {isNew ? <Badge>{copy.new}</Badge> : null}
-              {item.important ? (
+              {item.important && !item.handling ? (
                 <Badge variant="destructive">{copy.important}</Badge>
               ) : null}
               {item.automated ? (
@@ -122,7 +133,13 @@ export function InsightRow({
       }
       contentClassName="space-y-6 pt-1 pb-6 sm:pl-7"
     >
-      <InsightDetails siteId={siteId} item={item} text={text} onView={onView} />
+      <InsightDetails
+        siteId={siteId}
+        item={item}
+        canManage={canManage}
+        text={text}
+        onView={onView}
+      />
     </Disclosure>
   );
 }
@@ -130,9 +147,10 @@ export function InsightRow({
 function InsightDetails({
   siteId,
   item,
+  canManage,
   text,
   onView,
-}: Omit<InsightRowProps, "isNew">) {
+}: Omit<InsightRowProps, "isNew" | "siteName">) {
   const { locale, messages } = text;
   const copy = messages.insights.detail;
   const { timeZone } = item;
@@ -141,6 +159,7 @@ function InsightDetails({
     queryFn: ({ signal }) => fetchInsightDetail(siteId, item.id, signal),
     placeholderData: keepPreviousData,
   });
+  const canAnnotate = useSiteAnnotationAccess()?.siteId === siteId;
   const { annotations } = useSiteChartAnnotations(siteId, {
     from: insightDayStartMs(item.startDay - 1, timeZone),
     to: insightDayStartMs(item.lastDay + 2, timeZone),
@@ -230,6 +249,15 @@ function InsightDetails({
           </ul>
         </DetailSection>
       ) : null}
+      {canManage && canAnnotate ? (
+        <InsightReason siteId={siteId} item={item} text={text} />
+      ) : null}
+      <InsightDecision
+        siteId={siteId}
+        item={item}
+        text={text}
+        canManage={canManage}
+      />
     </>
   );
 }

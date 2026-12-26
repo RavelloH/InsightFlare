@@ -8,6 +8,8 @@ import type { Env } from "@/lib/edge/types";
 import {
   INSIGHT_CATEGORY_FAMILIES,
   type InsightDetail,
+  type InsightFeedItem,
+  type InsightFeedSite,
   type InsightFilters,
   type InsightItem,
   type InsightSettings,
@@ -216,6 +218,7 @@ export async function markInsightFailure(
 
 interface InsightRow {
   readonly id: string;
+  readonly siteId: string;
   readonly family: InsightRecord["family"];
   readonly direction: InsightRecord["direction"];
   readonly status: InsightRecord["status"];
@@ -230,7 +233,7 @@ interface InsightRow {
   readonly createdAt: number;
 }
 
-const INSIGHT_COLUMNS = `site_insights.id, family, direction, status, important,
+const INSIGHT_COLUMNS = `site_insights.id, site_id AS siteId, family, direction, status, important,
   start_day AS startDay, last_day AS lastDay, time_zone AS timeZone,
   data_json AS data, handling, handled_at AS handledAt,
   (SELECT COALESCE(NULLIF(users.name, ''), users.username) FROM users
@@ -417,28 +420,37 @@ const STATUS_SQL: Record<NonNullable<InsightFilters["status"]>, string> = {
   handled: "AND handling IS NOT NULL",
 };
 
-/** Newest first. Callers must have checked the access to the site. */
+const DAY_MS = 86_400_000;
+/** Days for which a change that is over is still worth a look. */
+const CURRENT_DAYS = 7;
+
+/** Newest first. Callers must have checked the access to the sites. */
 export async function listInsights(
   env: DatabaseEnv,
-  siteId: string,
+  siteIds: string | readonly string[],
   options: InsightFilters & {
     readonly limit: number;
     readonly cursor?: InsightCursor;
+    /** Undecided ones of the last days, important ones first. */
+    readonly current?: boolean;
   },
-): Promise<{ items: InsightItem[]; next: InsightCursor | null }> {
-  const { category, status, important, limit, cursor } = options;
+): Promise<{ items: InsightFeedItem[]; next: InsightCursor | null }> {
+  const { category, status, important, limit, cursor, current } = options;
   const families = category ? INSIGHT_CATEGORY_FAMILIES[category] : [];
   const { results } = await createDatabaseRuntime(env.DB).all<InsightRow>({
     sql: `SELECT ${INSIGHT_COLUMNS} FROM site_insights
-      WHERE site_id = ?
+      WHERE site_id IN (SELECT value FROM json_each(?))
         ${families.length > 0 ? `AND family IN (${families.map(() => "?").join(", ")})` : ""}
         ${status ? STATUS_SQL[status] : ""}
         ${important ? "AND important = 1" : ""}
+        ${current ? "AND handling IS NULL AND (status = 'open' OR last_day >= ?)" : ""}
         ${cursor ? "AND (last_day, id) < (?, ?)" : ""}
-      ORDER BY last_day DESC, id DESC LIMIT ?`,
+      ORDER BY ${current ? "important DESC, " : ""}last_day DESC, id DESC
+      LIMIT ?`,
     bindings: [
-      siteId,
+      JSON.stringify([siteIds].flat()),
       ...families,
+      ...(current ? [Math.floor(Date.now() / DAY_MS) - CURRENT_DAYS] : []),
       ...(cursor ? [cursor.day, cursor.id] : []),
       limit + 1,
     ],
@@ -450,7 +462,14 @@ export async function listInsights(
     items: rows.map((row) => {
       const { peak: _peak, rebased: _rebased, ...item } = recordOf(row);
       const { timeZone, createdAt, handledAt, handledBy } = row;
-      return { ...item, timeZone, createdAt, handledAt, handledBy };
+      return {
+        ...item,
+        siteId: row.siteId,
+        timeZone,
+        createdAt,
+        handledAt,
+        handledBy,
+      };
     }),
     next:
       results.length > limit && last
@@ -520,10 +539,36 @@ export async function readInsightChanges(
   }));
 }
 
+/** The sites of teams with what is needed to turn insights on and off. */
+export async function readInsightSitesOfTeams(
+  env: DatabaseEnv,
+  teamIds: readonly string[],
+): Promise<(InsightFeedSite & { readonly teamId: string })[]> {
+  const { results } = await createDatabaseRuntime(env.DB).all<{
+    id: string;
+    teamId: string;
+    enabled: number | null;
+    timeZone: string | null;
+    lastDay: number | null;
+  }>({
+    sql: `SELECT sites.id, sites.team_id AS teamId, enabled,
+        time_zone AS timeZone, last_day AS lastDay
+      FROM sites
+      LEFT JOIN site_insight_settings AS settings
+        ON settings.site_id = sites.id
+      WHERE sites.team_id IN (SELECT value FROM json_each(?))
+      ORDER BY sites.id`,
+    bindings: [JSON.stringify(teamIds)],
+    tag: "insights.feed.sites",
+  });
+  // Without settings insights start by themselves.
+  return results.map((row) => ({ ...row, enabled: row.enabled !== 0 }));
+}
+
 /** Goals that were deleted since keep their name. */
 export async function readInsightGoalNames(
   env: DatabaseEnv,
-  siteId: string,
+  siteIds: string | readonly string[],
   items: readonly Pick<InsightItem, "signals">[],
 ): Promise<Record<string, string>> {
   const ids = new Set(
@@ -537,8 +582,9 @@ export async function readInsightGoalNames(
     name: string;
   }>({
     sql: `SELECT id, name FROM analysis_definitions
-      WHERE site_id = ? AND id IN (SELECT value FROM json_each(?))`,
-    bindings: [siteId, JSON.stringify([...ids])],
+      WHERE site_id IN (SELECT value FROM json_each(?))
+        AND id IN (SELECT value FROM json_each(?))`,
+    bindings: [JSON.stringify([siteIds].flat()), JSON.stringify([...ids])],
     tag: "insights.goal_names",
   });
   return Object.fromEntries(results.map(({ id, name }) => [id, name]));

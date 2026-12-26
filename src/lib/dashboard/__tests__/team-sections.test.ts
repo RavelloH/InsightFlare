@@ -7,6 +7,7 @@ import {
 import type { AppMessages } from "@/lib/i18n/messages";
 
 const messages = {
+  insights: { title: "Insights" },
   teamManagement: {
     sites: { title: "Sites" },
     widgets: { title: "Widgets" },
@@ -28,12 +29,17 @@ const messages = {
 } as AppMessages;
 
 describe("dashboard team section builders", () => {
-  it("returns only the sites section for members without manage access", () => {
+  it("returns only the sites and their insights for members without manage access", () => {
     expect(buildTeamSections("en", "acme", messages, false)).toEqual([
       {
         key: "sites",
         label: "Sites",
         href: "/en/app/acme",
+      },
+      {
+        key: "insights",
+        label: "Insights",
+        href: "/en/app/acme/manage/insights",
       },
     ]);
   });
@@ -41,6 +47,11 @@ describe("dashboard team section builders", () => {
   it("returns team management sections in navigation order for managers", () => {
     expect(buildTeamSections("zh", "team-1", messages, true)).toEqual([
       { key: "sites", label: "Sites", href: "/zh/app/team-1" },
+      {
+        key: "insights",
+        label: "Insights",
+        href: "/zh/app/team-1/manage/insights",
+      },
       { key: "widgets", label: "Widgets", href: "/zh/app/team-1/widgets" },
       {
         key: "notifications",

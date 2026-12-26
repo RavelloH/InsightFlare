@@ -1817,6 +1817,30 @@ insights:
   new: "新着"
   important: "重要"
   automated: "自動アクセスの可能性"
+  openImportant: "進行中の重要な変化があります"
+  handling:
+    ignore: "無視"
+    undo: "元に戻す"
+    ignored: "無視済み"
+    normal: "正常な変化"
+    ignoredBy: "{name}さんが{time}にこの変化を無視しました。大幅に拡大した場合や新しい主な参照元が現れた場合は、再び表示します。"
+    normalBy: "{name}さんが{time}に正常な変化としました。この期間は普段の水準に含めません。大幅に拡大した場合は、再び表示します。"
+    someone: "チームメンバー"
+    reason: "原因をご存じですか？"
+    reasonPlaceholder: "例：新しい記事を公開"
+    reasonSave: "注釈として保存"
+    reasonSaved: "その日の注釈として保存しました。"
+    markNormal: "これは正常です"
+  team:
+    subtitle: "チームの各サイトで普段と大きく異なる変化です。"
+    site: "サイト"
+    allSites: "すべてのサイト"
+    empty: "目立った変化はありません"
+    manage: "サイトを管理"
+    manageHint: "毎日自動で分析するサイトを選択します。"
+    allOn: "すべて有効"
+    allOff: "すべて無効"
+    save: "保存"
   status:
     open: "継続中"
     recovered: "普段の水準に回復"
@@ -4451,6 +4475,7 @@ systemSettings:
   notificationAttentionDaysLabel: 警告・重大通知（日）
   notificationDefaultDaysLabel: その他の通知（日）
   aiUsageDaysLabel: "AI 使用量（日）"
+  insightDaysLabel: "インサイト（日）"
   retentionRangeHint: 1〜3650 の整数日を入力してください。
   retentionSave: "設定を保存"
   retentionSaving: 保存中...
@@ -4783,6 +4808,7 @@ workspace:
   totalsHint: "アクセスできる全プロジェクトを前の期間と比較します"
   summary: "{teams} チーム · {sites} プロジェクト"
   recentSites: 作業を再開
+  insights: "最近の変化"
   attention: 未対応
   noAttention: 対応が必要な通知はありません
   viewAllNotifications: すべての通知

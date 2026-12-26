@@ -4,6 +4,8 @@ import { fnv1a, mulberry32 } from "@/lib/demo/generators/utils";
 import {
   INSIGHT_CATEGORY_FAMILIES,
   type InsightDetail,
+  type InsightFeed,
+  type InsightFeedItem,
   type InsightFilters,
   type InsightItem,
   type InsightPage,
@@ -238,6 +240,67 @@ export function demoInsightPage(
     items,
     goals: { "demo-goal-signup": "Signup completed" },
     next: null,
+  };
+}
+
+/** All demo sites belong to teams that everyone may see. */
+export function demoInsightFeed(
+  teamIds: readonly string[],
+  siteId: string | undefined,
+  {
+    current,
+    limit,
+    cursor,
+    ...filters
+  }: InsightFilters & {
+    readonly current?: boolean;
+    readonly limit: number;
+    readonly cursor?: { readonly day: number; readonly id: string };
+  },
+): InsightFeed {
+  const sites = DEMO_SITE_PROFILES.filter(({ teamId }) =>
+    teamIds.includes(teamId),
+  ).map(({ id }) => id);
+  const today = insightDayAt(Date.now(), "UTC");
+  const found = sites
+    .filter((id) => !siteId || id === siteId)
+    .flatMap((id) =>
+      demoInsightPage(id, filters).items.map((item): InsightFeedItem => ({
+        ...item,
+        siteId: id,
+      })),
+    )
+    .filter(
+      (item) =>
+        !current ||
+        (item.handling === null &&
+          (item.status === "open" || item.lastDay >= today - 7)),
+    )
+    .sort(
+      (left, right) =>
+        (current ? Number(right.important) - Number(left.important) : 0) ||
+        right.lastDay - left.lastDay ||
+        (left.id < right.id ? 1 : -1),
+    )
+    .filter(
+      ({ lastDay, id }) =>
+        !cursor ||
+        lastDay < cursor.day ||
+        (lastDay === cursor.day && id < cursor.id),
+    );
+  const items = found.slice(0, limit);
+  const last = items.at(-1);
+  return {
+    sites: sites.map((id) => {
+      const { enabled, timeZone, lastDay } = demoSettings(id);
+      return { id, enabled, timeZone, lastDay };
+    }),
+    items,
+    goals: { "demo-goal-signup": "Signup completed" },
+    next:
+      found.length > limit && last && !current
+        ? `${last.lastDay}.${last.id}`
+        : null,
   };
 }
 

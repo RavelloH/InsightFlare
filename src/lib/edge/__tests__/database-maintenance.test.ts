@@ -167,6 +167,46 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
     d1.close();
   });
 
+  it("deletes old insights with their course, but not the open ones", async () => {
+    const d1 = new FakeD1Database();
+    d1.db.exec(readFileSync("docs/schema.sql", "utf8"));
+    d1.db.exec(`
+      INSERT INTO users (id, email) VALUES ('u', 'u@example.test');
+      INSERT INTO teams (id, name, slug, owner_user_id)
+        VALUES ('t', 'T', 't', 'u');
+      INSERT INTO sites (id, team_id, name, domain)
+        VALUES ('s', 't', 'S', 's.example');
+    `);
+    const today = Math.floor(Date.now() / 86_400_000);
+    const insight = d1.db.prepare(`INSERT INTO site_insights (id, site_id,
+      family, direction, status, start_day, last_day, time_zone, data_json,
+      created_at, updated_at)
+      VALUES (?, 's', 'traffic', 'up', ?, 1, ?, 'UTC', '{}', 1, 1)`);
+    insight.run("open", "open", today - 40);
+    insight.run("kept", "recovered", today - 20);
+    for (let index = 0; index < 101; index += 1) {
+      insight.run(`old-${index}`, "level", today - 31);
+      d1.db
+        .prepare(
+          `INSERT INTO site_insight_changes (insight_id, site_id, kind,
+          day, notifiable, created_at) VALUES (?, 's', 'new', 1, 0, 1)`,
+        )
+        .run(`old-${index}`);
+    }
+    vi.mocked(readConfig).mockResolvedValue({ insightDays: 30 });
+    expect(await runDatabaseMaintenance(context(d1))).toMatchObject({
+      status: "success",
+      summary: { insightsDeleted: 101 },
+    });
+    expect(
+      d1.db.prepare("SELECT id FROM site_insights ORDER BY id").all(),
+    ).toEqual([{ id: "kept" }, { id: "open" }]);
+    expect(
+      d1.db.prepare("SELECT COUNT(*) AS n FROM site_insight_changes").get(),
+    ).toEqual({ n: 0 });
+    d1.close();
+  });
+
   it("stops between batches without starting the later steps", async () => {
     const d1 = new FakeD1Database();
     d1.db.exec(`

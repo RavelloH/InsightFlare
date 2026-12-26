@@ -33,6 +33,7 @@ import {
   RiBarChartBoxLine,
   RiFlashlightLine,
   RiHistoryLine,
+  RiLightbulbLine,
   RiNotification3Line,
   RiPulseLine,
   RiSearchLine,
@@ -52,6 +53,10 @@ import {
   type WorkspaceSiteVisit,
 } from "@/components/dashboard/shell/dashboard-shell/navigation";
 import { useHydrated } from "@/hooks/use-hydrated";
+import {
+  fetchInsightFeed,
+  insightKeys,
+} from "@/lib/dashboard/client/data/insights";
 import {
   durationFormat,
   numberFormat,
@@ -87,7 +92,12 @@ import {
   type WorkspaceSort,
   type WorkspaceSortDirection,
 } from "./model";
-import { AttentionRow, ChangeText, greeting } from "./parts";
+import {
+  AttentionRow,
+  ChangeText,
+  greeting,
+  WorkspaceInsightRow,
+} from "./parts";
 import { WorkspaceProjectCreate } from "./workspace-project-create";
 
 const TEAM_LIMIT = WORKSPACE_TEAM_LIMIT;
@@ -278,6 +288,14 @@ export function WorkspaceClient({
       fetchNotificationMessages({ unread: true, limit: 30, locale, signal }),
     enabled: hydrated,
     staleTime: 60_000,
+  });
+  const teamIds = teams.map((team) => team.id);
+  const insights = useQuery({
+    queryKey: insightKeys.feed(teamIds, undefined, "current"),
+    queryFn: ({ signal }) =>
+      fetchInsightFeed(teamIds, {}, { current: true, limit: 5, signal }),
+    enabled: hydrated && teamIds.length > 0,
+    staleTime: 5 * 60_000,
   });
   const attention = (notifications.data?.messages ?? [])
     .filter((message) => message.requiresAttention)
@@ -841,6 +859,38 @@ export function WorkspaceClient({
         </div>
 
         <div className="grid min-w-0 gap-4 md:grid-cols-2 xl:sticky xl:top-[4.5rem] xl:grid-cols-1">
+          {insights.data?.items.some(({ siteId }) => rowsById.has(siteId)) ? (
+            <Card className="gap-0 pb-0">
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2">
+                  <RiLightbulbLine className="size-4" />
+                  {copy.insights}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="px-0">
+                <ul className="divide-y border-t">
+                  {insights.data.items.flatMap((item) => {
+                    const row = rowsById.get(item.siteId);
+                    return row
+                      ? [
+                          <WorkspaceInsightRow
+                            key={item.id}
+                            item={item}
+                            siteName={row.site.name}
+                            href={`${siteHref(row)}/insights`}
+                            text={{
+                              locale,
+                              messages,
+                              goals: insights.data.goals,
+                            }}
+                          />,
+                        ]
+                      : [];
+                  })}
+                </ul>
+              </CardContent>
+            </Card>
+          ) : null}
           <Card className="gap-0 pb-0">
             <CardHeader className="pb-3">
               <CardTitle className="inline-flex items-center gap-2">
