@@ -19,6 +19,26 @@ import { queryD1All } from "./core";
 
 const MAX_PROJECTED_BYTES = 1_500_000;
 const MAX_FACTS = 20_000;
+// Only bounded aggregate plans may scan this many visits. Frequency
+// projections still have to fit the original fact, byte and cell limits.
+export const MAX_GROUPED_VISITS = 150_000;
+
+export function supportsFrequencyProjection(
+  statistics: readonly ExploreStatistic<unknown>[],
+) {
+  return (
+    statistics.length > 0 &&
+    statistics.length <= 3 &&
+    statistics.every(
+      ({ operation }) =>
+        operation === "median" ||
+        operation === "percentile" ||
+        operation === "histogram" ||
+        operation === "density" ||
+        operation === "cdf",
+    )
+  );
+}
 function invalid(code: string): never {
   throw new AnalyticsProviderDomainError({
     kind: "invalid-input",
@@ -56,6 +76,7 @@ interface SqlProjection {
   readonly groupBy: readonly string[];
   readonly dimensions: readonly string[];
   readonly chronological: string;
+  readonly frequencies?: boolean;
   readonly values: readonly (readonly [string, string?])[];
   readonly onGroup: (dimensions: readonly unknown[]) => string;
 }
@@ -84,18 +105,35 @@ export async function readExploreStatistics<F>(
     (limit, stat) => Math.max(limit, exploreDistributionCellCount(stat)),
     1,
   );
+  // Order-independent, single-field reducers share the same tagged sample.
+  // Collapse duplicates before ranking and keep integer/real/null distinct.
+  const frequencies = planned.frequencies;
+  const rankedSource = frequencies
+    ? `(SELECT ${[...planned.dimensions, projection[0]].join(",")},count(*) AS occurrences
+        FROM ${planned.from} GROUP BY ${[...planned.dimensions, "x0"].join(",")})`
+    : planned.from;
+  // Pack each group in bounded blocks. Keep integers as decimal strings
+  // (including values outside JS safe integers) and retain tagged REAL/null.
+  // The byte and cell guards run on the exact serialized projection.
+  const payload = frequencies
+    ? `SELECT group_id,json_array(group_id,min(fact_order),
+        json(CASE WHEN min(fact_order)=1 THEN json_array(${planned.dimensions.join(",")}) END),
+        json_group_array(json_array(CASE WHEN json_extract(x0,'$[0]')='integer'
+          THEN json_extract(x0,'$[1]') ELSE x0 END,occurrences))) AS payload
+       FROM stats_ranked GROUP BY group_id,(fact_order-1)/128`
+    : `SELECT group_id, json_array(group_id,fact_order,
+      json(CASE WHEN fact_order=1 THEN json_array(${planned.dimensions.join(",")}) END),
+      json_array(${packed.join(",")})) AS payload
+    FROM stats_ranked`;
   const sql = `${planned.ctes},
   stats_ranked AS (
     SELECT ${group ? `dense_rank() OVER (ORDER BY ${group})` : 1} AS group_id,
-      row_number() OVER (${group ? `PARTITION BY ${group} ` : ""}ORDER BY ${planned.chronological}) AS fact_order,
-      ${[...planned.dimensions, ...projection].join(",")}
-    FROM ${planned.from}
+      row_number() OVER (${group ? `PARTITION BY ${group} ` : ""}ORDER BY ${frequencies ? "x0" : planned.chronological}) AS fact_order,
+      ${frequencies ? "*" : [...planned.dimensions, ...projection].join(",")}
+    FROM ${rankedSource}
   ),
   stats_payload AS MATERIALIZED (
-    SELECT group_id, json_array(group_id,fact_order,
-      json(CASE WHEN fact_order=1 THEN json_array(${planned.dimensions.join(",")}) END),
-      json_array(${packed.join(",")})) AS payload
-    FROM stats_ranked
+    ${payload}
   ),
   stats_aggregate AS MATERIALIZED (${planned.aggregateSql}),
   stats_aggregate_payload AS MATERIALIZED (
@@ -127,9 +165,10 @@ export async function readExploreStatistics<F>(
     number,
     {
       dimensions?: readonly unknown[];
-      entries: { ordinal: number; values: unknown[] }[];
+      entries: { ordinal: number; values: unknown[]; count: number }[];
     }
   >();
+  let sampleCount = 0;
   for (const [index, { kind, payload }] of raw.entries()) {
     if (index % 256 === 0) guard();
     if (payload === null) invalid("invalid_statistic_projection");
@@ -143,24 +182,43 @@ export async function readExploreStatistics<F>(
       );
       continue;
     }
-    const [id, ordinal, dimensions, fields] = value;
+    const [id, ordinal, dimensions, sample] = value;
     if (
       kind !== "fact" ||
       !Number.isSafeInteger(id) ||
       !Number.isSafeInteger(ordinal) ||
-      !Array.isArray(fields) ||
-      fields.length !== statistics.length
+      !Array.isArray(sample)
     )
       invalid("invalid_statistic_projection");
     let group = groups.get(id);
     if (!group) groups.set(id, (group = { entries: [] }));
     if (ordinal === 1 && Array.isArray(dimensions))
       group.dimensions = dimensions;
-    group.entries.push({ ordinal, values: fields });
+    if (!frequencies) {
+      if (sample.length !== statistics.length)
+        invalid("invalid_statistic_projection");
+      group.entries.push({ ordinal, values: sample, count: 1 });
+      continue;
+    }
+    for (const pair of sample) {
+      if (!Array.isArray(pair) || typeof pair[0] !== "string")
+        invalid("invalid_statistic_projection");
+      const [encoded, count] = pair;
+      if (
+        !Number.isSafeInteger(count) ||
+        count < 1 ||
+        (sampleCount += count) > MAX_GROUPED_VISITS
+      )
+        tooExpensive();
+      const tagged = encoded.startsWith("[")
+        ? JSON.parse(encoded)
+        : ["integer", encoded];
+      group.entries.push({ ordinal, values: [[tagged]], count });
+    }
   }
   const byKey = new Map<string, Record<string, ExploreStatisticValue>>();
   let resolved: readonly ExploreStatistic<F>[] = statistics;
-  const summarize = (entries: { values: unknown[] }[]) =>
+  const summarize = (entries: { values: unknown[]; count: number }[]) =>
     Object.fromEntries(
       resolved.map((stat, i) => {
         const observations: ExploreStatisticObservations = {
@@ -168,9 +226,10 @@ export async function readExploreStatistics<F>(
           second: [],
         };
         for (const entry of entries) {
-          const values = entry.values[i];
+          const values = entry.values[frequencies ? 0 : i];
           if (!Array.isArray(values)) invalid("invalid_statistic_projection");
-          observations.first.push(decodeExploreStatisticSample(values[0]));
+          const first = decodeExploreStatisticSample(values[0]);
+          for (let n = 0; n < entry.count; n++) observations.first.push(first);
           if (values.length === 2)
             observations.second.push(decodeExploreStatisticSample(values[1]));
         }
@@ -181,7 +240,7 @@ export async function readExploreStatistics<F>(
     resolved = resolveExploreStatisticEdges(statistics, function* (_, i) {
       for (const group of groups.values())
         for (const entry of group.entries) {
-          const values = entry.values[i];
+          const values = entry.values[frequencies ? 0 : i];
           if (!Array.isArray(values)) invalid("invalid_statistic_projection");
           yield decodeExploreStatisticSample(values[0]);
         }

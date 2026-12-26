@@ -168,11 +168,9 @@ export async function queryGoalSummaryFromD1(
   return goalBatch.read(
     siteId,
     window,
-    globalFilters.root
-      ? { skip: "filtered" }
-      : preparedDataset
-        ? { skip: "unshareable" }
-        : { input: { env, dataset, filter: goalFilter } },
+    preparedDataset
+      ? { skip: "unshareable" }
+      : { input: { env, dataset, filter: goalFilter } },
     () => readGoalSummary(env, dataset, goalFilter),
   );
 }

@@ -37,6 +37,7 @@ import {
 import { queryRetentionFromD1 } from "@/lib/edge/analytics/providers/d1/internal/journey-retention";
 import {
   queryLatestSiteActivity,
+  queryOverviewAggregate,
   queryOverviewFromD1,
   queryTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/overview";
@@ -103,10 +104,12 @@ function createD1Env(
       }),
     })),
   }));
+  const batch = (statements: { all: () => Promise<unknown> }[]) =>
+    Promise.all(statements.map((statement) => statement.all()));
 
   return {
     env: {
-      DB: { prepare } as unknown as D1Database,
+      DB: { prepare, batch } as unknown as D1Database,
       DAILY_SALT_SECRET: "test-secret",
       INGEST_DO: {} as DurableObjectNamespace,
     },
@@ -2998,7 +3001,6 @@ describe("edge overview D1 queries and handlers", () => {
     const buckets = buildTimeBuckets(longWindow, "hour");
     const columns = [
       "observed_at",
-      "session_observed_at",
       "started_at",
       "session_started_at",
       "startedAt",
@@ -3077,9 +3079,11 @@ describe("edge overview D1 queries and handlers", () => {
         expect(calls[before]).toMatch(
           /CAST\((observed_at|started_at) AS INTEGER\)/,
         );
-        expect(calls[before]).toMatch(
-          /CAST\((session_observed_at|session_started_at) AS INTEGER\)/,
-        );
+        // A scoped session takes its bucket from the observations.
+        if (filters === EMPTY_FILTER_DOCUMENT)
+          expect(calls[before]).toMatch(
+            /CAST\(session_started_at AS INTEGER\)/,
+          );
         expect(trend).toEqual(
           await queryTrendFromD1(baseline, siteId, longWindow, "hour", filters),
         );
@@ -3401,6 +3405,81 @@ describe("edge overview D1 queries and handlers", () => {
             durationViews: 1,
           },
         ]);
+      }
+
+      // Blank identities, and a visitor who returns in the second hour.
+      insert.run(
+        "blank-identity",
+        siteId,
+        "  ",
+        " ",
+        baseMs + 300,
+        baseMs + 300,
+        7,
+      );
+      insert.run(
+        "returning",
+        siteId,
+        "u3",
+        "s4",
+        baseMs + hour + 300,
+        baseMs + hour + 300,
+        null,
+      );
+      const statements: string[] = [];
+      const env = {
+        ...sqlite.env,
+        DB: {
+          prepare(sql: string) {
+            statements.push(sql);
+            return sqlite.env.DB.prepare(sql);
+          },
+        } as unknown as D1Database,
+      };
+      for (const scope of ["event", "session", "visitor"] as const) {
+        for (const document of [
+          filterFixture({ path: "/" }),
+          filterFixture({ path: "/missing" }),
+        ]) {
+          const filters = prepareScopedQuery("overview", {
+            context: siteQueryContext(siteId, "private-dashboard"),
+            time: createQueryTime(
+              window.startMs,
+              window.endExclusiveMs,
+              window.timeZone,
+              window.nowMs,
+            ),
+            filters: document,
+            scopePreference: scope,
+          }).filters!;
+          const value = await queryOverviewFromD1(env, siteId, window, filters);
+          const detailRows = await queryTrendFromD1(
+            env,
+            siteId,
+            window,
+            "hour",
+            filters,
+          );
+          if (detailRows.length > 0) {
+            // Visitors of the hours do not add up to those of the period.
+            expect(value.visitors).toBeLessThan(
+              detailRows.reduce((total, row) => total + row.visitors, 0),
+            );
+          }
+
+          statements.length = 0;
+          expect(
+            await queryOverviewAggregate(
+              env,
+              siteId,
+              window,
+              filters,
+              undefined,
+              { detailInterval: "hour" },
+            ),
+          ).toMatchObject({ value, detailRows, diagnosticSource: "raw" });
+          expect(statements).toHaveLength(1);
+        }
       }
     } finally {
       sqlite.close();
@@ -3828,14 +3907,27 @@ describe("edge overview D1 queries and handlers", () => {
 
   it("returns overview metrics with previous change rates and detail trend mapping", async () => {
     const { env, calls } = createD1Env([
+      // The current period: one row for each bucket, and its visitors.
       [
         {
-          views: 10,
-          sessions: 5,
-          visitors: 4,
+          bucket: 0,
+          views: 6,
+          visitors: 3,
+          sessions: 3,
           bounces: 1,
-          totalDuration: 50000,
-          durationViews: 10,
+          totalDuration: 30000,
+          durationViews: 6,
+          periodVisitors: 4,
+        },
+        {
+          bucket: 1,
+          views: 4,
+          visitors: 2,
+          sessions: 2,
+          bounces: 0,
+          totalDuration: 20000,
+          durationViews: 4,
+          periodVisitors: 4,
         },
       ],
       [
@@ -3846,17 +3938,6 @@ describe("edge overview D1 queries and handlers", () => {
           bounces: 2,
           totalDuration: 25000,
           durationViews: 5,
-        },
-      ],
-      [
-        {
-          bucket: 0,
-          views: 6,
-          visitors: 3,
-          sessions: 3,
-          bounces: 1,
-          totalDuration: 30000,
-          durationViews: 6,
         },
       ],
     ]);
@@ -3918,6 +3999,17 @@ describe("edge overview D1 queries and handlers", () => {
             avgDurationMs: 10000,
             source: "detail",
           },
+          {
+            bucket: 1,
+            timestampMs: Date.UTC(2026, 0, 2, 2),
+            views: 4,
+            visitors: 2,
+            sessions: 2,
+            bounces: 0,
+            totalDurationMs: 20000,
+            avgDurationMs: 10000,
+            source: "detail",
+          },
         ],
       },
     });
@@ -3925,13 +4017,39 @@ describe("edge overview D1 queries and handlers", () => {
     expect(response.headers.get("x-insightflare-d1-rows-read")).toBe(
       "unavailable",
     );
-    expect(calls).toHaveLength(3);
-    // Overview and Trend append the unfiltered report window. The latest-activity query does not.
+    expect(calls).toHaveLength(2);
+    // Both append the unfiltered report window.
     expect(
       calls.map((call) =>
         call.bindings.at(call.sql.includes("bounce_fact") ? -4 : -1),
       ),
-    ).toEqual(["/pricing", "/pricing", "/pricing"]);
+    ).toEqual(["/pricing", "/pricing"]);
+  });
+
+  it("sends both periods of a filtered overview to D1 in one request", async () => {
+    const { env, calls } = createD1Env([]);
+    const params = {
+      from: window.startMs,
+      to: window.endExclusiveMs,
+      interval: "hour",
+      includeChange: true,
+      includeDetail: true,
+      "filter[page.path]": "/pricing",
+    };
+    const batch = vi.spyOn(env.DB, "batch");
+    expect(
+      (await handleOverview(env, siteId, url("/overview", params))).ok,
+    ).toBe(true);
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(2);
+
+    // A refusal leaves nothing behind that was read for no answer.
+    calls.length = 0;
+    batch.mockRejectedValue(new Error("D1_ERROR: D1 DB is overloaded."));
+    expect(
+      (await handleOverview(env, siteId, url("/overview", params))).ok,
+    ).toBe(false);
+    expect(calls).toHaveLength(0);
   });
 
   it("maps trend handler rows without optional overview change payload", async () => {

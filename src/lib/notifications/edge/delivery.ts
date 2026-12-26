@@ -2,17 +2,27 @@ import { decryptNotificationSecret } from "@/lib/edge/auth/secret-encryption";
 import type { ScheduledTaskLogger } from "@/lib/edge/scheduled-tasks/runner";
 import { readConfig } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
+import { notificationImageUrl } from "@/lib/notifications/edge/chart-image-endpoint";
 import { renderNotificationEmail } from "@/lib/notifications/edge/email-renderer";
 import {
   isValidEmail,
   normalizeNotificationEmailConfig,
   SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY,
 } from "@/lib/notifications/email-config";
+import {
+  NO_NOTIFICATION_PLACES,
+  notificationSiteIds,
+} from "@/lib/notifications/links";
 import { resolveNotificationMessageLocale } from "@/lib/notifications/locale";
 import type { NotificationMessage } from "@/lib/notifications/message";
 
 import { updateNotificationDeliveryResult } from "./message-store";
-import type { NotificationInvocationCache } from "./notification-cache";
+import {
+  getOrCreateCachedPromise,
+  notificationCacheKey,
+  type NotificationInvocationCache,
+} from "./notification-cache";
+import { loadNotificationPlaces } from "./places";
 import { normalizeNotificationPreferences } from "./preferences";
 import {
   buildResendFromAddress,
@@ -63,6 +73,23 @@ async function loadNotificationEmailConfig(
     });
   }
   return cache.emailConfig;
+}
+/** Everybody who gets a message is led to the same place. */
+function placesFor(
+  env: Env,
+  message: NotificationMessage,
+  cache?: NotificationInvocationCache,
+) {
+  const load = () => loadNotificationPlaces(env, [message]);
+  const places = cache
+    ? getOrCreateCachedPromise(
+        cache.places,
+        notificationCacheKey([message.teamId, notificationSiteIds(message)]),
+        load,
+      )
+    : load();
+  // Without them there is no button, but everything else.
+  return places.catch(() => NO_NOTIFICATION_PLACES);
 }
 export async function deliverNotificationMessage(
   env: Env,
@@ -203,10 +230,19 @@ export async function deliverNotificationMessage(
         messageLocale: message.data.locale,
         userLocale: user.preferredLocale,
       });
+      const { baseUrl } = config;
       rendered = await renderNotificationEmail({
         message,
         locale,
         timeZone: user.timeZone,
+        ...(baseUrl
+          ? {
+              baseUrl,
+              places: await placesFor(env, message, context.cache),
+              imageUrl: (chart, tone) =>
+                notificationImageUrl(env, baseUrl, chart, tone),
+            }
+          : {}),
       });
     } catch (error) {
       await context.logger?.warn(

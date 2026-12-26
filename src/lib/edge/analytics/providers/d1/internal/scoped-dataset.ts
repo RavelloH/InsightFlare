@@ -32,9 +32,7 @@ import { buildVisitFilterSql } from "./core-filters";
 import {
   buildEventAnalyticsSourceCte,
   buildVisitSourceCte,
-  EVENT_SESSION_ID_SQL,
-  EVENT_USER_ID_SQL,
-  EVENT_VISITOR_ID_SQL,
+  EVENT_IDENTITY_COLUMNS_SQL,
   VISIT_SOURCE_COLUMNS,
 } from "./core-sources";
 import type { QueryWindow } from "./core-types";
@@ -367,8 +365,8 @@ function eventSource(
     (ce.event_name_id < 0) AS event_system,
     ce.source AS event_source,
     ce.occurred_at,
-    ${EVENT_VISITOR_ID_SQL} AS visitor_id,
-    ${EVENT_SESSION_ID_SQL} AS session_id,
+    ${EVENT_IDENTITY_COLUMNS_SQL.visitor},
+    ${EVENT_IDENTITY_COLUMNS_SQL.session},
     v.pathname,
     v.query_string,
     v.hash_fragment,
@@ -382,7 +380,7 @@ function eventSource(
     v.utm_term,
     v.utm_content,
     v.duration_ms,
-    ${EVENT_USER_ID_SQL} AS user_id,
+    ${EVENT_IDENTITY_COLUMNS_SQL.user},
     v.user_name,
     v.is_eu,
     v.country,

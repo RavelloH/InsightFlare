@@ -38,7 +38,11 @@ import {
   REALTIME_LOW_CARDINALITY_MAX_KEYS,
 } from "@/lib/realtime/types";
 
-import { buildTimeBuckets, timeBucketTimestamp } from "./core-time";
+import {
+  buildTimeBuckets,
+  type TimeBucket,
+  timeBucketTimestamp,
+} from "./core-time";
 import type {
   FilterDocument,
   Interval,
@@ -1592,15 +1596,50 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
 
   return { overview, trend, ...(viewsBaseline ? { viewsBaseline } : {}) };
 }
+/** What had been counted at the end of each bucket, people only once. */
+function runningTotals(
+  rows: readonly SiteTrendRow[],
+  trend: SiteTrendAccumulator,
+  buckets: readonly TimeBucket[],
+): SiteTrendRow[] {
+  const visitors = new Set<string>();
+  const totals = {
+    views: 0,
+    sessions: 0,
+    bounces: 0,
+    totalDuration: 0,
+    durationViews: 0,
+  };
+  const sums = Object.keys(totals) as (keyof typeof totals)[];
+  const byBucket = new Map(rows.map((row) => [row.bucket, row]));
+  return buckets.map(({ index, timestampMs }) => {
+    const row = byBucket.get(index);
+    if (row) for (const key of sums) totals[key] += row[key];
+    for (const id of trend.bucketAccumulators.get(index)?.visitors ?? [])
+      visitors.add(id);
+    return {
+      siteId: rows[0]?.siteId ?? "",
+      bucket: index,
+      timestampMs,
+      visitors: visitors.size,
+      ...totals,
+    };
+  });
+}
 export async function queryTrendForSitesFromHourlyRollupsPartial(
   env: Env,
   siteIds: string[],
   window: QueryWindow,
-  interval: Interval,
+  /** Periods of the calendar, or any that follow each other. */
+  interval: Interval | TimeBucket[],
   diagnostics?: D1ReadDiagnostics,
+  /** Every row counts all of the window up to its end. */
+  isCumulative = false,
 ): Promise<Map<string, SiteTrendRow[]> | null> {
   if (siteIds.length === 0) return new Map();
-  const buckets = buildTimeBuckets(window, interval);
+  const buckets = Array.isArray(interval)
+    ? interval
+    : buildTimeBuckets(window, interval);
   if (!canUseHourlyRollupsForTrend(buckets)) return null;
   const states = await queryAggregationStates(env, siteIds, diagnostics);
   const result = new Map<string, SiteTrendRow[]>();
@@ -1629,13 +1668,11 @@ export async function queryTrendForSitesFromHourlyRollupsPartial(
     }
 
     for (const siteId of group.siteIds) {
+      const trend = bySite.get(siteId) ?? createSiteTrendAccumulator();
+      const rows = trendRowsFromAccumulator(siteId, trend, buckets);
       result.set(
         siteId,
-        trendRowsFromAccumulator(
-          siteId,
-          bySite.get(siteId) ?? createSiteTrendAccumulator(),
-          buckets,
-        ),
+        isCumulative ? runningTotals(rows, trend, buckets) : rows,
       );
     }
   }

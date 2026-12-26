@@ -6,6 +6,8 @@ import {
   formatNotificationMetricValue,
   formatNotificationNumber,
 } from "@/lib/notifications/email-format";
+import { isInsightRule } from "@/lib/notifications/insight-condition";
+import type { InsightNotificationItem } from "@/lib/notifications/insight-message";
 import type { NotificationMessageDraft } from "@/lib/notifications/message";
 import {
   type ChangeMode,
@@ -18,6 +20,7 @@ import {
   readMetricRuleCondition,
 } from "@/lib/notifications/metric-condition";
 
+import { evaluateInsightRule } from "./insight-rule";
 import { loadConditionMetric, metricWindowFor } from "./metric-data";
 import { notificationConditionError } from "./metric-filter";
 import type { NotificationInvocationCache } from "./notification-cache";
@@ -44,6 +47,8 @@ export type NotificationRuleEvaluationResult =
       summary: string;
       /** Saved with the rule even though nothing is sent. */
       state?: Record<string, unknown>;
+      /** When to look again, if that is before the next time of the rule. */
+      retryAt?: number;
       data?: Record<string, unknown>;
     }
   | {
@@ -52,6 +57,14 @@ export type NotificationRuleEvaluationResult =
       cooldownUntil?: number | null;
       state?: Record<string, unknown>;
       data?: Record<string, unknown>;
+      /**
+       * Everybody gets a message of their own about these. The rule has dealt
+       * with them even when there is nobody to tell.
+       */
+      insights?: {
+        readonly items: readonly InsightNotificationItem[];
+        readonly upTo: number;
+      };
     };
 
 const METRICS = new Set<NotificationMetric>(["views", "visitors", "sessions"]);
@@ -209,6 +222,7 @@ async function evaluateReportRule(
       bodyText: reportBody(data, locale),
       data: {
         ruleId: rule.id,
+        ruleName: rule.name,
         siteId: rule.siteId,
         siteName: data.siteName,
         siteDomain: data.siteDomain,
@@ -216,6 +230,8 @@ async function evaluateReportRule(
         reportType,
         range: data.range,
         metrics: data.metrics,
+        ...(data.previous ? { previous: data.previous } : {}),
+        ...(data.chart ? { chart: data.chart } : {}),
         topPages: data.topPages,
         topReferrers: data.topReferrers,
       },
@@ -605,6 +621,7 @@ async function evaluateMilestoneRule(
   };
   const data = {
     ruleId: rule.id,
+    ruleName: rule.name,
     siteId: rule.siteId,
     siteName: site,
     siteDomain: site,
@@ -672,6 +689,7 @@ async function evaluateHealthRule(
   const triggered = lastSeenAt === null || now - lastSeenAt >= thresholdSeconds;
   const data = {
     ruleId: rule.id,
+    ruleName: rule.name,
     siteId: rule.siteId,
     siteName: site,
     siteDomain: site,
@@ -718,6 +736,8 @@ export async function evaluateNotificationRule(
   now: number,
   cache?: NotificationInvocationCache,
   locale: Locale = DEFAULT_LOCALE,
+  /** Whether this is a run of the schedule and not one that was asked for. */
+  isScheduled = false,
 ): Promise<NotificationRuleEvaluationResult> {
   if (rule.siteId) {
     const site = await loadSiteInfo(env, rule.siteId, cache);
@@ -735,6 +755,8 @@ export async function evaluateNotificationRule(
     return evaluateMilestoneRule(env, rule, now, cache, locale);
   if (isMetricRuleType(rule.type))
     return evaluateMetricRule(env, rule, rule.type, now, cache, locale);
+  if (isInsightRule(rule.type, rule.condition))
+    return evaluateInsightRule(env, rule, now, isScheduled);
   if (rule.type === "health") return evaluateHealthRule(env, rule, now, cache);
   return {
     status: "skipped",

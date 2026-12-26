@@ -31,22 +31,17 @@ import {
 } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { nativeLocaleName } from "@/lib/i18n/native-locale-names";
-type PreviewType =
-  "test" | "report" | "milestone" | "threshold" | "change" | "health";
+import {
+  isNotificationEmailPreviewType,
+  NOTIFICATION_EMAIL_PREVIEW_TYPES,
+  type NotificationEmailPreviewType,
+} from "@/lib/notifications/message-types";
 type PreviewFormat = "html" | "text" | "json";
 type NotificationEmailPreview = {
   subject: string;
   html: string;
   text: string;
 };
-const PREVIEW_TYPES: PreviewType[] = [
-  "test",
-  "report",
-  "milestone",
-  "threshold",
-  "change",
-  "health",
-];
 const PREVIEW_FORMATS: PreviewFormat[] = ["html", "text", "json"];
 export function NotificationEmailPreviewClient({
   locale,
@@ -57,7 +52,7 @@ export function NotificationEmailPreviewClient({
 }) {
   const copy = messages.teamManagement.notifications;
   const page = copy.emailPreviewPage;
-  const [type, setType] = useState<PreviewType>("report");
+  const [type, setType] = useState<NotificationEmailPreviewType>("report");
   const [previewLocale, setPreviewLocale] = useState<Locale>(locale);
   const [format, setFormat] = useState<PreviewFormat>("html");
   const previewQuery = useQuery({
@@ -149,23 +144,14 @@ export function NotificationEmailPreviewClient({
             <Select
               value={type}
               onValueChange={(value) => {
-                if (
-                  value === "test" ||
-                  value === "report" ||
-                  value === "milestone" ||
-                  value === "threshold" ||
-                  value === "change" ||
-                  value === "health"
-                ) {
-                  setType(value);
-                }
+                if (isNotificationEmailPreviewType(value)) setType(value);
               }}
             >
               <SelectTrigger className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {PREVIEW_TYPES.map((item) => (
+                {NOTIFICATION_EMAIL_PREVIEW_TYPES.map((item) => (
                   <SelectItem key={item} value={item}>
                     {copy.ruleTypes[item]}
                   </SelectItem>

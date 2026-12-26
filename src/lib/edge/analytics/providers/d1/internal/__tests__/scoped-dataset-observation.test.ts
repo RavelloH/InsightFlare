@@ -1,12 +1,21 @@
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
 
 import {
+  attachScopedFilterMetadata,
+  createQueryTime,
+  createScopedFilterPlan,
+} from "@/lib/edge/analytics/contract";
+import {
   buildSessionFactsSql,
   buildVisitorFactsSql,
 } from "@/lib/edge/analytics/providers/d1/internal/journey-aggregation-sql";
-import { executeObservationFilterOnScopedDataset } from "@/lib/edge/analytics/providers/d1/internal/scoped-dataset";
+import {
+  executeObservationFilterOnScopedDataset,
+  scopedDatasetFor,
+} from "@/lib/edge/analytics/providers/d1/internal/scoped-dataset";
 import { parseFilterDsl } from "@/lib/filter-contract";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
 
@@ -67,6 +76,80 @@ describe("scoped dataset Observation Filter primitive", () => {
       executeObservationFilterOnScopedDataset(dataset, filter, "step;drop"),
     ).toThrow("internal SQL identifier");
   });
+});
+
+describe("scoped dataset entity filters", () => {
+  const window = {
+    startMs: 1_000,
+    endExclusiveMs: 2_000,
+    nowMs: 2_000,
+    timeZone: "UTC",
+  };
+  const read = (scope: "session" | "visitor", filterDsl: string) => {
+    const filters = parseFilterDsl(filterDsl, analyticsFilterRegistry);
+    const plan = createScopedFilterPlan("sessions", filters, scope)!;
+    const scoped = scopedDatasetFor(
+      "site-1",
+      window,
+      attachScopedFilterMetadata(filters, {
+        requestedScope: scope,
+        resolvedScope: scope,
+        plan,
+        time: createQueryTime(1_000, 2_000, "UTC", 2_000),
+        siteIds: ["site-1"],
+      }),
+    )!;
+    const sql = `WITH ${scoped.ctes}
+SELECT 'visit' AS kind, visit_id AS id FROM ${scoped.visitRelation}
+UNION ALL SELECT 'event', event_id FROM ${scoped.eventRelation} ORDER BY 1, 2`;
+    const bindings = scoped.bindings.map(({ value }) => value);
+    const database = new DatabaseSync(":memory:");
+    try {
+      database.exec(readFileSync("docs/schema.sql", "utf8"));
+      database.exec(`
+INSERT INTO site_identities(site_pk, site_id) VALUES (1, 'site-1');
+INSERT INTO event_names(id, site_pk, name) VALUES (1, 1, 'signup'), (2, 1, 'other');
+INSERT INTO visits(visit_id, site_id, site_pk, visitor_id, session_id, status, started_at, last_activity_at, pathname, hostname) VALUES
+  ('v1', 'site-1', 1, 'a', 's1', 'finalized', 1100, 1100, '/', 'h'),
+  ('v2', 'site-1', 1, 'a', 's2', 'finalized', 1200, 1200, '/', 'h'),
+  ('v3', 'site-1', 1, 'b', 's3', 'finalized', 1300, 1300, '/', 'h');
+INSERT INTO events(site_pk, event_id, event_name_id, occurred_at, received_at, sequence, source, visit_id, session_id, visitor_id, properties_json, node_count, payload_bytes) VALUES
+  (1, 'e1', 1, 1110, 1110, 0, 'browser', 'v1', NULL, NULL, '{}', 1, 2),
+  (1, 'e2', 2, 1120, 1120, 1, 'browser', 'v1', NULL, NULL, '{}', 1, 2),
+  (1, 'e3', 1, 1400, 1400, 0, 'server', NULL, '4', '4', '{}', 1, 2),
+  (1, 'e4', 2, 1310, 1310, 0, 'browser', 'v3', NULL, NULL, '{}', 1, 2);`);
+      return {
+        ids: database
+          .prepare(sql)
+          .all(...bindings)
+          .map((row) => row.id),
+        // Only a text column equals a number with the same digits.
+        typed: database
+          .prepare(
+            `WITH ${scoped.ctes}
+SELECT event_id FROM ${scoped.eventRelation} WHERE session_id = 4 AND visitor_id = 4`,
+          )
+          .all(...bindings)
+          .map((row) => row.event_id),
+      };
+    } finally {
+      database.close();
+    }
+  };
+
+  it.each([
+    ["session", 'event.name eq "signup"', ["e1", "e2", "e3", "v1"]],
+    ["visitor", 'event.name eq "signup"', ["e1", "e2", "e3", "v1", "v2"]],
+    ["session", "session.events gte 1", ["e1", "e2", "e3", "e4", "v1", "v3"]],
+  ] as const)(
+    "keeps the %s of an event as text: %s",
+    (scope, filterDsl, ids) => {
+      const result = read(scope, filterDsl);
+      expect(result.ids).toEqual(ids);
+      // Untyped, no index would match them to the text columns of visits.
+      expect(result.typed).toEqual(["e3"]);
+    },
+  );
 });
 
 describe("scoped dataset facts", () => {

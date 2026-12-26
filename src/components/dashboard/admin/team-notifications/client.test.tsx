@@ -7,11 +7,20 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TeamNotificationsClient } from "@/components/dashboard/admin/team-notifications/client";
+import {
+  fetchInsightFeed,
+  saveInsightSettings,
+} from "@/lib/dashboard/client/data/insights";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import { getMessages } from "@/lib/i18n/messages";
 
 vi.mock("@/lib/dashboard-api/client/admin-service", () => ({
   requestAdminService: vi.fn(),
+}));
+vi.mock("@/lib/dashboard/client/data/insights", async (original) => ({
+  ...(await original<object>()),
+  fetchInsightFeed: vi.fn(),
+  saveInsightSettings: vi.fn(),
 }));
 vi.mock("@/lib/router", () => ({
   default: ({ children }: { children: ReactNode }) => <a>{children}</a>,
@@ -48,6 +57,11 @@ const messages = getMessages("en");
 const copy = messages.teamManagement.notifications;
 const request = vi.mocked(requestAdminService);
 const site = { id: "site-1", name: "Example", domain: "a.test" };
+const otherSite = { id: "site-2", name: "Shop", domain: "b.test" };
+const members = [
+  { userId: "user-1", name: "Ada", role: "owner", siteIds: [] },
+  { userId: "user-2", name: "Grace", role: "member", siteIds: ["site-1"] },
+];
 const condition = {
   version: 2,
   timezone: "UTC",
@@ -110,11 +124,36 @@ describe("notification rule form", () => {
       return route === "notification-rules"
         ? [rule]
         : route === "sites"
-          ? [site]
+          ? [site, otherSite]
           : route === "members"
-            ? []
+            ? members
             : null;
     }) as never);
+    let isOn = false;
+    vi.mocked(saveInsightSettings).mockImplementation((async () => {
+      isOn = true;
+    }) as never);
+    vi.mocked(fetchInsightFeed).mockImplementation((async () => ({
+      sites: [
+        // Analyzed at 23:30, long after a message in the morning.
+        {
+          id: "site-1",
+          enabled: true,
+          timeZone: "UTC",
+          runSlot: 47,
+          lastDay: 1,
+        },
+        {
+          id: "site-2",
+          enabled: isOn,
+          timeZone: null,
+          runSlot: null,
+          lastDay: null,
+        },
+      ],
+      items: [],
+      goals: {},
+    })) as never);
     client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
     });
@@ -135,8 +174,8 @@ describe("notification rule form", () => {
                 initialData={
                   {
                     rules: [rule],
-                    sites: [site],
-                    members: [],
+                    sites: [site, otherSite],
+                    members,
                     emailConfigured: false,
                     fetchedAt: Date.now(),
                   } as never
@@ -278,6 +317,115 @@ describe("notification rule form", () => {
         repeat: "after_recovery",
         conditions: [{ metric: "visitors", value: 1000, minSample: 0 }, {}],
       },
+    });
+  });
+
+  const typeCard = (type: "insight" | "health") =>
+    act(async () =>
+      Array.from(document.querySelectorAll<HTMLElement>("button"))
+        .find((item) => item.textContent?.startsWith(copy.ruleTypes[type]))!
+        .click(),
+    );
+  const checkbox = (text: string) =>
+    act(async () =>
+      Array.from(document.querySelectorAll("label"))
+        .find((item) => item.textContent === text)!
+        .querySelector<HTMLElement>("[role=checkbox]")!
+        .click(),
+    );
+  const choose = async (label: string, option: string) => {
+    const press = (target: HTMLElement) => act(async () => target.click());
+    await press(
+      document.querySelector<HTMLElement>(
+        `[role=combobox][aria-label="${label}"]`,
+      )!,
+    );
+    await press(
+      Array.from(document.querySelectorAll<HTMLElement>("[role=option]")).find(
+        (item) => item.textContent === option,
+      )!,
+    );
+  };
+  const posted = () =>
+    request.mock.calls.find(([, options]) => options?.method === "POST")?.[1]
+      ?.body;
+  const text = () => document.body.textContent;
+
+  it("creates a rule about the insights of all sites", async () => {
+    await click(copy.createRule);
+    await typeCard("insight");
+    expect(text()).toContain(copy.insight.allSitesHint);
+    expect(text()).toContain(copy.insight.dailyHint);
+    expect(text()).not.toContain(copy.cooldownLabel);
+    await click(copy.createRule, 1);
+    expect(posted()).toMatchObject({
+      name: "Insights for All projects",
+      siteId: null,
+      type: "health",
+      schedule: { kind: "daily", time: "09:00" },
+      condition: {
+        check: "insight",
+        categories: ["traffic", "event", "goal", "quality", "trend", "data"],
+        direction: "both",
+        importantOnly: false,
+        moments: ["new"],
+      },
+    });
+  });
+
+  it("saves what was chosen about insights", async () => {
+    await click(copy.createRule);
+    await typeCard("insight");
+    await checkbox(copy.insight.moments.new);
+    await click(copy.createRule, 1);
+    expect(toast.error).toHaveBeenLastCalledWith(
+      copy.conditionErrors.invalid_insight,
+    );
+    expect(posted()).toBeUndefined();
+
+    await checkbox(copy.insight.moments.recovered);
+    await checkbox(copy.insight.moments.new);
+    await checkbox(messages.insights.categories.data);
+    await choose(copy.insight.direction, copy.insight.directions.down);
+    await choose(copy.insight.importance, copy.insight.importances.important);
+    await choose(copy.insight.send, copy.insight.sendSoon);
+    expect(text()).toContain(copy.insight.soonHint);
+    await click(copy.createRule, 1);
+    expect(posted()).toMatchObject({
+      schedule: { kind: "interval", everyMinutes: 30 },
+      condition: {
+        categories: ["traffic", "event", "goal", "quality", "trend"],
+        direction: "down",
+        importantOnly: true,
+        moments: ["new", "recovered"],
+      },
+    });
+  });
+
+  it("tells when insights are off, late or not for everybody", async () => {
+    await click(copy.createRule);
+    await typeCard("insight");
+    await vi.waitFor(() =>
+      expect(text()).toContain("Automatic insights are off for: Shop"),
+    );
+    expect(text()).toContain("arrive a day later: Example");
+    await click(copy.insight.turnOn);
+    expect(saveInsightSettings).toHaveBeenCalledExactlyOnceWith(
+      "site-2",
+      expect.objectContaining({ enabled: true, onlySwitch: true }),
+    );
+    await vi.waitFor(() =>
+      expect(text()).not.toContain("Automatic insights are off for"),
+    );
+
+    // The site is chosen again for a type that needs one.
+    await typeCard("health");
+    expect(text()).not.toContain(copy.insight.allSitesHint);
+    await click(copy.createRule, 1);
+    expect(posted()).toMatchObject({
+      type: "health",
+      siteId: "site-1",
+      condition: { check: "no_data" },
     });
   });
 });

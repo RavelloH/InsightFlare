@@ -101,3 +101,42 @@ export function pushedCanvasFilter(
   }
   return conditions.length ? conditions.join(" and ") : undefined;
 }
+
+/** Only the split consumes this input. Rank by the full window before
+ * grouping by time, with no discarded rows needed for an Other series. */
+export function pushedPageSeriesLimit(
+  card: {
+    readonly transforms: readonly CanvasTransform[];
+    readonly visualization: unknown;
+  },
+  query: ExploreQuery,
+) {
+  const definition = query.definition;
+  if (
+    query.source.type !== "site" ||
+    "capability" in definition ||
+    definition.source !== "visit" ||
+    !definition.interval ||
+    visualizationDatasets(card.visualization).has(query.id)
+  )
+    return;
+  const readers = card.transforms.filter((step) =>
+    step.inputs.includes(query.id),
+  );
+  const [step] = readers;
+  if (readers.length !== 1 || step?.kind !== "seriesSplit") return;
+  const { other, ranking, seriesField, periodKeys, weightField, limit } =
+    step.params;
+  const [time, path] = definition.dimensions ?? [];
+  if (
+    other === "off" &&
+    !ranking &&
+    periodKeys.length === 1 &&
+    time?.field.field === "visitedAt" &&
+    time.id === periodKeys[0] &&
+    path?.field.field === "pathname" &&
+    path.id === seriesField &&
+    definition.measures[0]?.id === weightField
+  )
+    return limit;
+}

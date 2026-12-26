@@ -431,8 +431,12 @@ export function adaptExploreDatasets(
       converted.length
     )
       throw new CanvasDatasetError("invalid-explore-result", "result.rows");
+    const ranked =
+      result.canvasRankTruncated?.[reference ? "reference" : "current"];
     const truncated =
-      !reference && (result.pagination.hasMore || Boolean(input.page?.cursor));
+      ranked ||
+      (!reference &&
+        (result.pagination.hasMore || Boolean(input.page?.cursor)));
     // The provider flag's scope is visitor estimates, not a blanket
     // approximation on every selected fact count or statistic.
     const readsVisitors = input.measures.some(
@@ -503,6 +507,7 @@ export function adaptExploreDatasets(
             }
           : {}),
         truncated,
+        ...(ranked ? { rankLimit: rows.length } : {}),
         cursor: reference ? null : result.pagination.nextCursor,
         provider: { query: meta, ...(statistics.length ? { statistics } : {}) },
         ...(scalarTotals

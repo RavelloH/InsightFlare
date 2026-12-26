@@ -18,6 +18,7 @@ import {
   createTimeRange,
   EMPTY_FILTER_DOCUMENT,
   FILTER_SCOPE_CAPABILITIES,
+  type FunnelConfigV2,
   type QueryTime,
 } from "@/lib/edge/analytics/contract";
 import { siteQueryContext } from "@/lib/edge/analytics/contract";
@@ -93,6 +94,7 @@ import {
   applyObservationFilterToScopedDataset,
   compileScopedDatasetSql,
   compileSqlQualification,
+  scopedDatasetFor,
   scopedDatasetForUnpreparedReader,
 } from "@/lib/edge/analytics/providers/d1/internal/scoped-dataset";
 import {
@@ -1575,7 +1577,7 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       );
       expect(batched).toEqual(baseline);
       expect(trace.preparedSql).toHaveLength(1);
-      expect(trace.preparedSql[0]).toContain("dimension_page_2");
+      expect(trace.preparedSql[0]).toContain("card_page_2");
       expect(collector.snapshot().dimensionBatch).toEqual({
         merged3: { events: 1, items: 3 },
       });
@@ -1601,84 +1603,103 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
     }
   });
 
-  it("reads the first cards and the map of an unfiltered overview in one statement", async () => {
-    const db = sqlitePayloadFixture();
-    const logger = createInvocationLogger({
-      source: "worker",
-      trigger: "request",
-    });
-    const collector = registerHotspotCollector(logger);
-    try {
-      // One session changes its browser, and one visit has no valid position.
-      db.exec(
-        "UPDATE visits SET country='US', region='California', city='LA', latitude=34.05221, longitude=-118.2437, browser='Chrome', referrer_host='news.test' WHERE site_pk=1; UPDATE visits SET country='', browser='Firefox', latitude=91 WHERE site_pk=1 AND visit_id='v-docs'; UPDATE visits SET session_id='' WHERE site_pk=1 AND visit_id='v-new'",
-      );
-      const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
-      const env = instrumentEnv(
-        {
-          DB: createSqliteD1Database(db, trace),
-          DAILY_SALT_SECRET: "test-secret",
-        } as never,
-        logger,
-      );
-      const read = async (pathname: string) => {
-        const url = new URL(
-          `https://app.test/api/private/${pathname}?siteId=site-a&from=100&to=300&timeZone=UTC&limit=${pathname === "overview-geo-points" ? 5000 : 100}`,
-        );
-        const response = await executePrivateQuery({
-          env,
-          siteId: "site-a",
-          pathname,
-          url,
-          request: new Request(url),
-          dashboardMode: true,
-          batchExecution: { capturedAtMs: 400 },
-        });
-        expect(response.status).toBe(200);
-        const { data, countryCounts } = (await response.json()) as Record<
-          string,
-          unknown
-        >;
-        return { data, countryCounts };
-      };
-      const together = (paths: readonly string[]) =>
-        runWithInvocationLogger(logger, () =>
-          runWithDimensionPageBatch(
-            () => Promise.all(paths.map(read)),
-            "private-dashboard",
-          ),
-        );
-      const paths = [
-        "overview-page-path",
-        "overview-source-domain",
-        "overview-client-browser",
-        "overview-geo-country",
-        "overview-geo-points",
-      ];
-      const separate = await Promise.all(paths.map(read));
-      expect(JSON.stringify(separate)).toContain("news.test");
-      expect(separate[4]!.data).not.toEqual([]);
-      trace.preparedSql.length = 0;
-      expect(await together(paths)).toEqual(separate);
-      expect(trace.preparedSql).toHaveLength(1);
-      expect(collector.snapshot().dimensionBatch).toEqual({
-        merged4: { events: 1, items: 4 },
+  it.each([
+    ["an unfiltered overview", ""],
+    ["an overview of one page", "&filter[page.path]=/home"],
+    ["an overview of sessions", "&scope=session&filter[session.views]=gte:1"],
+    ["an overview of one event", "&filter[event.name]=purchase"],
+  ])(
+    "reads the first cards and the map of %s in one statement",
+    async (_label, filter) => {
+      const db = sqlitePayloadFixture();
+      const logger = createInvocationLogger({
+        source: "worker",
+        trigger: "request",
       });
-      // Without the country card, the map counts the countries itself.
-      trace.preparedSql.length = 0;
-      const others = [paths[4]!, "overview-client-language", paths[1]!];
-      expect(await together(others)).toEqual(
-        await Promise.all(others.map(read)),
-      );
-      expect(trace.preparedSql).toHaveLength(1 + others.length);
-      // Two cards do not pay for the shared groups.
-      trace.preparedSql.length = 0;
-      expect(await together(paths.slice(0, 3))).toEqual(separate.slice(0, 3));
-      expect(trace.preparedSql).toHaveLength(3);
-    } finally {
-      db.close();
-    }
-  });
+      const collector = registerHotspotCollector(logger);
+      try {
+        // One session changes its browser, and one visit has no valid position.
+        db.exec(
+          "UPDATE visits SET country='US', region='California', city='LA', latitude=34.05221, longitude=-118.2437, browser='Chrome', referrer_host='news.test' WHERE site_pk=1; UPDATE visits SET country='', browser='Firefox', latitude=91 WHERE site_pk=1 AND visit_id='v-docs'; UPDATE visits SET session_id='' WHERE site_pk=1 AND visit_id='v-new'",
+        );
+        const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+        const env = instrumentEnv(
+          {
+            DB: createSqliteD1Database(db, trace),
+            DAILY_SALT_SECRET: "test-secret",
+          } as never,
+          logger,
+        );
+        const read = async (pathname: string) => {
+          const url = new URL(
+            `https://app.test/api/private/${pathname}?siteId=site-a&from=100&to=300&timeZone=UTC&limit=${pathname === "overview-geo-points" ? 5000 : 100}${filter}`,
+          );
+          const response = await executePrivateQuery({
+            env,
+            siteId: "site-a",
+            pathname,
+            url,
+            request: new Request(url),
+            dashboardMode: true,
+            batchExecution: { capturedAtMs: 400 },
+          });
+          expect(response.status).toBe(200);
+          const { data, countryCounts } = (await response.json()) as Record<
+            string,
+            unknown
+          >;
+          return { data, countryCounts };
+        };
+        const together = (paths: readonly string[]) =>
+          runWithInvocationLogger(logger, () =>
+            runWithDimensionPageBatch(
+              () => Promise.all(paths.map(read)),
+              "private-dashboard",
+            ),
+          );
+        const paths = [
+          "overview-page-path",
+          "overview-source-domain",
+          "overview-client-browser",
+          "overview-geo-country",
+          "overview-geo-points",
+        ];
+        const separate = await Promise.all(paths.map(read));
+        expect(JSON.stringify(separate)).toContain("news.test");
+        // The only visit with a valid position has no session.
+        if (!filter.includes("session"))
+          expect(separate[4]!.data).not.toEqual([]);
+        trace.preparedSql.length = 0;
+        expect(await together(paths)).toEqual(separate);
+        expect(trace.preparedSql).toHaveLength(1);
+        expect(collector.snapshot().dimensionBatch).toEqual({
+          merged4: { events: 1, items: 4 },
+        });
+        // Without the country card, the map counts the countries itself.
+        trace.preparedSql.length = 0;
+        const others = [paths[4]!, "overview-client-language", paths[1]!];
+        expect(await together(others)).toEqual(
+          await Promise.all(others.map(read)),
+        );
+        expect(trace.preparedSql).toHaveLength(1 + others.length);
+        // Two cards pay for sharing only when they share a filter as well.
+        trace.preparedSql.length = 0;
+        expect(await together(paths.slice(0, 3))).toEqual(separate.slice(0, 3));
+        expect(trace.preparedSql).toHaveLength(filter ? 1 : 3);
+        // An overloaded D1 is not asked for every card again.
+        const all = vi.fn(async () => {
+          throw new Error("D1_ERROR: D1 DB is overloaded. Requests queued.");
+        });
+        env.DB = {
+          prepare: () => ({ bind: () => ({ all }) }),
+        } as unknown as D1Database;
+        await expect(together(paths)).rejects.toThrow();
+        expect(all).toHaveBeenCalledTimes(1);
+      } finally {
+        db.close();
+      }
+    },
+  );
 
   it("streams nonempty D1 map points with canonical metadata on cold cache and cache hit", async () => {
     const { db, env } = runFixture();
@@ -1831,10 +1852,10 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       expect(results).toHaveLength(3);
       await Promise.all(Object.values(reads));
       expect(collector.snapshot().dimensionBatch).toMatchObject({
-        merged3: { events: 1, items: 3 },
+        merged4: { events: 1, items: 4 },
       });
       expect(
-        trace.preparedSql.filter((sql) => sql.includes("dimension_page_2")),
+        trace.preparedSql.filter((sql) => sql.includes("card_page_4")),
       ).toHaveLength(1);
       const geo = await runWithInvocationLogger(logger, () =>
         startSiteAnalyticsStream({
@@ -1870,10 +1891,11 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       }
       await Promise.all(Object.values(geo));
       await logger.emitWhenComplete();
+      // The map and the country card leave the country filter out.
       expect(collector.snapshot().dimensionBatch).toMatchObject({
+        merged4: { events: 1, items: 4 },
         merged3: { events: 1, items: 3 },
         merged2: { events: 1, items: 2 },
-        unfiltered: { events: 1, items: 1 },
       });
     } finally {
       acl.mockRestore();
@@ -1965,9 +1987,7 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
         );
         expect(merged).toEqual(separate);
         expect(trace.preparedSql).toHaveLength(1);
-        expect(trace.preparedSql[0]).toContain(
-          "filtered_visits AS NOT MATERIALIZED",
-        );
+        expect(trace.preparedSql[0]).toContain("card_page_2");
         expect(collector.snapshot().dimensionBatch).toEqual({
           merged3: { events: 1, items: 3 },
         });
@@ -5768,6 +5788,119 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
     }
   });
 
+  it.each([
+    ['page.path eq "/home"', "event"],
+    ['event.name eq "purchase"', "event"],
+    ['event.name eq "purchase"', "session"],
+    ['page.path eq "/home" OR event.name eq "view"', "visitor"],
+    ['NOT (page.path eq "/docs")', "session"],
+    ["session.views gte 1 AND session.events gte 1", "session"],
+    ["visitor.sessions gte 1", "event"],
+    ["session.views gte 99", "visitor"],
+    ['count(EVENT { $.name eq "purchase" }) eq 1', "session"],
+  ] as const)(
+    "shares one scan between reads with the filter %s (%s)",
+    async (expression, scope) => {
+      const db = sqlitePayloadFixture();
+      const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+      const env = { DB: createSqliteD1Database(db, trace) } as never;
+      const scoped = (operation: "goal-summary" | "funnel-analysis") => {
+        const doc = parseFilterDsl(expression, analyticsFilterRegistry);
+        const plan = createScopedFilterPlan(operation, doc, scope)!;
+        return attachScopedFilterMetadata(doc, {
+          requestedScope: scope,
+          resolvedScope: plan.scope,
+          plan,
+          time: createQueryTime(100, 300, "UTC", 400),
+          siteIds: ["site-a"],
+        });
+      };
+      const conditions = [
+        'page.path eq "/docs"',
+        'event.name eq "signup"',
+        'event.name eq "purchase"',
+        'page.path startsWith "/"',
+      ];
+      const config = (index: number): FunnelConfigV2 => ({
+        filterDslVersion: 1,
+        progressionScope: index % 2 ? "visitor" : "session",
+        conversionWindowMs: index % 2 ? 100 : null,
+        steps: [3, index, 2].map((step, i) => ({
+          id: "step-" + i,
+          filterDsl: conditions[step]!,
+        })),
+      });
+      const goalFilters = scoped("goal-summary");
+      const funnelFilters = scoped("funnel-analysis");
+      const goal = (index: number, filters = goalFilters) =>
+        queryGoalSummaryFromD1(
+          env,
+          "site-a",
+          WINDOW,
+          filters,
+          parseFilterDsl(conditions[index]!, analyticsFilterRegistry),
+        );
+      const funnel = (index: number) =>
+        queryFunnelAnalysis(
+          env,
+          "site-a",
+          WINDOW,
+          funnelFilters,
+          config(index),
+        );
+      const indexes = [0, 1, 2, 3];
+      try {
+        const goals = await Promise.all(indexes.map((i) => goal(i)));
+        const funnels = await Promise.all(indexes.map(funnel));
+        trace.preparedSql.length = 0;
+        expect(await runWithGoalBatch(indexes, (i) => goal(i))).toEqual(goals);
+        expect(await runWithFunnelBatch(indexes, funnel)).toEqual(funnels);
+        expect(trace.preparedSql).toHaveLength(2);
+
+        // The plan that reads the rows again for each step agrees.
+        const dataset = scopedDatasetFor("site-a", WINDOW, funnelFilters)!;
+        for (const index of indexes) {
+          const plan = buildFunnelSqlPlan(config(index), {
+            ...dataset,
+            uniqueObservationIds: false,
+          });
+          const rows = select(
+            db,
+            plan.sql,
+            plan.bindings.map((binding) => binding.value),
+          ) as { sessions: number; visitors: number }[];
+          expect(
+            funnels[index]!.steps.map(({ sessions, visitors }) => ({
+              sessions,
+              visitors,
+            })),
+          ).toEqual(
+            rows.map(({ sessions, visitors }) => ({ sessions, visitors })),
+          );
+        }
+
+        // Another filter never ends up in the same statement.
+        trace.preparedSql.length = 0;
+        const other = [
+          () => goal(3),
+          () => goal(3, ready("goal-summary", 'page.path eq "/nowhere"')),
+        ];
+        expect(await runWithGoalBatch(other, (read) => read())).toEqual([
+          goals[3],
+          {
+            totalSessions: 0,
+            convertedSessions: 0,
+            totalVisitors: 0,
+            convertedVisitors: 0,
+          },
+        ]);
+        expect(trace.preparedSql).toHaveLength(2);
+      } finally {
+        db.close();
+      }
+    },
+  );
+
   it("runs reads that cannot share one after another and records why", async () => {
     const db = sqlitePayloadFixture();
     const logger = createInvocationLogger({
@@ -5780,8 +5913,8 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       { DB: createSqliteD1Database(db, trace) } as never,
       logger,
     );
-    const funnel = (steps: number, filters = EMPTY_FILTER_DOCUMENT) =>
-      queryFunnelAnalysis(env, "site-a", WINDOW, filters, {
+    const funnel = (steps: number) =>
+      queryFunnelAnalysis(env, "site-a", WINDOW, EMPTY_FILTER_DOCUMENT, {
         filterDslVersion: 1,
         progressionScope: "session",
         conversionWindowMs: null,
@@ -5790,16 +5923,7 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
           filterDsl: i % 2 ? 'event.name eq "signup"' : 'page.path eq "/docs"',
         })),
       });
-    const filtered = parseFilterDsl(
-      'page.path eq "/docs"',
-      analyticsFilterRegistry,
-    );
-    const reads = [
-      () => funnel(11),
-      () => funnel(2),
-      () => funnel(3, filtered),
-      () => funnel(6),
-    ];
+    const reads = [() => funnel(11), () => funnel(2), () => funnel(6)];
     try {
       const expected = await Promise.all(reads.map((read) => read()));
       trace.preparedSql.length = 0;
@@ -5808,16 +5932,15 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
           runWithFunnelBatch(reads, (read) => read()),
         ),
       ).toEqual(expected);
-      expect(trace.preparedSql).toHaveLength(3);
+      expect(trace.preparedSql).toHaveLength(2);
       const snapshot = collector.snapshot();
       expect(snapshot.conversionBatch).toEqual({
         stepLimit: { events: 1, items: 1 },
-        filtered: { events: 1, items: 1 },
         merged2: { events: 1, items: 2 },
       });
       expect(snapshot.funnelSteps).toEqual({
-        funnels: 4,
-        steps: 22,
+        funnels: 3,
+        steps: 19,
         maxSteps: 11,
       });
       expect(snapshot.queries).toContainEqual(

@@ -3303,23 +3303,19 @@ notificationCenter:
   subtitle: すべての通知とレポートを確認します。
   empty: 通知はまだありません。
   loading: 通知を読み込み中
-  markRead: 既読にする
   markAllRead: すべて既読にする
   refresh: 更新
-  attention: 要対応
   loadFailed: 通知を読み込めません。
   markReadFailed: 通知を既読にできません。
   markAllReadSuccess: 通知を既読にしました。
   markAllReadFailed: すべての通知を既読にできません。
   ruleFilterActive: このルールで作成された通知を表示しています。
   ruleFilterClear: ルールフィルターをクリア
-  sections:
-    importantTitle: 重要な通知
-    importantDescription: "{count} 件の未読要対応項目があります。"
-    importantEmpty: 現在、重要な通知はありません。
-    reportsTitle: レポート
-    reportsDescription: 通知ルールで生成された定期レポートを確認します。
-    reportsEmpty: 現在、レポートはありません。
+  openProject: "プロジェクトを開く"
+  viewInsights: "インサイトを見る"
+  manageRules: "ルールを管理"
+  fromRule: "ルール：{rule}"
+  emailFailed: "メール送信失敗"
   tabs:
     all: すべて
     unread: 未読
@@ -3336,6 +3332,7 @@ notificationCenter:
     threshold: しきい値
     change: 変化
     health: 健全性
+    insight: "インサイト"
     system: システム
     test: テスト
   severities:
@@ -3343,13 +3340,6 @@ notificationCenter:
     success: 成功
     warning: 警告
     critical: 重大
-  deliveryStatuses:
-    created: 作成済み
-    sending: 送信中
-    sent: 送信済み
-    partial: 一部完了
-    failed: 失敗
-    skipped: スキップ
   channels:
     inApp: アプリ内
     email: メール
@@ -3366,9 +3356,6 @@ notificationCenter:
     provider_failed: プロバイダーがメッセージを拒否しました
     network_failed: メールプロバイダーに接続できません
     unknown: 不明な理由
-  emailAttempts: "試行回数：{count}"
-  emailRetryCount: "再試行：{count}"
-  emailDuration: "{duration} ms"
   typeFilterLabel: 種別
   severityFilterLabel: 重要度
   allTypes: すべての種別
@@ -3382,7 +3369,7 @@ notificationCenter:
   milestonesUnreadLabel: マイルストーンを未読にする
   milestonesUnreadDescription: 未読状態をマイルストーン用に残します。
   alertsUnreadLabel: アラートを未読にする
-  alertsUnreadDescription: しきい値アラートと健全性アラートを未読のままにします。
+  alertsUnreadDescription: "しきい値、変化、健全性、インサイトの通知を未読のままにします。"
   preferencesSaved: 通知設定を保存しました。
   preferencesSaveFailed: 通知設定を保存できません。
   detailFields: {}
@@ -3414,11 +3401,35 @@ notificationEmail:
     footer: このメールは InsightFlare の通知システムから送信されました。
     fallbackSubject: InsightFlare 通知
     trackingHint: トラッキングスクリプトが正しく設置されているか、またはサイトに引き続きトラフィックがあるかを確認してください。
+    rule: "ルール"
+    open: "InsightFlare で見る"
+    manageRule: "ルールを管理"
+    footerRule: "このメールはルール「{rule}」により送信されました。"
+    conditions: "条件"
+    met: "一致"
+    notMet: "不一致"
     severity:
       info: 情報
       success: 成功
       warning: 警告
       critical: 重大
+  insight:
+    titleOne: "{site}：{title}"
+    titleSite: "{site} のインサイト {count} 件"
+    titleSites: "{sites} サイトのインサイト {count} 件"
+    more: "ほか {count} 件はインサイトページで確認できます。"
+  chart:
+    dashed: "破線：{label}"
+    per:
+      hour: "1 時間ごとの{metric}"
+      day: "1 日ごとの{metric}"
+      week: "週ごとの{metric}"
+      month: "月ごとの{metric}"
+    perWindow: "{metric}（棒 1 本がルールの 1 期間）"
+    total: "累計{metric}"
+    previousPeriod: "前の期間"
+    lastWeek: "先週の同じ時間帯"
+    usual: "通常の水準"
   test:
     subject: InsightFlare 通知テスト
     title: InsightFlare 通知テスト
@@ -3428,6 +3439,14 @@ notificationEmail:
     subject: "{site} の{periodLabel}トラフィックレポート"
     title: "{site} の{periodLabel}トラフィックレポート"
     summary: "{date}：訪問者 {visitors}、表示回数 {views}。"
+    summaryChange: "{date}：訪問者 {visitors}（{change}）、表示回数 {views}。"
+    compared: "変化率は{period}との比較です。"
+    before:
+      daily: "前日"
+      weekly: "前週"
+      monthly: "前月"
+      quarterly: "前四半期"
+      yearly: "前年"
     periodLabels:
       daily: 日次
       weekly: 週次
@@ -3750,7 +3769,37 @@ teamManagement:
     repeatModes:
       after_recovery: "1 回通知し、回復後に再び通知"
       cooldown: "クールダウン後に再び通知"
+    recipientsWithoutAccess: "次のメンバーはこのプロジェクトを閲覧できないため、通知されません：{names}"
+    recipientsWithSomeAccess: "次のメンバーには、閲覧できるプロジェクトの通知のみ届きます：{names}"
+    insight:
+      allSites: "すべてのプロジェクト"
+      allSitesHint: "今後追加されるプロジェクトも含みます。"
+      categories: "カテゴリ"
+      direction: "方向"
+      directions:
+        both: "すべて"
+        up: "良い変化"
+        down: "悪い変化"
+      importance: "重要度"
+      importances:
+        all: "すべて"
+        important: "重要のみ"
+      moment: "通知のタイミング"
+      moments:
+        new: "新しく検出"
+        bigger: "変化の拡大、または主な要因の変更"
+        recovered: "普段の水準に回復"
+      send: "送信時刻"
+      sendDaily: "毎日決まった時刻"
+      sendSoon: "分析が完了次第"
+      dailyHint: "新しいインサイトを 1 件の通知にまとめます。分析が遅れている場合は最大 3 時間待ちます。新しいインサイトがなければ送信しません。"
+      soonHint: "30 分ごとに確認し、新しいインサイトがなければ送信しません。"
+      lateHint: "次のプロジェクトは送信時刻より後に分析されるため、インサイトは 1 日遅れて届きます：{sites}"
+      offHint: "次のプロジェクトは自動インサイトがオフです：{sites}"
+      turnOn: "オンにする"
+      turnOnFailed: "自動インサイトをオンにできませんでした。"
     conditionErrors:
+      invalid_insight: "カテゴリと通知のタイミングを 1 つ以上選択してください。"
       invalid_event: "イベントを選択し直してください。"
       invalid_filter: "無効なフィルターがあります。開いて条件を確認してください。"
       filter_full_history: "訪問者の全履歴が必要なフィルターがあります。ルールでは、期間内に起きたことだけで絞り込めます。"
@@ -3764,6 +3813,7 @@ teamManagement:
     summaryHealthCondition: "{hours} 時間データなし"
     defaultNames:
       report: "{site} 日次レポート"
+      insight: "{site} のインサイト"
       milestone: "{site} トラフィックマイルストーン"
       threshold: "{site} トラフィックしきい値"
       change: "{site} トラフィック変化"
@@ -3797,6 +3847,7 @@ teamManagement:
       noHtmlPreview: このプレビューには HTML コンテンツがありません。
     ruleTypes:
       report: レポート
+      insight: "インサイト"
       milestone: マイルストーン
       threshold: しきい値
       change: 変化
@@ -3804,6 +3855,7 @@ teamManagement:
       test: テスト
     ruleTypeDescriptions:
       report: "スケジュールに従ってプロジェクト概要を送信"
+      insight: "普段と明らかに異なる変化を通知"
       milestone: 指標が各ステップに到達したときに通知
       threshold: 指標が上限または下限を超えたときに通知
       change: 前期間比の変動を通知
@@ -4591,6 +4643,8 @@ systemSettings:
   fromEmailLabel: 送信者メール
   replyToLabel: Reply-To メール
   replyToPlaceholder: 任意。未指定の場合は送信者メールを使用
+  baseUrlLabel: "このインスタンスの URL"
+  baseUrlDescription: "メール内のリンクとグラフに使います。設定を保存すると現在の URL が記録されます。空にして保存すると、現在の URL に戻ります。"
   resendApiKeyLabel: Resend API Key
   resendApiKeyPlaceholder: ガイドを見て Resend API キーを取得
   testRecipientLabel: テスト宛先
@@ -5921,6 +5975,8 @@ customDashboards:
       unmatched: "地図に対応しない項目 {count} 件"
       hiddenSteps: "ほか {count} ステップ"
       pivotTooLarge: "行と列の組み合わせが 32000 セルを超えています。期間を短くするか分類軸を減らしてください"
+      noCampaign: "選択範囲に utm_campaign 付きのアクセスはありません"
+      rankLimit: "閲覧数の多い上位 {count} ページのみ表示"
       partial: "一部のデータ"
       approximate: "近似値"
       precision: "精度は未報告"

@@ -290,6 +290,25 @@ export async function readRecentInsights(
 }
 
 /**
+ * Insights from before there were charts, or from before the chart could be
+ * made. Days are only counted in the present time zone.
+ */
+export async function readInsightsWithoutSeries(
+  env: DatabaseEnv,
+  { siteId, timeZone }: Pick<InsightSettingsRow, "siteId" | "timeZone">,
+): Promise<InsightRecord[]> {
+  const { results } = await createDatabaseRuntime(env.DB).all<InsightRow>({
+    sql: `SELECT ${INSIGHT_COLUMNS} FROM site_insights
+      WHERE site_id = ? AND time_zone = ?
+        AND json_extract(data_json, '$.series') IS NULL
+      ORDER BY start_day, id`,
+    bindings: [siteId, timeZone],
+    tag: "insights.without_series",
+  });
+  return results.map(recordOf);
+}
+
+/**
  * Stores what one analysis found and that these days are done, all or nothing.
  * An insight keeps the time zone in which it was found.
  * Nothing is stored when the settings changed or someone decided about an
@@ -605,10 +624,11 @@ export async function readInsightSitesOfTeams(
     teamId: string;
     enabled: number | null;
     timeZone: string | null;
+    runSlot: number | null;
     lastDay: number | null;
   }>({
     sql: `SELECT sites.id, sites.team_id AS teamId, enabled,
-        time_zone AS timeZone, last_day AS lastDay
+        time_zone AS timeZone, run_slot AS runSlot, last_day AS lastDay
       FROM sites
       LEFT JOIN site_insight_settings AS settings
         ON settings.site_id = sites.id
@@ -644,4 +664,109 @@ export async function readInsightGoalNames(
     tag: "insights.goal_names",
   });
   return Object.fromEntries(results.map(({ id, name }) => [id, name]));
+}
+
+/** One site of a team, or all that it has at the moment. */
+export interface InsightScope {
+  readonly teamId: string;
+  readonly siteId: string | null;
+}
+
+const SCOPE_SQL = `IN (SELECT id FROM sites
+  WHERE team_id = ?1 AND (?2 IS NULL OR id = ?2))`;
+
+/** Numbers only go up, for all sites together. */
+export async function readLastInsightChangeId(
+  env: DatabaseEnv,
+): Promise<number> {
+  const row = await createDatabaseRuntime(env.DB).first<{ id: number | null }>({
+    sql: "SELECT MAX(id) AS id FROM site_insight_changes",
+    tag: "insights.changes.last",
+  });
+  return row?.id ?? 0;
+}
+
+/** Of the sites whose analysis is expected to go on every day. */
+export async function readFollowedInsightSettings(
+  env: DatabaseEnv,
+  scope: InsightScope,
+): Promise<{ timeZone: string; runSlot: number; lastDay: number }[]> {
+  const { results } = await createDatabaseRuntime(env.DB).all<{
+    timeZone: string;
+    runSlot: number;
+    lastDay: number;
+  }>({
+    sql: `SELECT time_zone AS timeZone, run_slot AS runSlot, last_day AS lastDay
+      FROM site_insight_settings
+      WHERE site_id ${SCOPE_SQL} AND enabled = 1 AND failed_at IS NULL
+        AND last_day IS NOT NULL`,
+    bindings: [scope.teamId, scope.siteId],
+    tag: "insights.settings.followed",
+  });
+  return results;
+}
+
+export interface InsightChangeToTell extends Pick<
+  InsightRecord,
+  "family" | "direction" | "startDay" | "lastDay"
+> {
+  readonly id: number;
+  readonly insightId: string;
+  readonly siteId: string;
+  readonly site: string;
+  readonly kind: InsightChangeKind;
+  readonly lead: string | null;
+  readonly important: number;
+  readonly data: string;
+}
+
+/** Changes that are news, oldest first, unless the team has dealt with them. */
+export async function readInsightChangesToTell(
+  env: DatabaseEnv,
+  input: {
+    readonly scope: InsightScope;
+    readonly after: number;
+    readonly upTo: number;
+    readonly kinds: readonly InsightChangeKind[];
+    readonly families: readonly string[];
+    readonly direction: InsightRecord["direction"] | null;
+    readonly importantOnly: boolean;
+    readonly limit: number;
+  },
+): Promise<InsightChangeToTell[]> {
+  const { results } = await createDatabaseRuntime(
+    env.DB,
+  ).all<InsightChangeToTell>({
+    sql: `SELECT changes.id, changes.insight_id AS insightId,
+        changes.site_id AS siteId, changes.kind,
+        COALESCE(NULLIF(sites.domain, ''), sites.name) AS site,
+        json_extract(changes.data_json, '$.lead') AS lead,
+        insights.family, insights.direction, insights.important,
+        insights.start_day AS startDay, insights.last_day AS lastDay,
+        insights.data_json AS data
+      FROM site_insight_changes AS changes
+      JOIN site_insights AS insights ON insights.id = changes.insight_id
+      JOIN sites ON sites.id = changes.site_id
+      WHERE changes.site_id ${SCOPE_SQL}
+        AND changes.id > ?3 AND changes.id <= ?4
+        AND changes.notifiable = 1 AND insights.handling IS NULL
+        AND changes.kind IN (SELECT value FROM json_each(?5))
+        AND insights.family IN (SELECT value FROM json_each(?6))
+        AND (?7 IS NULL OR insights.direction = ?7)
+        AND (?8 = 0 OR insights.important = 1)
+      ORDER BY changes.id LIMIT ?9`,
+    bindings: [
+      input.scope.teamId,
+      input.scope.siteId,
+      input.after,
+      input.upTo,
+      JSON.stringify(input.kinds),
+      JSON.stringify(input.families),
+      input.direction,
+      Number(input.importantOnly),
+      input.limit,
+    ],
+    tag: "insights.changes.to_tell",
+  });
+  return results;
 }

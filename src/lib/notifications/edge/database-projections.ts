@@ -70,6 +70,7 @@ export function notificationRecipientRows() {
   return project(users, {
     id: users.columns.id,
     email: users.columns.email,
+    systemRole: users.columns.system_role,
     preferencesJson: users.columns.notification_preferences_json,
     preferredLocale: coalesce(
       jsonExtractText(

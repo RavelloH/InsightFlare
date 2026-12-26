@@ -1,0 +1,243 @@
+import {
+  aggregate,
+  and,
+  compileD1Query,
+  createD1DatabaseClient,
+  eq,
+  filter,
+  gte,
+  jsonExtractText,
+  max,
+  param,
+  scan,
+  schema,
+} from "@/lib/db";
+import {
+  type InsightChangeToTell,
+  readFollowedInsightSettings,
+  readInsightChangesToTell,
+  readInsightGoalNames,
+  readLastInsightChangeId,
+} from "@/lib/edge/insights/insight-store";
+import type { Env } from "@/lib/edge/types";
+import { dueInsightDay } from "@/lib/insights/calendar";
+import type { InsightSignal } from "@/lib/insights/detect";
+import type { InsightRecord, InsightSeries } from "@/lib/insights/lifecycle";
+import { insightMainSource } from "@/lib/insights/text";
+import {
+  insightConditionFamilies,
+  insightConditionKinds,
+  readInsightCondition,
+} from "@/lib/notifications/insight-condition";
+import {
+  insightMessageDraft,
+  type InsightNotificationItem,
+} from "@/lib/notifications/insight-message";
+
+import type { NotificationRuleEvaluationResult } from "./evaluator";
+import type { NotificationRule } from "./rule-store";
+
+type DatabaseEnv = Pick<Env, "DB">;
+
+/** The others follow with the next check. */
+const MAX_CHANGES = 300;
+const HALF_HOUR = 30 * 60;
+/** Analyses that are late are waited for this long. */
+const MAX_WAIT = 3 * 60 * 60;
+/** A wait that was given up, for example with a new schedule, is forgotten. */
+const STALE_WAIT = 2 * MAX_WAIT;
+
+interface InsightRuleState {
+  /** The last change that was looked at. */
+  readonly cursor: number;
+  /** When a message should have been sent that still waits for analyses. */
+  readonly waitingSince?: number;
+}
+
+/** A rule tells about what happens from now on, not about the past. */
+export async function initialInsightRuleState(
+  env: DatabaseEnv,
+): Promise<Record<string, unknown>> {
+  return {
+    insight: {
+      cursor: await readLastInsightChangeId(env),
+    } satisfies InsightRuleState,
+  };
+}
+
+function stateOf(rule: NotificationRule): InsightRuleState | null {
+  const state = rule.state.insight as Partial<InsightRuleState> | undefined;
+  return typeof state?.cursor === "number" ? (state as InsightRuleState) : null;
+}
+
+/** Whether a site has not been analyzed yet although it was time to. */
+async function isAnalysisLate(
+  env: DatabaseEnv,
+  rule: NotificationRule,
+  now: number,
+): Promise<boolean> {
+  const settings = await readFollowedInsightSettings(env, rule);
+  return settings.some(
+    ({ timeZone, runSlot, lastDay }) =>
+      lastDay < dueInsightDay(now * 1000, timeZone, runSlot),
+  );
+}
+
+/** Longer than the longest change that is looked for, with some days before. */
+const SERIES_DAYS = 36;
+
+/** The days before a change and the change itself, but not all of the past. */
+function recentSeries({ first, values }: InsightSeries): InsightSeries {
+  const skipped = Math.max(0, values.length - SERIES_DAYS);
+  return { first: first + skipped, values: values.slice(skipped) };
+}
+
+/** Several changes of one insight are one item. */
+async function itemsOf(
+  env: DatabaseEnv,
+  rows: readonly InsightChangeToTell[],
+): Promise<InsightNotificationItem[]> {
+  const items = new Map<string, InsightNotificationItem>();
+  for (const row of rows) {
+    const { signals, automated, series } = JSON.parse(row.data) as Pick<
+      InsightRecord,
+      "signals" | "automated" | "series"
+    >;
+    const known = items.get(row.insightId);
+    const source = insightMainSource({ signals })?.name;
+    const signal = row.lead
+      ? (JSON.parse(row.lead) as InsightSignal)
+      : (known?.signal ?? signals[0]!);
+    // The days are those of the first signal, which can be another one.
+    const isCounted =
+      signal.metric === signals[0]!.metric && signal.name === signals[0]!.name;
+    items.set(row.insightId, {
+      changeId: row.id,
+      siteId: row.siteId,
+      site: row.site,
+      // Something new that has grown since is still new to the reader.
+      kind: row.kind === "recovered" ? row.kind : (known?.kind ?? row.kind),
+      family: row.family,
+      direction: row.direction,
+      important: row.important === 1,
+      automated,
+      startDay: row.startDay,
+      lastDay: row.lastDay,
+      signal,
+      ...(series && isCounted ? { series: recentSeries(series) } : {}),
+      ...(source === undefined ? {} : { source }),
+    });
+  }
+  const found = [...items.values()];
+  const goals = await readInsightGoalNames(
+    env,
+    [...new Set(found.map(({ siteId }) => siteId))],
+    found.map(({ signal }) => ({ signals: [{ ...signal, day: 0 }] })),
+  );
+  return found.map((item) => {
+    const goal =
+      item.signal.metric === "goal" ? goals[item.signal.name] : undefined;
+    return goal === undefined ? item : { ...item, goal };
+  });
+}
+
+export async function evaluateInsightRule(
+  env: DatabaseEnv,
+  rule: NotificationRule,
+  now: number,
+  /** A message at a fixed time waits for analyses that are late. */
+  isScheduled: boolean,
+): Promise<NotificationRuleEvaluationResult> {
+  const condition = readInsightCondition(rule.condition);
+  if (!condition) return { status: "skipped", reason: "invalid_insight" };
+  const state = stateOf(rule);
+  const stateWith = (insight: InsightRuleState) => ({ ...rule.state, insight });
+  if (!state)
+    return {
+      status: "checked",
+      triggered: false,
+      summary: "Insights are followed from now on.",
+      state: stateWith({ cursor: await readLastInsightChangeId(env) }),
+    };
+
+  if (isScheduled && rule.schedule.kind !== "interval") {
+    const { cursor, waitingSince } = state;
+    const since =
+      waitingSince !== undefined && now - waitingSince < STALE_WAIT
+        ? waitingSince
+        : now;
+    if (now - since < MAX_WAIT && (await isAnalysisLate(env, rule, now)))
+      return {
+        status: "checked",
+        triggered: false,
+        summary: "Waiting for the analysis of the last day.",
+        state: stateWith({ cursor, waitingSince: since }),
+        retryAt: (Math.floor(now / HALF_HOUR) + 1) * HALF_HOUR,
+      };
+  }
+
+  // Not before it is known that nothing is missing, or it would be left out.
+  const last = await readLastInsightChangeId(env);
+  const rows = await readInsightChangesToTell(env, {
+    scope: rule,
+    after: state.cursor,
+    upTo: last,
+    kinds: insightConditionKinds(condition),
+    families: insightConditionFamilies(condition),
+    direction: condition.direction === "both" ? null : condition.direction,
+    importantOnly: condition.importantOnly,
+    limit: MAX_CHANGES,
+  });
+  const upTo =
+    rows.length === MAX_CHANGES
+      ? rows.at(-1)!.id
+      : Math.max(state.cursor, last);
+  const items = await itemsOf(env, rows);
+  const message = insightMessageDraft(rule, items, upTo);
+  return message
+    ? {
+        status: "triggered",
+        message,
+        state: stateWith({ cursor: upTo }),
+        data: { insights: items.length, upTo },
+        insights: { items, upTo },
+      }
+    : {
+        status: "checked",
+        triggered: false,
+        summary: "No new insights.",
+        state: stateWith({ cursor: upTo }),
+      };
+}
+
+/**
+ * The last change that each person has heard about from this rule since its
+ * last complete run. A run that broke off is done again, but nobody should get
+ * the same message twice.
+ */
+export async function readToldInsights(
+  env: DatabaseEnv,
+  rule: NotificationRule,
+): Promise<ReadonlyMap<string, number>> {
+  const messages = scan(schema.notification_messages);
+  const recent = filter(
+    messages,
+    and(
+      eq(messages.columns.rule_id, param(rule.id)),
+      eq(messages.columns.type, param("insight")),
+      gte(messages.columns.created_at, param(rule.lastTriggeredAt ?? 0)),
+    ),
+  );
+  const { results } = await createD1DatabaseClient(env.DB).all(
+    compileD1Query(
+      aggregate(recent, {
+        groupBy: { userId: recent.columns.user_id },
+        aggregates: {
+          upTo: max(jsonExtractText(recent.columns.data_json, param("$.upTo"))),
+        },
+      }),
+      { tag: "notifications.notification_messages.told_insights" },
+    ),
+  );
+  return new Map(results.map(({ userId, upTo }) => [userId, Number(upTo)]));
+}

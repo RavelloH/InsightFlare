@@ -181,6 +181,37 @@ describe("demo admin route dispatch", () => {
     }
   });
 
+  it("shows a rule about insights with its message", () => {
+    const insight = generateDemoNotificationMessages(teamId, "zh").find(
+      ({ type }) => type === "insight",
+    )!;
+    expect(insight.title).toContain("洞察");
+    expect(insight.data.insights).not.toHaveLength(0);
+    const rule = {
+      teamId,
+      siteId: null,
+      name: "Insights",
+      type: "health",
+      schedule: { kind: "daily", time: "09:00", timezone: "UTC" },
+      condition: insight.data,
+      recipient: { mode: "creator" },
+    };
+    expect(
+      call(
+        "/api/private/admin/notification-rules/preview",
+        "POST",
+        {},
+        {},
+        { ruleId: insight.ruleId },
+      ),
+    ).toMatchObject({
+      data: { status: "triggered", message: { type: "insight" } },
+    });
+    expect(
+      call("/api/private/admin/notification-rules", "POST", {}, {}, rule),
+    ).toMatchObject({ data: { siteId: null, type: "health" } });
+  });
+
   it("handles scheduled tasks, config changes, funnels, goals, and profile updates", () => {
     expect(
       call("/api/private/admin/scheduled-tasks", "PATCH", {

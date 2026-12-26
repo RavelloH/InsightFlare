@@ -45,12 +45,10 @@ import {
 import { shortDateTime } from "@/lib/dashboard/format";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightDetail, InsightItem } from "@/lib/insights/api";
+import { insightBars } from "@/lib/insights/bars";
 import { insightDayStartMs } from "@/lib/insights/calendar";
 import type { InsightMetric } from "@/lib/insights/detect";
 import type { InsightEvidence } from "@/lib/insights/lifecycle";
-import { cn } from "@/lib/utils";
-
-import { InsightDecision, InsightReason } from "./insight-actions";
 import {
   insightChange,
   insightDayLabel,
@@ -62,8 +60,10 @@ import {
   type InsightTextContext,
   insightTitle,
   insightValue,
-  isInsightShare,
-} from "./insight-text";
+} from "@/lib/insights/text";
+import { cn } from "@/lib/utils";
+
+import { InsightDecision, InsightReason } from "./insight-actions";
 
 const METRIC_ICONS: Record<InsightMetric, RemixiconComponentType> = {
   visitors: RiUserLine,
@@ -78,7 +78,6 @@ const METRIC_ICONS: Record<InsightMetric, RemixiconComponentType> = {
   unknownCountry: RiQuestionLine,
   stopped: RiErrorWarningLine,
 };
-const WINDOW_DAYS = { day: 1, week: 7, month: 28 } as const;
 
 interface InsightCardProps {
   readonly siteId: string;
@@ -326,46 +325,31 @@ function InsightChart({
 }) {
   const { locale, messages } = text;
   const copy = messages.insights.detail;
-  const { series, timeZone, startDay, lastDay } = item;
+  const { timeZone } = item;
   const lead = item.signals[0]!;
-  const length = WINDOW_DAYS[lead.window];
-  const isRate = isInsightShare(lead.metric) || lead.metric === "duration";
-  const expected = lead.expected / (isRate ? 1 : length);
-  const change = lead.value / (isRate ? 1 : length) - expected;
-  // A sum of several days is named after its last one.
-  const firstDay = startDay - length + 1;
-  const points = useMemo(
-    () =>
-      series?.values.map((value, index) => {
-        const day = series.first + index;
-        return {
-          timestampMs: insightDayStartMs(day, timeZone),
-          value,
-          // Usual days between two unusual ones are not part of the change.
-          changed:
-            day >= firstDay &&
-            day <= lastDay &&
-            value !== null &&
-            (value - expected) / change >= 0.25,
-        };
-      }),
-    [series, timeZone, firstDay, lastDay, expected, change],
-  );
-  const range = useMemo(
-    () =>
-      [
-        insightDayStartMs(Math.max(firstDay, series?.first ?? 0), timeZone),
-        insightDayStartMs(lastDay, timeZone),
+  const shown = useMemo(() => {
+    if (!item.series) return null;
+    const { expected, firstDay, bars } = insightBars(lead, item.series, item);
+    return {
+      expected,
+      points: bars.map(({ day, value, changed }) => ({
+        timestampMs: insightDayStartMs(day, timeZone),
+        value,
+        changed,
+      })),
+      range: [
+        insightDayStartMs(Math.max(firstDay, item.series.first), timeZone),
+        insightDayStartMs(item.lastDay, timeZone),
       ] as const,
-    [firstDay, lastDay, series, timeZone],
-  );
+    };
+  }, [item, lead, timeZone]);
   return (
     <div className="h-28 min-w-0">
-      {points && points.length > 1 ? (
+      {shown && shown.points.length > 1 ? (
         <ChangeBarChart
-          points={points}
-          expected={expected}
-          range={range}
+          points={shown.points}
+          expected={shown.expected}
+          range={shown.range}
           color={
             item.direction === "up"
               ? "var(--color-metric-positive)"

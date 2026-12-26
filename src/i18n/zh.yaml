@@ -3293,23 +3293,19 @@ notificationCenter:
   subtitle: 查看你的全部通知和报告。
   empty: 暂无通知。
   loading: 正在加载通知
-  markRead: 标记已读
   markAllRead: 全部标记为已读
   refresh: 刷新
-  attention: 重点
   loadFailed: 加载通知失败。
   markReadFailed: 标记通知为已读失败。
   markAllReadSuccess: 通知已全部标记为已读。
   markAllReadFailed: 全部标记为已读失败。
   ruleFilterActive: 正在查看此规则产生的通知。
   ruleFilterClear: 清除筛选
-  sections:
-    importantTitle: 重要通知
-    importantDescription: "{count} 条未读重点通知。"
-    importantEmpty: 当前没有重要通知。
-    reportsTitle: 报告
-    reportsDescription: 查看通知规则生成的定期报告。
-    reportsEmpty: 当前没有报告。
+  openProject: "打开项目"
+  viewInsights: "查看洞察"
+  manageRules: "管理规则"
+  fromRule: "规则：{rule}"
+  emailFailed: "邮件发送失败"
   tabs:
     all: 全部
     unread: 未读
@@ -3326,6 +3322,7 @@ notificationCenter:
     threshold: 阈值
     change: 变化
     health: 健康
+    insight: "洞察"
     system: 系统
     test: 测试
   severities:
@@ -3333,13 +3330,6 @@ notificationCenter:
     success: 成功
     warning: 警告
     critical: 严重
-  deliveryStatuses:
-    created: 已创建
-    sending: 发送中
-    sent: 已发送
-    partial: 部分完成
-    failed: 失败
-    skipped: 已跳过
   channels:
     inApp: 站内通知
     email: 邮件
@@ -3356,9 +3346,6 @@ notificationCenter:
     provider_failed: 邮件服务商拒绝发送
     network_failed: 无法连接邮件服务商
     unknown: 未知原因
-  emailAttempts: "尝试次数：{count}"
-  emailRetryCount: "重试次数：{count}"
-  emailDuration: "{duration} 毫秒"
   typeFilterLabel: 类型
   severityFilterLabel: 严重程度
   allTypes: 全部类型
@@ -3372,7 +3359,7 @@ notificationCenter:
   milestonesUnreadLabel: 里程碑保持未读
   milestonesUnreadDescription: 将未读状态保留给里程碑消息。
   alertsUnreadLabel: 告警保持未读
-  alertsUnreadDescription: 阈值和健康告警保持未读。
+  alertsUnreadDescription: "阈值、变化、健康告警和洞察保持未读。"
   preferencesSaved: 通知偏好已保存。
   preferencesSaveFailed: 保存通知偏好失败。
   detailFields: {}
@@ -3404,11 +3391,35 @@ notificationEmail:
     footer: 这封邮件由 InsightFlare 通知系统发送。
     fallbackSubject: InsightFlare 通知
     trackingHint: 请检查统计脚本是否正常安装，或确认站点是否仍有流量。
+    rule: "规则"
+    open: "在 InsightFlare 中查看"
+    manageRule: "管理规则"
+    footerRule: "你收到这封邮件是因为规则“{rule}”。"
+    conditions: "条件"
+    met: "已满足"
+    notMet: "未满足"
     severity:
       info: 信息
       success: 成功
       warning: 警告
       critical: 严重
+  insight:
+    titleOne: "{site}：{title}"
+    titleSite: "{site} 有 {count} 条洞察"
+    titleSites: "{sites} 个网站共有 {count} 条洞察"
+    more: "还有 {count} 条，请在洞察页面查看。"
+  chart:
+    dashed: "虚线：{label}"
+    per:
+      hour: "每小时{metric}"
+      day: "每天{metric}"
+      week: "每周{metric}"
+      month: "每月{metric}"
+    perWindow: "{metric}，每根柱子对应规则的一个时间窗口"
+    total: "累计{metric}"
+    previousPeriod: "上一时段"
+    lastWeek: "上周同一时段"
+    usual: "往常水平"
   test:
     subject: InsightFlare 通知测试
     title: InsightFlare 通知测试
@@ -3418,6 +3429,14 @@ notificationEmail:
     subject: "{site} {periodLabel}访问报告"
     title: "{site} {periodLabel}访问报告"
     summary: "{date}：{visitors} 位访客，{views} 次浏览。"
+    summaryChange: "{date}：{visitors} 位访客（{change}），{views} 次浏览。"
+    compared: "变化幅度与{period}相比。"
+    before:
+      daily: "前一天"
+      weekly: "前一周"
+      monthly: "前一个月"
+      quarterly: "前一季度"
+      yearly: "前一年"
     periodLabels:
       daily: 每日
       weekly: 每周
@@ -3738,7 +3757,37 @@ teamManagement:
     repeatModes:
       after_recovery: "提醒一次，恢复后再提醒"
       cooldown: "冷却时间过后再次提醒"
+    recipientsWithoutAccess: "以下成员不能查看此项目，不会收到通知：{names}"
+    recipientsWithSomeAccess: "以下成员只会收到自己能查看的项目的通知：{names}"
+    insight:
+      allSites: "全部项目"
+      allSitesHint: "包括以后新增的项目。"
+      categories: "类别"
+      direction: "方向"
+      directions:
+        both: "全部"
+        up: "变好"
+        down: "变差"
+      importance: "重要程度"
+      importances:
+        all: "全部"
+        important: "仅重要"
+      moment: "通知时机"
+      moments:
+        new: "新出现"
+        bigger: "变化加大或主要原因改变"
+        recovered: "恢复到往常水平"
+      send: "发送时间"
+      sendDaily: "每天固定时间"
+      sendSoon: "分析完成后尽快"
+      dailyHint: "所有新洞察合并为一条通知。如果分析尚未完成，最多等待 3 小时；没有新洞察时不发送。"
+      soonHint: "每 30 分钟检查一次，没有新洞察时不发送。"
+      lateHint: "以下项目的分析时间晚于发送时间，洞察会晚一天送达：{sites}"
+      offHint: "以下项目未开启自动洞察：{sites}"
+      turnOn: "开启"
+      turnOnFailed: "无法开启自动洞察。"
     conditionErrors:
+      invalid_insight: "请至少选择一个类别和一个通知时机。"
       invalid_event: "请重新选择事件。"
       invalid_filter: "有筛选条件无效，请打开筛选检查。"
       filter_full_history: "有筛选需要读取访客的全部历史。规则只能按时间窗口内发生的内容筛选。"
@@ -3752,6 +3801,7 @@ teamManagement:
     summaryHealthCondition: "{hours} 小时无数据"
     defaultNames:
       report: "{site} 每日报告"
+      insight: "{site} 洞察"
       milestone: "{site} 流量里程碑"
       threshold: "{site} 访问阈值"
       change: "{site} 流量变化"
@@ -3785,6 +3835,7 @@ teamManagement:
       noHtmlPreview: 当前预览没有 HTML 内容。
     ruleTypes:
       report: 报告
+      insight: "洞察"
       milestone: 里程碑
       threshold: 阈值
       change: 变化
@@ -3792,6 +3843,7 @@ teamManagement:
       test: 测试
     ruleTypeDescriptions:
       report: "定期发送项目概览"
+      insight: "出现与往常明显不同的变化时通知"
       milestone: 指标达到阶段值时通知
       threshold: 指标高于或低于阈值时通知
       change: 指标相对上个周期变化时通知
@@ -4574,6 +4626,8 @@ systemSettings:
   fromEmailLabel: 发件人邮箱
   replyToLabel: Reply-To 邮箱
   replyToPlaceholder: 可选，默认使用发件人邮箱
+  baseUrlLabel: "实例网址"
+  baseUrlDescription: "用于邮件里的链接和图表。保存设置时会自动记下当前网址；清空后保存，会重新使用当前网址。"
   resendApiKeyLabel: Resend API Key
   resendApiKeyPlaceholder: 查看教程以获取 Resend API Key
   testRecipientLabel: 测试收件人
@@ -5904,6 +5958,8 @@ customDashboards:
       unmatched: "{count} 项无法在地图上匹配"
       hiddenSteps: "另有 {count} 步"
       pivotTooLarge: "行列组合超过 32000 个单元格，请缩小时间范围或减少维度"
+      noCampaign: "所选范围内没有带 utm_campaign 的访问"
+      rankLimit: "仅显示浏览量最高的前 {count} 个页面"
       partial: "数据不完整"
       approximate: "近似值"
       precision: "未报告精度"

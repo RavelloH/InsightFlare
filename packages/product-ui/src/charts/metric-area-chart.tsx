@@ -45,7 +45,7 @@ export interface MetricAreaChartProps {
   label: string;
   formatValue: (value: number) => string;
   animationKey: string;
-  comparisonPoints?: ReadonlyArray<MetricAreaPoint>;
+  comparisonPoints?: MetricAreaChartProps["points"];
   comparisonColor?: string;
   comparisonLabel?: string;
   /**
@@ -265,24 +265,33 @@ export const MetricAreaChart = memo(function MetricAreaChart({
     ? { top: 8, right: 24, bottom: 0, left: 8 }
     : CHART_FLUSH_MARGIN;
   // Between two gaps there is no line to see, only a point.
-  const isAlone = (index: number) =>
-    typeof chartData[index]?.value === "number" &&
-    typeof chartData[index - 1]?.value !== "number" &&
-    typeof chartData[index + 1]?.value !== "number";
-  const loneDot = ({
-    cx,
-    cy,
-    index = 0,
-  }: {
-    cx?: number;
-    cy?: number;
-    index?: number;
-  }) =>
-    isAlone(index) ? (
-      <circle key={index} cx={cx} cy={cy} r={2} fill={color} />
-    ) : (
-      <g key={index} />
-    );
+  /** Between two gaps there is no line to see, so such values are points. */
+  const pointsAlone = (
+    data: readonly { value?: number | null; comparisonValue?: number | null }[],
+    key: "value" | "comparisonValue",
+    fill: string,
+  ) => {
+    const isAlone = (index: number) =>
+      typeof data[index]?.[key] === "number" &&
+      typeof data[index - 1]?.[key] !== "number" &&
+      typeof data[index + 1]?.[key] !== "number";
+    return data.some((_, index) => isAlone(index))
+      ? ({
+          cx,
+          cy,
+          index = 0,
+        }: {
+          cx?: number;
+          cy?: number;
+          index?: number;
+        }) =>
+          isAlone(index) ? (
+            <circle key={index} cx={cx} cy={cy} r={2} fill={fill} />
+          ) : (
+            <g key={index} />
+          )
+      : false;
+  };
   const areaChartSwitchKey = useMemo(() => {
     const firstTimestamp = chartData[0]?.timestampMs ?? 0;
     const lastTimestamp = chartData[chartData.length - 1]?.timestampMs ?? 0;
@@ -374,9 +383,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
                 fill={`url(#${gradientId})`}
                 baseValue={baseValue}
                 strokeWidth={1.5}
-                dot={
-                  chartData.some((_, index) => isAlone(index)) ? loneDot : false
-                }
+                dot={pointsAlone(chartData, "value", color)}
                 activeDot={{ r: 2, stroke: color, fill: color }}
                 isAnimationActive={isAreaAnimationActive}
                 animationDuration={isAreaAnimationActive ? 280 : 0}
@@ -389,8 +396,11 @@ export const MetricAreaChart = memo(function MetricAreaChart({
                   stroke={comparisonColor}
                   fill="none"
                   strokeWidth={1.5}
-                  dot={false}
-                  connectNulls
+                  dot={pointsAlone(
+                    chartDataWithComparison,
+                    "comparisonValue",
+                    comparisonColor,
+                  )}
                   activeDot={{
                     r: 2,
                     stroke: comparisonColor,

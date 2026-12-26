@@ -4,6 +4,7 @@ import {
   canReadSite,
   canReadTeam,
   isTeamMemberOrOwner,
+  readableSitesOf,
   siteTeam,
 } from "@/lib/edge/admin/access";
 import { type Actor, requireActor } from "@/lib/edge/admin/auth";
@@ -17,6 +18,7 @@ import {
 } from "@/lib/edge/admin/response";
 import { runScheduledTask } from "@/lib/edge/scheduled-tasks/runner";
 import type { Env } from "@/lib/edge/types";
+import { notificationImageUrl } from "@/lib/notifications/edge/chart-image-endpoint";
 import { renderNotificationEmail } from "@/lib/notifications/edge/email-renderer";
 import {
   countUnreadAttentionMessages,
@@ -34,6 +36,7 @@ import {
   type NotificationTaskSummary,
   runNotificationRuleManually,
 } from "@/lib/notifications/edge/notification-task";
+import { loadNotificationPlaces } from "@/lib/notifications/edge/places";
 import {
   getUserNotificationPreferences,
   updateUserNotificationPreferences,
@@ -46,12 +49,18 @@ import {
   updateNotificationRule,
   type UpdateNotificationRuleInput,
 } from "@/lib/notifications/edge/rule-store";
+import {
+  NO_NOTIFICATION_PLACES,
+  type NotificationPlaces,
+} from "@/lib/notifications/links";
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
 import type { NotificationMessage } from "@/lib/notifications/message";
+import { isNotificationEmailPreviewType } from "@/lib/notifications/message-types";
 import {
+  NOTIFICATION_PREVIEW_PLACES,
   notificationEmailPreviewMessage,
-  type NotificationEmailPreviewType,
 } from "@/lib/notifications/preview-data";
+import { requestBaseUrl } from "@/lib/request-base-url";
 function stringParam(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -65,16 +74,6 @@ function parseLimit(url: URL): number {
   const raw = Math.trunc(Number(url.searchParams.get("limit") ?? 50));
   if (!Number.isFinite(raw)) return 50;
   return Math.max(1, Math.min(100, raw));
-}
-function isPreviewType(value: string): value is NotificationEmailPreviewType {
-  return (
-    value === "test" ||
-    value === "report" ||
-    value === "milestone" ||
-    value === "threshold" ||
-    value === "change" ||
-    value === "health"
-  );
 }
 async function getManageableRule(env: Env, actor: Actor, ruleId: string) {
   const rule = await getNotificationRule(env, ruleId);
@@ -259,13 +258,17 @@ export async function handleNotificationEmailPreviewAdmin(
   if (!actor.isAdmin) return forb("Forbidden", undefined, req);
 
   const rawType = url.searchParams.get("type")?.trim() || "report";
-  const type = isPreviewType(rawType) ? rawType : "report";
+  const type = isNotificationEmailPreviewType(rawType) ? rawType : "report";
   const locale = resolveNotificationLocale(url.searchParams.get("locale"));
   const format = url.searchParams.get("format")?.trim() || "html";
+  const baseUrl = requestBaseUrl(req);
   const rendered = await renderNotificationEmail({
     message: notificationEmailPreviewMessage(type, locale),
     locale,
     timeZone: "Asia/Shanghai",
+    baseUrl,
+    places: NOTIFICATION_PREVIEW_PLACES,
+    imageUrl: (chart, tone) => notificationImageUrl(env, baseUrl, chart, tone),
   });
 
   if (format === "text") {
@@ -279,6 +282,39 @@ export async function handleNotificationEmailPreviewAdmin(
   return new Response(rendered.html, {
     headers: { "content-type": "text/html; charset=utf-8" },
   });
+}
+/**
+ * Links are an extra: messages stay readable without them, and also after
+ * their reader has lost access to what they are about.
+ */
+async function readablePlaces(
+  env: Env,
+  actor: Actor,
+  messages: readonly NotificationMessage[],
+): Promise<NotificationPlaces> {
+  try {
+    const { teams, sites } = await loadNotificationPlaces(env, messages);
+    const access = new Map(
+      await Promise.all(
+        Object.keys(teams).map(
+          async (id) => [id, await readableSitesOf(env, actor, id)] as const,
+        ),
+      ),
+    );
+    return {
+      teams: Object.fromEntries(
+        Object.entries(teams).filter(([id]) => access.get(id)),
+      ),
+      sites: Object.fromEntries(
+        Object.entries(sites).filter(([id, { teamId }]) =>
+          access.get(teamId)?.(id),
+        ),
+      ),
+    };
+  } catch (error) {
+    console.error("notification_places_failed", error);
+    return NO_NOTIFICATION_PLACES;
+  }
 }
 export async function handleNotifications(
   req: Request,
@@ -321,6 +357,7 @@ export async function handleNotifications(
         ok: true,
         data: {
           messages,
+          places: await readablePlaces(env, actor, messages),
           unreadAttentionCount: await countUnreadAttentionMessages(
             env,
             actor.user.id,
@@ -345,6 +382,7 @@ export async function handleNotifications(
       ok: true,
       data: {
         messages,
+        places: await readablePlaces(env, actor, messages),
         unreadAttentionCount: await countUnreadAttentionMessages(
           env,
           actor.user.id,

@@ -5,6 +5,7 @@ import {
 import { handleDemoNotificationEmailPreview } from "@/lib/demo/notifications/email-preview";
 import { handleDemoRequest } from "@/lib/demo/runtime";
 import { resolveLocale } from "@/lib/i18n/config";
+import { isNotificationEmailPreviewType } from "@/lib/notifications/message-types";
 interface DemoAdminServiceRequest {
   readonly route: AdminServiceRoute;
   readonly request: Request;
@@ -67,14 +68,7 @@ async function demoNotificationEmailPreviewResponse(
   input: DemoAdminServiceRequest,
 ): Promise<Response> {
   const type = input.url.searchParams.get("type")?.trim();
-  const previewType =
-    type === "test" ||
-    type === "milestone" ||
-    type === "threshold" ||
-    type === "change" ||
-    type === "health"
-      ? type
-      : "report";
+  const previewType = isNotificationEmailPreviewType(type) ? type : "report";
   const locale = resolveLocale(
     input.url.searchParams.get("locale")?.trim().toLowerCase(),
   );

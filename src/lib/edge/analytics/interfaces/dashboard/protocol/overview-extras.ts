@@ -27,8 +27,9 @@ export async function handleOverviewGeoPointsContract(
   url: URL,
   ctx?: ResponseContext,
   queryContext = siteQueryContext(siteId, "private-dashboard"),
+  execution?: { readonly capturedAtMs?: number },
 ): Promise<Response> {
-  const window = parseWindow(url);
+  const window = parseWindow(url, execution?.capturedAtMs);
   if (!window) return badRequest("Invalid time window");
   const rawFilters = parseFilterUrlForAudience(
     queryContext.policy.audience,

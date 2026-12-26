@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { buildNotificationContentForMessage } from "@/lib/notifications/edge/email-renderer";
+import { buildNotificationContent } from "@/lib/notifications/content";
 import { renderNotificationEmail } from "@/lib/notifications/edge/email-renderer";
 import { renderNotificationPlainText } from "@/lib/notifications/email-text";
 import type { NotificationMessage } from "@/lib/notifications/message";
-import { notificationEmailPreviewMessage } from "@/lib/notifications/preview-data";
+import {
+  NOTIFICATION_PREVIEW_PLACES,
+  notificationEmailPreviewMessage,
+} from "@/lib/notifications/preview-data";
 
 function fallbackMessage(): NotificationMessage {
   return {
@@ -55,6 +58,23 @@ describe("renderNotificationEmail", () => {
     expect(rendered.text).not.toContain("<html");
     expect(rendered.text).not.toContain("[object Object]");
   });
+
+  it.each(["en", "zh", "zh-tw", "ja"] as const)(
+    "renders insights in %s",
+    async (locale) => {
+      const { subject, html, text } = await renderNotificationEmail({
+        message: notificationEmailPreviewMessage("insight", locale),
+        locale,
+        timeZone: "UTC",
+      });
+      expect(subject).toContain("example.com");
+      for (const part of ["5,330", "news.ycombinator.com", "signup"]) {
+        expect(html).toContain(part);
+        expect(text).toContain(part);
+      }
+      expect(html).not.toContain("undefined");
+    },
+  );
 
   it("renders long report rows with wrapping-safe table styles", async () => {
     const previewMessage = notificationEmailPreviewMessage("report", "zh");
@@ -143,10 +163,7 @@ describe("renderNotificationEmail", () => {
       locale: "en",
       timeZone: "UTC",
     });
-    const content = buildNotificationContentForMessage({
-      message,
-      locale: "en",
-    });
+    const content = buildNotificationContent({ ...message, locale: "en" });
 
     expect(rendered.text).toBe(
       renderNotificationPlainText({
@@ -181,5 +198,64 @@ describe("renderNotificationEmail", () => {
     expect(rendered.text).toContain("Fallback body");
     expect(rendered.html).not.toContain("[object Object]");
     expect(rendered.text).not.toContain("<html");
+  });
+
+  it("links to this instance and shows pictures with words around them", async () => {
+    const rendered = await renderNotificationEmail({
+      message: notificationEmailPreviewMessage("report", "en"),
+      locale: "en",
+      timeZone: "UTC",
+      baseUrl: "https://app.test",
+      places: NOTIFICATION_PREVIEW_PLACES,
+      imageUrl: (chart, tone) =>
+        `https://app.test/${tone}/${chart.values.length}`,
+    });
+    expect(rendered.html).toContain('src="https://app.test/neutral/24"');
+    expect(rendered.html).toContain(
+      'href="https://app.test/en/app/example/example-com"',
+    );
+    expect(rendered.html).toContain(
+      'href="https://app.test/en/app/example/notifications"',
+    );
+    expect(rendered.text).toContain(
+      "https://app.test/en/app/example/example-com",
+    );
+    expect(rendered.text).toContain("(+16%)");
+  });
+
+  it("has neither links nor pictures without an address", async () => {
+    for (const type of ["report", "insight", "threshold", "change"] as const) {
+      const { html, text } = await renderNotificationEmail({
+        message: notificationEmailPreviewMessage(type, "en"),
+        locale: "en",
+      });
+      expect(html).not.toContain("<img");
+      expect(html).not.toContain("href=");
+      expect(text).not.toContain("https://");
+    }
+  });
+
+  it("limits the pictures of insights and survives without them", async () => {
+    const sample = notificationEmailPreviewMessage("insight", "en");
+    const [first] = sample.data.insights as { changeId: number }[];
+    const message = {
+      ...sample,
+      data: {
+        ...sample.data,
+        insights: Array.from({ length: 9 }, (_, index) => ({
+          ...first,
+          changeId: index + 1,
+          siteId: `site-${index % 2}`,
+          site: `${index % 2}.example`,
+        })),
+      },
+    };
+    const render = (url: string | null) =>
+      renderNotificationEmail({ message, locale: "en", imageUrl: () => url });
+    const { html } = await render("https://app.test/image");
+    expect(html.split("<img").length - 1).toBe(6);
+    expect(html.split("+160%").length - 1).toBe(9);
+    expect(html).toContain("1.example");
+    expect((await render(null)).html).not.toContain("<img");
   });
 });

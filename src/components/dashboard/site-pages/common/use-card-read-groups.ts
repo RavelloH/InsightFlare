@@ -6,9 +6,7 @@ import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 
 /** The server merges up to four analyses into one statement. */
-const MERGED_GROUP_SIZE = 4;
-/** One row of the grid, for reads that the server cannot merge. */
-const SEPARATE_GROUP_SIZE = 2;
+const GROUP_SIZE = 4;
 const NEAR_VIEWPORT_MARGIN = "400px 0px";
 /** Cards that someone scrolls past within this time are not read. */
 const SCROLL_REST_MS = 200;
@@ -80,7 +78,6 @@ export function useCardReadGroups({
   ids,
   readKey,
   queryKey,
-  mergeable,
 }: {
   /** The cards in the order of the children of the grid. */
   readonly ids: readonly string[];
@@ -88,7 +85,6 @@ export function useCardReadGroups({
   readonly readKey: string | null;
   /** The common start of the query keys of all cards. */
   readonly queryKey: QueryKey;
-  readonly mergeable: boolean;
 }) {
   const queryClient = useQueryClient();
   const [grid, setGrid] = useState<HTMLElement | null>(null);
@@ -137,12 +133,11 @@ export function useCardReadGroups({
         timer.current = setTimeout(startNext, Math.min(wait, RECHECK_MS));
         return;
       }
-      const size = mergeable ? MERGED_GROUP_SIZE : SEPARATE_GROUP_SIZE;
-      const first = closest - (closest % size);
+      const first = closest - (closest % GROUP_SIZE);
       turn.current = { startedAt: now, reading: false };
       setActive({
         readKey,
-        ids: new Set([...active.ids, ...ids.slice(first, first + size)]),
+        ids: new Set([...active.ids, ...ids.slice(first, first + GROUP_SIZE)]),
       });
     };
     schedule.current = startNext;

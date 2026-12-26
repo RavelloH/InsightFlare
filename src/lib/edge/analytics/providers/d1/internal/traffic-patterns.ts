@@ -58,7 +58,7 @@ filtered_visits AS (SELECT * FROM visit_source ${filter!.clause})`;
   UNION ALL
   SELECT session_id, occurred_at, ${eventZone}, 0 FROM ${scoped.eventRelation}`
     : "";
-  const observations = `observations AS (
+  const observations = `(
   SELECT session_id, started_at AS at, ${byVisitor ? "timezone" : "''"} AS zone, 1 AS is_view
   FROM ${visits}${events}
 )`;
@@ -73,7 +73,7 @@ filtered_visits AS (SELECT * FROM visit_source ${filter!.clause})`;
     }>(
       env,
       `WITH ${source},
-${observations}
+observations AS ${observations}
 SELECT zone, min(at) AS first, max(at) AS last FROM observations GROUP BY zone`,
       sourceBindings,
     );
@@ -99,7 +99,7 @@ offsets AS MATERIALIZED (
     json_extract(value, '$[2]') AS to_ms, json_extract(value, '$[3]') AS offset_ms
   FROM json_each(?)
 ),
-${observations},
+observations AS MATERIALIZED ${observations},
 sessions AS (
   -- SQLite takes the bare zone from the row that has the minimum.
   SELECT session_id, min(at) AS at, zone FROM observations

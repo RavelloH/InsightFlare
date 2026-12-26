@@ -350,6 +350,7 @@ describe("public share geo privacy and map projection (SQLite D1-backed)", () =>
           ctes: "visit_source AS (SELECT * FROM visits)",
           relation: "visit_source",
           bindings: [],
+          filtered: false,
         },
         [
           {

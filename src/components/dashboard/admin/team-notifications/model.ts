@@ -18,11 +18,18 @@ import {
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
+import { INSIGHT_CATEGORIES, type InsightFeedSite } from "@/lib/insights/api";
+import { dueInsightDay, insightDayAt } from "@/lib/insights/calendar";
 import {
   describeMetricCondition,
   describeNotificationFormConditions,
   describeNotificationRuleCondition,
 } from "@/lib/notifications/condition-description";
+import {
+  type InsightRuleCondition,
+  isInsightRule,
+  readInsightCondition,
+} from "@/lib/notifications/insight-condition";
 import {
   type ChangeMode,
   type ConditionCombinator,
@@ -43,6 +50,7 @@ import {
   type RuleMetric,
   supportsSamePeriodLastWeek,
 } from "@/lib/notifications/metric-condition";
+import { computeNextNotificationRunAt } from "@/lib/notifications/schedule";
 export interface TeamNotificationsClientProps {
   locale: Locale;
   messages: AppMessages;
@@ -53,7 +61,7 @@ export interface TeamNotificationsClientProps {
   deferredData?: Promise<TeamNotificationsInitialData | null> | null;
 }
 export type RuleFormType =
-  "report" | "milestone" | "threshold" | "change" | "health";
+  "report" | "insight" | "milestone" | "threshold" | "change" | "health";
 type RecipientKind = "preset" | "custom";
 type RecipientPreset = "creator" | "team_admins" | "all_team_members";
 type ScheduleKind =
@@ -113,6 +121,7 @@ export interface RuleFormState {
   cooldownUnit: CooldownUnit;
   repeat: RepeatPolicy;
   hours: string;
+  insight: InsightRuleCondition;
 }
 export function defaultMetricCondition(
   type: MetricRuleType = "threshold",
@@ -238,7 +247,48 @@ export const EMPTY_FORM: RuleFormState = {
   cooldownUnit: "hours",
   repeat: "after_recovery",
   hours: "12",
+  insight: {
+    check: "insight",
+    categories: INSIGHT_CATEGORIES,
+    direction: "both",
+    importantOnly: false,
+    moments: ["new"],
+  },
 };
+/** The day before has usually been analyzed by then. */
+const INSIGHT_TIME = "09:00";
+/** What another type starts with, as far as the present values do not fit. */
+export function formForType(
+  form: RuleFormState,
+  type: RuleFormType,
+  sites: readonly SiteData[],
+): Partial<RuleFormState> {
+  if (type === form.type) return {};
+  if (type === "insight")
+    return {
+      type,
+      siteId: "",
+      scheduleKind: "daily",
+      time: INSIGHT_TIME,
+      everyMinutes: "30",
+    };
+  return {
+    type,
+    conditions: conditionsForType(type, form.conditions),
+    scheduleKind:
+      type === "report"
+        ? scheduleKindFromReportType(form.reportType)
+        : "interval",
+    ...(form.type === "insight"
+      ? {
+          time: EMPTY_FORM.time,
+          everyMinutes: EMPTY_FORM.everyMinutes,
+          // Only insights can be about all sites.
+          siteId: form.siteId || (sites[0]?.id ?? ""),
+        }
+      : {}),
+  };
+}
 export const TIME_OPTIONS = Array.from({ length: 48 }, (_, index) => {
   const hour = Math.floor(index / 2);
   const minute = index % 2 === 0 ? "00" : "30";
@@ -257,6 +307,10 @@ export function scheduleKindFromReportType(
 ): ScheduleKind {
   return reportType;
 }
+/** Insight rules are saved as health rules, so that older versions skip them. */
+export const isInsightRuleData = (
+  rule: Pick<NotificationRuleData, "type" | "condition">,
+) => isInsightRule(rule.type, rule.condition);
 function isRuleFormType(value: string): value is RuleFormType {
   return (
     value === "report" ||
@@ -419,6 +473,7 @@ export function scheduleLabel(
     });
   }
   if (rule.schedule.kind === "interval") {
+    if (isInsightRuleData(rule)) return copy.insight.sendSoon;
     return formatI18nTemplate(copy.scheduleInterval, {
       minutes: String(rule.schedule.everyMinutes ?? 60),
     });
@@ -429,13 +484,42 @@ export function conditionLabel(
   copy: AppMessages["teamManagement"]["notifications"],
   terms: AppMessages["conditionDescription"],
   rule: NotificationRuleData,
+  categories: AppMessages["insights"]["categories"],
 ): string {
+  if (isInsightRuleData(rule)) {
+    const condition = readInsightCondition(rule.condition);
+    return condition
+      ? insightConditionText(copy, categories, condition)
+      : terms.emptyConditions;
+  }
   return describeNotificationRuleCondition(
     copy,
     terms,
     rule.type,
     rule.condition,
   );
+}
+function insightConditionText(
+  copy: AppMessages["teamManagement"]["notifications"],
+  categories: AppMessages["insights"]["categories"],
+  condition: InsightRuleCondition,
+): string {
+  const { direction, importantOnly, moments } = condition;
+  return [
+    condition.categories.map((category) => categories[category]).join(", "),
+    ...(direction === "both" ? [] : [copy.insight.directions[direction]]),
+    ...(importantOnly ? [copy.insight.importances.important] : []),
+    moments.map((moment) => copy.insight.moments[moment]).join(", "),
+  ].join(" · ");
+}
+export function ruleSiteLabel(
+  copy: AppMessages["teamManagement"]["notifications"],
+  siteById: Map<string, SiteData>,
+  rule: NotificationRuleData,
+): string {
+  return rule.siteId === null && isInsightRuleData(rule)
+    ? copy.insight.allSites
+    : siteLabel(siteById, rule.siteId);
 }
 export function ruleTypeLabel(
   copy: AppMessages["teamManagement"]["notifications"],
@@ -499,6 +583,44 @@ export function recipientTextFromForm(
     .filter(Boolean);
   return names.length > 0 ? names.join(", ") : copy.customRecipientsEmpty;
 }
+/**
+ * Chosen people who will not hear about the chosen site, or not about all of
+ * them. Owners and admins see every site.
+ */
+export function recipientsWithLimits(
+  form: RuleFormState,
+  members: readonly MemberData[],
+): MemberData[] {
+  if (form.recipientKind !== "custom") return [];
+  return members.filter(
+    ({ userId, role, siteIds }) =>
+      form.recipientUserIds.includes(userId) &&
+      role === "member" &&
+      siteIds.length > 0 &&
+      !(form.siteId && siteIds.includes(form.siteId)),
+  );
+}
+/** Sites whose insights arrive a day late when they are sent at this time. */
+export function lateInsightSites(
+  form: RuleFormState,
+  sites: readonly InsightFeedSite[],
+  now: number,
+): InsightFeedSite[] {
+  if (form.scheduleKind !== "daily") return [];
+  const sentAt =
+    computeNextNotificationRunAt(
+      { kind: "daily", time: form.time, timezone: form.timezone },
+      Math.floor(now / 1000),
+    ) * 1000;
+  return sites.filter(
+    ({ enabled, timeZone, runSlot }) =>
+      enabled &&
+      timeZone !== null &&
+      runSlot !== null &&
+      dueInsightDay(sentAt, timeZone, runSlot) <
+        insightDayAt(sentAt, timeZone) - 1,
+  );
+}
 export function siteLabel(
   siteById: Map<string, SiteData>,
   siteId: string | null,
@@ -537,6 +659,8 @@ export function refusedConditionText(
 }
 /** Why a form cannot be saved, as far as the browser can tell. */
 export function formConditionError(form: RuleFormState): string | null {
+  if (form.type === "insight")
+    return readInsightCondition({ ...form.insight }) ? null : "invalid_insight";
   if (!isMetricRuleType(form.type)) return null;
   const read = readMetricRuleCondition(form.type, {
     ...metricRuleCondition(form.type, form),
@@ -576,7 +700,11 @@ export function cooldownLabel(
   return `${value} ${unit}`;
 }
 export function inferFormFromRule(rule: NotificationRuleData): RuleFormState {
-  const type = isRuleFormType(rule.type) ? rule.type : "report";
+  const type = isInsightRuleData(rule)
+    ? "insight"
+    : isRuleFormType(rule.type)
+      ? rule.type
+      : "report";
   const scheduleKind = isScheduleKind(rule.schedule.kind)
     ? rule.schedule.kind
     : "interval";
@@ -643,6 +771,9 @@ export function inferFormFromRule(rule: NotificationRuleData): RuleFormState {
     cooldownUnit: cooldown.unit,
     repeat: metricRule?.repeat ?? EMPTY_FORM.repeat,
     hours: String(rule.condition.hours ?? "12"),
+    insight:
+      (isInsightRuleData(rule) && readInsightCondition(rule.condition)) ||
+      EMPTY_FORM.insight,
   };
 }
 export function defaultName(
@@ -650,7 +781,8 @@ export function defaultName(
   type: RuleFormType,
   site?: SiteData,
 ) {
-  const siteName = site?.name || copy.siteLabel;
+  const siteName =
+    site?.name || (type === "insight" ? copy.insight.allSites : copy.siteLabel);
   return formatI18nTemplate(copy.defaultNames[type], { site: siteName });
 }
 export function browserDefaultTimeZone(): string {
@@ -664,6 +796,8 @@ export function scheduleTextFromForm(
   form: RuleFormState,
   timestampMs: number,
 ): string {
+  if (form.type === "insight" && form.scheduleKind === "interval")
+    return copy.insight.sendSoon;
   const timeZoneLabel = ` (${timeZoneOffsetLabel(form.timezone, timestampMs)})`;
   if (form.scheduleKind === "daily") {
     return `${formatI18nTemplate(copy.scheduleDaily, { time: form.time })}${timeZoneLabel}`;
@@ -754,15 +888,17 @@ export function buildRulePayload(
           }
         : form.type === "threshold" || form.type === "change"
           ? metricRuleCondition(form.type, form)
-          : {
-              check: "no_data",
-              hours: Number(form.hours || 0),
-              cooldownMinutes: cooldownMinutesFromForm(form),
-            };
+          : form.type === "insight"
+            ? form.insight
+            : {
+                check: "no_data",
+                hours: Number(form.hours || 0),
+                cooldownMinutes: cooldownMinutesFromForm(form),
+              };
   return {
     name,
     siteId: form.siteId || null,
-    type: form.type,
+    type: form.type === "insight" ? ("health" as const) : form.type,
     enabled: form.enabled,
     schedule,
     condition,
@@ -776,7 +912,10 @@ export function ruleSummaryLines(
   copy: AppMessages["teamManagement"]["notifications"],
   terms: AppMessages["conditionDescription"],
   form: RuleFormState,
+  categories: AppMessages["insights"]["categories"],
 ): string[] {
+  if (form.type === "insight")
+    return [insightConditionText(copy, categories, form.insight)];
   return [
     describeNotificationFormConditions(copy, terms, {
       type: form.type,

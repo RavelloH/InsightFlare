@@ -7,7 +7,12 @@ import type { Env } from "@/lib/edge/types";
 import { dueInsightDay, insightDayAt } from "@/lib/insights/calendar";
 import type { InsightDay } from "@/lib/insights/day-summary";
 import { type InsightLevel, MIN_INSIGHT_DAYS } from "@/lib/insights/detect";
-import { analyzeInsightDays } from "@/lib/insights/lifecycle";
+import {
+  analyzeInsightDays,
+  type InsightRecord,
+  insightSeriesOf,
+  SERIES_DAYS_AFTER,
+} from "@/lib/insights/lifecycle";
 
 import {
   buildInsightDays,
@@ -20,6 +25,7 @@ import {
   type InsightSettingsRow,
   markInsightFailure,
   readEnabledInsightSettings,
+  readInsightsWithoutSeries,
   readRecentInsights,
   startInsightsOfNewSites,
   storeInsightAnalysis,
@@ -83,6 +89,38 @@ interface RunState {
   readonly shouldStop: () => boolean;
 }
 type SiteResult = "done" | "superseded" | "stopped" | "budget";
+
+/**
+ * Insights that get the chart they do not have, as far as the days from before
+ * they started are still there.
+ */
+async function addMissingSeries(
+  env: Env,
+  settings: InsightSettingsRow,
+  lastDay: number,
+): Promise<InsightRecord[]> {
+  const insights = await readInsightsWithoutSeries(env, settings);
+  if (insights.length === 0) return [];
+  const stored = await readInsightDays(env, {
+    siteId: settings.siteId,
+    timeZone: settings.timeZone,
+    firstDay: lastDay - DAYS_KEPT,
+    lastDay,
+  });
+  return insights.flatMap((insight) => {
+    // Days that are missing later on do not matter.
+    const end = Math.min(lastDay, insight.lastDay + SERIES_DAYS_AFTER);
+    const days = withoutGaps(
+      stored.filter(({ day }) => day <= end),
+      end,
+    );
+    const series =
+      days.length > 0 && days[0]!.day < insight.startDay
+        ? insightSeriesOf(days, insight)
+        : undefined;
+    return series ? [{ ...insight, series }] : [];
+  });
+}
 
 async function analyzeSite(
   env: Env,
@@ -174,6 +212,14 @@ async function analyzeSite(
           createId: () => crypto.randomUUID(),
         })
       : { insights: [], levels, changes: [] };
+  // Someone who asks for an analysis also gets the charts of insights from
+  // before there were any.
+  const withCharts =
+    settings.pending === "run"
+      ? (await addMissingSeries(env, settings, lastDay)).filter(
+          ({ id }) => !analysis.insights.some((insight) => insight.id === id),
+        )
+      : [];
   const open = new Set(
     analysis.insights
       .filter(({ status }) => status === "open")
@@ -185,7 +231,7 @@ async function analyzeSite(
     settings,
     firstDay,
     lastDay: Math.max(lastDay, after),
-    insights: analysis.insights.filter(
+    insights: [...analysis.insights, ...withCharts].filter(
       (insight) => before.get(insight.id) !== JSON.stringify(insight),
     ),
     reopened: known
