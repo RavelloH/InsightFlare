@@ -848,4 +848,146 @@ describe("combined cross-plugin startup, SPA, pagehide, and consent behavior", (
       await allValid(t);
     },
   );
+
+  it.each([
+    ["Direct", [...DIRECT_COMBINED, "pwa"] as TrackerFeature[]],
+    ["Queue", [...QUEUE_COMBINED, "pwa"] as TrackerFeature[]],
+  ] as const)(
+    "%s: Hints+SPA+Vitals+PWA before DOMContentLoaded -> B navigation -> immediate pagehide attaches #pwa_launch to initial visit A with keepalive",
+    async (_mode, features) => {
+      const hints = withDelayedHints();
+      const t = load(features, {
+        readyState: "loading",
+        before(win) {
+          Object.defineProperty(win.navigator, "standalone", { value: true });
+          hints.before(win);
+        },
+      });
+
+      expect(t.sent).toEqual([]);
+
+      vi.advanceTimersByTime(15);
+      t.win.history.pushState({}, "", "/pricing");
+      vi.advanceTimersByTime(25);
+      t.pagehide();
+      await t.settle();
+
+      expect(t.sent.length).toBeGreaterThan(0);
+      expect(t.sent.every((entry) => entry.init?.keepalive === true)).toBe(
+        true,
+      );
+
+      const records = await t.records();
+      const pageviews = records.filter((r) => r.kind === "pageview");
+      const launches = records.filter(
+        (r) => r.kind === "event" && r.name === "#pwa_launch",
+      );
+      const leaves = records.filter((r) => r.kind === "leave");
+      const perf = records.filter((r) => r.kind === "performance");
+
+      expect(pageviews).toHaveLength(2);
+      expect(pageviews[0]).toMatchObject({
+        navigation: "initial",
+        context: { pathname: "/start" },
+      });
+      expect(pageviews[1]).toMatchObject({
+        navigation: "route",
+        previousVisitId: pageviews[0].visitId,
+        context: { pathname: "/pricing" },
+      });
+      expect(launches).toHaveLength(1);
+      expect(launches[0]).toMatchObject({
+        name: "#pwa_launch",
+        identity: { kind: "visit", visitId: pageviews[0].visitId },
+        context: { pathname: "/start" },
+        properties: { displayMode: "standalone", detection: "platform" },
+      });
+      expect(leaves).toHaveLength(1);
+      expect(leaves[0]).toMatchObject({
+        reason: "pagehide",
+        visitId: pageviews[1].visitId,
+      });
+      expect(perf).toHaveLength(1);
+      expect(perf[0]).toMatchObject({
+        visitId: pageviews[0].visitId,
+      });
+
+      // Late DOMContentLoaded and hints resolution must not duplicate #pwa_launch.
+      t.domReady();
+      hints.resolve({
+        mobile: false,
+        platform: "macOS",
+        platformVersion: "15.0",
+      });
+      vi.advanceTimersByTime(500);
+      await t.settle();
+      expect(await t.records()).toHaveLength(records.length);
+      await allValid(t);
+    },
+  );
+
+  it.each([
+    ["Direct", [...DIRECT_COMBINED, "deferred", "pwa"] as TrackerFeature[]],
+    ["Queue", [...QUEUE_COMBINED, "deferred", "pwa"] as TrackerFeature[]],
+  ] as const)(
+    "%s: deferred consent mode with PWA buffers #pwa_launch on initial visit with zero pre-consent sends and delivers on grant",
+    async (_mode, features) => {
+      const refusedHints = withDelayedHints();
+      const refused = load(features, {
+        readyState: "loading",
+        options: { mode: "pending" },
+        before(win) {
+          Object.defineProperty(win.navigator, "standalone", { value: true });
+          refusedHints.before(win);
+        },
+      });
+      refused.domReady();
+      await refused.settle();
+      expect(refused.sent).toEqual([]);
+      refused.api().setMode("disabled");
+      await refused.settle();
+      expect(refused.sent).toEqual([]);
+
+      const grantedHints = withDelayedHints();
+      const granted = load(features, {
+        readyState: "loading",
+        options: { mode: "pending" },
+        before(win) {
+          Object.defineProperty(win.navigator, "standalone", { value: true });
+          grantedHints.before(win);
+        },
+      });
+      granted.domReady();
+      await granted.settle();
+      expect(granted.sent).toEqual([]);
+
+      granted.api().setMode("active");
+      grantedHints.resolve({
+        mobile: false,
+        platform: "macOS",
+        platformVersion: "15.0",
+      });
+      granted.api().flush();
+      await granted.settle();
+
+      const records = await granted.records();
+      const pageviews = records.filter((r) => r.kind === "pageview");
+      const launches = records.filter(
+        (r) => r.kind === "event" && r.name === "#pwa_launch",
+      );
+      expect(pageviews).toHaveLength(1);
+      expect(pageviews[0]).toMatchObject({
+        navigation: "initial",
+        context: { pathname: "/start" },
+      });
+      expect(launches).toHaveLength(1);
+      expect(launches[0]).toMatchObject({
+        name: "#pwa_launch",
+        identity: { kind: "visit", visitId: pageviews[0].visitId },
+        context: { pathname: "/start" },
+        properties: { displayMode: "standalone", detection: "platform" },
+      });
+      await allValid(granted);
+    },
+  );
 });

@@ -1,4 +1,4 @@
-import { allowed, api, S, settle } from "../kernel";
+import { allowed, api, off, S, settle, type Visit } from "../kernel";
 import { listen } from "./listen";
 import { record } from "./record";
 
@@ -31,7 +31,7 @@ listen("appinstalled", FEATURE, (event) => {
   if (event.isTrusted) install("browser_event");
 });
 
-S.modes_.push(() => {
+const launch = (visit?: Visit | null) => {
   if (launched || !allowed()) return;
   const { standalone } = navigator as Navigator;
   const mode = ["standalone", "minimal-ui", "fullscreen"].find(
@@ -42,9 +42,25 @@ S.modes_.push(() => {
       window.matchMedia?.(`(display-mode: ${item})`).matches,
   );
   if (mode || standalone)
-    launched = record(FEATURE, "#pwa_launch", {
-      displayMode: mode?.replace("-", "_") ?? "standalone",
-      detection: mode ? "media_query" : "platform",
-    });
+    launched = record(
+      FEATURE,
+      "#pwa_launch",
+      {
+        displayMode: mode?.replace("-", "_") ?? "standalone",
+        detection: mode ? "media_query" : "platform",
+      },
+      visit,
+    );
   else launched = true;
+};
+
+const nextVisit = S.onVisit_;
+S.onVisit_ = (visit) => {
+  nextVisit?.(visit);
+  launch(visit);
+};
+
+S.modes_.push(() => {
+  if (!S.visit_ && S.auto_ && !S.hadVisit_ && !off("pageview")) return;
+  launch(S.visit_);
 });
