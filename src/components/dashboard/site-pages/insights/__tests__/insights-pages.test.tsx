@@ -352,16 +352,16 @@ describe("decisions about an insight", () => {
     await page();
     await shows("Visitors: clearly up");
     await act(async () => button("Visitors: clearly up").click());
-    await shows(copy.handling.ignore);
+    await shows(copy.handling.markNormal);
     await act(async () => button(copy.handling.markNormal).click());
     expect(saveInsightHandling).toHaveBeenCalledWith(
       SITE,
       expect.objectContaining({ updatedAt: expect.any(Number) }),
       "normal",
     );
-    await shows("Demo marked this change as normal");
+    await shows("Demo User marked this change as normal");
     await act(async () => button(copy.handling.undo).click());
-    await shows(copy.handling.ignore);
+    await shows(copy.handling.markNormal);
 
     const failed = vi.spyOn(toast, "error");
     vi.mocked(fetchInsights).mockClear();
