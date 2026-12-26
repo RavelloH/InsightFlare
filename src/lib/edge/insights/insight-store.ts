@@ -534,16 +534,17 @@ export async function saveInsightHandling(
 ): Promise<"saved" | "changed" | "missing"> {
   const { siteId, id, handling, seenAt, userId } = input;
   const matching = `id = ? AND site_id = ? AND updated_at = ?
+    AND handling IS NOT ?
     AND NOT (status = 'level' AND 'normal' IN (?, IFNULL(handling, '')))`;
-  const matched = [id, siteId, seenAt, handling ?? ""];
-  const [, result] = await createDatabaseRuntime(env.DB).batch([
+  const matched = [id, siteId, seenAt, handling, handling ?? ""];
+  const db = createDatabaseRuntime(env.DB);
+  const [, result] = await db.batch([
     {
-      // An analysis that is under way starts over, but only for a new decision.
+      // An analysis that is under way starts over, but only for a decision.
       sql: `UPDATE site_insight_settings SET decisions = decisions + 1
         WHERE site_id = ?
-          AND EXISTS (SELECT 1 FROM site_insights WHERE ${matching}
-            AND handling IS NOT ?)`,
-      bindings: [siteId, ...matched, handling],
+          AND EXISTS (SELECT 1 FROM site_insights WHERE ${matching})`,
+      bindings: [siteId, ...matched],
       tag: "insights.handle.count",
     },
     {
@@ -562,7 +563,15 @@ export async function saveInsightHandling(
     },
   ]);
   if (Number(result?.meta.changes) > 0) return "saved";
-  return (await readInsight(env, siteId, id)) ? "changed" : "missing";
+  // The same decision again: the first one stands.
+  const current = await db.first<{ readonly same: number }>({
+    sql: `SELECT updated_at = ? AND handling IS ? AS same FROM site_insights
+      WHERE id = ? AND site_id = ?`,
+    bindings: [seenAt, handling, id, siteId],
+    tag: "insights.handle.same",
+  });
+  if (!current) return "missing";
+  return current.same ? "saved" : "changed";
 }
 
 export async function readInsightChanges(

@@ -410,6 +410,34 @@ describe("the insight task", () => {
     expect(counted).toEqual([0, 1, 1, 2, 2]);
   });
 
+  it("keeps the first of two equal decisions", async () => {
+    history(60);
+    await enable({});
+    await run();
+    visitors(-1, 100);
+    tomorrow();
+    await run();
+    const [{ id, updatedAt }] = await insights();
+    const ignore = () =>
+      saveInsightHandling(env, {
+        siteId: SITE,
+        id: id!,
+        handling: "ignored",
+        seenAt: updatedAt!,
+        userId: "user-1",
+      });
+    expect(await ignore()).toBe("saved");
+    db.exec("UPDATE site_insights SET handled_at = 1, handled_peak = 2");
+    expect(await ignore()).toBe("saved");
+    expect(
+      db
+        .prepare(
+          "SELECT handled_at AS at, handled_peak AS peak FROM site_insights",
+        )
+        .get(),
+    ).toMatchObject({ at: 1, peak: 2 });
+  });
+
   it("starts over when someone decides while it runs", async () => {
     history(60);
     await enable({});

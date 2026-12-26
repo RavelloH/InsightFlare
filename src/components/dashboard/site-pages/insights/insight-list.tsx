@@ -14,6 +14,7 @@ import {
   type InsightFilters,
   type InsightItem,
 } from "@/lib/insights/api";
+import { insightDayAt } from "@/lib/insights/calendar";
 
 import { InsightCardSkeleton } from "./insight-card";
 
@@ -91,7 +92,6 @@ export function InsightFilterSelects({
   );
 }
 
-const DAY_MS = 86_400_000;
 const GROUPS = ["open", "week", "month", "older"] as const;
 
 /**
@@ -99,11 +99,11 @@ const GROUPS = ["open", "week", "month", "older"] as const;
  * a card, which would be gone from under the hand that made it.
  */
 function groupOf(
-  { status, lastDay }: InsightItem,
-  today: number,
+  { status, lastDay, timeZone }: InsightItem,
+  now: number,
 ): (typeof GROUPS)[number] {
   if (status === "open") return "open";
-  const age = today - lastDay;
+  const age = insightDayAt(now, timeZone) - lastDay;
   return age <= 7 ? "week" : age <= 30 ? "month" : "older";
 }
 
@@ -122,15 +122,14 @@ export function InsightGroups<Item extends InsightItem>({
   readonly renderItem: (item: Item) => ReactNode;
 }) {
   const id = useId();
-  const today = Math.floor(now / DAY_MS);
   // What is read next is older, so it goes on where the last group ends.
   const lastGroup = GROUPS.filter((group) =>
-    items.some((item) => groupOf(item, today) === group),
+    items.some((item) => groupOf(item, now) === group),
   ).at(-1);
   return (
     <div className="space-y-8">
       {GROUPS.map((group) => {
-        const ofGroup = items.filter((item) => groupOf(item, today) === group);
+        const ofGroup = items.filter((item) => groupOf(item, now) === group);
         if (ofGroup.length === 0) return null;
         const sorted =
           group === "open"

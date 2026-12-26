@@ -24,6 +24,7 @@ import {
 } from "@/lib/dashboard/client/data/insights";
 import { getMessages } from "@/lib/i18n/messages";
 import type { InsightPage, InsightSettings } from "@/lib/insights/api";
+import { insightDayAt } from "@/lib/insights/calendar";
 import {
   demoInsightDetail,
   demoInsightFeed,
@@ -349,6 +350,31 @@ describe("the insights page", () => {
 });
 
 describe("the order of insights", () => {
+  it("counts days as the site does", async () => {
+    const [item] = demoInsightPage(SITE, { category: "traffic" }).items;
+    // At any time, the date of one of them is not that of UTC.
+    const ago = (id: string, timeZone: string, days: number) => ({
+      ...item!,
+      id,
+      timeZone,
+      status: "recovered" as const,
+      lastDay: insightDayAt(Date.now(), timeZone) - days,
+    });
+    answer({
+      items: [
+        ago("a", "Pacific/Pago_Pago", 7),
+        ago("b", "Pacific/Kiritimati", 8),
+      ],
+    });
+    await page();
+    await shows(copy.groups.week);
+    expect(
+      Array.from(container.querySelectorAll("section h2")).map(
+        (title) => title.textContent,
+      ),
+    ).toEqual([copy.groups.week, copy.groups.month]);
+  });
+
   it("starts with what is going on and leaves the rest to the time", async () => {
     await page();
     await shows("Visitors: clearly up");
