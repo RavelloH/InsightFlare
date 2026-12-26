@@ -298,13 +298,15 @@ describe("the insight task", () => {
         .run(YESTERDAY - daysBefore, id, timeZone, spike!.id);
     copy("old", 80);
     copy("too-old", 129);
-    copy("elsewhere", 20, "Asia/Tokyo");
+    copy("elsewhere", 80, "Asia/Tokyo");
     // Long after the chart of the old one.
     db.prepare("DELETE FROM site_insight_days WHERE day = ?").run(
       YESTERDAY - 65,
     );
+    // Also when there is a new day.
+    tomorrow();
     await requestInsightRun(env, SITE);
-    await run();
+    await expect(run()).resolves.toMatchObject({ summary: { days: 1 } });
     const chart = async (id: string) =>
       (await readInsight(env, SITE, id))!.series;
     expect(await chart("old")).toMatchObject({ first: YESTERDAY - 91 });

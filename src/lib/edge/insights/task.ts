@@ -211,16 +211,15 @@ async function analyzeSite(
           levels,
           createId: () => crypto.randomUUID(),
         })
-      : {
-          // Someone who asks for it on a day that is done gets the charts of
-          // insights from before there were any.
-          insights:
-            settings.pending === "run"
-              ? await addMissingSeries(env, settings, lastDay)
-              : [],
-          levels,
-          changes: [],
-        };
+      : { insights: [], levels, changes: [] };
+  // Someone who asks for an analysis also gets the charts of insights from
+  // before there were any.
+  const withCharts =
+    settings.pending === "run"
+      ? (await addMissingSeries(env, settings, lastDay)).filter(
+          ({ id }) => !analysis.insights.some((insight) => insight.id === id),
+        )
+      : [];
   const open = new Set(
     analysis.insights
       .filter(({ status }) => status === "open")
@@ -232,7 +231,7 @@ async function analyzeSite(
     settings,
     firstDay,
     lastDay: Math.max(lastDay, after),
-    insights: analysis.insights.filter(
+    insights: [...analysis.insights, ...withCharts].filter(
       (insight) => before.get(insight.id) !== JSON.stringify(insight),
     ),
     reopened: known
