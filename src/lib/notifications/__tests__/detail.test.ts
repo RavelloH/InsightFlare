@@ -156,7 +156,15 @@ describe("what a message shows", () => {
     expect(show("insight", { siteCount: 2 }).insights[0]!.site).toBe(
       "example.com",
     );
-    const [up, down] = insights[0]!.items;
+    const [now, up, down] = insights[0]!.items;
+    expect(now).toMatchObject({
+      title: "Visitors: sudden rise",
+      numbers: "912 in 3 h, usually about 214",
+      picture: {
+        tone: "positive",
+        chart: { interval: "hour", timeZone: "UTC", marks: [21, 22, 23] },
+      },
+    });
     expect(up).toMatchObject({ direction: "positive", change: "+160%" });
     expect(up!.picture!.formatValue(1234)).toBe("1,234");
     expect(down!.picture).toMatchObject({
@@ -164,7 +172,7 @@ describe("what a message shows", () => {
       chart: { marks: [26, 27, 28, 29] },
     });
     const { data } = preview("insight");
-    const [first] = data.insights as { series: unknown }[];
+    const [, first] = data.insights as { series: unknown }[];
     expect(
       show("insight", { insights: [{ ...first, series: undefined }] })
         .insights[0]!.items[0],

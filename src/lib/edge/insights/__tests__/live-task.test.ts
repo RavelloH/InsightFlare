@@ -1,0 +1,397 @@
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import type { Actor } from "@/lib/edge/admin/auth";
+import {
+  listInsights,
+  readInsight,
+  readInsightChanges,
+  saveInsightHandling,
+  saveInsightSettings,
+} from "@/lib/edge/insights/insight-store";
+import { IS_LOCAL_HOST_SQL, LOCAL_HOST } from "@/lib/edge/insights/local-host";
+import { runInsightTask } from "@/lib/edge/insights/task";
+import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
+import type { Env } from "@/lib/edge/types";
+import { runNotificationTick } from "@/lib/notifications/edge/notification-task";
+import {
+  createNotificationRule,
+  type NotificationRecipientConfig,
+} from "@/lib/notifications/edge/rule-store";
+import { DEFAULT_RETENTION_CONFIG } from "@/lib/retention";
+
+const SITE = "site-1";
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+/** Midnight at the start of the day that is looked at. */
+const TODAY = Date.parse("2026-12-10T00:00:00Z");
+const DAY_NUMBER = TODAY / DAY;
+const actor = { user: { id: "owner" }, isAdmin: true } as unknown as Actor;
+
+let db: DatabaseSync;
+let env: Env;
+const errors = vi.fn();
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: TODAY + 4 * HOUR, toFake: ["Date"] });
+  errors.mockReset();
+  db = new DatabaseSync(":memory:");
+  db.exec(readFileSync("docs/schema.sql", "utf8"));
+  db.exec(`
+    PRAGMA foreign_keys = ON;
+    INSERT INTO users (id, username, email, system_role) VALUES
+      ('owner', 'owner', 'owner@example.test', 'user'),
+      ('other', 'other', 'other@example.test', 'user');
+    INSERT INTO teams (id, name, slug, owner_user_id)
+      VALUES ('team', 'Team', 'team', 'owner');
+    INSERT INTO sites (id, team_id, name, domain) VALUES
+      ('site-1', 'team', 'One', 'one.example'),
+      ('site-2', 'team', 'Two', 'two.example');
+    INSERT INTO team_members (team_id, user_id, role, site_ids_json) VALUES
+      ('team', 'owner', 'owner', '[]'),
+      ('team', 'other', 'member', '["site-2"]');
+    INSERT OR IGNORE INTO site_identities (site_pk, site_id)
+      VALUES (1, 'site-1'), (2, 'site-2');
+  `);
+  env = {
+    DB: createSqliteD1Database(db),
+    MAIN_SECRET: "test-secret",
+  } as unknown as Env;
+});
+afterEach(() => {
+  vi.useRealTimers();
+  db.close();
+});
+
+let visits = 0;
+function visit(at: number, values: Record<string, string> = {}) {
+  const id = `visit-${(visits += 1)}`;
+  const row = {
+    visit_id: id,
+    site_id: SITE,
+    visitor_id: id,
+    session_id: id,
+    status: "finalized",
+    pathname: "/",
+    hostname: "one.example",
+    referrer_host: "",
+    ...values,
+  };
+  const columns = Object.keys(row);
+  db.prepare(
+    `INSERT INTO visits (site_pk, started_at, last_activity_at, ${columns.join(", ")})
+     VALUES (1, ?, ?, ${columns.map(() => "?").join(", ")})`,
+  ).run(at, at, ...Object.values(row));
+}
+/** A visitor every half hour. */
+function ordinary(from: number, to: number) {
+  for (let at = from + 5 * 60_000; at < to; at += HOUR / 2) visit(at);
+}
+function crowd(at: number, count: number, referrer = "reddit.com") {
+  for (let index = 0; index < count; index += 1)
+    visit(at + index * 1000, { referrer_host: referrer });
+}
+
+const context = () => {
+  const log = vi.fn(async () => {});
+  return {
+    env,
+    runId: null,
+    startedAt: Date.now(),
+    logger: { debug: log, info: log, warn: log, error: errors },
+    externalFetch: vi.fn(),
+    retention: DEFAULT_RETENTION_CONFIG,
+  } as unknown as ScheduledTaskContext;
+};
+const run = (at: number) => {
+  vi.setSystemTime(at);
+  return runInsightTask(context());
+};
+/** Four weeks that were analyzed this morning. */
+async function start(days = 45) {
+  ordinary(TODAY - days * DAY, TODAY + 4 * HOUR);
+  await saveInsightSettings(env, {
+    siteId: SITE,
+    enabled: true,
+    timeZone: "UTC",
+    runSlot: 6,
+    userId: "owner",
+  });
+  await run(TODAY + 4 * HOUR);
+}
+const insights = async () =>
+  (await listInsights(env, SITE, { limit: 50 })).items;
+const kinds = async (id: string) =>
+  (await readInsightChanges(env, id)).map(({ kind }) => kind);
+const createRule = (
+  moments: string[],
+  recipient: NotificationRecipientConfig = { mode: "all_team_members" },
+) =>
+  createNotificationRule(env, actor, {
+    teamId: "team",
+    siteId: null,
+    name: "Insights",
+    type: "health",
+    schedule: { kind: "daily", time: "09:00", timezone: "UTC" },
+    recipient,
+    condition: {
+      check: "insight",
+      categories: ["traffic", "data"],
+      direction: "both",
+      importantOnly: false,
+      moments,
+    },
+  });
+const messages = () =>
+  db
+    .prepare(
+      "SELECT user_id AS user, title, summary FROM notification_messages ORDER BY rowid",
+    )
+    .all()
+    .map(({ user, title, summary }) => `${user}: ${title} | ${summary}`);
+
+describe("the last hours of a site", () => {
+  it("are told when they are a sudden rise, and followed by the analysis", async () => {
+    await start();
+    await createRule(["live", "new"]);
+    ordinary(TODAY + 4 * HOUR, TODAY + 14 * HOUR);
+    await expect(run(TODAY + 13.5 * HOUR)).resolves.toMatchObject({
+      status: "skipped",
+      summary: { live: 0, failed: 0 },
+    });
+
+    crowd(TODAY + 13.6 * HOUR, 60);
+    // Nobody looks at what a developer does.
+    for (let index = 0; index < 90; index += 1)
+      visit(TODAY + 13.7 * HOUR, { hostname: "localhost" });
+    await expect(run(TODAY + 14 * HOUR)).resolves.toMatchObject({
+      status: "success",
+      summary: { live: 1, sitesProcessed: 0 },
+    });
+    const [found] = await insights();
+    expect(found).toMatchObject({
+      family: "traffic",
+      status: "open",
+      important: true,
+      startDay: DAY_NUMBER,
+      signals: [
+        { metric: "visitors", window: "hours", hours: 1, value: 62 },
+        { metric: "source", name: "reddit.com", value: 60, expected: 0 },
+      ],
+      live: { active: true },
+    });
+    expect(found!.hourly!.values).toHaveLength(24);
+    expect(found!.hourly!.values.at(-1)).toBe(62);
+    // Sent at once, long after the time of the rule, to who may see the site.
+    expect(messages()).toEqual([
+      expect.stringMatching(
+        /^owner: one\.example · Visitors: sudden rise \| Seen while it began · 62 in 1 h/u,
+      ),
+    ]);
+
+    // It is the same one half an hour later.
+    ordinary(TODAY + 14 * HOUR, TODAY + DAY + 4 * HOUR);
+    await run(TODAY + 14.5 * HOUR);
+    expect(messages()).toHaveLength(1);
+
+    await run(TODAY + DAY + 4 * HOUR);
+    const [after, ...others] = await insights();
+    expect(others).toEqual([]);
+    expect(after).toMatchObject({
+      id: found!.id,
+      startDay: DAY_NUMBER,
+      signals: [{ metric: "visitors", window: "day", value: 108 }, {}, {}],
+      live: { active: false },
+    });
+    expect(after!.hourly).toBeUndefined();
+    expect(after!.series!.values.length).toBeGreaterThan(20);
+    expect(await kinds(found!.id)).toEqual(["live", "ended", "new"]);
+
+    // Whoever was told at once is not told again by the rule of the morning.
+    vi.setSystemTime(TODAY + DAY + 9 * HOUR);
+    await runNotificationTick(context());
+    expect(messages()).toHaveLength(1);
+  });
+
+  it("are left to the analysis by rules that do not ask for them", async () => {
+    await start();
+    await createRule(["new", "recovered"]);
+    ordinary(TODAY + 4 * HOUR, TODAY + DAY + 4 * HOUR);
+    crowd(TODAY + 13.6 * HOUR, 60);
+    await run(TODAY + 14 * HOUR);
+    expect(messages()).toEqual([]);
+    await run(TODAY + DAY + 4 * HOUR);
+    vi.setSystemTime(TODAY + DAY + 9 * HOUR);
+    await runNotificationTick(context());
+    expect(messages()).toEqual([
+      expect.stringContaining("owner: one.example · Visitors: clearly up"),
+    ]);
+  });
+
+  it("are told when nobody comes any more, and when somebody does", async () => {
+    await start();
+    await createRule(["live", "recovered"]);
+    ordinary(TODAY + 4 * HOUR, TODAY + 10 * HOUR);
+    await run(TODAY + 12 * HOUR);
+    expect(await insights()).toEqual([]);
+
+    await run(TODAY + 13 * HOUR);
+    const [found] = await insights();
+    expect(found).toMatchObject({
+      family: "stopped",
+      direction: "down",
+      signals: [{ metric: "stopped", hours: 3, value: 0 }],
+    });
+    // It gets longer, without another message.
+    await run(TODAY + 15 * HOUR);
+    expect((await insights())[0]!.signals[0]!.hours).toBe(5);
+    expect(messages()).toHaveLength(1);
+
+    visit(TODAY + 15.2 * HOUR);
+    await run(TODAY + 15.5 * HOUR);
+    expect((await insights())[0]).toMatchObject({
+      id: found!.id,
+      status: "recovered",
+      live: { active: false },
+    });
+    expect(messages()).toEqual([
+      expect.stringContaining("No visits arriving"),
+      expect.stringContaining("Over again"),
+    ]);
+  });
+
+  it("are sent after a failure, but not twice and not much later", async () => {
+    await start();
+    ordinary(TODAY + 4 * HOUR, TODAY + 20 * HOUR);
+    crowd(TODAY + 13.6 * HOUR, 60);
+    await createRule(["live"]);
+    // Whoever is told does not depend on the run that found it.
+    db.exec("ALTER TABLE notification_messages RENAME TO broken");
+    await expect(run(TODAY + 14 * HOUR)).resolves.toMatchObject({
+      status: "partial",
+      summary: { live: 1, failed: 1 },
+    });
+    db.exec("ALTER TABLE broken RENAME TO notification_messages");
+    await run(TODAY + 14.5 * HOUR);
+    await run(TODAY + 15 * HOUR);
+    expect(messages()).toHaveLength(1);
+
+    db.exec("DELETE FROM notification_messages");
+    await run(TODAY + 17 * HOUR);
+    expect(messages()).toEqual([]);
+  });
+
+  it("are not looked at before there are enough days", async () => {
+    await start(20);
+    crowd(TODAY + 13.6 * HOUR, 60);
+    await run(TODAY + 14 * HOUR);
+    expect(await insights()).toEqual([]);
+  });
+
+  it("keep what the team decided", async () => {
+    await start();
+    ordinary(TODAY + 4 * HOUR, TODAY + DAY + 4 * HOUR);
+    crowd(TODAY + 13.6 * HOUR, 60);
+    await run(TODAY + 14 * HOUR);
+    const [found] = await insights();
+    await expect(
+      saveInsightHandling(env, {
+        siteId: SITE,
+        id: found!.id,
+        handling: "ignored",
+        seenAt: found!.updatedAt,
+        userId: "owner",
+      }),
+    ).resolves.toBe("saved");
+    await run(TODAY + DAY + 4 * HOUR);
+    const after = await readInsight(env, SITE, found!.id);
+    expect(after).toMatchObject({
+      handling: "ignored",
+      signals: [{ window: "day" }, {}, {}],
+    });
+    expect(after!.handledPeak).toBe(after!.peak);
+    // Much more than that is told again.
+    crowd(TODAY + DAY + 13.6 * HOUR, 400);
+    await run(TODAY + DAY + 14 * HOUR);
+    expect((await insights())[0]).toMatchObject({
+      id: found!.id,
+      handling: null,
+      handledAt: null,
+    });
+  });
+
+  it("do not keep the other sites from being looked at", async () => {
+    await start();
+    ordinary(TODAY + 4 * HOUR, TODAY + 14 * HOUR);
+    crowd(TODAY + 13.6 * HOUR, 60);
+    db.exec(`UPDATE site_insight_days SET data_json =
+      json_set(data_json, '$.windows', json('{}'))`);
+    await expect(run(TODAY + 14 * HOUR)).resolves.toMatchObject({
+      status: "partial",
+      summary: { live: 0, failed: 1 },
+    });
+    expect(errors).toHaveBeenCalledWith(
+      "live_site_failed",
+      expect.any(String),
+      expect.objectContaining({ siteId: SITE }),
+    );
+  });
+
+  it("are compared with days that were counted before there were any", async () => {
+    await start();
+    db.exec(`UPDATE site_insight_days SET data_json =
+      json_remove(data_json, '$.windows')`);
+    ordinary(TODAY + 4 * HOUR, TODAY + DAY + 14 * HOUR);
+    crowd(TODAY + 13.6 * HOUR, 60);
+    await run(TODAY + 14 * HOUR);
+    expect(await insights()).toEqual([]);
+    // The next analysis counts those that are needed again.
+    await run(TODAY + DAY + 4 * HOUR);
+    expect(
+      db
+        .prepare(
+          `SELECT COUNT(*) AS days FROM site_insight_days
+           WHERE json_type(data_json, '$.windows') IS NOT NULL`,
+        )
+        .get()!.days,
+    ).toBe(30);
+  });
+});
+
+describe("the machines of developers", () => {
+  it("are the same for a statement", () => {
+    const hosts = [
+      "localhost",
+      "127.0.0.1",
+      "[::1]",
+      "::1",
+      "mac.local",
+      "app.localhost",
+      "10.0.0.2",
+      "10.example",
+      "10.0.0.2.example",
+      "192.168.1.4",
+      "192.169.1.4",
+      "172.16.0.1",
+      "172.19.0.1",
+      "172.15.0.1",
+      "172.24.0.1",
+      "172.31.0.1",
+      "172.32.0.1",
+      "example.com",
+      "local.example",
+      "",
+    ];
+    const isLocal = db.prepare(
+      `SELECT ${IS_LOCAL_HOST_SQL} AS found FROM (SELECT ? AS hostname)`,
+    );
+    for (const host of hosts)
+      expect([host, isLocal.get(host)!.found]).toEqual([
+        host,
+        Number(LOCAL_HOST.test(host)),
+      ]);
+  });
+});

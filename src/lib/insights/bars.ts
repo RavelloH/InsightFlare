@@ -1,9 +1,10 @@
 import type { InsightItem } from "./api";
 import type { InsightSignal } from "./detect";
-import type { InsightSeries } from "./lifecycle";
+import type { InsightHours, InsightSeries } from "./lifecycle";
 import { isInsightShare } from "./text";
 
-const WINDOW_DAYS = { day: 1, week: 7, month: 28 } as const;
+const WINDOW_DAYS = { day: 1, week: 7, month: 28, hours: 1 } as const;
+const HOUR_MS = 3_600_000;
 
 export interface InsightBars {
   /** What a single day usually has. */
@@ -46,5 +47,34 @@ export function insightBars(
           (found - usual) / change >= 0.25,
       };
     }),
+  };
+}
+
+/** The hours before a change was seen, which are drawn like days. */
+export function insightHourBars(
+  { hours = 1, expected }: InsightSignal,
+  { from, values }: InsightHours,
+): {
+  /** What a single hour usually has. */
+  readonly expected: number;
+  readonly bars: readonly {
+    readonly at: number;
+    readonly value: number;
+    readonly changed: boolean;
+  }[];
+  /** The first and last hour of the change. */
+  readonly range: readonly [first: number, last: number];
+} {
+  const last = values.length - 1;
+  const length = Math.max(1, hours);
+  const first = Math.max(0, last - length + 1);
+  return {
+    expected: expected / length,
+    bars: values.map((value, index) => ({
+      at: from + index * HOUR_MS,
+      value,
+      changed: index >= first,
+    })),
+    range: [first, last],
   };
 }

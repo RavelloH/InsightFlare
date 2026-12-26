@@ -223,6 +223,7 @@ describe("the insight task", () => {
     await enable({ runSlot: 40 });
     await run();
     tomorrow();
+    visitors(-1, 20);
     await expect(run()).resolves.toMatchObject({ status: "skipped" });
     expect(await requestInsightRun(env, SITE)).toBe(true);
     expect(await settings()).toMatchObject({ pending: "run" });

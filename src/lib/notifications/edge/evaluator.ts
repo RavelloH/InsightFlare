@@ -63,8 +63,7 @@ export type NotificationRuleEvaluationResult =
        */
       insights?: {
         readonly items: readonly InsightNotificationItem[];
-        readonly upTo: number;
-      };
+      } & ({ readonly upTo: number } | { readonly liveUpTo: number });
     };
 
 const METRICS = new Set<NotificationMetric>(["views", "visitors", "sessions"]);

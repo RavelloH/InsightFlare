@@ -2,10 +2,11 @@ import type { Locale } from "@/lib/i18n/config";
 import { insightText } from "@/lib/i18n/generated/notification-email";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightItem } from "@/lib/insights/api";
-import { insightBars } from "@/lib/insights/bars";
+import { insightBars, insightHourBars } from "@/lib/insights/bars";
 import type { InsightSignal } from "@/lib/insights/detect";
 import type {
   InsightChangeKind,
+  InsightHours,
   InsightSeries,
 } from "@/lib/insights/lifecycle";
 import {
@@ -42,7 +43,13 @@ export interface InsightNotificationItem extends Pick<
   readonly goal?: string;
   /** The days around the change. */
   readonly series?: InsightSeries;
+  /** The hours before it was seen, for what was told at once. */
+  readonly hourly?: InsightHours & { readonly timeZone: string };
 }
+
+/** The change is over, so its direction no longer tells good from bad. */
+const isOver = (kind: InsightChangeKind) =>
+  kind === "recovered" || kind === "ended";
 
 /** More are only counted, and are on the insights page. */
 export const MAX_INSIGHTS_IN_MESSAGE = 20;
@@ -113,7 +120,28 @@ export function insightPicture(
   readonly label: string;
   readonly formatValue: (value: number) => string;
 } | null {
-  const { signal, series } = item;
+  const { signal, series, hourly } = item;
+  const text = {
+    label: insightSubject(signal, contextOf(locale, item)),
+    formatValue: (value: number) => insightValue(signal.metric, value, locale),
+  };
+  if (hourly && signal.window === "hours") {
+    const { expected, bars, range } = insightHourBars(signal, hourly);
+    return {
+      chart: {
+        kind: "bars",
+        metric: signal.metric,
+        interval: "hour",
+        timeZone: hourly.timeZone,
+        times: bars.map(({ at }) => at / 1000),
+        values: bars.map(({ value }) => value),
+        level: expected,
+        marks: bars.flatMap(({ changed }, index) => (changed ? [index] : [])),
+        range: [...range],
+      },
+      ...text,
+    };
+  }
   if (!series || series.values.length < 2) return null;
   const { expected, firstDay, bars } = insightBars(signal, series, item);
   const last = bars.length - 1;
@@ -132,8 +160,7 @@ export function insightPicture(
       marks: bars.flatMap(({ changed }, index) => (changed ? [index] : [])),
       range: [place(firstDay), place(item.lastDay)],
     },
-    label: insightSubject(signal, contextOf(locale, item)),
-    formatValue: (value) => insightValue(signal.metric, value, locale),
+    ...text,
   };
 }
 
@@ -221,13 +248,13 @@ function severityOf(
   if (
     items.some(
       ({ important, kind, direction }) =>
-        important && kind !== "recovered" && direction === "down",
+        important && !isOver(kind) && direction === "down",
     )
   )
     return "warning";
   // The end of a change for the worse is good news as well.
   return items.every(
-    ({ kind, direction }) => (kind === "recovered") === (direction === "down"),
+    ({ kind, direction }) => isOver(kind) === (direction === "down"),
   )
     ? "success"
     : "info";
@@ -235,12 +262,13 @@ function severityOf(
 
 /**
  * The message about some insights, important ones first; null without any.
- * `upTo` is the last change that whoever gets it has heard about.
+ * `heard` is the last change that whoever gets it has heard about, of those that
+ * are sent at once or of all others.
  */
 export function insightMessageDraft(
   rule: { readonly id: string; readonly name: string },
   items: readonly InsightNotificationItem[],
-  upTo: number,
+  heard: { readonly upTo: number } | { readonly liveUpTo: number },
 ): NotificationMessageDraft | null {
   const sorted = [...items].sort(
     (left, right) =>
@@ -254,7 +282,7 @@ export function insightMessageDraft(
     insights: sorted.slice(0, MAX_INSIGHTS_IN_MESSAGE),
     more: Math.max(0, sorted.length - MAX_INSIGHTS_IN_MESSAGE),
     siteCount: new Set(sorted.map(({ siteId }) => siteId)).size,
-    upTo,
+    ...heard,
   };
   const content = insightContent("en", data);
   return content

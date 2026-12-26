@@ -847,6 +847,27 @@ export async function listDueNotificationRules(
     mapNotificationRule(requireNotificationRuleRow(row)),
   );
 }
+/** Insight rules are stored as health rules, among others. */
+export async function listEnabledHealthRules(
+  env: Env,
+): Promise<NotificationRule[]> {
+  const rules = notificationRuleRows();
+  const matching = filter(
+    rules,
+    and(
+      eq(rules.columns.enabled, param(1)),
+      eq(rules.columns.type, param("health")),
+    ),
+  );
+  const { results } = await notificationRuleDatabase(env).all(
+    compileD1Query(limit(matching, 500), {
+      tag: "notifications.notification_rules.health",
+    }),
+  );
+  return results.map((row) =>
+    mapNotificationRule(requireNotificationRuleRow(row)),
+  );
+}
 export async function advanceNotificationRuleSchedule(
   env: Env,
   input: {

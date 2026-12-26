@@ -149,6 +149,13 @@ export function InsightConditionFields({
         selected={condition.moments}
         onChange={(moments) => onChange({ moments })}
       />
+      <AutoResizer initial={false}>
+        {condition.moments.includes("live") ? (
+          <p className="text-xs leading-5 text-muted-foreground">
+            {copy.liveHint}
+          </p>
+        ) : null}
+      </AutoResizer>
       <div className="grid gap-4 md:grid-cols-2">
         <Choice<InsightDirectionChoice>
           label={copy.direction}

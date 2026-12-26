@@ -8,6 +8,22 @@ export interface InsightGoalCounts {
   readonly converted: number;
 }
 
+/**
+ * What was usual at each time of a day, to compare what is happening now. The
+ * lists have one number for each half hour of the day.
+ */
+export interface InsightWindows {
+  /** Different visitors in the hour up to the end of the half hour. */
+  readonly one: readonly number[];
+  /** Different visitors in the 3 hours up to then. */
+  readonly three: readonly number[];
+  /** The first and last visit in milliseconds; null without any. */
+  readonly first: number | null;
+  readonly last: number | null;
+  /** The longest time between two visits of the day, in milliseconds. */
+  readonly gap: number;
+}
+
 /** What a site had on one calendar day of its time zone. */
 export interface InsightDaySummary {
   readonly visitors: number;
@@ -19,6 +35,8 @@ export interface InsightDaySummary {
   readonly counts: Readonly<Record<InsightDimension, InsightCounts>>;
   /** Visitors per browser, system, country and time zone, as a JSON array. */
   readonly clients: InsightCounts;
+  /** Days that were counted before this was added do not have it. */
+  readonly windows?: InsightWindows;
 }
 
 export interface InsightDay extends InsightDaySummary {

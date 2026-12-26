@@ -111,7 +111,8 @@ export function insightTitle(
 ): string {
   const { titles } = context.messages.insights;
   const lead = item.signals[0]!;
-  if (lead.metric === "stopped") return titles.stopped;
+  if (lead.metric === "stopped")
+    return lead.window === "hours" ? titles.silent : titles.stopped;
   // The direction of an insight tells good from bad, not more from less.
   const isMore = lead.value > lead.expected;
   const template =
@@ -119,9 +120,11 @@ export function insightTitle(
       ? isMore
         ? titles.trendUp
         : titles.trendDown
-      : isMore
-        ? titles.up
-        : titles.down;
+      : lead.window === "hours"
+        ? titles.spike
+        : isMore
+          ? titles.up
+          : titles.down;
   return formatI18nTemplate(template, {
     subject: insightSubject(lead, context),
   });
@@ -145,9 +148,20 @@ export function insightNumbers(
   { locale, messages }: TextContext,
 ): string {
   return formatI18nTemplate(messages.insights.numbers[signal.window], {
+    hours: signal.hours ?? 1,
     value: insightValue(signal.metric, signal.value, locale),
     expected: insightValue(signal.metric, signal.expected, locale),
   });
+}
+
+/** The time that a signal is about; null for a single day. */
+export function insightWindow(
+  { window, hours = 1 }: InsightSignal,
+  { messages }: InsightTextContext,
+): string | null {
+  return window === "day"
+    ? null
+    : formatI18nTemplate(messages.insights.windows[window], { hours });
 }
 
 export function insightChange(

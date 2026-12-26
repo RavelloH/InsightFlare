@@ -45,6 +45,7 @@ import { emailSettingsQueryOptions } from "@/lib/dashboard/management-query-opti
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
 import type {
   NotificationEmailProvider,
   PublicNotificationEmailConfig,
@@ -70,7 +71,7 @@ interface TestEmailResponse {
 }
 type FormState = Pick<
   PublicNotificationEmailConfig,
-  "enabled" | "provider" | "fromName" | "fromEmail" | "replyTo" | "baseUrl"
+  "enabled" | "provider" | "fromName" | "fromEmail" | "replyTo"
 >;
 function defaultConfig(): PublicNotificationEmailConfig {
   return {
@@ -94,7 +95,6 @@ function toFormState(config: PublicNotificationEmailConfig): FormState {
     fromName: config.fromName,
     fromEmail: config.fromEmail,
     replyTo: config.replyTo,
-    baseUrl: config.baseUrl,
   };
 }
 async function saveEmailConfig(
@@ -162,7 +162,6 @@ export function NotificationEmailSettingsClient({
       form.fromName !== persisted.fromName ||
       form.fromEmail !== persisted.fromEmail ||
       form.replyTo !== persisted.replyTo ||
-      form.baseUrl !== persisted.baseUrl ||
       apiKey.trim().length > 0
     );
   }, [apiKey, config, form]);
@@ -204,7 +203,6 @@ export function NotificationEmailSettingsClient({
       fromName: form.fromName,
       fromEmail: form.fromEmail,
       replyTo: form.replyTo,
-      baseUrl: form.baseUrl,
     };
     if (nextApiKey) body.resendApiKey = nextApiKey;
 
@@ -439,29 +437,13 @@ export function NotificationEmailSettingsClient({
                       />
                     </div>
 
-                    <div className="space-y-2 md:col-span-2">
-                      <Label htmlFor="system-email-base-url">
-                        {copy.baseUrlLabel}
-                      </Label>
-                      <Input
-                        id="system-email-base-url"
-                        type="url"
-                        value={form.baseUrl}
-                        placeholder="https://insightflare.example.com"
-                        maxLength={300}
-                        disabled={loading || saving}
-                        aria-describedby="system-email-base-url-hint"
-                        onChange={(event) =>
-                          updateForm("baseUrl", event.target.value)
-                        }
-                      />
-                      <p
-                        id="system-email-base-url-hint"
-                        className="text-xs text-muted-foreground"
-                      >
-                        {copy.baseUrlDescription}
+                    {config.baseUrl ? (
+                      <p className="text-xs break-all text-muted-foreground md:col-span-2">
+                        {formatI18nTemplate(copy.baseUrlInUse, {
+                          url: config.baseUrl,
+                        })}
                       </p>
-                    </div>
+                    ) : null}
                   </div>
 
                   <div className="grid gap-3 border-t pt-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">

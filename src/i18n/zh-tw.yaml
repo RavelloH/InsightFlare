@@ -1795,7 +1795,7 @@ sessionPaths:
     session: "工作階段結束"
 insights:
   title: "洞察"
-  subtitle: "每天自動與往常對比，列出值得注意的變化。"
+  subtitle: "每天自動與往常對比，列出值得注意的變化；突然上升和收不到資料會在半小時內發現。"
   filteredEmpty: "沒有符合條件的洞察。"
   empty: "已分析，沒有明顯變化"
   emptyHint: "有值得注意的變化時會顯示在這裡。"
@@ -1854,6 +1854,7 @@ insights:
     level: "已成為新的常態"
     handled: "已處理"
     stopped: "仍幾乎沒有資料"
+    live: "今天，進行中"
   lasted: "持續"
   days: "{count} 天"
   mainSource: "主要來源"
@@ -1891,10 +1892,13 @@ insights:
     trendUp: "近 4 週{subject}持續上升"
     trendDown: "近 4 週{subject}持續下降"
     stopped: "幾乎沒有收到資料"
+    spike: "{subject}突然上升"
+    silent: "沒有收到造訪"
   numbers:
     day: "{value}，往常約 {expected}"
     week: "7 天 {value}，往常約 {expected}"
     month: "28 天 {value}，之前 28 天 {expected}"
+    hours: "{hours} 小時 {value}，平常約 {expected}"
   detail:
     show: "檢視詳情"
     hide: "收起詳情"
@@ -1906,6 +1910,7 @@ insights:
     day: "日期"
     value: "實際"
     expected: "往常"
+    now: "此刻"
     change: "變化"
     firstSeen: "新出現"
     course: "經過"
@@ -1915,6 +1920,7 @@ insights:
   windows:
     week: "7 天"
     month: "28 天"
+    hours: "最近 {hours} 小時"
   changes:
     new: "首次發現"
     bigger: "變化進一步擴大"
@@ -1924,6 +1930,8 @@ insights:
     recovered: "恢復到往常水準"
     level: "沒有回落，已成為新的常態"
     stopped: "仍幾乎沒有資料，不再重複提示"
+    live: "正在發生"
+    ended: "已結束"
   settings:
     enable: "開啟自動洞察"
     enableHint: "預設開啟。首次分析時會補看過去 30 天。"
@@ -3777,9 +3785,11 @@ teamManagement:
         important: "僅重要"
       moment: "通知時機"
       moments:
+        live: "突增和中斷，立即提醒"
         new: "新出現"
         bigger: "變化加大或主要原因改變"
         recovered: "恢復到往常水準"
+      liveHint: "每 30 分鐘檢查一次，發現後立即傳送，不受下方時間影響。需要 4 週的資料。"
       send: "傳送時間"
       sendDaily: "每天固定時間"
       sendSoon: "分析完成後儘快"
@@ -4629,8 +4639,7 @@ systemSettings:
   fromEmailLabel: 發件人電子郵件
   replyToLabel: Reply-To 電子郵件
   replyToPlaceholder: 可選，預設使用發件人電子郵件
-  baseUrlLabel: "執行個體網址"
-  baseUrlDescription: "用於郵件中的連結和圖表。儲存設定時會自動記下目前網址；清空後儲存，會重新使用目前網址。"
+  baseUrlInUse: "郵件中的連結使用 {url}"
   resendApiKeyLabel: Resend API Key
   resendApiKeyPlaceholder: 檢視教程以取得 Resend API Key
   testRecipientLabel: 測試收件人
@@ -6612,7 +6621,7 @@ integrations:
   instanceSaved: "執行個體設定已儲存。"
   instanceInitializeConfirm: "確認使用目前位址啟用 OAuth 連線？"
   publicAddress: "公開網址"
-  originHint: "管理 OAuth 連線使用的公開網址及 OAuth 用戶端。"
+  originHint: "管理 OAuth 連線和通知郵件連結使用的公開網址，以及 OAuth 用戶端。"
   useOrigin: "啟用 OAuth"
   originConfirm: "確認此公開網址並中斷既有 OAuth 授權？"
   clients: "OAuth 用戶端"

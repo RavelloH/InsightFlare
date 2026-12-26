@@ -15,6 +15,7 @@ import {
 import {
   type InsightChangeToTell,
   readFollowedInsightSettings,
+  readInsightChangeIdBefore,
   readInsightChangesToTell,
   readInsightGoalNames,
   readLastInsightChangeId,
@@ -27,6 +28,8 @@ import { insightMainSource } from "@/lib/insights/text";
 import {
   insightConditionFamilies,
   insightConditionKinds,
+  insightLiveKinds,
+  type InsightRuleCondition,
   readInsightCondition,
 } from "@/lib/notifications/insight-condition";
 import {
@@ -99,9 +102,9 @@ async function itemsOf(
 ): Promise<InsightNotificationItem[]> {
   const items = new Map<string, InsightNotificationItem>();
   for (const row of rows) {
-    const { signals, automated, series } = JSON.parse(row.data) as Pick<
+    const { signals, automated, series, hourly } = JSON.parse(row.data) as Pick<
       InsightRecord,
-      "signals" | "automated" | "series"
+      "signals" | "automated" | "series" | "hourly"
     >;
     const known = items.get(row.insightId);
     const source = insightMainSource({ signals })?.name;
@@ -116,7 +119,10 @@ async function itemsOf(
       siteId: row.siteId,
       site: row.site,
       // Something new that has grown since is still new to the reader.
-      kind: row.kind === "recovered" ? row.kind : (known?.kind ?? row.kind),
+      kind:
+        row.kind === "recovered" || row.kind === "ended"
+          ? row.kind
+          : (known?.kind ?? row.kind),
       family: row.family,
       direction: row.direction,
       important: row.important === 1,
@@ -125,6 +131,9 @@ async function itemsOf(
       lastDay: row.lastDay,
       signal,
       ...(series && isCounted ? { series: recentSeries(series) } : {}),
+      ...(hourly && signal.window === "hours"
+        ? { hourly: { ...hourly, timeZone: row.timeZone } }
+        : {}),
       ...(source === undefined ? {} : { source }),
     });
   }
@@ -139,6 +148,55 @@ async function itemsOf(
       item.signal.metric === "goal" ? goals[item.signal.name] : undefined;
     return goal === undefined ? item : { ...item, goal };
   });
+}
+
+const scopeOf = (rule: NotificationRule, condition: InsightRuleCondition) => ({
+  scope: rule,
+  families: insightConditionFamilies(condition),
+  direction: condition.direction === "both" ? null : condition.direction,
+  importantOnly: condition.importantOnly,
+  limit: MAX_CHANGES,
+});
+
+/** What was not sent within this time is no longer news. */
+export const LIVE_SECONDS = 2 * 60 * 60;
+
+/**
+ * What is sent at once, without regard to the schedule of the rule. A rule
+ * keeps no record of it: who has heard of what is in the messages.
+ */
+export async function readLiveInsights(
+  env: DatabaseEnv,
+  rules: readonly NotificationRule[],
+  now: number,
+): Promise<
+  {
+    readonly rule: NotificationRule;
+    readonly items: InsightNotificationItem[];
+    readonly liveUpTo: number;
+  }[]
+> {
+  const since = now - LIVE_SECONDS;
+  const recent = await readInsightChangeIdBefore(env, since * 1000);
+  if (!recent) return [];
+  const found = [];
+  for (const rule of rules) {
+    const condition = readInsightCondition(rule.condition);
+    const kinds = condition ? insightLiveKinds(condition) : [];
+    if (!condition || kinds.length === 0) continue;
+    const rows = await readInsightChangesToTell(env, {
+      ...scopeOf(rule, condition),
+      ...recent,
+      kinds,
+    });
+    const items = await itemsOf(
+      env,
+      rows.filter(({ createdAt }) => createdAt >= rule.createdAt * 1000),
+    );
+    if (items.length > 0)
+      found.push({ rule, items, liveUpTo: rows.at(-1)!.id });
+  }
+  return found;
 }
 
 export async function evaluateInsightRule(
@@ -179,21 +237,18 @@ export async function evaluateInsightRule(
   // Not before it is known that nothing is missing, or it would be left out.
   const last = await readLastInsightChangeId(env);
   const rows = await readInsightChangesToTell(env, {
-    scope: rule,
+    ...scopeOf(rule, condition),
     after: state.cursor,
     upTo: last,
     kinds: insightConditionKinds(condition),
-    families: insightConditionFamilies(condition),
-    direction: condition.direction === "both" ? null : condition.direction,
-    importantOnly: condition.importantOnly,
-    limit: MAX_CHANGES,
+    withoutLive: insightLiveKinds(condition).length > 0,
   });
   const upTo =
     rows.length === MAX_CHANGES
       ? rows.at(-1)!.id
       : Math.max(state.cursor, last);
   const items = await itemsOf(env, rows);
-  const message = insightMessageDraft(rule, items, upTo);
+  const message = insightMessageDraft(rule, items, { upTo });
   return message
     ? {
         status: "triggered",
@@ -218,6 +273,8 @@ export async function evaluateInsightRule(
 export async function readToldInsights(
   env: DatabaseEnv,
   rule: NotificationRule,
+  /** For what is sent at once: the time from which on changes were sent. */
+  liveSince?: number,
 ): Promise<ReadonlyMap<string, number>> {
   const messages = scan(schema.notification_messages);
   const recent = filter(
@@ -225,7 +282,10 @@ export async function readToldInsights(
     and(
       eq(messages.columns.rule_id, param(rule.id)),
       eq(messages.columns.type, param("insight")),
-      gte(messages.columns.created_at, param(rule.lastTriggeredAt ?? 0)),
+      gte(
+        messages.columns.created_at,
+        param(liveSince ?? rule.lastTriggeredAt ?? 0),
+      ),
     ),
   );
   const { results } = await createD1DatabaseClient(env.DB).all(
@@ -233,7 +293,12 @@ export async function readToldInsights(
       aggregate(recent, {
         groupBy: { userId: recent.columns.user_id },
         aggregates: {
-          upTo: max(jsonExtractText(recent.columns.data_json, param("$.upTo"))),
+          upTo: max(
+            jsonExtractText(
+              recent.columns.data_json,
+              param(liveSince === undefined ? "$.upTo" : "$.liveUpTo"),
+            ),
+          ),
         },
       }),
       { tag: "notifications.notification_messages.told_insights" },

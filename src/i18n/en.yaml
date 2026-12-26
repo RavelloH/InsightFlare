@@ -1805,7 +1805,7 @@ sessionPaths:
     session: "Session end"
 insights:
   title: "Insights"
-  subtitle: "Compares every day with what is usual and lists changes worth a look."
+  subtitle: "Compares every day with what is usual and lists changes worth a look. Sudden rises and missing data are found within half an hour."
   filteredEmpty: "No insights match these filters."
   empty: "Analyzed, nothing unusual"
   emptyHint: "Changes worth a look will appear here."
@@ -1864,6 +1864,7 @@ insights:
     level: "New normal"
     handled: "Decided"
     stopped: "Still almost no data"
+    live: "Ongoing today"
   lasted: "Lasted"
   days: "{count} days"
   mainSource: "Main source"
@@ -1901,10 +1902,13 @@ insights:
     trendUp: "{subject}: rising over the past 4 weeks"
     trendDown: "{subject}: falling over the past 4 weeks"
     stopped: "Almost no data received"
+    spike: "{subject}: sudden rise"
+    silent: "No visits arriving"
   numbers:
     day: "{value}, usually about {expected}"
     week: "{value} in 7 days, usually about {expected}"
     month: "{value} in 28 days, {expected} in the 28 days before"
+    hours: "{value} in {hours} h, usually about {expected}"
   detail:
     show: "Show details"
     hide: "Hide details"
@@ -1916,6 +1920,7 @@ insights:
     day: "Date"
     value: "Actual"
     expected: "Usual"
+    now: "Right now"
     change: "Change"
     firstSeen: "New"
     course: "Timeline"
@@ -1925,6 +1930,7 @@ insights:
   windows:
     week: "7 days"
     month: "28 days"
+    hours: "last {hours} h"
   changes:
     new: "First seen"
     bigger: "Grew further"
@@ -1934,6 +1940,8 @@ insights:
     recovered: "Back to usual"
     level: "Did not go back and is the new normal"
     stopped: "Still almost no data; not reported again"
+    live: "Seen while it began"
+    ended: "Over again"
   settings:
     enable: "Turn on automatic insights"
     enableHint: "On by default. The past 30 days are looked at when they start."
@@ -3860,9 +3868,11 @@ teamManagement:
         important: "Important only"
       moment: "Tell me about"
       moments:
+        live: "Sudden rises and missing data, right away"
         new: "New insights"
         bigger: "Changes that grow or get another main cause"
         recovered: "Changes that are back to usual"
+      liveHint: "Checked every 30 minutes and sent at once, whatever the time below. Needs 4 weeks of data."
       send: "Send"
       sendDaily: "At a fixed time every day"
       sendSoon: "As soon as the analysis is done"
@@ -4310,7 +4320,7 @@ managementPages:
         schedule: "Every 30 minutes"
       site_insights:
         name: "Automatic insights"
-        description: "Analyzes each site with insights once a day at its own time and records unusual changes."
+        description: "Looks for sudden rises and missing data every half hour, and analyzes each site once a day at its own time."
         schedule: "Every 30 minutes"
       event_hourly_rollup:
         name: "Hourly event aggregation"
@@ -4748,8 +4758,7 @@ systemSettings:
   fromEmailLabel: Sender email
   replyToLabel: Reply-To email
   replyToPlaceholder: Optional, defaults to sender email
-  baseUrlLabel: "Address of this instance"
-  baseUrlDescription: "Used for the links and charts in emails. The current address is saved when you save these settings; clear it to use the current one again."
+  baseUrlInUse: "Links in emails use {url}"
   resendApiKeyLabel: Resend API Key
   resendApiKeyPlaceholder: View the guide to get a Resend API key
   testRecipientLabel: Test recipient
@@ -6732,7 +6741,7 @@ integrations:
   instanceSaved: "Instance settings saved."
   instanceInitializeConfirm: "Use the current address to enable OAuth connections?"
   publicAddress: "Public address"
-  originHint: "Manage the public address used for OAuth connections and OAuth clients."
+  originHint: "Manage the public address used for OAuth connections and links in emails, and OAuth clients."
   useOrigin: "Enable OAuth"
   originConfirm: "Confirm this public address and disconnect previous OAuth authorizations?"
   clients: "OAuth clients"

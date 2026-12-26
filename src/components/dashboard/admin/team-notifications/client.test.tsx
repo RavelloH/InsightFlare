@@ -368,7 +368,7 @@ describe("notification rule form", () => {
         categories: ["traffic", "event", "goal", "quality", "trend", "data"],
         direction: "both",
         importantOnly: false,
-        moments: ["new"],
+        moments: ["live", "new"],
       },
     });
   });
@@ -376,6 +376,9 @@ describe("notification rule form", () => {
   it("saves what was chosen about insights", async () => {
     await click(copy.createRule);
     await typeCard("insight");
+    expect(text()).toContain(copy.insight.liveHint);
+    await checkbox(copy.insight.moments.live);
+    expect(text()).not.toContain(copy.insight.liveHint);
     await checkbox(copy.insight.moments.new);
     await click(copy.createRule, 1);
     expect(toast.error).toHaveBeenLastCalledWith(

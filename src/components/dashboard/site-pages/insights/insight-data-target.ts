@@ -25,7 +25,7 @@ const SECTIONS: Partial<Record<InsightMetric, string>> = {
   goal: "/goals",
   unknownCountry: "/geo",
 };
-const WINDOW_DAYS = { day: 1, week: 7, month: 28 };
+const WINDOW_DAYS = { day: 1, week: 7, month: 28, hours: 1 };
 
 /** Where the numbers of a signal can be seen, and the time they are from. */
 export function insightDataTarget(
