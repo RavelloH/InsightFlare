@@ -197,10 +197,6 @@ export async function deployWorker(
       ? generated
       : path.resolve(root, options.config);
   const resolvedEnv = validateEffectiveWranglerEnv(configPath, options.envName);
-  validateTaskRunnerBinding(configPath, {
-    envName: options.envName,
-    target: options.target,
-  });
   const effectiveOptions: CommonOptions = {
     ...options,
     envName: resolvedEnv.effectiveEnvName,
@@ -215,6 +211,10 @@ export async function deployWorker(
   const resolveSeed = () =>
     seedTarget(configPath, effectiveOptions, origin, requestedDatabase);
   const seed = resolveSeed();
+  validateTaskRunnerBinding(configPath, {
+    envName: options.envName,
+    target: options.target,
+  });
   const assertUnchanged = () => {
     if (seed && JSON.stringify(resolveSeed()) !== JSON.stringify(seed))
       throw Error(
