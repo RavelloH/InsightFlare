@@ -90,6 +90,11 @@ const STATIC_SQL_TEMPLATES = [
     variants: ["raw.filtered", "raw.unfiltered"],
   },
   {
+    id: "analytics.overview.raw.summary_trend",
+    ownerModule: "src/lib/edge/analytics/providers/d1/internal/overview.ts",
+    variants: ["raw.filtered", "raw.unfiltered"],
+  },
+  {
     id: "analytics.trend.raw.series",
     ownerModule: "src/lib/edge/analytics/providers/d1/internal/overview.ts",
     variants: ["raw.filtered", "raw.unfiltered"],
