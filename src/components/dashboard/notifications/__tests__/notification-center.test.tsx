@@ -77,7 +77,7 @@ async function render(items: NotificationMessageData[]) {
       return { ...found, readAt: NOW };
     }
     return {
-      messages: items,
+      messages: [...items],
       places: NOTIFICATION_PREVIEW_PLACES,
       unreadAttentionCount: 1,
     };
