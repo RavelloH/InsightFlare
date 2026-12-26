@@ -4,6 +4,7 @@ import type { EventEnvelopeV1 } from "@insightflare/sdk-core/protocol";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDatabaseRuntime } from "@/lib/db";
+import { deleteSiteData } from "@/lib/edge/admin/sites/handler";
 import { initializeIngestSqlSchema } from "@/lib/edge/ingest/schema";
 import { quarantineInvalidEvent } from "@/lib/edge/ingest/v2/control";
 import { D1FlushCoordinator } from "@/lib/edge/ingest/v2/d1-flush";
@@ -17,6 +18,10 @@ import {
 import type { EventRecordV4 } from "@/lib/edge/ingest/v2/lines";
 import { importV1, prepareV1Migration } from "@/lib/edge/ingest/v2/migrate-v1";
 import { rollbackToV1 } from "@/lib/edge/ingest/v2/rollback-v1";
+import {
+  DELETED_STREAM_EPOCH,
+  fenceDeletedSiteStreams,
+} from "@/lib/edge/ingest/v2/stream-receipt";
 import {
   initializeWalMeta,
   initializeWalSchema,
@@ -799,6 +804,106 @@ describe("LogDO replayed revenue events", () => {
       vi.mocked(f.host.resolveDatabase).mockRejectedValueOnce(new Error("d1"));
       expect(await send(payment(130))).toBe(202);
       expect(noted()).toHaveLength(1);
+    } finally {
+      f.close();
+    }
+  });
+});
+
+describe("LogDO of a deleted site", () => {
+  const rows = (f: ReturnType<typeof engineFixture>) =>
+    f.d1.db
+      .prepare(
+        "SELECT (SELECT count(*) FROM events) AS events, (SELECT count(*) FROM revenue_conflicts) AS conflicts",
+      )
+      .get();
+
+  it("writes nothing it still held and clears its storage", async () => {
+    const f = engineFixture();
+    f.host.discard = vi.fn(async () => {});
+    try {
+      await f.engine.ingestEvents(
+        events({ siteId: "site", events: [envelope()] }),
+      );
+      await deleteSiteData(f.host.env, "site");
+      await expect(f.engine.forceFlush()).rejects.toThrow("fenced");
+      expect(f.host.discard).toHaveBeenCalledTimes(1);
+      expect(rows(f)).toEqual({ events: 0, conflicts: 0 });
+    } finally {
+      f.close();
+    }
+  });
+
+  it("recognises the deletion from a batch of waiting events", async () => {
+    const { storage, engine } = storageFixture();
+    const { d1, db } = database();
+    try {
+      engine.append({
+        k: "ev",
+        t: 2_000,
+        r: {
+          siteId: "site",
+          eventId: "waiting",
+          visitId: "missing",
+          eventName: "click",
+          eventDataJson: "{}",
+          occurredAt: 2_000,
+          receivedAt: 2_000,
+          sequence: 0,
+          userId: "",
+          source: "browser",
+          sessionId: null,
+          visitorId: null,
+        },
+      });
+      const coordinator = new D1FlushCoordinator();
+      const flush = () =>
+        coordinator.flush({
+          db,
+          storage,
+          engine,
+          sitePk: 1,
+          now: () => 3_000,
+          forceKeys: new Set<string>(),
+        });
+      await flush();
+      expect(engine.state.dependencies.size).toBe(1);
+      await fenceDeletedSiteStreams(db, ["site"]);
+      await expect(flush()).rejects.toMatchObject({
+        name: "StreamEpochFencedError",
+        remoteEpoch: DELETED_STREAM_EPOCH,
+      });
+    } finally {
+      storage.close();
+      d1.close();
+    }
+  });
+
+  it("does not note a replay that arrives after the deletion", async () => {
+    const f = engineFixture();
+    try {
+      const payment = (amountMinor: number) => {
+        const properties = JSON.stringify({
+          orderId: "o1",
+          amountMinor,
+          currency: "USD",
+        });
+        return envelope({
+          eventId: "pay-1",
+          name: "@purchase",
+          systemId: -1,
+          properties,
+          nodeCount: 4,
+        });
+      };
+      const send = (amount: number) =>
+        f.engine.ingestEvents(
+          events({ siteId: "site", events: [payment(amount)] }),
+        );
+      await send(100);
+      await deleteSiteData(f.host.env, "site");
+      await send(120);
+      expect(rows(f)).toEqual({ events: 0, conflicts: 0 });
     } finally {
       f.close();
     }

@@ -2266,7 +2266,9 @@ describe("private admin edge handler", () => {
     it("deletes teams and cascades site data cleanup", async () => {
       setSession(adminSession);
       deleteSiteScriptSettingsMock.mockResolvedValue(undefined);
-      // Legacy-table inspection, 14 site-data deletions, then the team row.
+      // Two stream fences, legacy-table inspection, 14 site-data deletions,
+      // then the team row.
+      const fences = [statement(), statement()];
       const deleteStatements = Array.from({ length: 16 }, () => statement());
       const { env } = createEnv([
         statement({ first: userRow() }),
@@ -2281,6 +2283,7 @@ describe("private admin edge handler", () => {
           },
         }),
         statement({ all: [{ id: "site-1" }, { id: "site-2" }] }),
+        ...fences,
         ...deleteStatements,
       ]);
 
@@ -2295,6 +2298,11 @@ describe("private admin edge handler", () => {
         ok: true,
         data: { teamId: "team-1", removed: true },
       });
+      expect(fences[1].bind).toHaveBeenCalledWith(
+        Number.MAX_SAFE_INTEGER,
+        "site-1",
+        "site-2",
+      );
       expect(deleteStatements[1].bind).toHaveBeenCalledWith("site-1", "site-2");
       expect(deleteStatements[8].bind).toHaveBeenCalledWith("site-1", "site-2");
       expect(deleteStatements[11].bind).toHaveBeenCalledWith(
@@ -2814,7 +2822,8 @@ describe("private admin edge handler", () => {
     it("removes sites and ignores best-effort settings cleanup failures", async () => {
       setSession(adminSession);
       deleteSiteScriptSettingsMock.mockRejectedValue(new Error("kv down"));
-      // Legacy-table inspection plus 15 site deletions.
+      // Two stream fences, legacy-table inspection, then 15 site deletions.
+      const fences = [statement(), statement()];
       const deleteStatements = Array.from({ length: 16 }, () => statement());
       const { env } = createEnv([
         statement({ first: userRow() }),
@@ -2828,6 +2837,7 @@ describe("private admin edge handler", () => {
             publicSlug: null,
           },
         }),
+        ...fences,
         ...deleteStatements,
       ]);
 
