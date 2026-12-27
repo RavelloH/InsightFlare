@@ -790,7 +790,7 @@ describe("embedded player caching, polling, and shared listeners", () => {
     expect(await media(page2)).toEqual([]);
   });
 
-  it("supports multi-iframe Vimeo focus handoff and stops polling once heard", () => {
+  it("supports multi-iframe Vimeo focus handoff and stops polling once focus leaves frames", () => {
     const page = visitBoth(
       `<iframe src="${VIMEO_SRC}"></iframe><iframe src="${VIMEO_SRC}"></iframe>`,
     );
@@ -801,12 +801,15 @@ describe("embedded player caching, polling, and shared listeners", () => {
     vi.advanceTimersByTime(1000);
     expect(second.asked().length).toBeGreaterThan(5);
     second.say({ event: "ready" });
+    Object.defineProperty(page.doc, "activeElement", {
+      configurable: true,
+      get: () => page.doc.body,
+    });
     vi.advanceTimersByTime(1000);
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("bounds focus polling timers on non-media, already-heard, unheard, and disabled iframes", () => {
-    // Non-media iframe: 0 follow-up timers after initial blur check.
+  it("bounds fast polling then drops to low-cost slow watch without redundant DOM walks, stopping on page focus or disable", () => {
     const page = visitBoth(
       `<iframe src="https://ads.example.com/ad"></iframe>` +
         `<iframe src="${VIMEO_SRC}"></iframe>`,
@@ -814,27 +817,43 @@ describe("embedded player caching, polling, and shared listeners", () => {
     const nonMedia = embed(page, 0);
     const vimeo = embed(page, 1);
 
+    // Non-media iframe: bounded fast ticks then 5s slow watch (17 timers in 60s vs 60+ before)
+    // and zero redundant closest() privacy walks after the initial focus check.
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
     nonMedia.click();
-    expect(vi.getTimerCount()).toBe(0);
+    const closestSpy = vi.spyOn(nonMedia.frame, "closest");
     vi.advanceTimersByTime(60000);
+    expect(setTimeoutSpy.mock.calls.length).toBeLessThanOrEqual(17);
+    expect(closestSpy).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
+    setTimeoutSpy.mockClear();
+    closestSpy.mockRestore();
+
+    // Returning focus to the page stops the slow watch completely.
+    Object.defineProperty(page.doc, "activeElement", {
+      configurable: true,
+      get: () => page.doc.body,
+    });
+    vi.advanceTimersByTime(5000);
     expect(vi.getTimerCount()).toBe(0);
 
-    // Already-heard media iframe: 0 follow-up timers after initial blur check.
+    // Already-heard media iframe: bounded timers and zero redundant closest() walks.
     vimeo.say({ event: "ready" });
     vimeo.click();
-    expect(vi.getTimerCount()).toBe(0);
+    const vimeoClosestSpy = vi.spyOn(vimeo.frame, "closest");
     vi.advanceTimersByTime(60000);
-    expect(vi.getTimerCount()).toBe(0);
-
-    // Unheard media iframe: strictly bounded to 5 polls (4 1-second follow-ups).
-    const page2 = visitBoth(`<iframe src="${VIMEO_SRC}"></iframe>`);
-    const unheard = embed(page2, 0);
-    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
-    unheard.click();
-    vi.advanceTimersByTime(60000);
-    expect(setTimeoutSpy.mock.calls.length).toBeLessThanOrEqual(5);
-    expect(vi.getTimerCount()).toBe(0);
+    expect(setTimeoutSpy.mock.calls.length).toBeLessThanOrEqual(17);
+    expect(vimeoClosestSpy).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
     setTimeoutSpy.mockRestore();
+    vimeoClosestSpy.mockRestore();
+
+    Object.defineProperty(page.doc, "activeElement", {
+      configurable: true,
+      get: () => page.doc.body,
+    });
+    vi.advanceTimersByTime(5000);
+    expect(vi.getTimerCount()).toBe(0);
 
     // Disabling collection mid-poll immediately cancels the pending timer.
     const page3 = visitBoth(`<iframe src="${VIMEO_SRC}"></iframe>`);
@@ -843,8 +862,50 @@ describe("embedded player caching, polling, and shared listeners", () => {
     expect(vi.getTimerCount()).toBe(1);
     page3.api().setMode("disabled");
     expect(vi.getTimerCount()).toBe(0);
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(10000);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("initializes an uninitialized Vimeo iframe after delayed focus switches without window blur from non-media, already-heard, and post-5-attempt frames", () => {
+    // 1. Delayed switch from a non-media iframe (well past the 5-attempt fast phase).
+    const page1 = visitBoth(
+      `<iframe src="https://ads.example.com/ad"></iframe>` +
+        `<iframe src="${VIMEO_SRC}"></iframe>`,
+    );
+    const [nonMedia, vimeo1] = [embed(page1, 0), embed(page1, 1)];
+    nonMedia.click();
+    vi.advanceTimersByTime(15000);
+    expect(vimeo1.asked()).toEqual([]);
+    // Move focus directly to Vimeo without another window blur.
+    vimeo1.focus();
+    vi.advanceTimersByTime(5000);
+    expect(vimeo1.asked().length).toBeGreaterThan(5);
+
+    // 2. Delayed switch from an already-heard media iframe (well past the fast phase).
+    const page2 = visitBoth(
+      `<iframe src="${YT_SRC}"></iframe><iframe src="${VIMEO_SRC}"></iframe>`,
+    );
+    const [heardYt, vimeo2] = [embed(page2, 0), embed(page2, 1)];
+    heardYt.say(ytInfo({ playerState: 1, currentTime: 0, duration: 30 }));
+    heardYt.click();
+    vi.advanceTimersByTime(15000);
+    expect(vimeo2.asked()).toEqual([]);
+    vimeo2.focus();
+    vi.advanceTimersByTime(5000);
+    expect(vimeo2.asked().length).toBeGreaterThan(5);
+
+    // 3. Delayed switch from an unheard media iframe after >5 polling attempts.
+    const page3 = visitBoth(
+      `<iframe src="${VIMEO_SRC}"></iframe><iframe src="${VIMEO_SRC}"></iframe>`,
+    );
+    const [unheardFirst, vimeo3] = [embed(page3, 0), embed(page3, 1)];
+    unheardFirst.click();
+    expect(unheardFirst.asked().length).toBeGreaterThan(5);
+    vi.advanceTimersByTime(15000);
+    expect(vimeo3.asked()).toEqual([]);
+    vimeo3.focus();
+    vi.advanceTimersByTime(5000);
+    expect(vimeo3.asked().length).toBeGreaterThan(5);
   });
 
   it("re-evaluates dynamic privacy attributes on cached sources for iframe and ancestor without leaking media identifiers", async () => {
@@ -1062,13 +1123,11 @@ describe("embedded player caching, polling, and shared listeners", () => {
         markerNode.setAttribute(attr, "");
         vi.advanceTimersByTime(1000);
         expect(yt.asked()).toEqual([]);
-        expect(vi.getTimerCount()).toBe(0);
 
-        // Still zero posts and zero timers while private, even after refocus + bounded polling.
+        // Still zero posts while private, even after refocus + polling.
         yt.click();
         vi.advanceTimersByTime(60000);
         expect(yt.asked()).toEqual([]);
-        expect(vi.getTimerCount()).toBe(0);
 
         // 3. Removing the marker and refocusing retries the undispatched handshake.
         markerNode.removeAttribute(attr);
@@ -1100,6 +1159,11 @@ describe("embedded player caching, polling, and shared listeners", () => {
         yt.click();
         vi.advanceTimersByTime(1000);
         expect(yt.asked()).toHaveLength(1);
+        Object.defineProperty(page.doc, "activeElement", {
+          configurable: true,
+          get: () => page.doc.body,
+        });
+        vi.advanceTimersByTime(1000);
         expect(vi.getTimerCount()).toBe(0);
         expect(await summary(page)).toEqual([["start"]]);
       }

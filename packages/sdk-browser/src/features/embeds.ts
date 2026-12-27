@@ -27,7 +27,9 @@ type Provider = [
   clicked: (embed: Embed) => void,
 ];
 
-const MAX_POLLS = 5;
+const MAX_FAST_POLLS = 5;
+const FAST_POLL_MS = 1000;
+const SLOW_POLL_MS = 5000;
 const embeds = new WeakMap<HTMLIFrameElement, Embed>();
 const sources = new WeakMap<MessageEventSource, Embed>();
 const providers: Provider[] = [];
@@ -86,25 +88,25 @@ function look() {
   syncMode();
   const frame = document.activeElement;
   if (!allowed() || frame?.localName != "iframe") return stopLooking();
-  let matched: Embed | undefined;
-  for (const provider of providers) {
-    if (off(provider[0])) continue;
-    const embed = embedOf(provider, frame as HTMLIFrameElement);
-    if (!embed) continue;
-    matched = embed;
-    if (!embed.heard_ && !embed.asked_) {
-      embed.asked_ = true;
-      provider[3](embed);
-    }
-    break;
-  }
-  if (!matched || matched.heard_ || !allowed()) return stopLooking();
-  if (polledFrame != frame) {
+  if (frame != polledFrame) {
     polledFrame = frame as HTMLIFrameElement;
     polls = 0;
+    for (const provider of providers) {
+      if (off(provider[0])) continue;
+      const embed = embedOf(provider, polledFrame);
+      if (!embed) continue;
+      if (!embed.heard_ && !embed.asked_) {
+        embed.asked_ = true;
+        provider[3](embed);
+      }
+      break;
+    }
   }
-  if (++polls < MAX_POLLS) looking = setTimeout(look, 1000);
-  else stopLooking();
+  if (!allowed()) return stopLooking();
+  looking = setTimeout(
+    look,
+    ++polls < MAX_FAST_POLLS ? FAST_POLL_MS : SLOW_POLL_MS,
+  );
 }
 S.modes_.push(() => {
   if (allowed()) return;
