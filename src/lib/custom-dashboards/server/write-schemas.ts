@@ -10,6 +10,8 @@ import {
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { visualizationV2Schema } from "@/lib/custom-dashboards/contract/visualization-v2";
 
+import { cardEdits, defaultsEdit } from "./resource-edits";
+
 const URN = "urn:insightflare:dashboard:canvas-v2:";
 const HELP_ITEM = "dashboard_schema_";
 
@@ -21,6 +23,8 @@ const modules = new Map<string, z.ZodType>([
   ["query", dashboardQueryV2Schema],
   ["visualization", visualizationV2Schema],
   ["transform", canvasTransformSchema],
+  ["card_edits", cardEdits],
+  ["defaults_edit", defaultsEdit],
 ]);
 for (const option of dashboardQueryV2Schema.options) {
   modules.set("query_" + option.shape.kind.value, option);
@@ -57,6 +61,8 @@ export function canvasWriteSchema(schema: z.ZodType) {
     },
   });
 }
+
+export const dashboardSchemaRef = (name: string) => ({ $ref: URN + name });
 
 const link = (name: string) => ({
   id: URN + name,

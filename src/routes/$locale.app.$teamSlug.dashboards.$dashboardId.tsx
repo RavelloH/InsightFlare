@@ -29,14 +29,13 @@ export const Route = createFileRoute(
 function TeamDashboardPage() {
   const { locale, messages, teamContext } = Route.useRouteContext();
   const { dashboardId } = Route.useParams();
-  const { deferred, reads } = Route.useLoaderData();
+  const { opening } = Route.useLoaderData();
   const teamBase = `/${locale}/app/${teamContext.activeTeam.slug}`;
   return (
     <CustomDashboardPage
       key={dashboardId}
       dashboardId={dashboardId}
-      deferred={deferred}
-      reads={reads}
+      opening={opening}
       userId={teamContext.user.id}
       locale={locale}
       messages={messages}

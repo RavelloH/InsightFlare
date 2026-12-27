@@ -1,7 +1,8 @@
 import type { FormAttemptResult } from "../client";
 import { api, S, settle, type Visit } from "../kernel";
-import { isPrivate, nameOf, visited } from "./elements";
-import { formOf, identify, since, type FormIdentity } from "./forms";
+import { isPrivate, visited } from "./elementsCore";
+import { nameOf } from "./elementsName";
+import { fieldKey, formOf, identify, since, type FormIdentity } from "./forms";
 import { onLeave } from "./leave";
 import { listen } from "./listen";
 import { record } from "./record";
@@ -20,12 +21,8 @@ interface Use {
   last_?: string;
 }
 const forms = new Map<HTMLFormElement, Use>();
-let lastTarget: EventTarget | null | undefined;
-let lastForm: HTMLFormElement | undefined;
-let lastKey: string | undefined;
-let lastUse: Use | undefined;
-const fieldKey = (el: Element) =>
-  `${el.getAttribute("data-insightflare-name") ?? ""}\0${el.getAttribute("id") ?? ""}\0${el.getAttribute("name") ?? ""}`;
+let last: [EventTarget, HTMLFormElement | null, string | null, Use] | undefined;
+const isOpen = (use?: Use | null) => use?.started_ != null && !use.sent_;
 
 function useOf(element: Element) {
   const form = formOf(element);
@@ -74,62 +71,46 @@ for (const type of ["input", "change"])
     if (!event.isTrusted) return;
     const target = event.target as HTMLInputElement;
     const form = target.form;
-    const key = form ? fieldKey(target) : undefined;
+    const key = form && fieldKey(target);
+    const cur = last;
     if (
       form &&
-      target === lastTarget &&
-      form === lastForm &&
-      key === lastKey &&
-      lastUse?.started_ != null &&
-      !lastUse.sent_
+      cur &&
+      target == cur[0] &&
+      form == cur[1] &&
+      key == cur[2] &&
+      isOpen(cur[3])
     ) {
       settle();
-      if (
-        target === lastTarget &&
-        form === lastForm &&
-        lastUse?.started_ != null &&
-        !lastUse.sent_ &&
-        lastUse.visit_ === (S.visit_ ?? null)
-      )
-        return;
+      if (last == cur && cur[3].visit_ == S.visit_) return;
     }
+    let use: Use | undefined;
     const existing = form && forms.get(form);
-    if (existing && existing.started_ != null && !existing.sent_) {
+    if (isOpen(existing)) {
       if (!visited(event)) return;
       settle();
-      if (
-        forms.get(form) === existing &&
-        existing.started_ != null &&
-        !existing.sent_ &&
-        existing.visit_ === (S.visit_ ?? null)
-      ) {
-        if (!form.contains(target) && isPrivate(form)) return;
-        existing.last_ = nameOf(target) ?? existing.last_;
-        lastTarget = target;
-        lastForm = form;
-        lastKey = key;
-        lastUse = existing;
-        return;
+      if (forms.get(form!) == existing && existing!.visit_ == S.visit_) {
+        if (!form!.contains(target) && isPrivate(form!)) return;
+        use = existing;
       }
     }
-    const use = touched(event);
-    if (!use) return;
-    // Changing it again after it was sent is another try.
-    if (use.started_ == null || use.sent_) {
-      use.sent_ = use.open_ = false;
-      record(
-        FEATURE,
-        "#form_start",
-        { ...use.form_, hesitationMs: since(use.focused_) },
-        use.visit_,
-      );
-      use.started_ = performance.now();
+    if (!use) {
+      use = touched(event);
+      if (!use) return;
+      // Changing it again after it was sent is another try.
+      if (!isOpen(use)) {
+        use.sent_ = use.open_ = false;
+        record(
+          FEATURE,
+          "#form_start",
+          { ...use.form_, hesitationMs: since(use.focused_) },
+          use.visit_,
+        );
+        use.started_ = performance.now();
+      }
     }
     use.last_ = nameOf(target) ?? use.last_;
-    lastTarget = target;
-    lastForm = form || undefined;
-    lastKey = key;
-    lastUse = use;
+    last = [target, form, key, use];
   });
 
 listen("submit", FEATURE, (event) => {
@@ -160,15 +141,14 @@ listen("invalid", FEATURE, (event) => {
 onLeave(() => {
   const left = [...forms.values()];
   forms.clear();
-  lastTarget = lastForm = lastKey = lastUse = undefined;
+  last = undefined;
   for (const use of left)
-    if (use.started_ != null && !use.sent_)
-      send(use, "abandon", { lastField: use.last_ });
+    if (isOpen(use)) send(use, "abandon", { lastField: use.last_ });
 });
 S.modes_.push((mode) => {
   if (mode != "active") {
     forms.clear();
-    lastTarget = lastForm = lastKey = lastUse = undefined;
+    last = undefined;
   }
 });
 

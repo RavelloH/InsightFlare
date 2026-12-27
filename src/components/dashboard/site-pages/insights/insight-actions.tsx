@@ -18,9 +18,8 @@ import { shortDateTime } from "@/lib/dashboard/format";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightHandling, InsightItem } from "@/lib/insights/api";
 import { insightDayStartMs } from "@/lib/insights/calendar";
+import type { InsightTextContext } from "@/lib/insights/text";
 import { useSiteAnnotationMutations } from "@/lib/site-annotations/client/mutations";
-
-import type { InsightTextContext } from "./insight-text";
 
 const NOON_MS = 12 * 60 * 60_000;
 
@@ -82,13 +81,20 @@ export function InsightDecision({
         {handling ? (
           <div className="flex flex-wrap items-center gap-3">
             <p className="min-w-0 flex-1 basis-64">
-              {formatI18nTemplate(
-                handling === "ignored" ? copy.ignoredBy : copy.normalBy,
-                {
-                  name: item.handledBy ?? copy.someone,
-                  time: shortDateTime(locale, item.handledAt ?? 0),
-                },
-              )}
+              {(() => {
+                const handledBy = item.handledBy?.trim();
+                const time = shortDateTime(locale, item.handledAt ?? 0);
+                if (handledBy) {
+                  return formatI18nTemplate(
+                    handling === "ignored" ? copy.ignoredBy : copy.normalBy,
+                    { name: handledBy, time },
+                  );
+                }
+                return formatI18nTemplate(
+                  handling === "ignored" ? copy.ignoredAt : copy.normalAt,
+                  { time },
+                );
+              })()}
             </p>
             {/* Once it is the usual level, there is nothing to take back. */}
             {canManage && !(handling === "normal" && item.status === "level")

@@ -19,6 +19,7 @@ function Page() {
   const { locale, messages, shareContext: c } = Route.useRouteContext();
   return (
     <GeoClientPage
+      allowSubCountryDrilldown={false}
       locale={locale}
       messages={messages}
       siteId={c.publicSiteId}

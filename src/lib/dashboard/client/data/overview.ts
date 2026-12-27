@@ -163,37 +163,32 @@ export function startOverviewInitialReads(
       }),
     );
   }
-  const sourceAndMap = () => [
-    fetchOverviewSourceCardTab(siteId, window, "domain", filters, options),
-    requestOverviewGeoPoints<unknown>(
-      siteId,
-      window,
-      overviewGeoPointsFilters(filters),
-      { transport, limit: 5000, resolvedScope: scope },
-    ),
-  ];
-  const dimensions = () => [
-    fetchOverviewPageCardTab(siteId, window, "path", filters, options),
-    fetchOverviewClientDimensionTab(
-      siteId,
-      window,
-      "browser",
-      filters,
-      options,
-    ),
-    fetchOverviewGeoDimensionTabPage(
-      siteId,
-      window,
-      "country",
-      filters,
-      options,
-    ),
-  ];
-  // Without filters, the source card and the map can share the scan as well.
-  const separate = Boolean(filters.root || comparison);
-  if (separate) sourceAndMap().forEach(ignore);
+  // One statement can answer all of these.
   const cards = () =>
-    Promise.allSettled([...(separate ? [] : sourceAndMap()), ...dimensions()]);
+    Promise.allSettled([
+      fetchOverviewSourceCardTab(siteId, window, "domain", filters, options),
+      requestOverviewGeoPoints<unknown>(
+        siteId,
+        window,
+        overviewGeoPointsFilters(filters),
+        { transport, limit: 5000, resolvedScope: scope },
+      ),
+      fetchOverviewPageCardTab(siteId, window, "path", filters, options),
+      fetchOverviewClientDimensionTab(
+        siteId,
+        window,
+        "browser",
+        filters,
+        options,
+      ),
+      fetchOverviewGeoDimensionTabPage(
+        siteId,
+        window,
+        "country",
+        filters,
+        options,
+      ),
+    ]);
   // Comparisons retain independent reads, just like the existing client.
   ignore(comparison ? cards() : runBatch(cards));
 }

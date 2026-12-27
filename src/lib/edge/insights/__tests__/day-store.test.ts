@@ -167,8 +167,18 @@ describe("insight days", () => {
     event("signup", "2026-12-10T10:01:00Z");
     event("signup", "2026-12-10T23:30:00Z");
 
-    const [day, next, ...others] = await count("2026-12-10", "2026-12-11");
+    const [counted, next, ...others] = await count("2026-12-10", "2026-12-11");
     expect(others).toEqual([]);
+    const { windows, ...day } = counted!;
+    expect(windows).toMatchObject({
+      first: Date.parse("2026-12-09T23:30:00Z"),
+      last: Date.parse("2026-12-10T11:00:00Z"),
+      gap: 10.5 * 3_600_000,
+    });
+    // The hour up to 01:00, and none in the first half hour.
+    expect(windows!.one.slice(0, 4)).toEqual([0, 1, 1, 0]);
+    // The evening of the day before is a part of the first 3 hours.
+    expect(next!.windows!.three.slice(0, 2)).toEqual([0, 1]);
     expect(day).toEqual({
       day: dayOf("2026-12-10"),
       visitors: 2,

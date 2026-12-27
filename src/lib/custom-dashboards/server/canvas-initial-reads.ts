@@ -5,106 +5,103 @@ import type {
   DashboardCardV2,
   DashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
-import { BASE_LAYOUT_COLUMNS } from "@/lib/custom-dashboards/contract/sizes";
+import {
+  BASE_LAYOUT_COLUMNS,
+  type LayoutColumnCount,
+} from "@/lib/custom-dashboards/contract/sizes";
 import {
   effectiveLayoutItems,
   solveLayout,
 } from "@/lib/custom-dashboards/layout/solver";
 import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
-import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
+import {
+  canvasCardReads,
+  canvasRealtimeFiltered,
+} from "@/lib/custom-dashboards/query/card-reads";
+import { openingFilter } from "@/lib/custom-dashboards/query/effective-filters";
 import { dashboardInitialWindow } from "@/lib/custom-dashboards/query/initial-window";
-import { isTrafficDefinition } from "@/lib/custom-dashboards/query/traffic";
 import {
   type DeferredPrivateReads,
   privateReadIdentity,
 } from "@/lib/dashboard/client/request";
-import { getDashboardProfile } from "@/lib/dashboard/server";
+import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
+import {
+  errorLogData,
+  type InvocationLogger,
+} from "@/lib/edge/observability/logger";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
-import { formatFilterDsl } from "@/lib/filter-contract";
 
 import { readPrivateCanvasCardData } from "./canvas-private";
+import { canvasSelectionReadInput } from "./dashboards";
 
-/** Bound SSR work independently of the number of saved queries. */
-const MAX_INITIAL_READS = 6;
-const INITIAL_LAYOUT_ROWS = 2;
+/** Rows that every usual screen shows or reads ahead. The browser asks for
+ * these cards at once in any case, so reading them here costs nothing more. */
+const INITIAL_LAYOUT_ROWS = 5;
+/** Bounds what one page request reads. Dense first screens hold a few cards
+ * more than one batch, and the last ones would scan the same visits again. */
+const INITIAL_CARD_LIMIT = 16;
 
-const MAX_STREAMED_CARD_BYTES = 32 * 1024;
-
-/** Only one lean site query can run per first-screen card. A comparison,
- * raw distribution, team/set read, realtime stream or transform belongs
- * to normal hydration: none can consume the bounded server warm-up slot. */
+/** The cards that the browser would ask for first: those on the first screen. */
 export function canvasInitialCards(
   config: DashboardConfigV2,
+  columns: LayoutColumnCount = BASE_LAYOUT_COLUMNS,
 ): DashboardCardV2[] {
   const cards = new Map(config.cards.map((card) => [card.id, card]));
-  const layout = solveLayout(
-    effectiveLayoutItems(config.layout, BASE_LAYOUT_COLUMNS),
-    BASE_LAYOUT_COLUMNS,
-  );
-  const available: DashboardCardV2[] = [];
-  for (const placement of [...layout.placements].sort(
-    (a, b) => a.y - b.y || a.x - b.x,
-  )) {
-    if (
-      placement.y >= INITIAL_LAYOUT_ROWS ||
-      available.length >= MAX_INITIAL_READS
+  return solveLayout(effectiveLayoutItems(config.layout, columns), columns)
+    .placements.filter(({ y }) => y < INITIAL_LAYOUT_ROWS)
+    .sort((a, b) => a.y - b.y || a.x - b.x)
+    .flatMap(({ cardId }) => cards.get(cardId) ?? [])
+    .filter(
+      (card) =>
+        canvasCardReads(card) &&
+        !canvasRealtimeFiltered(card, config.defaults.filterDsl),
     )
-      break;
-    const card = cards.get(placement.cardId);
-    if (!card || card.queries.length !== 1 || card.transforms.length > 0)
-      continue;
-    const query = card.queries[0]!;
-    if (
-      query.source.type !== "site" ||
-      query.context.range ||
-      query.context.comparison === "previous" ||
-      query.context.operandFilterDsl
-    )
-      continue;
-    const scalar =
-      query.kind === "fixed"
-        ? query.shape === "scalar" && isTrafficDefinition(query.definitionId)
-        : query.kind === "explore" &&
-          query.definition.source === "visit" &&
-          query.definition.dimensions.length === 0 &&
-          !query.definition.statistics?.length;
-    if (scalar) available.push(card);
-  }
-  return available;
+    .slice(0, INITIAL_CARD_LIMIT);
 }
 
-/** Stream the same saved CardData envelope as the browser GET. The caller
- * first authorizes dashboard detail on this request; the real private
- * executor still checks every site under the authenticated session. */
-export async function startCanvasDashboardReads(
+export interface CanvasInitialReads {
+  /** What the cards were read for; the page has to show the same period. */
+  readonly window: TimeWindow;
+  readonly reads: DeferredPrivateReads;
+}
+
+/** Start the first cards of a dashboard and stream each one as it is ready, in
+ * the envelope of the browser's saved-card GET. The caller has authorized the
+ * dashboard on this request; the reads then take the path of a normal batch,
+ * which checks every site and team under the same session. */
+export function startCanvasDashboardReads(
   config: DashboardConfigV2,
   runtime: { readonly request: Request; readonly env: Env },
   input: {
     readonly dashboardId: string;
     readonly dashboardTeamId: string | null;
     readonly session: EdgeSessionClaims;
+    /** Zone of the account; without it the browser's cookie decides. */
+    readonly timeZone?: string;
+    readonly columns?: LayoutColumnCount;
+    readonly logger?: InvocationLogger;
   },
-): Promise<DeferredPrivateReads> {
-  const cards = canvasInitialCards(config);
+): CanvasInitialReads | null {
+  const { logger } = input;
+  const { request, env } = runtime;
+  const { defaults } = config;
+  const filter = openingFilter(defaults);
   if (
-    cards.length === 0 ||
     import.meta.env.VITE_DEMO_MODE === "1" ||
-    runtime.request.signal.aborted
+    request.signal.aborted ||
+    !filter
   )
-    return {};
-  const doc = parseBindingFilter(config.defaults.filterDsl);
-  if (!doc) return {};
-  const profile = await getDashboardProfile();
-  const nowMs = appNow();
+    return null;
   const window = dashboardInitialWindow(
-    runtime.request.headers.get("cookie"),
-    config.defaults.range.preset,
-    nowMs,
-    profile?.user.timeZone,
+    request.headers.get("cookie"),
+    defaults.range.preset,
+    appNow(),
+    input.timeZone,
   );
-  const filterDsl = formatFilterDsl(doc);
+  // The first request of the page: the saved filter with its scope, and no
+  // comparison, which only the header button turns on.
   const selection = {
     timeRange: {
       kind: "absolute" as const,
@@ -113,43 +110,44 @@ export async function startCanvasDashboardReads(
       timeZone: window.timeZone,
     },
     interval: window.interval,
-    filterDsl,
-    scopePreference: config.defaults.scopePreference,
+    ...filter,
     comparison: "off" as const,
   };
-  const effectiveConfig: DashboardConfigV2 = {
-    ...config,
-    // The header Compare button, off on first paint, is the only global
-    // comparison switch; a saved default does not turn it on.
-    defaults: { ...config.defaults, filterDsl, comparison: { mode: "off" } },
-  };
+  const shared = canvasSelectionReadInput(
+    input.session,
+    input.dashboardTeamId,
+    config,
+    selection,
+  );
+  const cards = canvasInitialCards(config, input.columns);
+  if (!shared || cards.length === 0) return null;
+
+  // One scheduler, as in a batch: the cards share their scans and D1 slots.
   const scheduler = createCanvasRequestScheduler({ retainSettled: true });
   const reads: DeferredPrivateReads = {};
   for (const card of cards) {
-    const request = canvasSavedCardRequest(
+    const { path, params } = canvasSavedCardRequest(
       input.dashboardId,
       card.id,
       selection,
     );
-    reads[privateReadIdentity(request.path, request.params)] =
-      readPrivateCanvasCardData(runtime.request, runtime.env, {
-        ...input,
-        config: effectiveConfig,
-        card,
-        visibleOnly: true,
-        timeRange: selection.timeRange,
-        interval: selection.interval,
-        nowMs,
-        scheduler,
-      })
-        .then((data) => {
-          const json = JSON.stringify({ data });
-          return new TextEncoder().encode(json).byteLength <=
-            MAX_STREAMED_CARD_BYTES
-            ? { json }
-            : null;
-        })
-        .catch(() => null);
+    // The browser asks again for a card that got no answer here, and for that
+    // one alone.
+    const read = readPrivateCanvasCardData(request, env, {
+      ...shared,
+      card,
+      visibleOnly: true,
+      scheduler,
+    }).then(
+      (data) => ({ json: JSON.stringify({ data }) }),
+      (error: unknown) => {
+        logger?.error("dashboards.initial_read_failed", errorLogData(error));
+        return null;
+      },
+    );
+    reads[privateReadIdentity(path, params)] = logger
+      ? logger.track(read)
+      : read;
   }
-  return reads;
+  return { window, reads };
 }

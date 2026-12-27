@@ -13,7 +13,7 @@ export const INVOCATION_METRICS_SCHEMA_VERSION = 1 as const;
 // ASCII keys capped at 72 leave room for the result-class index suffix.
 export const INVOCATION_ROUTE_KEY_MAX_LENGTH = 72;
 export const INVOCATION_ROUTE_KEY_PATTERN =
-  /^(?:api:\/[A-Za-z0-9_./:{}*-]+|api\.other|page\.(?:other|dashboard\.(?:workspace|team|other|analytics\.(?:overview|pages|referrers|campaigns|browsers|devices|geo|performance|events|visitors|sessions)))|server_function\.(?:handler|dashboard\.bootstrap)|do\.(?:ingest|snapshot|active|diagnostic|reconcile|flush|ws|other|alarm|websocket)|scheduled\.tasks)$/;
+  /^(?:api:\/[A-Za-z0-9_./:{}*-]+|api\.other|page\.(?:other|dashboard\.(?:workspace|team|other|analytics\.(?:overview|pages|referrers|campaigns|browsers|devices|geo|performance|events|visitors|sessions)))|server_function\.(?:handler|dashboard\.(?:bootstrap|custom))|do\.(?:ingest|snapshot|active|diagnostic|reconcile|flush|ws|other|alarm|websocket)|scheduled\.tasks)$/;
 export function isInvocationRouteKey(value: unknown): value is string {
   return (
     typeof value === "string" &&

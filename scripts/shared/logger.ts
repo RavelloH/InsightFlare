@@ -3,7 +3,7 @@ import path from "node:path";
 
 import Rlog from "rlog-js";
 
-import { LOGS_DIR } from "./paths";
+import { LOGS_DIR } from "./paths.ts";
 
 interface ScriptLoggerOptions {
   logFile?: string | false;

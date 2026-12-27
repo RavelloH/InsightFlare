@@ -1,7 +1,7 @@
 /** The standard shop events of GA4, reduced to what was looked at or bought.
  * Never the order number, coupons or anything about the buyer. The browser and
  * the collector both run this, and the second time changes nothing. */
-import { cleanText } from "./privacy";
+import { cleanText } from "./privacy-text";
 
 export const COMMERCE_EVENTS = [
   "view_item_list",

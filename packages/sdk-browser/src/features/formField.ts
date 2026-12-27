@@ -1,10 +1,11 @@
 // How visitors get along with each field of a form, never what is in it.
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { cleanIdentifier } from "@insightflare/sdk-core/privacy";
+import { cleanIdentifier } from "@insightflare/sdk-core/privacy-identifier";
 import { isSensitiveField } from "@insightflare/sdk-core/sensitive-fields";
 import { S, settle, type Visit } from "../kernel";
-import { nameOf, visited } from "./elements";
-import { formOf, identify, since, type FormIdentity } from "./forms";
+import { visited } from "./elementsCore";
+import { nameOf } from "./elementsName";
+import { fieldKey, formOf, identify, since, type FormIdentity } from "./forms";
 import { onLeave } from "./leave";
 import { listen } from "./listen";
 import { record } from "./record";
@@ -32,73 +33,56 @@ let last: FieldUse | undefined;
 let paused: FieldUse | undefined;
 /** Fields that were a password at some point, whatever they show now. */
 const passwords = new WeakSet<Element>();
+const PW = "password";
 /** Tracked fields cached after passing privacy checks; cleared on submit/reset. */
 let seen = new WeakMap<Element, [HTMLFormElement, FieldUse, string]>();
-const fieldKey = (field: HTMLInputElement) =>
-  `${field.type}\0${field.getAttribute("data-insightflare-name") ?? ""}\0${field.getAttribute("id") ?? ""}\0${field.getAttribute("name") ?? ""}`;
 /** Observers tracking dynamically inserted or toggled password inputs per form. */
 const observers = new Map<HTMLFormElement, MutationObserver>();
 
 function markPasswords(root: Element) {
-  if (root.matches('[type="password"]')) passwords.add(root);
-  root
-    .querySelectorAll('[type="password"]')
-    .forEach((item) => passwords.add(item));
+  if ((root as HTMLInputElement).type == PW) passwords.add(root);
+  root.querySelectorAll(`[type=${PW}]`).forEach((item) => passwords.add(item));
 }
 
 function handleMutations(records: MutationRecord[]) {
-  for (const { type, target, addedNodes, oldValue } of records) {
-    if (type == "childList") {
-      addedNodes.forEach((node) => {
-        if (node.nodeType == 1) markPasswords(node as Element);
-      });
-    } else if (
-      target.nodeType == 1 &&
-      (oldValue?.toLowerCase() == "password" ||
-        (target as HTMLInputElement).type == "password")
-    ) {
+  for (const { target, addedNodes, oldValue } of records)
+    if (addedNodes.length)
+      addedNodes.forEach(
+        (node) => node.nodeType == 1 && markPasswords(node as Element),
+      );
+    else if (
+      oldValue?.toLowerCase() == PW ||
+      (target as HTMLInputElement).type == PW
+    )
       passwords.add(target as Element);
-    }
-  }
 }
 
-function watchForm(form: HTMLFormElement) {
+function watchForm(form: HTMLFormElement, stop?: 1) {
   let observer = observers.get(form);
   if (observer) {
     handleMutations(observer.takeRecords());
+    if (stop) {
+      observer.disconnect();
+      observers.delete(form);
+    }
     return;
   }
+  if (stop) return;
   markPasswords(form);
-  observer = new MutationObserver(handleMutations);
+  observers.set(form, (observer = new MutationObserver(handleMutations)));
   observer.observe(form, {
     childList: true,
     subtree: true,
-    attributes: true,
     attributeFilter: ["type"],
     attributeOldValue: true,
   });
-  observers.set(form, observer);
 }
 
-function unwatchForm(form: HTMLFormElement) {
-  const observer = observers.get(form);
-  if (!observer) return;
-  handleMutations(observer.takeRecords());
-  observer.disconnect();
-  observers.delete(form);
-}
-
-function clearObservers() {
-  observers.forEach((observer) => {
-    handleMutations(observer.takeRecords());
-    observer.disconnect();
-  });
-  observers.clear();
-}
+const clearObservers = () => observers.forEach((_, form) => watchForm(form, 1));
 
 const TYPES =
   "text textarea select checkbox radio number range url color file".split(" ");
-const DATES = ["date", "time", "month", "week", "datetime-local"];
+const DATES = "date time month week datetime-local".split(" ");
 
 function typeOf(field: HTMLInputElement) {
   const tag = field.tagName.toLowerCase();
@@ -113,14 +97,9 @@ function typeOf(field: HTMLInputElement) {
 /** Labels are only read to recognize a field that must be left alone. */
 const describes = (field: HTMLInputElement) =>
   [
-    ...[
-      "data-insightflare-name",
-      "name",
-      "id",
-      "autocomplete",
-      "placeholder",
-      "aria-label",
-    ].map((attribute) => field.getAttribute(attribute)),
+    ..."data-insightflare-name name id autocomplete placeholder aria-label"
+      .split(" ")
+      .map((attribute) => field.getAttribute(attribute)),
     field.labels?.[0]?.textContent,
   ]
     .map((text) => (text ?? "").slice(0, 200))
@@ -145,7 +124,7 @@ function touched(event: Event): FieldUse | undefined {
   const form = field.matches("input,select,textarea") && formOf(field);
   if (!form) return;
   watchForm(form);
-  if (field.type == "password") {
+  if (field.type == PW) {
     passwords.add(field);
     return;
   }
@@ -202,12 +181,11 @@ for (const type of ["input", "change"])
     if (
       entry &&
       entry[1].changed_ &&
-      entry[0] === field.form &&
-      entry[2] === fieldKey(field)
+      entry[0] == field.form &&
+      entry[2] == fieldKey(field)
     ) {
       settle();
-      if (seen.get(field) === entry && entry[1].visit_ === (S.visit_ ?? null))
-        return;
+      if (seen.get(field) == entry && entry[1].visit_ == S.visit_) return;
     }
     const use = touched(event);
     if (!use || use.changed_) return;
@@ -219,7 +197,7 @@ function finish(form: HTMLFormElement) {
   stop();
   paused = undefined;
   seen = new WeakMap();
-  unwatchForm(form);
+  watchForm(form, 1);
   const fields = filled.get(form);
   filled.delete(form);
   fields?.forEach((use, field) =>

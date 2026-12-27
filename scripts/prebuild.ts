@@ -1,6 +1,7 @@
 #!/usr/bin/env tsx
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
@@ -15,6 +16,7 @@ import {
   resolveD1DatabaseTarget,
   targetEnv,
   validateEffectiveWranglerEnv,
+  validateTaskRunnerBinding,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 import { checkEnvironmentVariables } from "./check-env";
@@ -103,6 +105,53 @@ async function runPrecheck(
   });
 }
 
+function validateEffectiveTaskRunnerBinding(
+  configPath: string,
+  options: CommonOptions,
+  overrideResult?: ReturnType<typeof applyWranglerEnvOverrides>,
+): void {
+  if (options.target === "demo" || !fs.existsSync(configPath)) {
+    return;
+  }
+
+  const resolvedOverrides =
+    overrideResult ??
+    applyWranglerEnvOverrides(
+      fs.readFileSync(configPath, "utf8"),
+      process.env,
+      options.envName,
+    );
+
+  if (resolvedOverrides.applied.length === 0) {
+    validateTaskRunnerBinding(configPath, {
+      envName: options.envName,
+      target: options.target,
+    });
+    return;
+  }
+
+  if (path.extname(configPath).toLowerCase() !== ".toml") {
+    throw new Error(
+      `Cannot apply TOML Wrangler environment overrides (${resolvedOverrides.applied.join(", ")}) to non-TOML config ${configPath}. Use a .toml source config (e.g. wrangler.toml) or unset the override environment variables.`,
+    );
+  }
+
+  const tempDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), "insightflare-wrangler-validate-"),
+  );
+  try {
+    const tempConfigPath = path.join(tempDir, path.basename(configPath));
+    fs.writeFileSync(tempConfigPath, resolvedOverrides.content);
+    validateTaskRunnerBinding(tempConfigPath, {
+      configLabel: configPath,
+      envName: options.envName,
+      target: options.target,
+    });
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
 async function applyConfigOverrides(
   runtime: PrebuildRuntime,
   options: CommonOptions,
@@ -114,17 +163,24 @@ async function applyConfigOverrides(
 
   validateEffectiveWranglerEnv(configPath, options.envName);
 
+  const originalContent = fs.readFileSync(configPath, "utf8");
   const overrideResult = applyWranglerEnvOverrides(
-    fs.readFileSync(configPath, "utf8"),
+    originalContent,
     process.env,
     options.envName,
   );
+  if (
+    overrideResult.applied.length > 0 &&
+    path.extname(configPath).toLowerCase() !== ".toml"
+  ) {
+    throw new Error(
+      `Cannot apply TOML Wrangler environment overrides (${overrideResult.applied.join(", ")}) to non-TOML config ${configPath}. Use a .toml source config (e.g. wrangler.toml) or unset the override environment variables.`,
+    );
+  }
+
+  validateEffectiveTaskRunnerBinding(configPath, options, overrideResult);
+
   if (overrideResult.applied.length > 0) {
-    if (path.extname(configPath).toLowerCase() !== ".toml") {
-      throw new Error(
-        `Cannot apply TOML Wrangler environment overrides (${overrideResult.applied.join(", ")}) to non-TOML config ${configPath}. Use a .toml source config (e.g. wrangler.toml) or unset the override environment variables.`,
-      );
-    }
     fs.writeFileSync(configPath, overrideResult.content);
     runtime.rlog.success(
       `Applied Wrangler config overrides: ${overrideResult.applied.join(", ")}`,
@@ -206,10 +262,9 @@ async function main(runtime: PrebuildRuntime): Promise<void> {
 
   runtime.logHeader(options);
   runtime.assertEnvironment(options);
-  validateEffectiveWranglerEnv(
-    resolveConfigPath(options.config),
-    options.envName,
-  );
+  const initialConfigPath = resolveConfigPath(options.config);
+  validateEffectiveWranglerEnv(initialConfigPath, options.envName);
+  validateEffectiveTaskRunnerBinding(initialConfigPath, options);
 
   stages.push(
     await runtime.runStage(1, 4, "Checking environment", () =>

@@ -2,6 +2,7 @@ import {
   sessionEntryValueSql,
   usesSessionEntryAttribution,
 } from "./core-dimensions";
+import { unionSelects } from "./union-rows";
 
 /** One table card: its rollup, and the page of it that the card shows. */
 export interface VisitTableCard {
@@ -17,17 +18,23 @@ export interface VisitTableCard {
 export type VisitCard =
   | { readonly kind: "table"; readonly table: VisitTableCard }
   /** The points of the map and the totals of each country. */
-  | { readonly kind: "map"; readonly pointLimit: number };
+  | {
+      readonly kind: "map";
+      readonly pointLimit: number;
+      readonly includePoints?: boolean;
+    };
 export const MAP_COUNTRY_LIMIT = 300;
 
 export interface VisitCardSource {
   readonly ctes: string;
   readonly relation: string;
   readonly bindings: readonly (string | number | null)[];
+  /** Finding the visits costs more than reading them. */
+  readonly filtered: boolean;
 }
 
-/** Grouping reads all visits twice, as each card alone does. It pays off with
- * three cards, unless hardly any session has a second visit. */
+/** Without a filter, grouping reads all visits twice, as each card alone does.
+ * It pays off with three cards, unless hardly any session has a second visit. */
 const MIN_GROUP_READS = 3;
 
 const VISITORS_AND_SESSIONS = `
@@ -38,7 +45,7 @@ const VARIES_WITHIN_SESSION =
   /\b(?:pathname|title|hostname|query_string|hash_fragment)\b/;
 
 /**
- * Several cards of one report without filters, in one statement.
+ * Several cards of one report, in one statement.
  *
  * Each card alone scans every visit and sorts them by its value. The browser,
  * the place and the source hardly change during a session, so these cards
@@ -47,7 +54,8 @@ const VARIES_WITHIN_SESSION =
  *
  * Every other column of the groups is part of their key, which makes the sums
  * and the distinct counts exact even when a session does change its browser.
- * Returns null when too few cards could use the groups to pay for them.
+ * With a filter, the cards also share the search for the matching visits, which
+ * pays off for any two. Returns null when too few cards could share enough.
  */
 export function buildVisitCardsSql(
   source: VisitCardSource,
@@ -72,6 +80,9 @@ export function buildVisitCardsSql(
     (card) => card.kind === "table" && card.table.includeTotalViews,
   );
   const hasMap = cards.some((card) => card.kind === "map");
+  const hasMapPoints = cards.some(
+    (card) => card.kind === "map" && card.includePoints !== false,
+  );
   const mapColumns = (values: string) => (hasMap ? `, ${values}` : "");
   const emptyMap =
     "NULL AS rowKind, NULL AS latitude, NULL AS longitude, NULL AS region, NULL AS regionCode, NULL AS city";
@@ -122,8 +133,12 @@ export function buildVisitCardsSql(
   });
   cards.forEach((card, slot) => {
     if (card.kind === "table") return;
-    groupReads++;
-    rollups.push(`map_points_${slot} AS (
+    const includePoints = card.includePoints !== false;
+    // Alone, the map reads the visits once for its points (when included) and
+    // once for the countries, also when the country card can count those for it.
+    groupReads += includePoints ? 2 : 1;
+    if (includePoints) {
+      rollups.push(`map_points_${slot} AS (
   SELECT ROUND(latitude, 3) AS latitude, ROUND(longitude, 3) AS longitude,
     country, region, region_code AS regionCode, city,
     MAX(latest_at) AS latest_at, SUM(pv) AS point_count
@@ -134,7 +149,8 @@ export function buildVisitCardsSql(
   ORDER BY latest_at DESC
   LIMIT ?
 )`);
-    bindings.push(card.pointLimit);
+      bindings.push(card.pointLimit);
+    }
     // The country card has the same totals, so read its rollup when it is here.
     const countrySlot = cards.findIndex(
       (other) => other.kind === "table" && other.table.selectExpr === "country",
@@ -143,21 +159,32 @@ export function buildVisitCardsSql(
       countrySlot >= 0
         ? `card_rollup_${countrySlot}`
         : `map_country_rollup_${slot}`;
-    if (countrySlot < 0) rollups.push(rollup(countries, "country"));
+    if (countrySlot < 0) {
+      rollups.push(rollup(countries, "country"));
+      groupReads--;
+    }
     rollups.push(`map_countries_${slot} AS (
   SELECT value, views, sessions, visitors FROM ${countries}
   ORDER BY views DESC, sessions DESC, value ASC
   LIMIT ${MAP_COUNTRY_LIMIT}
 )`);
     // D1 allows five terms in a compound SELECT, so the map takes one of them.
-    rollups.push(`map_rows_${slot} AS (
+    rollups.push(
+      includePoints
+        ? `map_rows_${slot} AS (
   SELECT country AS value, point_count AS views, latest_at AS sessions, NULL AS visitors,
     'point' AS rowKind, latitude, longitude, region, regionCode, city
   FROM map_points_${slot}
   UNION ALL
   SELECT value, views, sessions, visitors, 'count', NULL, NULL, NULL, NULL, NULL
   FROM map_countries_${slot}
-)`);
+)`
+        : `map_rows_${slot} AS (
+  SELECT value, views, sessions, visitors, 'count' AS rowKind,
+    NULL AS latitude, NULL AS longitude, NULL AS region, NULL AS regionCode, NULL AS city
+  FROM map_countries_${slot}
+)`,
+    );
     selects.push(
       `SELECT ${slot} AS slot, value, views, sessions, visitors${noTotalViews}, rowKind, latitude, longitude, region, regionCode, city FROM map_rows_${slot}`,
     );
@@ -168,19 +195,20 @@ export function buildVisitCardsSql(
       `WHEN ${slot} THEN CASE rowKind WHEN 'point' THEN 0 ELSE -sessions END`,
     );
   });
-  if (groupReads < MIN_GROUP_READS) return null;
+  if (source.filtered ? cards.length < 2 : groupReads < MIN_GROUP_READS)
+    return null;
 
   const groupKeys = [
     "site_pk, session_id, visitor_id",
     ...keys.values(),
-    ...(hasMap
+    ...(hasMapPoints
       ? ["latitude, longitude, country, region, region_code, city"]
       : []),
   ].join(", ");
   const groupColumns = [
     "site_pk, session_id, visitor_id",
     ...[...keys].map(([expression, name]) => `${expression} AS ${name}`),
-    ...(hasMap
+    ...(hasMapPoints
       ? ["latitude, longitude, country, region, region_code, city"]
       : []),
   ].join(",\n    ");
@@ -195,7 +223,7 @@ visit_groups AS MATERIALIZED (
 ),
 ${rollups.join(",\n")}
 SELECT * FROM (
-${selects.join("\nUNION ALL\n")}
+${unionSelects(selects)}
 )
 ORDER BY slot ASC, CASE slot ${primary.join(" ")} END ASC, CASE slot ${secondary.join(" ")} END ASC, value ASC`,
     bindings,

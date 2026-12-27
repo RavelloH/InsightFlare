@@ -38,6 +38,7 @@ export type CaptureRecord = CollectRecordV1;
 
 export interface Visit {
   id_: string;
+  restored_?: true;
   /** visit start (ms) */
   at_: number;
   href_: string;
@@ -134,7 +135,8 @@ export const S: {
   /** auto-pageview installed: it opens the first Visit */
   auto_?: boolean;
   onVisit_?: (visit: Visit) => void;
-  finishVitals_?: () => void;
+  onSkip_?: () => void;
+  finishVitals_?: (timestamp?: number, beforeLeave?: Visit) => void;
   rotate_?: () => void;
 } = {
   mode_: "active",
@@ -189,14 +191,15 @@ export const body = (records: CaptureRecord[]) =>
     records,
   });
 
-/** One POST, never retried after a network failure. Resolves false for a
- * terminal privacy drop or undefined on network failure. Requests started while
- * the page is being hidden use keepalive so they survive unload. `outlive` asks
- * the same of a visible page, and sends plainly if the browser refuses. */
+/** POST the records, with one compatibility retry for an older collector.
+ * Resolves false for a terminal privacy drop or undefined on network failure.
+ * Requests started while the page is being hidden use keepalive so they survive
+ * unload. `outlive` asks the same of a visible page, and sends plainly if the
+ * browser refuses. */
 export async function post(records: CaptureRecord[], outlive?: boolean) {
   if (!endpoint) return false;
   const epoch = S.epoch_;
-  const keepalive = !!S.hiding_ || !!outlive;
+  let keepalive = !!S.hiding_ || !!outlive;
   const request = {
     // Never send the page's cookies or HTTP credentials, even same-origin.
     credentials: "omit",
@@ -209,25 +212,38 @@ export async function post(records: CaptureRecord[], outlive?: boolean) {
   try {
     // Timers (Queue) reach here without capture: reread live consent.
     if (!live(epoch)) return false;
-    const send = (keepalive: boolean) =>
+    const send = (batch: CaptureRecord[]) =>
       fetch(endpoint, {
         ...request,
         method: "POST",
-        body: body(records),
+        body: body(batch),
         keepalive,
       });
     // The page's own requests may have used up the shared keepalive quota.
-    const response = await send(keepalive).catch((error) => {
+    let response = await send(records).catch((error) => {
       if (!outlive || !live(epoch)) throw error;
-      return send(false);
+      keepalive = false;
+      return send(records);
     });
-    if (live(epoch)) {
-      S.log_?.("status", response.status);
-      return response;
+    if (!live(epoch)) return false;
+    // Older collectors reject the entire batch when an optional RUM quality
+    // field is present. Keep the original records intact for queue accounting.
+    if (
+      response.status === 422 &&
+      records.some((record) => record.kind === "performance" && record.quality)
+    ) {
+      const legacy = records.map((record) =>
+        record.kind === "performance" && record.quality
+          ? { ...record, quality: undefined }
+          : record,
+      );
+      response = (await send(legacy).catch(() => undefined)) ?? response;
+      if (!live(epoch)) return false;
     }
-    return false;
+    S.log_?.("status", response.status);
+    return response;
   } catch {
-    // Best effort; Direct never retries.
+    // Let the delivery mode handle network failures.
   }
 }
 
@@ -473,6 +489,7 @@ export function startVisit(
 ) {
   const visit: Visit = {
     id_: uuid(),
+    restored_: navigation === "restore" ? true : undefined,
     at_: at,
     href_: href,
     ref_: referrer,
@@ -508,6 +525,7 @@ export function startVisit(
     // Visit's URL/identity. Observe later routes without inventing a Visit.
     S.visit_ = null;
     S.hadVisit_ = true;
+    S.onSkip_?.();
     if (!visiting) S.pre_?.(true);
   }
 }

@@ -1,5 +1,6 @@
 // What the form plugins share: which forms count and how to tell them apart.
-import { isPrivate, nameOf } from "./elements";
+import { isPrivate } from "./elementsCore";
+import { nameOf } from "./elementsName";
 import { addressOf } from "./targets";
 
 const SEARCH = '[role="search"],search';
@@ -58,3 +59,12 @@ export const since = (start?: number) =>
   start == null
     ? undefined
     : Math.min(86400000, Math.max(0, Math.round(performance.now() - start)));
+
+/** Identity key for a form control so renames or type changes bypass fast paths. */
+export const fieldKey = (field: HTMLInputElement) =>
+  [
+    field.type,
+    field.getAttribute("data-insightflare-name"),
+    field.id,
+    field.name,
+  ].join("\0");

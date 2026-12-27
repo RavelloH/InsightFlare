@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { gzipSync } from "node:zlib";
+
+import { describe, expect, it, vi } from "vitest";
 
 import {
   assembleTracker,
@@ -16,36 +18,16 @@ import type {
   TrackerModule,
 } from "@insightflare/sdk-config/plugins";
 import { TRACKER_FRAGMENTS } from "../src/fragments.generated";
-import { BASE_CONFIG, defaultConfig, load } from "./harness";
-
-// Preserve all deployed combinations without making the gate exponential
-// in future features. This list is intentionally frozen, not a prefix slice.
-const LEGACY_FEATURES = [
-  "visitor",
-  "hints",
-  "pageview",
-  "spa",
-  "lifecycle",
-  "vitals",
-  "click",
-  "form",
-  "outbound",
-  "debug",
-  "deferred",
-  "queue",
-  "notFound",
-] as const satisfies readonly TrackerFeature[];
+import {
+  BASE_CONFIG,
+  checkLegacyPageCycles,
+  defaultConfig,
+  legacyCombinations,
+  LEGACY_FEATURES,
+  load,
+} from "./harness";
 
 const LEGACY_NAMES: ReadonlySet<string> = new Set(LEGACY_FEATURES);
-
-function* combinations(): Generator<TrackerFeature[]> {
-  const n = 2 ** LEGACY_FEATURES.length;
-  for (let mask = 0; mask < n; mask += 1) {
-    yield LEGACY_FEATURES.filter(
-      (_, index) => Math.floor(mask / 2 ** index) % 2 === 1,
-    );
-  }
-}
 
 function* expandedCases<T>(features: readonly T[]): Generator<readonly T[]> {
   yield [];
@@ -71,7 +53,7 @@ const SEPARATORS = String.fromCharCode(0x2028, 0x2029);
 
 describe("assembly", () => {
   it("ships only the selected fragments and their shared code, in order", () => {
-    for (const features of combinations()) {
+    for (const features of legacyCombinations()) {
       const config = defaultConfig(features);
       for (const respectPrivacySignals of [false, true]) {
         const site = { ...config, respectPrivacySignals };
@@ -152,7 +134,7 @@ describe("assembly", () => {
     expect(cases).toContainEqual([37]);
     expect(cases).toContainEqual(catalog.filter((value) => value !== 37));
     expect(cases).toHaveLength(845);
-    expect([...combinations()]).toHaveLength(8192);
+    expect([...legacyCombinations()]).toHaveLength(8192);
   });
 
   it("the minimal SDK registers no listeners, timers or storage access", () => {
@@ -348,38 +330,118 @@ describe("assembly", () => {
     expect(JSON.parse(tail)).toMatchObject({ site: hostile });
     expect(scriptJson({ a: "<&>" })).toBe('{"a":"\\u003c\\u0026\\u003e"}');
   });
-});
 
-describe("every legacy legal combination runs", () => {
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  it("prunes unused shared sub-fragments and keeps contactLinks on kernelUrlHook", () => {
+    const contactModules = trackerModules(["contactLinks"], true);
+    expect(contactModules).not.toContain("targets");
+    expect(contactModules).not.toContain("elementsText");
+    expect(contactModules).not.toContain("privacyText");
+    expect(contactModules).not.toContain("privacyUrl");
+    expect(contactModules).not.toContain("privacyPath");
+    expect(contactModules).not.toContain("privacyQuery");
+    expect(contactModules).toContain("elementsCore");
+    expect(contactModules).toContain("elementsName");
+    expect(contactModules).toContain("privacyIdentifier");
+
+    const contactHookCode = assembleTracker(
+      TRACKER_FRAGMENTS,
+      ["contactLinks"],
+      {
+        ...defaultConfig(["contactLinks"]),
+        allowPageUrlHook: true,
+      },
+    );
+    expect(contactHookCode).toContain(TRACKER_FRAGMENTS.kernelUrlHook);
+    expect(contactHookCode).not.toContain(TRACKER_FRAGMENTS.kernelUrlTargets);
+
+    const customDomModules = trackerModules(["customDom"], true);
+    expect(customDomModules).toContain("externalMap");
+    expect(customDomModules).toContain("privacyText");
+    expect(customDomModules).toContain("privacyPersonal");
+    expect(customDomModules).not.toContain("externalAuto");
+    expect(customDomModules).not.toContain("privacyQuery");
+    expect(customDomModules).not.toContain("privacyIdentifier");
+    expect(customDomModules).not.toContain("privacyUrl");
+    expect(customDomModules).not.toContain("privacyPath");
+
+    const outboundModules = trackerModules(["outbound"], true);
+    expect(outboundModules).toContain("targets");
+    expect(outboundModules).toContain("elementsText");
+    expect(outboundModules).not.toContain("elementsName");
+    expect(outboundModules).not.toContain("privacyIdentifier");
   });
-  afterEach(() => vi.useRealTimers());
 
-  it("installs, exposes the API and survives a full page cycle", async () => {
-    for (const features of combinations()) {
-      const t = load(features);
-      const api = t.api();
-      expect(api.version).toBe("7");
-      api.identify("u");
-      api.track("e", { a: 1 });
-      api.page();
-      api.setGlobalProperties({ g: 1 });
-      api.trackOnce("o");
-      t.win.history.pushState({}, "", "/x");
-      t.hide();
-      t.show();
-      api.setMode("pending");
-      api.setMode("active");
-      api.flush();
-      t.pagehide();
-      t.pageshow(true);
-      api.reset();
-      api.setMode("disabled");
-      await vi.runAllTimersAsync();
-      const records = await t.records();
-      expect(records.length, `[${features}]`).toBeGreaterThan(0);
-      t.win.close();
-    }
-  }, 120_000);
+  it("keeps partial plugin bundles and fullSdk within incremental raw and gzip size ceilings", () => {
+    const default8: TrackerFeature[] = [
+      "visitor",
+      "hints",
+      "pageview",
+      "spa",
+      "lifecycle",
+      "vitals",
+      "click",
+      "form",
+    ];
+    const measure = (
+      features: readonly TrackerFeature[],
+      extra: Partial<typeof BASE_CONFIG> = {},
+    ) => {
+      const code = assembleTracker(TRACKER_FRAGMENTS, features, {
+        ...defaultConfig(features),
+        ...extra,
+      });
+      return {
+        raw: Buffer.byteLength(code),
+        gzip: gzipSync(code, { level: 9 }).length,
+      };
+    };
+    const base = measure(default8);
+    const baseHook = measure(default8, { allowPageUrlHook: true });
+    const measureDelta = (
+      features: readonly TrackerFeature[],
+      extra: Partial<typeof BASE_CONFIG> = {},
+    ) => {
+      const total = measure(features, extra);
+      const ref = extra.allowPageUrlHook ? baseHook : base;
+      return {
+        raw: total.raw - ref.raw,
+        gzip: total.gzip - ref.gzip,
+      };
+    };
+
+    // Ceilings guard against re-coupling split privacy, external, or elements
+    // sub-fragments or re-introducing unused linkActivation -> targets edges,
+    // measured relative to default8 so unrelated kernel/vitals updates do not
+    // cause false positives.
+    const customDom = measureDelta([...default8, "customDom"]);
+    expect(customDom.raw).toBeLessThanOrEqual(2_100);
+    expect(customDom.gzip).toBeLessThanOrEqual(950);
+
+    const contactLinksHook = measureDelta([...default8, "contactLinks"], {
+      allowPageUrlHook: true,
+    });
+    expect(contactLinksHook.raw).toBeLessThanOrEqual(3_300);
+    expect(contactLinksHook.gzip).toBeLessThanOrEqual(1_550);
+
+    const commerce = measureDelta([...default8, "commerce"]);
+    expect(commerce.raw).toBeLessThanOrEqual(3_650);
+    expect(commerce.gzip).toBeLessThanOrEqual(1_600);
+
+    const printTracking = measureDelta([...default8, "printTracking"]);
+    expect(printTracking.raw).toBeLessThanOrEqual(1_700);
+    expect(printTracking.gzip).toBeLessThanOrEqual(820);
+
+    const fullSdk = measureDelta([...TRACKER_FEATURES]);
+    expect(fullSdk.raw).toBeLessThanOrEqual(38_500);
+    expect(fullSdk.gzip).toBeLessThanOrEqual(16_000);
+  });
 });
+
+it("installs, exposes the API and survives a full page cycle (even masks)", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    await checkLegacyPageCycles(0);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 120_000);

@@ -17,6 +17,7 @@ import type {
   TeamData,
 } from "@/lib/dashboard-api/contract/types";
 import type { PublicNotificationEmailConfig } from "@/lib/notifications/email-config";
+import type { NotificationPlaces } from "@/lib/notifications/links";
 import type { PageResult } from "@/lib/pagination";
 import type {
   ScheduledTaskRetentionConfig,
@@ -142,6 +143,7 @@ export interface TeamNotificationsInitialData {
 }
 export interface NotificationCenterInitialData {
   messages: SerializableNotificationMessageData[];
+  places?: NotificationPlaces;
   unreadAttentionCount: number;
   fetchedAt: number;
 }
@@ -173,18 +175,22 @@ export interface SystemPerformanceInitialData {
 }
 
 /** Join a streamed initial read once; never replace an existing cache entry
- * with a late snapshot. Client navigation prefetch survives observer changes. */
+ * with a late snapshot. Client navigation prefetch survives observer changes.
+ * A read known to have started after the entry was stored may replace it. */
 const consumedManagementSnapshots = new WeakSet<object>();
 export async function consumeManagementSnapshot<TSnapshot>(
   client: QueryClient,
   key: QueryKey,
   deferred?: Promise<TSnapshot | null> | null,
+  startedAt = 1,
 ): Promise<TSnapshot | null> {
+  const superseded = () =>
+    (client.getQueryState(key)?.dataUpdatedAt ?? 0) >= startedAt;
   if (!deferred || consumedManagementSnapshots.has(deferred)) return null;
   consumedManagementSnapshots.add(deferred);
-  if (client.getQueryState(key)?.dataUpdatedAt) return null;
+  if (superseded()) return null;
   const snapshot = await deferred.catch(() => null);
-  return client.getQueryState(key)?.dataUpdatedAt ? null : snapshot;
+  return superseded() ? null : snapshot;
 }
 
 export function managementQueryOptions<

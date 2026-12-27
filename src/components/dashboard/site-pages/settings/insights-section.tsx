@@ -18,10 +18,6 @@ import { RiCalendarScheduleLine, RiPulseLine } from "@remixicon/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import {
-  insightDayLabel,
-  insightSlotLabel,
-} from "@/components/dashboard/site-pages/insights/insight-text";
 import { useReportingTimeZone } from "@/components/time-zone-provider";
 import {
   buildTimeZoneOptions,
@@ -38,6 +34,7 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightSettings } from "@/lib/insights/api";
 import { INSIGHT_RUN_SLOTS, nextInsightRunMs } from "@/lib/insights/calendar";
+import { insightDayLabel, insightSlotLabel } from "@/lib/insights/text";
 
 import { SettingsSection, SettingsSwitch } from "./settings-fields";
 
@@ -236,8 +233,12 @@ function InsightStatusList({
     historyDays = null,
     failed = false,
   } = settings ?? {};
-  const time = (value: number) =>
-    `${shortDateTime(locale, value, timeZone)} (${timeZone})`;
+  const time = (value: number) => {
+    const formatted = shortDateTime(locale, value, timeZone);
+    return timeZone
+      ? formatI18nTemplate(copy.timeWithZone, { time: formatted, timeZone })
+      : formatted;
+  };
   const rows = [
     [
       copy.analyzed,

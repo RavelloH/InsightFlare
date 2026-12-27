@@ -1,6 +1,7 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 import { allowed, off, S } from "../kernel";
-import { groupOf, isPrivate, nameOf } from "./elements";
+import { isPrivate } from "./elementsCore";
+import { groupOf, nameOf } from "./elementsName";
 import { listen } from "./listen";
 import { record, viewOf } from "./record";
 

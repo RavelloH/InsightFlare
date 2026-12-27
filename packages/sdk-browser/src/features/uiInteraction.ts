@@ -3,9 +3,11 @@
 // change that follows something the visitor did has to be told apart.
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 import type { UiAction, UiType } from "@insightflare/sdk-core/page-events";
-import { cleanIdentifier } from "@insightflare/sdk-core/privacy";
+import { cleanIdentifier } from "@insightflare/sdk-core/privacy-identifier";
 import { allowed, api, S, settle } from "../kernel";
-import { isPrivate, nameOf, textOf, visited } from "./elements";
+import { isPrivate, visited } from "./elementsCore";
+import { nameOf } from "./elementsName";
+import { textOf } from "./elementsText";
 import { listen } from "./listen";
 import { record } from "./record";
 

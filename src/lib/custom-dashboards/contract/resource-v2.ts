@@ -16,14 +16,15 @@ import {
   dashboardUpdateFields,
 } from "./resource";
 
-export const createCanvasDashboardInputSchema = z
-  .strictObject({
-    ...dashboardCreateFields,
-    config: dashboardConfigInputSchema,
-  })
+export const createCanvasDashboardMetadataSchema = z
+  .strictObject(dashboardCreateFields)
   .refine((input) => input.teamId !== null || input.visibility === "private", {
     message: "personal dashboards are private",
     path: ["visibility"],
+  });
+export const createCanvasDashboardInputSchema =
+  createCanvasDashboardMetadataSchema.safeExtend({
+    config: dashboardConfigInputSchema,
   });
 export const updateCanvasDashboardInputSchema = z.strictObject({
   ...dashboardUpdateFields,

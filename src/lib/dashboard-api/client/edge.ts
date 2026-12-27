@@ -1,3 +1,5 @@
+import { createServerOnlyFn } from "@tanstack/react-start";
+
 import { getSessionToken } from "@/lib/auth";
 import { DEFAULT_EDGE_BASE_URL } from "@/lib/constants";
 import type { TeamRole } from "@/lib/dashboard/permissions";
@@ -26,7 +28,8 @@ import {
 } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { PublicNotificationEmailConfig } from "@/lib/notifications/email-config";
-import { requestHeader } from "@/lib/request-headers";
+import type { NotificationPlaces } from "@/lib/notifications/links";
+import type { NotificationEmailPreviewType } from "@/lib/notifications/message-types";
 import type { SiteSettingsConfig } from "@/lib/site-settings";
 export type * from "@/lib/dashboard-api/contract/types";
 type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
@@ -44,6 +47,13 @@ export interface FetchEdgeOptions {
   isPublic?: boolean;
   signal?: AbortSignal;
 }
+const serverRequestOrigin = createServerOnlyFn(
+  async (): Promise<string | null> => {
+    const { getRequest } = await import("@tanstack/react-start/server");
+    const parsed = new URL(getRequest().url);
+    return parsed.origin === "null" ? null : parsed.origin;
+  },
+);
 async function edgeBaseUrl(): Promise<string> {
   if (
     typeof window !== "undefined" &&
@@ -54,19 +64,12 @@ async function edgeBaseUrl(): Promise<string> {
   }
 
   try {
-    const host =
-      (await requestHeader("x-forwarded-host")) ||
-      (await requestHeader("host"));
-    if (host) {
-      const proto =
-        (await requestHeader("x-forwarded-proto")) ||
-        (host.startsWith("localhost") || host.startsWith("127.0.0.1")
-          ? "http"
-          : "https");
-      return `${proto}://${host}`;
+    const origin = await serverRequestOrigin();
+    if (origin) {
+      return origin;
     }
   } catch {
-    // Ignore when headers() is unavailable outside request scope.
+    // Ignore when request context is unavailable outside request scope.
   }
 
   return DEFAULT_EDGE_BASE_URL;
@@ -681,6 +684,7 @@ export async function fetchNotificationMessages(input: {
   signal?: AbortSignal;
 }): Promise<{
   messages: NotificationMessageData[];
+  places?: NotificationPlaces;
   unreadAttentionCount: number;
 }> {
   const res = await fetchEdgeJson<{
@@ -704,6 +708,7 @@ export async function fetchNotificationMessages(input: {
     res.data && typeof res.data === "object"
       ? (res.data as {
           messages?: unknown;
+          places?: NotificationPlaces;
           unreadAttentionCount?: unknown;
         })
       : {};
@@ -711,6 +716,7 @@ export async function fetchNotificationMessages(input: {
     messages: Array.isArray(data.messages)
       ? (data.messages as NotificationMessageData[])
       : [],
+    ...(data.places ? { places: data.places } : {}),
     unreadAttentionCount:
       typeof data.unreadAttentionCount === "number"
         ? data.unreadAttentionCount
@@ -718,7 +724,7 @@ export async function fetchNotificationMessages(input: {
   };
 }
 export async function fetchNotificationEmailPreview(input: {
-  type: "test" | "report" | "milestone" | "threshold" | "change" | "health";
+  type: NotificationEmailPreviewType;
   locale: Locale;
   format: "html" | "text" | "json";
 }): Promise<

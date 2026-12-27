@@ -13,6 +13,7 @@ export const resourceDetails: Record<
   {
     createExample?: object;
     updateExample?: object;
+    discoveryExample?: object;
     readExample: object;
     deleteEffect: string;
     notes: string[];
@@ -125,6 +126,34 @@ export const resourceDetails: Record<
     notes: [
       "occurredAt is epoch milliseconds, not seconds or an ISO string. Replace the example timestamp with the real event time.",
       "Annotations provide context, not a filter, attribution rule or conversion event. Only definition reads are supported.",
+    ],
+  },
+  insight: {
+    discoveryExample: {
+      type: "resource",
+      resourceType: "insight",
+      subject: { type: "team", id: "<team id>" },
+      insightFilters: { status: "open", importantOnly: true },
+      limit: 20,
+    },
+    readExample: { subject, type: "insight", id: "<insight id>" },
+    deleteEffect: "Insight actions are available in the web application.",
+    notes: [
+      "List insights with discover(type=resource, resourceType=insight) and a site or team subject. Use insightFilters for category, status, importantOnly, from/to, and team siteIds. Dates are local calendar labels in each site's insight time zone and select insights overlapping [from,to).",
+      "Items include siteId for reading a single insight. A page contains up to 50 insights ordered by lastDay and ID. Follow the cursor with the same subject and filters. The site coverage lists up to 50 authorized sites, includes enabled/timeZone/analyzedThrough, and distinguishes sites with no completed analysis. If truncated, use team siteIds to inspect a subset.",
+      "Read signals, series and change history with get_resource. startDay and lastDay are day numbers on the insight's reporting calendar.",
+    ],
+  },
+  notification_rule: {
+    readExample: {
+      subject: { type: "team", id: "<team id>" },
+      type: "notification_rule",
+      id: "<rule id>",
+    },
+    deleteEffect: "Manage rules in the web application.",
+    notes: [
+      "Discover team notification rules and read one with a whole-team OAuth grant and team owner or admin role.",
+      "Read scheduling and last evaluation timestamps plus delivery counts by status for messages created in the last seven days. Timestamps use epoch seconds.",
     ],
   },
   dashboard: {

@@ -346,6 +346,10 @@ describe("admin notification email handlers", () => {
         }),
       }),
     );
+    // It looks like any other message and leads back here.
+    const sent = JSON.parse(String(fetchMock.mock.calls[0]![1]!.body));
+    expect(sent.html).toContain('href="https://app.test/en/app/inbox"');
+    expect(sent.text).toContain("https://app.test/en/app/inbox");
     fetchMock.mockRestore();
   });
 
@@ -616,5 +620,92 @@ describe("admin notification email handlers", () => {
       expect(response.status).toBe(400);
       fetchMock.mockRestore();
     }
+  });
+
+  describe("the address of this instance", () => {
+    const savedUrl = (upsert: MockStatement) =>
+      JSON.parse(upsert.bind.mock.calls[0]![1]).baseUrl;
+
+    const instance = (publicOrigin: unknown) =>
+      statement({
+        first: {
+          value_json: JSON.stringify({ publicOrigin, epoch: "epoch" }),
+        },
+      });
+
+    it("is the public one, or else where the settings were saved", async () => {
+      const upsert = statement();
+      const response = await handleNotificationEmailConfigAdmin(
+        jsonRequest({ baseUrl: "https://ignored.example.test" }),
+        createEnv([
+          statement({ first: row({ baseUrl: "https://old.example.test" }) }),
+          upsert,
+          statement(),
+        ]),
+      );
+      expect(savedUrl(upsert)).toBe("https://app.test");
+      expect((await jsonOf(response)).data.baseUrl).toBe("https://app.test");
+
+      const read = async (publicOrigin: unknown) =>
+        (
+          await jsonOf(
+            await handleNotificationEmailConfigAdmin(
+              request(),
+              createEnv([
+                statement({
+                  first: row({ baseUrl: "https://app.test" }),
+                }),
+                instance(publicOrigin),
+              ]),
+            ),
+          )
+        ).data.baseUrl;
+      expect(await read("https://stats.example.test")).toBe(
+        "https://stats.example.test",
+      );
+      // One that cannot be used must not break the settings.
+      expect(await read("stats.example.test/path")).toBe("https://app.test");
+    });
+
+    it("is added to settings from before it was known", async () => {
+      const update = statement();
+      const stored = row({ enabled: true });
+      const response = await handleNotificationEmailConfigAdmin(
+        request(),
+        createEnv([statement({ first: stored }), update]),
+      );
+      // Only what was read is replaced: not a newer one, and nothing deleted.
+      const values = update.bind.mock.calls[0]!;
+      expect(values).toContain(stored.value_json);
+      expect(values).toContain(
+        JSON.stringify({
+          ...JSON.parse(stored.value_json),
+          baseUrl: "https://app.test",
+        }),
+      );
+      expect((await jsonOf(response)).data.baseUrl).toBe("https://app.test");
+    });
+
+    it("ignores spoofed forwarded headers when persisting baseUrl", async () => {
+      const upsert = statement();
+      const response = await handleNotificationEmailConfigAdmin(
+        new Request("https://app.test/api/admin/notifications/email", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-forwarded-host": "untrusted.example",
+            "x-forwarded-proto": "http",
+          },
+          body: JSON.stringify({}),
+        }),
+        createEnv([
+          statement({ first: row({ baseUrl: "https://old.example.test" }) }),
+          upsert,
+          statement(),
+        ]),
+      );
+      expect(savedUrl(upsert)).toBe("https://app.test");
+      expect((await jsonOf(response)).data.baseUrl).toBe("https://app.test");
+    });
   });
 });

@@ -102,6 +102,89 @@ describe("edge dashboard cache wrapper", () => {
     );
   });
 
+  it("rotates the public-query cache namespace and schema version so seeded pre-change entries miss while private keys stay unchanged", async () => {
+    const buckets = new Map<string, Map<string, Response>>();
+    const open = vi.fn(async (name: string) => {
+      let bucket = buckets.get(name);
+      if (!bucket) {
+        bucket = new Map();
+        buckets.set(name, bucket);
+      }
+      return {
+        match: async (request: Request) => bucket.get(request.url)?.clone(),
+        put: async (request: Request, response: Response) => {
+          bucket.set(request.url, response.clone());
+        },
+      };
+    });
+    vi.stubGlobal("caches", { open });
+
+    const preChangeKey =
+      "https://analytics-cache.insightflare.internal/analytics/v2-analytics-filter-v5/public/site-1/shared/overview-geo-points?from=1&to=2";
+    const stalePayload = Response.json({
+      ok: true,
+      data: [{ country: "US", region: "California", city: "San Francisco" }],
+    });
+    buckets.set(
+      "insightflare-public-query",
+      new Map([[preChangeKey, stalePayload.clone()]]),
+    );
+    // Also seed the old schema key inside the rotated bucket to prove both cache name and schema key rotated.
+    buckets.set(
+      PUBLIC_QUERY_CACHE_OPTIONS.cacheName,
+      new Map([[preChangeKey, stalePayload.clone()]]),
+    );
+
+    const generate = vi.fn().mockResolvedValue(
+      Response.json({
+        ok: true,
+        data: [],
+        countryCounts: [{ country: "US", views: 2 }],
+        regionCounts: [],
+        cityCounts: [],
+      }),
+    );
+
+    const response = await withDashboardCache(
+      undefined,
+      new URL(
+        "https://example.test/api/public/share/demo/overview-geo-points?to=2&from=1",
+      ),
+      generate,
+      {
+        ...PUBLIC_QUERY_CACHE_OPTIONS,
+        identity: {
+          scope: "public",
+          tenantId: "site-1",
+          route: "overview-geo-points",
+        },
+      },
+    );
+
+    expect(PUBLIC_QUERY_CACHE_OPTIONS.cacheName).toBe(
+      "insightflare-public-query-v2",
+    );
+    expect(open).toHaveBeenCalledWith("insightflare-public-query-v2");
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(response.headers.get("x-edge-cache")).toBe("MISS");
+    expect(response.headers.get("x-insightflare-cache-version")).toBe(
+      "v2-analytics-filter-v5-public-v2",
+    );
+    await expect(response.json()).resolves.toEqual({
+      ok: true,
+      data: [],
+      countryCounts: [{ country: "US", views: 2 }],
+      regionCounts: [],
+      cityCounts: [],
+    });
+    const newBucketKeys = [
+      ...(buckets.get("insightflare-public-query-v2")?.keys() ?? []),
+    ];
+    expect(newBucketKeys).toContain(
+      "https://analytics-cache.insightflare.internal/analytics/v2-analytics-filter-v5-public-v2/public/site-1/shared/overview-geo-points?from=1&to=2",
+    );
+  });
+
   it("uses the semantic filter fingerprint instead of filter URL ordering", async () => {
     const match = vi.fn().mockResolvedValue(undefined);
     const put = vi.fn().mockResolvedValue(undefined);

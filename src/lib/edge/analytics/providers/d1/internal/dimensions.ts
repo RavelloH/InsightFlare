@@ -14,6 +14,7 @@ import {
 } from "@/lib/edge/analytics-engine/hotspot-collector";
 import { runWithQueryIdentity } from "@/lib/edge/analytics-engine/query-registry";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
+import { isD1Overload } from "@/lib/edge/runtime/d1-overload";
 import type { Env } from "@/lib/edge/types";
 
 import {
@@ -407,6 +408,7 @@ interface PendingVisitCard {
   readonly card: VisitCard;
   readonly signal?: AbortSignal;
   readonly resolve: (rows: DimensionRawRow[] | undefined) => void;
+  readonly reject: (error: unknown) => void;
 }
 interface VisitCardGroup {
   readonly env: Env;
@@ -418,6 +420,7 @@ const dimensionPageBatch = new AsyncLocalStorage<{
   groups: Map<string, DimensionPageGroup>;
   visitCards: Map<string, VisitCardGroup>;
   audience: "api-v1" | "private-dashboard";
+  maxVisitCards: number;
   collector?: HotspotCollector;
 }>();
 const MAX_DIMENSION_BATCH_SIZE = 4;
@@ -431,12 +434,14 @@ const MAX_DIMENSION_BATCH_PAGE_LIMIT = 50;
 export function runWithDimensionPageBatch<T>(
   action: () => Promise<T>,
   audience: "api-v1" | "private-dashboard" = "api-v1",
+  maxVisitCards = MAX_VISIT_CARDS,
 ): Promise<T> {
   return dimensionPageBatch.run(
     {
       groups: new Map(),
       visitCards: new Map(),
       audience,
+      maxVisitCards,
       collector: currentHotspotCollector(currentInvocationLogger()),
     },
     action,
@@ -609,7 +614,11 @@ async function flushVisitCards(
     group.source,
     active.map((entry) => entry.card),
   );
-  if (!plan) return separately("unfiltered", items);
+  if (!plan)
+    return separately(
+      group.source.filtered ? "singleton" : "unfiltered",
+      items,
+    );
   let fallback: DimensionBatchOutcome = "budgetFallback";
   try {
     const { sql } = plan;
@@ -627,20 +636,24 @@ async function flushVisitCards(
       items,
     );
     active.forEach((entry, index) => entry.resolve(pages[index]!));
-  } catch {
-    separately(fallback, items);
+  } catch (error) {
+    // Each card on its own would ask an overloaded D1 for several times as much.
+    if (isD1Overload(error)) {
+      collector?.recordDimensionBatch(fallback, items);
+      for (const entry of active) entry.reject(error);
+    } else separately(fallback, items);
   }
 }
 
 /**
- * Read a card of a report without filters together with the other cards of
- * this request. Resolves to undefined when the card has to be read alone.
+ * Read a card of a report together with the other cards of this request.
+ * Resolves to undefined when the card has to be read alone.
  */
 export async function readWithVisitCards(
   env: Env,
   siteId: string,
   window: QueryWindow,
-  source: VisitCardSource,
+  filters: FilterDocument,
   card: VisitCard,
   audience: QueryAudience,
   signal?: AbortSignal,
@@ -648,13 +661,23 @@ export async function readWithVisitCards(
   const scope = dimensionPageBatch.getStore();
   if (!scope || scope.audience !== audience || signal?.aborted)
     return undefined;
+  const dataset = scopedDatasetFor(siteId, window, filters, undefined, {
+    inlineVisitEvidence: true,
+  });
+  if (filters.root && !dataset) return undefined;
+  const source: VisitCardSource = {
+    ctes: dataset?.ctes ?? buildVisitSourceCte(),
+    relation: dataset?.visitRelation ?? "visit_source",
+    bindings:
+      dataset?.bindings.map((binding) => binding.value) ??
+      visitSourceBindings(siteId, window),
+    filtered: filters.root !== null,
+  };
   const key = JSON.stringify([
     siteId,
     window.startMs,
     window.endExclusiveMs,
-    source.ctes,
-    source.relation,
-    source.bindings,
+    source,
   ]);
   let group = scope.visitCards.get(key);
   if (group && group.env.DB !== env.DB) {
@@ -673,10 +696,10 @@ export async function readWithVisitCards(
     group = created;
   }
   const { entries } = group;
-  const rows = new Promise<DimensionRawRow[] | undefined>((resolve) => {
-    entries.push({ card, signal, resolve });
+  const rows = new Promise<DimensionRawRow[] | undefined>((resolve, reject) => {
+    entries.push({ card, signal, resolve, reject });
   });
-  if (entries.length === MAX_VISIT_CARDS) flush(group);
+  if (entries.length === scope.maxVisitCards) flush(group);
   return rows;
 }
 
@@ -728,6 +751,7 @@ export async function queryDimensionPageFromD1(
           : filters.root && !dataset
             ? "unprepared"
             : filters.root &&
+                audience === "api-v1" &&
                 dataset?.scope === "event" &&
                 !dataset.materializedEventFacts
               ? "eventScope"
@@ -740,16 +764,12 @@ export async function queryDimensionPageFromD1(
                 ? "pageLimit"
                 : undefined;
     if (skipped) batchScope.collector?.recordDimensionBatch(skipped);
-    else if (!filters.root) {
+    else if (!filters.root || audience === "private-dashboard") {
       rows = await readWithVisitCards(
         env,
         siteId,
         window,
-        {
-          ctes: plan.sourceCtes,
-          relation: plan.sourceRelation,
-          bindings: plan.sourceBindings,
-        },
+        filters,
         {
           kind: "table",
           table: {

@@ -29,7 +29,7 @@ vi.mock("@/lib/edge/analytics/providers/d1/operations/overview-reader", () => ({
 vi.mock("@/lib/edge/analytics/providers/d1/internal/events-summary", () => ({
   queryEventTotalFromD1: mocks.queryEventTotalFromD1,
 }));
-vi.mock("@/lib/edge/analytics/providers/d1/internal/events-trend", () => ({
+vi.mock("@/lib/edge/analytics/providers/d1/internal/events-totals", () => ({
   queryEventTotalsTrendFromD1: mocks.queryEventTotalsTrendFromD1,
 }));
 vi.mock("@/lib/edge/analytics/providers/d1/internal/team", () => ({

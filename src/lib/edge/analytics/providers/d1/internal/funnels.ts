@@ -18,8 +18,13 @@ import { runWithQueryIdentity } from "@/lib/edge/analytics-engine/query-registry
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 
+import { queryAnalysisDefinition } from "./analysis-definitions";
 import { queryD1All } from "./core";
-import { createConversionBatch, fitsConversionBatch } from "./core-sources";
+import {
+  createConversionBatch,
+  datasetKey,
+  fitsConversionBatch,
+} from "./core-sources";
 import { encodeD1FunnelConfig } from "./funnel-config-validation";
 import {
   assertHistoricalConfigShape,
@@ -145,12 +150,13 @@ export async function queryFunnelDefinition(
   siteId: string,
   funnelId: string,
 ): Promise<FunnelDefinition | null> {
-  const rows = await queryD1All<Record<string, unknown>>(
+  const row = await queryAnalysisDefinition(
     env,
-    "SELECT id, site_id, name, config_json, config_version, created_at, updated_at FROM analysis_definitions WHERE id = ? AND site_id = ? AND kind = ? AND archived_at IS NULL LIMIT 1",
-    [funnelId, siteId, FUNNEL_ANALYSIS_KIND],
+    siteId,
+    FUNNEL_ANALYSIS_KIND,
+    funnelId,
   );
-  return rows[0] ? mapFunnelDefinition(rows[0]) : null;
+  return row ? mapFunnelDefinition(row) : null;
 }
 function baseFunnelDataset(
   siteId: string,
@@ -237,12 +243,16 @@ function analysisFromRows(
     },
   };
 }
-/** One statement that reads the visits and events of all these funnels once. */
+/**
+ * One statement that reads the visits and events of all these funnels once. A
+ * dataset of `baseFunnelDataset` never repeats an observation, whatever its
+ * filter. `uniqueObservationIds` is stricter: it also leaves out filters on
+ * session and visitor facts, for the sake of other query plans.
+ */
 function trailPlan(
   configs: readonly FunnelConfigV2[],
   dataset: ReturnType<typeof baseFunnelDataset>,
 ) {
-  if (dataset.uniqueObservationIds !== true) return null;
   // The first form reads less, but needs a bound parameter per listed value.
   for (const inlineTextLists of [true, false]) {
     const plan = buildFunnelTrailPlan(configs, dataset, inlineTextLists);
@@ -260,16 +270,7 @@ const funnelBatch = createConversionBatch<
   FunnelAnalysis
 >(async (inputs) => {
   const { env, dataset } = inputs[0]!;
-  if (
-    inputs.some(
-      (item) =>
-        item.env.DB !== env.DB ||
-        item.dataset.ctes !== dataset.ctes ||
-        JSON.stringify(item.dataset.bindings) !==
-          JSON.stringify(dataset.bindings),
-    )
-  )
-    return "sourceFallback";
+  if (inputs.some((item) => item.env.DB !== env.DB)) return "sourceFallback";
   const plan = trailPlan(
     inputs.map((item) => item.config),
     dataset,
@@ -307,13 +308,9 @@ export async function queryFunnelAnalysis(
   return funnelBatch.read(
     siteId,
     window,
-    filters.root
-      ? { skip: "filtered" }
-      : overLimit
-        ? { skip: "stepLimit" }
-        : dataset.uniqueObservationIds === true
-          ? { input: { env, config, dataset } }
-          : { skip: "unshareable" },
+    overLimit
+      ? { skip: "stepLimit" }
+      : { input: { env, config, dataset }, group: datasetKey(dataset) },
     async () => {
       const read = <Row extends object>(plan: {
         readonly sql: string;

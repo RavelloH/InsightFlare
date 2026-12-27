@@ -44,7 +44,8 @@ function shiftLocalDays(ms: number, days: number, timeZone: string): number {
   );
 }
 
-function calendarStart(
+/** Midnight at the start of the day, week or month, a number of them ago. */
+export function calendarStart(
   unit: "day" | "week" | "month",
   nowMs: number,
   back: number,

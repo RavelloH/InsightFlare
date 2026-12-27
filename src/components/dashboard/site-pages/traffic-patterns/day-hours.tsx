@@ -15,9 +15,11 @@ const TICKS = Array.from({ length: 8 }, (_, index) => hourLabel(index * 3));
 export const DayHoursChart = memo(function DayHoursChart({
   values,
   label,
+  locale,
 }: {
   readonly values: readonly number[];
   readonly label: string;
+  readonly locale: string;
 }) {
   const data = useMemo(
     () => values.map((value, hour) => ({ hour: hourLabel(hour), value })),
@@ -36,7 +38,7 @@ export const DayHoursChart = memo(function DayHoursChart({
           ticks={TICKS}
           interval="preserveStartEnd"
         />
-        <ChartTooltip content={<ChartTooltipContent />} />
+        <ChartTooltip content={<ChartTooltipContent locale={locale} />} />
         <Bar
           dataKey="value"
           fill="var(--color-value)"

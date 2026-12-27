@@ -1,17 +1,62 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type * as ChartModule from "@insightflare/ui/chart";
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TrafficPatternsClientPage } from "@/components/dashboard/site-pages/traffic-patterns/traffic-patterns-client-page";
 import { fetchTrafficPatterns } from "@/lib/dashboard/client/data/traffic-patterns";
+import { intlLocale } from "@/lib/dashboard/format";
 import { handleDemoRequest } from "@/lib/demo/runtime";
+import type { Locale } from "@/lib/i18n/config";
 import { getMessages } from "@/lib/i18n/messages";
 import type { TrafficPatternsReport } from "@/lib/traffic-patterns/report";
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 5, 30, 12);
+
+const tooltipLocales = vi.hoisted(() => [] as Array<string | undefined>);
+vi.mock("@insightflare/ui/chart", async (original) => {
+  const mod = await original<typeof ChartModule>();
+  const collectTooltipLocales = (node: unknown) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const child of node) collectTooltipLocales(child);
+      return;
+    }
+    if ("type" in node && "props" in node) {
+      const element = node as {
+        type?: unknown;
+        props?: { content?: unknown; children?: unknown };
+      };
+      if (
+        element.type === mod.ChartTooltip &&
+        element.props?.content &&
+        typeof element.props.content === "object" &&
+        "props" in element.props.content &&
+        element.props.content.props &&
+        typeof element.props.content.props === "object"
+      ) {
+        tooltipLocales.push(
+          (element.props.content.props as { locale?: string }).locale,
+        );
+      }
+      if (element.props?.children) {
+        collectTooltipLocales(element.props.children);
+      }
+    }
+  };
+  return {
+    ...mod,
+    ChartContainer: (props: Record<string, unknown>) => {
+      collectTooltipLocales(props.children);
+      return (
+        mod.ChartContainer as (props: Record<string, unknown>) => unknown
+      )(props);
+    },
+  };
+});
 
 vi.mock("@/components/dashboard/site-pages/common/use-dashboard-query", () => {
   const value = {
@@ -67,7 +112,8 @@ function report(): TrafficPatternsReport {
 let container: HTMLDivElement;
 let root: Root;
 
-async function render() {
+async function render(locale: Locale = "en") {
+  const localeMessages = getMessages(locale);
   await act(async () => {
     root.render(
       <QueryClientProvider
@@ -77,8 +123,8 @@ async function render() {
       >
         <LayerManagerProvider>
           <TrafficPatternsClientPage
-            locale="en"
-            messages={messages}
+            locale={locale}
+            messages={localeMessages}
             siteId="site-a"
           />
         </LayerManagerProvider>
@@ -88,6 +134,7 @@ async function render() {
 }
 
 beforeEach(() => {
+  tooltipLocales.length = 0;
   vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
   vi.stubGlobal(
     "ResizeObserver",
@@ -150,6 +197,44 @@ describe("traffic patterns page", () => {
     expect(container.textContent).toContain("+0.8 pp");
     expect(container.textContent).not.toContain("-0 pp");
   });
+
+  it("uses lowercase metric nouns in English notes while preserving capitalized control labels", async () => {
+    vi.mocked(fetchTrafficPatterns).mockResolvedValue(report());
+    await render("en");
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("Average sessions per hour.");
+    });
+    expect(container.textContent).not.toContain("Average Sessions per hour.");
+    expect(container.textContent).toContain("Sessions");
+  });
+
+  it.each([
+    ["en", ": 06:00 – 10:00", "+0.8 pp"],
+    ["zh", "：06:00 – 10:00", "+0.8 个百分点"],
+    ["zh-tw", "：06:00 – 10:00", "+0.8 個百分點"],
+    ["ja", "：06:00 – 10:00", "+0.8 ポイント"],
+  ] as const)(
+    "localizes comparison separators, percentage-point units, and chart tooltips in %s",
+    async (locale, expectedDetailSuffix, expectedDelta) => {
+      const localeMessages = getMessages(locale);
+      const expectedDetail = `${localeMessages.dashboardHeader.previousPeriod}${expectedDetailSuffix}`;
+      window.history.replaceState(null, "", "?compare=previous");
+      vi.mocked(fetchTrafficPatterns).mockResolvedValue(report());
+      await render(locale);
+      await vi.waitFor(() => {
+        expect(container.textContent).toContain(expectedDetail);
+        expect(container.textContent).toContain(expectedDelta);
+        expect(tooltipLocales.length).toBeGreaterThanOrEqual(2);
+      });
+      if (locale !== "en") {
+        expect(container.textContent).not.toContain(" pp");
+      }
+      expect(tooltipLocales).toContain(intlLocale(locale));
+      expect(
+        tooltipLocales.every((value) => value === intlLocale(locale)),
+      ).toBe(true);
+    },
+  );
 
   it("says so when there is too little to conclude from", async () => {
     vi.mocked(fetchTrafficPatterns).mockResolvedValue({

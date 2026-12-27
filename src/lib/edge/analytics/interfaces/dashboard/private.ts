@@ -507,6 +507,7 @@ export function executePrivateQuery(
           input.url,
           ctx,
           queryContext,
+          input.batchExecution,
         ),
     );
   }

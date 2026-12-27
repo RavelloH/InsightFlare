@@ -315,6 +315,8 @@ export interface DatasetMetadata {
   /** Set on the client while the figure follows its realtime channel. */
   readonly realtimeLive?: boolean;
   readonly truncated?: boolean;
+  /** Exact top rows from a ranking with additional groups outside the cutoff. */
+  readonly rankLimit?: number;
   readonly cursor?: string | null;
   readonly provider?: unknown;
   readonly totalBasis?: "independent-query" | "scalar" | "computed";

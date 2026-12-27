@@ -66,7 +66,7 @@ let signatures: string | undefined;
 export function querySignatures() {
   const written = new Set<string>();
   return (signatures ??= [
-    "By type.view; ? is optional. interval is hour|day|week|month. Lists also take cursor.",
+    "type.view params. ? optional. Lists take cursor. Details in get_help.",
     ...(Object.keys(registry) as QueryType[]).map((type) => {
       if (type === "explore") return "explore: see get_help first";
       const own = parameters(options[type], written);
@@ -86,7 +86,5 @@ export function querySignatures() {
           : "")
       );
     }),
-    "Steps of session_paths are page:/path or event:custom:name.",
-    "goal takes either goalId or expression, an unsaved condition in filter DSL.",
   ].join("\n"));
 }

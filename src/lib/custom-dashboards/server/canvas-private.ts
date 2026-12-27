@@ -1,10 +1,17 @@
 import { z } from "zod";
 
 import { type ColumnRef } from "@/lib/analytics/dataset";
+import { CANVAS_CARD_BATCH_LIMIT } from "@/lib/custom-dashboards/contract/canvas-http";
 import { type DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import { compileInternalCanvasDemand } from "@/lib/custom-dashboards/query/canvas-card-schema";
 import { isCategoryDimension } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
+import {
+  runWithDimensionPageBatch,
+  runWithEventTotalsBatch,
+  runWithFunnelBatch,
+  runWithGoalBatch,
+} from "@/lib/edge/analytics/composition";
 import { planD1PrivateRawFixedViews } from "@/lib/edge/analytics/composition/d1/create-team-runtime";
 import {
   createEdgeSiteAnalyticsRuntime,
@@ -62,6 +69,43 @@ const resourceId = z.string().min(1).max(120);
 const categoryLimit = z.number().int().min(1).max(100);
 const categorySort = z.enum(["views", "sessions", "visitors"]);
 const ONLINE_TREND_SNAPSHOT_LIMIT = 2000;
+
+type Reads = readonly (() => Promise<void>)[];
+interface MergedReads {
+  readonly name: string;
+  readonly run: (reads: Reads, signal: AbortSignal) => Promise<unknown>;
+}
+const goalReads: MergedReads = {
+  name: "goal",
+  run: (reads, signal) => runWithGoalBatch(reads, (read) => read(), signal),
+};
+const eventReads: MergedReads = {
+  name: "event",
+  run: (reads, signal) =>
+    runWithEventTotalsBatch(reads, (read) => read(), signal),
+};
+/** The reads that share their scan with others like them on the dashboard. */
+const MERGED_READS: Partial<Record<DashboardQueryInput["type"], MergedReads>> =
+  {
+    goal_summary: goalReads,
+    goal_timeseries: goalReads,
+    events: eventReads,
+    event_trend: eventReads,
+    funnel: {
+      name: "funnel",
+      run: (reads, signal) =>
+        runWithFunnelBatch(reads, (read) => read(), signal),
+    },
+    breakdown: {
+      name: "breakdown",
+      run: (reads) =>
+        runWithDimensionPageBatch(
+          () => Promise.all(reads.map((read) => read())),
+          "private-dashboard",
+          Math.min(reads.length, CANVAS_CARD_BATCH_LIMIT),
+        ),
+    },
+  };
 
 function unwrap<T>(result: AnalyticsResult<T>) {
   if (!result.ok) throw new Error(result.error.kind);
@@ -163,17 +207,12 @@ function privateCanvasCardHost(
     return memo(["site", siteId], async () => {
       const url = new URL(request.url);
       url.searchParams.set("siteId", siteId);
-      const site = await resolvePrivateSiteForSession(
-        request,
-        env,
-        url,
-        session,
-      );
-      if (site instanceof Response || site.id !== siteId) return null;
-      if (
-        dashboardTeamId &&
-        !(await assertSitesBelongToTeam(env, dashboardTeamId, [siteId]))
-      )
+      const [site, inTeam] = await Promise.all([
+        resolvePrivateSiteForSession(request, env, url, session),
+        !dashboardTeamId ||
+          assertSitesBelongToTeam(env, dashboardTeamId, [siteId]),
+      ]);
+      if (site instanceof Response || site.id !== siteId || !inTeam)
         return null;
       return {
         id: site.id,
@@ -485,6 +524,7 @@ function privateCanvasCardHost(
               siteId,
               includeContext: false,
               includeBreakdowns: false,
+              totalsOnly: true,
             },
             execution,
           ),
@@ -495,7 +535,12 @@ function privateCanvasCardHost(
         return unwrap(
           await runtime.execute(
             "event-trend",
-            { ...base, siteId, interval: interval.parse(params.interval) },
+            {
+              ...base,
+              siteId,
+              interval: interval.parse(params.interval),
+              totalsOnly: true,
+            },
             execution,
           ),
         );
@@ -667,6 +712,19 @@ function privateCanvasCardHost(
     }
   }
 
+  // Reads of other periods or filters may run together too. The batches put
+  // only those of the same data into one statement.
+  const mergeFixed: CanvasCardReadOptions["mergeFixed"] = (query) => {
+    const batch =
+      query.subject.type === "site" ? MERGED_READS[query.type] : undefined;
+    return (
+      batch && {
+        key: JSON.stringify([batch.name, query.subject.id]),
+        run: (reads) => batch.run(reads, request.signal),
+      }
+    );
+  };
+
   return {
     nowMs,
     privateDashboard: true,
@@ -681,6 +739,7 @@ function privateCanvasCardHost(
     authorizeSiteSet,
     ...(resolveRawFixedViews ? { resolveRawFixedViews } : {}),
     executeFixed,
+    mergeFixed,
     executeExplore,
     ...(resolveScopedExplore ? { resolveScopedExplore } : {}),
     signal: request.signal,

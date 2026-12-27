@@ -15,7 +15,7 @@ import {
 } from "@/lib/edge/analytics/contract";
 import type { QueryWindow } from "@/lib/edge/analytics/providers/d1/internal/core";
 import { queryEventTotalFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-summary";
-import { queryEventTotalsTrendFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-trend";
+import { queryEventTotalsTrendFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-totals";
 import { listTeamSites } from "@/lib/edge/analytics/providers/d1/internal/team";
 import { createOverviewReader } from "@/lib/edge/analytics/providers/d1/operations/overview-reader";
 import { readSiteBreakdown } from "@/lib/edge/analytics/providers/d1/operations/site-breakdown";

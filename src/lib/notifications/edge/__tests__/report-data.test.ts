@@ -2,10 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 const queryOverviewAggregate = vi.hoisted(() => vi.fn());
+const queryTrendAggregate = vi.hoisted(() => vi.fn());
 const queryTopPagesFromD1 = vi.hoisted(() => vi.fn());
 const queryTopReferrersFromD1 = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/edge/analytics/providers/d1/internal/overview", () => ({
   queryOverviewAggregate,
+  queryTrendAggregate,
 }));
 vi.mock("@/lib/edge/analytics/providers/d1/internal/pages", () => ({
   queryTopPagesFromD1,
@@ -203,7 +205,8 @@ describe("notification report data", () => {
         cache,
       }),
     ]);
-    expect(queryOverviewAggregate).toHaveBeenCalledTimes(2);
+    // The report and the period before it, and once for both totals.
+    expect(queryOverviewAggregate).toHaveBeenCalledTimes(3);
 
     const lastSeenEnv = envWithLastSeen(1_800_000_123_000).env;
     const lastSeenCache = createNotificationInvocationCache();
@@ -253,5 +256,81 @@ describe("notification report data", () => {
     await expect(
       loadSiteLastSeenAt(env as never, "site-1"),
     ).resolves.toBeNull();
+  });
+
+  describe("comparison and course of a report", () => {
+    const env = {
+      DB: {
+        prepare: vi.fn(() => ({
+          bind: vi.fn(() => ({
+            first: async () => ({ name: "Demo", domain: "example.test" }),
+          })),
+        })),
+      },
+    };
+    const load = () =>
+      loadDailyReportData(env as never, {
+        siteId: "site-1",
+        now: Date.UTC(2026, 5, 30, 12) / 1000,
+        timezone: "UTC",
+      });
+    const totals = (visitors: number) => ({
+      value: { views: 100, visitors, sessions: 55 },
+    });
+    const hour = (bucket: number, visitors: number) => ({ bucket, visitors });
+    beforeEach(() => {
+      env.DB.prepare.mockImplementation(() => ({
+        bind: vi.fn(() => ({
+          first: async () => ({ name: "Demo", domain: "example.test" }),
+        })),
+      }));
+      queryTopPagesFromD1.mockResolvedValue([]);
+      queryTopReferrersFromD1.mockResolvedValue([]);
+    });
+
+    it("reads the day before and every hour of both", async () => {
+      queryOverviewAggregate
+        .mockResolvedValueOnce({ ...totals(40), detailRows: [hour(9, 12)] })
+        .mockResolvedValueOnce({ ...totals(30), detailRows: [hour(8, 5)] });
+      const report = await load();
+      expect(report!.previous).toEqual({
+        views: 100,
+        visitors: 30,
+        sessions: 55,
+      });
+      const { chart } = report!;
+      expect(chart).toMatchObject({
+        kind: "lines",
+        metric: "visitors",
+        interval: "hour",
+        timeZone: "UTC",
+      });
+      expect(chart!.times[0]).toBe(Date.UTC(2026, 5, 29) / 1000);
+      expect(chart!.values).toHaveLength(24);
+      expect(chart!.values[9]).toBe(12);
+      expect(chart!.previous![8]).toBe(5);
+      expect(queryOverviewAggregate.mock.calls[1]![2]).toMatchObject({
+        startMs: Date.UTC(2026, 5, 28),
+        endExclusiveMs: Date.UTC(2026, 5, 29),
+      });
+      expect(queryTrendAggregate).not.toHaveBeenCalled();
+    });
+
+    it("is sent without what could not be read", async () => {
+      queryOverviewAggregate
+        .mockResolvedValueOnce(totals(40))
+        .mockRejectedValueOnce(new Error("busy"));
+      queryTrendAggregate.mockResolvedValue({ value: [hour(0, 40)] });
+      const alone = await load();
+      expect(alone).not.toHaveProperty("previous");
+      expect(alone!.chart!.values[0]).toBe(40);
+      expect(alone!.chart).not.toHaveProperty("previous");
+
+      queryOverviewAggregate.mockResolvedValue(totals(40));
+      queryTrendAggregate.mockRejectedValue(new Error("busy"));
+      const numbers = await load();
+      expect(numbers!.previous).toMatchObject({ visitors: 40 });
+      expect(numbers).not.toHaveProperty("chart");
+    });
   });
 });

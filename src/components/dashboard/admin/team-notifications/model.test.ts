@@ -15,18 +15,22 @@ import {
   EMPTY_FORM,
   formatRunAt,
   formConditionError,
+  formForType,
   inferFormFromRule,
   isCoolingDown,
   isReportType,
   isScheduleKind,
+  lateInsightSites,
   memberName,
   nextConditionId,
   nextRunLabel,
   previewSummary,
   recipientLabel,
+  recipientsWithLimits,
   recipientTextFromForm,
   refusedConditionText,
   REPORT_TYPES,
+  ruleSiteLabel,
   ruleSummaryLines,
   ruleSummaryTitle,
   ruleTypeLabel,
@@ -44,7 +48,7 @@ import type {
   NotificationRuleEvaluationData,
   SiteData,
 } from "@/lib/dashboard-api/client/edge";
-import type { AppMessages } from "@/lib/i18n/messages";
+import { type AppMessages, getMessages } from "@/lib/i18n/messages";
 import { readMetricRuleCondition } from "@/lib/notifications/metric-condition";
 
 const copy = {
@@ -119,6 +123,8 @@ const terms = {
   or: " OR ",
   not: "NOT ({description})",
 } as unknown as AppMessages["conditionDescription"];
+
+const { categories } = getMessages("en").insights;
 
 const rule = (overrides: Record<string, unknown> = {}): NotificationRuleData =>
   ({
@@ -432,10 +438,11 @@ describe("team notification rule model", () => {
         copy,
         terms,
         rule({ condition: { reportType: "weekly" } }),
+        categories,
       ),
     ).toContain("Weekly report");
     const form = { ...EMPTY_FORM, type: "threshold" as const };
-    expect(ruleSummaryLines(copy, terms, form)).toHaveLength(1);
+    expect(ruleSummaryLines(copy, terms, form, categories)).toHaveLength(1);
     expect(ruleSummaryTitle(copy, form, 0)).toContain("all Threshold");
     expect(ruleSummaryTitle(copy, { ...form, type: "report" }, 0)).toContain(
       "Daily",
@@ -619,5 +626,146 @@ describe("team notification rule model", () => {
     expect({ ok: true, condition: saved }).toEqual(
       readMetricRuleCondition("change", older),
     );
+  });
+});
+
+describe("the form of an insight rule", () => {
+  const english = getMessages("en").teamManagement.notifications;
+  const insight = {
+    check: "insight" as const,
+    categories: ["traffic", "data"],
+    direction: "down",
+    importantOnly: true,
+    moments: ["new", "recovered"],
+  };
+  const saved = rule({
+    type: "health",
+    siteId: null,
+    condition: insight,
+  });
+
+  it("is a health rule that may be about all sites", () => {
+    const form = inferFormFromRule(saved);
+    expect(form).toMatchObject({ type: "insight", siteId: "", insight });
+    expect(buildRulePayload(english, form, sites)).toMatchObject({
+      name: "Insights for All projects",
+      siteId: null,
+      type: "health",
+      schedule: { kind: "daily", time: "09:00", timezone: "UTC" },
+      condition: insight,
+    });
+    expect(ruleSiteLabel(english, new Map(), saved)).toBe("All projects");
+    expect(ruleSiteLabel(english, new Map(), rule({ siteId: null }))).toBe("-");
+    const text =
+      "Traffic, Data problems · For the worse · Important only · New insights, Changes that are back to usual";
+    expect(conditionLabel(english, terms, saved, categories)).toBe(text);
+    expect(ruleSummaryLines(english, terms, form, categories)).toEqual([text]);
+    expect(
+      conditionLabel(
+        english,
+        terms,
+        rule({ type: "health", condition: { check: "insight" } }),
+        categories,
+      ),
+    ).toBe("No conditions");
+    const soon = { kind: "interval", everyMinutes: 30 };
+    expect(scheduleLabel(english, { ...saved, schedule: soon })).toBe(
+      english.insight.sendSoon,
+    );
+    expect(
+      scheduleTextFromForm(english, { ...form, scheduleKind: "interval" }, 0),
+    ).toBe(english.insight.sendSoon);
+    expect(formConditionError(form)).toBeNull();
+    expect(
+      formConditionError({
+        ...form,
+        insight: { ...form.insight, moments: [] },
+      }),
+    ).toBe("invalid_insight");
+  });
+
+  it("starts with all sites, and leaves them with another type", () => {
+    const report = { ...EMPTY_FORM, siteId: "s1" };
+    const chosen = { ...report, ...formForType(report, "insight", sites) };
+    expect(chosen).toMatchObject({
+      type: "insight",
+      siteId: "",
+      scheduleKind: "daily",
+      time: "09:00",
+      insight: EMPTY_FORM.insight,
+    });
+    expect(EMPTY_FORM.insight.categories).toHaveLength(6);
+    expect(formForType(chosen, "insight", sites)).toEqual({});
+    expect({
+      ...chosen,
+      ...formForType(chosen, "health", sites),
+    }).toMatchObject({
+      type: "health",
+      siteId: "s1",
+      scheduleKind: "interval",
+      time: EMPTY_FORM.time,
+      everyMinutes: EMPTY_FORM.everyMinutes,
+    });
+    expect(formForType(chosen, "report", [])).toMatchObject({
+      siteId: "",
+      scheduleKind: "daily",
+    });
+  });
+
+  it("knows who will not hear about everything", () => {
+    const people = [
+      { userId: "all", role: "member", siteIds: [] },
+      { userId: "one", role: "member", siteIds: ["s1"] },
+      { userId: "other", role: "member", siteIds: ["s2"] },
+      { userId: "admin", role: "admin", siteIds: ["s2"] },
+    ] as unknown as MemberData[];
+    const limited = (patch: Partial<typeof EMPTY_FORM>) =>
+      recipientsWithLimits(
+        {
+          ...EMPTY_FORM,
+          recipientKind: "custom",
+          recipientUserIds: people.map(({ userId }) => userId),
+          ...patch,
+        },
+        people,
+      ).map(({ userId }) => userId);
+    expect(limited({ siteId: "s1" })).toEqual(["other"]);
+    expect(limited({ siteId: "" })).toEqual(["one", "other"]);
+    expect(limited({ siteId: "s1", recipientUserIds: ["one"] })).toEqual([]);
+    expect(limited({ siteId: "s1", recipientKind: "preset" })).toEqual([]);
+  });
+
+  it("knows whose insights would be a day late", () => {
+    const site = {
+      id: "s1",
+      enabled: true,
+      timeZone: "UTC",
+      runSlot: 20,
+      lastDay: 1,
+    };
+    const late = (
+      patch: Partial<typeof EMPTY_FORM>,
+      values: Partial<typeof site> | { timeZone: null; runSlot: null } = {},
+    ) =>
+      lateInsightSites(
+        {
+          ...EMPTY_FORM,
+          scheduleKind: "daily",
+          time: "09:00",
+          timezone: "UTC",
+          ...patch,
+        },
+        [{ ...site, ...values }],
+        Date.parse("2026-12-10T12:00:00Z"),
+      ).length;
+    // Analyzed at 10:00.
+    expect(late({})).toBe(1);
+    expect(late({ time: "10:00" })).toBe(0);
+    expect(late({ scheduleKind: "interval" })).toBe(0);
+    // 09:00 in New York is 14:00 for the site.
+    expect(late({ timezone: "America/New_York" })).toBe(0);
+    expect(late({}, { runSlot: 18 })).toBe(0);
+    expect(late({}, { enabled: false })).toBe(0);
+    expect(late({}, { timeZone: null, runSlot: null })).toBe(0);
   });
 });
