@@ -267,16 +267,21 @@ function hasEffectiveDurableObjectClass(
 
 export function validateTaskRunnerBinding(
   configPath: string,
-  options: { envName?: string; target?: DeployTarget } = {},
+  options: {
+    configLabel?: string;
+    envName?: string;
+    target?: DeployTarget;
+  } = {},
 ): void {
   if (options.target === "demo" || !fs.existsSync(configPath)) {
     return;
   }
+  const displayConfigPath = options.configLabel ?? configPath;
   const { rawConfig } = experimental_readRawConfig({
     config: configPath,
   });
   const { effectiveEnvName } = resolveEffectiveEnvName(
-    configPath,
+    displayConfigPath,
     rawConfig as FlattenedArtifactConfigShape,
     options.envName,
   );
@@ -285,7 +290,7 @@ export function validateTaskRunnerBinding(
   ) as WranglerEffectiveConfigShape | undefined;
   if (!selected) {
     throw new Error(
-      `Wrangler environment "${effectiveEnvName}" was not found in ${configPath}.`,
+      `Wrangler environment "${effectiveEnvName}" was not found in ${displayConfigPath}.`,
     );
   }
   if (String(selected.vars?.DISABLE_CRON_TASKS ?? "").trim() === "1") {
@@ -315,8 +320,8 @@ export function validateTaskRunnerBinding(
     missing.push('TaskRunner Durable Object migration (tag = "v5")');
   }
   const envLabel = effectiveEnvName
-    ? `environment "${effectiveEnvName}" of ${configPath}`
-    : configPath;
+    ? `environment "${effectiveEnvName}" of ${displayConfigPath}`
+    : displayConfigPath;
   throw new Error(
     `Wrangler config ${envLabel} is missing ${missing.join(" and ")}. ` +
       `Copy both the [[durable_objects.bindings]] entry for TASK_RUNNER_DO (class_name = "TaskRunner") ` +

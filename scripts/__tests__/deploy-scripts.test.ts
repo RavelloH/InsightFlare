@@ -2383,6 +2383,9 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
       expect(overrideRejected.stdout + overrideRejected.stderr).toMatch(
         /TASK_RUNNER_DO[\s\S]*class_name = "TaskRunner"[\s\S]*v5/,
       );
+      expect(overrideRejected.stdout + overrideRejected.stderr).toContain(
+        overriddenInvalidPath,
+      );
       expect(overrideRejected.stdout + overrideRejected.stderr).not.toContain(
         "Applying D1 migrations",
       );
@@ -2438,7 +2441,7 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
       );
       expect(accepted.status, accepted.stdout + accepted.stderr).toBe(0);
 
-      // 4. Explicit DISABLE_CRON_TASKS = "1" passes prebuild cleanly without TASK_RUNNER_DO
+      // 4. Explicit file-defined DISABLE_CRON_TASKS = "1" passes prebuild cleanly without TASK_RUNNER_DO
       const disabledAccepted = spawnSync(
         process.execPath,
         [
@@ -2461,6 +2464,150 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
         disabledAccepted.status,
         disabledAccepted.stdout + disabledAccepted.stderr,
       ).toBe(0);
+
+      // 5. Old TOML lacking TASK_RUNNER_DO and with DISABLE_CRON_TASKS unset passes when env sets DISABLE_CRON_TASKS=1
+      const unsetCronPath = path.join(dir, "wrangler.unset-cron.toml");
+      fs.writeFileSync(
+        unsetCronPath,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "INGEST_DO"',
+          'class_name = "IngestDurableObject"',
+          "[[migrations]]",
+          'tag = "v1"',
+          'new_sqlite_classes = ["IngestDurableObject"]',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "insightflare"',
+          'database_id = "01234567-89ab-cdef-0123-456789abcdef"',
+          `migrations_dir = ${JSON.stringify(migrationsDir)}`,
+        ].join("\n") + "\n",
+      );
+
+      const envDisabledFromUnset = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "cf",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          unsetCronPath,
+        ],
+        {
+          cwd: dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            DISABLE_CRON_TASKS: "1",
+          },
+        },
+      );
+      expect(
+        envDisabledFromUnset.status,
+        envDisabledFromUnset.stdout + envDisabledFromUnset.stderr,
+      ).toBe(0);
+      expect(fs.readFileSync(unsetCronPath, "utf8")).toContain(
+        'DISABLE_CRON_TASKS = "1"',
+      );
+
+      // 6. Old TOML lacking TASK_RUNNER_DO with file DISABLE_CRON_TASKS = "0" passes when env overrides DISABLE_CRON_TASKS=1
+      const zeroCronPath = path.join(dir, "wrangler.zero-cron.toml");
+      fs.writeFileSync(
+        zeroCronPath,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          'DISABLE_CRON_TASKS = "0"',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "insightflare"',
+          'database_id = "01234567-89ab-cdef-0123-456789abcdef"',
+          `migrations_dir = ${JSON.stringify(migrationsDir)}`,
+        ].join("\n") + "\n",
+      );
+
+      const envDisabledFromZero = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "cf",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          zeroCronPath,
+        ],
+        {
+          cwd: dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            DISABLE_CRON_TASKS: "1",
+          },
+        },
+      );
+      expect(
+        envDisabledFromZero.status,
+        envDisabledFromZero.stdout + envDisabledFromZero.stderr,
+      ).toBe(0);
+      expect(fs.readFileSync(zeroCronPath, "utf8")).toContain(
+        'DISABLE_CRON_TASKS = "1"',
+      );
+
+      // 7. Named environment lacking TASK_RUNNER_DO passes when env sets DISABLE_CRON_TASKS=1
+      const namedEnvCronPath = path.join(dir, "wrangler.named-env-cron.toml");
+      fs.writeFileSync(
+        namedEnvCronPath,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[env.staging]",
+          'name = "insightflare-staging"',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "insightflare-staging"',
+          'database_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"',
+          `migrations_dir = ${JSON.stringify(migrationsDir)}`,
+        ].join("\n") + "\n",
+      );
+
+      const namedEnvDisabled = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "cf",
+          "--dry-run",
+          "--skip-sdk",
+          "--env",
+          "staging",
+          "--config",
+          namedEnvCronPath,
+        ],
+        {
+          cwd: dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            DISABLE_CRON_TASKS: "1",
+          },
+        },
+      );
+      expect(
+        namedEnvDisabled.status,
+        namedEnvDisabled.stdout + namedEnvDisabled.stderr,
+      ).toBe(0);
+      const updatedNamedContent = fs.readFileSync(namedEnvCronPath, "utf8");
+      expect(updatedNamedContent).toContain("[env.staging.vars]");
+      expect(updatedNamedContent).toContain('DISABLE_CRON_TASKS = "1"');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
