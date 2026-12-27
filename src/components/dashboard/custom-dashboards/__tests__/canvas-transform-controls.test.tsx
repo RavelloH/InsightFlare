@@ -1104,6 +1104,171 @@ describe("Canvas calculations", () => {
       onlyRatios,
       true,
     );
+
+    // Shifted (lag/lead) outputs preserve equal-weight average eligibility in
+    // the editor for qualifying counts without offering shifted rates/durations
+    // or making shifted columns additive for sums.
+    for (const shiftOp of ["lag", "lead"] as const) {
+      const shiftedMixedFields: readonly BindableField[] = [
+        {
+          datasetId: "shifted",
+          column: {
+            id: "at",
+            label: "Date",
+            type: "instant",
+            role: "dimension",
+            unit: "epoch-ms",
+            nullable: false,
+            aggregation: null,
+            additivity: "unknown",
+            semanticType: "time-bucket",
+            timeInterval: "day",
+          },
+        },
+        {
+          datasetId: "shifted",
+          column: {
+            id: "shiftedVisitors",
+            label: "Shifted visitors",
+            type: "integer",
+            role: "measure",
+            unit: "count",
+            nullable: true,
+            aggregation: `result:${shiftOp}`,
+            additivity: "non-additive",
+            semanticType: "count",
+            equalWeightAverageable: true,
+          },
+        },
+        {
+          datasetId: "shifted",
+          column: {
+            id: "shiftedBounceRate",
+            label: "Shifted bounce rate",
+            type: "number",
+            role: "measure",
+            unit: "ratio",
+            nullable: true,
+            aggregation: `result:${shiftOp}`,
+            additivity: "non-additive",
+            semanticType: "ratio",
+          },
+        },
+        {
+          datasetId: "shifted",
+          column: {
+            id: "shiftedAvgDuration",
+            label: "Shifted average duration",
+            type: "number",
+            role: "measure",
+            unit: "ms",
+            nullable: true,
+            aggregation: `result:${shiftOp}`,
+            additivity: "non-additive",
+            semanticType: "duration",
+          },
+        },
+      ];
+
+      await harness(
+        async ({ click, choose, optionsOf, isDisabled, hasInput }) => {
+          await click("Add calculation");
+          await choose("Calculation", "window");
+          await choose("Input data", "shifted");
+
+          for (const operation of ["rollingAvg", "cumulativeAvg"]) {
+            await choose("Calculation", operation, 1);
+            expect(optionsOf("Field")).toEqual(["shiftedVisitors"]);
+            expect(isDisabled("Field")).toBe(false);
+          }
+
+          // Shifted columns remain non-additive -> known schema with zero additive fields stays disabled.
+          for (const operation of ["rollingSum", "cumulativeSum"]) {
+            await choose("Calculation", operation, 1);
+            expect(hasInput("Field")).toBe(false);
+            expect(optionsOf("Field")).toEqual([]);
+            expect(isDisabled("Field")).toBe(true);
+          }
+
+          await choose("Calculation", "group");
+          await choose("Input data", "shifted");
+          await choose("Summarize as", "avg");
+          expect(optionsOf("Field 1")).toEqual(["shiftedVisitors"]);
+          expect(isDisabled("Field 1")).toBe(false);
+
+          await choose("Summarize as", "sum");
+          expect(hasInput("Field 1")).toBe(false);
+          expect(optionsOf("Field 1")).toEqual([]);
+          expect(isDisabled("Field 1")).toBe(true);
+        },
+        [
+          {
+            id: "shifted",
+            kind: "window",
+            inputs: ["q"],
+            params: {
+              operation: shiftOp,
+              fieldId: "visitors",
+              as: "shiftedVisitors",
+              offset: 1,
+              partitionBy: [],
+              order: [{ fieldId: "at", direction: "asc", absent: "last" }],
+              warmup: "null",
+              gap: "availableOnly",
+              ties: "competition",
+            },
+          },
+        ],
+        true,
+        shiftedMixedFields,
+        true,
+      );
+
+      // Known schema with only shifted rates/durations keeps known-empty disabled selector.
+      const shiftedOnlyIneligible = shiftedMixedFields.filter(
+        ({ column }) => column.id !== "shiftedVisitors",
+      );
+      await harness(
+        async ({ click, choose, optionsOf, isDisabled, hasInput }) => {
+          await click("Add calculation");
+          await choose("Calculation", "window");
+          await choose("Input data", "shifted");
+          for (const operation of ["rollingAvg", "cumulativeAvg"]) {
+            await choose("Calculation", operation, 1);
+            expect(hasInput("Field")).toBe(false);
+            expect(optionsOf("Field")).toEqual([]);
+            expect(isDisabled("Field")).toBe(true);
+          }
+          await choose("Calculation", "group");
+          await choose("Input data", "shifted");
+          await choose("Summarize as", "avg");
+          expect(hasInput("Field 1")).toBe(false);
+          expect(optionsOf("Field 1")).toEqual([]);
+          expect(isDisabled("Field 1")).toBe(true);
+        },
+        [
+          {
+            id: "shifted",
+            kind: "window",
+            inputs: ["q"],
+            params: {
+              operation: shiftOp,
+              fieldId: "bounceRate",
+              as: "shiftedBounceRate",
+              offset: 1,
+              partitionBy: [],
+              order: [{ fieldId: "at", direction: "asc", absent: "last" }],
+              warmup: "null",
+              gap: "availableOnly",
+              ties: "competition",
+            },
+          },
+        ],
+        true,
+        shiftedOnlyIneligible,
+        true,
+      );
+    }
   });
 });
 

@@ -329,10 +329,23 @@ const NON_ADDITIVE_COUNT_AGGREGATIONS = new Set<string>([
  * rates, percentiles, spreads, ranks, formulas, and prior averages are not. */
 export function canEqualWeightAverageCanvasColumn(
   column: Pick<DatasetColumn, "role" | "type" | "semanticType"> &
-    Partial<Pick<DatasetColumn, "unit" | "additivity" | "aggregation">>,
+    Partial<
+      Pick<
+        DatasetColumn,
+        "unit" | "additivity" | "aggregation" | "equalWeightAverageable"
+      >
+    >,
 ): boolean {
   if (!NUMERIC_FIELD_TYPES.includes(column.type)) return false;
   if (column.additivity === "additive") return true;
+  if (column.equalWeightAverageable === true) {
+    return (
+      column.role === "measure" &&
+      column.semanticType !== "rank" &&
+      column.semanticType !== "ratio" &&
+      column.semanticType !== "index"
+    );
+  }
   return (
     column.role === "measure" &&
     (column.unit === "count" || column.unit === null) &&

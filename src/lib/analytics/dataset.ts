@@ -87,6 +87,9 @@ export interface DatasetColumn {
   readonly exclusivePart?: { readonly whole: string; readonly part: string };
   /** Each value starts one calendar period of this length. */
   readonly timeInterval?: DatasetTimeInterval;
+  /** Row-shifted copies (lag/lead) preserve equal-weight averaging eligibility
+   * from their source column without becoming additive for sums/ratios. */
+  readonly equalWeightAverageable?: boolean;
 }
 
 export interface DatasetRow {

@@ -2277,6 +2277,113 @@ describe("bounded Canvas transform DAG", () => {
           ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
         }
       }
+      // Shifted qualifying counts (lag/lead) remain eligible for equal-weight
+      // group.avg, while shifted ratios/durations and sums stay rejected.
+      for (const shiftOp of ["lag", "lead"] as const) {
+        for (const [fieldId, expected] of [
+          ["visitors", shiftOp === "lag" ? 40 : 10],
+          ["sessions", shiftOp === "lag" ? 60 : 20],
+          ["views", shiftOp === "lag" ? 100 : 1],
+        ] as const) {
+          const shiftedGroupAvg = read(
+            executeCanvasTransforms(
+              [withCounts],
+              [
+                step({
+                  id: "s",
+                  kind: "window",
+                  inputs: ["q"],
+                  params: {
+                    operation: shiftOp,
+                    fieldId,
+                    as: "shifted",
+                    offset: 1,
+                    partitionBy: [],
+                    order: ordering("time"),
+                  },
+                }),
+                step({
+                  id: "g",
+                  kind: "group",
+                  inputs: ["s"],
+                  params: {
+                    keys: [],
+                    measures: [
+                      { as: "avg", fieldId: "shifted", operator: "avg" },
+                    ],
+                  },
+                }),
+              ],
+            ),
+            "g",
+          );
+          expect(shiftedGroupAvg.rows[0]!.values.avg).toEqual(v(expected));
+          expect(
+            executeCanvasTransforms(
+              [withCounts],
+              [
+                step({
+                  id: "s",
+                  kind: "window",
+                  inputs: ["q"],
+                  params: {
+                    operation: shiftOp,
+                    fieldId,
+                    as: "shifted",
+                    offset: 1,
+                    partitionBy: [],
+                    order: ordering("time"),
+                  },
+                }),
+                step({
+                  id: "g",
+                  kind: "group",
+                  inputs: ["s"],
+                  params: {
+                    keys: [],
+                    measures: [
+                      { as: "total", fieldId: "shifted", operator: "sum" },
+                    ],
+                  },
+                }),
+              ],
+            ),
+          ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+        }
+        for (const fieldId of ["bounce_rate", "avg_duration"]) {
+          expect(
+            executeCanvasTransforms(
+              [withCounts],
+              [
+                step({
+                  id: "s",
+                  kind: "window",
+                  inputs: ["q"],
+                  params: {
+                    operation: shiftOp,
+                    fieldId,
+                    as: "shifted",
+                    offset: 1,
+                    partitionBy: [],
+                    order: ordering("time"),
+                  },
+                }),
+                step({
+                  id: "g",
+                  kind: "group",
+                  inputs: ["s"],
+                  params: {
+                    keys: [],
+                    measures: [
+                      { as: "avg", fieldId: "shifted", operator: "avg" },
+                    ],
+                  },
+                }),
+              ],
+            ),
+          ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+        }
+      }
       // Re-averaging a prior rollingAvg output (even of a count) is rejected.
       expect(
         executeCanvasTransforms(

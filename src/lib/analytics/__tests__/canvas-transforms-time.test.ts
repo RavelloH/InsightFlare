@@ -536,4 +536,377 @@ describe("Canvas time periods", () => {
       ),
     ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
   });
+
+  it("preserves equal-weight average provenance through lag and lead for qualifying counts without allowing shifted rates or prior averages", () => {
+    const day = 86_400_000;
+    const visitors = measure("visitors", {
+      label: "traffic.visitors",
+      type: "integer",
+      unit: "count",
+      nullable: true,
+      additivity: "non-additive",
+      aggregation: "traffic.visitors",
+      semanticType: "count",
+    });
+    const sessions = measure("sessions", {
+      label: "traffic.sessions",
+      type: "integer",
+      unit: "count",
+      nullable: true,
+      additivity: "non-additive",
+      aggregation: "traffic.sessions",
+      semanticType: "count",
+    });
+    const views = measure("views", {
+      label: "traffic.views",
+      type: "integer",
+      unit: "count",
+      nullable: false,
+      additivity: "additive",
+      aggregation: "traffic.views",
+      semanticType: "count",
+    });
+    const bounceRate = measure("bounce_rate", {
+      label: "traffic.bounce-rate",
+      type: "number",
+      unit: "ratio",
+      nullable: true,
+      additivity: "non-additive",
+      aggregation: "traffic.bounce-rate",
+      semanticType: "ratio",
+    });
+    const avgDuration = measure("avg_duration", {
+      label: "traffic.avg-duration",
+      type: "number",
+      unit: "ms",
+      nullable: true,
+      additivity: "non-additive",
+      aggregation: "traffic.avg-duration",
+      semanticType: "duration",
+    });
+    const daily = table(
+      [at(), views, visitors, sessions, bounceRate, avgDuration],
+      [10, 20, 30, 40, 50, 60, 70, 80].map((count, index) => [
+        v(start + index * day),
+        v(count * 2),
+        v(count),
+        v(count + 5),
+        v(0.1 * (index + 1)),
+        v(1_000 * (index + 1)),
+      ]),
+    );
+    const order = [{ fieldId: "at", direction: "asc", absent: "last" }];
+
+    // Positive: daily traffic.visitors / sessions / views -> lag(1) or lead(1) -> 7-day rollingAvg.
+    for (const [fieldId, shiftOp, expectedRowIndex, expectedValue] of [
+      ["visitors", "lag", 7, 40],
+      ["visitors", "lead", 6, 50],
+      ["sessions", "lag", 7, 45],
+      ["sessions", "lead", 6, 55],
+      ["views", "lag", 7, 80],
+      ["views", "lead", 6, 100],
+    ] as const) {
+      const shiftedStep = step({
+        id: "shifted",
+        kind: "window",
+        inputs: ["q"],
+        params: {
+          operation: shiftOp,
+          fieldId,
+          as: "shifted_count",
+          offset: 1,
+          partitionBy: [],
+          order,
+        },
+      });
+      const smoothStep = step({
+        id: "smooth",
+        kind: "window",
+        inputs: ["shifted"],
+        params: {
+          operation: "rollingAvg",
+          fieldId: "shifted_count",
+          as: "ma7",
+          frame: 7,
+          partitionBy: [],
+          order,
+        },
+      });
+      const out = executeCanvasTransforms([daily], [shiftedStep, smoothStep]);
+      if (!out.ok) throw new Error(JSON.stringify(out.issue));
+      const shiftedCol = out.datasets
+        .get("shifted")!
+        .columns.find((c) => c.id === "shifted_count");
+      expect(shiftedCol).toMatchObject({
+        type: "integer",
+        unit: "count",
+        aggregation: `result:${shiftOp}`,
+        additivity: "non-additive",
+        equalWeightAverageable: true,
+      });
+      const smoothTable = out.datasets.get("smooth")!;
+      const smoothCol = smoothTable.columns.find((c) => c.id === "ma7");
+      expect(smoothCol).toMatchObject({
+        type: "number",
+        unit: "count",
+        aggregation: "result:rollingAvg",
+        additivity: "non-additive",
+      });
+      expect(smoothCol?.equalWeightAverageable).toBeUndefined();
+      expect(smoothTable.rows[expectedRowIndex]!.values.ma7).toEqual(
+        v(expectedValue),
+      );
+      expect(smoothTable.rows[shiftOp === "lag" ? 0 : 7]!.values.ma7).toEqual({
+        kind: "missing",
+      });
+    }
+
+    // Chained lag(1) -> lead(1) preserves provenance through multiple shifts.
+    const chained = executeCanvasTransforms(
+      [daily],
+      [
+        step({
+          id: "s1",
+          kind: "window",
+          inputs: ["q"],
+          params: {
+            operation: "lag",
+            fieldId: "visitors",
+            as: "prev_visitors",
+            offset: 1,
+            partitionBy: [],
+            order,
+          },
+        }),
+        step({
+          id: "s2",
+          kind: "window",
+          inputs: ["s1"],
+          params: {
+            operation: "lead",
+            fieldId: "prev_visitors",
+            as: "reshifted_visitors",
+            offset: 1,
+            partitionBy: [],
+            order,
+          },
+        }),
+        step({
+          id: "s3",
+          kind: "window",
+          inputs: ["s2"],
+          params: {
+            operation: "rollingAvg",
+            fieldId: "reshifted_visitors",
+            as: "ma7",
+            frame: 7,
+            partitionBy: [],
+            order,
+          },
+        }),
+      ],
+    );
+    expect(chained.ok).toBe(true);
+
+    // Negative: shifted rates/ratios/duration means remain rejected for rollingAvg/cumulativeAvg.
+    for (const fieldId of ["bounce_rate", "avg_duration"]) {
+      for (const shiftOp of ["lag", "lead"] as const) {
+        const shiftedOnly = executeCanvasTransforms(
+          [daily],
+          [
+            step({
+              id: "shifted",
+              kind: "window",
+              inputs: ["q"],
+              params: {
+                operation: shiftOp,
+                fieldId,
+                as: "shifted_metric",
+                offset: 1,
+                partitionBy: [],
+                order,
+              },
+            }),
+          ],
+        );
+        if (!shiftedOnly.ok) throw new Error(JSON.stringify(shiftedOnly.issue));
+        const col = shiftedOnly.datasets
+          .get("shifted")!
+          .columns.find((c) => c.id === "shifted_metric");
+        expect(col?.equalWeightAverageable).toBeUndefined();
+        expect(col?.unit).toBe(fieldId === "bounce_rate" ? "ratio" : "ms");
+
+        for (const avgOp of ["rollingAvg", "cumulativeAvg"] as const) {
+          expect(
+            executeCanvasTransforms(
+              [daily],
+              [
+                step({
+                  id: "shifted",
+                  kind: "window",
+                  inputs: ["q"],
+                  params: {
+                    operation: shiftOp,
+                    fieldId,
+                    as: "shifted_metric",
+                    offset: 1,
+                    partitionBy: [],
+                    order,
+                  },
+                }),
+                step({
+                  id: "smooth",
+                  kind: "window",
+                  inputs: ["shifted"],
+                  params: {
+                    operation: avgOp,
+                    fieldId: "shifted_metric",
+                    as: "bad_avg",
+                    ...(avgOp === "rollingAvg" ? { frame: 7 } : {}),
+                    partitionBy: [],
+                    order,
+                  },
+                }),
+              ],
+            ),
+          ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+        }
+      }
+    }
+
+    // Negative: shifting a prior rollingAvg (or averaging a rollingAvg of a shifted count) is rejected.
+    for (const shiftOp of ["lag", "lead"] as const) {
+      expect(
+        executeCanvasTransforms(
+          [daily],
+          [
+            step({
+              id: "ma1",
+              kind: "window",
+              inputs: ["q"],
+              params: {
+                operation: "rollingAvg",
+                fieldId: "visitors",
+                as: "ma7_first",
+                frame: 7,
+                partitionBy: [],
+                order,
+              },
+            }),
+            step({
+              id: "shifted",
+              kind: "window",
+              inputs: ["ma1"],
+              params: {
+                operation: shiftOp,
+                fieldId: "ma7_first",
+                as: "shifted_ma",
+                offset: 1,
+                partitionBy: [],
+                order,
+              },
+            }),
+            step({
+              id: "ma2",
+              kind: "window",
+              inputs: ["shifted"],
+              params: {
+                operation: "rollingAvg",
+                fieldId: "shifted_ma",
+                as: "ma_of_ma",
+                frame: 7,
+                partitionBy: [],
+                order,
+              },
+            }),
+          ],
+        ),
+      ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+
+      // Negative: rollingAvg strips equalWeightAverageable so a second rollingAvg fails.
+      expect(
+        executeCanvasTransforms(
+          [daily],
+          [
+            step({
+              id: "shifted",
+              kind: "window",
+              inputs: ["q"],
+              params: {
+                operation: shiftOp,
+                fieldId: "visitors",
+                as: "shifted_visitors",
+                offset: 1,
+                partitionBy: [],
+                order,
+              },
+            }),
+            step({
+              id: "ma1",
+              kind: "window",
+              inputs: ["shifted"],
+              params: {
+                operation: "rollingAvg",
+                fieldId: "shifted_visitors",
+                as: "ma7",
+                frame: 7,
+                partitionBy: [],
+                order,
+              },
+            }),
+            step({
+              id: "ma2",
+              kind: "window",
+              inputs: ["ma1"],
+              params: {
+                operation: "rollingAvg",
+                fieldId: "ma7",
+                as: "ma_of_ma",
+                frame: 7,
+                partitionBy: [],
+                order,
+              },
+            }),
+          ],
+        ),
+      ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+
+      // Negative: shifted columns remain non-additive and cannot be summed.
+      for (const fieldId of ["visitors", "views"]) {
+        expect(
+          executeCanvasTransforms(
+            [daily],
+            [
+              step({
+                id: "shifted",
+                kind: "window",
+                inputs: ["q"],
+                params: {
+                  operation: shiftOp,
+                  fieldId,
+                  as: "shifted_count",
+                  offset: 1,
+                  partitionBy: [],
+                  order,
+                },
+              }),
+              step({
+                id: "summed",
+                kind: "window",
+                inputs: ["shifted"],
+                params: {
+                  operation: "rollingSum",
+                  fieldId: "shifted_count",
+                  as: "bad_sum",
+                  frame: 7,
+                  partitionBy: [],
+                  order,
+                },
+              }),
+            ],
+          ),
+        ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+      }
+    }
+  });
 });

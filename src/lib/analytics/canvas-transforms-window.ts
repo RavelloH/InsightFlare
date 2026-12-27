@@ -89,13 +89,19 @@ function planWindowColumns(
       "Window averages require an additive metric or per-row count; compute weighted ratios with rollingSum or cumulativeSum and a formula step",
     );
   }
+  const { equalWeightAverageable: _equalWeightAverageable, ...baseField } =
+    field;
+  const shifted = p.operation === "lag" || p.operation === "lead";
   const column: DatasetColumn = {
-    ...field,
+    ...baseField,
     id: p.as,
     role: "measure",
     nullable: true,
     aggregation: "result:" + p.operation,
     additivity: "non-additive",
+    ...(shifted && canEqualWeightAverageCanvasColumn(field)
+      ? ({ equalWeightAverageable: true } as const)
+      : {}),
     ...(p.operation === "rank"
       ? ({ type: "integer", unit: "count", semanticType: "rank" } as const)
       : p.operation === "rateOfChange"
@@ -608,8 +614,10 @@ function planNormalizeColumns(
       "Percent of total requires an additive field",
     );
   }
+  const { equalWeightAverageable: _equalWeightAverageable, ...baseField } =
+    field;
   const column: DatasetColumn = {
-    ...field,
+    ...baseField,
     id: p.as,
     type: field.type === "decimal" ? "decimal" : "number",
     unit: p.method === "indexBase100" ? null : "ratio",

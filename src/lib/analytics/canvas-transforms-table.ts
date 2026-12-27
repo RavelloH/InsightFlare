@@ -309,7 +309,8 @@ export function canvasAppendColumns(
         a.measuredField !== b.measuredField ||
         a.timeInterval !== b.timeInterval ||
         a.aggregation !== b.aggregation ||
-        a.additivity !== b.additivity
+        a.additivity !== b.additivity ||
+        a.equalWeightAverageable !== b.equalWeightAverageable
       );
     })
   )
@@ -777,6 +778,7 @@ function repeatedCanvasColumn(column: DatasetColumn): DatasetColumn {
   const {
     measuredField: _measuredField,
     exclusivePart: _exclusivePart,
+    equalWeightAverageable: _equalWeightAverageable,
     ...rest
   } = column;
   return column.additivity === "additive"

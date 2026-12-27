@@ -141,7 +141,11 @@ export function gapFillColumns(
   // An estimate is no observation: it cannot be added up or recombined.
   return input.columns.map((column) => {
     if (column.role === "dimension") return column;
-    const { measuredField: _measuredField, ...rest } = column;
+    const {
+      measuredField: _measuredField,
+      equalWeightAverageable: _equalWeightAverageable,
+      ...rest
+    } = column;
     return {
       ...rest,
       type:
