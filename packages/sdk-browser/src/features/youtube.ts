@@ -1,5 +1,5 @@
 import { allowed, S, syncMode } from "../kernel";
-import { post, showing, watchEmbeds } from "./embeds";
+import { type Embed, post, showing, watchEmbeds } from "./embeds";
 import { failed, finish, paused, playing } from "./playback";
 
 /** What a player says about itself, a few changed values at a time. */
@@ -15,11 +15,14 @@ interface Info {
 }
 
 const states = new WeakMap<object, number | undefined>();
-const pending = new Set<ReturnType<typeof setTimeout>>();
+const pending = new Map<Embed, ReturnType<typeof setTimeout>>();
 
 S.modes_.push(() => {
   if (allowed()) return;
-  for (const timer of pending) clearTimeout(timer);
+  for (const [embed, timer] of pending) {
+    clearTimeout(timer);
+    embed.asked_ = false;
+  }
   pending.clear();
 });
 
@@ -60,17 +63,20 @@ watchEmbeds(
     // time to ask, because scripts often load with the first click.
     if (/[?&]enablejsapi=1/.test(embed.frame_.src)) {
       const timer = setTimeout(() => {
-        pending.delete(timer);
+        pending.delete(embed);
         syncMode();
+        if (!allowed()) {
+          embed.asked_ = false;
+          return;
+        }
         if (
-          allowed() &&
           !embed.heard_ &&
           !(window as { YT?: unknown }).YT &&
           !document.querySelector('script[src*="youtube.com/iframe_api"]')
         )
           post(embed, { event: "listening", channel: "widget" });
       }, 1000);
-      pending.add(timer);
+      pending.set(embed, timer);
     }
   },
 );

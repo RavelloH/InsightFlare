@@ -128,7 +128,8 @@ export function showing(embed: Embed, id: unknown) {
 
 export const post = (embed: Embed, message: object) => {
   syncMode();
-  if (!allowed() || embed.frame_.src != embed.src_) return;
+  if (!allowed() || embed.frame_.src != embed.src_ || isPrivate(embed.frame_))
+    return;
   try {
     embed.frame_.contentWindow?.postMessage(
       JSON.stringify(message),

@@ -398,6 +398,67 @@ describe("YouTube players", () => {
     expect(player.asked()).toEqual([]);
   });
 
+  it("recovers a cancelled YouTube handshake after re-enable and refocus without replaying revoked data or duplicating completed handshakes", async () => {
+    const page = visit("youtube", FRAME);
+    const player = embed(page);
+
+    // 1. First focus schedules the 1000ms handshake timer; revoke before timeout.
+    player.click();
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    expect(player.asked()).toEqual([]);
+    page.api().setMode("disabled");
+    expect(vi.getTimerCount()).toBe(0);
+
+    // 2. While disabled, time passing and player messages must neither post nor record.
+    vi.advanceTimersByTime(5000);
+    player.say(info({ playerState: 1, currentTime: 0 }));
+    expect(vi.getTimerCount()).toBe(0);
+    expect(player.asked()).toEqual([]);
+    expect(await media(page)).toEqual([]);
+
+    // 3. Re-enable and refocus the same unanswered iframe: handshake recovers cleanly.
+    page.api().setMode("active");
+    player.click();
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    expect(player.asked()).toEqual([]);
+    vi.advanceTimersByTime(1000);
+    expect(player.asked()).toEqual([
+      [{ event: "listening", channel: "widget" }, "https://www.youtube.com"],
+    ]);
+
+    // 4. Subsequent revoke/re-enable/refocus after the handshake was already sent
+    //    must not issue a duplicate handshake.
+    page.api().setMode("disabled");
+    expect(vi.getTimerCount()).toBe(0);
+    page.api().setMode("active");
+    player.click();
+    vi.advanceTimersByTime(1000);
+    expect(player.asked()).toHaveLength(1);
+
+    // 5. Playback after recovery records only post-recovery data (no revoked replay).
+    player.say(info({ playerState: 1, currentTime: 5 }));
+    now += 2000;
+    player.say(info({ playerState: 0, currentTime: 7 }));
+    expect(await summary(page)).toEqual([
+      ["start"],
+      ["end", 2000, undefined, true],
+    ]);
+  });
+
+  it("skips delayed handshake if the iframe becomes private or ignored before timeout", () => {
+    for (const attr of [
+      "data-insightflare-private",
+      "data-insightflare-ignore",
+    ]) {
+      const page = visit("youtube", `<div>${FRAME}</div>`);
+      const player = embed(page);
+      player.click();
+      player.frame.parentElement!.setAttribute(attr, "");
+      vi.advanceTimersByTime(1000);
+      expect(player.asked()).toEqual([]);
+    }
+  });
+
   it("fails silently if iframe.src is cleared during the handshake delay", () => {
     for (const clear of [
       (frame: HTMLIFrameElement) => {
@@ -502,12 +563,17 @@ describe("Vimeo players", () => {
 
     page.api().setMode("active");
     first.click();
-    expect(first.asked().length).toBeGreaterThan(5);
+    const firstAskCount = first.asked().length;
+    expect(firstAskCount).toBeGreaterThan(5);
     page.api().setMode("disabled");
     expect(vi.getTimerCount()).toBe(0);
     second.focus();
     vi.advanceTimersByTime(5000);
     expect(vi.getTimerCount()).toBe(0);
     expect(second.asked()).toEqual([]);
+
+    page.api().setMode("active");
+    first.click();
+    expect(first.asked()).toHaveLength(firstAskCount);
   });
 });
