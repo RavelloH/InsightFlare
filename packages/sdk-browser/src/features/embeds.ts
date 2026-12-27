@@ -79,10 +79,11 @@ function embedOf(
 let looking: ReturnType<typeof setTimeout> | undefined;
 let polledFrame: HTMLIFrameElement | undefined;
 let polledSrc: string | undefined;
+let polledPending: Provider | undefined;
 let polls = 0;
 
 function stopLooking() {
-  polledFrame = polledSrc = undefined;
+  polledFrame = polledSrc = polledPending = undefined;
   polls = 0;
 }
 
@@ -91,20 +92,25 @@ function look() {
   syncMode();
   const frame = document.activeElement;
   if (!allowed() || frame?.localName != "iframe") return stopLooking();
-  const src = (frame as HTMLIFrameElement).src;
-  if (frame != polledFrame || src != polledSrc) {
-    polledFrame = frame as HTMLIFrameElement;
+  const iframe = frame as HTMLIFrameElement;
+  const src = iframe.src;
+  const changed = iframe != polledFrame || src != polledSrc;
+  if (changed) {
+    polledFrame = iframe;
     polledSrc = src;
     polls = 0;
-    for (const provider of providers) {
-      if (off(provider[0])) continue;
-      const embed = embedOf(provider, polledFrame);
-      if (!embed) continue;
-      if (!embed.heard_ && !embed.asked_) {
-        embed.asked_ = true;
-        provider[3](embed);
+    polledPending = providers.find(([, re]) => re.test(src));
+  }
+  if (polledPending && (changed || polls >= MAX_FAST_POLLS)) {
+    if (!off(polledPending[0])) {
+      const embed = embedOf(polledPending, iframe);
+      if (embed) {
+        if (!embed.heard_ && !embed.asked_) {
+          embed.asked_ = true;
+          polledPending[3](embed);
+        }
+        if (embed.heard_ || embed.asked_) polledPending = undefined;
       }
-      break;
     }
   }
   if (!allowed()) return stopLooking();
@@ -211,6 +217,10 @@ export const post = (embed: Embed, message: object) => {
       // Frame src may be cleared or invalid during SPA unmount.
     }
   }
-  if (!embed.heard_) embed.asked_ = false;
+  if (!embed.heard_) {
+    embed.asked_ = false;
+    if (embed.frame_ == polledFrame && embed.src_ == polledSrc)
+      polledPending = providers.find(([feature]) => feature == embed.feature_);
+  }
   return false;
 };

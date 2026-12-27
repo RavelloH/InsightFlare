@@ -1272,4 +1272,107 @@ describe("embedded player caching, polling, and shared listeners", () => {
     vi.advanceTimersByTime(60000);
     expect(yt.asked()).toHaveLength(1);
   });
+
+  it("initializes a focused Vimeo iframe once after a private/ignore marker is removed without blur, refocus, or synthetic messages", async () => {
+    for (const attr of [
+      "data-insightflare-private",
+      "data-insightflare-ignore",
+    ]) {
+      const page = visitBoth(
+        `<div id="wrap" ${attr}><iframe src="${VIMEO_SRC}"></iframe></div>`,
+      );
+      const vimeo = embed(page, 0);
+      const wrap = page.doc.querySelector("#wrap")!;
+
+      // 1. Focus the Vimeo iframe under a private ancestor with no proactive postMessage.
+      vimeo.click();
+      expect(vimeo.asked()).toEqual([]);
+
+      // 2. Over 15s while private: zero posts, zero media events, and bounded slow-interval checks.
+      const privateClosestSpy = vi.spyOn(vimeo.frame, "closest");
+      vi.advanceTimersByTime(15000);
+      expect(vimeo.asked()).toEqual([]);
+      expect(await media(page)).toEqual([]);
+      expect(privateClosestSpy.mock.calls.length).toBeLessThanOrEqual(4);
+      privateClosestSpy.mockRestore();
+
+      // 3. Remove the private marker while keeping the same focused iframe/src,
+      //    with no window blur, no refocus, and no synthetic postMessage.
+      wrap.removeAttribute(attr);
+      vi.advanceTimersByTime(5000);
+      const askCount = vimeo.asked().length;
+      expect(askCount).toBe(10);
+      expect(vimeo.asked()).toContainEqual([
+        { method: "addEventListener", value: "playing" },
+        "https://player.vimeo.com",
+      ]);
+      expect(vimeo.asked()).toContainEqual([
+        { method: "getVideoTitle" },
+        "https://player.vimeo.com",
+      ]);
+
+      // 4. Waiting through 75s total must not duplicate initialization or re-run closest()
+      //    now that the embed is initialized.
+      const postInitClosestSpy = vi.spyOn(vimeo.frame, "closest");
+      vi.advanceTimersByTime(55000);
+      expect(vimeo.asked()).toHaveLength(askCount);
+      expect(postInitClosestSpy).not.toHaveBeenCalled();
+      postInitClosestSpy.mockRestore();
+
+      // Leaving the iframe stops polling cleanly.
+      Object.defineProperty(page.doc, "activeElement", {
+        configurable: true,
+        get: () => page.doc.body,
+      });
+      vi.advanceTimersByTime(5000);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+
+    // Consent disabled or runtime disable: ["vimeo"] must still block after marker removal.
+    const disabledPage = visitBoth(
+      `<div id="wrap" data-insightflare-private><iframe src="${VIMEO_SRC}"></iframe></div>`,
+    );
+    const disabledVimeo = embed(disabledPage, 0);
+    disabledVimeo.click();
+    vi.advanceTimersByTime(15000);
+    disabledPage.api().setMode("disabled");
+    disabledPage.doc
+      .querySelector("#wrap")!
+      .removeAttribute("data-insightflare-private");
+    vi.advanceTimersByTime(60000);
+    expect(disabledVimeo.asked()).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const offPage = visitBoth(
+      `<div id="wrap" data-insightflare-private><iframe src="${VIMEO_SRC}"></iframe></div>`,
+    );
+    (offPage.win as any).insightflareOptions = { disable: ["vimeo"] };
+    const offVimeo = embed(offPage, 0);
+    offVimeo.click();
+    vi.advanceTimersByTime(15000);
+    offPage.doc
+      .querySelector("#wrap")!
+      .removeAttribute("data-insightflare-private");
+    const offClosestSpy = vi.spyOn(offVimeo.frame, "closest");
+    vi.advanceTimersByTime(60000);
+    expect(offVimeo.asked()).toEqual([]);
+    expect(offClosestSpy).not.toHaveBeenCalled();
+    offClosestSpy.mockRestore();
+
+    // Non-media iframe under a private ancestor stays on the fast path with zero closest() walks.
+    const nonMediaPage = visitBoth(
+      `<div id="wrap" data-insightflare-private><iframe src="https://ads.example.com/ad"></iframe></div>`,
+    );
+    const nonMedia = embed(nonMediaPage, 0);
+    nonMedia.click();
+    const nonMediaClosestSpy = vi.spyOn(nonMedia.frame, "closest");
+    vi.advanceTimersByTime(15000);
+    nonMediaPage.doc
+      .querySelector("#wrap")!
+      .removeAttribute("data-insightflare-private");
+    vi.advanceTimersByTime(60000);
+    expect(nonMedia.asked()).toEqual([]);
+    expect(nonMediaClosestSpy).not.toHaveBeenCalled();
+    nonMediaClosestSpy.mockRestore();
+  });
 });
