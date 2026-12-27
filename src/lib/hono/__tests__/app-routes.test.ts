@@ -236,12 +236,13 @@ describe("Hono API app routing", () => {
     });
   });
 
-  it("serves dynamic well-known OpenAPI with forwarded host", async () => {
+  it("serves dynamic well-known OpenAPI using canonical request origin and ignoring forwarded headers", async () => {
     const response = await apiApp.fetch(
       request("/.well-known/openapi.json", {
         headers: {
-          "x-forwarded-host": "edge.example.test",
-          "x-forwarded-proto": "https",
+          "x-forwarded-host": "untrusted.example",
+          "x-forwarded-proto": "http",
+          host: "spoofed.example",
         },
       }),
       env as any,
@@ -252,10 +253,13 @@ describe("Hono API app routing", () => {
     };
 
     expect(response.headers.get("access-control-allow-origin")).toBe("*");
-    expect(body.servers[0].url).toBe("https://edge.example.test");
+    expect(response.headers.get("cache-control")).toBe(
+      "public, max-age=3600, s-maxage=3600",
+    );
+    expect(body.servers[0].url).toBe("https://app.test");
   });
 
-  it("serves well-known HEAD and dynamic metadata variants", async () => {
+  it("serves well-known HEAD and dynamic metadata variants without reflecting spoofed headers", async () => {
     const openapiHead = await apiApp.fetch(
       request("/.well-known/openapi.json", { method: "HEAD" }),
       env as any,
@@ -264,7 +268,7 @@ describe("Hono API app routing", () => {
     const skills = await apiApp.fetch(
       request("/.well-known/skills.json", {
         headers: {
-          "x-forwarded-host": "skills.example.test",
+          "x-forwarded-host": 'untrusted.example","injected":true,"x":"',
           "x-forwarded-proto": "http",
         },
       }),
@@ -292,16 +296,25 @@ describe("Hono API app routing", () => {
     expect(skills.headers.get("content-type")).toContain("application/json");
     expect(skills.headers.get("access-control-allow-origin")).toBe("*");
     expect(skills.headers.get("cache-control")).toContain("max-age=3600");
-    expect(await skills.text()).toContain("http://skills.example.test");
+    const parsedSkills = JSON.parse(await skills.text()) as {
+      baseUrl: string;
+      injected?: unknown;
+    };
+    expect(parsedSkills.baseUrl).toBe("https://app.test");
+    expect(parsedSkills.injected).toBeUndefined();
     expect(skillsHead.status).toBe(200);
     expect(security.status).toBe(200);
     expect(await security.text()).toContain("contact@insightflare.net");
     expect(securityHead.status).toBe(200);
   });
 
-  it("redirects well-known helpers using the request origin fallback", async () => {
+  it("redirects well-known helpers to relative same-origin paths regardless of forwarded headers", async () => {
+    const spoofedHeaders = {
+      "x-forwarded-host": "untrusted.example",
+      "x-forwarded-proto": "https",
+    };
     const changePassword = await apiApp.fetch(
-      request("/.well-known/change-password"),
+      request("/.well-known/change-password", { headers: spoofedHeaders }),
       env as any,
       executionCtx,
     );
@@ -311,7 +324,7 @@ describe("Hono API app routing", () => {
       executionCtx,
     );
     const health = await apiApp.fetch(
-      request("/.well-known/health"),
+      request("/.well-known/health", { headers: spoofedHeaders }),
       env as any,
       executionCtx,
     );
@@ -322,10 +335,10 @@ describe("Hono API app routing", () => {
     );
 
     expect(changePassword.status).toBe(302);
-    expect(changePassword.headers.get("location")).toBe("https://app.test/app");
+    expect(changePassword.headers.get("location")).toBe("/app");
     expect(changePasswordHead.status).toBe(200);
     expect(health.status).toBe(302);
-    expect(health.headers.get("location")).toBe("https://app.test/healthz");
+    expect(health.headers.get("location")).toBe("/healthz");
     expect(healthHead.status).toBe(200);
   });
 
