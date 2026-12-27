@@ -145,14 +145,20 @@ export function canApplyVisibility(
   if (!visit || (visit.status !== "open" && visit.status !== "hidden_pending"))
     return false;
   if (!revisionIsCurrent(visit.revisions?.vis, r.revision)) return false;
+  const revisionOrdered =
+    visit.revisions?.vis !== undefined && r.revision !== undefined;
+  if (
+    !revisionOrdered &&
+    visit.visibilityAt !== null &&
+    r.eventAt < visit.visibilityAt
+  )
+    return false;
   if (r.visibilityState === "visible" && visit.status === "open") {
     const advancesRevision = r.revision !== undefined;
     const advancesVisibilityAt =
       visit.visibilityAt === null || r.eventAt > visit.visibilityAt;
     return advancesRevision || advancesVisibilityAt;
   }
-  if (visit.visibilityAt !== null && r.eventAt < visit.visibilityAt)
-    return false;
   if (r.visibilityState === "hidden")
     return (
       visit.status === "open" ||
@@ -162,7 +168,7 @@ export function canApplyVisibility(
   return (
     visit.status === "hidden_pending" &&
     (visit.hiddenAt === null ||
-      (r.eventAt >= visit.hiddenAt &&
+      ((revisionOrdered || r.eventAt >= visit.hiddenAt) &&
         r.eventAt - visit.hiddenAt <= HIDDEN_LEAVE_GRACE_MS))
   );
 }

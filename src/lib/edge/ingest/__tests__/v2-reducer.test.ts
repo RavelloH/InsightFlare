@@ -400,6 +400,193 @@ describe("LogDO deterministic reducer", () => {
     expect(state.openByVisitor.size).toBe(0);
   });
 
+  it("allows higher-revision state transitions under backward clock skew while enforcing legacy, stale, duplicate, and grace controls", () => {
+    const state = createReducerState();
+    applyCoreLine(state, pvLine(1, pageview("one")));
+
+    // Open visit receives visible revision 2 at T+300 (watermark-only).
+    const visibleRev2 = applyCoreLine(state, {
+      s: 2,
+      t: T + 300,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        revision: 2,
+        visibilityState: "visible",
+        eventAt: T + 300,
+        receivedAt: T + 300,
+      },
+    });
+    expect(visibleRev2.changed).toBe(true);
+    expect(visibleRev2.effects).toEqual([]);
+    expect(state.visits.get("one")).toMatchObject({
+      status: "open",
+      visibilityAt: T + 300,
+      hiddenAt: null,
+      lastSeq: 1,
+      revisions: { vis: 2 },
+    });
+    expect(state.openByVisitor.get("site-1\u0000visitor-1")).toBe(1);
+
+    // Clock moves backward: hidden revision 3 arrives at T+250 (received later at T+350).
+    // Higher revision must override backward clock skew for genuine open -> hidden_pending transition.
+    const hiddenRev3 = applyCoreLine(state, {
+      s: 3,
+      t: T + 350,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        revision: 3,
+        visibilityState: "hidden",
+        eventAt: T + 250,
+        receivedAt: T + 350,
+      },
+    });
+    expect(hiddenRev3.changed).toBe(true);
+    expect(hiddenRev3.effects).toEqual([
+      {
+        kind: "visibility",
+        visitId: "one",
+        eventAt: T + 250,
+        state: "hidden",
+      },
+    ]);
+    expect(state.visits.get("one")).toMatchObject({
+      status: "hidden_pending",
+      hiddenAt: T + 250,
+      visibilityAt: T + 300,
+      lastSeq: 3,
+      revisions: { vis: 3 },
+    });
+    expect(state.openByVisitor.size).toBe(0);
+
+    // Controls: stale revision, duplicate revision, and stale legacy (no revision) are all rejected.
+    const staleRev2 = applyCoreLine(state, {
+      s: 4,
+      t: T + 360,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        revision: 2,
+        visibilityState: "visible",
+        eventAt: T + 310,
+        receivedAt: T + 360,
+      },
+    });
+    expect(staleRev2.changed).toBe(false);
+
+    const dupRev3 = applyCoreLine(state, {
+      s: 5,
+      t: T + 370,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        revision: 3,
+        visibilityState: "hidden",
+        eventAt: T + 400,
+        receivedAt: T + 370,
+      },
+    });
+    expect(dupRev3.changed).toBe(false);
+
+    const staleLegacy = applyCoreLine(state, {
+      s: 6,
+      t: T + 380,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        visibilityState: "visible",
+        eventAt: T + 275,
+        receivedAt: T + 380,
+      },
+    });
+    expect(staleLegacy.changed).toBe(false);
+
+    // Grace window is still enforced even when revision advances.
+    const pastGraceRev4 = applyCoreLine(state, {
+      s: 7,
+      t: T + 250 + HIDDEN_LEAVE_GRACE_MS + 100,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        revision: 4,
+        visibilityState: "visible",
+        eventAt: T + 250 + HIDDEN_LEAVE_GRACE_MS + 1,
+        receivedAt: T + 250 + HIDDEN_LEAVE_GRACE_MS + 100,
+      },
+    });
+    expect(pastGraceRev4.changed).toBe(false);
+    expect(state.visits.get("one")?.status).toBe("hidden_pending");
+
+    // Higher revision returning to visible within grace (even with backward clock skew) succeeds.
+    const visibleRev4 = applyCoreLine(state, {
+      s: 8,
+      t: T + 390,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        revision: 4,
+        visibilityState: "visible",
+        eventAt: T + 240,
+        receivedAt: T + 390,
+      },
+    });
+    expect(visibleRev4.changed).toBe(true);
+    expect(state.visits.get("one")).toMatchObject({
+      status: "open",
+      hiddenAt: null,
+      visibilityAt: T + 300,
+      revisions: { vis: 4 },
+    });
+    expect(state.openByVisitor.get("site-1\u0000visitor-1")).toBe(1);
+
+    // Legacy control: without revisions, visible at T+300 still rejects hidden at T+250.
+    applyCoreLine(state, pvLine(9, pageview("legacy", { visitorId: "v-leg" })));
+    const legacyVisible = applyCoreLine(state, {
+      s: 10,
+      t: T + 300,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "legacy",
+        visibilityState: "visible",
+        eventAt: T + 300,
+        receivedAt: T + 300,
+      },
+    });
+    expect(legacyVisible.changed).toBe(true);
+    const legacyHiddenSkew = applyCoreLine(state, {
+      s: 11,
+      t: T + 350,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "legacy",
+        visibilityState: "hidden",
+        eventAt: T + 250,
+        receivedAt: T + 350,
+      },
+    });
+    expect(legacyHiddenSkew.changed).toBe(false);
+    expect(state.visits.get("legacy")?.status).toBe("open");
+  });
+
   it("uses hiddenAt for a late leave beyond the hidden grace window", () => {
     const state = createReducerState();
     applyCoreLine(state, pvLine(1, pageview("one")));

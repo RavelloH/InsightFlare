@@ -1755,6 +1755,176 @@ describe("submit records in the LogDO engine", () => {
     }
   });
 
+  it("admits clock-skewed hidden revision after open-visit visible watermark across WAL/checkpoint and enforces stale, duplicate, and legacy controls", async () => {
+    const f = fixture(true);
+    try {
+      await f.engine.ingest(pv("v1", now));
+      f.socketSend.mockClear();
+
+      // Open visit receives visible revision 2 at T+300.
+      f.setTime(now + 300);
+      await f.engine.ingest(
+        request(
+          {
+            kind: "visibility",
+            visitId: "v1",
+            revision: 2,
+            visibilityState: "visible",
+            timestamp: now + 300,
+          },
+          now + 300,
+        ),
+      );
+      expect(visit(f, "v1")).toMatchObject({
+        status: "open",
+        visibilityAt: now + 300,
+        hiddenAt: null,
+        revisions: { vis: 2 },
+      });
+      expect(f.state().openByVisitor.size).toBe(1);
+      expect(f.socketSend).not.toHaveBeenCalled();
+
+      // Survives WAL replay + checkpoint before the clock-skewed hidden transition arrives.
+      f.engine.storageEngine.checkpoint();
+      f.restart();
+      expect(visit(f, "v1")).toMatchObject({
+        status: "open",
+        visibilityAt: now + 300,
+        revisions: { vis: 2 },
+      });
+
+      // Clock moves backward: hidden revision 3 arrives with eventAt T+250 (received at T+350).
+      f.setTime(now + 350);
+      await f.engine.ingest(
+        request(
+          {
+            kind: "visibility",
+            visitId: "v1",
+            revision: 3,
+            visibilityState: "hidden",
+            timestamp: now + 250,
+          },
+          now + 350,
+        ),
+      );
+      expect(visit(f, "v1")).toMatchObject({
+        status: "hidden_pending",
+        hiddenAt: now + 250,
+        visibilityAt: now + 300,
+        revisions: { vis: 3 },
+      });
+      expect(f.state().openByVisitor.size).toBe(0);
+
+      // Survives WAL replay and checkpoint.
+      f.restart();
+      expect(visit(f, "v1")).toMatchObject({
+        status: "hidden_pending",
+        hiddenAt: now + 250,
+        visibilityAt: now + 300,
+        revisions: { vis: 3 },
+      });
+      f.engine.storageEngine.checkpoint();
+      f.restart();
+      expect(visit(f, "v1")).toMatchObject({
+        status: "hidden_pending",
+        hiddenAt: now + 250,
+        visibilityAt: now + 300,
+        revisions: { vis: 3 },
+      });
+
+      // Stale (rev 1), duplicate (rev 3), and stale legacy (no revision, T+275 < T+300) controls are rejected without WAL writes.
+      const seqBefore = f.state().seq;
+      f.setTime(now + 400);
+      await f.engine.ingest(
+        request(
+          {
+            kind: "visibility",
+            visitId: "v1",
+            revision: 1,
+            visibilityState: "visible",
+            timestamp: now + 400,
+          },
+          now + 400,
+        ),
+      );
+      await f.engine.ingest(
+        request(
+          {
+            kind: "visibility",
+            visitId: "v1",
+            revision: 3,
+            visibilityState: "hidden",
+            timestamp: now + 400,
+          },
+          now + 400,
+        ),
+      );
+      await f.engine.ingest(
+        request(
+          {
+            kind: "visibility",
+            visitId: "v1",
+            visibilityState: "visible",
+            timestamp: now + 275,
+          },
+          now + 400,
+          "collect",
+        ),
+      );
+      expect(f.state().seq).toBe(seqBefore);
+      expect(visit(f, "v1")?.status).toBe("hidden_pending");
+
+      // Legacy control visit: without revisions, visible at T+300 still blocks hidden at T+250.
+      await f.engine.ingest(pv("v-legacy", now, "collect"));
+      f.setTime(now + 300);
+      await f.engine.ingest(
+        request(
+          {
+            kind: "visibility",
+            visitId: "v-legacy",
+            visibilityState: "visible",
+            timestamp: now + 300,
+          },
+          now + 300,
+          "collect",
+        ),
+      );
+      const legacySeqBefore = f.state().seq;
+      f.setTime(now + 350);
+      await f.engine.ingest(
+        request(
+          {
+            kind: "visibility",
+            visitId: "v-legacy",
+            visibilityState: "hidden",
+            timestamp: now + 250,
+          },
+          now + 350,
+          "collect",
+        ),
+      );
+      expect(f.state().seq).toBe(legacySeqBefore);
+      expect(visit(f, "v-legacy")?.status).toBe("open");
+
+      // Advancing past hiddenAt + HIDDEN_LEAVE_GRACE_MS finalizes v1 with hidden_timeout while v-legacy stays open.
+      f.setTime(now + 250 + HIDDEN_LEAVE_GRACE_MS + 1_000);
+      await f.engine.alarm();
+      await f.engine.forceFlush();
+      expect(
+        f.d1.db
+          .prepare(
+            "SELECT visit_id, status, exit_reason FROM visits ORDER BY visit_id",
+          )
+          .all(),
+      ).toEqual([
+        { visit_id: "v-legacy", status: "open", exit_reason: null },
+        { visit_id: "v1", status: "complete", exit_reason: "hidden_timeout" },
+      ]);
+    } finally {
+      f.close();
+    }
+  });
+
   it("applies performance by revision, keeps unmeasured metrics null and never closes the Visit", async () => {
     const f = fixture();
     try {
