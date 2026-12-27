@@ -420,6 +420,7 @@ const dimensionPageBatch = new AsyncLocalStorage<{
   groups: Map<string, DimensionPageGroup>;
   visitCards: Map<string, VisitCardGroup>;
   audience: "api-v1" | "private-dashboard";
+  maxVisitCards: number;
   collector?: HotspotCollector;
 }>();
 const MAX_DIMENSION_BATCH_SIZE = 4;
@@ -433,12 +434,14 @@ const MAX_DIMENSION_BATCH_PAGE_LIMIT = 50;
 export function runWithDimensionPageBatch<T>(
   action: () => Promise<T>,
   audience: "api-v1" | "private-dashboard" = "api-v1",
+  maxVisitCards = MAX_VISIT_CARDS,
 ): Promise<T> {
   return dimensionPageBatch.run(
     {
       groups: new Map(),
       visitCards: new Map(),
       audience,
+      maxVisitCards,
       collector: currentHotspotCollector(currentInvocationLogger()),
     },
     action,
@@ -696,7 +699,7 @@ export async function readWithVisitCards(
   const rows = new Promise<DimensionRawRow[] | undefined>((resolve, reject) => {
     entries.push({ card, signal, resolve, reject });
   });
-  if (entries.length === MAX_VISIT_CARDS) flush(group);
+  if (entries.length === scope.maxVisitCards) flush(group);
   return rows;
 }
 
