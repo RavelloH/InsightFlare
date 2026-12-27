@@ -2,7 +2,17 @@ import type { FormAttemptResult } from "../client";
 import { api, S, settle, type Visit } from "../kernel";
 import { isPrivate, visited } from "./elementsCore";
 import { nameOf } from "./elementsName";
-import { fieldKey, formOf, identify, since, type FormIdentity } from "./forms";
+import {
+  fieldKey,
+  formOf,
+  formWatcher,
+  identify,
+  now,
+  onInput,
+  SEARCH,
+  since,
+  type FormIdentity,
+} from "./forms";
 import { onLeave } from "./leave";
 import { listen } from "./listen";
 import { record } from "./record";
@@ -21,8 +31,14 @@ interface Use {
   last_?: string;
 }
 const forms = new Map<HTMLFormElement, Use>();
+const watchForm = formWatcher((records) => records.length, ["role", "type"]);
 let last: [EventTarget, HTMLFormElement | null, string | null, Use] | undefined;
 const isOpen = (use?: Use | null) => use?.started_ != null && !use.sent_;
+const reset = () => {
+  forms.clear();
+  watchForm();
+  last = undefined;
+};
 
 function useOf(element: Element) {
   const form = formOf(element);
@@ -50,7 +66,7 @@ const send = (
 
 function attempt(use: Use) {
   use.sent_ = true;
-  use.focused_ = undefined;
+  use.focused_ = last = undefined;
   return send(use, "attempt");
 }
 
@@ -63,59 +79,61 @@ function touched(event: Event) {
 
 listen("focusin", FEATURE, (event) => {
   const use = touched(event);
-  if (use) use.focused_ ??= performance.now();
+  if (use) use.focused_ ??= now();
 });
 
-for (const type of ["input", "change"])
-  listen(type, FEATURE, (event) => {
-    if (!event.isTrusted) return;
-    const target = event.target as HTMLInputElement;
-    const form = target.form;
-    const key = form && fieldKey(target);
-    const cur = last;
-    if (
-      form &&
-      cur &&
-      target == cur[0] &&
-      form == cur[1] &&
-      key == cur[2] &&
-      isOpen(cur[3])
-    ) {
-      settle();
-      if (last == cur && cur[3].visit_ == S.visit_) return;
+onInput(FEATURE, (event, target) => {
+  const form = target.form;
+  const key = form && fieldKey(target);
+  const cur = last;
+  if (form && cur?.[0] == target && form == cur[1] && key == cur[2]) {
+    settle();
+    if (last == cur && cur[3].visit_ == S.visit_) return;
+  }
+  let use: Use | undefined;
+  const existing = form && forms.get(form);
+  if (isOpen(existing)) {
+    if (!visited(event)) return;
+    settle();
+    if (forms.get(form!) == existing && existing!.visit_ == S.visit_) {
+      const clean = watchForm(form!, 0);
+      if (
+        clean
+          ? form!.closest(SEARCH) ||
+            (!form!.contains(target) && isPrivate(form!))
+          : !formOf(target)
+      )
+        return;
+      if (!clean) watchForm(form!);
+      use = existing;
     }
-    let use: Use | undefined;
-    const existing = form && forms.get(form);
-    if (isOpen(existing)) {
-      if (!visited(event)) return;
-      settle();
-      if (forms.get(form!) == existing && existing!.visit_ == S.visit_) {
-        if (!form!.contains(target) && isPrivate(form!)) return;
-        use = existing;
-      }
+  }
+  if (!use) {
+    use = touched(event);
+    if (!use) return;
+    // Changing it again after it was sent is another try.
+    if (!isOpen(use)) {
+      use.sent_ = use.open_ = false;
+      record(
+        FEATURE,
+        "#form_start",
+        { ...use.form_, hesitationMs: since(use.focused_) },
+        use.visit_,
+      );
+      use.started_ = now();
+      if (form) watchForm(form);
     }
-    if (!use) {
-      use = touched(event);
-      if (!use) return;
-      // Changing it again after it was sent is another try.
-      if (!isOpen(use)) {
-        use.sent_ = use.open_ = false;
-        record(
-          FEATURE,
-          "#form_start",
-          { ...use.form_, hesitationMs: since(use.focused_) },
-          use.visit_,
-        );
-        use.started_ = performance.now();
-      }
-    }
-    use.last_ = nameOf(target) ?? use.last_;
-    last = [target, form, key, use];
-  });
+  }
+  use.last_ = nameOf(target) ?? use.last_;
+  last = [target, form, key, use];
+});
 
 listen("submit", FEATURE, (event) => {
   const use = touched(event);
-  if (use) use.open_ = attempt(use);
+  if (use) {
+    watchForm(event.target as HTMLFormElement, 1);
+    use.open_ = attempt(use);
+  }
 });
 
 // Pages can check a form at any time. Only a check that follows a button is
@@ -140,23 +158,18 @@ listen("invalid", FEATURE, (event) => {
 
 onLeave(() => {
   const left = [...forms.values()];
-  forms.clear();
-  last = undefined;
+  reset();
   for (const use of left)
     if (isOpen(use)) send(use, "abandon", { lastField: use.last_ });
 });
-S.modes_.push((mode) => {
-  if (mode != "active") {
-    forms.clear();
-    last = undefined;
-  }
-});
+S.modes_.push((mode) => mode != "active" && reset());
 
 api.beginFormAttempt = (form) => {
   settle();
   const use = form instanceof window.Element ? useOf(form) : undefined;
   // The browser's own submission of this form is already recorded.
   if (!use || !(use.open_ || attempt(use))) return;
+  watchForm(form as HTMLFormElement, 1);
   use.open_ = false;
   const epoch = S.epoch_;
   let done = false;

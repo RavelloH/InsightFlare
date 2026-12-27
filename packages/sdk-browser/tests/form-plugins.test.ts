@@ -379,6 +379,75 @@ describe("using a form", () => {
       { outcome: "abandon", durationMs: 0, lastField: "ext_first" },
     ]);
   });
+
+  it("respects dynamic ordinary-to-search conversion without per-keystroke subtree scans", async () => {
+    const html =
+      '<div id="wrap"><form id="signup"><input name="company"><input name="search_term"></form></div>';
+
+    // 1. Adding role="search" directly to the form.
+    const roleOnForm = use(html);
+    roleOnForm.fire('input[name="company"]', "input");
+    roleOnForm.doc.querySelector("form")!.setAttribute("role", "search");
+    roleOnForm.fire('input[name="search_term"]', "input");
+    roleOnForm.pagehide();
+    expect(await roleOnForm.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+
+    // 2. Adding role="searchbox" to an existing input (same-tick via takeRecords).
+    const searchboxAttr = use(html);
+    searchboxAttr.fire('input[name="company"]', "input");
+    searchboxAttr.doc
+      .querySelector('input[name="search_term"]')!
+      .setAttribute("role", "searchbox");
+    searchboxAttr.fire('input[name="search_term"]', "input");
+    searchboxAttr.pagehide();
+    expect(await searchboxAttr.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+
+    // 3. Dynamically inserting an <input type="search"> across a microtask.
+    const insertedSearch = use(
+      '<form id="signup"><input name="company"></form>',
+    );
+    insertedSearch.fire('input[name="company"]', "input");
+    const searchInput = insertedSearch.doc.createElement("input");
+    searchInput.type = "search";
+    searchInput.name = "search_term";
+    insertedSearch.doc.querySelector("form")!.appendChild(searchInput);
+    await Promise.resolve();
+    insertedSearch.fire(searchInput, "input");
+    insertedSearch.pagehide();
+    expect(await insertedSearch.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+
+    // 4. Marking an ancestor wrapper with role="search" (ancestor check without subtree scan).
+    const roleOnAncestor = use(html);
+    const ancestorForm = roleOnAncestor.doc.querySelector("form")!;
+    roleOnAncestor.fire('input[name="company"]', "input");
+    const qsSpy = vi.spyOn(ancestorForm, "querySelector");
+    roleOnAncestor.doc.querySelector("#wrap")!.setAttribute("role", "search");
+    roleOnAncestor.fire('input[name="search_term"]', "input");
+    expect(qsSpy).not.toHaveBeenCalled();
+    roleOnAncestor.pagehide();
+    expect(await roleOnAncestor.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+
+    // 5. Observer disconnects cleanly on submit and on SPA leave / mode change.
+    const lifecycle = use(html);
+    const disconnectSpy = vi.spyOn(
+      lifecycle.doc.defaultView!.MutationObserver.prototype,
+      "disconnect",
+    );
+    lifecycle.fire('input[name="company"]', "input");
+    lifecycle.fire("form", "submit");
+    expect(disconnectSpy).toHaveBeenCalledTimes(1);
+    lifecycle.fire('input[name="company"]', "input");
+    lifecycle.route("/next");
+    expect(disconnectSpy).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("fields", () => {

@@ -5,7 +5,16 @@ import { isSensitiveField } from "@insightflare/sdk-core/sensitive-fields";
 import { S, settle, type Visit } from "../kernel";
 import { visited } from "./elementsCore";
 import { nameOf } from "./elementsName";
-import { fieldKey, formOf, identify, since, type FormIdentity } from "./forms";
+import {
+  fieldKey,
+  formOf,
+  formWatcher,
+  identify,
+  now,
+  onInput,
+  since,
+  type FormIdentity,
+} from "./forms";
 import { onLeave } from "./leave";
 import { listen } from "./listen";
 import { record } from "./record";
@@ -33,52 +42,32 @@ let last: FieldUse | undefined;
 let paused: FieldUse | undefined;
 /** Fields that were a password at some point, whatever they show now. */
 const passwords = new WeakSet<Element>();
+const addPassword = (element: Element) => passwords.add(element);
 const PW = "password";
-/** Tracked fields cached after passing privacy checks; cleared on submit/reset. */
-let seen = new WeakMap<Element, [HTMLFormElement, FieldUse, string]>();
-/** Observers tracking dynamically inserted or toggled password inputs per form. */
-const observers = new Map<HTMLFormElement, MutationObserver>();
+/** Tracked changed fields cached after passing privacy checks; cleared on submit/reset. */
+let seen = new WeakMap<Element, [HTMLFormElement, string, Visit | null]>();
 
 function markPasswords(root: Element) {
-  if ((root as HTMLInputElement).type == PW) passwords.add(root);
-  root.querySelectorAll(`[type=${PW}]`).forEach((item) => passwords.add(item));
+  if ((root as HTMLInputElement).type == PW) addPassword(root);
+  root.querySelectorAll(`[type=${PW}]`).forEach(addPassword);
 }
 
-function handleMutations(records: MutationRecord[]) {
-  for (const { target, addedNodes, oldValue } of records)
-    if (addedNodes.length)
-      addedNodes.forEach(
-        (node) => node.nodeType == 1 && markPasswords(node as Element),
-      );
-    else if (
-      oldValue?.toLowerCase() == PW ||
-      (target as HTMLInputElement).type == PW
-    )
-      passwords.add(target as Element);
-}
-
-function watchForm(form: HTMLFormElement, stop?: 1) {
-  let observer = observers.get(form);
-  if (observer) {
-    handleMutations(observer.takeRecords());
-    if (stop) {
-      observer.disconnect();
-      observers.delete(form);
-    }
-    return;
-  }
-  if (stop) return;
-  markPasswords(form);
-  observers.set(form, (observer = new MutationObserver(handleMutations)));
-  observer.observe(form, {
-    childList: true,
-    subtree: true,
-    attributeFilter: ["type"],
-    attributeOldValue: true,
-  });
-}
-
-const clearObservers = () => observers.forEach((_, form) => watchForm(form, 1));
+const watchForm = formWatcher(
+  (records) => {
+    for (const { target, addedNodes, oldValue } of records)
+      if (addedNodes.length)
+        addedNodes.forEach(
+          (node) => node.nodeType == 1 && markPasswords(node as Element),
+        );
+      else if (
+        oldValue?.toLowerCase() == PW ||
+        (target as HTMLInputElement).type == PW
+      )
+        addPassword(target as Element);
+  },
+  ["type"],
+  true,
+);
 
 const TYPES =
   "text textarea select checkbox radio number range url color file".split(" ");
@@ -113,7 +102,7 @@ function stop() {
 function begin(use?: FieldUse) {
   stop();
   active = use;
-  start = performance.now();
+  start = now();
 }
 
 function touched(event: Event): FieldUse | undefined {
@@ -123,9 +112,9 @@ function touched(event: Event): FieldUse | undefined {
   if (passwords.has(field)) return;
   const form = field.matches("input,select,textarea") && formOf(field);
   if (!form) return;
-  watchForm(form);
+  if (!watchForm(form)) markPasswords(form);
   if (field.type == PW) {
-    passwords.add(field);
+    addPassword(field);
     return;
   }
   const type = typeOf(field);
@@ -134,7 +123,7 @@ function touched(event: Event): FieldUse | undefined {
   // The options of one question share a name.
   const name =
     (/^(?:radio|checkbox)$/.test(type) &&
-      !field.hasAttribute("data-insightflare-name") &&
+      !("insightflareName" in field.dataset) &&
       cleanIdentifier(field.getAttribute("name") ?? "")) ||
     nameOf(field);
   if (!name || cfg.formField!.excludeFields.includes(name)) return;
@@ -146,7 +135,7 @@ function touched(event: Event): FieldUse | undefined {
       type_: type,
       form_: identify(form),
       visit_: S.visit_ ?? null,
-      first_: performance.now(),
+      first_: now(),
       focusMs_: 0,
       refocused_: 0,
     };
@@ -154,7 +143,6 @@ function touched(event: Event): FieldUse | undefined {
     // It already had the focus.
     if (event.type != "focusin") begin(use);
   }
-  seen.set(field, [form, use, fieldKey(field)]);
   return use;
 }
 
@@ -172,26 +160,23 @@ listen("visibilitychange", FEATURE, () => {
   } else if (paused) begin(paused);
 });
 
-for (const type of ["input", "change"])
-  listen(type, FEATURE, (event) => {
-    if (!event.isTrusted) return;
-    const field = event.target as HTMLInputElement;
-    if (passwords.has(field)) return;
-    const entry = seen.get(field);
-    if (
-      entry &&
-      entry[1].changed_ &&
-      entry[0] == field.form &&
-      entry[2] == fieldKey(field)
-    ) {
-      settle();
-      if (seen.get(field) == entry && entry[1].visit_ == S.visit_) return;
-    }
-    const use = touched(event);
-    if (!use || use.changed_) return;
+onInput(FEATURE, (event, field) => {
+  if (passwords.has(field)) return;
+  const form = field.form;
+  const key = form && fieldKey(field);
+  const entry = seen.get(field);
+  if (form && entry?.[0] == form && entry[1] == key) {
+    settle();
+    if (seen.get(field) == entry && entry[2] == S.visit_) return;
+  }
+  const use = touched(event);
+  if (!use) return;
+  if (!use.changed_) {
     use.changed_ = true;
     use.hesitation_ = since(use.first_);
-  });
+  }
+  if (form) seen.set(field, [form, key as string, use.visit_]);
+});
 
 function finish(form: HTMLFormElement) {
   stop();
@@ -223,12 +208,12 @@ listen("submit", FEATURE, (event) => {
 });
 onLeave(() => {
   [...filled.keys()].forEach(finish);
-  clearObservers();
+  watchForm();
 });
 S.modes_.push((mode) => {
   if (mode == "active") return;
   filled.clear();
   seen = new WeakMap();
-  clearObservers();
+  watchForm();
   active = last = paused = undefined;
 });
