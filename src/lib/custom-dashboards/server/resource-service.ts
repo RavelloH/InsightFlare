@@ -310,16 +310,13 @@ export async function runDashboardResource(
     !canWrite
   )
     throw Error("denied");
-  const canManageTeam =
-    teamId !== null &&
-    canWrite &&
-    (await access.canManageTeam?.(teamId)) === true;
-  function canDelete(row: Row) {
-    return (
-      canWrite &&
-      (row.ownerUserId === actor ||
-        (row.visibility === "team" && canManageTeam))
-    );
+  let teamManagement: Promise<boolean> | undefined;
+  async function canDelete(row: Row) {
+    if (!canWrite) return false;
+    if (row.ownerUserId === actor) return true;
+    if (row.visibility !== "team" || teamId === null) return false;
+    teamManagement ??= access.canManageTeam?.(teamId) ?? Promise.resolve(false);
+    return teamManagement;
   }
   const visible =
     "team_id IS ? AND (owner_user_id=? OR (team_id IS NOT NULL AND visibility='team'))";
@@ -431,7 +428,7 @@ export async function runDashboardResource(
       ? parsed.config
       : null;
   }
-  function summarize(row: Row, config: DashboardConfigV2) {
+  async function summarize(row: Row, config: DashboardConfigV2) {
     const isOwner = row.ownerUserId === actor;
     return {
       id: row.id,
@@ -442,7 +439,7 @@ export async function runDashboardResource(
       icon: row.icon,
       isOwner,
       canEdit: canWrite && isOwner,
-      canDelete: canDelete(row),
+      canDelete: await canDelete(row).catch(() => false),
       revision: row.revision,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -461,8 +458,8 @@ export async function runDashboardResource(
           : (visualization.presetHint ?? "spec"),
     }));
   }
-  function detail(row: Row, config: DashboardConfigV2) {
-    const base = summarize(row, config);
+  async function detail(row: Row, config: DashboardConfigV2) {
+    const base = await summarize(row, config);
     const card = input.cardId
       ? config.cards.find((card) => card.id === input.cardId)
       : undefined;
@@ -512,7 +509,7 @@ export async function runDashboardResource(
     for (const row of page) {
       try {
         const config = (await getConfig(row))?.config;
-        if (config) items.push(summarize(row, config));
+        if (config) items.push(await summarize(row, config));
         processed++;
       } catch (error) {
         if (
@@ -959,7 +956,9 @@ export async function runDashboardResource(
       return {
         data,
         version: revisionVersion(row.revision),
-        ...(input.view === "both" ? { definition: detail(row, config) } : {}),
+        ...(input.view === "both"
+          ? { definition: await detail(row, config) }
+          : {}),
       };
     }
     if (
@@ -969,12 +968,12 @@ export async function runDashboardResource(
       (input.includeConfig && input.cardId)
     )
       throw Error("invalid_input");
-    const definition = detail(row, config);
+    const definition = await detail(row, config);
     if (input.includeConfig) onStoredDefinition?.(normalized.stored);
     return definition;
   }
   if (operation === "delete_resource") {
-    if (!canDelete(row)) throw Error("denied");
+    if (!(await canDelete(row))) throw Error("denied");
     if (!input.confirmId)
       return {
         preview: true,

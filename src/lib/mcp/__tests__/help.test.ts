@@ -401,6 +401,11 @@ describe("agent help contracts", () => {
     ).toBeUndefined();
   });
   it("validates resource-specific examples against actual business input schemas", () => {
+    expect(
+      help({ topic: "get_resource", detail: "full" }).limitations,
+    ).toContain(
+      "For Dashboard view=data, use cardId or up to four unique cardIds. For view=both, use cardId. Omit includeConfig for either data view.",
+    );
     const schemasByType = {
       goal: [CreateGoalBodySchema, UpdateGoalBodySchema],
       funnel: [CreateFunnelBodySchema, UpdateFunnelBodySchema],

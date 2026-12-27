@@ -289,7 +289,7 @@ export const queryDetails = {
   "realtime.visitors": {
     parameters: {
       limit:
-        "Maximum number of recent visit observations to inspect, 1–100, default 20.",
+        "Maximum number of active visit observations sampled before deduplication, most recent first. 1–100, default 20.",
     },
     resultFields: {
       "data.items":
@@ -303,7 +303,7 @@ export const queryDetails = {
   "realtime.sessions": {
     parameters: {
       limit:
-        "Maximum number of recent visit observations to inspect, 1–100, default 20.",
+        "Maximum number of active visit observations sampled before deduplication, most recent first. 1–100, default 20.",
     },
     resultFields: {
       "data.items": "Pseudonymous session identifiers and observed timestamps.",

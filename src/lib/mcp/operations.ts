@@ -588,6 +588,7 @@ export async function runExtra(
   const parsed = extra[name].schema.parse(args);
   if (
     parsed.type === "tracking_settings" ||
+    parsed.type === "notification_rule" ||
     (name === "get_resource" &&
       parsed.type === "site" &&
       "includeConfig" in parsed &&

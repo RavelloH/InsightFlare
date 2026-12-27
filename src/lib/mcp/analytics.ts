@@ -1180,13 +1180,14 @@ export function toolsFor(
             type === "realtime.visitors"
           ) {
             const isEvents = type === "realtime.events";
+            const { limit } = options[type].parse(params);
             const live = await runtime.execute(
               op,
               {
                 ...baseQuery,
                 siteId,
                 mode: isEvents ? "events" : "sessions",
-                ...options[type].parse(params),
+                limit,
               },
               execution,
             );
@@ -1206,7 +1207,8 @@ export function toolsFor(
             const idField =
               type === "realtime.visitors" ? "visitorId" : "sessionId";
             const byId = new Map<string, number>();
-            for (const item of live.data.items) {
+            // Snapshots order active visits by latest activity. Limit the sample before deduplication.
+            for (const item of live.data.items.slice(0, limit)) {
               if ("eventType" in item) continue;
               const id = item[idField];
               if (id)

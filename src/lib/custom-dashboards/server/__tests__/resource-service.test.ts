@@ -269,6 +269,30 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
           version: "1",
         });
         expect(snapshot(database, id)).toMatchObject({ name: id, revision: 1 });
+
+        insertRow(
+          database,
+          "restricted-filter-board",
+          {
+            ...saved,
+            defaults: {
+              ...saved.defaults,
+              filterDsl: 'page.query eq "token=x"',
+            },
+          },
+          2,
+        );
+        await expect(
+          execute("get_resource", {
+            ...args,
+            id: "restricted-filter-board",
+            view: "data",
+            cardIds: ["explore"],
+            timeRange,
+          }),
+        ).resolves.toMatchObject({
+          data: { cards: [{ datasets: [], queries: [{ status: "error" }] }] },
+        });
       } finally {
         database.close();
       }
@@ -409,6 +433,44 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
         )
         .run(JSON.stringify(["site-a"]));
       await expect(execute("save_resource", request)).rejects.toThrow("denied");
+    } finally {
+      database.close();
+    }
+  });
+
+  it("keeps normal dashboard access available when the management lookup fails", async () => {
+    const { database, access, env } = fixture();
+    try {
+      insertRow(database, "owned-board", nativeExplore("site-a"), 2);
+      insertRow(database, "shared-board", nativeExplore("site-a"), 2);
+      database.exec(
+        "UPDATE dashboards SET owner_user_id='other' WHERE id='shared-board'",
+      );
+      const canManageTeam = vi.fn(async () => {
+        throw Error("management lookup failed");
+      });
+      const unreliable = { ...access, canManageTeam };
+      const owned = { subject: team, id: "owned-board", view: "definition" };
+      await expect(
+        runDashboardResource(env, unreliable, "get_resource", owned),
+      ).resolves.toMatchObject({ data: { canDelete: true } });
+      await expect(
+        runDashboardResource(env, unreliable, "delete_resource", owned),
+      ).resolves.toMatchObject({ preview: true });
+      expect(canManageTeam).not.toHaveBeenCalled();
+
+      const shared = { subject: team, id: "shared-board", view: "definition" };
+      await expect(
+        runDashboardResource(env, unreliable, "get_resource", shared),
+      ).resolves.toMatchObject({ data: { canDelete: false } });
+      await expect(
+        runDashboardResource(env, unreliable, "delete_resource", {
+          ...shared,
+          confirmId: shared.id,
+          expectedVersion: "1",
+        }),
+      ).rejects.toThrow("management lookup failed");
+      expect(snapshot(database, shared.id)).toMatchObject({ revision: 1 });
     } finally {
       database.close();
     }
