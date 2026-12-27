@@ -123,7 +123,7 @@ describe("typed D1 query compiler", () => {
     const lookup = limit(filter(users, eq(users.columns.id, param("u-1"))), 1);
     const query = compileD1Query(lookup, { tag: "users.lookup" });
     expect(query.sql).toContain('FROM "users"');
-    expect(query.sql).toContain('WHERE ("q0"."_c0" = ?)');
+    expect(query.sql).toContain('WHERE ("t0"."id" = ?)');
     expect(query.bindings).toEqual(["u-1", 1]);
     expect(query.tag).toBe("users.lookup");
     expect(compileD1Query(lookup)).toEqual(compileD1Query(lookup));
@@ -535,8 +535,12 @@ describe("typed D1 query compiler", () => {
       expect(
         lowerLogicalPlan(computedProjection).directScanProjections,
       ).toEqual([]);
-      expect(compileD1Query(computedProjection)).toEqual(
-        compileD1QueryUnoptimizedForTest(computedProjection),
+      const compiledComputed = compileD1Query(computedProjection);
+      expect(compiledComputed.sql).toBe(
+        'SELECT LOWER("t0"."site_id") AS "normalized" FROM "site_identities" AS "t0"',
+      );
+      expect(run(compiledComputed)).toEqual(
+        run(compileD1QueryUnoptimizedForTest(computedProjection)),
       );
 
       const outerSites = scan(schema.site_identities);
@@ -551,8 +555,10 @@ describe("typed D1 query compiler", () => {
       expect(
         lowerLogicalPlan(correlatedMembership).directScanProjections,
       ).toEqual([]);
-      expect(compileD1Query(correlatedMembership)).toEqual(
-        compileD1QueryUnoptimizedForTest(correlatedMembership),
+      const compiledCorrelated = compileD1Query(correlatedMembership);
+      expect(compiledCorrelated.sql).not.toContain("FROM (SELECT");
+      expect(run(compiledCorrelated)).toEqual(
+        run(compileD1QueryUnoptimizedForTest(correlatedMembership)),
       );
     } finally {
       db.close();
@@ -1402,7 +1408,7 @@ describe("typed D1 query compiler", () => {
           ),
         }),
       );
-      expect(correlatedMembership.sql).toContain('"q0"."_c1"');
+      expect(correlatedMembership.sql).toContain('"t0"."site_id"');
       expect(executeAll(db, correlatedMembership)).toEqual([
         { site_id: "site-a", contains_matching_id: 1 },
         { site_id: "site-b", contains_matching_id: 1 },
@@ -1838,5 +1844,237 @@ describe("typed D1 query compiler", () => {
     expect(() =>
       compileD1Query(scan(forged as typeof schema.site_identities)),
     ).toThrowError(expect.objectContaining({ code: "invalid_plan" }));
+  });
+
+  it("fuses Filter, Project, Sort, Limit, Distinct, Aggregate, SemiJoin, and shared CTE chains with exact differential parity", () => {
+    const db = createMigratedDatabase();
+    try {
+      for (const [id, email] of [
+        ["row-1", "alpha@example.test"],
+        ["row-2", "beta@example.test"],
+        ["row-3", "alpha@example.test"],
+        ["row-4", null],
+      ] as const) {
+        db.prepare(
+          "INSERT INTO account_action_tokens (id, type, token_hash, email, expires_at) VALUES (?, 'team_invite', ?, ?, 2000000000)",
+        ).run(id, `hash-${id}`, email);
+      }
+      for (const siteId of ["alpha@example.test", "gamma@example.test"]) {
+        db.prepare("INSERT INTO site_identities (site_id) VALUES (?)").run(
+          siteId,
+        );
+      }
+
+      const tokens = scan(schema.account_action_tokens);
+      const sites = scan(schema.site_identities);
+
+      // 1. Filter -> Filter -> Project -> Sort -> Limit + Offset chain
+      const filtered1 = filter(
+        tokens,
+        eq(tokens.columns.type, param("team_invite")),
+      );
+      const filtered2 = filter(filtered1, isNotNull(filtered1.columns.email));
+      const projected = project(filtered2, {
+        id: filtered2.columns.id,
+        email: filtered2.columns.email,
+      });
+      const sorted = sort(projected, [
+        { expression: projected.columns.id, direction: "DESC" },
+      ]);
+      const paged = limit(sorted, 2, 1);
+      const compiledPaged = compileD1Query(paged);
+      const unoptimizedPaged = compileD1QueryUnoptimizedForTest(paged);
+      expect(compiledPaged.sql).not.toContain("FROM (SELECT");
+      expect(compiledPaged.sql).toContain("ORDER BY");
+      expect(compiledPaged.sql).toContain("LIMIT ? OFFSET ?");
+      expect(executeAll(db, compiledPaged)).toEqual(
+        executeAll(db, unoptimizedPaged),
+      );
+
+      // 2. NULL three-valued logic & Distinct -> Project boundary preservation
+      const distinctPairs = distinct(
+        project(tokens, {
+          email: tokens.columns.email,
+          id: tokens.columns.id,
+        }),
+      );
+      const afterDistinct = project(distinctPairs, {
+        email: distinctPairs.columns.email,
+      });
+      const compiledAfterDistinct = compileD1Query(afterDistinct);
+      const unoptimizedAfterDistinct =
+        compileD1QueryUnoptimizedForTest(afterDistinct);
+      expect(
+        executeAll(db, compiledAfterDistinct).sort((a, b) =>
+          String(a.email).localeCompare(String(b.email)),
+        ),
+      ).toEqual(
+        executeAll(db, unoptimizedAfterDistinct).sort((a, b) =>
+          String(a.email).localeCompare(String(b.email)),
+        ),
+      );
+      expect(executeAll(db, compiledAfterDistinct)).toHaveLength(4);
+
+      // 3. Nested Limit(Limit(...)) boundary preservation
+      const innerLimited = limit(
+        sort(projected, [
+          { expression: projected.columns.id, direction: "ASC" },
+        ]),
+        2,
+      );
+      const outerLimited = limit(innerLimited, 1, 1);
+      expect(executeAll(db, compileD1Query(outerLimited))).toEqual(
+        executeAll(db, compileD1QueryUnoptimizedForTest(outerLimited)),
+      );
+
+      // 4. Chained SemiJoin + AntiJoin + shared CTE direct FROM references
+      const filteredTokens = filter(
+        tokens,
+        eq(tokens.columns.type, param("team_invite")),
+      );
+      const sharedTokens = project(filteredTokens, {
+        id: filteredTokens.columns.id,
+        email: filteredTokens.columns.email,
+      });
+      const matchingTokens = semiJoin(
+        sharedTokens,
+        sites,
+        eq(sharedTokens.columns.email, sites.columns.site_id),
+      );
+      const nonMatchingTokens = antiJoin(
+        sharedTokens,
+        sites,
+        eq(sharedTokens.columns.email, sites.columns.site_id),
+      );
+      const matchedCount = aggregate(matchingTokens, {
+        groupBy: {},
+        aggregates: { n: count() },
+      });
+      const unmatchedCount = aggregate(nonMatchingTokens, {
+        groupBy: {},
+        aggregates: { n: count() },
+      });
+      const summary = join(
+        matchedCount,
+        unmatchedCount,
+        eq(param(1), param(1)),
+      );
+      const compiledSummary = compileD1Query(summary);
+      expect(compiledSummary.sql).toContain('FROM "_d1_shared_0" AS ');
+      expect(compiledSummary.sql).not.toContain(
+        'FROM (SELECT "q0"."_c0" AS "_c0"',
+      );
+      expect(executeAll(db, compiledSummary)).toEqual(
+        executeAll(db, compileD1QueryUnoptimizedForTest(summary)),
+      );
+      expect(executeAll(db, compiledSummary)).toEqual([
+        { left_n: 2, right_n: 2 },
+      ]);
+
+      // 5. Filter on computed projection does not duplicate parameters
+      const computed = project(tokens, {
+        id: tokens.columns.id,
+        tagged: coalesce(tokens.columns.email, param("missing")),
+      });
+      const filteredComputed = filter(
+        computed,
+        eq(computed.columns.tagged, param("missing")),
+      );
+      const compiledComputedFilter = compileD1Query(filteredComputed);
+      expect(compiledComputedFilter.bindings).toEqual(["missing", "missing"]);
+      expect(executeAll(db, compiledComputedFilter)).toEqual(
+        executeAll(db, compileD1QueryUnoptimizedForTest(filteredComputed)),
+      );
+      expect(executeAll(db, compiledComputedFilter)).toEqual([
+        { id: "row-4", tagged: "missing" },
+      ]);
+
+      // 6. Non-fusible boundaries: Sort/Aggregate on computed projection, Distinct(Limit), Union(Limit), SemiJoin(Distinct, Distinct)
+      const sortedComputed = sort(computed, [
+        { expression: computed.columns.tagged, direction: "ASC" },
+      ]);
+      expect(executeAll(db, compileD1Query(sortedComputed))).toEqual(
+        executeAll(db, compileD1QueryUnoptimizedForTest(sortedComputed)),
+      );
+
+      const aggregatedComputed = aggregate(computed, {
+        groupBy: { tagged: computed.columns.tagged },
+        aggregates: { n: count() },
+      });
+      expect(
+        executeAll(db, compileD1Query(aggregatedComputed)).sort((a, b) =>
+          String(a.tagged).localeCompare(String(b.tagged)),
+        ),
+      ).toEqual(
+        executeAll(
+          db,
+          compileD1QueryUnoptimizedForTest(aggregatedComputed),
+        ).sort((a, b) => String(a.tagged).localeCompare(String(b.tagged))),
+      );
+
+      const tokenEmails = project(tokens, { email: tokens.columns.email });
+      const distinctAfterLimit = distinct(
+        limit(
+          sort(tokenEmails, [
+            { expression: tokenEmails.columns.email, direction: "ASC" },
+          ]),
+          2,
+        ),
+      );
+      expect(executeAll(db, compileD1Query(distinctAfterLimit))).toEqual(
+        executeAll(db, compileD1QueryUnoptimizedForTest(distinctAfterLimit)),
+      );
+
+      const limitedUnion = union(
+        limit(project(tokens, { val: tokens.columns.email }), 1),
+        limit(project(sites, { val: sites.columns.site_id }), 1),
+        true,
+      );
+      expect(executeAll(db, compileD1Query(limitedUnion))).toEqual(
+        executeAll(db, compileD1QueryUnoptimizedForTest(limitedUnion)),
+      );
+
+      const distinctTokens = distinct(
+        project(tokens, { email: tokens.columns.email }),
+      );
+      const distinctSites = distinct(
+        project(sites, { site_id: sites.columns.site_id }),
+      );
+      const semiJoinDistinct = semiJoin(
+        distinctTokens,
+        distinctSites,
+        eq(distinctTokens.columns.email, distinctSites.columns.site_id),
+      );
+      expect(executeAll(db, compileD1Query(semiJoinDistinct))).toEqual(
+        executeAll(db, compileD1QueryUnoptimizedForTest(semiJoinDistinct)),
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects synthetic queries that exceed the CTE-expanded SELECT budget before prepare()", () => {
+    const sites = scan(schema.site_identities);
+    let current: Relation<object> = filter(
+      sites,
+      eq(sites.columns.site_id, param("root")),
+    );
+    // 10 levels of repeated union-of-shared-CTE doubles expanded SELECTs each level (> 1,000)
+    // while keeping SQL bytes well under 100 KB and bindings at 1.
+    for (let level = 0; level < 10; level++) {
+      current = union(current, current, true);
+    }
+    try {
+      compileD1Query(current, { tag: "synthetic.expanded.selects" });
+      throw new Error("expected expanded_selects budget error");
+    } catch (error) {
+      expect(error).toBeInstanceOf(D1StatementBudgetError);
+      expect(error).toMatchObject({
+        code: "d1_statement_budget_exceeded",
+        item: "expanded_selects",
+        tag: "synthetic.expanded.selects",
+      });
+      expect((error as Error).message).not.toContain("root");
+    }
   });
 });

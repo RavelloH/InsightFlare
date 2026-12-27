@@ -1,7 +1,9 @@
 export type { D1StatementBudgetItem } from "./d1-budget";
 export {
   assertD1StatementBudget,
+  countExpandedD1Selects,
   D1_MAX_BOUND_PARAMETERS,
+  D1_MAX_EXPANDED_SELECTS,
   D1_MAX_SQL_UTF8_BYTES,
   D1StatementBudgetError,
 } from "./d1-budget";
