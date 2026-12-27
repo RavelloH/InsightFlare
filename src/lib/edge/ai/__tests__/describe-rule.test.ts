@@ -184,6 +184,7 @@ describe("the answer of the model", () => {
       "fourteen",
       "one hundred",
       "１００超",
+      "/pricingの閲覧数が100を超えたら通知",
     ])
       expect(valueOf(sentence)).toBe(100);
     expect(

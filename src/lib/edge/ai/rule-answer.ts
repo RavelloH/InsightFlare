@@ -191,7 +191,8 @@ const CAUTIONS: readonly (readonly [RuleCaution, RegExp])[] = [
 const NUMBER =
   /\p{Nd}|[零〇一二两兩三四五六七八九十百千万萬亿億半倍]|\b(?:zero|half|halve[sd]?|quarter|thirds?|doubled?|doubles|tripled?|triples|twice|once|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|dozen)\b/iu;
 
-const PATHS = /(?<![\p{L}\p{N}.])\/[^\s，。、,]+/gu;
+/** Only ASCII, as Chinese and Japanese go on after a path without a space. */
+const PATHS = /(?<![\w.])\/[\w\-./%~]+/gu;
 
 /** A path is not the name of a site: "/docs" does not mean the site "Docs". */
 function isOnlyInPath(sentence: string, site: NamedSite): boolean {
