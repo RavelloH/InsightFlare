@@ -23,12 +23,15 @@ describe("Direct", () => {
     expect(t.fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("does not retry ordinary delivery failures in Direct", async () => {
-    const t = load([], { status: () => 503 });
-    t.api().track("one");
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(t.fetch).toHaveBeenCalledTimes(1);
-  });
+  it.each([422, 503])(
+    "does not retry an ordinary %i in Direct",
+    async (status) => {
+      const t = load([], { status: () => status });
+      t.api().track("one");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(t.fetch).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe("deferred reporting", () => {
@@ -302,6 +305,58 @@ describe("delivery queue", () => {
     ]);
     await vi.advanceTimersByTimeAsync(5000);
     expect(t.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([204, 422])(
+    "retries a rejected hide batch without RUM quality once (then %i)",
+    async (status) => {
+      const t = load(["pageview", "lifecycle", "vitals", "queue"], {
+        config: { allowPageUrlHook: true },
+        options: { transformUrl: () => "/redacted" },
+        status: (call) => (call === 0 ? 422 : status),
+      });
+      t.api().track("a");
+      t.hide();
+      await t.settle();
+
+      expect(t.sent).toHaveLength(2);
+      const [initial, fallback] = t.sent;
+      expect(names(initial.body.records)).toEqual([
+        "pageview",
+        "a",
+        "visibility",
+        "performance",
+      ]);
+      expect(initial.body.records[3]).toMatchObject({
+        context: { pathname: "/redacted" },
+        quality: { version: 2 },
+      });
+      const expected = structuredClone(initial.body);
+      delete expected.records[3].quality;
+      expect(fallback.body).toEqual(expected);
+      for (const attempt of t.sent) {
+        expect(attempt.init).toMatchObject({
+          keepalive: true,
+          credentials: "omit",
+          referrerPolicy: "no-referrer",
+        });
+      }
+    },
+  );
+
+  it("does not retry a RUM hide batch from an earlier consent epoch", async () => {
+    let finish!: (status: number) => void;
+    const t = load(["pageview", "vitals", "queue"], {
+      status: () => new Promise((resolve) => (finish = resolve)),
+    });
+    t.api().track("a");
+    t.hide();
+    expect(t.sent[0].body.records.at(-1)).toHaveProperty("quality");
+    t.api().setMode("pending");
+    t.api().setMode("active");
+    finish(422);
+    await t.settle();
+    expect(t.sent).toHaveLength(1);
   });
 
   it("splits large hide flushes into collector-sized requests", async () => {

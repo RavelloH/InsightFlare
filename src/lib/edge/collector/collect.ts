@@ -936,10 +936,11 @@ export async function handleCollectRequest(
   if (body) {
     try {
       payload = sanitizeInputPayload(JSON.parse(body));
-      // Revision and identity-clearing are server-set fields of POST /submit.
+      // These fields are validated and only set by the POST /submit adapter.
       if (payload) {
         delete payload.revision;
         delete payload.clearUser;
+        delete payload.performanceQuality;
       }
     } catch {
       logger?.warn("collect.rejected.invalid_json");
