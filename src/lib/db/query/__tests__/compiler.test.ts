@@ -2077,4 +2077,290 @@ describe("typed D1 query compiler", () => {
       expect((error as Error).message).not.toContain("root");
     }
   });
+
+  it("prevents unsafe fusion over aggregate projections and preserves SQLite differential parity across empty and nonempty inputs", () => {
+    const db = createMigratedDatabase();
+    try {
+      const tokens = scan(schema.account_action_tokens);
+      const sites = scan(schema.site_identities);
+
+      const assertParity = (
+        label: string,
+        relation: Relation<object>,
+        expectedRows?: Array<Record<string, unknown>>,
+      ) => {
+        const fused = compileD1Query(relation);
+        const unfused = compileD1QueryUnoptimizedForTest(relation);
+        const fusedRows = executeAll(db, fused);
+        const unfusedRows = executeAll(db, unfused);
+        expect(fusedRows, `${label} fused vs unfused`).toEqual(unfusedRows);
+        if (expectedRows !== undefined) {
+          expect(fusedRows, `${label} expected rows`).toEqual(expectedRows);
+        }
+        return { fused, unfused, fusedRows };
+      };
+
+      const runSuite = (phase: "empty" | "nonempty", expectedCount: number) => {
+        // 1. Exact regression case: filter(project(scan(t), { n: count() }), eq(param(1), param(2)))
+        const projectedCount = project(tokens, { n: count() });
+        const falseFilteredCount = filter(
+          projectedCount,
+          eq(param(1), param(2)),
+        );
+        const { fused: falseFilteredCompiled } = assertParity(
+          `${phase}: filter(false) over project(count)`,
+          falseFilteredCount,
+          [],
+        );
+        expect(falseFilteredCompiled.sql).toContain("FROM (SELECT COUNT(*)");
+        expect(falseFilteredCompiled.bindings).toEqual([1, 2]);
+
+        assertParity(
+          `${phase}: filter(true) over project(count)`,
+          filter(projectedCount, eq(param(1), param(1))),
+          [{ n: expectedCount }],
+        );
+
+        // 2. Non-fused child (distinct -> project(count) -> filter)
+        const distinctProjectedCount = project(distinct(tokens), {
+          n: count(),
+        });
+        assertParity(
+          `${phase}: filter(false) over project(distinct, count)`,
+          filter(distinctProjectedCount, eq(param(1), param(2))),
+          [],
+        );
+        assertParity(
+          `${phase}: filter(true) over project(distinct, count)`,
+          filter(distinctProjectedCount, eq(param(1), param(1))),
+          [{ n: expectedCount }],
+        );
+
+        // 3. Nested aggregate forms in Project (binary, boolean, not, null-check, in-list, in-subquery, function, coalesce, case)
+        const siteCountSubquery = project(sites, { n: count() });
+        const nestedAggregates: readonly {
+          readonly name: string;
+          readonly rel: Relation<object>;
+        }[] = [
+          {
+            name: "binary",
+            rel: project(tokens, { v: add(count(), param(10)) }),
+          },
+          {
+            name: "boolean",
+            rel: project(tokens, {
+              v: and(gt(count(), param(0)), eq(param(1), param(1))),
+            }),
+          },
+          {
+            name: "not",
+            rel: project(tokens, { v: not(eq(count(), param(0))) }),
+          },
+          {
+            name: "null-check",
+            rel: project(tokens, {
+              v: isNotNull(max(tokens.columns.expires_at)),
+            }),
+          },
+          {
+            name: "in-list",
+            rel: project(tokens, { v: inList(count(), [1, 2]) }),
+          },
+          {
+            name: "in-subquery",
+            rel: project(tokens, { v: inSubquery(count(), siteCountSubquery) }),
+          },
+          {
+            name: "function",
+            rel: project(tokens, {
+              v: callFunction("abs", sum(tokens.columns.expires_at)),
+            }),
+          },
+          {
+            name: "coalesce",
+            rel: project(tokens, {
+              v: coalesce(avg(tokens.columns.expires_at), param(0)),
+            }),
+          },
+          {
+            name: "case-when",
+            rel: project(tokens, {
+              v: caseWhen(
+                [{ when: gt(count(), param(0)), then: param("nonempty") }],
+                param("empty"),
+              ),
+            }),
+          },
+          {
+            name: "case-then",
+            rel: project(tokens, {
+              v: caseWhen(
+                [{ when: eq(param(1), param(1)), then: count() }],
+                param(0),
+              ),
+            }),
+          },
+          {
+            name: "case-else",
+            rel: project(tokens, {
+              v: caseWhen(
+                [{ when: eq(param(1), param(2)), then: param(0) }],
+                count(),
+              ),
+            }),
+          },
+        ] as const;
+
+        for (const item of nestedAggregates) {
+          assertParity(
+            `${phase}: nested ${item.name} + filter(false)`,
+            filter(item.rel, eq(param(1), param(2))),
+            [],
+          );
+          assertParity(
+            `${phase}: nested ${item.name} + filter(true)`,
+            filter(item.rel, eq(param(1), param(1))),
+          );
+        }
+
+        // 4. Filter -> Project(aggregate with param) -> Filter + Sort + Limit/Offset (parameter ordering)
+        const innerFiltered = filter(
+          tokens,
+          eq(tokens.columns.type, param("team_invite")),
+        );
+        const aggWithParam = project(innerFiltered, {
+          n: add(count(), param(100)),
+        });
+        const outerFilteredAgg = filter(
+          aggWithParam,
+          gt(aggWithParam.columns.n, param(99)),
+        );
+        const sortedLimitedAgg = limit(
+          sort(outerFilteredAgg, [
+            { expression: outerFilteredAgg.columns.n, direction: "DESC" },
+          ]),
+          1,
+          0,
+        );
+        const { fused: paramOrderedCompiled } = assertParity(
+          `${phase}: filter -> project(agg) -> filter -> sort -> limit`,
+          sortedLimitedAgg,
+          [{ n: expectedCount + 100 }],
+        );
+        expect(paramOrderedCompiled.bindings).toEqual([
+          100,
+          "team_invite",
+          99,
+          1,
+          0,
+        ]);
+
+        assertParity(
+          `${phase}: aggregate project with limit offset 1`,
+          limit(aggWithParam, 1, 1),
+          [],
+        );
+        assertParity(
+          `${phase}: aggregate project with limit 0`,
+          limit(aggWithParam, 0),
+          [],
+        );
+
+        // 5. Distinct and outer Project over aggregate Project
+        assertParity(
+          `${phase}: distinct over aggregate project`,
+          distinct(projectedCount),
+          [{ n: expectedCount }],
+        );
+        assertParity(
+          `${phase}: outer project over aggregate project`,
+          project(projectedCount, {
+            doubled: add(projectedCount.columns.n, param(5)),
+          }),
+          [{ doubled: expectedCount + 5 }],
+        );
+
+        // 6. Joins, SemiJoin, and AntiJoin with aggregate projections and parameters
+        const siteCount = project(sites, { c: count() });
+        const joinedAggs = filter(
+          join(aggWithParam, siteCount, eq(param("join-ok"), param("join-ok"))),
+          eq(param("outer-ok"), param("outer-ok")),
+        );
+        assertParity(`${phase}: join over aggregate projects`, joinedAggs);
+
+        const semiJoinedAgg = semiJoin(
+          projectedCount,
+          sites,
+          eq(param(1), param(2)),
+        );
+        assertParity(
+          `${phase}: semiJoin(false) over aggregate project`,
+          semiJoinedAgg,
+          [],
+        );
+
+        const antiJoinedAgg = antiJoin(
+          projectedCount,
+          sites,
+          eq(param(1), param(1)),
+        );
+        assertParity(
+          `${phase}: antiJoin over aggregate project`,
+          antiJoinedAgg,
+        );
+
+        // 7. Legal sort over aggregate projection and grouped aggregate
+        const sortedProjectedCount = limit(
+          sort(projectedCount, [
+            { expression: projectedCount.columns.n, direction: "DESC" },
+          ]),
+          1,
+        );
+        assertParity(
+          `${phase}: sort + limit over aggregate project`,
+          sortedProjectedCount,
+          [{ n: expectedCount }],
+        );
+
+        const groupedByEmail = aggregate(tokens, {
+          groupBy: { email: tokens.columns.email },
+          aggregates: { n: count() },
+        });
+        const filteredGrouped = filter(
+          groupedByEmail,
+          gt(groupedByEmail.columns.n, param(0)),
+        );
+        const sortedGrouped = limit(
+          sort(filteredGrouped, [
+            { expression: filteredGrouped.columns.email, direction: "ASC" },
+          ]),
+          5,
+        );
+        assertParity(
+          `${phase}: filter + sort + limit over grouped aggregate`,
+          sortedGrouped,
+        );
+      };
+
+      // Run full matrix on empty tables first
+      runSuite("empty", 0);
+
+      // Populate rows and re-run full matrix on nonempty tables
+      for (const [id, email, expiresAt] of [
+        ["agg-1", "a@example.test", 1000],
+        ["agg-2", "b@example.test", 2000],
+      ] as const) {
+        db.prepare(
+          "INSERT INTO account_action_tokens (id, type, token_hash, email, expires_at) VALUES (?, 'team_invite', ?, ?, ?)",
+        ).run(id, `hash-${id}`, email, expiresAt);
+      }
+      db.prepare("INSERT INTO site_identities (site_id) VALUES (?)").run(
+        "site-agg-1",
+      );
+
+      runSuite("nonempty", 2);
+    } finally {
+      db.close();
+    }
+  });
 });

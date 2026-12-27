@@ -156,6 +156,97 @@ describe("D1 statement budget", () => {
     expect(() =>
       assertD1StatementBudget({ sql: unreferencedExponential }),
     ).not.toThrow();
+
+    // Unreachable MATERIALIZED CTE referenced only by an unused CTE must not be counted
+    const materializedOnlyFromUnused = `
+      WITH
+        "m" AS MATERIALIZED (SELECT 1 UNION ALL SELECT 2),
+        "unused" AS (SELECT * FROM "m")
+      SELECT 1
+    `;
+    const materializedWithoutUnused = `
+      WITH "m" AS MATERIALIZED (SELECT 1 UNION ALL SELECT 2)
+      SELECT 1
+    `;
+    expect(countExpandedD1Selects(materializedOnlyFromUnused)).toBe(1);
+    expect(countExpandedD1Selects(materializedWithoutUnused)).toBe(1);
+
+    // Transitive unreachable MATERIALIZED chain
+    const transitiveUnreachableMaterialized = `
+      WITH
+        "m0" AS MATERIALIZED (SELECT 1 UNION ALL SELECT 2),
+        "m1" AS MATERIALIZED (SELECT * FROM "m0"),
+        "unused" AS (SELECT * FROM "m1")
+      SELECT 1
+    `;
+    expect(countExpandedD1Selects(transitiveUnreachableMaterialized)).toBe(1);
+
+    // Short constant-root query with unreachable exponential + materialized CTE chain must not be falsely rejected
+    const unreachableHighCostChain = `
+      WITH
+        c0 AS (SELECT 1 UNION ALL SELECT 2),
+        c1 AS (SELECT * FROM c0 UNION ALL SELECT * FROM c0),
+        c2 AS (SELECT * FROM c1 UNION ALL SELECT * FROM c1),
+        c3 AS (SELECT * FROM c2 UNION ALL SELECT * FROM c2),
+        c4 AS (SELECT * FROM c3 UNION ALL SELECT * FROM c3),
+        c5 AS (SELECT * FROM c4 UNION ALL SELECT * FROM c4),
+        c6 AS (SELECT * FROM c5 UNION ALL SELECT * FROM c5),
+        c7 AS (SELECT * FROM c6 UNION ALL SELECT * FROM c6),
+        c8 AS (SELECT * FROM c7 UNION ALL SELECT * FROM c7),
+        m AS MATERIALIZED (SELECT * FROM c8),
+        unused AS (SELECT * FROM m)
+      SELECT 1
+    `;
+    expect(
+      new TextEncoder().encode(unreachableHighCostChain).byteLength,
+    ).toBeLessThan(800);
+    expect(countExpandedD1Selects(unreachableHighCostChain)).toBe(1);
+    expect(() =>
+      assertD1StatementBudget({ sql: unreachableHighCostChain }),
+    ).not.toThrow();
+
+    // Reachable MATERIALIZED CTE referenced multiple times via non-materialized CTEs is counted once,
+    // while the non-materialized wrapper still expands per reference
+    const reachableMaterializedViaNonMaterialized = `
+      WITH
+        "m" AS MATERIALIZED (SELECT 1 UNION ALL SELECT 2),
+        "used" AS (SELECT * FROM "m")
+      SELECT * FROM "used" JOIN "used" ON 1=1
+    `;
+    // root (1) + 2 * used (2) + m once (2) = 5
+    expect(
+      countExpandedD1Selects(reachableMaterializedViaNonMaterialized),
+    ).toBe(5);
+
+    // Transitive reachable MATERIALIZED chain counts each materialized body once
+    const transitiveReachableMaterialized = `
+      WITH
+        "m0" AS MATERIALIZED (SELECT 1 UNION ALL SELECT 2),
+        "m1" AS MATERIALIZED (SELECT * FROM "m0")
+      SELECT * FROM "m1" JOIN "m1" ON 1=1
+    `;
+    // root (1) + m1 once (1) + m0 once (2) = 4
+    expect(countExpandedD1Selects(transitiveReachableMaterialized)).toBe(4);
+
+    // Reachable MATERIALIZED CTE via nested subquery inside non-materialized CTE
+    const reachableMaterializedViaSubquery = `
+      WITH
+        "m" AS MATERIALIZED (SELECT 1 UNION ALL SELECT 2),
+        "used" AS (SELECT * FROM (SELECT * FROM "m"))
+      SELECT * FROM "used" JOIN "used" ON 1=1
+    `;
+    // root (1) + 2 * used (4) + m once (2) = 7
+    expect(countExpandedD1Selects(reachableMaterializedViaSubquery)).toBe(7);
+
+    // Semicolon flushes per-statement materialized reachability cleanly
+    const multiStatementMaterialized = `
+      WITH "m" AS MATERIALIZED (SELECT 1 UNION ALL SELECT 2)
+      SELECT * FROM "m";
+      WITH "m" AS MATERIALIZED (SELECT 1 UNION ALL SELECT 2), "u" AS (SELECT * FROM "m")
+      SELECT 1
+    `;
+    // statement 1: 1 + 2 = 3; statement 2: 1; total = 4
+    expect(countExpandedD1Selects(multiStatementMaterialized)).toBe(4);
   });
 
   it("enforces D1_MAX_EXPANDED_SELECTS with a value-free error message", () => {

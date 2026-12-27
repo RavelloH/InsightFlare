@@ -551,6 +551,44 @@ function allReferencedColumnsDirect(
   );
 }
 
+function expressionContainsAggregate(expression: SqlExpression): boolean {
+  switch (expression.kind) {
+    case "aggregate":
+      return true;
+    case "column":
+    case "parameter":
+    case "excluded":
+    case "unixepoch":
+    case "scalar-subquery":
+      return false;
+    case "binary":
+      return (
+        expressionContainsAggregate(expression.left) ||
+        expressionContainsAggregate(expression.right)
+      );
+    case "boolean":
+    case "coalesce":
+      return expression.expressions.some(expressionContainsAggregate);
+    case "not":
+    case "null-check":
+    case "in-list":
+    case "in-subquery":
+      return expressionContainsAggregate(expression.expression);
+    case "function":
+      return expression.arguments.some(expressionContainsAggregate);
+    case "case":
+      return (
+        expression.branches.some(
+          (branch) =>
+            expressionContainsAggregate(branch.when) ||
+            expressionContainsAggregate(branch.then),
+        ) ||
+        (expression.else !== undefined &&
+          expressionContainsAggregate(expression.else))
+      );
+  }
+}
+
 function combinePredicates(predicates: readonly SqlFragment[]): SqlFragment {
   return predicates.length === 1
     ? predicates[0]!
@@ -812,6 +850,9 @@ function compileNodeResult(
         };
       }
       const child = compileNodeResult(node.input.node, context, outerScopes);
+      const hasAggregates = node.projections.some((projection) =>
+        expressionContainsAggregate(projection.expression),
+      );
       if (
         child.kind === "select" &&
         isBaseFusible(child.block) &&
@@ -847,6 +888,7 @@ function compileNodeResult(
             kind: "select",
             block: {
               ...child.block,
+              hasAggregates,
               projections,
             },
           };
@@ -881,6 +923,7 @@ function compileNodeResult(
         kind: "select",
         block: {
           ...selectBlockFromFromItem(fromItem),
+          hasAggregates,
           projections,
         },
       };
@@ -1147,6 +1190,9 @@ function compileNodeResult(
     }
     case "sort": {
       const child = compileNodeResult(node.input.node, context, outerScopes);
+      const hasAggregates = node.keys.some((key) =>
+        expressionContainsAggregate(key.expression),
+      );
       if (child.kind === "select" && isBaseFusible(child.block)) {
         const directColumns = directColumnsOf(child.block.projections);
         if (
@@ -1169,6 +1215,7 @@ function compileNodeResult(
             kind: "select",
             block: {
               ...child.block,
+              hasAggregates,
               orderBy,
             },
           };
@@ -1193,6 +1240,7 @@ function compileNodeResult(
         kind: "select",
         block: {
           ...selectBlockFromFromItem(fromItem),
+          hasAggregates,
           orderBy,
         },
       };

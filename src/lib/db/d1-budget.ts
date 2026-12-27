@@ -43,7 +43,12 @@ interface SqlToken {
 interface CteEntry {
   readonly cost: number;
   readonly materialized: boolean;
-  referenced: boolean;
+  readonly materializedDeps: ReadonlySet<CteEntry>;
+}
+
+interface ExpansionSummary {
+  readonly cost: number;
+  readonly materializedDeps: Set<CteEntry>;
 }
 
 const SQL_TOKEN_PATTERN =
@@ -107,17 +112,29 @@ function countExpandedTokens(
   start: number,
   end: number,
   outerCtes: ReadonlyMap<string, CteEntry>,
-): number {
+): ExpansionSummary {
   let total = 0;
   let index = start;
   let currentCtes: Map<string, CteEntry> | ReadonlyMap<string, CteEntry> =
     outerCtes;
-  const localCtes: CteEntry[] = [];
+  const localMaterialized = new Set<CteEntry>();
+  const reachedMaterialized = new Set<CteEntry>();
+
+  const flushLocalMaterialized = (): void => {
+    for (const cte of localMaterialized) {
+      if (reachedMaterialized.has(cte)) {
+        total = saturatingAdd(total, cte.cost);
+        reachedMaterialized.delete(cte);
+      }
+    }
+    localMaterialized.clear();
+  };
 
   while (index < end) {
     const token = tokens[index]!;
 
     if (token.kind === "semicolon") {
+      flushLocalMaterialized();
       currentCtes = outerCtes;
       index++;
       continue;
@@ -182,19 +199,21 @@ function countExpandedTokens(
           break;
         }
         const bodyClose = findMatchingParen(tokens, index);
-        const cteCost = countExpandedTokens(
+        const body = countExpandedTokens(
           tokens,
           index + 1,
           bodyClose,
           scopedCtes,
         );
         const entry: CteEntry = {
-          cost: cteCost,
+          cost: body.cost,
           materialized,
-          referenced: false,
+          materializedDeps: body.materializedDeps,
         };
         scopedCtes.set(cteName, entry);
-        localCtes.push(entry);
+        if (materialized) {
+          localMaterialized.add(entry);
+        }
         index = bodyClose + 1;
 
         if (index < end && tokens[index]!.kind === "comma") {
@@ -210,10 +229,16 @@ function countExpandedTokens(
 
     if (token.kind === "paren_open") {
       const closeIndex = findMatchingParen(tokens, index);
-      total = saturatingAdd(
-        total,
-        countExpandedTokens(tokens, index + 1, closeIndex, currentCtes),
+      const sub = countExpandedTokens(
+        tokens,
+        index + 1,
+        closeIndex,
+        currentCtes,
       );
+      total = saturatingAdd(total, sub.cost);
+      for (const dep of sub.materializedDeps) {
+        reachedMaterialized.add(dep);
+      }
       index = closeIndex + 1;
       continue;
     }
@@ -238,9 +263,13 @@ function countExpandedTokens(
       ) {
         const cte = currentCtes.get(next.value);
         if (cte) {
-          cte.referenced = true;
-          if (!cte.materialized) {
+          if (cte.materialized) {
+            reachedMaterialized.add(cte);
+          } else {
             total = saturatingAdd(total, cte.cost);
+          }
+          for (const dep of cte.materializedDeps) {
+            reachedMaterialized.add(dep);
           }
         }
       }
@@ -251,19 +280,15 @@ function countExpandedTokens(
     index++;
   }
 
-  for (const cte of localCtes) {
-    if (cte.materialized && cte.referenced) {
-      total = saturatingAdd(total, cte.cost);
-    }
-  }
+  flushLocalMaterialized();
 
-  return total;
+  return { cost: total, materializedDeps: reachedMaterialized };
 }
 
 /** Count CTE-expanded SELECT clauses in a SQL statement to guard SQLite prepare limits. */
 export function countExpandedD1Selects(sql: string): number {
   const tokens = tokenizeSql(sql);
-  return countExpandedTokens(tokens, 0, tokens.length, new Map());
+  return countExpandedTokens(tokens, 0, tokens.length, new Map()).cost;
 }
 
 /** Validate one prepared D1 statement without inspecting SQL or binding values. */
