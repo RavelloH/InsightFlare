@@ -13,24 +13,38 @@ export function overviewProvider(
   return typedQueryProviderFor("overview", async (query) => {
     const filters = query.filters ?? EMPTY_FILTER_DOCUMENT;
     const detailInterval = query.detailInterval;
-    const readCurrent = () =>
-      reader.readOverview({
-        time: query.time,
-        filters,
-        viewsBaselineTailFromMs: query.viewsBaselineTailFromMs,
-        ...(detailInterval ? { detailInterval } : {}),
-      });
     const readPrevious = async () =>
       query.previousTime
         ? reader.readOverview({ time: query.previousTime, filters })
         : undefined;
     const readEvents = async () =>
       query.includeEvents ? countEvents(query.time, filters) : undefined;
+    const read = {
+      time: query.time,
+      filters,
+      viewsBaselineTailFromMs: query.viewsBaselineTailFromMs,
+      ...(detailInterval ? { detailInterval } : {}),
+    };
     // Without a filter these are short reads that mostly wait for the network.
-    // With one, all scan raw records and D1 would only queue the others.
-    const [current, previous, events] = filters.root
-      ? [await readCurrent(), await readPrevious(), await readEvents()]
-      : await Promise.all([readCurrent(), readPrevious(), readEvents()]);
+    const readEach = () =>
+      Promise.all([reader.readOverview(read), readPrevious(), readEvents()]);
+    // With one, all scan raw records and D1 would only queue the others. Both
+    // periods go in one request, so that D1 cannot refuse the previous one
+    // after it has read the current one for nothing.
+    const readFiltered = async () => {
+      const { previousTime } = query;
+      const both = await reader.readOverview({
+        ...read,
+        ...(previousTime ? { previousTime } : {}),
+      });
+      const previous = both.previous
+        ? { ...both, value: both.previous }
+        : await readPrevious();
+      return [both, previous, await readEvents()] as const;
+    };
+    const [current, previous, events] = await (filters.root
+      ? readFiltered()
+      : readEach());
     const jointDetail =
       detailInterval && current.detail?.interval === detailInterval
         ? current.detail

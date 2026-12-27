@@ -77,9 +77,9 @@ describe("insights of several sites", () => {
     expect(ids).toEqual(["b-ignored", "a-open", "b-ended", "a-old"]);
     expect(body.items[0]).toMatchObject({ siteId: "b" });
     expect(body.sites).toEqual([
-      { id: "a", enabled: false, timeZone: "UTC", lastDay: null },
+      { id: "a", enabled: false, timeZone: "UTC", runSlot: 5, lastDay: null },
       // Starts by itself.
-      { id: "b", enabled: true, timeZone: null, lastDay: null },
+      { id: "b", enabled: true, timeZone: null, runSlot: null, lastDay: null },
     ]);
     const first = await read("teamIds=team-1&limit=3");
     expect(first.body.next).toBe(`${TODAY - 3}.b-ended`);

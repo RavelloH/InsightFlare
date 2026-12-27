@@ -17,7 +17,6 @@ const IDS = Array.from({ length: 10 }, (_, index) => `card-${index}`);
 interface GridProps {
   readonly ids?: readonly string[];
   readonly readKey?: string | null;
-  readonly mergeable?: boolean;
 }
 let started: string[];
 let finish: Map<string, () => void>;
@@ -47,12 +46,11 @@ function Card({
   });
   return createElement("div", { id });
 }
-function Grid({ ids = IDS, readKey = "a", mergeable = true }: GridProps) {
+function Grid({ ids = IDS, readKey = "a" }: GridProps) {
   const reads = useCardReadGroups({
     ids,
     readKey,
     queryKey: PREFIX,
-    mergeable,
   });
   return createElement(
     "div",
@@ -227,12 +225,6 @@ describe("card read groups", () => {
     render({ readKey: "b" });
     // The cards that are near again show their fresh results at once.
     expect(started).toEqual(IDS);
-  });
-
-  it("reads one row at a time when the server cannot merge", () => {
-    render({ mergeable: false });
-    scroll({ "card-3": 0 });
-    expect(started).toEqual(cards(2, 3));
   });
 
   it("keeps reading after the list has changed", async () => {

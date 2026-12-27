@@ -103,6 +103,8 @@ export function overviewSummaryQueryOptions({
       "comparison",
       ...comparisonKey,
     ],
+    // A failed report fails the query. Asking for its parts one by one would
+    // read the same period again while D1 is probably still overloaded.
     queryFn: async ({ signal }) => {
       if (comparisonQuery) {
         const [currentResponse, comparisonResponse] = await Promise.all([
@@ -111,7 +113,7 @@ export function overviewSummaryQueryOptions({
             includeDetail: true,
             signal,
             ...(transport ? { transport } : {}),
-          }).catch((error) => fallbackUnlessAborted(error, emptyOverview)),
+          }),
           fetchOverview(
             siteId,
             comparisonQuery.window,
@@ -122,7 +124,12 @@ export function overviewSummaryQueryOptions({
               signal,
               ...(transport ? { transport } : {}),
             },
-          ).catch((error) => fallbackUnlessAborted(error, emptyOverview)),
+          ).catch((error) =>
+            fallbackUnlessAborted(error, () => ({
+              ...emptyOverview(),
+              detail: { interval: comparisonQuery.window.interval, data: [] },
+            })),
+          ),
         ]);
         const current = stripViewsBaseline(currentResponse);
         const comparison = stripViewsBaseline(comparisonResponse);
@@ -197,14 +204,8 @@ export function overviewSummaryQueryOptions({
             : {}),
       })
         .catch((error) => {
-          if (
-            signal.aborted ||
-            (error instanceof Error && error.name === "AbortError")
-          ) {
-            cancelCapture();
-            throw error;
-          }
-          return emptyOverview();
+          cancelCapture();
+          throw error;
         })
         .finally(() => {
           if (intent) signal.removeEventListener("abort", cancelCapture);

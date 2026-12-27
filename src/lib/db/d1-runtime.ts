@@ -31,7 +31,10 @@ export function createDatabaseRuntime(database: D1Database): DatabaseRuntime {
     ): Promise<readonly D1Result[]> {
       statements.forEach(assertD1StatementBudget);
       return database.batch(
-        statements.map((statement) => prepare(database, statement)),
+        statements.map((statement) => {
+          const prepared = () => prepare(database, statement);
+          return statement.prepareIn?.(prepared) ?? prepared();
+        }),
       );
     },
     exec(sql: string): Promise<D1ExecResult> {

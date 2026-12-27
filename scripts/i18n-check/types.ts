@@ -19,3 +19,6 @@ export interface UsageRef {
 
 export type BindingMap = Map<string, string[]>;
 export type TypePathMap = Map<string, string[]>;
+
+/** The messages of a language, and types that have the same keys but fewer. */
+export const ROOT_MESSAGE_TYPES = ["AppMessages", "InsightTextMessages"];

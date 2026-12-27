@@ -7,6 +7,7 @@ export type NotificationMessageType =
   | "threshold"
   | "change"
   | "health"
+  | "insight"
   | "system"
   | "test";
 
@@ -16,6 +17,24 @@ export type NotificationDeliveryStatus =
   "created" | "sending" | "sent" | "partial" | "failed" | "skipped";
 
 export type NotificationChannel = "inApp" | "email" | "webPush";
+
+/** Messages that a sample email can be shown of. */
+export const NOTIFICATION_EMAIL_PREVIEW_TYPES = [
+  "test",
+  "report",
+  "insight",
+  "milestone",
+  "threshold",
+  "change",
+  "health",
+] as const satisfies readonly NotificationMessageType[];
+export type NotificationEmailPreviewType =
+  (typeof NOTIFICATION_EMAIL_PREVIEW_TYPES)[number];
+
+export const isNotificationEmailPreviewType = (
+  value: unknown,
+): value is NotificationEmailPreviewType =>
+  NOTIFICATION_EMAIL_PREVIEW_TYPES.some((type) => type === value);
 
 const RULE_TYPES = new Set<NotificationRuleType>([
   "report",
@@ -32,6 +51,7 @@ const MESSAGE_TYPES = new Set<NotificationMessageType>([
   "threshold",
   "change",
   "health",
+  "insight",
   "system",
   "test",
 ]);

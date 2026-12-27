@@ -8,6 +8,7 @@ import {
   queryOverviewAndTrendForSitesFromHourlyRollupsPartial,
   queryOverviewForSitesFromHourlyRollups,
   queryTrendForSitesFromHourlyRollups,
+  queryTrendForSitesFromHourlyRollupsPartial,
 } from "@/lib/edge/analytics/providers/d1/internal/hourly-rollup-queries";
 import { runHourlyAggregation } from "@/lib/edge/scheduled-tasks/hourly-rollup";
 import type { Env } from "@/lib/edge/types";
@@ -1269,6 +1270,59 @@ describe("hourly visit rollups", () => {
     const second = await runHourlyAggregation(env, scheduledTime);
     expect(second.stopped).toBeUndefined();
     expect(second.summary).toMatchObject({ sitesProcessed: 1 });
+    d1.close();
+  });
+
+  it("counts everybody once in totals that go on", async () => {
+    const { env, d1 } = createEnv();
+    const hour = 60 * 60 * 1000;
+    const first = Date.UTC(2026, 4, 24, 20);
+    const scheduledTime = Date.UTC(2026, 4, 25, 12);
+    ["a", "a", "b", "a"].forEach((visitor, index) =>
+      insertVisit(d1, {
+        visitId: "visit-" + index,
+        visitorId: visitor,
+        sessionId: "session-" + index,
+        startedAt: first + index * hour,
+        durationMs: 1000,
+      }),
+    );
+    await runHourlyAggregation(env, scheduledTime);
+    // Everything before, two hours, and one more without any visit.
+    const ends = [first + hour, first + 3 * hour, first + 4 * hour];
+    const buckets = [...ends, first + 5 * hour].map((endExclusiveMs, at) => ({
+      index: at - 1,
+      startMs: at === 0 ? 0 : ends[at - 1]!,
+      timestampMs: at === 0 ? 0 : ends[at - 1]!,
+      endExclusiveMs,
+    }));
+    const read = async (isCumulative: boolean) =>
+      (await queryTrendForSitesFromHourlyRollupsPartial(
+        env,
+        ["site-1"],
+        {
+          startMs: 0,
+          endExclusiveMs: first + 5 * hour,
+          nowMs: scheduledTime,
+          timeZone: "UTC",
+        },
+        buckets,
+        undefined,
+        isCumulative,
+      ))!
+        .get("site-1")!
+        .map(({ bucket, views, visitors }) => [bucket, views, visitors]);
+    expect(await read(true)).toEqual([
+      [-1, 1, 1],
+      [0, 3, 2],
+      [1, 4, 2],
+      [2, 4, 2],
+    ]);
+    expect((await read(false)).slice(0, 3)).toEqual([
+      [-1, 1, 1],
+      [0, 2, 2],
+      [1, 1, 1],
+    ]);
     d1.close();
   });
 });

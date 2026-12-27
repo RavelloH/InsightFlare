@@ -1,7 +1,10 @@
 import { gzipSync } from "node:zlib";
 
 import { assembleTracker } from "@insightflare/sdk-browser/assemble";
-import { TRACKER_FRAGMENTS } from "@insightflare/sdk-browser/fragments.generated";
+import {
+  TRACKER_BUILD,
+  TRACKER_FRAGMENTS,
+} from "@insightflare/sdk-browser/fragments.generated";
 import { DEFAULT_FILE_DOWNLOADS } from "@insightflare/sdk-config/link-plugins";
 import {
   activePlugins,
@@ -96,7 +99,10 @@ it("matches exact raw and gzip bytes of assembleTracker with embedded endpoint",
   for (const current of cases) {
     const measured = await measureScript(current);
     const assembled = new TextEncoder().encode(
-      assembleTracker(TRACKER_FRAGMENTS, current.features, current.config),
+      assembleTracker(TRACKER_FRAGMENTS, current.features, {
+        ...current.config,
+        sdkBuild: TRACKER_BUILD,
+      }),
     );
     expect(measured.raw).toBe(assembled.length);
     // CompressionStream("gzip") and node:zlib gzipSync produce near-identical
@@ -285,6 +291,7 @@ it("matches assembleTracker and served /script.js raw and gzip lengths across pl
         ...buildPlan.config,
         site: scenario.servedSiteId,
         endpoint: sampleEndpoint,
+        sdkBuild: TRACKER_BUILD,
       }),
     );
     const served = await serveTrackerScript({

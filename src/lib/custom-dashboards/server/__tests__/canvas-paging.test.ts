@@ -866,6 +866,32 @@ describe("Independent Canvas queries", () => {
     expect(query!.reference!.rows).toHaveLength(150);
   });
 
+  it("splits a comparison when the combined rows exceed the byte budget", async () => {
+    const periods: string[] = [];
+    const result = await readCard(compared(["a"]), async (_id, input) => {
+      periods.push(periodOf(input));
+      const page = pageOf("a", 1, undefined);
+      if (!page.ok) throw new Error("fixture");
+      const rows = [{ ...page.data.rows[0]!, key: "x".repeat(1_100_000) }];
+      return {
+        ...page,
+        data: {
+          ...page.data,
+          rows,
+          ...(input.comparison
+            ? { comparison: { referenceTime: time, rows } }
+            : {}),
+        },
+      };
+    });
+    expect(periods).toEqual(["both", "current", "reference"]);
+    const query = result.queries[0]!;
+    if (query.status === "error") throw new Error(query.code);
+    expect(query.status).toBe("ok");
+    expect(query.current.rows).toHaveLength(1);
+    expect(query.reference?.rows).toHaveLength(1);
+  });
+
   it("keeps the current period when no read is left for the reference", async () => {
     const result = await readCard(
       compared(["a", "b", "c"]),

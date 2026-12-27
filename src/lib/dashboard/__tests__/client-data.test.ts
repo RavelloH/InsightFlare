@@ -1033,7 +1033,7 @@ describe("Dashboard Client Data Processing Utilities", () => {
       },
     );
 
-    it("plans only the visible overview reads and opens the existing batch scope for the three eligible dimensions", async () => {
+    it("plans only the visible overview reads and opens one batch scope for the cards and the map", async () => {
       const calls: {
         path: string;
         params?: PrivateRequestParams;
@@ -1076,13 +1076,18 @@ describe("Dashboard Client Data Processing Utilities", () => {
       expect(
         calls.filter((call) => call.inBatch).map((call) => call.path),
       ).toEqual([
+        "/api/private/overview-source-domain",
+        "/api/private/overview-geo-points",
         "/api/private/overview-page-path",
         "/api/private/overview-client-browser",
         "/api/private/overview-geo-country",
       ]);
       expect(
         calls
-          .filter((call) => call.inBatch)
+          .filter(
+            (call) =>
+              call.inBatch && !call.path.endsWith("overview-geo-points"),
+          )
           .every(
             (call) =>
               call.params?.limit === 100 &&
@@ -2457,7 +2462,7 @@ describe("Dashboard Client Data Processing Utilities", () => {
         vi.unstubAllGlobals();
       }
     });
-    it("does not collect unfiltered, event-scope or interactive overview reads into batches", async () => {
+    it("does not collect interactive or differing overview reads into batches", async () => {
       vi.stubGlobal("window", {});
       try {
         const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
@@ -2478,11 +2483,9 @@ describe("Dashboard Client Data Processing Utilities", () => {
             { ...params, scope: "event" },
             { batchOverview: true },
           ),
-          fetchPrivateJson(
-            "/api/private/overview-client-browser",
-            { ...params, scope: "event" },
-            { batchOverview: true },
-          ),
+          fetchPrivateJson("/api/private/overview-client-browser", params, {
+            batchOverview: true,
+          }),
           fetchPrivateJson(
             "/api/private/overview-page-path",
             { ...params, search: "docs" },

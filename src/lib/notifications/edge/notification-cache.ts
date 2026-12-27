@@ -1,5 +1,6 @@
 import type { queryOverviewAggregate } from "@/lib/edge/analytics/providers/d1/internal/overview";
 import type { NotificationEmailConfig } from "@/lib/notifications/email-config";
+import type { NotificationPlaces } from "@/lib/notifications/links";
 
 import type { NotificationReportType, ReportData } from "./report-data";
 
@@ -27,6 +28,7 @@ export interface NotificationInvocationCache {
   cumulativeMetrics: Map<string, Promise<number>>;
   lastSeenAt: Map<string, Promise<number | null>>;
   emailConfig: Promise<NotificationEmailConfig> | null;
+  places: Map<string, Promise<NotificationPlaces>>;
 }
 
 export function createNotificationInvocationCache(): NotificationInvocationCache {
@@ -39,6 +41,7 @@ export function createNotificationInvocationCache(): NotificationInvocationCache
     cumulativeMetrics: new Map(),
     lastSeenAt: new Map(),
     emailConfig: null,
+    places: new Map(),
   };
 }
 

@@ -6,11 +6,13 @@ import { listen } from "./listen";
 
 declare const cfg: RuntimeConfig;
 
-hideHooks.push((unload) => {
+hideHooks.push((unload, timestamp) => {
   const visit = S.visit_;
   if (!visit || visit.left_ || off("lifecycle")) return;
   if (unload) {
     visit.left_ = true;
+    // The collector snapshots the metrics when it applies leave.
+    S.finishVitals_?.(timestamp, visit);
     visitRecord(visit, {
       kind: "leave",
       reason: "pagehide",

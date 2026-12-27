@@ -5,6 +5,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createDatabaseRuntime } from "@/lib/db";
+import { TRAFFIC_FACT_TYPES } from "@/lib/edge/analytics-engine/traffic-schema";
+import {
+  TRAFFIC_FLAG_CLS_PRESENT,
+  TRAFFIC_FLAG_INP_PRESENT,
+} from "@/lib/edge/analytics-engine/traffic-writer";
 import { handleSubmitRequest } from "@/lib/edge/collector/submit";
 import { HOUR_MS } from "@/lib/edge/events/aggregation/pipeline";
 import { runEventAggregation } from "@/lib/edge/events/aggregation/task";
@@ -86,7 +91,13 @@ function fixture(realtime = false, migrated = false) {
   d1.db.exec("INSERT INTO site_identities(site_pk,site_id) VALUES (1,'site')");
   const db = createDatabaseRuntime(d1 as unknown as D1Database);
   const writeDataPoint =
-    vi.fn<(point: { indexes?: string[]; blobs?: string[] }) => void>();
+    vi.fn<
+      (point: {
+        indexes?: string[];
+        blobs?: string[];
+        doubles?: number[];
+      }) => void
+    >();
   const env = {
     DAILY_SALT_SECRET: "test-secret",
     SESSION_WINDOW_MINUTES: "30",
@@ -1609,6 +1620,58 @@ describe("submit records in the LogDO engine", () => {
         perf_cls: null,
         perf_inp_ms: null,
       });
+    } finally {
+      f.close();
+    }
+  });
+
+  it("persists measured zero and excludes impossible latency from D1 and finalized AE facts", async () => {
+    const f = fixture();
+    try {
+      await f.engine.ingest(pv("v1"));
+      await f.engine.ingest(perf("v1", 1, { inp: 1_998_593_992 }));
+      await f.engine.ingest(
+        request(
+          {
+            kind: "performance",
+            visitId: "v1",
+            revision: 2,
+            performance: { cls: 0, inp: 1009, lcp: 1000 },
+            performanceQuality: { version: 2, documentAgeMs: 1000 },
+          },
+          now,
+        ),
+      );
+      expect(perfOf(f, "v1")).toEqual([null, null, 1000, 0, null]);
+      f.setTime(now + 2000);
+      await f.engine.ingest(
+        request(
+          {
+            kind: "leave",
+            visitId: "v1",
+            revision: 3,
+            durationMs: 2000,
+          },
+          now + 2000,
+        ),
+      );
+      await f.engine.forceFlush();
+      expect(
+        f.d1.db
+          .prepare(
+            "SELECT perf_lcp_ms, perf_cls, perf_inp_ms FROM visits WHERE visit_id='v1'",
+          )
+          .get(),
+      ).toEqual({ perf_lcp_ms: 1000, perf_cls: 0, perf_inp_ms: null });
+      const finalized = f.writeDataPoint.mock.calls.find(
+        ([point]) => point.doubles?.[0] === TRAFFIC_FACT_TYPES.visit_finalized,
+      )?.[0].doubles;
+      expect(finalized).toBeDefined();
+      expect(finalized?.slice(14, 17)).toEqual([1000, 0, 0]);
+      expect(finalized![18] & TRAFFIC_FLAG_CLS_PRESENT).toBe(
+        TRAFFIC_FLAG_CLS_PRESENT,
+      );
+      expect(finalized![18] & TRAFFIC_FLAG_INP_PRESENT).toBe(0);
     } finally {
       f.close();
     }

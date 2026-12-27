@@ -101,6 +101,7 @@ export function CardShell({
   children,
   note,
   meta,
+  emptyText,
   loadingIndicator = true,
   bare = false,
 }: {
@@ -113,6 +114,7 @@ export function CardShell({
   /** Short secondary text aligned to the end of the header. */
   readonly meta?: ReactNode;
   /** Cards that draw their own loading state opt out of the block. */
+  readonly emptyText?: string;
   readonly loadingIndicator?: boolean;
   /** Content only, for a surface that frames and titles the card itself. */
   readonly bare?: boolean;
@@ -216,7 +218,10 @@ export function CardShell({
               <Spinner className="size-5 text-muted-foreground" />
             </div>
           ) : notice ? (
-            <CanvasChartNotice icon={notice.Icon} text={notice.text} />
+            <CanvasChartNotice
+              icon={notice.Icon}
+              text={status === "empty" && emptyText ? emptyText : notice.text}
+            />
           ) : (
             <span />
           )}

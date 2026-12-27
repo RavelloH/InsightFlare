@@ -222,10 +222,57 @@ describe("D1 overview reader", () => {
     expect(
       vi.mocked(queryOverviewAggregate).mock.calls.map((call) => call[5]),
     ).toEqual([
-      { viewsBaselineTailFromMs: undefined, detailInterval: "hour" },
+      {
+        viewsBaselineTailFromMs: undefined,
+        detailInterval: "hour",
+        // Offered, but this reader does not answer it.
+        ...(root
+          ? { previousWindow: { ...window, startMs: 0, endExclusiveMs: 100 } }
+          : {}),
+      },
       undefined,
     ]);
     expect(queryTrendAggregate).toHaveBeenCalledTimes(root ? 1 : 0);
+  });
+
+  it("does not read the previous period again when both came together", async () => {
+    const value = {
+      views: 4,
+      sessions: 2,
+      visitors: 3,
+      bounces: 1,
+      totalDuration: 80,
+      durationViews: 2,
+    };
+    vi.mocked(queryOverviewAggregate).mockResolvedValue({
+      value,
+      previous: { ...value, views: 9 },
+      detailRows: [],
+      diagnosticSource: "raw",
+      approximateVisitors: false,
+    } as never);
+    await expect(
+      overviewProvider(
+        createOverviewReader(env, "site-1"),
+        countEvents,
+      ).execute({
+        context: siteQueryContext("site-1", "private-dashboard"),
+        time: toQueryTime(window),
+        previousTime: toQueryTime({
+          ...window,
+          startMs: 0,
+          endExclusiveMs: 100,
+        }),
+        filters: {
+          version: 1,
+          root: { kind: "group", operator: "and", children: [] },
+        } as never,
+        detailInterval: "hour",
+      }),
+    ).resolves.toMatchObject({
+      value: { current: { views: 4 }, previous: { views: 9 } },
+    });
+    expect(queryOverviewAggregate).toHaveBeenCalledTimes(1);
   });
 
   it("delegates latest activity through the same pure provider boundary", async () => {

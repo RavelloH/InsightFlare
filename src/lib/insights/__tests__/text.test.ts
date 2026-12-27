@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { insightDataTarget } from "@/components/dashboard/site-pages/insights/insight-data-target";
+import { getMessages } from "@/lib/i18n/messages";
+import type { InsightMetric } from "@/lib/insights/detect";
+import type { InsightEvidence } from "@/lib/insights/lifecycle";
 import {
   insightChange,
   insightDayLabel,
@@ -11,10 +14,7 @@ import {
   insightTitle,
   insightValue,
   isNewInsight,
-} from "@/components/dashboard/site-pages/insights/insight-text";
-import { getMessages } from "@/lib/i18n/messages";
-import type { InsightMetric } from "@/lib/insights/detect";
-import type { InsightEvidence } from "@/lib/insights/lifecycle";
+} from "@/lib/insights/text";
 
 const context = {
   locale: "en" as const,
@@ -164,5 +164,14 @@ describe("the data behind a signal", () => {
     expect(target("visitors", "", { window: "month" }).range.from).toBe(
       73 * DAY,
     );
+  });
+
+  it("covers the last hours, also from before midnight", () => {
+    const at = 100 * DAY + 3_600_000;
+    const values = { window: "hours", hours: 3, at };
+    expect(target("visitors", "", values).range).toEqual({
+      from: at - 3.5 * 3_600_000,
+      to: at,
+    });
   });
 });

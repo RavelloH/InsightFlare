@@ -190,13 +190,15 @@ it("does not read hints until consent or carry an old asynchronous result across
 });
 
 it("explicit CMP cannot import earlier performance measurements into a fresh grant", async () => {
+  let now = 1000;
   const t = load(["cmp", "pageview", "vitals"], {
     config,
-    monotonicNow: () => 1000,
+    monotonicNow: () => now,
   });
   const a = t.api();
   expect(t.observers).toEqual([]);
   a.setAnalyticsConsent("analytics", "granted");
+  now = 1400;
   t.observers
     .find(({ type }) => type === "paint")
     ?.emit([{ name: "first-contentful-paint", startTime: 500 }]);

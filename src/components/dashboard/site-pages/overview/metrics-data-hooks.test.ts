@@ -830,33 +830,30 @@ describe("overview query hooks", () => {
     });
   });
 
-  it("retains independent empty comparison and trend fallbacks on ordinary errors", async () => {
-    mocks.fetchOverview.mockRejectedValue(new Error("offline"));
-    mocks.fetchTrend.mockRejectedValue(new Error("offline"));
+  it("shows an empty comparison when only that failed, without reading its trend", async () => {
+    mocks.fetchOverview
+      .mockResolvedValueOnce({ ok: true, data: { views: 10 }, detail })
+      .mockRejectedValueOnce(new Error("offline"));
     const result = await summaryQuery({
       mode: "previous",
       window: { ...timeWindow, from: 0, to: 500 },
       filters,
     }).queryFn(queryContext);
     expect(result).toMatchObject({
-      overview: { data: { views: 0 } },
+      overview: { data: { views: 10 } },
       comparisonOverview: { data: { views: 0 } },
-      trendData: { data: [] },
+      trendData: { data: detail.data },
       comparisonTrendData: { data: [] },
     });
     expect(mocks.fetchOverview).toHaveBeenCalledTimes(2);
-    expect(mocks.fetchTrend).toHaveBeenCalledTimes(2);
+    expect(mocks.fetchTrend).not.toHaveBeenCalled();
   });
-  it("falls back on ordinary request errors and rethrows abort errors", async () => {
-    mocks.fetchOverview.mockRejectedValue(new Error("offline"));
-    mocks.fetchTrend.mockRejectedValue(new Error("offline"));
-    const options = summaryQuery();
-    const result = await options.queryFn(queryContext);
-    expect(result).toMatchObject({
-      overview: { ok: true, data: { views: 0 } },
-      previousOverview: { ok: true, data: { views: 0 } },
-      trendData: { ok: true, interval: "day", data: [] },
-    });
+  it("fails as a whole, without asking for the parts of a failed report", async () => {
+    const offline = new Error("offline");
+    mocks.fetchOverview.mockRejectedValue(offline);
+    await expect(summaryQuery().queryFn(queryContext)).rejects.toBe(offline);
+    expect(mocks.fetchOverview).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchTrend).not.toHaveBeenCalled();
 
     const abort = new Error("aborted");
     abort.name = "AbortError";

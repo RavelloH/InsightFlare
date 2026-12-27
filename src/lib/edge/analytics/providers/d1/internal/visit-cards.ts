@@ -24,10 +24,12 @@ export interface VisitCardSource {
   readonly ctes: string;
   readonly relation: string;
   readonly bindings: readonly (string | number | null)[];
+  /** Finding the visits costs more than reading them. */
+  readonly filtered: boolean;
 }
 
-/** Grouping reads all visits twice, as each card alone does. It pays off with
- * three cards, unless hardly any session has a second visit. */
+/** Without a filter, grouping reads all visits twice, as each card alone does.
+ * It pays off with three cards, unless hardly any session has a second visit. */
 const MIN_GROUP_READS = 3;
 
 const VISITORS_AND_SESSIONS = `
@@ -38,7 +40,7 @@ const VARIES_WITHIN_SESSION =
   /\b(?:pathname|title|hostname|query_string|hash_fragment)\b/;
 
 /**
- * Several cards of one report without filters, in one statement.
+ * Several cards of one report, in one statement.
  *
  * Each card alone scans every visit and sorts them by its value. The browser,
  * the place and the source hardly change during a session, so these cards
@@ -47,7 +49,8 @@ const VARIES_WITHIN_SESSION =
  *
  * Every other column of the groups is part of their key, which makes the sums
  * and the distinct counts exact even when a session does change its browser.
- * Returns null when too few cards could use the groups to pay for them.
+ * With a filter, the cards also share the search for the matching visits, which
+ * pays off for any two. Returns null when too few cards could share enough.
  */
 export function buildVisitCardsSql(
   source: VisitCardSource,
@@ -122,7 +125,9 @@ export function buildVisitCardsSql(
   });
   cards.forEach((card, slot) => {
     if (card.kind === "table") return;
-    groupReads++;
+    // Alone, the map reads the visits once for its points and once for the
+    // countries, also when the country card can count those for it.
+    groupReads += 2;
     rollups.push(`map_points_${slot} AS (
   SELECT ROUND(latitude, 3) AS latitude, ROUND(longitude, 3) AS longitude,
     country, region, region_code AS regionCode, city,
@@ -143,7 +148,10 @@ export function buildVisitCardsSql(
       countrySlot >= 0
         ? `card_rollup_${countrySlot}`
         : `map_country_rollup_${slot}`;
-    if (countrySlot < 0) rollups.push(rollup(countries, "country"));
+    if (countrySlot < 0) {
+      rollups.push(rollup(countries, "country"));
+      groupReads--;
+    }
     rollups.push(`map_countries_${slot} AS (
   SELECT value, views, sessions, visitors FROM ${countries}
   ORDER BY views DESC, sessions DESC, value ASC
@@ -168,7 +176,8 @@ export function buildVisitCardsSql(
       `WHEN ${slot} THEN CASE rowKind WHEN 'point' THEN 0 ELSE -sessions END`,
     );
   });
-  if (groupReads < MIN_GROUP_READS) return null;
+  if (source.filtered ? cards.length < 2 : groupReads < MIN_GROUP_READS)
+    return null;
 
   const groupKeys = [
     "site_pk, session_id, visitor_id",

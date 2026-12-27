@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   assembleTracker,
@@ -16,36 +16,16 @@ import type {
   TrackerModule,
 } from "@insightflare/sdk-config/plugins";
 import { TRACKER_FRAGMENTS } from "../src/fragments.generated";
-import { BASE_CONFIG, defaultConfig, load } from "./harness";
-
-// Preserve all deployed combinations without making the gate exponential
-// in future features. This list is intentionally frozen, not a prefix slice.
-const LEGACY_FEATURES = [
-  "visitor",
-  "hints",
-  "pageview",
-  "spa",
-  "lifecycle",
-  "vitals",
-  "click",
-  "form",
-  "outbound",
-  "debug",
-  "deferred",
-  "queue",
-  "notFound",
-] as const satisfies readonly TrackerFeature[];
+import {
+  BASE_CONFIG,
+  checkLegacyPageCycles,
+  defaultConfig,
+  legacyCombinations,
+  LEGACY_FEATURES,
+  load,
+} from "./harness";
 
 const LEGACY_NAMES: ReadonlySet<string> = new Set(LEGACY_FEATURES);
-
-function* combinations(): Generator<TrackerFeature[]> {
-  const n = 2 ** LEGACY_FEATURES.length;
-  for (let mask = 0; mask < n; mask += 1) {
-    yield LEGACY_FEATURES.filter(
-      (_, index) => Math.floor(mask / 2 ** index) % 2 === 1,
-    );
-  }
-}
 
 function* expandedCases<T>(features: readonly T[]): Generator<readonly T[]> {
   yield [];
@@ -71,7 +51,7 @@ const SEPARATORS = String.fromCharCode(0x2028, 0x2029);
 
 describe("assembly", () => {
   it("ships only the selected fragments and their shared code, in order", () => {
-    for (const features of combinations()) {
+    for (const features of legacyCombinations()) {
       const config = defaultConfig(features);
       for (const respectPrivacySignals of [false, true]) {
         const site = { ...config, respectPrivacySignals };
@@ -152,7 +132,7 @@ describe("assembly", () => {
     expect(cases).toContainEqual([37]);
     expect(cases).toContainEqual(catalog.filter((value) => value !== 37));
     expect(cases).toHaveLength(845);
-    expect([...combinations()]).toHaveLength(8192);
+    expect([...legacyCombinations()]).toHaveLength(8192);
   });
 
   it("the minimal SDK registers no listeners, timers or storage access", () => {
@@ -350,36 +330,11 @@ describe("assembly", () => {
   });
 });
 
-describe("every legacy legal combination runs", () => {
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-  });
-  afterEach(() => vi.useRealTimers());
-
-  it("installs, exposes the API and survives a full page cycle", async () => {
-    for (const features of combinations()) {
-      const t = load(features);
-      const api = t.api();
-      expect(api.version).toBe("7");
-      api.identify("u");
-      api.track("e", { a: 1 });
-      api.page();
-      api.setGlobalProperties({ g: 1 });
-      api.trackOnce("o");
-      t.win.history.pushState({}, "", "/x");
-      t.hide();
-      t.show();
-      api.setMode("pending");
-      api.setMode("active");
-      api.flush();
-      t.pagehide();
-      t.pageshow(true);
-      api.reset();
-      api.setMode("disabled");
-      await vi.runAllTimersAsync();
-      const records = await t.records();
-      expect(records.length, `[${features}]`).toBeGreaterThan(0);
-      t.win.close();
-    }
-  }, 120_000);
-});
+it("installs, exposes the API and survives a full page cycle (even masks)", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    await checkLegacyPageCycles(0);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 120_000);

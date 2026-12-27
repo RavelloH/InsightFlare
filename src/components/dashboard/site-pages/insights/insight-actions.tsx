@@ -18,9 +18,8 @@ import { shortDateTime } from "@/lib/dashboard/format";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightHandling, InsightItem } from "@/lib/insights/api";
 import { insightDayStartMs } from "@/lib/insights/calendar";
+import type { InsightTextContext } from "@/lib/insights/text";
 import { useSiteAnnotationMutations } from "@/lib/site-annotations/client/mutations";
-
-import type { InsightTextContext } from "./insight-text";
 
 const NOON_MS = 12 * 60 * 60_000;
 

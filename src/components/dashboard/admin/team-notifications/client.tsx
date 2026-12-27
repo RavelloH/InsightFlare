@@ -76,15 +76,16 @@ import {
   formConditionError,
   inferFormFromRule,
   isCoolingDown,
+  isInsightRuleData,
   nextRunLabel,
   previewSummary,
   recipientLabel,
   refusedConditionText,
   type RuleFormState,
   type RuleFormType,
+  ruleSiteLabel,
   ruleTypeLabel,
   scheduleLabel,
-  siteLabel,
   type TeamNotificationsClientProps,
 } from "./model";
 import { RuleFormFields } from "./rule-form";
@@ -222,7 +223,7 @@ function TeamNotificationsClientContent({
 
   async function saveRule() {
     if (saving) return;
-    if (!form.siteId) {
+    if (!form.siteId && form.type !== "insight") {
       toast.error(copy.pleaseChooseSite);
       return;
     }
@@ -497,10 +498,13 @@ function TeamNotificationsClientContent({
                             {rule.name}
                           </TableCell>
                           <TableCell>
-                            {ruleTypeLabel(copy, rule.type)}
+                            {ruleTypeLabel(
+                              copy,
+                              isInsightRuleData(rule) ? "insight" : rule.type,
+                            )}
                           </TableCell>
                           <TableCell>
-                            {siteLabel(siteById, rule.siteId)}
+                            {ruleSiteLabel(copy, siteById, rule)}
                           </TableCell>
                           <TableCell>
                             {recipientLabel(
@@ -710,7 +714,12 @@ function TeamNotificationsClientContent({
                     {copy.columns.type}
                   </p>
                   <p className="mt-1">
-                    {ruleTypeLabel(copy, previewRule.type)}
+                    {ruleTypeLabel(
+                      copy,
+                      isInsightRuleData(previewRule)
+                        ? "insight"
+                        : previewRule.type,
+                    )}
                   </p>
                 </div>
                 <div>
@@ -718,7 +727,7 @@ function TeamNotificationsClientContent({
                     {copy.columns.site}
                   </p>
                   <p className="mt-1">
-                    {siteLabel(siteById, previewRule.siteId)}
+                    {ruleSiteLabel(copy, siteById, previewRule)}
                   </p>
                 </div>
                 <div>
@@ -736,6 +745,7 @@ function TeamNotificationsClientContent({
                       copy,
                       messages.conditionDescription,
                       previewRule,
+                      messages.insights.categories,
                     )}
                   </p>
                 </div>
@@ -927,6 +937,7 @@ function TeamNotificationsClientContent({
             <RuleFormFields
               messages={messages}
               locale={locale}
+              teamId={teamId}
               form={form}
               sites={sites}
               members={members}

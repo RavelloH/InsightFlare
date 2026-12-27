@@ -1,18 +1,15 @@
 import * as React from "react";
 
+import type { NotificationFigure } from "@/lib/notifications/detail";
+
 import {
   emailBreakTextStyle,
+  emailDirectionColors,
   emailTableResetStyle,
   emailTheme,
 } from "./email-theme";
 
-export function EmailMetricCard({
-  label,
-  value,
-}: {
-  label: string;
-  value: string;
-}) {
+export function EmailMetricCard({ label, value, change }: NotificationFigure) {
   const cardTableStyle = {
     width: "100%",
     ...emailTableResetStyle,
@@ -56,6 +53,19 @@ export function EmailMetricCard({
             >
               {value}
             </p>
+            {change ? (
+              <p
+                style={{
+                  margin: "2px 0 0",
+                  color: emailDirectionColors[change.direction],
+                  fontSize: "13px",
+                  fontWeight: "600",
+                  lineHeight: "18px",
+                }}
+              >
+                {change.text}
+              </p>
+            ) : null}
           </td>
         </tr>
       </tbody>

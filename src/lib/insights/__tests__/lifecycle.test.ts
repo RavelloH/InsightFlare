@@ -243,6 +243,15 @@ describe("analyzeInsightDays", () => {
     expect(insights[0]!.signals[0]).toMatchObject({ value: 600 });
   });
 
+  it("tells that a change becomes important also when it grows", () => {
+    // For those who have not heard of it because it was small.
+    expect(follow(then([110, 600])).log).toEqual([
+      "insight-1 new 80 110",
+      "insight-1 bigger 81 600",
+      "insight-1 important 81 600",
+    ]);
+  });
+
   it("tells when a change becomes important without growing twofold", () => {
     const { log } = follow(then([110, 122, 124, 126, 128]));
     const kinds = log.map((line) => line.split(" ")[1]);

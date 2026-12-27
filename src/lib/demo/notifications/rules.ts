@@ -4,7 +4,10 @@ import type {
   NotificationRuleEvaluationData,
   NotificationRuleRunData,
 } from "@/lib/dashboard-api/contract/types/admin";
-import { generateDemoNotificationRules } from "@/lib/demo/admin/notifications";
+import {
+  demoInsightDraft,
+  generateDemoNotificationRules,
+} from "@/lib/demo/admin/notifications";
 import {
   getDemoSites,
   getDemoTeams,
@@ -16,6 +19,7 @@ import {
   notificationSiteName,
 } from "@/lib/notifications/content";
 import { renderNotificationPlainText } from "@/lib/notifications/email-text";
+import { isInsightRule } from "@/lib/notifications/insight-condition";
 import type { NotificationMessage } from "@/lib/notifications/message";
 import type {
   NotificationMessageType,
@@ -197,6 +201,29 @@ function demoRuleEvaluation(
         locale,
       }),
       data: { ruleId: rule.id, type: rule.type },
+    };
+  }
+
+  if (isInsightRule(rule.type, condition)) {
+    const draft = demoInsightDraft(rule.teamId);
+    const data = { ruleId: rule.id, type: rule.type };
+    if (!draft)
+      return {
+        status: "checked",
+        triggered: false,
+        summary: "No new insights.",
+        data,
+      };
+    return {
+      status: "triggered",
+      message: demoRuleMessage({
+        type: draft.type,
+        severity: draft.severity,
+        requiresAttention: draft.requiresAttention,
+        data: draft.data ?? {},
+        locale,
+      }),
+      data,
     };
   }
 
