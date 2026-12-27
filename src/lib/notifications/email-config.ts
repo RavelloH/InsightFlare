@@ -10,7 +10,10 @@ export interface NotificationEmailConfig {
   fromName: string;
   fromEmail: string;
   replyTo: string;
-  /** Where this instance is reached, for links and pictures in emails. */
+  /**
+   * Where these settings were saved from, for links and pictures in emails
+   * while the instance has no public address.
+   */
   baseUrl: string;
   resend: {
     apiKeyEncrypted: string;
@@ -27,6 +30,7 @@ export interface PublicNotificationEmailConfig {
   fromName: string;
   fromEmail: string;
   replyTo: string;
+  /** The one that emails use. */
   baseUrl: string;
   resend: {
     configured: boolean;
@@ -41,8 +45,6 @@ export interface NotificationEmailConfigUpdateInput {
   fromName?: string;
   fromEmail?: string;
   replyTo?: string;
-  /** Empty to use the address that the settings are saved from. */
-  baseUrl?: string;
   resendApiKey?: string;
   clearResendApiKey?: boolean;
 }
@@ -224,14 +226,6 @@ export function validateNotificationEmailUpdateInput(
       return { ok: false, message: "Invalid replyTo" };
     }
     input.replyTo = replyTo;
-  }
-
-  if (Object.prototype.hasOwnProperty.call(payload, "baseUrl")) {
-    const baseUrl = cleanBaseUrl(payload.baseUrl);
-    if (!baseUrl && cleanString(payload.baseUrl, 1)) {
-      return { ok: false, message: "Invalid baseUrl" };
-    }
-    input.baseUrl = baseUrl;
   }
 
   if (Object.prototype.hasOwnProperty.call(payload, "resendApiKey")) {

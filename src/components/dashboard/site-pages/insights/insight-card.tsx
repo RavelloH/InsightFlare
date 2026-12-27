@@ -45,10 +45,10 @@ import {
 import { shortDateTime } from "@/lib/dashboard/format";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightDetail, InsightItem } from "@/lib/insights/api";
-import { insightBars } from "@/lib/insights/bars";
+import { insightBars, insightHourBars } from "@/lib/insights/bars";
 import { insightDayStartMs } from "@/lib/insights/calendar";
 import type { InsightMetric } from "@/lib/insights/detect";
-import type { InsightEvidence } from "@/lib/insights/lifecycle";
+import { type InsightEvidence, isLiveOnly } from "@/lib/insights/lifecycle";
 import {
   insightChange,
   insightDayLabel,
@@ -60,6 +60,7 @@ import {
   type InsightTextContext,
   insightTitle,
   insightValue,
+  insightWindow,
 } from "@/lib/insights/text";
 import { cn } from "@/lib/utils";
 
@@ -116,7 +117,9 @@ export function InsightCard({
       ? null
       : item.family === "stopped" && item.status === "level"
         ? copy.status.stopped
-        : copy.status[item.status];
+        : item.live?.active
+          ? copy.status.live
+          : copy.status[item.status];
   const badges = [
     isNew && <Badge key="new">{copy.new}</Badge>,
     isPressing && (
@@ -144,13 +147,11 @@ export function InsightCard({
       </Badge>
     ),
   ].filter(Boolean);
+  const window = insightWindow(lead, text);
   const inWindow = (label: string) =>
-    lead.window === "day"
+    window === null
       ? label
-      : formatI18nTemplate(copy.detail.inWindow, {
-          label,
-          window: copy.windows[lead.window],
-        });
+      : formatI18nTemplate(copy.detail.inWindow, { label, window });
 
   return (
     <Card
@@ -214,6 +215,15 @@ export function InsightCard({
           >
             {insightValue(lead.metric, lead.expected, locale)}
           </Fact>
+          {/* The day before is shown, but it still goes on. */}
+          {item.live?.active && !isLiveOnly(item) ? (
+            <Fact label={copy.detail.now}>
+              {insightNumbers(item.live.signal, text)}
+              {item.live.source === undefined
+                ? null
+                : ` · ${insightName({ metric: "source", name: item.live.source }, text)}`}
+            </Fact>
+          ) : null}
           {source ? (
             <Fact label={copy.mainSource}>{insightName(source, text)}</Fact>
           ) : null}
@@ -327,7 +337,17 @@ function InsightChart({
   const copy = messages.insights.detail;
   const { timeZone } = item;
   const lead = item.signals[0]!;
+  const isLive = isLiveOnly(item);
   const shown = useMemo(() => {
+    if (isLive) {
+      if (!item.hourly) return null;
+      const { expected, bars, range } = insightHourBars(lead, item.hourly);
+      return {
+        expected,
+        points: bars.map(({ at, ...bar }) => ({ timestampMs: at, ...bar })),
+        range: [bars[range[0]]!.at, bars[range[1]]!.at] as const,
+      };
+    }
     if (!item.series) return null;
     const { expected, firstDay, bars } = insightBars(lead, item.series, item);
     return {
@@ -342,12 +362,13 @@ function InsightChart({
         insightDayStartMs(item.lastDay, timeZone),
       ] as const,
     };
-  }, [item, lead, timeZone]);
+  }, [isLive, item, lead, timeZone]);
   return (
     <div className="h-28 min-w-0">
       {shown && shown.points.length > 1 ? (
         <ChangeBarChart
           points={shown.points}
+          interval={isLive ? "hour" : "day"}
           expected={shown.expected}
           range={shown.range}
           color={
@@ -418,7 +439,7 @@ function InsightDetails({
                   {insightDayLabel(locale, signal.day)}
                   {signal.window === "day"
                     ? null
-                    : ` · ${messages.insights.windows[signal.window]}`}
+                    : ` · ${insightWindow(signal, text)}`}
                 </TableCell>
                 <TableCell className="text-right tabular-nums text-foreground">
                   {insightValue(signal.metric, signal.value, locale)}

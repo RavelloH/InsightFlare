@@ -252,7 +252,7 @@ export const EMPTY_FORM: RuleFormState = {
     categories: INSIGHT_CATEGORIES,
     direction: "both",
     importantOnly: false,
-    moments: ["new"],
+    moments: ["live", "new"],
   },
 };
 /** The day before has usually been analyzed by then. */

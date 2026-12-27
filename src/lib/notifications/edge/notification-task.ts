@@ -38,7 +38,11 @@ import {
   evaluateNotificationRule,
   type NotificationRuleEvaluationResult,
 } from "./evaluator";
-import { readToldInsights } from "./insight-rule";
+import {
+  readLiveInsights,
+  readLiveReceipts,
+  readToldInsights,
+} from "./insight-rule";
 import { createNotificationMessage } from "./message-store";
 import {
   createNotificationInvocationCache,
@@ -52,6 +56,7 @@ import {
   advanceNotificationRuleSchedule,
   applyNotificationRuleManualRunResult,
   listDueNotificationRules,
+  listEnabledHealthRules,
   type NotificationRecipient,
   type NotificationRule,
   resolveNotificationRecipients,
@@ -144,14 +149,29 @@ async function recipientDrafts(
   const recipients = await resolveNotificationRecipients(env, rule);
   if (!insights || recipients.length === 0)
     return recipients.map((user) => ({ user, draft: message }));
-  const told = await readToldInsights(env, rule);
+  const isLive = "liveUpTo" in insights;
+  const heard = isLive
+    ? { liveUpTo: insights.liveUpTo }
+    : { upTo: insights.upTo };
+  const told = await readToldInsights(
+    env,
+    rule,
+    isLive ? insights.since : undefined,
+  );
+  const toldLive = isLive ? null : insights.toldLive;
+  const receipts =
+    toldLive && toldLive.size > 0
+      ? await readLiveReceipts(env, rule, Math.floor(appNow() / 1000))
+      : null;
   return recipients.flatMap((user) => {
     const items = insights.items.filter(
-      ({ siteId, changeId }) =>
+      ({ siteId, changeId, insightId = "" }) =>
         canAccessMemberSite(user.siteIds ?? [], siteId) &&
-        changeId > (told.get(user.id) ?? 0),
+        changeId > (told.get(user.id) ?? 0) &&
+        (receipts?.get(user.id)?.get(insightId) ?? 0) <
+          (toldLive?.get(insightId) ?? Infinity),
     );
-    const draft = insightMessageDraft(rule, items, insights.upTo);
+    const draft = insightMessageDraft(rule, items, heard);
     return draft ? [{ user, draft }] : [];
   });
 }
@@ -425,6 +445,59 @@ export async function runNotificationTick(
     status: summary.emailFailed > 0 ? "partial" : "success",
     summary: { ...summary },
   };
+}
+/**
+ * Sends what insight rules tell about at once. Runs right after the last hours
+ * were looked at, so nobody waits for the next check of all rules. Returns how
+ * many rules failed.
+ */
+export async function sendLiveInsights(
+  context: ScheduledTaskContext,
+): Promise<number> {
+  const { env, logger } = context;
+  const now = Math.floor(appNow() / 1000);
+  const rules = await listEnabledHealthRules(env);
+  const summary = emptySummary(Date.now());
+  let failed = 0;
+  for (const { rule, items, liveUpTo, since } of await readLiveInsights(
+    env,
+    rules,
+    now,
+  )) {
+    const message = insightMessageDraft(rule, items, { liveUpTo });
+    if (!message) continue;
+    const failedBefore = summary.emailFailed;
+    try {
+      await createAndDeliverMessages({
+        env,
+        context,
+        rule,
+        evaluation: {
+          status: "triggered",
+          message,
+          data: { insights: items.length, liveUpTo },
+          insights: { items, liveUpTo, since },
+        },
+        evaluatedAt: now,
+        triggeredAt: now,
+        summary,
+        cache: createNotificationInvocationCache(),
+        retention: context.retention ?? DEFAULT_RETENTION_CONFIG,
+      });
+      if (summary.emailFailed > failedBefore) failed += 1;
+    } catch (error) {
+      failed += 1;
+      await logger.error(
+        "live_insight_rule_failed",
+        "What an insight rule tells about at once could not be sent",
+        {
+          ruleId: rule.id,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      );
+    }
+  }
+  return failed;
 }
 export async function createNotificationRulePreview(
   env: Env,

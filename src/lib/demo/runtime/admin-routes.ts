@@ -58,7 +58,6 @@ import {
 } from "@/lib/demo/realtime/goals";
 import { demoRequestObservationResponse } from "@/lib/demo/realtime/request-observation-handler";
 import {
-  cleanBaseUrl,
   defaultNotificationEmailConfig,
   redactNotificationEmailConfig,
 } from "@/lib/notifications/email-config";
@@ -475,7 +474,6 @@ export function handleDemoAdminRoutes(
         fromName?: unknown;
         provider?: unknown;
         replyTo?: unknown;
-        baseUrl?: unknown;
         resendApiKey?: unknown;
       };
       const configured =
@@ -492,8 +490,7 @@ export function handleDemoAdminRoutes(
           fromName: String(emailBody.fromName || "InsightFlare"),
           fromEmail: String(emailBody.fromEmail || ""),
           replyTo: String(emailBody.replyTo || ""),
-          baseUrl:
-            cleanBaseUrl(emailBody.baseUrl) || "https://demo.insightflare.net",
+          baseUrl: "https://demo.insightflare.net",
           resend: {
             configured,
             apiKeyHint: configured ? "••••demo" : "",

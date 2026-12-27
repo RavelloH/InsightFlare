@@ -626,53 +626,45 @@ describe("admin notification email handlers", () => {
     const savedUrl = (upsert: MockStatement) =>
       JSON.parse(upsert.bind.mock.calls[0]![1]).baseUrl;
 
-    it("is taken from the request until somebody sets it", async () => {
+    const instance = (publicOrigin: unknown) =>
+      statement({
+        first: {
+          value_json: JSON.stringify({ publicOrigin, epoch: "epoch" }),
+        },
+      });
+
+    it("is the public one, or else where the settings were saved", async () => {
       const upsert = statement();
       const response = await handleNotificationEmailConfigAdmin(
-        jsonRequest({ fromName: "Mail" }),
-        createEnv([statement(), upsert]),
+        jsonRequest({ baseUrl: "https://ignored.example.test" }),
+        createEnv([
+          statement({ first: row({ baseUrl: "https://old.example.test" }) }),
+          upsert,
+          statement(),
+        ]),
       );
       expect(savedUrl(upsert)).toBe("https://app.test");
       expect((await jsonOf(response)).data.baseUrl).toBe("https://app.test");
 
-      const own = statement();
-      await handleNotificationEmailConfigAdmin(
-        jsonRequest({ baseUrl: "https://stats.example.test/en/app" }),
-        createEnv([statement(), own]),
-      );
-      expect(savedUrl(own)).toBe("https://stats.example.test");
-
-      const kept = statement();
-      await handleNotificationEmailConfigAdmin(
-        jsonRequest({ fromName: "Mail" }),
-        createEnv([
-          statement({ first: row({ baseUrl: "https://stats.example.test" }) }),
-          kept,
-        ]),
-      );
-      expect(savedUrl(kept)).toBe("https://stats.example.test");
-
-      const cleared = statement();
-      await handleNotificationEmailConfigAdmin(
-        jsonRequest({ baseUrl: " " }),
-        createEnv([
-          statement({ first: row({ baseUrl: "https://stats.example.test" }) }),
-          cleared,
-        ]),
-      );
-      expect(savedUrl(cleared)).toBe("https://app.test");
-    });
-
-    it("is refused unless it is a web address", async () => {
-      for (const baseUrl of ["example", "javascript:alert(1)"])
-        expect(
-          (
+      const read = async (publicOrigin: unknown) =>
+        (
+          await jsonOf(
             await handleNotificationEmailConfigAdmin(
-              jsonRequest({ baseUrl }),
-              createEnv([]),
-            )
-          ).status,
-        ).toBe(400);
+              request(),
+              createEnv([
+                statement({
+                  first: row({ baseUrl: "https://app.test" }),
+                }),
+                instance(publicOrigin),
+              ]),
+            ),
+          )
+        ).data.baseUrl;
+      expect(await read("https://stats.example.test")).toBe(
+        "https://stats.example.test",
+      );
+      // One that cannot be used must not break the settings.
+      expect(await read("stats.example.test/path")).toBe("https://app.test");
     });
 
     it("is added to settings from before it was known", async () => {

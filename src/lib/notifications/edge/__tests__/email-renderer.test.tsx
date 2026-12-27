@@ -237,7 +237,7 @@ describe("renderNotificationEmail", () => {
 
   it("limits the pictures of insights and survives without them", async () => {
     const sample = notificationEmailPreviewMessage("insight", "en");
-    const [first] = sample.data.insights as { changeId: number }[];
+    const [, first] = sample.data.insights as { changeId: number }[];
     const message = {
       ...sample,
       data: {

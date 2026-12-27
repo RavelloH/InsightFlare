@@ -1796,7 +1796,7 @@ sessionPaths:
     session: "セッションの終了"
 insights:
   title: "インサイト"
-  subtitle: "毎日のデータを普段と比較し、注目すべき変化を表示します。"
+  subtitle: "毎日のデータを普段と比較し、注目すべき変化を表示します。急増やデータの停止は30分ごとに確認します。"
   filteredEmpty: "条件に一致するインサイトはありません。"
   empty: "分析済み、目立った変化はありません"
   emptyHint: "注目すべき変化があるとここに表示されます。"
@@ -1855,6 +1855,7 @@ insights:
     level: "新しい通常水準"
     handled: "対応済み"
     stopped: "引き続きデータがほとんどなし"
+    live: "本日継続中"
   lasted: "継続期間"
   days: "{count}日間"
   mainSource: "主な参照元"
@@ -1892,10 +1893,13 @@ insights:
     trendUp: "過去4週間、{subject}が上昇傾向"
     trendDown: "過去4週間、{subject}が低下傾向"
     stopped: "データをほとんど受信していません"
+    spike: "{subject}が急増"
+    silent: "訪問を受信していません"
   numbers:
     day: "{value}、普段は約{expected}"
     week: "7日間で{value}、普段は約{expected}"
     month: "28日間で{value}、その前の28日間は{expected}"
+    hours: "{hours}時間で{value}、通常は約{expected}"
   detail:
     show: "詳細を表示"
     hide: "詳細を隠す"
@@ -1907,6 +1911,7 @@ insights:
     day: "日付"
     value: "実際"
     expected: "普段"
+    now: "現在"
     change: "変化"
     firstSeen: "新規"
     course: "経過"
@@ -1916,6 +1921,7 @@ insights:
   windows:
     week: "7日間"
     month: "28日間"
+    hours: "直近{hours}時間"
   changes:
     new: "初めて検出"
     bigger: "変化がさらに拡大"
@@ -1925,6 +1931,8 @@ insights:
     recovered: "普段の水準に回復"
     level: "元に戻らず、新しい通常水準に"
     stopped: "引き続きデータがほとんどなし、再通知なし"
+    live: "発生中"
+    ended: "終了"
   settings:
     enable: "自動インサイトを有効にする"
     enableHint: "初期設定で有効です。開始時に過去30日間も確認します。"
@@ -3786,9 +3794,11 @@ teamManagement:
         important: "重要のみ"
       moment: "通知のタイミング"
       moments:
+        live: "急増とデータ停止をすぐに通知"
         new: "新しく検出"
         bigger: "変化の拡大、または主な要因の変更"
         recovered: "普段の水準に回復"
+      liveHint: "30分ごとに確認し、下の時刻に関係なくすぐに送信します。4週間分のデータが必要です。"
       send: "送信時刻"
       sendDaily: "毎日決まった時刻"
       sendSoon: "分析が完了次第"
@@ -4643,8 +4653,7 @@ systemSettings:
   fromEmailLabel: 送信者メール
   replyToLabel: Reply-To メール
   replyToPlaceholder: 任意。未指定の場合は送信者メールを使用
-  baseUrlLabel: "このインスタンスの URL"
-  baseUrlDescription: "メール内のリンクとグラフに使います。設定を保存すると現在の URL が記録されます。空にして保存すると、現在の URL に戻ります。"
+  baseUrlInUse: "メール内のリンクは {url} を使います"
   resendApiKeyLabel: Resend API Key
   resendApiKeyPlaceholder: ガイドを見て Resend API キーを取得
   testRecipientLabel: テスト宛先
@@ -6626,7 +6635,7 @@ integrations:
   instanceSaved: "インスタンス設定を保存しました。"
   instanceInitializeConfirm: "現在のアドレスで OAuth 接続を有効にしますか？"
   publicAddress: "公開 URL"
-  originHint: "OAuth 接続に使用する公開 URL と OAuth クライアントを管理します。"
+  originHint: "OAuth 接続と通知メールのリンクに使用する公開 URL、および OAuth クライアントを管理します。"
   useOrigin: "OAuth を有効にする"
   originConfirm: "この公開 URL を使用し、既存の OAuth 認可を取り消しますか？"
   clients: "OAuth クライアント"

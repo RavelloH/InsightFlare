@@ -111,7 +111,7 @@ export function demoInsightDraft(teamId: string) {
         series: item.series,
       };
     }),
-    items.length,
+    { upTo: items.length },
   );
 }
 function demoTypedNotificationMessage(
@@ -255,7 +255,7 @@ export function generateDemoNotificationRules(
         categories: [...INSIGHT_CATEGORIES],
         direction: "both",
         importantOnly: false,
-        moments: ["new", "recovered"],
+        moments: ["live", "new", "recovered"],
       },
       recipient: { mode: "team_admins" },
       state: {},

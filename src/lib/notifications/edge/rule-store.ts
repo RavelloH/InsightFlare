@@ -10,6 +10,7 @@ import {
   distinct,
   eq,
   filter,
+  gt,
   inList,
   insert,
   inSubquery,
@@ -846,6 +847,38 @@ export async function listDueNotificationRules(
   return rows.results.map((row) =>
     mapNotificationRule(requireNotificationRuleRow(row)),
   );
+}
+const RULES_PER_PAGE = 200;
+/** Insight rules are stored as health rules, among others. */
+export async function listEnabledHealthRules(
+  env: Env,
+): Promise<NotificationRule[]> {
+  const rules = notificationRuleRows();
+  const found: NotificationRule[] = [];
+  for (;;) {
+    const matching = filter(
+      rules,
+      and(
+        eq(rules.columns.enabled, param(1)),
+        eq(rules.columns.type, param("health")),
+        gt(rules.columns.id, param(found.at(-1)?.id ?? "")),
+      ),
+    );
+    const ordered = sort(matching, [
+      { expression: matching.columns.id, direction: "ASC" },
+    ]);
+    const { results } = await notificationRuleDatabase(env).all(
+      compileD1Query(limit(ordered, RULES_PER_PAGE), {
+        tag: "notifications.notification_rules.health",
+      }),
+    );
+    found.push(
+      ...results.map((row) =>
+        mapNotificationRule(requireNotificationRuleRow(row)),
+      ),
+    );
+    if (results.length < RULES_PER_PAGE) return found;
+  }
 }
 export async function advanceNotificationRuleSchedule(
   env: Env,

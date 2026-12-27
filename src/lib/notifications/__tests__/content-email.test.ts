@@ -81,13 +81,13 @@ describe("a message about insights", () => {
   it.each([
     [
       "en",
-      "2 insights for example.com",
+      "3 insights for example.com",
       "- Visitors: clearly up [First seen · Important]",
       "Main source: news.ycombinator.com",
     ],
     [
       "zh",
-      "example.com 有 2 条洞察",
+      "example.com 有 3 条洞察",
       "访客数",
       "主要来源：news.ycombinator.com",
     ],
@@ -118,7 +118,7 @@ describe("a message about insights", () => {
         ...(index > 20 ? { siteId: "s2", site: "two.example" } : {}),
       }),
     );
-    const draft = insightMessageDraft(RULE, items, 99)!;
+    const draft = insightMessageDraft(RULE, items, { upTo: 99 })!;
     expect(draft).toMatchObject({
       type: "insight",
       severity: "warning",
@@ -146,7 +146,7 @@ describe("a message about insights", () => {
 
   it("is good news when something bad is over", () => {
     const severity = (values: Partial<InsightNotificationItem>) =>
-      insightMessageDraft(RULE, [item(1, values)], 1)!.severity;
+      insightMessageDraft(RULE, [item(1, values)], { upTo: 1 })!.severity;
     expect(severity({})).toBe("success");
     expect(severity({ kind: "recovered" })).toBe("info");
     expect(severity({ direction: "down" })).toBe("info");
@@ -154,7 +154,7 @@ describe("a message about insights", () => {
     expect(
       severity({ direction: "down", important: true, kind: "recovered" }),
     ).toBe("success");
-    expect(insightMessageDraft(RULE, [], 1)).toBeNull();
+    expect(insightMessageDraft(RULE, [], { upTo: 1 })).toBeNull();
   });
 
   it("falls back to its saved text when it has no insights", () => {

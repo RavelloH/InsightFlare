@@ -28,6 +28,14 @@ import {
   type InsightGoalCounts,
   MAX_INSIGHT_NAMES,
 } from "@/lib/insights/day-summary";
+import {
+  LIVE_DAYS_READ,
+  type LiveDay,
+  WINDOW_LOOKBACK_MS,
+  WindowCounter,
+} from "@/lib/insights/live";
+
+import { LOCAL_HOST } from "./local-host";
 
 /** Days that are counted together; more would make one request too large. */
 export const INSIGHT_DAY_CHUNK = 7;
@@ -38,10 +46,6 @@ const MAX_LOCAL_HOSTS = 20;
 
 /** Goals read the visits and events of a day again, several times over. */
 const GOAL_ROWS_PER_ROW = 6;
-
-/** Hosts of a developer's own machine or network. */
-const LOCAL_HOST =
-  /^(?:localhost|127\.0\.0\.1|\[::1\]|::1|.*\.(?:local|localhost)|(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.[\d.]*)$/u;
 
 const VISITS_PER_PAGE = 5_000;
 interface VisitRow {
@@ -150,11 +154,12 @@ async function countDay(
   const countries = new VisitorCounter();
   const campaigns = new VisitorCounter();
   const clients = new VisitorCounter();
+  const windows = new WindowCounter(startMs, endMs);
   let visits = 0;
   let durationMs = 0;
   let rowsRead = 0;
 
-  let after = { at: startMs, id: 0 };
+  let after = { at: startMs - WINDOW_LOOKBACK_MS, id: 0 };
   for (;;) {
     const { results, meta } = await database.all<VisitRow>({
       sql: VISITS_SQL,
@@ -163,8 +168,12 @@ async function countDay(
     });
     rowsRead += Number(meta?.rows_read ?? 0);
     for (const row of results) {
-      const { visitor, host, country } = row;
-      if (LOCAL_HOST.test(host)) {
+      const { at, visitor, host, country } = row;
+      const isLocal = LOCAL_HOST.test(host);
+      if (!isLocal) windows.add(at, visitor);
+      // Those of the evening before only have a part in the first windows.
+      if (at < startMs) continue;
+      if (isLocal) {
         localHosts.add(host);
         continue;
       }
@@ -218,6 +227,7 @@ async function countDay(
         event: JSON.parse(events.results[0]!.event) as InsightCounts,
       },
       clients: clients.top(MAX_CLIENTS),
+      windows: windows.windows(),
     },
     localHosts: [...localHosts].sort().slice(0, MAX_LOCAL_HOSTS),
     rowsRead,
@@ -377,24 +387,26 @@ export async function readFirstInsightDay(
 
 /**
  * Days of a range that have to be counted before they can be read. `outdated`
- * days only miss a goal that is new or has another condition.
+ * days only miss a goal that is new or has another condition, or the times of
+ * day that what happens now is compared with.
  */
 export async function findMissingInsightDays(
   env: Env,
   range: InsightDayRange,
 ): Promise<{ missing: number[]; outdated: number[] }> {
   const [stored, goals] = await Promise.all([
-    readStoredDays<{ day: number; goals: string }>(
+    readStoredDays<{ day: number; goals: string; hasWindows: number }>(
       env,
       range,
-      "day, goals_json AS goals",
+      `day, goals_json AS goals,
+        json_type(data_json, '$.windows') IS NOT NULL AS hasWindows`,
     ),
     queryGoalDefinitionsPage(env, range.siteId, MAX_INSIGHT_GOALS),
   ]);
   const byDay = new Map(
-    stored.map(({ day, goals: json }) => [
+    stored.map(({ day, goals: json, hasWindows }) => [
       day,
-      JSON.parse(json) as StoredGoals,
+      { goals: JSON.parse(json) as StoredGoals, hasWindows },
     ]),
   );
   const missing: number[] = [];
@@ -403,8 +415,10 @@ export async function findMissingInsightDays(
     const known = byDay.get(day);
     if (!known) missing.push(day);
     else if (
+      (!known.hasWindows && day > range.lastDay - LIVE_DAYS_READ) ||
       goals.items.some(
-        (goal) => known[goal.id]?.fingerprint !== goal.semanticFingerprint,
+        (goal) =>
+          known.goals[goal.id]?.fingerprint !== goal.semanticFingerprint,
       )
     )
       outdated.push(day);
@@ -466,4 +480,28 @@ export async function readInsightDays(
       ),
     ),
   }));
+}
+
+/** What is usual at each time of day, for the days before a given one. */
+export async function readLiveDays(
+  env: Env,
+  range: Pick<InsightDayRange, "siteId" | "timeZone"> & {
+    readonly day: number;
+  },
+): Promise<LiveDay[]> {
+  const rows = await readStoredDays<{ day: number; windows: string | null }>(
+    env,
+    {
+      siteId: range.siteId,
+      timeZone: range.timeZone,
+      firstDay: range.day - LIVE_DAYS_READ,
+      lastDay: range.day - 1,
+    },
+    "day, json_extract(data_json, '$.windows') AS windows",
+  );
+  return rows.flatMap(({ day, windows }) =>
+    windows
+      ? [{ day, windows: JSON.parse(windows) as LiveDay["windows"] }]
+      : [],
+  );
 }

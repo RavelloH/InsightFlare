@@ -623,6 +623,35 @@ describe("notification delivery", () => {
     ).toContain("TypeError: offline");
   });
 
+  it("prefers the public address of the instance", async () => {
+    readConfig.mockImplementation(async (_env: unknown, key: string) =>
+      key === "instance"
+        ? { publicOrigin: "https://stats.example.test" }
+        : {
+            enabled: true,
+            provider: "resend",
+            fromEmail: "from@example.test",
+            baseUrl: "https://app.test",
+            resend: { configured: true, apiKeyEncrypted: "encrypted" },
+          },
+    );
+    decryptNotificationSecret.mockResolvedValue("re_secret");
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(JSON.stringify({ id: "sent" })),
+    );
+    loadNotificationPlaces.mockResolvedValue({ teams: {}, sites: {} });
+    const user = {
+      id: "user-1",
+      email: "user@example.test",
+      preferencesJson: "{}",
+    };
+    const env = { MAIN_SECRET: "main-secret" } as never;
+    await deliverNotificationMessage(env, message(), user, {});
+    expect(renderNotificationEmail.mock.lastCall![0].baseUrl).toBe(
+      "https://stats.example.test",
+    );
+  });
+
   it("tells the email where this instance is, and looks up places once", async () => {
     readConfig.mockResolvedValue({
       enabled: true,

@@ -1792,7 +1792,7 @@ sessionPaths:
     session: "会话结束"
 insights:
   title: "洞察"
-  subtitle: "每天自动与往常对比，列出值得注意的变化。"
+  subtitle: "每天自动与往常对比，列出值得注意的变化；突然上升和收不到数据每半小时检查一次。"
   filteredEmpty: "没有符合条件的洞察。"
   empty: "已分析，没有明显变化"
   emptyHint: "有值得注意的变化时会显示在这里。"
@@ -1851,6 +1851,7 @@ insights:
     level: "已成为新的常态"
     handled: "已处理"
     stopped: "仍几乎没有数据"
+    live: "今天，进行中"
   lasted: "持续"
   days: "{count} 天"
   mainSource: "主要来源"
@@ -1888,10 +1889,13 @@ insights:
     trendUp: "近 4 周{subject}持续上升"
     trendDown: "近 4 周{subject}持续下降"
     stopped: "几乎没有收到数据"
+    spike: "{subject}突然上升"
+    silent: "没有收到访问"
   numbers:
     day: "{value}，往常约 {expected}"
     week: "7 天 {value}，往常约 {expected}"
     month: "28 天 {value}，之前 28 天 {expected}"
+    hours: "{hours} 小时 {value}，往常约 {expected}"
   detail:
     show: "查看详情"
     hide: "收起详情"
@@ -1903,6 +1907,7 @@ insights:
     day: "日期"
     value: "实际"
     expected: "往常"
+    now: "此刻"
     change: "变化"
     firstSeen: "新出现"
     course: "经过"
@@ -1912,6 +1917,7 @@ insights:
   windows:
     week: "7 天"
     month: "28 天"
+    hours: "最近 {hours} 小时"
   changes:
     new: "首次发现"
     bigger: "变化进一步扩大"
@@ -1921,6 +1927,8 @@ insights:
     recovered: "恢复到往常水平"
     level: "没有回落，已成为新的常态"
     stopped: "仍几乎没有数据，不再重复提示"
+    live: "正在发生"
+    ended: "已结束"
   settings:
     enable: "开启自动洞察"
     enableHint: "默认开启。首次分析时会补看过去 30 天。"
@@ -3774,9 +3782,11 @@ teamManagement:
         important: "仅重要"
       moment: "通知时机"
       moments:
+        live: "突增和中断，立即提醒"
         new: "新出现"
         bigger: "变化加大或主要原因改变"
         recovered: "恢复到往常水平"
+      liveHint: "每 30 分钟检查一次，发现后立即发送，不受下方时间影响。需要 4 周的数据。"
       send: "发送时间"
       sendDaily: "每天固定时间"
       sendSoon: "分析完成后尽快"
@@ -4626,8 +4636,7 @@ systemSettings:
   fromEmailLabel: 发件人邮箱
   replyToLabel: Reply-To 邮箱
   replyToPlaceholder: 可选，默认使用发件人邮箱
-  baseUrlLabel: "实例网址"
-  baseUrlDescription: "用于邮件里的链接和图表。保存设置时会自动记下当前网址；清空后保存，会重新使用当前网址。"
+  baseUrlInUse: "邮件中的链接使用 {url}"
   resendApiKeyLabel: Resend API Key
   resendApiKeyPlaceholder: 查看教程以获取 Resend API Key
   testRecipientLabel: 测试收件人
@@ -6609,7 +6618,7 @@ integrations:
   instanceSaved: "实例设置已保存。"
   instanceInitializeConfirm: "确认使用当前地址启用 OAuth 连接？"
   publicAddress: "公开地址"
-  originHint: "管理 OAuth 连接使用的公开地址及 OAuth 客户端。"
+  originHint: "管理 OAuth 连接和通知邮件链接使用的公开地址，以及 OAuth 客户端。"
   useOrigin: "启用 OAuth"
   originConfirm: "确认使用此公开地址并断开原有 OAuth 授权？"
   clients: "OAuth 客户端"

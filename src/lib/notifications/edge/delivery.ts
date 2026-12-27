@@ -1,4 +1,5 @@
 import { decryptNotificationSecret } from "@/lib/edge/auth/secret-encryption";
+import { readPublicOrigin } from "@/lib/edge/public-origin";
 import type { ScheduledTaskLogger } from "@/lib/edge/scheduled-tasks/runner";
 import { readConfig } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
@@ -7,6 +8,7 @@ import { renderNotificationEmail } from "@/lib/notifications/edge/email-renderer
 import {
   isValidEmail,
   normalizeNotificationEmailConfig,
+  type NotificationEmailConfig,
   SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY,
 } from "@/lib/notifications/email-config";
 import {
@@ -54,19 +56,24 @@ function fallbackRenderedEmail(message: NotificationMessage) {
     html: message.bodyHtml || undefined,
   };
 }
+/** Links use the public address of the instance, if it has one. */
+async function readEmailConfig(env: Env): Promise<NotificationEmailConfig> {
+  const config = normalizeNotificationEmailConfig(
+    await readConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY),
+  );
+  if (config.enabled)
+    config.baseUrl = (await readPublicOrigin(env)) || config.baseUrl;
+  return config;
+}
 async function loadNotificationEmailConfig(
   env: Env,
   cache?: NotificationInvocationCache,
 ) {
   if (!cache) {
-    return normalizeNotificationEmailConfig(
-      await readConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY),
-    );
+    return readEmailConfig(env);
   }
   if (!cache.emailConfig) {
-    const promise = readConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY).then(
-      normalizeNotificationEmailConfig,
-    );
+    const promise = readEmailConfig(env);
     cache.emailConfig = promise;
     void promise.catch(() => {
       if (cache.emailConfig === promise) cache.emailConfig = null;
