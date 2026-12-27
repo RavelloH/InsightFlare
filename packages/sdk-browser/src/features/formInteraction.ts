@@ -21,6 +21,7 @@ interface Use {
 }
 const forms = new Map<HTMLFormElement, Use>();
 let lastTarget: EventTarget | null | undefined;
+let lastForm: HTMLFormElement | undefined;
 let lastUse: Use | undefined;
 
 function useOf(element: Element) {
@@ -69,15 +70,22 @@ for (const type of ["input", "change"])
   listen(type, FEATURE, (event) => {
     if (!event.isTrusted) return;
     const target = event.target as HTMLInputElement;
-    if (target === lastTarget && lastUse?.started_ != null && !lastUse.sent_)
-      return;
     const form = target.form;
+    if (
+      form &&
+      target === lastTarget &&
+      form === lastForm &&
+      lastUse?.started_ != null &&
+      !lastUse.sent_
+    )
+      return;
     const existing = form && forms.get(form);
     if (existing && existing.started_ != null && !existing.sent_) {
       if (!visited(event) || (!form.contains(target) && isPrivate(form)))
         return;
       existing.last_ = nameOf(target) ?? existing.last_;
       lastTarget = target;
+      lastForm = form;
       lastUse = existing;
       return;
     }
@@ -96,6 +104,7 @@ for (const type of ["input", "change"])
     }
     use.last_ = nameOf(target) ?? use.last_;
     lastTarget = target;
+    lastForm = form || undefined;
     lastUse = use;
   });
 
@@ -127,7 +136,7 @@ listen("invalid", FEATURE, (event) => {
 onLeave(() => {
   const left = [...forms.values()];
   forms.clear();
-  lastTarget = lastUse = undefined;
+  lastTarget = lastForm = lastUse = undefined;
   for (const use of left)
     if (use.started_ != null && !use.sent_)
       send(use, "abandon", { lastField: use.last_ });
@@ -135,7 +144,7 @@ onLeave(() => {
 S.modes_.push((mode) => {
   if (mode != "active") {
     forms.clear();
-    lastTarget = lastUse = undefined;
+    lastTarget = lastForm = lastUse = undefined;
   }
 });
 

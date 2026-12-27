@@ -321,6 +321,33 @@ describe("using a form", () => {
       { outcome: "abandon", durationMs: 0, lastField: "company" },
     ]);
   });
+
+  it("emits #form_start when the same input is reassociated from form A to form B", async () => {
+    // DOM reuse: moving the same <input> from form A into form B.
+    const moved = use(
+      '<form id="a"><input name="shared"></form><form id="b"></form>',
+    );
+    const movedInput = moved.doc.querySelector("input")!;
+    const formB = moved.doc.querySelector("#b")!;
+    moved.fire(movedInput, "input");
+    formB.appendChild(movedInput);
+    moved.fire(movedInput, "input");
+    expect((await moved.named("#form_start", true)).map((p) => p.form)).toEqual(
+      ["a", "b"],
+    );
+
+    // External form= attribute reassociation from form A to form B.
+    const external = use(
+      '<form id="a"><input name="a_only"></form><form id="b"><input name="b_only"></form><input name="ext" form="a">',
+    );
+    const extInput = external.doc.querySelector('input[name="ext"]')!;
+    external.fire(extInput, "input");
+    extInput.setAttribute("form", "b");
+    external.fire(extInput, "input");
+    expect(
+      (await external.named("#form_start", true)).map((p) => p.form),
+    ).toEqual(["a", "b"]);
+  });
 });
 
 describe("fields", () => {
@@ -562,6 +589,57 @@ describe("fields", () => {
     expect((await page.named("#form_field")).map((p) => p.field)).toEqual([
       "company",
     ]);
+  });
+
+  it("disconnects observers on forms with only excluded or password controls at lifecycle exit while retaining password memory", async () => {
+    const page = fill(
+      '<input type="password" name="secret"><input name="skipped">',
+      ["skipped"],
+    );
+    const form = page.doc.querySelector("form")!;
+    const disconnectSpy = vi.spyOn(
+      page.doc.defaultView!.MutationObserver.prototype,
+      "disconnect",
+    );
+
+    // Interact only with excluded/password controls so the form never enters filled.
+    page.fire('input[name="skipped"]', "focusin");
+    page.fire('input[name="skipped"]', "input");
+
+    // Dynamically insert a password input and toggle it to text right before SPA leave
+    // (same tick, relying on takeRecords() + oldValue before disconnect).
+    const dynamicSecret = page.doc.createElement("input");
+    dynamicSecret.type = "password";
+    dynamicSecret.name = "dynamic_secret";
+    form.appendChild(dynamicSecret);
+    dynamicSecret.type = "text";
+
+    // SPA route exit must disconnect the observer even though filled is empty.
+    page.route("/next");
+    expect(disconnectSpy).toHaveBeenCalledTimes(1);
+
+    // Password oldValue memory must be retained even after the observer was cleaned up.
+    const normal = page.doc.createElement("input");
+    normal.name = "company";
+    form.appendChild(normal);
+    page.fire(dynamicSecret, "focusin");
+    page.fire(dynamicSecret, "input");
+    page.fire(normal, "focusin");
+    page.fire(normal, "input");
+    page.fire("form", "submit");
+    expect((await page.named("#form_field")).map((p) => p.field)).toEqual([
+      "company",
+    ]);
+
+    // Also verify pagehide cleans up observers on excluded-only forms.
+    const page2 = fill('<input type="password" name="secret_only">');
+    const disconnectSpy2 = vi.spyOn(
+      page2.doc.defaultView!.MutationObserver.prototype,
+      "disconnect",
+    );
+    page2.fire('input[name="secret_only"]', "focusin");
+    page2.pagehide();
+    expect(disconnectSpy2).toHaveBeenCalledTimes(1);
   });
 });
 

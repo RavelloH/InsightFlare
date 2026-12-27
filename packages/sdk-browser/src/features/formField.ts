@@ -86,6 +86,14 @@ function unwatchForm(form: HTMLFormElement) {
   observers.delete(form);
 }
 
+function clearObservers() {
+  observers.forEach((observer) => {
+    handleMutations(observer.takeRecords());
+    observer.disconnect();
+  });
+  observers.clear();
+}
+
 const TYPES =
   "text textarea select checkbox radio number range url color file".split(" ");
 const DATES = ["date", "time", "month", "week", "datetime-local"];
@@ -222,12 +230,14 @@ function finish(form: HTMLFormElement) {
 listen("submit", FEATURE, (event) => {
   if (event.isTrusted) finish(event.target as HTMLFormElement);
 });
-onLeave(() => [...filled.keys()].forEach(finish));
+onLeave(() => {
+  [...filled.keys()].forEach(finish);
+  clearObservers();
+});
 S.modes_.push((mode) => {
   if (mode == "active") return;
   filled.clear();
   seen = new WeakMap();
-  observers.forEach((observer) => observer.disconnect());
-  observers.clear();
+  clearObservers();
   active = last = paused = undefined;
 });
