@@ -111,6 +111,136 @@ describe("revenue diagnostics", () => {
     });
   });
 
+  it("scopes over_refunded diagnostics to matching purchase currency", async () => {
+    const { insert, runtime } = database();
+    insert(1, -1, 1 * H, purchase("o1", 1000, "USD")); // e1
+    insert(1, -2, 2 * H, refund("r1", "o1", 1200, "USD")); // e2: over-refunds o1
+    insert(1, -2, 3 * H, refund("r2", "o1", 100, "EUR")); // e3: later mismatched currency
+
+    const window = { sitePk: 1, fromMs: H, toMs: 4 * H };
+
+    expect(
+      await queryRevenueDiagnostics(runtime, { ...window, currency: "EUR" }),
+    ).toEqual({
+      unmatchedRefunds: 0,
+      currencyMismatchedRefunds: 1,
+      overRefundedOrders: 0,
+      conflictingReports: 0,
+      issues: [
+        expect.objectContaining({
+          issue: "currency_mismatch",
+          eventId: "e3",
+          orderId: "o1",
+          currency: "EUR",
+          amountMinor: "100",
+          occurredAt: 3 * H,
+        }),
+      ],
+    });
+
+    expect(
+      await queryRevenueDiagnostics(runtime, { ...window, currency: "USD" }),
+    ).toEqual({
+      unmatchedRefunds: 0,
+      currencyMismatchedRefunds: 0,
+      overRefundedOrders: 1,
+      conflictingReports: 0,
+      issues: [
+        expect.objectContaining({
+          issue: "over_refunded",
+          eventId: "e2",
+          orderId: "o1",
+          currency: "USD",
+          amountMinor: "1200",
+          occurredAt: 2 * H,
+        }),
+      ],
+    });
+
+    expect(await queryRevenueDiagnostics(runtime, window)).toEqual({
+      unmatchedRefunds: 0,
+      currencyMismatchedRefunds: 1,
+      overRefundedOrders: 1,
+      conflictingReports: 0,
+      issues: [
+        expect.objectContaining({
+          issue: "currency_mismatch",
+          eventId: "e3",
+          orderId: "o1",
+          currency: "EUR",
+          amountMinor: "100",
+          occurredAt: 3 * H,
+        }),
+        expect.objectContaining({
+          issue: "over_refunded",
+          eventId: "e2",
+          orderId: "o1",
+          currency: "USD",
+          amountMinor: "1200",
+          occurredAt: 2 * H,
+        }),
+      ],
+    });
+  });
+
+  it("preserves cross-window cumulative over-refunds and excludes mismatch-only windows", async () => {
+    const { insert, runtime } = database();
+    // o1: cumulative over-refund across windows (600 + 500 > 1000)
+    insert(1, -1, 1 * H, purchase("o1", 1000, "USD")); // e1
+    insert(1, -2, 1 * H, refund("r1", "o1", 600, "USD")); // e2 (before window)
+    insert(1, -2, 3 * H, refund("r2", "o1", 500, "USD")); // e3 (in window)
+    // o2: already over-refunded before window, receives only mismatched EUR refund in window
+    insert(1, -1, 1 * H, purchase("o2", 1000, "USD")); // e4
+    insert(1, -2, 1 * H, refund("r3", "o2", 1200, "USD")); // e5 (before window)
+    insert(1, -2, 3 * H, refund("r4", "o2", 100, "EUR")); // e6 (in window)
+
+    const window = { sitePk: 1, fromMs: 2 * H, toMs: 4 * H };
+
+    expect(await queryRevenueDiagnostics(runtime, window)).toEqual({
+      unmatchedRefunds: 0,
+      currencyMismatchedRefunds: 1,
+      overRefundedOrders: 1,
+      conflictingReports: 0,
+      issues: [
+        expect.objectContaining({
+          issue: "over_refunded",
+          eventId: "e3",
+          orderId: "o1",
+          currency: "USD",
+          amountMinor: "1100",
+          occurredAt: 3 * H,
+        }),
+        expect.objectContaining({
+          issue: "currency_mismatch",
+          eventId: "e6",
+          orderId: "o2",
+          currency: "EUR",
+          amountMinor: "100",
+          occurredAt: 3 * H,
+        }),
+      ],
+    });
+
+    expect(
+      await queryRevenueDiagnostics(runtime, { ...window, currency: "EUR" }),
+    ).toEqual({
+      unmatchedRefunds: 0,
+      currencyMismatchedRefunds: 1,
+      overRefundedOrders: 0,
+      conflictingReports: 0,
+      issues: [
+        expect.objectContaining({
+          issue: "currency_mismatch",
+          eventId: "e6",
+          orderId: "o2",
+          currency: "EUR",
+          amountMinor: "100",
+          occurredAt: 3 * H,
+        }),
+      ],
+    });
+  });
+
   it("lists rejected reports with the recorded order in the range", async () => {
     const { db, insert, runtime } = database();
     insert(1, -1, H, purchase("o1", 1000));
