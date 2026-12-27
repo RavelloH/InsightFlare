@@ -399,4 +399,84 @@ describe("Canvas time periods", () => {
       aggregation: "result:cumulativeAvg",
     });
   });
+
+  it("rejects rollingAvg and cumulativeAvg on non-additive bounce-rate and avg-duration metrics", () => {
+    const bounceRate = measure("bounce_rate", {
+      label: "traffic.bounce-rate",
+      type: "number",
+      unit: "ratio",
+      nullable: true,
+      additivity: "non-additive",
+      aggregation: "ratio",
+      semanticType: "ratio",
+    });
+    const avgDuration = measure("avg_duration", {
+      label: "traffic.avg-duration",
+      type: "decimal",
+      unit: "ms",
+      nullable: true,
+      additivity: "non-additive",
+      aggregation: "avg",
+      semanticType: "duration",
+    });
+    const input = table(
+      [at(), measure("views"), bounceRate, avgDuration],
+      [
+        [v(start), v(100), v(0.1), v("10000")],
+        [v(start + hour), v(1), v(1), v("100000")],
+      ],
+    );
+    for (const fieldId of ["bounce_rate", "avg_duration"]) {
+      for (const [operation, extra] of [
+        ["rollingAvg", { frame: 2 }],
+        ["cumulativeAvg", {}],
+      ] as const) {
+        const result = executeCanvasTransforms(
+          [input],
+          [
+            step({
+              id: "w",
+              kind: "window",
+              inputs: ["q"],
+              params: {
+                operation,
+                fieldId,
+                as: "smoothed",
+                partitionBy: [],
+                order: [{ fieldId: "at", direction: "asc", absent: "last" }],
+                ...extra,
+              },
+            }),
+          ],
+        );
+        expect(result).toMatchObject({
+          ok: false,
+          issue: {
+            code: "unsupported_shape",
+            message: expect.stringMatching(
+              /rollingSum.*cumulativeSum.*formula/,
+            ),
+          },
+        });
+      }
+    }
+
+    const okRolling = run(
+      input,
+      step({
+        id: "w",
+        kind: "window",
+        inputs: ["q"],
+        params: {
+          operation: "rollingAvg",
+          fieldId: "views",
+          as: "smoothed",
+          partitionBy: [],
+          order: [{ fieldId: "at", direction: "asc", absent: "last" }],
+          frame: 2,
+        },
+      }),
+    );
+    expect(cells(okRolling).map((row) => row.at(-1))).toEqual(["null", 50.5]);
+  });
 });

@@ -1063,6 +1063,13 @@ function groupColumns(
         "Only explicitly additive results may be summed",
       );
     }
+    if (measure.operator === "avg" && source?.additivity !== "additive") {
+      failCanvasTransform(
+        "unsupported_shape",
+        meter.path,
+        "Unweighted averages require an additive metric; use weightedAvg or ratioOfSums for non-additive ratios and averages",
+      );
+    }
     for (const name of ["weightFieldId", "denominatorFieldId"] as const) {
       const id = measure[name];
       if (id === undefined) continue;

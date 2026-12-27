@@ -25,9 +25,16 @@ export function parameterKit({
   options,
   datasetLabel,
 }: ParameterProps) {
-  const fieldsOf = (datasetId: string | undefined): Option[] =>
+  const fieldsOf = (
+    datasetId: string | undefined,
+    predicate?: (column: BindableField["column"]) => boolean,
+  ): Option[] =>
     fields
-      .filter((field) => field.datasetId === datasetId)
+      .filter(
+        (field) =>
+          field.datasetId === datasetId &&
+          (!predicate || predicate(field.column)),
+      )
       .map(({ column }) => ({
         value: column.id,
         label:
@@ -36,6 +43,9 @@ export function parameterKit({
             : column.id,
       }));
   const known = fieldsOf(draft.inputs[0]);
+  const additiveFieldsOf = (datasetId: string | undefined): Option[] =>
+    fieldsOf(datasetId, (column) => column.additivity === "additive");
+  const additive = additiveFieldsOf(draft.inputs[0]);
   /** Time fields of the input, with the period each value starts. */
   const times = fields.flatMap(({ datasetId, column }) =>
     datasetId === draft.inputs[0] &&
@@ -145,8 +155,10 @@ export function parameterKit({
     fieldList,
     order,
     known,
+    additive,
     times,
     fieldsOf,
+    additiveFieldsOf,
   };
 }
 

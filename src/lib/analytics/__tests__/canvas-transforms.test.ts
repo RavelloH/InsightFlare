@@ -2002,14 +2002,22 @@ describe("bounded Canvas transform DAG", () => {
             as: "large",
             where: where({ fieldId: "weight", operator: "gt", value: 1 }),
           },
-          { as: "naive", fieldId: "mean", operator: "avg" },
         ]),
         "g",
       );
       expect(out.rows.map(({ values }) => values)).toEqual([
-        { k: v("a"), weighted: v(200), large: v(100), naive: v(600) },
-        { k: v("b"), weighted: nul, large: nul, naive: v(7) },
+        { k: v("a"), weighted: v(200), large: v(100) },
+        { k: v("b"), weighted: nul, large: nul },
       ]);
+      expect(
+        run(input, [{ as: "naive", fieldId: "mean", operator: "avg" }]),
+      ).toMatchObject({
+        ok: false,
+        issue: {
+          code: "unsupported_shape",
+          message: expect.stringMatching(/weightedAvg.*ratioOfSums/),
+        },
+      });
       expect(out.columns[1]).toMatchObject({
         id: "weighted",
         unit: "ms",
@@ -2032,6 +2040,146 @@ describe("bounded Canvas transform DAG", () => {
           [weighted],
         ),
       ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+    });
+
+    it("rejects unweighted averages on non-additive bounce-rate and avg-duration metrics while allowing additive counts", () => {
+      const bounceRate: DatasetColumn = {
+        ...measure("bounce_rate", false),
+        label: "traffic.bounce-rate",
+        unit: "ratio",
+        semanticType: "ratio",
+      };
+      const avgDuration: DatasetColumn = {
+        ...measure("avg_duration", false),
+        label: "traffic.avg-duration",
+        unit: "ms",
+        semanticType: "duration",
+      };
+      const input = table(
+        "q",
+        [dim("time", "instant"), measure("views"), bounceRate, avgDuration],
+        [
+          row([v(0)], {
+            time: v(0),
+            views: v(100),
+            bounce_rate: v(0.1),
+            avg_duration: v(10_000),
+          }),
+          row([v(hour)], {
+            time: v(hour),
+            views: v(1),
+            bounce_rate: v(1),
+            avg_duration: v(100_000),
+          }),
+        ],
+      );
+
+      for (const fieldId of ["bounce_rate", "avg_duration"]) {
+        expect(
+          executeCanvasTransforms(
+            [input],
+            [
+              step({
+                id: "g",
+                kind: "group",
+                inputs: ["q"],
+                params: {
+                  keys: [],
+                  measures: [{ as: "avg", fieldId, operator: "avg" }],
+                },
+              }),
+            ],
+          ),
+        ).toMatchObject({
+          ok: false,
+          issue: {
+            code: "unsupported_shape",
+            message: expect.stringMatching(/weightedAvg.*ratioOfSums/),
+          },
+        });
+
+        for (const [operation, extra] of [
+          ["rollingAvg", { frame: 2 }],
+          ["cumulativeAvg", {}],
+        ] as const) {
+          expect(
+            executeCanvasTransforms(
+              [input],
+              [
+                step({
+                  id: "w",
+                  kind: "window",
+                  inputs: ["q"],
+                  params: {
+                    operation,
+                    fieldId,
+                    as: "avg",
+                    partitionBy: [],
+                    order: ordering("time"),
+                    ...extra,
+                  },
+                }),
+              ],
+            ),
+          ).toMatchObject({
+            ok: false,
+            issue: {
+              code: "unsupported_shape",
+              message: expect.stringMatching(
+                /rollingSum.*cumulativeSum.*formula/,
+              ),
+            },
+          });
+        }
+      }
+
+      // Additive count metrics continue to pass on group.avg, rollingAvg, and cumulativeAvg.
+      expect(
+        read(
+          executeCanvasTransforms(
+            [input],
+            [
+              step({
+                id: "g",
+                kind: "group",
+                inputs: ["q"],
+                params: {
+                  keys: [],
+                  measures: [{ as: "avg", fieldId: "views", operator: "avg" }],
+                },
+              }),
+            ],
+          ),
+          "g",
+        ).rows[0]!.values.avg,
+      ).toEqual(v(50.5));
+      for (const [operation, extra] of [
+        ["rollingAvg", { frame: 2 }],
+        ["cumulativeAvg", {}],
+      ] as const) {
+        const out = read(
+          executeCanvasTransforms(
+            [input],
+            [
+              step({
+                id: "w",
+                kind: "window",
+                inputs: ["q"],
+                params: {
+                  operation,
+                  fieldId: "views",
+                  as: "avg",
+                  partitionBy: [],
+                  order: ordering("time"),
+                  ...extra,
+                },
+              }),
+            ],
+          ),
+          "w",
+        );
+        expect(out.rows[1]!.values.avg).toEqual(v(50.5));
+      }
     });
 
     it("rejects conditions that do not fit the field, partial input and malformed parameters", () => {

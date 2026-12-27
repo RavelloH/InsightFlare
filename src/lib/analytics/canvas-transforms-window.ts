@@ -77,6 +77,15 @@ function planWindowColumns(
       "Window sums require an additive metric",
     );
   }
+  const averaging =
+    p.operation === "rollingAvg" || p.operation === "cumulativeAvg";
+  if (averaging && field.additivity !== "additive") {
+    failCanvasTransform(
+      "unsupported_shape",
+      meter.path,
+      "Window averages require an additive metric; compute weighted ratios with rollingSum or cumulativeSum and a formula step",
+    );
+  }
   if (!["rank", "lag", "lead"].includes(p.operation))
     assertCanvasNumericColumn(field, meter);
   const column: DatasetColumn = {

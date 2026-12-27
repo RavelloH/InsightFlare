@@ -2,6 +2,7 @@ import { act, type ReactNode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 
+import type { BindableField } from "@/components/dashboard/custom-dashboards/canvas-editor-model";
 import { CanvasLegacyFormulaControl } from "@/components/dashboard/custom-dashboards/canvas-legacy-formula-control";
 import { CanvasTransformControls } from "@/components/dashboard/custom-dashboards/canvas-transform-controls";
 import type { CanvasTransform } from "@/lib/analytics/canvas-transforms-schema";
@@ -88,11 +89,14 @@ async function harness(
     click: (text: string, index?: number) => Promise<void>;
     choose: (label: string, value: string, index?: number) => Promise<void>;
     fill: (label: string, value: string, index?: number) => Promise<void>;
+    optionsOf: (label: string, index?: number) => string[];
+    hasInput: (label: string, index?: number) => boolean;
     contents: () => string;
     result: () => CanvasTransform[];
   }) => Promise<void>,
   starting: CanvasTransform[] = [],
   withQueries = true,
+  extraFields: readonly BindableField[] = [],
 ) {
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -152,6 +156,7 @@ async function harness(
               timeInterval: "day",
             },
           },
+          ...extraFields,
         ]}
         onChange={(next) => {
           saved = next;
@@ -199,6 +204,16 @@ async function harness(
           input.dispatchEvent(new Event("input", { bubbles: true }));
         });
       },
+      optionsOf: (label, index = 0) => {
+        const select = find<HTMLSelectElement>(
+          `select[aria-label="${label}"]`,
+          index,
+        );
+        return Array.from(select.options).map((option) => option.value);
+      },
+      hasInput: (label, index = 0) =>
+        host.querySelectorAll(`input[aria-label="${label}"]`)[index] !==
+        undefined,
       contents: () => host.textContent ?? "",
       result: () => saved,
     });
@@ -865,6 +880,138 @@ describe("Canvas calculations", () => {
       },
       [],
       false,
+    );
+  });
+
+  it("hides non-additive columns in WindowParameters and GroupParameters for additive-only operations and preserves text fallback when columns are unknown", async () => {
+    const nonAdditiveFields: readonly BindableField[] = [
+      {
+        datasetId: "q",
+        column: {
+          id: "bounceRate",
+          label: "Bounce rate",
+          type: "number",
+          role: "measure",
+          unit: "ratio",
+          nullable: true,
+          aggregation: "ratio",
+          additivity: "non-additive",
+          semanticType: "ratio",
+        },
+      },
+      {
+        datasetId: "q",
+        column: {
+          id: "avgDuration",
+          label: "Avg duration",
+          type: "number",
+          role: "measure",
+          unit: "ms",
+          nullable: true,
+          aggregation: "avg",
+          additivity: "non-additive",
+          semanticType: "duration",
+        },
+      },
+    ];
+
+    await harness(
+      async ({ click, choose, optionsOf, hasInput }) => {
+        // WindowParameters: additive-only operations expose only additive columns.
+        await click("Add calculation");
+        await choose("Calculation", "window");
+        await choose("Input data", "q");
+        for (const operation of [
+          "rollingAvg",
+          "cumulativeAvg",
+          "rollingSum",
+          "cumulativeSum",
+        ]) {
+          await choose("Calculation", operation, 1);
+          expect(optionsOf("Field")).toEqual(["value"]);
+        }
+        // Non-additive-only window operations keep all columns.
+        for (const operation of ["difference", "rateOfChange", "lag"]) {
+          await choose("Calculation", operation, 1);
+          expect(optionsOf("Field")).toEqual([
+            "value",
+            "page",
+            "at",
+            "bounceRate",
+            "avgDuration",
+          ]);
+        }
+
+        // GroupParameters: sum, avg, ratioOfSums, and additive companion fields expose only additive columns.
+        await choose("Calculation", "group");
+        for (const operator of ["sum", "avg"]) {
+          await choose("Summarize as", operator);
+          expect(optionsOf("Field 1")).toEqual(["value"]);
+        }
+        await choose("Summarize as", "ratioOfSums");
+        expect(optionsOf("Field 1")).toEqual(["value"]);
+        expect(optionsOf("Divide by 1")).toEqual(["value"]);
+
+        await choose("Summarize as", "weightedAvg");
+        expect(optionsOf("Field 1")).toEqual([
+          "value",
+          "page",
+          "at",
+          "bounceRate",
+          "avgDuration",
+        ]);
+        expect(optionsOf("Weight by 1")).toEqual(["value"]);
+
+        await choose("Summarize as", "pooledVariance");
+        expect(optionsOf("Field 1")).toEqual([
+          "value",
+          "page",
+          "at",
+          "bounceRate",
+          "avgDuration",
+        ]);
+        expect(optionsOf("Average of the same field 1")).toEqual([
+          "value",
+          "page",
+          "at",
+          "bounceRate",
+          "avgDuration",
+        ]);
+        expect(optionsOf("Known values of the same field 1")).toEqual([
+          "value",
+        ]);
+
+        await choose("Summarize as", "min");
+        expect(optionsOf("Field 1")).toEqual([
+          "value",
+          "page",
+          "at",
+          "bounceRate",
+          "avgDuration",
+        ]);
+
+        // Before input columns are known, field selection remains editable by raw field ID.
+        await choose("Input data", "prev");
+        await choose("Summarize as", "avg");
+        expect(hasInput("Field 1")).toBe(true);
+        await choose("Calculation", "window");
+        await choose("Input data", "prev");
+        await choose("Calculation", "rollingAvg", 1);
+        expect(hasInput("Field")).toBe(true);
+      },
+      [
+        {
+          id: "prev",
+          kind: "filter",
+          inputs: ["q"],
+          params: {
+            mode: "all",
+            predicates: [{ fieldId: "value", operator: "isPresent" }],
+          },
+        },
+      ],
+      true,
+      nonAdditiveFields,
     );
   });
 });

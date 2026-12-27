@@ -288,7 +288,7 @@ export function GapFillParameters({ draft, set, kit }: KindProps<"gapFill">) {
 }
 
 export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
-  const { copy, field, choose, fieldList, times } = kit;
+  const { copy, field, choose, fieldList, known, additive, times } = kit;
   const { time } = draft.params;
   const key = times.find(({ id }) => draft.params.keys.includes(id));
   const longer = key ? coarserTimeIntervals(key.interval) : [];
@@ -393,6 +393,11 @@ export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
                 `${copy("field")} ${index + 1}`,
                 m.fieldId ?? "",
                 (fieldId) => edit({ ...m, fieldId }),
+                m.operator === "sum" ||
+                  m.operator === "avg" ||
+                  m.operator === "ratioOfSums"
+                  ? additive
+                  : known,
               )
             ) : (
               <span />
@@ -408,6 +413,9 @@ export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
                   `${copy(companionLabel(m.operator, name))} ${index + 1}`,
                   m[name] ?? "",
                   (id) => edit({ ...m, [name]: id }),
+                  name === "weightFieldId" || name === "denominatorFieldId"
+                    ? additive
+                    : known,
                 )}
               </Fragment>
             ))}
@@ -448,10 +456,14 @@ export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
 }
 
 export function WindowParameters({ draft, set, kit }: KindProps<"window">) {
-  const { copy, field, choose, fieldList, order } = kit;
+  const { copy, field, choose, fieldList, order, known, additive } = kit;
   const p = draft.params;
   const change = (params: typeof p) => set({ ...draft, params });
   const rolling = p.operation === "rollingAvg" || p.operation === "rollingSum";
+  const additiveOperation =
+    rolling ||
+    p.operation === "cumulativeSum" ||
+    p.operation === "cumulativeAvg";
   const offsetBased = ["difference", "rateOfChange", "lag", "lead"].includes(
     p.operation,
   );
@@ -506,8 +518,11 @@ export function WindowParameters({ draft, set, kit }: KindProps<"window">) {
             });
           }}
         />
-        {field(copy("field"), p.fieldId, (fieldId) =>
-          change({ ...p, fieldId }),
+        {field(
+          copy("field"),
+          p.fieldId,
+          (fieldId) => change({ ...p, fieldId }),
+          additiveOperation ? additive : known,
         )}
         {rolling ? (
           <NumberField

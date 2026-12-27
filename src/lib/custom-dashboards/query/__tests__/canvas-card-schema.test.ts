@@ -2649,6 +2649,97 @@ describe("static card schema", () => {
     });
   });
 
+  it("rejects unweighted window and group averages on non-additive metrics during static schema inference", () => {
+    const makeCard = (definitionId: string, transform: unknown) =>
+      dashboardCardV2Schema.parse({
+        id: "non-additive-avg",
+        queries: [
+          {
+            id: "trend",
+            kind: "fixed",
+            definitionId,
+            shape: "time-series",
+            source: { type: "site", siteId: "s1" },
+            context: { filterMode: "inherit", scopePreference: "auto" },
+          },
+        ],
+        transforms: [transform],
+        visualization: {
+          mode: "preset",
+          presetId: "table",
+          presetVersion: 1,
+          bindings: {},
+        },
+      });
+
+    const rollingAvg = {
+      id: "w",
+      kind: "window",
+      inputs: ["trend"],
+      params: {
+        operation: "rollingAvg",
+        fieldId: "value",
+        as: "smoothed",
+        frame: 3,
+        partitionBy: [],
+        order: [{ fieldId: "time", direction: "asc", absent: "last" }],
+      },
+    };
+    const cumulativeAvg = {
+      id: "w",
+      kind: "window",
+      inputs: ["trend"],
+      params: {
+        operation: "cumulativeAvg",
+        fieldId: "value",
+        as: "running",
+        partitionBy: [],
+        order: [{ fieldId: "time", direction: "asc", absent: "last" }],
+      },
+    };
+    const groupAvg = {
+      id: "g",
+      kind: "group",
+      inputs: ["trend"],
+      params: {
+        keys: [],
+        measures: [{ as: "avg", fieldId: "value", operator: "avg" }],
+      },
+    };
+
+    for (const definitionId of [
+      "traffic.bounce-rate",
+      "traffic.avg-duration",
+    ]) {
+      for (const transform of [rollingAvg, cumulativeAvg]) {
+        expect(
+          inferCanvasCardSchema(makeCard(definitionId, transform)).get("w"),
+        ).toMatchObject({
+          status: "error",
+          code: "unsupported_shape",
+          message: expect.stringMatching(/rollingSum.*cumulativeSum.*formula/),
+        });
+      }
+      expect(
+        inferCanvasCardSchema(makeCard(definitionId, groupAvg)).get("g"),
+      ).toMatchObject({
+        status: "error",
+        code: "unsupported_shape",
+        message: expect.stringMatching(/weightedAvg.*ratioOfSums/),
+      });
+    }
+
+    for (const [id, transform] of [
+      ["w", rollingAvg],
+      ["w", cumulativeAvg],
+      ["g", groupAvg],
+    ] as const) {
+      expect(
+        inferCanvasCardSchema(makeCard("traffic.views", transform)).get(id),
+      ).toMatchObject({ status: "known" });
+    }
+  });
+
   it("matches the columns every showcase card actually reads", async () => {
     const mismatches: Record<string, unknown> = {};
     let compared = 0;
