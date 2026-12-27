@@ -14,10 +14,11 @@ import type {
   LayoutColumnCount,
 } from "@/lib/custom-dashboards/contract/sizes";
 import { putCanvasCard } from "@/lib/custom-dashboards/editor/canvas-draft";
+import { canvasCardReads } from "@/lib/custom-dashboards/query/card-reads";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
-import { canvasCardReads, useCanvasCardData } from "./canvas-card";
+import { useCanvasCardData } from "./canvas-card";
 import { nameCanvasSites, relabelCanvasDatasets } from "./canvas-column-labels";
 import { type Copy, SizeChoice } from "./canvas-editor-fields";
 import { Reveal } from "./canvas-editor-motion";

@@ -211,6 +211,8 @@ export function canvasDashboardDetailQueryOptions(
   userId: string,
   id: string,
   deferred?: Promise<{ dashboard: DashboardTransportDetail } | null> | null,
+  /** When a navigation started `deferred`; it is newer than older data. */
+  startedAt?: number,
 ) {
   const key = dashboardKeys.canvasDetail(userId, id);
   return queryOptions({
@@ -220,6 +222,7 @@ export function canvasDashboardDetailQueryOptions(
         context.client,
         key,
         deferred,
+        startedAt,
       );
       return snapshot
         ? { dashboard: normalizeCanvasDetail(snapshot.dashboard) }

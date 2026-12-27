@@ -30,15 +30,14 @@ export const Route = createFileRoute("/$locale/app/dashboards/$dashboardId")({
 function PersonalDashboardPage() {
   const { locale, messages, dashboardRoot } = Route.useRouteContext();
   const { dashboardId } = Route.useParams();
-  const { deferred, reads } = Route.useLoaderData();
+  const { opening } = Route.useLoaderData();
   if (!dashboardRoot) throw notFound();
   const appRoot = `/${locale}/app`;
   return (
     <CustomDashboardPage
       key={dashboardId}
       dashboardId={dashboardId}
-      deferred={deferred}
-      reads={reads}
+      opening={opening}
       userId={dashboardRoot.user.id}
       locale={locale}
       messages={messages}
