@@ -41,15 +41,56 @@ interface SqlToken {
 }
 
 interface CteEntry {
-  readonly cost: number;
+  readonly bodyStart: number;
+  readonly bodyEnd: number;
   readonly materialized: boolean;
-  readonly materializedDeps: ReadonlySet<CteEntry>;
+  readonly scope: ReadonlyMap<string, CteEntry>;
+  state: "unvisited" | "visiting" | "resolved";
+  cost: number;
+  materializedDeps: ReadonlySet<CteEntry>;
 }
 
 interface ExpansionSummary {
   readonly cost: number;
   readonly materializedDeps: Set<CteEntry>;
 }
+
+const FROM_CLAUSE_TERMINATORS = new Set([
+  "where",
+  "group",
+  "having",
+  "window",
+  "order",
+  "limit",
+  "union",
+  "intersect",
+  "except",
+  "returning",
+  "set",
+  "values",
+  "into",
+  "for",
+]);
+
+const JOIN_OPERATOR_KEYWORDS = new Set([
+  "join",
+  "inner",
+  "left",
+  "right",
+  "full",
+  "outer",
+  "cross",
+  "natural",
+]);
+
+const NON_ALIAS_KEYWORDS = new Set([
+  ...FROM_CLAUSE_TERMINATORS,
+  ...JOIN_OPERATOR_KEYWORDS,
+  "on",
+  "using",
+  "indexed",
+  "not",
+]);
 
 const SQL_TOKEN_PATTERN =
   /--[^\n]*|\/\*[\s\S]*?\*\/|[xX]?'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[(),.;]|[A-Za-z_][A-Za-z0-9_$]*/g;
@@ -107,6 +148,20 @@ function saturatingAdd(left: number, right: number): number {
   return sum > Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : sum;
 }
 
+function resolveCte(tokens: readonly SqlToken[], entry: CteEntry): void {
+  if (entry.state !== "unvisited") return;
+  entry.state = "visiting";
+  const body = countExpandedTokens(
+    tokens,
+    entry.bodyStart,
+    entry.bodyEnd,
+    entry.scope,
+  );
+  entry.cost = body.cost;
+  entry.materializedDeps = body.materializedDeps;
+  entry.state = "resolved";
+}
+
 function countExpandedTokens(
   tokens: readonly SqlToken[],
   start: number,
@@ -119,6 +174,185 @@ function countExpandedTokens(
     outerCtes;
   const localMaterialized = new Set<CteEntry>();
   const reachedMaterialized = new Set<CteEntry>();
+
+  const addSubExpansion = (subStart: number, subEnd: number): void => {
+    const sub = countExpandedTokens(tokens, subStart, subEnd, currentCtes);
+    total = saturatingAdd(total, sub.cost);
+    for (const dep of sub.materializedDeps) {
+      reachedMaterialized.add(dep);
+    }
+  };
+
+  const recordCteReference = (name: string): void => {
+    const cte = currentCtes.get(name);
+    if (!cte || cte.state === "visiting") return;
+    if (cte.state === "unvisited") {
+      resolveCte(tokens, cte);
+    }
+    if (cte.materialized) {
+      reachedMaterialized.add(cte);
+    } else {
+      total = saturatingAdd(total, cte.cost);
+    }
+    for (const dep of cte.materializedDeps) {
+      reachedMaterialized.add(dep);
+    }
+  };
+
+  const parseFromClause = (fromStart: number, fromEnd: number): number => {
+    let pos = fromStart;
+
+    while (pos < fromEnd) {
+      const current = tokens[pos]!;
+      if (
+        current.kind === "semicolon" ||
+        (current.kind === "word" && FROM_CLAUSE_TERMINATORS.has(current.value))
+      ) {
+        break;
+      }
+
+      if (current.kind === "paren_open") {
+        const closeIndex = findMatchingParen(tokens, pos);
+        const firstInside = tokens[pos + 1];
+        if (
+          firstInside?.kind === "word" &&
+          (firstInside.value === "select" ||
+            firstInside.value === "with" ||
+            firstInside.value === "values")
+        ) {
+          addSubExpansion(pos + 1, closeIndex);
+        } else {
+          const consumed = parseFromClause(pos + 1, closeIndex);
+          if (consumed < closeIndex) {
+            addSubExpansion(consumed, closeIndex);
+          }
+        }
+        pos = closeIndex + 1;
+      } else if (current.kind === "word" || current.kind === "quoted") {
+        const afterFirst = tokens[pos + 1];
+        if (afterFirst?.kind === "dot") {
+          pos += 2;
+          if (
+            pos < fromEnd &&
+            (tokens[pos]!.kind === "word" || tokens[pos]!.kind === "quoted")
+          ) {
+            pos++;
+          }
+          if (pos < fromEnd && tokens[pos]!.kind === "paren_open") {
+            const closeIndex = findMatchingParen(tokens, pos);
+            addSubExpansion(pos + 1, closeIndex);
+            pos = closeIndex + 1;
+          }
+        } else if (afterFirst?.kind === "paren_open") {
+          const closeIndex = findMatchingParen(tokens, pos + 1);
+          addSubExpansion(pos + 2, closeIndex);
+          pos = closeIndex + 1;
+        } else {
+          recordCteReference(current.value);
+          pos++;
+        }
+      } else {
+        break;
+      }
+
+      // Skip optional table alias: [AS] alias
+      if (pos < fromEnd) {
+        const aliasTok = tokens[pos]!;
+        if (aliasTok.kind === "word" && aliasTok.value === "as") {
+          pos++;
+          if (
+            pos < fromEnd &&
+            (tokens[pos]!.kind === "word" || tokens[pos]!.kind === "quoted")
+          ) {
+            pos++;
+          }
+        } else if (
+          aliasTok.kind === "quoted" ||
+          (aliasTok.kind === "word" && !NON_ALIAS_KEYWORDS.has(aliasTok.value))
+        ) {
+          pos++;
+        }
+      }
+
+      // Skip optional INDEXED BY <index> / NOT INDEXED
+      if (
+        pos + 2 < fromEnd &&
+        tokens[pos]!.kind === "word" &&
+        tokens[pos]!.value === "indexed" &&
+        tokens[pos + 1]!.kind === "word" &&
+        tokens[pos + 1]!.value === "by" &&
+        (tokens[pos + 2]!.kind === "word" || tokens[pos + 2]!.kind === "quoted")
+      ) {
+        pos += 3;
+      } else if (
+        pos + 1 < fromEnd &&
+        tokens[pos]!.kind === "word" &&
+        tokens[pos]!.value === "not" &&
+        tokens[pos + 1]!.kind === "word" &&
+        tokens[pos + 1]!.value === "indexed"
+      ) {
+        pos += 2;
+      }
+
+      // Consume optional join constraint: USING (...) or ON <expr>
+      if (pos < fromEnd && tokens[pos]!.kind === "word") {
+        if (tokens[pos]!.value === "using") {
+          pos++;
+          if (pos < fromEnd && tokens[pos]!.kind === "paren_open") {
+            pos = findMatchingParen(tokens, pos) + 1;
+          }
+        } else if (tokens[pos]!.value === "on") {
+          pos++;
+          while (pos < fromEnd) {
+            const onTok = tokens[pos]!;
+            if (onTok.kind === "comma" || onTok.kind === "semicolon") {
+              break;
+            }
+            if (onTok.kind === "paren_open") {
+              const closeIndex = findMatchingParen(tokens, pos);
+              addSubExpansion(pos + 1, closeIndex);
+              pos = closeIndex + 1;
+              continue;
+            }
+            const prevKind =
+              pos > fromStart ? tokens[pos - 1]!.kind : undefined;
+            if (
+              onTok.kind === "word" &&
+              prevKind !== "dot" &&
+              (FROM_CLAUSE_TERMINATORS.has(onTok.value) ||
+                JOIN_OPERATOR_KEYWORDS.has(onTok.value))
+            ) {
+              break;
+            }
+            pos++;
+          }
+        }
+      }
+
+      // Advance across comma or join-operator to the next table-or-subquery
+      if (pos >= fromEnd) {
+        break;
+      }
+      const sep = tokens[pos]!;
+      if (sep.kind === "comma") {
+        pos++;
+        continue;
+      }
+      if (sep.kind === "word" && JOIN_OPERATOR_KEYWORDS.has(sep.value)) {
+        while (
+          pos < fromEnd &&
+          tokens[pos]!.kind === "word" &&
+          JOIN_OPERATOR_KEYWORDS.has(tokens[pos]!.value)
+        ) {
+          pos++;
+        }
+        continue;
+      }
+      break;
+    }
+
+    return pos;
+  };
 
   const flushLocalMaterialized = (): void => {
     for (const cte of localMaterialized) {
@@ -199,16 +433,14 @@ function countExpandedTokens(
           break;
         }
         const bodyClose = findMatchingParen(tokens, index);
-        const body = countExpandedTokens(
-          tokens,
-          index + 1,
-          bodyClose,
-          scopedCtes,
-        );
         const entry: CteEntry = {
-          cost: body.cost,
+          bodyStart: index + 1,
+          bodyEnd: bodyClose,
           materialized,
-          materializedDeps: body.materializedDeps,
+          scope: scopedCtes,
+          state: "unvisited",
+          cost: 0,
+          materializedDeps: new Set(),
         };
         scopedCtes.set(cteName, entry);
         if (materialized) {
@@ -229,16 +461,7 @@ function countExpandedTokens(
 
     if (token.kind === "paren_open") {
       const closeIndex = findMatchingParen(tokens, index);
-      const sub = countExpandedTokens(
-        tokens,
-        index + 1,
-        closeIndex,
-        currentCtes,
-      );
-      total = saturatingAdd(total, sub.cost);
-      for (const dep of sub.materializedDeps) {
-        reachedMaterialized.add(dep);
-      }
+      addSubExpansion(index + 1, closeIndex);
       index = closeIndex + 1;
       continue;
     }
@@ -249,31 +472,8 @@ function countExpandedTokens(
       continue;
     }
 
-    if (
-      token.kind === "word" &&
-      (token.value === "from" || token.value === "join")
-    ) {
-      const next = tokens[index + 1];
-      const afterNext = tokens[index + 2];
-      if (
-        next &&
-        (next.kind === "word" || next.kind === "quoted") &&
-        afterNext?.kind !== "dot" &&
-        afterNext?.kind !== "paren_open"
-      ) {
-        const cte = currentCtes.get(next.value);
-        if (cte) {
-          if (cte.materialized) {
-            reachedMaterialized.add(cte);
-          } else {
-            total = saturatingAdd(total, cte.cost);
-          }
-          for (const dep of cte.materializedDeps) {
-            reachedMaterialized.add(dep);
-          }
-        }
-      }
-      index++;
+    if (token.kind === "word" && token.value === "from") {
+      index = parseFromClause(index + 1, end);
       continue;
     }
 

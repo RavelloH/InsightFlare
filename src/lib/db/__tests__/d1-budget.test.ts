@@ -314,4 +314,176 @@ describe("D1 statement budget", () => {
       }),
     );
   });
+
+  it("counts comma joins and parenthesized joins identically to CROSS JOIN at the budget boundary", () => {
+    const buildEightCteDefs = (reverseOrder = false) => {
+      const defs = ["s0 AS (SELECT 1 AS x UNION ALL SELECT 2)"];
+      for (let i = 1; i <= 7; i++) {
+        defs.push(
+          `s${i} AS (SELECT * FROM s${i - 1} UNION ALL SELECT * FROM s${i - 1})`,
+        );
+      }
+      return reverseOrder ? defs.reverse() : defs;
+    };
+
+    const defs = buildEightCteDefs(false).join(", ");
+    const crossJoinSql = `WITH ${defs} SELECT * FROM s7 a CROSS JOIN s7 b`;
+    const commaJoinSql = `WITH ${defs} SELECT * FROM s7 a, s7 b`;
+    const parenCommaJoinSql = `WITH ${defs} SELECT * FROM (s7 a, s7 b)`;
+
+    // s0=2, s1=6, s2=14, s3=30, s4=62, s5=126, s6=254, s7=510; main = 1 + 2*510 = 1021
+    expect(countExpandedD1Selects(crossJoinSql)).toBe(1021);
+    expect(countExpandedD1Selects(commaJoinSql)).toBe(1021);
+    expect(countExpandedD1Selects(parenCommaJoinSql)).toBe(1021);
+
+    for (const sql of [crossJoinSql, commaJoinSql, parenCommaJoinSql]) {
+      expect(() => assertD1StatementBudget({ sql })).toThrowError(
+        expect.objectContaining({
+          code: "d1_statement_budget_exceeded",
+          item: "expanded_selects",
+          actual: 1021,
+          limit: D1_MAX_EXPANDED_SELECTS,
+        }),
+      );
+    }
+
+    // Exact 800 vs 801 boundary equivalence between CROSS JOIN and comma join
+    // c = 399 SELECTs -> main(1) + 2*399 = 799; +1 UNION ALL = 800; +2 UNION ALL = 801
+    const cBody = Array.from({ length: 399 }, () => "SELECT 1 AS x").join(
+      " UNION ALL ",
+    );
+    const exactCross = `WITH c AS (${cBody}) SELECT * FROM c a CROSS JOIN c b UNION ALL SELECT 1, 2`;
+    const exactComma = `WITH c AS (${cBody}) SELECT * FROM c a, c b UNION ALL SELECT 1, 2`;
+    const overCross = `${exactCross} UNION ALL SELECT 1, 2`;
+    const overComma = `${exactComma} UNION ALL SELECT 1, 2`;
+
+    expect(countExpandedD1Selects(exactCross)).toBe(D1_MAX_EXPANDED_SELECTS);
+    expect(countExpandedD1Selects(exactComma)).toBe(D1_MAX_EXPANDED_SELECTS);
+    expect(() => assertD1StatementBudget({ sql: exactCross })).not.toThrow();
+    expect(() => assertD1StatementBudget({ sql: exactComma })).not.toThrow();
+
+    expect(countExpandedD1Selects(overCross)).toBe(D1_MAX_EXPANDED_SELECTS + 1);
+    expect(countExpandedD1Selects(overComma)).toBe(D1_MAX_EXPANDED_SELECTS + 1);
+    expect(() => assertD1StatementBudget({ sql: overCross })).toThrowError(
+      expect.objectContaining({
+        item: "expanded_selects",
+        actual: D1_MAX_EXPANDED_SELECTS + 1,
+      }),
+    );
+    expect(() => assertD1StatementBudget({ sql: overComma })).toThrowError(
+      expect.objectContaining({
+        item: "expanded_selects",
+        actual: D1_MAX_EXPANDED_SELECTS + 1,
+      }),
+    );
+  });
+
+  it("counts forward-referenced and reordered CTEs identically to declaration-ordered CTEs", () => {
+    const orderedSmall = `
+      WITH
+        b AS (SELECT 1 UNION ALL SELECT 2),
+        a AS (SELECT * FROM b)
+      SELECT * FROM a
+    `;
+    const forwardSmall = `
+      WITH
+        a AS (SELECT * FROM b),
+        b AS (SELECT 1 UNION ALL SELECT 2)
+      SELECT * FROM a
+    `;
+    expect(countExpandedD1Selects(orderedSmall)).toBe(4);
+    expect(countExpandedD1Selects(forwardSmall)).toBe(4);
+
+    // Reordered 8-CTE chain at the budget boundary with both CROSS JOIN and comma join
+    const reversedDefs: string[] = [];
+    for (let i = 7; i >= 1; i--) {
+      reversedDefs.push(
+        `s${i} AS (SELECT * FROM s${i - 1} UNION ALL SELECT * FROM s${i - 1})`,
+      );
+    }
+    reversedDefs.push("s0 AS (SELECT 1 AS x UNION ALL SELECT 2)");
+    const reversedCross = `WITH ${reversedDefs.join(", ")} SELECT * FROM s7 a CROSS JOIN s7 b`;
+    const reversedComma = `WITH ${reversedDefs.join(", ")} SELECT * FROM s7 a, s7 b`;
+
+    expect(countExpandedD1Selects(reversedCross)).toBe(1021);
+    expect(countExpandedD1Selects(reversedComma)).toBe(1021);
+    expect(() => assertD1StatementBudget({ sql: reversedCross })).toThrowError(
+      expect.objectContaining({
+        item: "expanded_selects",
+        actual: 1021,
+        limit: D1_MAX_EXPANDED_SELECTS,
+      }),
+    );
+    expect(() => assertD1StatementBudget({ sql: reversedComma })).toThrowError(
+      expect.objectContaining({
+        item: "expanded_selects",
+        actual: 1021,
+        limit: D1_MAX_EXPANDED_SELECTS,
+      }),
+    );
+
+    // Forward-referenced MATERIALIZED CTE: counted once when reachable, 0 when unreachable
+    const forwardReachableMat = `
+      WITH
+        a AS (SELECT * FROM m),
+        m AS MATERIALIZED (SELECT 1 UNION ALL SELECT 2)
+      SELECT * FROM a x, a y
+    `;
+    // root(1) + 2*a(2) + m once(2) = 5
+    expect(countExpandedD1Selects(forwardReachableMat)).toBe(5);
+
+    const forwardUnreachableMat = `
+      WITH
+        unused AS (SELECT * FROM m),
+        m AS MATERIALIZED (SELECT 1 UNION ALL SELECT 2)
+      SELECT 1
+    `;
+    expect(countExpandedD1Selects(forwardUnreachableMat)).toBe(1);
+
+    // Self-recursive CTE and cyclic definitions terminate cleanly without infinite recursion
+    const selfRecursive = `
+      WITH RECURSIVE r(n) AS (
+        SELECT 1
+        UNION ALL
+        SELECT n + 1 FROM r WHERE n < 3
+      )
+      SELECT * FROM r
+    `;
+    expect(countExpandedD1Selects(selfRecursive)).toBe(3);
+
+    const mutualCycle = `
+      WITH
+        a AS (SELECT * FROM b),
+        b AS (SELECT * FROM a)
+      SELECT * FROM a
+    `;
+    expect(countExpandedD1Selects(mutualCycle)).toBe(3);
+  });
+
+  it("handles complex FROM-clause forms without undercounting or false alias matches", () => {
+    // Alias sharing another CTE's name must not be double-counted
+    const aliasSameAsCte = `
+      WITH a AS (SELECT 1), b AS (SELECT 2 UNION ALL SELECT 3)
+      SELECT * FROM a b
+    `;
+    expect(countExpandedD1Selects(aliasSameAsCte)).toBe(2);
+
+    // Mixed JOIN ... ON (with subquery and inner commas), USING, schema-qualified, TVF, INDEXED BY, and comma join
+    const complexFrom = `
+      WITH c AS (SELECT 1 AS x UNION ALL SELECT 2)
+      SELECT *
+      FROM c AS a
+      LEFT OUTER JOIN c b ON a.x = b.x AND EXISTS (SELECT 1 FROM c)
+      JOIN main.c AS mc USING (x),
+      json_each((SELECT x FROM c)) j,
+      main.json_each((SELECT x FROM c)) mj,
+      real_table rt INDEXED BY idx_rt,
+      real_table rt2 NOT INDEXED,
+      ((SELECT 1) UNION ALL (SELECT 2)) u,
+      c d
+      WHERE d.x = 1
+    `;
+    // main(1) + a(2) + b(2) + EXISTS(1+2=3) + main.c(0) + json_each(1+2=3) + main.json_each(1+2=3) + u(2) + d(2) = 18
+    expect(countExpandedD1Selects(complexFrom)).toBe(18);
+  });
 });
