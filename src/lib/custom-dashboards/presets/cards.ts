@@ -1683,10 +1683,10 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
     category: "advanced",
     chart: "line",
     size: "bigCube",
-    params: [source(), figure(VIEWS_FIRST)],
+    params: [source()],
     build: (ctx) => ({
       chart: "line",
-      queries: [overTime("trend", ctx.source(), ctx.text("metric"))],
+      queries: [overTime("trend", ctx.source(), "traffic.views")],
       transforms: [
         along("smooth", "trend", "rollingAvg", "average", { frame: 7 }),
       ],
