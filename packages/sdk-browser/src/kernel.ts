@@ -519,7 +519,12 @@ export function startVisit(
     // Visit's URL/identity. Observe later routes without inventing a Visit.
     S.visit_ = null;
     S.hadVisit_ = true;
-    S.onSkip_?.();
+    visiting++;
+    try {
+      S.onSkip_?.();
+    } finally {
+      visiting--;
+    }
     if (!visiting) S.pre_?.(true);
   }
 }

@@ -128,6 +128,59 @@ describe("using a form", () => {
     expect(await page.named("#form_submit")).toHaveLength(1);
   });
 
+  it("closes prior visit form abandonment on a beforeSend-vetoed SPA route without emitting during denied consent", async () => {
+    const page = use(SIGNUP, {
+      url: "https://example.com/public",
+      options: {
+        beforeSend(record) {
+          if (record.kind === "pageview" && record.context.pathname === "/veto")
+            return null;
+          if (
+            record.kind === "pageview" &&
+            record.context.pathname === "/revoke"
+          ) {
+            page.api().setMode("disabled");
+            return null;
+          }
+          return record;
+        },
+      },
+    });
+    const publicVisitId = page.api().getVisitId();
+    expect(publicVisitId).toBeTruthy();
+
+    page.fire("input", "input");
+    page.wait(1000);
+    page.route("/veto");
+
+    const abandons = (await page.records()).filter(
+      (row) =>
+        row.kind === "event" &&
+        row.name === "#form_submit" &&
+        row.properties?.outcome === "abandon",
+    );
+    expect(abandons).toHaveLength(1);
+    expect(abandons[0]).toMatchObject({
+      identity: { kind: "visit", visitId: publicVisitId },
+      context: { pathname: "/public" },
+      properties: { outcome: "abandon", durationMs: 1000 },
+    });
+
+    // Navigate to an accepted route, start another form, then revoke consent in beforeSend.
+    page.route("/after");
+    page.fire("input", "input");
+    page.wait(500);
+    page.route("/revoke");
+
+    const afterRevoke = (await page.records()).filter(
+      (row) =>
+        row.kind === "event" &&
+        row.name === "#form_submit" &&
+        row.properties?.outcome === "abandon",
+    );
+    expect(afterRevoke).toHaveLength(1);
+  });
+
   it("starts again when a sent form is changed", async () => {
     const page = use();
     page.fire("input", "input");

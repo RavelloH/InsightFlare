@@ -8,6 +8,11 @@ export function onLeave(run: () => void) {
     nextVisit?.(visit);
     run();
   };
+  const nextSkip = S.onSkip_;
+  S.onSkip_ = () => {
+    nextSkip?.();
+    run();
+  };
   hideHooks.push((leave) => {
     if (leave) run();
   });
