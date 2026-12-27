@@ -603,4 +603,22 @@ describe("card preset figures against the stored rows", () => {
       );
     });
   });
+
+  it("preserves equal-weight 7-day moving averages for daily distinct visitors and sessions", async () => {
+    for (const metric of ["traffic.visitors", "traffic.sessions"] as const) {
+      const points = await shown("moving-average", {
+        source: SOURCES.site,
+        metric,
+      });
+      expect(points.length).toBeGreaterThan(0);
+      const daily = points.map(([value]) => Number(value));
+      points.forEach(([, average], index) => {
+        const frame = daily.slice(Math.max(0, index - 6), index + 1);
+        expect(average).toBeCloseTo(
+          frame.reduce((a, b) => a + b, 0) / frame.length,
+          9,
+        );
+      });
+    }
+  });
 });

@@ -2133,11 +2133,111 @@ describe("bounded Canvas transform DAG", () => {
         }
       }
 
-      // Additive count metrics continue to pass on group.avg, rollingAvg, and cumulativeAvg.
-      expect(
-        read(
+      // Additive count metrics AND non-additive per-row distinct count
+      // observations (e.g. daily distinct visitors/sessions) pass equal-weight
+      // averages, while sums still reject non-additive distinct counts.
+      const visitors: DatasetColumn = {
+        ...measure("visitors", false),
+        label: "traffic.visitors",
+        type: "integer",
+        unit: "count",
+        aggregation: "traffic.visitors",
+        semanticType: "count",
+      };
+      const sessions: DatasetColumn = {
+        ...measure("sessions", false),
+        label: "traffic.sessions",
+        type: "integer",
+        unit: "count",
+        aggregation: "traffic.sessions",
+        semanticType: "count",
+      };
+      const withCounts = table(
+        "q",
+        [
+          dim("time", "instant"),
+          measure("views"),
+          visitors,
+          sessions,
+          bounceRate,
+          avgDuration,
+        ],
+        [
+          row([v(0)], {
+            time: v(0),
+            views: v(100),
+            visitors: v(40),
+            sessions: v(60),
+            bounce_rate: v(0.1),
+            avg_duration: v(10_000),
+          }),
+          row([v(hour)], {
+            time: v(hour),
+            views: v(1),
+            visitors: v(10),
+            sessions: v(20),
+            bounce_rate: v(1),
+            avg_duration: v(100_000),
+          }),
+        ],
+      );
+      for (const [fieldId, expected] of [
+        ["views", 50.5],
+        ["visitors", 25],
+        ["sessions", 40],
+      ] as const) {
+        expect(
+          read(
+            executeCanvasTransforms(
+              [withCounts],
+              [
+                step({
+                  id: "g",
+                  kind: "group",
+                  inputs: ["q"],
+                  params: {
+                    keys: [],
+                    measures: [{ as: "avg", fieldId, operator: "avg" }],
+                  },
+                }),
+              ],
+            ),
+            "g",
+          ).rows[0]!.values.avg,
+        ).toEqual(v(expected));
+        for (const [operation, extra] of [
+          ["rollingAvg", { frame: 2 }],
+          ["cumulativeAvg", {}],
+        ] as const) {
+          const out = read(
+            executeCanvasTransforms(
+              [withCounts],
+              [
+                step({
+                  id: "w",
+                  kind: "window",
+                  inputs: ["q"],
+                  params: {
+                    operation,
+                    fieldId,
+                    as: "avg",
+                    partitionBy: [],
+                    order: ordering("time"),
+                    ...extra,
+                  },
+                }),
+              ],
+            ),
+            "w",
+          );
+          expect(out.rows[1]!.values.avg).toEqual(v(expected));
+        }
+      }
+      // Summing non-additive distinct counts remains rejected.
+      for (const fieldId of ["visitors", "sessions"]) {
+        expect(
           executeCanvasTransforms(
-            [input],
+            [withCounts],
             [
               step({
                 id: "g",
@@ -2145,41 +2245,70 @@ describe("bounded Canvas transform DAG", () => {
                 inputs: ["q"],
                 params: {
                   keys: [],
-                  measures: [{ as: "avg", fieldId: "views", operator: "avg" }],
+                  measures: [{ as: "total", fieldId, operator: "sum" }],
                 },
               }),
             ],
           ),
-          "g",
-        ).rows[0]!.values.avg,
-      ).toEqual(v(50.5));
-      for (const [operation, extra] of [
-        ["rollingAvg", { frame: 2 }],
-        ["cumulativeAvg", {}],
-      ] as const) {
-        const out = read(
-          executeCanvasTransforms(
-            [input],
-            [
-              step({
-                id: "w",
-                kind: "window",
-                inputs: ["q"],
-                params: {
-                  operation,
-                  fieldId: "views",
-                  as: "avg",
-                  partitionBy: [],
-                  order: ordering("time"),
-                  ...extra,
-                },
-              }),
-            ],
-          ),
-          "w",
-        );
-        expect(out.rows[1]!.values.avg).toEqual(v(50.5));
+        ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+        for (const [operation, extra] of [
+          ["rollingSum", { frame: 2 }],
+          ["cumulativeSum", {}],
+        ] as const) {
+          expect(
+            executeCanvasTransforms(
+              [withCounts],
+              [
+                step({
+                  id: "w",
+                  kind: "window",
+                  inputs: ["q"],
+                  params: {
+                    operation,
+                    fieldId,
+                    as: "total",
+                    partitionBy: [],
+                    order: ordering("time"),
+                    ...extra,
+                  },
+                }),
+              ],
+            ),
+          ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+        }
       }
+      // Re-averaging a prior rollingAvg output (even of a count) is rejected.
+      expect(
+        executeCanvasTransforms(
+          [withCounts],
+          [
+            step({
+              id: "w1",
+              kind: "window",
+              inputs: ["q"],
+              params: {
+                operation: "rollingAvg",
+                fieldId: "views",
+                as: "smoothed",
+                partitionBy: [],
+                order: ordering("time"),
+                frame: 2,
+              },
+            }),
+            step({
+              id: "g2",
+              kind: "group",
+              inputs: ["w1"],
+              params: {
+                keys: [],
+                measures: [
+                  { as: "reavg", fieldId: "smoothed", operator: "avg" },
+                ],
+              },
+            }),
+          ],
+        ),
+      ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
     });
 
     it("rejects conditions that do not fit the field, partial input and malformed parameters", () => {

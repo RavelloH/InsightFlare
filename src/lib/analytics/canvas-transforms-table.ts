@@ -1,5 +1,6 @@
 import {
   canCastCanvasColumn,
+  canEqualWeightAverageCanvasColumn,
   type CanvasRuntimeCast,
   type CanvasRuntimeConditional,
   type CanvasRuntimeTop,
@@ -1063,11 +1064,14 @@ function groupColumns(
         "Only explicitly additive results may be summed",
       );
     }
-    if (measure.operator === "avg" && source?.additivity !== "additive") {
+    if (
+      measure.operator === "avg" &&
+      (!source || !canEqualWeightAverageCanvasColumn(source))
+    ) {
       failCanvasTransform(
         "unsupported_shape",
         meter.path,
-        "Unweighted averages require an additive metric; use weightedAvg or ratioOfSums for non-additive ratios and averages",
+        "Unweighted averages require an additive metric or per-row count; use weightedAvg or ratioOfSums for non-additive ratios and averages",
       );
     }
     for (const name of ["weightFieldId", "denominatorFieldId"] as const) {

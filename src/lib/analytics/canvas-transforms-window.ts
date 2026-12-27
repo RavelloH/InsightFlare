@@ -1,8 +1,9 @@
-import type {
-  CanvasRuntimeCumulativeMean,
-  CanvasRuntimeNormalizeVisitShare,
-  CanvasRuntimeVisitPeriod,
-  CanvasTransform,
+import {
+  canEqualWeightAverageCanvasColumn,
+  type CanvasRuntimeCumulativeMean,
+  type CanvasRuntimeNormalizeVisitShare,
+  type CanvasRuntimeVisitPeriod,
+  type CanvasTransform,
 } from "./canvas-transforms-schema";
 import {
   applyCanvasNumeric,
@@ -79,15 +80,15 @@ function planWindowColumns(
   }
   const averaging =
     p.operation === "rollingAvg" || p.operation === "cumulativeAvg";
-  if (averaging && field.additivity !== "additive") {
+  if (!["rank", "lag", "lead"].includes(p.operation))
+    assertCanvasNumericColumn(field, meter);
+  if (averaging && !canEqualWeightAverageCanvasColumn(field)) {
     failCanvasTransform(
       "unsupported_shape",
       meter.path,
-      "Window averages require an additive metric; compute weighted ratios with rollingSum or cumulativeSum and a formula step",
+      "Window averages require an additive metric or per-row count; compute weighted ratios with rollingSum or cumulativeSum and a formula step",
     );
   }
-  if (!["rank", "lag", "lead"].includes(p.operation))
-    assertCanvasNumericColumn(field, meter);
   const column: DatasetColumn = {
     ...field,
     id: p.as,

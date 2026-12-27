@@ -2729,13 +2729,88 @@ describe("static card schema", () => {
       });
     }
 
-    for (const [id, transform] of [
-      ["w", rollingAvg],
-      ["w", cumulativeAvg],
-      ["g", groupAvg],
-    ] as const) {
+    for (const definitionId of [
+      "traffic.views",
+      "traffic.visitors",
+      "traffic.sessions",
+    ]) {
+      for (const [id, transform] of [
+        ["w", rollingAvg],
+        ["w", cumulativeAvg],
+        ["g", groupAvg],
+      ] as const) {
+        expect(
+          inferCanvasCardSchema(makeCard(definitionId, transform)).get(id),
+        ).toMatchObject({ status: "known" });
+      }
+    }
+
+    // Summing non-additive distinct counts remains rejected during static inference.
+    const rollingSum = {
+      ...rollingAvg,
+      params: { ...rollingAvg.params, operation: "rollingSum" },
+    };
+    const groupSum = {
+      ...groupAvg,
+      params: {
+        keys: [],
+        measures: [{ as: "total", fieldId: "value", operator: "sum" }],
+      },
+    };
+    for (const definitionId of ["traffic.visitors", "traffic.sessions"]) {
       expect(
-        inferCanvasCardSchema(makeCard("traffic.views", transform)).get(id),
+        inferCanvasCardSchema(makeCard(definitionId, rollingSum)).get("w"),
+      ).toMatchObject({ status: "error", code: "unsupported_shape" });
+      expect(
+        inferCanvasCardSchema(makeCard(definitionId, groupSum)).get("g"),
+      ).toMatchObject({ status: "error", code: "unsupported_shape" });
+    }
+
+    // Existing saved 7-day moving-average cards for daily visitors/sessions remain valid.
+    for (const definitionId of ["traffic.visitors", "traffic.sessions"]) {
+      const savedMovingAvgCard = dashboardCardV2Schema.parse({
+        id: `saved-ma-${definitionId.replaceAll(".", "-")}`,
+        queries: [
+          {
+            id: "trend",
+            kind: "fixed",
+            definitionId,
+            shape: "time-series",
+            source: { type: "site", siteId: "s1" },
+            context: { filterMode: "inherit", scopePreference: "auto" },
+          },
+        ],
+        transforms: [
+          {
+            id: "smooth",
+            kind: "window",
+            inputs: ["trend"],
+            params: {
+              operation: "rollingAvg",
+              fieldId: "value",
+              as: "average",
+              frame: 7,
+              warmup: "partial",
+              partitionBy: [],
+              order: [{ fieldId: "time", direction: "asc", absent: "last" }],
+            },
+          },
+        ],
+        visualization: {
+          mode: "preset",
+          presetId: "line",
+          presetVersion: 1,
+          bindings: {
+            time: [{ datasetId: "smooth", fieldId: "time" }],
+            value: [
+              { datasetId: "smooth", fieldId: "value" },
+              { datasetId: "smooth", fieldId: "average" },
+            ],
+          },
+        },
+      });
+      expect(
+        inferCanvasCardSchema(savedMovingAvgCard).get("smooth"),
       ).toMatchObject({ status: "known" });
     }
   });

@@ -478,5 +478,62 @@ describe("Canvas time periods", () => {
       }),
     );
     expect(cells(okRolling).map((row) => row.at(-1))).toEqual(["null", 50.5]);
+
+    const visitors = measure("visitors", {
+      label: "traffic.visitors",
+      type: "integer",
+      unit: "count",
+      nullable: true,
+      additivity: "non-additive",
+      aggregation: "traffic.visitors",
+      semanticType: "count",
+    });
+    const dailyVisitors = table(
+      [at(), visitors],
+      [
+        [v(start), v(10)],
+        [v(start + hour), v(30)],
+      ],
+    );
+    const smoothedVisitors = run(
+      dailyVisitors,
+      step({
+        id: "w",
+        kind: "window",
+        inputs: ["q"],
+        params: {
+          operation: "rollingAvg",
+          fieldId: "visitors",
+          as: "smoothed",
+          partitionBy: [],
+          order: [{ fieldId: "at", direction: "asc", absent: "last" }],
+          frame: 2,
+        },
+      }),
+    );
+    expect(cells(smoothedVisitors).map((row) => row.at(-1))).toEqual([
+      "null",
+      20,
+    ]);
+    expect(
+      executeCanvasTransforms(
+        [dailyVisitors],
+        [
+          step({
+            id: "w",
+            kind: "window",
+            inputs: ["q"],
+            params: {
+              operation: "rollingSum",
+              fieldId: "visitors",
+              as: "summed",
+              partitionBy: [],
+              order: [{ fieldId: "at", direction: "asc", absent: "last" }],
+              frame: 2,
+            },
+          }),
+        ],
+      ),
+    ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
   });
 });

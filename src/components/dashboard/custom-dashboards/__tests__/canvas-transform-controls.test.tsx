@@ -25,10 +25,12 @@ vi.mock("@insightflare/ui/select", async () => {
     Select: ({
       children,
       value,
+      disabled,
       onValueChange,
     }: {
       children: ReactNode;
       value: string;
+      disabled?: boolean;
       onValueChange: (value: string) => void;
     }) => {
       const [label, put] = useState("");
@@ -37,6 +39,7 @@ vi.mock("@insightflare/ui/select", async () => {
           <select
             aria-label={label}
             value={value}
+            disabled={disabled}
             onChange={(event) => onValueChange(event.target.value)}
           >
             {children}
@@ -90,6 +93,7 @@ async function harness(
     choose: (label: string, value: string, index?: number) => Promise<void>;
     fill: (label: string, value: string, index?: number) => Promise<void>;
     optionsOf: (label: string, index?: number) => string[];
+    isDisabled: (label: string, index?: number) => boolean;
     hasInput: (label: string, index?: number) => boolean;
     contents: () => string;
     result: () => CanvasTransform[];
@@ -97,6 +101,7 @@ async function harness(
   starting: CanvasTransform[] = [],
   withQueries = true,
   extraFields: readonly BindableField[] = [],
+  replaceDefaultFields = false,
 ) {
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -112,52 +117,56 @@ async function harness(
           transforms,
         }}
         locale="en"
-        fields={[
-          {
-            datasetId: "q",
-            column: {
-              id: "value",
-              label: "Views",
-              type: "integer",
-              role: "measure",
-              unit: null,
-              nullable: false,
-              aggregation: null,
-              additivity: "additive",
-              semanticType: null,
-            },
-          },
-          {
-            datasetId: "q",
-            column: {
-              id: "page",
-              label: "Page",
-              type: "string",
-              role: "dimension",
-              unit: null,
-              nullable: false,
-              aggregation: null,
-              additivity: "unknown",
-              semanticType: null,
-            },
-          },
-          {
-            datasetId: "q",
-            column: {
-              id: "at",
-              label: "Time",
-              type: "instant",
-              role: "dimension",
-              unit: "epoch-ms",
-              nullable: false,
-              aggregation: null,
-              additivity: "unknown",
-              semanticType: "time-bucket",
-              timeInterval: "day",
-            },
-          },
-          ...extraFields,
-        ]}
+        fields={
+          replaceDefaultFields
+            ? extraFields
+            : [
+                {
+                  datasetId: "q",
+                  column: {
+                    id: "value",
+                    label: "Views",
+                    type: "integer",
+                    role: "measure",
+                    unit: null,
+                    nullable: false,
+                    aggregation: null,
+                    additivity: "additive",
+                    semanticType: null,
+                  },
+                },
+                {
+                  datasetId: "q",
+                  column: {
+                    id: "page",
+                    label: "Page",
+                    type: "string",
+                    role: "dimension",
+                    unit: null,
+                    nullable: false,
+                    aggregation: null,
+                    additivity: "unknown",
+                    semanticType: null,
+                  },
+                },
+                {
+                  datasetId: "q",
+                  column: {
+                    id: "at",
+                    label: "Time",
+                    type: "instant",
+                    role: "dimension",
+                    unit: "epoch-ms",
+                    nullable: false,
+                    aggregation: null,
+                    additivity: "unknown",
+                    semanticType: "time-bucket",
+                    timeInterval: "day",
+                  },
+                },
+                ...extraFields,
+              ]
+        }
         onChange={(next) => {
           saved = next;
           set(next);
@@ -211,6 +220,9 @@ async function harness(
         );
         return Array.from(select.options).map((option) => option.value);
       },
+      isDisabled: (label, index = 0) =>
+        find<HTMLSelectElement>(`select[aria-label="${label}"]`, index)
+          .disabled,
       hasInput: (label, index = 0) =>
         host.querySelectorAll(`input[aria-label="${label}"]`)[index] !==
         undefined,
@@ -883,8 +895,22 @@ describe("Canvas calculations", () => {
     );
   });
 
-  it("hides non-additive columns in WindowParameters and GroupParameters for additive-only operations and preserves text fallback when columns are unknown", async () => {
+  it("distinguishes additive vs equal-weight averageable columns and prevents raw ID fallback when a known schema has zero eligible columns", async () => {
     const nonAdditiveFields: readonly BindableField[] = [
+      {
+        datasetId: "q",
+        column: {
+          id: "visitors",
+          label: "Visitors",
+          type: "integer",
+          role: "measure",
+          unit: "count",
+          nullable: true,
+          aggregation: "traffic.visitors",
+          additivity: "non-additive",
+          semanticType: "count",
+        },
+      },
       {
         datasetId: "q",
         column: {
@@ -917,37 +943,39 @@ describe("Canvas calculations", () => {
 
     await harness(
       async ({ click, choose, optionsOf, hasInput }) => {
-        // WindowParameters: additive-only operations expose only additive columns.
+        // WindowParameters: sums require additive columns; equal-weight averages
+        // allow additive columns and per-row distinct counts while hiding ratios/averages.
         await click("Add calculation");
         await choose("Calculation", "window");
         await choose("Input data", "q");
-        for (const operation of [
-          "rollingAvg",
-          "cumulativeAvg",
-          "rollingSum",
-          "cumulativeSum",
-        ]) {
+        for (const operation of ["rollingSum", "cumulativeSum"]) {
           await choose("Calculation", operation, 1);
           expect(optionsOf("Field")).toEqual(["value"]);
         }
-        // Non-additive-only window operations keep all columns.
+        for (const operation of ["rollingAvg", "cumulativeAvg"]) {
+          await choose("Calculation", operation, 1);
+          expect(optionsOf("Field")).toEqual(["value", "visitors"]);
+        }
+        // Other window operations keep all columns.
         for (const operation of ["difference", "rateOfChange", "lag"]) {
           await choose("Calculation", operation, 1);
           expect(optionsOf("Field")).toEqual([
             "value",
             "page",
             "at",
+            "visitors",
             "bounceRate",
             "avgDuration",
           ]);
         }
 
-        // GroupParameters: sum, avg, ratioOfSums, and additive companion fields expose only additive columns.
+        // GroupParameters: sum, ratioOfSums, and additive companion fields expose
+        // only additive columns; avg exposes additive + per-row distinct counts.
         await choose("Calculation", "group");
-        for (const operator of ["sum", "avg"]) {
-          await choose("Summarize as", operator);
-          expect(optionsOf("Field 1")).toEqual(["value"]);
-        }
+        await choose("Summarize as", "sum");
+        expect(optionsOf("Field 1")).toEqual(["value"]);
+        await choose("Summarize as", "avg");
+        expect(optionsOf("Field 1")).toEqual(["value", "visitors"]);
         await choose("Summarize as", "ratioOfSums");
         expect(optionsOf("Field 1")).toEqual(["value"]);
         expect(optionsOf("Divide by 1")).toEqual(["value"]);
@@ -957,6 +985,7 @@ describe("Canvas calculations", () => {
           "value",
           "page",
           "at",
+          "visitors",
           "bounceRate",
           "avgDuration",
         ]);
@@ -967,6 +996,7 @@ describe("Canvas calculations", () => {
           "value",
           "page",
           "at",
+          "visitors",
           "bounceRate",
           "avgDuration",
         ]);
@@ -974,6 +1004,7 @@ describe("Canvas calculations", () => {
           "value",
           "page",
           "at",
+          "visitors",
           "bounceRate",
           "avgDuration",
         ]);
@@ -986,6 +1017,7 @@ describe("Canvas calculations", () => {
           "value",
           "page",
           "at",
+          "visitors",
           "bounceRate",
           "avgDuration",
         ]);
@@ -1012,6 +1044,65 @@ describe("Canvas calculations", () => {
       ],
       true,
       nonAdditiveFields,
+    );
+
+    // Known schema with zero eligible columns must NOT fall back to raw ID text input.
+    const onlyRatios: readonly BindableField[] = [
+      {
+        datasetId: "q",
+        column: {
+          id: "at",
+          label: "Date",
+          type: "instant",
+          role: "dimension",
+          unit: "epoch-ms",
+          nullable: false,
+          aggregation: null,
+          additivity: "unknown",
+          semanticType: "time-bucket",
+          timeInterval: "day",
+        },
+      },
+      nonAdditiveFields[1]!,
+      nonAdditiveFields[2]!,
+    ];
+    await harness(
+      async ({ click, choose, optionsOf, isDisabled, hasInput }) => {
+        await click("Add calculation");
+        await choose("Calculation", "window");
+        await choose("Input data", "q");
+        for (const operation of [
+          "rollingAvg",
+          "cumulativeAvg",
+          "rollingSum",
+          "cumulativeSum",
+        ]) {
+          await choose("Calculation", operation, 1);
+          expect(hasInput("Field")).toBe(false);
+          expect(optionsOf("Field")).toEqual([]);
+          expect(isDisabled("Field")).toBe(true);
+        }
+
+        await choose("Calculation", "group");
+        for (const operator of ["sum", "avg", "ratioOfSums"]) {
+          await choose("Summarize as", operator);
+          expect(hasInput("Field 1")).toBe(false);
+          expect(optionsOf("Field 1")).toEqual([]);
+          expect(isDisabled("Field 1")).toBe(true);
+        }
+        expect(hasInput("Divide by 1")).toBe(false);
+        expect(optionsOf("Divide by 1")).toEqual([]);
+        expect(isDisabled("Divide by 1")).toBe(true);
+
+        await choose("Summarize as", "weightedAvg");
+        expect(hasInput("Weight by 1")).toBe(false);
+        expect(optionsOf("Weight by 1")).toEqual([]);
+        expect(isDisabled("Weight by 1")).toBe(true);
+      },
+      [],
+      true,
+      onlyRatios,
+      true,
     );
   });
 });

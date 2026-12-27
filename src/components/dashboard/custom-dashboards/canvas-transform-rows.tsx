@@ -288,7 +288,17 @@ export function GapFillParameters({ draft, set, kit }: KindProps<"gapFill">) {
 }
 
 export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
-  const { copy, field, choose, fieldList, known, additive, times } = kit;
+  const {
+    copy,
+    field,
+    choose,
+    fieldList,
+    known,
+    additive,
+    averageable,
+    times,
+  } = kit;
+  const schemaKnown = known.length > 0;
   const { time } = draft.params;
   const key = times.find(({ id }) => draft.params.keys.includes(id));
   const longer = key ? coarserTimeIntervals(key.interval) : [];
@@ -393,11 +403,12 @@ export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
                 `${copy("field")} ${index + 1}`,
                 m.fieldId ?? "",
                 (fieldId) => edit({ ...m, fieldId }),
-                m.operator === "sum" ||
-                  m.operator === "avg" ||
-                  m.operator === "ratioOfSums"
+                m.operator === "sum" || m.operator === "ratioOfSums"
                   ? additive
-                  : known,
+                  : m.operator === "avg"
+                    ? averageable
+                    : known,
+                schemaKnown,
               )
             ) : (
               <span />
@@ -416,6 +427,7 @@ export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
                   name === "weightFieldId" || name === "denominatorFieldId"
                     ? additive
                     : known,
+                  schemaKnown,
                 )}
               </Fragment>
             ))}
@@ -456,14 +468,24 @@ export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
 }
 
 export function WindowParameters({ draft, set, kit }: KindProps<"window">) {
-  const { copy, field, choose, fieldList, order, known, additive } = kit;
+  const {
+    copy,
+    field,
+    choose,
+    fieldList,
+    order,
+    known,
+    additive,
+    averageable,
+  } = kit;
+  const schemaKnown = known.length > 0;
   const p = draft.params;
   const change = (params: typeof p) => set({ ...draft, params });
   const rolling = p.operation === "rollingAvg" || p.operation === "rollingSum";
-  const additiveOperation =
-    rolling ||
-    p.operation === "cumulativeSum" ||
-    p.operation === "cumulativeAvg";
+  const summingOperation =
+    p.operation === "rollingSum" || p.operation === "cumulativeSum";
+  const averagingOperation =
+    p.operation === "rollingAvg" || p.operation === "cumulativeAvg";
   const offsetBased = ["difference", "rateOfChange", "lag", "lead"].includes(
     p.operation,
   );
@@ -522,7 +544,12 @@ export function WindowParameters({ draft, set, kit }: KindProps<"window">) {
           copy("field"),
           p.fieldId,
           (fieldId) => change({ ...p, fieldId }),
-          additiveOperation ? additive : known,
+          summingOperation
+            ? additive
+            : averagingOperation
+              ? averageable
+              : known,
+          schemaKnown,
         )}
         {rolling ? (
           <NumberField
