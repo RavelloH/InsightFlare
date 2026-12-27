@@ -1375,4 +1375,84 @@ describe("embedded player caching, polling, and shared listeners", () => {
     expect(nonMediaClosestSpy).not.toHaveBeenCalled();
     nonMediaClosestSpy.mockRestore();
   });
+
+  it("does not delete a newer Embed or send an unnecessary YouTube listening handshake when a same-WindowProxy cross-provider transition receives a proactive message before the delayed timer", async () => {
+    // 1. Proactive YouTube initialDelivery before the 1s handshake timer:
+    //    stale Vimeo source-cache invalidation must not delete the newer YouTube Embed.
+    const page = visitBoth(`<iframe src="${VIMEO_SRC}"></iframe>`);
+    const player = embed(page, 0);
+
+    // Warm the sources WeakMap with Embed A (Vimeo) and start focus polling.
+    player.say({ event: "playing", data: { seconds: 0, duration: 10 } });
+    now += 2000;
+    player.say({ event: "timeupdate", data: { seconds: 2, duration: 10 } });
+    player.click();
+    expect(player.asked()).toEqual([]);
+
+    // While focused (no second blur), transition the same iframe WindowProxy to YouTube enablejsapi=1.
+    player.frame.src = YT_SRC;
+    // Fast poll tick detects src change, finishes Vimeo Embed A, creates YouTube Embed B,
+    // and schedules the 1000ms YouTube listening handshake timer.
+    vi.advanceTimersByTime(1000);
+    expect(player.asked()).toEqual([]);
+
+    // YouTube proactively sends initialDelivery from the same WindowProxy before the 1s timer fires.
+    vi.advanceTimersByTime(500);
+    player.say({
+      event: "initialDelivery",
+      info: {
+        duration: 19,
+        playerState: -1,
+        currentTime: 0,
+        videoData: { video_id: "jNQXAC9IVRw", title: "Proactive YT" },
+      },
+    });
+
+    // When Embed B's pending 1000ms timer fires, Embed B.heard_ is true so zero listening handshakes are sent.
+    vi.advanceTimersByTime(5000);
+    expect(player.asked()).toEqual([]);
+
+    // Steady-state YouTube messages hit the updated source cache and record playback cleanly.
+    const querySpy = vi.spyOn(page.doc, "querySelectorAll");
+    player.say(ytInfo({ playerState: 1, currentTime: 0, duration: 19 }));
+    now += 3000;
+    player.say(ytInfo({ playerState: 0, currentTime: 3 }));
+    expect(querySpy).not.toHaveBeenCalled();
+    querySpy.mockRestore();
+
+    expect(
+      (await media(page)).map((r) => [
+        r.name,
+        r.properties.provider,
+        r.properties.videoId,
+        r.properties.playedMs,
+      ]),
+    ).toEqual([
+      ["#media_start", "vimeo", "824804225", undefined],
+      ["#media_end", "vimeo", "824804225", 2000],
+      ["#media_start", "youtube", "jNQXAC9IVRw", undefined],
+      ["#media_end", "youtube", "jNQXAC9IVRw", 3000],
+    ]);
+
+    // 2. No-message positive control: same WindowProxy Vimeo -> YouTube transition with no proactive
+    //    message must still send exactly one listening handshake when the 1s timer fires.
+    const controlPage = visitBoth(`<iframe src="${VIMEO_SRC}"></iframe>`);
+    const control = embed(controlPage, 0);
+    control.say({ method: "getVideoTitle", value: "Vimeo First" });
+    control.click();
+    expect(control.asked()).toEqual([]);
+
+    control.frame.src = YT_SRC;
+    vi.advanceTimersByTime(1000);
+    expect(control.asked()).toEqual([]);
+
+    vi.advanceTimersByTime(1000);
+    expect(control.asked()).toEqual([
+      [{ event: "listening", channel: "widget" }, "https://www.youtube.com"],
+    ]);
+
+    // No duplicate listening handshakes on subsequent bounded polling ticks.
+    vi.advanceTimersByTime(15000);
+    expect(control.asked()).toHaveLength(1);
+  });
 });

@@ -154,7 +154,7 @@ listen("message", "embeds", (event) => {
       sources.delete(source);
       if (embed.src_ != frame.src && !isPrivate(frame)) {
         finish(embed);
-        embeds.delete(frame);
+        if (embeds.get(frame) == embed) embeds.delete(frame);
       }
       embed = undefined;
     } else if (isPrivate(frame)) {
