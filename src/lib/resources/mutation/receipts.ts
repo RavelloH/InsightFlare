@@ -49,12 +49,13 @@ function defaultResourceId(kind: ReceiptContext["kind"], id: string) {
     : "mcp_" + id;
 }
 
-/** Atomic D1 create + receipt. Optional external initialization is retryable, not atomic. */
+/** Atomic D1 create + receipt. Prepare the insert only when a receipt is absent.
+ * Optional external initialization is retryable, not atomic. */
 export async function createWithReceipt(
   db: DatabaseRuntime,
   context: ReceiptContext,
   payload: unknown,
-  statement: (id: string) => DatabaseStatement,
+  statement: (id: string) => DatabaseStatement | Promise<DatabaseStatement>,
   options: ReceiptOptions = {},
 ): Promise<string> {
   const id = await receiptId(context);
@@ -72,7 +73,7 @@ export async function createWithReceipt(
   if (!receipt) {
     try {
       const results = await db.batch([
-        statement(resourceId),
+        await statement(resourceId),
         {
           sql: "INSERT INTO mcp_resource_create_receipts(id,grant_id,api_key_id,site_id,kind,payload_hash,resource_id,status) SELECT ?,?,?,?,?,?,?,? WHERE changes()=1",
           bindings: [

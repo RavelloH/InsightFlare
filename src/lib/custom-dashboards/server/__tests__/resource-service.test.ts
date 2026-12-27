@@ -35,6 +35,7 @@ import type { Env } from "@/lib/edge/types";
 import { toolsForUser } from "@/lib/mcp/user-dispatch";
 import { GrantAccessResolver } from "@/lib/oauth/grant-access";
 import type { UserOAuthIdentity } from "@/lib/oauth/user-store";
+import { contentVersion } from "@/lib/resources/mutation/version";
 
 const team = { type: "team", id: "project-team" } as const;
 const personal = { type: "personal" } as const;
@@ -339,6 +340,75 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
         version: "2",
       });
       expect(snapshot(database, "source-board")).toMatchObject({ revision: 1 });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("replays a Dashboard copy after its source changes or disappears while checking target access", async () => {
+    const { database, execute } = fixture();
+    try {
+      insertRow(database, "source-board", nativeExplore("site-a"), 2);
+      const copy = {
+        subject: team,
+        id: "source-board",
+        expectedVersion: "1",
+        sources: { "site:site-a": "site-b" },
+      };
+      const request = {
+        type: "dashboard",
+        subject: personal,
+        action: "create",
+        dryRun: false,
+        idempotencyKey: "retry-dashboard-copy",
+        data: { name: " Copy ", copy },
+      };
+      const created = await execute("save_resource", request);
+      const oldPayloadHash = await contentVersion({
+        teamId: null,
+        name: "Copy",
+        description: "",
+        icon: "",
+        visibility: "private",
+        config: null,
+        copy,
+      });
+      expect(
+        database
+          .prepare("SELECT payload_hash FROM mcp_resource_create_receipts")
+          .get(),
+      ).toEqual({ payload_hash: oldPayloadHash });
+
+      database.exec("UPDATE dashboards SET revision=2 WHERE id='source-board'");
+      await expect(execute("save_resource", request)).resolves.toEqual(created);
+      await expect(
+        execute("save_resource", {
+          ...request,
+          idempotencyKey: "fresh-dashboard-copy",
+        }),
+      ).rejects.toThrow("conflict");
+
+      database.exec("DELETE FROM dashboards WHERE id='source-board'");
+      await expect(execute("save_resource", request)).resolves.toEqual(created);
+      await expect(
+        execute("save_resource", {
+          ...request,
+          idempotencyKey: "fresh-dashboard-copy",
+        }),
+      ).rejects.toThrow("unavailable");
+      await expect(
+        execute("save_resource", {
+          ...request,
+          data: { ...request.data, name: "Different copy" },
+        }),
+      ).rejects.toThrow("conflict");
+
+      database
+        .prepare(
+          "UPDATE team_members SET site_ids_json=? WHERE user_id='owner'",
+        )
+        .run(JSON.stringify(["site-a"]));
+      await expect(execute("save_resource", request)).rejects.toThrow("denied");
     } finally {
       database.close();
     }

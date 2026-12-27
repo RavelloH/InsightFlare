@@ -20,6 +20,7 @@ import {
 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
   createCanvasDashboardInputSchema,
+  createCanvasDashboardMetadataSchema,
   updateCanvasDashboardInputSchema,
 } from "@/lib/custom-dashboards/contract/resource-v2";
 import {
@@ -833,6 +834,7 @@ export async function runDashboardResource(
     const {
       template: rawTemplate,
       copy: rawCopy,
+      config: rawConfig,
       previewCard,
       previewCards,
       ...given
@@ -843,39 +845,54 @@ export async function runDashboardResource(
     )
       throw Error("invalid_input");
     if (
-      [rawTemplate, rawCopy, given.config].filter(
-        (value) => value !== undefined,
-      ).length !== 1
+      [rawTemplate, rawCopy, rawConfig].filter((value) => value !== undefined)
+        .length !== 1
     )
       throw Error("invalid_input");
     const template =
       rawTemplate === undefined ? undefined : templateInput.parse(rawTemplate);
     const copy =
       rawCopy === undefined ? undefined : copyDashboardInput.parse(rawCopy);
-    const data = createCanvasDashboardInputSchema.parse(
-      dropRetiredCanvasFields({
-        ...given,
-        ...(template
-          ? { config: buildTemplate(template, ["data", "template"]) }
-          : {}),
-        ...(copy ? { config: await planCopy(copy) } : {}),
-        teamId,
-      }),
-    );
-    const configJson = await validate(data.config);
-    if (input.dryRun)
+    const metadata = { ...given, teamId };
+    const data = copy
+      ? {
+          ...createCanvasDashboardMetadataSchema.parse(
+            dropRetiredCanvasFields(metadata),
+          ),
+          config: null,
+          copy,
+        }
+      : createCanvasDashboardInputSchema.parse(
+          dropRetiredCanvasFields({
+            ...metadata,
+            config: template
+              ? buildTemplate(template, ["data", "template"])
+              : rawConfig,
+          }),
+        );
+    async function resolveCreateConfig() {
+      return data.config === null
+        ? dashboardConfigV2Schema.parse(await planCopy(data.copy))
+        : data.config;
+    }
+    const configJson =
+      data.config === null ? undefined : await validate(data.config);
+    if (input.dryRun) {
+      const config = await resolveCreateConfig();
+      if (configJson === undefined) await validate(config);
       return {
         valid: true,
         executed: false,
         preview: {
           action: "create",
-          cardCount: data.config.cards.length,
-          layouts: layoutPreview(data.config),
+          cardCount: config.cards.length,
+          layouts: layoutPreview(config),
           configuration: "validated",
-          ...(await readDraftCard(data.config, previewCard, previewCards)),
+          ...(await readDraftCard(config, previewCard, previewCards)),
           versionReserved: false,
         },
       };
+    }
     if (!input.idempotencyKey || !access.grantId || !actor)
       throw Error("invalid_input");
     const id = await createWithReceipt(
@@ -887,13 +904,9 @@ export async function runDashboardResource(
         kind: "dashboard",
         key: input.idempotencyKey,
       },
-      // A retry repeats the request, even when a release changed the template.
-      template
-        ? { ...data, config: null, template }
-        : copy
-          ? { ...data, config: null, copy }
-          : data,
-      (id) => ({
+      // Bind the receipt to the request that produced the configuration.
+      template ? { ...data, config: null, template } : data,
+      async (id) => ({
         sql: "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,description,icon,config_json,config_version,revision) VALUES(?,?,?,?,?,?,?,?,?,1)",
         bindings: [
           id,
@@ -903,7 +916,7 @@ export async function runDashboardResource(
           data.name,
           data.description,
           data.icon,
-          configJson,
+          configJson ?? (await validate(await resolveCreateConfig())),
           DASHBOARD_CONFIG_VERSION_V2,
         ],
       }),
