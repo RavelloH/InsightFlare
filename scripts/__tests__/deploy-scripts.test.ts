@@ -1943,6 +1943,339 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
     }
   }, 60_000);
 
+  it("supports genuine Vite build -> stubbed deploy for named environments inheriting root route/routes and explicit env routes:[] override", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-route-inherit-vite-"),
+    );
+    try {
+      fs.writeFileSync(
+        path.join(root, "index.html"),
+        "<!doctype html><html><body></body></html>\n",
+      );
+      fs.writeFileSync(
+        path.join(root, "worker.ts"),
+        'export class TaskRunner {}\nexport default { fetch() { return new Response("ok"); } };\n',
+      );
+
+      const generated = path.join(root, "dist", "server", "wrangler.json");
+      const inheritedRoutesToml = path.join(
+        root,
+        "wrangler.inherited-routes.toml",
+      );
+      const inheritedSingleRouteToml = path.join(
+        root,
+        "wrangler.inherited-route.toml",
+      );
+      const emptyRoutesOverrideJsonc = path.join(
+        root,
+        "wrangler.empty-routes.jsonc",
+      );
+      const inheritedMissingRunnerToml = path.join(
+        root,
+        "wrangler.inherited-no-runner.toml",
+      );
+
+      const buildRealArtifact = async (
+        sourceConfig: string,
+        envName: string | undefined,
+      ) => {
+        vi.stubEnv("CLOUDFLARE_ENV", envName);
+        const builder = await createBuilder({
+          configFile: false,
+          logLevel: "silent",
+          plugins: [
+            cloudflare({
+              configPath: sourceConfig,
+              viteEnvironment: { name: "server" },
+            }),
+          ],
+          root,
+        });
+        await builder.buildApp();
+        writeGeneratedArtifactProvenance({
+          artifactPath: generated,
+          envName,
+          sourceConfigPath: sourceConfig,
+          target: "cf",
+        });
+      };
+
+      // 1. Root routes inherited by env.staging (env.staging omits routes)
+      fs.writeFileSync(
+        inheritedRoutesToml,
+        [
+          'name = "insightflare-inherit"',
+          'main = "worker.ts"',
+          'compatibility_date = "2026-03-01"',
+          "[[routes]]",
+          'pattern = "staging.example.com"',
+          "custom_domain = true",
+          "[env.staging]",
+          'name = "staging-worker"',
+          "[[env.staging.durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[env.staging.migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "staging-db"',
+          'database_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"',
+        ].join("\n") + "\n",
+      );
+
+      // 2. Root single `route` inherited by env.staging (env.staging omits route)
+      fs.writeFileSync(
+        inheritedSingleRouteToml,
+        [
+          'name = "insightflare-inherit-single"',
+          'main = "worker.ts"',
+          'compatibility_date = "2026-03-01"',
+          'route = { pattern = "single-staging.example.com", custom_domain = true }',
+          "[env.staging]",
+          'name = "staging-single-worker"',
+          "[[env.staging.durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[env.staging.migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "staging-single-db"',
+          'database_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"',
+        ].join("\n") + "\n",
+      );
+
+      // 3. Root routes overridden by explicit env.staging.routes = []
+      fs.writeFileSync(
+        emptyRoutesOverrideJsonc,
+        `{
+  "name": "insightflare-empty-override",
+  "main": "worker.ts",
+  "compatibility_date": "2026-03-01",
+  "routes": [{ "pattern": "staging.example.com", "custom_domain": true }],
+  "env": {
+    "staging": {
+      "name": "staging-worker",
+      "routes": [],
+      "durable_objects": {
+        "bindings": [{ "name": "TASK_RUNNER_DO", "class_name": "TaskRunner" }]
+      },
+      "migrations": [{ "tag": "v5", "new_sqlite_classes": ["TaskRunner"] }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "staging-db",
+          "database_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        }
+      ]
+    }
+  }
+}\n`,
+      );
+
+      // 4. Inherited root routes but missing TASK_RUNNER_DO (#403 must still reject)
+      fs.writeFileSync(
+        inheritedMissingRunnerToml,
+        [
+          'name = "insightflare-inherit-no-runner"',
+          'main = "worker.ts"',
+          'compatibility_date = "2026-03-01"',
+          "[[routes]]",
+          'pattern = "staging.example.com"',
+          "custom_domain = true",
+          "[env.staging]",
+          'name = "staging-no-runner-worker"',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "staging-db"',
+          'database_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"',
+        ].join("\n") + "\n",
+      );
+
+      // Build + stubbed deploy for inherited root routes
+      await buildRealArtifact(inheritedRoutesToml, "staging");
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined);
+
+      const inheritedArtifact = JSON.parse(fs.readFileSync(generated, "utf8"));
+      expect(inheritedArtifact.routes).toEqual([
+        { custom_domain: true, pattern: "staging.example.com" },
+      ]);
+
+      const inheritedCalls: Array<{
+        args: string[];
+        cloudflareEnv: string | undefined;
+      }> = [];
+      await deployWorker(
+        ["--target", "cf", "--config", inheritedRoutesToml, "--env", "staging"],
+        {
+          logFilePath: path.join(root, "inherited-routes.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args, env) => {
+            inheritedCalls.push({
+              args: args.slice(1),
+              cloudflareEnv: env.CLOUDFLARE_ENV,
+            });
+          },
+        },
+        root,
+      );
+      expect(inheritedCalls[0]).toEqual({
+        args: ["deploy", "--config", generated],
+        cloudflareEnv: undefined,
+      });
+      expect(inheritedCalls[1]?.args.at(-1)).toContain(
+        Buffer.from("https://staging.example.com").toString("hex"),
+      );
+
+      // Mismatched provenance/target (emptyRoutesOverrideJsonc against inheritedRoutesToml artifact) still fails closed
+      const mismatchCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          [
+            "--target",
+            "cf",
+            "--config",
+            emptyRoutesOverrideJsonc,
+            "--env",
+            "staging",
+          ],
+          {
+            logFilePath: path.join(root, "inherited-mismatch.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              mismatchCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/was built from/);
+      expect(mismatchCalls).toHaveLength(0);
+
+      // Build + stubbed deploy for inherited root `route` (singular)
+      await buildRealArtifact(inheritedSingleRouteToml, "staging");
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      const singleRouteCalls: string[][] = [];
+      await deployWorker(
+        [
+          "--target",
+          "cf",
+          "--config",
+          inheritedSingleRouteToml,
+          "--env",
+          "staging",
+        ],
+        {
+          logFilePath: path.join(root, "inherited-single-route.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            singleRouteCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(singleRouteCalls[0]).toEqual(["deploy", "--config", generated]);
+      expect(singleRouteCalls[1]?.at(-1)).toContain(
+        Buffer.from("https://single-staging.example.com").toString("hex"),
+      );
+
+      // Build + stubbed deploy for explicit env.staging.routes = [] override
+      await buildRealArtifact(emptyRoutesOverrideJsonc, "staging");
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      const emptyOverrideArtifact = JSON.parse(
+        fs.readFileSync(generated, "utf8"),
+      );
+      expect(emptyOverrideArtifact.routes).toEqual([]);
+
+      const emptyOverrideCalls: string[][] = [];
+      await deployWorker(
+        [
+          "--target",
+          "cf",
+          "--config",
+          emptyRoutesOverrideJsonc,
+          "--env",
+          "staging",
+        ],
+        {
+          logFilePath: path.join(root, "empty-routes-override.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            emptyOverrideCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      // Explicit routes: [] suppresses inherited custom domain, so only wrangler deploy runs (no D1 origin seed)
+      expect(emptyOverrideCalls).toEqual([["deploy", "--config", generated]]);
+
+      // Explicit --public-origin still seeds D1 even when env.staging.routes = []
+      const emptyWithPublicOriginCalls: string[][] = [];
+      await deployWorker(
+        [
+          "--target",
+          "cf",
+          "--config",
+          emptyRoutesOverrideJsonc,
+          "--env",
+          "staging",
+          "--public-origin",
+          "https://explicit-staging.example.com",
+        ],
+        {
+          logFilePath: path.join(root, "empty-routes-public-origin.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            emptyWithPublicOriginCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(emptyWithPublicOriginCalls[0]).toEqual([
+        "deploy",
+        "--config",
+        generated,
+      ]);
+      expect(emptyWithPublicOriginCalls[1]?.at(-1)).toContain(
+        Buffer.from("https://explicit-staging.example.com").toString("hex"),
+      );
+
+      // #403 binding check still fails closed on an inherited-routes config missing TASK_RUNNER_DO
+      await buildRealArtifact(inheritedMissingRunnerToml, "staging");
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      const missingRunnerCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          [
+            "--target",
+            "cf",
+            "--config",
+            inheritedMissingRunnerToml,
+            "--env",
+            "staging",
+          ],
+          {
+            logFilePath: path.join(root, "inherited-missing-runner.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              missingRunnerCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(
+        /TASK_RUNNER_DO[\s\S]*class_name = "TaskRunner"[\s\S]*v5/,
+      );
+      expect(missingRunnerCalls).toHaveLength(0);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("resets inherited CLOUDFLARE_ENV on direct --env= in deployWorker while failing closed on missing --env values", async () => {
     const root = fs.mkdtempSync(
       path.join(os.tmpdir(), "insightflare-deploy-env-reset-"),

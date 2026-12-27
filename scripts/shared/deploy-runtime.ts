@@ -524,11 +524,45 @@ function normalizeRouteEntry(route: unknown): string {
   });
 }
 
+function normalizeRouteField(value: unknown): unknown {
+  return value === "" ? undefined : value;
+}
+
+function resolveEffectiveRouteConfig(
+  sourceShape: TargetIdentityConfigShape,
+  envName: string | undefined,
+): Pick<TargetIdentityConfigShape, "route" | "routes"> {
+  const topRoute = normalizeRouteField(sourceShape.route);
+  const topRoutes = sourceShape.routes;
+  if (!envName) {
+    return {
+      route: topRoute,
+      routes: topRoutes,
+    };
+  }
+  const selectedEnv = sourceShape.env?.[envName];
+  if (!selectedEnv) {
+    return {
+      route: undefined,
+      routes: undefined,
+    };
+  }
+  const envRoute = normalizeRouteField(selectedEnv.route);
+  return {
+    route: envRoute !== undefined ? envRoute : topRoute,
+    routes: selectedEnv.routes !== undefined ? selectedEnv.routes : topRoutes,
+  };
+}
+
 function normalizeRoutes(config: TargetIdentityConfigShape): string {
+  const normalizedRoute = normalizeRouteField(config.route);
   const rawRoutes = Array.isArray(config.routes)
-    ? config.routes
-    : config.route !== undefined
-      ? [config.route]
+    ? [
+        ...config.routes,
+        ...(normalizedRoute !== undefined ? [normalizedRoute] : []),
+      ]
+    : normalizedRoute !== undefined
+      ? [normalizedRoute]
       : [];
   return JSON.stringify(rawRoutes.map(normalizeRouteEntry).sort());
 }
@@ -656,11 +690,15 @@ export function assertGeneratedArtifactMatchesSourceConfig(options: {
     mismatches.push("D1 database bindings");
   }
 
-  const sourceOrigin = deploymentOrigin(sourceShape, options.envName);
+  const effectiveSourceRoutes = resolveEffectiveRouteConfig(
+    sourceShape,
+    options.envName,
+  );
+  const sourceOrigin = deploymentOrigin(effectiveSourceRoutes, undefined);
   const artifactOrigin = deploymentOrigin(artifactShape, undefined);
   if (
     sourceOrigin !== artifactOrigin ||
-    normalizeRoutes(selectedSource) !== normalizeRoutes(artifactShape)
+    normalizeRoutes(effectiveSourceRoutes) !== normalizeRoutes(artifactShape)
   ) {
     mismatches.push("public origin / routes");
   }

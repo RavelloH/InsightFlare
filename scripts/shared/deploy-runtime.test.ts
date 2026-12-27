@@ -976,4 +976,206 @@ describe("validateTaskRunnerBinding", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("compares effective Wrangler routes across root route/routes inheritance and explicit env routes:[] override", () => {
+    const dir = mkdtempSync(join(tmpdir(), "insightflare-route-inheritance-"));
+    try {
+      const serverDir = join(dir, "dist", "server");
+      mkdirSync(serverDir, { recursive: true });
+      const artifactPath = join(serverDir, "wrangler.json");
+      const inheritedRoutesSource = join(dir, "wrangler.inherited-routes.toml");
+      const inheritedSingleRouteSource = join(
+        dir,
+        "wrangler.inherited-route.toml",
+      );
+      const emptyOverrideSource = join(dir, "wrangler.empty-override.jsonc");
+
+      writeFileSync(
+        inheritedRoutesSource,
+        [
+          'name = "insightflare-root"',
+          'compatibility_date = "2026-03-01"',
+          "[[routes]]",
+          'pattern = "staging.example.com"',
+          "custom_domain = true",
+          "[env.staging]",
+          'name = "staging-worker"',
+          "[[env.staging.durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[env.staging.migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "staging-db"',
+          'database_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"',
+        ].join("\n") + "\n",
+      );
+
+      writeFileSync(
+        inheritedSingleRouteSource,
+        [
+          'name = "insightflare-root"',
+          'compatibility_date = "2026-03-01"',
+          'route = { pattern = "single.example.com", custom_domain = true }',
+          "[env.staging]",
+          'name = "staging-worker"',
+          "[[env.staging.durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[env.staging.migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "staging-db"',
+          'database_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"',
+        ].join("\n") + "\n",
+      );
+
+      writeFileSync(
+        emptyOverrideSource,
+        `{
+  "name": "insightflare-root",
+  "compatibility_date": "2026-03-01",
+  "routes": [{ "pattern": "staging.example.com", "custom_domain": true }],
+  "env": {
+    "staging": {
+      "name": "staging-worker",
+      "routes": [],
+      "durable_objects": {
+        "bindings": [{ "name": "TASK_RUNNER_DO", "class_name": "TaskRunner" }]
+      },
+      "migrations": [{ "tag": "v5", "new_sqlite_classes": ["TaskRunner"] }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "staging-db",
+          "database_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        }
+      ]
+    }
+  }
+}\n`,
+      );
+
+      const baseArtifact = {
+        d1_databases: [
+          {
+            binding: "DB",
+            database_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            database_name: "staging-db",
+          },
+        ],
+        definedEnvironments: ["staging"],
+        durable_objects: {
+          bindings: [{ class_name: "TaskRunner", name: "TASK_RUNNER_DO" }],
+        },
+        main: "./index.js",
+        migrations: [{ new_sqlite_classes: ["TaskRunner"], tag: "v5" }],
+        name: "staging-worker",
+        no_bundle: true,
+        targetEnvironment: "staging",
+        topLevelName: "insightflare-root",
+      };
+
+      // 1. Named env omitting routes inherits root routes
+      writeFileSync(
+        artifactPath,
+        JSON.stringify({
+          ...baseArtifact,
+          routes: [{ custom_domain: true, pattern: "staging.example.com" }],
+        }),
+      );
+      // Artifact that still has inherited routes MUST fail closed against explicit env routes:[] override
+      expect(() =>
+        assertGeneratedArtifactMatchesSourceConfig({
+          artifactPath,
+          envName: "staging",
+          requireProvenance: false,
+          sourceConfigPath: emptyOverrideSource,
+          target: "cf",
+        }),
+      ).toThrow(/public origin \/ routes/);
+
+      writeGeneratedArtifactProvenance({
+        artifactPath,
+        envName: "staging",
+        sourceConfigPath: inheritedRoutesSource,
+        target: "cf",
+      });
+      expect(() =>
+        assertGeneratedArtifactMatchesSourceConfig({
+          artifactPath,
+          envName: "staging",
+          requireProvenance: true,
+          sourceConfigPath: inheritedRoutesSource,
+          target: "cf",
+        }),
+      ).not.toThrow();
+
+      // 2. Named env omitting route inherits root route
+      writeFileSync(
+        artifactPath,
+        JSON.stringify({
+          ...baseArtifact,
+          route: { custom_domain: true, pattern: "single.example.com" },
+        }),
+      );
+      writeGeneratedArtifactProvenance({
+        artifactPath,
+        envName: "staging",
+        sourceConfigPath: inheritedSingleRouteSource,
+        target: "cf",
+      });
+      expect(() =>
+        assertGeneratedArtifactMatchesSourceConfig({
+          artifactPath,
+          envName: "staging",
+          requireProvenance: true,
+          sourceConfigPath: inheritedSingleRouteSource,
+          target: "cf",
+        }),
+      ).not.toThrow();
+
+      // 3. Explicit env routes:[] overrides root routes inheritance
+      rmSync(generatedArtifactProvenancePath(artifactPath));
+      writeFileSync(
+        artifactPath,
+        JSON.stringify({
+          ...baseArtifact,
+          routes: [],
+        }),
+      );
+      // Artifact with empty routes MUST fail closed against source that inherits root routes
+      expect(() =>
+        assertGeneratedArtifactMatchesSourceConfig({
+          artifactPath,
+          envName: "staging",
+          requireProvenance: false,
+          sourceConfigPath: inheritedRoutesSource,
+          target: "cf",
+        }),
+      ).toThrow(/public origin \/ routes/);
+
+      writeGeneratedArtifactProvenance({
+        artifactPath,
+        envName: "staging",
+        sourceConfigPath: emptyOverrideSource,
+        target: "cf",
+      });
+      expect(() =>
+        assertGeneratedArtifactMatchesSourceConfig({
+          artifactPath,
+          envName: "staging",
+          requireProvenance: true,
+          sourceConfigPath: emptyOverrideSource,
+          target: "cf",
+        }),
+      ).not.toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
