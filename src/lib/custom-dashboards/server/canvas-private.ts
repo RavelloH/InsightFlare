@@ -207,17 +207,12 @@ function privateCanvasCardHost(
     return memo(["site", siteId], async () => {
       const url = new URL(request.url);
       url.searchParams.set("siteId", siteId);
-      const site = await resolvePrivateSiteForSession(
-        request,
-        env,
-        url,
-        session,
-      );
-      if (site instanceof Response || site.id !== siteId) return null;
-      if (
-        dashboardTeamId &&
-        !(await assertSitesBelongToTeam(env, dashboardTeamId, [siteId]))
-      )
+      const [site, inTeam] = await Promise.all([
+        resolvePrivateSiteForSession(request, env, url, session),
+        !dashboardTeamId ||
+          assertSitesBelongToTeam(env, dashboardTeamId, [siteId]),
+      ]);
+      if (site instanceof Response || site.id !== siteId || !inTeam)
         return null;
       return {
         id: site.id,

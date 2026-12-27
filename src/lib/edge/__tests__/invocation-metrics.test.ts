@@ -852,6 +852,7 @@ describe("AE invocation recording v1 compatibility and v2 production", () => {
   it.each([
     "server_function.handler",
     "server_function.dashboard.bootstrap",
+    "server_function.dashboard.custom",
     "page.dashboard.workspace",
     "page.dashboard.team",
     "page.dashboard.other",

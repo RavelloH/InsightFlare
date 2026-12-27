@@ -76,11 +76,13 @@ vi.mock("@/lib/edge/analytics/composition/ssr-query-runtime", () => ({
     execute: teamDashboardExecute,
   })),
 }));
+vi.mock("@/lib/edge/auth/site-access", () => ({
+  fetchPublicSite: vi.fn(),
+}));
 vi.mock("@/lib/edge/runtime", () => ({
   resolveEdgeRuntime: vi.fn(),
 }));
 vi.mock("@/lib/dashboard-api/client/edge", () => ({
-  fetchPublicSite: vi.fn(),
   normalizeNotificationPreferencesData: vi.fn((value: unknown) => value),
 }));
 vi.mock("@/lib/dashboard/client/request", () => ({
@@ -132,11 +134,9 @@ import {
   resolveTeamDashboardRequest,
   startSiteAnalyticsStream,
 } from "@/lib/dashboard/server/query";
-import {
-  fetchPublicSite,
-  normalizeNotificationPreferencesData,
-} from "@/lib/dashboard-api/client/edge";
+import { normalizeNotificationPreferencesData } from "@/lib/dashboard-api/client/edge";
 import { createTeamDashboardQueryRuntime } from "@/lib/edge/analytics/composition/ssr-query-runtime";
+import { fetchPublicSite } from "@/lib/edge/auth/site-access";
 import {
   createInvocationLogger,
   runWithInvocationLogger,
@@ -266,15 +266,49 @@ describe("Dashboard route data loaders", () => {
   });
 
   describe("loadShareSite", () => {
-    it("returns the site and public id on success", async () => {
+    it("resolves the public site in-process and returns the site and public id", async () => {
+      const request = headersOf(
+        {
+          host: "app.test",
+          "x-forwarded-host": "evil.example.test",
+        },
+        "https://app.test/en/share/demo",
+      );
+      vi.mocked(getRequest).mockReturnValue(request as never);
+      vi.mocked(resolveEdgeRuntime).mockResolvedValueOnce({
+        env: { DB: { id: "d1" } },
+        url: new URL("https://app.test/en/share/demo"),
+      } as never);
+
       const result = (await loadShareSite({
         data: { slug: "demo" },
       } as never)) as {
         site: unknown;
         publicSiteId: string;
       };
-      expect(result).toMatchObject({ publicSiteId: "public-demo" });
-      expect(fetchPublicSite).toHaveBeenCalledWith("demo");
+      expect(result).toEqual({
+        site: {
+          id: "site-1",
+          slug: "demo",
+          name: "Site",
+          domain: "app.test",
+        },
+        publicSiteId: "public-demo",
+      });
+      expect(resolveEdgeRuntime).toHaveBeenCalledWith(request);
+      expect(fetchPublicSite).toHaveBeenCalledWith(
+        { DB: { id: "d1" } },
+        new URL("https://app.test/api/public/share/demo/site"),
+      );
+    });
+
+    it("returns null when the public site is not found", async () => {
+      vi.mocked(fetchPublicSite).mockResolvedValueOnce(
+        new Response("Public site not found", { status: 404 }),
+      );
+      await expect(
+        loadShareSite({ data: { slug: "missing" } } as never),
+      ).resolves.toBeNull();
     });
 
     it("returns null when the site cannot be resolved", async () => {

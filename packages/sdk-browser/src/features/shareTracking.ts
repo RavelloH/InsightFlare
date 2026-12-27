@@ -1,5 +1,5 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { cleanUrl } from "@insightflare/sdk-core/privacy";
+import { cleanUrl } from "@insightflare/sdk-core/privacy-url";
 import { api, S, settle } from "../kernel";
 import { onLink } from "./linkActivation";
 import { messenger } from "./messengerLinks";

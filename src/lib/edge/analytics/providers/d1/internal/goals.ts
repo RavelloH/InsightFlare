@@ -9,6 +9,7 @@ import {
 } from "@/lib/edge/analytics/contract/goal-config";
 import type { Env } from "@/lib/edge/types";
 
+import { queryAnalysisDefinition } from "./analysis-definitions";
 import { queryD1All } from "./core";
 import {
   decodePageCursor,
@@ -120,12 +121,13 @@ export async function queryGoalDefinition(
   siteId: string,
   goalId: string,
 ): Promise<GoalDefinition | null> {
-  const rows = await queryD1All<Record<string, unknown>>(
+  const row = await queryAnalysisDefinition(
     env,
-    "SELECT id, site_id, name, config_json, config_version, created_at, updated_at FROM analysis_definitions WHERE id = ? AND site_id = ? AND kind = ? AND archived_at IS NULL LIMIT 1",
-    [goalId, siteId, GOAL_ANALYSIS_KIND],
+    siteId,
+    GOAL_ANALYSIS_KIND,
+    goalId,
   );
-  return rows[0] ? mapGoalDefinition(rows[0]) : null;
+  return row ? mapGoalDefinition(row) : null;
 }
 export async function createGoalDefinition(
   env: Env,

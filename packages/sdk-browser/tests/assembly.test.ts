@@ -1,3 +1,5 @@
+import { gzipSync } from "node:zlib";
+
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -327,6 +329,111 @@ describe("assembly", () => {
     const tail = code.slice(code.lastIndexOf("})(") + 3, -3);
     expect(JSON.parse(tail)).toMatchObject({ site: hostile });
     expect(scriptJson({ a: "<&>" })).toBe('{"a":"\\u003c\\u0026\\u003e"}');
+  });
+
+  it("prunes unused shared sub-fragments and keeps contactLinks on kernelUrlHook", () => {
+    const contactModules = trackerModules(["contactLinks"], true);
+    expect(contactModules).not.toContain("targets");
+    expect(contactModules).not.toContain("elementsText");
+    expect(contactModules).not.toContain("privacyText");
+    expect(contactModules).not.toContain("privacyUrl");
+    expect(contactModules).not.toContain("privacyPath");
+    expect(contactModules).not.toContain("privacyQuery");
+    expect(contactModules).toContain("elementsCore");
+    expect(contactModules).toContain("elementsName");
+    expect(contactModules).toContain("privacyIdentifier");
+
+    const contactHookCode = assembleTracker(
+      TRACKER_FRAGMENTS,
+      ["contactLinks"],
+      {
+        ...defaultConfig(["contactLinks"]),
+        allowPageUrlHook: true,
+      },
+    );
+    expect(contactHookCode).toContain(TRACKER_FRAGMENTS.kernelUrlHook);
+    expect(contactHookCode).not.toContain(TRACKER_FRAGMENTS.kernelUrlTargets);
+
+    const customDomModules = trackerModules(["customDom"], true);
+    expect(customDomModules).toContain("externalMap");
+    expect(customDomModules).toContain("privacyText");
+    expect(customDomModules).toContain("privacyPersonal");
+    expect(customDomModules).not.toContain("externalAuto");
+    expect(customDomModules).not.toContain("privacyQuery");
+    expect(customDomModules).not.toContain("privacyIdentifier");
+    expect(customDomModules).not.toContain("privacyUrl");
+    expect(customDomModules).not.toContain("privacyPath");
+
+    const outboundModules = trackerModules(["outbound"], true);
+    expect(outboundModules).toContain("targets");
+    expect(outboundModules).toContain("elementsText");
+    expect(outboundModules).not.toContain("elementsName");
+    expect(outboundModules).not.toContain("privacyIdentifier");
+  });
+
+  it("keeps partial plugin bundles and fullSdk within incremental raw and gzip size ceilings", () => {
+    const default8: TrackerFeature[] = [
+      "visitor",
+      "hints",
+      "pageview",
+      "spa",
+      "lifecycle",
+      "vitals",
+      "click",
+      "form",
+    ];
+    const measure = (
+      features: readonly TrackerFeature[],
+      extra: Partial<typeof BASE_CONFIG> = {},
+    ) => {
+      const code = assembleTracker(TRACKER_FRAGMENTS, features, {
+        ...defaultConfig(features),
+        ...extra,
+      });
+      return {
+        raw: Buffer.byteLength(code),
+        gzip: gzipSync(code, { level: 9 }).length,
+      };
+    };
+    const base = measure(default8);
+    const baseHook = measure(default8, { allowPageUrlHook: true });
+    const measureDelta = (
+      features: readonly TrackerFeature[],
+      extra: Partial<typeof BASE_CONFIG> = {},
+    ) => {
+      const total = measure(features, extra);
+      const ref = extra.allowPageUrlHook ? baseHook : base;
+      return {
+        raw: total.raw - ref.raw,
+        gzip: total.gzip - ref.gzip,
+      };
+    };
+
+    // Ceilings guard against re-coupling split privacy, external, or elements
+    // sub-fragments or re-introducing unused linkActivation -> targets edges,
+    // measured relative to default8 so unrelated kernel/vitals updates do not
+    // cause false positives.
+    const customDom = measureDelta([...default8, "customDom"]);
+    expect(customDom.raw).toBeLessThanOrEqual(2_100);
+    expect(customDom.gzip).toBeLessThanOrEqual(950);
+
+    const contactLinksHook = measureDelta([...default8, "contactLinks"], {
+      allowPageUrlHook: true,
+    });
+    expect(contactLinksHook.raw).toBeLessThanOrEqual(3_300);
+    expect(contactLinksHook.gzip).toBeLessThanOrEqual(1_550);
+
+    const commerce = measureDelta([...default8, "commerce"]);
+    expect(commerce.raw).toBeLessThanOrEqual(3_650);
+    expect(commerce.gzip).toBeLessThanOrEqual(1_600);
+
+    const printTracking = measureDelta([...default8, "printTracking"]);
+    expect(printTracking.raw).toBeLessThanOrEqual(1_700);
+    expect(printTracking.gzip).toBeLessThanOrEqual(820);
+
+    const fullSdk = measureDelta([...TRACKER_FEATURES]);
+    expect(fullSdk.raw).toBeLessThanOrEqual(38_500);
+    expect(fullSdk.gzip).toBeLessThanOrEqual(16_000);
   });
 });
 

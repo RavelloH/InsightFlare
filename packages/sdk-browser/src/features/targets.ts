@@ -1,5 +1,5 @@
 // Addresses on a page that lead somewhere else.
-import { cleanUrl } from "@insightflare/sdk-core/privacy";
+import { cleanUrl } from "@insightflare/sdk-core/privacy-url";
 import { S, type TargetType } from "../kernel";
 
 export const isWeb = (url?: URL): url is URL =>

@@ -22,12 +22,20 @@ import {
   useLiveListRegistration,
 } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { TimeZoneProvider } from "@/components/time-zone-provider";
+import {
+  openingFilter,
+  parseBindingFilter,
+} from "@/lib/custom-dashboards/query/effective-filters";
 import { replaceUrlWithoutNavigation } from "@/lib/dashboard/client/history";
 import {
   resolveTimeWindow,
   type TimeWindow,
 } from "@/lib/dashboard/query-state";
-import { filterScopePreferenceFromDocument } from "@/lib/filter-contract";
+import {
+  attachFilterScopePreference,
+  filterScopePreferenceFromDocument,
+  formatFilterDsl,
+} from "@/lib/filter-contract";
 import { getLiveListStatus, type LiveListStatus } from "@/lib/realtime/client";
 function Probe() {
   const { filters, scopePreference } = useDashboardQuery();
@@ -122,6 +130,93 @@ describe("DashboardQueryProvider", () => {
       ),
     );
     expect(transport!).toBeUndefined();
+  });
+  it("shows the window of an opened dashboard until the next page or range", async () => {
+    const now = Date.now();
+    const zone = { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    const shell = resolveTimeWindow("30d", now, zone);
+    const opened = resolveTimeWindow("7d", now - 180_000, {
+      ...zone,
+      interval: "hour",
+    });
+    let query: ReturnType<typeof useDashboardQuery>;
+    let controls: ReturnType<typeof useDashboardQueryControls>;
+    function AdoptProbe() {
+      query = useDashboardQuery();
+      controls = useDashboardQueryControls();
+      return null;
+    }
+    root = createRoot(container);
+    const render = (initialWindow: TimeWindow) =>
+      act(async () =>
+        root.render(
+          <TimeZoneProvider>
+            <DashboardQueryProvider initialWindow={initialWindow}>
+              <AdoptProbe />
+            </DashboardQueryProvider>
+          </TimeZoneProvider>,
+        ),
+      );
+    await render(shell);
+    expect(query!.window).toEqual(shell);
+    await act(async () => controls.adoptWindow(opened));
+    expect(query!.window).toEqual(opened);
+    expect(query!.range).toBe("7d");
+    // Choosing a range reads up to now again.
+    await act(async () => controls.setRange("24h"));
+    expect(query!.window.preset).toBe("24h");
+    // Bounds of a custom range that is no longer shown do not get in the way.
+    await act(async () =>
+      controls.setCustomRange({ from: now - 90_000_000, to: now - 3_600_000 }),
+    );
+    expect(query!.window.preset).toBe("custom");
+    await act(async () => controls.adoptWindow(opened));
+    expect(query!.window).toEqual(opened);
+    // Back to the range of the dashboard by hand: no longer the older window.
+    await act(async () =>
+      controls.setCustomRange({ from: now - 90_000_000, to: now - 3_600_000 }),
+    );
+    await act(async () => controls.setRange("7d"));
+    expect(query!.window.preset).toBe("7d");
+    expect(query!.window.to).toBeGreaterThan(opened.to);
+    await act(async () => controls.adoptWindow(opened));
+    const next = resolveTimeWindow("7d", now, { ...zone, interval: "hour" });
+    await render(next);
+    expect(query!.window).toEqual(next);
+  });
+  it.each([
+    'geo.country in ["US", "JP", "DE"]',
+    'NOT (page.path eq "/en/") AND (geo.country eq "US" OR client.browser eq "Edge")',
+    'page.path startsWith "/en/" AND session.views gte 2',
+    'event.name eq "Sign Up" AND event.payload("/plan") eq "Pro"',
+    'geo.country eq "US" AND geo.country eq "US"',
+    "",
+  ])("shows a saved filter as the server reads it ahead: %s", async (dsl) => {
+    let query: ReturnType<typeof useDashboardQuery>;
+    let controls: ReturnType<typeof useDashboardQueryControls>;
+    function FilterProbe() {
+      query = useDashboardQuery();
+      controls = useDashboardQueryControls();
+      return null;
+    }
+    window.history.replaceState(null, "", "/zh/app/dashboards/d1");
+    root = createRoot(container);
+    await act(async () =>
+      root.render(
+        <App>
+          <FilterProbe />
+        </App>,
+      ),
+    );
+    await act(async () =>
+      controls.setUiFilters(
+        attachFilterScopePreference(parseBindingFilter(dsl)!, "session"),
+        dsl,
+      ),
+    );
+    expect(formatFilterDsl(query!.filters)).toBe(
+      openingFilter({ filterDsl: dsl, scopePreference: "session" })!.filterDsl,
+    );
   });
   it("does not re-adopt cached SSR reads after leaving and returning to a page", async () => {
     const reads = { read: Promise.resolve({ value: { ok: true } }) };

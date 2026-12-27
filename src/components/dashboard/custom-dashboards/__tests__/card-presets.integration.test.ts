@@ -289,6 +289,134 @@ it("renders the content dashboard with distinct millisecond durations and thousa
   }
 }, 30000);
 
+it("pins reference pathnames to current top-N series under native comparison and high cardinality", async () => {
+  const fixture = openPresetDatabase();
+  try {
+    const DAY = 86_400_000;
+    const report = { from: NOW - 7 * DAY, to: NOW };
+    const currAt = NOW - 2 * DAY;
+    const refAt = NOW - 9 * DAY;
+    fixture.db.exec(`DELETE FROM events; DELETE FROM visits;
+      WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<1200)
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,duration_ms)
+      SELECT 1,'site-a','ct'||n,'sct'||n,'uct'||n,'/tail-curr-'||n,${currAt},${currAt},'complete','a.test',1000 FROM seq
+      UNION ALL
+      SELECT 1,'site-a','rt'||n,'srt'||n,'urt'||n,'/tail-ref-'||n,${refAt},${refAt},'complete','a.test',1000 FROM seq;
+      WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<100)
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,duration_ms)
+      SELECT 1,'site-a','cl'||n,'scl'||n,'ucl'||n,'/launch',${currAt},${currAt},'complete','a.test',1000 FROM seq WHERE n<=50
+      UNION ALL
+      SELECT 1,'site-a','ch'||n,'sch'||n,'uch'||n,'/home',${currAt},${currAt},'complete','a.test',1000 FROM seq WHERE n<=40
+      UNION ALL
+      SELECT 1,'site-a','ca'||n,'sca'||n,'uca'||n,'/legacy-a',${currAt},${currAt},'complete','a.test',1000 FROM seq WHERE n<=10
+      UNION ALL
+      SELECT 1,'site-a','cb'||n,'scb'||n,'ucb'||n,'/legacy-b',${currAt},${currAt},'complete','a.test',1000 FROM seq WHERE n<=10
+      UNION ALL
+      SELECT 1,'site-a','ra'||n,'sra'||n,'ura'||n,'/legacy-a',${refAt},${refAt},'complete','a.test',1000 FROM seq WHERE n<=100
+      UNION ALL
+      SELECT 1,'site-a','rb'||n,'srb'||n,'urb'||n,'/legacy-b',${refAt},${refAt},'complete','a.test',1000 FROM seq WHERE n<=80
+      UNION ALL
+      SELECT 1,'site-a','rl'||n,'srl'||n,'url'||n,'/launch',${refAt},${refAt},'complete','a.test',1000 FROM seq WHERE n<=20
+      UNION ALL
+      SELECT 1,'site-a','rh'||n,'srh'||n,'urh'||n,'/home',${refAt},${refAt},'complete','a.test',1000 FROM seq WHERE n<=10;`);
+    const built = instantiateCardPreset(
+      getCardPreset("page-trend")!,
+      { source: SOURCES.site, interval: "day" },
+      { title: "Compared page trend" },
+    );
+    if (!built.ok) throw new Error(JSON.stringify(built.issues));
+    const card = {
+      ...built.card,
+      queries: built.card.queries.map((query) => ({
+        ...query,
+        context: { ...query.context, comparison: "inherit" as const },
+      })),
+      transforms: built.card.transforms.map((step) =>
+        step.kind === "seriesSplit"
+          ? { ...step, params: { ...step.params, limit: 2 } }
+          : step,
+      ),
+    };
+    const read = await readPresetCard(fixture.env, card, built.size, report);
+    expect(read.queries).toHaveLength(1);
+    const query = read.queries[0];
+    if (!query || query.status === "error")
+      throw new Error("Expected successful query");
+    expect(query.status).toBe("ok");
+    const sumBySeries = (
+      dataset: (typeof read.datasets)[number] | undefined,
+    ) => {
+      if (dataset?.kind !== "table") throw new Error("Expected table dataset");
+      const totals: Record<string, number> = {};
+      for (const row of dataset.rows) {
+        const series = readDatasetValue(row, "series");
+        const value = readDatasetValue(row, "value");
+        if (series.kind !== "value" || value.kind !== "value")
+          throw new Error("Expected series and value");
+        const key = String(series.value);
+        totals[key] = (totals[key] ?? 0) + Number(value.value);
+      }
+      return totals;
+    };
+    expect(sumBySeries(query.current)).toEqual({
+      "/launch": 50,
+      "/home": 40,
+    });
+    expect(sumBySeries(read.datasets.at(-1))).toEqual({
+      "/launch": 50,
+      "/home": 40,
+    });
+    expect(sumBySeries(query.reference)).toEqual({
+      "/launch": 20,
+      "/home": 10,
+    });
+  } finally {
+    fixture.db.close();
+  }
+}, 30000);
+
+it("returns empty reference rows when current period has no visits under pageSeriesLimit comparison", async () => {
+  const fixture = openPresetDatabase();
+  try {
+    const DAY = 86_400_000;
+    const report = { from: NOW - 7 * DAY, to: NOW };
+    const refAt = NOW - 9 * DAY;
+    fixture.db.exec(`DELETE FROM events; DELETE FROM visits;
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,duration_ms)
+      VALUES
+        (1,'site-a','r1','sr1','ur1','/legacy-a',${refAt},${refAt},'complete','a.test',1000),
+        (1,'site-a','r2','sr2','ur2','/legacy-b',${refAt},${refAt},'complete','a.test',1000);`);
+    const built = instantiateCardPreset(
+      getCardPreset("page-trend")!,
+      { source: SOURCES.site, interval: "day" },
+      { title: "Empty compared page trend" },
+    );
+    if (!built.ok) throw new Error(JSON.stringify(built.issues));
+    const card = {
+      ...built.card,
+      queries: built.card.queries.map((query) => ({
+        ...query,
+        context: { ...query.context, comparison: "inherit" as const },
+      })),
+      transforms: built.card.transforms.map((step) =>
+        step.kind === "seriesSplit"
+          ? { ...step, params: { ...step.params, limit: 2 } }
+          : step,
+      ),
+    };
+    const read = await readPresetCard(fixture.env, card, built.size, report);
+    expect(read.queries).toHaveLength(1);
+    const query = read.queries[0];
+    if (!query || query.status === "error")
+      throw new Error("Expected successful query");
+    expect(query.status).toBe("ok");
+    expect(query.current.rows).toEqual([]);
+    expect(query.reference?.rows).toEqual([]);
+  } finally {
+    fixture.db.close();
+  }
+});
+
 it("keeps a month of grouped Canvas results complete across 18 sites", async () => {
   const large = openPresetDatabase();
   try {

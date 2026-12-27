@@ -10,6 +10,7 @@ import { NotificationCenterClient } from "@/components/dashboard/notifications/n
 import { TimeZoneProvider } from "@/components/time-zone-provider";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { NotificationMessageData } from "@/lib/dashboard-api/client/edge";
+import type { Locale } from "@/lib/i18n/config";
 import { getMessages } from "@/lib/i18n/messages";
 import type { NotificationEmailPreviewType } from "@/lib/notifications/message-types";
 import {
@@ -70,7 +71,8 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-async function render(items: NotificationMessageData[]) {
+async function render(items: NotificationMessageData[], locale: Locale = "en") {
+  const localeMessages = getMessages(locale);
   vi.mocked(requestAdminService).mockImplementation(async (route, options) => {
     if (options?.method === "PATCH") {
       const found = items.find(({ id }) => String(route).endsWith(id));
@@ -89,8 +91,8 @@ async function render(items: NotificationMessageData[]) {
           <LayerManagerProvider>
             <TooltipProvider>
               <NotificationCenterClient
-                locale="en"
-                messages={messages}
+                locale={locale}
+                messages={localeMessages}
                 userId="me"
               />
             </TooltipProvider>
@@ -257,6 +259,42 @@ describe("the notification center", () => {
     await open(1);
     expect(container.textContent).toContain(copy.viewInsights);
   });
+
+  it.each([
+    ["en", "In-app: sent", "Email: failed, provider rejected the message"],
+    ["zh", "站内通知：已发送", "邮件：失败，邮件服务商拒绝发送"],
+    ["zh-tw", "站內通知：已傳送", "郵件：失敗，郵件服務商拒絕傳送"],
+    [
+      "ja",
+      "アプリ内：送信済み",
+      "メール：失敗、プロバイダーがメッセージを拒否しました",
+    ],
+  ] as const)(
+    "formats footer delivery statuses with localized punctuation in %s",
+    async (locale, expectedInApp, expectedEmail) => {
+      await render(
+        [
+          message("threshold", {
+            deliveryResults: {
+              inApp: { status: "sent" },
+              email: { status: "failed", reason: "provider_failed" },
+            },
+          }),
+        ],
+        locale,
+      );
+      await open(0);
+      const footer = Array.from(container.querySelectorAll("p")).find((node) =>
+        node.textContent?.includes(expectedInApp),
+      );
+      expect(footer?.textContent).toContain(expectedInApp);
+      expect(footer?.textContent).toContain(expectedEmail);
+      if (locale !== "en") {
+        expect(footer?.textContent).not.toContain(": ");
+        expect(footer?.textContent).not.toContain(", ");
+      }
+    },
+  );
 
   it("says so when a message could not be marked", async () => {
     const error = vi.spyOn(toast, "error");

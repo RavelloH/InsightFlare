@@ -1,5 +1,6 @@
 // What the form plugins share: which forms count and how to tell them apart.
-import { isPrivate, nameOf } from "./elements";
+import { isPrivate } from "./elementsCore";
+import { nameOf } from "./elementsName";
 import { addressOf } from "./targets";
 
 const SEARCH = '[role="search"],search';

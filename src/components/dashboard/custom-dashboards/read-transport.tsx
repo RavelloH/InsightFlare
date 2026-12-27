@@ -1,6 +1,9 @@
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 
-import { useDashboardDeferredReadTransport } from "@/components/dashboard/shell/dashboard-query-provider";
+import {
+  useDashboardDeferredReadTransport,
+  useDashboardQueryReady,
+} from "@/components/dashboard/shell/dashboard-query-provider";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import type { DeferredPrivateReads } from "@/lib/dashboard/client/request";
 
@@ -31,7 +34,13 @@ export function DashboardReadTransportProvider({
   readonly children: ReactNode;
 }) {
   const transport = useDashboardDeferredReadTransport(reads);
-  const value = useMemo(() => ({ ready, transport }), [ready, transport]);
+  // A page that is being left, or whose time zone is not settled yet, starts
+  // no more reads.
+  const settled = useDashboardQueryReady() && ready;
+  const value = useMemo(
+    () => ({ ready: settled, transport }),
+    [settled, transport],
+  );
   return (
     <CardReadContext.Provider value={value}>
       {children}

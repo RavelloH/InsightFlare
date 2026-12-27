@@ -1,6 +1,7 @@
 import type { MetricSummaryItem } from "@insightflare/ui/metric-summary-grid";
 
 import type { AppMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
 import type {
   HourWindow,
   TrafficProfile,
@@ -19,11 +20,14 @@ function points(
   now: number,
   before: number,
   locale: string,
+  template: string,
 ): MetricSummaryItem["change"] {
   // `|| 0` keeps a rounding remainder from reading as "-0".
   const value = Number(((now - before) * 100).toFixed(1)) || 0;
   return {
-    value: `${value > 0 ? "+" : ""}${value.toLocaleString(locale)} pp`,
+    value: formatI18nTemplate(template, {
+      value: `${value > 0 ? "+" : ""}${value.toLocaleString(locale)}`,
+    }),
     direction: value > 0 ? "up" : value < 0 ? "down" : "flat",
     tone: "neutral",
   };
@@ -66,7 +70,8 @@ export function compareItems(
 ): MetricSummaryItem[] {
   const unsure = (of: TrafficProfile) =>
     of.tier === "insufficient" ? labels.insufficient : labels.unclear;
-  const detail = (value: string) => `${label}: ${value}`;
+  const detail = (value: string) =>
+    formatI18nTemplate(labels.comparisonDetail, { label, value });
   return items.map((item) => {
     if (item.id === "busiest" || item.id === "quietest") {
       const key = item.id;
@@ -81,6 +86,7 @@ export function compareItems(
               clock[key].share,
               shareOfHours(referenceClock, clock[key]),
               locale,
+              labels.percentagePoints,
             )
           : undefined,
       };
@@ -103,7 +109,12 @@ export function compareItems(
     return {
       ...item,
       detail: detail(formats.percent(reference.burst.share)),
-      change: points(profile.burst.share, reference.burst.share, locale),
+      change: points(
+        profile.burst.share,
+        reference.burst.share,
+        locale,
+        labels.percentagePoints,
+      ),
     };
   });
 }
