@@ -299,11 +299,19 @@ function NotificationBody({
     const { status, reason } = statusOf(item.deliveryResults[channel]);
     if (!textOf(status)) return [];
     const why = textOf(reason);
+    const channelLabel = copy.channels[channel];
+    const statusLabel = labelOf(copy.channelStatuses, textOf(status));
     return [
-      `${copy.channels[channel]}: ${[
-        labelOf(copy.channelStatuses, textOf(status)),
-        ...(why ? [labelOf(copy.emailSkipReasons, why)] : []),
-      ].join(", ")}`,
+      why
+        ? formatI18nTemplate(copy.deliveryStatusWithReason, {
+            channel: channelLabel,
+            status: statusLabel,
+            reason: labelOf(copy.emailSkipReasons, why),
+          })
+        : formatI18nTemplate(copy.deliveryStatus, {
+            channel: channelLabel,
+            status: statusLabel,
+          }),
     ];
   });
   const small = [
