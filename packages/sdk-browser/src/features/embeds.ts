@@ -78,10 +78,11 @@ function embedOf(
  * not even that when the visitor goes on to another player. */
 let looking: ReturnType<typeof setTimeout> | undefined;
 let polledFrame: HTMLIFrameElement | undefined;
+let polledSrc: string | undefined;
 let polls = 0;
 
 function stopLooking() {
-  polledFrame = undefined;
+  polledFrame = polledSrc = undefined;
   polls = 0;
 }
 
@@ -90,8 +91,10 @@ function look() {
   syncMode();
   const frame = document.activeElement;
   if (!allowed() || frame?.localName != "iframe") return stopLooking();
-  if (frame != polledFrame) {
+  const src = (frame as HTMLIFrameElement).src;
+  if (frame != polledFrame || src != polledSrc) {
     polledFrame = frame as HTMLIFrameElement;
+    polledSrc = src;
     polls = 0;
     for (const provider of providers) {
       if (off(provider[0])) continue;

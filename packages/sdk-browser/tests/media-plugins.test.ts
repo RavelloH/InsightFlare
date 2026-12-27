@@ -908,6 +908,89 @@ describe("embedded player caching, polling, and shared listeners", () => {
     expect(vimeo3.asked().length).toBeGreaterThan(5);
   });
 
+  it("initializes Vimeo when the same focused iframe changes src from non-media or another provider without another blur", async () => {
+    // 1. Same focused DOM element transitions from non-media to Vimeo after dropping into slow watch.
+    const page1 = visitBoth(
+      `<iframe src="https://ads.example.com/ad"></iframe>`,
+    );
+    const frame1 = embed(page1, 0);
+    frame1.click();
+    vi.advanceTimersByTime(15000);
+    expect(frame1.asked()).toEqual([]);
+
+    // Mutate src on the SAME focused iframe without another window blur.
+    frame1.frame.src = VIMEO_SRC;
+    vi.advanceTimersByTime(5000);
+    const firstAskCount = frame1.asked().length;
+    expect(firstAskCount).toBeGreaterThan(5);
+    expect(frame1.asked()).toContainEqual([
+      { method: "addEventListener", value: "playing" },
+      "https://player.vimeo.com",
+    ]);
+
+    // Subsequent ticks with unchanged src must not duplicate subscriptions or walk closest().
+    const closestSpy = vi.spyOn(frame1.frame, "closest");
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    vi.advanceTimersByTime(60000);
+    expect(frame1.asked()).toHaveLength(firstAskCount);
+    expect(closestSpy).not.toHaveBeenCalled();
+    expect(setTimeoutSpy.mock.calls.length).toBeLessThanOrEqual(17);
+    closestSpy.mockRestore();
+    setTimeoutSpy.mockRestore();
+
+    // 2. Same focused DOM element transitions from active YouTube playback to Vimeo without blur.
+    const page2 = visitBoth(`<iframe src="${YT_SRC}"></iframe>`);
+    const frame2 = embed(page2, 0);
+    frame2.say(ytInfo({ playerState: 1, currentTime: 0, duration: 20 }));
+    now += 3000;
+    frame2.say(ytInfo({ currentTime: 3 }));
+    frame2.click();
+    vi.advanceTimersByTime(15000);
+    expect(frame2.asked()).toEqual([]);
+
+    frame2.frame.src = VIMEO_SRC;
+    vi.advanceTimersByTime(5000);
+    const vimeoAskCount = frame2.asked().length;
+    expect(vimeoAskCount).toBeGreaterThan(5);
+    vi.advanceTimersByTime(15000);
+    expect(frame2.asked()).toHaveLength(vimeoAskCount);
+    expect(
+      (await media(page2)).map((r) => [
+        r.name,
+        r.properties.provider,
+        r.properties.playedMs,
+      ]),
+    ).toEqual([
+      ["#media_start", "youtube", undefined],
+      ["#media_end", "youtube", 3000],
+    ]);
+
+    // 3. Same-iframe transition respects privacy flags and runtime disable.
+    const page3 = visitBoth(
+      `<div id="wrap"><iframe src="https://ads.example.com/ad"></iframe></div>`,
+    );
+    const frame3 = embed(page3, 0);
+    frame3.click();
+    vi.advanceTimersByTime(6000);
+    page3.doc
+      .querySelector("#wrap")!
+      .setAttribute("data-insightflare-private", "");
+    frame3.frame.src = VIMEO_SRC;
+    vi.advanceTimersByTime(10000);
+    expect(frame3.asked()).toEqual([]);
+
+    const page4 = visitBoth(
+      `<iframe src="https://ads.example.com/ad"></iframe>`,
+    );
+    const frame4 = embed(page4, 0);
+    frame4.click();
+    vi.advanceTimersByTime(6000);
+    (page4.win as any).insightflareOptions = { disable: ["vimeo"] };
+    frame4.frame.src = VIMEO_SRC;
+    vi.advanceTimersByTime(10000);
+    expect(frame4.asked()).toEqual([]);
+  });
+
   it("re-evaluates dynamic privacy attributes on cached sources for iframe and ancestor without leaking media identifiers", async () => {
     for (const attr of [
       "data-insightflare-private",
