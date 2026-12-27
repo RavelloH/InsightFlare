@@ -13,6 +13,7 @@ function healthResponse(env: AppEnv["Bindings"]): Response {
       bindings: {
         d1: Boolean(env.DB),
         durableObject: Boolean(env.INGEST_DO),
+        taskRunner: Boolean(env.TASK_RUNNER_DO),
         r2Archive: Boolean(env.ARCHIVE_BUCKET),
       },
     }),

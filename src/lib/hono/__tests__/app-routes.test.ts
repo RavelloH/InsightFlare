@@ -206,7 +206,33 @@ describe("Hono API app routing", () => {
     expect(body).toMatchObject({
       ok: true,
       service: "insightflare",
-      bindings: { d1: true, durableObject: true, r2Archive: true },
+      bindings: {
+        d1: true,
+        durableObject: true,
+        taskRunner: false,
+        r2Archive: true,
+      },
+    });
+  });
+
+  it("reports bindings.taskRunner as true when TASK_RUNNER_DO is bound", async () => {
+    const response = await apiApp.fetch(
+      request("/healthz"),
+      { ...env, TASK_RUNNER_DO: {} } as any,
+      executionCtx,
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      ok: true,
+      service: "insightflare",
+      bindings: {
+        d1: true,
+        durableObject: true,
+        taskRunner: true,
+        r2Archive: true,
+      },
     });
   });
 
