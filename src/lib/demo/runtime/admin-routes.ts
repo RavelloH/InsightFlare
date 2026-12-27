@@ -4,7 +4,9 @@ import {
 } from "@/lib/account-preferences";
 import { AI_CHART_FEATURE } from "@/lib/ai/chart-explanation";
 import {
+  AI_BACKGROUND_USER_ID,
   AI_MODELS,
+  AI_REPORT_FEATURE,
   type AiConfig,
   defaultAiConfig,
   parseAiConfigUpdate,
@@ -84,10 +86,11 @@ function demoAiConfig(): PublicAiConfig {
   const config = { ...defaultAiConfig(), ...demoAiChanges };
   const [today, neuronsPerRequest] = [25, 11.4];
   const entries = [
-    [AI_CHART_FEATURE, today - 2] as const,
-    [AI_RULE_FEATURE, 2] as const,
-  ].map(([feature, requests]) => ({
-    userId: getDemoUser().id,
+    [AI_CHART_FEATURE, today - 5, getDemoUser().id] as const,
+    [AI_REPORT_FEATURE, 3, AI_BACKGROUND_USER_ID] as const,
+    [AI_RULE_FEATURE, 2, getDemoUser().id] as const,
+  ].map(([feature, requests, userId]) => ({
+    userId,
     feature,
     model: AI_MODELS[0].id,
     neurons: requests * neuronsPerRequest,

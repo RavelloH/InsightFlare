@@ -6,29 +6,24 @@ import { Field, FieldLabel } from "@insightflare/ui/field";
 import { Input } from "@insightflare/ui/input";
 import { Spinner } from "@insightflare/ui/spinner";
 import { RiSparkling2Line } from "@remixicon/react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 
 import type { AiFailure } from "@/lib/ai/chart-explanation";
 import { demoDescribedRule } from "@/lib/ai/demo-rule";
 import {
   type DescribedRule,
   type DescribeRuleResult,
-  type DescribeRuleStatus,
   MAX_RULE_SENTENCE,
 } from "@/lib/ai/rule-description";
-import {
-  fetchPrivateJson,
-  fetchPrivateJsonMutate,
-} from "@/lib/dashboard/client/request";
+import { fetchPrivateJsonMutate } from "@/lib/dashboard/client/request";
 import type { SiteData } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import { hasBlankNumbers } from "./model";
+import { AI_RULE_PATH, isDemo, useAiAvailable } from "./use-ai-available";
 
-const PATH = "/api/private/ai/describe-rule";
-const isDemo = import.meta.env.VITE_DEMO_MODE === "1";
 const DEMO_DELAY_MS = 900;
 
 class DescribeError extends Error {
@@ -47,7 +42,7 @@ async function requestRule(
     return demoDescribedRule();
   }
   const { data } = await fetchPrivateJsonMutate<{ data: DescribeRuleResult }>(
-    PATH,
+    AI_RULE_PATH,
     "POST",
     { teamId },
     { sentence, locale },
@@ -108,24 +103,11 @@ export function RuleDescriber({
 }) {
   const t = messages.aiRules;
   const [sentence, setSentence] = useState(isDemo ? t.example : "");
-  const status = useQuery({
-    queryKey: ["dashboard", "ai-rule-status", teamId],
-    queryFn: async ({ signal }) =>
-      (
-        await fetchPrivateJson<{ data: DescribeRuleStatus }>(
-          PATH,
-          { teamId },
-          { signal },
-        )
-      ).data,
-    enabled: !isDemo,
-    staleTime: 5 * 60_000,
-    retry: false,
-  });
+  const { available } = useAiAvailable(teamId);
   const describe = useMutation({
     mutationFn: (text: string) => requestRule(teamId, locale, text),
   });
-  if (!isDemo && status.data?.available !== true) return null;
+  if (!available) return null;
 
   const text = sentence.trim();
   const submit = () => {

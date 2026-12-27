@@ -76,6 +76,21 @@ describe("renderNotificationEmail", () => {
     },
   );
 
+  it("puts the summary of a report before its numbers", async () => {
+    const message = notificationEmailPreviewMessage("report", "en");
+    const overview = ["Visitors went up by 16%.", "<b>google.com</b> led."];
+    const { html, text } = await renderNotificationEmail({
+      message: { ...message, data: { ...message.data, overview } },
+      locale: "en",
+    });
+    expect(html).toContain("AI summary");
+    expect(html).toContain(overview[0]);
+    expect(html).toContain("1,510");
+    expect(html.indexOf(overview[0]!)).toBeLessThan(html.indexOf("1,510"));
+    expect(html).toContain("&lt;b&gt;google.com&lt;/b&gt; led.");
+    expect(text).toContain(`AI summary:\n- ${overview[0]}`);
+  });
+
   it("renders long report rows with wrapping-safe table styles", async () => {
     const previewMessage = notificationEmailPreviewMessage("report", "zh");
     const message: NotificationMessage = {

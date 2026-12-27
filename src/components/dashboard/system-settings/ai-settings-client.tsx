@@ -34,6 +34,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import {
+  AI_BACKGROUND_USER_ID,
   type AiConfigUpdate,
   DEFAULT_AI_DAILY_LIMIT,
   isAiLimit,
@@ -91,6 +92,7 @@ function UsageToday({
   const amount = (value: number) =>
     numberFormat(locale, Math.round(value * 10) / 10);
   const userName = (id: string) => {
+    if (id === AI_BACKGROUND_USER_ID) return t.background;
     const user = users.data?.find((item) => item.id === id);
     return user ? user.name || user.username || user.email : id;
   };

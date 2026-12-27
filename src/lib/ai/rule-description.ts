@@ -79,4 +79,6 @@ export type DescribeRuleResult =
 
 export interface DescribeRuleStatus {
   available: boolean;
+  /** Whether scheduled reports can be summarized, which has its own limit. */
+  reportSummaries: boolean;
 }

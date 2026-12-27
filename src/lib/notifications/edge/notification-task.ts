@@ -13,6 +13,7 @@ import {
   scan,
   schema,
 } from "@/lib/db";
+import { summarizeReport } from "@/lib/edge/ai/report-summary";
 import { canAccessMemberSite } from "@/lib/edge/auth/member-site-access";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type {
@@ -20,6 +21,7 @@ import type {
   ScheduledTaskOutcome,
 } from "@/lib/edge/scheduled-tasks/runner";
 import type { Env } from "@/lib/edge/types";
+import type { Locale } from "@/lib/i18n/config";
 import type { NotificationChart } from "@/lib/notifications/chart";
 import { insightMessageDraft } from "@/lib/notifications/insight-message";
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
@@ -219,6 +221,32 @@ async function chartFor({
     return {};
   }
 }
+/** A report is sent without its summary rather than not at all. */
+async function overviewFor(
+  { env, context, rule, evaluation, cache }: TriggeredRun,
+  locale: Locale,
+): Promise<{ overview?: string[] }> {
+  if (rule.type !== "report" || rule.condition.aiSummary !== true) return {};
+  let reason: string;
+  try {
+    const result = await summarizeReport(
+      env,
+      locale,
+      evaluation.message.data ?? {},
+      cache.reportSummaryTime,
+    );
+    if (result.ok) return { overview: result.sentences };
+    ({ reason } = result);
+  } catch (error) {
+    reason = error instanceof Error ? error.message : String(error);
+  }
+  await context.logger.warn(
+    "notification_report_summary_skipped",
+    "Report is sent without an AI summary",
+    { ruleId: rule.id, locale, reason },
+  );
+  return {};
+}
 async function createAndDeliverMessages(
   input: TriggeredRun,
 ): Promise<NotificationMessage[]> {
@@ -251,8 +279,14 @@ async function createAndDeliverMessages(
   );
 
   const course = await chartFor(input);
-  for (const { user, draft } of recipients) {
+  // Everybody who reads the same language gets the same sentences.
+  const overviews = new Map<Locale, { overview?: string[] }>();
+  for (const { user, draft: shared } of recipients) {
     const locale = resolveNotificationLocale(user.preferredLocale);
+    const overview =
+      overviews.get(locale) ?? (await overviewFor(input, locale));
+    overviews.set(locale, overview);
+    const draft = { ...shared, data: { ...shared.data, ...overview } };
     const localized = buildLocalizedNotificationMessageFields({
       draft,
       locale,

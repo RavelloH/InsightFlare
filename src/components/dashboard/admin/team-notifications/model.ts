@@ -111,6 +111,8 @@ export interface RuleFormState {
   recipientUserIds: string[];
   scheduleKind: ScheduleKind;
   reportType: ReportType;
+  /** Whether reports start with sentences from a model. */
+  aiSummary: boolean;
   time: string;
   timezone: string;
   dayOfWeek: string;
@@ -237,6 +239,7 @@ export const EMPTY_FORM: RuleFormState = {
   recipientUserIds: [],
   scheduleKind: "daily",
   reportType: "daily",
+  aiSummary: false,
   time: "08:00",
   timezone: "UTC",
   dayOfWeek: "1",
@@ -826,6 +829,7 @@ export function inferFormFromRule(rule: NotificationRuleData): RuleFormState {
     recipientUserIds,
     scheduleKind,
     reportType,
+    aiSummary: rule.condition.aiSummary === true,
     time: String(rule.schedule.time ?? "08:00"),
     timezone: String(rule.schedule.timezone ?? metricRule?.timezone ?? "UTC"),
     dayOfWeek: String(rule.schedule.dayOfWeek ?? "1"),
@@ -961,7 +965,10 @@ export function buildRulePayload(
         };
   const condition =
     form.type === "report"
-      ? { reportType: form.reportType }
+      ? {
+          reportType: form.reportType,
+          ...(form.aiSummary ? { aiSummary: true } : {}),
+        }
       : form.type === "milestone"
         ? {
             metric: form.metric,

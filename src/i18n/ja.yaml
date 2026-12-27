@@ -3457,6 +3457,10 @@ notificationEmail:
     summary: "{date}：訪問者 {visitors}、表示回数 {views}。"
     summaryChange: "{date}：訪問者 {visitors}（{change}）、表示回数 {views}。"
     compared: "変化率は{period}との比較です。"
+    overview: "AI による要約"
+    visitsNoun: "訪問"
+    demoChange: "訪問者は {visitors} 人で、{period}と比べて {change} でした。"
+    demoSource: "訪問が最も多かった参照元は {source} で、{visits} 回（{share}）です。"
     before:
       daily: "前日"
       weekly: "前週"
@@ -4523,6 +4527,10 @@ aiCharts:
     first: "{name} が 1 位で、{metric}は {value} です。"
     second: "次は {name} で、{metric}は {value} です。"
     peak: "{name}は {time} に最も多く、{value} でした。"
+aiReports:
+  label: "冒頭に AI による要約を付ける"
+  hint: "主な変化と主な参照元を 2～3 文で伝えます。レポートにない数値は要約に含まれません。要約を作成できない場合も、レポートは通常どおり送信されます。"
+  unavailable: "現在 AI 機能を利用できないため、レポートは要約なしで送信されます。"
 aiRules:
   label: "文章で説明"
   example: "検索エンジンからの訪問者が先週の同じ時間より 30% 減ったら知らせて"
@@ -4555,9 +4563,9 @@ aiRules:
 systemSettings:
   ai:
     title: "AI 機能"
-    description: "Cloudflare Workers AI でグラフを解説し、通知ルールを入力します。"
+    description: "Cloudflare Workers AI でグラフを解説し、通知ルールを入力し、レポートを要約します。"
     enabled: "AI 機能を有効にする"
-    enabledHint: "データの送信先は、ご自身の Cloudflare アカウントの Workers AI だけです。グラフの解説では、グラフに表示中のデータを送信します。通知ルールの入力では、入力した文、チームのプロジェクト名、最近のデータにあるページ・参照元・都市・イベントなどの名前を送信します。"
+    enabledHint: "データの送信先は、ご自身の Cloudflare アカウントの Workers AI だけです。グラフの解説では、グラフに表示中のデータを送信します。通知ルールの入力では、入力した文、チームのプロジェクト名、最近のデータにあるページ・参照元・都市・イベントなどの名前を送信します。レポートの要約では、レポートの合計値と、上位のページ・参照元を送信します。"
     bindingMissing: "このデプロイには AI 機能に必要なバインディング（AI または AI_LEDGER_DO）がありません。デプロイツールで InsightFlare をアップグレードすると追加されます。"
     dailyLimit: "1 日の上限（ニューロン）"
     userDailyLimit: "1 人あたりの 1 日の上限（ニューロン）"
@@ -4583,6 +4591,8 @@ systemSettings:
     features:
       chart_explanation: "グラフの解説"
       rule_description: "文章からの通知ルール入力"
+      report_summary: "レポートの要約"
+    background: "定期タスク"
   automaticIssueFeedback:
     title: "問題の自動フィードバック"
     description: "匿名化されたインスタンスの性能・エラー診断情報を自動送信し、InsightFlare の改善に役立てます"

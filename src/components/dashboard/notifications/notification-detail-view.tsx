@@ -3,7 +3,7 @@ import {
   ChangeBarChart,
   MetricAreaChart,
 } from "@insightflare/product-ui/charts";
-import { RiCheckLine, RiCloseLine } from "@remixicon/react";
+import { RiCheckLine, RiCloseLine, RiSparkling2Line } from "@remixicon/react";
 
 import type { Locale } from "@/lib/i18n/config";
 import type { NotificationTone } from "@/lib/notifications/chart-image";
@@ -39,13 +39,28 @@ export function NotificationDetailView({
   readonly locale: Locale;
 }) {
   const { content, lead, figures, note, picture, conditions } = detail;
-  const { rankings, insights, more } = detail;
-  const { common } = NOTIFICATION_EMAIL_MESSAGES[locale];
+  const { overview, rankings, insights, more } = detail;
+  const { common, report } = NOTIFICATION_EMAIL_MESSAGES[locale];
   return (
     <div className="space-y-5">
       {/* The summary is in the row already. */}
       {lead && !content.summary.startsWith(lead) ? (
         <p className="break-words whitespace-pre-line">{lead}</p>
+      ) : null}
+      {overview.length > 0 ? (
+        <section className="space-y-2">
+          <h3 className="flex items-center gap-1.5 font-medium text-foreground">
+            <RiSparkling2Line aria-hidden className="size-3.5" />
+            {report.overview}
+          </h3>
+          <ul className="space-y-1 text-sm text-foreground">
+            {overview.map((sentence) => (
+              <li key={sentence} className="break-words">
+                {sentence}
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
       {figures.length > 0 || picture ? (
         <div

@@ -20,7 +20,11 @@ import { requireActor } from "@/lib/edge/admin/auth";
 import { describeRule } from "@/lib/edge/ai/describe-rule";
 import { explainChart } from "@/lib/edge/ai/explain-chart";
 import { readSitesOfTeam } from "@/lib/edge/ai/known-names";
-import { isAiUsable, readAiConfig } from "@/lib/edge/ai/workers-ai";
+import {
+  isAiUsable,
+  isBackgroundAiUsable,
+  readAiConfig,
+} from "@/lib/edge/ai/workers-ai";
 import { resolvePrivateSiteMiddleware } from "@/lib/hono/middleware/site";
 import type { AppEnv } from "@/lib/hono/types";
 import { requestUrl } from "@/lib/hono/utils/context";
@@ -101,8 +105,10 @@ privateAiRoutes.all("/describe-rule", async (c) => {
   if (!teamId || teamId.length > 120) return invalid(request);
   if (!(await canManageTeam(c.env, actor, teamId))) return forb();
   if (request.method === "GET") {
+    const config = await readAiConfig(c.env);
     const status: DescribeRuleStatus = {
-      available: isAiUsable(c.env, await readAiConfig(c.env)),
+      available: isAiUsable(c.env, config),
+      reportSummaries: isBackgroundAiUsable(c.env, config),
     };
     return jsonSuccess(status, { request });
   }
