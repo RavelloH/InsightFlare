@@ -1,8 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { overviewSummaryQueryOptions } from "@/components/dashboard/site-pages/overview/metrics-data";
 import { OverviewClientPage } from "@/components/dashboard/site-pages/overview/overview-client-page";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
+import { overviewSummaryQueryOptions } from "@/lib/dashboard/client/data/overview-query";
 import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { buildSitePath } from "@/lib/dashboard/paths";
 import { canManageTeam } from "@/lib/dashboard/permissions";

@@ -9,12 +9,12 @@ import {
 import {
   assertFunnelSqlShapeWithinBudget,
   assertFunnelStructuralBudget,
-  buildFunnelBatchPlan,
   buildFunnelMembershipSqlPlan,
   buildFunnelSqlPlan,
   FUNNEL_SQL_CTES_PER_STEP,
   FUNNEL_SQL_STRUCTURAL_BUDGET,
 } from "@/lib/edge/analytics/providers/d1/internal/funnel-planner";
+import { buildFunnelTrailPlan } from "@/lib/edge/analytics/providers/d1/internal/funnel-trails";
 import {
   applyObservationFilterToScopedDataset,
   assertSafeScopedObservationCtePrefix,
@@ -1088,39 +1088,26 @@ scope_final_events_values(event_pk, event_id, site_pk, session_id, visitor_id, o
       ]);
     }
 
-    // Batch execution must produce identical counts for every funnel slot.
-    const batchConfigs = [
-      twoStepDistinct,
-      twoStepRepeated,
-      threeStepRepeated,
-      sixStepCompact,
-    ];
-    const batchPlan = buildFunnelBatchPlan(batchConfigs, uniqueNullDataset);
+    // One statement for all of them must count the same.
+    const together = buildFunnelTrailPlan(
+      [twoStepDistinct, twoStepRepeated, threeStepRepeated, sixStepCompact],
+      uniqueNullDataset,
+    )!;
     const db = new DatabaseSync(":memory:");
     try {
-      const batchRows = db
-        .prepare(batchPlan.sql)
-        .all(...batchPlan.bindings.map((binding) => binding.value)) as Array<{
-        slot: number;
-        stepIndex: number;
-        stepId: string;
-        sessions: number;
-        visitors: number;
-      }>;
-      batchConfigs.forEach((funnelConfig, slot) => {
-        const expected = runPlan(
-          buildFunnelSqlPlan(funnelConfig, uniqueNullDataset),
-        );
-        const actual = batchRows
-          .filter((row) => row.slot === slot)
-          .map(({ stepIndex, stepId, sessions, visitors }) => ({
-            stepIndex,
-            stepId,
-            sessions,
-            visitors,
-          }));
-        expect(actual).toEqual(expected);
-      });
+      const row = db
+        .prepare(together.sql)
+        .get(...together.bindings.map((binding) => binding.value));
+      expect(together.counts(row)).toEqual(
+        [
+          twoStepDistinct,
+          twoStepRepeated,
+          threeStepRepeated,
+          sixStepCompact,
+        ].map((funnelConfig) =>
+          runPlan(buildFunnelSqlPlan(funnelConfig, uniqueNullDataset)),
+        ),
+      );
     } finally {
       db.close();
     }

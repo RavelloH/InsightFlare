@@ -10,7 +10,7 @@ import { readSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
 import type { AppEnv } from "@/lib/hono/types";
 import { executionContext } from "@/lib/hono/utils/context";
-import { isValidLocale, type Locale } from "@/lib/i18n/config";
+import { isValidLocale, type Locale, resolveLocale } from "@/lib/i18n/config";
 import {
   widgetAssetResponse,
   widgetDocumentAssets,
@@ -191,7 +191,13 @@ widgetPageRoutes.get("/:uuid", async (c) => {
   );
 });
 
-widgetPageRoutes.get("*", () => placeholderHtml("not-found", 404));
+widgetPageRoutes.get("*", (c) => {
+  const segment = new URL(c.req.url).pathname.split("/")[1];
+  const locale = isValidLocale(segment)
+    ? segment
+    : resolveLocale(requestLocale(c.req.raw));
+  return placeholderHtml("not-found", 404, locale);
+});
 
 // Registered before "/:uuid/data" so asset names never reach the widget lookup.
 publicWidgetDataRoutes.get("/assets/:file", async (c) => {

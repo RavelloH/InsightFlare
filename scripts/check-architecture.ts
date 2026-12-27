@@ -18,6 +18,7 @@ interface ImportReference {
   readonly specifier: string;
   readonly line: number;
   readonly kind: "static" | "dynamic";
+  readonly isTypeOnly: boolean;
 }
 
 interface LegacyAllowlistEntry {
@@ -367,6 +368,30 @@ function typedDalConvergenceViolations(
   return violations;
 }
 
+function isTypeOnlyModuleStatement(
+  statement: ts.ImportDeclaration | ts.ExportDeclaration,
+): boolean {
+  if (ts.isImportDeclaration(statement)) {
+    const clause = statement.importClause;
+    if (!clause) return false;
+    if (clause.isTypeOnly) return true;
+    return (
+      !clause.name &&
+      clause.namedBindings !== undefined &&
+      ts.isNamedImports(clause.namedBindings) &&
+      clause.namedBindings.elements.length > 0 &&
+      clause.namedBindings.elements.every((element) => element.isTypeOnly)
+    );
+  }
+  if (statement.isTypeOnly) return true;
+  return (
+    statement.exportClause !== undefined &&
+    ts.isNamedExports(statement.exportClause) &&
+    statement.exportClause.elements.length > 0 &&
+    statement.exportClause.elements.every((element) => element.isTypeOnly)
+  );
+}
+
 function importsIn(sourceText: string, fileName: string): ImportReference[] {
   const source = ts.createSourceFile(
     fileName,
@@ -380,6 +405,7 @@ function importsIn(sourceText: string, fileName: string): ImportReference[] {
     specifier: ts.Expression,
     node: ts.Node,
     kind: ImportReference["kind"],
+    isTypeOnly: boolean,
   ) => {
     if (ts.isStringLiteralLike(specifier)) {
       imports.push({
@@ -387,6 +413,7 @@ function importsIn(sourceText: string, fileName: string): ImportReference[] {
         line:
           source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
         kind,
+        isTypeOnly,
       });
     }
   };
@@ -397,7 +424,12 @@ function importsIn(sourceText: string, fileName: string): ImportReference[] {
       ts.isExportDeclaration(statement)
     ) {
       if (statement.moduleSpecifier)
-        push(statement.moduleSpecifier, statement, "static");
+        push(
+          statement.moduleSpecifier,
+          statement,
+          "static",
+          isTypeOnlyModuleStatement(statement),
+        );
     }
   }
   const visit = (node: ts.Node) => {
@@ -406,7 +438,7 @@ function importsIn(sourceText: string, fileName: string): ImportReference[] {
       node.expression.kind === ts.SyntaxKind.ImportKeyword &&
       node.arguments.length === 1
     )
-      push(node.arguments[0]!, node, "dynamic");
+      push(node.arguments[0]!, node, "dynamic", false);
     ts.forEachChild(node, visit);
   };
   visit(source);
@@ -1118,6 +1150,22 @@ export function collectArchitectureViolations(
         continue;
       }
       if (
+        !imported.isTypeOnly &&
+        relative !== "src/lib/i18n/messages.ts" &&
+        (resolved === "src/lib/i18n/messages.ts" ||
+          resolved === "src/lib/i18n/generated/messages.ts")
+      ) {
+        violations.push({
+          rule: "i18n-runtime-messages-only",
+          source: relative,
+          specifier: imported.specifier,
+          target: resolved,
+          line: imported.line,
+          message:
+            "Runtime code must load translations via @/lib/i18n/runtime-messages instead of importing the static all-locale messages bundle.",
+        });
+      }
+      if (
         resolved === "src/lib/db/unsafe.ts" &&
         !isAllowedUnsafeDatabaseImport(relative, imported.specifier)
       ) {
@@ -1385,12 +1433,509 @@ function printFileSizeWarnings(root: string): void {
   }
 }
 
+const ROUTE_LOADER_COMPONENT_ALLOWLIST: ReadonlyArray<{
+  readonly target: string;
+  readonly exportName: string;
+}> = [
+  {
+    target: "src/components/query-client-provider.tsx",
+    exportName: "getBrowserQueryClient",
+  },
+];
+
+const ROUTE_PRELOAD_HOOK_NAMES = new Set(["loader", "beforeLoad", "head"]);
+
+function isAllowedRouteLoaderComponentImport(
+  target: string,
+  exportName: string,
+): boolean {
+  return ROUTE_LOADER_COMPONENT_ALLOWLIST.some(
+    (entry) => entry.target === target && entry.exportName === exportName,
+  );
+}
+
+function collectBindingNames(binding: ts.BindingName, out: Set<string>): void {
+  if (ts.isIdentifier(binding)) {
+    out.add(binding.text);
+    return;
+  }
+  for (const element of binding.elements) {
+    if (ts.isOmittedExpression(element)) continue;
+    collectBindingNames(element.name, out);
+  }
+}
+
+function collectStatementBindings(
+  statements: readonly ts.Statement[],
+  out: Set<string>,
+): void {
+  for (const statement of statements) {
+    if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        collectBindingNames(declaration.name, out);
+      }
+    } else if (
+      (ts.isFunctionDeclaration(statement) ||
+        ts.isClassDeclaration(statement)) &&
+      statement.name
+    ) {
+      out.add(statement.name.text);
+    }
+  }
+}
+
+function unwrapExpression(expr: ts.Expression): ts.Expression {
+  let current = expr;
+  while (true) {
+    if (
+      ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isTypeAssertionExpression(current) ||
+      ts.isNonNullExpression(current)
+    ) {
+      current = current.expression;
+      continue;
+    }
+    return current;
+  }
+}
+
+function isRouteOptionsCall(node: ts.CallExpression): boolean {
+  const callee = unwrapExpression(node.expression);
+  if (ts.isIdentifier(callee) && callee.text === "createRootRoute") {
+    return true;
+  }
+  if (ts.isCallExpression(callee)) {
+    const inner = unwrapExpression(callee.expression);
+    if (
+      ts.isIdentifier(inner) &&
+      (inner.text === "createFileRoute" ||
+        inner.text === "createRootRouteWithContext")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function propertyNameText(name: ts.PropertyName): string | null {
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
+  if (ts.isComputedPropertyName(name)) {
+    const expr = unwrapExpression(name.expression);
+    if (ts.isStringLiteralLike(expr)) return expr.text;
+  }
+  return null;
+}
+
+export function routeLoaderUiIsolationViolations(
+  rootDirectory = process.cwd(),
+): ArchitectureViolation[] {
+  const root = path.resolve(rootDirectory);
+  const routesDir = path.join(root, "src", "routes");
+  if (!statSync(routesDir, { throwIfNoEntry: false })?.isDirectory()) {
+    return [];
+  }
+
+  const violations: ArchitectureViolation[] = [];
+
+  for (const absolute of walk(routesDir)) {
+    const relative = slash(path.relative(root, absolute));
+    if (
+      relative
+        .split("/")
+        .some((part) => part === "__tests__" || part === "generated") ||
+      relative.endsWith(".test.ts") ||
+      relative.endsWith(".test.tsx")
+    ) {
+      continue;
+    }
+
+    const sourceText = readFileSync(absolute, "utf8");
+    if (isGeneratedFile(relative, sourceText)) continue;
+
+    const source = ts.createSourceFile(
+      absolute,
+      sourceText,
+      ts.ScriptTarget.Latest,
+      true,
+      absolute.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+    );
+
+    const componentImports = new Map<
+      string,
+      { specifier: string; target: string; exportName: string }
+    >();
+    const localDeclarations = new Map<string, ts.Node>();
+    const localConstExpressions = new Map<string, ts.Expression>();
+
+    for (const statement of source.statements) {
+      if (
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.importClause &&
+        !statement.importClause.isTypeOnly
+      ) {
+        const specifier = statement.moduleSpecifier.text;
+        const target = resolveInternalImport(root, absolute, specifier);
+        if (!target || !isWithin(target, "src/components")) continue;
+        const clause = statement.importClause;
+        if (clause.name) {
+          componentImports.set(clause.name.text, {
+            specifier,
+            target,
+            exportName: "default",
+          });
+        }
+        if (clause.namedBindings) {
+          if (ts.isNamespaceImport(clause.namedBindings)) {
+            componentImports.set(clause.namedBindings.name.text, {
+              specifier,
+              target,
+              exportName: "*",
+            });
+          } else {
+            for (const element of clause.namedBindings.elements) {
+              if (element.isTypeOnly) continue;
+              componentImports.set(element.name.text, {
+                specifier,
+                target,
+                exportName: (element.propertyName ?? element.name).text,
+              });
+            }
+          }
+        }
+      } else if (ts.isFunctionDeclaration(statement) && statement.name) {
+        localDeclarations.set(statement.name.text, statement);
+      } else if (ts.isVariableStatement(statement)) {
+        const isConst =
+          (statement.declarationList.flags & ts.NodeFlags.Const) !== 0;
+        for (const declaration of statement.declarationList.declarations) {
+          if (ts.isIdentifier(declaration.name) && declaration.initializer) {
+            localDeclarations.set(
+              declaration.name.text,
+              declaration.initializer,
+            );
+            if (isConst) {
+              localConstExpressions.set(
+                declaration.name.text,
+                declaration.initializer,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    const hasDisallowedComponentImport = Array.from(
+      componentImports.values(),
+    ).some(
+      (imported) =>
+        !isAllowedRouteLoaderComponentImport(
+          imported.target,
+          imported.exportName,
+        ),
+    );
+    if (!hasDisallowedComponentImport) continue;
+
+    const reported = new Set<string>();
+    const checkHook = (hookName: string, hookNode: ts.Node) => {
+      const visitedHelpers = new Set<string>();
+
+      const inspect = (node: ts.Node, shadowed: ReadonlySet<string>): void => {
+        if (ts.isTypeNode(node)) return;
+
+        if (ts.isIdentifier(node)) {
+          if (shadowed.has(node.text)) return;
+          const imported = componentImports.get(node.text);
+          if (imported) {
+            if (
+              isAllowedRouteLoaderComponentImport(
+                imported.target,
+                imported.exportName,
+              )
+            ) {
+              return;
+            }
+            const line =
+              source.getLineAndCharacterOfPosition(node.getStart(source)).line +
+              1;
+            const key = `${hookName}:${line}:${node.text}:${imported.specifier}`;
+            if (reported.has(key)) return;
+            reported.add(key);
+            violations.push({
+              rule: "route-loader-ui-isolation",
+              source: relative,
+              specifier: imported.specifier,
+              target: imported.target,
+              line,
+              message: `Route ${hookName} references "${node.text}" statically imported from ${imported.target}. Extract data-only helpers or query options into src/lib/ so TanStack Start route splitting does not hoist UI modules into the client entry chunk.`,
+            });
+            return;
+          }
+          const localHelper = localDeclarations.get(node.text);
+          if (localHelper && !visitedHelpers.has(node.text)) {
+            visitedHelpers.add(node.text);
+            inspect(localHelper, new Set());
+          }
+          return;
+        }
+
+        if (
+          ts.isBlock(node) ||
+          ts.isCaseClause(node) ||
+          ts.isDefaultClause(node)
+        ) {
+          const next = new Set(shadowed);
+          collectStatementBindings(node.statements, next);
+          if (ts.isCaseClause(node)) inspect(node.expression, shadowed);
+          for (const statement of node.statements) inspect(statement, next);
+          return;
+        }
+
+        if (
+          ts.isFunctionExpression(node) ||
+          ts.isArrowFunction(node) ||
+          ts.isMethodDeclaration(node) ||
+          ts.isFunctionDeclaration(node) ||
+          ts.isGetAccessorDeclaration(node) ||
+          ts.isSetAccessorDeclaration(node)
+        ) {
+          const next = new Set(shadowed);
+          if (
+            (ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) &&
+            node.name
+          ) {
+            next.add(node.name.text);
+          }
+          for (const parameter of node.parameters) {
+            collectBindingNames(parameter.name, next);
+          }
+          for (const parameter of node.parameters) {
+            if (parameter.initializer) inspect(parameter.initializer, next);
+          }
+          if (node.body) inspect(node.body, next);
+          return;
+        }
+
+        if (ts.isCatchClause(node)) {
+          const next = new Set(shadowed);
+          if (node.variableDeclaration) {
+            collectBindingNames(node.variableDeclaration.name, next);
+          }
+          inspect(node.block, next);
+          return;
+        }
+
+        if (
+          ts.isForStatement(node) ||
+          ts.isForInStatement(node) ||
+          ts.isForOfStatement(node)
+        ) {
+          const next = new Set(shadowed);
+          if (
+            node.initializer &&
+            ts.isVariableDeclarationList(node.initializer)
+          ) {
+            for (const declaration of node.initializer.declarations) {
+              collectBindingNames(declaration.name, next);
+            }
+          }
+          ts.forEachChild(node, (child) => inspect(child, next));
+          return;
+        }
+
+        if (ts.isVariableDeclaration(node)) {
+          if (
+            ts.isObjectBindingPattern(node.name) ||
+            ts.isArrayBindingPattern(node.name)
+          ) {
+            inspect(node.name, shadowed);
+          }
+          if (node.initializer) inspect(node.initializer, shadowed);
+          return;
+        }
+
+        if (ts.isBindingElement(node)) {
+          if (
+            node.propertyName &&
+            ts.isComputedPropertyName(node.propertyName)
+          ) {
+            inspect(node.propertyName.expression, shadowed);
+          }
+          if (
+            ts.isObjectBindingPattern(node.name) ||
+            ts.isArrayBindingPattern(node.name)
+          ) {
+            inspect(node.name, shadowed);
+          }
+          if (node.initializer) inspect(node.initializer, shadowed);
+          return;
+        }
+
+        if (ts.isPropertyAccessExpression(node)) {
+          inspect(node.expression, shadowed);
+          return;
+        }
+
+        if (ts.isPropertyAssignment(node)) {
+          if (ts.isComputedPropertyName(node.name)) {
+            inspect(node.name.expression, shadowed);
+          }
+          inspect(node.initializer, shadowed);
+          return;
+        }
+
+        if (ts.isShorthandPropertyAssignment(node)) {
+          inspect(node.name, shadowed);
+          if (node.objectAssignmentInitializer) {
+            inspect(node.objectAssignmentInitializer, shadowed);
+          }
+          return;
+        }
+
+        if (ts.isJsxAttribute(node)) {
+          if (node.initializer) inspect(node.initializer, shadowed);
+          return;
+        }
+
+        if (ts.isLabeledStatement(node)) {
+          inspect(node.statement, shadowed);
+          return;
+        }
+
+        if (ts.isBreakOrContinueStatement(node) || ts.isMetaProperty(node)) {
+          return;
+        }
+
+        if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) {
+          inspect(node.expression, shadowed);
+          return;
+        }
+
+        if (ts.isTypeAssertionExpression(node)) {
+          inspect(node.expression, shadowed);
+          return;
+        }
+
+        ts.forEachChild(node, (child) => inspect(child, shadowed));
+      };
+
+      inspect(hookNode, new Set());
+    };
+
+    const reportUnsupportedOptions = (node: ts.Node, reason: string) => {
+      const line =
+        source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+      const snippet = node.getText(source).replace(/\s+/g, " ").slice(0, 80);
+      const key = `unsupported:${line}:${snippet}`;
+      if (reported.has(key)) return;
+      reported.add(key);
+      violations.push({
+        rule: "route-loader-ui-isolation",
+        source: relative,
+        specifier: snippet,
+        target: relative,
+        line,
+        message: `Route options expression (${reason}) cannot be statically verified for loader/beforeLoad/head UI isolation while static src/components imports are present. Use a literal route options object or statically resolvable local const options/spreads.`,
+      });
+    };
+
+    const inspectRouteOptions = (
+      expr: ts.Expression,
+      visitedOptions: ReadonlySet<string>,
+      diagnosticNode: ts.Node,
+    ): void => {
+      const unwrapped = unwrapExpression(expr);
+
+      if (ts.isObjectLiteralExpression(unwrapped)) {
+        for (const prop of unwrapped.properties) {
+          if (ts.isPropertyAssignment(prop)) {
+            const name = propertyNameText(prop.name);
+            if (name) {
+              if (ROUTE_PRELOAD_HOOK_NAMES.has(name)) {
+                checkHook(name, prop.initializer);
+              }
+            } else if (ts.isComputedPropertyName(prop.name)) {
+              reportUnsupportedOptions(prop, "dynamic computed property name");
+            }
+          } else if (ts.isMethodDeclaration(prop)) {
+            const name = propertyNameText(prop.name);
+            if (name) {
+              if (ROUTE_PRELOAD_HOOK_NAMES.has(name)) {
+                checkHook(name, prop);
+              }
+            } else if (ts.isComputedPropertyName(prop.name)) {
+              reportUnsupportedOptions(prop, "dynamic computed method name");
+            }
+          } else if (ts.isGetAccessorDeclaration(prop)) {
+            const name = propertyNameText(prop.name);
+            if (name) {
+              if (ROUTE_PRELOAD_HOOK_NAMES.has(name)) {
+                checkHook(name, prop);
+              }
+            } else if (ts.isComputedPropertyName(prop.name)) {
+              reportUnsupportedOptions(prop, "dynamic computed accessor name");
+            }
+          } else if (ts.isShorthandPropertyAssignment(prop)) {
+            const name = prop.name.text;
+            if (ROUTE_PRELOAD_HOOK_NAMES.has(name)) {
+              checkHook(name, prop.name);
+            }
+          } else if (ts.isSpreadAssignment(prop)) {
+            inspectRouteOptions(prop.expression, visitedOptions, prop);
+          }
+        }
+        return;
+      }
+
+      if (ts.isIdentifier(unwrapped)) {
+        if (visitedOptions.has(unwrapped.text)) return;
+        const localConst = localConstExpressions.get(unwrapped.text);
+        if (localConst) {
+          const nextVisited = new Set(visitedOptions);
+          nextVisited.add(unwrapped.text);
+          inspectRouteOptions(localConst, nextVisited, diagnosticNode);
+          return;
+        }
+        reportUnsupportedOptions(
+          diagnosticNode,
+          `non-local or non-const identifier "${unwrapped.text}"`,
+        );
+        return;
+      }
+
+      reportUnsupportedOptions(
+        diagnosticNode,
+        `unsupported ${ts.SyntaxKind[unwrapped.kind]}`,
+      );
+    };
+
+    const visitRouteCalls = (node: ts.Node): void => {
+      if (
+        ts.isCallExpression(node) &&
+        isRouteOptionsCall(node) &&
+        node.arguments.length > 0
+      ) {
+        const optionsArg = node.arguments[0]!;
+        inspectRouteOptions(optionsArg, new Set(), optionsArg);
+      }
+      ts.forEachChild(node, visitRouteCalls);
+    };
+
+    visitRouteCalls(source);
+  }
+
+  return violations;
+}
+
 export function runArchitectureCheck(rootDirectory = process.cwd()): number {
   const root = path.resolve(rootDirectory);
   const violations = [
     ...collectArchitectureViolations(root),
     ...directD1AccessViolations(root),
     ...legacyBaselineFileViolations(root),
+    ...routeLoaderUiIsolationViolations(root),
   ];
   const errors = violations.filter((violation) => !isAllowlisted(violation));
   const legacy = violations.filter(isAllowlisted);

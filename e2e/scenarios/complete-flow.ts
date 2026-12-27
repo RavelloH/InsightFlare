@@ -7,11 +7,13 @@ import { registerAuthLinkAccessibilityScenario } from "./auth-link-accessibility
 import { registerBootstrapScenarios } from "./bootstrap";
 import { registerCardPresetScenario } from "./card-presets";
 import { registerLayerSystemScenarios } from "./layer-system";
+import { registerMobileLayoutRegressionScenario } from "./mobile-layout-regression";
 import { registerNonFunnelCoverageScenarios } from "./non-funnel-coverage";
 import { registerNotificationScenarios } from "./notifications";
 import { registerP2AnalyticsScenario } from "./p2-analytics";
 import { registerPerceptionScenarios } from "./perception-search";
 import { registerPlatformIntegrationScenarios } from "./platform-integrations";
+import { registerResponsiveControlsScenario } from "./responsive-controls";
 import { registerSitePluginLifecycle } from "./site-plugin-lifecycle";
 import { registerSystemLifecycleScenarios } from "./system-lifecycle";
 import { registerTeamSiteManagementScenarios } from "./team-site-management";
@@ -64,4 +66,6 @@ test.describe("InsightFlare independent E2E", () => {
   registerP2AnalyticsScenario(context);
   registerCardPresetScenario(context);
   registerAuthLinkAccessibilityScenario(context);
+  registerMobileLayoutRegressionScenario(context);
+  registerResponsiveControlsScenario(context);
 });

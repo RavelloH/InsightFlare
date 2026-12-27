@@ -128,6 +128,7 @@ export const FILTER_SCOPE_CAPABILITIES: Readonly<
   "attribution-report": scoped("event"),
   "attribution-paths": scoped("event"),
   "session-paths": scoped("session"),
+  "traffic-patterns": scoped("event"),
   "event-trend": scoped("event"),
   "event-types": scoped("event"),
   "event-type-detail": scoped("event"),

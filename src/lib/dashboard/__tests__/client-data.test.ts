@@ -5,9 +5,6 @@ import {
 } from "@tanstack/react-query";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { deviceCrossBreakdownQueryOptions } from "@/components/dashboard/devices/device-cross-breakdown-grid";
-import { shareTrendQueryOptions } from "@/components/dashboard/sharing/share-trend-card";
-import { pagesListQueryOptions } from "@/components/dashboard/site-pages/pages/pages-client-page";
 import {
   decodeHashLabel,
   decodeQueryLabel,
@@ -60,9 +57,11 @@ import {
   withFilters,
 } from "@/lib/dashboard/client/data";
 import { startTechnologyInitialReads } from "@/lib/dashboard/client/data/browser";
+import { deviceCrossBreakdownQueryOptions } from "@/lib/dashboard/client/data/devices";
 import { startEventsInitialReads } from "@/lib/dashboard/client/data/events";
 import { startGeoInitialReads } from "@/lib/dashboard/client/data/geo";
 import { startOverviewInitialReads } from "@/lib/dashboard/client/data/overview";
+import { pagesListQueryOptions } from "@/lib/dashboard/client/data/pages";
 import { startPagesInitialReads } from "@/lib/dashboard/client/data/pages";
 import { startPerformanceInitialReads } from "@/lib/dashboard/client/data/performance";
 import {
@@ -74,6 +73,7 @@ import {
   sessionsListQueryOptions,
 } from "@/lib/dashboard/client/data/sessions";
 import { startSessionsInitialReads } from "@/lib/dashboard/client/data/sessions";
+import { shareTrendQueryOptions } from "@/lib/dashboard/client/data/share-trend";
 import type {
   PrivateReadTransport,
   PrivateRequestParams,
@@ -1033,7 +1033,7 @@ describe("Dashboard Client Data Processing Utilities", () => {
       },
     );
 
-    it("plans only the visible overview reads and opens the existing batch scope for the three eligible dimensions", async () => {
+    it("plans only the visible overview reads and opens one batch scope for the cards and the map", async () => {
       const calls: {
         path: string;
         params?: PrivateRequestParams;
@@ -1076,13 +1076,18 @@ describe("Dashboard Client Data Processing Utilities", () => {
       expect(
         calls.filter((call) => call.inBatch).map((call) => call.path),
       ).toEqual([
+        "/api/private/overview-source-domain",
+        "/api/private/overview-geo-points",
         "/api/private/overview-page-path",
         "/api/private/overview-client-browser",
         "/api/private/overview-geo-country",
       ]);
       expect(
         calls
-          .filter((call) => call.inBatch)
+          .filter(
+            (call) =>
+              call.inBatch && !call.path.endsWith("overview-geo-points"),
+          )
           .every(
             (call) =>
               call.params?.limit === 100 &&
@@ -2457,7 +2462,7 @@ describe("Dashboard Client Data Processing Utilities", () => {
         vi.unstubAllGlobals();
       }
     });
-    it("does not collect unfiltered, event-scope or interactive overview reads into batches", async () => {
+    it("does not collect interactive or differing overview reads into batches", async () => {
       vi.stubGlobal("window", {});
       try {
         const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
@@ -2478,11 +2483,9 @@ describe("Dashboard Client Data Processing Utilities", () => {
             { ...params, scope: "event" },
             { batchOverview: true },
           ),
-          fetchPrivateJson(
-            "/api/private/overview-client-browser",
-            { ...params, scope: "event" },
-            { batchOverview: true },
-          ),
+          fetchPrivateJson("/api/private/overview-client-browser", params, {
+            batchOverview: true,
+          }),
           fetchPrivateJson(
             "/api/private/overview-page-path",
             { ...params, search: "docs" },

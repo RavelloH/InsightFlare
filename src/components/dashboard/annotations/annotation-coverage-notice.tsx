@@ -3,7 +3,7 @@ import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { RiInformationLine } from "@remixicon/react";
 
 import type { Locale } from "@/lib/i18n/config";
-import { getMessages } from "@/lib/i18n/messages";
+import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 export type AnnotationCoverageStatus = "ok" | "error" | "truncated";
 
@@ -14,7 +14,7 @@ export function AnnotationCoverageNotice({
   status?: AnnotationCoverageStatus;
   locale: Locale;
 }) {
-  const copy = getMessages(locale).siteAnnotations;
+  const copy = getRuntimeMessages(locale).siteAnnotations;
   return (
     <AutoResizer initial={false} duration={0.2}>
       <AutoTransition

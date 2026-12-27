@@ -13,11 +13,7 @@ import {
 } from "@insightflare/ui/card";
 import { PageHeading } from "@insightflare/ui/page-heading";
 import { RiSpeedUpLine } from "@remixicon/react";
-import {
-  keepPreviousData,
-  queryOptions,
-  useQuery,
-} from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
 import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
@@ -27,10 +23,7 @@ import {
 } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
 import { useDashboardDeferredReadTransport } from "@/components/dashboard/shell/dashboard-query-provider";
 import { useDashboardQuery } from "@/components/dashboard/site-pages/common/use-dashboard-query";
-import { fetchPerformance } from "@/lib/dashboard/client/data/index";
-import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
-import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
-import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
+import { performanceQueryOptions } from "@/lib/dashboard/client/data/performance";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type {
   PerformanceCountrySummary,
@@ -80,84 +73,6 @@ import {
   scoreStatus,
   scoreSummary,
 } from "./model";
-export function performanceQueryOptions(input: {
-  siteId: string;
-  window: TimeWindow;
-  filters: FilterDocument;
-  comparisonQuery: DashboardComparisonQuery | null;
-  transport?: PrivateReadTransport;
-  enabled?: boolean;
-}) {
-  const {
-    siteId,
-    window: timeWindow,
-    filters,
-    comparisonQuery,
-    transport,
-    enabled: queryReady = true,
-  } = input;
-  const filtersKey = filterQueryKey(filters);
-  const comparisonFiltersKey = comparisonQuery
-    ? filterQueryKey(comparisonQuery.filters)
-    : null;
-  return queryOptions({
-    queryKey: [
-      "dashboard",
-      "performance",
-      siteId,
-      timeWindow.from,
-      timeWindow.to,
-      timeWindow.interval,
-      timeWindow.timeZone,
-      filtersKey,
-      comparisonQuery?.mode ?? null,
-      comparisonQuery?.window.from ?? null,
-      comparisonQuery?.window.to ?? null,
-      comparisonQuery?.window.interval ?? null,
-      comparisonQuery?.window.timeZone ?? null,
-      comparisonFiltersKey,
-    ],
-    queryFn: async ({ signal }) => {
-      const currentPromise = fetchPerformance(siteId, timeWindow, filters, {
-        signal,
-        ...(transport ? { transport } : {}),
-      });
-      const comparisonPromise = comparisonQuery
-        ? fetchPerformance(
-            siteId,
-            comparisonQuery.window,
-            comparisonQuery.filters,
-            { signal, ...(transport ? { transport } : {}) },
-          )
-        : Promise.resolve(null);
-      const [performanceData, comparisonData] = await Promise.all([
-        currentPromise,
-        comparisonPromise,
-      ]);
-
-      return {
-        performanceData,
-        comparisonData,
-        dataWindow: {
-          from: timeWindow.from,
-          to: timeWindow.to,
-          interval: timeWindow.interval,
-          timeZone: timeWindow.timeZone,
-        },
-        comparisonDataWindow: comparisonQuery
-          ? {
-              from: comparisonQuery.window.from,
-              to: comparisonQuery.window.to,
-              interval: comparisonQuery.window.interval,
-              timeZone: comparisonQuery.window.timeZone,
-            }
-          : null,
-      };
-    },
-    placeholderData: keepPreviousData,
-    enabled: queryReady,
-  });
-}
 export function PerformanceClientPage({
   locale,
   messages,

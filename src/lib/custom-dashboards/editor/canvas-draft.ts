@@ -1,7 +1,4 @@
-import type {
-  DashboardConfig,
-  DataSource,
-} from "@/lib/custom-dashboards/contract/config";
+import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type {
   DashboardCardV2,
   DashboardConfigV2,
@@ -17,10 +14,7 @@ import {
   type CopyResource,
   type CopySource,
   copySourceKey,
-  moveCard,
   newEditorId,
-  removeCard,
-  resetLayoutOverride,
 } from "@/lib/custom-dashboards/editor/draft";
 import { effectiveLayoutItems } from "@/lib/custom-dashboards/layout/solver";
 
@@ -28,10 +22,6 @@ export function canvasCardSizes(card: DashboardCardV2): readonly CardSize[] {
   return card.visualization.mode === "preset"
     ? (getCanvasPreset(card.visualization.presetId)?.allowedSizes ?? CARD_SIZES)
     : CARD_SIZES;
-}
-
-function layoutShell(config: DashboardConfigV2): DashboardConfig {
-  return { defaults: config.defaults, layout: config.layout, cards: [] };
 }
 
 export function resizeCanvasCard(
@@ -116,36 +106,89 @@ export function putCanvasCard(
     : resizeCanvasCard(updated, card.id, size, columns);
 }
 
-export function moveCanvasCard(
+function withLayout(
   config: DashboardConfigV2,
-  id: string,
-  index: number,
-  columns: LayoutColumnCount,
+  layout: DashboardConfigV2["layout"],
 ): DashboardConfigV2 {
-  const base = layoutShell(config);
-  const next = moveCard(base, id, index, columns);
-  return base === next ? config : { ...config, layout: next.layout };
-}
-
-export function resetCanvasLayout(
-  config: DashboardConfigV2,
-  columns: LayoutColumnCount,
-): DashboardConfigV2 {
-  return {
-    ...config,
-    layout: resetLayoutOverride(layoutShell(config), columns).layout,
-  };
+  return { ...config, layout };
 }
 
 export function removeCanvasCard(
   config: DashboardConfigV2,
-  id: string,
+  cardId: string,
 ): DashboardConfigV2 {
   return {
     ...config,
-    cards: config.cards.filter((card) => card.id !== id),
-    layout: removeCard(layoutShell(config), id).layout,
+    cards: config.cards.filter((card) => card.id !== cardId),
+    layout: {
+      ...config.layout,
+      items: config.layout.items.filter((item) => item.cardId !== cardId),
+      overrides: Object.fromEntries(
+        Object.entries(config.layout.overrides).map(([key, override]) => {
+          if (!override) return [key, override];
+          const { [cardId]: _removed, ...sizes } = override.sizes;
+          return [
+            key,
+            {
+              ...override,
+              ...(override.order
+                ? { order: override.order.filter((id) => id !== cardId) }
+                : {}),
+              sizes,
+            },
+          ];
+        }),
+      ),
+    },
   };
+}
+
+/** Moves a card to `toIndex` in the order used at `columns`. */
+export function moveCanvasCard(
+  config: DashboardConfigV2,
+  cardId: string,
+  toIndex: number,
+  columns: LayoutColumnCount,
+): DashboardConfigV2 {
+  const order = effectiveLayoutItems(config.layout, columns).map(
+    (item) => item.cardId,
+  );
+  const from = order.indexOf(cardId);
+  if (from < 0) return config;
+  const target = Math.max(0, Math.min(order.length - 1, toIndex));
+  if (target === from) return config;
+  order.splice(from, 1);
+  order.splice(target, 0, cardId);
+  if (columns === BASE_LAYOUT_COLUMNS) {
+    const byId = new Map(
+      config.layout.items.map((item) => [item.cardId, item]),
+    );
+    return withLayout(config, {
+      ...config.layout,
+      items: order.flatMap((id) => {
+        const item = byId.get(id);
+        return item ? [item] : [];
+      }),
+    });
+  }
+  const key = String(columns);
+  const override = config.layout.overrides[key];
+  return withLayout(config, {
+    ...config.layout,
+    overrides: {
+      ...config.layout.overrides,
+      [key]: { sizes: override?.sizes ?? {}, order },
+    },
+  });
+}
+
+/** Drops the customization for one column count ("restore automatic"). */
+export function resetCanvasLayout(
+  config: DashboardConfigV2,
+  columns: LayoutColumnCount,
+): DashboardConfigV2 {
+  const { [String(columns)]: _removed, ...overrides } = config.layout.overrides;
+  return withLayout(config, { ...config.layout, overrides });
 }
 
 function freshCard(card: DashboardCardV2): DashboardCardV2 {

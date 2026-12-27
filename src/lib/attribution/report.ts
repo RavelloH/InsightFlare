@@ -306,8 +306,15 @@ export function buildAttributionReport(
             (a, b) => b.sizes[key] - a.sizes[key] || byText(a.value, b.value),
           ),
         );
-        const kept = new Set(largest.flatMap((order) => order.slice(0, limit)));
         const byConversions = largest.at(-1)!;
+        // Without an amount, an order by it would only be an order by name.
+        const kept = new Set(
+          (["net", "gross", "conversions"] as const).flatMap((key, index) =>
+            largest[index]!.slice(0, limit).filter(
+              (item) => item.sizes[key] > 0,
+            ),
+          ),
+        );
         const rest = byConversions.filter((item) => !kept.has(item));
         return {
           currency: total.currency,

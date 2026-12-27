@@ -44,7 +44,11 @@ import {
   readMigrationMarker,
 } from "./v2/migrate-v1";
 import { createLogDoRuntime, instrumentLogDoStorage } from "./v2/runtime-host";
-import { StreamEpochFencedError } from "./v2/stream-receipt";
+import {
+  DELETED_STREAM_EPOCH,
+  readStreamReceipt,
+  StreamEpochFencedError,
+} from "./v2/stream-receipt";
 import {
   attachPerformanceToVisit as attachPerformanceToVisitInBufferStore,
   findRecentVisitorSession as findRecentVisitorSessionInBufferStore,
@@ -273,6 +277,9 @@ export class IngestDurableObject extends DurableObject {
         { env: this.doEnv, sitePks: this.sitePks },
         siteId,
       );
+      // A deleted site's object has nothing to take over; it stays idle.
+      if ((await readStreamReceipt(db, sitePk))?.epoch === DELETED_STREAM_EPOCH)
+        return;
       const prepared = await prepareV1Migration({
         db,
         siteId,

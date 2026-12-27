@@ -6,7 +6,7 @@ import {
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import { isCanvasUiTestDashboard } from "@/lib/custom-dashboards/demo/canvas-dev-fixtures";
 import { demoCanvasShowcases } from "@/lib/custom-dashboards/demo/canvas-showcases";
-import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
+import { legacyDashboards } from "@/lib/custom-dashboards/presets/__tests__/answers";
 
 export interface ShowcaseCardCase {
   /** Card id in its showcase; option variants keep their own ids. */
@@ -26,7 +26,7 @@ export function showcaseCardCases(): ShowcaseCardCase[] {
   const cases: ShowcaseCardCase[] = [];
   // V1 is live: its dashboards reach the editor through the V1 → V2
   // migration, so the migrated cards are cases too (prefixed "v1:").
-  const migrated = demoShowcaseDashboards().map((showcase) => ({
+  const migrated = legacyDashboards().map((showcase) => ({
     prefix: "v1:" + showcase.name + ":",
     config: migrateDashboardConfigV1(showcase.config),
   }));

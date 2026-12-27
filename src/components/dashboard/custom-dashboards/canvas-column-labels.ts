@@ -148,6 +148,16 @@ export function relabelCanvasDatasets(
       query.kind === "explore" ? [] : [[query.id, query] as const],
     ),
   );
+  // Filters and windows preserve the input fields. Carry their localized
+  // names through to the output, leaving new columns to their own labels.
+  for (const step of card.transforms) {
+    if (step.kind !== "filter" && step.kind !== "window") continue;
+    const source = step.inputs[0]!;
+    const input = defaults.get(source);
+    if (input) defaults.set(step.id, input);
+    const query = fixed.get(source);
+    if (query) fixed.set(step.id, query);
+  }
   if (!defaults.size && !named.size && !fixed.size) return datasets;
   let changed = false;
   const next = datasets.map((dataset): TypedDataset => {

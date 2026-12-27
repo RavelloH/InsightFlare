@@ -1,10 +1,8 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 
-import {
-  ScheduledTasksClient,
-  scheduledTasksQueryOptions,
-} from "@/components/dashboard/admin/scheduled-tasks-client";
+import { ScheduledTasksClient } from "@/components/dashboard/admin/scheduled-tasks-client";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
+import { scheduledTasksQueryOptions } from "@/lib/dashboard/management-query-options";
 import { loadScheduledTasksInitialData } from "@/lib/dashboard/route-data";
 import { dashboardPageTitle } from "@/lib/page-title";
 export const Route = createFileRoute("/$locale/app/manage/scheduled-tasks")({

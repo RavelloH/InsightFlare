@@ -1,3 +1,4 @@
+import { readAccountPreferences } from "@/lib/account-preferences";
 import { requireActor } from "@/lib/edge/admin/auth";
 import {
   bad,
@@ -10,18 +11,22 @@ import {
   decryptNotificationSecret,
   encryptNotificationSecret,
 } from "@/lib/edge/auth/secret-encryption";
+import { readPublicOrigin } from "@/lib/edge/public-origin";
 import {
   deleteConfig,
   readConfig,
+  replaceConfig,
   upsertConfig,
 } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
+import { renderNotificationEmail } from "@/lib/notifications/edge/email-renderer";
 import {
   buildResendFromAddress,
   sanitizeProviderError,
   sendResendEmailWithRetry,
 } from "@/lib/notifications/edge/resend-client";
 import {
+  cleanBaseUrl,
   defaultNotificationEmailConfig,
   isValidEmail,
   makeSecretHint,
@@ -33,11 +38,10 @@ import {
   validateNotificationEmailConfig,
   validateNotificationEmailUpdateInput,
 } from "@/lib/notifications/email-config";
-const TEST_EMAIL_SUBJECT = "InsightFlare email test";
-const TEST_EMAIL_TEXT =
-  "This is a test email from InsightFlare. Your Resend email configuration is working.";
-const TEST_EMAIL_HTML =
-  "<p>This is a test email from InsightFlare.</p><p>Your Resend email configuration is working.</p>";
+import { NO_NOTIFICATION_PLACES } from "@/lib/notifications/links";
+import { resolveNotificationLocale } from "@/lib/notifications/locale";
+import { notificationEmailPreviewMessage } from "@/lib/notifications/preview-data";
+import { requestBaseUrl } from "@/lib/request-base-url";
 type NotificationEmailTestOptions = {
   fetchImpl?: typeof fetch;
   deadlineMs?: number;
@@ -62,8 +66,17 @@ function applyUpdateInput(
   }
   return next;
 }
-function responseData(config: NotificationEmailConfig) {
-  return { ok: true, data: redactNotificationEmailConfig(config) };
+async function responseData(
+  req: Request,
+  env: Env,
+  config: NotificationEmailConfig,
+) {
+  const data = redactNotificationEmailConfig(config);
+  data.baseUrl =
+    (await readPublicOrigin(env)) ||
+    data.baseUrl ||
+    cleanBaseUrl(requestBaseUrl(req));
+  return { ok: true, data };
 }
 async function readNotificationEmailConfig(
   env: Env,
@@ -92,13 +105,26 @@ export async function handleNotificationEmailConfigAdmin(
   }
 
   if (req.method === "GET") {
-    const config = await readNotificationEmailConfig(env);
-    return jsonResponseFor(req, responseData(config));
+    const stored = await readConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY);
+    const config = normalizeNotificationEmailConfig(stored);
+    const baseUrl = cleanBaseUrl(requestBaseUrl(req));
+    if (stored && config.enabled && !config.baseUrl && baseUrl) {
+      // Saved by a version that did not know the address yet.
+      config.baseUrl = baseUrl;
+      await replaceConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY, stored, {
+        ...stored,
+        baseUrl,
+      });
+    }
+    return jsonResponseFor(req, await responseData(req, env, config));
   }
 
   if (req.method === "DELETE") {
     await deleteConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY);
-    return jsonResponseFor(req, responseData(defaultNotificationEmailConfig()));
+    return jsonResponseFor(
+      req,
+      await responseData(req, env, defaultNotificationEmailConfig()),
+    );
   }
 
   if (req.method !== "POST" && req.method !== "PATCH") return na(req);
@@ -126,6 +152,8 @@ export async function handleNotificationEmailConfigAdmin(
       );
     }
   }
+  // Emails are sent without a request that would tell the address.
+  next.baseUrl = cleanBaseUrl(requestBaseUrl(req)) || next.baseUrl;
   next.updatedAt = Date.now();
   next.updatedByUserId = actor.user.id;
 
@@ -137,7 +165,7 @@ export async function handleNotificationEmailConfigAdmin(
     SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY,
     next as unknown as Record<string, unknown>,
   );
-  return jsonResponseFor(req, responseData(next));
+  return jsonResponseFor(req, await responseData(req, env, next));
 }
 export async function handleNotificationEmailTestAdmin(
   req: Request,
@@ -186,12 +214,24 @@ export async function handleNotificationEmailTestAdmin(
     );
   }
 
+  // The same as other messages, so it shows whether they arrive in one piece.
+  const preferences = readAccountPreferences(actor.user.preferences_json);
+  const locale = resolveNotificationLocale(preferences.preferredLocale);
+  const baseUrl =
+    (await readPublicOrigin(env)) ||
+    config.baseUrl ||
+    cleanBaseUrl(requestBaseUrl(req));
+  const rendered = await renderNotificationEmail({
+    message: notificationEmailPreviewMessage("test", locale),
+    locale,
+    timeZone: preferences.timeZone,
+    baseUrl,
+    places: NO_NOTIFICATION_PLACES,
+  });
   const resendBody = {
     from: buildResendFromAddress(config),
     to: [to],
-    subject: TEST_EMAIL_SUBJECT,
-    text: TEST_EMAIL_TEXT,
-    html: TEST_EMAIL_HTML,
+    ...rendered,
   };
   const emailBody = config.replyTo
     ? { ...resendBody, reply_to: config.replyTo }

@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { analyticsTooltipContract } from "@insightflare/product-ui/analytics-tooltip";
 import {
+  changeBarChartContract,
   changeQuadrantChartContract,
   donutChartContract,
   eventTrendBarChartContract,
@@ -38,6 +39,7 @@ const contracts = [
   analyticsDataTableContract,
   analyticsTableColumnSettingsContract,
   analyticsTooltipContract,
+  changeBarChartContract,
   changeQuadrantChartContract,
   detailDrawerContract,
   donutChartContract,
@@ -101,6 +103,7 @@ describe("product-ui chart and utility contracts", () => {
 
   it("keeps a realistic showcase fixture for every chart contract", () => {
     for (const contract of [
+      changeBarChartContract,
       changeQuadrantChartContract,
       donutChartContract,
       eventTrendBarChartContract,

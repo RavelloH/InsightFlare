@@ -8,7 +8,8 @@ interface VisitorAggregationOptions {
   cursorWhere?: string;
   limitOffset?: string;
   pageFirst?: boolean;
-  pagePresenceDetailsCte?: string;
+  /** See `buildPageEntityCtes`. */
+  pageDetailsCte?: string;
 }
 
 interface SessionAggregationOptions {
@@ -19,8 +20,8 @@ interface SessionAggregationOptions {
   cursorWhere?: string;
   limitOffset?: string;
   pageFirst?: boolean;
+  /** See `buildPageEntityCtes`. */
   pageDetailsCte?: string;
-  pagePresenceCounts?: boolean;
 }
 
 export interface ScopedFactsSqlOptions {
@@ -215,57 +216,82 @@ scope_visitor_facts AS (
  * (including the look-ahead row and cursor) before computing first/latest
  * attributes, identity ranking, coordinates and custom-event counts.
  * Detail readers continue to use the unpaged aggregation.
+ *
+ * With `pageDetailsCte`, the page comes from `page_facts`: one narrow row for
+ * each visit and event. An entity with visits is measured by them alone, and
+ * its events only count; an entity without any is measured by its events. That
+ * one pass settles the event counts too, and `pageDetailsCte` then reads the
+ * full rows of the page.
  */
 function buildPageEntityCtes(
   options: VisitorAggregationOptions | SessionAggregationOptions,
   entity: "visitor" | "session",
-  factsRelation: "filtered_visits" | "page_facts" = "filtered_visits",
-  presenceCounts = false,
 ): string {
   if (!options.pageFirst) return "";
   const id = entity === "visitor" ? "visitor_id" : "session_id";
   const alias = entity === "visitor" ? "vm" : "sm";
   const key = entity === "visitor" ? "visitorId" : "sessionId";
+  const facts = options.pageDetailsCte !== undefined;
+  // An aggregate over the visits of the entity or, without any, its events.
+  const measured = (aggregate: (value: string) => string, value: string) => {
+    if (!facts) return aggregate(value);
+    const of = (isVisit: 0 | 1) =>
+      aggregate(`CASE WHEN is_visit = ${isVisit} THEN ${value} END`);
+    return `CASE WHEN MAX(is_visit) = 1 THEN ${of(1)} ELSE ${of(0)} END`;
+  };
+  const min = (value: string) => `MIN(${value})`;
+  const max = (value: string) => `MAX(${value})`;
+  const distinct = (value: string) => `COUNT(DISTINCT ${value})`;
+  const views = facts
+    ? "SUM(is_visit) AS views"
+    : "COUNT(CASE WHEN is_visit_observation = 1 THEN 1 END) AS views";
   // The first page only needs the primary sort and its stable time tie-break.
   // Full metrics are still calculated from the selected entities below.
   const sortKey = options.pageSortKey;
   const allMetrics =
     entity === "visitor"
       ? {
-          firstSeenAt: "MIN(started_at) AS firstSeenAt",
-          lastSeenAt: "MAX(started_at) AS lastSeenAt",
-          views:
-            "COUNT(CASE WHEN is_visit_observation = 1 THEN 1 END) AS views",
-          sessions:
-            "COUNT(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions",
+          firstSeenAt: `${measured(min, "started_at")} AS firstSeenAt`,
+          lastSeenAt: `${measured(max, "started_at")} AS lastSeenAt`,
+          views,
+          sessions: `${measured(distinct, "NULLIF(session_id, '')")} AS sessions`,
         }
       : {
-          startedAt: "MIN(started_at) AS startedAt",
+          startedAt: `${measured(min, "started_at")} AS startedAt`,
           durationMs: "SUM(COALESCE(duration_ms, 0)) AS totalDurationMs",
-          views:
-            "COUNT(CASE WHEN is_visit_observation = 1 THEN 1 END) AS views",
+          views,
         };
   const tieBreak = entity === "visitor" ? "lastSeenAt" : "startedAt";
   const metrics = Object.entries(allMetrics)
     .filter(([key]) => !sortKey || key === sortKey || key === tieBreak)
     .map(([, expression]) => expression)
+    .concat(
+      facts
+        ? [
+            "MAX(is_visit) AS hasVisit",
+            "COUNT(CASE WHEN is_visit = 0 THEN 1 END) AS events",
+          ]
+        : [],
+    )
     .join(",\n      ");
   return `
 page_metrics AS NOT MATERIALIZED (
-  SELECT fv.${id}, ${presenceCounts ? "COALESCE(MIN(CASE WHEN is_visit=1 THEN started_at END), MIN(CASE WHEN is_visit=0 AND TRIM(fv.session_id) != '' THEN started_at END)) AS startedAt, MAX(is_visit) AS hasVisit, COUNT(CASE WHEN is_visit=0 THEN 1 END) AS events" : metrics}
-  FROM ${factsRelation} fv
+  SELECT fv.${id}, ${metrics}
+  FROM ${facts ? "page_facts" : "filtered_visits"} fv
   WHERE fv.${id} != ''
   ${options.searchWhere ?? ""}
-  GROUP BY fv.${id}${presenceCounts ? " HAVING MAX(is_visit)=1 OR TRIM(fv.session_id) != ''" : ""}
+  GROUP BY fv.${id}
+  ${facts ? `HAVING MAX(is_visit) = 1 OR TRIM(fv.${id}) != ''` : ""}
 ),
 page_entities AS MATERIALIZED (
-  SELECT ${alias}.${id} AS ${key}${presenceCounts ? ", sm.hasVisit, sm.events" : ""}
+  SELECT ${alias}.${id} AS ${key}${facts ? `, ${alias}.hasVisit, ${alias}.events` : ""}
   FROM page_metrics ${alias}
   WHERE 1 = 1
   ${options.cursorWhere ?? ""}
   ORDER BY ${options.orderBy}
   ${options.limitOffset ?? ""}
 ),
+${facts ? options.pageDetailsCte + "," : ""}
 `;
 }
 /**
@@ -277,32 +303,8 @@ export function buildVisitorAggregationSql(
   options: VisitorAggregationOptions,
 ): string {
   const browserVersion = options.browserVersionExpression ?? "browser_version";
-  // The unfiltered single-site page uses visit timestamps when any visit
-  // exists. Event-only visitors use event timestamps instead; all events
-  // contribute to the count, including legacy whitespace IDs with visits.
-  const pageCtes = options.pagePresenceDetailsCte
-    ? `
-page_metrics AS NOT MATERIALIZED (
-  SELECT fv.visitor_id,
-    COALESCE(MAX(CASE WHEN is_visit=1 THEN started_at END), MAX(CASE WHEN is_visit=0 AND TRIM(fv.visitor_id) != '' THEN started_at END)) AS lastSeenAt,
-    MAX(is_visit) AS hasVisit,
-    COUNT(CASE WHEN is_visit=0 THEN 1 END) AS events
-  FROM page_facts fv
-  WHERE fv.visitor_id != ''
-  GROUP BY fv.visitor_id HAVING MAX(is_visit)=1 OR TRIM(fv.visitor_id) != ''
-),
-page_entities AS MATERIALIZED (
-  SELECT vm.visitor_id AS visitorId, vm.hasVisit, vm.events
-  FROM page_metrics vm
-  WHERE 1 = 1
-  ORDER BY ${options.orderBy}
-  ${options.limitOffset ?? ""}
-),
-${options.pagePresenceDetailsCte},
-`
-    : buildPageEntityCtes(options, "visitor");
   return `
-${pageCtes}ranked_visits AS (
+${buildPageEntityCtes(options, "visitor")}ranked_visits AS (
   SELECT
     fv.*,
     ROW_NUMBER() OVER (
@@ -352,7 +354,7 @@ visitor_metrics AS (
   GROUP BY visitor_id
 ),
 ${
-  options.pagePresenceDetailsCte
+  options.pageDetailsCte
     ? "event_counts AS (SELECT visitorId AS visitor_id,events FROM page_entities)"
     : `event_counts AS (
   SELECT visitor_id, COUNT(*) AS events
@@ -411,7 +413,7 @@ export function buildSessionAggregationSql(
     ? "first_rank = last_rank"
     : "latest_rank = 1";
   return `
-${buildPageEntityCtes(options, "session", options.pageDetailsCte ? "page_facts" : "filtered_visits", options.pagePresenceCounts)}${options.pageDetailsCte ? options.pageDetailsCte + ",\n" : ""}ranked_visits AS (
+${buildPageEntityCtes(options, "session")}ranked_visits AS (
   SELECT
     fv.*,${
       options.pageFirst
@@ -506,7 +508,7 @@ ${
   GROUP BY session_id
 ),
 ${
-  options.pagePresenceCounts
+  options.pageDetailsCte
     ? "event_counts AS (SELECT sessionId AS session_id, events FROM page_entities)"
     : `event_counts AS (
   SELECT session_id, COUNT(*) AS events

@@ -11,6 +11,9 @@ import {
   hashResetPassword,
   lookupUserSql,
   parseResetPasswordOptions,
+  PASSWORD_RESET_HELP,
+  PASSWORD_RESET_POST_RESET_NOTICE,
+  PASSWORD_RESET_PRE_CONFIRMATION_NOTICE,
   type PasswordResetUser,
   resetUserSql,
   verifyUserSql,
@@ -22,26 +25,6 @@ import {
 } from "./shared/password-reset-d1";
 
 const ROOT_DIR = fileURLToPath(new URL("../", import.meta.url));
-
-const HELP = [
-  "Reset an InsightFlare user's password using Wrangler or cf and remote D1.",
-  "",
-  "Usage:",
-  "  pnpm run ops:admin:reset-password -- --user admin [--env name]",
-  "  pnpm run ops:admin:reset-password -- --user admin --cli cf --database <D1_UUID>",
-  "",
-  "Options:",
-  "  --user      Existing username (required)",
-  "  --cli       wrangler (default) or cf",
-  "  --env       Wrangler environment (Wrangler only)",
-  "  --config    Wrangler config path (default: wrangler.toml; Wrangler only)",
-  "  --database  Wrangler binding/name (default: DB) or required cf D1 UUID",
-  "  --profile   cf auth profile (cf only; otherwise uses cf default account)",
-  "  --help      Show this help",
-  "",
-  "Requires an interactive terminal and authenticated CLI access to remote D1.",
-  "Only the selected user's password hash is updated; old sessions remain valid.",
-].join("\n");
 
 async function askConfirmation(expected: string): Promise<void> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -112,7 +95,7 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args[0] === "--") args.shift();
   if (args.includes("--help") || args.includes("-h")) {
-    console.log(HELP);
+    console.log(PASSWORD_RESET_HELP);
     return;
   }
   const options = parseResetPasswordOptions(args);
@@ -164,7 +147,7 @@ async function main(): Promise<void> {
   console.log("User:", user.username);
   console.log("Role:", user.system_role);
   console.log("Database: remote (production or selected environment)");
-  console.log("This operation does NOT revoke existing sessions.\n");
+  console.log(`${PASSWORD_RESET_PRE_CONFIRMATION_NOTICE}\n`);
 
   await askConfirmation(user.username);
   const password = await readHiddenPassword("New password (hidden): ");
@@ -195,7 +178,7 @@ async function main(): Promise<void> {
     );
   }
   console.log("\nPassword reset succeeded for:", user.username);
-  console.log("Previously issued session tokens remain valid until expiry.");
+  console.log(PASSWORD_RESET_POST_RESET_NOTICE);
 }
 
 main().catch((error: unknown) => {

@@ -4,6 +4,7 @@ import {
   SiteQueryFilterDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
 import { ScopedExploreExecutionRequestSchema } from "@/lib/api-v1/contract/dto/explore";
+import { SessionPathSearchDtoSchema } from "@/lib/api-v1/contract/dto/session-path-options";
 
 import { compareTo, query, queryTypes, schemas, type Tool } from "./contract";
 import { resourceSubject } from "./operations";
@@ -19,13 +20,10 @@ const RESOURCE_SUBJECT =
   'Resource subject ({type:"site",id}, {type:"team",id}, or {type:"personal"}). See get_resource.subject.';
 const SCOPED_EXPLORE_QUERY =
   'Scoped explore query object with capability, timeRange, and capability-specific fields. See get_help({topic:"query_scoped_explore",detail:"schema"}).';
-const BATCH_QUERY_TYPE =
-  'Query type (same values as query.type except "explore"). See get_help({topic:"query_batch",detail:"schema"}).';
+const SESSION_PATH_SEARCH =
+  'Session path options for type="session" (same options as session_paths plus optional at/path). See get_help({topic:"search_records",detail:"schema"}).';
 const DISCOVER_QUERY_TYPE =
   'Scope metric, dimension or capability discovery to one query (e.g. "traffic.summary"). See get_help({topic:"discover",detail:"schema"}).';
-
-const batchQueryTypeSchema =
-  schemas.query_batch.shape.queries.element.shape.type;
 
 function replaceSchema(
   target: Record<string, unknown>,
@@ -150,10 +148,10 @@ export function advertisedInput(name: Tool) {
                     type: "string",
                     description: DISCOVER_QUERY_TYPE,
                   });
-                if (zodSchema === batchQueryTypeSchema)
+                if (zodSchema === SessionPathSearchDtoSchema)
                   replaceSchema(jsonSchema, {
-                    type: "string",
-                    description: BATCH_QUERY_TYPE,
+                    type: "object",
+                    description: SESSION_PATH_SEARCH,
                   });
               },
             },

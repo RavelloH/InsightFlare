@@ -1,7 +1,6 @@
 import * as React from "react";
 
 import {
-  createEmailTextStyles,
   emailBreakTextStyle,
   emailNoWrapStyle,
   emailTableResetStyle,
@@ -74,56 +73,5 @@ export function EmailTable({
         ))}
       </tbody>
     </table>
-  );
-}
-
-export function EmailListTable({
-  title,
-  rows,
-  empty,
-}: {
-  title: string;
-  rows: EmailTableRow[];
-  empty: string;
-}) {
-  const textStyles = createEmailTextStyles();
-  return (
-    <>
-      <p style={textStyles.sectionTitle}>{title}</p>
-      {rows.length > 0 ? (
-        <EmailTable rows={rows} valueWidth="116px" valueNoWrap />
-      ) : (
-        <table
-          role="presentation"
-          cellPadding="0"
-          cellSpacing="0"
-          width="100%"
-          style={{
-            width: "100%",
-            margin: "8px 0 0",
-            ...emailTableResetStyle,
-          }}
-        >
-          <tbody>
-            <tr>
-              <td
-                style={{
-                  padding: "12px",
-                  border: `1px solid ${emailTheme.colors.border}`,
-                  borderRadius: emailTheme.radius,
-                  backgroundColor: emailTheme.colors.card,
-                  color: emailTheme.colors.mutedForeground,
-                  fontSize: "12px",
-                  lineHeight: "20px",
-                  ...emailBreakTextStyle,
-                }}
-              >
-                {empty}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      )}
-    </>
   );
 }

@@ -18,6 +18,7 @@ export interface ScheduledTaskRetentionConfig {
   notificationDefaultDays: number;
   /** Daily AI usage totals. The daily maintenance applies it to all days. */
   aiUsageDays: number;
+  insightDays: number;
 }
 
 export type ScheduledTaskStatus =

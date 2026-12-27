@@ -223,3 +223,49 @@ it("preserves static number SSR markup and hydrates without mismatch", async () 
     container.remove();
   }
 });
+
+it("clamps AutoResizer width when animateWidth is false and preserves inline-flex measurement when animateWidth is true", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <>
+          <AutoResizer className="custom-height">
+            <div id="height-child">Height content</div>
+          </AutoResizer>
+          <AutoResizer animateWidth className="custom-width">
+            <span id="width-child">Width content</span>
+          </AutoResizer>
+        </>,
+      ),
+    );
+
+    const resizers = host.querySelectorAll<HTMLElement>(
+      '[data-slot="auto-resizer"]',
+    );
+    expect(resizers).toHaveLength(2);
+
+    const heightResizer = resizers[0]!;
+    expect(heightResizer.className).toContain("min-w-0");
+    expect(heightResizer.className).toContain("max-w-full");
+    expect(heightResizer.className).toContain("custom-height");
+    const heightInner = host.querySelector("#height-child")!.parentElement!;
+    expect(heightInner.className).toContain("min-w-0");
+    expect(heightInner.className).toContain("max-w-full");
+    expect(heightInner.className).toContain("w-full");
+
+    const widthResizer = resizers[1]!;
+    expect(widthResizer.className).toContain("min-w-0");
+    expect(widthResizer.className).toContain("max-w-full");
+    expect(widthResizer.style.display).toBe("inline-flex");
+    const widthInner = host.querySelector("#width-child")!.parentElement!;
+    expect(widthInner.className).toBe("");
+    expect(widthInner.style.display).toBe("inline-block");
+    expect(widthInner.style.width).toBe("max-content");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

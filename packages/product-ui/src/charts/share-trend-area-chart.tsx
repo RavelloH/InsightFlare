@@ -1,5 +1,4 @@
 import {
-  type ComponentProps,
   type ComponentType,
   memo,
   useCallback,
@@ -10,8 +9,6 @@ import { AutoTransition } from "@insightflare/ui/auto-transition";
 import {
   type ChartConfig,
   ChartContainer,
-  ChartLegend,
-  ChartLegendContent,
   ChartTooltip,
   ChartTooltipContent,
 } from "@insightflare/ui/chart";
@@ -34,9 +31,10 @@ import {
 import { cn } from "../utils/cn";
 import {
   CHART_GRID,
-  CHART_LEGEND_CONTENT_CLASS,
   CHART_MIN_TICK_GAP,
   CHART_TICK,
+  ChartLegend,
+  type ChartLegendItem,
   chartPlotMargin,
 } from "./chart-chrome";
 import { intlLocale, numberFormat } from "./chart-format";
@@ -80,8 +78,6 @@ export interface ShareTrendAreaChartProps extends ChartAnnotationOptions {
 
 const SHARE_TREND_AREA_ANIMATION_DURATION = 280;
 const LOADING_SERIES_KEY = "__share-trend-loading__";
-const SHARE_TREND_LEGEND_HEIGHT = 48;
-const SHARE_TREND_LEGEND_CLASS = `pt-6 ${CHART_LEGEND_CONTENT_CLASS}`;
 
 const LOADING_SERIES: ShareTrendAreaSeries = {
   key: LOADING_SERIES_KEY,
@@ -95,10 +91,7 @@ function ShareTrendLegendSkeleton() {
   return (
     <div
       aria-hidden="true"
-      className={cn(
-        "flex flex-wrap justify-center gap-3",
-        SHARE_TREND_LEGEND_CLASS,
-      )}
+      className="flex w-full flex-wrap justify-center gap-x-4 gap-y-2 px-2 pt-2"
     >
       {Array.from({ length: SHARE_TREND_LEGEND_SKELETON_COUNT }, (_, index) => (
         <Skeleton
@@ -107,37 +100,6 @@ function ShareTrendLegendSkeleton() {
         />
       ))}
     </div>
-  );
-}
-
-function ShareTrendLegendContent({
-  showSkeleton,
-  payload,
-}: ComponentProps<typeof ChartLegendContent> & { showSkeleton: boolean }) {
-  const transitionKey = showSkeleton
-    ? "loading"
-    : payload?.length
-      ? "content"
-      : "empty";
-
-  return (
-    <AutoTransition
-      className="h-full w-full"
-      initial={false}
-      transitionKey={transitionKey}
-      duration={0.2}
-      type="crossFade"
-    >
-      {showSkeleton ? (
-        <ShareTrendLegendSkeleton key="loading" />
-      ) : payload?.length ? (
-        <ChartLegendContent
-          key="content"
-          className={SHARE_TREND_LEGEND_CLASS}
-          payload={payload}
-        />
-      ) : null}
-    </AutoTransition>
   );
 }
 
@@ -273,170 +235,197 @@ export const ShareTrendAreaChart = memo(function ShareTrendAreaChart({
     hasMeasuredVisibility,
   });
 
-  return (
-    <div ref={containerRef} className="relative w-full">
-      <ChartContainer
-        config={chartConfig}
-        className={cn(
-          "h-[360px] w-full aspect-auto transition-opacity duration-200",
-          hasChartSize ? "opacity-100" : "opacity-0",
-          loading
-            ? "[&_.recharts-area-area]:brightness-50"
-            : "[&_.recharts-area-area]:brightness-100",
-          className,
-        )}
-        onChartResize={handleChartResize}
-      >
-        <AreaChart
-          accessibilityLayer
-          data={chartData}
-          margin={chartPlotMargin(true, 12)}
-          syncId={syncId}
-          syncMethod="index"
-          stackOffset="expand"
-        >
-          <CartesianGrid {...CHART_GRID} />
-          <XAxis
-            dataKey="timestampMs"
-            tickFormatter={(value) =>
-              axisFormatter.format(new Date(Number(value ?? 0)))
-            }
-            tickLine={false}
-            axisLine={false}
-            tick={CHART_TICK}
-            tickMargin={8}
-            minTickGap={CHART_MIN_TICK_GAP}
-          />
-          <YAxis
-            domain={[0, 1]}
-            tickFormatter={(value) =>
-              axisPercentFormatter.format(Number(value ?? 0))
-            }
-            tickLine={false}
-            axisLine={false}
-            tick={CHART_TICK}
-            width={44}
-          />
-          <ChartTooltip
-            cursor={{
-              stroke: "var(--muted-foreground)",
-              strokeOpacity: 0.5,
-              strokeWidth: 1,
-            }}
-            content={
-              <ChartTooltipContent
-                className="min-w-[16rem]"
-                indicator="line"
-                labelFormatter={(value, payload) => {
-                  const timestamp = Number(
-                    payload?.[0]?.payload?.timestampMs ?? value ?? 0,
-                  );
-                  return tooltipFormatter.format(new Date(timestamp));
-                }}
-                formatter={(value, name, _item, _index, payload) => {
-                  const row = payload as unknown as Record<string, number>;
-                  const seriesKey = String(name ?? "");
-                  const numeric = Math.max(
-                    0,
-                    Number(row[seriesKey] ?? value ?? 0),
-                  );
-                  const totalVisitors = Math.max(
-                    0,
-                    Number(row.totalVisitors ?? 0),
-                  );
-                  const share = totalVisitors > 0 ? numeric / totalVisitors : 0;
-                  const currentSeries = seriesByKey.get(seriesKey);
-                  const SeriesIcon = currentSeries?.icon;
+  const legendItems = useMemo<ChartLegendItem[]>(
+    () =>
+      series.map((item) => {
+        const SeriesIcon = item.icon;
+        return {
+          key: item.key,
+          label: item.label,
+          color: item.color,
+          content: SeriesIcon ? (
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <SeriesIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">{item.label}</span>
+            </span>
+          ) : undefined,
+        };
+      }),
+    [series],
+  );
+  const showLegendSkeleton = loading && series.length === 0;
+  const legendTransitionKey = showLegendSkeleton
+    ? "loading"
+    : legendItems.length > 0
+      ? "content"
+      : "empty";
 
-                  return (
-                    <div className="flex w-full items-center gap-3">
-                      <span className="inline-flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-                        {SeriesIcon ? (
-                          <SeriesIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                        ) : (
-                          <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-none"
-                            style={{
-                              backgroundColor: currentSeries?.color,
-                            }}
-                          />
-                        )}
-                        <span className="truncate text-muted-foreground">
-                          {currentSeries?.label ?? seriesKey}
-                        </span>
-                      </span>
-                      <span className="ml-auto min-w-[7.5rem] shrink-0 whitespace-nowrap text-right font-mono text-foreground tabular-nums">
-                        {numberFormat(locale, numeric)} ·{" "}
-                        {share < 0.1 ? "\u00a0" : ""}
-                        {sharePercentFormatter.format(share)}
-                      </span>
-                    </div>
-                  );
-                }}
-              />
-            }
-          />
-          {showLegend ? (
-            <ChartLegend
-              height={SHARE_TREND_LEGEND_HEIGHT}
+  return (
+    <div ref={containerRef} className="w-full min-w-0">
+      <div className="relative w-full">
+        <ChartContainer
+          config={chartConfig}
+          className={cn(
+            showLegend ? "h-[312px]" : "h-[360px]",
+            "w-full aspect-auto transition-opacity duration-200",
+            hasChartSize ? "opacity-100" : "opacity-0",
+            loading
+              ? "[&_.recharts-area-area]:brightness-50"
+              : "[&_.recharts-area-area]:brightness-100",
+            className,
+          )}
+          onChartResize={handleChartResize}
+        >
+          <AreaChart
+            accessibilityLayer
+            data={chartData}
+            margin={chartPlotMargin(true, 12)}
+            syncId={syncId}
+            syncMethod="index"
+            stackOffset="expand"
+          >
+            <CartesianGrid {...CHART_GRID} />
+            <XAxis
+              dataKey="timestampMs"
+              tickFormatter={(value) =>
+                axisFormatter.format(new Date(Number(value ?? 0)))
+              }
+              tickLine={false}
+              axisLine={false}
+              tick={CHART_TICK}
+              tickMargin={8}
+              minTickGap={CHART_MIN_TICK_GAP}
+            />
+            <YAxis
+              domain={[0, 1]}
+              tickFormatter={(value) =>
+                axisPercentFormatter.format(Number(value ?? 0))
+              }
+              tickLine={false}
+              axisLine={false}
+              tick={CHART_TICK}
+              width={44}
+            />
+            <ChartTooltip
+              cursor={{
+                stroke: "var(--muted-foreground)",
+                strokeOpacity: 0.5,
+                strokeWidth: 1,
+              }}
               content={
-                <ShareTrendLegendContent
-                  showSkeleton={loading && series.length === 0}
+                <ChartTooltipContent
+                  className="min-w-[16rem]"
+                  indicator="line"
+                  labelFormatter={(value, payload) => {
+                    const timestamp = Number(
+                      payload?.[0]?.payload?.timestampMs ?? value ?? 0,
+                    );
+                    return tooltipFormatter.format(new Date(timestamp));
+                  }}
+                  formatter={(value, name, _item, _index, payload) => {
+                    const row = payload as unknown as Record<string, number>;
+                    const seriesKey = String(name ?? "");
+                    const numeric = Math.max(
+                      0,
+                      Number(row[seriesKey] ?? value ?? 0),
+                    );
+                    const totalVisitors = Math.max(
+                      0,
+                      Number(row.totalVisitors ?? 0),
+                    );
+                    const share =
+                      totalVisitors > 0 ? numeric / totalVisitors : 0;
+                    const currentSeries = seriesByKey.get(seriesKey);
+                    const SeriesIcon = currentSeries?.icon;
+
+                    return (
+                      <div className="flex w-full items-center gap-3">
+                        <span className="inline-flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                          {SeriesIcon ? (
+                            <SeriesIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                          ) : (
+                            <span
+                              className="h-2.5 w-2.5 shrink-0 rounded-none"
+                              style={{
+                                backgroundColor: currentSeries?.color,
+                              }}
+                            />
+                          )}
+                          <span className="truncate text-muted-foreground">
+                            {currentSeries?.label ?? seriesKey}
+                          </span>
+                        </span>
+                        <span className="ml-auto min-w-[7.5rem] shrink-0 whitespace-nowrap text-right font-mono text-foreground tabular-nums">
+                          {numberFormat(locale, numeric)} ·{" "}
+                          {share < 0.1 ? "\u00a0" : ""}
+                          {sharePercentFormatter.format(share)}
+                        </span>
+                      </div>
+                    );
+                  }}
                 />
               }
             />
-          ) : null}
-          {renderSeries.map((item) => (
-            <Area
-              key={item.key}
-              dataKey={item.key}
-              type="monotone"
-              fill={item.color}
-              fillOpacity={
-                item.key === LOADING_SERIES_KEY ? 0 : item.isOther ? 0.18 : 0.42
-              }
-              stroke={item.color}
-              strokeOpacity={item.key === LOADING_SERIES_KEY ? 0.3 : 1}
-              strokeWidth={1.6}
-              dot={false}
-              activeDot={false}
-              stackId="share"
-              isAnimationActive={isAnimationActive}
-              animationDuration={
-                isAnimationActive ? SHARE_TREND_AREA_ANIMATION_DURATION : 0
-              }
-            />
-          ))}
-          {hasChartSize && annotationLayer ? (
-            <Customized
-              component={<ChartAnnotationLayer {...annotationLayer} />}
-            />
-          ) : null}
-        </AreaChart>
-      </ChartContainer>
-      {showLegend && loading && series.length === 0 && !hasChartSize ? (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex h-12 items-start justify-center"
+            {renderSeries.map((item) => (
+              <Area
+                key={item.key}
+                dataKey={item.key}
+                type="monotone"
+                fill={item.color}
+                fillOpacity={
+                  item.key === LOADING_SERIES_KEY
+                    ? 0
+                    : item.isOther
+                      ? 0.18
+                      : 0.42
+                }
+                stroke={item.color}
+                strokeOpacity={item.key === LOADING_SERIES_KEY ? 0.3 : 1}
+                strokeWidth={1.6}
+                dot={false}
+                activeDot={false}
+                stackId="share"
+                isAnimationActive={isAnimationActive}
+                animationDuration={
+                  isAnimationActive ? SHARE_TREND_AREA_ANIMATION_DURATION : 0
+                }
+              />
+            ))}
+            {hasChartSize && annotationLayer ? (
+              <Customized
+                component={<ChartAnnotationLayer {...annotationLayer} />}
+              />
+            ) : null}
+          </AreaChart>
+        </ChartContainer>
+        <AutoTransition
+          initial={false}
+          aria-hidden={!loading && hasChartSize}
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-muted-foreground"
+          transitionKey={loading || !hasChartSize ? "loading" : "ready"}
+          duration={0.2}
+          presenceMode="sync"
         >
-          <ShareTrendLegendSkeleton />
-        </div>
+          {loading || !hasChartSize ? (
+            <Spinner key="share-trend-loading-indicator" className="size-5" />
+          ) : null}
+        </AutoTransition>
+      </div>
+      {showLegend ? (
+        <AutoTransition
+          className="w-full min-w-0"
+          initial={false}
+          transitionKey={legendTransitionKey}
+          duration={0.2}
+          type="crossFade"
+        >
+          {showLegendSkeleton ? (
+            <ShareTrendLegendSkeleton key="loading" />
+          ) : legendItems.length > 0 ? (
+            <ChartLegend key="content" items={legendItems} />
+          ) : null}
+        </AutoTransition>
       ) : null}
-      <AutoTransition
-        initial={false}
-        aria-hidden={!loading && hasChartSize}
-        className={cn(
-          "pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-center text-muted-foreground",
-          showLegend ? "bottom-12" : "bottom-0",
-        )}
-        transitionKey={loading || !hasChartSize ? "loading" : "ready"}
-        duration={0.2}
-        presenceMode="sync"
-      >
-        {loading || !hasChartSize ? (
-          <Spinner key="share-trend-loading-indicator" className="size-5" />
-        ) : null}
-      </AutoTransition>
     </div>
   );
 });

@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import { datasetValue, type TypedDataset } from "@/lib/analytics/dataset";
 import { migrateDashboardConfigV1 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CanvasDashboardDetail } from "@/lib/custom-dashboards/contract/resource-v2";
-import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
+import { legacyDashboards } from "@/lib/custom-dashboards/presets/__tests__/answers";
 import {
   CATEGORY_DIMENSIONS,
   categoryMeasure,
@@ -116,7 +116,7 @@ it("reads all eleven converted V1 Demo dashboards through the browser Worker car
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(nowMs);
   try {
-    const fixtures = demoShowcaseDashboards();
+    const fixtures = legacyDashboards();
     expect(fixtures).toHaveLength(11);
     const categoryChecks = new Set<string>();
     const represented = new Set<string>();
@@ -128,13 +128,21 @@ it("reads all eleven converted V1 Demo dashboards through the browser Worker car
     let checkedKpiHistory = false;
     let checkedTrafficTable = false;
     for (const fixture of fixtures) {
-      const route = "/api/private/dashboards/" + fixture.id;
+      const created = await executeDemoBrowserQuery(
+        "/api/private/dashboards",
+        "POST",
+        { name: fixture.name, teamId: null, config: fixture.config },
+      );
+      expect(created.status, fixture.name).toBe(201);
+      const route =
+        "/api/private/dashboards/" +
+        (created.payload as { dashboard: CanvasDashboardDetail }).dashboard.id;
       const detail = await executeDemoBrowserQuery(route + "?configVersion=2");
       expect(detail.status, fixture.name).toBe(200);
       const { dashboard } = detail.payload as {
         dashboard: CanvasDashboardDetail;
       };
-      expect(dashboard.storedConfigVersion).toBe(1);
+      expect(dashboard.storedConfigVersion).toBe(2);
       expect(dashboard.config.cards).toHaveLength(fixture.config.cards.length);
       for (const [index, card] of dashboard.config.cards.entries()) {
         const name = fixture.name + " / " + card.id;
@@ -333,7 +341,7 @@ it("computes an A–F tile's history with its formula over real per-bucket goal 
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(nowMs);
   try {
-    const fixture = demoShowcaseDashboards().find(
+    const fixture = legacyDashboards().find(
       ({ name }) => name === "Conversions",
     )!;
     const route = "/api/private/dashboards/" + fixture.id;

@@ -64,6 +64,12 @@ export function eventDeletionMutations(
       { tag: `${tag}.event_payload_indexes` },
     ),
     compileD1Mutation(
+      deleteFrom(schema.revenue_conflicts, (columns) =>
+        inSubquery(columns.site_pk, sites()),
+      ),
+      { tag: `${tag}.revenue_conflicts` },
+    ),
+    compileD1Mutation(
       deleteFrom(schema.events, (columns) =>
         inSubquery(columns.site_pk, sites()),
       ),

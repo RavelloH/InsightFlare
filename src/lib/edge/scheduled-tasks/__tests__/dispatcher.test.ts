@@ -208,6 +208,10 @@ describe("internal scheduled task dispatcher", () => {
     const d1 = new FakeD1Database();
     const now = Date.UTC(2026, 7, 31, 10, 30);
     seed(d1, "background_upgrade", 0);
+    d1.db.exec(`
+      CREATE TABLE configs (config_key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+      INSERT INTO configs VALUES ('upgrade.outbound_click_rename', '{"done":true}');
+    `);
     const logger = { info: vi.fn(), warn: vi.fn() };
     runScheduledTask.mockImplementationOnce(
       async (env, _definition, scheduledTime, handler) => {

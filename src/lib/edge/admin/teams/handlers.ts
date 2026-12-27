@@ -61,6 +61,7 @@ import {
   serializeMemberSiteIds,
 } from "@/lib/edge/auth/member-site-access";
 import { deleteLegacyEventCopies } from "@/lib/edge/events/deletion";
+import { fenceDeletedSiteStreams } from "@/lib/edge/ingest/v2/stream-receipt";
 import { REALTIME_USER_HEADER } from "@/lib/edge/ingest/websocket-support";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import { deleteSiteScriptSettings } from "@/lib/edge/sites/settings-store";
@@ -408,6 +409,7 @@ export async function handleTeamsAdmin(
 
       if (siteIds.length > 0) {
         const client = database(env);
+        await fenceDeletedSiteStreams(createDatabaseRuntime(env.DB), siteIds);
         await deleteLegacyEventCopies(createDatabaseRuntime(env.DB), siteIds);
         for (const mutation of teamDeletionMutations(siteIds))
           await client.run(mutation);

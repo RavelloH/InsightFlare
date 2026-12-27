@@ -7,6 +7,7 @@ import {
   RiGlobalLine,
   RiGroupLine,
   RiKey2Line,
+  RiLightbulbLine,
   RiLinksLine,
   RiNotification3Line,
   RiRobot2Line,
@@ -69,6 +70,7 @@ export type AnalyticsNavKey =
   | "integration-grants";
 export const VALID_ANALYTICS_SECTIONS = new Set([
   "realtime",
+  "insights",
   "pages",
   "referrers",
   "sessions",
@@ -82,6 +84,7 @@ export const VALID_ANALYTICS_SECTIONS = new Set([
   "settings",
   "campaigns",
   "attribution",
+  "patterns",
   "funnels",
   "goals",
   "revenue",
@@ -184,6 +187,7 @@ export interface SidebarRouteState {
 }
 export function getTeamSectionIcon(key: string) {
   if (key === "sites") return RiBarChartBoxLine;
+  if (key === "insights") return RiLightbulbLine;
   if (key === "site-management") return RiWindow2Line;
   if (key === "widgets") return RiApps2Line;
   if (key === "notifications") return RiNotification3Line;
@@ -389,6 +393,9 @@ export function parseSidebarRouteState(
         mode: "team",
         activeManagementSectionKey: "manage-users",
       };
+    }
+    if (localPath[1] === "insights") {
+      return { mode: "team", activeTeamSectionKey: "insights" };
     }
     if (localPath[1] === "sites") {
       return {

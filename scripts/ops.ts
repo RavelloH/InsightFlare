@@ -1,6 +1,8 @@
 #!/usr/bin/env tsx
 
+import path from "node:path";
 import process from "node:process";
+import { pathToFileURL } from "node:url";
 
 import {
   type CommonOptions,
@@ -8,14 +10,19 @@ import {
   localCli,
   parseCommonOptions,
   readOption,
+  resolveConfigPath,
+  resolveD1CreateName,
   type StageResult,
   targetEnv,
+  validateEffectiveWranglerEnv,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 
-type OpsAction = "d1:create" | "secret" | "tail";
+type OpsRuntime = ReturnType<typeof createRuntime>;
 
-interface OpsOptions extends CommonOptions {
+export type OpsAction = "d1:create" | "secret" | "tail";
+
+export interface OpsOptions extends CommonOptions {
   action: OpsAction;
   name?: string;
 }
@@ -40,7 +47,7 @@ function parseAction(value: string | undefined): OpsAction {
   throw new Error(`Unsupported ops action: ${value}`);
 }
 
-function parseOpsOptions(argv: string[]): OpsOptions {
+export function parseOpsOptions(argv: string[]): OpsOptions {
   return {
     ...parseCommonOptions(argv),
     action: parseAction(readOption(argv, "action")),
@@ -48,21 +55,37 @@ function parseOpsOptions(argv: string[]): OpsOptions {
   };
 }
 
-function wranglerArgs(options: OpsOptions): string[] {
+export function isInteractiveAction(action: OpsAction): boolean {
+  return action === "secret" || action === "tail";
+}
+
+export function isReadOnlyAction(action: OpsAction): boolean {
+  return action === "tail";
+}
+
+export function wranglerArgs(
+  options: OpsOptions,
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  const { effectiveEnvName } = validateEffectiveWranglerEnv(
+    resolveConfigPath(options.config),
+    options.envName,
+  );
   if (options.action === "tail") {
     const args = ["tail", "--config", options.config];
-    if (options.envName) args.push("--env", options.envName);
+    if (effectiveEnvName) args.push("--env", effectiveEnvName);
     return args;
   }
 
   if (options.action === "d1:create") {
-    return [
-      "d1",
-      "create",
-      options.name || options.database,
-      "--config",
-      options.config,
-    ];
+    const databaseName = resolveD1CreateName({
+      configPath: resolveConfigPath(options.config),
+      env,
+      envName: options.envName,
+      explicitDatabase: options.database,
+      explicitName: options.name,
+    });
+    return ["d1", "create", databaseName, "--config", options.config];
   }
 
   const secretName = options.name || "";
@@ -70,27 +93,35 @@ function wranglerArgs(options: OpsOptions): string[] {
     throw new Error(`Unsupported secret name: ${secretName}`);
   }
   const args = ["secret", "put", secretName, "--config", options.config];
-  if (options.envName) args.push("--env", options.envName);
+  if (effectiveEnvName) args.push("--env", effectiveEnvName);
   return args;
 }
 
-async function runOpsAction(options: OpsOptions): Promise<void> {
+async function runOpsAction(
+  runtime: OpsRuntime,
+  options: OpsOptions,
+): Promise<void> {
   if (options.target !== "cf") {
     throw new Error("ops commands only support target=cf.");
   }
+  const { effectiveEnvName } = validateEffectiveWranglerEnv(
+    resolveConfigPath(options.config),
+    options.envName,
+  );
   await runtime.runCommand(
     process.execPath,
     [
       localCli(ROOT_DIR, "wrangler", "bin/wrangler.js"),
       ...wranglerArgs(options),
     ],
-    targetEnv(options.target),
+    targetEnv(options.target, { envName: effectiveEnvName, syncEnv: true }),
+    ROOT_DIR,
+    undefined,
+    { interactive: isInteractiveAction(options.action) },
   );
 }
 
-const runtime = createRuntime("ops", "Operations");
-
-async function main(): Promise<void> {
+async function main(runtime: OpsRuntime): Promise<void> {
   const options = parseOpsOptions(process.argv.slice(2));
   const startedAt = Date.now();
   const stages: StageResult[] = [];
@@ -98,11 +129,13 @@ async function main(): Promise<void> {
   runtime.logHeader(options);
   runtime.rlog.info(`Action: ${options.action}`);
   if (options.name) runtime.rlog.info(`Name: ${options.name}`);
-  runtime.assertEnvironment(options);
+  runtime.assertEnvironment(options, {
+    readOnly: isReadOnlyAction(options.action),
+  });
 
   stages.push(
     await runtime.runStage(1, 1, "Running operations command", () =>
-      runOpsAction(options),
+      runOpsAction(runtime, options),
     ),
   );
   runtime.logSummary(stages, startedAt);
@@ -111,10 +144,16 @@ async function main(): Promise<void> {
   );
 }
 
-main().catch((error: unknown) => {
-  runtime.rlog.log();
-  runtime.rlog.error("InsightFlare operations command failed");
-  runtime.rlog.error(error instanceof Error ? error.message : String(error));
-  runtime.rlog.error(`Full log: ${runtime.logFilePath}`);
-  process.exitCode = 1;
-});
+if (
+  process.argv[1] &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
+) {
+  const runtime = createRuntime("ops", "Operations");
+  main(runtime).catch((error: unknown) => {
+    runtime.rlog.log();
+    runtime.rlog.error("InsightFlare operations command failed");
+    runtime.rlog.error(error instanceof Error ? error.message : String(error));
+    runtime.rlog.error(`Full log: ${runtime.logFilePath}`);
+    process.exitCode = 1;
+  });
+}

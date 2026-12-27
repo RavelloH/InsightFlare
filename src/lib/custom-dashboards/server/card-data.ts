@@ -26,6 +26,7 @@ import {
   type OperandKey,
   parseFormula,
 } from "@/lib/custom-dashboards/calc/formula";
+import { calendarDateSources } from "@/lib/custom-dashboards/contract/canvas-http";
 import type {
   Binding,
   DashboardCard,
@@ -50,7 +51,10 @@ import {
   assertCanvasExploreGrain,
   CanvasDatasetError,
 } from "@/lib/custom-dashboards/query/canvas-explore-dataset";
-import { pushedCanvasFilter } from "@/lib/custom-dashboards/query/canvas-filter-pushdown";
+import {
+  pushedCanvasFilter,
+  pushedPageSeriesLimit,
+} from "@/lib/custom-dashboards/query/canvas-filter-pushdown";
 import { adaptFixedDataset } from "@/lib/custom-dashboards/query/canvas-fixed-dataset";
 import {
   canonicalCanvasQueryKey,
@@ -1512,6 +1516,7 @@ export type CanvasQueryIntent =
       readonly kind: "explore";
       readonly siteId: string;
       readonly input: SiteExploreQueryDto;
+      readonly pageSeriesLimit?: number;
       readonly filters: FilterDocument;
       readonly factBrush?: ExploreFactBrush;
     };
@@ -1569,12 +1574,19 @@ export interface CanvasCardReadOptions {
     filters: FilterDocument,
     signal: AbortSignal,
     factBrush?: ExploreFactBrush,
-  ) => Promise<AnalyticsResult<ExploreResult>>;
+    pageSeriesLimit?: number,
+  ) => Promise<CanvasExploreResult>;
 }
+
+// The scheduler shares the page across cards, including its sampling provenance.
+export type CanvasExploreResult = AnalyticsResult<ExploreResult> & {
+  readonly demoSampled?: true;
+};
 
 export type CanvasQueryRead =
   | {
       readonly status: "ok" | "partial";
+      readonly demoSampled?: true;
       readonly queryId: string;
       readonly current: TypedDataset;
       readonly reference?: TypedDataset;
@@ -1589,6 +1601,8 @@ export type CanvasQueryRead =
     };
 
 export interface CanvasCardRead {
+  /** Demo Explore used a sample of visit or event facts for this result. */
+  readonly demoSampled?: boolean;
   readonly cardId: string;
   readonly status: "ok" | "partial" | "unavailable" | "not_applicable";
   readonly queriesExecuted: number;
@@ -1836,19 +1850,18 @@ async function exploreCanvasQuery(
   runResolved: ResolvedCanvasRead,
   hasContinuationBudget: (reserve?: number) => boolean | Promise<boolean>,
   resolvedScope?: ResolvedCanvasScopedExplore,
-  admittedFirstPage?: AnalyticsResult<ExploreResult>,
+  admittedFirstPage?: CanvasExploreResult,
   /** A condition that may stand in for reading every further page. */
   pushedFilter?: (window: TimeWindow, pageSize: number) => string | undefined,
   /** A step needs a reference period read as completely as the current one,
    * which a native comparison does not declare. */
   separateReference = false,
+  pageSeriesLimit?: number,
 ): Promise<CanvasQueryRead> {
   const source = query.source;
   const siteId = source.type === "site" ? source.siteId : undefined;
   const siteExecute = options.executeExplore;
-  const resolver = options.privateDashboard
-    ? options.resolveScopedExplore
-    : undefined;
+  const resolver = options.resolveScopedExplore;
   if (siteId === undefined ? !resolver : !siteExecute)
     return {
       queryId: query.id,
@@ -1948,6 +1961,7 @@ async function exploreCanvasQuery(
           ...current,
           ...(ref.status === "partial" ? { status: "partial" as const } : {}),
           reference: ref.current,
+          ...(ref.demoSampled ? { demoSampled: true } : {}),
           ...(!current.continuationReason && ref.continuationReason
             ? { continuationReason: ref.continuationReason }
             : {}),
@@ -1965,7 +1979,7 @@ async function exploreCanvasQuery(
   const readPage = (
     pageInput: SiteExploreQueryDto,
     pageFilters = filters,
-  ): Promise<AnalyticsResult<ExploreResult>> => {
+  ): Promise<CanvasExploreResult> => {
     if (scoped)
       return runResolved(
         scoped.identity,
@@ -1985,18 +1999,36 @@ async function exploreCanvasQuery(
         kind: "explore",
         siteId,
         input: pageInput,
+        ...(pageSeriesLimit ? { pageSeriesLimit } : {}),
         filters: pageFilters,
         factBrush,
       },
       (signal) =>
-        siteExecute(siteId, pageInput, pageFilters, signal, factBrush),
+        siteExecute(
+          siteId,
+          pageInput,
+          pageFilters,
+          signal,
+          factBrush,
+          pageSeriesLimit,
+        ),
     );
   };
   const result = admittedFirstPage ?? (await readPage(input));
   options.signal?.throwIfAborted();
-  // A native comparison holds one page of each period; more groups than that
-  // are read period by period instead.
-  if (!result.ok && compare && result.error.kind === "query-cost-exceeded")
+  const encoder = new TextEncoder();
+  const pageBytes = (data: ExploreResult) =>
+    encoder.encode(JSON.stringify([data.rows, data.comparison?.rows]))
+      .byteLength;
+  let bytes = result.ok ? pageBytes(result.data) : 0;
+  // Retry periods independently when their combined page exceeds the
+  // provider's group limit or the card's byte budget.
+  if (
+    compare &&
+    (result.ok
+      ? bytes > 2 * 1024 * 1024
+      : result.error.kind === "query-cost-exceeded")
+  )
     return exploreCanvasQuery(
       config,
       query,
@@ -2027,11 +2059,6 @@ async function exploreCanvasQuery(
   let nextCursor = result.data.pagination.nextCursor;
   let hasMore = result.data.pagination.hasMore;
   const cursorKeys = new Set<string>();
-  const encoder = new TextEncoder();
-  const pageBytes = (data: ExploreResult) =>
-    encoder.encode(JSON.stringify([data.rows, data.comparison?.rows]))
-      .byteLength;
-  let bytes = pageBytes(result.data);
   let continuationReason: string | undefined;
   const columnsKey = canonicalCanvasQueryKey(result.data.columns);
   const timeKey = canonicalCanvasQueryKey(result.meta.time);
@@ -2154,7 +2181,7 @@ async function exploreCanvasQuery(
     },
     scoped != null,
   );
-  if (narrowed) {
+  if (narrowed || result.data.canvasPageSeries) {
     // Its sums cover the selected groups only, never the whole population.
     const { totals: _totals, ...current } = datasets.current;
     const metadata = { ...current.metadata };
@@ -2168,6 +2195,7 @@ async function exploreCanvasQuery(
       datasets.current.metadata.completeness === "partial" ? "partial" : "ok",
     queryId: query.id,
     ...datasets,
+    ...(result.demoSampled ? { demoSampled: true } : {}),
     ...(continuationReason ? { continuationReason } : {}),
   };
 }
@@ -2187,12 +2215,19 @@ const REREAD_COMPARISON_SHAPES: readonly string[] = [
 async function fixedCanvasQuery(
   config: CanvasReadableConfig,
   query: Exclude<DashboardQueryV2, { kind: "explore" }>,
-  sourceCard: Pick<DashboardCardV2, "id">,
+  sourceCard: Pick<DashboardCardV2, "id" | "visualization">,
   options: CanvasCardReadOptions,
   run: CanvasExecute,
   runResolved: ResolvedCanvasRead,
 ): Promise<CanvasQueryRead> {
-  const cardId = sourceCard.id;
+  const { id: cardId, visualization } = sourceCard;
+  // A calendar cell is one local date, even when a sibling chart groups by week.
+  // Pin the fixed provider and its dataset grain together, including comparisons.
+  if (
+    query.shape === "time-series" &&
+    calendarDateSources(visualization)?.includes(query.id)
+  )
+    options = { ...options, interval: "day" };
   const { context } = query;
   const header = headerReference(query, options);
   const comparability =
@@ -2464,6 +2499,9 @@ async function readCanvasCardQueries(
             intent.filters,
             options.nowMs,
             ...(intent.factBrush ? [intent.factBrush] : []),
+            ...(intent.pageSeriesLimit
+              ? [{ pageSeriesLimit: intent.pageSeriesLimit }]
+              : []),
           ];
     return { authority, operation };
   };
@@ -2680,6 +2718,9 @@ async function readCanvasCardQueries(
           (window, pageSize) =>
             pushedCanvasFilter(card, query, live, window, pageSize),
           separateReference,
+          options.privateDashboard
+            ? pushedPageSeriesLimit(card, query)
+            : undefined,
         );
       const defer =
         currentFirst &&

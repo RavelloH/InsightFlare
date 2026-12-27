@@ -2,11 +2,11 @@ import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  dashboardDetailQueryOptions,
+  canvasDashboardDetailQueryOptions,
   dashboardKeys,
 } from "@/lib/custom-dashboards/client/api";
 import { migrateDashboardConfigV1 } from "@/lib/custom-dashboards/contract/config-v2";
-import { demoOverviewConfig } from "@/lib/custom-dashboards/demo/store";
+import { demoOverviewConfig } from "@/lib/custom-dashboards/presets/__tests__/answers";
 import { startCanvasDashboardReads } from "@/lib/custom-dashboards/server/canvas-initial-reads";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
 import { getDashboardRuntime } from "@/lib/dashboard/server";
@@ -123,23 +123,35 @@ describe("SSR dashboard page", () => {
 describe("detail query with an SSR snapshot", () => {
   it("uses the snapshot once, then fetches", async () => {
     const client = new QueryClient();
-    const snapshot = { dashboard: { id: "from-ssr" } };
-    const options = dashboardDetailQueryOptions(
+    const snapshot = {
+      dashboard: { id: "from-ssr", config: demoOverviewConfig() },
+    };
+    const options = canvasDashboardDetailQueryOptions(
       "u1",
       "d1",
       Promise.resolve(snapshot as never),
     );
-    expect(options.queryKey).toEqual(dashboardKeys.detail("u1", "d1"));
-    await expect(client.fetchQuery(options)).resolves.toBe(snapshot);
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        new Response('{"dashboard":{"id":"fresh"}}', { status: 200 }),
-      );
+    expect(options.queryKey).toEqual(dashboardKeys.canvasDetail("u1", "d1"));
+    await expect(client.fetchQuery(options)).resolves.toMatchObject({
+      dashboard: { id: "from-ssr", configVersion: 2, storedConfigVersion: 1 },
+    });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          dashboard: {
+            id: "fresh",
+            config: migrateDashboardConfigV1(demoOverviewConfig()),
+          },
+        }),
+        { status: 200 },
+      ),
+    );
     vi.stubGlobal("fetch", fetchMock);
     await expect(
       client.fetchQuery({ ...options, staleTime: 0 }),
-    ).resolves.toEqual({ dashboard: { id: "fresh" } });
+    ).resolves.toMatchObject({
+      dashboard: { id: "fresh", configVersion: 2, storedConfigVersion: 2 },
+    });
     vi.unstubAllGlobals();
   });
 });

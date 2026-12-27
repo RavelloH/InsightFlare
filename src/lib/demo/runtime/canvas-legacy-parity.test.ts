@@ -6,12 +6,14 @@ import {
   type DashboardConfigV2,
   migrateDashboardConfigV1,
 } from "@/lib/custom-dashboards/contract/config-v2";
-import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
+import {
+  legacyDashboards,
+  legacyFixture,
+} from "@/lib/custom-dashboards/presets/__tests__/answers";
 import {
   type CanvasCardRead,
   readCanvasCardData,
 } from "@/lib/custom-dashboards/server/card-data";
-import { instantiateTemplate } from "@/lib/custom-dashboards/templates";
 import { generateDemoOverview } from "@/lib/demo/analytics/overview";
 import { DEMO_SITE_PROFILES } from "@/lib/demo/data/site-profiles";
 import { generateDemoTeamDashboard } from "@/lib/demo/realtime/team-dashboard";
@@ -27,9 +29,7 @@ const timeRange = {
 };
 
 function showcase(suffix: string): DashboardConfigV2 {
-  const fixture = demoShowcaseDashboards().find(({ id }) =>
-    id.endsWith(suffix),
-  );
+  const fixture = legacyDashboards().find(({ id }) => id.endsWith(suffix));
   expect(fixture).toBeDefined();
   return migrateDashboardConfigV1(fixture!.config);
 }
@@ -288,11 +288,8 @@ describe("migrated V1 Demo dashboards read the same fixture figures as V1", () =
 
   it("binds a migrated radar's axis to the fixed category field", async () => {
     // No preset uses a radar any more, so build one the way presets did.
-    const radarConfig = instantiateTemplate(
+    const radarConfig = legacyFixture(
       {
-        id: "radar",
-        version: 1,
-        sourceSlots: ["primary"],
         cards: [
           {
             visualization: "radar",
@@ -359,11 +356,8 @@ describe("migrated V1 Demo dashboards read the same fixture figures as V1", () =
   );
 
   it("does not start site-set history the per-card read budget cannot finish", async () => {
-    const sitesConfig = instantiateTemplate(
+    const sitesConfig = legacyFixture(
       {
-        id: "sites",
-        version: 1,
-        sourceSlots: ["primary"],
         cards: [
           {
             visualization: "metric",

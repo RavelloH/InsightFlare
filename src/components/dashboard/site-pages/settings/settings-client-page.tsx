@@ -5,10 +5,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import {
-  managementQueryOptions,
-  type SiteSettingsInitialData,
-} from "@/lib/dashboard/management-data";
-import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
+  siteConfigQueryOptions,
+  siteSnippetQueryOptions,
+} from "@/lib/dashboard/management-query-options";
 import type { SiteData } from "@/lib/dashboard-api/client/edge";
 import { navigateWithTransition } from "@/lib/page-transition";
 import { normalizeWebDomain } from "@/lib/project-type";
@@ -18,6 +17,7 @@ import type { SiteSettingsConfig } from "@/lib/site-settings";
 import { BasicSection } from "./basic-section";
 import { CollectionSection } from "./collection-section";
 import { DangerSection } from "./danger-section";
+import { InsightsSection, useInsightSettings } from "./insights-section";
 import { LeaveDialog, useLeaveGuard } from "./leave-guard";
 import { ReportsSection } from "./reports-section";
 import { RulesSection } from "./rules-section";
@@ -54,47 +54,6 @@ import { TrackerPlugins } from "./tracker-plugins";
 
 const BASIC_FORM_ID = "site-settings-basic";
 
-export function siteConfigQueryOptions(
-  userId: string,
-  siteId: string,
-  deferred?: SiteSettingsClientPageProps["deferredConfig"],
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    ["dashboard", "site-config", siteId, userId],
-    (signal) =>
-      requestAdminService<SiteSettingsConfig>("site-config", {
-        params: { siteId },
-        signal,
-      }),
-    (snapshot: Pick<SiteSettingsInitialData, "config" | "fetchedAt">) =>
-      snapshot.config,
-    deferred,
-    retainInFlight,
-  );
-}
-export function siteSnippetQueryOptions(
-  userId: string,
-  siteId: string,
-  deferred?: SiteSettingsClientPageProps["deferredSnippet"],
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    ["dashboard", "site-script-snippet", siteId, userId],
-    async (signal) =>
-      (
-        await requestAdminService<{
-          siteId: string;
-          src: string;
-          snippet: string;
-        }>("script-snippet", { params: { siteId }, signal })
-      ).snippet,
-    (snapshot: Pick<SiteSettingsInitialData, "scriptSnippet" | "fetchedAt">) =>
-      snapshot.scriptSnippet,
-    deferred,
-    retainInFlight,
-  );
-}
 function resolveCollectorEndpoint(
   snippet: string | undefined,
   origin: string,
@@ -207,6 +166,7 @@ export function SettingsClientPage({
     }),
     [config, errors, serverOnly],
   );
+  const insights = useInsightSettings(site.id, messages);
   const infoPatch = siteInfoPatch(info, savedInfo);
   const dirty = {
     basic: Object.keys(infoPatch).length > 0,
@@ -214,6 +174,7 @@ export function SettingsClientPage({
     plugins: changes.plugins.dirty,
     rules: changes.rules.dirty,
     reports: changes.reports.dirty,
+    insights: insights.dirty,
   };
   const { blocker, allowLeavingTo } = useLeaveGuard(
     Object.values(dirty).some(Boolean),
@@ -366,7 +327,16 @@ export function SettingsClientPage({
           setInvalidDomain(false);
         }}
       />
-    ) : section === "danger" ? null : (
+    ) : section === "danger" ? null : section === "insights" ? (
+      <SettingsSaveBar
+        saving={insights.saving}
+        disabled={disabled}
+        copy={copy}
+        dirty={insights.dirty}
+        onDiscard={insights.discard}
+        onSave={insights.save}
+      />
+    ) : (
       <SettingsSaveBar
         {...shared}
         dirty={changes[section].dirty}
@@ -437,6 +407,20 @@ export function SettingsClientPage({
             onDelete={deleteSite}
             messages={messages}
           />
+        ) : section === "insights" ? (
+          <SettingsReady
+            key={section}
+            status={insights.status}
+            loadingLabel={messages.common.loading}
+            errorLabel={messages.insights.loadFailed}
+          >
+            <InsightsSection
+              state={insights}
+              disabled={disabled || insights.saving}
+              locale={locale}
+              messages={messages}
+            />
+          </SettingsReady>
         ) : (
           <SettingsReady
             key={section}

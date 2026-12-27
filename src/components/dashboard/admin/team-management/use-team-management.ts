@@ -7,10 +7,9 @@ import { useHydrated } from "@/hooks/use-hydrated";
 import { intlLocale } from "@/lib/dashboard/format";
 import {
   type CreatedTeamInviteData,
-  managementQueryOptions,
   type TeamInviteData,
-  type TeamManagementInitialData,
 } from "@/lib/dashboard/management-data";
+import { teamManagementQueryOptions } from "@/lib/dashboard/management-query-options";
 import { canAdministerTeam, canManageTeam } from "@/lib/dashboard/permissions";
 import {
   buildTeamAggregateTrend,
@@ -33,37 +32,12 @@ import {
   buildSitePath,
   emptyOverviewMetrics,
   emptySiteMetricChangeRates,
-  fetchTeamInvites,
-  fetchTeamMembers,
-  fetchTeamSites,
   getSiteSlug,
   postJson,
   sortSitesForInitialOrder,
   withSiteSlug,
 } from "./model";
 import type { TeamManagementClientProps } from "./types";
-export function teamManagementQueryOptions(
-  userId: string,
-  teamId: string,
-  canManage: boolean,
-  deferred?: Promise<TeamManagementInitialData | null> | null,
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    ["dashboard", "team-management-data", teamId, canManage, userId],
-    async (signal) => {
-      const [members, invites, sites] = await Promise.all([
-        fetchTeamMembers(teamId, signal),
-        canManage ? fetchTeamInvites(teamId, signal) : Promise.resolve([]),
-        canManage ? fetchTeamSites(teamId, signal) : Promise.resolve([]),
-      ]);
-      return { members, invites, sites, fetchedAt: Date.now() };
-    },
-    (snapshot: TeamManagementInitialData) => snapshot,
-    deferred,
-    retainInFlight,
-  );
-}
 export function useTeamManagement({
   locale,
   messages,

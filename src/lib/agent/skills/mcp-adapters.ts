@@ -134,10 +134,11 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
     queries: ["attribution.report", "attribution.paths"],
   },
   path_analysis: {
-    tools: ["query"],
+    tools: ["query", "search_records"],
     steps: [
       "Query session_paths. Set start to see where visitors go next, direction=backward with end to see what comes before, and both for the ways between them; missed shows the sessions that do not arrive.",
       "If most paths differ, merge pages with directories or leave out steps with exclude. Use a funnel for fixed steps in order. Report the share of sessions with its denominator, and the paths within other.",
+      "To look at the sessions behind a number, use search_records with type=session and the same options in sessionPath, with at or path for one place or path. Requires analytics_detail:read and journey:read.",
     ],
     queries: ["session_paths", "traffic.pages", "events.types"],
   },
@@ -195,16 +196,33 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
     ],
   },
   realtime_monitoring: {
+    intent:
+      "Read the current active visitor estimate or authorized live events and sessions.",
     tools: ["query"],
     steps: [
-      "Use realtime for the current aggregate snapshot. Specialized realtime record lists are not exposed through MCP; do not substitute historical records as live results.",
+      "Use realtime with no view for the active visitor estimate. Use realtime.events with analytics_detail:read, or realtime.sessions and realtime.visitors with journey:read and analytics_detail:read, for limited samples.",
+      "Report the capture time and window. Historical records and realtime observations are different datasets.",
     ],
-    queries: ["realtime"],
+    queries: [
+      "realtime",
+      "realtime.events",
+      "realtime.sessions",
+      "realtime.visitors",
+    ],
   },
   saved_filter_inspection: {
-    tools: ["discover", "get_resource", "process_filter"],
+    intent: "Find, inspect and manage reusable saved filters.",
+    tools: [
+      "discover",
+      "get_resource",
+      "process_filter",
+      "save_resource",
+      "delete_resource",
+    ],
     steps: [
       "Discover saved_filter resources. Read the selected definition and preserve its scope when applying it.",
+      "Validate the DSL with process_filter. Preview requested creates or updates with save_resource. For execution, supply an idempotency key on create or the current version on update.",
+      "Preview deletion and confirm the exact ID and version. Saved filters can be used by downstream consumers.",
     ],
   },
   project_inventory_and_management: {
@@ -219,6 +237,7 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
     ],
   },
   site_management: {
+    intent: "Read, create or update a site after reviewing its current state.",
     tools: ["discover", "get_resource", "create_site", "update_site"],
     steps: [
       "Discover an authorized whole team for creation; preview and execute with an idempotency key. For update, read metadata/version and preview the patch. MCP does not support deleting sites.",

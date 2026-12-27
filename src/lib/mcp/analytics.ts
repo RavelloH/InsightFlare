@@ -1,3 +1,4 @@
+import { systemEventRegistry } from "@insightflare/sdk-core/registry";
 import type { z } from "zod";
 
 import { AgentValidationError } from "@/lib/agent/validation/issues";
@@ -21,7 +22,10 @@ import {
   projectAttributionPaths,
   projectAttributionReport,
 } from "@/lib/attribution/results";
-import { principalCanvasExploreExecutor } from "@/lib/custom-dashboards/server/canvas-principal";
+import {
+  principalCanvasExploreExecutor,
+  principalCanvasScopedExploreResolver,
+} from "@/lib/custom-dashboards/server/canvas-principal";
 import { createDatabaseRuntime } from "@/lib/db";
 import {
   EVENT_EXPLORE_DEADLINE_MS,
@@ -48,6 +52,7 @@ import {
   teamQueryContext,
   validateScopedFilterSemantics,
 } from "@/lib/edge/analytics/contract";
+import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import {
   analyticsFilterFieldsForPrincipal,
   assertAnalyticsFilterAccess,
@@ -59,9 +64,19 @@ import {
   siteAccess,
 } from "@/lib/edge/auth/principal";
 import { ACTIVE_NOW_WINDOW_MS } from "@/lib/edge/ingest/constants";
+import {
+  listInsights,
+  readInsightSitesOfTeams,
+} from "@/lib/edge/insights/insight-store";
+import { repeatRefusedReads } from "@/lib/edge/runtime/d1-overload";
 import type { readEventProducerSelection } from "@/lib/edge/sites/event-producer-selection";
 import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
+import {
+  decodePageCursor,
+  encodePageCursor,
+  paginationBinding,
+} from "@/lib/pagination";
 import {
   projectRevenueBreakdown,
   projectRevenueSummary,
@@ -302,6 +317,7 @@ export function toolsFor(
   const canReadDefinitions = principal.scopes.includes("analysis:read");
   const allowedTypes = allowedQueryTypes(principal);
   const db = createDatabaseRuntime(env.DB);
+  const accessDb = repeatRefusedReads(db);
   const now = capturedAtMs;
   const actorUserId = principal.kind === "oauth" ? principal.userId : undefined;
   const definitions = createAnalysisDefinitionReader(
@@ -316,7 +332,7 @@ export function toolsFor(
     if (!sites.has(id))
       sites.set(
         id,
-        db.first({
+        accessDb.first({
           sql: "SELECT id FROM sites WHERE team_id=? AND id=?",
           bindings: [teamId, id],
         }),
@@ -436,11 +452,6 @@ export function toolsFor(
     const exploreDeadline =
       type === "explore" ? Date.now() + EVENT_EXPLORE_DEADLINE_MS : undefined;
     if (!allowedTypes.includes(type)) throw Error("denied");
-    if (
-      type === "realtime" &&
-      (input.filter || (input.scope && input.scope !== "auto"))
-    )
-      throw Error("invalid_input");
     const siteId = input.subject.id;
     const team = input.subject.type === "team";
     const entry = registry[type];
@@ -449,6 +460,11 @@ export function toolsFor(
       compareTo && "compare" in entry && entry.compare !== "separate"
         ? entry.compare
         : entry.operation;
+    if (
+      op === "realtime" &&
+      (input.filter || (input.scope && input.scope !== "auto"))
+    )
+      throw Error("invalid_input");
     if (team && siteId !== teamId) throw Error("denied");
     if (
       (entry.subject !== "both" && entry.subject !== input.subject.type) ||
@@ -458,7 +474,7 @@ export function toolsFor(
     const allowedSiteIds =
       team && all
         ? (
-            await db.all<{ id: string }>({
+            await accessDb.all<{ id: string }>({
               sql: "SELECT id FROM sites WHERE team_id=? ORDER BY id",
               bindings: [teamId],
             })
@@ -607,7 +623,62 @@ export function toolsFor(
             ? parseCompareParams(type, input.params ?? {})
             : parseCompareParams("traffic.summary", input.params ?? {})
           : null;
+    if (
+      (type === "traffic.breakdown" &&
+        input.params?.dimension === "traffic.channel") ||
+      (type === "traffic.cross_breakdown" &&
+        (input.params?.primaryDimension === "traffic.channel" ||
+          input.params?.secondaryDimension === "traffic.channel"))
+    ) {
+      const field =
+        type === "traffic.breakdown"
+          ? "dimension"
+          : input.params?.primaryDimension === "traffic.channel"
+            ? "primaryDimension"
+            : "secondaryDimension";
+      throw new AgentValidationError(
+        [
+          {
+            path: ["params", field],
+            reason: "unsupported_dimension",
+            suggestion:
+              "Use type=traffic, view=channels to group by channel, or use traffic.channel in a filter.",
+          },
+        ],
+        { topic: "query", item: "traffic.channels" },
+      );
+    }
     const validated = comparison ?? parseQueryParams(type, input.params ?? {});
+    if (
+      (type === "events.detail" ||
+        type === "events.fields" ||
+        type === "events.field_values") &&
+      "eventName" in validated &&
+      typeof validated.eventName === "string" &&
+      (parseEventKey(validated.eventName)?.system ||
+        systemEventRegistry.get(validated.eventName))
+    ) {
+      // An old custom event may genuinely have this name. Preserve that lookup
+      // before telling callers how to select a system identity explicitly.
+      await authorize(siteId);
+      const ordinary = await db.first({
+        sql: "SELECT id FROM event_names WHERE owner_scope=(SELECT site_pk FROM site_identities WHERE site_id=?) AND name=?",
+        bindings: [siteId, validated.eventName],
+        tag: "mcp.ordinary-event-name",
+      });
+      if (!ordinary)
+        throw new AgentValidationError(
+          [
+            {
+              path: ["params", "eventName"],
+              reason: "unsupported_event_identity",
+              suggestion:
+                "For a system event use query(type=explore), params.source=event and params.eventTargets with the system:<name> key from events.types.",
+            },
+          ],
+          { topic: "query", item: "explore" },
+        );
+    }
     const {
       cursor: suppliedCursor,
       limit: _pageLimit,
@@ -658,7 +729,7 @@ export function toolsFor(
     const days = (Date.parse(range.to) - Date.parse(range.from)) / 86400000;
     if (
       (op === "retention" && days > 90) ||
-      (params.interval === "hour" && days > 31)
+      ((op === "traffic-patterns" || params.interval === "hour") && days > 31)
     )
       throw Error("invalid_range");
     if (
@@ -1092,7 +1163,66 @@ export function toolsFor(
             projectAttributionPaths,
           );
         }
+        case "traffic-patterns":
+          return runtime.execute(
+            op,
+            {
+              ...baseQuery,
+              ...options["traffic.patterns"].parse(params),
+              timeZone: time.reportingTimeZone,
+            },
+            execution,
+          );
         case "realtime": {
+          if (
+            type === "realtime.events" ||
+            type === "realtime.sessions" ||
+            type === "realtime.visitors"
+          ) {
+            const isEvents = type === "realtime.events";
+            const { limit } = options[type].parse(params);
+            const live = await runtime.execute(
+              op,
+              {
+                ...baseQuery,
+                siteId,
+                mode: isEvents ? "events" : "sessions",
+                limit,
+              },
+              execution,
+            );
+            if (!live.ok) throwMcpAnalyticsError(live.error);
+            if (!("items" in live.data)) throw Error("query_failed");
+            if (isEvents) {
+              const items = live.data.items
+                .filter((item) => "eventType" in item)
+                .map(({ eventType, eventKind, eventName, eventAt }) => ({
+                  eventType,
+                  eventKind,
+                  eventName,
+                  eventAt,
+                }));
+              return { ...live, data: { asOf: now, items } };
+            }
+            const idField =
+              type === "realtime.visitors" ? "visitorId" : "sessionId";
+            const byId = new Map<string, number>();
+            // Snapshots order active visits by latest activity. Limit the sample before deduplication.
+            for (const item of live.data.items.slice(0, limit)) {
+              if ("eventType" in item) continue;
+              const id = item[idField];
+              if (id)
+                byId.set(
+                  id,
+                  Math.max(byId.get(id) ?? -Infinity, item.lastActivityAt),
+                );
+            }
+            const items = [...byId].map(([id, lastActivityAt]) => ({
+              [idField]: id,
+              lastActivityAt,
+            }));
+            return { ...live, data: { asOf: now, items } };
+          }
           const live = await runtime.execute(
             op,
             { ...baseQuery, siteId, mode: "active-visitors" },
@@ -1253,6 +1383,15 @@ export function toolsFor(
   const dashboardAccess: DashboardAccess = {
     scopes: principal.scopes,
     allowWholeTeam: all,
+    resolveCanvasScopedExplore: principalCanvasScopedExploreResolver(
+      env,
+      async () => {
+        const actor = canvasAnalyticsActor(principal);
+        const team = await dashboardAccess.resolveTeam(teamId);
+        return actor && team ? { ...actor, siteIds: [...team.siteIds] } : null;
+      },
+      now,
+    ),
     capturedAtMs: now,
     executeQuery: (input) => run(query.parse(dashboardQuery(input)), signal),
     executeCanvasExplore: principalCanvasExploreExecutor(
@@ -1263,7 +1402,7 @@ export function toolsFor(
     signal,
     resolveTeam: async (id) => {
       if (id !== teamId) return null;
-      const rows = await db.all<{ id: string }>({
+      const rows = await accessDb.all<{ id: string }>({
         sql: "SELECT id FROM sites WHERE team_id=?",
         bindings: [teamId],
       });
@@ -1402,6 +1541,7 @@ export function toolsFor(
           search,
           subject: target,
           resourceType,
+          insightFilters,
           teamId: requestedTeamId,
           includeConfiguration,
           queryType,
@@ -1413,6 +1553,7 @@ export function toolsFor(
           source,
           subject: target,
           resourceType,
+          insightFilters,
         });
         if (requestedTeamId && type !== "site" && type !== "project")
           throw Error("invalid_input");
@@ -1487,6 +1628,135 @@ export function toolsFor(
           );
         }
         if (type === "resource") {
+          if (resourceType === "insight") {
+            if (!target || target.type === "personal" || !canReadDefinitions)
+              throw Error("denied");
+            if (search)
+              throw new AgentValidationError(
+                [
+                  {
+                    path: ["search"],
+                    reason: "unsupported_parameter",
+                    suggestion: "Use insightFilters to filter insight results.",
+                  },
+                ],
+                { topic: "resources", item: "insight" },
+              );
+            if (target.type === "site") {
+              if (insightFilters?.siteIds)
+                throw new AgentValidationError([
+                  {
+                    path: ["insightFilters", "siteIds"],
+                    reason: "unsupported_parameter",
+                    suggestion: "Use siteIds with a team subject.",
+                  },
+                ]);
+              await authorize(target.id);
+            } else if (target.id !== teamId) {
+              throw Error("denied");
+            }
+            const permittedSites = (
+              await readInsightSitesOfTeams(env, [teamId])
+            ).filter(({ id }) => includesSite(access, id));
+            const permittedIds = new Set(permittedSites.map(({ id }) => id));
+            const requested =
+              target.type === "site" ? [target.id] : insightFilters?.siteIds;
+            if (requested?.some((id) => !permittedIds.has(id)))
+              throw Error("denied");
+            const requestedIds = requested ? new Set(requested) : permittedIds;
+            const scopedSites = permittedSites.filter(({ id }) =>
+              requestedIds.has(id),
+            );
+            const scopedIds = scopedSites.map(({ id }) => id);
+            const { category, status, importantOnly, from, to } =
+              insightFilters ?? {};
+            const binding = await paginationBinding([
+              "mcp-insights-v2",
+              principal.grantId ?? principal.keyId,
+              target,
+              scopedIds,
+              category,
+              status,
+              importantOnly,
+              from,
+              to,
+            ]);
+            const after = await decodePageCursor(
+              env,
+              binding,
+              cursor,
+              "insights",
+              (value) => {
+                if (!value || typeof value !== "object") return null;
+                const { day, id } = value as Record<string, unknown>;
+                return typeof day === "number" &&
+                  Number.isSafeInteger(day) &&
+                  typeof id === "string"
+                  ? { day, id }
+                  : null;
+              },
+            );
+            const dayMs = 86_400_000;
+            const page = await listInsights(env, scopedIds, {
+              limit: Math.min(limit, 50),
+              cursor: after ?? undefined,
+              category,
+              status,
+              important: importantOnly,
+              fromDay: from ? Date.parse(from) / dayMs : undefined,
+              toDay: to ? Date.parse(to) / dayMs : undefined,
+            });
+            const coverage = scopedSites
+              .slice(0, 50)
+              .map(({ id, enabled, timeZone, lastDay }) => ({
+                siteId: id,
+                enabled,
+                timeZone,
+                analyzedThrough:
+                  lastDay === null
+                    ? null
+                    : new Date(lastDay * dayMs).toISOString().slice(0, 10),
+              }));
+            return {
+              items: page.items.map(
+                ({
+                  id,
+                  siteId,
+                  family,
+                  direction,
+                  status,
+                  important,
+                  startDay,
+                  lastDay,
+                  timeZone,
+                  handling,
+                }) => ({
+                  id,
+                  siteId,
+                  family,
+                  direction,
+                  status,
+                  important,
+                  startDay,
+                  lastDay,
+                  timeZone,
+                  handling,
+                }),
+              ),
+              sites: coverage,
+              coverage: {
+                siteCount: scopedSites.length,
+                analyzedSiteCount: scopedSites.filter(
+                  ({ lastDay }) => lastDay !== null,
+                ).length,
+                truncated: scopedSites.length > coverage.length,
+              },
+              hasMore: page.next !== null,
+              cursor: page.next
+                ? await encodePageCursor(env, binding, page.next)
+                : null,
+            };
+          }
           if (
             !target ||
             target.type !== "site" ||
@@ -1495,6 +1765,8 @@ export function toolsFor(
           )
             throw Error("denied");
           await authorize(target.id);
+          if (resourceType === "notification_rule")
+            throw Error("unsupported_subject");
           if (resourceType === "annotation") {
             const rows = await db.all<{
               id: string;

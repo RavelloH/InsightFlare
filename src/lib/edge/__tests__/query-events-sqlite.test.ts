@@ -1009,7 +1009,7 @@ describe("event detail D1 SQL", () => {
     }
   });
 
-  it("executes the funnel plan as one staged SQLite statement", async () => {
+  it("executes the funnel plan as one SQLite statement", async () => {
     const { env, d1 } = createSqliteEventEnv();
 
     try {
@@ -1031,8 +1031,7 @@ describe("event detail D1 SQL", () => {
       expect(analysis.summary.totalProgressions).toBe(1);
       expect(analysis.summary.convertedProgressions).toBe(1);
       expect(d1.calls).toHaveLength(1);
-      expect(d1.calls[0]?.sql).toContain("reached_0 AS");
-      expect(d1.calls[0]?.sql).toContain("reached_1 AS");
+      expect(d1.calls[0]?.sql).toContain("GLOB '*a*|*b*'");
     } finally {
       d1.close();
     }
@@ -1424,6 +1423,12 @@ describe("event detail D1 SQL", () => {
       expect(sessions.rows).toMatchObject([
         { sessionId: "session-event-only", views: 0, events: 1 },
       ]);
+      // A search keeps the full rows, which the unpaged aggregation reads.
+      await querySessionListPageFromD1(env, siteId, window, sessionFilters, {
+        limit: 1,
+        sort: { key: "startedAt", direction: "desc" },
+        search: "event-only",
+      });
       const sessionQuery = d1.calls.at(-1)!;
       const sessionBaseline =
         sessionQuery.sql.slice(
@@ -1454,6 +1459,11 @@ describe("event detail D1 SQL", () => {
       expect(visitors.rows).toMatchObject([
         { visitorId: "visitor-event-only", views: 0, events: 1 },
       ]);
+      await queryVisitorListPageFromD1(env, siteId, window, visitorFilters, {
+        limit: 1,
+        sort: { key: "lastSeenAt", direction: "desc" },
+        search: "event-only",
+      });
       const visitorQuery = d1.calls.at(-1)!;
       const visitorBaseline =
         visitorQuery.sql.slice(

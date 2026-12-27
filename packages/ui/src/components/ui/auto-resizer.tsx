@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { type Easing, motion } from "motion/react";
 
+import { cn } from "../../lib/utils";
+
 // All AutoResizer content nodes use the same ResizeObserver. Each subscriber
 // retains its own measurement frame and animation state.
 const resizeSubscribers = new Map<Element, () => void>();
@@ -136,7 +138,7 @@ export function AutoResizer({
   return (
     <motion.div
       data-slot="auto-resizer"
-      className={className}
+      className={cn("min-w-0 max-w-full", className)}
       style={{
         alignItems: animateWidth ? "flex-start" : undefined,
         overflow: "hidden",
@@ -150,6 +152,7 @@ export function AutoResizer({
     >
       <div
         ref={contentRef}
+        className={animateWidth ? undefined : "min-w-0 max-w-full w-full"}
         style={
           animateWidth
             ? {

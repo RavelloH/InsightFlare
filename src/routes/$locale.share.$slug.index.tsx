@@ -1,11 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { OverviewClientPage } from "@/components/dashboard/site-pages/overview/overview-client-page";
-import { APP_NAME } from "@/lib/constants";
 import { sharePath } from "@/lib/dashboard/share-path";
+import { sharePageTitle } from "@/lib/page-title";
 export const Route = createFileRoute("/$locale/share/$slug/")({
   head: ({ match }) => ({
-    meta: [{ title: `${match.context.shareContext.site.name} - ${APP_NAME}` }],
+    meta: [{ title: sharePageTitle(match.context.shareContext.site.name) }],
   }),
   component: Page,
 });

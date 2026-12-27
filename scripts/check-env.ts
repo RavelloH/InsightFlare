@@ -8,8 +8,12 @@ import { createScriptLogger } from "./shared/logger";
 
 const rlog = createScriptLogger();
 
+export const MIN_SECRET_LENGTH = 32;
+export const MIN_SECRET_ENTROPY = 3.5;
+
 // 计算香农熵
-function calculateShannonEntropy(str: string): number {
+export function calculateShannonEntropy(str: string): number {
+  if (str.length === 0) return 0;
   const len = str.length;
   const frequencies = new Map<string, number>();
   for (const char of str) {
@@ -29,22 +33,29 @@ function generateStrongSecret(): string {
 }
 
 // 密钥验证器
-function validateSecret(value: string, minLength: number = 32): string | null {
+export function validateSecret(
+  value: string,
+  minLength: number = MIN_SECRET_LENGTH,
+): string | null {
   if (value.length < minLength) {
     return `Should be at least ${minLength} characters long for security`;
   }
   const entropy = calculateShannonEntropy(value);
-  if (entropy < 3.5) {
-    return `Entropy is too low (${entropy.toFixed(2)}). Please use a more random secret (aim for > 3.5).`;
+  if (entropy < MIN_SECRET_ENTROPY) {
+    return `Entropy is too low (${entropy.toFixed(2)}). Please use a more random secret (aim for > ${MIN_SECRET_ENTROPY}).`;
   }
   return null;
 }
 
 // 检查是否有可用的 secret 来源
-function hasUsableSecretSource(): boolean {
+export function hasUsableSecretSource(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
   // 检查 MAIN_SECRET 或 DAILY_SALT_SECRET（root secret）
-  const rootSecret = process.env.MAIN_SECRET || process.env.DAILY_SALT_SECRET;
-  if (rootSecret && rootSecret.length >= 16) return true;
+  for (const key of ["MAIN_SECRET", "DAILY_SALT_SECRET"] as const) {
+    const value = env[key];
+    if (value && validateSecret(value) === null) return true;
+  }
 
   return false;
 }
@@ -66,7 +77,7 @@ const REQUIRED_ENV_VARS: Array<{
   {
     name: "DAILY_SALT_SECRET",
     description: "Alternative root secret (used if MAIN_SECRET not set)",
-    validator: (value: string) => validateSecret(value, 16),
+    validator: (value: string) => validateSecret(value),
     optional: true, // 可选，与 MAIN_SECRET 互为回退
   },
 ];
@@ -137,7 +148,13 @@ export async function checkEnvironmentVariables(options?: {
   // 检查是否有至少一个可用的 secret 来源
   // 与 src/lib/secrets.ts 中的回退逻辑一致
   if (!hasUsableSecretSource()) {
-    if (strict) {
+    if (!runtimeSecretsAvailable) {
+      if (!hasErrors) {
+        rlog.info(
+          "  ○ Runtime secrets are not available during Cloudflare build; they will be checked at runtime.",
+        );
+      }
+    } else if (strict) {
       rlog.error("");
       rlog.error("  ✗ No usable secret found!");
       rlog.error("    At least one of the following must be set:");
@@ -147,10 +164,6 @@ export async function checkEnvironmentVariables(options?: {
       const generated = generateStrongSecret();
       rlog.info(`    Suggested MAIN_SECRET: ${generated}`);
       hasErrors = true;
-    } else if (!runtimeSecretsAvailable) {
-      rlog.info(
-        "  ○ Runtime secrets are not available during Cloudflare build; they will be checked at runtime.",
-      );
     } else {
       rlog.warn("  ⚠ No secret configured, using insecure defaults (dev only)");
       hasWarnings = true;

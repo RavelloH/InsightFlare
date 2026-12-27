@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import jetBrainsMonoLatinUrl from "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?url";
 import { FlagAssetProvider } from "@insightflare/product-ui/flag-icon";
 import { Badge } from "@insightflare/ui/badge";
@@ -294,6 +294,10 @@ function ErrorPageLayout({
   reportUrl: string;
   details: { errorName: string; errorMessage: string } | null;
 }) {
+  useEffect(() => {
+    document.title = `${title} - ${APP_NAME}`;
+  }, [title]);
+
   const rows = [
     [copy.statusLabel, String(status)],
     [copy.reasonLabel, reason],

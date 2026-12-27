@@ -162,7 +162,9 @@ export function localizedTaskInfo(
               ? labels.taskDefinitions.database_maintenance
               : task.key === "performance_report"
                 ? labels.taskDefinitions.automatic_issue_feedback
-                : null;
+                : task.key === "site_insights"
+                  ? labels.taskDefinitions.site_insights
+                  : null;
   return {
     name: definition?.name ?? task.name,
     description: definition?.description ?? task.description ?? "",

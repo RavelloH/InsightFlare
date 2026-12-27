@@ -1,7 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { canvasSavedCardBatchRequest } from "@/lib/custom-dashboards/contract/canvas-http";
+import {
+  canvasCardReadIdentity,
+  canvasSavedCardBatchRequest,
+} from "@/lib/custom-dashboards/contract/canvas-http";
 import {
   type DashboardCardV2,
   dashboardConfigV2Schema,
@@ -10,6 +13,8 @@ import {
 import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import { CANVAS_POOL_PROOF_DASHBOARD_ID } from "@/lib/custom-dashboards/demo/canvas-showcases";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
+import { legacyDashboards } from "@/lib/custom-dashboards/presets/__tests__/answers";
+import { readCanvasCardBatch } from "@/lib/custom-dashboards/server/canvas-card-batch";
 import { readCanvasCardData } from "@/lib/custom-dashboards/server/card-data";
 import { generateDemoRetention } from "@/lib/demo/analytics/retention";
 import { DEMO_SITE_PROFILES } from "@/lib/demo/data/site-profiles";
@@ -25,6 +30,168 @@ const timeRange = {
   to: "2026-12-16T00:00:00Z",
   timeZone: "UTC",
 };
+
+describe("Demo preset data", () => {
+  const dashboards = demoShowcaseDashboards();
+  const read = (preset: string, suffix: string, window = timeRange) => {
+    const { config } = dashboards.find(({ id }) => id.endsWith(suffix))!;
+    const card = config.cards.find(({ id }) => id.startsWith(preset + "-"))!;
+    return readDemoCanvasCardData({ config, card, nowMs, timeRange: window });
+  };
+
+  it("refreshes the data when a weekly line becomes a calendar, but not for title edits", () => {
+    const { config } = dashboards.find(({ id }) => id.endsWith("d012"))!;
+    const calendar = config.cards.find(({ id }) =>
+      id.startsWith("activity-calendar-"),
+    )!;
+    const identity = canvasCardReadIdentity(calendar);
+    expect(canvasCardReadIdentity({ ...calendar, title: "Activity" })).toBe(
+      identity,
+    );
+    const visual = calendar.visualization;
+    if (visual.mode !== "preset") throw new Error("Expected calendar preset");
+    expect(
+      canvasCardReadIdentity({
+        ...calendar,
+        visualization: {
+          ...visual,
+          presetId: "line",
+          bindings: {
+            time: visual.bindings.date!,
+            value: visual.bindings.value!,
+          },
+        },
+      }),
+    ).not.toBe(identity);
+  });
+
+  it.each(["site", "team"] as const)(
+    "keeps a daily %s calendar when the dashboard groups by week",
+    async (source) => {
+      const { config } = dashboards.find(({ id }) => id.endsWith("d012"))!;
+      const calendar = config.cards.find(({ id }) =>
+        id.startsWith("activity-calendar-"),
+      )!;
+      const card =
+        source === "site"
+          ? calendar
+          : {
+              ...calendar,
+              queries: calendar.queries.map((query) => ({
+                ...query,
+                source: { type: "team" as const, teamId: "demo-team-001" },
+              })),
+            };
+      const result = await readDemoCanvasCardData({
+        config,
+        card,
+        nowMs,
+        timeRange,
+        interval: "week",
+      });
+      expect(result.status).toBe("ok");
+      expect(result.datasets[0]!.metadata.grain).toBe("day");
+      expect(result.datasets[0]!.rows.length).toBeGreaterThan(1);
+      expect(result.demoSampled).toBeUndefined();
+    },
+  );
+
+  it.each(["site", "team"] as const)(
+    "retains sampling for both cards sharing a %s Explore read",
+    async (source) => {
+      const { config } = dashboards.find(({ id }) => id.endsWith("d008"))!;
+      const campaign = config.cards.find(({ id }) =>
+        id.startsWith("campaigns-"),
+      )!;
+      const first =
+        source === "site"
+          ? campaign
+          : {
+              ...campaign,
+              queries: campaign.queries.map((query) => ({
+                ...query,
+                source: { type: "team" as const, teamId: "demo-team-001" },
+              })),
+            };
+      const cards = [first, { ...first, id: "copy" }];
+      // Keep the entire team within the Demo visit budget.
+      const window = { ...timeRange, from: "2026-12-15T21:00:00Z" };
+      let executions = 0;
+      const batch = await readCanvasCardBatch(
+        { cards },
+        cards.map((card) => card.id),
+        (card, scheduler) =>
+          readDemoCanvasCardData({
+            config,
+            card,
+            nowMs,
+            timeRange: window,
+            scheduler,
+          }),
+        { onExecute: () => executions++ },
+      );
+      expect(executions).toBe(1);
+      for (const item of batch)
+        expect(item).toMatchObject({
+          data: { status: "ok", demoSampled: true },
+        });
+    },
+  );
+
+  it("uses the scoreboard's site volumes for each day's team trend", async () => {
+    const [trend, scoreboard] = await Promise.all([
+      read("site-trend", "d002"),
+      read("site-scoreboard", "d002"),
+    ]);
+    expect(trend.status).toBe("ok");
+    expect(trend.demoSampled).toBeUndefined();
+    const rows = trend.datasets[0]!.rows;
+    const totals = new Map<string, number>();
+    for (const { values } of rows) {
+      const { series, value } = values;
+      if (series?.kind !== "value" || value?.kind !== "value")
+        throw new Error("Missing traffic");
+      const site = String(series.value);
+      totals.set(site, (totals.get(site) ?? 0) + Number(value.value));
+    }
+    expect(totals.size).toBeGreaterThan(1);
+    expect(rows.length).toBe(totals.size * 2);
+    const sites = scoreboard.datasets[0]!.rows;
+    expect(sites.length).toBeGreaterThan(0);
+    for (const { values } of sites) {
+      const { category, views } = values;
+      if (category?.kind !== "value" || views?.kind !== "value")
+        throw new Error("Missing scoreboard row");
+      // Counts round independently at each day boundary.
+      expect(
+        Math.abs(totals.get(String(category.value))! - Number(views.value)),
+      ).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("can rank the newsroom's most viewed pages over a month", async () => {
+    const trend = await read("page-trend", "d007", {
+      ...timeRange,
+      from: "2026-11-16T00:00:00Z",
+    });
+    expect(trend.queries).toMatchObject([{ status: "ok" }]);
+    expect(trend.transformIssues).toEqual([]);
+    expect(trend.datasets.at(-1)!.rows.length).toBeGreaterThan(5);
+  });
+
+  it("marks sampled reports and excludes visits with no campaign from the ranking", async () => {
+    const result = await read("campaigns", "d008");
+    expect(result.status).toBe("ok");
+    expect(result.demoSampled).toBe(true);
+    const rows = result.datasets.at(-1)!.rows;
+    expect(rows.length).toBeGreaterThan(0);
+    for (const { values } of rows)
+      expect(values.category).toMatchObject({
+        kind: "value",
+        value: expect.stringMatching(/\S/),
+      });
+  });
+});
 
 describe("Demo Canvas across sites", () => {
   const read = async (source: unknown, definition: unknown) => {
@@ -290,7 +457,7 @@ describe("Demo Canvas #258 fixed-query compatibility", () => {
     });
   });
   it("runs migrated Website Overview cards from actual fixtures with separate prior window data", async () => {
-    const showcase = demoShowcaseDashboards().find(
+    const showcase = legacyDashboards().find(
       ({ name }) => name === "Website overview",
     );
     expect(showcase).toBeDefined();
@@ -326,7 +493,7 @@ describe("Demo Canvas #258 fixed-query compatibility", () => {
   it.each(["Website overview", "Web Vitals"])(
     "keeps selected private buckets for migrated %s",
     async (name) => {
-      const showcase = demoShowcaseDashboards().find(
+      const showcase = legacyDashboards().find(
         (fixture) => fixture.name === name,
       )!;
       const config = migrateDashboardConfigV1(showcase.config);
@@ -380,7 +547,7 @@ describe("Demo Canvas #258 fixed-query compatibility", () => {
   );
 
   it("returns real legacy funnel progression instead of inferring from generic group totals", async () => {
-    const showcase = demoShowcaseDashboards().find(
+    const showcase = legacyDashboards().find(
       ({ name }) => name === "Conversions",
     );
     expect(showcase).toBeDefined();

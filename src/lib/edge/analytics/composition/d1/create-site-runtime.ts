@@ -19,6 +19,7 @@ import { registerSessionPathProviders } from "./session-paths";
 import type { D1SiteRuntimeBindings } from "./shared";
 import { registerSiteContractProviders } from "./site";
 import { registerTechnologyProviders } from "./technology";
+import { registerTrafficPatternsProviders } from "./traffic-patterns";
 
 export type { D1ReadDiagnostics } from "@/lib/edge/analytics/providers/d1/internal/diagnostics";
 
@@ -51,6 +52,7 @@ export function createD1SiteProviderRegistry(options: D1SiteRuntimeBindings) {
   registerRevenueProviders(registry, options);
   registerAttributionProviders(registry, options);
   registerSessionPathProviders(registry, options);
+  registerTrafficPatternsProviders(registry, options);
   registerJourneyProviders(registry, options);
   registerTechnologyProviders(registry, options);
   registerFunnelProvider(registry, options);

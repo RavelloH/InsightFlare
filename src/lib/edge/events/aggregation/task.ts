@@ -11,7 +11,7 @@ import {
   meterDatabase,
   resolveStepRunner,
 } from "./loopback";
-import { HOUR_MS, recordAggregationFailure } from "./pipeline";
+import { HOUR_MS, recordAggregationFailure, type StepResult } from "./pipeline";
 
 /**
  * Scheduled Event aggregation: a bounded number of steps per run, served
@@ -37,11 +37,17 @@ export const AGGREGATION_RUN_LIMITS = {
 
 export interface AggregationRunSummary {
   sites: number;
+  /** Steps that made actual protected progress (excludes idle, stale, and failed). */
   steps: number;
+  /** Total steps attempted against the per-tick step budget (including idle, stale, and failed). */
+  attemptedSteps: number;
   published: number;
   skipped: number;
+  idle: number;
   stale: number;
   failed: number;
+  /** Malformed properties_json rows counted via addCountOnly during compute steps. */
+  malformedPayloads: number;
   /** 1 when steps ran through loopback RPC, 0 when in-process. */
   loopback: number;
   /** Runner calls (RPC invocations in loopback mode). */
@@ -112,6 +118,25 @@ async function candidateSites(
   return candidates;
 }
 
+export interface AggregationSiteFailure {
+  sitePk: number;
+  error: string;
+}
+
+export interface AggregationMalformedPayloadSummary {
+  sitePk: number;
+  hour?: number;
+  malformedPayloads: number;
+}
+
+function isProgressStepResult(result: StepResult): boolean {
+  return result !== "idle" && result !== "stale";
+}
+
+function truncateErrorMessage(error: unknown): string {
+  return String(error instanceof Error ? error.message : error).slice(0, 400);
+}
+
 export async function runEventAggregation(input: {
   db: DatabaseRuntime;
   now: number;
@@ -120,6 +145,13 @@ export async function runEventAggregation(input: {
   runner?: AggregationStepRunner;
   /** Wall clock, injectable for tests. */
   clock?: () => number;
+  onSiteFailure?: (failure: AggregationSiteFailure) => void | Promise<void>;
+  onFailureRecordError?: (
+    failure: AggregationSiteFailure,
+  ) => void | Promise<void>;
+  onMalformedPayloads?: (
+    report: AggregationMalformedPayloadSummary,
+  ) => void | Promise<void>;
 }): Promise<AggregationRunSummary> {
   const clock = input.clock ?? Date.now;
   const runner =
@@ -139,10 +171,13 @@ export async function runEventAggregation(input: {
   const summary: AggregationRunSummary = {
     sites: 0,
     steps: 0,
+    attemptedSteps: 0,
     published: 0,
     skipped: 0,
+    idle: 0,
     stale: 0,
     failed: 0,
+    malformedPayloads: 0,
     loopback: loopback ? 1 : 0,
     calls: 0,
     statements: 0,
@@ -162,9 +197,13 @@ export async function runEventAggregation(input: {
   let active = await candidateSites(coordinator.db, input.now);
   summary.sites = active.length;
   const tokens = new Map<number, string>();
-  const failures = new Map<number, number>();
+  const malformedReports = new Map<
+    string,
+    AggregationMalformedPayloadSummary
+  >();
+  let budgetSteps = 0;
   const outOfBudget = () =>
-    summary.steps >= steps || clock() - startedAt >= timeBudget;
+    budgetSteps >= steps || clock() - startedAt >= timeBudget;
   while (active.length) {
     if (outOfBudget()) {
       summary.budgetExhausted = 1;
@@ -185,7 +224,7 @@ export async function runEventAggregation(input: {
           sitePk,
           now: input.now,
           token: tokens.get(sitePk) ?? null,
-          steps: Math.max(1, Math.min(perCall, steps - summary.steps)),
+          steps: Math.max(1, Math.min(perCall, steps - budgetSteps)),
         });
         if (response.token) tokens.set(sitePk, response.token);
         else tokens.delete(sitePk);
@@ -197,37 +236,87 @@ export async function runEventAggregation(input: {
           summary.maxCallMs,
           response.metrics.durationMs,
         );
-        summary.steps += response.results.length;
+        budgetSteps += response.results.length;
         for (const result of response.results) {
+          if (isProgressStepResult(result)) summary.steps += 1;
           if (result === "published") summary.published += 1;
           if (result === "skipped") summary.skipped += 1;
+          if (result === "idle") summary.idle += 1;
           if (result === "stale") summary.stale += 1;
           last = result;
         }
+        const reportedMalformedHours = (
+          response.malformedPayloadHours ?? []
+        ).filter((entry) => entry.count > 0);
+        const reportedMalformedFromHours = reportedMalformedHours.reduce(
+          (total, entry) => total + entry.count,
+          0,
+        );
+        const reportedMalformedTotal = Math.max(
+          response.malformedPayloads ?? 0,
+          reportedMalformedFromHours,
+        );
+        if (reportedMalformedTotal > 0) {
+          summary.malformedPayloads += reportedMalformedTotal;
+          if (reportedMalformedHours.length > 0) {
+            for (const entry of reportedMalformedHours) {
+              const key = `${sitePk}:${entry.hour}`;
+              const existing = malformedReports.get(key);
+              if (existing) {
+                existing.malformedPayloads += entry.count;
+              } else if (malformedReports.size < AGGREGATION_RUN_LIMITS.sites) {
+                malformedReports.set(key, {
+                  sitePk,
+                  hour: entry.hour,
+                  malformedPayloads: entry.count,
+                });
+              }
+            }
+          } else {
+            const key = `${sitePk}:`;
+            const existing = malformedReports.get(key);
+            if (existing) {
+              existing.malformedPayloads += reportedMalformedTotal;
+            } else if (malformedReports.size < AGGREGATION_RUN_LIMITS.sites) {
+              malformedReports.set(key, {
+                sitePk,
+                malformedPayloads: reportedMalformedTotal,
+              });
+            }
+          }
+        }
         if (response.error !== undefined) {
-          summary.steps += 1;
+          budgetSteps += 1;
           failure = new Error(response.error);
         }
       } catch (error) {
         // A rejected RPC (platform limit, crash) is isolated like a step error.
         summary.unmeteredCalls += 1;
-        summary.steps += 1;
+        budgetSteps += 1;
         failure = error;
       }
       if (failure !== undefined) {
         summary.failed += 1;
-        const attempt = (failures.get(sitePk) ?? 0) + 1;
-        failures.set(sitePk, attempt);
+        const message = truncateErrorMessage(failure);
+        await input.onSiteFailure?.({ sitePk, error: message });
         try {
           await recordAggregationFailure(
             coordinator.db,
             sitePk,
             input.now,
             failure,
-            attempt,
           );
-        } catch {
+        } catch (recordError) {
           // Backoff is best effort; the claim lease still bounds retries.
+          const recordMessage = truncateErrorMessage(recordError);
+          currentInvocationLogger()?.warn(
+            "event_aggregation.failure_record_failed",
+            { sitePk, error: recordMessage },
+          );
+          await input.onFailureRecordError?.({
+            sitePk,
+            error: recordMessage,
+          });
         }
         continue;
       }
@@ -235,7 +324,16 @@ export async function runEventAggregation(input: {
     }
     active = next;
   }
+  for (const report of malformedReports.values()) {
+    currentInvocationLogger()?.warn("event_aggregation.malformed_payload", {
+      sitePk: report.sitePk,
+      ...(report.hour === undefined ? {} : { hour: report.hour }),
+      malformedPayloads: report.malformedPayloads,
+    });
+    await input.onMalformedPayloads?.(report);
+  }
   const usage = coordinator.read();
+  summary.attemptedSteps = budgetSteps;
   summary.coordinatorStatements = usage.statements;
   summary.coordinatorRowsRead = usage.rowsRead;
   summary.coordinatorRowsWritten = usage.rowsWritten;
@@ -255,19 +353,89 @@ export async function runEventAggregationTask(
   >,
 ): Promise<ScheduledTaskOutcome> {
   const db = createDatabaseRuntime(context.env.DB);
+  const siteFailures = new Map<number, string>();
+  const failureRecordErrors = new Map<number, string>();
+  const malformedPayloadReports: AggregationMalformedPayloadSummary[] = [];
   const summary = await runEventAggregation({
     db,
     now: context.scheduledTime ?? context.startedAt,
     runner: resolveStepRunner(context.env, db),
+    onSiteFailure: ({ sitePk, error }) => {
+      if (
+        !siteFailures.has(sitePk) &&
+        siteFailures.size < AGGREGATION_RUN_LIMITS.sites
+      ) {
+        siteFailures.set(sitePk, error);
+      }
+    },
+    onFailureRecordError: ({ sitePk, error }) => {
+      if (
+        !failureRecordErrors.has(sitePk) &&
+        failureRecordErrors.size < AGGREGATION_RUN_LIMITS.sites
+      ) {
+        failureRecordErrors.set(sitePk, error);
+      }
+    },
+    onMalformedPayloads: (report) => {
+      if (malformedPayloadReports.length < AGGREGATION_RUN_LIMITS.sites) {
+        malformedPayloadReports.push(report);
+      }
+    },
   });
-  currentInvocationLogger()?.info("event_aggregation.run", { ...summary });
+  for (const [sitePk, error] of siteFailures) {
+    await context.logger.error?.(
+      "event_aggregation_site_failed",
+      "Event hourly aggregation site failed",
+      { sitePk, error },
+    );
+  }
+  for (const [sitePk, error] of failureRecordErrors) {
+    await context.logger.warn?.(
+      "event_aggregation_failure_record_failed",
+      "Failed to record event hourly aggregation failure",
+      { sitePk, error },
+    );
+  }
+  for (const report of malformedPayloadReports) {
+    await context.logger.warn?.(
+      "event_aggregation_malformed_payload",
+      "Event hourly aggregation encountered malformed properties_json",
+      {
+        sitePk: report.sitePk,
+        ...(report.hour === undefined ? {} : { hour: report.hour }),
+        malformedPayloads: report.malformedPayloads,
+      },
+    );
+  }
+  currentInvocationLogger()?.info("event_aggregation.run", {
+    sites: summary.sites,
+    steps: summary.steps,
+    published: summary.published,
+    failed: summary.failed,
+    calls: summary.calls,
+    statements: summary.statements,
+    rowsRead: summary.rowsRead,
+    rowsWritten: summary.rowsWritten,
+    unmeteredCalls: summary.unmeteredCalls,
+    durationMs: summary.durationMs,
+    maxCallMs: summary.maxCallMs,
+    budgetExhausted: summary.budgetExhausted,
+  });
   await context.logger.info(
     "event_aggregation_completed",
     "Event hourly aggregation completed",
     { ...summary },
   );
+  const status: ScheduledTaskOutcome["status"] =
+    summary.failed > 0
+      ? summary.steps > 0
+        ? "partial"
+        : "failed"
+      : summary.steps === 0
+        ? "skipped"
+        : "success";
   return {
-    status: summary.steps === 0 ? "skipped" : "success",
+    status,
     summary: { ...summary },
   };
 }

@@ -33,7 +33,7 @@ export function demoEventDimensionRows(
   return [...buckets.entries()]
     .map(([label, bucket]) => ({
       label,
-      views: bucket.events,
+      views: Math.round(bucket.events * dataset.viewWeight),
       sessions: Math.max(
         0,
         Math.round(weightedSessionCount(dataset, bucket.sessions)),
@@ -85,7 +85,7 @@ function demoEventGeoRows(
     .map(([value, bucket]) => ({
       value,
       label: bucket.label,
-      views: bucket.events,
+      views: Math.round(bucket.events * dataset.viewWeight),
       sessions: Math.max(
         0,
         Math.round(weightedSessionCount(dataset, bucket.sessions)),

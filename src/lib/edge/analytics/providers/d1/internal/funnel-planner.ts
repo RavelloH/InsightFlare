@@ -1,10 +1,8 @@
 import {
-  type FilterDocument,
   type FunnelConfigV2,
   type FunnelStepV2,
   MAX_FUNNEL_STEPS,
   parseFunnelStepFilter,
-  planObservationFilter,
 } from "@/lib/edge/analytics/contract";
 
 import {
@@ -18,7 +16,6 @@ import type { ScopedDatasetSql, SqlBinding } from "./scoped-dataset";
 export { FUNNEL_SQL_CTES_PER_STEP, FUNNEL_SQL_STRUCTURAL_BUDGET };
 export type { FunnelSqlStructuralBudget };
 import {
-  compileMarkedObservationSource,
   executeObservationFilterOnScopedDataset,
   type ScopedObservationFilterSql,
 } from "./scoped-dataset";
@@ -396,7 +393,6 @@ function buildFunnelCteParts(
   options: {
     readonly allowHistoricalOverLimit?: boolean;
     readonly analysis?: boolean;
-    readonly matches?: ReadonlyMap<string, FunnelMatches>;
   } = {},
 ): FunnelCteParts {
   if (options.allowHistoricalOverLimit) {
@@ -404,15 +400,12 @@ function buildFunnelCteParts(
   } else {
     assertConfigShape(config);
   }
-  const match = (step: FunnelStepV2, prefix: string) => {
-    const shared = options.matches?.get(step.filterDsl);
-    if (shared) return { ...shared, ctes: "", bindings: [] };
-    return executeObservationFilterOnScopedDataset(
+  const match = (step: FunnelStepV2, prefix: string) =>
+    executeObservationFilterOnScopedDataset(
       dataset,
       parseFunnelStepFilter(step),
       prefix,
     );
-  };
   const identity = identityColumn(config.progressionScope);
   const visitorWindow = config.progressionScope === "visitor";
   const funnelCtes: string[] = [];
@@ -446,7 +439,7 @@ function buildFunnelCteParts(
         repeatedPrefix === config.steps.length - 1))
   ) {
     const filter = match(config.steps[0]!, "funnel_step_0");
-    if (filter.ctes) funnelCtes.push(filter.ctes.trim());
+    funnelCtes.push(filter.ctes.trim());
     funnelCtes.push(witnessCte(0, filter, identity, true));
     filterBindings.push(...filter.bindings);
     const order = `PARTITION BY site_pk, ${identity} ORDER BY observed_at, observation_rank, sequence, source_id`;
@@ -493,7 +486,7 @@ function buildFunnelCteParts(
     if (!existing) {
       witnessesByFilter?.set(step.filterDsl, witnesses);
       const filter = match(step, `funnel_step_${stepIndex}`);
-      if (filter.ctes) funnelCtes.push(filter.ctes.trim());
+      funnelCtes.push(filter.ctes.trim());
       filterBindings.push(...filter.bindings);
       if (stepIndex === 0) firstFilter = filter;
       funnelCtes.push(
@@ -567,7 +560,8 @@ function assertConfigShape(config: FunnelConfigV2): void {
     throw new Error("session_funnel_conversion_window_must_be_null");
   }
 }
-function assertHistoricalConfigShape(config: FunnelConfigV2): void {
+/** Rejects what no plan can read, and accepts what was stored before v2. */
+export function assertHistoricalConfigShape(config: FunnelConfigV2): void {
   if (!Number.isSafeInteger(config.steps.length) || config.steps.length < 1) {
     throw new Error("funnel_steps_required");
   }
@@ -712,77 +706,3 @@ export function buildFunnelMembershipSqlPlan(
 }
 /** Alias kept concise for callers that use planner terminology. */
 export const planFunnelSql = buildFunnelSqlPlan;
-
-// Project predicates once over each domain, preserving the original order
-// and first-step identity rules in independent, locally scoped WITH clauses.
-export function buildFunnelBatchPlan(
-  configs: readonly FunnelConfigV2[],
-  dataset: ScopedDatasetSql,
-  inlineTextLists = true,
-) {
-  const matches = new Map<string, FunnelMatches>();
-  const filters: FilterDocument[] = [];
-  const relations: string[] = [];
-  const uses = new Map<string, number>();
-  for (const config of configs) {
-    // The first step is read twice: for its own count and to start a session.
-    for (const dsl of [
-      ...new Set(config.steps.map((step) => step.filterDsl)),
-      config.steps[0]!.filterDsl,
-    ])
-      uses.set(dsl, (uses.get(dsl) ?? 0) + 1);
-  }
-  for (const config of configs) {
-    for (const step of config.steps) {
-      if (matches.has(step.filterDsl)) continue;
-      const index = filters.length;
-      const filter = parseFunnelStepFilter(step);
-      const plan = planObservationFilter(filter.root);
-      const marker = index ? "match_" + index : "is_goal";
-      const relation = (domain: "visit" | "event") => {
-        const name = `batch_${domain}_${index}`;
-        const available = plan[domain].kind !== "none";
-        const materialize =
-          available && uses.get(step.filterDsl)! > 1 ? "MATERIALIZED " : "";
-        const columns =
-          domain === "visit"
-            ? "started_at,visit_id"
-            : "occurred_at,event_id,sequence";
-        relations.push(
-          `${name} AS ${materialize}(SELECT site_pk,session_id,visitor_id,${columns} FROM batch_${domain}s WHERE ${available ? marker + "=1" : "0"})`,
-        );
-        return name;
-      };
-      matches.set(step.filterDsl, {
-        matchedVisitRelation: relation("visit"),
-        matchedEventRelation: relation("event"),
-      });
-      filters.push(filter);
-    }
-  }
-  const source = compileMarkedObservationSource(dataset, filters[0]!, false, {
-    extraFilters: filters.slice(1),
-    funnel: true,
-    inlineTextLists,
-  });
-  const bindings = [...dataset.bindings, ...source.bindings];
-  const selects = configs.map((config, slot) => {
-    const parts = buildFunnelCteParts(config, dataset, {
-      analysis: true,
-      matches,
-    });
-    const result = resultSql(config.steps, parts.firstFilter);
-    if (config.progressionScope === "visitor")
-      bindings.push({ value: config.conversionWindowMs! });
-    bindings.push(...config.steps.map((step) => ({ value: step.id })));
-    return `SELECT ${slot} AS slot, counts.* FROM (
-WITH ${[...parts.funnelCtes, ...result.ctes].join(",\n")}
-${result.sql}
-) counts`;
-  });
-  return {
-    sql: `WITH ${dataset.ctes.trim()}, ${source.cte}, ${relations.join(",\n")}
-${selects.join("\nUNION ALL\n")}`,
-    bindings,
-  };
-}

@@ -51,6 +51,8 @@ interface ComparisonPanelProps {
   readonly messages: AppMessages;
   readonly onApply: (settings: ComparisonSettings) => void;
   readonly onCancel: () => void;
+  /** Present while a comparison is on. */
+  readonly onClose?: () => void;
   readonly resolvedScope: FilterScope;
   readonly siteId?: string;
   readonly timeWindow: TimeWindow;
@@ -200,6 +202,7 @@ export function ComparisonPanel({
   messages,
   onApply,
   onCancel,
+  onClose,
   resolvedScope,
   siteId,
   timeWindow,
@@ -330,6 +333,16 @@ export function ComparisonPanel({
           {options}
         </VerticalScrollMask>
         <div className="flex shrink-0 justify-end gap-2 border-t border-border bg-background pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+          {onClose ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="mr-auto"
+              onClick={onClose}
+            >
+              {messages.dashboardHeader.compareClose}
+            </Button>
+          ) : null}
           <Button type="button" variant="outline" onClick={onCancel}>
             <RiCloseLine data-icon="inline-start" />
             <span>{messages.dashboardHeader.compareCancel}</span>

@@ -31,7 +31,9 @@ export const toolDetails = {
       teamId:
         "Only with type=site or project; required for OAuth project discovery.",
       resourceType:
-        "Required for type=resource. goal/funnel/saved_filter/annotation use site subject; dashboard uses personal/team subject.",
+        "Required for type=resource. Insights use site/team; notification rules use team; Dashboard uses personal/team. Goals, funnels, saved filters and annotations use a site.",
+      insightFilters:
+        "For insight discovery, filter by category, status, importantOnly or half-open local calendar dates from/to. With a team subject, siteIds selects up to 50 authorized sites.",
       queryType:
         "For metric, dimension or capability, restrict to a supported query. An explicit explore capability includes target-resolved detailed limits.",
       scopedExplore:
@@ -40,7 +42,7 @@ export const toolDetails = {
         "For Explore metric/dimension only: visit or event. Discover returns predefined Visit metrics and numeric field identifiers, or Event aggregate operations, count entities and permitted payload types. Dimension uses specify supported grains.",
       search: "Search returned catalog entries or names.",
       cursor:
-        "Continuation from the same discovery type, queryType, source, search and subject.",
+        "Continuation from the same discovery type, queryType, source, search, subject and insight filters.",
       limit: "Bound the page; use items or sites/teams as documented.",
     },
     result:
@@ -169,21 +171,24 @@ export const toolDetails = {
       subject: "Site for site-level resources, personal/team for dashboards.",
       type: "Select actual resource type.",
       id: "Discovered resource ID; site and tracking_settings must match site subject.",
-      view: "definition; data/both for supported analysis resources or one dashboard card.",
+      view: "definition; data/both for supported analysis resources. Use data for up to four Dashboard cards.",
       timeRange:
         "Optional data read range. For dashboard cards, omission uses the dashboard default range in UTC; binding-specific ranges override it.",
       includeConfig:
-        "Site metadata or complete dashboard configuration; cannot be combined with cardId.",
+        "Site metadata or complete Dashboard configuration. Omit for tracking_settings, which already includes settings. Omit when reading cards.",
       configVersion:
-        "Dashboard only, optional 2 for the Canvas contract. A stored V1 dashboard can be read as V2 without saving or incrementing its revision; omit to keep the stored V1 view. A stored V2 dashboard returns V2 by default.",
+        "Dashboard only. Canvas V2 is the default and the only accepted selector. A V1 row is converted on read without saving or advancing its revision.",
       includeReferences:
         "OAuth definition reads for goal/funnel/saved_filter only. Bounded visible dashboard reference scan; never a global dependency check.",
       cardId: "Single dashboard card; mutually exclusive with includeConfig.",
+      cardIds:
+        "For dashboard view=data, one to four unique card IDs instead of cardId.",
     },
     result:
       "Most analysis definition reads return data and version; project definition returns data (type, slug, domain) only. Use site metadata for the edit version. Dashboard summaries provide card IDs, revision and edit/delete indicators. Tracking settings contain tracking/privacy/blocking and one shared version.",
     limitations: [
-      "Dashboard data/both requires cardId, no includeConfig. V1 returns binding results. V2 MCP responses use typed-dataset-refs-v1: resolve each query's datasetId/referenceDatasetId in datasets/referenceDatasets. If MCP text is a canvas_card_data_reference receipt, read the full result in structuredContent.data. If it is a dashboard_reference, a long dashboard was sent once: read structuredContent. See dashboard/data for limits and statuses.",
+      "For Dashboard view=data, use cardId or up to four unique cardIds. For view=both, use cardId. Omit includeConfig for either data view.",
+      "Dashboard MCP responses use typed-dataset-refs-v1: resolve each query's datasetId/referenceDatasetId in datasets/referenceDatasets. If MCP text is a canvas_card_data_reference receipt, read the full result in structuredContent.data. If it is a dashboard_reference, a long dashboard was sent once: read structuredContent. See dashboard/data for limits and statuses.",
     ],
   },
   save_resource: {
@@ -293,16 +298,20 @@ export const toolDetails = {
       convertTo:
         "Orders only: also return each amount converted to this ISO 4217 currency.",
       refundStatus: "Orders only: none, partial or full.",
+      link: "Orders only: visit, direct, missing or none, as in the link of an order.",
       search: "Orders only: part of the order ID.",
       filter:
-        "Optional shared DSL, inline or saved filter for orders or standalone event search. Applied before pagination. Saved filters require analysis:read; payload predicates require event_schema:read as well as analytics_detail:read.",
+        "Optional shared DSL, inline or saved filter for orders, standalone event search or sessionPath, where it selects whole sessions. Applied before pagination. Saved filters require analysis:read; payload predicates require event_schema:read as well as analytics_detail:read.",
       eventKey:
         "Optional stable custom:<name> or system:<name> selector for standalone event search.",
       includeRelated:
         "Optional. With journey:read, return authorized anonymous relationship IDs; absent relationships are null.",
       funnelStage:
         "For a visitor or session list, use {funnelId, stepId, outcome: reached|unconverted_in_range}. Requires analysis:read, journey:read and analytics_detail:read. The record type must match the funnel progression scope.",
-      timeRange: "Required; maximum seven days, or 366 for orders.",
+      sessionPath:
+        "Sessions only: those behind a session_paths report. Its params without limit and includeFlows, and optionally at:{step,node} for one place as in flows (node null: the path is over before the step) or path:{steps,more} for exactly one of its paths. Use the timeRange and filter of the report. Not together with relatedTo or funnelStage.",
+      timeRange:
+        "Required; maximum seven days, or 366 for orders and with sessionPath.",
       relatedTo:
         "Optional {type:visitor|session,id}. Use only visitor→session, visitor→event, or session→event; other combinations are rejected.",
       page: "page.limit 1–100 (default 20) and page.cursor from pagination.nextCursor.",
@@ -351,7 +360,7 @@ export const toolDetails = {
       id: "Run ID from query_system.",
     },
     result:
-      "data includes task_key, status, started_at_ms, finished_at_ms and duration_ms.",
+      "data includes task_key, status, started_at_ms, finished_at_ms, duration_ms and reason_category.",
     limitations: [
       "No private logs or error messages. Status alone cannot prove root cause.",
     ],

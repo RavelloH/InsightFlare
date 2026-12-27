@@ -70,7 +70,13 @@ export function projectRevenueSummary(report: RevenueReport) {
         conversionRate: visitors ? entry.buyers / visitors : null,
         orderLinks: entry.identity,
       })),
-      diagnostics,
+      diagnostics: diagnostics && {
+        ...diagnostics,
+        issues: diagnostics.issues.map(({ occurredAt, ...issue }) => ({
+          ...issue,
+          occurredAt: iso(occurredAt),
+        })),
+      },
     },
     currencyConversion: reportConversion(report),
   };

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { requireSession } from "@/lib/edge/auth/session-auth";
+import { retryD1Overload } from "@/lib/edge/runtime/d1-overload";
 import { readConfig } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
 import { canonicalOrigin } from "@/lib/instance-origin";
@@ -12,7 +13,7 @@ import { parseProtocolJson } from "./json";
 import { clientScopeCeilingSql, scope, validScopes } from "./scopes";
 import type { UserOAuthStore } from "./user-store";
 export async function readInstance(env: Env) {
-  const value = await readConfig(env, "instance");
+  const value = await retryD1Overload(() => readConfig(env, "instance"));
   if (!value) return null;
   if (
     !canonicalOrigin(value.publicOrigin) ||

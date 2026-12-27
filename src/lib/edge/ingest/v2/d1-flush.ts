@@ -13,7 +13,9 @@ import { consumeDependencies, nextDependencyAt } from "./dependency-consumer";
 import type { LogDoStorageEngine } from "./engine-storage";
 import { preflightEvents } from "./event-preflight";
 import type { EventRecordV4 } from "./lines";
+import { noteRevenueConflicts } from "./revenue-conflicts";
 import {
+  DELETED_STREAM_EPOCH,
   makeStreamBatchPlan,
   readStreamReceipt,
   registerStreamEpoch,
@@ -189,6 +191,19 @@ export class D1FlushCoordinator {
             "logdoDuplicateSkips",
             verdict.duplicates.length,
           );
+        const rejected = new Map(
+          verdict.conflicts.map((item) => [item.seq, item.recordedEventId]),
+        );
+        await noteRevenueConflicts(
+          db,
+          sitePk,
+          unchecked.flatMap(({ seq, record }) => {
+            const recordedEventId = rejected.get(seq);
+            return recordedEventId === undefined
+              ? []
+              : [{ record, recordedEventId }];
+          }),
+        );
         for (const { seq, eventId, error } of verdict.conflicts) {
           quarantineInvalidEvent(storage, state, seq, eventId, now(), error);
           engine.indexes.realtime.syncEvent(eventId);
@@ -309,10 +324,25 @@ export class D1FlushCoordinator {
         pending: hasPendingD1Work(state),
         dependencies,
       };
-    } catch (error) {
+    } catch (caught) {
       // Includes a stale dictionary guard, a lost/unproven response, and
       // local acknowledgement failure. Rebuild from confirmed upserts.
       this.dictionaries.clear();
+      let error = caught;
+      // A dependency batch reports only its own guard, so ask why it failed.
+      if (!(error instanceof StreamEpochFencedError)) {
+        const receipt = await readStreamReceipt(db, sitePk).catch(() => null);
+        if (receipt?.epoch === DELETED_STREAM_EPOCH)
+          error = new StreamEpochFencedError(
+            "LogDO stream belongs to a deleted site",
+            {
+              sitePk,
+              localEpoch: state.epoch,
+              remoteEpoch: DELETED_STREAM_EPOCH,
+            },
+            { cause: caught },
+          );
+      }
       if (error instanceof StreamEpochFencedError) {
         currentInvocationLogger()?.increment("logdoFenced");
         this.epoch = null;

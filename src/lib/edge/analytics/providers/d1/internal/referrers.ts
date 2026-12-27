@@ -258,16 +258,12 @@ LIMIT ?
           filters,
           visitTableReport(table),
         )
-      : shareable && !filters.root
+      : shareable
         ? await readWithVisitCards(
             env,
             siteId,
             window,
-            {
-              ctes: scopedDataset?.ctes ?? buildVisitSourceCte(),
-              relation: scopedDataset?.visitRelation ?? "visit_source",
-              bindings: sourceBindings,
-            },
+            filters,
             { kind: "table", table },
             audience,
             batch.signal,

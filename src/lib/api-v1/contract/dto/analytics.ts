@@ -10,8 +10,11 @@ import type {
 import type { FilterScopePreference } from "@/lib/filter-contract/scope-preference";
 import {
   REVENUE_DIMENSIONS,
+  REVENUE_IDENTITIES,
   REVENUE_REFUND_STATES,
 } from "@/lib/revenue/report";
+
+import { SessionPathSearchDtoSchema } from "./session-path-options";
 
 const rfc3339 = z.string().datetime({ offset: true }).max(64);
 const timeZone = z.string().min(1).max(80);
@@ -713,6 +716,7 @@ export const SiteRevenueBreakdownQueryDtoSchema =
     .refine(...oneRevenueCurrency);
 export const revenueOrderShape = {
   refundStatus: z.enum(REVENUE_REFUND_STATES).optional(),
+  link: z.enum(REVENUE_IDENTITIES).optional(),
   search: z.string().trim().min(1).max(160).optional(),
 };
 export const SiteRevenueOrdersSearchQueryDtoSchema =
@@ -855,6 +859,7 @@ export const SiteVisitorsSearchQueryDtoSchema =
 
 export const SiteSessionsSearchQueryDtoSchema =
   SiteAnalyticsQueryBaseDtoSchema.extend({
+    sessionPath: SessionPathSearchDtoSchema.optional(),
     search: z.string().min(1).max(160).optional(),
     sort: z
       .object({

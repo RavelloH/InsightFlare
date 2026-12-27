@@ -2,10 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 const queryOverviewAggregate = vi.hoisted(() => vi.fn());
+const queryTrendAggregate = vi.hoisted(() => vi.fn());
 const queryTopPagesFromD1 = vi.hoisted(() => vi.fn());
 const queryTopReferrersFromD1 = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/edge/analytics/providers/d1/internal/overview", () => ({
   queryOverviewAggregate,
+  queryTrendAggregate,
 }));
 vi.mock("@/lib/edge/analytics/providers/d1/internal/pages", () => ({
   queryTopPagesFromD1,
@@ -20,11 +22,8 @@ import {
 import {
   loadCumulativeMetricValue,
   loadDailyReportData,
-  loadMetricValue,
-  loadPreviousMetricValue,
   loadSiteLastSeenAt,
   notificationReportWindowFor,
-  notificationWindowFor,
 } from "@/lib/notifications/edge/report-data";
 function envWithLastSeen(lastSeenAt: number | null) {
   const bind = vi.fn(() => ({
@@ -44,41 +43,18 @@ describe("notification report data", () => {
     vi.resetAllMocks();
   });
 
-  it("builds rolling and timezone-aware report windows", () => {
-    expect(
-      notificationWindowFor({
-        window: "last_1h",
-        now: 3_600,
-        timezone: "Mars/Base",
-      }),
-    ).toMatchObject({
-      startMs: 0,
-      endExclusiveMs: 3_600_000,
-      nowMs: 3_600_000,
-      timeZone: "UTC",
-      label: "last 1 hour",
+  it("starts a week at local midnight on both sides of a clock change", () => {
+    const window = notificationReportWindowFor({
+      reportType: "weekly",
+      now: Date.UTC(2026, 2, 31, 12) / 1000,
+      timezone: "Europe/Berlin",
     });
-    expect(
-      notificationWindowFor({
-        window: "last_24h",
-        now: 90_000,
-        timezone: "Asia/Shanghai",
-      }),
-    ).toMatchObject({
-      startMs: 3_600_000,
-      endExclusiveMs: 90_000_000,
-      timeZone: "Asia/Shanghai",
-      label: "last 24 hours",
-    });
-    expect(
-      notificationWindowFor({
-        window: "yesterday",
-        now: Date.UTC(2026, 5, 30, 12) / 1000,
-        timezone: "UTC",
-      }),
-    ).toMatchObject({
-      label: "2026-06-29",
-    });
+    expect(new Date(window.startMs).toISOString()).toBe(
+      "2026-03-22T23:00:00.000Z",
+    );
+    expect(new Date(window.endExclusiveMs).toISOString()).toBe(
+      "2026-03-29T22:00:00.000Z",
+    );
   });
 
   it("builds calendar report windows for previous complete periods", () => {
@@ -185,77 +161,7 @@ describe("notification report data", () => {
     expect(queryOverviewAggregate).not.toHaveBeenCalled();
   });
 
-  it("loads a selected metric value for a window", async () => {
-    queryOverviewAggregate.mockResolvedValue({
-      value: { views: 100, visitors: 40, sessions: 55 },
-    });
-
-    await expect(
-      loadMetricValue({} as never, {
-        siteId: "site-1",
-        metric: "sessions",
-        window: "last_1h",
-        now: 3_600,
-      }),
-    ).resolves.toMatchObject({
-      metric: "sessions",
-      window: "last_1h",
-      value: 55,
-      range: { from: 0, to: 3_600 },
-    });
-  });
-
-  it("reuses overview queries only within the same invocation and window", async () => {
-    queryOverviewAggregate.mockResolvedValue({
-      value: { views: 100, visitors: 40, sessions: 55 },
-    });
-    const cache = createNotificationInvocationCache();
-
-    await Promise.all([
-      loadMetricValue({} as never, {
-        siteId: "site-1",
-        metric: "views",
-        window: "last_24h",
-        now: 86_400,
-        cache,
-      }),
-      loadMetricValue({} as never, {
-        siteId: "site-1",
-        metric: "visitors",
-        window: "last_24h",
-        now: 86_400,
-        cache,
-      }),
-      loadMetricValue({} as never, {
-        siteId: "site-1",
-        metric: "views",
-        window: "last_24h",
-        now: 86_400,
-        cache,
-      }),
-    ]);
-
-    expect(queryOverviewAggregate).toHaveBeenCalledTimes(1);
-
-    await loadMetricValue({} as never, {
-      siteId: "site-2",
-      metric: "views",
-      window: "last_24h",
-      now: 86_400,
-      cache,
-    });
-    await loadMetricValue({} as never, {
-      siteId: "site-1",
-      metric: "views",
-      window: "last_1h",
-      now: 86_400,
-      cache,
-    });
-
-    expect(queryOverviewAggregate).toHaveBeenCalledTimes(3);
-  });
-
-  it("caches reports, previous windows, cumulative values, and last-seen data", async () => {
+  it("caches reports, cumulative values, and last-seen data", async () => {
     queryOverviewAggregate.mockResolvedValue({
       value: { views: 100, visitors: 40, sessions: 55 },
     });
@@ -286,27 +192,20 @@ describe("notification report data", () => {
     expect(queryTopReferrersFromD1).toHaveBeenCalledTimes(1);
 
     await Promise.all([
-      loadPreviousMetricValue({} as never, {
-        siteId: "site-1",
-        metric: "views",
-        window: "last_24h",
-        now: 86_400,
-        cache,
-      }),
-      loadPreviousMetricValue({} as never, {
-        siteId: "site-1",
-        metric: "visitors",
-        window: "last_24h",
-        now: 86_400,
-        cache,
-      }),
       loadCumulativeMetricValue({} as never, {
         siteId: "site-1",
         metric: "sessions",
         now: 86_400,
         cache,
       }),
+      loadCumulativeMetricValue({} as never, {
+        siteId: "site-1",
+        metric: "views",
+        now: 86_400,
+        cache,
+      }),
     ]);
+    // The report and the period before it, and once for both totals.
     expect(queryOverviewAggregate).toHaveBeenCalledTimes(3);
 
     const lastSeenEnv = envWithLastSeen(1_800_000_123_000).env;
@@ -357,5 +256,81 @@ describe("notification report data", () => {
     await expect(
       loadSiteLastSeenAt(env as never, "site-1"),
     ).resolves.toBeNull();
+  });
+
+  describe("comparison and course of a report", () => {
+    const env = {
+      DB: {
+        prepare: vi.fn(() => ({
+          bind: vi.fn(() => ({
+            first: async () => ({ name: "Demo", domain: "example.test" }),
+          })),
+        })),
+      },
+    };
+    const load = () =>
+      loadDailyReportData(env as never, {
+        siteId: "site-1",
+        now: Date.UTC(2026, 5, 30, 12) / 1000,
+        timezone: "UTC",
+      });
+    const totals = (visitors: number) => ({
+      value: { views: 100, visitors, sessions: 55 },
+    });
+    const hour = (bucket: number, visitors: number) => ({ bucket, visitors });
+    beforeEach(() => {
+      env.DB.prepare.mockImplementation(() => ({
+        bind: vi.fn(() => ({
+          first: async () => ({ name: "Demo", domain: "example.test" }),
+        })),
+      }));
+      queryTopPagesFromD1.mockResolvedValue([]);
+      queryTopReferrersFromD1.mockResolvedValue([]);
+    });
+
+    it("reads the day before and every hour of both", async () => {
+      queryOverviewAggregate
+        .mockResolvedValueOnce({ ...totals(40), detailRows: [hour(9, 12)] })
+        .mockResolvedValueOnce({ ...totals(30), detailRows: [hour(8, 5)] });
+      const report = await load();
+      expect(report!.previous).toEqual({
+        views: 100,
+        visitors: 30,
+        sessions: 55,
+      });
+      const { chart } = report!;
+      expect(chart).toMatchObject({
+        kind: "lines",
+        metric: "visitors",
+        interval: "hour",
+        timeZone: "UTC",
+      });
+      expect(chart!.times[0]).toBe(Date.UTC(2026, 5, 29) / 1000);
+      expect(chart!.values).toHaveLength(24);
+      expect(chart!.values[9]).toBe(12);
+      expect(chart!.previous![8]).toBe(5);
+      expect(queryOverviewAggregate.mock.calls[1]![2]).toMatchObject({
+        startMs: Date.UTC(2026, 5, 28),
+        endExclusiveMs: Date.UTC(2026, 5, 29),
+      });
+      expect(queryTrendAggregate).not.toHaveBeenCalled();
+    });
+
+    it("is sent without what could not be read", async () => {
+      queryOverviewAggregate
+        .mockResolvedValueOnce(totals(40))
+        .mockRejectedValueOnce(new Error("busy"));
+      queryTrendAggregate.mockResolvedValue({ value: [hour(0, 40)] });
+      const alone = await load();
+      expect(alone).not.toHaveProperty("previous");
+      expect(alone!.chart!.values[0]).toBe(40);
+      expect(alone!.chart).not.toHaveProperty("previous");
+
+      queryOverviewAggregate.mockResolvedValue(totals(40));
+      queryTrendAggregate.mockRejectedValue(new Error("busy"));
+      const numbers = await load();
+      expect(numbers!.previous).toMatchObject({ visitors: 40 });
+      expect(numbers).not.toHaveProperty("chart");
+    });
   });
 });

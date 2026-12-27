@@ -16,22 +16,26 @@ import type {
   FilterDocument,
   QueryWindow,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
-import { queryOverviewAggregate } from "@/lib/edge/analytics/providers/d1/internal/overview";
+import {
+  queryOverviewAggregate,
+  queryTrendAggregate,
+} from "@/lib/edge/analytics/providers/d1/internal/overview";
 import { queryTopPagesFromD1 } from "@/lib/edge/analytics/providers/d1/internal/pages";
 import { queryTopReferrersFromD1 } from "@/lib/edge/analytics/providers/d1/internal/referrers";
 import { sitePkForSiteId } from "@/lib/edge/sites/identity-query";
 import type { Env } from "@/lib/edge/types";
+import type { NotificationChart } from "@/lib/notifications/chart";
 
 import {
   getOrCreateCachedPromise,
   notificationCacheKey,
   type NotificationInvocationCache,
-  type NotificationMetricCacheKey,
   type NotificationReportCacheKey,
   type NotificationSiteInfo,
 } from "./notification-cache";
+import { alignedTo, calendarCourse, type TrendCourse } from "./trend-values";
+
 export type NotificationMetric = "views" | "visitors" | "sessions";
-export type NotificationMetricWindow = "last_1h" | "last_24h" | "yesterday";
 export type NotificationReportType =
   "daily" | "weekly" | "monthly" | "quarterly" | "yearly";
 export interface NotificationReportRange {
@@ -44,11 +48,10 @@ export interface ReportData {
   siteDomain: string;
   reportType: NotificationReportType;
   range: NotificationReportRange;
-  metrics: {
-    views: number;
-    visitors: number;
-    sessions: number;
-  };
+  metrics: Record<NotificationMetric, number>;
+  /** The same period before this one, unless it could not be read. */
+  previous?: Record<NotificationMetric, number>;
+  chart?: NotificationChart;
   topPages: Array<{
     path: string;
     views: number;
@@ -59,16 +62,7 @@ export interface ReportData {
   }>;
 }
 export type DailyReportData = ReportData;
-export interface MetricValueResult {
-  metric: NotificationMetric;
-  window: NotificationMetricWindow;
-  value: number;
-  range: {
-    from: number;
-    to: number;
-  };
-}
-function partsInTimezone(date: Date, timeZone: string) {
+export function partsInTimezone(date: Date, timeZone: string) {
   const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone,
     year: "numeric",
@@ -104,7 +98,7 @@ function timezoneOffsetMs(utcMs: number, timeZone: string): number {
   );
   return asUtc - utcMs;
 }
-function zonedTimeToUtcMs(input: {
+export function zonedTimeToUtcMs(input: {
   year: number;
   month: number;
   day: number;
@@ -122,9 +116,14 @@ function zonedTimeToUtcMs(input: {
     input.second ?? 0,
   );
   const firstGuess = localAsUtc - timezoneOffsetMs(localAsUtc, input.timeZone);
-  return localAsUtc - timezoneOffsetMs(firstGuess, input.timeZone);
+  const result = localAsUtc - timezoneOffsetMs(firstGuess, input.timeZone);
+  // Where clocks skip this local time (midnight, in some zones), one of the two
+  // lies before the gap. Take the later one, so a day never starts early.
+  return result + timezoneOffsetMs(result, input.timeZone) === localAsUtc
+    ? result
+    : Math.max(firstGuess, result);
 }
-function cleanTimezone(value: unknown): string {
+export function cleanTimezone(value: unknown): string {
   const timeZone =
     typeof value === "string" && value.trim() ? value.trim() : "UTC";
   try {
@@ -148,31 +147,10 @@ function rangeLabel(
   );
   return from === to ? from : `${from} to ${to}`;
 }
-export function notificationWindowFor(input: {
-  window: NotificationMetricWindow;
-  now: number;
-  timezone?: string;
-}): QueryWindow & { label: string } {
-  const nowMs = Math.max(0, Math.trunc(input.now)) * 1000;
-  const timeZone = cleanTimezone(input.timezone);
-  if (input.window === "last_1h") {
-    return {
-      startMs: nowMs - 60 * 60 * 1000,
-      endExclusiveMs: nowMs,
-      nowMs,
-      timeZone,
-      label: "last 1 hour",
-    };
-  }
-  if (input.window === "last_24h") {
-    return {
-      startMs: nowMs - 24 * 60 * 60 * 1000,
-      endExclusiveMs: nowMs,
-      nowMs,
-      timeZone,
-      label: "last 24 hours",
-    };
-  }
+function previousDayWindow(
+  nowMs: number,
+  timeZone: string,
+): QueryWindow & { label: string } {
   const local = partsInTimezone(new Date(nowMs), timeZone);
   const startToday = zonedTimeToUtcMs({
     year: local.year,
@@ -209,11 +187,7 @@ export function notificationReportWindowFor(input: {
   const local = partsInTimezone(new Date(nowMs), timeZone);
 
   if (input.reportType === "daily") {
-    return notificationWindowFor({
-      window: "yesterday",
-      now: input.now,
-      timezone: timeZone,
-    });
+    return previousDayWindow(nowMs, timeZone);
   }
 
   if (input.reportType === "weekly") {
@@ -229,7 +203,14 @@ export function notificationReportWindowFor(input: {
       minute: 0,
       timeZone,
     });
-    const startMs = startThisWeek - 7 * 24 * 60 * 60 * 1000;
+    const startMs = zonedTimeToUtcMs({
+      year: local.year,
+      month: local.month,
+      day: local.day - daysSinceMonday - 7,
+      hour: 0,
+      minute: 0,
+      timeZone,
+    });
     const endExclusiveMs = startThisWeek;
     return {
       startMs,
@@ -388,6 +369,56 @@ export async function loadReportData(
   }
   return loadReportDataUncached(env, input);
 }
+const REPORT_INTERVALS = {
+  daily: "hour",
+  weekly: "day",
+  monthly: "day",
+  quarterly: "week",
+  yearly: "month",
+} as const satisfies Record<NotificationReportType, string>;
+
+/** The totals of a period and how many visitors came when. */
+async function loadReportPeriod(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  interval: NotificationChart["interval"],
+): Promise<{
+  metrics: ReportData["metrics"];
+  course: TrendCourse | null;
+}> {
+  const { value, detailRows } = await queryOverviewAggregate(
+    env,
+    siteId,
+    window,
+    EMPTY_FILTER_DOCUMENT,
+    undefined,
+    { detailInterval: interval },
+  );
+  const { views, visitors, sessions } = value;
+  const metrics = { views, visitors, sessions };
+  try {
+    const rows =
+      detailRows ??
+      (
+        await queryTrendAggregate(
+          env,
+          siteId,
+          window,
+          interval,
+          EMPTY_FILTER_DOCUMENT,
+        )
+      ).value;
+    return {
+      metrics,
+      course: calendarCourse(rows, window, interval, "visitors"),
+    };
+  } catch {
+    // The numbers are worth sending without the picture.
+    return { metrics, course: null };
+  }
+}
+
 async function loadReportDataUncached(
   env: Env,
   input: {
@@ -405,13 +436,16 @@ async function loadReportDataUncached(
     now: input.now,
     timezone: input.timezone,
   });
-  const [overview, pages, referrers] = await Promise.all([
-    loadOverviewAggregate(
-      env,
-      input.siteId,
-      window,
-      EMPTY_FILTER_DOCUMENT,
-      input.cache,
+  const interval = REPORT_INTERVALS[input.reportType];
+  const windowBefore = notificationReportWindowFor({
+    reportType: input.reportType,
+    now: window.startMs / 1000,
+    timezone: input.timezone,
+  });
+  const [current, before, pages, referrers] = await Promise.all([
+    loadReportPeriod(env, input.siteId, window, interval),
+    loadReportPeriod(env, input.siteId, windowBefore, interval).catch(
+      () => null,
     ),
     queryTopPagesFromD1(
       env,
@@ -439,11 +473,27 @@ async function loadReportDataUncached(
       to: Math.floor(window.endExclusiveMs / 1000),
       label: window.label,
     },
-    metrics: {
-      views: overview.value.views,
-      visitors: overview.value.visitors,
-      sessions: overview.value.sessions,
-    },
+    metrics: current.metrics,
+    ...(before ? { previous: before.metrics } : {}),
+    ...(current.course
+      ? {
+          chart: {
+            kind: "lines",
+            metric: "visitors",
+            interval,
+            timeZone: window.timeZone,
+            ...current.course,
+            ...(before?.course && before.metrics.visitors > 0
+              ? {
+                  previous: alignedTo(
+                    current.course.values,
+                    before.course.values,
+                  ),
+                }
+              : {}),
+          },
+        }
+      : {}),
     topPages: pages.map((row) => ({
       path: row.pathname || "/",
       views: row.views,
@@ -452,134 +502,6 @@ async function loadReportDataUncached(
       referrer: row.referrer || "Direct",
       visits: row.sessions,
     })),
-  };
-}
-export async function loadMetricValue(
-  env: Env,
-  input: {
-    siteId: string;
-    metric: NotificationMetric;
-    window: NotificationMetricWindow;
-    now: number;
-    timezone?: string;
-    cache?: NotificationInvocationCache;
-  },
-): Promise<MetricValueResult> {
-  const window = notificationWindowFor({
-    window: input.window,
-    now: input.now,
-    timezone: input.timezone,
-  });
-  const key = notificationCacheKey([
-    input.siteId,
-    input.metric,
-    input.window,
-    Math.trunc(window.startMs),
-    Math.trunc(window.endExclusiveMs),
-    window.timeZone,
-  ] satisfies NotificationMetricCacheKey);
-  if (input.cache) {
-    return getOrCreateCachedPromise(input.cache.metrics, key, () =>
-      loadMetricValueUncached(env, input, window),
-    );
-  }
-  return loadMetricValueUncached(env, input, window);
-}
-async function loadMetricValueUncached(
-  env: Env,
-  input: {
-    siteId: string;
-    metric: NotificationMetric;
-    window: NotificationMetricWindow;
-    now: number;
-    timezone?: string;
-    cache?: NotificationInvocationCache;
-  },
-  window: QueryWindow,
-): Promise<MetricValueResult> {
-  const overview = await loadOverviewAggregate(
-    env,
-    input.siteId,
-    window,
-    EMPTY_FILTER_DOCUMENT,
-    input.cache,
-  );
-  return {
-    metric: input.metric,
-    window: input.window,
-    value: overview.value[input.metric],
-    range: {
-      from: Math.floor(window.startMs / 1000),
-      to: Math.floor(window.endExclusiveMs / 1000),
-    },
-  };
-}
-export async function loadPreviousMetricValue(
-  env: Env,
-  input: {
-    siteId: string;
-    metric: NotificationMetric;
-    window: NotificationMetricWindow;
-    now: number;
-    timezone?: string;
-    cache?: NotificationInvocationCache;
-  },
-): Promise<MetricValueResult> {
-  const currentWindow = notificationWindowFor({
-    window: input.window,
-    now: input.now,
-    timezone: input.timezone,
-  });
-  const width = Math.max(
-    1,
-    currentWindow.endExclusiveMs - currentWindow.startMs,
-  );
-  const previousWindow = {
-    startMs: Math.max(0, currentWindow.startMs - width),
-    endExclusiveMs: Math.max(1, currentWindow.startMs),
-    nowMs: currentWindow.nowMs,
-    timeZone: currentWindow.timeZone,
-  };
-  const key = notificationCacheKey([
-    input.siteId,
-    input.metric,
-    input.window,
-    Math.trunc(previousWindow.startMs),
-    Math.trunc(previousWindow.endExclusiveMs),
-    previousWindow.timeZone,
-  ] satisfies NotificationMetricCacheKey);
-  if (input.cache) {
-    return getOrCreateCachedPromise(input.cache.previousMetrics, key, () =>
-      loadPreviousMetricValueUncached(env, input, previousWindow),
-    );
-  }
-  return loadPreviousMetricValueUncached(env, input, previousWindow);
-}
-async function loadPreviousMetricValueUncached(
-  env: Env,
-  input: {
-    siteId: string;
-    metric: NotificationMetric;
-    window: NotificationMetricWindow;
-    cache?: NotificationInvocationCache;
-  },
-  previousWindow: QueryWindow,
-): Promise<MetricValueResult> {
-  const overview = await loadOverviewAggregate(
-    env,
-    input.siteId,
-    previousWindow,
-    EMPTY_FILTER_DOCUMENT,
-    input.cache,
-  );
-  return {
-    metric: input.metric,
-    window: input.window,
-    value: overview.value[input.metric],
-    range: {
-      from: Math.floor(previousWindow.startMs / 1000),
-      to: Math.floor(previousWindow.endExclusiveMs / 1000),
-    },
   };
 }
 export async function loadCumulativeMetricValue(
@@ -663,7 +585,7 @@ async function loadSiteLastSeenAtUncached(
   const value = Number(row?.lastSeenAt ?? 0);
   return Number.isFinite(value) && value > 0 ? Math.floor(value / 1000) : null;
 }
-async function loadOverviewAggregate(
+export async function loadOverviewAggregate(
   env: Env,
   siteId: string,
   window: QueryWindow,

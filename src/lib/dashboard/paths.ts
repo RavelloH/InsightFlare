@@ -1,6 +1,7 @@
 import type { Locale } from "@/lib/i18n/config";
 
 export type SiteSection =
+  | "insights"
   | "realtime"
   | "pages"
   | "referrers"
@@ -8,6 +9,7 @@ export type SiteSection =
   | "paths"
   | "campaigns"
   | "attribution"
+  | "patterns"
   | "events"
   | "funnels"
   | "goals"

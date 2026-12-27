@@ -3,7 +3,6 @@ import {
   coalesce,
   compileD1Mutation,
   compileD1Query,
-  createD1DatabaseClient,
   eq,
   filter,
   insert,
@@ -17,6 +16,7 @@ import {
 } from "@/lib/db";
 import { schema } from "@/lib/db/schema";
 import { runWithStaticSqlTemplate } from "@/lib/edge/analytics-engine/query-registry";
+import { createAccessDatabaseClient } from "@/lib/edge/runtime/d1-overload";
 import type { Env } from "@/lib/edge/types";
 import { clampString, nowEpochSeconds } from "@/lib/edge/utils";
 import { apiKeyHashSecret as resolveApiKeyHashSecret } from "@/lib/secrets";
@@ -90,7 +90,7 @@ const DEFAULT_SCOPE_SET = new Set<ApiKeyScope>(API_KEY_SCOPES);
 const apiKeyHmacKeyCache = new Map<string, CryptoKey>();
 
 function database(env: Pick<Env, "DB">) {
-  return createD1DatabaseClient(env.DB);
+  return createAccessDatabaseClient(env.DB);
 }
 
 function apiKeyRows() {

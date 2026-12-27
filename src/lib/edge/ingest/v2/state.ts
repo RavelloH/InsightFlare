@@ -59,6 +59,8 @@ export interface EventState {
   importedClean?: true;
   /** Trusted system fact (Revenue): no realtime or AE side effects. */
   system?: true;
+  /** What a purchase or refund says, to tell a changed replay from a repeat. */
+  business?: string;
 }
 
 export interface DependencyState {

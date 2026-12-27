@@ -90,6 +90,7 @@ export function generateDemoEventsSummary(
       (event) => eventIdentity(event.eventName, Boolean(event.system)).eventKey,
     ),
   );
+  const eventCount = Math.round(events.length * dataset.viewWeight);
   const sessionCount = Math.max(
     0,
     Math.round(weightedSessionCount(dataset, sessions)),
@@ -98,14 +99,14 @@ export function generateDemoEventsSummary(
   return {
     ok: true,
     summary: {
-      events: events.length,
+      events: eventCount,
       eventTypes: eventNames.size,
       sessions: sessionCount,
       visitors: Math.max(
         0,
         Math.round(weightedVisitorCount(dataset, visitors)),
       ),
-      avgEventsPerSession: sessionCount > 0 ? events.length / sessionCount : 0,
+      avgEventsPerSession: sessionCount > 0 ? eventCount / sessionCount : 0,
     },
     cards: demoEventSummaryCards(dataset, events, 100),
   };
@@ -247,7 +248,7 @@ export function generateDemoEventsTrend(
       key: DEMO_SHARE_TREND_OTHER_KEY,
       eventName: DEMO_SHARE_TREND_OTHER_LABEL,
       label: DEMO_SHARE_TREND_OTHER_LABEL,
-      events: otherEvents.length,
+      events: Math.round(otherEvents.length * dataset.viewWeight),
       sessions: Math.max(
         0,
         Math.round(weightedSessionCount(dataset, otherSessions)),
@@ -278,7 +279,15 @@ export function generateDemoEventsTrend(
     const point = data[bucket];
     if (!point) continue;
     point.eventsBySeries[key] = Number(point.eventsBySeries[key] ?? 0) + 1;
-    point.totalEvents += 1;
+  }
+  // Use the same visit weights as the event totals, preserving the sum of
+  // the displayed series within each bucket.
+  for (const point of data) {
+    for (const [key, count] of Object.entries(point.eventsBySeries)) {
+      const events = Math.round(count * dataset.viewWeight);
+      point.eventsBySeries[key] = events;
+      point.totalEvents += events;
+    }
   }
 
   return {
@@ -386,6 +395,7 @@ export function generateDemoEventTypeDetail(
     bucket.events += dataset.viewWeight;
     bucket.visitors.add(event.visit.visitorId);
   }
+  const eventCount = Math.round(events.length * dataset.viewWeight);
   const sessionCount = Math.max(
     0,
     Math.round(weightedSessionCount(dataset, sessions)),
@@ -395,14 +405,14 @@ export function generateDemoEventTypeDetail(
     ok: true,
     eventName,
     summary: {
-      events: events.length,
+      events: eventCount,
       eventTypes: eventName ? 1 : 0,
       sessions: sessionCount,
       visitors: Math.max(
         0,
         Math.round(weightedVisitorCount(dataset, visitors)),
       ),
-      avgEventsPerSession: sessionCount > 0 ? events.length / sessionCount : 0,
+      avgEventsPerSession: sessionCount > 0 ? eventCount / sessionCount : 0,
       shareOfAllEvents:
         allEvents.length > 0 ? events.length / allEvents.length : 0,
     },

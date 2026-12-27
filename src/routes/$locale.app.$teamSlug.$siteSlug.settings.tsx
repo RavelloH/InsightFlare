@@ -1,11 +1,11 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 
+import { SettingsClientPage } from "@/components/dashboard/site-pages/settings/settings-client-page";
+import { getBrowserQueryClient } from "@/components/query-client-provider";
 import {
-  SettingsClientPage,
   siteConfigQueryOptions,
   siteSnippetQueryOptions,
-} from "@/components/dashboard/site-pages/settings/settings-client-page";
-import { getBrowserQueryClient } from "@/components/query-client-provider";
+} from "@/lib/dashboard/management-query-options";
 import { canManageTeam } from "@/lib/dashboard/permissions";
 import {
   loadSiteConfigSnapshot,

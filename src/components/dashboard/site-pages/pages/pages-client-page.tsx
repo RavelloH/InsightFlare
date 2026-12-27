@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAnalyticsTableColumns } from "@insightflare/product-ui/tables";
 import { PageHeading } from "@insightflare/ui/page-heading";
-import { infiniteQueryOptions, useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 
 import {
   dashboardComparisonLabel,
@@ -18,23 +18,18 @@ import {
 import { useDashboardDeferredReadTransport } from "@/components/dashboard/shell/dashboard-query-provider";
 import { useDashboardQuery } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { PageDetailDrawer } from "@/components/dashboard/site-pages/pages/page-detail-drawer";
-import {
-  fetchPagesDashboard,
-  type PagesDashboardRow,
-} from "@/lib/dashboard/client/data/index";
+import { type PagesDashboardRow } from "@/lib/dashboard/client/data/index";
 import {
   PAGE_LIST_PAGE_SIZE,
+  pagesListQueryOptions,
   resolvePagesListComparisonQuery,
 } from "@/lib/dashboard/client/data/pages";
-import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import {
   pushUrlWithoutNavigation,
   replaceUrlWithoutNavigation,
   useLiveSearchParams,
 } from "@/lib/dashboard/client/history";
 import { type DeferredPrivateReads } from "@/lib/dashboard/client/request";
-import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
-import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import {
   normalizePagePath,
@@ -45,10 +40,6 @@ import type { PagesDashboardMetric } from "@/lib/dashboard-api/contract/types/pa
 import type { FilterDocument } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import {
-  capturePerceptionGuard,
-  observeLoadedDimension,
-} from "@/lib/perception-search/runtime";
 function moveTrendAfterPage(ids: readonly string[]): string[] {
   const withoutTrend = ids.filter((id) => id !== "trend");
   const pageIndex = withoutTrend.indexOf("page");
@@ -120,79 +111,6 @@ function pageDetailQueryTarget(
   params.set(PAGE_DETAIL_QUERY_PARAM, pagePath);
   const query = serializeDashboardSearchParams(params);
   return query ? `${pathname}?${query}` : pathname;
-}
-export function pagesListQueryOptions(input: {
-  siteId: string;
-  window: TimeWindow;
-  filters: FilterDocument;
-  search?: string;
-  sort?: PagesSortState;
-  comparisonQuery: DashboardComparisonQuery | null;
-  transport?: PrivateReadTransport;
-  enabled?: boolean;
-}) {
-  const {
-    siteId,
-    window,
-    filters,
-    search = "",
-    sort = { key: "views", direction: "desc" },
-    comparisonQuery,
-    transport,
-  } = input;
-  const filtersKey = filterQueryKey(filters);
-  const comparisonFiltersKey = comparisonQuery
-    ? filterQueryKey(comparisonQuery.filters)
-    : "no-comparison";
-  return infiniteQueryOptions({
-    queryKey: [
-      "dashboard",
-      "pages-list",
-      siteId,
-      window.from,
-      window.to,
-      window.interval,
-      window.timeZone,
-      filtersKey,
-      search,
-      sort.key,
-      sort.direction,
-      comparisonQuery?.mode ?? "none",
-      comparisonQuery?.window.from ?? null,
-      comparisonQuery?.window.to ?? null,
-      comparisonFiltersKey,
-    ],
-    queryFn: async ({ pageParam, signal }) => {
-      const guard = capturePerceptionGuard(siteId);
-      const page = await fetchPagesDashboard(siteId, window, filters, {
-        cursor: pageParam,
-        limit: PAGE_LIST_PAGE_SIZE,
-        search,
-        sort: sort.key,
-        direction: sort.direction,
-        comparison: comparisonQuery,
-        comparisonMetric: sort.key,
-        comparisonSortBy: "current",
-        signal,
-        ...(transport ? { transport } : {}),
-      });
-      if (!signal.aborted) {
-        observeLoadedDimension(
-          siteId,
-          "page.path",
-          page.data.items.map((row) => row.pathname),
-          guard,
-        );
-      }
-      return page;
-    },
-    initialPageParam: null as string | null,
-    getNextPageParam: (lastPage) =>
-      lastPage.data.pagination.hasMore
-        ? lastPage.data.pagination.nextCursor
-        : undefined,
-    enabled: input.enabled ?? true,
-  });
 }
 export function PagesClientPage({
   locale,

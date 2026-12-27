@@ -111,11 +111,22 @@ export interface CanvasCardSelection {
   readonly reference?: CanvasReferenceSelection;
 }
 
+/** Calendar cells represent local dates, independently of the dashboard interval. */
+export function calendarDateSources(visual: DashboardCardV2["visualization"]) {
+  return visual.mode === "preset" && visual.presetId === "calendar-heatmap"
+    ? visual.bindings.date?.map((ref) => ref.datasetId)
+    : undefined;
+}
+
 /** Keep presentational edits instantaneous while invalidating changes to actual Card Data work. */
 export function canvasCardReadIdentity(card: DashboardCardV2): string {
   const visual = card.visualization;
-  const preset = visual.mode === "preset" ? visual.presetId : undefined;
-  return JSON.stringify([card.queries, card.transforms, preset === "text"]);
+  return JSON.stringify([
+    card.queries,
+    card.transforms,
+    visual.mode === "preset" && visual.presetId === "text",
+    calendarDateSources(visual),
+  ]);
 }
 
 export function canvasSavedCardRequest(

@@ -15,6 +15,7 @@ import {
   canAccessSiteId,
   hasApiScope,
 } from "@/lib/edge/auth/api-key-auth";
+import { repeatRefusedReads } from "@/lib/edge/runtime/d1-overload";
 import type { Env } from "@/lib/edge/types";
 
 /**
@@ -60,7 +61,9 @@ async function siteBelongsToTeam(
   siteId: string,
   teamId: string,
 ): Promise<boolean> {
-  const row = await createDatabaseRuntime(env.DB).first<{ ok: number }>({
+  const row = await repeatRefusedReads(createDatabaseRuntime(env.DB)).first<{
+    ok: number;
+  }>({
     sql: "SELECT 1 AS ok FROM sites WHERE id = ? AND team_id = ? LIMIT 1",
     bindings: [siteId, teamId],
     tag: "api-v1.events.site",

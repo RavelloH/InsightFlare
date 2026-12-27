@@ -7,6 +7,7 @@ import {
   revenueOrderShape,
   SiteQueryFilterDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
+import { SessionPathSearchDtoSchema } from "@/lib/api-v1/contract/dto/session-path-options";
 import {
   CreateAnnotationBodySchema,
   CreateFunnelBodySchema,
@@ -43,6 +44,10 @@ import {
 import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity";
 import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filter-access";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
+import {
+  readInsight,
+  readInsightChanges,
+} from "@/lib/edge/insights/insight-store";
 import { reportWindow } from "@/lib/edge/performance-report/ae";
 import { collectScheduledTaskPerformance } from "@/lib/edge/performance-report/tasks";
 import { SCHEDULED_TASKS } from "@/lib/edge/scheduled-tasks/registry";
@@ -59,8 +64,10 @@ import {
 } from "@/lib/resources/mutation/preview";
 import { assertExpectedVersion } from "@/lib/resources/mutation/version";
 import { projectRevenueOrders } from "@/lib/revenue/results";
+import { sessionPathContext } from "@/lib/session-paths/results";
 
 import { runAnnotation } from "./annotation-resource";
+import { dashboardCardReadIds } from "./dashboard-resource";
 import { throwMcpAnalyticsError } from "./errors";
 import {
   assertOneRevenueCurrency,
@@ -170,7 +177,7 @@ export const extra = {
   get_resource: {
     scope: "analysis:read",
     description:
-      "Read a definition, data or both. For dashboards, cardId selects one card for data/both; configVersion=2 selects Canvas V2 even for a stored V1 dashboard without writing. Use a matching site ID for a site overview (view=data) or a site or Project definition (site:read), includeConfig=true for site management metadata, or tracking_settings for the current tracking configuration.",
+      "Read a definition, data or both. For dashboards, cardId selects one card for data/both; Canvas V2 is returned by default, including for historical V1 rows, without writing. Use a matching site ID for a site overview (view=data) or a site or Project definition (site:read), includeConfig=true for site management metadata, or tracking_settings for the current tracking configuration.",
     schema: z
       .strictObject({
         subject: resourceSubject,
@@ -183,6 +190,8 @@ export const extra = {
           "saved_filter",
           "annotation",
           "dashboard",
+          "insight",
+          "notification_rule",
         ]),
         id,
         view: z.enum(["definition", "data", "both"]).default("definition"),
@@ -191,7 +200,20 @@ export const extra = {
         configVersion: z.literal(2).optional(),
         includeReferences: z.boolean().optional(),
         cardId: id.optional(),
+        cardIds: dashboardCardReadIds.optional(),
       })
+      .refine(
+        ({ type, view, cardId, cardIds, includeConfig }) =>
+          cardIds === undefined ||
+          (type === "dashboard" &&
+            view === "data" &&
+            !cardId &&
+            !includeConfig),
+        {
+          path: ["cardIds"],
+          message: "Use cardIds by itself for dashboard view=data",
+        },
+      )
       .refine(
         ({ type, configVersion }) =>
           configVersion === undefined || type === "dashboard",
@@ -292,7 +314,7 @@ export const extra = {
   search_records: {
     scope: "analytics_detail:read",
     description:
-      "List events for up to seven days, or orders for up to a year. With journey:read list visitors, sessions or related events using relatedTo.",
+      "List events for up to seven days, or orders for up to a year. With journey:read list visitors, sessions or related events using relatedTo, or the sessions behind session_paths with sessionPath for up to a year.",
     schema: z.strictObject({
       ...event,
       type: z.enum(["event", "order", "visitor", "session"]),
@@ -312,6 +334,7 @@ export const extra = {
           outcome: z.enum(["reached", "unconverted_in_range"]),
         })
         .optional(),
+      sessionPath: SessionPathSearchDtoSchema.optional(),
       relatedTo: z
         .strictObject({ type: z.enum(["visitor", "session"]), id })
         .optional(),
@@ -470,6 +493,69 @@ export function canUse(
             principal.scopes.includes("tracking:read")))))
   );
 }
+// Scope is checked by the OAuth dispatcher before these reads. The projection
+// omits recipient metadata, message bodies and internal evaluation state.
+const notificationRuleSummary = `id, site_id AS siteId, name, description, type, enabled,
+  last_checked_at AS lastCheckedAt, last_triggered_at AS lastTriggeredAt, next_run_at AS nextRunAt`;
+
+export async function discoverMcpNotificationRules(
+  env: Env,
+  teamId: string,
+  grantId: string,
+  input: { cursor?: string; limit: number; search: string },
+) {
+  const { limit, search } = input;
+  const binding = await paginationBinding([
+    "mcp-notification-rules-v1",
+    teamId,
+    grantId,
+    search,
+  ]);
+  const cursor = await decodePageCursor(
+    env,
+    binding,
+    input.cursor,
+    "notification-rules",
+    (value) => (typeof value === "string" && value ? value : null),
+  );
+  const { results } = await createDatabaseRuntime(env.DB).all<{ id: string }>({
+    sql: `SELECT ${notificationRuleSummary} FROM notification_rules
+          WHERE team_id=? AND id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT ?`,
+    bindings: [teamId, cursor ?? "", search, limit + 1],
+  });
+  const items = results.slice(0, limit);
+  const hasMore = results.length > limit;
+  return {
+    items,
+    hasMore,
+    cursor: hasMore
+      ? await encodePageCursor(env, binding, items.at(-1)!.id)
+      : null,
+  };
+}
+
+export async function readMcpNotificationRule(
+  env: Env,
+  teamId: string,
+  id: string,
+  now: number,
+) {
+  const db = createDatabaseRuntime(env.DB);
+  const rule = await db.first({
+    sql: `SELECT ${notificationRuleSummary} FROM notification_rules WHERE team_id=? AND id=?`,
+    bindings: [teamId, id],
+  });
+  if (!rule) throw Error("unavailable");
+  const to = Math.floor(now / 1000);
+  const from = to - 7 * 86_400;
+  const { results } = await db.all({
+    sql: `SELECT delivery_status AS status, COUNT(*) AS count FROM notification_messages
+          WHERE rule_id=? AND team_id=? AND created_at>=? AND created_at<? GROUP BY delivery_status ORDER BY delivery_status`,
+    bindings: [id, teamId, from, to],
+  });
+  return { data: { ...rule, delivery: { from, to, statuses: results } } };
+}
+
 export async function runExtra(
   name: Extra,
   args: unknown,
@@ -604,6 +690,7 @@ export async function runExtra(
   const parsed = extra[name].schema.parse(args);
   if (
     parsed.type === "tracking_settings" ||
+    parsed.type === "notification_rule" ||
     (name === "get_resource" &&
       parsed.type === "site" &&
       "includeConfig" in parsed &&
@@ -622,10 +709,15 @@ export async function runExtra(
     if (includeRelated && !scopes.includes("journey:read"))
       throw Error("denied");
     const order = parsed.type === "order" ? orderSearch(parsed) : undefined;
+    const sessionPath =
+      "sessionPath" in parsed ? parsed.sessionPath : undefined;
+    if (sessionPath && (parsed.type !== "session" || related || eventKey))
+      throw Error("invalid_input");
     if (
       order
         ? related || eventKey
-        : ((filter || eventKey) && (parsed.type !== "event" || related)) ||
+        : (((filter && !sessionPath) || eventKey) &&
+            (parsed.type !== "event" || related)) ||
           Object.keys(orderFields).some((key) => Object.hasOwn(parsed, key))
     )
       throw Error("invalid_input");
@@ -636,9 +728,16 @@ export async function runExtra(
     if (filter && !recordFilter) throw Error("invalid_filter");
     const funnelStage =
       "funnelStage" in parsed ? parsed.funnelStage : undefined;
-    let analysisContext: JourneyAnalysisContext | undefined;
+    let analysisContext: JourneyAnalysisContext | undefined =
+      (sessionPath && sessionPathContext(sessionPath)) || undefined;
     if (funnelStage) {
-      if (parsed.type === "event" || order || related || includeRelated)
+      if (
+        parsed.type === "event" ||
+        order ||
+        related ||
+        includeRelated ||
+        sessionPath
+      )
         throw Error("invalid_input");
       if (
         !["analysis:read", "journey:read", "analytics_detail:read"].every(
@@ -714,7 +813,7 @@ export async function runExtra(
     if (
       !range ||
       Date.parse(range.to) - Date.parse(range.from) >
-        (order ? 366 : 7) * 86400000
+        (order || sessionPath ? 366 : 7) * 86400000
     )
       throw Error("invalid_range");
     const time = createQueryTime(
@@ -757,7 +856,7 @@ export async function runExtra(
     const runtime = createEdgeSiteAnalyticsRuntime({ env, siteId });
     const execution = { signal, capturedAtMs: now };
     if (order) {
-      const { currency, convertTo, refundStatus, search } = order;
+      const { currency, convertTo, refundStatus, link, search } = order;
       const result = revenueResult(
         await runtime.execute(
           "revenue-orders",
@@ -768,6 +867,7 @@ export async function runExtra(
             currency: convertTo ?? currency,
             convert: convertTo !== undefined,
             refund: refundStatus,
+            link,
             search,
             ...(recordFilter ? { filters: recordFilter } : {}),
           },
@@ -851,6 +951,7 @@ export async function runExtra(
         time,
         page: pageRequest,
         ...(analysisContext ? { analysisContext } : {}),
+        ...(recordFilter ? { filters: recordFilter } : {}),
       };
       if (parsed.type === "visitor" && !related) {
         const r = await runtime.execute("visitors", query, execution);
@@ -973,6 +1074,50 @@ export async function runExtra(
       data: page.data.items.map(redact),
       pagination: (await wrapAnalyticsPage(page.data, snapshot)).pagination,
       range,
+    };
+  }
+  if (
+    name === "get_resource" &&
+    "view" in parsed &&
+    parsed.type === "insight"
+  ) {
+    if (
+      parsed.view !== "definition" ||
+      parsed.timeRange ||
+      parsed.includeConfig ||
+      parsed.cardId
+    )
+      throw Error("invalid_input");
+    const insight = await readInsight(env, siteId, parsed.id);
+    if (!insight) throw Error("unavailable");
+    const {
+      id,
+      family,
+      direction,
+      status,
+      important,
+      startDay,
+      lastDay,
+      timeZone,
+      signals,
+      series,
+      handling,
+    } = insight;
+    return {
+      data: {
+        id,
+        family,
+        direction,
+        status,
+        important,
+        startDay,
+        lastDay,
+        timeZone,
+        signals,
+        series,
+        handling,
+        changes: await readInsightChanges(env, id),
+      },
     };
   }
   const context = { teamId, siteIds: [siteId] };

@@ -146,7 +146,10 @@ async function writeAllMessages(
           ) +
           " as Record<Locale, AppMessages[" +
           JSON.stringify(section) +
-          "]>;\n",
+          "]>;\n" +
+          (section === "notificationEmail"
+            ? insightTextOutput(parsedYamlByLocale)
+            : ""),
         path.join(
           directory,
           section === "errorPage" ? "error-pages.ts" : "notification-email.ts",
@@ -158,16 +161,67 @@ async function writeAllMessages(
     header +
       "export default " +
       JSON.stringify(dashboardPresetCopy(parsedYamlByLocale.en), null, 2) +
+      ";\nexport const localizedPresetNames = " +
+      JSON.stringify(
+        Object.fromEntries(
+          LOCALES.map((locale) => {
+            const { titles, templateCardTitles } = dashboardPresetCopy(
+              parsedYamlByLocale[locale],
+            );
+            return [locale, { cards: titles, titles: templateCardTitles }];
+          }),
+        ),
+        null,
+        2,
+      ) +
       ";\n",
     path.join(directory, "dashboard-presets.ts"),
   );
   await writeMessagesFile(buildMessagesOutput(parsedYamlByLocale));
 }
 
+/** The words messages about insights share with the insights page. */
+function insightTextOutput(
+  parsedYamlByLocale: Record<(typeof LOCALES)[number], unknown>,
+): string {
+  const texts = LOCALES.map((locale) => {
+    const { common, overview, insights } = parsedYamlByLocale[locale] as Record<
+      string,
+      Record<string, unknown>
+    >;
+    const { deletedGoal, subjects, titles, numbers, detail } = insights;
+    const { changes, important, automated, mainSource } = insights;
+    return [
+      locale,
+      {
+        common: { unknown: common.unknown },
+        overview: { direct: overview.direct },
+        insights: {
+          deletedGoal,
+          subjects,
+          titles,
+          numbers,
+          detail: { firstSeen: (detail as Record<string, unknown>).firstSeen },
+          changes,
+          important,
+          automated,
+          mainSource,
+        },
+      },
+    ];
+  });
+  return (
+    'import type { InsightTextMessages } from "@/lib/insights/text";\n' +
+    "export const insightText: Record<Locale, InsightTextMessages> = " +
+    JSON.stringify(Object.fromEntries(texts), null, 2) +
+    ";\n"
+  );
+}
+
 /** The names agents choose dashboard presets by, without the whole language. */
-function dashboardPresetCopy(english: unknown) {
+function dashboardPresetCopy(messages: unknown) {
   const { presets, templates, templateDescriptions, templateCardTitles } = (
-    english as {
+    messages as {
       customDashboards: Record<string, Record<string, unknown>>;
     }
   ).customDashboards;

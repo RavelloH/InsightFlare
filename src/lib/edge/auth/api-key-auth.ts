@@ -1,4 +1,5 @@
 import { jsonError } from "@/lib/api-v1";
+import { writeLastUsed } from "@/lib/edge/runtime/d1-overload";
 import type { Env } from "@/lib/edge/types";
 import { nowEpochSeconds } from "@/lib/edge/utils";
 
@@ -107,7 +108,7 @@ export async function authenticateApiKey(
     if (ctx) {
       ctx.waitUntil(update);
     } else {
-      await update;
+      await writeLastUsed(update);
     }
   }
 

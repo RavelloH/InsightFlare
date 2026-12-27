@@ -91,6 +91,30 @@ describe("shared browser CollectBatchV1 contract", () => {
       ),
     ).toEqual(result);
   });
+  it("accepts versioned performance quality and rejects additional source data", () => {
+    const quality = {
+      version: 2,
+      sdkBuild: "0123456789abcdef",
+      documentAgeMs: 1000,
+      inpAnomaly: { startTimeMs: 200, durationMs: -24, documentAgeMs: 1020 },
+    };
+    const report = { ...collectBatchFixture.records[5], quality };
+    expect(validateCollectBatchV1(batch([report]), now).ok).toBe(true);
+    expect(
+      validateCollectBatchV1(
+        batch([
+          {
+            ...report,
+            quality: {
+              ...quality,
+              inpAnomaly: { ...quality.inpAnomaly, interactionId: 42 },
+            },
+          },
+        ]),
+        now,
+      ),
+    ).toMatchObject({ ok: false, error: { issues: [{ field: "quality" }] } });
+  });
   it.each(["#outbound_click", "outbound_click"])(
     "accepts authorized outbound observation %s with a matching hostname",
     (name) => {

@@ -21,7 +21,11 @@ import type { Env } from "@/lib/edge/types";
 import { queryD1All } from "./core";
 import { createConversionBatch, fitsConversionBatch } from "./core-sources";
 import { encodeD1FunnelConfig } from "./funnel-config-validation";
-import { buildFunnelBatchPlan, buildFunnelSqlPlan } from "./funnel-planner";
+import {
+  assertHistoricalConfigShape,
+  buildFunnelSqlPlan,
+} from "./funnel-planner";
+import { buildFunnelTrailPlan } from "./funnel-trails";
 import {
   decodePageCursor,
   encodePageCursor,
@@ -29,7 +33,11 @@ import {
   pageResult,
   paginationBinding,
 } from "./pagination";
-import { compileScopedDatasetSql, scopedDatasetFor } from "./scoped-dataset";
+import {
+  compileScopedDatasetSql,
+  scopedDatasetFor,
+  type SqlBinding,
+} from "./scoped-dataset";
 const FUNNEL_ANALYSIS_KIND = "funnel";
 export type {
   FunnelAnalysis,
@@ -229,18 +237,21 @@ function analysisFromRows(
     },
   };
 }
-// Alone, a shorter funnel of events is cheaper when each step reads its own.
-const MIN_SHARED_FUNNEL_STEPS = 3;
-
-/** One statement that reads the visits and events of all these funnels once. */
-function sharedFunnelPlan(
+/**
+ * One statement that reads the visits and events of all these funnels once. A
+ * dataset of `baseFunnelDataset` never repeats an observation, whatever its
+ * filter. `uniqueObservationIds` is stricter: it also leaves out filters on
+ * session and visitor facts, for the sake of other query plans.
+ */
+function trailPlan(
   configs: readonly FunnelConfigV2[],
   dataset: ReturnType<typeof baseFunnelDataset>,
 ) {
   // The first form reads less, but needs a bound parameter per listed value.
   for (const inlineTextLists of [true, false]) {
-    const plan = buildFunnelBatchPlan(configs, dataset, inlineTextLists);
-    if (fitsConversionBatch(plan.sql, plan.bindings.length)) return plan;
+    const plan = buildFunnelTrailPlan(configs, dataset, inlineTextLists);
+    if (plan && fitsConversionBatch(plan.sql, plan.bindings.length))
+      return plan;
   }
   return null;
 }
@@ -263,25 +274,23 @@ const funnelBatch = createConversionBatch<
     )
   )
     return "sourceFallback";
-  const plan = sharedFunnelPlan(
+  const plan = trailPlan(
     inputs.map((item) => item.config),
     dataset,
   );
   if (!plan) return "budgetFallback";
-  const rows = await runWithQueryIdentity(
+  const [row] = await runWithQueryIdentity(
     { id: "analytics.funnel-analysis", variant: "batch" },
     () =>
-      queryD1All<FunnelCountRow & { slot: number }>(
+      queryD1All<Record<string, unknown>>(
         env,
         plan.sql,
         plan.bindings.map((b) => b.value),
       ),
   );
+  const counts = plan.counts(row);
   return inputs.map(({ config }, slot) =>
-    analysisFromRows(
-      config,
-      rows.filter((row) => row.slot === slot),
-    ),
+    analysisFromRows(config, counts[slot]!),
   );
 });
 export const runWithFunnelBatch = funnelBatch.run;
@@ -294,38 +303,36 @@ export async function queryFunnelAnalysis(
   config: FunnelConfigV2,
 ): Promise<FunnelAnalysis> {
   const dataset = baseFunnelDataset(siteId, window, filters);
-  const separate = buildFunnelSqlPlan(config, dataset, {
-    allowHistoricalOverLimit: true,
-  });
+  assertHistoricalConfigShape(config);
   const overLimit = config.steps.length > MAX_FUNNEL_STEPS;
-  const readsShared = config.steps.length >= MIN_SHARED_FUNNEL_STEPS;
-  const shareable = !filters.root && dataset.uniqueObservationIds === true;
   currentHotspotCollector(currentInvocationLogger())?.recordFunnelSteps(
     config.steps.length,
   );
   return funnelBatch.read(
     siteId,
     window,
-    filters.root
-      ? { skip: "filtered" }
-      : overLimit
-        ? { skip: "stepLimit" }
-        : shareable
-          ? { input: { env, config, dataset } }
-          : { skip: "unshareable" },
+    overLimit ? { skip: "stepLimit" } : { input: { env, config, dataset } },
     async () => {
-      const plan =
-        (shareable &&
-          readsShared &&
-          !overLimit &&
-          sharedFunnelPlan([config], dataset)) ||
-        separate;
-      return analysisFromRows(
-        config,
-        await queryD1All<FunnelCountRow>(
+      const read = <Row extends object>(plan: {
+        readonly sql: string;
+        readonly bindings: readonly SqlBinding[];
+      }) =>
+        queryD1All<Row>(
           env,
           plan.sql,
           plan.bindings.map((binding) => binding.value),
+        );
+      const plan = trailPlan([config], dataset);
+      if (plan) {
+        const [row] = await read<Record<string, unknown>>(plan);
+        return analysisFromRows(config, plan.counts(row)[0]!);
+      }
+      return analysisFromRows(
+        config,
+        await read<FunnelCountRow>(
+          buildFunnelSqlPlan(config, dataset, {
+            allowHistoricalOverLimit: true,
+          }),
         ),
       );
     },

@@ -3,13 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { migrateDashboardConfigV1 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { DashboardTransportDetail } from "@/lib/custom-dashboards/contract/resource-v2";
 import {
-  demoOverviewConfig,
   handleDemoCanvasCardData,
   handleDemoDashboards,
   restoreDemoDashboards,
   restoreDemoDashboardSession,
   snapshotDemoDashboards,
 } from "@/lib/custom-dashboards/demo/store";
+import { demoOverviewConfig } from "@/lib/custom-dashboards/presets/__tests__/answers";
 import { snapshotDemoState } from "@/lib/demo/runtime/state";
 
 import {
@@ -140,15 +140,22 @@ describe("tab-only Demo dashboard resume", () => {
     expect(memory.setItem).not.toHaveBeenCalled();
   });
 
-  it("keeps a metadata-only save on V1 over reload, then refuses to downgrade an explicitly saved V2", () => {
-    const legacy = base.find(
-      (item) =>
-        item.configVersion === 1 && item.canEdit && item.teamId === null,
-    )!;
+  it("imports a saved V1 tab once and refuses to downgrade later V2 edits", () => {
+    const seed = base.find((item) => item.canEdit && item.teamId === null)!;
+    const legacy = {
+      ...seed,
+      configVersion: 1,
+      config: demoOverviewConfig(),
+      revision: seed.revision + 1,
+    };
+    restoreDemoDashboardSession([
+      { kind: "saved", id: legacy.id, created: false, detail: legacy },
+    ]);
     const projected = dashboard(call("GET", legacy.id));
     expect(projected).toMatchObject({
       configVersion: 2,
-      storedConfigVersion: 1,
+      storedConfigVersion: 2,
+      config: migrateDashboardConfigV1(legacy.config),
     });
     const renamed = call("PATCH", legacy.id, {
       expectedRevision: legacy.revision,
@@ -163,12 +170,12 @@ describe("tab-only Demo dashboard resume", () => {
       name: "Legacy renamed",
       revision: legacy.revision + 1,
       configVersion: 2,
-      storedConfigVersion: 1,
+      storedConfigVersion: 2,
     });
     expect(restored.config).toEqual(projected.config);
     const raw = snapshotDemoDashboards().find((item) => item.id === legacy.id)!;
-    expect(raw.config).toEqual(legacy.config);
-    expect(raw.configVersion).toBe(1);
+    expect(raw.config).toEqual(projected.config);
+    expect(raw.configVersion).toBe(2);
 
     const updated = call("PATCH", legacy.id, {
       expectedRevision: restored.revision,
@@ -198,7 +205,7 @@ describe("tab-only Demo dashboard resume", () => {
         id: legacy.id,
         created: false,
         detail: {
-          ...raw,
+          ...legacy,
           name: "Old tab",
           revision: promoted.revision + 1,
         },

@@ -776,6 +776,8 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
           unmatchedRefunds: 0,
           currencyMismatchedRefunds: 0,
           overRefundedOrders: 0,
+          conflictingReports: 0,
+          issues: [],
         },
       },
       meta: last7DaysExampleMeta({
@@ -903,6 +905,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
     fields: {
       search: "Only orders whose order ID contains this text.",
       refundStatus: "Only orders that were not, partly, or fully refunded.",
+      link: "Only orders connected to a visitor through a visit, an ID alone, a visit ID that was never recorded, or not at all.",
       currency:
         "Only orders in this ISO 4217 currency. Not together with convertTo.",
       convertTo:
@@ -1304,9 +1307,20 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.sessionsSearch": {
     summary: "Search sessions",
     description:
-      "Lists sessions in the range with their entry page, duration, and views.",
+      "Lists sessions in the range with their entry page, duration, and views. With `sessionPath`, only the sessions behind a report of session paths: use the time range, filter and options of that report to get the sessions it counts.",
+    fields: {
+      sessionPath:
+        "The options of the session path report, without `limit`. Lists all its sessions, or those at the place `at`, or those with exactly the path in `path`; not both.",
+      "sessionPath.at":
+        "A step and node as in `flows`. A null node stands for paths that are over before the step.",
+      "sessionPath.path": "`steps` and `more` of an item of `paths`.",
+    },
     requestExample: {
       timeRange: last7Days,
+      sessionPath: {
+        start: "page:/pricing",
+        at: { step: 2, node: "page:/signup" },
+      },
       sort: { field: "durationMs", direction: "desc" },
       page: { limit: 50 },
     },

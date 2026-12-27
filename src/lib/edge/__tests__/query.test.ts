@@ -161,7 +161,11 @@ function createEnv(options: MockEnvOptions = {}) {
     createStatement(sql, matches, fallbackAll, statements),
   );
   const env = {
-    DB: { prepare } as unknown as D1Database,
+    DB: {
+      prepare,
+      batch: (prepared: { all: () => Promise<unknown> }[]) =>
+        Promise.all(prepared.map((statement) => statement.all())),
+    } as unknown as D1Database,
     DAILY_SALT_SECRET: "test-pagination-secret",
   } as Env;
   return { env, prepare, statements };
@@ -393,6 +397,23 @@ function commonQueryMatches(): SqlMatch[] {
       ],
     ),
     overviewMatch(),
+    // The summary and trend of a filtered period come from one statement.
+    allMatch(
+      ["AS periodVisitors"],
+      [
+        { ...trendRows[0], periodVisitors: 6 },
+        {
+          bucket: 1,
+          views: 15,
+          visitors: 5,
+          sessions: 6,
+          bounces: 1,
+          totalDuration: 14_000,
+          durationViews: 12,
+          periodVisitors: 6,
+        },
+      ],
+    ),
     allMatch(["visit_bucket_rollup AS", "session_bucket_rollup AS"], trendRows),
     allMatch(
       ["ranked_session_visits AS", "card_rows AS", "cardType"],
@@ -1175,7 +1196,15 @@ describe("edge query handlers", () => {
 
   it("returns overview metrics, comparison, detail trend, and normalized filter bindings", async () => {
     const { env, statements } = createEnv({
-      matches: [...authMatches(), ...commonQueryMatches()],
+      matches: [
+        ...authMatches(),
+        // Only the previous period still reads a summary of its own.
+        allMatch(
+          ["COALESCE((SELECT count(*) FROM session_rollup"],
+          [overviewRows[1]],
+        ),
+        ...commonQueryMatches(),
+      ],
     });
 
     const response = await privateQuery(

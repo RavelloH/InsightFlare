@@ -1,4 +1,4 @@
-import type { Locale } from "@/lib/i18n/config";
+import { type Locale, localeToHtmlLang } from "@/lib/i18n/config";
 import {
   widgetClientScript,
   widgetScriptVariant,
@@ -73,6 +73,7 @@ function htmlDocument(
   content: string,
   lang: string,
   options: {
+    title?: string;
     theme?: string;
     autoHeight?: boolean;
     script?: string | null;
@@ -80,6 +81,10 @@ function htmlDocument(
   },
 ): string {
   const { assets } = options;
+  const trimmedTitle = options.title?.trim();
+  const documentTitle = trimmedTitle
+    ? `${escapeHtml(trimmedTitle)} - InsightFlare`
+    : "InsightFlare";
   const style = assets
     ? `<link rel="stylesheet" href="${escapeHtml(assets.stylesheet)}">`
     : `<style>${widgetStylesheet({ webfont: false })}</style>`;
@@ -89,7 +94,7 @@ function htmlDocument(
       : `<script>${inlineScript(options.script)}</script>`
     : "";
   const autoHeight = options.autoHeight ? ` data-auto-height="true"` : "";
-  return `<!doctype html><html lang="${escapeHtml(lang)}" data-theme="${escapeHtml(options.theme ?? "auto")}"${autoHeight}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>InsightFlare</title>${style}</head><body>${content}${script}</body></html>`;
+  return `<!doctype html><html lang="${escapeHtml(lang)}" data-theme="${escapeHtml(options.theme ?? "auto")}"${autoHeight}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${documentTitle}</title>${style}</head><body>${content}${script}</body></html>`;
 }
 
 function localeForConfig(config: WidgetConfig): Locale {
@@ -163,7 +168,8 @@ export function renderWidgetDocument(input: RenderWidgetDocumentInput): string {
     locale,
     WIDGET_EMBED_MESSAGES[locale],
   );
-  return htmlDocument(content, locale, {
+  return htmlDocument(content, localeToHtmlLang(locale), {
+    title: input.config.title.trim(),
     theme: themeForDocument(input.config, input.themeOverride),
     autoHeight: preview && input.autoHeight === true,
     script: widgetClientScript(widgetScriptVariant(input.config.type)),
@@ -195,7 +201,10 @@ export function renderWidgetPlaceholder(
           ? messages.unpublishedDescription
           : messages.notFoundDescription;
   const content = `<main class="placeholder"><section class="placeholder__card" role="status"><span class="placeholder__mark" aria-hidden="true">${status === "domain-denied" ? "↗" : "·"}</span><h1 class="placeholder__title">${escapeHtml(heading)}</h1><p class="placeholder__description">${escapeHtml(description)}</p></section></main>`;
-  return htmlDocument(content, locale, { assets });
+  return htmlDocument(content, localeToHtmlLang(locale), {
+    title: heading,
+    assets,
+  });
 }
 
 function normalizeFrameAncestor(source: string): string | null {

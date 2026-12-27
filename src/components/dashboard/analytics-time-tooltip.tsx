@@ -341,11 +341,13 @@ export function AnalyticsTimeTooltipTarget({
   children,
   className,
   locale,
+  tabIndex,
   timestamp,
 }: {
   children: ReactNode;
   className?: string;
   locale: AnalyticsTooltipLocale;
+  tabIndex?: number;
   timestamp: number;
 }) {
   const appContext = useContext(AnalyticsTooltipAppContext);
@@ -355,6 +357,7 @@ export function AnalyticsTimeTooltipTarget({
     <ProductAnalyticsTooltipTarget
       className={className}
       contentKey={`time:${locale}:${timestamp}`}
+      tabIndex={tabIndex}
       content={
         <AnalyticsTimeTooltipContent
           locale={locale}
@@ -373,11 +376,13 @@ export function AnalyticsDetailsTooltipTarget({
   className,
   locale,
   request,
+  tabIndex,
 }: {
   children: ReactNode;
   className?: string;
   locale: AnalyticsTooltipLocale;
   request: Omit<AnalyticsDetailsTooltipRequest, "kind" | "locale">;
+  tabIndex?: number;
 }) {
   const appContext = useContext(AnalyticsTooltipAppContext);
   if (!appContext) return <>{children}</>;
@@ -386,6 +391,7 @@ export function AnalyticsDetailsTooltipTarget({
     <ProductAnalyticsTooltipTarget
       className={className}
       contentKey={`details:${locale}:${request.key}`}
+      tabIndex={tabIndex}
       content={
         <AnalyticsDetailsTooltipContent
           request={request}
@@ -402,16 +408,19 @@ export function AnalyticsTooltipTarget({
   children,
   className,
   request,
+  tabIndex,
 }: {
   children: ReactNode;
   className?: string;
   request: Omit<AnalyticsCustomTooltipRequest, "kind">;
+  tabIndex?: number;
 }) {
   return (
     <ProductAnalyticsTooltipTarget
       className={className}
       contentKey={`custom:${request.key}`}
       content={request.content}
+      tabIndex={tabIndex}
     >
       {children}
     </ProductAnalyticsTooltipTarget>

@@ -1,4 +1,5 @@
 import type { DatabaseRuntime } from "@/lib/db";
+import { repeatRefusedReads } from "@/lib/edge/runtime/d1-overload";
 
 import { clientScopeCeilingSql, permitted, scope, validScopes } from "./scopes";
 
@@ -99,10 +100,15 @@ function page<T extends { id: string }>(rows: T[], limit: number) {
 
 /** Resolves user-owned grants against current target-team permissions. */
 export class GrantAccessResolver {
+  private readonly db: DatabaseRuntime;
+
   constructor(
-    private readonly db: DatabaseRuntime,
+    db: DatabaseRuntime,
     private readonly ctx: GrantAccessContext,
-  ) {}
+  ) {
+    // Every statement of this class is a small read of the grant's access.
+    this.db = repeatRefusedReads(db);
+  }
 
   private async resolve(
     target: { type: "team" | "site"; id: string },

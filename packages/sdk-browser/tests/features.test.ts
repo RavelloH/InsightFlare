@@ -211,9 +211,9 @@ describe("visit lifecycle", () => {
       ["leave", "pagehide", 3],
     ]);
     expect(records[3].durationMs).toBe(3000);
-    // Only requests started while hiding must outlive the page.
+    // The pageview and requests started while hiding must outlive the page.
     expect(t.sent.map((entry) => entry.init?.keepalive)).toEqual([
-      false,
+      true,
       true,
       false,
       true,
@@ -280,17 +280,22 @@ describe("visit lifecycle", () => {
 
 describe("web vitals", () => {
   it("reports a revisioned snapshot for the first visit", async () => {
-    const t = load(["pageview", "vitals", "lifecycle"]);
+    let now = 2000;
+    const t = load(["pageview", "vitals", "lifecycle"], {
+      monotonicNow: () => now,
+    });
     const emit = (type: string, entries: object[]) =>
       t.observers.find((observer) => observer.type === type)!.emit(entries);
     emit("paint", [{ name: "first-contentful-paint", startTime: 800.12345 }]);
     emit("largest-contentful-paint", [{ startTime: 1500 }]);
     emit("layout-shift", [
-      { value: 0.05, hadRecentInput: false },
-      { value: 1, hadRecentInput: true },
+      { startTime: 100, value: 0.05, hadRecentInput: false },
+      { startTime: 200, value: 1, hadRecentInput: true },
     ]);
     t.hide();
-    emit("event", [{ duration: 64 }]);
+    t.show();
+    now = 2200;
+    emit("event", [{ startTime: 2100, interactionId: 7, duration: 64 }]);
     t.pagehide();
     const records = await t.records();
     const performance = records.filter(
@@ -306,6 +311,174 @@ describe("web vitals", () => {
     await allValid(t);
   });
 
+  it("excludes a multi-day Event Timing duration and retains a timing-only diagnostic", async () => {
+    const t = load(["pageview", "vitals"], {
+      config: { sdkBuild: "0123456789abcdef" },
+      monotonicNow: () => 2000,
+    });
+    t.observers
+      .find(({ type }) => type === "event")!
+      .emit([
+        {
+          startTime: 90,
+          interactionId: 7,
+          duration: 1_998_593_992,
+          name: "click",
+        },
+        { startTime: 100, interactionId: 14, duration: 80 },
+        { startTime: 110, interactionId: 0, duration: 900 },
+      ]);
+    t.hide();
+    const report = (await t.records()).find(
+      ({ kind }) => kind === "performance",
+    );
+    expect(report?.metrics).toMatchObject({ inp: 80, cls: 0 });
+    expect(report?.quality).toEqual({
+      version: 2,
+      sdkBuild: "0123456789abcdef",
+      documentAgeMs: 2000,
+      inpAnomaly: {
+        startTimeMs: 90,
+        durationMs: 1_998_593_992,
+        documentAgeMs: 2000,
+      },
+    });
+    await allValid(t);
+  });
+
+  it("uses the first-input sample and selects INP by interaction group and count", async () => {
+    let now = 2000;
+    const t = load(["pageview", "vitals"], {
+      monotonicNow: () => now,
+      interactionCount: () => 50,
+    });
+    t.observers
+      .find(({ type }) => type === "first-input")!
+      .emit([{ startTime: 10, duration: 16 }]);
+    t.hide();
+    expect((await t.records())[1].metrics.inp).toBe(16);
+    t.show();
+    now = 2500;
+    t.observers
+      .find(({ type }) => type === "event")!
+      .emit([
+        { startTime: 2000, interactionId: 14, duration: 160 },
+        { startTime: 2000, interactionId: 14, duration: 128 },
+        { startTime: 2000, interactionId: 21, duration: 88 },
+      ]);
+    t.pagehide();
+    expect((await t.records())[2].metrics.inp).toBe(88);
+    await allValid(t);
+  });
+
+  it("uses the strongest CLS session window and ignores input-related shifts", async () => {
+    const t = load(["pageview", "vitals"], { monotonicNow: () => 10_000 });
+    t.observers
+      .find(({ type }) => type === "layout-shift")!
+      .emit([
+        ...[100, 950, 1800, 2650, 3500, 4350, 5200].map((startTime) => ({
+          startTime,
+          value: 0.1,
+          hadRecentInput: false,
+        })),
+        { startTime: 5400, value: 5, hadRecentInput: true },
+        { startTime: 6400, value: 0.2, hadRecentInput: false },
+      ]);
+    t.hide();
+    expect((await t.records())[1].metrics.cls).toBeCloseTo(0.6);
+  });
+
+  it("freezes paint at the first hide and measures BFCache restore as a new Visit", async () => {
+    let now = 500;
+    const t = load(["pageview", "vitals", "lifecycle"], {
+      monotonicNow: () => now,
+    });
+    const oldEvent = t.observers.find(({ type }) => type === "event")!;
+    const paint = t.observers.find(
+      ({ type }) => type === "largest-contentful-paint",
+    )!;
+    paint.emit([{ startTime: 300 }]);
+    t.hide();
+    now = 1000;
+    paint.emit([{ startTime: 550 }]);
+    oldEvent.emit([{ startTime: 550, interactionId: 7, duration: 80 }]);
+    t.pagehide();
+    t.show();
+    t.pageshow(true);
+    now = 2000;
+    oldEvent.emit([{ startTime: 1100, interactionId: 9, duration: 400 }]);
+    t.observers
+      .filter(({ type }) => type === "event")
+      .at(-1)!
+      .emit([
+        { startTime: 800, interactionId: 7, duration: 200 },
+        { startTime: 1100, interactionId: 14, duration: 96 },
+      ]);
+    t.pagehide();
+    const records = await t.records();
+    const performances = records.filter(({ kind }) => kind === "performance");
+    const restoreVisit = records.find(
+      ({ navigation }) => navigation === "restore",
+    );
+    expect(performances).toHaveLength(2);
+    expect(performances[0]).toMatchObject({
+      visitId: records[0].visitId,
+      metrics: { ttfb: 120.5, lcp: 300, cls: 0, inp: null },
+    });
+    expect(restoreVisit).toBeDefined();
+    expect(performances[1]).toMatchObject({
+      visitId: restoreVisit.visitId,
+      metrics: { ttfb: null, fcp: null, lcp: null, cls: 0, inp: 96 },
+    });
+    await allValid(t);
+  });
+
+  it.each([
+    [150, 0, 0],
+    [260, 60, 80],
+  ])(
+    "measures prerendered paints at %i ms against the activated timeline",
+    async (paint, fcp, lcp) => {
+      let prerendering = true;
+      let activation = 0;
+      let now = 100;
+      const t = load(["pageview", "vitals"], {
+        monotonicNow: () => now,
+        activationStart: () => activation,
+        before: (win) =>
+          Object.defineProperty(win.document, "prerendering", {
+            get: () => prerendering,
+          }),
+      });
+      t.hide();
+      expect(t.observers).toHaveLength(0);
+      prerendering = false;
+      activation = 200;
+      now = 200;
+      t.show();
+      t.doc.dispatchEvent(new t.win.Event("prerenderingchange"));
+      now = 1000;
+      t.observers
+        .find(({ type }) => type === "paint")!
+        .emit([{ name: "first-contentful-paint", startTime: paint }]);
+      t.observers
+        .find(({ type }) => type === "largest-contentful-paint")!
+        .emit([{ startTime: paint + 20 }]);
+      t.observers
+        .find(({ type }) => type === "layout-shift")!
+        .emit([{ startTime: 175, value: 0.2 }]);
+      t.observers
+        .find(({ type }) => type === "event")!
+        .emit([{ startTime: 176, interactionId: 7, duration: 100 }]);
+      t.pagehide();
+      expect((await t.records())[1]).toMatchObject({
+        metrics: { ttfb: 0, fcp, lcp, cls: 0, inp: null },
+        quality: { version: 2, documentAgeMs: 800 },
+      });
+      await allValid(t);
+    },
+  );
+
   it("keeps unsupported metrics null and works with an explicit page()", async () => {
     const t = load(["vitals"], { performance: "unsupported" });
     t.api().page();
@@ -315,6 +488,19 @@ describe("web vitals", () => {
       kind: "performance",
       metrics: { ttfb: null, fcp: null, lcp: null, cls: null, inp: null },
     });
+  });
+
+  it("leaves CLS null when PerformanceObserver supports paint but not layout shifts", async () => {
+    const t = load(["pageview", "vitals"], {
+      performanceEntryTypes: ["paint"],
+    });
+    t.observers[0].emit([{ name: "first-contentful-paint", startTime: 200 }]);
+    t.hide();
+    expect((await t.records())[1].metrics).toMatchObject({
+      fcp: 200,
+      cls: null,
+    });
+    await allValid(t);
   });
 
   it("reports nulls without a Performance Timeline", async () => {
@@ -557,22 +743,10 @@ it("never carries a revoked visitor ID into a later grant", async () => {
   await allValid(t);
 });
 
-it("leaves unobserved CLS null even when the layout-shift observer is installed", async () => {
+it("counts zero CLS without a layout shift when the browser supports observing it", async () => {
   const t = load(["pageview", "vitals"]);
-  t.observers
-    .find(({ type }) => type == "layout-shift")!
-    .emit([{ value: 0.2, hadRecentInput: true }]);
   t.hide();
-  expect((await t.records())[1].metrics).toMatchObject({
-    ttfb: 120.5,
-    cls: null,
-  });
-  t.show();
-  t.observers
-    .find(({ type }) => type == "layout-shift")!
-    .emit([{ value: 0, hadRecentInput: false }]);
-  t.pagehide();
-  expect((await t.records())[2].metrics.cls).toBe(0);
+  expect((await t.records())[1].metrics).toMatchObject({ ttfb: 120.5, cls: 0 });
   await allValid(t);
 });
 

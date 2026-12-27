@@ -16,11 +16,8 @@ import {
   migrateDashboardConfigV1,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type {
-  CreateDashboardInput,
   DashboardErrorCode,
   DashboardListResponse,
-  DashboardResponse,
-  UpdateDashboardInput,
 } from "@/lib/custom-dashboards/contract/resource";
 import {
   type CanvasDashboardDetail,
@@ -67,9 +64,9 @@ async function responseError(
 
 /** The demo Worker cannot see the page's language, so reads carry it. */
 function demoLocalized(path: string): string {
-  if (path.includes("view=") || !/^\/zh(-tw)?(\/|$)/.test(location.pathname))
-    return path;
-  return path + (path.includes("?") ? "&" : "?") + "locale=zh";
+  const locale = /^\/(zh(?:-tw)?|ja)(?:\/|$)/.exec(location.pathname)?.[1];
+  if (path.includes("view=") || !locale) return path;
+  return path + (path.includes("?") ? "&" : "?") + "locale=" + locale;
 }
 
 async function request<T>(
@@ -126,29 +123,6 @@ export function listDashboards(
   return request(`${BASE}${query}`, { signal });
 }
 
-export function getDashboard(
-  id: string,
-  signal?: AbortSignal,
-): Promise<DashboardResponse> {
-  return request(`${BASE}/${encodeURIComponent(id)}`, { signal });
-}
-
-export function createDashboard(
-  input: CreateDashboardInput,
-): Promise<DashboardResponse> {
-  return request(BASE, { method: "POST", body: JSON.stringify(input) });
-}
-
-export function updateDashboard(
-  id: string,
-  input: UpdateDashboardInput,
-): Promise<DashboardResponse> {
-  return request(`${BASE}/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    body: JSON.stringify(input),
-  });
-}
-
 export function deleteDashboard(id: string): Promise<{ deletedId: string }> {
   return request(`${BASE}/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
@@ -160,8 +134,6 @@ export const dashboardKeys = {
     [...dashboardKeys.all(userId), "list", teamId ?? "personal"] as const,
   canvasDetail: (userId: string, id: string) =>
     [...dashboardKeys.all(userId), "canvas-detail", id] as const,
-  detail: (userId: string, id: string) =>
-    [...dashboardKeys.all(userId), "detail", id] as const,
 };
 
 export function dashboardListQueryOptions(
@@ -172,28 +144,6 @@ export function dashboardListQueryOptions(
     queryKey: dashboardKeys.list(userId, teamId),
     queryFn: ({ signal }) => listDashboards(teamId, signal),
     staleTime: 30_000,
-  });
-}
-
-/** deferred is the SSR snapshot; it seeds the first fetch only once. */
-export function dashboardDetailQueryOptions(
-  userId: string,
-  id: string,
-  deferred?: Promise<DashboardResponse | null> | null,
-) {
-  const queryKey = dashboardKeys.detail(userId, id);
-  return queryOptions({
-    queryKey,
-    // Read the signal only when fetching: touching it earlier lets an
-    // unmount cancel the query while it waits for the SSR snapshot, and the
-    // remount would then refetch what SSR already sent.
-    queryFn: async (context) =>
-      (await consumeManagementSnapshot(context.client, queryKey, deferred)) ??
-      getDashboard(id, context.signal),
-    staleTime: 30_000,
-    retry: (count, error) =>
-      !(error instanceof DashboardRequestError && error.status < 500) &&
-      count < 2,
   });
 }
 

@@ -3,10 +3,6 @@ import { z } from "zod";
 import type { ApiV1ErrorCode } from "@/lib/api-v1/contract/errors";
 import { apiV1SuccessEnvelopeSchema } from "@/lib/api-v1/contract/wire";
 import {
-  cardSchema,
-  dashboardConfigSchema,
-} from "@/lib/custom-dashboards/contract/config";
-import {
   dashboardCardV2Schema,
   dashboardConfigV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -125,7 +121,7 @@ export const DashboardListQuerySchema = z.strictObject({
 export const DashboardGetQuerySchema = z.strictObject({
   dashboardId: z.string().min(1).max(120),
   includeConfig: z.boolean().default(false),
-  /** Opt in to a Canvas projection of a stored V1 without migrating it. */
+  /** Optional explicit selector for the default Canvas response. */
   configVersion: z.literal(2).optional(),
   cardId: z.string().min(1).max(64).optional(),
 });
@@ -152,21 +148,13 @@ const teamDashboardCardSummaries = z.array(
     visualization: z.string(),
   }),
 );
-export const TeamDashboardDetailSchema = z.discriminatedUnion("configVersion", [
-  TeamDashboardSummarySchema.extend({
-    configVersion: z.literal(1),
-    config: dashboardConfigSchema.optional(),
-    card: cardSchema.optional(),
-    cards: teamDashboardCardSummaries.optional(),
-  }),
-  TeamDashboardSummarySchema.extend({
-    configVersion: z.literal(2),
-    storedConfigVersion: z.literal(1).optional(),
-    config: dashboardConfigV2Schema.optional(),
-    card: dashboardCardV2Schema.optional(),
-    cards: teamDashboardCardSummaries.optional(),
-  }),
-]);
+export const TeamDashboardDetailSchema = TeamDashboardSummarySchema.extend({
+  configVersion: z.literal(2),
+  storedConfigVersion: z.literal(1).optional(),
+  config: dashboardConfigV2Schema.optional(),
+  card: dashboardCardV2Schema.optional(),
+  cards: teamDashboardCardSummaries.optional(),
+});
 export const TeamDashboardPageSchema = z.strictObject({
   items: z.array(TeamDashboardSummarySchema),
   pagination: z.strictObject({

@@ -13,5 +13,13 @@ export const Route = createFileRoute("/$locale")({
       messages: getRuntimeMessages(params.locale),
     };
   },
+  head: ({ match }) => ({
+    meta: [
+      {
+        name: "description",
+        content: match.context.messages.appDescription,
+      },
+    ],
+  }),
   component: Outlet,
 });

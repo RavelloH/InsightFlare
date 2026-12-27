@@ -3,19 +3,30 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
+import { experimental_readRawConfig } from "wrangler";
+
 import { createScriptLogger } from "./logger";
 import { LOGS_DIR, ROOT_DIR } from "./paths";
 
 export type DeployTarget = "cf" | "demo" | "local";
 
 export interface CommonOptions {
+  allowRemote: boolean;
   config: string;
-  database: string;
+  database?: string;
   dryRun: boolean;
   envName?: string;
   skipPrebuild: boolean;
   skipSdk: boolean;
   target: DeployTarget;
+}
+
+export interface AssertEnvironmentOptions {
+  readOnly?: boolean;
+}
+
+export interface RunCommandOptions {
+  interactive?: boolean;
 }
 
 export interface StageResult {
@@ -27,6 +38,335 @@ export interface ExecutionEnvironment {
   details: string[];
   isCloudflare: boolean;
   kind: "cf" | "local";
+}
+
+const LOCAL_CLOUDFLARE_SCRIPTS = new Set([
+  "build",
+  "db",
+  "deploy",
+  "ops",
+  "prebuild",
+  "publish",
+]);
+
+const DRY_RUN_SAFE_SCRIPTS = new Set([
+  "build",
+  "deploy",
+  "prebuild",
+  "publish",
+]);
+
+const D1_NAME_ENV_KEYS = [
+  "INSIGHTFLARE_D1_DATABASE",
+  "INSIGHTFLARE_D1_DATABASE_NAME",
+  "D1_DATABASE_NAME",
+];
+
+export function readD1EnvOverride(
+  env: NodeJS.ProcessEnv,
+  envName?: string,
+): string | undefined {
+  const candidates = envName
+    ? [
+        ...D1_NAME_ENV_KEYS.map(
+          (name) =>
+            `INSIGHTFLARE_${envName.replace(/[^A-Za-z0-9]/g, "_").toUpperCase()}_${name.replace(/^INSIGHTFLARE_/, "")}`,
+        ),
+        ...D1_NAME_ENV_KEYS,
+      ]
+    : D1_NAME_ENV_KEYS;
+  for (const key of candidates) {
+    const value = env[key]?.trim();
+    if (value) return value;
+  }
+  return undefined;
+}
+
+export interface FlattenedArtifactConfigShape {
+  definedEnvironments?: unknown;
+  env?: Record<string, unknown>;
+  no_bundle?: unknown;
+  targetEnvironment?: unknown;
+  topLevelName?: unknown;
+}
+
+export interface ResolvedEffectiveEnv {
+  effectiveEnvName: string | undefined;
+  flattenedGeneratedEnv: boolean;
+  isFlattenedArtifact: boolean;
+}
+
+export function resolveEffectiveEnvName(
+  configPath: string,
+  rawConfig: FlattenedArtifactConfigShape,
+  envName: string | undefined,
+): ResolvedEffectiveEnv {
+  const hasFlattenedArtifactMetadata =
+    rawConfig.targetEnvironment !== undefined ||
+    rawConfig.definedEnvironments !== undefined ||
+    rawConfig.topLevelName !== undefined;
+  if (
+    hasFlattenedArtifactMetadata &&
+    rawConfig.env &&
+    Object.keys(rawConfig.env).length > 0
+  ) {
+    throw new Error(
+      `Generated Wrangler config ${configPath} cannot contain both flattened artifact metadata and env sections.`,
+    );
+  }
+  const isFlattenedGeneratedArtifact =
+    hasFlattenedArtifactMetadata ||
+    (!rawConfig.env && rawConfig.no_bundle === true);
+  if (isFlattenedGeneratedArtifact) {
+    if (
+      rawConfig.targetEnvironment !== undefined &&
+      (typeof rawConfig.targetEnvironment !== "string" ||
+        !rawConfig.targetEnvironment.trim())
+    ) {
+      throw new Error(
+        `Generated Wrangler config ${configPath} has an invalid targetEnvironment metadata value.`,
+      );
+    }
+    const artifactTargetEnv =
+      typeof rawConfig.targetEnvironment === "string"
+        ? rawConfig.targetEnvironment.trim()
+        : undefined;
+    if (envName !== artifactTargetEnv) {
+      if (artifactTargetEnv === undefined && envName !== undefined) {
+        throw new Error(
+          `Generated Wrangler config ${configPath} was built for the default environment (targetEnvironment is unset), not "${envName}". Rebuild with --env ${envName} (or CLOUDFLARE_ENV=${envName}) before deploying.`,
+        );
+      }
+      if (artifactTargetEnv !== undefined && envName === undefined) {
+        throw new Error(
+          `Generated Wrangler config ${configPath} was built for environment "${artifactTargetEnv}", not the default environment. Rebuild without --env / CLOUDFLARE_ENV, or pass --env ${artifactTargetEnv}.`,
+        );
+      }
+      throw new Error(
+        `Generated Wrangler config ${configPath} was built for environment "${artifactTargetEnv}", not "${envName}". Rebuild with --env ${envName} (or CLOUDFLARE_ENV=${envName}) before deploying.`,
+      );
+    }
+    return {
+      effectiveEnvName: undefined,
+      flattenedGeneratedEnv: envName !== undefined,
+      isFlattenedArtifact: true,
+    };
+  }
+  if (envName && rawConfig.env && Object.hasOwn(rawConfig.env, envName)) {
+    return {
+      effectiveEnvName: envName,
+      flattenedGeneratedEnv: false,
+      isFlattenedArtifact: false,
+    };
+  }
+  return {
+    effectiveEnvName: envName,
+    flattenedGeneratedEnv: false,
+    isFlattenedArtifact: false,
+  };
+}
+
+export function validateEffectiveWranglerEnv(
+  configPath: string,
+  envName: string | undefined,
+): ResolvedEffectiveEnv {
+  if (!fs.existsSync(configPath)) {
+    return {
+      effectiveEnvName: envName,
+      flattenedGeneratedEnv: false,
+      isFlattenedArtifact: false,
+    };
+  }
+  const { rawConfig } = experimental_readRawConfig({
+    config: configPath,
+  });
+  return resolveEffectiveEnvName(
+    configPath,
+    rawConfig as FlattenedArtifactConfigShape,
+    envName,
+  );
+}
+
+function canonicalPath(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  if (fs.existsSync(resolved)) {
+    return fs.realpathSync(resolved);
+  }
+  const missingSegments: string[] = [];
+  let current = resolved;
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return resolved;
+    }
+    missingSegments.unshift(path.basename(current));
+    current = parent;
+  }
+  return path.join(fs.realpathSync(current), ...missingSegments);
+}
+
+function isPathInsideDirectory(
+  parentDir: string,
+  candidatePath: string,
+): boolean {
+  const rel = path.relative(parentDir, candidatePath);
+  return (
+    rel === "" ||
+    (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+  );
+}
+
+export function assertConfigNotInBuildOutput(
+  configPath: string,
+  rootDir = ROOT_DIR,
+): void {
+  const distDir = path.resolve(rootDir, "dist");
+  const resolvedConfig = resolveConfigPath(configPath, rootDir);
+  const realDistDir = canonicalPath(distDir);
+  const realConfigPath = canonicalPath(resolvedConfig);
+
+  if (
+    isPathInsideDirectory(distDir, resolvedConfig) ||
+    isPathInsideDirectory(realDistDir, realConfigPath)
+  ) {
+    throw new Error(
+      `Refusing to use Wrangler config inside the cleaned build output directory (${distDir}): ${resolvedConfig}. Build and publish remove dist/ before running Vite; use a source config (e.g. wrangler.toml) to build, or run \`pnpm run deploy\` directly for built artifacts.`,
+    );
+  }
+}
+
+export function assertBuildConfigAllowed(
+  configPath: string,
+  envName: string | undefined,
+  rootDir = ROOT_DIR,
+): ResolvedEffectiveEnv {
+  const resolvedConfig = resolveConfigPath(configPath, rootDir);
+  assertConfigNotInBuildOutput(resolvedConfig, rootDir);
+  const resolvedEnv = validateEffectiveWranglerEnv(resolvedConfig, envName);
+  if (resolvedEnv.isFlattenedArtifact) {
+    throw new Error(
+      `Refusing to use flattened generated Wrangler artifact ${resolvedConfig} as a build or publish input. Use a source config (e.g. wrangler.toml) to build, or run \`pnpm run deploy\` directly to deploy a built artifact.`,
+    );
+  }
+  return resolvedEnv;
+}
+
+interface D1DatabaseEntry {
+  binding: string;
+  database_name?: string;
+  database_id?: string;
+}
+
+function readD1Databases(
+  configPath: string,
+  envName?: string,
+): D1DatabaseEntry[] {
+  const { rawConfig } = experimental_readRawConfig({
+    config: configPath,
+  });
+  const { effectiveEnvName } = resolveEffectiveEnvName(
+    configPath,
+    rawConfig as FlattenedArtifactConfigShape,
+    envName,
+  );
+  const selected = effectiveEnvName
+    ? rawConfig.env?.[effectiveEnvName]
+    : rawConfig;
+  if (!selected) {
+    throw new Error(
+      `Wrangler environment "${effectiveEnvName}" was not found in ${configPath}.`,
+    );
+  }
+  return (selected.d1_databases ?? []) as D1DatabaseEntry[];
+}
+
+function findUniqueDbBindingWithList(
+  configPath: string,
+  envName?: string,
+): { db: D1DatabaseEntry | null; databases: D1DatabaseEntry[] } {
+  const databases = readD1Databases(configPath, envName);
+  const matches = databases.filter(
+    (entry) => entry.binding === "DB" || entry.database_name === "DB",
+  );
+  if (matches.length === 0) return { db: null, databases };
+  const db = matches[0];
+  if (matches.length !== 1 || db?.binding !== "DB") {
+    throw new Error(
+      "Cannot identify a unique Worker DB binding in Wrangler config.",
+    );
+  }
+  return { db, databases };
+}
+
+export function resolveD1DatabaseTarget(
+  configPath: string,
+  envName?: string,
+  explicitDatabase?: string,
+): string {
+  const explicit = explicitDatabase?.trim();
+  if (explicit) {
+    if (fs.existsSync(configPath)) {
+      const databases = readD1Databases(configPath, envName);
+      const matches = databases.filter(
+        (entry) =>
+          entry.binding === explicit || entry.database_name === explicit,
+      );
+      if (matches.length > 1) {
+        throw new Error(
+          `Ambiguous D1 database target "${explicit}" matches multiple bindings or database names in Wrangler config.`,
+        );
+      }
+    }
+    return explicit;
+  }
+
+  const { db, databases } = findUniqueDbBindingWithList(configPath, envName);
+  if (!db) {
+    throw new Error(
+      "Cannot identify a unique Worker DB binding in Wrangler config.",
+    );
+  }
+  const target = db.database_name?.trim() || "DB";
+  const aliasMatches = databases.filter(
+    (entry) => entry.binding === target || entry.database_name === target,
+  );
+  if (aliasMatches.length !== 1 || aliasMatches[0] !== db) {
+    throw new Error(
+      `Cannot identify a unique Worker DB target "${target}" in Wrangler config.`,
+    );
+  }
+  return target;
+}
+
+export function resolveD1CreateName(options: {
+  configPath: string;
+  env?: NodeJS.ProcessEnv;
+  envName?: string;
+  explicitDatabase?: string;
+  explicitName?: string;
+}): string {
+  const explicitName = options.explicitName?.trim();
+  if (explicitName) return explicitName;
+
+  const explicitDatabase = options.explicitDatabase?.trim();
+  if (explicitDatabase) return explicitDatabase;
+
+  const envOverride = readD1EnvOverride(
+    options.env ?? process.env,
+    options.envName,
+  );
+  if (envOverride) return envOverride;
+
+  if (fs.existsSync(options.configPath)) {
+    const { db } = findUniqueDbBindingWithList(
+      options.configPath,
+      options.envName,
+    );
+    const configuredName = db?.database_name?.trim();
+    if (configuredName) return configuredName;
+  }
+
+  return "insightflare";
 }
 
 export function readOption(argv: string[], name: string): string | undefined {
@@ -66,21 +406,35 @@ export function resolveViteBuildMode(target: DeployTarget): string {
       : "development";
 }
 
-export function parseCommonOptions(argv: string[]): CommonOptions {
+export function resolveEnvName(
+  argv: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const cliEnv = readOption(argv, "env");
+  if (cliEnv !== undefined) {
+    return cliEnv.trim() || undefined;
+  }
+  return (
+    env.INSIGHTFLARE_ENV?.trim() || env.CLOUDFLARE_ENV?.trim() || undefined
+  );
+}
+
+export function parseCommonOptions(
+  argv: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): CommonOptions {
   const target = parseTarget(readOption(argv, "target"));
   const config =
     readOption(argv, "config") ??
-    process.env.INSIGHTFLARE_WRANGLER_CONFIG ??
+    env.INSIGHTFLARE_WRANGLER_CONFIG ??
     (target === "demo" ? "wrangler.demo.toml" : "wrangler.toml");
 
   return {
+    allowRemote: hasFlag(argv, "allow-remote"),
     config,
-    database:
-      readOption(argv, "database") ??
-      process.env.INSIGHTFLARE_D1_DATABASE ??
-      "insightflare",
+    database: readOption(argv, "database"),
     dryRun: hasFlag(argv, "dry-run"),
-    envName: readOption(argv, "env") ?? process.env.INSIGHTFLARE_ENV,
+    envName: resolveEnvName(argv, env),
     skipPrebuild: hasFlag(argv, "skip-prebuild"),
     skipSdk: hasFlag(argv, "skip-sdk"),
     target,
@@ -121,17 +475,18 @@ export function targetSuggestion(
   target: DeployTarget,
 ): string {
   if (target === "cf") {
-    if (scriptName === "build") return "Use `pnpm run build:local` locally.";
+    if (scriptName === "build")
+      return "Use `pnpm run build:local` locally, or pass `--allow-remote` to explicitly allow remote Cloudflare operations.";
     if (scriptName === "prebuild")
-      return "Use `pnpm run build:pre:local` locally.";
+      return "Use `pnpm run build:pre:local` locally, or pass `--allow-remote` to explicitly allow remote D1 migrations.";
     if (scriptName === "deploy")
-      return "Run this only as the Cloudflare deploy command, or use a demo/local command.";
+      return "Run this in Cloudflare CI, use `--dry-run`, or pass `--allow-remote` to explicitly deploy from a local terminal.";
     if (scriptName === "publish")
-      return "Run this only from Cloudflare, or use `pnpm run publish:demo` for demo publishing.";
+      return "Run this in Cloudflare CI, use `--dry-run`, or pass `--allow-remote` to explicitly publish from a local terminal.";
     if (scriptName === "db")
-      return "Use `pnpm run db:migrate:local` for local D1, or run the Cloudflare database command in Cloudflare.";
+      return "Use `pnpm run db:migrate:local` for local D1, or pass `--target cf --allow-remote` to explicitly mutate remote D1.";
     if (scriptName === "ops")
-      return "Run Cloudflare operations only in Cloudflare, or use Wrangler directly if you intentionally need an interactive local operation.";
+      return "Pass `--allow-remote` to explicitly run mutating Cloudflare operations from a local terminal.";
   }
 
   if (target === "local") {
@@ -143,15 +498,28 @@ export function targetSuggestion(
   return "Choose the command whose target matches the current environment.";
 }
 
-export function targetEnv(target: DeployTarget): NodeJS.ProcessEnv {
-  return {
+export function targetEnv(
+  target: DeployTarget,
+  options?: { envName?: string; syncEnv?: boolean },
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...(target === "demo" ? { DEMO_MODE: "1" } : {}),
   };
+  if (options?.syncEnv) {
+    if (options.envName) {
+      env.CLOUDFLARE_ENV = options.envName;
+      env.INSIGHTFLARE_ENV = options.envName;
+    } else {
+      delete env.CLOUDFLARE_ENV;
+      delete env.INSIGHTFLARE_ENV;
+    }
+  }
+  return env;
 }
 
-export function resolveConfigPath(config: string): string {
-  return path.isAbsolute(config) ? config : path.resolve(ROOT_DIR, config);
+export function resolveConfigPath(config: string, rootDir = ROOT_DIR): string {
+  return path.isAbsolute(config) ? config : path.resolve(rootDir, config);
 }
 
 export function quoteArg(value: string): string {
@@ -189,6 +557,7 @@ export function createRuntime(scriptName: string, title: string) {
     rlog.info(`Config: ${options.config}`);
     if (options.envName) rlog.info(`Wrangler env: ${options.envName}`);
     if (options.dryRun) rlog.info("Dry run: enabled");
+    if (options.allowRemote) rlog.info("Allow remote: enabled");
     rlog.info(`Log file: ${logFilePath}`);
   }
 
@@ -202,23 +571,26 @@ export function createRuntime(scriptName: string, title: string) {
     env: NodeJS.ProcessEnv = process.env,
     cwd = ROOT_DIR,
     displayCommand = commandLine(command, args),
+    options: RunCommandOptions = {},
   ): Promise<void> {
     rlog.info(`$ ${displayCommand}`);
     return new Promise((resolve, reject) => {
       const child = spawn(command, args, {
         cwd,
         env: normalizeEnv(env),
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: options.interactive ? "inherit" : ["ignore", "pipe", "pipe"],
       });
 
-      child.stdout.on("data", (chunk: Buffer) => {
-        process.stdout.write(chunk);
-        appendLog(chunk);
-      });
-      child.stderr.on("data", (chunk: Buffer) => {
-        process.stderr.write(chunk);
-        appendLog(chunk);
-      });
+      if (!options.interactive) {
+        child.stdout?.on("data", (chunk: Buffer) => {
+          process.stdout.write(chunk);
+          appendLog(chunk);
+        });
+        child.stderr?.on("data", (chunk: Buffer) => {
+          process.stderr.write(chunk);
+          appendLog(chunk);
+        });
+      }
       child.on("error", reject);
       child.on("close", (code, signal) => {
         if (code === 0) {
@@ -264,21 +636,57 @@ export function createRuntime(scriptName: string, title: string) {
     rlog.log("----------------------------------------");
   }
 
-  function assertEnvironment(options: CommonOptions): void {
+  function assertEnvironment(
+    options: CommonOptions,
+    assertOptions: AssertEnvironmentOptions = {},
+  ): void {
     const environment = detectExecutionEnvironment();
+    const allowLocalCloudflare = LOCAL_CLOUDFLARE_SCRIPTS.has(scriptName);
+    const isNonMutatingLocalCloudflare =
+      Boolean(assertOptions.readOnly) ||
+      (options.dryRun && DRY_RUN_SAFE_SCRIPTS.has(scriptName));
     const wrongCloudflareTarget =
-      options.target === "cf" && !environment.isCloudflare;
+      options.target === "cf" &&
+      !environment.isCloudflare &&
+      !allowLocalCloudflare;
+    const needsRemoteOptIn =
+      options.target === "cf" &&
+      !environment.isCloudflare &&
+      allowLocalCloudflare &&
+      !isNonMutatingLocalCloudflare &&
+      !options.allowRemote;
     const wrongLocalTarget =
       options.target === "local" && environment.isCloudflare;
 
-    if (!wrongCloudflareTarget && !wrongLocalTarget) return;
+    if (!wrongCloudflareTarget && !wrongLocalTarget && !needsRemoteOptIn) {
+      if (
+        options.target === "cf" &&
+        !environment.isCloudflare &&
+        allowLocalCloudflare
+      ) {
+        rlog.info(
+          isNonMutatingLocalCloudflare
+            ? "Running non-mutating Cloudflare command locally."
+            : "Running remote Cloudflare target locally (--allow-remote).",
+        );
+      }
+      return;
+    }
 
-    rlog.error("Target/environment mismatch.");
+    rlog.error(
+      needsRemoteOptIn
+        ? "Remote Cloudflare mutation requires explicit opt-in."
+        : "Target/environment mismatch.",
+    );
     rlog.error(`Target: ${options.target}`);
     rlog.error(`Current environment: ${environment.kind}`);
     rlog.error(`Environment detail: ${environment.details.join(", ")}`);
     rlog.error(targetSuggestion(scriptName, options.target));
-    throw new Error(`Refusing to run ${scriptName}:${options.target} here.`);
+    throw new Error(
+      needsRemoteOptIn
+        ? `Refusing to run remote ${scriptName}:cf locally without --allow-remote.`
+        : `Refusing to run ${scriptName}:${options.target} here.`,
+    );
   }
 
   return {

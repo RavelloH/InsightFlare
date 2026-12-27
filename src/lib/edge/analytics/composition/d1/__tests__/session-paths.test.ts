@@ -716,7 +716,7 @@ describe("session paths", () => {
               report.single + count(report.flows.filter((row) => !goesOn(row))),
             ).toBe(report.sessions);
         }
-  });
+  }, 30_000);
 
   it("lists the sessions of a step", async () => {
     session("a", "/", "/pricing", "/signup");

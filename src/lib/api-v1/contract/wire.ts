@@ -1087,6 +1087,34 @@ export const AnalyticsRevenueSummaryDataSchema = z
         unmatchedRefunds: z.number().int().nonnegative(),
         currencyMismatchedRefunds: z.number().int().nonnegative(),
         overRefundedOrders: z.number().int().nonnegative(),
+        conflictingReports: z.number().int().nonnegative(),
+        issues: z.array(
+          z
+            .object({
+              issue: z.enum([
+                "unmatched",
+                "currency_mismatch",
+                "over_refunded",
+                "conflicting_report",
+              ]),
+              eventId: z.string().nullable(),
+              conflictId: z.number().int().positive().nullable(),
+              recorded: z
+                .object({
+                  currency: z.string(),
+                  exponent: z.number().int().nonnegative().nullable(),
+                  amountMinor: z.string(),
+                })
+                .strict()
+                .nullable(),
+              orderId: z.string(),
+              currency: z.string(),
+              exponent: z.number().int().nonnegative().nullable(),
+              amountMinor: z.string(),
+              occurredAt: z.string(),
+            })
+            .strict(),
+        ),
       })
       .strict()
       .nullable(),

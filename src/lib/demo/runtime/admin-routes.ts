@@ -18,6 +18,7 @@ import { generateDemoDoDiagnosticScoped } from "@/lib/demo/admin/do-diagnostic-v
 import { generateDemoInvocationMetrics } from "@/lib/demo/admin/invocation-metrics-v2";
 import {
   createDemoNotificationRule,
+  demoNotificationPlaces,
   generateDemoNotificationMessages,
   generateDemoNotificationRules,
   generateDemoNotificationTest,
@@ -489,6 +490,7 @@ export function handleDemoAdminRoutes(
           fromName: String(emailBody.fromName || "InsightFlare"),
           fromEmail: String(emailBody.fromEmail || ""),
           replyTo: String(emailBody.replyTo || ""),
+          baseUrl: "https://demo.insightflare.net",
           resend: {
             configured,
             apiKeyHint: configured ? "••••demo" : "",
@@ -675,6 +677,7 @@ export function handleDemoAdminRoutes(
         messages: ruleId
           ? messages.filter((message) => message.ruleId === ruleId)
           : messages,
+        places: demoNotificationPlaces(teamId),
         unreadAttentionCount: messages.filter(
           (message) => message.requiresAttention && message.readAt === null,
         ).length,

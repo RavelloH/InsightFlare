@@ -41,7 +41,7 @@ import {
   REALTIME_ONLINE_TREND_MINUTES,
 } from "@/lib/realtime/presence";
 
-import { executeDemoExplore } from "./explore";
+import { executeDemoExplore, isTeamViewSeries } from "./explore";
 
 const counts = z.object({
   views: z.number().finite(),
@@ -487,7 +487,10 @@ export async function readDemoCanvasCardData(input: {
     },
     executeExplore: async (siteId, dto, _filters, signal, factBrush) => {
       signal.throwIfAborted();
-      return executeDemoExplore([siteId], dto, nowMs, factBrush).payload;
+      return {
+        ...executeDemoExplore([siteId], dto, nowMs, factBrush).payload,
+        demoSampled: true as const,
+      };
     },
     resolveScopedExplore: async (source) => {
       const siteIds =
@@ -503,10 +506,19 @@ export async function readDemoCanvasCardData(input: {
       );
       if (teams.size !== 1 || teams.has(undefined)) return null;
       return {
-        identity: ["demo-canvas-fixture", "sites", siteIds],
+        identity: ["demo-canvas-fixture", source.type, siteIds],
         execute: async (dto, _filters, signal, factBrush) => {
           signal.throwIfAborted();
-          return executeDemoExplore(siteIds, dto, nowMs, factBrush).payload;
+          const curves =
+            source.type === "team" && !factBrush && isTeamViewSeries(dto);
+          const { payload } = executeDemoExplore(
+            siteIds,
+            dto,
+            nowMs,
+            factBrush,
+            curves,
+          );
+          return curves ? payload : { ...payload, demoSampled: true as const };
         },
       };
     },
@@ -514,7 +526,12 @@ export async function readDemoCanvasCardData(input: {
   // Some demo providers synthesize values even for a historical date with
   // no seeded observations. Give the UI fixture an empty result with the
   // same schema so it exercises the ordinary empty-card rendering path.
-  if (!/^ui-empty-(cube|fat|tall|bigCube)$/.test(input.card.id)) return result;
+  if (!/^ui-empty-(cube|fat|tall|bigCube)$/.test(input.card.id))
+    return result.queries.some(
+      (query) => query.status !== "error" && query.demoSampled,
+    )
+      ? { ...result, demoSampled: true }
+      : result;
   return {
     ...result,
     datasets: result.datasets.map((dataset) => ({

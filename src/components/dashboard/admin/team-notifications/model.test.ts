@@ -3,24 +3,34 @@ import { describe, expect, it } from "vitest";
 import {
   browserDefaultTimeZone,
   buildRulePayload,
+  conditionErrorText,
+  conditionForMetric,
   conditionLabel,
+  conditionsForType,
+  conditionUnit,
   cooldownLabel,
   defaultMetricCondition,
   defaultName,
   defaultRecipientUserIds,
   EMPTY_FORM,
   formatRunAt,
+  formConditionError,
+  formForType,
   inferFormFromRule,
   isCoolingDown,
   isReportType,
   isScheduleKind,
+  lateInsightSites,
   memberName,
   nextConditionId,
   nextRunLabel,
   previewSummary,
   recipientLabel,
+  recipientsWithLimits,
   recipientTextFromForm,
+  refusedConditionText,
   REPORT_TYPES,
+  ruleSiteLabel,
   ruleSummaryLines,
   ruleSummaryTitle,
   ruleTypeLabel,
@@ -29,6 +39,7 @@ import {
   scheduleTextFromForm,
   siteLabel,
   TIME_OPTIONS,
+  usesTimezone,
   WEEK_DAY_INDEXES,
 } from "@/components/dashboard/admin/team-notifications/model";
 import type {
@@ -37,7 +48,8 @@ import type {
   NotificationRuleEvaluationData,
   SiteData,
 } from "@/lib/dashboard-api/client/edge";
-import type { AppMessages } from "@/lib/i18n/messages";
+import { type AppMessages, getMessages } from "@/lib/i18n/messages";
+import { readMetricRuleCondition } from "@/lib/notifications/metric-condition";
 
 const copy = {
   nextRunStates: {
@@ -101,6 +113,8 @@ const copy = {
   conditionReport: "{period} report",
   summaryMilestoneCondition: "{metric} every {step}",
   summaryHealthCondition: "No data for {hours} hours",
+  conditionInvalidHint: "Check the condition",
+  conditionErrors: { invalid_value: "Enter a number" },
 } as unknown as AppMessages["teamManagement"]["notifications"];
 
 const terms = {
@@ -109,6 +123,8 @@ const terms = {
   or: " OR ",
   not: "NOT ({description})",
 } as unknown as AppMessages["conditionDescription"];
+
+const { categories } = getMessages("en").insights;
 
 const rule = (overrides: Record<string, unknown> = {}): NotificationRuleData =>
   ({
@@ -140,7 +156,7 @@ describe("team notification rule model", () => {
       id: "condition-1",
       metric: "visitors",
     });
-    expect(defaultMetricCondition("c2").id).toBe("c2");
+    expect(defaultMetricCondition("change", "c2").id).toBe("c2");
     expect(nextConditionId([])).toMatch(/^condition-\d+-1$/);
     expect(TIME_OPTIONS).toHaveLength(48);
     expect(WEEK_DAY_INDEXES).toEqual([0, 1, 2, 3, 4, 5, 6]);
@@ -260,21 +276,21 @@ describe("team notification rule model", () => {
     );
     expect(siteLabel(new Map(), "s2")).toBe("s2");
     expect(siteLabel(new Map(), null)).toBe("-");
-    expect(previewSummary(null)).toBe("");
+    expect(previewSummary(copy, null)).toBe("");
     expect(
-      previewSummary({
+      previewSummary(copy, {
         status: "triggered",
         message: { summary: "hit" },
       } as NotificationRuleEvaluationData),
     ).toBe("hit");
     expect(
-      previewSummary({
+      previewSummary(copy, {
         status: "checked",
         summary: "checked",
       } as NotificationRuleEvaluationData),
     ).toBe("checked");
     expect(
-      previewSummary({
+      previewSummary(copy, {
         status: "skipped",
         reason: "quiet",
       } as NotificationRuleEvaluationData),
@@ -316,7 +332,6 @@ describe("team notification rule model", () => {
           metric: "views",
           window: "yesterday",
           operator: "<",
-          changeMode: "absolute",
         },
       ],
     });
@@ -390,7 +405,7 @@ describe("team notification rule model", () => {
           ...base,
           type,
           scheduleKind,
-          conditions: [defaultMetricCondition("c1")],
+          conditions: [defaultMetricCondition("threshold", "c1")],
           cooldownValue: "2",
           cooldownUnit: "hours" as const,
         };
@@ -423,10 +438,11 @@ describe("team notification rule model", () => {
         copy,
         terms,
         rule({ condition: { reportType: "weekly" } }),
+        categories,
       ),
     ).toContain("Weekly report");
     const form = { ...EMPTY_FORM, type: "threshold" as const };
-    expect(ruleSummaryLines(copy, terms, form)).toHaveLength(1);
+    expect(ruleSummaryLines(copy, terms, form, categories)).toHaveLength(1);
     expect(ruleSummaryTitle(copy, form, 0)).toContain("all Threshold");
     expect(ruleSummaryTitle(copy, { ...form, type: "report" }, 0)).toContain(
       "Daily",
@@ -434,5 +450,322 @@ describe("team notification rule model", () => {
     expect(ruleSummaryTitle(copy, { ...form, type: "milestone" }, 0)).toBe(
       "Milestone",
     );
+  });
+
+  it("saves every condition exactly as it was", () => {
+    const filtered = {
+      metric: "bounceRate",
+      window: { kind: "rolling", hours: 72 },
+      compare: "same_period_last_week",
+      mode: "absolute",
+      operator: ">",
+      value: 5,
+      minSample: 50,
+      filter: { filterDslVersion: 1, filterDsl: 'page.path eq "/a"' },
+    };
+    const custom = {
+      metric: "events",
+      eventName: "@purchase",
+      eventSystem: true,
+      window: { kind: "rolling", hours: 100 },
+      compare: "previous_period",
+      mode: "absolute",
+      operator: "<",
+      value: -5,
+      minSample: 0,
+    };
+    const shown = {
+      metric: "views",
+      window: { kind: "previous", unit: "day" },
+      compare: "previous_period",
+      mode: "percent",
+      operator: "<=",
+      value: -30,
+      minSample: 20,
+    };
+    const condition = {
+      version: 2,
+      timezone: "Asia/Tokyo",
+      combinator: "any",
+      conditions: [filtered, custom, shown],
+      repeat: "after_recovery",
+      cooldownMinutes: 90,
+    };
+    const form = inferFormFromRule(
+      rule({
+        type: "change",
+        schedule: { kind: "interval", everyMinutes: 60 },
+        condition,
+      }),
+    );
+    expect(form).toMatchObject({ timezone: "Asia/Tokyo", combinator: "any" });
+    expect(buildRulePayload(copy, form, sites).condition).toEqual(condition);
+    expect(form.conditions[1]).toMatchObject({
+      eventKey: "system:@purchase",
+      window: "custom",
+      windowHours: "100",
+    });
+  });
+
+  it("starts the number over when it would mean something else", () => {
+    const views = {
+      ...defaultMetricCondition("threshold"),
+      metric: "views" as const,
+      value: "9",
+    };
+    expect(conditionForMetric("threshold", views, "events").value).toBe("9");
+    expect(conditionForMetric("threshold", views, "bounceRate").value).toBe(
+      "70",
+    );
+    expect(conditionForMetric("threshold", views, "avgDuration").value).toBe(
+      "60",
+    );
+    // A change in percent means the same for every metric.
+    expect(conditionForMetric("change", views, "bounceRate").value).toBe("9");
+    expect(conditionsForType("change", [views])[0]?.value).toBe("50");
+    expect(conditionsForType("report", [views])[0]?.value).toBe("9");
+
+    const bounce = { ...views, metric: "bounceRate" as const };
+    expect(conditionUnit("threshold", views)).toBeNull();
+    expect(conditionUnit("threshold", bounce)).toBe("percent");
+    expect(conditionUnit("change", views)).toBe("percent");
+    expect(conditionUnit("change", { ...bounce, changeMode: "absolute" })).toBe(
+      "percentagePoints",
+    );
+    expect(
+      conditionUnit("threshold", { ...views, metric: "avgDuration" }),
+    ).toBe("seconds");
+  });
+
+  it("finds what is wrong with a form before it is saved", () => {
+    const form = (
+      condition: Partial<ReturnType<typeof defaultMetricCondition>>,
+      patch: Partial<typeof EMPTY_FORM> = {},
+    ) => ({
+      ...EMPTY_FORM,
+      type: "change" as const,
+      scheduleKind: "interval" as const,
+      conditions: [{ ...defaultMetricCondition("change"), ...condition }],
+      ...patch,
+    });
+    expect(formConditionError(form({}))).toBeNull();
+    expect(formConditionError(form({ value: " " }))).toBe("invalid_value");
+    expect(formConditionError(form({ minSample: "1.5" }))).toBe(
+      "invalid_min_sample",
+    );
+    expect(formConditionError(form({ minSample: "" }))).toBe(
+      "invalid_min_sample",
+    );
+    expect(formConditionError(form({ minSample: "0" }))).toBeNull();
+    expect(
+      formConditionError(form({ window: "custom", windowHours: "" })),
+    ).toBe("invalid_window");
+    const filterDsl = 'page.path eq "/a"';
+    expect(formConditionError(form({ filterDsl }))).toBeNull();
+    expect(
+      formConditionError(form({ filterDsl }, { everyMinutes: "30" })),
+    ).toBe("filter_interval_too_short");
+    expect(
+      formConditionError(form({ value: "" }, { type: "report" })),
+    ).toBeNull();
+
+    // A window that no longer fits in a week is not compared with last week.
+    const week = form({
+      compare: "same_period_last_week",
+      window: "last_168h",
+    });
+    expect(formConditionError(week)).toBeNull();
+    expect(usesTimezone(week)).toBe(false);
+    expect(
+      usesTimezone(
+        form({ compare: "same_period_last_week", window: "last_6h" }),
+      ),
+    ).toBe(true);
+    expect(usesTimezone(form({ window: "previous_week" }))).toBe(true);
+
+    expect(conditionErrorText(copy, "invalid_value")).toBe("Enter a number");
+    expect(conditionErrorText(copy, "invalid_metric")).toBe(
+      "Check the condition",
+    );
+    expect(conditionErrorText(copy, "site_not_found")).toBeNull();
+    expect(
+      refusedConditionText(
+        copy,
+        new Error(
+          'Edge API failed (400): {"message":"Invalid notification condition: invalid_value"}',
+        ),
+      ),
+    ).toBe("Enter a number");
+    expect(refusedConditionText(copy, new Error("Forbidden"))).toBeNull();
+  });
+
+  it("rewrites an older condition without changing its meaning", () => {
+    const older = {
+      any: [
+        {
+          metric: "sessions",
+          window: "last_24h",
+          operator: ">",
+          value: 5,
+          mode: "percent",
+        },
+      ],
+      cooldownMinutes: 2880,
+    };
+    const saved = buildRulePayload(
+      copy,
+      inferFormFromRule(
+        rule({
+          type: "change",
+          schedule: { kind: "interval", everyMinutes: 60 },
+          condition: older,
+        }),
+      ),
+      sites,
+    ).condition;
+    expect({ ok: true, condition: saved }).toEqual(
+      readMetricRuleCondition("change", older),
+    );
+  });
+});
+
+describe("the form of an insight rule", () => {
+  const english = getMessages("en").teamManagement.notifications;
+  const insight = {
+    check: "insight" as const,
+    categories: ["traffic", "data"],
+    direction: "down",
+    importantOnly: true,
+    moments: ["new", "recovered"],
+  };
+  const saved = rule({
+    type: "health",
+    siteId: null,
+    condition: insight,
+  });
+
+  it("is a health rule that may be about all sites", () => {
+    const form = inferFormFromRule(saved);
+    expect(form).toMatchObject({ type: "insight", siteId: "", insight });
+    expect(buildRulePayload(english, form, sites)).toMatchObject({
+      name: "Insights for All projects",
+      siteId: null,
+      type: "health",
+      schedule: { kind: "daily", time: "09:00", timezone: "UTC" },
+      condition: insight,
+    });
+    expect(ruleSiteLabel(english, new Map(), saved)).toBe("All projects");
+    expect(ruleSiteLabel(english, new Map(), rule({ siteId: null }))).toBe("-");
+    const text =
+      "Traffic, Data problems · For the worse · Important only · New insights, Changes that are back to usual";
+    expect(conditionLabel(english, terms, saved, categories)).toBe(text);
+    expect(ruleSummaryLines(english, terms, form, categories)).toEqual([text]);
+    expect(
+      conditionLabel(
+        english,
+        terms,
+        rule({ type: "health", condition: { check: "insight" } }),
+        categories,
+      ),
+    ).toBe("No conditions");
+    const soon = { kind: "interval", everyMinutes: 30 };
+    expect(scheduleLabel(english, { ...saved, schedule: soon })).toBe(
+      english.insight.sendSoon,
+    );
+    expect(
+      scheduleTextFromForm(english, { ...form, scheduleKind: "interval" }, 0),
+    ).toBe(english.insight.sendSoon);
+    expect(formConditionError(form)).toBeNull();
+    expect(
+      formConditionError({
+        ...form,
+        insight: { ...form.insight, moments: [] },
+      }),
+    ).toBe("invalid_insight");
+  });
+
+  it("starts with all sites, and leaves them with another type", () => {
+    const report = { ...EMPTY_FORM, siteId: "s1" };
+    const chosen = { ...report, ...formForType(report, "insight", sites) };
+    expect(chosen).toMatchObject({
+      type: "insight",
+      siteId: "",
+      scheduleKind: "daily",
+      time: "09:00",
+      insight: EMPTY_FORM.insight,
+    });
+    expect(EMPTY_FORM.insight.categories).toHaveLength(6);
+    expect(formForType(chosen, "insight", sites)).toEqual({});
+    expect({
+      ...chosen,
+      ...formForType(chosen, "health", sites),
+    }).toMatchObject({
+      type: "health",
+      siteId: "s1",
+      scheduleKind: "interval",
+      time: EMPTY_FORM.time,
+      everyMinutes: EMPTY_FORM.everyMinutes,
+    });
+    expect(formForType(chosen, "report", [])).toMatchObject({
+      siteId: "",
+      scheduleKind: "daily",
+    });
+  });
+
+  it("knows who will not hear about everything", () => {
+    const people = [
+      { userId: "all", role: "member", siteIds: [] },
+      { userId: "one", role: "member", siteIds: ["s1"] },
+      { userId: "other", role: "member", siteIds: ["s2"] },
+      { userId: "admin", role: "admin", siteIds: ["s2"] },
+    ] as unknown as MemberData[];
+    const limited = (patch: Partial<typeof EMPTY_FORM>) =>
+      recipientsWithLimits(
+        {
+          ...EMPTY_FORM,
+          recipientKind: "custom",
+          recipientUserIds: people.map(({ userId }) => userId),
+          ...patch,
+        },
+        people,
+      ).map(({ userId }) => userId);
+    expect(limited({ siteId: "s1" })).toEqual(["other"]);
+    expect(limited({ siteId: "" })).toEqual(["one", "other"]);
+    expect(limited({ siteId: "s1", recipientUserIds: ["one"] })).toEqual([]);
+    expect(limited({ siteId: "s1", recipientKind: "preset" })).toEqual([]);
+  });
+
+  it("knows whose insights would be a day late", () => {
+    const site = {
+      id: "s1",
+      enabled: true,
+      timeZone: "UTC",
+      runSlot: 20,
+      lastDay: 1,
+    };
+    const late = (
+      patch: Partial<typeof EMPTY_FORM>,
+      values: Partial<typeof site> | { timeZone: null; runSlot: null } = {},
+    ) =>
+      lateInsightSites(
+        {
+          ...EMPTY_FORM,
+          scheduleKind: "daily",
+          time: "09:00",
+          timezone: "UTC",
+          ...patch,
+        },
+        [{ ...site, ...values }],
+        Date.parse("2026-12-10T12:00:00Z"),
+      ).length;
+    // Analyzed at 10:00.
+    expect(late({})).toBe(1);
+    expect(late({ time: "10:00" })).toBe(0);
+    expect(late({ scheduleKind: "interval" })).toBe(0);
+    // 09:00 in New York is 14:00 for the site.
+    expect(late({ timezone: "America/New_York" })).toBe(0);
+    expect(late({}, { runSlot: 18 })).toBe(0);
+    expect(late({}, { enabled: false })).toBe(0);
+    expect(late({}, { timeZone: null, runSlot: null })).toBe(0);
   });
 });

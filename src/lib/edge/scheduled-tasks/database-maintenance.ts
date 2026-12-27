@@ -61,6 +61,47 @@ async function deleteOldAiUsage({
   }
 }
 
+/**
+ * The analysis looks back at insights of the last 63 days, from up to 30 days
+ * ago. Without them it would count days as usual that were marked as normal.
+ */
+const LEAST_INSIGHT_DAYS = 100;
+
+/** Null when the settings could not be read. */
+async function deleteOldInsights({
+  env,
+  logger,
+  shouldStop,
+}: ScheduledTaskContext): Promise<number | null> {
+  try {
+    const { insightDays } = await loadRetentionConfig(env);
+    const firstKept =
+      Math.floor(Date.now() / 86_400_000) -
+      Math.max(insightDays, LEAST_INSIGHT_DAYS);
+    let deleted = 0;
+    for (let batch = 0; batch < MAX_DELETE_BATCHES_PER_TABLE; batch += 1) {
+      if (shouldStop?.()) break;
+      // What happened to them goes with them.
+      const { meta } = await createDatabaseRuntime(env.DB).run({
+        sql: `DELETE FROM site_insights WHERE id IN (
+            SELECT id FROM site_insights
+            WHERE status <> 'open' AND last_day < ? LIMIT ?
+          )`,
+        bindings: [firstKept, DELETE_BATCH_SIZE],
+        tag: "scheduled_tasks.maintenance.delete_insights",
+      });
+      // Deleted rows of other tables may be counted as well.
+      const changes = Number(meta?.changes ?? 0);
+      deleted += changes;
+      if (changes === 0) break;
+    }
+    return deleted;
+  } catch {
+    await logger.warn("insight_cleanup_failed", "Insight cleanup failed");
+    return null;
+  }
+}
+
 async function stoppedOutcome(
   { logger }: ScheduledTaskContext,
   summary: Record<string, number>,
@@ -140,12 +181,16 @@ export async function runDatabaseMaintenance(
       stopped,
     );
   const aiUsageDaysDeleted = await deleteOldAiUsage(context);
+  const insightsDeleted = await deleteOldInsights(context);
   const summary = {
     oauthDeleted,
     ...(aiUsageDaysDeleted === null ? {} : { aiUsageDaysDeleted }),
+    ...(insightsDeleted === null ? {} : { insightsDeleted }),
     ...deleted,
     staleRunsMarkedFailed,
   };
+  stopped = context.shouldStop?.();
+  if (stopped) return stoppedOutcome(context, summary, stopped);
   await logger.info(
     "database_maintenance_finish",
     "Database maintenance finished",

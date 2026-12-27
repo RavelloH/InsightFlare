@@ -220,6 +220,7 @@ export function EditorPreviewPane({
       <CanvasRender
         visual={visual}
         datasets={state.datasets}
+        demoSampled={read.data?.demoSampled}
         reference={state.reference}
         title={title}
         size={size}

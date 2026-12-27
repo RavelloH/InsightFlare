@@ -132,6 +132,31 @@ export function createDemoSiteEventFacts(
           },
         });
     }
+    // A few refunds do not add up, so that the data checks have something.
+    const extra =
+      score % 70 === 0
+        ? { orderId, refundId: "refund-again-" + purchase.visit.visitId }
+        : score % 53 === 7
+          ? {
+              orderId: orderId + "-unknown",
+              refundId: "refund-unknown-" + purchase.visit.visitId,
+            }
+          : null;
+    const extraAt = fact.occurredAt + 240;
+    if (extra && extraAt >= from && extraAt < to)
+      events.push({
+        ...fact,
+        eventId: purchase.eventId + ":system:refund-check",
+        eventName: "@refund",
+        occurredAt: extraAt,
+        receivedAt: extraAt + 120,
+        sequence: fact.sequence + 2,
+        properties: {
+          ...extra,
+          currency,
+          amountMinor: Math.floor(amountMinor / 2),
+        },
+      });
   }
   return events.sort(
     (a, b) => b.occurredAt - a.occurredAt || b.eventId.localeCompare(a.eventId),

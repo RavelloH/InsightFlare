@@ -49,6 +49,11 @@ export class FakeD1Database {
             .map((row) => ({ ...row }) as T),
         };
       },
+      first: async <T>() => {
+        this.calls.push({ method: "all", sql });
+        const row = this.db.prepare(sql).get(...bindings);
+        return row ? ({ ...row } as T) : null;
+      },
       run: async () => {
         this.calls.push({ method: "run", sql });
         if (this.failNextUpdate && sql.includes("UPDATE")) {

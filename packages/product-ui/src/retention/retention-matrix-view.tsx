@@ -492,10 +492,16 @@ export const RetentionMatrix = memo(function RetentionMatrix({
         <RetentionLoading shape={loadingShape} />
       ) : (
         <AnalyticsTooltipProvider>
-          <OverlayScrollbar className="pb-1">
+          <OverlayScrollbar
+            className="pb-1"
+            showEdgeMasks={embedded}
+            maskClassName="w-4 from-card to-transparent"
+          >
             <table
               className={cn(
-                RETENTION_TABLE_COLUMNS,
+                embedded
+                  ? "[--retention-cohort-width:5.5rem] [--retention-size-width:4rem] [--retention-period-width:3.25rem]"
+                  : RETENTION_TABLE_COLUMNS,
                 "w-max min-w-full table-fixed border-separate border-spacing-0 text-left text-xs",
                 // Dashboard cards share the data table's 32px header and
                 // 16px edge, so the first column lines up with the title.
@@ -544,7 +550,13 @@ export const RetentionMatrix = memo(function RetentionMatrix({
                         "border-b px-1 py-2 text-center font-medium text-muted-foreground",
                       )}
                     >
-                      <span className="inline-block w-16 truncate">
+                      <span
+                        className={cn(
+                          "block truncate",
+                          embedded && "text-[11px] tracking-tight",
+                        )}
+                        title={retentionPeriodLabel(labels, index)}
+                      >
                         {retentionPeriodLabel(labels, index)}
                       </span>
                     </th>

@@ -6,6 +6,7 @@ import {
 } from "@/components/dashboard/custom-dashboards/canvas-plot-fields";
 import {
   axisName,
+  axisUnit,
   cappedRows,
   padded,
   range,
@@ -940,6 +941,42 @@ describe("Canvas field readers against a previous period", () => {
     expect(unit(field)).toBe("Count");
     expect(unit({ ...field, column: { ...weight, unit: "ms" } })).toBe("ms");
     expect(unit(undefined)).toBeUndefined();
+
+    const duration = {
+      ...field,
+      column: { ...weight, label: "Read time", unit: "ms" },
+    };
+    expect(unit(duration)).toBe("ms");
+    expect(axisUnit(duration)).toBe("Read time");
+    const display = (format: string, displayUnit?: string) =>
+      presetVisualizationSchema.parse({
+        ...config,
+        overrides: [{ ref, style: { format, displayUnit } }],
+      });
+    for (const format of ["integer", "decimal", "compact", "full"]) {
+      const numeric = display(format);
+      expect(axisUnit(duration, numeric)).toBe("ms");
+      expect(formatCanvasFieldCell(cell(250), "en", duration, numeric)).toBe(
+        "250",
+      );
+      const converted = display(format, "s");
+      expect(axisUnit(duration, converted)).toBe("Read time");
+      expect(formatCanvasFieldCell(cell(2000), "en", duration, converted)).toBe(
+        "2 s",
+      );
+    }
+    for (const format of ["auto", "duration"]) {
+      const visual = display(format);
+      expect(axisUnit(duration, visual)).toBe("Read time");
+      expect(formatCanvasFieldCell(cell(250), "en", duration, visual)).toBe(
+        "250 ms",
+      );
+    }
+    expect(axisUnit(field)).toBe("Count");
+    expect(axisUnit({ ...field, column: { ...weight, unit: "MB" } })).toBe(
+      "MB",
+    );
+    expect(axisUnit(undefined)).toBeUndefined();
 
     const locale = { locale: "en" as const };
     expect(axisName(locale, undefined)).toBeUndefined();

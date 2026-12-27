@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 
+import { localeToHtmlLang } from "@/lib/i18n/config";
 import type { WidgetConfig, WidgetData } from "@/lib/widgets/contract";
 import {
   renderWidgetDocument,
   renderWidgetPlaceholder,
   widgetDocumentCsp,
 } from "@/lib/widgets/embed";
+import { WIDGET_EMBED_MESSAGES } from "@/lib/widgets/embed-messages";
 import { widgetStylesheet } from "@/lib/widgets/embed-style";
 
 const config: WidgetConfig = {
@@ -331,8 +333,9 @@ describe("automatic preview locale, optional titles and trusted path links", () 
       preview: true,
       previewData,
     });
-    expect(html).toContain('<html lang="zh"');
+    expect(html).toContain('<html lang="zh-CN"');
     expect(html).toContain('data-locale="zh"');
+    expect(html).toContain("<title>InsightFlare</title>");
     expect(html).not.toContain('class="widget__title"');
     expect(html).toContain('class="widget__period"');
   });
@@ -377,7 +380,18 @@ describe("public embed escaping and frame-ancestor security", () => {
     (status) => {
       for (const locale of ["en", "zh", "zh-tw", "ja"] as const) {
         const html = renderWidgetPlaceholder(status, locale);
-        expect(html).toContain(`<html lang="${locale}"`);
+        expect(html).toContain(`<html lang="${localeToHtmlLang(locale)}"`);
+        const expectedHeading =
+          status === "domain-denied"
+            ? WIDGET_EMBED_MESSAGES[locale].domainDeniedTitle
+            : status === "unavailable"
+              ? WIDGET_EMBED_MESSAGES[locale].unavailableTitle
+              : status === "unpublished"
+                ? WIDGET_EMBED_MESSAGES[locale].unpublishedTitle
+                : WIDGET_EMBED_MESSAGES[locale].notFoundTitle;
+        expect(html).toContain(
+          `<title>${expectedHeading} - InsightFlare</title>`,
+        );
         expect(html).toContain('role="status"');
         // CSP is set by the HTTP response, not embedded as a meta element.
         expect(html).not.toContain("<script");
@@ -442,6 +456,9 @@ describe("public embed escaping and frame-ancestor security", () => {
       themeOverride: "dark",
     });
     expect(html).toContain("&lt;&gt;&amp;&quot;&#39; visitor");
+    expect(html).toContain(
+      "<title>&lt;&gt;&amp;&quot;&#39; visitor - InsightFlare</title>",
+    );
     expect(html).toContain('data-theme="dark"');
     expect(html).toContain("Last 30 days");
     expect(html).not.toContain(malicious);

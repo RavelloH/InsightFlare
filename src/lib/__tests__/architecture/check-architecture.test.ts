@@ -562,4 +562,74 @@ describe("architecture checker", () => {
 
     expect(directD1AccessViolations(root)).toEqual([]);
   });
+
+  it("blocks runtime value imports of static i18n messages while allowing type-only imports", () => {
+    const root = fixture();
+    const files: Record<string, string> = {
+      "src/lib/i18n/generated/messages.ts":
+        "export interface AppMessages { ok: string }\nexport const getMessages = () => ({ ok: 'ok' });\n",
+      "src/lib/i18n/messages.ts": [
+        'export type { AppMessages } from "./generated/messages";',
+        'export { getMessages } from "./generated/messages";',
+        "",
+      ].join("\n"),
+      "src/components/type-only-consumer.tsx": [
+        'import type { AppMessages } from "@/lib/i18n/messages";',
+        'import { type AppMessages as InlineMessages } from "@/lib/i18n/messages";',
+        "export type { AppMessages, InlineMessages };",
+        'export type { AppMessages as ReExported } from "@/lib/i18n/messages";',
+        "",
+      ].join("\n"),
+      "src/components/value-consumer.tsx": [
+        'import { getMessages } from "@/lib/i18n/messages";',
+        'import { type AppMessages, getMessages as readMessages } from "@/lib/i18n/messages";',
+        'export { getMessages as reExportedMessages } from "@/lib/i18n/messages";',
+        'const load = () => import("@/lib/i18n/generated/messages");',
+        "export { getMessages, readMessages, load };",
+        "export type { AppMessages };",
+        "",
+      ].join("\n"),
+    };
+    for (const [relativePath, content] of Object.entries(files)) {
+      const absolutePath = path.join(root, relativePath);
+      mkdirSync(path.dirname(absolutePath), { recursive: true });
+      writeFileSync(absolutePath, content);
+    }
+
+    expect(
+      collectArchitectureViolations(root).map(
+        ({ rule, source, specifier, target }) => ({
+          rule,
+          source,
+          specifier,
+          target,
+        }),
+      ),
+    ).toEqual([
+      {
+        rule: "i18n-runtime-messages-only",
+        source: "src/components/value-consumer.tsx",
+        specifier: "@/lib/i18n/messages",
+        target: "src/lib/i18n/messages.ts",
+      },
+      {
+        rule: "i18n-runtime-messages-only",
+        source: "src/components/value-consumer.tsx",
+        specifier: "@/lib/i18n/messages",
+        target: "src/lib/i18n/messages.ts",
+      },
+      {
+        rule: "i18n-runtime-messages-only",
+        source: "src/components/value-consumer.tsx",
+        specifier: "@/lib/i18n/messages",
+        target: "src/lib/i18n/messages.ts",
+      },
+      {
+        rule: "i18n-runtime-messages-only",
+        source: "src/components/value-consumer.tsx",
+        specifier: "@/lib/i18n/generated/messages",
+        target: "src/lib/i18n/generated/messages.ts",
+      },
+    ]);
+  });
 });

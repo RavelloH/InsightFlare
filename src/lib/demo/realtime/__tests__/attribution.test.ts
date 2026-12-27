@@ -101,7 +101,17 @@ describe("demo attribution", () => {
         conversions: own.orders,
         visitors: own.buyers,
         grossMinor: own.grossMinor,
-        refundsMinor: own.refundsMinor,
+        // A refund without an order has no source to be credited to.
+        refundsMinor: String(
+          BigInt(own.refundsMinor) -
+            revenue
+              .diagnostics!.issues.filter(
+                (item) =>
+                  item.issue === "unmatched" &&
+                  item.currency === group.currency,
+              )
+              .reduce((sum, item) => sum + BigInt(item.amountMinor), 0n),
+        ),
       });
       for (const model of ATTRIBUTION_MODELS) {
         const credits = group.items.map((row) => row.models[model]);

@@ -40,8 +40,10 @@ import {
 } from "./core";
 import {
   attachExploreStatistics,
+  MAX_GROUPED_VISITS,
   numericStatisticSql,
   readExploreStatistics,
+  supportsFrequencyProjection,
 } from "./explore-statistics";
 import {
   createTeamExploreFactStatementBudget,
@@ -249,6 +251,16 @@ async function readEntities(
   const { range, window, atoms, outputs, values, buckets } = plan;
   // A compared window counts into the current one's edges, set after planning.
   const statistics: readonly EntityStatistic[] = input.statistics ?? [];
+  const frequencies =
+    input.canvasGroups &&
+    input.context.policy.audience === "private-dashboard" &&
+    !input.filters?.root &&
+    !plan.countsEvents &&
+    !input.measures.length &&
+    (input.dimensions?.length ?? 0) <= 1 &&
+    statistics.length === 1 &&
+    supportsFrequencyProjection(statistics);
+  const visitLimit = frequencies ? MAX_GROUPED_VISITS : MAX_VISITS;
   const key = input.source === "session" ? "session_id" : "visitor_id";
   const dims = input.dimensions ?? [];
   const names = dims.map((_, i) => `d${i}`);
@@ -342,11 +354,11 @@ async function readEntities(
       env,
       `SELECT count(*) AS n FROM (SELECT 1 FROM visits
         WHERE site_pk IN ${sites} AND started_at >= ? AND started_at < ?
-        LIMIT ${MAX_VISITS + 1})`,
+        LIMIT ${visitLimit + 1})`,
       bounds,
     );
     guard();
-    if (!visitBudget || (visits += visitBudget.n) > MAX_VISITS) expensive();
+    if (!visitBudget || (visits += visitBudget.n) > visitLimit) expensive();
     if (plan.readsEvents(shard)) {
       const [eventBudget] = await queryD1All<{
         n: number;
@@ -374,16 +386,20 @@ async function readEntities(
         expensive();
     }
     const order = `PARTITION BY site_pk,${key} ORDER BY started_at`;
+    const rank =
+      frequencies && !contextFields.length && !usesExit
+        ? ""
+        : `, ROW_NUMBER() OVER (${order},visit_id) AS first_rank,
+          ROW_NUMBER() OVER (${order} DESC,visit_id DESC) AS last_rank`;
     const ctes = `
       WITH ${dataset?.ctes ?? buildVisitSourceCteForSites(chunk.length)},
       qualified AS MATERIALIZED (
         SELECT q.site_pk,q.site_id,q.visit_id,q.session_id,q.visitor_id,
           q.started_at,${VALID_VISIT_DURATION} AS explore_duration${columns.map((c) => `,q.${c}`).join("")}
-        FROM ${dataset?.visitRelation ?? "visit_source"} q LIMIT ${MAX_VISITS + 1}
+        FROM ${dataset?.visitRelation ?? "visit_source"} q LIMIT ${visitLimit + 1}
       ),
       ranked AS (
-        SELECT q.*, ROW_NUMBER() OVER (${order},visit_id) AS first_rank,
-          ROW_NUMBER() OVER (${order} DESC,visit_id DESC) AS last_rank
+        SELECT q.*${rank}
         FROM qualified q WHERE trim(coalesce(${key},''))<>''
       ),${
         plan.countsEvents
@@ -445,6 +461,7 @@ async function readEntities(
           groupBy: names,
           from: "projected",
           chronological: "first_started,entity_id",
+          frequencies,
           values: statistics.map((stat): [string, string?] =>
             stat.operation === "weighted_avg"
               ? [sample(stat.field), sample(stat.weight)]
@@ -470,7 +487,7 @@ async function readEntities(
     candidates += Number(raw[0]?.candidate_count ?? 0);
     if (
       raw.length > MAX_GROUPS ||
-      candidates > MAX_VISITS ||
+      candidates > visitLimit ||
       raw.some((row) =>
         names.some((name) => Number(row[`bytes_${name}`]) > MAX_VALUE_BYTES),
       )

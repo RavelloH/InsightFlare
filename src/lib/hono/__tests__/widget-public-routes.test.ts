@@ -146,9 +146,15 @@ describe("published widgets", () => {
       /<script src="\/api\/public\/widgets\/assets\/widget-base\.[0-9a-f]{16}\.js"><\/script>/,
     );
     expect(html).not.toContain("<script>");
-    expect(html).toContain('<html lang="zh"');
+    expect(html).toContain('<html lang="zh-CN"');
     expect(html).toContain('data-locale="zh"');
+    expect(html).toContain("<title>Site traffic - InsightFlare</title>");
     expect(html).toContain("最近 7 天");
+    const zhTw = await request(`/zh-tw/widget/${widget.uuid}`);
+    expect(zhTw.status).toBe(200);
+    const zhTwHtml = await zhTw.text();
+    expect(zhTwHtml).toContain('<html lang="zh-TW"');
+    expect(zhTwHtml).toContain('data-locale="zh-tw"');
     const ja = await request(`/ja/widget/${widget.uuid}`);
     expect(ja.status).toBe(200);
     expect(await ja.text()).toContain('data-locale="ja"');
@@ -290,6 +296,74 @@ describe("public widget resilience, cache isolation and unsafe input handling", 
       404,
     );
     expect(readWidget).not.toHaveBeenCalled();
+  });
+
+  it("formats and escapes widget document titles and falls back when empty", async () => {
+    vi.mocked(readWidget).mockResolvedValueOnce({
+      ...widget,
+      published: {
+        ...widget.draft,
+        title: '  <script>alert("x")</script> & Live  ',
+      },
+    });
+    const escaped = await request(documentPath);
+    expect(escaped.status).toBe(200);
+    const escapedHtml = await escaped.text();
+    expect(escapedHtml).toContain(
+      "<title>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; Live - InsightFlare</title>",
+    );
+
+    vi.mocked(readWidget).mockResolvedValueOnce({
+      ...widget,
+      published: {
+        ...widget.draft,
+        title: "   ",
+      },
+    });
+    const fallback = await request(documentPath);
+    expect(fallback.status).toBe(200);
+    expect(await fallback.text()).toContain("<title>InsightFlare</title>");
+  });
+
+  it("localizes wildcard 404 responses for nested widget paths across locales", async () => {
+    const cases = [
+      {
+        path: "/zh/widget/invalid/nested",
+        lang: "zh-CN",
+        heading: "找不到小组件",
+      },
+      {
+        path: "/zh-tw/widget/invalid/nested",
+        lang: "zh-TW",
+        heading: "找不到小工具",
+      },
+      {
+        path: "/ja/widget/invalid/nested",
+        lang: "ja",
+        heading: "ウィジェットが見つかりません",
+      },
+    ] as const;
+
+    for (const testCase of cases) {
+      const response = await request(testCase.path);
+      expect(response.status).toBe(404);
+      const html = await response.text();
+      expect(html).toContain(`<html lang="${testCase.lang}"`);
+      expect(html).toContain(
+        `<title>${testCase.heading} - InsightFlare</title>`,
+      );
+      expect(html).toContain(testCase.heading);
+    }
+
+    const fallback = await request("/widget/invalid/nested", {
+      "accept-language": "ja,en;q=0.8",
+    });
+    expect(fallback.status).toBe(404);
+    const fallbackHtml = await fallback.text();
+    expect(fallbackHtml).toContain('<html lang="ja"');
+    expect(fallbackHtml).toContain(
+      "<title>ウィジェットが見つかりません - InsightFlare</title>",
+    );
   });
 
   it("does not leak storage errors in published HTML or public JSON", async () => {

@@ -6,7 +6,10 @@ import {
   filterFingerprint,
   type QueryAudience,
 } from "@/lib/edge/analytics/contract";
-import { eventKeySql } from "@/lib/edge/analytics/contract/event-identity";
+import {
+  eventKeySql,
+  type EventTargetInput,
+} from "@/lib/edge/analytics/contract/event-identity";
 import type { Env } from "@/lib/edge/types";
 
 import type {
@@ -323,24 +326,26 @@ export async function decodeEventTypeCursor(
 /**
  * Total-only reader for comparison projections; no unused distinct counts.
  * Unfiltered totals are served from hourly rollups plus a raw read of the
- * uncovered edges (see events-hybrid-counts); filtered totals stay raw.
+ * uncovered edges (see events-hybrid-counts); totals under a filter or of one
+ * event stay raw.
  */
 export async function queryEventTotalFromD1(
   env: Env,
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  options?: HybridCountOptions,
+  options?: HybridCountOptions & { readonly event?: EventTargetInput },
 ): Promise<number> {
-  const hybrid = await readUnfilteredEventTotal(
-    env,
+  const hybrid = options?.event
+    ? null
+    : await readUnfilteredEventTotal(env, siteId, window, filters, options);
+  if (hybrid !== null) return hybrid;
+  const source = buildEventFilteredSourceCte(
     siteId,
     window,
     filters,
-    options,
+    options?.event,
   );
-  if (hybrid !== null) return hybrid;
-  const source = buildEventFilteredSourceCte(siteId, window, filters);
   const [row] = await queryD1All<{ events: number }>(
     env,
     `${source.cte}

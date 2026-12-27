@@ -23,11 +23,7 @@ import {
   RiFileList3Line,
   RiSearchLine,
 } from "@remixicon/react";
-import {
-  infiniteQueryOptions,
-  useInfiniteQuery,
-  useQuery,
-} from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
 import {
   AnalyticsDetailsTooltipTarget,
@@ -58,6 +54,10 @@ import {
 } from "@/components/dashboard/site-pages/events/event-detail-drawer";
 import { useRealtimeListActivity } from "@/hooks/use-realtime-channel";
 import {
+  EVENT_PAGE_SIZE,
+  eventRecordsQueryOptions,
+} from "@/lib/dashboard/client/data/events";
+import {
   fetchEventRecordDetail,
   fetchEventsRecords,
 } from "@/lib/dashboard/client/data/index";
@@ -81,11 +81,7 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import { cn } from "@/lib/utils";
 
-import {
-  DEFAULT_EVENT_RECORD_SORT,
-  EVENT_PAGE_SIZE,
-  EVENT_SKELETON_ROWS,
-} from "./event-model";
+import { DEFAULT_EVENT_RECORD_SORT, EVENT_SKELETON_ROWS } from "./event-model";
 import {
   type EventPageCopy,
   type EventRecordSortKey,
@@ -723,63 +719,6 @@ const EventRecordsTable = memo(function EventRecordsTable({
     />
   );
 });
-export function eventRecordsQueryOptions(input: {
-  siteId: string;
-  window: TimeWindow;
-  filters: FilterDocument;
-  eventName?: string;
-  search?: string;
-  sort?: EventRecordSortState;
-  transport?: PrivateReadTransport;
-  enabled?: boolean;
-}) {
-  const {
-    siteId,
-    window: timeWindow,
-    filters,
-    eventName,
-    search = "",
-    sort = DEFAULT_EVENT_RECORD_SORT,
-    transport,
-    enabled: queryReady = true,
-  } = input;
-  const filtersKey = filterQueryKey(filters);
-  return infiniteQueryOptions({
-    queryKey: [
-      "dashboard",
-      "event-records",
-      siteId,
-      timeWindow.from,
-      timeWindow.to,
-      timeWindow.interval,
-      timeWindow.timeZone,
-      filtersKey,
-      search,
-      sort.key,
-      sort.direction,
-      eventName ?? "",
-    ],
-    queryFn: ({ pageParam, signal }) =>
-      fetchEventsRecords(siteId, timeWindow, filters, {
-        cursor: pageParam,
-        limit: EVENT_PAGE_SIZE,
-        sortBy: sort.key,
-        sortDir: sort.direction,
-        search: search,
-        eventName,
-        signal,
-        ...(transport ? { transport } : {}),
-      }),
-    initialPageParam: null as string | null,
-    getNextPageParam: (lastPage) => {
-      const pagination = lastPage.data?.pagination;
-      return pagination?.hasMore && pagination.nextCursor
-        ? pagination.nextCursor
-        : undefined;
-    },
-    enabled: queryReady,
-  });
-}
 export const EventRecordsSection = memo(function EventRecordsSection({
   locale,
   messages,

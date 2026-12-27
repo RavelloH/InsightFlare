@@ -471,10 +471,12 @@ const PATH_COLUMNS = [
 /** Everything in rows with the same columns, so that one query reads it. */
 const pathRowsSql = (limit: number, flows: boolean) => {
   // The path without a known session does not take the place of another one.
+  // Without an amount, an order by it would only be an order by steps.
   const listed = ["conversions", "gross", "gross - refunds"]
     .map(
-      (size) => `row_number() OVER (PARTITION BY currency, step1 IS NULL
-    ORDER BY ${size} DESC, ${STEP_COLUMNS}, earlier) <= ${limit}`,
+      (size) => `(${size} > 0 AND row_number() OVER (
+    PARTITION BY currency, step1 IS NULL
+    ORDER BY ${size} DESC, ${STEP_COLUMNS}, earlier) <= ${limit})`,
     )
     .join(" OR ");
   const last = ATTRIBUTION_PATH_STEPS + 1;

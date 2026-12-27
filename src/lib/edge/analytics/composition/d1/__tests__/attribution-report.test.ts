@@ -616,6 +616,25 @@ describe("attribution report", () => {
     });
   });
 
+  it("does not list values by name when conversions have no amount", async () => {
+    ["a", "z", "z"].forEach((campaign, index) => {
+      const id = `v${index}`;
+      visit(id, id, id, FROM + index, { campaign });
+      event(`e${index}`, 7, FROM + HOUR, {}, { visitorId: id });
+    });
+    const query = {
+      conversion: "event:custom:signup",
+      dimension: "campaign",
+      limit: "1",
+    };
+    const report = (await read(query)).groups[0]!;
+    expect(report.items.map((row) => row.value)).toEqual(["z"]);
+    expect(report.other).toMatchObject({ values: 1 });
+    const paths = (await readPaths(query)).groups[0]!;
+    expect(paths.paths.map(({ steps }) => steps)).toEqual([["z"]]);
+    expect(paths.other).toMatchObject({ paths: 1, conversions: 1 });
+  });
+
   it("leaves out renewals unless they are wanted", async () => {
     journey();
     purchase("2", FROM + DAY, 700, { visitId: "d1" }, { kind: "renewal" });

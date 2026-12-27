@@ -17,6 +17,7 @@ const applyNotificationRuleManualRunResult = vi.hoisted(() => vi.fn());
 const evaluateNotificationRule = vi.hoisted(() => vi.fn());
 const createNotificationMessage = vi.hoisted(() => vi.fn());
 const deliverNotificationMessage = vi.hoisted(() => vi.fn());
+const loadNotificationChart = vi.hoisted(() => vi.fn());
 const CLOCK_KEY = "__insightflare_e2e_clock__";
 afterEach(() => {
   Reflect.deleteProperty(globalThis, CLOCK_KEY);
@@ -34,6 +35,9 @@ vi.mock("@/lib/notifications/edge/evaluator", () => ({
 vi.mock("@/lib/notifications/edge/message-store", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   createNotificationMessage,
+}));
+vi.mock("@/lib/notifications/edge/chart-data", () => ({
+  loadNotificationChart,
 }));
 vi.mock("@/lib/notifications/edge/delivery", () => ({
   deliverNotificationMessage,
@@ -225,6 +229,31 @@ describe("notification task", () => {
     expect(advanceNotificationRuleSchedule).toHaveBeenCalled();
   });
 
+  it("saves what a quiet check remembered, on schedule and by hand", async () => {
+    const state = { change: { active: false } };
+    listDueNotificationRules.mockResolvedValue([rule()]);
+    evaluateNotificationRule.mockResolvedValue({
+      status: "checked",
+      triggered: false,
+      summary: "Recovered",
+      state,
+    });
+    await runNotificationTick(context());
+    expect(advanceNotificationRuleSchedule).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ state }),
+    );
+    await runNotificationRuleManually({
+      env: {} as never,
+      context: context(),
+      rule: rule(),
+    });
+    expect(applyNotificationRuleManualRunResult).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ state }),
+    );
+  });
+
   it("shares one invocation cache across every rule evaluated by a tick", async () => {
     listDueNotificationRules.mockResolvedValue([
       rule({ id: "rule-1" }),
@@ -243,6 +272,10 @@ describe("notification task", () => {
     const secondCache = evaluateNotificationRule.mock.calls[1]?.[3];
     expect(firstCache).toBe(secondCache);
     expect(firstCache).not.toBeUndefined();
+    // The same moment too, or equal windows would be read twice.
+    expect(evaluateNotificationRule.mock.calls[0]?.[2]).toBe(
+      evaluateNotificationRule.mock.calls[1]?.[2],
+    );
   });
 
   it("continues when one rule evaluation fails", async () => {
@@ -388,6 +421,40 @@ describe("notification task", () => {
       },
     });
     expect(createNotificationMessage).not.toHaveBeenCalled();
+  });
+
+  it("does not remember an alert nobody received", async () => {
+    evaluateNotificationRule.mockResolvedValue({
+      status: "triggered",
+      cooldownUntil: 9000,
+      state: { change: { active: true } },
+      message: {
+        type: "change",
+        severity: "warning",
+        requiresAttention: true,
+        title: "Change",
+        summary: "Change",
+        bodyText: "Change",
+      },
+    });
+    resolveNotificationRecipients.mockResolvedValue([]);
+    listDueNotificationRules.mockResolvedValue([rule()]);
+    await runNotificationTick(context());
+    await runNotificationRuleManually({
+      env: {} as never,
+      context: context(),
+      rule: rule(),
+    });
+    for (const save of [
+      advanceNotificationRuleSchedule,
+      applyNotificationRuleManualRunResult,
+    ]) {
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(Object.keys(save.mock.calls[0]?.[1] as object).sort()).toEqual([
+        "checkedAt",
+        "rule",
+      ]);
+    }
   });
 
   it("collects delivery stats across sent, failed, and system skipped email results", async () => {
@@ -666,5 +733,47 @@ describe("notification task", () => {
     expect(enInput.data.locale).toBe("en");
     expect(defaultInput.title).toContain("notification test");
     expect(defaultInput.data.locale).toBe("en");
+  });
+
+  it("adds the course to a message, which is sent even without it", async () => {
+    listDueNotificationRules.mockResolvedValue([rule()]);
+    evaluateNotificationRule.mockResolvedValue({
+      status: "triggered",
+      message: {
+        type: "threshold",
+        severity: "warning",
+        requiresAttention: true,
+        title: "Traffic threshold",
+        summary: "Summary",
+        bodyText: "Body",
+        data: { value: 5 },
+      },
+    });
+    resolveNotificationRecipients.mockResolvedValue([
+      { id: "user-1", email: "user@example.test", preferencesJson: "{}" },
+      { id: "user-2", email: "other@example.test", preferencesJson: "{}" },
+    ]);
+    createNotificationMessage.mockResolvedValue(message());
+    deliverNotificationMessage.mockResolvedValue(message());
+    const chart = { kind: "bars", values: [1, 5] };
+    loadNotificationChart.mockResolvedValueOnce(chart);
+
+    await runNotificationTick(context());
+    expect(loadNotificationChart).toHaveBeenCalledTimes(1);
+    const saved = createNotificationMessage.mock.calls.map(
+      ([, input]) => input.data,
+    );
+    expect(saved).toHaveLength(2);
+    for (const data of saved) expect(data).toMatchObject({ value: 5, chart });
+
+    createNotificationMessage.mockClear();
+    loadNotificationChart.mockRejectedValueOnce(new Error("busy"));
+    const ctx = context();
+    const outcome = await runNotificationTick(ctx);
+    expect(outcome.summary).toMatchObject({ messagesCreated: 2 });
+    expect(ctx.events).toContain("notification_chart_failed");
+    expect(createNotificationMessage.mock.calls[0]![1].data).not.toHaveProperty(
+      "chart",
+    );
   });
 });

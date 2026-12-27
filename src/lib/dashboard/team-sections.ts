@@ -3,6 +3,7 @@ import type { AppMessages } from "@/lib/i18n/messages";
 
 export type TeamTab =
   | "sites"
+  | "insights"
   | "site-management"
   | "widgets"
   | "notifications"
@@ -25,7 +26,7 @@ export interface DashboardSectionItem {
   href: string;
 }
 
-const TEAM_TABS_ALWAYS: readonly TeamTab[] = ["sites"] as const;
+const TEAM_TABS_ALWAYS: readonly TeamTab[] = ["sites", "insights"] as const;
 const TEAM_TABS_MANAGE: readonly TeamTab[] = [
   "widgets",
   "notifications",
@@ -37,6 +38,7 @@ const TEAM_TABS_MANAGE: readonly TeamTab[] = [
 
 function teamTabLabel(messages: AppMessages, tab: TeamTab): string {
   if (tab === "sites") return messages.teamManagement.sites.title;
+  if (tab === "insights") return messages.insights.title;
   if (tab === "site-management") return messages.managementNav.sites;
   if (tab === "widgets") return messages.teamManagement.widgets.title;
   if (tab === "notifications")
@@ -68,6 +70,8 @@ function buildTeamTabPath(
   const base = `/${locale}/app/${teamSlug}`;
   if (tab === "sites") return base;
   if (tab === "site-management") return `${base}/manage/sites`;
+  // A site could already have the address "insights".
+  if (tab === "insights") return `${base}/manage/insights`;
   return `${base}/${tab}`;
 }
 

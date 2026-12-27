@@ -15,7 +15,7 @@ import {
 import {
   checkSessionPathInput,
   sessionPathShape,
-} from "@/lib/api-v1/contract/dto/session-paths";
+} from "@/lib/api-v1/contract/dto/session-path-options";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
 import {
   EXPLORE_SOURCES,
@@ -23,6 +23,7 @@ import {
 } from "@/lib/edge/analytics/contract/operations/explore";
 import { SitePerformanceBreakdownDimensionSchema } from "@/lib/edge/analytics/contract/performance-dimensions";
 import { aggregateFields } from "@/lib/edge/auth/principal";
+import { INSIGHT_CATEGORIES, INSIGHT_STATUSES } from "@/lib/insights/api";
 
 import { attributionOptions } from "./attribution";
 import { MCP_BATCH_POLICY } from "./batch-policy";
@@ -103,7 +104,11 @@ export const validateQueryHelpParams = (
 /** What a query always needs, whatever its parameters are. */
 export const typeScopes = (type: QueryType): string[] => [
   registry[type].scope,
-  ...(type === "events.field_values" ? ["analytics_detail:read"] : []),
+  ...(type === "events.field_values" ||
+  type === "realtime.sessions" ||
+  type === "realtime.visitors"
+    ? ["analytics_detail:read"]
+    : []),
 ];
 /** A saved goal is a definition; a condition in the query is not. */
 export const usesSavedGoal = (type: QueryType) =>
@@ -184,6 +189,9 @@ export const options = {
     search: z.string().max(96).optional(),
   }),
   "traffic.channels": z.strictObject({ limit: pageLimit }),
+  "traffic.patterns": z.strictObject({
+    basis: z.enum(["report", "visitor"]).default("report"),
+  }),
   "traffic.sites": z.strictObject({
     ...list,
     interval: interval
@@ -230,6 +238,9 @@ export const options = {
     granularity: z.enum(["day", "week", "month"]).default("day"),
   }),
   realtime: z.strictObject({}),
+  "realtime.events": z.strictObject({ limit: pageLimit }),
+  "realtime.sessions": z.strictObject({ limit: pageLimit }),
+  "realtime.visitors": z.strictObject({ limit: pageLimit }),
   explore: ExploreParamsSchema,
   filter_values: z.strictObject({
     ...list,
@@ -302,6 +313,28 @@ const scopedExploreTool = z.strictObject({
   request: ScopedExploreExecutionRequestSchema,
   teamId: resourceId.optional(),
 });
+const insightFilters = z
+  .strictObject({
+    siteIds: z
+      .array(resourceId)
+      .min(1)
+      .max(50)
+      .refine(
+        (ids) => new Set(ids).size === ids.length,
+        "Select distinct site IDs",
+      )
+      .optional(),
+    from: z.iso.date().optional(),
+    to: z.iso.date().optional(),
+    category: z.enum(INSIGHT_CATEGORIES).optional(),
+    status: z.enum(INSIGHT_STATUSES).optional(),
+    importantOnly: z.boolean().optional(),
+  })
+  .refine(({ from, to }) => !from || !to || from < to, {
+    path: ["to"],
+    message: "Use an exclusive end date after the start date",
+  });
+
 export const schemas = {
   ...(Object.fromEntries(
     Object.entries(extra).map(([key, v]) => [key, v.schema]),
@@ -328,6 +361,7 @@ export const schemas = {
         "Filter site discovery to this team; required for OAuth project discovery.",
       ),
     subject: resourceSubject.optional(),
+    insightFilters: insightFilters.optional(),
     scopedExplore: scopedExploreDiscovery.optional(),
     includeConfiguration: z
       .boolean()
@@ -345,7 +379,15 @@ export const schemas = {
       .optional()
       .describe("Explore metric/dimension discovery only."),
     resourceType: z
-      .enum(["goal", "funnel", "saved_filter", "annotation", "dashboard"])
+      .enum([
+        "goal",
+        "funnel",
+        "saved_filter",
+        "annotation",
+        "dashboard",
+        "insight",
+        "notification_rule",
+      ])
       .optional(),
     cursor: z.string().max(12288).optional(),
     limit: z.number().int().min(1).max(100).default(20),
@@ -414,6 +456,7 @@ export function readScopedMcpExplore(
     input.queryType ||
     input.source ||
     input.resourceType ||
+    input.insightFilters ||
     input.cursor ||
     input.search
   )

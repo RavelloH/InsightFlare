@@ -144,6 +144,23 @@ export async function canAdministerTeam(
     "owner"
   );
 }
+/** Which sites of a team somebody can read; null for none of its members. */
+export async function readableSitesOf(
+  env: Env,
+  a: Actor,
+  teamId: string,
+): Promise<((siteId: string) => boolean) | null> {
+  if (a.isAdmin) return () => true;
+  const team = await teamById(env, teamId);
+  if (team?.ownerUserId === a.user.id) return () => true;
+  const membership = await teamMembershipAccess(env, teamId, a.user.id);
+  if (!membership) return null;
+  const role = toTeamRole(membership.role);
+  return (siteId) =>
+    role === "owner" ||
+    role === "admin" ||
+    canAccessMemberSite(membership.siteIds, siteId);
+}
 export async function canReadSite(
   env: Env,
   a: Actor,
@@ -152,13 +169,7 @@ export async function canReadSite(
   const teamId = await siteTeam(env, siteId);
   if (!teamId) return false;
   if (a.isAdmin) return true;
-  const team = await teamById(env, teamId);
-  if (team?.ownerUserId === a.user.id) return true;
-  const membership = await teamMembershipAccess(env, teamId, a.user.id);
-  if (!membership) return false;
-  const role = toTeamRole(membership.role);
-  if (role === "owner" || role === "admin") return true;
-  return canAccessMemberSite(membership.siteIds, siteId);
+  return (await readableSitesOf(env, a, teamId))?.(siteId) ?? false;
 }
 export async function canManageSite(
   env: Env,

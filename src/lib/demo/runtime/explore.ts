@@ -27,6 +27,7 @@ import {
   buildDemoTimeBuckets,
   findDemoTimeBucketIndex,
 } from "@/lib/demo/realtime/shared";
+import { integrateViews } from "@/lib/demo/realtime/site-curves";
 import type { DemoVisitFact } from "@/lib/demo/realtime/types";
 import {
   analyticsFilterRegistry,
@@ -77,6 +78,28 @@ function invalid(path: string, code: string) {
   return failure(400, { kind: "invalid-input", issues: [{ path, code }] });
 }
 
+/** The team overview and scoreboard use the site's traffic curve. Only an
+ * unfiltered view count by site and time can use that same aggregate. */
+export function isTeamViewSeries(input: SiteExploreQueryDto) {
+  if (
+    input.source !== "visit" ||
+    input.filter ||
+    !input.interval ||
+    input.statistics?.length
+  )
+    return false;
+  const fields = input.dimensions.map(({ field }) => field.field);
+  const [measure] = input.measures;
+  return (
+    fields.length === 2 &&
+    fields.includes("site") &&
+    fields.includes("visitedAt") &&
+    input.measures.length === 1 &&
+    measure?.operation === "metric" &&
+    measure.metric === "views"
+  );
+}
+
 /** Sampled Demo data. No weighted population estimates or unsupported
  * request behavior disguised as exact production results. */
 export function executeDemoExplore(
@@ -84,6 +107,7 @@ export function executeDemoExplore(
   raw: unknown,
   now = Date.now(),
   factBrush?: ExploreFactBrush,
+  teamCurves = false,
 ): { status: number; payload: AnalyticsResult<ExploreResult> } {
   const siteIds = typeof sites === "string" ? [sites] : sites;
   const parsed = SiteExploreQueryDtoSchema.safeParse(raw);
@@ -98,6 +122,7 @@ export function executeDemoExplore(
   const binding = [
     "demo-explore-clock-v1",
     ...siteIds,
+    ...(teamCurves ? ["team-curves"] : []),
     query,
     limit,
     ...(factBrush ? [factBrush] : []),
@@ -126,6 +151,7 @@ export function executeDemoExplore(
       { ...query, page: { limit, ...(token ? { cursor: token.cursor } : {}) } },
       capturedAtMs,
       factBrush,
+      teamCurves && !factBrush && isTeamViewSeries(parsed.data),
     );
     if (!result.payload.ok || !result.payload.data.pagination.nextCursor)
       return result;
@@ -158,6 +184,7 @@ function runDemoExplore(
   input: SiteExploreQueryDto,
   now: number,
   factBrush?: ExploreFactBrush,
+  teamCurves = false,
 ): { status: number; payload: AnalyticsResult<ExploreResult> } {
   if (input.source === "event")
     return executeDemoEventExplore(siteIds, input, now, factBrush);
@@ -281,6 +308,43 @@ function runDemoExplore(
     if (isEntityExplore(query)) return getEntityRows(t, requested);
     const { startMs, endExclusiveMs } = t.range;
     if (endExclusiveMs - startMs > 90 * 86400000) return null;
+    const buckets =
+      query.interval &&
+      buildDemoTimeBuckets(
+        startMs,
+        endExclusiveMs - 1,
+        query.interval,
+        t.reportingTimeZone,
+      );
+    if (buckets && buckets.length > 1000) return null;
+    if (teamCurves && buckets) {
+      if (buckets.length * siteIds.length > 1000) return null;
+      const rows = buckets.flatMap((bucket) =>
+        siteIds.map((siteId): ExploreRow => {
+          const cells = query.dimensions.map(
+            ({ id, field }) =>
+              [
+                id,
+                {
+                  kind: "value" as const,
+                  value: field.field === "site" ? siteId : bucket.timestampMs,
+                },
+              ] as const,
+          );
+          const views = integrateViews(
+            siteId,
+            Math.max(startMs, bucket.fromMs),
+            Math.min(endExclusiveMs, bucket.toMs),
+          );
+          return {
+            key: JSON.stringify(cells),
+            dimensions: Object.fromEntries(cells),
+            measures: { [query.measures[0]!.id]: views },
+          };
+        }),
+      );
+      return orderExploreRows(rows, columns, query.sort);
+    }
     // Local IDs are identities only inside their own site.
     const siteOf = new Map<DemoVisitFact, string>();
     const bounced = new Set<string>();
@@ -312,15 +376,6 @@ function runDemoExplore(
     }
     const local = (v: DemoVisitFact, id: string) =>
       JSON.stringify([siteOf.get(v), id]);
-    const buckets =
-      query.interval &&
-      buildDemoTimeBuckets(
-        startMs,
-        endExclusiveMs - 1,
-        query.interval,
-        t.reportingTimeZone,
-      );
-    if (buckets && buckets.length > 1000) return null;
     const value = (
       v: DemoVisitFact,
       f: VisitExploreParams["dimensions"][number]["field"]["field"],

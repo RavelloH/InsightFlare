@@ -1,10 +1,8 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 
-import {
-  AdminTeamsManagementClient,
-  adminTeamsQueryOptions,
-} from "@/components/dashboard/admin/admin-teams-management-client";
+import { AdminTeamsManagementClient } from "@/components/dashboard/admin/admin-teams-management-client";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
+import { adminTeamsQueryOptions } from "@/lib/dashboard/management-query-options";
 import { loadAdminTeamsInitialData } from "@/lib/dashboard/route-data";
 import { dashboardPageTitle } from "@/lib/page-title";
 export const Route = createFileRoute("/$locale/app/manage/teams")({

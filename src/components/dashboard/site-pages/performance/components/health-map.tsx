@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlagIcon } from "@insightflare/product-ui/flag-icon";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
@@ -9,7 +9,7 @@ import {
   CardTitle,
 } from "@insightflare/ui/card";
 import { Skeleton } from "@insightflare/ui/skeleton";
-import { RiMapPin2Line } from "@remixicon/react";
+import { RiCloseLine, RiMapPin2Line } from "@remixicon/react";
 import { AnimatePresence, motion } from "motion/react";
 
 import {
@@ -39,7 +39,6 @@ import {
 } from "@/components/dashboard/site-pages/performance/model";
 import {
   type CountriesFeatureCollection,
-  type CountryFeature,
   countryFillOpacity,
   geometryToPath,
   normalizeCountryCode,
@@ -355,55 +354,145 @@ const PerformanceHealthMapVisual = memo(function PerformanceHealthMapVisual({
   countryMap: Map<string, CountryHealthRow>;
   loading?: boolean;
 }) {
-  const [hoveredCountry, setHoveredCountry] = useState<CountryMapHover | null>(
-    null,
-  );
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [storedRovingKey, setStoredRovingKey] = useState<string | null>(null);
+  const pathRefs = useRef<Map<string, SVGPathElement>>(new Map());
+
+  const clearActiveCountry = useCallback(() => {
+    setHoveredKey(null);
+    setFocusedKey(null);
+    setSelectedKey(null);
+  }, []);
 
   useEffect(() => {
-    setHoveredCountry(null);
-  }, [activePanel]);
+    clearActiveCountry();
+  }, [activePanel, clearActiveCountry]);
 
-  const updateCountryHover = (
-    hoverKey: string,
-    feature: CountryFeature,
-    code: string | null,
-    country: CountryHealthRow | null,
-    status: PerformanceStatus,
-  ) => {
-    const label =
-      country?.label ??
-      resolveCountryLabelFromFeature(
-        feature,
-        code,
-        locale,
-        messages.common.unknown,
-      );
-    const samples = country?.samples ?? 0;
-    const score = country?.score ?? null;
-    setHoveredCountry((current) => {
-      if (
-        current?.key === hoverKey &&
-        current.label === label &&
-        current.samples === samples &&
-        current.score === score &&
-        current.status === status
-      ) {
-        return current;
+  const mapFeatureByKey = useMemo(() => {
+    const map = new Map<string, PerformanceMapFeature>();
+    for (const entry of mapFeatures) {
+      map.set(entry.hoverKey, entry);
+    }
+    return map;
+  }, [mapFeatures]);
+
+  const navigableKeys = useMemo(() => {
+    const withData: string[] = [];
+    for (const entry of mapFeatures) {
+      if (entry.code && countryMap.has(entry.code)) {
+        withData.push(entry.hoverKey);
       }
+    }
+    if (withData.length > 0) return withData;
+    return mapFeatures.map((entry) => entry.hoverKey);
+  }, [countryMap, mapFeatures]);
 
-      return {
-        key: hoverKey,
-        label,
-        samples,
-        score,
-        status,
-      };
-    });
-  };
-  const hoverScore = roundedScore(hoveredCountry?.score);
-  const hoveredSamplesText = numberFormat(locale, hoveredCountry?.samples ?? 0);
-  const hoveredScoreText =
-    hoverScore == null ? "-" : numberFormat(locale, hoverScore);
+  const activeKey = hoveredKey ?? focusedKey ?? selectedKey;
+
+  const rovingKey = useMemo(() => {
+    if (focusedKey && mapFeatureByKey.has(focusedKey)) return focusedKey;
+    if (selectedKey && mapFeatureByKey.has(selectedKey)) return selectedKey;
+    if (storedRovingKey && mapFeatureByKey.has(storedRovingKey)) {
+      return storedRovingKey;
+    }
+    return navigableKeys[0] ?? mapFeatures[0]?.hoverKey ?? null;
+  }, [
+    focusedKey,
+    mapFeatureByKey,
+    mapFeatures,
+    navigableKeys,
+    selectedKey,
+    storedRovingKey,
+  ]);
+
+  const activeCountry = useMemo<CountryMapHover | null>(() => {
+    if (!activeKey) return null;
+    const entry = mapFeatureByKey.get(activeKey);
+    if (!entry) return null;
+    const country = entry.code ? (countryMap.get(entry.code) ?? null) : null;
+    const status = country?.status ?? "none";
+    return {
+      key: entry.hoverKey,
+      label:
+        country?.label ??
+        resolveCountryLabelFromFeature(
+          entry.feature,
+          entry.code,
+          locale,
+          messages.common.unknown,
+        ),
+      samples: country?.samples ?? 0,
+      score: country?.score ?? null,
+      status,
+    };
+  }, [activeKey, countryMap, locale, mapFeatureByKey, messages.common.unknown]);
+
+  useEffect(() => {
+    if (!activeCountry) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        clearActiveCountry();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [activeCountry, clearActiveCountry]);
+
+  const toggleCountrySelection = useCallback(
+    (hoverKey: string) => {
+      if (selectedKey === hoverKey) {
+        clearActiveCountry();
+        return;
+      }
+      setHoveredKey(null);
+      setFocusedKey(null);
+      setSelectedKey(hoverKey);
+      setStoredRovingKey(hoverKey);
+    },
+    [clearActiveCountry, selectedKey],
+  );
+
+  const moveFocusByOffset = useCallback(
+    (currentKey: string, delta: number) => {
+      if (navigableKeys.length === 0) return;
+      const currentIndex = navigableKeys.indexOf(currentKey);
+      const nextIndex =
+        currentIndex === -1
+          ? delta > 0
+            ? 0
+            : navigableKeys.length - 1
+          : (currentIndex + delta + navigableKeys.length) %
+            navigableKeys.length;
+      const nextKey = navigableKeys[nextIndex];
+      if (!nextKey) return;
+      setStoredRovingKey(nextKey);
+      pathRefs.current.get(nextKey)?.focus();
+    },
+    [navigableKeys],
+  );
+
+  const moveFocusToBoundary = useCallback(
+    (edge: "start" | "end") => {
+      if (navigableKeys.length === 0) return;
+      const nextKey =
+        edge === "start"
+          ? navigableKeys[0]
+          : navigableKeys[navigableKeys.length - 1];
+      if (!nextKey) return;
+      setStoredRovingKey(nextKey);
+      pathRefs.current.get(nextKey)?.focus();
+    },
+    [navigableKeys],
+  );
+
+  const activeScore = roundedScore(activeCountry?.score);
+  const activeSamplesText = numberFormat(locale, activeCountry?.samples ?? 0);
+  const activeScoreText =
+    activeScore == null ? "-" : numberFormat(locale, activeScore);
   const mapTransitionKey = loading
     ? "loading"
     : featureCollection
@@ -425,10 +514,11 @@ const PerformanceHealthMapVisual = memo(function PerformanceHealthMapVisual({
             <div
               key={`map-${activePanel}`}
               className="relative mx-auto aspect-[960/500] w-full"
-              onMouseLeave={() => setHoveredCountry(null)}
+              onMouseLeave={() => setHoveredKey(null)}
+              onClick={clearActiveCountry}
             >
               <svg
-                role="img"
+                role="group"
                 aria-label={messages.performance.countryHealthTitle}
                 className="block h-full w-full"
                 viewBox={`0 0 ${WORLD_MAP_WIDTH} ${WORLD_MAP_HEIGHT}`}
@@ -442,15 +532,36 @@ const PerformanceHealthMapVisual = memo(function PerformanceHealthMapVisual({
                 {mapFeatures.map(({ code, feature, hoverKey, path }) => {
                   const country = code ? countryMap.get(code) : null;
                   const status = country?.status ?? "none";
-                  const isHovered = hoveredCountry?.key === hoverKey;
+                  const isActive = activeCountry?.key === hoverKey;
+                  const isSelected = selectedKey === hoverKey;
+                  const isRovingTarget = rovingKey === hoverKey;
+                  const countryLabel =
+                    country?.label ??
+                    resolveCountryLabelFromFeature(
+                      feature,
+                      code,
+                      locale,
+                      messages.common.unknown,
+                    );
                   return (
                     <path
                       key={hoverKey}
+                      ref={(node) => {
+                        if (node) {
+                          pathRefs.current.set(hoverKey, node);
+                        } else {
+                          pathRefs.current.delete(hoverKey);
+                        }
+                      }}
                       d={path}
+                      tabIndex={isRovingTarget ? 0 : -1}
+                      role="button"
+                      aria-label={countryLabel}
+                      aria-pressed={isSelected}
                       fill={statusColor(status)}
                       fillRule="evenodd"
                       fillOpacity={
-                        isHovered
+                        isActive
                           ? Math.min(
                               0.82,
                               countryFillOpacity(
@@ -460,35 +571,61 @@ const PerformanceHealthMapVisual = memo(function PerformanceHealthMapVisual({
                             )
                           : countryFillOpacity(status, country?.samples ?? 0)
                       }
-                      stroke={isHovered ? "var(--foreground)" : "var(--border)"}
-                      strokeOpacity={isHovered ? 0.96 : 0.86}
-                      strokeWidth={isHovered ? 1 : 0.65}
+                      stroke={isActive ? "var(--foreground)" : "var(--border)"}
+                      strokeOpacity={isActive ? 0.96 : 0.86}
+                      strokeWidth={isActive ? 1 : 0.65}
                       vectorEffect="non-scaling-stroke"
-                      className="cursor-default transition-[fill-opacity,stroke,stroke-opacity] duration-150"
-                      onMouseEnter={() =>
-                        updateCountryHover(
-                          hoverKey,
-                          feature,
-                          code,
-                          country ?? null,
-                          status,
-                        )
-                      }
-                      onMouseMove={() =>
-                        updateCountryHover(
-                          hoverKey,
-                          feature,
-                          code,
-                          country ?? null,
-                          status,
-                        )
-                      }
+                      className="cursor-pointer outline-none transition-[fill-opacity,stroke,stroke-opacity] duration-150"
+                      onMouseEnter={() => setHoveredKey(hoverKey)}
+                      onMouseMove={() => setHoveredKey(hoverKey)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        toggleCountrySelection(hoverKey);
+                      }}
+                      onFocus={() => {
+                        setFocusedKey(hoverKey);
+                        setStoredRovingKey(hoverKey);
+                      }}
+                      onBlur={() => {
+                        setFocusedKey((current) =>
+                          current === hoverKey ? null : current,
+                        );
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          toggleCountrySelection(hoverKey);
+                        } else if (
+                          event.key === "ArrowRight" ||
+                          event.key === "ArrowDown"
+                        ) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          moveFocusByOffset(hoverKey, 1);
+                        } else if (
+                          event.key === "ArrowLeft" ||
+                          event.key === "ArrowUp"
+                        ) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          moveFocusByOffset(hoverKey, -1);
+                        } else if (event.key === "Home") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          moveFocusToBoundary("start");
+                        } else if (event.key === "End") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          moveFocusToBoundary("end");
+                        }
+                      }}
                     />
                   );
                 })}
               </svg>
               <AnimatePresence>
-                {hoveredCountry ? (
+                {activeCountry ? (
                   <motion.div
                     key="performance-country-toolbar"
                     className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-3"
@@ -497,7 +634,11 @@ const PerformanceHealthMapVisual = memo(function PerformanceHealthMapVisual({
                     exit={{ opacity: 0, y: 12 }}
                     transition={{ duration: 0.2, ease: "easeOut" }}
                   >
-                    <div className="inline-flex max-w-full items-center gap-4 rounded-md border border-border/70 bg-background/92 px-3 py-2 text-xs shadow-lg backdrop-blur-sm">
+                    <div
+                      data-performance-country-toolbar=""
+                      className="pointer-events-auto inline-flex max-w-full items-center gap-4 rounded-md border border-border/70 bg-background/92 px-3 py-2 text-xs shadow-lg backdrop-blur-sm"
+                      onClick={(event) => event.stopPropagation()}
+                    >
                       <AutoResizer
                         initial
                         animateWidth
@@ -517,18 +658,18 @@ const PerformanceHealthMapVisual = memo(function PerformanceHealthMapVisual({
                           }}
                         >
                           <span
-                            key={`country-${hoveredCountry.key}-${hoveredCountry.label}`}
+                            key={`country-${activeCountry.key}-${activeCountry.label}`}
                             className="inline-flex items-center gap-2 whitespace-nowrap font-medium"
                           >
                             <span
                               className="size-2 rounded-full"
                               style={{
                                 backgroundColor: statusColor(
-                                  hoveredCountry.status,
+                                  activeCountry.status,
                                 ),
                               }}
                             />
-                            {hoveredCountry.label}
+                            {activeCountry.label}
                           </span>
                         </AutoTransition>
                       </AutoResizer>
@@ -552,8 +693,8 @@ const PerformanceHealthMapVisual = memo(function PerformanceHealthMapVisual({
                               exit: { opacity: 0 },
                             }}
                           >
-                            <span key={`samples-${hoveredSamplesText}`}>
-                              {hoveredSamplesText}
+                            <span key={`samples-${activeSamplesText}`}>
+                              {activeSamplesText}
                             </span>
                           </AutoTransition>
                         </AutoResizer>
@@ -578,12 +719,22 @@ const PerformanceHealthMapVisual = memo(function PerformanceHealthMapVisual({
                               exit: { opacity: 0 },
                             }}
                           >
-                            <span key={`score-${hoveredScoreText}`}>
-                              {hoveredScoreText}
+                            <span key={`score-${activeScoreText}`}>
+                              {activeScoreText}
                             </span>
                           </AutoTransition>
                         </AutoResizer>
                       </span>
+                      {selectedKey ? (
+                        <button
+                          type="button"
+                          aria-label={messages.common.close}
+                          className="-my-1 -mr-1 inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60"
+                          onClick={clearActiveCountry}
+                        >
+                          <RiCloseLine className="size-3.5" />
+                        </button>
+                      ) : null}
                     </div>
                   </motion.div>
                 ) : null}

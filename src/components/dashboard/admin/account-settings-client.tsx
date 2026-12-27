@@ -48,10 +48,8 @@ import {
   supportedTimeZones,
 } from "@/lib/analytics/time-zone";
 import { intlLocale } from "@/lib/dashboard/format";
-import {
-  type AccountNotificationPreferencesInitialData,
-  managementQueryOptions,
-} from "@/lib/dashboard/management-data";
+import { type AccountNotificationPreferencesInitialData } from "@/lib/dashboard/management-data";
+import { accountPreferencesQueryOptions } from "@/lib/dashboard/management-query-options";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import {
   type AccountUserData,
@@ -93,24 +91,6 @@ function sameNotificationPreferences(
       normalizedRight.attention.milestonesCreateUnread &&
     normalizedLeft.attention.alertsCreateUnread ===
       normalizedRight.attention.alertsCreateUnread
-  );
-}
-export function accountPreferencesQueryOptions(
-  userId: string,
-  deferred?: Promise<AccountNotificationPreferencesInitialData | null> | null,
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    ["dashboard", "notification-preferences", userId],
-    (signal) =>
-      requestAdminService<NotificationPreferencesData>(
-        "notifications/preferences",
-        { signal },
-      ).then(normalizeNotificationPreferencesData),
-    (snapshot: AccountNotificationPreferencesInitialData) =>
-      snapshot.preferences,
-    deferred,
-    retainInFlight,
   );
 }
 export function AccountSettingsClient({

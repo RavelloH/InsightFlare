@@ -364,6 +364,52 @@ describe("D1 journey list low-level query coverage", () => {
     expect(funnelSessions.calls[0].sql).toContain(
       "journey_analysis_entity_ids",
     );
+    for (const { sql } of [funnelVisitors.calls[0], funnelSessions.calls[0]])
+      expect(sql).toContain("funnel_trails AS (");
+  });
+
+  it("keeps the search of a funnel list within the parameters D1 accepts", async () => {
+    const list = async (filterDsl: (index: number) => string) => {
+      const page = createD1Env([[sessionRow]]);
+      await querySessionListPageFromD1(
+        page.env,
+        siteId,
+        queryWindow,
+        EMPTY_FILTER_DOCUMENT,
+        {
+          limit: 5,
+          sort: { key: "views", direction: "desc" },
+          search: "docs",
+          cursor: { sortValue: 2, startedAt: 10, sessionId: "session-0" },
+          target: { type: "visitor", value: "visitor-1" },
+          analysis: {
+            type: "funnel",
+            config: {
+              filterDslVersion: 1,
+              progressionScope: "session",
+              conversionWindowMs: null,
+              steps: Array.from({ length: 6 }, (_, index) => ({
+                id: `step-${index}`,
+                filterDsl: filterDsl(index),
+              })),
+            },
+            stepIndex: 5,
+          },
+        },
+      );
+      return page.calls[0];
+    };
+    const prefixes = (count: number) => (index: number) =>
+      Array.from(
+        { length: count },
+        (_, item) => `page.path startsWith "/${index}-${item}"`,
+      ).join(" OR ");
+    // Six steps of eight prefixes each do not fit with one parameter a value.
+    for (const count of [2, 8]) {
+      const { sql, bindings } = await list(prefixes(count));
+      expect(sql).toContain("funnel_trails AS (");
+      expect(bindings.length).toBeLessThanOrEqual(100);
+    }
   });
 
   it("covers journey event pages for both targets, scopes, cursors, and result states", async () => {

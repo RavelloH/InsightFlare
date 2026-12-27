@@ -2,15 +2,12 @@ import {
   calculatedParamsSchema,
   parseFormula,
 } from "@/lib/custom-dashboards/calc/formula";
-import {
-  type DashboardConfig,
-  dashboardConfigSchema,
-  type Slot,
+import type {
+  DashboardConfig,
+  Slot,
 } from "@/lib/custom-dashboards/contract/config";
 import {
   type DashboardConfigV2,
-  dashboardConfigV2Schema,
-  dropRetiredCanvasFields,
   isDashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
@@ -172,22 +169,17 @@ export async function scanVisibleDashboardReferences(
           break;
         }
         try {
-          const detail = await runDashboardResource(
+          let matches: DashboardReference[] = [];
+          await runDashboardResource(
             env,
             access,
             "get_resource",
             { subject, id: entry.id, view: "definition", includeConfig: true },
+            (stored) => {
+              matches = dashboardReferences(stored, target);
+            },
           );
-          const raw =
-            "data" in detail && detail.data && "config" in detail.data
-              ? detail.data.config
-              : undefined;
-          const v2 = dashboardConfigV2Schema.safeParse(
-            dropRetiredCanvasFields(raw),
-          );
-          const parsed = v2.success ? v2 : dashboardConfigSchema.safeParse(raw);
-          if (!parsed.success) continue;
-          for (const match of dashboardReferences(parsed.data, target)) {
+          for (const match of matches) {
             if (items.length >= REFERENCE_SCAN_LIMITS.bindings) {
               limited = true;
               break;

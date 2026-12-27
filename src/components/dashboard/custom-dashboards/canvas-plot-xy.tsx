@@ -13,6 +13,7 @@ import {
   type DatasetRow,
   datasetValue,
 } from "@/lib/analytics/dataset";
+import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 import {
   type ChartLegendItem,
@@ -43,6 +44,7 @@ import type { CanvasPlotProps } from "./canvas-render";
 import {
   type CanvasBoundField,
   canvasFieldValue,
+  durationValueHasUnit,
   formatCanvasFieldCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
@@ -56,8 +58,12 @@ const MAX_LEGEND = 8;
 const COLOR_STEPS = 5;
 
 /** An axis is named for its field, with a unit its ticks do not imply. */
-function axisName({ column }: CanvasBoundField) {
-  return column.unit && column.unit !== "count" && column.unit !== "ratio"
+function axisName(props: CanvasPlotProps, field: CanvasBoundField) {
+  const { column } = field;
+  return column.unit &&
+    column.unit !== "count" &&
+    column.unit !== "ratio" &&
+    !durationValueHasUnit(field, props.model.visual)
     ? `${column.label} (${column.unit})`
     : column.label;
 }
@@ -132,6 +138,35 @@ function xyLegend(
   const compared = groups.some(({ points }) =>
     points.some(({ prior }) => prior),
   );
+  // Identify the largest named bubble without requiring pointer hover.
+  if (
+    !compared &&
+    !coloured &&
+    props.model.presetId === "bubble" &&
+    role(props, "label")
+  ) {
+    const group = groups[0];
+    const points = group?.points ?? [];
+    const largest = points.reduce<CanvasXyPoint | undefined>(
+      (best, point) => (!best || point.area > best.area ? point : best),
+      undefined,
+    );
+    if (
+      group &&
+      largest?.title &&
+      points.some(({ area }) => area < largest.area)
+    ) {
+      const copy = getRuntimeMessages(props.locale).customDashboards.canvas
+        .render;
+      return [
+        {
+          key: "largest",
+          label: copy.largestBubble + " · " + largest.title,
+          color: group.color,
+        },
+      ];
+    }
+  }
   const named =
     coloured && groups.length > 1
       ? groups.slice(0, MAX_LEGEND)
@@ -311,8 +346,8 @@ export function canvasXyScene(props: CanvasPlotProps): CanvasXyScene | null {
     referenceColor: gold,
     formatX: (value) => tickText(props, xf, value),
     formatY: (value) => tickText(props, yf, value),
-    xName: axisName(xf),
-    yName: axisName(yf),
+    xName: axisName(props, xf),
+    yName: axisName(props, yf),
     // Zero-size bubbles are not drawn, so they count as not shown.
     shown: [drawn, all.length],
     ...(list.length > MAX_LEGEND ? { more: list.length - MAX_LEGEND } : {}),

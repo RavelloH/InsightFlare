@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { loadDashboardRoute } from "@/components/dashboard/custom-dashboards/route-loader";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
 import { loadCustomDashboardPage } from "@/lib/custom-dashboards/route-data";
+import { loadDashboardRoute } from "@/lib/custom-dashboards/route-loader";
 
 vi.mock("@/lib/custom-dashboards/route-data", () => ({
   loadCustomDashboardPage: vi.fn(),

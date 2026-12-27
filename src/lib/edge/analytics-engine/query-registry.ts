@@ -35,6 +35,7 @@ const PROVIDER_OPERATIONS = [
   "attribution-report",
   "attribution-paths",
   "session-paths",
+  "traffic-patterns",
   "event-trend",
   "event-types",
   "event-type-detail",
@@ -85,6 +86,11 @@ const STATIC_SQL_TEMPLATES = [
   },
   {
     id: "analytics.overview.raw.summary",
+    ownerModule: "src/lib/edge/analytics/providers/d1/internal/overview.ts",
+    variants: ["raw.filtered", "raw.unfiltered"],
+  },
+  {
+    id: "analytics.overview.raw.summary_trend",
     ownerModule: "src/lib/edge/analytics/providers/d1/internal/overview.ts",
     variants: ["raw.filtered", "raw.unfiltered"],
   },

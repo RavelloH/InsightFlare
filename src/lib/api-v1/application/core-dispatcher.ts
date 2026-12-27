@@ -23,7 +23,6 @@ import {
 } from "@/lib/custom-dashboards/server/resource-service";
 import {
   compileD1Query,
-  createD1DatabaseClient,
   createDatabaseRuntime,
   eq,
   filter,
@@ -38,6 +37,10 @@ import {
   canAccessSiteId,
   hasFullSiteAccess,
 } from "@/lib/edge/auth/api-key-auth";
+import {
+  createAccessDatabaseClient,
+  repeatRefusedReads,
+} from "@/lib/edge/runtime/d1-overload";
 import type { Env } from "@/lib/edge/types";
 import {
   decodePageCursor,
@@ -73,7 +76,7 @@ async function teamByPrincipal(
     }),
     1,
   );
-  const row = await createD1DatabaseClient(env.DB).first(
+  const row = await createAccessDatabaseClient(env.DB).first(
     compileD1Query(teamQuery, { tag: "api-v1.teams.first" }),
   );
   if (row && row.id !== null) {
@@ -95,7 +98,7 @@ async function teamSiteIds(
     eq(sites.columns.team_id, param(principal.teamId)),
   );
   const siteIds = project(teamSites, { id: teamSites.columns.id });
-  const rows = await createD1DatabaseClient(env.DB).all(
+  const rows = await createAccessDatabaseClient(env.DB).all(
     compileD1Query(siteIds, { tag: "api-v1.sites.all" }),
   );
   const ids = new Set<string>();
@@ -280,7 +283,7 @@ export async function dispatchApiV1CoreRoute(
     const denied = requireScope(principal.scopes, "analysis:read", request);
     if (denied) return denied;
     const params = new URL(request.url).searchParams;
-    const db = createDatabaseRuntime(env.DB);
+    const db = repeatRefusedReads(createDatabaseRuntime(env.DB));
     const all = hasFullSiteAccess(principal);
     const teamId = principal.teamId;
     const subject = { type: "team" as const, id: teamId };

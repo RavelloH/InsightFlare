@@ -110,6 +110,28 @@ describe("D1 overload retry", () => {
     expect((await run()).ms).toBeGreaterThan(0);
   });
 
+  it("keeps the first deadline when parallel reads are refused later", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.999);
+    const logger = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+    });
+    const early = vi.fn().mockRejectedValue(overload());
+    const late = vi.fn(
+      () =>
+        new Promise((_resolve, reject) =>
+          setTimeout(() => reject(overload()), 2_000),
+        ),
+    );
+    const { ms } = await timed(() =>
+      runWithInvocationLogger(logger, () =>
+        Promise.allSettled([retryD1Overload(early), retryD1Overload(late)]),
+      ),
+    );
+    // No wait goes past 6 s, and the last try itself takes 2 s.
+    expect(ms).toBeLessThanOrEqual(8_000);
+  });
+
   it("sends writes only once", async () => {
     const run = vi.fn().mockRejectedValue(overload());
     const batch = vi.fn().mockRejectedValue(overload());

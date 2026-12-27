@@ -5,6 +5,10 @@ import type {
   RecentVisitorSession,
   StoredOpenVisit,
 } from "@/lib/edge/ingest/types";
+import {
+  createInvocationLogger,
+  runWithInvocationLogger,
+} from "@/lib/edge/observability/logger";
 import type {
   IngestEnvelopePayload,
   TrackerClientPayload,
@@ -554,6 +558,59 @@ describe("normalizeIngestRecord pageview records", () => {
   });
 });
 describe("normalizeIngestRecord leave and identify records", () => {
+  it("logs report quality and retains timing evidence separately from normalized metrics", async () => {
+    const { context } = makeContext();
+    const logger = createInvocationLogger({ source: "do", trigger: "request" });
+    const result = await runWithInvocationLogger(logger, () =>
+      normalizeIngestRecord(
+        makeEnvelope({
+          kind: "performance",
+          visitId: "visit-1",
+          revision: 1,
+          performance: { cls: 0, inp: 80, fcp: 1100 },
+          performanceQuality: {
+            version: 2,
+            sdkBuild: "0123456789abcdef",
+            documentAgeMs: 1000,
+            inpAnomaly: {
+              startTimeMs: 90,
+              durationMs: 1_998_593_992,
+              documentAgeMs: 900,
+            },
+          },
+        }),
+        context,
+      ),
+    );
+    expect(result.record).toMatchObject({ performance: { cls: 0, inp: 80 } });
+    expect(result.record).not.toHaveProperty("performance.fcp");
+    expect(logger.build().logs).toEqual([
+      expect.objectContaining({
+        message: "ingest.rum.report",
+        data: {
+          siteId: "site-1",
+          metricsVersion: 2,
+          sdkBuild: "0123456789abcdef",
+          ttfbStatus: "missing",
+          fcpStatus: "anomalous",
+          lcpStatus: "missing",
+          clsStatus: "valid",
+          inpStatus: "valid",
+          inpRejectedEntry: true,
+        },
+      }),
+      expect.objectContaining({
+        message: "ingest.rum.rejected_sample",
+        data: expect.objectContaining({
+          entryStartTimeMs: 90,
+          entryDurationMs: 1_998_593_992,
+          entryDocumentAgeMs: 900,
+          rawFcpMs: 1100,
+        }),
+      }),
+    ]);
+  });
+
   it("rejects leave and identify records missing visit ids", async () => {
     const { context } = makeContext();
 

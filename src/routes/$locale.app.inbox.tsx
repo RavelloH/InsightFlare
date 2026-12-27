@@ -1,10 +1,8 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 
-import {
-  NotificationCenterClient,
-  notificationCenterQueryOptions,
-} from "@/components/dashboard/notifications/notification-center-client";
+import { NotificationCenterClient } from "@/components/dashboard/notifications/notification-center-client";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
+import { notificationCenterQueryOptions } from "@/lib/dashboard/management-query-options";
 import { loadNotificationCenterInitialData } from "@/lib/dashboard/route-data";
 import { dashboardPageTitle } from "@/lib/page-title";
 export const Route = createFileRoute("/$locale/app/inbox")({

@@ -33,6 +33,9 @@ export function SiteAnnotationsProvider({
   );
 }
 
+/** Who writes for which site; null outside of the pages of a site. */
+export const useSiteAnnotationAccess = () => useContext(SiteAnnotationsContext);
+
 /** Only explicit consumers in an authorized private site route can opt in. */
 export function useSiteChartAnnotations(
   siteId: string | undefined,

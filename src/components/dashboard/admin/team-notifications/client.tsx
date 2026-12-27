@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Badge } from "@insightflare/ui/badge";
@@ -52,93 +52,43 @@ import {
   ResourceEmptyPreview,
   ResourceEmptyState,
 } from "@/components/dashboard/common/resource-empty-state";
-import {
-  managementQueryOptions,
-  type TeamNotificationsInitialData,
-} from "@/lib/dashboard/management-data";
+import { GoalFilterDialog } from "@/components/dashboard/site-pages/goals/goal-filter-dialog";
+import { teamNotificationsQueryOptions } from "@/lib/dashboard/management-query-options";
 import { onboardingPreview } from "@/lib/dashboard/onboarding-preview";
+import { resolveTimeWindow } from "@/lib/dashboard/query-state";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import {
-  type MemberData,
   type NotificationRuleData,
   type NotificationRuleEvaluationData,
   type NotificationRuleRunData,
-  type SiteData,
 } from "@/lib/dashboard-api/client/edge";
 import { formatI18nTemplate } from "@/lib/i18n/template";
-import type { PublicNotificationEmailConfig } from "@/lib/notifications/email-config";
 import Link from "@/lib/router";
 
 import {
   browserDefaultTimeZone,
   buildRulePayload,
+  conditionErrorText,
   conditionLabel,
   defaultRecipientUserIds,
   EMPTY_FORM,
   formatRunAt,
+  formConditionError,
   inferFormFromRule,
   isCoolingDown,
+  isInsightRuleData,
   nextRunLabel,
   previewSummary,
   recipientLabel,
+  refusedConditionText,
   type RuleFormState,
   type RuleFormType,
+  ruleSiteLabel,
   ruleTypeLabel,
   scheduleLabel,
-  siteLabel,
   type TeamNotificationsClientProps,
 } from "./model";
 import { RuleFormFields } from "./rule-form";
-export function teamNotificationsQueryOptions(
-  userId: string,
-  teamId: string,
-  deferred?: Promise<TeamNotificationsInitialData | null> | null,
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    ["dashboard", "team-notification-rules", teamId, userId],
-    async (signal) => {
-      const [rules, sites, members, emailConfig] = await Promise.all([
-        requestAdminService<NotificationRuleData[]>("notification-rules", {
-          params: { teamId },
-          signal,
-        }),
-        requestAdminService<SiteData[]>("sites", {
-          params: { teamId },
-          signal,
-        }),
-        requestAdminService<MemberData[]>("members", {
-          params: { teamId },
-          signal,
-        }),
-        requestAdminService<PublicNotificationEmailConfig>(
-          "notification-email",
-          { signal },
-        ).catch(() => null),
-      ]);
-      return {
-        rules,
-        sites,
-        members,
-        emailConfigured: Boolean(
-          emailConfig?.enabled &&
-          emailConfig.provider === "resend" &&
-          emailConfig.fromEmail &&
-          emailConfig.resend.configured,
-        ),
-      };
-    },
-    (snapshot: TeamNotificationsInitialData) => ({
-      rules: snapshot.rules as NotificationRuleData[],
-      sites: snapshot.sites,
-      members: snapshot.members,
-      emailConfigured: snapshot.emailConfigured,
-    }),
-    deferred,
-    retainInFlight,
-  );
-}
-
 export function TeamNotificationsClient(props: TeamNotificationsClientProps) {
   const copy = props.messages.teamManagement.notifications;
   if (onboardingPreview("resources"))
@@ -179,6 +129,25 @@ function TeamNotificationsClientContent({
   const [previewResult, setPreviewResult] =
     useState<NotificationRuleEvaluationData | null>(null);
   const [form, setForm] = useState<RuleFormState>(EMPTY_FORM);
+  // The condition whose filter is being edited. The filter dialog sits next to
+  // the form in a portal, so opening or leaving it reaches the form as a click
+  // outside; the ref already knows when that happens.
+  const [filterConditionId, setFilterConditionId] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterOpenRef = useRef(false);
+  const editFilter = (conditionId: string) => {
+    filterOpenRef.current = true;
+    setFilterConditionId(conditionId);
+    setFilterOpen(true);
+  };
+  const closeFilter = () => {
+    filterOpenRef.current = false;
+    setFilterOpen(false);
+  };
+  const filterWindow = useMemo(
+    () => resolveTimeWindow("30d", undefined, { timeZone: form.timezone }),
+    [form.timezone],
+  );
   const nowSeconds = Math.floor(Date.now() / 1000);
   const rulesQueryKey = [
     "dashboard",
@@ -254,12 +223,17 @@ function TeamNotificationsClientContent({
 
   async function saveRule() {
     if (saving) return;
-    if (!form.siteId) {
+    if (!form.siteId && form.type !== "insight") {
       toast.error(copy.pleaseChooseSite);
       return;
     }
     if (form.recipientKind === "custom" && form.recipientUserIds.length === 0) {
       toast.error(copy.pleaseChooseRecipients);
+      return;
+    }
+    const reason = formConditionError(form);
+    if (reason) {
+      toast.error(conditionErrorText(copy, reason) ?? copy.updateRuleFailed);
       return;
     }
     setSaving(true);
@@ -274,8 +248,11 @@ function TeamNotificationsClientContent({
       await queryClient.invalidateQueries({ queryKey: rulesQueryKey });
       setDialogOpen(false);
       toast.success(form.id ? copy.ruleUpdated : copy.ruleCreated);
-    } catch {
-      toast.error(form.id ? copy.updateRuleFailed : copy.createRuleFailed);
+    } catch (error) {
+      toast.error(
+        refusedConditionText(copy, error) ??
+          (form.id ? copy.updateRuleFailed : copy.createRuleFailed),
+      );
     } finally {
       setSaving(false);
     }
@@ -521,10 +498,13 @@ function TeamNotificationsClientContent({
                             {rule.name}
                           </TableCell>
                           <TableCell>
-                            {ruleTypeLabel(copy, rule.type)}
+                            {ruleTypeLabel(
+                              copy,
+                              isInsightRuleData(rule) ? "insight" : rule.type,
+                            )}
                           </TableCell>
                           <TableCell>
-                            {siteLabel(siteById, rule.siteId)}
+                            {ruleSiteLabel(copy, siteById, rule)}
                           </TableCell>
                           <TableCell>
                             {recipientLabel(
@@ -551,13 +531,27 @@ function TeamNotificationsClientContent({
                             )}
                           </TableCell>
                           <TableCell>
-                            <Badge
-                              variant={rule.enabled ? "default" : "secondary"}
-                            >
-                              {rule.enabled
-                                ? copy.status.enabled
-                                : copy.status.disabled}
-                            </Badge>
+                            {rule.conditionError ? (
+                              <Badge
+                                variant="destructive"
+                                title={
+                                  conditionErrorText(
+                                    copy,
+                                    rule.conditionError,
+                                  ) ?? copy.conditionInvalidHint
+                                }
+                              >
+                                {copy.conditionInvalid}
+                              </Badge>
+                            ) : (
+                              <Badge
+                                variant={rule.enabled ? "default" : "secondary"}
+                              >
+                                {rule.enabled
+                                  ? copy.status.enabled
+                                  : copy.status.disabled}
+                              </Badge>
+                            )}
                           </TableCell>
                           <TableCell>
                             <div className="flex flex-wrap gap-2">
@@ -701,6 +695,12 @@ function TeamNotificationsClientContent({
             </ResponsiveDialogDescription>
           </ResponsiveDialogHeader>
           <ResponsiveDialogBody className="space-y-5">
+            {previewRule?.conditionError ? (
+              <p className="text-sm text-destructive">
+                {conditionErrorText(copy, previewRule.conditionError) ??
+                  copy.conditionInvalidHint}
+              </p>
+            ) : null}
             {previewRule ? (
               <div className="grid gap-3 border bg-muted/20 p-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
                 <div>
@@ -714,7 +714,12 @@ function TeamNotificationsClientContent({
                     {copy.columns.type}
                   </p>
                   <p className="mt-1">
-                    {ruleTypeLabel(copy, previewRule.type)}
+                    {ruleTypeLabel(
+                      copy,
+                      isInsightRuleData(previewRule)
+                        ? "insight"
+                        : previewRule.type,
+                    )}
                   </p>
                 </div>
                 <div>
@@ -722,7 +727,7 @@ function TeamNotificationsClientContent({
                     {copy.columns.site}
                   </p>
                   <p className="mt-1">
-                    {siteLabel(siteById, previewRule.siteId)}
+                    {ruleSiteLabel(copy, siteById, previewRule)}
                   </p>
                 </div>
                 <div>
@@ -740,6 +745,7 @@ function TeamNotificationsClientContent({
                       copy,
                       messages.conditionDescription,
                       previewRule,
+                      messages.insights.categories,
                     )}
                   </p>
                 </div>
@@ -820,7 +826,7 @@ function TeamNotificationsClientContent({
                           {copy.previewFields.summary}
                         </p>
                         <p className="break-words">
-                          {previewSummary(previewResult)}
+                          {previewSummary(copy, previewResult)}
                         </p>
                       </div>
                     </div>
@@ -906,7 +912,12 @@ function TeamNotificationsClientContent({
         </ResponsiveDialogContent>
       </ResponsiveDialog>
 
-      <ResponsiveDialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <ResponsiveDialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          if (open || !filterOpenRef.current) setDialogOpen(open);
+        }}
+      >
         <ResponsiveDialogContent
           className="flex flex-col overflow-hidden p-0"
           desktopClassName="max-h-[min(860px,calc(100vh-1rem))] max-w-6xl"
@@ -924,9 +935,9 @@ function TeamNotificationsClientContent({
           </div>
           <ResponsiveDialogBody className="flex-1 p-4 sm:p-6">
             <RuleFormFields
-              copy={copy}
-              terms={messages.conditionDescription}
+              messages={messages}
               locale={locale}
+              teamId={teamId}
               form={form}
               sites={sites}
               members={members}
@@ -937,6 +948,7 @@ function TeamNotificationsClientContent({
                   ...patch,
                 }))
               }
+              onEditFilter={editFilter}
             />
           </ResponsiveDialogBody>
           <ResponsiveDialogFooter className="border-t p-4 sm:p-6">
@@ -960,6 +972,31 @@ function TeamNotificationsClientContent({
           </ResponsiveDialogFooter>
         </ResponsiveDialogContent>
       </ResponsiveDialog>
+
+      <GoalFilterDialog
+        open={filterOpen}
+        filterDsl={
+          form.conditions.find((item) => item.id === filterConditionId)
+            ?.filterDsl ?? ""
+        }
+        labels={messages.goals}
+        messages={messages}
+        siteId={form.siteId}
+        window={filterWindow}
+        observationOnly={false}
+        onOpenChange={(open) => {
+          if (!open) closeFilter();
+        }}
+        onApply={(filterDsl) => {
+          setForm((current) => ({
+            ...current,
+            conditions: current.conditions.map((item) =>
+              item.id === filterConditionId ? { ...item, filterDsl } : item,
+            ),
+          }));
+          closeFilter();
+        }}
+      />
     </div>
   );
 }

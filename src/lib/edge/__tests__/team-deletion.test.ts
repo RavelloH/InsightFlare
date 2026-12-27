@@ -13,6 +13,7 @@ const tableOrder = [
   "event_dirty_hours",
   "event_hourly_aggregation_state",
   "event_payload_indexes",
+  "revenue_conflicts",
   "events",
   "event_names",
   "visits",
@@ -31,13 +32,13 @@ describe("typed team deletion statements", () => {
 
     expect(mutations.map(({ tag }) => tag)).toEqual([
       ...tableOrder
-        .slice(0, 9)
+        .slice(0, 10)
         .map((table) => `admin.teams.delete_events.${table}`),
       ...Array.from({ length: 4 }, () => "admin.teams.delete_site_settings"),
     ]);
     expect(mutations.map(({ sql }) => targetTable(sql))).toEqual(tableOrder);
     expect(mutations.map(({ bindings }) => bindings ?? [])).toEqual([
-      ...Array.from({ length: 12 }, () => ["site-b", "site-a"]),
+      ...Array.from({ length: 13 }, () => ["site-b", "site-a"]),
       ["site:site-b", "site:site-a"],
     ]);
     expect(mutations[1]?.sql).toContain(" IN (SELECT ");

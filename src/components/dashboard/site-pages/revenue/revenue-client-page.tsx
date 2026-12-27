@@ -90,6 +90,7 @@ function Notices({
         diagnostics?.currencyMismatchedRefunds,
       ],
       [labels.overRefundedOrders, diagnostics?.overRefundedOrders],
+      [labels.conflictingReports, diagnostics?.conflictingReports],
     ] as const
   ).filter(([, count]) => count);
   const notes = [
@@ -118,11 +119,13 @@ export function RevenueClientPage({
   messages,
   siteId,
   pathname,
+  canManage,
 }: {
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly siteId: string;
   readonly pathname: string;
+  readonly canManage: boolean;
 }) {
   const labels = messages.revenue;
   const { window, filters, queryReady } = useDashboardQuery();
@@ -360,6 +363,7 @@ export function RevenueClientPage({
         locale={locale}
         messages={messages}
         siteId={siteId}
+        canManage={canManage}
         pathname={pathname}
         window={window}
         filters={filters}
@@ -367,6 +371,7 @@ export function RevenueClientPage({
         converted={converted}
         exponent={exponent}
         enabled={queryReady && Boolean(currency)}
+        diagnostics={report?.diagnostics}
       />
       {guide}
     </div>

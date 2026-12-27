@@ -104,6 +104,8 @@ export interface NotificationRuleData {
   enabled: boolean;
   schedule: Record<string, unknown>;
   condition: Record<string, unknown>;
+  /** Why the saved condition can no longer run; only listed rules carry it. */
+  conditionError?: string | null;
   recipient: Record<string, unknown>;
   state: Record<string, unknown>;
   lastCheckedAt: number | null;

@@ -45,10 +45,8 @@ import { toast } from "sonner";
 
 import { useDashboardTimeZone } from "@/components/dashboard/shell/dashboard-query-provider";
 import { shortDateTime } from "@/lib/dashboard/format";
-import {
-  type AdminUsersInitialData,
-  managementQueryOptions,
-} from "@/lib/dashboard/management-data";
+import { type AdminUsersInitialData } from "@/lib/dashboard/management-data";
+import { adminUsersQueryOptions } from "@/lib/dashboard/management-query-options";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { AccountUserData } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
@@ -68,24 +66,8 @@ interface CreatedAccountLink {
 function epochSecondsToMs(value: number): number {
   return value > 0 && value < 100_000_000_000 ? value * 1000 : value;
 }
-async function getUsers(signal?: AbortSignal): Promise<AccountUserData[]> {
-  return requestAdminService<AccountUserData[]>("users", { signal });
-}
 function formatDefaultTeamName(template: string, name: string) {
   return template.replace("{name}", name);
-}
-export function adminUsersQueryOptions(
-  userId: string,
-  deferred?: Promise<AdminUsersInitialData | null> | null,
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    ["dashboard", "admin-users", userId],
-    getUsers,
-    (snapshot: AdminUsersInitialData) => snapshot.users,
-    deferred,
-    retainInFlight,
-  );
 }
 export function AdminUsersManagementClient({
   locale,

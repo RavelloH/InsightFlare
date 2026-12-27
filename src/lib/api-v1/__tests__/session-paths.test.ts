@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { handlePlannedSiteSessionPaths } from "@/lib/api-v1/analytics/session-paths";
+import { handlePlannedSiteSessionsSearch } from "@/lib/api-v1/analytics/site-list";
 import { AnalyticsSessionPathsResponseSchema } from "@/lib/api-v1/contract/wire";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition";
@@ -87,8 +88,13 @@ beforeEach(() => {
 });
 afterEach(() => db.close());
 
-const post = (body: object) =>
-  handlePlannedSiteSessionPaths(
+const post = (
+  body: object,
+  handler:
+    | typeof handlePlannedSiteSessionPaths
+    | typeof handlePlannedSiteSessionsSearch = handlePlannedSiteSessionPaths,
+) =>
+  handler(
     new Request("https://app.test/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -112,26 +118,72 @@ async function read(body: object = {}) {
   expect(response.status, JSON.stringify(value)).toBe(200);
   return AnalyticsSessionPathsResponseSchema.parse(value);
 }
-const query = async (params: object, more: object = {}) =>
-  (await toolsFor(
+const call = (
+  name: "query" | "search_records",
+  input: object,
+  scopes = ["analytics:read"],
+) =>
+  toolsFor(
     env,
     {
       kind: "oauth",
       teamId: "t",
       siteIds: ["s"],
-      scopes: ["analytics:read"],
+      scopes,
       userId: "u",
       grantId: "g",
     },
     new AbortController().signal,
     TO + DAY,
-  )("query", {
-    type: "session_paths",
-    subject: { type: "site", id: "s" },
-    timeRange,
-    params,
+  )(name, { subject: { type: "site", id: "s" }, timeRange, ...input });
+const query = async (params: object, more: object = {}) =>
+  (await call("query", { type: "session_paths", params, ...more })) as {
+    data: Record<string, unknown>;
+  };
+
+type Sessions = {
+  data: { sessionId: string }[];
+  pagination: { nextCursor: string | null };
+};
+/** The sessions behind a path, page by page from API v1 and MCP. */
+async function sessions(sessionPath: object, more: object = {}) {
+  const pages = async (read: (page: object) => Promise<Sessions>) => {
+    const found: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const { data, pagination }: Sessions = await read({
+        limit: 2,
+        ...(cursor ? { cursor } : {}),
+      });
+      found.push(...data.map(({ sessionId }) => sessionId));
+      cursor = pagination.nextCursor;
+    } while (cursor);
+    return found.sort();
+  };
+  const api = await pages(async (page) => {
+    const response = await post(
+      { sessionPath, page, ...more },
+      handlePlannedSiteSessionsSearch,
+    );
+    const body = await response.json();
+    expect(response.status, JSON.stringify(body)).toBe(200);
+    const { items, pagination } = (
+      body as { data: { items: Sessions["data"] } & Omit<Sessions, "data"> }
+    ).data;
+    return { data: items, pagination };
+  });
+  const mcp = await pages(
+    (page) => search({ sessionPath, page, ...more }) as Promise<Sessions>,
+  );
+  expect(mcp).toEqual(api);
+  return api;
+}
+const search = (input: object, more: string[] = ["journey:read"]) =>
+  call("search_records", { type: "session", ...input }, [
+    "analytics:read",
+    "analytics_detail:read",
     ...more,
-  })) as { data: Record<string, unknown> };
+  ]);
 
 describe("session paths of API v1 and MCP", () => {
   it("lists paths and flows from a start", async () => {
@@ -301,6 +353,83 @@ describe("session paths of API v1 and MCP", () => {
       ...rest,
       flows,
     });
+  });
+
+  it.each<Partial<SessionPathRequest>>([
+    { steps: 3 },
+    { nodes: "both", steps: 3, direction: "backward" },
+    { nodes: "both", start: "page:/pricing", directories: 1 },
+    { start: "page:/pricing", end: "page:/orders/3", missed: true },
+    { through: [{ step: 2, node: "page:/pricing" }] },
+  ])("lists the sessions behind every number: %j", async (params) => {
+    const { data } = await read(params);
+    expect(await sessions(params)).toHaveLength(data.sessions);
+    for (const { steps, more, sessions: count } of data.paths)
+      expect(await sessions({ ...params, path: { steps, more } })).toHaveLength(
+        count,
+      );
+    const places = new Map<string, number>();
+    for (const { step, node, next, sessions: count } of data.flows) {
+      const add = (at: object) => {
+        const key = JSON.stringify(at);
+        places.set(key, (places.get(key) ?? 0) + count);
+      };
+      add({ step, node });
+      if (next === null) add({ step: step + 1, node: null });
+    }
+    expect(places.size).toBeGreaterThan(0);
+    for (const [at, count] of places)
+      expect(await sessions({ ...params, at: JSON.parse(at) })).toHaveLength(
+        count,
+      );
+  });
+
+  it("lists the sessions of a filtered report and of a long range", async () => {
+    const start = { start: "page:/pricing" };
+    expect(await sessions(start)).toEqual(["a", "b", "c"]);
+    const filter = { type: "dsl", expression: 'geo.country eq "JP"' };
+    expect(await sessions(start, { filter })).toEqual(["a"]);
+    // The filter selects whole sessions, as in the report.
+    const page = { type: "dsl", expression: 'page.path eq "/blog/y"' };
+    expect((await query(start, { filter: page })).data).toMatchObject({
+      sessions: 1,
+    });
+    expect(await sessions(start, { filter: page })).toEqual(["c"]);
+    const long = { timeRange: range(TO - 90 * DAY, TO) };
+    expect(await sessions(start, long)).toEqual(["a", "b", "c"]);
+    await expect(search(long)).rejects.toThrow("invalid_range");
+  });
+
+  it("rejects a path or place that the report cannot have", async () => {
+    for (const sessionPath of [
+      { start: "/pricing" },
+      { missed: true },
+      { at: { step: 6, node: "page:/" } },
+      { at: { step: 1, node: null } },
+      { path: { steps: [] } },
+      { path: { steps: ["page:/"], more: true } },
+      { at: { step: 1, node: "page:/" }, path: { steps: ["page:/"] } },
+      { limit: 5 },
+    ]) {
+      const response = await post(
+        { sessionPath },
+        handlePlannedSiteSessionsSearch,
+      );
+      expect(response.status, JSON.stringify(sessionPath)).toBe(400);
+      await expect(search({ sessionPath })).rejects.toMatchObject({
+        issues: [expect.anything()],
+      });
+    }
+    for (const input of [
+      { type: "visitor" },
+      { type: "event" },
+      { type: "order" },
+      { relatedTo: { type: "visitor", id: "of-a" } },
+    ])
+      await expect(search({ sessionPath: {}, ...input })).rejects.toThrow(
+        "invalid_input",
+      );
+    await expect(search({ sessionPath: {} }, [])).rejects.toThrow("denied");
   });
 
   it("compares two ranges and selects sessions with a filter", async () => {

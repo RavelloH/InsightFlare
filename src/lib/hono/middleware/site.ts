@@ -4,7 +4,6 @@ import { jsonError } from "@/lib/api-v1";
 import {
   and,
   compileD1Query,
-  createD1DatabaseClient,
   eq,
   filter,
   limit,
@@ -18,6 +17,7 @@ import {
   fetchPublicSite,
   resolvePrivateSiteForSession,
 } from "@/lib/edge/auth/site-access";
+import { createAccessDatabaseClient } from "@/lib/edge/runtime/d1-overload";
 import type { AppEnv } from "@/lib/hono/types";
 import { requestUrl } from "@/lib/hono/utils/context";
 
@@ -108,7 +108,7 @@ async function resolveApiSite(
     }),
     1,
   );
-  const row = await createD1DatabaseClient(c.env.DB).first(
+  const row = await createAccessDatabaseClient(c.env.DB).first(
     compileD1Query(apiSiteQuery, { tag: "hono.sites.first" }),
   );
 

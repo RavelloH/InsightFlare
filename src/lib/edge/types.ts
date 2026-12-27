@@ -1,3 +1,5 @@
+import type { CollectPerformanceQualityV1 } from "@insightflare/sdk-core/collect-batch-v1";
+
 import type { AiUsageLedger } from "@/lib/edge/ai/ledger";
 import type { AggregationStepBinding } from "@/lib/edge/events/aggregation/loopback";
 import type { TaskRunner } from "@/lib/edge/scheduled-tasks/task-runner";
@@ -131,6 +133,8 @@ export interface TrackerClientPayload {
   eventName?: string;
   eventData?: unknown;
   performance?: TrackerPerformancePayload;
+  /** Validated metadata from a POST /submit performance report. */
+  performanceQuality?: CollectPerformanceQualityV1;
   utmSource?: string;
   utmMedium?: string;
   utmCampaign?: string;

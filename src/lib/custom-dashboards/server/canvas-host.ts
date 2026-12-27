@@ -9,7 +9,6 @@ import type { SiteExploreQueryDto } from "@/lib/api-v1/contract/dto/explore";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
 import type {
-  AnalyticsResult,
   FilterDocument,
   QueryContext,
 } from "@/lib/edge/analytics/contract";
@@ -18,7 +17,6 @@ import {
   parseEventKey,
 } from "@/lib/edge/analytics/contract/event-identity";
 import {
-  type ExploreResult,
   isEntityExplore,
   normalizeExploreEventTarget,
 } from "@/lib/edge/analytics/contract/operations/explore";
@@ -27,7 +25,11 @@ import type { SemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic
 import type { FilterExpression } from "@/lib/filter-contract";
 import type { SecretSource } from "@/lib/secrets";
 
-import type { CanvasCardReadOptions, CanvasQueryIntent } from "./card-data";
+import type {
+  CanvasCardReadOptions,
+  CanvasExploreResult,
+  CanvasQueryIntent,
+} from "./card-data";
 
 export interface AuthorizedCanvasExploreSite {
   readonly context: QueryContext;
@@ -43,7 +45,7 @@ export function canvasExploreExecutor(
   resolveSite: (siteId: string) => Promise<AuthorizedCanvasExploreSite | null>,
   nowMs: number,
 ): NonNullable<CanvasCardReadOptions["executeExplore"]> {
-  return async (siteId, input, filters, signal, factBrush) => {
+  return async (siteId, input, filters, signal, factBrush, pageSeriesLimit) => {
     if (signal.aborted)
       return { ok: false, error: { kind: "request-cancelled" } };
     const authority = await resolveSite(siteId);
@@ -54,6 +56,8 @@ export function canvasExploreExecutor(
     )
       return { ok: false, error: { kind: "not-found", resource: "site" } };
     return executeAuthorizedExplore({
+      canvasGroups: true,
+      pageSeriesLimit,
       input,
       filters,
       factBrush,
@@ -86,7 +90,7 @@ export interface ResolvedCanvasScopedExplore {
     filters: FilterDocument,
     signal: AbortSignal,
     factBrush?: ExploreFactBrush,
-  ) => Promise<AnalyticsResult<ExploreResult>>;
+  ) => Promise<CanvasExploreResult>;
 }
 
 /** Only the authenticated private host supplies this resolver. The resolved
@@ -140,9 +144,15 @@ export function canvasScopedExploreResolver(
           secrets,
         };
         if (isEntityExplore(input))
-          return executePrivateEntitySubjectExplore(options);
+          return executePrivateEntitySubjectExplore({
+            ...options,
+            canvasGroups: true,
+          });
         return input.source === "visit"
-          ? executePrivateVisitSubjectExplore(options)
+          ? executePrivateVisitSubjectExplore({
+              ...options,
+              canvasGroups: true,
+            })
           : executePrivateEventSubjectExplore(options);
       },
     };

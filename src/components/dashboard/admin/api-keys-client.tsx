@@ -67,10 +67,8 @@ import {
   ResourceEmptyState,
 } from "@/components/dashboard/common/resource-empty-state";
 import { intlLocale } from "@/lib/dashboard/format";
-import {
-  type ApiKeysInitialData,
-  managementQueryOptions,
-} from "@/lib/dashboard/management-data";
+import { type ApiKeysInitialData } from "@/lib/dashboard/management-data";
+import { apiKeysQueryOptions } from "@/lib/dashboard/management-query-options";
 import { onboardingPreview } from "@/lib/dashboard/onboarding-preview";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type {
@@ -166,24 +164,6 @@ function dateTime(locale: Locale, value: number | null): string {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(value * 1000));
-}
-export function apiKeysQueryOptions(
-  userId: string,
-  teamId: string,
-  deferred?: Promise<ApiKeysInitialData | null> | null,
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    ["dashboard", "api-keys", teamId, userId],
-    (signal) =>
-      requestAdminService<ApiKeyData[]>("api-keys", {
-        params: { teamId },
-        signal,
-      }),
-    (snapshot: ApiKeysInitialData) => snapshot.keys,
-    deferred,
-    retainInFlight,
-  );
 }
 export function ApiKeysClient(props: ApiKeysClientProps) {
   const copy = props.messages.teamManagement.apiKeys;

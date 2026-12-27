@@ -1,13 +1,12 @@
 import { memo, useMemo } from "react";
 import { DeviceCrossBreakdownCardView } from "@insightflare/product-ui/technology";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import { resolveDeviceTypeMeta } from "@/components/dashboard/journeys/journey-display";
 import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-query-provider";
-import { fetchClientCrossBreakdown } from "@/lib/dashboard/client/data/index";
+import { deviceCrossBreakdownQueryOptions } from "@/lib/dashboard/client/data/devices";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
-import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type {
   BrowserCrossBreakdownDimensionData,
@@ -103,68 +102,6 @@ function buildDisplayDimension(
       }),
     })),
   };
-}
-export function deviceCrossBreakdownQueryOptions(
-  input: Pick<
-    DeviceCrossBreakdownGridProps,
-    "siteId" | "window" | "filters" | "transport" | "comparisonQuery"
-  >,
-  secondaryDimension: "browser" | "operatingSystem",
-) {
-  const { siteId, window, filters, transport, comparisonQuery } = input;
-  const filtersKey = filterQueryKey(filters);
-  const comparisonFiltersKey = comparisonQuery
-    ? filterQueryKey(comparisonQuery.filters)
-    : "none";
-  return queryOptions({
-    queryKey: [
-      "dashboard",
-      "device-cross-breakdown",
-      secondaryDimension,
-      siteId,
-      window.from,
-      window.to,
-      window.interval,
-      window.timeZone,
-      filtersKey,
-      comparisonQuery?.mode ?? "none",
-      comparisonQuery?.window.from ?? "none",
-      comparisonQuery?.window.to ?? "none",
-      comparisonQuery?.window.interval ?? "none",
-      comparisonQuery?.window.timeZone ?? "none",
-      comparisonFiltersKey,
-    ],
-    queryFn: async ({ signal }) => {
-      const fetchDimension = (
-        requestedWindow: TimeWindow,
-        requestedFilters: FilterDocument,
-      ) =>
-        fetchClientCrossBreakdown(
-          siteId,
-          requestedWindow,
-          "deviceType",
-          secondaryDimension,
-          requestedFilters,
-          {
-            primaryLimit: 5,
-            secondaryLimit: 6,
-            signal,
-            ...(transport ? { transport } : {}),
-          },
-        ).catch((error) => {
-          if (error instanceof Error && error.name === "AbortError")
-            throw error;
-          return emptyDimension();
-        });
-      const [current, comparison] = await Promise.all([
-        fetchDimension(window, filters),
-        comparisonQuery
-          ? fetchDimension(comparisonQuery.window, comparisonQuery.filters)
-          : Promise.resolve(null),
-      ]);
-      return { current, comparison };
-    },
-  });
 }
 export const DeviceCrossBreakdownGrid = memo(function DeviceCrossBreakdownGrid({
   locale,

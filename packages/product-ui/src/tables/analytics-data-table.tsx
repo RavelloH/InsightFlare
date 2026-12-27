@@ -52,6 +52,8 @@ export interface AnalyticsDataTableProps<TRow> {
   hasMore?: boolean;
   onLoadMore?: () => void;
   minTableWidth?: string;
+  /** Limits the height; rows scroll under a fixed header. */
+  maxHeightClassName?: string;
   tableClassName?: string;
   tableBodyClassName?: string;
   className?: string;
@@ -265,6 +267,9 @@ const AnalyticsDataTableBody = memo(function AnalyticsDataTableBody<TRow>({
     </AutoTransition>
   );
 }) as <TRow>(props: AnalyticsDataTableBodyProps<TRow>) => ReactNode;
+const STICKY_HEADER_CLASS_NAME =
+  "[&_th]:sticky [&_th]:top-0 [&_th]:z-20 [&_th]:bg-card [&_th]:shadow-[inset_0_-1px_0_var(--border)]";
+
 export function AnalyticsDataTable<TRow>({
   toolbar,
   notice,
@@ -288,6 +293,7 @@ export function AnalyticsDataTable<TRow>({
   tableClassName,
   tableBodyClassName,
   className,
+  maxHeightClassName,
 }: AnalyticsDataTableProps<TRow>) {
   const tableRef = useRef<HTMLTableElement>(null);
   useSkeletonRowMotion(tableRef, loading || hasMore);
@@ -311,8 +317,20 @@ export function AnalyticsDataTable<TRow>({
     >
       {toolbar ? <div className="border-b px-4 py-3">{toolbar}</div> : null}
       {notice}
-      <Table ref={tableRef} className={tableClassName}>
-        <TableHeader>{header}</TableHeader>
+      <Table
+        ref={tableRef}
+        className={tableClassName}
+        containerProps={
+          maxHeightClassName
+            ? { axis: "both", viewportClassName: maxHeightClassName }
+            : undefined
+        }
+      >
+        <TableHeader
+          className={maxHeightClassName ? STICKY_HEADER_CLASS_NAME : undefined}
+        >
+          {header}
+        </TableHeader>
         <AnalyticsDataTableBody
           rows={rows}
           renderRow={renderRow}

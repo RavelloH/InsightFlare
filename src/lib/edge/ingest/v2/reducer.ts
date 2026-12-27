@@ -1,3 +1,5 @@
+import { businessFingerprint } from "@insightflare/sdk-core/registry";
+
 import {
   HIDDEN_LEAVE_GRACE_MS,
   VISIT_TIMEOUT_MS,
@@ -639,6 +641,10 @@ export function applyCoreLine(
         // interaction extends a known open Visit; server and system facts
         // never create PV, session or online activity.
         const visit = r.visitId ? state.visits.get(r.visitId) : undefined;
+        const business =
+          r.systemId === null
+            ? null
+            : businessFingerprint(r.systemId, JSON.parse(r.eventDataJson));
         state.events.set(r.eventId, {
           eventId: r.eventId,
           visitId: r.visitId ?? "",
@@ -648,6 +654,7 @@ export function applyCoreLine(
           waitingForVisit: false,
           presenceLeave: r.eventName === WS_PRESENCE_LEAVE_EVENT,
           ...(r.systemId === null ? {} : { system: true as const }),
+          ...(business === null ? {} : { business }),
         });
         if (
           visit &&

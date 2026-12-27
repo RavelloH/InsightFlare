@@ -36,13 +36,8 @@ export interface ShareBarChartProps {
   className?: string;
 }
 
-const SHARE_BAR_LEGEND_GRID_CLASS: Record<ShareBarChartMaxItems, string> = {
-  2: "grid-cols-2 h-4 content-start",
-  3: "grid-cols-3 h-4 content-start",
-  4: "grid-cols-2 h-10 content-start",
-  5: "grid-cols-3 h-10 content-start",
-  6: "grid-cols-3 h-10 content-start",
-};
+const SHARE_BAR_LEGEND_GRID_CLASS =
+  "grid content-start grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-x-4 gap-y-2";
 
 function ShareBarChartContentSkeleton({
   maxItems,
@@ -54,16 +49,11 @@ function ShareBarChartContentSkeleton({
   return (
     <div className={cn("grid gap-4", className)}>
       <Skeleton className="h-6 w-full" />
-      <div
-        className={cn(
-          "grid gap-x-6 gap-y-2",
-          SHARE_BAR_LEGEND_GRID_CLASS[maxItems],
-        )}
-      >
+      <div className={SHARE_BAR_LEGEND_GRID_CLASS}>
         {Array.from({ length: maxItems }, (_, index) => (
           <div
             key={`share-bar-chart-content-skeleton-${index}`}
-            className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3"
+            className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3"
           >
             <div className="flex min-w-0 items-center gap-2">
               <Skeleton className="size-2.5 shrink-0" />
@@ -91,7 +81,6 @@ export function ShareBarChartSkeleton({
 
 interface ShareBarChartContentProps {
   items: ReadonlyArray<ShareBarChartItem>;
-  maxItems: ShareBarChartMaxItems;
   locale: string;
   valueLabel: string;
   ariaLabel?: string;
@@ -104,7 +93,6 @@ interface ShareBarChartContentProps {
 
 function ShareBarChartContent({
   items,
-  maxItems,
   locale,
   valueLabel,
   ariaLabel,
@@ -178,12 +166,7 @@ function ShareBarChartContent({
         })}
       </div>
 
-      <div
-        className={cn(
-          "grid gap-x-6 gap-y-2",
-          SHARE_BAR_LEGEND_GRID_CLASS[maxItems],
-        )}
-      >
+      <div className={SHARE_BAR_LEGEND_GRID_CLASS}>
         {items.map((item) => {
           const ItemIcon = item.icon;
 
@@ -279,7 +262,6 @@ export const ShareBarChart = memo(function ShareBarChart({
             <ShareBarChartContent
               key={currentTransitionKey}
               items={items}
-              maxItems={maxItems}
               locale={locale}
               valueLabel={valueLabel}
               ariaLabel={resolvedAriaLabel}
@@ -303,7 +285,6 @@ export const ShareBarChart = memo(function ShareBarChart({
             <ShareBarChartContent
               key={`comparison-${comparisonTransitionKey}`}
               items={comparisonItems}
-              maxItems={maxItems}
               locale={locale}
               valueLabel={valueLabel}
               ariaLabel={resolvedComparisonAriaLabel}

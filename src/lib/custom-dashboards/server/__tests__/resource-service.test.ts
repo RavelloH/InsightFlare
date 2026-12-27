@@ -35,14 +35,16 @@ import type { Env } from "@/lib/edge/types";
 import { toolsForUser } from "@/lib/mcp/user-dispatch";
 import { GrantAccessResolver } from "@/lib/oauth/grant-access";
 import type { UserOAuthIdentity } from "@/lib/oauth/user-store";
+import { contentVersion } from "@/lib/resources/mutation/version";
 
 const team = { type: "team", id: "project-team" } as const;
 const personal = { type: "personal" } as const;
 const scopes = ["analytics:read", "analysis:read", "analysis:write"];
-const credentialScope = scopes.join(" ");
 const resource = "https://app.example.test/api/mcp";
 
-function fixture() {
+function fixture(additionalScopes: readonly string[] = []) {
+  const grantedScopes = [...scopes, ...additionalScopes];
+  const credentialScope = grantedScopes.join(" ");
   const database: DatabaseSync = createMigratedDatabase();
   database.exec(
     "INSERT INTO users(id,email,username) VALUES ('owner','owner@example.test','owner'),('other','other@example.test','other');" +
@@ -71,8 +73,8 @@ function fixture() {
     userId: "owner",
     resource,
     version: 1,
-    scopes,
-    permissionCeiling: scopes,
+    scopes: grantedScopes,
+    permissionCeiling: grantedScopes,
     protocolScopes: ["analytics:read"],
     accessMode: "all",
     authorizationModel: "dynamic",
@@ -89,7 +91,7 @@ function fixture() {
     resolveTeam: async (id) =>
       id === team.id ? { scopes, siteIds: ["site-a", "site-b"] } : null,
   };
-  return { database, env, execute, access };
+  return { database, env, execute, access, identity };
 }
 
 function legacyMetric(ids = ["views"]) {
@@ -202,6 +204,590 @@ function renderFixtureFacts(db: DatabaseSync, now: number) {
 }
 
 describe("dashboard resources with actual SQLite providers and OAuth grant", () => {
+  it.each([
+    { type: "team", teamId: team.id },
+    { type: "sites", siteIds: ["site-a", "site-b"] },
+  ])(
+    "reads a scoped Explore card in a saved dashboard and a batched draft (%j)",
+    async (source) => {
+      const { database, execute } = fixture();
+      const now = Date.now();
+      try {
+        renderFixtureFacts(database, now);
+        const config = nativeExplore("site-a");
+        const saved = {
+          ...config,
+          cards: config.cards.map((card) => ({
+            ...card,
+            queries: card.queries.map((query) => ({ ...query, source })),
+          })),
+        };
+        const id = "scoped-board";
+        insertRow(database, id, saved, 2);
+        const args = { type: "dashboard", subject: team, id };
+        const timeRange = {
+          kind: "absolute",
+          from: new Date(now - 10_000).toISOString(),
+          to: new Date(now).toISOString(),
+          timeZone: "UTC",
+        };
+        const expected = {
+          cardId: "explore",
+          status: "ok",
+          datasets: [
+            expect.objectContaining({
+              rows: [
+                expect.objectContaining({
+                  values: { count: { kind: "value", value: 3 } },
+                }),
+              ],
+            }),
+          ],
+        };
+        await expect(
+          execute("get_resource", {
+            ...args,
+            view: "data",
+            cardIds: ["explore"],
+            timeRange,
+          }),
+        ).resolves.toMatchObject({ data: { cards: [expected] }, version: "1" });
+        await expect(
+          execute("save_resource", {
+            ...args,
+            action: "update",
+            expectedVersion: "1",
+            dryRun: true,
+            data: {
+              name: "Draft",
+              previewCards: { cardIds: ["explore"], timeRange },
+            },
+          }),
+        ).resolves.toMatchObject({
+          executed: false,
+          preview: { cardResults: [expected] },
+          version: "1",
+        });
+        expect(snapshot(database, id)).toMatchObject({ name: id, revision: 1 });
+
+        insertRow(
+          database,
+          "restricted-filter-board",
+          {
+            ...saved,
+            defaults: {
+              ...saved.defaults,
+              filterDsl: 'page.query eq "token=x"',
+            },
+          },
+          2,
+        );
+        await expect(
+          execute("get_resource", {
+            ...args,
+            id: "restricted-filter-board",
+            view: "data",
+            cardIds: ["explore"],
+            timeRange,
+          }),
+        ).resolves.toMatchObject({
+          data: { cards: [{ datasets: [], queries: [{ status: "error" }] }] },
+        });
+      } finally {
+        database.close();
+      }
+    },
+  );
+
+  it("copies whole dashboards with remapped sites and inserts copies of individual cards", async () => {
+    const { database, execute } = fixture();
+    try {
+      insertRow(database, "source-board", nativeExplore("site-a"), 2);
+      const copy = {
+        subject: team,
+        id: "source-board",
+        expectedVersion: "1",
+        sources: { "site:site-a": "site-b" },
+      };
+      await expect(
+        execute("save_resource", {
+          type: "dashboard",
+          subject: personal,
+          action: "create",
+          dryRun: true,
+          data: { name: "Copy", copy },
+        }),
+      ).resolves.toMatchObject({ executed: false, preview: { cardCount: 1 } });
+      const request = {
+        type: "dashboard",
+        subject: personal,
+        action: "create",
+        dryRun: false,
+        idempotencyKey: "copy-dashboard-fixture",
+        data: { name: "Copy", copy },
+      };
+      const created = (await execute("save_resource", request)) as {
+        data: { id: string };
+        version: string;
+      };
+      await expect(execute("save_resource", request)).resolves.toEqual(created);
+      await expect(
+        execute("get_resource", {
+          type: "dashboard",
+          subject: personal,
+          id: created.data.id,
+          cardId: "explore",
+        }),
+      ).resolves.toMatchObject({
+        data: {
+          card: { queries: [{ source: { type: "site", siteId: "site-b" } }] },
+        },
+      });
+      await expect(
+        execute("save_resource", {
+          type: "dashboard",
+          subject: personal,
+          id: created.data.id,
+          action: "update",
+          expectedVersion: created.version,
+          dryRun: false,
+          data: {
+            copyCard: {
+              ...copy,
+              cardId: "explore",
+              asCardId: "second-explore",
+            },
+          },
+        }),
+      ).resolves.toMatchObject({
+        data: { cards: [{ id: "explore" }, { id: "second-explore" }] },
+        version: "2",
+      });
+      expect(snapshot(database, "source-board")).toMatchObject({ revision: 1 });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("replays a Dashboard copy after its source changes or disappears while checking target access", async () => {
+    const { database, execute } = fixture();
+    try {
+      insertRow(database, "source-board", nativeExplore("site-a"), 2);
+      const copy = {
+        subject: team,
+        id: "source-board",
+        expectedVersion: "1",
+        sources: { "site:site-a": "site-b" },
+      };
+      const request = {
+        type: "dashboard",
+        subject: personal,
+        action: "create",
+        dryRun: false,
+        idempotencyKey: "retry-dashboard-copy",
+        data: { name: " Copy ", copy },
+      };
+      const created = await execute("save_resource", request);
+      const oldPayloadHash = await contentVersion({
+        teamId: null,
+        name: "Copy",
+        description: "",
+        icon: "",
+        visibility: "private",
+        config: null,
+        copy,
+      });
+      expect(
+        database
+          .prepare("SELECT payload_hash FROM mcp_resource_create_receipts")
+          .get(),
+      ).toEqual({ payload_hash: oldPayloadHash });
+
+      database.exec("UPDATE dashboards SET revision=2 WHERE id='source-board'");
+      await expect(execute("save_resource", request)).resolves.toEqual(created);
+      await expect(
+        execute("save_resource", {
+          ...request,
+          idempotencyKey: "fresh-dashboard-copy",
+        }),
+      ).rejects.toThrow("conflict");
+
+      database.exec("DELETE FROM dashboards WHERE id='source-board'");
+      await expect(execute("save_resource", request)).resolves.toEqual(created);
+      await expect(
+        execute("save_resource", {
+          ...request,
+          idempotencyKey: "fresh-dashboard-copy",
+        }),
+      ).rejects.toThrow("unavailable");
+      await expect(
+        execute("save_resource", {
+          ...request,
+          data: { ...request.data, name: "Different copy" },
+        }),
+      ).rejects.toThrow("conflict");
+
+      database
+        .prepare(
+          "UPDATE team_members SET site_ids_json=? WHERE user_id='owner'",
+        )
+        .run(JSON.stringify(["site-a"]));
+      await expect(execute("save_resource", request)).rejects.toThrow("denied");
+    } finally {
+      database.close();
+    }
+  });
+
+  it("keeps normal dashboard access available when the management lookup fails", async () => {
+    const { database, access, env } = fixture();
+    try {
+      insertRow(database, "owned-board", nativeExplore("site-a"), 2);
+      insertRow(database, "shared-board", nativeExplore("site-a"), 2);
+      database.exec(
+        "UPDATE dashboards SET owner_user_id='other' WHERE id='shared-board'",
+      );
+      const canManageTeam = vi.fn(async () => {
+        throw Error("management lookup failed");
+      });
+      const unreliable = { ...access, canManageTeam };
+      const owned = { subject: team, id: "owned-board", view: "definition" };
+      await expect(
+        runDashboardResource(env, unreliable, "get_resource", owned),
+      ).resolves.toMatchObject({ data: { canDelete: true } });
+      await expect(
+        runDashboardResource(env, unreliable, "delete_resource", owned),
+      ).resolves.toMatchObject({ preview: true });
+      expect(canManageTeam).not.toHaveBeenCalled();
+
+      const shared = { subject: team, id: "shared-board", view: "definition" };
+      await expect(
+        runDashboardResource(env, unreliable, "get_resource", shared),
+      ).resolves.toMatchObject({ data: { canDelete: false } });
+      await expect(
+        runDashboardResource(env, unreliable, "delete_resource", {
+          ...shared,
+          confirmId: shared.id,
+          expectedVersion: "1",
+        }),
+      ).rejects.toThrow("management lookup failed");
+      expect(snapshot(database, shared.id)).toMatchObject({ revision: 1 });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("requires whole-team management to delete a colleague's shared dashboard", async () => {
+    const { database, execute, access, env } = fixture();
+    try {
+      database
+        .prepare(
+          "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES('other-dashboard','other',?,'team','Other',?,2,1)",
+        )
+        .run(team.id, JSON.stringify(nativeExplore("site-a")));
+      const id = "other-dashboard";
+      const args = { subject: team, id, view: "definition" };
+      const restricted = {
+        ...access,
+        canManageTeam: async () => false,
+        allowWholeTeam: false,
+      };
+      await expect(
+        runDashboardResource(env, restricted, "get_resource", args),
+      ).resolves.toMatchObject({ data: { canDelete: false } });
+      await expect(
+        runDashboardResource(env, restricted, "delete_resource", args),
+      ).rejects.toThrow("denied");
+      await expect(
+        runDashboardResource(env, restricted, "delete_resource", {
+          ...args,
+          confirmId: id,
+          expectedVersion: "1",
+        }),
+      ).rejects.toThrow("denied");
+      await expect(
+        execute("delete_resource", { type: "dashboard", subject: team, id }),
+      ).resolves.toMatchObject({ preview: true, version: "1" });
+      await expect(
+        execute("delete_resource", {
+          type: "dashboard",
+          subject: team,
+          id,
+          confirmId: id,
+          expectedVersion: "1",
+        }),
+      ).resolves.toEqual({ deleted: true, id });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("reads authorized insight history and delivery status without exposing rule data", async () => {
+    const { database, execute } = fixture();
+    try {
+      database
+        .prepare(
+          "INSERT INTO site_insights(id,site_id,family,direction,status,start_day,last_day,time_zone,data_json,created_at,updated_at) VALUES ('insight','site-a','traffic','up','open',1,2,'UTC','{}',0,0)",
+        )
+        .run();
+      database
+        .prepare(
+          "INSERT INTO notification_rules(id,team_id,site_id,name,type,recipient_json,last_checked_at) VALUES ('rule',?,'site-a','Anomalies','insight','{\"address\":\"test@example.test\"}',10)",
+        )
+        .run(team.id);
+      database
+        .prepare(
+          "INSERT INTO notification_messages(id,team_id,site_id,user_id,rule_id,type,title,delivery_status,created_at) VALUES ('message',?,'site-a','owner','rule','insight','Anomaly','sent',unixepoch()-60)",
+        )
+        .run(team.id);
+      const subject = { type: "site", id: "site-a" };
+      await expect(
+        execute("discover", {
+          type: "resource",
+          resourceType: "insight",
+          subject,
+        }),
+      ).resolves.toMatchObject({
+        items: [{ id: "insight", family: "traffic" }],
+      });
+      await expect(
+        execute("get_resource", { type: "insight", subject, id: "insight" }),
+      ).resolves.toMatchObject({
+        data: { id: "insight", timeZone: "UTC", changes: [] },
+      });
+      await expect(
+        execute("get_resource", {
+          type: "insight",
+          subject: { ...subject, id: "site-b" },
+          id: "insight",
+        }),
+      ).rejects.toThrow("unavailable");
+      await expect(
+        execute("discover", {
+          type: "resource",
+          resourceType: "notification_rule",
+          subject: team,
+        }),
+      ).resolves.toMatchObject({ items: [{ id: "rule", lastCheckedAt: 10 }] });
+      const detail = await execute("get_resource", {
+        type: "notification_rule",
+        subject: team,
+        id: "rule",
+      });
+      expect(detail).toMatchObject({
+        data: { delivery: { statuses: [{ status: "sent", count: 1 }] } },
+      });
+      expect(JSON.stringify(detail)).not.toContain("test@example.test");
+    } finally {
+      database.close();
+    }
+  });
+
+  it("paginates team insights by local date, preserves coverage and follows live site restrictions", async () => {
+    const { database, env, identity, execute } = fixture();
+    try {
+      const insert = database.prepare(
+        "INSERT INTO site_insights(id,site_id,family,direction,status,important,start_day,last_day,time_zone,data_json,created_at,updated_at) VALUES (?,?,'traffic','up',?,1,?,?,'UTC','{}',0,0)",
+      );
+      insert.run("new-a", "site-a", "open", 3, 6);
+      insert.run("recent-b", "site-b", "open", 1, 5);
+      insert.run("old-a", "site-a", "open", 1, 2);
+      insert.run("recovered-a", "site-a", "recovered", 3, 6);
+      database
+        .prepare(
+          "INSERT INTO site_insight_settings(site_id, enabled, time_zone, run_slot, last_day, updated_at) VALUES ('site-a',1,'Asia/Shanghai',0,7,0)",
+        )
+        .run();
+      const args = {
+        type: "resource",
+        resourceType: "insight",
+        subject: team,
+        limit: 1,
+        insightFilters: {
+          from: "1970-01-06",
+          to: "1970-01-08",
+          category: "traffic",
+          status: "open",
+          importantOnly: true,
+        },
+      };
+      const first = (await execute("discover", args)) as { cursor: string };
+      expect(first).toMatchObject({
+        items: [{ id: "new-a", siteId: "site-a" }],
+        sites: [
+          {
+            siteId: "site-a",
+            analyzedThrough: "1970-01-08",
+            timeZone: "Asia/Shanghai",
+          },
+          { siteId: "site-b", analyzedThrough: null },
+        ],
+        coverage: { siteCount: 2, analyzedSiteCount: 1, truncated: false },
+        hasMore: true,
+        cursor: expect.any(String),
+      });
+      await expect(
+        execute("discover", { ...args, cursor: first.cursor }),
+      ).resolves.toMatchObject({
+        items: [{ id: "recent-b", siteId: "site-b" }],
+        cursor: null,
+      });
+      await expect(
+        execute("discover", {
+          ...args,
+          cursor: first.cursor,
+          insightFilters: { ...args.insightFilters, category: "goal" },
+        }),
+      ).rejects.toThrow("invalid-cursor");
+
+      database
+        .prepare(
+          "UPDATE oauth_grants SET access_mode='sites' WHERE id='test-grant'",
+        )
+        .run();
+      database
+        .prepare(
+          "INSERT INTO oauth_grant_sites(grant_id,site_id,team_id) VALUES ('test-grant','site-a',?)",
+        )
+        .run(team.id);
+      const restricted = { ...identity, accessMode: "sites" as const };
+      const executeRestricted = toolsForUser(
+        env,
+        restricted,
+        new GrantAccessResolver(createDatabaseRuntime(env.DB), restricted),
+        new AbortController().signal,
+      );
+      const second = await executeRestricted("discover", args);
+      expect(second).toMatchObject({
+        items: [{ id: "new-a", siteId: "site-a" }],
+        sites: [{ siteId: "site-a" }],
+        coverage: { siteCount: 1 },
+        cursor: null,
+      });
+      expect(JSON.stringify(second)).not.toContain("site-b");
+      await expect(
+        executeRestricted("discover", { ...args, cursor: first.cursor }),
+      ).rejects.toThrow("invalid-cursor");
+      await expect(
+        executeRestricted("discover", {
+          ...args,
+          insightFilters: { ...args.insightFilters, siteIds: ["site-b"] },
+        }),
+      ).rejects.toThrow("denied");
+    } finally {
+      database.close();
+    }
+  });
+
+  it("reports system selectors on ordinary-only views while keeping real custom names available", async () => {
+    const { database, execute } = fixture([
+      "event_schema:read",
+      "analytics_detail:read",
+    ]);
+    try {
+      const subject = { type: "site", id: "site-a" };
+      for (const [view, extra] of [
+        ["detail", {}],
+        ["fields", {}],
+        ["field_values", { fieldPath: "/url", fieldValueType: "string" }],
+      ] as const) {
+        for (const eventName of ["system:#outbound_click", "#outbound_click"]) {
+          await expect(
+            execute("query", {
+              type: "events",
+              view,
+              subject,
+              mode: "validate",
+              params: { eventName, ...extra },
+            }),
+          ).rejects.toMatchObject({
+            issues: [
+              {
+                path: ["params", "eventName"],
+                reason: "unsupported_event_identity",
+                suggestion: expect.stringContaining("eventTargets"),
+              },
+            ],
+            help: { topic: "query", item: "explore" },
+          });
+        }
+      }
+      database
+        .prepare(
+          "INSERT INTO event_names(site_pk,name) SELECT site_pk,'#outbound_click' FROM site_identities WHERE site_id='site-a'",
+        )
+        .run();
+      await expect(
+        execute("query", {
+          type: "events",
+          view: "detail",
+          subject,
+          mode: "validate",
+          params: { eventName: "#outbound_click" },
+        }),
+      ).resolves.toMatchObject({ executed: false });
+      await expect(
+        execute("query", {
+          type: "events",
+          view: "detail",
+          subject,
+          mode: "validate",
+          params: { eventName: "system:#outbound_click" },
+        }),
+      ).rejects.toMatchObject({
+        issues: [{ reason: "unsupported_event_identity" }],
+      });
+      await expect(
+        execute("query", {
+          type: "traffic",
+          view: "breakdown",
+          subject,
+          mode: "validate",
+          params: { dimension: "traffic.channel" },
+        }),
+      ).rejects.toMatchObject({
+        help: { topic: "query", item: "traffic.channels" },
+      });
+      await expect(
+        execute("get_resource", {
+          type: "tracking_settings",
+          subject,
+          id: subject.id,
+          includeConfig: true,
+        }),
+      ).rejects.toMatchObject({
+        issues: [{ path: ["includeConfig"], reason: "unsupported_parameter" }],
+      });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("queries traffic patterns using the reporting clock and the site's facts", async () => {
+    const { database, execute } = fixture();
+    const now = Date.now();
+    try {
+      renderFixtureFacts(database, now);
+      const result = (await execute("query", {
+        type: "traffic",
+        view: "patterns",
+        mode: "execute",
+        params: { basis: "report" },
+        subject: { type: "site", id: "site-a" },
+        timeRange: {
+          kind: "absolute",
+          from: new Date(now - 10_000).toISOString(),
+          to: new Date(now).toISOString(),
+          timeZone: "UTC",
+        },
+      })) as { data: { cells: [number, number, number][] } };
+      expect(result.data.cells.reduce((views, row) => views + row[1], 0)).toBe(
+        2,
+      );
+    } finally {
+      database.close();
+    }
+  });
+
   it("saves an append of two branches from one authorized report and matches SQLite UNION ALL on hard reload", async () => {
     const { database, env } = fixture();
     const id = "00000000-0000-4000-8000-000000000816";
@@ -623,23 +1209,6 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
         cardId: "views",
       } as const;
       const legacyRead = await execute("get_resource", cardRead);
-      expect(legacyRead).toMatchObject({
-        version: "1",
-        definition: {
-          version: "1",
-          data: { configVersion: 1, card: legacy.cards[0] },
-        },
-        data: {
-          cardId: "views",
-          status: "ok",
-          queriesExecuted: 1,
-          bindings: [{ bindingId: "views-binding", status: "ok", value: 2 }],
-        },
-      });
-      expect(legacyRead).not.toHaveProperty(
-        "definition.data.storedConfigVersion",
-      );
-      expect(legacyRead).not.toHaveProperty("data.datasets");
       const normalized = await execute("get_resource", {
         ...cardRead,
         configVersion: 2,
@@ -661,6 +1230,7 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
           ],
         },
       });
+      expect(legacyRead).toEqual(normalized);
       expect(normalized).not.toHaveProperty("data.bindings");
       expect(snapshot(database, "legacy")).toEqual(baseline);
       await expect(
@@ -733,7 +1303,7 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
     }
   });
 
-  it("preserves the released REST legacy read and explicitly projects V2 without writing", async () => {
+  it("serves V2 for legacy REST resources with either selector without writing", async () => {
     const { database, env } = fixture();
     try {
       const id = "historical";
@@ -772,7 +1342,8 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
       };
       const summary = await check("", {
         id,
-        configVersion: 1,
+        configVersion: 2,
+        storedConfigVersion: 1,
         revision: 1,
         cards: [{ id: "views", visualization: "metric" }],
         canEdit: false,
@@ -782,11 +1353,16 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
       expect(summary).not.toHaveProperty("card");
       const full = await check("?includeConfig=true", {
         id,
-        configVersion: 1,
-        config: legacy,
+        configVersion: 2,
+        storedConfigVersion: 1,
+        config: migrateDashboardConfigV1(legacy),
       });
-      expect(full).not.toHaveProperty("storedConfigVersion");
-      await check("?cardId=views", { configVersion: 1, card: legacy.cards[0] });
+      expect(full).toHaveProperty("storedConfigVersion", 1);
+      await check("?cardId=views", {
+        configVersion: 2,
+        storedConfigVersion: 1,
+        card: migrateDashboardConfigV1(legacy).cards[0],
+      });
       await check("?includeConfig=true&configVersion=2", {
         configVersion: 2,
         storedConfigVersion: 1,
@@ -1202,6 +1778,51 @@ describe("dashboard write and dependency guardrails", () => {
     expect(
       dashboardReferences(migrated, { ...target, siteId: "site-b" }),
     ).toEqual([]);
+  });
+
+  it("scans authorized stored bindings even when the V2 tile omits them", async () => {
+    const { database, env, access } = fixture();
+    try {
+      const config = legacyMetric();
+      const slot = config.cards[0]!.slots.value!;
+      slot.type!.definitionId = "goal.converted";
+      slot.bindings[0]!.sourceParams.goalId = "first";
+      slot.bindings.push({
+        ...slot.bindings[0]!,
+        id: "second",
+        sourceParams: { goalId: "checkout" },
+      });
+      const target = {
+        type: "goal" as const,
+        siteId: "site-a",
+        id: "checkout",
+      };
+      expect(
+        dashboardReferences(migrateDashboardConfigV1(config), target),
+      ).toEqual([]);
+      insertRow(database, "legacy", config, 1);
+      const before = snapshot(database, "legacy");
+      const hidden = structuredClone(config);
+      // Only the omitted binding is inaccessible. Authorize the stored graph
+      // before reporting even the visible first binding.
+      const hiddenBindings = hidden.cards[0]!.slots.value!.bindings;
+      hiddenBindings[0]!.sourceParams.goalId = target.id;
+      hiddenBindings[1]!.source = { type: "site", siteId: "forbidden" };
+      insertRow(database, "hidden", hidden, 1);
+      const scan = await scanVisibleDashboardReferences(
+        env,
+        access,
+        team.id,
+        target,
+        new AbortController().signal,
+      );
+      expect(scan.items).toEqual([
+        expect.objectContaining({ dashboardId: "legacy", bindingId: "second" }),
+      ]);
+      expect(snapshot(database, "legacy")).toEqual(before);
+    } finally {
+      database.close();
+    }
   });
 
   it("caps the visible dependency scan before it exposes extra bindings or claims completeness", async () => {

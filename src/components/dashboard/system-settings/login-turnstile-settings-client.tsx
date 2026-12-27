@@ -42,10 +42,8 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { verifyTurnstile } from "@/components/auth/turnstile-client";
-import {
-  managementQueryOptions,
-  type SystemSettingsInitialData,
-} from "@/lib/dashboard/management-data";
+import { type SystemSettingsInitialData } from "@/lib/dashboard/management-data";
+import { turnstileSettingsQueryOptions } from "@/lib/dashboard/management-query-options";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { AppMessages } from "@/lib/i18n/messages";
 
@@ -84,14 +82,6 @@ function toFormState(config: PublicLoginTurnstileAdminConfig): FormState {
     siteKey: config.siteKey,
   };
 }
-async function fetchConfig(
-  signal?: AbortSignal,
-): Promise<PublicLoginTurnstileAdminConfig> {
-  return requestAdminService<PublicLoginTurnstileAdminConfig>(
-    "login-turnstile",
-    { signal },
-  );
-}
 async function saveConfig(
   body: Record<string, unknown>,
 ): Promise<PublicLoginTurnstileAdminConfig> {
@@ -115,24 +105,6 @@ async function testConfig(body: {
     method: "POST",
     body,
   });
-}
-export function turnstileSettingsQueryOptions(
-  userId: string,
-  deferred?: Promise<Pick<
-    SystemSettingsInitialData,
-    "loginTurnstile" | "fetchedAt"
-  > | null> | null,
-  retainInFlight = false,
-) {
-  return managementQueryOptions(
-    ["dashboard", "login-turnstile-config", userId],
-    fetchConfig,
-    (
-      snapshot: Pick<SystemSettingsInitialData, "loginTurnstile" | "fetchedAt">,
-    ) => snapshot.loginTurnstile,
-    deferred,
-    retainInFlight,
-  );
 }
 export function LoginTurnstileSettingsClient({
   messages,

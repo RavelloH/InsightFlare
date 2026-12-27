@@ -1,16 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { shareTrendQueryOptions } from "@/components/dashboard/sharing/share-trend-card";
-import {
-  PagesClientPage,
-  pagesListQueryOptions,
-} from "@/components/dashboard/site-pages/pages/pages-client-page";
+import { PagesClientPage } from "@/components/dashboard/site-pages/pages/pages-client-page";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
 import {
   fetchPagesShareTrend,
   PAGE_SHARE_TREND_LIMIT,
+  pagesListQueryOptions,
   resolvePagesListComparisonQuery,
 } from "@/lib/dashboard/client/data/pages";
+import { shareTrendQueryOptions } from "@/lib/dashboard/client/data/share-trend";
 import { buildSitePath } from "@/lib/dashboard/paths";
 import { analyticsNavigationInput } from "@/lib/dashboard/query-preferences";
 import { loadSiteAnalyticsStream } from "@/lib/dashboard/route-data";

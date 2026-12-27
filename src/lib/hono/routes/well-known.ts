@@ -2,8 +2,8 @@ import { Hono } from "hono";
 
 import { readAgentSkill, skillDirectory } from "@/lib/agent/skills/registry";
 import type { AppEnv } from "@/lib/hono/types";
+import { requestBaseUrl } from "@/lib/request-base-url";
 
-import openapiSpec from "../../../../docs/openapi.json";
 import skillsSpec from "../../../../docs/skills.json";
 
 const JSON_HEADERS = {
@@ -25,15 +25,62 @@ Acknowledgments: https://github.com/RavelloH/InsightFlare
 Policy: https://github.com/RavelloH/InsightFlare/blob/main/SECURITY.md
 `;
 
-function getBaseUrl(request: Request): string {
-  const host =
-    request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-  const proto = request.headers.get("x-forwarded-proto") ?? "https";
-  if (!host) return new URL(request.url).origin;
-  return `${proto}://${host}`;
+export const wellKnownRoutes = new Hono<AppEnv>();
+
+// Discover static API contracts without downloading the full OpenAPI document.
+type OpenApiOperation = {
+  operationId: string;
+  summary?: string;
+  tags?: string[];
+  "x-api-v1-scopes"?: string[];
+  "x-api-v1-batch-eligible"?: boolean;
+  "x-api-v1-conditional-scopes"?: unknown[];
+};
+
+type DocumentedOperation = {
+  path: string;
+  method: string;
+  operation: OpenApiOperation;
+};
+
+async function buildOpenApiState() {
+  const { default: spec } = await import("../../../../docs/openapi.json");
+  const operations: DocumentedOperation[] = Object.entries(spec.paths).flatMap(
+    ([path, entry]) =>
+      Object.entries(entry).flatMap(([method, value]) => {
+        if (
+          !["get", "post", "put", "patch", "delete", "head"].includes(method) ||
+          !value ||
+          typeof value !== "object" ||
+          !("operationId" in value)
+        )
+          return [];
+        return [{ path, method, operation: value as OpenApiOperation }];
+      }),
+  );
+  const operationsById = new Map<string, DocumentedOperation>();
+  for (const item of operations) {
+    if (!operationsById.has(item.operation.operationId)) {
+      operationsById.set(item.operation.operationId, item);
+    }
+  }
+  return { spec, operations, operationsById };
 }
 
-export const wellKnownRoutes = new Hono<AppEnv>();
+type OpenApiState = Awaited<ReturnType<typeof buildOpenApiState>>;
+type OpenApiSpec = OpenApiState["spec"];
+
+let openApiStatePromise: Promise<OpenApiState> | null = null;
+
+function loadOpenApiState(): Promise<OpenApiState> {
+  if (!openApiStatePromise) {
+    openApiStatePromise = buildOpenApiState().catch((error: unknown) => {
+      openApiStatePromise = null;
+      throw error;
+    });
+  }
+  return openApiStatePromise;
+}
 
 wellKnownRoutes.on(
   "HEAD",
@@ -41,11 +88,15 @@ wellKnownRoutes.on(
   () => new Response(null, { status: 200, headers: JSON_HEADERS }),
 );
 
-wellKnownRoutes.get("/.well-known/openapi.json", (c) => {
-  const baseUrl = getBaseUrl(c.req.raw);
+wellKnownRoutes.get("/.well-known/openapi.json", async (c) => {
+  if (c.req.raw.method === "HEAD") {
+    return new Response(null, { status: 200, headers: JSON_HEADERS });
+  }
+  const { spec } = await loadOpenApiState();
+  const baseUrl = requestBaseUrl(c.req.raw);
   const dynamicSpec = {
-    ...openapiSpec,
-    servers: openapiSpec.servers.map(
+    ...spec,
+    servers: spec.servers.map(
       (server: { url: string; description: string }) => ({
         ...server,
         url: baseUrl,
@@ -58,73 +109,51 @@ wellKnownRoutes.get("/.well-known/openapi.json", (c) => {
   });
 });
 
-// Discover static API contracts without downloading the full OpenAPI document.
-type OpenApiOperation = {
-  operationId: string;
-  summary?: string;
-  tags?: string[];
-  "x-api-v1-scopes"?: string[];
-  "x-api-v1-batch-eligible"?: boolean;
-  "x-api-v1-conditional-scopes"?: unknown[];
-};
-const documentedOperations = Object.entries(openapiSpec.paths).flatMap(
-  ([path, entry]) =>
-    Object.entries(entry).flatMap(([method, value]) => {
-      if (
-        !["get", "post", "put", "patch", "delete", "head"].includes(method) ||
-        !value ||
-        typeof value !== "object" ||
-        !("operationId" in value)
-      )
-        return [];
-      return [{ path, method, operation: value as OpenApiOperation }];
-    }),
-);
 const operationsPath = "/.well-known/api-operations.json";
 
-wellKnownRoutes.get(
-  operationsPath,
-  () =>
-    new Response(
-      JSON.stringify({
-        version: openapiSpec.info.version,
-        openapi: "/.well-known/openapi.json",
-        operations: documentedOperations.map(({ path, method, operation }) => ({
-          id: operation.operationId,
-          method: method.toUpperCase(),
-          path,
-          summary: operation.summary,
-          tags: operation.tags,
-          scopes: operation["x-api-v1-scopes"],
-          conditionalScopes: operation["x-api-v1-conditional-scopes"],
-          batchEligible: operation["x-api-v1-batch-eligible"],
-          schema:
-            "/.well-known/api-operations/" +
-            encodeURIComponent(operation.operationId) +
-            ".json",
-        })),
-      }),
-      { status: 200, headers: JSON_HEADERS },
-    ),
-);
+wellKnownRoutes.get(operationsPath, async () => {
+  const { spec, operations } = await loadOpenApiState();
+  return new Response(
+    JSON.stringify({
+      version: spec.info.version,
+      openapi: "/.well-known/openapi.json",
+      operations: operations.map(({ path, method, operation }) => ({
+        id: operation.operationId,
+        method: method.toUpperCase(),
+        path,
+        summary: operation.summary,
+        tags: operation.tags,
+        scopes: operation["x-api-v1-scopes"],
+        conditionalScopes: operation["x-api-v1-conditional-scopes"],
+        batchEligible: operation["x-api-v1-batch-eligible"],
+        schema:
+          "/.well-known/api-operations/" +
+          encodeURIComponent(operation.operationId) +
+          ".json",
+      })),
+    }),
+    { status: 200, headers: JSON_HEADERS },
+  );
+});
 
 // Preserve all local JSON pointers, including recursive schema definitions.
 // Copy only referenced nodes instead of expanding recursive schemas.
 function operationDocument(
-  entry: (typeof documentedOperations)[number],
+  spec: OpenApiSpec,
+  entry: DocumentedOperation,
   baseUrl: string,
 ) {
-  const source = openapiSpec as unknown as Record<string, unknown>;
+  const source = spec as unknown as Record<string, unknown>;
   const document: Record<string, unknown> = {
-    openapi: openapiSpec.openapi,
-    info: openapiSpec.info,
+    openapi: spec.openapi,
+    info: spec.info,
     servers: [{ url: baseUrl }],
-    security: openapiSpec.security,
+    security: spec.security,
     paths: {
       [entry.path]: { [entry.method]: structuredClone(entry.operation) },
     },
     components: {
-      securitySchemes: structuredClone(openapiSpec.components.securitySchemes),
+      securitySchemes: structuredClone(spec.components.securitySchemes),
     },
   };
   const visited = new Set<string>();
@@ -170,16 +199,14 @@ function operationDocument(
   visit(document);
   return document;
 }
-wellKnownRoutes.get("/.well-known/api-operations/:filename", (c) => {
+wellKnownRoutes.get("/.well-known/api-operations/:filename", async (c) => {
   const filename = c.req.param("filename");
-  const entry =
-    filename.endsWith(".json") &&
-    documentedOperations.find(
-      ({ operation }) => operation.operationId === filename.slice(0, -5),
-    );
+  if (!filename.endsWith(".json")) return new Response(null, { status: 404 });
+  const { spec, operationsById } = await loadOpenApiState();
+  const entry = operationsById.get(filename.slice(0, -5));
   if (!entry) return new Response(null, { status: 404 });
   return new Response(
-    JSON.stringify(operationDocument(entry, getBaseUrl(c.req.raw))),
+    JSON.stringify(operationDocument(spec, entry, requestBaseUrl(c.req.raw))),
     {
       status: 200,
       headers: JSON_HEADERS,
@@ -196,7 +223,7 @@ wellKnownRoutes.on(
 wellKnownRoutes.get("/.well-known/skills.json", (c) => {
   const body = JSON.stringify(skillsSpec).replaceAll(
     "${baseUrl}",
-    getBaseUrl(c.req.raw),
+    requestBaseUrl(c.req.raw),
   );
   return new Response(body, { status: 200, headers: JSON_HEADERS });
 });
@@ -252,7 +279,7 @@ wellKnownRoutes.on(
 
 wellKnownRoutes.get("/.well-known/change-password", (c) => {
   if (c.req.raw.method === "HEAD") return new Response(null, { status: 200 });
-  return Response.redirect(`${getBaseUrl(c.req.raw)}/app`, 302);
+  return Response.redirect(`${requestBaseUrl(c.req.raw)}/app`, 302);
 });
 
 wellKnownRoutes.on(
@@ -263,5 +290,5 @@ wellKnownRoutes.on(
 
 wellKnownRoutes.get("/.well-known/health", (c) => {
   if (c.req.raw.method === "HEAD") return new Response(null, { status: 200 });
-  return Response.redirect(`${getBaseUrl(c.req.raw)}/healthz`, 302);
+  return Response.redirect(`${requestBaseUrl(c.req.raw)}/healthz`, 302);
 });

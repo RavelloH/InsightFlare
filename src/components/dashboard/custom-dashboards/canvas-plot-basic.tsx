@@ -68,6 +68,7 @@ import {
   canvasRawNumericLabel,
   canvasScalar,
   canvasShownValue,
+  durationValueHasUnit,
   formatCanvasFieldCell,
   hasCanvasCompletePartition,
   sameCanvasDataset,
@@ -234,7 +235,11 @@ function MetricPlot(props: CanvasPlotProps) {
       ) : null;
     const fieldDescription = [
       canvasFieldOverride(lead, model.visual)?.label ?? lead.column.label,
-      lead.column.unit,
+      lead.column.unit &&
+      !durationValueHasUnit(lead, model.visual) &&
+      !["decimal", "ratio", "count"].includes(lead.column.unit)
+        ? lead.column.unit
+        : null,
     ]
       .filter((part): part is string => Boolean(part))
       .join(" · ");
@@ -1025,7 +1030,7 @@ const NARROW_TABLE_CLASS =
 /** The header and the first column stay put while the card scrolls, both ways
  * in one viewport. First cells turn opaque only once scrolled sideways. */
 const CANVAS_TABLE_CLASS =
-  "[&_table]:min-w-(--canvas-table-min) [&_[data-slot=table-container]]:overflow-visible! [&_[data-slot=table-container]_.os-scrollbar-viewport]:overflow-visible! [&_[data-slot=table-container]_.os-scrollbar]:hidden [&_[data-slot=table-container]>[aria-hidden]]:hidden [&_.bg-gradient-to-b]:hidden [&_thead_th]:z-[2] [&_thead_th:first-child]:left-0 [&_thead_th:first-child]:z-[3] [&_tbody_td:first-child]:sticky [&_tbody_td:first-child]:left-0 [&_tbody_td:first-child]:z-[1] in-data-scrolled-x:[&_tbody_td:first-child]:bg-card";
+  "[&_table]:min-w-(--canvas-table-min) [&_[data-slot=table-container]]:overflow-visible! [&_[data-slot=table-container]_.os-scrollbar-viewport]:overflow-visible! [&_[data-slot=table-container]_.os-scrollbar]:hidden [&_[data-slot=table-container]>[aria-hidden]]:hidden [&_.bg-gradient-to-b]:hidden [&_.bg-gradient-to-t]:h-3 [&_thead_th]:z-[2] [&_thead_th:first-child]:left-0 [&_thead_th:first-child]:z-[3] [&_tbody_td:first-child]:sticky [&_tbody_td:first-child]:left-0 [&_tbody_td:first-child]:z-[1] in-data-scrolled-x:[&_tbody_td:first-child]:bg-card";
 
 /** A row's previous share: a thin gold line along the row's foot. */
 const TABLE_REFERENCE = canvasComparisonColor(0, 1);

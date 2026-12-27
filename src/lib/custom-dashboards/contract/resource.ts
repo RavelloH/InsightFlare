@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { type DashboardConfig, dashboardConfigSchema } from "./config";
+import type { DashboardConfig } from "./config";
 
 export const DASHBOARD_VISIBILITIES = ["private", "team"] as const;
 export type DashboardVisibility = (typeof DASHBOARD_VISIBILITIES)[number];
@@ -34,9 +34,6 @@ export interface DashboardDetail extends DashboardSummary {
 export interface DashboardListResponse {
   readonly items: readonly DashboardSummary[];
 }
-export interface DashboardResponse {
-  readonly dashboard: DashboardDetail;
-}
 
 export const DASHBOARD_NAME_MAX = 120;
 export const DASHBOARD_DESCRIPTION_MAX = 2_000;
@@ -52,34 +49,21 @@ const metadata = {
   visibility: z.enum(DASHBOARD_VISIBILITIES).default("private"),
 };
 
-export const createDashboardInputSchema = z
-  .object({
-    /** null creates a personal dashboard. */
-    teamId: z.string().min(1).max(120).nullable(),
-    ...metadata,
-    config: dashboardConfigSchema,
-  })
-  .strict()
-  .refine((input) => input.teamId !== null || input.visibility === "private", {
-    message: "personal dashboards are private",
-    path: ["visibility"],
-  });
-export type CreateDashboardInput = z.input<typeof createDashboardInputSchema>;
+export const dashboardCreateFields = {
+  teamId: z.string().min(1).max(120).nullable(),
+  ...metadata,
+};
 
-export const updateDashboardInputSchema = z
-  .object({
-    expectedRevision: z.number().int().min(1),
-    name: metadata.name.optional(),
-    description: z.string().max(DASHBOARD_DESCRIPTION_MAX).optional(),
-    icon: z
-      .string()
-      .regex(/^[a-z0-9-]{0,64}$/)
-      .optional(),
-    visibility: z.enum(DASHBOARD_VISIBILITIES).optional(),
-    config: dashboardConfigSchema.optional(),
-  })
-  .strict();
-export type UpdateDashboardInput = z.input<typeof updateDashboardInputSchema>;
+export const dashboardUpdateFields = {
+  expectedRevision: z.number().int().min(1),
+  name: metadata.name.optional(),
+  description: z.string().max(DASHBOARD_DESCRIPTION_MAX).optional(),
+  icon: z
+    .string()
+    .regex(/^[a-z0-9-]{0,64}$/)
+    .optional(),
+  visibility: z.enum(DASHBOARD_VISIBILITIES).optional(),
+};
 
 /** Stable machine codes; the UI maps them to localized text. */
 export const DASHBOARD_ERROR_CODES = [

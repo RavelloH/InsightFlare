@@ -47,6 +47,11 @@ export const registry = {
     subject: "site",
     scope: "analytics:read",
   },
+  "traffic.patterns": {
+    operation: "traffic-patterns",
+    subject: "site",
+    scope: "analytics:read",
+  },
   "traffic.sites": {
     operation: "team-sites",
     subject: "team",
@@ -154,6 +159,21 @@ export const registry = {
     scope: "analytics:read",
   },
   realtime: { operation: "realtime", subject: "site", scope: "analytics:read" },
+  "realtime.events": {
+    operation: "realtime",
+    subject: "site",
+    scope: "analytics_detail:read",
+  },
+  "realtime.visitors": {
+    operation: "realtime",
+    subject: "site",
+    scope: "journey:read",
+  },
+  "realtime.sessions": {
+    operation: "realtime",
+    subject: "site",
+    scope: "journey:read",
+  },
   explore: { operation: "explore", subject: "site", scope: "analytics:read" },
   filter_values: {
     operation: "filter-values",
@@ -239,7 +259,7 @@ export function queryTypeOf(query: {
   readonly view?: string;
 }): { type: QueryType } | { issue: AgentIssue } {
   const views: readonly string[] = queryViews[query.type];
-  if (query.view === undefined && !views.length)
+  if (query.view === undefined && Object.hasOwn(registry, query.type))
     return { type: query.type as QueryType };
   const view = query.view ?? views[0]!;
   return views.includes(view)

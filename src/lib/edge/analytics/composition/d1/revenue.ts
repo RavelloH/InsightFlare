@@ -238,6 +238,7 @@ export function registerRevenueProviders(
               conversion,
               search: input.search,
               refund: input.refund,
+              link: input.link,
               page: input.page,
             },
           )),

@@ -65,8 +65,9 @@ export const analyticsTooltipContract =
                 ),
                 createElement(AnalyticsTooltipTarget, {
                   contentKey: key,
+                  tabIndex: 0,
                   className:
-                    "shrink-0 cursor-help border-b border-dashed border-muted-foreground/60 py-1 font-mono text-sm",
+                    "shrink-0 cursor-help rounded-xs border-b border-dashed border-muted-foreground/60 py-1 font-mono text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70",
                   content: createElement(
                     "div",
                     { className: "grid gap-1 whitespace-nowrap" },

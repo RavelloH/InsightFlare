@@ -1,3 +1,4 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Skeleton } from "@insightflare/ui/skeleton";
@@ -119,6 +120,166 @@ export function FunnelChangeRateInline({
       <Icon className="size-3.5" />
       {formatChangeRate(locale, value)}
     </span>
+  );
+}
+
+const useIsomorphicLayoutEffect =
+  typeof window === "undefined" ? useEffect : useLayoutEffect;
+
+const OUTSIDE_LABEL_OFFSET_PX = 6; // translateX(0.375rem)
+const OUTSIDE_LABEL_PADDING_PX = 4; // pl-1
+const OUTSIDE_LABEL_EDGE_MARGIN_PX = 4;
+const INSIDE_LABEL_PADDING_PX = 12; // pr-1.5 + left breathing room
+const LABEL_CHAR_WIDTH_PX = 7.2; // conservative 11px monospace glyph width
+const FALLBACK_TRACK_WIDTH_PX = 240;
+
+/**
+ * Decides whether a funnel step's percentage label should render inside the
+ * filled bar instead of to its right based on actual available track width and
+ * label width so labels never clip against the overflow-hidden bar track.
+ */
+export function shouldPlaceFunnelLabelInside(
+  barRate: number,
+  labelText: string,
+  trackWidthPx: number | null,
+  measuredTextWidthPx?: number | null,
+): boolean {
+  const clampedRate = Math.max(0, Math.min(1, barRate));
+  if (clampedRate <= 0) return false;
+  if (clampedRate >= 1) return true;
+
+  const textWidth =
+    measuredTextWidthPx && measuredTextWidthPx > 0
+      ? measuredTextWidthPx
+      : Math.ceil(labelText.length * LABEL_CHAR_WIDTH_PX);
+  const requiredOutside =
+    OUTSIDE_LABEL_OFFSET_PX +
+    OUTSIDE_LABEL_PADDING_PX +
+    textWidth +
+    OUTSIDE_LABEL_EDGE_MARGIN_PX;
+  const effectiveTrackWidth =
+    trackWidthPx && trackWidthPx > 0 ? trackWidthPx : FALLBACK_TRACK_WIDTH_PX;
+  const availableRight = (1 - clampedRate) * effectiveTrackWidth;
+
+  if (availableRight >= requiredOutside) {
+    return false;
+  }
+
+  const filledWidth = Math.max(0.02, clampedRate) * effectiveTrackWidth;
+  return (
+    filledWidth >= textWidth + INSIDE_LABEL_PADDING_PX ||
+    filledWidth > availableRight
+  );
+}
+
+function FunnelStepBar({
+  loading,
+  rate,
+  barRate,
+  labelText,
+}: {
+  readonly loading: boolean;
+  readonly rate: number;
+  readonly barRate: number;
+  readonly labelText: string;
+}) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const labelRef = useRef<HTMLSpanElement | null>(null);
+  const [trackWidth, setTrackWidth] = useState<number | null>(null);
+  const [measuredTextWidth, setMeasuredTextWidth] = useState<number | null>(
+    null,
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const updateTrack = (width: number) => {
+      const rounded = Math.round(width);
+      if (rounded > 0) {
+        setTrackWidth((current) => (current === rounded ? current : rounded));
+      }
+    };
+    updateTrack(track.getBoundingClientRect().width || track.clientWidth);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) updateTrack(entry.contentRect.width);
+    });
+    observer.observe(track);
+    return () => observer.disconnect();
+  }, []);
+
+  useIsomorphicLayoutEffect(() => {
+    if (loading) return;
+    const label = labelRef.current;
+    if (!label) return;
+    const rect = label.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const style = getComputedStyle(label);
+    const paddingLeft = Number.parseFloat(style.paddingLeft) || 0;
+    const paddingRight = Number.parseFloat(style.paddingRight) || 0;
+    const textWidth = Math.ceil(
+      Math.max(0, rect.width - paddingLeft - paddingRight),
+    );
+    if (textWidth > 0) {
+      setMeasuredTextWidth((current) =>
+        current === textWidth ? current : textWidth,
+      );
+    }
+  }, [loading, labelText, trackWidth]);
+
+  const filledWidthPercent = barRate <= 0 ? 0 : Math.max(2, barRate * 100);
+  const labelInsideBar = shouldPlaceFunnelLabelInside(
+    barRate,
+    labelText,
+    trackWidth,
+    measuredTextWidth,
+  );
+
+  return (
+    <div ref={trackRef} className="relative h-4 overflow-hidden bg-muted">
+      <AutoTransition
+        initial={false}
+        transitionKey={loading ? "loading" : rate}
+        duration={0.18}
+        type="fade"
+        presenceMode="wait"
+        className="absolute inset-0"
+      >
+        {loading ? (
+          <Skeleton key="loading" className="h-full w-full" />
+        ) : (
+          <div key="ready" className="relative h-full w-full">
+            <div
+              className="absolute inset-y-0 left-0 bg-primary transition-[width] motion-reduce:transition-none"
+              style={{ width: `${filledWidthPercent}%` }}
+            />
+            <span
+              ref={labelRef}
+              data-funnel-label-placement={
+                labelInsideBar ? "inside" : "outside"
+              }
+              className={
+                labelInsideBar
+                  ? "absolute inset-y-0 flex items-center whitespace-nowrap pr-1.5 font-mono text-[11px] font-medium leading-none text-primary-foreground"
+                  : "absolute inset-y-0 flex items-center whitespace-nowrap pl-1 font-mono text-[11px] font-medium leading-none text-muted-foreground"
+              }
+              style={
+                labelInsideBar
+                  ? {
+                      right: `${100 - filledWidthPercent}%`,
+                    }
+                  : {
+                      left: `${barRate * 100}%`,
+                      transform: "translateX(0.375rem)",
+                    }
+              }
+            >
+              {labelText}
+            </span>
+          </div>
+        )}
+      </AutoTransition>
+    </div>
   );
 }
 
@@ -300,41 +461,12 @@ export function FunnelVisualization(props: FunnelVisualizationProps) {
                   </AutoTransition>
                 </div>
                 <div className={hasComparison ? "space-y-1" : undefined}>
-                  <div className="relative h-4 overflow-hidden bg-muted">
-                    <AutoTransition
-                      initial={false}
-                      transitionKey={loading ? "loading" : rate}
-                      duration={0.18}
-                      type="fade"
-                      presenceMode="wait"
-                      className="absolute inset-0"
-                    >
-                      {loading ? (
-                        <Skeleton key="loading" className="h-full w-full" />
-                      ) : (
-                        <div key="ready" className="relative h-full w-full">
-                          <div
-                            className="absolute inset-y-0 left-0 bg-primary transition-[width] motion-reduce:transition-none"
-                            style={{
-                              width:
-                                barRate <= 0
-                                  ? "0%"
-                                  : `${Math.max(2, barRate * 100)}%`,
-                            }}
-                          />
-                          <span
-                            className="absolute inset-y-0 flex items-center whitespace-nowrap pl-1 font-mono text-[11px] font-medium leading-none text-muted-foreground"
-                            style={{
-                              left: `${barRate * 100}%`,
-                              transform: "translateX(0.375rem)",
-                            }}
-                          >
-                            {percentFormat(locale, barRate)}
-                          </span>
-                        </div>
-                      )}
-                    </AutoTransition>
-                  </div>
+                  <FunnelStepBar
+                    loading={loading}
+                    rate={rate}
+                    barRate={barRate}
+                    labelText={percentFormat(locale, barRate)}
+                  />
                   {hasComparison ? (
                     <AutoTransition
                       initial={false}

@@ -88,6 +88,11 @@ export function createLogDoRuntime(
     jitterMs: () => Math.floor(Math.random() * 30_001),
     durable: () => state.storage.sync(),
     abort,
+    async discard() {
+      await state.storage.deleteAlarm();
+      await state.storage.deleteAll();
+      await state.storage.sync();
+    },
     sockets: () => getDurableObjectWebSockets(state),
     report: (kind, error) => {
       currentInvocationLogger()?.error(

@@ -1,4 +1,8 @@
 import type { DatabaseRuntime, DatabaseStatement } from "@/lib/db";
+import {
+  repeatRefusedReads,
+  writeLastUsed,
+} from "@/lib/edge/runtime/d1-overload";
 
 import { currentBinding } from "./cimd";
 import {
@@ -205,7 +209,7 @@ export class UserOAuthStore implements ExchangeStore {
     token: string,
     resource: string,
   ): Promise<UserOAuthIdentity | null> {
-    const row = await this.db.first<UserBinding>({
+    const row = await repeatRefusedReads(this.db).first<UserBinding>({
       sql: `SELECT ${selection}
  FROM oauth_credentials t JOIN (SELECT g.*,c.redirects,c.cimd_revision,c.cimd_binding,c.allow_refresh,c.allowed_scope,${clientScopeCeilingSql} AS scope_ceiling,u.system_role ${live} AND g.resource=?) g ON g.id=t.grant_id
  WHERE t.hash=? AND t.kind='access' AND t.consumed_by IS NULL AND t.version=g.version AND t.expires_at>unixepoch() AND t.attempts<5`,
@@ -230,11 +234,13 @@ export class UserOAuthStore implements ExchangeStore {
       );
     if (!scopes.includes(scope) || !validScopes(scopes.join(" "))) return null;
     if (!row.last_used_at || row.last_used_at <= Date.now() / 1000 - 300)
-      await this.db.run({
-        sql: "UPDATE oauth_grants SET last_used_at=unixepoch() WHERE id=? AND version=? AND revoked_at IS NULL AND (last_used_at IS NULL OR last_used_at<=unixepoch()-300)",
-        bindings: [row.grant_id, row.version],
-        tag: "oauth.v2.touch",
-      });
+      await writeLastUsed(
+        this.db.run({
+          sql: "UPDATE oauth_grants SET last_used_at=unixepoch() WHERE id=? AND version=? AND revoked_at IS NULL AND (last_used_at IS NULL OR last_used_at<=unixepoch()-300)",
+          bindings: [row.grant_id, row.version],
+          tag: "oauth.v2.touch",
+        }),
+      );
     return {
       kind: "oauth-user",
       grantId: row.grant_id,

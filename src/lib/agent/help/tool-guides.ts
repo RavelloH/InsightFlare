@@ -19,7 +19,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
     example: { type: "site", teamId: "<team id>", limit: 20 },
     notes: [
       "Use the returned cursor for additional pages. Empty teams are valid.",
-      "Use type resource with a site subject and resourceType to find analysis definitions; dashboards use a team or personal subject.",
+      "Use type resource and resourceType to find analysis definitions. For insights use a site or team subject. Team results include authorized site analysis coverage and an opaque cursor.",
       "Use dashboard_definition and visualization to discover the fixed definitions and chart presets of dashboard cards. These are static product definitions, not proof that a source is accessible.",
       "Use system_event with an authorized site subject to get registered system event identities and typed targets for Explore. By default no settings or observed data are read. With site OAuth tracking:read, includeConfiguration reports browser producer selection only. Use query(type=events,view=types) for observations.",
       "Use capability with a site/team subject to inspect effective query types. Connection-level capability is only a ceiling.",
@@ -98,7 +98,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
     },
     notes: [
       "Discover resource IDs first. Use data or both with timeRange to request analysis results.",
-      "For a dashboard use view=data or both with cardId and optional timeRange. At most eight unique queries; identical queries are reused. See dashboard/data and dashboard/definitions for supported binding shapes and exact result semantics; unsupported, error and partial states must not be presented as successful rendering.",
+      "For a dashboard use view=data or both with cardId, or view=data with up to four cardIds. timeRange is optional. At most eight unique queries per card; identical queries are reused. See dashboard/data and dashboard/definitions for supported binding shapes and exact result semantics; unsupported, error and partial states must not be presented as successful rendering.",
       "For site management metadata pass includeConfig=true with view=definition (site:read). For tracking and privacy settings use type=tracking_settings, id=subject.id, view=definition (tracking:read). The result contains tracking, privacy and canonical blocking-rule fields plus a shared version.",
     ],
   },
@@ -112,7 +112,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
     },
     notes: [
       "Dry run validates without writing. Execute create with a unique idempotencyKey. Update requires id and expectedVersion from get_resource.",
-      "Dashboard preview returns actual 2/4/6-column placements, utilization and changed card IDs; dataExecution=not_run means card queries have not been executed; data.previewCard reads one card of the draft. A preview does not reserve a version.",
+      "Dashboard preview returns actual 2/4/6-column placements, utilization and changed card IDs; dataExecution=not_run means card queries have not been executed; data.previewCard reads one card of the draft; data.previewCards reads up to four. A preview does not reserve a version.",
       "Read back the returned resource ID and version after mutation. For dashboard updates, use cardEdits and defaults when preserving unrelated cards; never combine them with config.",
     ],
   },
@@ -186,7 +186,8 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
       page: { limit: 20 },
     },
     notes: [
-      "Maximum seven days, or 366 for orders. Visitor/session and related events require journey:read. Pass pagination.nextCursor unchanged for the next page.",
+      "Maximum seven days, or 366 for orders and with sessionPath. Visitor/session and related events require journey:read. Pass pagination.nextCursor unchanged for the next page.",
+      "To read a session of a longer list with get_record or relatedTo, use a range of up to seven days around its startedAt and endedAt.",
     ],
   },
   get_record: {

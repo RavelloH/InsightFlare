@@ -1,3 +1,4 @@
+import { toTeamRole } from "@/lib/dashboard/permissions";
 import {
   and,
   caseWhen,
@@ -9,6 +10,7 @@ import {
   distinct,
   eq,
   filter,
+  gt,
   inList,
   insert,
   inSubquery,
@@ -33,6 +35,11 @@ import {
   teamById,
 } from "@/lib/edge/admin/access";
 import type { Actor } from "@/lib/edge/admin/auth";
+import {
+  canAccessMemberSite,
+  hasFullMemberSiteAccess,
+  parseMemberSiteIdsJson,
+} from "@/lib/edge/auth/member-site-access";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
@@ -40,16 +47,28 @@ import {
   notificationRecipientRows,
   notificationRuleRows,
 } from "@/lib/notifications/edge/database-projections";
+import { isInsightRule } from "@/lib/notifications/insight-condition";
 import { safeJsonStringify, safeParseRecord } from "@/lib/notifications/json";
 import {
   normalizeNotificationRuleType,
   type NotificationRuleType,
 } from "@/lib/notifications/message-types";
 import {
+  isMetricRuleType,
+  readMetricRuleCondition,
+} from "@/lib/notifications/metric-condition";
+import {
   computeNextNotificationRunAt,
   normalizeNotificationSchedule,
   type NotificationScheduleConfig,
 } from "@/lib/notifications/schedule";
+
+import { initialInsightRuleState } from "./insight-rule";
+import {
+  NotificationConditionError,
+  notificationConditionError,
+  notificationConditionForWrite,
+} from "./metric-filter";
 export type NotificationRecipientConfig =
   | { mode: "creator" }
   | { mode: "team_admins" }
@@ -98,20 +117,27 @@ interface RuleRow {
 interface NotificationRuleStorageRow extends Omit<RuleRow, "id"> {
   id: string | null;
 }
-interface NotificationRecipient {
+export interface NotificationRecipient {
   id: string;
   email: string;
   preferencesJson: string;
   preferredLocale?: string | null;
   timeZone?: string | null;
+  /** The only sites this person may see; missing when there is no limit. */
+  siteIds?: string[];
 }
 interface NotificationRecipientStorageRow extends Omit<
   NotificationRecipient,
-  "id"
+  "id" | "siteIds"
 > {
   id: string | null;
   email: string;
   preferencesJson: string;
+  systemRole: string;
+  teamOwnerId: string;
+  /** Null for people who are not members of the team. */
+  teamRole: string | null;
+  siteIdsJson: string | null;
 }
 export interface CreateNotificationRuleInput {
   teamId: string;
@@ -160,12 +186,21 @@ function requireNotificationRecipientRow(
   ) {
     throw new Error("notification_recipient_row_invalid_preferences");
   }
+  // Owners and admins see every site, whatever is stored for them.
+  const siteIds =
+    row.systemRole !== "admin" &&
+    row.teamOwnerId !== row.id &&
+    row.teamRole !== null &&
+    toTeamRole(row.teamRole) === "member"
+      ? parseMemberSiteIdsJson(row.siteIdsJson)
+      : [];
   return {
     id: row.id,
     email: row.email,
     preferencesJson: row.preferencesJson,
     preferredLocale: row.preferredLocale,
     timeZone: row.timeZone,
+    ...(hasFullMemberSiteAccess(siteIds) ? {} : { siteIds }),
   };
 }
 function cleanUserIds(input: unknown): string[] {
@@ -343,6 +378,11 @@ export async function createNotificationRule(
   const schedule = normalizeNotificationSchedule(input.schedule);
   const nextRunAt = computeNextNotificationRunAt(schedule, now);
   const type = normalizeNotificationRuleType(input.type ?? "test");
+  const condition = notificationConditionForWrite(
+    type,
+    input.condition ?? {},
+    schedule,
+  );
   const recipient = normalizeNotificationRecipientConfig(
     input.recipient ?? { mode: "creator" },
   );
@@ -364,9 +404,11 @@ export async function createNotificationRule(
         type,
         enabled: input.enabled === false ? 0 : 1,
         schedule_json: safeJsonStringify(schedule),
-        condition_json: safeJsonStringify(input.condition ?? {}),
+        condition_json: safeJsonStringify(condition),
         recipient_json: safeJsonStringify(recipient),
-        state_json: safeJsonStringify({}),
+        state_json: safeJsonStringify(
+          await initialRuleState(env, type, condition),
+        ),
         next_run_at: nextRunAt,
         created_by_user_id: actor.user.id,
         created_at: now,
@@ -437,6 +479,176 @@ export async function listNotificationRules(
     mapNotificationRule(requireNotificationRuleRow(row)),
   );
 }
+async function initialRuleState(
+  env: Env,
+  type: string,
+  condition: object,
+): Promise<Record<string, unknown>> {
+  if (isInsightRule(type, condition as Record<string, unknown>))
+    return initialInsightRuleState(env);
+  // Tells the first check of a milestone rule from one an older version
+  // already checked: those left no milestone state behind.
+  return type === "milestone" ? { milestone: {} } : {};
+}
+type RuleColumns = Parameters<
+  Parameters<typeof update<typeof schema.notification_rules>>[1]
+>[0];
+/** Whether no later check of the rule has been saved. */
+function isLatestCheck(columns: RuleColumns, checkedAt: number) {
+  return or(
+    isNull(columns.last_checked_at),
+    lte(columns.last_checked_at, param(checkedAt)),
+  );
+}
+/**
+ * Whether a rule still asks what a check answered. Renaming it or changing its
+ * recipients does not matter. The time covers rows whose JSON was written
+ * differently; every save and every check moves it.
+ */
+function stillEvaluates(
+  columns: RuleColumns,
+  rule: NotificationRule,
+  checkedAt: number,
+) {
+  // The schedule has the time zone some conditions are read in.
+  const schedule = conditionUsesTimezone(
+    rule.type,
+    rule.condition,
+    rule.schedule,
+  )
+    ? [eq(columns.schedule_json, param(safeJsonStringify(rule.schedule)))]
+    : [];
+  return and(
+    isLatestCheck(columns, checkedAt),
+    // Turning it on again starts over without another condition, maybe in the
+    // same second.
+    ...(isInsightRule(rule.type, rule.condition)
+      ? [eq(columns.state_json, param(safeJsonStringify(rule.state)))]
+      : []),
+    or(
+      eq(columns.updated_at, param(rule.updatedAt)),
+      and(
+        eq(columns.type, param(rule.type)),
+        rule.siteId === null
+          ? isNull(columns.site_id)
+          : eq(columns.site_id, param(rule.siteId)),
+        eq(columns.condition_json, param(safeJsonStringify(rule.condition))),
+        ...schedule,
+      ),
+    ),
+  );
+}
+/** What a finished check may write to a rule somebody could have edited. */
+function checkedRuleValues(
+  columns: RuleColumns,
+  input: {
+    rule: NotificationRule;
+    checkedAt: number;
+    triggeredAt?: number | null;
+    cooldownUntil?: number | null;
+    state?: Record<string, unknown>;
+  },
+  nextRunAt: number | null,
+) {
+  const { rule, checkedAt } = input;
+  return {
+    last_checked_at: caseWhen(
+      [{ when: isLatestCheck(columns, checkedAt), then: param(checkedAt) }],
+      columns.last_checked_at,
+    ),
+    last_triggered_at: coalesce(
+      param(input.triggeredAt ?? null),
+      columns.last_triggered_at,
+    ),
+    next_run_at: caseWhen(
+      [
+        {
+          when: and(
+            isLatestCheck(columns, checkedAt),
+            or(
+              eq(columns.updated_at, param(rule.updatedAt)),
+              eq(
+                columns.schedule_json,
+                param(safeJsonStringify(rule.schedule)),
+              ),
+            ),
+          ),
+          then: param(nextRunAt),
+        },
+      ],
+      columns.next_run_at,
+    ),
+    state_json: input.state
+      ? caseWhen(
+          [
+            {
+              when: stillEvaluates(columns, rule, checkedAt),
+              then: param(safeJsonStringify(input.state)),
+            },
+          ],
+          columns.state_json,
+        )
+      : columns.state_json,
+    cooldown_until: caseWhen(
+      [
+        {
+          when: and(
+            isNotNull(param(input.cooldownUntil ?? null)),
+            stillEvaluates(columns, rule, checkedAt),
+          ),
+          then: param(input.cooldownUntil ?? null),
+        },
+        {
+          when: and(
+            isNotNull(columns.cooldown_until),
+            lte(columns.cooldown_until, param(checkedAt)),
+          ),
+          then: param(null),
+        },
+      ],
+      columns.cooldown_until,
+    ),
+    updated_at: checkedAt,
+  };
+}
+function readCondition(
+  type: string,
+  condition: object,
+  schedule: NotificationScheduleConfig,
+) {
+  if (!isMetricRuleType(type)) return null;
+  const read = readMetricRuleCondition(
+    type,
+    condition as Record<string, unknown>,
+    "timezone" in schedule ? schedule.timezone : undefined,
+  );
+  return read.ok ? read.condition : null;
+}
+/** The time zone does not matter to windows that only count hours back. */
+function conditionUsesTimezone(
+  ...rule: Parameters<typeof readCondition>
+): boolean {
+  return (
+    readCondition(...rule)?.conditions.some(
+      (item) =>
+        item.window.kind !== "rolling" ||
+        item.compare === "same_period_last_week" ||
+        item.filter !== undefined,
+    ) ?? false
+  );
+}
+/** Saving a rule in the current version is not a change of its condition. */
+function comparableCondition(
+  ...rule: Parameters<typeof readCondition>
+): string {
+  const condition = readCondition(...rule);
+  if (!condition) return safeJsonStringify(rule[1]);
+  return safeJsonStringify(
+    conditionUsesTimezone(...rule)
+      ? condition
+      : { ...condition, timezone: "UTC" },
+  );
+}
 export async function updateNotificationRule(
   env: Env,
   actor: Actor,
@@ -471,16 +683,32 @@ export async function updateNotificationRule(
     input.type !== undefined
       ? normalizeNotificationRuleType(input.type)
       : current.type;
-  const nextCondition =
-    input.condition !== undefined ? input.condition : current.condition;
   const schedule =
     input.schedule !== undefined
       ? normalizeNotificationSchedule(input.schedule)
       : current.schedule;
-  const nextRunAt =
-    input.schedule !== undefined
-      ? computeNextNotificationRunAt(schedule, now)
-      : current.nextRunAt;
+  if (
+    input.schedule !== undefined &&
+    input.condition === undefined &&
+    notificationConditionError(nextType, current.condition, schedule) ===
+      "filter_interval_too_short"
+  ) {
+    throw new NotificationConditionError("filter_interval_too_short");
+  }
+  // What belongs together is written together, and the rest stays as it is in
+  // the row, where another edit may have changed it since it was read.
+  const writesScope =
+    input.teamId !== undefined ||
+    Object.prototype.hasOwnProperty.call(input, "siteId");
+  const writesCondition =
+    input.condition !== undefined || nextType !== current.type;
+  const nextCondition = writesCondition
+    ? notificationConditionForWrite(
+        nextType,
+        input.condition ?? current.condition,
+        schedule,
+      )
+    : current.condition;
   const recipient =
     input.recipient !== undefined
       ? normalizeNotificationRecipientConfig(input.recipient)
@@ -496,31 +724,61 @@ export async function updateNotificationRule(
   ) {
     throw new Error("Forbidden");
   }
+  const isInsight = isInsightRule(
+    nextType,
+    nextCondition as Record<string, unknown>,
+  );
   const stateShouldReset =
     nextType !== current.type ||
     siteId !== current.siteId ||
-    safeJsonStringify(nextCondition) !== safeJsonStringify(current.condition);
-  const nextState = stateShouldReset ? {} : current.state;
-  const nextCooldownUntil = stateShouldReset ? null : current.cooldownUntil;
+    // What happened while the rule was off, or to another team, is old news.
+    (isInsight &&
+      (teamId !== current.teamId ||
+        (input.enabled === true && !current.enabled))) ||
+    comparableCondition(nextType, nextCondition, schedule) !==
+      comparableCondition(current.type, current.condition, current.schedule);
+  const newState = stateShouldReset
+    ? await initialRuleState(env, nextType, nextCondition)
+    : null;
   await notificationRuleDatabase(env).run(
     compileD1Mutation(
       update(schema.notification_rules, (columns) => ({
         set: {
-          team_id: teamId,
-          site_id: siteId,
-          name: clampString((input.name ?? current.name).trim(), 160),
-          description: clampString(
-            (input.description ?? current.description).trim(),
-            1000,
-          ),
-          type: nextType,
-          enabled: (input.enabled ?? current.enabled) ? 1 : 0,
-          schedule_json: safeJsonStringify(schedule),
-          condition_json: safeJsonStringify(nextCondition),
-          recipient_json: safeJsonStringify(recipient),
-          state_json: safeJsonStringify(nextState),
-          cooldown_until: nextCooldownUntil,
-          next_run_at: nextRunAt,
+          team_id: writesScope ? teamId : columns.team_id,
+          site_id: writesScope ? siteId : columns.site_id,
+          name:
+            input.name !== undefined
+              ? clampString(input.name.trim(), 160)
+              : columns.name,
+          description:
+            input.description !== undefined
+              ? clampString(input.description.trim(), 1000)
+              : columns.description,
+          type: writesCondition ? nextType : columns.type,
+          enabled:
+            input.enabled !== undefined
+              ? Number(input.enabled)
+              : columns.enabled,
+          schedule_json:
+            input.schedule !== undefined
+              ? safeJsonStringify(schedule)
+              : columns.schedule_json,
+          condition_json: writesCondition
+            ? safeJsonStringify(nextCondition)
+            : columns.condition_json,
+          recipient_json:
+            input.recipient !== undefined
+              ? safeJsonStringify(recipient)
+              : columns.recipient_json,
+          // A check may have written these since the rule was read.
+          state_json: newState
+            ? safeJsonStringify(newState)
+            : columns.state_json,
+          cooldown_until: stateShouldReset ? null : columns.cooldown_until,
+          next_run_at:
+            input.schedule !== undefined
+              ? computeNextNotificationRunAt(schedule, now)
+              : columns.next_run_at,
           updated_at: now,
         },
         where: and(
@@ -590,6 +848,38 @@ export async function listDueNotificationRules(
     mapNotificationRule(requireNotificationRuleRow(row)),
   );
 }
+const RULES_PER_PAGE = 200;
+/** Insight rules are stored as health rules, among others. */
+export async function listEnabledHealthRules(
+  env: Env,
+): Promise<NotificationRule[]> {
+  const rules = notificationRuleRows();
+  const found: NotificationRule[] = [];
+  for (;;) {
+    const matching = filter(
+      rules,
+      and(
+        eq(rules.columns.enabled, param(1)),
+        eq(rules.columns.type, param("health")),
+        gt(rules.columns.id, param(found.at(-1)?.id ?? "")),
+      ),
+    );
+    const ordered = sort(matching, [
+      { expression: matching.columns.id, direction: "ASC" },
+    ]);
+    const { results } = await notificationRuleDatabase(env).all(
+      compileD1Query(limit(ordered, RULES_PER_PAGE), {
+        tag: "notifications.notification_rules.health",
+      }),
+    );
+    found.push(
+      ...results.map((row) =>
+        mapNotificationRule(requireNotificationRuleRow(row)),
+      ),
+    );
+    if (results.length < RULES_PER_PAGE) return found;
+  }
+}
 export async function advanceNotificationRuleSchedule(
   env: Env,
   input: {
@@ -598,41 +888,17 @@ export async function advanceNotificationRuleSchedule(
     triggeredAt?: number | null;
     cooldownUntil?: number | null;
     state?: Record<string, unknown>;
+    /** Before the next time of the schedule. */
+    retryAt?: number;
   },
 ): Promise<void> {
-  const nextRunAt = computeNextNotificationRunAt(
-    input.rule.schedule,
-    input.checkedAt,
-  );
+  const nextRunAt =
+    input.retryAt ??
+    computeNextNotificationRunAt(input.rule.schedule, input.checkedAt);
   await notificationRuleDatabase(env).run(
     compileD1Mutation(
       update(schema.notification_rules, (columns) => ({
-        set: {
-          last_checked_at: input.checkedAt,
-          last_triggered_at: coalesce(
-            param(input.triggeredAt ?? null),
-            columns.last_triggered_at,
-          ),
-          next_run_at: nextRunAt,
-          state_json: safeJsonStringify(input.state ?? input.rule.state),
-          cooldown_until: caseWhen(
-            [
-              {
-                when: isNotNull(param(input.cooldownUntil ?? null)),
-                then: param(input.cooldownUntil ?? null),
-              },
-              {
-                when: and(
-                  isNotNull(columns.cooldown_until),
-                  lte(columns.cooldown_until, param(input.checkedAt)),
-                ),
-                then: param(null),
-              },
-            ],
-            columns.cooldown_until,
-          ),
-          updated_at: input.checkedAt,
-        },
+        set: checkedRuleValues(columns, input, nextRunAt),
         where: eq(columns.id, param(input.rule.id)),
       })),
       { tag: "notifications.rules.advance_schedule" },
@@ -658,32 +924,7 @@ export async function applyNotificationRuleManualRunResult(
   await notificationRuleDatabase(env).run(
     compileD1Mutation(
       update(schema.notification_rules, (columns) => ({
-        set: {
-          last_checked_at: input.checkedAt,
-          last_triggered_at: coalesce(
-            param(input.triggeredAt ?? null),
-            columns.last_triggered_at,
-          ),
-          next_run_at: nextRunAt,
-          state_json: safeJsonStringify(input.state ?? input.rule.state),
-          cooldown_until: caseWhen(
-            [
-              {
-                when: isNotNull(param(input.cooldownUntil ?? null)),
-                then: param(input.cooldownUntil ?? null),
-              },
-              {
-                when: and(
-                  isNotNull(columns.cooldown_until),
-                  lte(columns.cooldown_until, param(input.checkedAt)),
-                ),
-                then: param(null),
-              },
-            ],
-            columns.cooldown_until,
-          ),
-          updated_at: input.checkedAt,
-        },
+        set: checkedRuleValues(columns, input, nextRunAt),
         where: eq(columns.id, param(input.rule.id)),
       })),
       { tag: "notifications.rules.apply_manual_run" },
@@ -712,7 +953,19 @@ export async function updateNotificationRuleState(
     ),
   );
 }
+/** The people a rule is for, without those who may not see its site. */
 export async function resolveNotificationRecipients(
+  env: Env,
+  rule: NotificationRule,
+): Promise<NotificationRecipient[]> {
+  const chosen = await chosenRecipients(env, rule);
+  return chosen.filter(
+    ({ siteIds = [] }) =>
+      rule.siteId === null || canAccessMemberSite(siteIds, rule.siteId),
+  );
+}
+
+async function chosenRecipients(
   env: Env,
   rule: NotificationRule,
 ): Promise<NotificationRecipient[]> {
@@ -768,6 +1021,10 @@ export async function resolveNotificationRecipients(
       preferencesJson: creator.columns.left_left_left_preferencesJson,
       preferredLocale: creator.columns.left_left_left_preferredLocale,
       timeZone: creator.columns.left_left_left_timeZone,
+      systemRole: creator.columns.left_left_left_systemRole,
+      teamOwnerId: creator.columns.left_right_owner_user_id,
+      teamRole: creator.columns.right_role,
+      siteIdsJson: creator.columns.right_site_ids_json,
     });
     const row = await database.first(
       compileD1Query(limit(projected, 1), { tag: "notifications.users.first" }),
@@ -816,6 +1073,10 @@ export async function resolveNotificationRecipients(
           preferencesJson: selected.columns.left_left_preferencesJson,
           preferredLocale: selected.columns.left_left_preferredLocale,
           timeZone: selected.columns.left_left_timeZone,
+          systemRole: selected.columns.left_left_systemRole,
+          teamOwnerId: selected.columns.left_right_owner_user_id,
+          teamRole: selected.columns.right_role,
+          siteIdsJson: selected.columns.right_site_ids_json,
         }),
       );
       const rows = await database.all(
@@ -872,6 +1133,10 @@ export async function resolveNotificationRecipients(
     preferencesJson: matching.columns.left_left_left_preferencesJson,
     preferredLocale: matching.columns.left_left_left_preferredLocale,
     timeZone: matching.columns.left_left_left_timeZone,
+    systemRole: matching.columns.left_left_left_systemRole,
+    teamOwnerId: matching.columns.right_owner_user_id,
+    teamRole: matching.columns.left_right_role,
+    siteIdsJson: matching.columns.left_right_site_ids_json,
     createdAt: matching.columns.left_left_right_created_at,
   });
   const uniqueRecipients = distinct(withOrdering);

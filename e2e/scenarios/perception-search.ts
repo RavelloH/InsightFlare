@@ -105,7 +105,7 @@ export function registerPerceptionScenarios(context: E2eContext) {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(page.locator("html")).toHaveClass(/\bdark\b/u);
-    await page.getByRole("button", { name: "Toggle Sidebar" }).click();
+    await page.getByRole("button", { name: "切换侧边栏" }).click();
     await expect(trigger).toBeVisible();
     await trigger.click();
     await expect(search).toBeVisible();

@@ -12,6 +12,7 @@ import {
   SOURCES,
 } from "@/lib/custom-dashboards/presets/__tests__/answers";
 import {
+  NOW,
   openPresetDatabase,
   readPresetCard,
   REPORT,
@@ -135,6 +136,319 @@ describe("dashboard presets over real data", () => {
     60_000,
   );
 });
+
+it("preserves fractional visit durations in a single-site average", async () => {
+  const fixture = openPresetDatabase();
+  try {
+    fixture.db.exec(`DELETE FROM events; DELETE FROM visits;
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,duration_ms)
+      SELECT 1,'site-a',id,id,id,'/docs',${NOW}-1,${NOW},'complete','a.test',0.5
+      FROM (SELECT 'first' AS id UNION ALL SELECT 'second')`);
+    const result = instantiateCardPreset(
+      getCardPreset("typical-read-time")!,
+      { source: SOURCES.site },
+      { title: "Duration" },
+    );
+    if (!result.ok) throw new Error(JSON.stringify(result.issues));
+    const read = await readPresetCard(fixture.env, result.card, result.size);
+    expect(read.status).toBe("ok");
+    const table = read.datasets[0];
+    if (table?.kind !== "table") throw new Error("Expected a table");
+    expect(readDatasetValue(table.rows[0]!, "mean")).toEqual({
+      kind: "value",
+      value: 0.5,
+    });
+  } finally {
+    fixture.db.close();
+  }
+});
+
+it("shows an empty campaign chart when all visits are untagged", async () => {
+  const fixture = openPresetDatabase();
+  try {
+    const result = instantiateCardPreset(
+      getCardPreset("campaigns")!,
+      { source: SOURCES.site, dimension: "utmCampaign" },
+      { title: "Campaigns" },
+    );
+    if (!result.ok) throw new Error(JSON.stringify(result.issues));
+    const status = async () => {
+      const read = await readPresetCard(fixture.env, result.card, result.size);
+      expect(read.status).toBe("ok");
+      expect(read.datasets.some((set) => set.rows.length)).toBe(true);
+      const model = buildCanvasViewModel(
+        result.card.visualization,
+        read.datasets,
+        read.referenceDatasets,
+        result.size,
+      );
+      expect(model.issues).toEqual([]);
+      return canvasReadyStatus(model, read.datasets);
+    };
+    expect(await status()).toBe("ready");
+    fixture.db.exec(
+      "UPDATE visits SET utm_campaign='' WHERE started_at >= " + REPORT.from,
+    );
+    expect(await status()).toBe("empty");
+  } finally {
+    fixture.db.close();
+  }
+});
+
+it("renders the content dashboard with distinct millisecond durations and thousands of paths", async () => {
+  const fixture = openPresetDatabase();
+  try {
+    fixture.db.exec(`DELETE FROM events; DELETE FROM visits;
+      WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<54359)
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,duration_ms)
+      SELECT 1,'site-a','v'||n,'s'||n,'u'||n,
+        CASE WHEN n%3=0 THEN '/z'||(n%5) ELSE '/a'||(n%2017) END,
+        ${NOW}-1-(n%29)*86400000,${NOW}-1-(n%29)*86400000,'complete','a.test',n FROM seq;`);
+    const preset = DASHBOARD_PRESETS.find((p) => p.id === "content")!;
+    const built = instantiateDashboardPreset(
+      preset,
+      dashboardSources(preset)[0]!,
+      { cards: {}, titles: {} },
+    );
+    if (!built.ok) throw new Error(JSON.stringify(built.issues));
+    for (const name of [
+      "page-trend",
+      "page-quality",
+      "typical-read-time",
+      "read-time-range",
+      "read-time-distribution",
+    ]) {
+      const index = preset.cards.findIndex((c) => c.preset === name);
+      const card = built.config.cards[index]!;
+      const size = built.config.layout.items[index]!.size;
+      const read = await readPresetCard(fixture.env, card, size, {
+        from: NOW - 30 * 86400000,
+        to: NOW,
+      });
+      const model = buildCanvasViewModel(
+        card.visualization,
+        read.datasets,
+        read.referenceDatasets,
+        size,
+      );
+      expect
+        .soft(read.status, name)
+        .toBe(
+          ["page-quality", "typical-read-time"].includes(name)
+            ? "partial"
+            : "ok",
+        );
+      expect.soft(canvasReadyStatus(model, read.datasets), name).toBe("ready");
+      const table = read.datasets.at(-1)!;
+      const values = (id: string) =>
+        table.rows.map((row) => {
+          const cell = readDatasetValue(row, id);
+          if (cell.kind !== "value") throw new Error(id);
+          return cell.value;
+        });
+      if (name === "page-trend") {
+        expect([...new Set(values("series"))].sort()).toEqual([
+          "/z0",
+          "/z1",
+          "/z2",
+          "/z3",
+          "/z4",
+        ]);
+        expect(
+          values("value")
+            .map(Number)
+            .reduce((a, b) => a + b, 0),
+        ).toBe(Math.floor(54359 / 3));
+        expect(table.totals).toBeUndefined();
+      } else if (name === "read-time-distribution") {
+        expect(
+          values("duration_frequency")
+            .map(Number)
+            .reduce((a, b) => a + b, 0),
+        ).toBe(54359);
+      } else if (name === "read-time-range") {
+        expect(table.rows).toHaveLength(29);
+        // First day has the arithmetic sequence 28,57,...,54345.
+        expect(Number(values("center")[0])).toBe(27186.5);
+        expect(Number(values("lower")[0])).toBe(13607.25);
+        expect(Number(values("upper")[0])).toBe(40765.75);
+      } else {
+        expect(table.rows).toHaveLength(1000);
+        expect(table.totals).toBeUndefined();
+        expect(values("page")[0]).toBe("/z1");
+        expect(values("views")[0]).toBe(3624);
+        expect(
+          Number(values(name === "page-quality" ? "duration" : "mean")[0]),
+        ).toBe(27178.5);
+        if (name === "typical-read-time")
+          expect(Number(values("median")[0])).toBe(27178.5);
+      }
+    }
+  } finally {
+    fixture.db.close();
+  }
+}, 30000);
+
+it("keeps a month of grouped Canvas results complete across 18 sites", async () => {
+  const large = openPresetDatabase();
+  try {
+    // Reuse visitor IDs across sites. The largest site alone exceeds the
+    // raw visit limit, and 540 daily site groups span multiple API pages.
+    large.db.exec(`DELETE FROM events; DELETE FROM visits;
+      WITH RECURSIVE seq(n) AS (SELECT 3 UNION ALL SELECT n+1 FROM seq WHERE n<18)
+      INSERT INTO sites(id,team_id,name,domain) SELECT 'site-'||n,'team-a','S'||n,n||'.test' FROM seq;
+      INSERT INTO site_identities(site_pk,site_id) SELECT CAST(substr(id,6) AS INTEGER),id FROM sites WHERE id NOT IN ('site-a','site-b');
+      WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<73356)
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,device_type,referrer_host,utm_campaign,duration_ms,country)
+      SELECT site_pk, site_id,'big'||n,'s'||(n/3),'v'||(n%20),'/page'||(n%4),${NOW}-1-(n%30)*86400000,${NOW}-1-(n%30)*86400000,'complete','a.test','mobile','test.net','post',CASE WHEN n%3=0 THEN 4000 ELSE 1000 END,'US' FROM seq JOIN site_identities ON site_pk=CASE WHEN n<=55912 THEN 1 ELSE 2+n%17 END;`);
+    const report = { from: NOW - 30 * 86_400_000, to: NOW };
+    const overview = DASHBOARD_PRESETS.find(
+      ({ id }) => id === "team-overview",
+    )!;
+    const built = instantiateDashboardPreset(
+      overview,
+      dashboardSources(overview)[0]!,
+      { cards: {}, titles: {} },
+    );
+    if (!built.ok) throw new Error(JSON.stringify(built.issues));
+    for (const name of [
+      "site-trend",
+      "top-pages",
+      "top-sources",
+      "top-places",
+    ]) {
+      const i = overview.cards.findIndex((c) => c.preset === name);
+      const card = built.config.cards[i]!;
+      const size = built.config.layout.items[i]!.size;
+      const read = await readPresetCard(large.env, card, size, report);
+      expect(read.status, name).toBe("ok");
+      const model = buildCanvasViewModel(
+        card.visualization,
+        read.datasets,
+        read.referenceDatasets,
+        size,
+      );
+      expect(canvasReadyStatus(model, read.datasets), name).toBe("ready");
+      const table = read.datasets[0];
+      if (table?.kind !== "table") throw new Error(name);
+      const values = table.rows.map((row) => {
+        const cell = readDatasetValue(row, "value");
+        if (cell.kind !== "value") throw new Error(name);
+        return Number(cell.value);
+      });
+      if (name === "site-trend") {
+        expect(values).toHaveLength(540);
+        expect(values.reduce((a, b) => a + b, 0)).toBe(73_356);
+      } else if (name === "top-pages")
+        expect(values).toEqual([18339, 18339, 18339, 18339]);
+      else expect(values).toEqual([18 * 20]);
+    }
+    for (const name of [
+      "typical-read-time",
+      "read-time-distribution",
+      "session-depth",
+      "visit-frequency",
+      "session-length-by-device",
+      "source-quality",
+    ]) {
+      const result = instantiateCardPreset(
+        getCardPreset(name)!,
+        { source: SOURCES.site },
+        { title: name },
+      );
+      if (!result.ok) throw new Error(JSON.stringify(result.issues));
+      const read = await readPresetCard(
+        large.env,
+        result.card,
+        result.size,
+        report,
+      );
+      expect(read.status, name).toBe("ok");
+      if (name === "typical-read-time") {
+        const table = read.datasets[0];
+        if (table?.kind !== "table") throw new Error(name);
+        expect(table.rows).toHaveLength(4);
+        for (const row of table.rows)
+          expect(readDatasetValue(row, "median")).toMatchObject({
+            kind: "value",
+            value: "1000",
+          });
+      }
+    }
+    // More than 1,000 paths. The most viewed path sorts after all the
+    // one-off paths, so limiting groups before ranking loses it.
+    large.db.exec(
+      "UPDATE visits SET pathname=CASE WHEN site_pk=2 THEN '/'||visit_id ELSE '/z-popular' END",
+    );
+    large.db
+      .prepare("UPDATE visits SET pathname=? WHERE site_pk=3")
+      .run("/" + "a".repeat(2047));
+    const pages = overview.cards.findIndex((c) => c.preset === "top-pages");
+    const overflow = await readPresetCard(
+      large.env,
+      built.config.cards[pages]!,
+      built.config.layout.items[pages]!.size,
+      report,
+    );
+    expect(overflow.status).toBe("partial");
+    const ranked = overflow.datasets[0]!;
+    expect(ranked.metadata).toMatchObject({
+      completeness: "partial",
+      truncated: true,
+      rankLimit: 1000,
+    });
+    expect(ranked.totals).toBeUndefined();
+    expect(ranked.rows).toHaveLength(1000);
+    const expected = large.db
+      .prepare(
+        "SELECT pathname, count(*) AS views FROM visits GROUP BY pathname ORDER BY views DESC, pathname LIMIT 1000",
+      )
+      .all();
+    expect(ranked.rows.map((row) => row.values)).toEqual(
+      expected.map(({ pathname, views }) => ({
+        category: { kind: "value", value: pathname },
+        value: { kind: "value", value: views },
+      })),
+    );
+    const model = buildCanvasViewModel(
+      built.config.cards[pages]!.visualization,
+      overflow.datasets,
+      overflow.referenceDatasets,
+      built.config.layout.items[pages]!.size,
+    );
+    expect(canvasReadyStatus(model, overflow.datasets)).toBe("ready");
+    expect(model.partial).toBe(true);
+    expect(model.roles.measures?.[0]?.dataset.metadata.rankLimit).toBe(1000);
+    // An ascending query must not be silently answered with the top paths.
+    const unranked = structuredClone(built.config.cards[pages]!);
+    const query = unranked.queries[0]!;
+    if (query.kind !== "explore") throw new Error("Expected Explore");
+    query.definition.sort = { id: "value", direction: "asc" };
+    const rejected = await readPresetCard(
+      large.env,
+      unranked,
+      built.config.layout.items[pages]!.size,
+      report,
+    );
+    expect(rejected.queries).toMatchObject([
+      { status: "error", code: "query-cost-exceeded" },
+    ]);
+    large.db
+      .prepare("UPDATE visits SET pathname=? || visit_id WHERE site_pk=2")
+      .run("/" + "a".repeat(600));
+    const tooWide = await readPresetCard(
+      large.env,
+      built.config.cards[pages]!,
+      built.config.layout.items[pages]!.size,
+      report,
+    );
+    expect(tooWide.queries).toMatchObject([
+      { status: "error", code: "query-cost-exceeded" },
+    ]);
+  } finally {
+    large.db.close();
+  }
+}, 30_000);
 
 /** What a preset's card shows: one row of bound values per data row. */
 async function shown(id: string, answers: CardPresetValues, role = "value") {

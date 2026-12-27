@@ -50,6 +50,28 @@ function rule(input: Partial<NotificationRule> = {}): NotificationRule {
   };
 }
 
+const toCamelCase = (column: string) =>
+  column.replace(/_(\w)/g, (_, letter: string) => letter.toUpperCase());
+
+/**
+ * The values a rule has after an update: what was bound, or the value of the
+ * row where the statement keeps the column as it is.
+ */
+function savedValues(
+  sql: string,
+  args: readonly unknown[],
+  row: Record<string, unknown>,
+): unknown[] {
+  const set = /\bSET\b([\s\S]*?)\bWHERE\b/i.exec(sql)?.[1] ?? "";
+  const bound = [...args];
+  return set.split(",").map((assignment) => {
+    const [column = "", value = ""] = assignment
+      .split("=")
+      .map((part) => part.replace(/[\s"]/g, ""));
+    return value.endsWith(column) ? row[toCamelCase(column)] : bound.shift();
+  });
+}
+
 describe("notification rule store", () => {
   it("normalizes recipient configs and maps nullable rule rows", () => {
     expect(
@@ -238,12 +260,21 @@ describe("notification rule store", () => {
       cooldownUntil: 2000,
     });
 
+    // The time of the check is also compared with that of the last one.
     expect(bind).toHaveBeenCalledWith(
       1000,
       1000,
+      1000,
+      1000,
+      1,
+      JSON.stringify({ kind: "interval", everyMinutes: 60 }),
       expect.any(Number),
-      "{}",
       2000,
+      1000,
+      1,
+      "threshold",
+      "site-1",
+      "{}",
       2000,
       1000,
       null,
@@ -276,9 +307,23 @@ describe("notification rule store", () => {
       1,
       1000,
       1000,
+      1000,
+      1000,
+      1,
+      JSON.stringify({ kind: "interval", everyMinutes: 60 }),
       expect.any(Number),
+      1000,
+      1,
+      "threshold",
+      "site-1",
+      "{}",
       JSON.stringify({ threshold: { lastTriggerKey: "key-1" } }),
       2000,
+      1000,
+      1,
+      "threshold",
+      "site-1",
+      "{}",
       2000,
       1000,
       null,
@@ -286,14 +331,22 @@ describe("notification rule store", () => {
       "rule-1",
     );
     const calls = bind.mock.calls as unknown[][];
-    expect(calls[0][2]).toBeGreaterThan(1000);
+    expect(calls[0][6]).toBeGreaterThan(1000);
     expect(bind).toHaveBeenNthCalledWith(
       2,
       1000,
+      1000,
       null,
+      1000,
+      1,
+      JSON.stringify({ kind: "interval", everyMinutes: 60 }),
       3000,
-      "{}",
       null,
+      1000,
+      1,
+      "threshold",
+      "site-1",
+      "{}",
       null,
       1000,
       null,
@@ -585,19 +638,9 @@ describe("notification rule store", () => {
       { ruleId: "rule-1", enabled: false },
     );
 
+    // Everything else stays as it is in the row.
     expect(updateBind).toHaveBeenCalledWith(
-      "team-1",
-      "site-1",
-      "Daily report",
-      "Original",
-      "report",
       0,
-      currentRow.scheduleJson,
-      currentRow.conditionJson,
-      currentRow.recipientJson,
-      "{}",
-      null,
-      1_800_010_000,
       1_800_000_000,
       "rule-1",
       "team-1",
@@ -633,7 +676,7 @@ describe("notification rule store", () => {
           if (/UPDATE\s+"?notification_rules"?/i.test(sql)) {
             return {
               bind: vi.fn((...args: unknown[]) => {
-                calls.push(args);
+                calls.push(savedValues(sql, args, currentRow));
                 return { run: vi.fn(() => Promise.resolve()) };
               }),
             };
@@ -686,6 +729,13 @@ describe("notification rule store", () => {
 
   it("resets state and cooldown when condition, type, or site changes", async () => {
     vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    const condition = {
+      metric: "visitors",
+      window: "last_1h",
+      operator: ">=",
+      value: 10,
+      mode: "percent",
+    };
     const currentRow = {
       id: "rule-1",
       teamId: "team-1",
@@ -695,7 +745,7 @@ describe("notification rule store", () => {
       type: "threshold",
       enabled: 1,
       scheduleJson: JSON.stringify({ kind: "interval", everyMinutes: 60 }),
-      conditionJson: JSON.stringify({ metric: "visitors", value: 10 }),
+      conditionJson: JSON.stringify(condition),
       recipientJson: JSON.stringify({ mode: "team_admins" }),
       stateJson: JSON.stringify({ threshold: { lastTriggerKey: "old" } }),
       lastCheckedAt: 10,
@@ -713,7 +763,7 @@ describe("notification rule store", () => {
           if (/UPDATE\s+"?notification_rules"?/i.test(sql)) {
             return {
               bind: vi.fn((...args: unknown[]) => {
-                calls.push(args);
+                calls.push(savedValues(sql, args, currentRow));
                 return { run: vi.fn(() => Promise.resolve()) };
               }),
             };
@@ -737,7 +787,7 @@ describe("notification rule store", () => {
 
     await updateNotificationRule(env as never, actor, {
       ruleId: "rule-1",
-      condition: { metric: "visitors", value: 20 },
+      condition: { ...condition, value: 20 },
     });
     await updateNotificationRule(env as never, actor, {
       ruleId: "rule-1",
@@ -748,10 +798,90 @@ describe("notification rule store", () => {
       siteId: "site-2",
     });
 
+    // Saving the same condition again only rewrites it in the new version.
+    await updateNotificationRule(env as never, actor, {
+      ruleId: "rule-1",
+      condition,
+    });
+    const same = calls.pop()!;
+    expect(same[7]).toContain('"version":2');
+    expect(same[9]).toBe(currentRow.stateJson);
+    expect(same[10]).toBe(1_800_020_000);
+
+    expect(calls).toHaveLength(3);
     for (const call of calls) {
       expect(call[9]).toBe("{}");
       expect(call[10]).toBeNull();
     }
+  });
+
+  it("refuses a condition that cannot run", async () => {
+    const filtered = {
+      version: 2,
+      timezone: "UTC",
+      combinator: "all",
+      conditions: [
+        {
+          metric: "views",
+          window: { kind: "rolling", hours: 1 },
+          compare: "value",
+          operator: ">",
+          value: 1,
+          filter: { filterDslVersion: 1, filterDsl: 'page.path eq "/a"' },
+        },
+      ],
+    };
+    const run = vi.fn(() => Promise.resolve());
+    const env = {
+      DB: {
+        prepare: vi.fn((sql: string) => ({
+          bind: vi.fn(() => ({
+            run,
+            first: vi.fn(() =>
+              Promise.resolve(
+                sql.includes('FROM "notification_rules"')
+                  ? {
+                      id: "rule-1",
+                      teamId: "team-1",
+                      siteId: null,
+                      name: "Filtered",
+                      type: "threshold",
+                      enabled: 1,
+                      scheduleJson: '{"kind":"interval","everyMinutes":60}',
+                      conditionJson: JSON.stringify(filtered),
+                      recipientJson: '{"mode":"creator"}',
+                      stateJson: "{}",
+                    }
+                  : { id: "team-1", team_id: "team-1" },
+              ),
+            ),
+          })),
+        })),
+      },
+    };
+    const actor = { user: { id: "admin-1" }, isAdmin: true } as never;
+    const create = (condition: Record<string, unknown>) =>
+      createNotificationRule(env as never, actor, {
+        teamId: "team-1",
+        name: "Rule",
+        type: "threshold",
+        schedule: { kind: "interval", everyMinutes: 30 },
+        condition,
+      });
+    await expect(create({ metric: "revenue" })).rejects.toThrow(
+      "Invalid notification condition: invalid_metric",
+    );
+    await expect(create(filtered)).rejects.toThrow("filter_interval_too_short");
+    const bad = structuredClone(filtered);
+    bad.conditions[0]!.filter.filterDsl = "nothing eq";
+    await expect(create(bad)).rejects.toThrow("invalid_filter");
+    await expect(
+      updateNotificationRule(env as never, actor, {
+        ruleId: "rule-1",
+        schedule: { kind: "interval", everyMinutes: 30 },
+      }),
+    ).rejects.toThrow("filter_interval_too_short");
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("preserves state and cooldown for metadata and schedule-only updates", async () => {
@@ -786,7 +916,7 @@ describe("notification rule store", () => {
           if (/UPDATE\s+"?notification_rules"?/i.test(sql)) {
             return {
               bind: vi.fn((...args: unknown[]) => {
-                calls.push(args);
+                calls.push(savedValues(sql, args, currentRow));
                 return { run: vi.fn(() => Promise.resolve()) };
               }),
             };
@@ -826,6 +956,32 @@ describe("notification rule store", () => {
     expect(calls[1][9]).toBe(stateJson);
     expect(calls[1][10]).toBe(1_800_020_000);
     expect(calls[1][11]).not.toBe(1_800_010_000);
+
+    // A time zone moves calendar windows, but not the last 24 hours.
+    const daily = (timezone: string) => ({
+      kind: "daily" as const,
+      time: "08:00",
+      timezone,
+    });
+    for (const [window, state] of [
+      ["last_24h", stateJson],
+      ["yesterday", "{}"],
+    ]) {
+      Object.assign(currentRow, {
+        scheduleJson: JSON.stringify(daily("UTC")),
+        conditionJson: JSON.stringify({
+          metric: "visitors",
+          operator: ">",
+          value: 10,
+          window,
+        }),
+      });
+      await updateNotificationRule(env as never, actor, {
+        ruleId: "rule-1",
+        schedule: daily("Asia/Tokyo"),
+      });
+      expect(calls.at(-1)?.[9]).toBe(state);
+    }
   });
 });
 

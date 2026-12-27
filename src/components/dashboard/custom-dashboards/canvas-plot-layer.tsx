@@ -1406,9 +1406,11 @@ function AxisChart({
       plane={plane}
       locale={props.locale}
       formatX={formatX}
-      // V1 rule: axes and grid only on big cards; authored specs keep theirs.
+      // Wide time bars need tick labels to locate a peak, even on a single row.
       showAxes={
-        visual.mode === "spec" || chartShowsAxes(props.size, props.focus)
+        visual.mode === "spec" ||
+        (visual.presetId === "time-bar" && props.size === "fat") ||
+        chartShowsAxes(props.size, props.focus)
       }
       preset={visual.mode === "preset"}
       zeroBaseline={visual.mode === "preset" && visual.options.zeroBaseline}

@@ -99,10 +99,10 @@ can pass `eventId` to override it.
 
 `purchase` and `refund` require `occurredAt`: use the time of the payment or
 refund from your payment provider, so that a redelivered webhook repeats the
-same event. Without it the call returns `false`. A repeat with a different time
-is not counted again, but the server records it as a conflicting event in its
-diagnostics. `track` defaults `occurredAt` to the time of the call. Events older
-than 30 days are rejected.
+same event. Without it the call returns `false`. A repeat of an order or refund
+is never counted again. If its amount or currency differs, the server lists it
+in the revenue diagnostics. `track` defaults `occurredAt` to the time of the
+call. Events older than 30 days are rejected.
 
 ## Cloudflare Workers
 

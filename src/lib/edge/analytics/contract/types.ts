@@ -154,6 +154,7 @@ export type QueryOperation =
   | "attribution-report"
   | "attribution-paths"
   | "session-paths"
+  | "traffic-patterns"
   | "event-trend"
   | "event-types"
   | "event-type-detail"

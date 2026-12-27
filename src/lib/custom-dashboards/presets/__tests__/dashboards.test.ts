@@ -8,7 +8,6 @@ import {
   type DashboardPresetSources,
   instantiateDashboardPreset,
 } from "@/lib/custom-dashboards/presets/dashboards";
-import { DASHBOARD_TEMPLATES } from "@/lib/custom-dashboards/templates";
 
 import { dashboardSources, SOURCES } from "./answers";
 
@@ -22,7 +21,18 @@ const PRESETS = DASHBOARD_PRESETS.map((preset) => [preset.id, preset] as const);
 
 describe("dashboard presets", () => {
   it("offers every earlier template under a later version", () => {
-    for (const { id, version } of DASHBOARD_TEMPLATES)
+    for (const [id, version] of Object.entries({
+      "traffic-overview": 6,
+      content: 6,
+      acquisition: 6,
+      audience: 4,
+      engagement: 4,
+      "web-vitals": 4,
+      "site-comparison": 5,
+      "team-overview": 6,
+      geography: 2,
+      today: 4,
+    }))
       expect(
         DASHBOARD_PRESETS.find((preset) => preset.id === id)?.version,
         id,
@@ -55,16 +65,35 @@ describe("dashboard presets", () => {
     "%s fills four or five rows in reading order",
     (_, preset) => {
       const config = build(preset, dashboardSources(preset)[0]!);
-      const { placements, rows } = solveLayout(config.layout.items, 6);
-      expect(
-        placements.reduce((sum, card) => sum + card.columns * card.rows, 0),
-      ).toBe(rows * 6);
-      expect([4, 5]).toContain(rows);
-      expect(
-        [...placements]
-          .sort((a, b) => a.y - b.y || a.x - b.x)
-          .map(({ cardId }) => cardId),
-      ).toEqual(config.cards.map(({ id }) => id));
+      for (const columns of [2, 4, 6] as const) {
+        const { placements, rows } = solveLayout(config.layout.items, columns);
+        expect(
+          placements.reduce((sum, card) => sum + card.columns * card.rows, 0),
+        ).toBe(rows * columns);
+        if (columns === 6) expect([4, 5]).toContain(rows);
+        expect(
+          [...placements]
+            .sort((a, b) => a.y - b.y || a.x - b.x)
+            .map(({ cardId }) => cardId),
+        ).toEqual(config.cards.map(({ id }) => id));
+        for (const [i, { preset: id, answers }] of preset.cards.entries()) {
+          if (
+            [
+              "top-sources",
+              "top-pages",
+              "entry-exit-pages",
+              "typical-read-time",
+              "top-events",
+              "site-ranking",
+              "site-scoreboard",
+            ].includes(id) ||
+            ["geo.organization", "geo.timezone"].includes(
+              String(answers?.dimension),
+            )
+          )
+            expect(placements[i]?.columns, id).toBe(2);
+        }
+      }
       expect(
         config.layout.items.filter(({ size }) => size === "bigCube").length,
       ).toBeLessThanOrEqual(2);

@@ -625,6 +625,17 @@ const REFUND_STATE_SQL: Readonly<Record<RevenueRefundState, string>> = {
   full: "refunded > 0 AND refunded >= amount",
 };
 
+/** `IDENTITY_SQL` of an order `ce` without its visit joined. */
+const HAS_VISIT_SQL = `EXISTS (SELECT 1 FROM visits v
+      WHERE v.site_pk = ce.site_pk AND v.visit_id = ce.visit_id)`;
+const HAS_ID_SQL = "COALESCE(ce.session_id, ce.visitor_id, ce.user_id)";
+const LINK_SQL: Readonly<Record<RevenueIdentity, string>> = {
+  visit: HAS_VISIT_SQL,
+  missing: `ce.visit_id IS NOT NULL AND NOT ${HAS_VISIT_SQL}`,
+  direct: `ce.visit_id IS NULL AND ${HAS_ID_SQL} IS NOT NULL`,
+  none: `ce.visit_id IS NULL AND ${HAS_ID_SQL} IS NULL`,
+};
+
 /** Sum over the refunds `r` of the order `ce` in its own currency. */
 export const orderRefundsSql = (amount: string) =>
   `COALESCE((SELECT sum(${amount}) FROM events r
@@ -644,10 +655,11 @@ export async function queryRevenueOrdersFromD1(
     readonly conversion: RevenueConversion | null;
     readonly search?: string;
     readonly refund?: RevenueRefundState;
+    readonly link?: RevenueIdentity;
     readonly page: PageRequest;
   },
 ): Promise<RevenueOrdersPage> {
-  const { conversion, search, refund, page } = options;
+  const { conversion, search, refund, link, page } = options;
   const currency = conversion ? undefined : options.currency;
   const binding = await paginationBinding([
     "revenue-orders",
@@ -660,6 +672,7 @@ export async function queryRevenueOrdersFromD1(
     conversion !== null,
     search,
     refund,
+    link,
   ]);
   const cursor = await decodePageCursor(
     env,
@@ -710,6 +723,7 @@ revenue_orders AS (
     AND ce.occurred_at >= ? AND ce.occurred_at < ?
     ${currency ? `AND ${property("ce", "currency")} = ?` : ""}
     ${matches ? "AND ce.event_id IN (SELECT event_id FROM revenue_matches)" : ""}
+    ${link ? `AND ${LINK_SQL[link]}` : ""}
     ${search ? `AND instr(lower(${property("ce", "orderId")}), lower(?)) > 0` : ""}
     ${cursor ? "AND (ce.occurred_at, ce.event_pk) < (?, ?)" : ""}
 ), revenue_page AS MATERIALIZED (

@@ -11,22 +11,23 @@ import {
   dashboardConfigV2Schema,
 } from "./config-v2";
 import {
-  createDashboardInputSchema,
+  dashboardCreateFields,
   type DashboardDetail,
-  updateDashboardInputSchema,
+  dashboardUpdateFields,
 } from "./resource";
 
-export const createCanvasDashboardInputSchema = z
-  .strictObject({
-    ...createDashboardInputSchema.shape,
-    config: dashboardConfigInputSchema,
-  })
+export const createCanvasDashboardMetadataSchema = z
+  .strictObject(dashboardCreateFields)
   .refine((input) => input.teamId !== null || input.visibility === "private", {
     message: "personal dashboards are private",
     path: ["visibility"],
   });
+export const createCanvasDashboardInputSchema =
+  createCanvasDashboardMetadataSchema.safeExtend({
+    config: dashboardConfigInputSchema,
+  });
 export const updateCanvasDashboardInputSchema = z.strictObject({
-  ...updateDashboardInputSchema.shape,
+  ...dashboardUpdateFields,
   config: dashboardConfigInputSchema.optional(),
 });
 

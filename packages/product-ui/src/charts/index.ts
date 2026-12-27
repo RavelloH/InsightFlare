@@ -1,3 +1,6 @@
+export type { ChangeBarChartProps, ChangeBarPoint } from "./change-bar-chart";
+export { ChangeBarChart } from "./change-bar-chart";
+export { changeBarChartContract } from "./change-bar-chart.contract";
 export type {
   ChangeQuadrantChartProps,
   ChangeQuadrantLabels,

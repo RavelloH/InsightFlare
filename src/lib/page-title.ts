@@ -29,3 +29,11 @@ export function dashboardPageTitle(
 
   return `${pageTitle} - ${APP_NAME}`;
 }
+
+export function sharePageTitle(siteName: string, pageTitle?: string): string {
+  const trimmedPageTitle = pageTitle?.trim();
+  if (trimmedPageTitle) {
+    return `${trimmedPageTitle} · ${siteName} - ${APP_NAME}`;
+  }
+  return `${siteName} - ${APP_NAME}`;
+}

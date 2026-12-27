@@ -45,7 +45,6 @@ import {
   RiTimeLine,
 } from "@remixicon/react";
 import {
-  infiniteQueryOptions,
   useInfiniteQuery,
   useQuery,
   useQueryClient,
@@ -54,10 +53,8 @@ import { toast } from "sonner";
 
 import { useDashboardTimeZone } from "@/components/dashboard/shell/dashboard-query-provider";
 import { numberFormat, shortDateTimeWithSeconds } from "@/lib/dashboard/format";
-import {
-  consumeManagementSnapshot,
-  type ScheduledTasksInitialData,
-} from "@/lib/dashboard/management-data";
+import { type ScheduledTasksInitialData } from "@/lib/dashboard/management-data";
+import { scheduledTasksQueryOptions } from "@/lib/dashboard/management-query-options";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -155,40 +152,6 @@ function appendUniqueRuns(
   const nextRuns = incoming.filter((run) => !seen.has(run.id));
   return nextRuns.length > 0 ? [...current, ...nextRuns] : current;
 }
-export function scheduledTasksQueryOptions(
-  userId: string,
-  status: string,
-  deferred?: Promise<ScheduledTasksInitialData | null> | null,
-  retainInFlight = false,
-) {
-  const key = ["dashboard", "scheduled-tasks", status, userId] as const;
-  return infiniteQueryOptions({
-    queryKey: key,
-    queryFn: async (context): Promise<ScheduledTasksData> => {
-      if (status === "all" && context.pageParam === null) {
-        const snapshot = await consumeManagementSnapshot(
-          context.client,
-          key,
-          deferred,
-        );
-        if (snapshot) return snapshot;
-      }
-      return fetchScheduledTasks({
-        status,
-        cursor: context.pageParam,
-        limit: RUN_PAGE_SIZE,
-        signal: retainInFlight ? undefined : context.signal,
-      });
-    },
-    initialPageParam: null as string | null,
-    getNextPageParam: (lastPage) =>
-      lastPage.runs.pagination.hasMore
-        ? lastPage.runs.pagination.nextCursor
-        : undefined,
-    staleTime: status === "all" ? 30_000 : 0,
-  });
-}
-
 export function ScheduledTasksClient({
   locale,
   messages,
