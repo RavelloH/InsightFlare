@@ -5,13 +5,15 @@ import {
 } from "@/lib/edge/analytics/contract";
 import type { Env } from "@/lib/edge/types";
 
-import { queryD1All } from "./core-sources";
+import { datasetKey, queryD1All } from "./core-sources";
 import {
   buildTimeBuckets,
+  type TimeBucket,
   timeBucketCase,
   timeBucketTimestamp,
 } from "./core-time";
 import type { Interval, QueryWindow } from "./core-types";
+import { goalBatch, goalCount, type GoalCounts } from "./goal-batch";
 import { GOAL_ENTITY_COUNTS_SQL } from "./goal-summary";
 import {
   compileMarkedObservationSource,
@@ -20,12 +22,8 @@ import {
   type ScopedDatasetSql,
 } from "./scoped-dataset";
 
-export interface GoalTimeseriesAggregateRow {
+export interface GoalTimeseriesAggregateRow extends GoalCounts {
   readonly bucket: number;
-  readonly totalSessions: number;
-  readonly convertedSessions: number;
-  readonly totalVisitors: number;
-  readonly convertedVisitors: number;
 }
 
 export function baseGoalDataset(
@@ -56,10 +54,12 @@ export function baseGoalDataset(
   });
 }
 
-function countValue(value: unknown): number {
-  const count = Number(value ?? 0);
-  return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
-}
+const NO_COUNTS: GoalCounts = {
+  totalSessions: 0,
+  convertedSessions: 0,
+  totalVisitors: 0,
+  convertedVisitors: 0,
+};
 
 /**
  * Build the single-statement Goal timeseries plan.  Visit and event rows are
@@ -82,8 +82,32 @@ export async function queryGoalTimeseriesFromD1(
     globalFilters,
     preparedDataset,
   );
-  const goal = compileMarkedObservationSource(dataset, goalFilter, true);
   const buckets = buildTimeBuckets(window, interval);
+  const counts = await goalBatch.read(
+    siteId,
+    window,
+    preparedDataset
+      ? { skip: "unshareable" }
+      : {
+          input: { env, dataset, filter: goalFilter, buckets },
+          group: datasetKey(dataset),
+        },
+    () => readGoalTrend(env, dataset, goalFilter, buckets),
+  );
+  return buckets.map(({ index }) => ({
+    bucket: index,
+    ...(counts.get(index) ?? NO_COUNTS),
+  }));
+}
+
+/** The counts of each bucket that has any. */
+async function readGoalTrend(
+  env: Env,
+  dataset: ScopedDatasetSql,
+  goalFilter: FilterDocument,
+  buckets: TimeBucket[],
+): Promise<Map<number, GoalCounts>> {
+  const goal = compileMarkedObservationSource(dataset, goalFilter, true);
   const observationBucket = timeBucketCase(
     buckets,
     "observations.observed_at",
@@ -122,27 +146,16 @@ ORDER BY bucket ASC
     ],
   );
 
-  const rowByBucket = new Map(
+  return new Map(
     rows.map((row) => [
       Number(row.bucket ?? -1),
       {
-        bucket: Number(row.bucket ?? -1),
-        totalSessions: countValue(row.totalSessions),
-        convertedSessions: countValue(row.convertedSessions),
-        totalVisitors: countValue(row.totalVisitors),
-        convertedVisitors: countValue(row.convertedVisitors),
+        totalSessions: goalCount(row.totalSessions),
+        convertedSessions: goalCount(row.convertedSessions),
+        totalVisitors: goalCount(row.totalVisitors),
+        convertedVisitors: goalCount(row.convertedVisitors),
       },
     ]),
-  );
-  return buckets.map(
-    (bucket) =>
-      rowByBucket.get(bucket.index) ?? {
-        bucket: bucket.index,
-        totalSessions: 0,
-        convertedSessions: 0,
-        totalVisitors: 0,
-        convertedVisitors: 0,
-      },
   );
 }
 
