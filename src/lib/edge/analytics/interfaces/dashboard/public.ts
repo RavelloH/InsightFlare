@@ -67,11 +67,8 @@ const OVERVIEW_TABS: Readonly<Record<string, OverviewTab>> = {
   "overview-client-language": "client.language",
   "overview-client-screen-size": "client.screenSize",
   "overview-geo-country": "geo.country",
-  "overview-geo-region": "geo.region",
-  "overview-geo-city": "geo.city",
   "overview-geo-continent": "geo.continent",
   "overview-geo-timezone": "geo.timezone",
-  "overview-geo-organization": "geo.organization",
 };
 function responseContext(
   input: PublicQueryAdapterInput,

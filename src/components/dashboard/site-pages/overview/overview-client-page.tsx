@@ -42,6 +42,7 @@ export function OverviewClientPage({
   siteDomain,
   pathname,
   showSourceLinkTab,
+  showPrivateGeoTabs,
   deferredReads,
   realtimeAuthorizationScope,
   annotationsAccess,
@@ -178,6 +179,7 @@ export function OverviewClientPage({
         queryEnabled={queryEnabled}
         resolvedScope={resolvedScope ?? undefined}
         showSourceLinkTab={showSourceLinkTab}
+        showPrivateGeoTabs={showPrivateGeoTabs}
       />
       <OverviewGeoPointsMapCard
         liveCountryViews={liveReport.dimensions?.completeTotals?.country}
