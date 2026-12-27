@@ -1,4 +1,8 @@
-import { principalCanvasExploreExecutor } from "@/lib/custom-dashboards/server/canvas-principal";
+import { AgentValidationError } from "@/lib/agent/validation/issues";
+import {
+  principalCanvasExploreExecutor,
+  principalCanvasScopedExploreResolver,
+} from "@/lib/custom-dashboards/server/canvas-principal";
 import { scanVisibleDashboardReferences } from "@/lib/custom-dashboards/server/references";
 import { readEventProducerSelection } from "@/lib/edge/sites/event-producer-selection";
 import type { Env } from "@/lib/edge/types";
@@ -31,9 +35,11 @@ import {
 } from "./dashboard-resource";
 import { validateDiscoveryContext } from "./discovery";
 import {
+  discoverMcpNotificationRules,
   discoveryScopes,
   type Extra,
   extra,
+  readMcpNotificationRule,
   requiredScopes,
   resourceOperationScope,
   runExtra,
@@ -175,6 +181,20 @@ export function toolsForUser(
     executeQuery: (input) =>
       executeTarget("query", dashboardQuery(input), input.subject, signal),
     resolveTeam: (id) => resolver.resolveTeam(id, ["analysis:read"]),
+    canManageTeam: async (id) =>
+      (await resolver.resolveWholeTeam(id, ["analysis:write"])) !== null,
+    resolveCanvasScopedExplore: principalCanvasScopedExploreResolver(
+      env,
+      async (source) => {
+        const required = ["analytics:read", "analysis:read"];
+        const principal =
+          source.type === "team"
+            ? await resolver.resolveTeam(source.teamId, required)
+            : await resolver.resolveSite(source.siteIds[0]!, required);
+        return principal ? canvasAnalyticsActor(principal) : null;
+      },
+      now,
+    ),
     executeCanvasExplore: principalCanvasExploreExecutor(
       env,
       async (siteId) => {
@@ -251,6 +271,22 @@ export function toolsForUser(
         input.type !== "site"
       )
         throw Error("invalid_input");
+      if (
+        input.type === "resource" &&
+        input.resourceType === "notification_rule"
+      ) {
+        const subject = input.subject;
+        if (subject?.type !== "team") throw Error("unsupported_subject");
+        if (!(await resolver.resolveWholeTeam(subject.id, ["analysis:read"])))
+          throw Error("denied");
+        signal.throwIfAborted();
+        return discoverMcpNotificationRules(
+          env,
+          subject.id,
+          identity.grantId,
+          input,
+        );
+      }
       if (input.type === "resource" && input.resourceType === "dashboard") {
         if (!input.subject || input.subject.type === "site")
           throw Error("unsupported_subject");
@@ -450,6 +486,39 @@ export function toolsForUser(
             read.timeRange !== undefined)
         )
           throw Error("invalid_input");
+        if (read.type === "notification_rule") {
+          if (read.subject.type !== "team") throw Error("unsupported_subject");
+          if (
+            read.view !== "definition" ||
+            read.timeRange ||
+            read.includeConfig ||
+            read.cardId
+          )
+            throw Error("invalid_input");
+          if (
+            !(await resolver.resolveWholeTeam(read.subject.id, [
+              "analysis:read",
+            ]))
+          )
+            throw Error("denied");
+          signal.throwIfAborted();
+          return readMcpNotificationRule(env, read.subject.id, read.id, now);
+        }
+        if (
+          read.type === "tracking_settings" &&
+          read.includeConfig !== undefined
+        )
+          throw new AgentValidationError(
+            [
+              {
+                path: ["includeConfig"],
+                reason: "unsupported_parameter",
+                suggestion:
+                  "Omit includeConfig. A tracking_settings definition already includes tracking, privacy and blocking settings.",
+              },
+            ],
+            { topic: "resources", item: "tracking_settings" },
+          );
         if (
           read.type === "tracking_settings" ||
           (read.type === "site" && read.includeConfig === true)
@@ -459,9 +528,7 @@ export function toolsForUser(
             read.id !== read.subject.id ||
             read.view !== "definition" ||
             read.timeRange !== undefined ||
-            read.cardId !== undefined ||
-            (read.type === "tracking_settings" &&
-              read.includeConfig !== undefined)
+            read.cardId !== undefined
           )
             throw Error("invalid_input");
           const principal = await resolver.resolveSite(

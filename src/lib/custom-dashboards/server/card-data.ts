@@ -1861,9 +1861,7 @@ async function exploreCanvasQuery(
   const source = query.source;
   const siteId = source.type === "site" ? source.siteId : undefined;
   const siteExecute = options.executeExplore;
-  const resolver = options.privateDashboard
-    ? options.resolveScopedExplore
-    : undefined;
+  const resolver = options.resolveScopedExplore;
   if (siteId === undefined ? !resolver : !siteExecute)
     return {
       queryId: query.id,

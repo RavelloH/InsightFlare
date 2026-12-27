@@ -529,11 +529,23 @@ export async function listInsights(
   options: InsightFilters & {
     readonly limit: number;
     readonly cursor?: InsightCursor;
+    /** Match active dates that overlap these bounds on the site's local calendar. */
+    readonly fromDay?: number;
+    readonly toDay?: number;
     /** Undecided ones of the last days, important ones first. */
     readonly current?: boolean;
   },
 ): Promise<{ items: InsightFeedItem[]; next: InsightCursor | null }> {
-  const { category, status, important, limit, cursor, current } = options;
+  const {
+    category,
+    status,
+    important,
+    limit,
+    cursor,
+    current,
+    fromDay,
+    toDay,
+  } = options;
   const families = category ? INSIGHT_CATEGORY_FAMILIES[category] : [];
   const { results } = await createDatabaseRuntime(env.DB).all<InsightRow>({
     sql: `SELECT ${INSIGHT_COLUMNS} FROM site_insights
@@ -541,6 +553,8 @@ export async function listInsights(
         ${families.length > 0 ? `AND family IN (${families.map(() => "?").join(", ")})` : ""}
         ${status ? STATUS_SQL[status] : ""}
         ${important ? "AND important = 1" : ""}
+        ${fromDay === undefined ? "" : "AND last_day >= ?"}
+        ${toDay === undefined ? "" : "AND start_day < ?"}
         ${current ? "AND handling IS NULL AND (status = 'open' OR last_day >= ?)" : ""}
         ${cursor ? "AND (last_day, id) < (?, ?)" : ""}
       ORDER BY ${current ? "important DESC, " : ""}last_day DESC, id DESC
@@ -548,6 +562,8 @@ export async function listInsights(
     bindings: [
       JSON.stringify([siteIds].flat()),
       ...families,
+      ...(fromDay === undefined ? [] : [fromDay]),
+      ...(toDay === undefined ? [] : [toDay]),
       ...(current ? [Math.floor(Date.now() / DAY_MS) - CURRENT_DAYS] : []),
       ...(cursor ? [cursor.day, cursor.id] : []),
       limit + 1,

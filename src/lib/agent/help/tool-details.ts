@@ -31,7 +31,9 @@ export const toolDetails = {
       teamId:
         "Only with type=site or project; required for OAuth project discovery.",
       resourceType:
-        "Required for type=resource. goal/funnel/saved_filter/annotation use site subject; dashboard uses personal/team subject.",
+        "Required for type=resource. Insights use site/team; notification rules use team; Dashboard uses personal/team. Goals, funnels, saved filters and annotations use a site.",
+      insightFilters:
+        "For insight discovery, filter by category, status, importantOnly or half-open local calendar dates from/to. With a team subject, siteIds selects up to 50 authorized sites.",
       queryType:
         "For metric, dimension or capability, restrict to a supported query. An explicit explore capability includes target-resolved detailed limits.",
       scopedExplore:
@@ -40,7 +42,7 @@ export const toolDetails = {
         "For Explore metric/dimension only: visit or event. Discover returns predefined Visit metrics and numeric field identifiers, or Event aggregate operations, count entities and permitted payload types. Dimension uses specify supported grains.",
       search: "Search returned catalog entries or names.",
       cursor:
-        "Continuation from the same discovery type, queryType, source, search and subject.",
+        "Continuation from the same discovery type, queryType, source, search, subject and insight filters.",
       limit: "Bound the page; use items or sites/teams as documented.",
     },
     result:
@@ -169,16 +171,18 @@ export const toolDetails = {
       subject: "Site for site-level resources, personal/team for dashboards.",
       type: "Select actual resource type.",
       id: "Discovered resource ID; site and tracking_settings must match site subject.",
-      view: "definition; data/both for supported analysis resources or one dashboard card.",
+      view: "definition; data/both for supported analysis resources. Use data for up to four Dashboard cards.",
       timeRange:
         "Optional data read range. For dashboard cards, omission uses the dashboard default range in UTC; binding-specific ranges override it.",
       includeConfig:
-        "Site metadata or complete dashboard configuration; cannot be combined with cardId.",
+        "Site metadata or complete Dashboard configuration. Omit for tracking_settings, which already includes settings. Omit when reading cards.",
       configVersion:
         "Dashboard only. Canvas V2 is the default and the only accepted selector. A V1 row is converted on read without saving or advancing its revision.",
       includeReferences:
         "OAuth definition reads for goal/funnel/saved_filter only. Bounded visible dashboard reference scan; never a global dependency check.",
       cardId: "Single dashboard card; mutually exclusive with includeConfig.",
+      cardIds:
+        "For dashboard view=data, one to four unique card IDs instead of cardId.",
     },
     result:
       "Most analysis definition reads return data and version; project definition returns data (type, slug, domain) only. Use site metadata for the edit version. Dashboard summaries provide card IDs, revision and edit/delete indicators. Tracking settings contain tracking/privacy/blocking and one shared version.",
@@ -355,7 +359,7 @@ export const toolDetails = {
       id: "Run ID from query_system.",
     },
     result:
-      "data includes task_key, status, started_at_ms, finished_at_ms and duration_ms.",
+      "data includes task_key, status, started_at_ms, finished_at_ms, duration_ms and reason_category.",
     limitations: [
       "No private logs or error messages. Status alone cannot prove root cause.",
     ],

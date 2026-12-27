@@ -1,5 +1,6 @@
 import { describeSystemEvents } from "@insightflare/sdk-core/registry";
 
+import { AgentValidationError } from "@/lib/agent/validation/issues";
 import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import { P3_PRESETS } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { describeCardDefinition } from "@/lib/custom-dashboards/server/card-data-capabilities";
@@ -41,6 +42,7 @@ type DiscoveryPaging = {
   subject?: { type: string; id?: string };
   queryType?: QueryType;
   resourceType?: string;
+  insightFilters?: unknown;
   includeConfiguration?: boolean;
   source?: ExploreSource;
 };
@@ -61,6 +63,21 @@ function discoveryPage<T extends { id: string }>(
   return { items, hasMore, cursor: hasMore ? items.at(-1)?.id : null };
 }
 export function validateDiscoveryContext(type: string, input: DiscoveryPaging) {
+  if (
+    input.insightFilters !== undefined &&
+    (type !== "resource" || input.resourceType !== "insight")
+  )
+    throw new AgentValidationError(
+      [
+        {
+          path: ["insightFilters"],
+          reason: "unsupported_parameter",
+          suggestion:
+            "Use insightFilters with type=resource and resourceType=insight.",
+        },
+      ],
+      { topic: "resources", item: "insight" },
+    );
   if (input.includeConfiguration !== undefined && type !== "system_event")
     throw Error("invalid_input");
   if (

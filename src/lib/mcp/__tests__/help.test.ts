@@ -769,7 +769,16 @@ describe("runtime capability discovery", () => {
       "conversionRate",
     );
     for (const queryType of queryTypes.options) {
-      if (queryType === "explore") continue;
+      // These queries return records rather than aggregate metrics.
+      if (
+        [
+          "explore",
+          "realtime.events",
+          "realtime.sessions",
+          "realtime.visitors",
+        ].includes(queryType)
+      )
+        continue;
       expect(ids("metric", { queryType }), queryType).not.toEqual([]);
     }
     expect(

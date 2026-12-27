@@ -103,6 +103,8 @@ export const helpTopics: Topic[] = [
       "saved_filter",
       "annotation",
       "dashboard",
+      "insight",
+      "notification_rule",
       "site",
       "project",
       "tracking_settings",
@@ -206,6 +208,10 @@ const resourceNotes: Record<string, string[]> = {
     "An annotation is a site-level time marker for explaining analysis context; it does not itself change traffic counts.",
     "Read the current definition and version before changing it.",
   ],
+  insight: ["An insight is an automatically detected change on one site."],
+  notification_rule: [
+    "Notification rule reads require whole-team management access.",
+  ],
   dashboard: [
     "Use a personal or team subject. The subject fixes ownership context; all bound data sources must be accessible.",
     "Start a dashboard from dashboard/templates and dashboard/card_presets. Read dashboard/canvas_v2 and dashboard/definitions only for cards you write yourself. Use the current revision for updates.",
@@ -238,7 +244,7 @@ const sharedNotes: Record<string, string[]> = {
   ],
   system: [
     "query_system(type=tasks) summarizes scheduled task status and run duration; task_runs lists individual run IDs; get_system_detail reads one run. Task performance here means run duration, not website speed: use query(type=performance) for Web Vitals.",
-    "System access requires administrator permissions. MCP returns status and duration only, never error names, messages or logs, so status alone does not prove the cause of a failure.",
+    "System access requires administrator permissions. Run detail includes a coarse reason category. Error names, messages and logs stay in the admin console.",
   ],
   authorization: [
     "OAuth connection permissions can be edited without reconnecting; explicitly downscoped credentials may remain restricted. Actual access depends on the resource and current role.",
@@ -316,7 +322,9 @@ export function domainHelp(
             ? { topic: "update_site", detail: "schema" }
             : item === "tracking_settings"
               ? { topic: "update_site_settings", detail: "schema" }
-              : { topic: "save_resource", item, detail: "schema" },
+              : item === "insight" || item === "notification_rule"
+                ? { topic: "get_resource", detail: "schema" }
+                : { topic: "save_resource", item, detail: "schema" },
       };
     }
   }
@@ -330,7 +338,7 @@ export function domainHelp(
         "Choose fixed with a compatible definitionId/source/shape, explore over one site, selected sites of one team or a whole team with the shared Visit, Event, Session or Visitor definition, or site realtime.active-visitors. The query source identifies the authorized resource; Explore definition.source identifies the facts. Use context and dashboard defaults for scope, filters, time ranges and previous-period comparison instead of duplicating them in the Explore definition.",
         "Authorize each query source and projected field independently. A dataset/field reference does not grant permission. Use only typed visualization options and existing theme roles, not renderer-specific options, arbitrary CSS, SQL or JavaScript.",
         "Do not combine a distribution and scalar in one Canvas Explore dataset: they have different row grains. Use separate queries when both are needed. Inspect completeness, precision, units, null/missing and cursor before reporting a result; do not treat truncated distributions as totals.",
-        "Dry-run validates configuration without saving or executing analytics. Save with the current expectedVersion for an update, either config, or cardEdits and defaults (see dashboard/editing). Saves atomically update config/version/revision. V1 input can still be created or upgraded into V2; a V1 config or V1 card replacement cannot overwrite a saved V2 resource. Do not substitute configVersion for expectedVersion.",
+        "Dry-run validates configuration without saving. Include previewCard or previewCards when a data read is needed. Save with the current expectedVersion for an update, either config, or cardEdits and defaults (see dashboard/editing). Saves atomically update config/version/revision. V1 input can still be created or upgraded into V2; a V1 config or V1 card replacement cannot overwrite a saved V2 resource. Do not substitute configVersion for expectedVersion.",
         "Verify one card with get_resource(view=data,cardId,configVersion=2). Use data states for what ran; browser review is separate. The metric example illustrates data bindings and the fixed four-size layout, not validation of every available visualization.",
         "The preset catalog is the structural authoring registry. It is paginated by preset ID; search by ID, category, family or role. Use detail=schema for accepted persisted options; not every option/preset combination is meaningful or verified. Dataset, query, permissions and actual rendering require separate checks.",
       ];
@@ -533,7 +541,7 @@ export function domainHelp(
       };
     } else if (item === "data") {
       notes = [
-        "Use get_resource(type=dashboard,view=data,cardId=...,configVersion=2) for a saved card, without includeConfig, or previewCard in a dry run for a draft (see dashboard/editing). view=both also returns the card. The default range comes from the dashboard in UTC; the context of a query takes precedence.",
+        "Use get_resource(type=dashboard,view=data,cardId=...,configVersion=2) for a saved card, without includeConfig, or previewCard in a dry run for a draft (see dashboard/editing). view=both also returns the card. For up to four saved cards, use view=data with cardIds and read data.cards in request order. The default range comes from the dashboard in UTC; the context of a query takes precedence.",
         "datasetEncoding=typed-dataset-refs-v1: look up each successful query's datasetId in datasets and referenceDatasetId in referenceDatasets. The arrays carry full typed rows and transform outputs; transformIssues reports errors by side. If the text content is a canvas_card_data_reference receipt, read structuredContent.data: the receipt alone has no analytics. Nothing here is a rendered image.",
         "Check each query's status and the source, precision and completeness of its datasets, including cursor on an incomplete Explore page. Report partial, unavailable and not_applicable as such rather than as zero; null can mean an empty denominator. Do not infer a total from a visible page, or reuse a result under another viewer or scope.",
         "At most eight distinct underlying queries per card, comparison periods and each site of an explicit site set included; identical authorized requests share work. See limits for rows and ranges.",
@@ -558,12 +566,15 @@ export function domainHelp(
       };
     } else if (item === "editing")
       notes = [
-        "Read the dashboard without includeConfig for its card list; if you can edit it, defaults and layout are included. Read cardId for one complete card, and includeConfig=true only when you need everything. Use configVersion=2 to inspect Canvas config before updating. For data verification use view=data with cardId. Update with expectedVersion equal to the returned version; this is not configVersion.",
+        "Read the dashboard without includeConfig for its card list; if you can edit it, defaults and layout are included. Read cardId for one complete card, and includeConfig=true only when you need everything. Use configVersion=2 to inspect Canvas config before updating. For data verification use view=data with cardId or up to four cardIds. Update with expectedVersion equal to the returned version; this is not configVersion.",
         "Send 1-50 cardEdits, applied in order and saved together or not at all. add_preset builds a card from dashboard/card_presets. upsert replaces a card or adds one you wrote; a new one needs size. New cards go to the end unless position is given. move takes position: start, end, {before: cardId} or {after: cardId}. resize takes size. remove also clears the layout of the card.",
         "move and resize change the 6-column base layout, or only the 2 or 4-column one with columns. The first move there gives those columns their own order, and cards added later go to its end; reset_layout with columns returns to following the base.",
         "Send defaults with any of range, filterDsl, scopePreference and comparison to change only those. defaults and cardEdits can be combined with each other and with name, description, icon or visibility, but not with config.",
         "Preview with dryRun and reread on conflict. Above 40 cards the preview shows only the places of the cards you edited. Do not overwrite a saved V2 card with V1.",
-        "To see whether a card has data before saving it, add previewCard {cardId, timeRange} to data in the dry run. preview.cardData then holds that one card read from the draft, in the form dashboard/data describes; the time range defaults to that of the dashboard. It also works when creating, with a template or a config.",
+        "To see whether a card has data before saving it, add previewCard {cardId, timeRange} to data in the dry run. preview.cardData then holds that one card read from the draft, in the form dashboard/data describes; the time range defaults to that of the dashboard. Use previewCards {cardIds, timeRange} to read up to four cards into preview.cardResults. A validated config, a successful data query and a rendered browser chart are separate checks.",
+        "For create, copy {subject,id,expectedVersion} copies a visible Dashboard in place of a template or config. For update, use copyCard with the same source fields plus cardId and a new asCardId; the card is inserted before cardEdits are applied.",
+        "When copying, sources maps site:<id> or team:<id> to a replacement ID. If a moved binding needs a goal or funnel, the preview identifies the required resources keys. Map each key to its replacement ID and preview again.",
+        "Update example data: {cardEdits:[{action:'move',cardId:'views',position:'start',columns:4}],defaults:{comparison:{mode:'off'}},previewCards:{cardIds:['views','sessions']}}. Use dryRun=true for this request and omit previewCards when saving.",
       ];
   }
   if (topic === "filter" && item) {
