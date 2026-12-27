@@ -126,16 +126,10 @@ import {
   useLiveSearchParams,
 } from "@/lib/dashboard/client/history";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
+import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import {
-  DASHBOARD_FILTER_CONTROL_KEYS,
-  serializeDashboardSearchParams,
-} from "@/lib/dashboard/filter-state";
-import {
-  analyticsFilterRegistry,
   attachFilterScopePreference,
-  FILTER_DOCUMENT_VERSION,
   formatFilterDsl,
-  parseFilterDsl,
 } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -178,6 +172,11 @@ import {
   uniqueSiteNames,
   useSourceCatalog,
 } from "./source-catalog";
+import {
+  type ShownPeriod,
+  useCanvasSavedDefaults,
+  useShownPeriod,
+} from "./use-saved-defaults";
 
 const CanvasEditorDialog = lazy(() =>
   import("./canvas-editor-dialog").then(({ CanvasEditorDialog }) => ({
@@ -190,20 +189,6 @@ export interface DashboardPageLinks {
   readonly home: string;
   /** One of this page's own kind, unless the team, or none, is named. */
   readonly dashboard: (id: string, teamId?: string | null) => string;
-}
-
-/** Explicit link filters take precedence over saved defaults; unrelated
- * route state (such as edit) must not suppress the default. */
-function hasExplicitFilter(search: URLSearchParams): boolean {
-  return [...search.keys()].some(
-    (key) =>
-      key.startsWith("filter[") ||
-      key === "scope" ||
-      key === "geoCountry" ||
-      key === "geoRegion" ||
-      key === "geoCity" ||
-      (DASHBOARD_FILTER_CONTROL_KEYS as readonly string[]).includes(key),
-  );
 }
 
 function errorToast(messages: AppMessages, error: unknown) {
@@ -477,64 +462,6 @@ function CopyResourceSelect({
   );
 }
 
-function useCanvasSavedDefaults(
-  dashboardId: string,
-  defaults: DashboardConfigV2["defaults"],
-  searchParams: URLSearchParams,
-  appliedDefaults: { current: string | null },
-  opening: DashboardOpeningReads | null | undefined,
-) {
-  const { range: currentRange } = useDashboardQuery();
-  const { setRange, adoptWindow, setUiFilters, setScopePreference } =
-    useDashboardQueryControls();
-  const defaultRange = defaults.range.preset;
-  const [rangeApplied, setRangeApplied] = useState(
-    () => appliedDefaults.current === dashboardId,
-  );
-  useEffect(() => {
-    // The first cards may be on their way for a period that the server chose.
-    if (opening === undefined) return;
-    if (appliedDefaults.current !== dashboardId) {
-      appliedDefaults.current = dashboardId;
-      if (opening) adoptWindow(opening.window);
-      else if (currentRange !== defaultRange) setRange(defaultRange);
-      if (!hasExplicitFilter(searchParams)) {
-        const { filterDsl, scopePreference } = defaults;
-        try {
-          const filters = filterDsl.trim()
-            ? parseFilterDsl(filterDsl, analyticsFilterRegistry, {
-                audience: "private-dashboard",
-              })
-            : { version: FILTER_DOCUMENT_VERSION, root: null };
-          const scope = filters.root ? scopePreference : "auto";
-          setUiFilters(attachFilterScopePreference(filters, scope), filterDsl);
-          setScopePreference(scope);
-        } catch {
-          // Keep historical configurations editable without inheriting another dashboard's filter.
-          setUiFilters({ version: FILTER_DOCUMENT_VERSION, root: null }, "");
-          setScopePreference("auto");
-        }
-      }
-    }
-    setRangeApplied(true);
-    // The ref guard applies defaults once per dashboard; later runs (new
-    // search params, setters, defaults after a save) only confirm the range.
-  }, [
-    adoptWindow,
-    appliedDefaults,
-    currentRange,
-    defaults,
-    dashboardId,
-    defaultRange,
-    opening,
-    searchParams,
-    setRange,
-    setScopePreference,
-    setUiFilters,
-  ]);
-  return rangeApplied;
-}
-
 function DashboardBody({
   dashboard,
   userId,
@@ -543,6 +470,7 @@ function DashboardBody({
   catalog,
   links,
   opening,
+  openedPeriod,
   appliedDefaults,
 }: {
   readonly dashboard: CanvasDashboardDetail;
@@ -553,6 +481,7 @@ function DashboardBody({
   readonly links: DashboardPageLinks;
   /** First cards read ahead; undefined until that is known. */
   readonly opening: DashboardOpeningReads | null | undefined;
+  readonly openedPeriod: ShownPeriod;
   readonly appliedDefaults: { current: string | null };
 }) {
   const copy = messages.customDashboards;
@@ -721,6 +650,7 @@ function DashboardBody({
     searchParams,
     appliedDefaults,
     opening,
+    openedPeriod,
   );
 
   const liveSearch = useLiveSearchParams().toString();
@@ -1673,6 +1603,7 @@ export function CustomDashboardPage({
   );
   useEffect(() => showDashboard(dashboardId, opening), [dashboardId, opening]);
   const openingReads = useOpeningReads(opening);
+  const [openedPeriod] = useState(useShownPeriod());
   const query = useQuery(
     canvasDashboardDetailQueryOptions(
       userId,
@@ -1713,6 +1644,7 @@ export function CustomDashboardPage({
               : openingReads
           }
           appliedDefaults={appliedDefaults}
+          openedPeriod={openedPeriod}
         />
       ) : state === "loading" ? (
         <div className="flex min-h-64 items-center justify-center">
