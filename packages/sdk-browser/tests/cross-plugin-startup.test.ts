@@ -57,6 +57,38 @@ function withDelayedHints() {
 
 describe("combined cross-plugin startup, SPA, pagehide, and consent behavior", () => {
   it.each([
+    [100, null],
+    [150, 120.5],
+  ])(
+    "uses the first hide at %i ms to validate TTFB when hints delay the Visit until pagehide",
+    async (hiddenAt, ttfb) => {
+      let now = 90;
+      const t = load(DIRECT_COMBINED, {
+        before: withDelayedHints().before,
+        monotonicNow: () => now,
+      });
+      now = hiddenAt;
+      t.hide();
+      expect(await t.records()).toEqual([]);
+
+      now = 180;
+      t.pagehide();
+      const [pageview, performance, leave] = await t.records();
+      expect(pageview).toMatchObject({
+        kind: "pageview",
+        navigation: "initial",
+      });
+      expect(performance).toMatchObject({
+        kind: "performance",
+        visitId: pageview.visitId,
+        metrics: { ttfb },
+      });
+      expect(leave).toMatchObject({ kind: "leave", visitId: pageview.visitId });
+      await allValid(t);
+    },
+  );
+
+  it.each([
     ["Direct", DIRECT_COMBINED],
     ["Queue", QUEUE_COMBINED],
   ] as const)(

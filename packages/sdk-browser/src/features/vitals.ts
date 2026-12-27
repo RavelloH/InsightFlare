@@ -31,7 +31,8 @@ let stopped = false;
 let observer: PerformanceObserver | undefined;
 let earliest = 0;
 let activation = 0;
-let firstHidden = Infinity;
+let responseStart: number | undefined;
+let firstHidden = !IF_CMP && document.hidden && !prerendering() ? 0 : Infinity;
 let hidden = Infinity;
 let visibleSince = 0;
 let fresh = false;
@@ -114,8 +115,9 @@ function apply(entry: Entry) {
     clsLast = start;
     set("cls", Math.max(metrics.cls!, clsWindow));
   } else if (start < firstHidden) {
-    if (entry.name === "first-contentful-paint") set("fcp", start - activation);
-    else if (type === LCP) set("lcp", start - activation);
+    const elapsed = Math.max(0, start - activation);
+    if (entry.name === "first-contentful-paint") set("fcp", elapsed);
+    else if (type === LCP) set("lcp", elapsed);
   }
 }
 
@@ -145,18 +147,21 @@ function begin(started?: Visit | null) {
   clsStart = clsWindow = maxId = 0;
   clsLast = -Infinity;
   minId = Infinity;
+  responseStart = undefined;
   try {
     // Restore and explicit-consent lifetimes may not import earlier entries.
     const newLifetime = started.restored_ || IF_CMP;
     const navigation = performance.getEntriesByType("navigation")[0] as
       Entry | undefined;
     activation = navigation?.activationStart || 0;
-    earliest = newLifetime ? performance.now() : activation;
-    visibleSince = earliest;
-    firstHidden = hidden = document.hidden ? earliest : Infinity;
+    // Buffered prerender paint may predate activation; interactions and
+    // layout shifts still require an active, visible page.
+    earliest = newLifetime ? performance.now() : 0;
+    visibleSince = newLifetime ? earliest : activation;
+    if (newLifetime) firstHidden = document.hidden ? earliest : Infinity;
+    hidden = document.hidden ? firstHidden : Infinity;
     initialInteractions = newLifetime ? (interactionCount() ?? 0) : 0;
-    if (!newLifetime && !document.hidden && isTime(navigation?.responseStart))
-      set("ttfb", Math.max(0, navigation.responseStart - activation));
+    if (!newLifetime) responseStart = navigation?.responseStart;
 
     if (typeof PerformanceObserver !== "function") return;
     observer = new PerformanceObserver((list) => {
@@ -192,17 +197,22 @@ function begin(started?: Visit | null) {
   }
 }
 
+function hideTime(timestamp?: number) {
+  const now = performance.now();
+  return isTime(timestamp) && timestamp > 0 && timestamp <= now
+    ? timestamp
+    : now;
+}
+
 function report(end?: boolean, timestamp?: number) {
   if (visit && off("vitals")) {
     stopped = true;
     stop();
   } else if (visit) {
-    const now = performance.now();
-    hidden = Math.min(
-      hidden,
-      isTime(timestamp) && timestamp > 0 && timestamp <= now ? timestamp : now,
-    );
+    hidden = Math.min(hidden, hideTime(timestamp));
     firstHidden = Math.min(firstHidden, hidden);
+    if (isTime(responseStart) && responseStart < firstHidden)
+      set("ttfb", Math.max(0, responseStart - activation));
     observer?.takeRecords().forEach(apply as (entry: PerformanceEntry) => void);
     if (interactions.length) {
       // Ignore one high-latency interaction for each 50 interactions.
@@ -249,9 +259,14 @@ function prerendering() {
   return (document as Document & { prerendering?: boolean }).prerendering;
 }
 if (prerendering())
-  document.addEventListener("prerenderingchange", () => begin(S.visit_), {
-    once: true,
-  });
+  document.addEventListener(
+    "prerenderingchange",
+    () => {
+      if (!IF_CMP && document.hidden) firstHidden = 0;
+      begin(S.visit_);
+    },
+    { once: true },
+  );
 const onVisit = S.onVisit_;
 S.onVisit_ = (started) => {
   begin(started);
@@ -264,7 +279,12 @@ S.modes_.push((mode) => {
     stop();
   }
 });
-hideHooks.push(report);
+hideHooks.push((end, timestamp) => {
+  // UA Client Hints can delay the initial Visit until after the first hide.
+  if (!IF_CMP && !visit && firstHidden === Infinity && !prerendering())
+    firstHidden = hideTime(timestamp);
+  report(end, timestamp);
+});
 S.finishVitals_ = (timestamp, beforeLeave) => {
   if (!beforeLeave || beforeLeave === visit) report(true, timestamp);
 };

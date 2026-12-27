@@ -433,31 +433,51 @@ describe("web vitals", () => {
     await allValid(t);
   });
 
-  it("waits for prerender activation and measures against the activated timeline", async () => {
-    let prerendering = true;
-    let activation = 0;
-    const t = load(["pageview", "vitals"], {
-      monotonicNow: () => 1000,
-      activationStart: () => activation,
-      before: (win) =>
-        Object.defineProperty(win.document, "prerendering", {
-          get: () => prerendering,
-        }),
-    });
-    expect(t.observers).toHaveLength(0);
-    prerendering = false;
-    activation = 200;
-    t.doc.dispatchEvent(new t.win.Event("prerenderingchange"));
-    t.observers
-      .find(({ type }) => type === "paint")!
-      .emit([{ name: "first-contentful-paint", startTime: 260 }]);
-    t.pagehide();
-    expect((await t.records())[1]).toMatchObject({
-      metrics: { ttfb: 0, fcp: 60, cls: 0, inp: null },
-      quality: { version: 2, documentAgeMs: 800 },
-    });
-    await allValid(t);
-  });
+  it.each([
+    [150, 0, 0],
+    [260, 60, 80],
+  ])(
+    "measures prerendered paints at %i ms against the activated timeline",
+    async (paint, fcp, lcp) => {
+      let prerendering = true;
+      let activation = 0;
+      let now = 100;
+      const t = load(["pageview", "vitals"], {
+        monotonicNow: () => now,
+        activationStart: () => activation,
+        before: (win) =>
+          Object.defineProperty(win.document, "prerendering", {
+            get: () => prerendering,
+          }),
+      });
+      t.hide();
+      expect(t.observers).toHaveLength(0);
+      prerendering = false;
+      activation = 200;
+      now = 200;
+      t.show();
+      t.doc.dispatchEvent(new t.win.Event("prerenderingchange"));
+      now = 1000;
+      t.observers
+        .find(({ type }) => type === "paint")!
+        .emit([{ name: "first-contentful-paint", startTime: paint }]);
+      t.observers
+        .find(({ type }) => type === "largest-contentful-paint")!
+        .emit([{ startTime: paint + 20 }]);
+      t.observers
+        .find(({ type }) => type === "layout-shift")!
+        .emit([{ startTime: 175, value: 0.2 }]);
+      t.observers
+        .find(({ type }) => type === "event")!
+        .emit([{ startTime: 176, interactionId: 7, duration: 100 }]);
+      t.pagehide();
+      expect((await t.records())[1]).toMatchObject({
+        metrics: { ttfb: 0, fcp, lcp, cls: 0, inp: null },
+        quality: { version: 2, documentAgeMs: 800 },
+      });
+      await allValid(t);
+    },
+  );
 
   it("keeps unsupported metrics null and works with an explicit page()", async () => {
     const t = load(["vitals"], { performance: "unsupported" });
