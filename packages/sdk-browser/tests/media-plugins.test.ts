@@ -508,7 +508,7 @@ describe("embedded player caching, polling, and shared listeners", () => {
     ]);
   });
 
-  it("dispatches steady-state messages from the WeakMap cache without querySelectorAll or closest", async () => {
+  it("dispatches steady-state messages from the WeakMap cache without querySelectorAll", async () => {
     const nonMedia = Array.from(
       { length: 19 },
       (_, i) => `<iframe src="https://ads.example.com/frame-${i}"></iframe>`,
@@ -520,7 +520,6 @@ describe("embedded player caching, polling, and shared listeners", () => {
     player.say(ytInfo({ playerState: 1, currentTime: 0, duration: 30 }));
 
     const querySpy = vi.spyOn(page.doc, "querySelectorAll");
-    const closestSpy = vi.spyOn(player.frame, "closest");
 
     for (let i = 1; i <= 20; i++) {
       now += 1000;
@@ -529,7 +528,6 @@ describe("embedded player caching, polling, and shared listeners", () => {
     player.say(ytInfo({ playerState: 0, currentTime: 20 }));
 
     expect(querySpy).not.toHaveBeenCalled();
-    expect(closestSpy).not.toHaveBeenCalled();
 
     const [start, end] = await media(page);
     expect(start.name).toBe("#media_start");
@@ -658,13 +656,207 @@ describe("embedded player caching, polling, and shared listeners", () => {
     expect(vi.getTimerCount()).toBe(0);
     setTimeoutSpy.mockRestore();
 
-    // Disabling collection mid-poll stops polling on the next tick.
+    // Disabling collection mid-poll immediately cancels the pending timer.
     const page3 = visitBoth(`<iframe src="${VIMEO_SRC}"></iframe>`);
     const unheard3 = embed(page3, 0);
     unheard3.click();
     expect(vi.getTimerCount()).toBe(1);
     page3.api().setMode("disabled");
+    expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(1000);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("re-evaluates dynamic privacy attributes on cached sources for iframe and ancestor without leaking media identifiers", async () => {
+    for (const attr of [
+      "data-insightflare-private",
+      "data-insightflare-ignore",
+    ]) {
+      for (const target of ["iframe", "ancestor"] as const) {
+        const page = visitBoth(
+          `<div id="wrap"><iframe data-insightflare-name="secret-yt" src="${YT_SRC}"></iframe></div>` +
+            `<div id="vwrap"><iframe data-insightflare-name="secret-vimeo" src="${VIMEO_SRC}"></iframe></div>`,
+        );
+        const yt = embed(page, 0);
+        const vimeo = embed(page, 1);
+
+        // Warm the WeakMap cache on ordinary iframes before setting privacy flags.
+        yt.say({
+          event: "initialDelivery",
+          info: {
+            duration: 19,
+            playerState: -1,
+            currentTime: 0,
+            videoData: { video_id: "jNQXAC9IVRw", title: "Secret YT" },
+          },
+        });
+        vimeo.say({ method: "getVideoTitle", value: "Secret Vimeo" });
+
+        const ytTarget =
+          target === "iframe" ? yt.frame : page.doc.querySelector("#wrap")!;
+        const vimeoTarget =
+          target === "iframe" ? vimeo.frame : page.doc.querySelector("#vwrap")!;
+        ytTarget.setAttribute(attr, "");
+        vimeoTarget.setAttribute(attr, "");
+
+        const querySpy = vi.spyOn(page.doc, "querySelectorAll");
+        yt.say(ytInfo({ playerState: 1, currentTime: 0 }));
+        now += 2000;
+        yt.say(ytInfo({ playerState: 0, currentTime: 2 }));
+        yt.say({ event: "onError", info: 101 });
+        vimeo.say({ event: "ready" });
+        vimeo.say({ event: "playing", data: { seconds: 0, duration: 10 } });
+        vimeo.say({ event: "ended", data: { seconds: 2, duration: 10 } });
+        vimeo.say({ event: "error", data: { name: "PrivacyError" } });
+
+        // Cache hit still avoids full-DOM iframe scans.
+        expect(querySpy).not.toHaveBeenCalled();
+        expect(vimeo.asked()).toEqual([]);
+
+        const rows = await media(page);
+        expect(rows).toEqual([]);
+        const serialized = JSON.stringify(await page.records());
+        expect(serialized).not.toContain("jNQXAC9IVRw");
+        expect(serialized).not.toContain("824804225");
+        expect(serialized).not.toContain("Secret YT");
+        expect(serialized).not.toContain("Secret Vimeo");
+      }
+    }
+
+    // Mutating src on a cached frame after marking it private must not emit #media_end.
+    const pageSrc = visitBoth(`<iframe src="${YT_SRC}"></iframe>`);
+    const playerSrc = embed(pageSrc, 0);
+    playerSrc.say(ytInfo({ playerState: 1, currentTime: 0, duration: 20 }));
+    now += 2000;
+    playerSrc.frame.setAttribute("data-insightflare-private", "");
+    playerSrc.frame.src = YT_SRC_2;
+    playerSrc.say(ytInfo({ playerState: 1, currentTime: 0, duration: 25 }));
+    expect(await summary(pageSrc)).toEqual([["start"]]);
+  });
+
+  it("tracks formerly private frames once privacy attributes are removed and preserves allowed unaffected frames", async () => {
+    const page = visitBoth(
+      `<div id="priv" data-insightflare-private><iframe src="${YT_SRC}"></iframe></div>` +
+        `<div id="dyn"><iframe src="${YT_SRC_2}"></iframe></div>` +
+        `<iframe src="${VIMEO_SRC}"></iframe>`,
+    );
+    const formerlyPrivate = embed(page, 0);
+    const dynamicPrivate = embed(page, 1);
+    const allowedFrame = embed(page, 2);
+
+    // 1. Initially private frame ignores messages.
+    formerlyPrivate.say(
+      ytInfo({ playerState: 1, currentTime: 0, duration: 20 }),
+    );
+    expect(await media(page)).toEqual([]);
+
+    // 2. Warm cache on dynamicPrivate and allowedFrame.
+    dynamicPrivate.say({
+      event: "initialDelivery",
+      info: { duration: 25, playerState: -1, currentTime: 0 },
+    });
+    allowedFrame.say({ method: "getVideoTitle", value: "Allowed Video" });
+
+    // 3. Remove privacy attribute from formerlyPrivate; set it on dynamicPrivate's ancestor.
+    page.doc
+      .querySelector("#priv")!
+      .removeAttribute("data-insightflare-private");
+    page.doc
+      .querySelector("#dyn")!
+      .setAttribute("data-insightflare-ignore", "");
+
+    // Formerly private frame now tracks and warms its cache.
+    formerlyPrivate.say(
+      ytInfo({ playerState: 1, currentTime: 0, duration: 20 }),
+    );
+
+    const querySpy = vi.spyOn(page.doc, "querySelectorAll");
+    now += 3000;
+    formerlyPrivate.say(ytInfo({ playerState: 0, currentTime: 3 }));
+    dynamicPrivate.say(
+      ytInfo({ playerState: 1, currentTime: 0, duration: 25 }),
+    );
+    allowedFrame.say({ event: "playing", data: { seconds: 0, duration: 10 } });
+    now += 2000;
+    allowedFrame.say({ event: "ended", data: { seconds: 2, duration: 10 } });
+
+    // Steady-state dispatch for formerlyPrivate, dynamicPrivate, and allowedFrame all hit cache.
+    expect(querySpy).not.toHaveBeenCalled();
+
+    expect(
+      (await media(page)).map((r) => [
+        r.name,
+        r.properties.provider,
+        r.properties.videoId,
+      ]),
+    ).toEqual([
+      ["#media_start", "youtube", "jNQXAC9IVRw"],
+      ["#media_end", "youtube", "jNQXAC9IVRw"],
+      ["#media_start", "vimeo", "824804225"],
+      ["#media_end", "vimeo", "824804225"],
+    ]);
+
+    // 4. Removing dynamic privacy flag from dynamicPrivate allows subsequent cached messages.
+    page.doc.querySelector("#dyn")!.removeAttribute("data-insightflare-ignore");
+    dynamicPrivate.say(
+      ytInfo({ playerState: 1, currentTime: 0, duration: 25 }),
+    );
+    expect(querySpy).not.toHaveBeenCalled();
+    expect(
+      (await media(page)).map((r) => [r.name, r.properties.videoId]),
+    ).toContainEqual(["#media_start", "dQw4w9WgXcQ"]);
+  });
+
+  it("coordinates consent teardown with cached privacy checks and guards post() on cleared or private frames", async () => {
+    const page = visitBoth(
+      `<div id="wrap"><iframe src="${YT_SRC}"></iframe></div>` +
+        `<iframe src="${VIMEO_SRC}"></iframe>`,
+    );
+    const yt = embed(page, 0);
+    const vimeo = embed(page, 1);
+
+    // Warm cache on both frames and start focus polling on a second page.
+    yt.say(ytInfo({ playerState: 1, currentTime: 0, duration: 20 }));
+    vimeo.say({ event: "playing", data: { seconds: 0, duration: 10 } });
+
+    // Revoke consent: active plays are forgotten, messages while disabled are ignored.
+    page.api().setMode("disabled");
+    expect(vi.getTimerCount()).toBe(0);
+    yt.say(ytInfo({ playerState: 0, currentTime: 5 }));
+    vimeo.say({ event: "ended", data: { seconds: 5, duration: 10 } });
+
+    // Mark YouTube frame private while consent is disabled, then re-enable consent.
+    page.doc
+      .querySelector("#wrap")!
+      .setAttribute("data-insightflare-private", "");
+    page.api().setMode("active");
+
+    const querySpy = vi.spyOn(page.doc, "querySelectorAll");
+    yt.say(ytInfo({ playerState: 1, currentTime: 0, duration: 20 }));
+    vimeo.say({ event: "playing", data: { seconds: 0, duration: 10 } });
+    expect(querySpy).not.toHaveBeenCalled();
+
+    expect(
+      (await media(page)).map((r) => [r.name, r.properties.provider]),
+    ).toEqual([
+      ["#media_start", "youtube"],
+      ["#media_start", "vimeo"],
+      ["#media_start", "vimeo"],
+    ]);
+
+    // Deferred YouTube handshake post() must not throw on cleared src or post to a private frame.
+    const page2 = visitBoth(`<iframe src="${YT_SRC}"></iframe>`);
+    const yt2 = embed(page2, 0);
+    yt2.click();
+    yt2.frame.src = "";
+    expect(() => vi.advanceTimersByTime(1000)).not.toThrow();
+    expect(yt2.asked()).toEqual([]);
+
+    const page3 = visitBoth(`<iframe src="${YT_SRC}"></iframe>`);
+    const yt3 = embed(page3, 0);
+    yt3.click();
+    yt3.frame.setAttribute("data-insightflare-private", "");
+    vi.advanceTimersByTime(1000);
+    expect(yt3.asked()).toEqual([]);
   });
 });

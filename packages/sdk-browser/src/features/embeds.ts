@@ -1,7 +1,7 @@
 // Players of other sites, which answer messages about what they are playing.
 // Their own scripts are not needed for that.
 import { cleanText } from "@insightflare/sdk-core/privacy";
-import { allowed, off, syncMode } from "../kernel";
+import { allowed, off, S, syncMode } from "../kernel";
 import { isPrivate, MASKED, nameOf } from "./elements";
 import { listen } from "./listen";
 import { finish, type Player } from "./playback";
@@ -98,7 +98,7 @@ function look() {
     }
     break;
   }
-  if (!matched || matched.heard_) return stopLooking();
+  if (!matched || matched.heard_ || !allowed()) return stopLooking();
   if (polledFrame != frame) {
     polledFrame = frame as HTMLIFrameElement;
     polls = 0;
@@ -106,6 +106,13 @@ function look() {
   if (++polls < MAX_POLLS) looking = setTimeout(look, 1000);
   else stopLooking();
 }
+
+S.modes_.push(() => {
+  if (allowed()) return;
+  clearTimeout(looking);
+  looking = undefined;
+  stopLooking();
+});
 
 listen("message", "embeds", (event) => {
   const { origin, source, data } = event as MessageEvent;
@@ -133,11 +140,13 @@ listen("message", "embeds", (event) => {
       !frame.src.startsWith(prefix)
     ) {
       sources.delete(source);
-      if (embed.src_ != frame.src) {
+      if (embed.src_ != frame.src && !isPrivate(frame)) {
         finish(embed);
         embeds.delete(frame);
       }
       embed = undefined;
+    } else if (isPrivate(frame)) {
+      return;
     }
   }
   if (!embed) {
@@ -179,8 +188,16 @@ export function showing(embed: Embed, id: unknown) {
   embed.failed_ = false;
 }
 
-export const post = (embed: Embed, message: object) =>
-  embed.frame_.contentWindow?.postMessage(
-    JSON.stringify(message),
-    new URL(embed.frame_.src).origin,
-  );
+export const post = (embed: Embed, message: object) => {
+  syncMode();
+  if (!allowed() || embed.frame_.src != embed.src_ || isPrivate(embed.frame_))
+    return;
+  try {
+    embed.frame_.contentWindow?.postMessage(
+      JSON.stringify(message),
+      new URL(embed.frame_.src).origin,
+    );
+  } catch {
+    // Frame src may be cleared or invalid during SPA unmount.
+  }
+};
