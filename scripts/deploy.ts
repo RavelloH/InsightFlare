@@ -211,8 +211,17 @@ export async function deployWorker(
       !explicitResolvedEnv.isFlattenedArtifact &&
       fs.existsSync(generated)
     ) {
-      configPath = generated;
-      resolvedEnv = validateEffectiveWranglerEnv(generated, options.envName);
+      const generatedResolvedEnv = validateEffectiveWranglerEnv(
+        generated,
+        options.envName,
+      );
+      if (generatedResolvedEnv.isFlattenedArtifact) {
+        configPath = generated;
+        resolvedEnv = generatedResolvedEnv;
+      } else {
+        configPath = resolvedExplicit;
+        resolvedEnv = explicitResolvedEnv;
+      }
     } else {
       configPath = resolvedExplicit;
       resolvedEnv = explicitResolvedEnv;
