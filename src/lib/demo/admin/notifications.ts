@@ -1,3 +1,4 @@
+import { demoReportOverview } from "@/lib/ai/demo-report";
 import type {
   NotificationMessageData,
   NotificationRuleData,
@@ -296,7 +297,7 @@ export function generateDemoNotificationRules(
       type: "report",
       enabled: true,
       schedule: { kind: "daily", time: "08:00", timezone: "Asia/Shanghai" },
-      condition: {},
+      condition: { reportType: "daily", aiSummary: true },
       recipient: { mode: "team_admins" },
       state: {},
       lastCheckedAt: now - 24 * 60 * 60,
@@ -382,6 +383,10 @@ export function demoNotificationPlaces(teamId: string): NotificationPlaces {
     ),
   };
 }
+const withDemoOverview = (
+  locale: Locale,
+  data: Parameters<typeof demoReportOverview>[1],
+) => ({ ...data, overview: demoReportOverview(locale, data) });
 export function generateDemoNotificationMessages(
   teamId: string,
   locale: Locale = "en",
@@ -530,7 +535,7 @@ export function generateDemoNotificationMessages(
       severity: "info",
       requiresAttention: false,
       locale,
-      data: {
+      data: withDemoOverview(locale, {
         siteDomain: primaryDomain,
         ruleName: "Daily traffic report",
         ...sampleReport("daily", now - 3 * 60 * 60, 1240),
@@ -546,7 +551,7 @@ export function generateDemoNotificationMessages(
           { referrer: "Product Hunt", visits: 240 },
           { referrer: "Direct", visits: 160 },
         ],
-      },
+      }),
       readAt: now - 2 * 60 * 60,
       createdAt: now - 3 * 60 * 60,
     }),

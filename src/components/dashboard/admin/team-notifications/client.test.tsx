@@ -489,6 +489,30 @@ describe("notification rule form", () => {
     });
   });
 
+  it("adds a summary to reports, only while AI can be used", async () => {
+    const t = messages.aiReports;
+    await click(copy.createRule);
+    await vi.waitFor(() => expect(text()).toContain(t.hint));
+    await checkbox(t.label);
+    await click(copy.createRule, 1);
+    expect(posted()).toMatchObject({
+      type: "report",
+      condition: { reportType: "daily", aiSummary: true },
+    });
+  });
+
+  it("does not offer a summary without AI", async () => {
+    vi.mocked(fetchPrivateJson).mockResolvedValue({
+      data: { available: false },
+    });
+    await click(copy.createRule);
+    await vi.waitFor(() => expect(fetchPrivateJson).toHaveBeenCalled());
+    expect(text()).not.toContain(messages.aiReports.label);
+    await click(copy.createRule, 1);
+    expect(posted()).toMatchObject({ condition: { reportType: "daily" } });
+    expect(posted()).not.toHaveProperty("condition.aiSummary");
+  });
+
   it("creates a rule about the insights of all sites", async () => {
     await click(copy.createRule);
     await typeCard("insight");

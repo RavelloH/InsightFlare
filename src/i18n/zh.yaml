@@ -3447,6 +3447,10 @@ notificationEmail:
     summary: "{date}：{visitors} 位访客，{views} 次浏览。"
     summaryChange: "{date}：{visitors} 位访客（{change}），{views} 次浏览。"
     compared: "变化幅度与{period}相比。"
+    overview: "AI 总结"
+    visitsNoun: "访问"
+    demoChange: "共有 {visitors} 位访客，与{period}相比变化 {change}。"
+    demoSource: "{source} 带来的访问最多，共 {visits} 次，占 {share}。"
     before:
       daily: "前一天"
       weekly: "前一周"
@@ -4509,6 +4513,10 @@ aiCharts:
     first: "{name} 排在第一，{metric}为 {value}。"
     second: "{name} 排在其后，{metric}为 {value}。"
     peak: "{name}在 {time} 达到最高，为 {value}。"
+aiReports:
+  label: "在开头加上 AI 总结"
+  hint: "用两三句话说明主要变化和主要来源。报告里没有的数字不会出现在总结中；无法生成总结时，报告照常发送。"
+  unavailable: "AI 功能目前不可用，报告会不带总结发送。"
 aiRules:
   label: "用一句话描述"
   example: "搜索引擎来的访客比上周同期少了 30% 时提醒我"
@@ -4541,9 +4549,9 @@ aiRules:
 systemSettings:
   ai:
     title: "AI 功能"
-    description: "使用 Cloudflare Workers AI 解读图表、填写通知规则。"
+    description: "使用 Cloudflare Workers AI 解读图表、填写通知规则、总结报告。"
     enabled: "启用 AI 功能"
-    enabledHint: "数据只会发送给你自己的 Cloudflare 账户中的 Workers AI。解读图表时，发送图表中显示的数据；填写通知规则时，发送输入的那句话、团队的项目名称，以及最近数据中的页面、来源、城市、事件等名称。"
+    enabledHint: "数据只会发送给你自己的 Cloudflare 账户中的 Workers AI。解读图表时，发送图表中显示的数据；填写通知规则时，发送输入的那句话、团队的项目名称，以及最近数据中的页面、来源、城市、事件等名称；总结报告时，发送报告中的合计数字，以及热门页面和来源。"
     bindingMissing: "当前部署缺少 AI 功能所需的绑定（AI 或 AI_LEDGER_DO）。请用部署工具升级 InsightFlare 以添加绑定。"
     dailyLimit: "每日上限（神经元）"
     userDailyLimit: "每人每日上限（神经元）"
@@ -4569,6 +4577,8 @@ systemSettings:
     features:
       chart_explanation: "图表解读"
       rule_description: "用一句话填写通知规则"
+      report_summary: "报告总结"
+    background: "定时任务"
   automaticIssueFeedback:
     title: "自动问题反馈"
     description: "自动反馈匿名化的实例性能与错误诊断信息，帮助我们改进 InsightFlare"

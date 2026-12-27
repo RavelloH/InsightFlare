@@ -41,6 +41,13 @@ describe("what a message shows", () => {
     expect(ruleName).toBe("Daily traffic report");
   });
 
+  it("starts a report with what a model wrote about it", () => {
+    expect(show("report").overview).toEqual([]);
+    expect(
+      show("report", { overview: ["More visitors.", "", 5] }).overview,
+    ).toEqual(["More visitors."]);
+  });
+
   it("shows older reports without what they do not have", () => {
     const { lead, figures, note, picture, rankings } = show("report", {
       range: { label: "2026-06-29" },

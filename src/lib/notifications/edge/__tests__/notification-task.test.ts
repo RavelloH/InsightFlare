@@ -18,6 +18,7 @@ const evaluateNotificationRule = vi.hoisted(() => vi.fn());
 const createNotificationMessage = vi.hoisted(() => vi.fn());
 const deliverNotificationMessage = vi.hoisted(() => vi.fn());
 const loadNotificationChart = vi.hoisted(() => vi.fn());
+const summarizeReport = vi.hoisted(() => vi.fn());
 const CLOCK_KEY = "__insightflare_e2e_clock__";
 afterEach(() => {
   Reflect.deleteProperty(globalThis, CLOCK_KEY);
@@ -38,6 +39,10 @@ vi.mock("@/lib/notifications/edge/message-store", async (importOriginal) => ({
 }));
 vi.mock("@/lib/notifications/edge/chart-data", () => ({
   loadNotificationChart,
+}));
+vi.mock("@/lib/edge/ai/report-summary", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  summarizeReport,
 }));
 vi.mock("@/lib/notifications/edge/delivery", () => ({
   deliverNotificationMessage,
@@ -582,6 +587,69 @@ describe("notification task", () => {
     expect(zhInput.bodyText).toContain("核心指标");
     expect(enInput.data.locale).toBe("en");
     expect(zhInput.data.locale).toBe("zh");
+  });
+
+  it("summarizes a report once per language, and sends it either way", async () => {
+    evaluateNotificationRule.mockResolvedValue({
+      status: "triggered",
+      message: {
+        type: "report",
+        severity: "info",
+        requiresAttention: false,
+        title: "Report",
+        summary: "Summary",
+        bodyText: "Body",
+        data: { siteDomain: "example.com" },
+      },
+    });
+    resolveNotificationRecipients.mockResolvedValue(
+      ["en", "zh", "en"].map((preferredLocale, index) => ({
+        id: `user-${index}`,
+        email: `${index}@example.test`,
+        preferencesJson: "{}",
+        preferredLocale,
+      })),
+    );
+    createNotificationMessage.mockResolvedValue(message());
+    deliverNotificationMessage.mockResolvedValue(message());
+    summarizeReport.mockImplementation((_env, locale) =>
+      Promise.resolve(
+        locale === "en"
+          ? { ok: true, sentences: ["More visitors."] }
+          : { ok: false, reason: "timeout" },
+      ),
+    );
+    const run = context();
+    const send = (condition: Record<string, unknown>) =>
+      runNotificationRuleManually({
+        env: {} as never,
+        context: run,
+        rule: rule({ type: "report", condition }),
+      });
+    const created = () =>
+      createNotificationMessage.mock.calls.map(([, input]) => input);
+
+    await send({ reportType: "daily" });
+    expect(summarizeReport).not.toHaveBeenCalled();
+    createNotificationMessage.mockClear();
+
+    await send({ reportType: "daily", aiSummary: true });
+    expect(summarizeReport.mock.calls.map(([, locale]) => locale)).toEqual([
+      "en",
+      "zh",
+    ]);
+    expect(created().map(({ data }) => data.overview)).toEqual([
+      ["More visitors."],
+      undefined,
+      ["More visitors."],
+    ]);
+    expect(created()[0].bodyText).toContain("- More visitors.");
+    expect(run.events).toContain("notification_report_summary_skipped");
+    createNotificationMessage.mockClear();
+
+    summarizeReport.mockRejectedValue(new Error("ledger is away"));
+    await send({ reportType: "daily", aiSummary: true });
+    expect(created()).toHaveLength(3);
   });
 
   it("creates manual test notifications and handles missing test recipients", async () => {

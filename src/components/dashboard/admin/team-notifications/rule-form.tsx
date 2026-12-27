@@ -62,6 +62,7 @@ import {
   usesTimezone,
   WEEK_DAY_INDEXES,
 } from "./model";
+import { ReportSummaryField } from "./report-summary-field";
 import { RuleDescriber } from "./rule-describer";
 function RuleFormSection({
   title,
@@ -335,6 +336,14 @@ export function RuleFormFields({
                         </SelectContent>
                       </Select>
                     </Field>
+                    <div className="md:col-span-3">
+                      <ReportSummaryField
+                        teamId={teamId}
+                        copy={messages.aiReports}
+                        checked={form.aiSummary}
+                        onChange={(aiSummary) => onChange({ aiSummary })}
+                      />
+                    </div>
                   </div>
                 ) : form.type === "insight" ? (
                   <InsightConditionFields
