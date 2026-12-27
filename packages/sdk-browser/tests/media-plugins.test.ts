@@ -385,6 +385,158 @@ describe("YouTube players", () => {
       ),
     ).toEqual([]);
   });
+
+  it("stops focus polling and cancels the handshake when collection is disabled", () => {
+    const page = visit("youtube", FRAME);
+    const player = embed(page);
+    player.click();
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    page.api().setMode("disabled");
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(5000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(player.asked()).toEqual([]);
+  });
+
+  it("recovers a cancelled YouTube handshake after re-enable and refocus without replaying revoked data or duplicating completed handshakes", async () => {
+    const page = visit("youtube", FRAME);
+    const player = embed(page);
+
+    // 1. First focus schedules the 1000ms handshake timer; revoke before timeout.
+    player.click();
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    expect(player.asked()).toEqual([]);
+    page.api().setMode("disabled");
+    expect(vi.getTimerCount()).toBe(0);
+
+    // 2. While disabled, time passing and player messages must neither post nor record.
+    vi.advanceTimersByTime(5000);
+    player.say(info({ playerState: 1, currentTime: 0 }));
+    expect(vi.getTimerCount()).toBe(0);
+    expect(player.asked()).toEqual([]);
+    expect(await media(page)).toEqual([]);
+
+    // 3. Re-enable and refocus the same unanswered iframe: handshake recovers cleanly.
+    page.api().setMode("active");
+    player.click();
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    expect(player.asked()).toEqual([]);
+    vi.advanceTimersByTime(1000);
+    expect(player.asked()).toEqual([
+      [{ event: "listening", channel: "widget" }, "https://www.youtube.com"],
+    ]);
+
+    // 4. Subsequent revoke/re-enable/refocus after the handshake was already sent
+    //    must not issue a duplicate handshake.
+    page.api().setMode("disabled");
+    expect(vi.getTimerCount()).toBe(0);
+    page.api().setMode("active");
+    player.click();
+    vi.advanceTimersByTime(1000);
+    expect(player.asked()).toHaveLength(1);
+
+    // 5. Playback after recovery records only post-recovery data (no revoked replay).
+    player.say(info({ playerState: 1, currentTime: 5 }));
+    now += 2000;
+    player.say(info({ playerState: 0, currentTime: 7 }));
+    expect(await summary(page)).toEqual([
+      ["start"],
+      ["end", 2000, undefined, true],
+    ]);
+  });
+
+  it.each([
+    ["data-insightflare-private", false],
+    ["data-insightflare-private", true],
+    ["data-insightflare-ignore", false],
+    ["data-insightflare-ignore", true],
+  ] as const)(
+    "skips delayed handshake while %s is set (ancestor=%s), recovers once public again, and does not duplicate sent handshakes",
+    async (attr, onAncestor) => {
+      const page = visit("youtube", `<div>${FRAME}</div>`);
+      const player = embed(page);
+      const target = onAncestor ? player.frame.parentElement! : player.frame;
+
+      // 1. Public first focus schedules the 1000ms handshake timer.
+      player.click();
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      expect(player.asked()).toEqual([]);
+
+      // 2. Marking the iframe or an ancestor private before timeout suppresses
+      //    the delayed handshake and ignores private-period playback messages.
+      target.setAttribute(attr, "");
+      vi.advanceTimersByTime(1000);
+      expect(player.asked()).toEqual([]);
+      player.click();
+      vi.advanceTimersByTime(1000);
+      expect(player.asked()).toEqual([]);
+      player.say(info({ playerState: 1, currentTime: 0 }));
+      expect(await media(page)).toEqual([]);
+
+      // Move focus off the iframe so look() stops before testing refocus recovery.
+      Object.defineProperty(page.doc, "activeElement", {
+        configurable: true,
+        get: () => page.doc.body,
+      });
+      vi.advanceTimersByTime(1000);
+      expect(vi.getTimerCount()).toBe(0);
+
+      // 3. Removing the private marker and refocusing recovers the undispatched
+      //    handshake after the normal 1000ms delay.
+      target.removeAttribute(attr);
+      player.click();
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      expect(player.asked()).toEqual([]);
+      vi.advanceTimersByTime(1000);
+      expect(player.asked()).toEqual([
+        [{ event: "listening", channel: "widget" }, "https://www.youtube.com"],
+      ]);
+
+      // 4. Re-toggling privacy and refocusing after the handshake was sent must
+      //    not issue a duplicate handshake.
+      target.setAttribute(attr, "");
+      Object.defineProperty(page.doc, "activeElement", {
+        configurable: true,
+        get: () => page.doc.body,
+      });
+      vi.advanceTimersByTime(1000);
+      target.removeAttribute(attr);
+      player.click();
+      vi.advanceTimersByTime(1000);
+      expect(player.asked()).toHaveLength(1);
+
+      // 5. Playback after recovery tracks cleanly without replaying private data,
+      //    and refocusing after established playback never duplicates handshakes.
+      player.say(info({ playerState: 1, currentTime: 10 }));
+      now += 3000;
+      player.say(info({ playerState: 0, currentTime: 13 }));
+      expect(await summary(page)).toEqual([
+        ["start"],
+        ["end", 3000, undefined, true],
+      ]);
+      player.click();
+      vi.advanceTimersByTime(1000);
+      expect(player.asked()).toHaveLength(1);
+    },
+  );
+
+  it("fails silently if iframe.src is cleared during the handshake delay", () => {
+    for (const clear of [
+      (frame: HTMLIFrameElement) => {
+        frame.src = "";
+      },
+      (frame: HTMLIFrameElement) => {
+        frame.removeAttribute("src");
+      },
+    ]) {
+      const page = visit("youtube", FRAME);
+      const player = embed(page);
+      player.click();
+      clear(player.frame);
+      expect(() => vi.advanceTimersByTime(1000)).not.toThrow();
+      expect(player.asked()).toEqual([]);
+    }
+  });
 });
 
 describe("Vimeo players", () => {
@@ -456,5 +608,33 @@ describe("Vimeo players", () => {
     );
     embed(page).say({ event: "playing", data: { seconds: 0, duration: 9 } });
     expect(await media(page)).toEqual([]);
+  });
+
+  it("stops focus polling and sends no messages after collection is disabled", () => {
+    const page = visit("vimeo", FRAME + FRAME);
+    const [first, second] = [embed(page, 0), embed(page, 1)];
+    first.focus();
+    page.win.dispatchEvent(new page.win.Event("blur"));
+    page.api().setMode("disabled");
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(5000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(first.asked()).toEqual([]);
+    expect(second.asked()).toEqual([]);
+
+    page.api().setMode("active");
+    first.click();
+    const firstAskCount = first.asked().length;
+    expect(firstAskCount).toBeGreaterThan(5);
+    page.api().setMode("disabled");
+    expect(vi.getTimerCount()).toBe(0);
+    second.focus();
+    vi.advanceTimersByTime(5000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(second.asked()).toEqual([]);
+
+    page.api().setMode("active");
+    first.click();
+    expect(first.asked()).toHaveLength(firstAskCount);
   });
 });

@@ -96,6 +96,54 @@ async function walk(root, prefix = "") {
   }
   return result.sort((a, b) => a.localeCompare(b, "en"));
 }
+function hasEffectiveDurableObjectClass(migrations, className) {
+  const activeClasses = new Set();
+  for (const entry of migrations) {
+    if (typeof entry?.tag !== "string" || !entry.tag.trim()) continue;
+    if (Array.isArray(entry.renamed_classes)) {
+      const renamedFrom = new Set();
+      const renamedTo = new Set();
+      for (const item of entry.renamed_classes) {
+        if (!item || typeof item !== "object") continue;
+        const from = typeof item.from === "string" ? item.from.trim() : "";
+        const to = typeof item.to === "string" ? item.to.trim() : "";
+        if (from && activeClasses.has(from)) {
+          renamedFrom.add(from);
+          if (to) renamedTo.add(to);
+        }
+      }
+      for (const name of renamedFrom) {
+        activeClasses.delete(name);
+      }
+      for (const name of renamedTo) {
+        activeClasses.add(name);
+      }
+    }
+    if (Array.isArray(entry.new_sqlite_classes)) {
+      for (const name of entry.new_sqlite_classes) {
+        if (typeof name === "string" && name.trim()) {
+          activeClasses.add(name.trim());
+        }
+      }
+    }
+    if (Array.isArray(entry.new_classes)) {
+      for (const name of entry.new_classes) {
+        if (typeof name === "string" && name.trim()) {
+          activeClasses.add(name.trim());
+        }
+      }
+    }
+    if (Array.isArray(entry.deleted_classes)) {
+      for (const name of entry.deleted_classes) {
+        if (typeof name === "string" && name.trim()) {
+          activeClasses.delete(name.trim());
+        }
+      }
+    }
+  }
+  return activeClasses.has(className);
+}
+
 function sanitizedConfig(config) {
   assert(
     config?.name === "insightflare" &&
@@ -136,6 +184,17 @@ function sanitizedConfig(config) {
       doMigrations.length <= 50 &&
       doMigrations.every((item) => /^[a-zA-Z0-9_.-]{1,128}$/.test(item.tag)),
     "invalid Durable Object migration history",
+  );
+  const hasTaskRunnerBinding = bindings.durableObjects.some(
+    (item) => item.name === "TASK_RUNNER_DO" && item.className === "TaskRunner",
+  );
+  const hasTaskRunnerMigration = hasEffectiveDurableObjectClass(
+    doMigrations,
+    "TaskRunner",
+  );
+  assert(
+    hasTaskRunnerBinding && hasTaskRunnerMigration,
+    'missing required TASK_RUNNER_DO binding (class_name = "TaskRunner") and/or TaskRunner migration (v5)',
   );
   const allowedVars = [
     "SESSION_WINDOW_MINUTES",

@@ -619,6 +619,12 @@ export function createConversionBatch<Input, Output>(
       const results = await (operation
         ? runWithD1Operation(operation, merged)
         : merged());
+      if (results === "budgetFallback" && group.length > 2) {
+        const half = Math.ceil(group.length / 2);
+        await flush(group.slice(0, half), collector);
+        await flush(group.slice(half), collector);
+        return;
+      }
       if (typeof results === "string") {
         collector?.recordConversionBatch(results, size);
         for (const entry of group) entry.resolve(undefined);
@@ -736,6 +742,12 @@ export function createConversionBatch<Input, Output>(
     },
   };
 }
+
+/** Reads of one site and period share a statement if this is the same too. */
+export const datasetKey = (dataset: {
+  readonly ctes: string;
+  readonly bindings: readonly unknown[];
+}): string => JSON.stringify([dataset.ctes, dataset.bindings]);
 
 export function fitsConversionBatch(sql: string, bindingCount: number) {
   return (

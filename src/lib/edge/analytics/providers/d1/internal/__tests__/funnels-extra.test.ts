@@ -230,8 +230,30 @@ describe("conversion batches", () => {
     expect(most).toBe(1);
     expect(outcomes).toEqual({
       stepLimit: { events: 1, items: 1 },
-      budgetFallback: { events: 1, items: 3 },
+      budgetFallback: { events: 1, items: 2 },
+      singleton: { events: 1, items: 1 },
     });
+  });
+
+  it("splits a group that does not fit into one statement", async () => {
+    const statements: number[][] = [];
+    const batch = createConversionBatch<number, string>(async (inputs) => {
+      if (inputs.length > 3) return "budgetFallback";
+      statements.push([...inputs]);
+      return inputs.map((input) => "shared-" + input);
+    });
+    const { result } = await logged(() =>
+      batch.run([0, 1, 2, 3, 4], (id) =>
+        batch.read("site", window, { input: id }, async () => "single"),
+      ),
+    );
+    expect(result).toMatchObject({
+      value: [0, 1, 2, 3, 4].map((id) => "shared-" + id),
+    });
+    expect(statements).toEqual([
+      [0, 1, 2],
+      [3, 4],
+    ]);
   });
 
   it("keeps the operation of its reads when another child settles last", async () => {

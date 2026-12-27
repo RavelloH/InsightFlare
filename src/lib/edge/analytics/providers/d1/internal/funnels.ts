@@ -19,7 +19,11 @@ import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 
 import { queryD1All } from "./core";
-import { createConversionBatch, fitsConversionBatch } from "./core-sources";
+import {
+  createConversionBatch,
+  datasetKey,
+  fitsConversionBatch,
+} from "./core-sources";
 import { encodeD1FunnelConfig } from "./funnel-config-validation";
 import {
   assertHistoricalConfigShape,
@@ -264,16 +268,7 @@ const funnelBatch = createConversionBatch<
   FunnelAnalysis
 >(async (inputs) => {
   const { env, dataset } = inputs[0]!;
-  if (
-    inputs.some(
-      (item) =>
-        item.env.DB !== env.DB ||
-        item.dataset.ctes !== dataset.ctes ||
-        JSON.stringify(item.dataset.bindings) !==
-          JSON.stringify(dataset.bindings),
-    )
-  )
-    return "sourceFallback";
+  if (inputs.some((item) => item.env.DB !== env.DB)) return "sourceFallback";
   const plan = trailPlan(
     inputs.map((item) => item.config),
     dataset,
@@ -311,7 +306,9 @@ export async function queryFunnelAnalysis(
   return funnelBatch.read(
     siteId,
     window,
-    overLimit ? { skip: "stepLimit" } : { input: { env, config, dataset } },
+    overLimit
+      ? { skip: "stepLimit" }
+      : { input: { env, config, dataset }, group: datasetKey(dataset) },
     async () => {
       const read = <Row extends object>(plan: {
         readonly sql: string;

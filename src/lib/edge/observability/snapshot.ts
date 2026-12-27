@@ -240,7 +240,13 @@ export function toInvocationSnapshot(
       perf.d1SqlDurationMs,
     ),
     totalAttempts: valueOrAbsent(perf.d1AttemptsCoverage, perf.d1TotalAttempts),
-    retries: valueOrAbsent(perf.d1AttemptsCoverage, perf.d1Retries),
+    retries: valueOrAbsent(
+      (perf.d1Retries ?? 0) > 0 &&
+        (!perf.d1AttemptsCoverage || perf.d1AttemptsCoverage === "unavailable")
+        ? "partial"
+        : perf.d1AttemptsCoverage,
+      perf.d1Retries,
+    ),
   });
   const safeCount = (value: number | undefined): number =>
     typeof value === "number" && Number.isFinite(value) && value >= 0
