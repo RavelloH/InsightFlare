@@ -144,12 +144,14 @@ describe("entry and exit pages of sessions", () => {
   });
 
   it("keeps a page that holds a NUL character", async () => {
-    // This SQLite client shows a text up to that character.
-    const odd = "/odd\u0000page";
     db.prepare(
       "UPDATE visits SET pathname=? WHERE visit_id IN ('b1','b2')",
-    ).run(odd);
-    const value = expect.objectContaining({ value: "/odd", visitors: 1 });
+    ).run("/odd\u0000page");
+    // Older SQLite clients show a text only up to that character.
+    const stored = db
+      .prepare("SELECT pathname FROM visits WHERE visit_id='b1'")
+      .get()?.pathname;
+    const value = expect.objectContaining({ value: stored, visitors: 1 });
     const [entry, exit] = await together(() =>
       Promise.all([read("entry"), read("exit")]),
     );
