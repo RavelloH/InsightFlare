@@ -401,6 +401,9 @@ function InsightDetails({
   const { locale, messages } = text;
   const copy = messages.insights.detail;
   const { timeZone } = item;
+  const allMonth =
+    item.signals.length > 0 &&
+    item.signals.every((signal) => signal.window === "month");
   const detail = useQuery({
     queryKey: insightKeys.detail(siteId, item),
     queryFn: ({ signal }) => fetchInsightDetail(siteId, item.id, signal),
@@ -422,7 +425,9 @@ function InsightDetails({
               <TableHead>{copy.what}</TableHead>
               <TableHead>{copy.day}</TableHead>
               <TableHead className="text-right">{copy.value}</TableHead>
-              <TableHead className="text-right">{copy.expected}</TableHead>
+              <TableHead className="text-right">
+                {allMonth ? copy.before : copy.expected}
+              </TableHead>
               <TableHead className="text-right">{copy.change}</TableHead>
               <TableHead className="w-10">
                 <span className="sr-only">{copy.view}</span>

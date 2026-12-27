@@ -240,7 +240,7 @@ export function insightContent(
       .map((item) =>
         siteCount > 1 ? titleWithSite(item) : itemTitle(locale, item),
       )
-      .join(locale === "en" ? "; " : "；"),
+      .join(locale === "en" ? "; " : locale === "ja" ? "、" : "；"),
   };
 }
 

@@ -23,12 +23,14 @@ export const TypicalDayChart = memo(function TypicalDayChart({
   typical,
   today,
   formats,
+  locale,
   labels,
 }: {
   readonly typical: readonly TypicalHour[];
   /** Full hours of today only; null on the other kind of day. */
   readonly today: readonly number[] | null;
   readonly formats: PatternFormats;
+  readonly locale: string;
   readonly labels: { usual: string; range: string; today: string };
 }) {
   const data = useMemo(
@@ -65,7 +67,7 @@ export const TypicalDayChart = memo(function TypicalDayChart({
             axisLine={false}
             tickFormatter={(value: number) => formats.compact(value)}
           />
-          <ChartTooltip content={<ChartTooltipContent />} />
+          <ChartTooltip content={<ChartTooltipContent locale={locale} />} />
           <Area
             type="linear"
             dataKey="range"

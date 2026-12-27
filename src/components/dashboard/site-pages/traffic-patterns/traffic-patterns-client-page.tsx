@@ -266,6 +266,9 @@ export function TrafficPatternsClientPage({
   }, [metric, now, timeZone, today, year.data]);
 
   const metricLabel = metric === "views" ? labels.views : labels.sessions;
+  const metricNoun =
+    metric === "views" ? labels.viewsNoun : labels.sessionsNoun;
+  const chartLocale = intlLocale(locale);
   const patterned = !!clock && isPatterned(clock);
   const weekend = profile?.weekend;
   const burst = profile?.burst;
@@ -387,7 +390,7 @@ export function TrafficPatternsClientPage({
     view === "reference" ? otherPlaced.data?.unplaced : placed.data?.unplaced;
   const note = `${formatI18nTemplate(
     view === "difference" ? labels.differenceNote : labels.averageNote,
-    { metric: metricLabel, label: comparisonLabel },
+    { metric: metricNoun, label: comparisonLabel },
   )}${
     basis === "visitor" && view !== "difference" && unplaced?.[metric]
       ? ` ${formatI18nTemplate(labels.unplaced, {
@@ -699,6 +702,7 @@ export function TrafficPatternsClientPage({
                                     : null
                                 }
                                 formats={formats}
+                                locale={chartLocale}
                                 labels={{
                                   usual: labels.usual,
                                   range: labels.usualRange,
@@ -777,6 +781,7 @@ export function TrafficPatternsClientPage({
                         <DayHoursChart
                           values={calendarValues.hours}
                           label={metricLabel}
+                          locale={chartLocale}
                         />
                       ) : null}
                     </div>
