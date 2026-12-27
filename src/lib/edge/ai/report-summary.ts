@@ -189,7 +189,7 @@ const FIELD_NAME =
 
 /** Quantities without a digit, which the data never has. */
 const MULTIPLE =
-  /\b(?:doubl|tripl|quadrupl|halv)\p{L}*|\b(?:twice|thrice|half)\b|[倍番]|一半|半数|半數|半分/iu;
+  /\b(?:doubl|tripl|quadrupl|halv)\p{L}*|\b(?:twice|thrice|half)\b|倍|翻番|一半|半数|半數|半分/iu;
 
 /** Models like to put values into quotation marks, as the data does. */
 const withoutQuotedNumbers = (sentence: string) =>

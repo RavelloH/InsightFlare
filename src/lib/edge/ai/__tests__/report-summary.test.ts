@@ -187,6 +187,14 @@ describe("the summary of a report", () => {
     },
   );
 
+  it("lets the Japanese for most pass", async () => {
+    const sentence = "github.com からの訪問が一番多く、全体の12%でした。";
+    says(sentence);
+    expect(
+      await summarizeReport(env, "ja", report, { leftMs: 60_000 }),
+    ).toEqual({ ok: true, sentences: [sentence] });
+  });
+
   it("is not tried again in a run once the model cannot be used", async () => {
     vi.mocked(askWorkersAi).mockResolvedValue({ ok: false, reason: "timeout" });
     const time = { leftMs: 60_000 };
