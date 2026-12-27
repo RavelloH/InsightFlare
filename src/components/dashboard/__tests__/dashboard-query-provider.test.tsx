@@ -171,6 +171,15 @@ describe("DashboardQueryProvider", () => {
     );
     expect(query!.window.preset).toBe("custom");
     await act(async () => controls.adoptWindow(opened));
+    expect(query!.window).toEqual(opened);
+    // Back to the range of the dashboard by hand: no longer the older window.
+    await act(async () =>
+      controls.setCustomRange({ from: now - 90_000_000, to: now - 3_600_000 }),
+    );
+    await act(async () => controls.setRange("7d"));
+    expect(query!.window.preset).toBe("7d");
+    expect(query!.window.to).toBeGreaterThan(opened.to);
+    await act(async () => controls.adoptWindow(opened));
     const next = resolveTimeWindow("7d", now, { ...zone, interval: "hour" });
     await render(next);
     expect(query!.window).toEqual(next);

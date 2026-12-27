@@ -364,7 +364,8 @@ export function DashboardQueryProvider({
       ),
     [range, maxRangeDays, customRange, interval, timeZone],
   );
-  // Belongs to one page: the next one comes with a window of its own.
+  // Belongs to one page: the next one comes with a window of its own, and a
+  // range that the viewer picks reads up to now.
   const [adopted, setAdopted] = useState<{
     window: TimeWindow;
     page: TimeWindow | undefined;
@@ -375,17 +376,28 @@ export function DashboardQueryProvider({
     // Navigation can supply a newer canonical server window. Reuse it
     // only when the current selection still matches.
     const snapshot = serverWindow;
+    const initialCustomRange =
+      snapshot?.preset === "custom"
+        ? { from: snapshot.from, to: snapshot.to }
+        : null;
     const isInitialSelection =
       snapshot &&
       range === snapshot.preset &&
       interval === snapshot.interval &&
       timeZone === snapshot.timeZone &&
-      // Bounds chosen earlier do not matter to a preset range.
-      (range !== "custom" ||
-        (customRange?.from === snapshot.from &&
-          customRange.to === snapshot.to));
+      // An adopted window may follow a custom range of the page before.
+      (snapshot !== initialWindow ||
+        JSON.stringify(customRange) === JSON.stringify(initialCustomRange));
     return isInitialSelection ? snapshot : resolvedWindow;
-  }, [customRange, serverWindow, interval, range, resolvedWindow, timeZone]);
+  }, [
+    customRange,
+    initialWindow,
+    serverWindow,
+    interval,
+    range,
+    resolvedWindow,
+    timeZone,
+  ]);
 
   // A refresh is a user action, scoped to this canonical selection.
   // Never resurrect a previous refresh after switching selections or routes.
@@ -471,6 +483,7 @@ export function DashboardQueryProvider({
 
   const setRange = useCallback(
     (next: RangePreset) => {
+      setAdopted(null);
       const clampedNext = clampPresetForMaxDays(next, maxRangeDays);
       if (next === "custom" && !customRange) {
         setRangeState(clampedNext);
@@ -504,6 +517,7 @@ export function DashboardQueryProvider({
       );
       setCustomRangeState(normalized);
       if (normalized) {
+        setAdopted(null);
         setRangeState("custom");
         setIntervalState(
           finestIntervalForRange(normalized.from, normalized.to),
