@@ -6,6 +6,7 @@ import {
   type FilterDocument,
   type FilterExpression,
   type FilterScopePreference,
+  formatFilterDsl,
   normalizeFilterDocument,
   parseFilterDsl,
 } from "@/lib/filter-contract";
@@ -23,6 +24,26 @@ export function parseBindingFilter(dsl: string): FilterDocument | null {
     return parseFilterDsl(dsl, analyticsFilterRegistry, {
       audience: "private-dashboard",
     });
+  } catch {
+    return null;
+  }
+}
+
+/** The filter that a dashboard opens with, written as its cards ask for it:
+ * the page applies the saved filter in normalized form. */
+export function openingFilter(defaults: {
+  readonly filterDsl: string;
+  readonly scopePreference: FilterScopePreference;
+}): { filterDsl: string; scopePreference: FilterScopePreference } | null {
+  const filters = parseBindingFilter(defaults.filterDsl);
+  if (!filters) return null;
+  try {
+    return {
+      filterDsl: formatFilterDsl(
+        normalizeFilterDocument(filters, analyticsFilterRegistry),
+      ),
+      scopePreference: filters.root ? defaults.scopePreference : "auto",
+    };
   } catch {
     return null;
   }

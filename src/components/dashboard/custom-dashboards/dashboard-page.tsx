@@ -86,10 +86,7 @@ import {
   type DashboardCardV2,
   type DashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
-import {
-  type CanvasDashboardDetail,
-  type DashboardTransportDetail,
-} from "@/lib/custom-dashboards/contract/resource-v2";
+import { type CanvasDashboardDetail } from "@/lib/custom-dashboards/contract/resource-v2";
 import {
   BASE_LAYOUT_COLUMNS,
   type CardSize,
@@ -117,12 +114,17 @@ import {
   isAutomaticLayout,
 } from "@/lib/custom-dashboards/layout/solver";
 import { withoutCanvasTimeBrush } from "@/lib/custom-dashboards/query/canvas-selection";
+import {
+  currentDashboardOpening,
+  type DashboardOpening,
+  type DashboardOpeningReads,
+  showDashboard,
+} from "@/lib/custom-dashboards/route-loader";
 import { fetchFunnels } from "@/lib/dashboard/client/data";
 import {
   replaceUrlWithoutNavigation,
   useLiveSearchParams,
 } from "@/lib/dashboard/client/history";
-import type { DeferredPrivateReads } from "@/lib/dashboard/client/request";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import {
   DASHBOARD_FILTER_CONTROL_KEYS,
@@ -480,18 +482,22 @@ function useCanvasSavedDefaults(
   defaults: DashboardConfigV2["defaults"],
   searchParams: URLSearchParams,
   appliedDefaults: { current: string | null },
+  opening: DashboardOpeningReads | null | undefined,
 ) {
   const { range: currentRange } = useDashboardQuery();
-  const { setRange, setUiFilters, setScopePreference } =
+  const { setRange, adoptWindow, setUiFilters, setScopePreference } =
     useDashboardQueryControls();
   const defaultRange = defaults.range.preset;
   const [rangeApplied, setRangeApplied] = useState(
     () => appliedDefaults.current === dashboardId,
   );
   useEffect(() => {
+    // The first cards may be on their way for a period that the server chose.
+    if (opening === undefined) return;
     if (appliedDefaults.current !== dashboardId) {
       appliedDefaults.current = dashboardId;
-      if (currentRange !== defaultRange) setRange(defaultRange);
+      if (opening) adoptWindow(opening.window);
+      else if (currentRange !== defaultRange) setRange(defaultRange);
       if (!hasExplicitFilter(searchParams)) {
         const { filterDsl, scopePreference } = defaults;
         try {
@@ -514,11 +520,13 @@ function useCanvasSavedDefaults(
     // The ref guard applies defaults once per dashboard; later runs (new
     // search params, setters, defaults after a save) only confirm the range.
   }, [
+    adoptWindow,
     appliedDefaults,
     currentRange,
     defaults,
     dashboardId,
     defaultRange,
+    opening,
     searchParams,
     setRange,
     setScopePreference,
@@ -534,7 +542,7 @@ function DashboardBody({
   messages,
   catalog,
   links,
-  reads,
+  opening,
   appliedDefaults,
 }: {
   readonly dashboard: CanvasDashboardDetail;
@@ -543,7 +551,8 @@ function DashboardBody({
   readonly messages: AppMessages;
   readonly catalog: SourceCatalog;
   readonly links: DashboardPageLinks;
-  readonly reads?: DeferredPrivateReads | null;
+  /** First cards read ahead; undefined until that is known. */
+  readonly opening: DashboardOpeningReads | null | undefined;
   readonly appliedDefaults: { current: string | null };
 }) {
   const copy = messages.customDashboards;
@@ -711,6 +720,7 @@ function DashboardBody({
     dashboard.config.defaults,
     searchParams,
     appliedDefaults,
+    opening,
   );
 
   const liveSearch = useLiveSearchParams().toString();
@@ -1204,13 +1214,13 @@ function DashboardBody({
             {copy.empty}
           </p>
         ) : (
-          // SSR planned card reads for the default range; hand them over only
-          // once that range is applied so the first render matches them.
+          // The first cards were read for the default range; hand them over
+          // only once that range is applied, so the first render matches them.
           <DashboardReadTransportProvider
             ready={rangeApplied}
             reads={
               !hasRefreshed && rangeApplied && currentRange === defaultRange
-                ? reads
+                ? opening?.reads
                 : null
             }
           >
@@ -1596,10 +1606,46 @@ function DashboardBody({
   return content;
 }
 
+/** A card that is still not there by then is read by the page itself. The
+ * server gives a card up earlier, so only a lost connection takes this long. */
+const OPENING_READ_LIMIT_MS = 20_000;
+
+function useOpeningReads(
+  opening: DashboardOpening | null,
+): DashboardOpeningReads | null | undefined {
+  const [started, setStarted] = useState<
+    DashboardOpeningReads | null | undefined
+  >(opening ? undefined : null);
+  useEffect(() => {
+    let current = true;
+    void opening?.reads
+      .catch(() => null)
+      .then((value) => {
+        if (!current) return;
+        if (!value) return setStarted(null);
+        const limit = new Promise<null>((resolve) => {
+          setTimeout(() => resolve(null), OPENING_READ_LIMIT_MS);
+        });
+        setStarted({
+          ...value,
+          reads: Object.fromEntries(
+            Object.entries(value.reads).map(([key, read]) => [
+              key,
+              Promise.race([read, limit]),
+            ]),
+          ),
+        });
+      });
+    return () => {
+      current = false;
+    };
+  }, [opening]);
+  return started;
+}
+
 export function CustomDashboardPage({
   dashboardId,
-  deferred,
-  reads,
+  opening: routeOpening,
   userId,
   locale,
   messages,
@@ -1607,12 +1653,8 @@ export function CustomDashboardPage({
   links,
 }: {
   readonly dashboardId: string;
-  /** SSR snapshot of the config; null on client navigation. */
-  readonly deferred?: Promise<{
-    dashboard: DashboardTransportDetail;
-  } | null> | null;
-  /** First-screen card reads streamed by SSR. */
-  readonly reads?: DeferredPrivateReads | null;
+  /** The config and first cards from SSR; null on client navigation. */
+  readonly opening?: DashboardOpening | null;
   readonly userId: string;
   readonly locale: Locale;
   readonly messages: AppMessages;
@@ -1622,8 +1664,13 @@ export function CustomDashboardPage({
 }) {
   const copy = messages.customDashboards;
   const appliedDefaults = useRef<string | null>(null);
+  const [opening] = useState(
+    () => routeOpening ?? currentDashboardOpening(dashboardId),
+  );
+  useEffect(() => showDashboard(dashboardId, opening), [dashboardId, opening]);
+  const openingReads = useOpeningReads(opening);
   const query = useQuery(
-    canvasDashboardDetailQueryOptions(userId, dashboardId, deferred),
+    canvasDashboardDetailQueryOptions(userId, dashboardId, opening?.deferred),
   );
   const teamId = query.data?.dashboard.teamId;
   const catalogTeams = useMemo(
@@ -1650,7 +1697,12 @@ export function CustomDashboardPage({
           messages={messages}
           catalog={catalog}
           links={links}
-          reads={reads}
+          opening={
+            openingReads &&
+            openingReads.revision !== query.data.dashboard.revision
+              ? null
+              : openingReads
+          }
           appliedDefaults={appliedDefaults}
         />
       ) : state === "loading" ? (

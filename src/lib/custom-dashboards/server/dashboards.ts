@@ -958,7 +958,9 @@ function canvasCardBatchStream(
   });
 }
 
-function canvasSelectionReadInput(
+/** What every card of one saved-card request shares. Null when the selection
+ * is not valid. */
+export function canvasSelectionReadInput(
   session: EdgeSessionClaims,
   dashboardTeamId: string | null,
   config: CanvasReadableConfig,
@@ -970,6 +972,8 @@ function canvasSelectionReadInput(
   return {
     session,
     dashboardTeamId,
+    // Every concrete source is authorized again by the host on each request.
+    allowScopedExplore: true,
     config: applyCanvasCardSelection(config, {
       ...selection,
       filterDsl: selectedFilter.filterDsl,
@@ -1092,10 +1096,13 @@ async function canvasCardData(
       row.teamId !== null &&
       row.configVersion === DASHBOARD_CONFIG_VERSION_V2;
   }
-  const base = canvasSelectionReadInput(session, row.teamId, config, selection);
-  if (!base) return fail(request, 400, "invalid_dashboard");
-  // Every concrete source is authorized again by the host on this request.
-  const input = { ...base, allowScopedExplore: true };
+  const input = canvasSelectionReadInput(
+    session,
+    row.teamId,
+    config,
+    selection,
+  );
+  if (!input) return fail(request, 400, "invalid_dashboard");
   if (batchIds)
     return readPrivateCanvasBatch(request, env, config, batchIds, input);
   const card = config.cards.find((entry) => entry.id === cardId);

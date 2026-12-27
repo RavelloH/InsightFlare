@@ -59,6 +59,8 @@ interface DashboardQueryContextValue {
   scopePreference: FilterScopePreference;
   customRange: CustomTimeRange | null;
   setRange: (range: RangePreset) => void;
+  /** Shows the period that the server has already read data for. */
+  adoptWindow: (window: TimeWindow) => void;
   refreshWindow: (explicitNow?: number) => void;
   setCustomRange: (range: CustomTimeRange | null) => void;
   setInterval: (interval: DashboardInterval) => void;
@@ -362,10 +364,17 @@ export function DashboardQueryProvider({
       ),
     [range, maxRangeDays, customRange, interval, timeZone],
   );
+  // Belongs to one page: the next one comes with a window of its own.
+  const [adopted, setAdopted] = useState<{
+    window: TimeWindow;
+    page: TimeWindow | undefined;
+  } | null>(null);
+  const serverWindow =
+    adopted && adopted.page === initialWindow ? adopted.window : initialWindow;
   const canonicalWindow = useMemo(() => {
     // Navigation can supply a newer canonical server window. Reuse it
     // only when the current selection still matches.
-    const snapshot = initialWindow;
+    const snapshot = serverWindow;
     const initialCustomRange =
       snapshot?.preset === "custom"
         ? { from: snapshot.from, to: snapshot.to }
@@ -377,7 +386,7 @@ export function DashboardQueryProvider({
       timeZone === snapshot.timeZone &&
       JSON.stringify(customRange) === JSON.stringify(initialCustomRange);
     return isInitialSelection ? snapshot : resolvedWindow;
-  }, [customRange, initialWindow, interval, range, resolvedWindow, timeZone]);
+  }, [customRange, serverWindow, interval, range, resolvedWindow, timeZone]);
 
   // A refresh is a user action, scoped to this canonical selection.
   // Never resurrect a previous refresh after switching selections or routes.
@@ -479,6 +488,15 @@ export function DashboardQueryProvider({
     [customRange, maxRangeDays, timeZone],
   );
 
+  const adoptWindow = useCallback(
+    (next: TimeWindow) => {
+      setRangeState(next.preset);
+      setIntervalState(next.interval);
+      setAdopted({ window: next, page: initialWindow });
+    },
+    [initialWindow],
+  );
+
   const setCustomRange = useCallback(
     (next: CustomTimeRange | null) => {
       const normalized = clampCustomRangeToMaxDays(
@@ -564,6 +582,7 @@ export function DashboardQueryProvider({
       scopePreference,
       customRange,
       setRange,
+      adoptWindow,
       refreshWindow,
       setCustomRange,
       setInterval,
@@ -584,6 +603,7 @@ export function DashboardQueryProvider({
       scopePreference,
       customRange,
       setRange,
+      adoptWindow,
       refreshWindow,
       setCustomRange,
       setInterval,
@@ -628,6 +648,7 @@ function useDashboardQueryContext(): DashboardQueryContextValue {
       scopePreference: "auto",
       customRange: null,
       setRange: () => {},
+      adoptWindow: () => {},
       refreshWindow: () => {},
       setCustomRange: () => {},
       setInterval: () => {},

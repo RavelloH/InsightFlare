@@ -1,4 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
+import { getRequest } from "@tanstack/react-start/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -9,8 +10,12 @@ import { migrateDashboardConfigV1 } from "@/lib/custom-dashboards/contract/confi
 import { demoOverviewConfig } from "@/lib/custom-dashboards/presets/__tests__/answers";
 import { startCanvasDashboardReads } from "@/lib/custom-dashboards/server/canvas-initial-reads";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
-import { getDashboardRuntime } from "@/lib/dashboard/server";
+import {
+  getDashboardProfile,
+  getDashboardRuntime,
+} from "@/lib/dashboard/server";
 import { resolveDashboardSession } from "@/lib/edge/analytics/providers/d1/operations/team-dashboard";
+import { enableRequestReadCache } from "@/lib/edge/runtime/request-read-cache";
 
 vi.mock("@tanstack/react-start", () => ({
   createServerFn: () => {
@@ -27,7 +32,11 @@ vi.mock("@tanstack/react-start", () => ({
     return builder;
   },
 }));
-vi.mock("@/lib/dashboard/server", () => ({ getDashboardRuntime: vi.fn() }));
+vi.mock("@tanstack/react-start/server", () => ({ getRequest: vi.fn() }));
+vi.mock("@/lib/dashboard/server", () => ({
+  getDashboardProfile: vi.fn(),
+  getDashboardRuntime: vi.fn(),
+}));
 vi.mock("@/lib/edge/analytics/providers/d1/operations/team-dashboard", () => ({
   resolveDashboardSession: vi.fn(),
 }));
@@ -41,55 +50,106 @@ vi.mock("@/lib/custom-dashboards/server/canvas-initial-reads", () => ({
 const { loadCustomDashboardPage } =
   await import("@/lib/custom-dashboards/route-data");
 const load = loadCustomDashboardPage as unknown as (input: {
-  data: { dashboardId: unknown; search: unknown };
-}) => Promise<{ detail: string | null; reads: Record<string, unknown> }>;
+  data: { dashboardId: unknown; search: unknown; columns?: unknown };
+}) => Promise<{
+  detail: string | null;
+  window: unknown;
+  reads: Record<string, unknown>;
+}>;
 
 const id = "00000000-0000-4000-8000-00000000d001";
 const session = { userId: "u1" };
 const body = JSON.stringify({
   dashboard: { id, config: migrateDashboardConfigV1(demoOverviewConfig()) },
 });
+const window = { from: 1, to: 2, preset: "7d" };
 const reads = { "/api/private/dashboards/d1?view=data": Promise.resolve(null) };
+
+function visit(url: string, headers: Record<string, string> = {}) {
+  // Not a Request: it would drop the hints that only a browser may send.
+  const request = { url, headers: new Headers(headers) } as Request;
+  vi.mocked(getRequest).mockReturnValue(request as never);
+  vi.mocked(getDashboardRuntime).mockResolvedValue({
+    request,
+    env: { DB: {} },
+    url: "https://app.test/zh/app",
+  } as never);
+}
+const actor = () => vi.mocked(startCanvasDashboardReads).mock.calls.at(-1)![2];
 
 describe("SSR dashboard page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(getDashboardRuntime).mockResolvedValue({
-      request: new Request("https://app.test/zh/app"),
-      env: { DB: {} },
-      url: "https://app.test/zh/app",
+    visit("https://app.test/zh/app");
+    vi.mocked(getDashboardProfile).mockResolvedValue({
+      user: { timeZone: "Asia/Shanghai" },
     } as never);
     vi.mocked(resolveDashboardSession).mockResolvedValue(session as never);
     vi.mocked(handleDashboards).mockImplementation(
       async () => new Response(body),
     );
-    vi.mocked(startCanvasDashboardReads).mockResolvedValue(reads as never);
+    vi.mocked(startCanvasDashboardReads).mockReturnValue({
+      window,
+      reads,
+    } as never);
   });
 
   it("reads the config through the private handler and starts card reads", async () => {
     await expect(
       load({ data: { dashboardId: id, search: "" } }),
-    ).resolves.toEqual({ detail: body, reads });
+    ).resolves.toEqual({ detail: body, window, reads });
     const [request, , input] = vi.mocked(handleDashboards).mock.calls[0]!;
     expect(request.url).toBe(
       `https://app.test/api/private/dashboards/${id}?configVersion=2`,
     );
     expect(request.method).toBe("GET");
     expect(input).toEqual({ session, dashboardId: id });
-    const [config, , actor] = vi.mocked(startCanvasDashboardReads).mock
-      .calls[0]!;
+    const [config] = vi.mocked(startCanvasDashboardReads).mock.calls[0]!;
     expect(config.cards).toHaveLength(6);
     expect(config.version).toBe(2);
-    expect(actor).toEqual({ dashboardId: id, dashboardTeamId: null, session });
+    expect(actor()).toEqual({
+      dashboardId: id,
+      dashboardTeamId: null,
+      session,
+      timeZone: "Asia/Shanghai",
+    });
+  });
+
+  it("reads the page once when the shell and the route ask for it", async () => {
+    enableRequestReadCache((await getDashboardRuntime()).request);
+    const input = { data: { dashboardId: id, search: "" } };
+    const [first, second] = await Promise.all([load(input), load(input)]);
+    expect(second.reads).toBe(first.reads);
+    expect(handleDashboards).toHaveBeenCalledTimes(1);
+    expect(startCanvasDashboardReads).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the zone and the columns from a browser that navigates", async () => {
+    visit("https://app.test/_serverFn/abc");
+    await load({ data: { dashboardId: id, search: "", columns: 4 } });
+    expect(getDashboardProfile).not.toHaveBeenCalled();
+    expect(actor()).toMatchObject({ timeZone: undefined, columns: 4 });
+  });
+
+  it("expects two columns on a phone and still reads without the account", async () => {
+    vi.mocked(getDashboardProfile).mockRejectedValue(new Error("down"));
+    visit("https://app.test/zh/app", { "sec-ch-ua-mobile": "?1" });
+    await load({ data: { dashboardId: id, search: "" } });
+    expect(actor()).toMatchObject({ timeZone: undefined, columns: 2 });
+    visit("https://app.test/zh/app", {
+      "user-agent": "Mozilla/5.0 (iPhone) Version/19.0 Mobile/15E148 Safari",
+    });
+    await load({ data: { dashboardId: id, search: "" } });
+    expect(actor().columns).toBe(2);
   });
 
   it("streams no card reads when the URL changes the first requests", async () => {
     await expect(
       load({ data: { dashboardId: id, search: "?edit=1" } }),
-    ).resolves.toEqual({ detail: body, reads });
+    ).resolves.toEqual({ detail: body, window, reads });
     await expect(
       load({ data: { dashboardId: id, search: "?filter[geo.country]=CN" } }),
-    ).resolves.toEqual({ detail: body, reads: {} });
+    ).resolves.toEqual({ detail: body, window: null, reads: {} });
     vi.mocked(handleDashboards).mockImplementation(
       async () =>
         new Response(
@@ -106,7 +166,7 @@ describe("SSR dashboard page", () => {
     vi.mocked(handleDashboards).mockImplementation(
       async () => new Response("{}", { status: 404 }),
     );
-    const none = { detail: null, reads: {} };
+    const none = { detail: null, window: null, reads: {} };
     await expect(
       load({ data: { dashboardId: id, search: "" } }),
     ).resolves.toEqual(none);
@@ -117,6 +177,9 @@ describe("SSR dashboard page", () => {
     expect(() => load({ data: { dashboardId: 3, search: "" } })).toThrow(
       "invalid_dashboard_page",
     );
+    expect(() =>
+      load({ data: { dashboardId: id, search: "", columns: 5 } }),
+    ).toThrow("invalid_dashboard_page");
   });
 });
 
