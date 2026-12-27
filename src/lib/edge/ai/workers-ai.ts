@@ -24,6 +24,8 @@ export interface AiRequest {
   messages: readonly AiMessage[];
   maxTokens: number;
   timeoutMs: number;
+  /** Ask for one JSON object, with as little variation as possible. */
+  json?: boolean;
 }
 
 export type AiAnswer =
@@ -129,8 +131,9 @@ async function callModel(
         model.id,
         {
           messages: request.messages,
-          temperature: 0.2,
+          temperature: request.json ? 0 : 0.2,
           max_tokens: request.maxTokens,
+          ...(request.json ? { response_format: { type: "json_object" } } : {}),
           ...model.options,
         },
         { signal: controller.signal },

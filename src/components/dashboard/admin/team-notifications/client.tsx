@@ -74,6 +74,7 @@ import {
   EMPTY_FORM,
   formatRunAt,
   formConditionError,
+  formFromDescription,
   inferFormFromRule,
   isCoolingDown,
   isInsightRuleData,
@@ -949,6 +950,9 @@ function TeamNotificationsClientContent({
                 }))
               }
               onEditFilter={editFilter}
+              onDescribed={(rule) =>
+                setForm((current) => formFromDescription(current, rule, sites))
+              }
             />
           </ResponsiveDialogBody>
           <ResponsiveDialogFooter className="border-t p-4 sm:p-6">

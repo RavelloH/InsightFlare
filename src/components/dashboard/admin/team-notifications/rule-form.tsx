@@ -14,6 +14,7 @@ import {
 } from "@insightflare/ui/select";
 import { RiAddLine } from "@remixicon/react";
 
+import type { DescribedRule } from "@/lib/ai/rule-description";
 import {
   buildTimeZoneOptions,
   supportedTimeZones,
@@ -61,6 +62,7 @@ import {
   usesTimezone,
   WEEK_DAY_INDEXES,
 } from "./model";
+import { RuleDescriber } from "./rule-describer";
 function RuleFormSection({
   title,
   children,
@@ -88,6 +90,7 @@ export function RuleFormFields({
   currentUserId,
   onChange,
   onEditFilter,
+  onDescribed,
 }: {
   messages: AppMessages;
   locale: Locale;
@@ -99,6 +102,7 @@ export function RuleFormFields({
   onChange: (patch: Partial<RuleFormState>) => void;
   /** The filter editor is a dialog of its own, next to this form. */
   onEditFilter: (conditionId: string) => void;
+  onDescribed: (rule: DescribedRule) => void;
 }) {
   const copy = messages.teamManagement.notifications;
   const metricType = form.type === "change" ? "change" : "threshold";
@@ -197,6 +201,15 @@ export function RuleFormFields({
 
   return (
     <div className="space-y-5">
+      {form.id ? null : (
+        <RuleDescriber
+          teamId={teamId}
+          locale={locale}
+          messages={messages}
+          siteCount={sites.length}
+          onDescribed={onDescribed}
+        />
+      )}
       <Field>
         <FieldLabel>{copy.ruleTypeLabel}</FieldLabel>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">

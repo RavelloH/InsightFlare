@@ -16,6 +16,8 @@ import {
   formatRunAt,
   formConditionError,
   formForType,
+  formFromDescription,
+  hasBlankNumbers,
   inferFormFromRule,
   isCoolingDown,
   isReportType,
@@ -42,6 +44,8 @@ import {
   usesTimezone,
   WEEK_DAY_INDEXES,
 } from "@/components/dashboard/admin/team-notifications/model";
+import { demoDescribedRule } from "@/lib/ai/demo-rule";
+import type { DescribedSettings } from "@/lib/ai/rule-description";
 import type {
   MemberData,
   NotificationRuleData,
@@ -767,5 +771,110 @@ describe("the form of an insight rule", () => {
     expect(late({}, { runSlot: 18 })).toBe(0);
     expect(late({}, { enabled: false })).toBe(0);
     expect(late({}, { timeZone: null, runSlot: null })).toBe(0);
+  });
+});
+
+describe("the form of a described rule", () => {
+  const sites = [
+    { id: "one", name: "One" },
+    { id: "two", name: "Two" },
+  ] as SiteData[];
+  const start = { ...EMPTY_FORM, siteId: "one", name: "Mine" };
+  const fill = (settings: DescribedSettings | null, siteId?: string) =>
+    formFromDescription(
+      start,
+      { ...demoDescribedRule(), settings, siteId: siteId ?? null },
+      sites,
+    );
+
+  it("has the conditions and keeps the rest", () => {
+    const { settings } = demoDescribedRule();
+    const form = fill(settings, "two");
+    expect(form).toMatchObject({
+      name: "Mine",
+      type: "change",
+      siteId: "two",
+      scheduleKind: "interval",
+      conditions: [
+        {
+          filterDsl: 'traffic.channel in ["organic_search"]',
+          window: "last_24h",
+          value: "-30",
+          minSample: "20",
+        },
+      ],
+    });
+    expect(formConditionError(form)).toBeNull();
+    expect(hasBlankNumbers(settings!)).toBe(false);
+    // A site that is not in the list of the form.
+    expect(fill(settings, "gone").siteId).toBe("one");
+    expect(fill(null)).toBe(start);
+  });
+
+  it("has an empty field for every number that was not given", () => {
+    const { settings } = demoDescribedRule();
+    if (settings?.type !== "change") throw new Error("no conditions");
+    const blank = {
+      ...settings,
+      conditions: settings.conditions.map((condition) => ({
+        ...condition,
+        window: "last_48h",
+        value: null,
+      })),
+    };
+    for (const item of [
+      blank,
+      { type: "health", hours: null } as const,
+      { type: "milestone", metric: "views", step: null } as const,
+    ]) {
+      expect(hasBlankNumbers(item)).toBe(true);
+      expect(formConditionError(fill(item))).toBe("invalid_value");
+    }
+    expect(fill(blank).conditions[0]).toMatchObject({
+      window: "custom",
+      windowHours: "48",
+      value: "",
+    });
+    const hours = fill({ type: "health", hours: 6 });
+    expect(hours).toMatchObject({ type: "health", hours: "6" });
+    expect(formConditionError(hours)).toBeNull();
+    const step = fill({ type: "milestone", metric: "views", step: 500 });
+    expect(step).toMatchObject({ metric: "views", milestoneStep: "500" });
+    expect(formConditionError(step)).toBeNull();
+  });
+
+  it("has the time of reports and insights", () => {
+    expect(
+      fill({
+        type: "report",
+        reportType: "weekly",
+        time: "17:00",
+        dayOfWeek: 5,
+        dayOfMonth: null,
+      }),
+    ).toMatchObject({
+      type: "report",
+      reportType: "weekly",
+      scheduleKind: "weekly",
+      time: "17:00",
+      dayOfWeek: "5",
+      dayOfMonth: "1",
+    });
+    const insight = {
+      type: "insight",
+      time: null,
+      importantOnly: true,
+    } as const;
+    expect(fill(insight)).toMatchObject({
+      siteId: "",
+      time: "09:00",
+      scheduleKind: "daily",
+      insight: { importantOnly: true },
+    });
+    expect(fill({ ...insight, time: "07:30" }, "two")).toMatchObject({
+      siteId: "two",
+      time: "07:30",
+    });
+    expect(hasBlankNumbers(insight)).toBe(false);
   });
 });

@@ -4501,12 +4501,40 @@ aiCharts:
     first: "{name} 排在第一，{metric}为 {value}。"
     second: "{name} 排在其后，{metric}为 {value}。"
     peak: "{name}在 {time} 达到最高，为 {value}。"
+aiRules:
+  label: "用一句话描述"
+  example: "搜索引擎来的访客比上周同期少了 30% 时提醒我"
+  action: "填写表单"
+  pending: "正在理解…"
+  hint: "AI 会根据这句话填写下面的表单，点击保存后规则才会生效。"
+  filled: "已填好下面的表单，请检查后保存。"
+  numberMissing: "这句话没有给出全部数值，请填写表单中的空白处。"
+  siteNotNamed: "这句话没有提到项目，请确认当前选择的项目。"
+  notCovered: "规则可能没有包含：{list}"
+  unseen: "最近的数据中没有出现过：{names}，请确认名称是否正确。"
+  notARule: "这句话无法变成通知规则，表单没有改动。"
+  demoNotice: "这是针对示例的预设回答，没有调用 AI 模型。"
+  unsupported:
+    funnel: "通知规则不支持转化率和漏斗，表单没有改动。"
+    revenue: "通知规则不支持收入，表单没有改动。"
+    steps: "通知规则无法判断单个访客的先后步骤，表单没有改动。"
+  cautions:
+    delivery: "通知只会发送到通知中心和邮箱。"
+    visitorKind: "规则统计的是全部访客，无法区分新访客和回访访客。"
+  errors:
+    disabled: "AI 功能已关闭。"
+    daily_limit: "今天剩余的 AI 用量不足，UTC 0 点重置。管理员可以调高上限。"
+    user_limit: "你今天剩余的 AI 用量不足，UTC 0 点重置。管理员可以调高上限。"
+    provider_exhausted: "Cloudflare 账户今天的免费 AI 额度已用完，UTC 0 点重置。"
+    timeout: "AI 模型响应超时。"
+    failed: "未能理解这句话。请重试，或自己填写表单。"
+    unreliable: "AI 模型没有给出可用的结果，请换一种说法。"
 systemSettings:
   ai:
     title: "AI 功能"
-    description: "使用 Cloudflare Workers AI 解读图表。"
+    description: "使用 Cloudflare Workers AI 解读图表、填写通知规则。"
     enabled: "启用 AI 功能"
-    enabledHint: "只会把图表中显示的数据发送给你自己的 Cloudflare 账户中的 Workers AI。"
+    enabledHint: "数据只会发送给你自己的 Cloudflare 账户中的 Workers AI。解读图表时，发送图表中显示的数据；填写通知规则时，发送输入的那句话、团队的项目名称，以及最近数据中的页面、来源、城市、事件等名称。"
     bindingMissing: "当前部署缺少 AI 功能所需的绑定（AI 或 AI_LEDGER_DO）。请用部署工具升级 InsightFlare 以添加绑定。"
     dailyLimit: "每日上限（神经元）"
     userDailyLimit: "每人每日上限（神经元）"
@@ -4531,6 +4559,7 @@ systemSettings:
     neurons: "神经元"
     features:
       chart_explanation: "图表解读"
+      rule_description: "用一句话填写通知规则"
   automaticIssueFeedback:
     title: "自动问题反馈"
     description: "自动反馈匿名化的实例性能与错误诊断信息，帮助我们改进 InsightFlare"

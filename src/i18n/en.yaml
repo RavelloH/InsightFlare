@@ -4605,12 +4605,40 @@ aiCharts:
     first: "{name} ranks first with {metric}: {value}."
     second: "{name} comes next with {metric}: {value}."
     peak: "{name} peaked at {value} on {time}."
+aiRules:
+  label: "Describe the rule"
+  example: "Tell me when visitors from search engines are down 30% on the same time last week"
+  action: "Fill in the form"
+  pending: "Reading…"
+  hint: "AI fills in the form below from one sentence. The rule is only saved when you save it."
+  filled: "The form is filled in. Check it before you save."
+  numberMissing: "The sentence does not give every number. Fill in the empty ones."
+  siteNotNamed: "The sentence does not name a project. Check which one is selected."
+  notCovered: "Perhaps not covered by the rule: {list}"
+  unseen: "Not found in recent data: {names}. Check the spelling."
+  notARule: "This cannot become a notification rule. The form was not changed."
+  demoNotice: "This is a preset demo answer to the example. No AI model was called."
+  unsupported:
+    funnel: "Rules cannot look at conversion rates or funnels. The form was not changed."
+    revenue: "Rules cannot look at revenue. The form was not changed."
+    steps: "Rules cannot follow what one visitor does step by step. The form was not changed."
+  cautions:
+    delivery: "Notifications only arrive in the notification center and by email."
+    visitorKind: "Rules count all visitors. New and returning ones cannot be told apart."
+  errors:
+    disabled: "AI features are turned off."
+    daily_limit: "Not enough of today's AI limit is left. It resets at 00:00 UTC. An administrator can raise the limit."
+    user_limit: "Not enough of your AI limit for today is left. It resets at 00:00 UTC. An administrator can raise it."
+    provider_exhausted: "The Cloudflare account has used up its free AI allowance for today. It resets at 00:00 UTC."
+    timeout: "The AI model took too long to answer."
+    failed: "The sentence could not be read. Try again, or fill in the form yourself."
+    unreliable: "The AI model gave no usable answer. Try to put it differently."
 systemSettings:
   ai:
     title: "AI features"
-    description: "Explains charts with Cloudflare Workers AI."
+    description: "Explains charts and fills in notification rules with Cloudflare Workers AI."
     enabled: "Turn on AI features"
-    enabledHint: "Only the data shown in the chart is sent to Workers AI in your own Cloudflare account."
+    enabledHint: "Data only goes to Workers AI in your own Cloudflare account. For charts, that is the data shown in the chart. For notification rules, it is the sentence that was typed in, the names of the team's projects, and names from recent data, such as pages, sources, cities and events."
     bindingMissing: "This deployment is missing a binding that AI features need (AI or AI_LEDGER_DO). Upgrade InsightFlare with the deployment tool to add it."
     dailyLimit: "Daily limit (neurons)"
     userDailyLimit: "Daily limit per user (neurons)"
@@ -4635,6 +4663,7 @@ systemSettings:
     neurons: "Neurons"
     features:
       chart_explanation: "Chart explanations"
+      rule_description: "Notification rules from a sentence"
   automaticIssueFeedback:
     title: "Automatic issue feedback"
     description: "Automatically share anonymized instance performance and error diagnostics to help us improve InsightFlare"
