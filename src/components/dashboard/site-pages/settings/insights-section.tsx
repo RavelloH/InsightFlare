@@ -233,8 +233,12 @@ function InsightStatusList({
     historyDays = null,
     failed = false,
   } = settings ?? {};
-  const time = (value: number) =>
-    `${shortDateTime(locale, value, timeZone)} (${timeZone})`;
+  const time = (value: number) => {
+    const formatted = shortDateTime(locale, value, timeZone);
+    return timeZone
+      ? formatI18nTemplate(copy.timeWithZone, { time: formatted, timeZone })
+      : formatted;
+  };
   const rows = [
     [
       copy.analyzed,

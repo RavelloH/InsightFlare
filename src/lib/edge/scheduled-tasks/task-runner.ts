@@ -284,11 +284,17 @@ export class TaskRunner extends DurableObject<Env> {
   }
 }
 
+export function hasTaskRunnerBinding<T extends Pick<Env, "TASK_RUNNER_DO">>(
+  env: T,
+): env is T & Required<Pick<Env, "TASK_RUNNER_DO">> {
+  return Boolean(env.TASK_RUNNER_DO);
+}
+
 export function taskRunner(
   env: Pick<Env, "TASK_RUNNER_DO">,
   taskKey: ScheduledTaskKey,
 ) {
-  if (!env.TASK_RUNNER_DO)
+  if (!hasTaskRunnerBinding(env))
     throw new Error("The TASK_RUNNER_DO binding is missing");
   return env.TASK_RUNNER_DO.get(env.TASK_RUNNER_DO.idFromName(taskKey));
 }

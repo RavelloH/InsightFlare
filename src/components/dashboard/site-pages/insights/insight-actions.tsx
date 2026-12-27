@@ -81,13 +81,20 @@ export function InsightDecision({
         {handling ? (
           <div className="flex flex-wrap items-center gap-3">
             <p className="min-w-0 flex-1 basis-64">
-              {formatI18nTemplate(
-                handling === "ignored" ? copy.ignoredBy : copy.normalBy,
-                {
-                  name: item.handledBy ?? copy.someone,
-                  time: shortDateTime(locale, item.handledAt ?? 0),
-                },
-              )}
+              {(() => {
+                const handledBy = item.handledBy?.trim();
+                const time = shortDateTime(locale, item.handledAt ?? 0);
+                if (handledBy) {
+                  return formatI18nTemplate(
+                    handling === "ignored" ? copy.ignoredBy : copy.normalBy,
+                    { name: handledBy, time },
+                  );
+                }
+                return formatI18nTemplate(
+                  handling === "ignored" ? copy.ignoredAt : copy.normalAt,
+                  { time },
+                );
+              })()}
             </p>
             {/* Once it is the usual level, there is nothing to take back. */}
             {canManage && !(handling === "normal" && item.status === "level")

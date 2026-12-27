@@ -90,4 +90,79 @@ describe("i18n copy accuracy", () => {
       expect(datasetStep).toMatch(/Invocation Metrics|呼叫指標/);
     }
   });
+
+  it("aligns Traffic Patterns, Insights, and Notification Center copy across all locales", () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      const messages = getMessages(locale);
+
+      // Distinct schedule heading vs time field label
+      expect(messages.insights.settings.scheduleTitle).not.toBe(
+        messages.insights.settings.time,
+      );
+
+      // Fullwidth punctuation in CJK locales
+      if (locale === "en") {
+        expect(messages.trafficPatterns.sessionsNoun).toBe("sessions");
+        expect(messages.trafficPatterns.viewsNoun).toBe("views");
+        expect(messages.trafficPatterns.sessions).toBe("Sessions");
+        expect(messages.trafficPatterns.views).toBe("Views");
+        expect(messages.trafficPatterns.percentagePoints).toBe("{value} pp");
+        expect(messages.trafficPatterns.comparisonDetail).toBe(
+          "{label}: {value}",
+        );
+        expect(messages.insights.settings.timeWithZone).toBe(
+          "{time} ({timeZone})",
+        );
+        expect(messages.notificationCenter.deliveryStatus).toBe(
+          "{channel}: {status}",
+        );
+        expect(messages.notificationCenter.deliveryStatusWithReason).toBe(
+          "{channel}: {status}, {reason}",
+        );
+      } else {
+        expect(messages.trafficPatterns.percentagePoints).not.toContain("pp");
+        expect(messages.trafficPatterns.comparisonDetail).toBe(
+          "{label}：{value}",
+        );
+        expect(messages.insights.settings.timeWithZone).toBe(
+          "{time}（{timeZone}）",
+        );
+        expect(messages.notificationCenter.deliveryStatus).toBe(
+          "{channel}：{status}",
+        );
+        expect(
+          messages.notificationCenter.deliveryStatusWithReason,
+        ).not.toContain(": ");
+        expect(
+          messages.notificationCenter.deliveryStatusWithReason,
+        ).not.toContain(", ");
+      }
+    }
+
+    const zh = getMessages("zh");
+    expect(zh.trafficPatterns.unplaced).toContain("{count} 条");
+    expect(zh.insights.handling.ignoredBy).toContain("{name} 于 {time}");
+    expect(zh.insights.handling.normalBy).toContain("{name} 于 {time}");
+
+    const zhTw = getMessages("zh-tw");
+    expect(zhTw.trafficPatterns.unplaced).toContain("{count} 筆");
+    expect(zhTw.insights.handling.ignoredBy).toContain("{name} 於 {time}");
+    expect(zhTw.insights.handling.normalBy).toContain("{name} 於 {time}");
+
+    const ja = getMessages("ja");
+    expect(ja.insights.handling.ignoredAt).not.toContain("さん");
+    expect(ja.insights.handling.normalAt).not.toContain("さん");
+    expect(ja.insights.changes.important).not.toBe("重要に変更");
+    expect(ja.insights.filters.category).toBe("カテゴリ");
+    expect(ja.insights.filters.all).toBe("すべてのカテゴリ");
+    expect(ja.teamManagement.notifications.insight.offHint).toContain("無効");
+    expect(ja.teamManagement.notifications.insight.turnOn).toBe("有効にする");
+    expect(ja.teamManagement.notifications.insight.turnOnFailed).toContain(
+      "有効",
+    );
+    expect(ja.trafficPatterns.todayHigher).toContain("です。");
+    expect(ja.trafficPatterns.todayUsual).toContain("です。");
+    expect(ja.trafficPatterns.todayLower).toContain("です。");
+    expect(ja.trafficPatterns.averageNote).toContain("1時間");
+  });
 });

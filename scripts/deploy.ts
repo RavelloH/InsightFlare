@@ -20,6 +20,7 @@ import {
   type StageResult,
   targetEnv,
   validateEffectiveWranglerEnv,
+  validateTaskRunnerBinding,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 import {
@@ -241,6 +242,10 @@ export async function deployWorker(
   const resolveSeed = () =>
     seedTarget(configPath, effectiveOptions, origin, requestedDatabase);
   const seed = resolveSeed();
+  validateTaskRunnerBinding(configPath, {
+    envName: options.envName,
+    target: options.target,
+  });
   const assertUnchanged = () => {
     if (seed && JSON.stringify(resolveSeed()) !== JSON.stringify(seed))
       throw Error(

@@ -2,6 +2,7 @@ import {
   sessionEntryValueSql,
   usesSessionEntryAttribution,
 } from "./core-dimensions";
+import { unionSelects } from "./union-rows";
 
 /** One table card: its rollup, and the page of it that the card shows. */
 export interface VisitTableCard {
@@ -222,7 +223,7 @@ visit_groups AS MATERIALIZED (
 ),
 ${rollups.join(",\n")}
 SELECT * FROM (
-${selects.join("\nUNION ALL\n")}
+${unionSelects(selects)}
 )
 ORDER BY slot ASC, CASE slot ${primary.join(" ")} END ASC, CASE slot ${secondary.join(" ")} END ASC, value ASC`,
     bindings,
