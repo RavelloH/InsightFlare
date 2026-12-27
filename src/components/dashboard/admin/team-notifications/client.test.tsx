@@ -347,16 +347,20 @@ describe("notification rule form", () => {
     );
   const choose = async (label: string, option: string) => {
     const press = (target: HTMLElement) => act(async () => target.click());
-    await press(
-      document.querySelector<HTMLElement>(
-        `[role=combobox][aria-label="${label}"]`,
-      )!,
-    );
-    await press(
-      Array.from(document.querySelectorAll<HTMLElement>("[role=option]")).find(
-        (item) => item.textContent === option,
-      )!,
-    );
+    const trigger = document.querySelector<HTMLElement>(
+      `[role=combobox][aria-label="${label}"]`,
+    )!;
+    await press(trigger);
+    const target = await vi.waitFor(() => {
+      const found = Array.from(
+        document.querySelectorAll<HTMLElement>("[role=option]"),
+      ).find((item) => item.textContent === option);
+      expect(found, option).toBeDefined();
+      return found!;
+    });
+    await press(target);
+    // The focus comes back last. It would close a list opened before that.
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
   };
   const posted = () =>
     request.mock.calls.find(([, options]) => options?.method === "POST")?.[1]

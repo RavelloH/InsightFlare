@@ -33,7 +33,7 @@ export function Choice({
   readonly onChange: (value: string) => void;
 }) {
   return (
-    <Label className="grid min-w-0 gap-1.5">
+    <Label className="grid min-w-0 content-start gap-1.5">
       <span className={hideLabel ? "sr-only" : undefined}>
         {shownLabel ?? label}
       </span>
@@ -77,7 +77,7 @@ export function TextField({
   readonly onBlur?: (value: string) => void;
 }) {
   return (
-    <Label className="grid min-w-0 gap-1.5">
+    <Label className="grid min-w-0 content-start gap-1.5">
       <span className={hideLabel ? "sr-only" : undefined}>
         {shownLabel ?? label}
       </span>

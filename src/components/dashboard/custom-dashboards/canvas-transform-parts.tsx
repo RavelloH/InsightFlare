@@ -232,7 +232,7 @@ export function Pick({
       ? options
       : [{ value, label: value }, ...options];
   return (
-    <Label className="grid min-w-0 gap-1.5">
+    <Label className="grid min-w-0 content-start gap-1.5">
       <span>{label}</span>
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger aria-label={label} className="w-full">
@@ -262,7 +262,7 @@ export function Text({
   readonly onChange: (value: string) => void;
 }) {
   return (
-    <Label className="grid min-w-0 gap-1.5">
+    <Label className="grid min-w-0 content-start gap-1.5">
       <span>{label}</span>
       <Input
         aria-label={label}
@@ -288,7 +288,7 @@ export function NumberField({
   readonly onChange: (value: number) => void;
 }) {
   return (
-    <Label className="grid min-w-0 gap-1.5">
+    <Label className="grid min-w-0 content-start gap-1.5">
       <span>{label}</span>
       <Input
         type="number"

@@ -15,6 +15,8 @@ function Field({
       data-orientation={orientation}
       className={cn(
         "grid gap-1.5",
+        // Next to a taller field, the label and the control stay at the top.
+        orientation === "vertical" && "content-start",
         orientation === "horizontal" &&
           "grid-cols-[1fr_auto] items-start gap-3 border border-border p-3 transition-colors",
         className,

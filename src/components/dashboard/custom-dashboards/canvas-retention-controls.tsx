@@ -40,7 +40,7 @@ function EventBox({
 }) {
   const text = retentionEventInput(value);
   return (
-    <Label className="grid gap-1.5">
+    <Label className="grid content-start gap-1.5">
       <span>{label}</span>
       <Input
         key={text}

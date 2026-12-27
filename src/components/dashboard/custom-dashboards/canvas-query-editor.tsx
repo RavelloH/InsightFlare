@@ -146,7 +146,7 @@ export function CanvasQueryEditor({
           }))}
           onChange={changeKind}
         />
-        <Label className="grid min-w-0 gap-1.5 sm:col-span-2">
+        <Label className="grid min-w-0 content-start gap-1.5 sm:col-span-2">
           <span>{copy("seriesName")}</span>
           <Input
             value={query.label ?? ""}

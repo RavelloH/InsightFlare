@@ -51,7 +51,7 @@ export function CanvasLegacyFormulaControl({
       className="min-w-0 space-y-3 border border-border p-3"
       aria-label={editor.calculation}
     >
-      <Label className="grid gap-1.5">
+      <Label className="grid content-start gap-1.5">
         <span>{editor.formula}</span>
         <Input
           className="font-mono"
