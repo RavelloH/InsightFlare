@@ -252,7 +252,7 @@ function countExpandedTokens(
   }
 
   for (const cte of localCtes) {
-    if (cte.materialized || !cte.referenced) {
+    if (cte.materialized && cte.referenced) {
       total = saturatingAdd(total, cte.cost);
     }
   }

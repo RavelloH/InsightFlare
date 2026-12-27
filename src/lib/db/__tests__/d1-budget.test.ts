@@ -134,8 +134,28 @@ describe("D1 statement budget", () => {
       SELECT * FROM \`c_backtick\` JOIN [c_bracket] ON 1=1;
       SELECT 4
     `;
-    // main SELECTs (2) + c_backtick (1) + c_bracket (1) + unused_cte (1) = 5
-    expect(countExpandedD1Selects(extraForms)).toBe(5);
+    // main SELECTs (2) + c_backtick (1) + c_bracket (1) = 4 (SQLite does not expand unreferenced CTEs)
+    expect(countExpandedD1Selects(extraForms)).toBe(4);
+
+    // Unreferenced exponential CTEs do not expand in SQLite and must not trip the budget
+    const unreferencedExponential = `
+      WITH
+        "u0" AS (SELECT 1 AS "a"),
+        "u1" AS (SELECT * FROM "u0" UNION ALL SELECT * FROM "u0"),
+        "u2" AS (SELECT * FROM "u1" UNION ALL SELECT * FROM "u1"),
+        "u3" AS (SELECT * FROM "u2" UNION ALL SELECT * FROM "u2"),
+        "u4" AS (SELECT * FROM "u3" UNION ALL SELECT * FROM "u3"),
+        "u5" AS (SELECT * FROM "u4" UNION ALL SELECT * FROM "u4"),
+        "u6" AS (SELECT * FROM "u5" UNION ALL SELECT * FROM "u5"),
+        "u7" AS (SELECT * FROM "u6" UNION ALL SELECT * FROM "u6"),
+        "u8" AS (SELECT * FROM "u7" UNION ALL SELECT * FROM "u7"),
+        "u9" AS (SELECT * FROM "u8" UNION ALL SELECT * FROM "u8")
+      SELECT 1
+    `;
+    expect(countExpandedD1Selects(unreferencedExponential)).toBe(1);
+    expect(() =>
+      assertD1StatementBudget({ sql: unreferencedExponential }),
+    ).not.toThrow();
   });
 
   it("enforces D1_MAX_EXPANDED_SELECTS with a value-free error message", () => {
