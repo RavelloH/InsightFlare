@@ -72,7 +72,7 @@ export const queryGuides = {
   "events.detail": guide(
     "Analyze one observed event name.",
     { eventName: "<event name>", interval: "day" },
-    "Discover events.types first. Use events.fields for attribute structure and events.field_values for permitted aggregate values.",
+    "Use events.types to pick an ordinary event name. For a system: eventKey, use query(type=explore) with params.source=event and params.eventTargets containing that key.",
   ),
   "events.types": guide(
     "Discover event names observed in the selected time range.",
@@ -82,7 +82,7 @@ export const queryGuides = {
   "events.fields": guide(
     "Inspect available event attribute paths and types.",
     { eventName: "<event name>", limit: 20 },
-    "Requires event schema access; names and types do not imply access to values.",
+    "Named lookup is for ordinary events. For a system identity, use Explore eventTargets with the system: eventKey and its authorized payload fields.",
   ),
   "events.field_values": guide(
     "Inspect permitted aggregated values of a typed event attribute.",
@@ -92,12 +92,32 @@ export const queryGuides = {
       fieldValueType: "string",
       limit: 20,
     },
-    "Use events.fields to obtain the actual path and type. Requires event schema and detail permissions; do not infer individual identity.",
+    "Use events.fields for an ordinary event's path and type. For a system event, use Explore with its system: eventKey and the appropriate field permissions.",
   ),
   realtime: guide(
     "Inspect current site activity.",
     {},
     "Realtime is not a historical totals query. Report the actual window from the response.",
+  ),
+  "realtime.events": guide(
+    "Read recent live events.",
+    { limit: 20 },
+    "Requires analytics_detail:read. Use the returned observation window. Events exclude payloads, URLs and personal identifiers.",
+  ),
+  "realtime.visitors": guide(
+    "Read a sample of visitors observed in recent live visits.",
+    { limit: 20 },
+    "Requires journey:read and analytics_detail:read. One row per observed pseudonymous visitor. Use realtime with no view for the active visitor estimate.",
+  ),
+  "realtime.sessions": guide(
+    "Read sessions observed in recent live activity.",
+    { limit: 20 },
+    "Requires journey:read and analytics_detail:read. Session IDs are pseudonymous. Use the returned observation window.",
+  ),
+  "traffic.patterns": guide(
+    "Read page views and sessions by local hour.",
+    { basis: "report" },
+    "The report basis uses timeRange.timeZone. The visitor basis uses each visitor's observed zone and reports unplaced counts separately. Select up to 31 days.",
   ),
   "goal.summary": {
     ...guide(

@@ -15,6 +15,7 @@ const heavyQueries = new Set<QueryType>([
   "attribution.paths",
   "session_paths",
   "traffic.sites",
+  "traffic.patterns",
 ]);
 
 export function mcpQueryExecution(type: QueryType) {

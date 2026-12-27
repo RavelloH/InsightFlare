@@ -401,6 +401,11 @@ describe("agent help contracts", () => {
     ).toBeUndefined();
   });
   it("validates resource-specific examples against actual business input schemas", () => {
+    expect(
+      help({ topic: "get_resource", detail: "full" }).limitations,
+    ).toContain(
+      "For Dashboard view=data, use cardId or up to four unique cardIds. For view=both, use cardId. Omit includeConfig for either data view.",
+    );
     const schemasByType = {
       goal: [CreateGoalBodySchema, UpdateGoalBodySchema],
       funnel: [CreateFunnelBodySchema, UpdateFunnelBodySchema],
@@ -769,7 +774,16 @@ describe("runtime capability discovery", () => {
       "conversionRate",
     );
     for (const queryType of queryTypes.options) {
-      if (queryType === "explore") continue;
+      // These queries return records rather than aggregate metrics.
+      if (
+        [
+          "explore",
+          "realtime.events",
+          "realtime.sessions",
+          "realtime.visitors",
+        ].includes(queryType)
+      )
+        continue;
       expect(ids("metric", { queryType }), queryType).not.toEqual([]);
     }
     expect(

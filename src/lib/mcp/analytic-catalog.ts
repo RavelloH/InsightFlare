@@ -288,6 +288,12 @@ export function analyticCatalog(
       result(trafficCounts, query);
     result(["views", "sessions"], "traffic.pages", "data.items[]");
     result(
+      ["views", "sessions"],
+      "traffic.patterns",
+      "data.cells[]",
+      "Each local-hour tuple contains hour, views and sessions, in that order.",
+    );
+    result(
       ["occurrences"],
       "filter_values",
       "data.data.items[]",
