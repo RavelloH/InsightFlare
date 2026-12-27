@@ -90,6 +90,33 @@ export class DurableSqlHarness {
     this.alarmWrites += 1;
   }
 
+  async deleteAll(): Promise<void> {
+    const previousForeignKeys = (
+      this.db.prepare("PRAGMA foreign_keys").get() as
+        { foreign_keys?: number } | undefined
+    )?.foreign_keys;
+    this.db.exec("PRAGMA foreign_keys = OFF");
+    try {
+      const objects = this.db
+        .prepare(
+          "SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view', 'trigger') AND name NOT LIKE 'sqlite_%'",
+        )
+        .all() as Array<{ type: string; name: string }>;
+      for (const { type, name } of objects) {
+        const quoted = `"${name.replaceAll('"', '""')}"`;
+        if (type === "trigger")
+          this.db.exec(`DROP TRIGGER IF EXISTS ${quoted}`);
+        else if (type === "view") this.db.exec(`DROP VIEW IF EXISTS ${quoted}`);
+        else if (type === "table")
+          this.db.exec(`DROP TABLE IF EXISTS ${quoted}`);
+      }
+    } finally {
+      if (previousForeignKeys) this.db.exec("PRAGMA foreign_keys = ON");
+    }
+  }
+
+  async sync(): Promise<void> {}
+
   restart(): DurableSqlHarness {
     const next = new DurableSqlHarness(this.db);
     next.alarmAt = this.alarmAt;

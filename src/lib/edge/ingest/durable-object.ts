@@ -134,6 +134,7 @@ export class IngestDurableObject extends DurableObject {
   private lastInitError: unknown = null;
   private readonly sql: IngestSqlAccess;
   private logdo: LogDoEngine | null = null;
+  private siteDeleted = false;
   private readonly dictionaryIds = new Map<string, number>();
   private readonly sitePks = new Map<string, number>();
   private realtimeWidgetCache: {
@@ -246,6 +247,7 @@ export class IngestDurableObject extends DurableObject {
     // An earlier attempt may have constructed V2 or committed a V1
     // export before a later initialization step failed.
     this.logdo = null;
+    this.siteDeleted = false;
     const name = this.doState.id?.name;
     if (name && marker && name !== marker.siteId)
       throw new Error("LogDO namespace site mismatch");
@@ -277,9 +279,19 @@ export class IngestDurableObject extends DurableObject {
         { env: this.doEnv, sitePks: this.sitePks },
         siteId,
       );
-      // A deleted site's object has nothing to take over; it stays idle.
-      if ((await readStreamReceipt(db, sitePk))?.epoch === DELETED_STREAM_EPOCH)
+      // A deleted site's object has nothing to take over; discard remaining
+      // local storage and alarms, then stay idle.
+      if (
+        (await readStreamReceipt(db, sitePk))?.epoch === DELETED_STREAM_EPOCH
+      ) {
+        await this.doState.storage.deleteAlarm();
+        await this.doState.storage.deleteAll();
+        if (typeof this.doState.storage.sync === "function") {
+          await this.doState.storage.sync();
+        }
+        this.siteDeleted = true;
         return;
+      }
       const prepared = await prepareV1Migration({
         db,
         siteId,
@@ -398,6 +410,9 @@ export class IngestDurableObject extends DurableObject {
     logger: InvocationLogger,
   ): Promise<Response> {
     if (url.pathname === "/ws") {
+      if (this.siteDeleted) {
+        return new Response("Site deleted", { status: 410 });
+      }
       return this.handleWebSocket(request, url, logger);
     }
 
@@ -410,6 +425,9 @@ export class IngestDurableObject extends DurableObject {
     }
 
     if (url.pathname === "/ingest" && request.method === "POST") {
+      if (this.siteDeleted) {
+        return new Response("Site deleted", { status: 410 });
+      }
       return this.logdo
         ? this.logdo.ingest(request)
         : new Response("Ingest namespace unavailable", {
@@ -419,6 +437,9 @@ export class IngestDurableObject extends DurableObject {
     }
 
     if (url.pathname === "/events" && request.method === "POST") {
+      if (this.siteDeleted) {
+        return new Response("Site deleted", { status: 410 });
+      }
       // Trusted server events need the LogDO WAL; the V1 engine has none.
       return this.logdo
         ? this.logdo.ingestEvents(request)
@@ -429,27 +450,42 @@ export class IngestDurableObject extends DurableObject {
     }
 
     if (url.pathname === "/snapshot" && request.method === "GET") {
+      if (this.siteDeleted) {
+        return new Response("Site deleted", { status: 410 });
+      }
       return this.logdo
         ? this.logdo.snapshot(url)
         : this.handleSnapshot(url, logger);
     }
 
     if (url.pathname === "/active" && request.method === "GET") {
+      if (this.siteDeleted) {
+        return new Response("Site deleted", { status: 410 });
+      }
       return this.logdo ? this.logdo.active() : this.handleActive(logger);
     }
     if (url.pathname === "/widget-realtime" && request.method === "GET") {
+      if (this.siteDeleted) {
+        return new Response("Site deleted", { status: 410 });
+      }
       return this.logdo
         ? this.logdo.widget()
         : this.handleWidgetRealtime(logger);
     }
 
     if (url.pathname === "/diagnostic" && request.method === "GET") {
+      if (this.siteDeleted) {
+        return new Response("Site deleted", { status: 410 });
+      }
       return this.logdo
         ? this.logdo.diagnostic()
         : this.handleDiagnostic(logger);
     }
 
     if (url.pathname === "/reconcile" && request.method === "POST") {
+      if (this.siteDeleted) {
+        return jsonResponse({ ok: true });
+      }
       const includeDiagnostic =
         url.searchParams.get("diagnostic") === "summary";
       if (this.logdo) return this.logdo.reconcile(includeDiagnostic);
@@ -515,6 +551,9 @@ export class IngestDurableObject extends DurableObject {
     }
 
     if (url.pathname === "/flush" && request.method === "POST") {
+      if (this.siteDeleted) {
+        return jsonResponse({ ok: true });
+      }
       const force =
         this.doEnv.INSIGHTFLARE_E2E === "1" &&
         url.searchParams.get("force") === "1";
@@ -554,6 +593,9 @@ export class IngestDurableObject extends DurableObject {
           retryCount: alarmInfo?.retryCount ?? 0,
           isRetry: Boolean(alarmInfo?.isRetry),
         });
+        if (this.siteDeleted) {
+          return;
+        }
         if (this.logdo) {
           await logger.measure("do.maintenance", () => this.logdo!.alarm());
           return;
@@ -565,9 +607,8 @@ export class IngestDurableObject extends DurableObject {
       });
     } catch (error) {
       try {
-        if (error instanceof StreamEpochFencedError) {
-          // A fenced isolate has been aborted by LogDoMaintenance; never write
-          // a replacement alarm from the stale isolate.
+        if (error instanceof StreamEpochFencedError || this.siteDeleted) {
+          // A fenced or deleted isolate must never write a replacement alarm.
         } else if (!this.engineInitialized) {
           // Initialization failed inside alarm(); persist a bounded recovery
           // alarm before preserving the original error for platform retries.
@@ -776,6 +817,15 @@ export class IngestDurableObject extends DurableObject {
     try {
       await runWithInvocationLogger(logger, async () => {
         await this.schemaReady;
+        if (this.siteDeleted) {
+          try {
+            socket.close(1000, "Site deleted");
+          } catch {
+            // no-op
+          }
+          ok = true;
+          return;
+        }
         ok = await logger.measure("do.websocket.refresh_snapshot", () =>
           this.pushInitialSnapshotToSocket(
             socket,

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createDatabaseRuntime } from "@/lib/db";
 import { deleteSiteData } from "@/lib/edge/admin/sites/handler";
+import { IngestDurableObject } from "@/lib/edge/ingest/durable-object";
 import { initializeIngestSqlSchema } from "@/lib/edge/ingest/schema";
 import { quarantineInvalidEvent } from "@/lib/edge/ingest/v2/control";
 import { D1FlushCoordinator } from "@/lib/edge/ingest/v2/d1-flush";
@@ -905,6 +906,229 @@ describe("LogDO of a deleted site", () => {
       await send(120);
       expect(rows(f)).toEqual({ events: 0, conflicts: 0 });
     } finally {
+      f.close();
+    }
+  });
+
+  function v1DeletedSiteFixture() {
+    const now = Date.now();
+    const { d1 } = database();
+    const storage = new DurableSqlHarness();
+    storage.alarmAt = now + 60_000;
+    const state = {
+      id: { name: "site" },
+      storage,
+      waitUntil: vi.fn(),
+      getWebSockets: () => [],
+      blockConcurrencyWhile: vi.fn((callback: () => void | Promise<void>) =>
+        Promise.resolve(callback()),
+      ),
+    } as unknown as DurableObjectState;
+    const env = {
+      DB: d1 as unknown as D1Database,
+      INGEST_DO: {} as DurableObjectNamespace,
+      DAILY_SALT_SECRET: "test-secret-with-enough-entropy",
+    } as Env;
+    const object = new IngestDurableObject(state, env);
+    storage.sql
+      .exec(
+        `
+          INSERT INTO buffered_visits (
+            visit_id,
+            site_id,
+            visitor_id,
+            session_id,
+            status,
+            started_at,
+            last_activity_at,
+            hidden_at,
+            pathname,
+            hostname,
+            dirty,
+            next_due_at,
+            flush_due_at,
+            created_at,
+            updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `,
+        "v1-visit-1",
+        "site",
+        "visitor-1",
+        "session-1",
+        "complete",
+        now - 10_000,
+        now - 1_000,
+        null,
+        "/",
+        "example.com",
+        1,
+        now - 1_000,
+        now - 1_000,
+        now - 10_000,
+        now - 1_000,
+      )
+      .toArray();
+    storage.sql
+      .exec(
+        `
+          INSERT INTO buffered_custom_events (
+            event_id,
+            site_id,
+            visit_id,
+            occurred_at,
+            received_at,
+            sequence,
+            event_name,
+            event_data_json,
+            user_id,
+            dirty,
+            next_due_at,
+            flush_due_at,
+            created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `,
+        "v1-event-1",
+        "site",
+        "v1-visit-1",
+        now - 5_000,
+        now - 5_000,
+        1,
+        "signup",
+        '{"plan":"pro"}',
+        "",
+        1,
+        now - 1_000,
+        now - 1_000,
+        now - 5_000,
+      )
+      .toArray();
+
+    const d1Counts = () =>
+      d1.db
+        .prepare(
+          `SELECT
+            (SELECT count(*) FROM visits) AS visits,
+            (SELECT count(*) FROM events) AS events`,
+        )
+        .get();
+    const localTables = () =>
+      storage.db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+        )
+        .all();
+
+    return {
+      d1,
+      storage,
+      env,
+      object,
+      d1Counts,
+      localTables,
+      close() {
+        storage.close();
+        d1.close();
+      },
+    };
+  }
+
+  it("discards V1 buffered storage and alarm on alarm() without writing back to D1", async () => {
+    const f = v1DeletedSiteFixture();
+    try {
+      await deleteSiteData(f.env, "site");
+      await f.object.alarm();
+
+      expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
+      expect(f.localTables()).toEqual([]);
+      expect(f.storage.alarmAt).toBeNull();
+
+      const flushRes = await f.object.fetch(
+        new Request("https://ingest.internal/flush", { method: "POST" }),
+      );
+      expect(flushRes.status).toBe(200);
+      expect(await flushRes.json()).toEqual({ ok: true });
+
+      const reconcileRes = await f.object.fetch(
+        new Request("https://ingest.internal/reconcile?diagnostic=summary", {
+          method: "POST",
+        }),
+      );
+      expect(reconcileRes.status).toBe(200);
+      expect(await reconcileRes.json()).toEqual({ ok: true });
+
+      for (const [method, path] of [
+        ["POST", "/ingest"],
+        ["POST", "/events"],
+        ["GET", "/snapshot"],
+        ["GET", "/active"],
+        ["GET", "/widget-realtime"],
+        ["GET", "/diagnostic"],
+        ["GET", "/ws"],
+      ] as const) {
+        const res = await f.object.fetch(
+          new Request(`https://ingest.internal${path}`, { method }),
+        );
+        expect(res.status, `${method} ${path}`).toBe(410);
+      }
+
+      expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
+      expect(f.storage.alarmAt).toBeNull();
+    } finally {
+      f.close();
+    }
+  });
+
+  it.each([
+    ["POST", "/flush", 200],
+    ["POST", "/reconcile?diagnostic=summary", 200],
+    ["POST", "/ingest", 410],
+  ] as const)(
+    "discards V1 storage on first %s %s after site deletion",
+    async (method, path, expectedStatus) => {
+      const f = v1DeletedSiteFixture();
+      try {
+        await deleteSiteData(f.env, "site");
+        const res = await f.object.fetch(
+          new Request(`https://ingest.internal${path}`, { method }),
+        );
+        expect(res.status).toBe(expectedStatus);
+        if (expectedStatus === 200) {
+          expect(await res.json()).toEqual({ ok: true });
+        }
+        expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
+        expect(f.localTables()).toEqual([]);
+        expect(f.storage.alarmAt).toBeNull();
+      } finally {
+        f.close();
+      }
+    },
+  );
+
+  it("retries V1 storage discard on alarm() after a transient storage failure", async () => {
+    const f = v1DeletedSiteFixture();
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await deleteSiteData(f.env, "site");
+      vi.spyOn(f.storage, "deleteAll").mockRejectedValueOnce(
+        new Error("transient storage failure"),
+      );
+
+      await expect(f.object.alarm()).rejects.toThrow(
+        "transient storage failure",
+      );
+      expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
+      expect(f.storage.alarmAt).not.toBeNull();
+
+      await f.object.alarm();
+      expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
+      expect(f.localTables()).toEqual([]);
+      expect(f.storage.alarmAt).toBeNull();
+    } finally {
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+      logSpy.mockRestore();
       f.close();
     }
   });
