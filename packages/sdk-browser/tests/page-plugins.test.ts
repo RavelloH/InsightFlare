@@ -7,7 +7,7 @@ import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import type { Window } from "happy-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { textOf } from "../src/features/elements";
+import { textOf } from "../src/features/elementsText";
 import { TRACKER_FRAGMENTS } from "../src/fragments.generated";
 import { load, type LoadOptions } from "./harness";
 
@@ -363,10 +363,12 @@ describe("textOf lazy getter access and fallback parity", () => {
     expect(phoneSpies.value).not.toHaveBeenCalled();
   });
 
-  it("keeps the minified elements fragment within 737 raw bytes", () => {
-    expect(
-      Buffer.byteLength(TRACKER_FRAGMENTS.elements, "utf8"),
-    ).toBeLessThanOrEqual(737);
+  it("keeps the minified elements fragments within 737 raw bytes", () => {
+    const totalBytes =
+      Buffer.byteLength(TRACKER_FRAGMENTS.elementsCore, "utf8") +
+      Buffer.byteLength(TRACKER_FRAGMENTS.elementsName, "utf8") +
+      Buffer.byteLength(TRACKER_FRAGMENTS.elementsText, "utf8");
+    expect(totalBytes).toBeLessThanOrEqual(737);
   });
 });
 

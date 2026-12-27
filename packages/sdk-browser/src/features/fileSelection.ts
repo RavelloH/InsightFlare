@@ -1,6 +1,7 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 import { api, settle } from "../kernel";
-import { isPrivate, nameOf, visited } from "./elements";
+import { isPrivate, visited } from "./elementsCore";
+import { nameOf } from "./elementsName";
 import { formOf, identify } from "./forms";
 import { listen } from "./listen";
 import { record } from "./record";

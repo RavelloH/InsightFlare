@@ -1,6 +1,7 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { cleanUrl, excludesPath } from "@insightflare/sdk-core/privacy";
-import { textOf } from "./elements";
+import { excludesPath } from "@insightflare/sdk-core/privacy-path";
+import { cleanUrl } from "@insightflare/sdk-core/privacy-url";
+import { textOf } from "./elementsText";
 import { onLink, samePage } from "./linkActivation";
 import { record } from "./record";
 import { isWeb, target } from "./targets";

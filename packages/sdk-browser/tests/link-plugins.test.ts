@@ -504,8 +504,13 @@ describe("the script", () => {
   it("shares one listener and ships only what was chosen", () => {
     expect(trackerModules(["fileDownloads"])).toEqual(
       expect.arrayContaining([
-        "privacy",
-        "elements",
+        "privacyPersonal",
+        "privacyIdentifier",
+        "privacyUrl",
+        "privacyPath",
+        "elementsCore",
+        "elementsName",
+        "targets",
         "record",
         "linkActivation",
       ]),

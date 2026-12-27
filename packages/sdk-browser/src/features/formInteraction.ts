@@ -1,6 +1,7 @@
 import type { FormAttemptResult } from "../client";
 import { api, S, settle, type Visit } from "../kernel";
-import { nameOf, visited } from "./elements";
+import { visited } from "./elementsCore";
+import { nameOf } from "./elementsName";
 import { formOf, identify, since, type FormIdentity } from "./forms";
 import { onLeave } from "./leave";
 import { listen } from "./listen";
