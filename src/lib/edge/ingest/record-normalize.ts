@@ -1,6 +1,7 @@
 import { UAParser } from "ua-parser-js";
 
 import { mergeUaClientHintsIntoHeaders } from "@/lib/edge/collector/client-hints";
+import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import type {
   Env,
   IngestEnvelopePayload,
@@ -11,6 +12,7 @@ import type {
   NormalizedVisibility,
   TrackerClientPayload,
   TrackerPayloadKind,
+  TrackerPerformancePayload,
 } from "@/lib/edge/types";
 import {
   clampString,
@@ -92,6 +94,64 @@ function clientRevision(client: TrackerClientPayload): { revision?: number } {
     ? { revision }
     : {};
 }
+
+/**
+ * Report-scoped diagnostics, separate from persisted Visit facts. A revision
+ * or a delivery retry may observe the same Visit again.
+ */
+function logPerformanceQuality(
+  siteId: string,
+  client: TrackerClientPayload,
+  normalized: TrackerPerformancePayload | null,
+) {
+  const logger = currentInvocationLogger();
+  const reported = client.performance;
+  if (!logger || !reported) return;
+  const quality = client.performanceQuality;
+  const status = (key: keyof TrackerPerformancePayload) => {
+    if (normalized?.[key] != null) return "valid";
+    if (reported[key] != null || (key === "inp" && quality?.inpAnomaly))
+      return "anomalous";
+    return "missing";
+  };
+  logger.info("ingest.rum.report", {
+    siteId,
+    metricsVersion: quality?.version ?? null,
+    sdkBuild: quality?.sdkBuild ?? null,
+    ttfbStatus: status("ttfb"),
+    fcpStatus: status("fcp"),
+    lcpStatus: status("lcp"),
+    clsStatus: status("cls"),
+    inpStatus: status("inp"),
+    inpRejectedEntry: !!quality?.inpAnomaly,
+  });
+  const entry = quality?.inpAnomaly;
+  const rejected = (key: keyof TrackerPerformancePayload) => {
+    return normalized?.[key] == null ? coerceNumber(reported[key], null) : null;
+  };
+  if (
+    entry ||
+    (["ttfb", "fcp", "lcp", "cls", "inp"] as const).some(
+      (key) => status(key) === "anomalous",
+    )
+  ) {
+    logger.warn("ingest.rum.rejected_sample", {
+      siteId,
+      metricsVersion: quality?.version ?? null,
+      sdkBuild: quality?.sdkBuild ?? null,
+      documentAgeMs: quality?.documentAgeMs ?? null,
+      rawTtfbMs: rejected("ttfb"),
+      rawFcpMs: rejected("fcp"),
+      rawLcpMs: rejected("lcp"),
+      rawCls: rejected("cls"),
+      rawInpMs: rejected("inp"),
+      entryStartTimeMs: entry?.startTimeMs ?? null,
+      entryDurationMs: entry?.durationMs ?? null,
+      entryDocumentAgeMs: entry?.documentAgeMs ?? null,
+    });
+  }
+}
+
 export async function normalizeIngestRecord(
   envelope: IngestEnvelopePayload,
   context: NormalizeRecordContext,
@@ -298,6 +358,8 @@ export async function normalizeIngestRecord(
     if (!visitId) return { record: null, reason: "missing_visit_id" };
     const performanceVisitId =
       clampString(coerceString(client.performanceVisitId), 128) || visitId;
+    const performance = normalizePerformancePayload(client.performance);
+    logPerformanceQuality(siteId, client, performance);
     return {
       record: {
         kind: "leave",
@@ -310,7 +372,7 @@ export async function normalizeIngestRecord(
         durationMs: coerceNumber(client.durationMs, null),
         exitReason:
           clampString(coerceString(client.exitReason || ""), 40) || "pagehide",
-        performance: normalizePerformancePayload(client.performance),
+        performance,
         ...clientRevision(client),
       } satisfies NormalizedLeave,
     };
@@ -318,6 +380,11 @@ export async function normalizeIngestRecord(
 
   if (kind === "performance") {
     if (!visitId) return { record: null, reason: "missing_visit_id" };
+    const performance = normalizePerformanceSnapshot(
+      client.performance,
+      client.performanceQuality?.documentAgeMs,
+    );
+    logPerformanceQuality(siteId, client, performance);
     return {
       record: {
         kind: "leave",
@@ -329,7 +396,7 @@ export async function normalizeIngestRecord(
         leaveAt: eventAt,
         durationMs: null,
         exitReason: "",
-        performance: normalizePerformanceSnapshot(client.performance),
+        performance,
         performanceOnly: true,
         ...clientRevision(client),
       } satisfies NormalizedLeave,

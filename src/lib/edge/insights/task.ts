@@ -7,7 +7,13 @@ import type { Env } from "@/lib/edge/types";
 import { dueInsightDay, insightDayAt } from "@/lib/insights/calendar";
 import type { InsightDay } from "@/lib/insights/day-summary";
 import { type InsightLevel, MIN_INSIGHT_DAYS } from "@/lib/insights/detect";
-import { analyzeInsightDays } from "@/lib/insights/lifecycle";
+import {
+  analyzeInsightDays,
+  type InsightRecord,
+  insightSeriesOf,
+  SERIES_DAYS_AFTER,
+} from "@/lib/insights/lifecycle";
+import { sendLiveInsights } from "@/lib/notifications/edge/notification-task";
 
 import {
   buildInsightDays,
@@ -20,10 +26,12 @@ import {
   type InsightSettingsRow,
   markInsightFailure,
   readEnabledInsightSettings,
+  readInsightsWithoutSeries,
   readRecentInsights,
   startInsightsOfNewSites,
   storeInsightAnalysis,
 } from "./insight-store";
+import { runLiveInsights } from "./live-task";
 
 /** Days that are analyzed afterwards when insights are turned on. */
 const HISTORY_DAYS = 30;
@@ -83,6 +91,38 @@ interface RunState {
   readonly shouldStop: () => boolean;
 }
 type SiteResult = "done" | "superseded" | "stopped" | "budget";
+
+/**
+ * Insights that get the chart they do not have, as far as the days from before
+ * they started are still there.
+ */
+async function addMissingSeries(
+  env: Env,
+  settings: InsightSettingsRow,
+  lastDay: number,
+): Promise<InsightRecord[]> {
+  const insights = await readInsightsWithoutSeries(env, settings);
+  if (insights.length === 0) return [];
+  const stored = await readInsightDays(env, {
+    siteId: settings.siteId,
+    timeZone: settings.timeZone,
+    firstDay: lastDay - DAYS_KEPT,
+    lastDay,
+  });
+  return insights.flatMap((insight) => {
+    // Days that are missing later on do not matter.
+    const end = Math.min(lastDay, insight.lastDay + SERIES_DAYS_AFTER);
+    const days = withoutGaps(
+      stored.filter(({ day }) => day <= end),
+      end,
+    );
+    const series =
+      days.length > 0 && days[0]!.day < insight.startDay
+        ? insightSeriesOf(days, insight)
+        : undefined;
+    return series ? [{ ...insight, series }] : [];
+  });
+}
 
 async function analyzeSite(
   env: Env,
@@ -174,6 +214,14 @@ async function analyzeSite(
           createId: () => crypto.randomUUID(),
         })
       : { insights: [], levels, changes: [] };
+  // Someone who asks for an analysis also gets the charts of insights from
+  // before there were any.
+  const withCharts =
+    settings.pending === "run"
+      ? (await addMissingSeries(env, settings, lastDay)).filter(
+          ({ id }) => !analysis.insights.some((insight) => insight.id === id),
+        )
+      : [];
   const open = new Set(
     analysis.insights
       .filter(({ status }) => status === "open")
@@ -185,7 +233,7 @@ async function analyzeSite(
     settings,
     firstDay,
     lastDay: Math.max(lastDay, after),
-    insights: analysis.insights.filter(
+    insights: [...analysis.insights, ...withCharts].filter(
       (insight) => before.get(insight.id) !== JSON.stringify(insight),
     ),
     reopened: known
@@ -222,7 +270,32 @@ async function readHistoryRowsToday(env: Env, now: number): Promise<number> {
 }
 
 /**
- * Analyzes the sites whose time has come, one after the other. A site that was
+ * What cannot wait for the analysis comes first, and who asked for it hears
+ * about it right away. Failing here must not keep sites from being analyzed.
+ */
+async function checkLastHours(context: ScheduledTaskContext) {
+  const result = { live: 0, liveFailed: 0 };
+  try {
+    const { changes, failed } = await runLiveInsights(context);
+    result.live = changes;
+    result.liveFailed = failed;
+    result.liveFailed += await sendLiveInsights(context);
+  } catch (error) {
+    result.liveFailed += 1;
+    await context.logger.error(
+      "live_check_failed",
+      "The last hours could not be checked",
+      {
+        error: error instanceof Error ? error.message.slice(0, 500) : "unknown",
+      },
+    );
+  }
+  return result;
+}
+
+/**
+ * Looks at the last hours of all sites, and then
+ * analyzes the sites whose time has come, one after the other. A site that was
  * stopped keeps the days it has counted and goes on with the next run.
  */
 export async function runInsightTask(
@@ -242,6 +315,9 @@ export async function runInsightTask(
   let rowsBefore = 0;
   let stopped = stopReason();
   if (!stopped) await startInsightsOfNewSites(env);
+  const { live, liveFailed } = stopped
+    ? { live: 0, liveFailed: 0 }
+    : await checkLastHours(context);
 
   while (!stopped) {
     const now = Date.now();
@@ -291,11 +367,14 @@ export async function runInsightTask(
     stopped = stopReason();
   }
 
-  const idle = attempts.size === 0;
+  const failed = summary.failed + liveFailed;
+  const idle = attempts.size === 0 && live === 0;
   return {
-    status: summary.failed > 0 ? "partial" : idle ? "skipped" : "success",
+    status: failed > 0 ? "partial" : idle ? "skipped" : "success",
     summary: {
       ...summary,
+      failed,
+      live,
       historyRows: (run?.historyRows ?? 0) - rowsBefore,
     },
     ...(stopped ? { stopped } : {}),

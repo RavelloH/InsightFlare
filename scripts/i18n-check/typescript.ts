@@ -5,6 +5,7 @@ import ts from "typescript";
 import { rlog } from "./logger";
 import { APP_MESSAGES_PATH, isRelevantSourceFile, joinPath } from "./paths";
 import type { TypePathMap } from "./types";
+import { ROOT_MESSAGE_TYPES } from "./types";
 
 export function parseTsConfig(tsconfigPath: string): ts.ParsedCommandLine {
   const configFile = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
@@ -89,7 +90,9 @@ export function collectTypePaths(
   program: ts.Program,
   checker: ts.TypeChecker,
 ): TypePathMap {
-  const typePaths: TypePathMap = new Map([["AppMessages", []]]);
+  const typePaths: TypePathMap = new Map(
+    ROOT_MESSAGE_TYPES.map((name) => [name, []]),
+  );
 
   let changed = true;
   let iterations = 0;

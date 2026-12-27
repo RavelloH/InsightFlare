@@ -51,7 +51,7 @@ export const SCHEDULED_TASKS = [
     key: "site_insights",
     name: "Automatic insights",
     description:
-      "Analyzes each site with insights once a day at its own time and records unusual changes.",
+      "Looks for sudden rises and missing data every half hour, and analyzes each site once a day at its own time.",
     schedule: "Every 30 minutes",
     trigger: "cron",
     enabled: true,

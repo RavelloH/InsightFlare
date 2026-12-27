@@ -55,6 +55,25 @@ export const changeBarChartFixtures = [
     } satisfies ChangeBarChartProps,
   },
   {
+    id: "change-bar-chart.state.hours",
+    title: "Hours without a usual level",
+    presentation: { kind: "scenario", scenario: "hours" },
+    props: {
+      color: "var(--color-metric-negative)",
+      label: "Views",
+      locale: "en-US",
+      timeZone: "UTC",
+      formatValue: formatFixtureCount,
+      interval: "hour",
+      points: Array.from({ length: 24 }, (_, index) => ({
+        timestampMs: fixtureDay(0) + index * 3_600_000,
+        value: index < 18 ? fixtureWave(index, 300, 60) : 0,
+        changed: false,
+      })),
+      range: [fixtureDay(0) + 18 * 3_600_000, fixtureDay(0) + 23 * 3_600_000],
+    } satisfies ChangeBarChartProps,
+  },
+  {
     id: "change-bar-chart.showcase",
     title: "Showcase",
     description: "A month of visitors that ends with a clear fall.",

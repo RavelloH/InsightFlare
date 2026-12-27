@@ -3,6 +3,7 @@ import path from "node:path";
 import ts from "typescript";
 
 import { APP_MESSAGES_PATH, relativeFromRoot } from "./paths";
+import { ROOT_MESSAGE_TYPES } from "./types";
 
 function resolveAliasedSymbol(
   symbol: ts.Symbol,
@@ -95,6 +96,7 @@ export function isRootAppMessagesType(
 
   const symbol = type.getSymbol();
   if (symbol === appMessagesSymbol) return true;
+  if (symbol && ROOT_MESSAGE_TYPES.includes(symbol.name)) return true;
 
   if (
     "isTypeAssignableTo" in checker &&

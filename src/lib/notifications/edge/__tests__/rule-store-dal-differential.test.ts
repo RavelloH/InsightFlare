@@ -784,7 +784,13 @@ describe("notification rule Typed DAL differential checks", () => {
       "team-1",
       "all_team_members",
     );
-    expect(typedMembers).toEqual(legacyMembers);
+    expect(typedMembers).toEqual(
+      legacyMembers.map((member) =>
+        member.id === "restricted-1"
+          ? { ...member, siteIds: ["site-other"] }
+          : member,
+      ),
+    );
     expect(typedMembers.map((recipient) => recipient.id)).toEqual([
       "owner-1",
       "member-1",

@@ -158,6 +158,7 @@ export function readPresetCard(
   env: Env,
   card: DashboardCardV2,
   size: CardSize,
+  report = REPORT,
 ) {
   return readPrivateCanvasCardData(
     new Request("https://app.test/api/private/dashboards"),
@@ -182,8 +183,8 @@ export function readPresetCard(
       card,
       timeRange: {
         kind: "absolute",
-        from: new Date(REPORT.from).toISOString(),
-        to: new Date(REPORT.to).toISOString(),
+        from: new Date(report.from).toISOString(),
+        to: new Date(report.to).toISOString(),
         timeZone: "UTC",
       },
       nowMs: NOW,

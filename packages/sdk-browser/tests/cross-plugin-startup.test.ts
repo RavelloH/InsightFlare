@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateCollectBatchV1 } from "@insightflare/sdk-core/collect-batch-v1";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
-import { load } from "./harness";
+import { checkLegacyPageCycles, load } from "./harness";
 
 const DIRECT_COMBINED: TrackerFeature[] = [
   "hints",
@@ -23,6 +23,11 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
 });
+
+// Run the other half in assembly.test.ts to bound each worker's V8 session.
+it("installs, exposes the API and survives a full page cycle (odd masks)", async () => {
+  await checkLegacyPageCycles(1);
+}, 120_000);
 
 async function allValid(t: ReturnType<typeof load>) {
   await t.settle();
@@ -51,6 +56,38 @@ function withDelayedHints() {
 }
 
 describe("combined cross-plugin startup, SPA, pagehide, and consent behavior", () => {
+  it.each([
+    [100, null],
+    [150, 120.5],
+  ])(
+    "uses the first hide at %i ms to validate TTFB when hints delay the Visit until pagehide",
+    async (hiddenAt, ttfb) => {
+      let now = 90;
+      const t = load(DIRECT_COMBINED, {
+        before: withDelayedHints().before,
+        monotonicNow: () => now,
+      });
+      now = hiddenAt;
+      t.hide();
+      expect(await t.records()).toEqual([]);
+
+      now = 180;
+      t.pagehide();
+      const [pageview, performance, leave] = await t.records();
+      expect(pageview).toMatchObject({
+        kind: "pageview",
+        navigation: "initial",
+      });
+      expect(performance).toMatchObject({
+        kind: "performance",
+        visitId: pageview.visitId,
+        metrics: { ttfb },
+      });
+      expect(leave).toMatchObject({ kind: "leave", visitId: pageview.visitId });
+      await allValid(t);
+    },
+  );
+
   it.each([
     ["Direct", DIRECT_COMBINED],
     ["Queue", QUEUE_COMBINED],
@@ -306,21 +343,21 @@ describe("combined cross-plugin startup, SPA, pagehide, and consent behavior", (
     const records = await t.records();
     expect(records.map((r) => r.kind)).toEqual([
       "pageview",
-      "leave",
       "performance",
+      "leave",
     ]);
     expect(records[0]).toMatchObject({
       navigation: "route",
       context: { pathname: "/public" },
     });
     expect(records[1]).toMatchObject({
+      kind: "performance",
+      visitId: records[0].visitId,
+    });
+    expect(records[2]).toMatchObject({
       reason: "pagehide",
       visitId: records[0].visitId,
       durationMs: 15,
-    });
-    expect(records[2]).toMatchObject({
-      kind: "performance",
-      visitId: records[0].visitId,
     });
     await allValid(t);
   });

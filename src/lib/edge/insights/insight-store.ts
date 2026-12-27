@@ -40,6 +40,12 @@ export interface InsightSettingsRow {
   readonly decisions: number;
 }
 
+const DAY_MS = 86_400_000;
+/** Days for which a change that is over is still worth a look. */
+const CURRENT_DAYS = 7;
+/** Enough for a silence that nobody ended, for example while nothing ran. */
+const LIVE_DAYS = 30;
+const CHANGES_PER_PAGE = 200;
 /** The others follow half an hour later. */
 const NEW_SITES_PER_RUN = 50;
 
@@ -253,7 +259,14 @@ const INSIGHT_COLUMNS = `site_insights.id, site_id AS siteId, family, direction,
 
 type InsightData = Pick<
   InsightRecord,
-  "signals" | "peak" | "automated" | "weekly" | "rebased" | "series"
+  | "signals"
+  | "peak"
+  | "automated"
+  | "weekly"
+  | "rebased"
+  | "series"
+  | "live"
+  | "hourly"
 >;
 
 function recordOf(row: InsightRow): InsightRecord {
@@ -290,33 +303,45 @@ export async function readRecentInsights(
 }
 
 /**
- * Stores what one analysis found and that these days are done, all or nothing.
- * An insight keeps the time zone in which it was found.
- * Nothing is stored when the settings changed or someone decided about an
- * insight in the meantime. The result of the last statement tells whether it
- * was.
+ * Insights from before there were charts, or from before the chart could be
+ * made. Days are only counted in the present time zone.
  */
-export async function storeInsightAnalysis(
+export async function readInsightsWithoutSeries(
   env: DatabaseEnv,
-  input: {
-    readonly settings: InsightSettingsRow;
-    readonly firstDay: number | null;
-    readonly lastDay: number;
-    /** Only the ones that are new or different. */
-    readonly insights: readonly InsightRecord[];
-    /** Insights that changed so much that a decision does not hold anymore. */
-    readonly reopened: readonly string[];
-    readonly levels: readonly InsightLevel[];
-    readonly changes: readonly (InsightChange & {
-      readonly notifiable: boolean;
-    })[];
-    /** Stored days before this one are not needed anymore. */
-    readonly keepDaysFrom: number;
-  },
-): Promise<boolean> {
-  const { settings, insights, changes } = input;
-  const { siteId, timeZone, lastDay, pending, decisions } = settings;
-  const now = Date.now();
+  { siteId, timeZone }: Pick<InsightSettingsRow, "siteId" | "timeZone">,
+): Promise<InsightRecord[]> {
+  const { results } = await createDatabaseRuntime(env.DB).all<InsightRow>({
+    sql: `SELECT ${INSIGHT_COLUMNS} FROM site_insights
+      WHERE site_id = ? AND time_zone = ?
+        AND json_extract(data_json, '$.series') IS NULL
+        AND json_extract(data_json, '$.hourly') IS NULL
+      ORDER BY start_day, id`,
+    bindings: [siteId, timeZone],
+    tag: "insights.without_series",
+  });
+  return results.map(recordOf);
+}
+
+interface FoundInsights {
+  readonly settings: InsightSettingsRow;
+  /** Only the ones that are new or different. */
+  readonly insights: readonly InsightRecord[];
+  /** Insights that changed so much that a decision does not hold anymore. */
+  readonly reopened: readonly string[];
+  readonly changes: readonly (InsightChange & {
+    readonly notifiable: boolean;
+  })[];
+}
+
+/**
+ * An insight keeps the time zone in which it was found. Nothing is stored when
+ * the settings changed or someone decided about an insight in the meantime.
+ */
+function foundInsightStatements(
+  { settings, insights, reopened, changes }: FoundInsights,
+  now: number,
+) {
+  const { siteId, timeZone, lastDay, decisions } = settings;
   const unchanged = `EXISTS (SELECT 1 FROM site_insight_settings
     WHERE site_id = ?1 AND enabled = 1 AND time_zone = ?2 AND last_day IS ?3
       AND decisions = ?4)`;
@@ -326,15 +351,17 @@ export async function storeInsightAnalysis(
   if (insights.length > 0)
     statements.push({
       sql: `INSERT INTO site_insights (id, site_id, family, direction, status,
-          important, start_day, last_day, time_zone, data_json, created_at,
-          updated_at)
+          important, start_day, last_day, time_zone, data_json, handled_peak,
+          created_at, updated_at)
         SELECT ${field("id")}, ?1, ${field("family")}, ${field("direction")},
           ${field("status")}, ${field("important")}, ${field("startDay")},
-          ${field("lastDay")}, ?2, ${field("data")}, ?5, ?5
+          ${field("lastDay")}, ?2, ${field("data")},
+          ${field("handledPeak")}, ?5, ?5
         FROM json_each(?6) WHERE ${unchanged}
         ON CONFLICT(id) DO UPDATE SET status = excluded.status,
-          important = excluded.important, last_day = excluded.last_day,
-          data_json = excluded.data_json, updated_at = excluded.updated_at`,
+          important = excluded.important, start_day = excluded.start_day,
+          last_day = excluded.last_day, data_json = excluded.data_json,
+          handled_peak = excluded.handled_peak, updated_at = excluded.updated_at`,
       bindings: [
         ...guard,
         now,
@@ -347,8 +374,9 @@ export async function storeInsightAnalysis(
               weekly,
               rebased,
               series,
+              live,
+              hourly,
               handling: _handling,
-              handledPeak: _handledPeak,
               ...columns
             } = insight;
             const data: InsightData = {
@@ -358,6 +386,8 @@ export async function storeInsightAnalysis(
               weekly,
               rebased,
               series,
+              live,
+              hourly,
             };
             return { ...columns, data: JSON.stringify(data) };
           }),
@@ -365,14 +395,14 @@ export async function storeInsightAnalysis(
       ],
       tag: "insights.store",
     });
-  if (input.reopened.length > 0)
+  if (reopened.length > 0)
     statements.push({
       sql: `UPDATE site_insights SET handling = NULL, handled_at = NULL,
           handled_peak = NULL,
           handled_by_user_id = NULL
         WHERE site_id = ?1 AND id IN (SELECT value FROM json_each(?5))
           AND ${unchanged}`,
-      bindings: [...guard, JSON.stringify(input.reopened)],
+      bindings: [...guard, JSON.stringify(reopened)],
       tag: "insights.reopen",
     });
   if (changes.length > 0)
@@ -386,17 +416,37 @@ export async function storeInsightAnalysis(
         ...guard,
         now,
         JSON.stringify(
-          changes.map(({ insightId, kind, day, notifiable, lead }) => ({
+          changes.map(({ insightId, kind, day, notifiable, lead, live }) => ({
             insightId,
             kind,
             day,
             notifiable,
-            data: JSON.stringify(lead ? { lead } : {}),
+            data: JSON.stringify({ lead, live }),
           })),
         ),
       ],
       tag: "insights.changes.store",
     });
+  return { statements, unchanged, guard };
+}
+
+/**
+ * Stores what one analysis found and that these days are done, all or nothing.
+ * The result of the last statement tells whether it was.
+ */
+export async function storeInsightAnalysis(
+  env: DatabaseEnv,
+  input: FoundInsights & {
+    readonly firstDay: number | null;
+    readonly lastDay: number;
+    readonly levels: readonly InsightLevel[];
+    /** Stored days before this one are not needed anymore. */
+    readonly keepDaysFrom: number;
+  },
+): Promise<boolean> {
+  const { pending } = input.settings;
+  const now = Date.now();
+  const { statements, unchanged, guard } = foundInsightStatements(input, now);
   statements.push(
     {
       sql: `DELETE FROM site_insight_days
@@ -425,6 +475,40 @@ export async function storeInsightAnalysis(
   return Number(results.at(-1)?.meta.changes) > 0;
 }
 
+/**
+ * Stores what was found while a day is not over; the day stays undone. Returns
+ * how many changes were stored: none if somebody decided something meanwhile.
+ */
+export async function storeLiveInsights(
+  env: DatabaseEnv,
+  input: FoundInsights,
+): Promise<number> {
+  const { statements } = foundInsightStatements(input, Date.now());
+  if (statements.length === 0) return 0;
+  const results = await createDatabaseRuntime(env.DB).batch(statements);
+  return input.changes.length > 0 ? Number(results.at(-1)?.meta.changes) : 0;
+}
+
+/** The sites with a change that was still going on when it was last looked. */
+export async function readSitesWithLiveInsights(
+  env: DatabaseEnv,
+  siteIds: readonly string[],
+): Promise<Set<string>> {
+  const { results } = await createDatabaseRuntime(env.DB).all<{
+    siteId: string;
+  }>({
+    sql: `SELECT DISTINCT site_id AS siteId FROM site_insights
+      WHERE site_id IN (SELECT value FROM json_each(?)) AND last_day >= ?
+        AND json_extract(data_json, '$.live.active') = 1`,
+    bindings: [
+      JSON.stringify(siteIds),
+      Math.floor(Date.now() / DAY_MS) - LIVE_DAYS,
+    ],
+    tag: "insights.live.active",
+  });
+  return new Set(results.map(({ siteId }) => siteId));
+}
+
 export interface InsightCursor {
   readonly day: number;
   readonly id: string;
@@ -437,10 +521,6 @@ const STATUS_SQL: Record<NonNullable<InsightFilters["status"]>, string> = {
   level: "AND status = 'level'",
   handled: "AND handling IS NOT NULL",
 };
-
-const DAY_MS = 86_400_000;
-/** Days for which a change that is over is still worth a look. */
-const CURRENT_DAYS = 7;
 
 /** Newest first. Callers must have checked the access to the sites. */
 export async function listInsights(
@@ -605,10 +685,11 @@ export async function readInsightSitesOfTeams(
     teamId: string;
     enabled: number | null;
     timeZone: string | null;
+    runSlot: number | null;
     lastDay: number | null;
   }>({
     sql: `SELECT sites.id, sites.team_id AS teamId, enabled,
-        time_zone AS timeZone, last_day AS lastDay
+        time_zone AS timeZone, run_slot AS runSlot, last_day AS lastDay
       FROM sites
       LEFT JOIN site_insight_settings AS settings
         ON settings.site_id = sites.id
@@ -644,4 +725,150 @@ export async function readInsightGoalNames(
     tag: "insights.goal_names",
   });
   return Object.fromEntries(results.map(({ id, name }) => [id, name]));
+}
+
+/** One site of a team, or all that it has at the moment. */
+export interface InsightScope {
+  readonly teamId: string;
+  readonly siteId: string | null;
+}
+
+const SCOPE_SQL = `IN (SELECT id FROM sites
+  WHERE team_id = ?1 AND (?2 IS NULL OR id = ?2))`;
+
+/** Numbers only go up, for all sites together. */
+export async function readLastInsightChangeId(
+  env: DatabaseEnv,
+): Promise<number> {
+  const row = await createDatabaseRuntime(env.DB).first<{ id: number | null }>({
+    sql: "SELECT MAX(id) AS id FROM site_insight_changes",
+    tag: "insights.changes.last",
+  });
+  return row?.id ?? 0;
+}
+
+/** Of the sites whose analysis is expected to go on every day. */
+export async function readFollowedInsightSettings(
+  env: DatabaseEnv,
+  scope: InsightScope,
+): Promise<{ timeZone: string; runSlot: number; lastDay: number }[]> {
+  const { results } = await createDatabaseRuntime(env.DB).all<{
+    timeZone: string;
+    runSlot: number;
+    lastDay: number;
+  }>({
+    sql: `SELECT time_zone AS timeZone, run_slot AS runSlot, last_day AS lastDay
+      FROM site_insight_settings
+      WHERE site_id ${SCOPE_SQL} AND enabled = 1 AND failed_at IS NULL
+        AND last_day IS NOT NULL`,
+    bindings: [scope.teamId, scope.siteId],
+    tag: "insights.settings.followed",
+  });
+  return results;
+}
+
+export interface InsightChangeToTell extends Pick<
+  InsightRecord,
+  "family" | "direction" | "startDay" | "lastDay"
+> {
+  readonly id: number;
+  readonly insightId: string;
+  readonly siteId: string;
+  readonly site: string;
+  readonly kind: InsightChangeKind;
+  readonly lead: string | null;
+  readonly important: number;
+  readonly data: string;
+  /** Whether it was told while it happened, to whoever wanted that. */
+  readonly live: number;
+  readonly timeZone: string;
+  /** In milliseconds. */
+  readonly createdAt: number;
+}
+
+/** The last change before a time, so that only the ones since then are read. */
+export async function readInsightChangeIdBefore(
+  env: DatabaseEnv,
+  since: number,
+): Promise<{ after: number; upTo: number } | null> {
+  const database = createDatabaseRuntime(env.DB);
+  let first: number | null = null;
+  let last: number | null = null;
+  // There is no index by time, but later ones have higher numbers.
+  for (;;) {
+    const page: {
+      first: number | null;
+      last: number | null;
+      changes: number;
+    } | null = await database.first({
+      sql: `SELECT MIN(id) AS first, MAX(id) AS last, COUNT(*) AS changes
+        FROM (
+          SELECT id, created_at FROM site_insight_changes
+          WHERE ?1 IS NULL OR id < ?1
+          ORDER BY id DESC LIMIT ${CHANGES_PER_PAGE}
+        ) WHERE created_at >= ?2`,
+      bindings: [first, since],
+      tag: "insights.changes.since",
+    });
+    if (!page?.first) break;
+    first = page.first;
+    last ??= page.last;
+    if (page.changes < CHANGES_PER_PAGE) break;
+  }
+  return first !== null && last !== null
+    ? { after: first - 1, upTo: last }
+    : null;
+}
+
+/** Changes that are news, oldest first, unless the team has dealt with them. */
+export async function readInsightChangesToTell(
+  env: DatabaseEnv,
+  input: {
+    readonly scope: InsightScope;
+    readonly after: number;
+    readonly upTo: number;
+    readonly kinds: readonly InsightChangeKind[];
+    readonly families: readonly string[];
+    readonly direction: InsightRecord["direction"] | null;
+    readonly importantOnly: boolean;
+    readonly limit: number;
+  },
+): Promise<InsightChangeToTell[]> {
+  const { results } = await createDatabaseRuntime(
+    env.DB,
+  ).all<InsightChangeToTell>({
+    sql: `SELECT changes.id, changes.insight_id AS insightId,
+        changes.site_id AS siteId, changes.kind,
+        COALESCE(NULLIF(sites.domain, ''), sites.name) AS site,
+        json_extract(changes.data_json, '$.lead') AS lead,
+        insights.family, insights.direction, insights.important,
+        insights.start_day AS startDay, insights.last_day AS lastDay,
+        insights.data_json AS data, insights.time_zone AS timeZone,
+        COALESCE(json_extract(changes.data_json, '$.live'), 0) AS live,
+        changes.created_at AS createdAt
+      FROM site_insight_changes AS changes
+      JOIN site_insights AS insights ON insights.id = changes.insight_id
+      JOIN sites ON sites.id = changes.site_id
+      WHERE changes.site_id ${SCOPE_SQL}
+        AND changes.id > ?3 AND changes.id <= ?4
+        AND changes.notifiable = 1 AND insights.handling IS NULL
+        AND changes.kind IN (SELECT value FROM json_each(?5))
+        AND insights.family IN (SELECT value FROM json_each(?6))
+        AND (?7 IS NULL OR insights.direction = ?7)
+        AND (?8 = 0 OR insights.important = 1)
+      ORDER BY changes.id LIMIT ?9`,
+    bindings: [
+      input.scope.teamId,
+      input.scope.siteId,
+      input.after,
+      input.upTo,
+      JSON.stringify(input.kinds),
+      JSON.stringify(input.families),
+      input.direction,
+      Number(input.importantOnly),
+      input.limit,
+    ],
+    tag: "insights.changes.to_tell",
+  });
+  return results;
 }

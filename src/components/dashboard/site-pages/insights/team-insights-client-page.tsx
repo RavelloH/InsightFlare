@@ -38,6 +38,7 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import type { InsightFeedItem, InsightFeedSite } from "@/lib/insights/api";
 import type { InsightEvidence } from "@/lib/insights/lifecycle";
+import { type InsightTextContext, isNewInsight } from "@/lib/insights/text";
 import { navigateWithTransition } from "@/lib/page-transition";
 import { useRouter } from "@/lib/router";
 
@@ -50,7 +51,6 @@ import {
   InsightsLoading,
   useInsightFilters,
 } from "./insight-list";
-import { type InsightTextContext, isNewInsight } from "./insight-text";
 
 interface TeamSite {
   readonly id: string;

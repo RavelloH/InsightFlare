@@ -17,6 +17,7 @@ import type {
   TeamData,
 } from "@/lib/dashboard-api/contract/types";
 import type { PublicNotificationEmailConfig } from "@/lib/notifications/email-config";
+import type { NotificationPlaces } from "@/lib/notifications/links";
 import type { PageResult } from "@/lib/pagination";
 import type {
   ScheduledTaskRetentionConfig,
@@ -142,6 +143,7 @@ export interface TeamNotificationsInitialData {
 }
 export interface NotificationCenterInitialData {
   messages: SerializableNotificationMessageData[];
+  places?: NotificationPlaces;
   unreadAttentionCount: number;
   fetchedAt: number;
 }
