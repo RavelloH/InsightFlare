@@ -71,3 +71,23 @@ export function createMigratedDatabase(root?: string): DatabaseSync {
     throw error;
   }
 }
+
+/** Initialize a fresh in-memory database directly from docs/schema.sql. */
+export function createFreshSchemaDatabase(
+  root = resolve(import.meta.dirname, "../.."),
+): DatabaseSync {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("PRAGMA foreign_keys = ON;");
+    db.exec(
+      readFileSync(join(root, "docs", "schema.sql"), "utf8").replaceAll(
+        "\r\n",
+        "\n",
+      ),
+    );
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}

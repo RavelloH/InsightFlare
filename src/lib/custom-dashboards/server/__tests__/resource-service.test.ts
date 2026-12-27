@@ -3,7 +3,10 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { createMigratedDatabase } from "@/../scripts/schema/database";
+import {
+  createFreshSchemaDatabase,
+  createMigratedDatabase,
+} from "@/../scripts/schema/database";
 import { dispatchApiV1CoreRoute } from "@/lib/api-v1/application/core-dispatcher";
 import { TeamDashboardDetailSchema } from "@/lib/api-v1/application/core-registry";
 import {
@@ -42,10 +45,16 @@ const personal = { type: "personal" } as const;
 const scopes = ["analytics:read", "analysis:read", "analysis:write"];
 const resource = "https://app.example.test/api/mcp";
 
-function fixture(additionalScopes: readonly string[] = []) {
+function fixture(
+  additionalScopes: readonly string[] = [],
+  schemaSource: "migrated" | "fresh" = "migrated",
+) {
   const grantedScopes = [...scopes, ...additionalScopes];
   const credentialScope = grantedScopes.join(" ");
-  const database: DatabaseSync = createMigratedDatabase();
+  const database: DatabaseSync =
+    schemaSource === "fresh"
+      ? createFreshSchemaDatabase()
+      : createMigratedDatabase();
   database.exec(
     "INSERT INTO users(id,email,username) VALUES ('owner','owner@example.test','owner'),('other','other@example.test','other');" +
       "INSERT INTO teams(id,slug,name,owner_user_id) VALUES ('project-team','project-team','Team','owner');" +
@@ -1682,6 +1691,121 @@ describe("dashboard write and dependency guardrails", () => {
       database.close();
     }
   });
+
+  it.each(["migrated", "fresh"] as const)(
+    "persists and updates a Canvas V2 dashboard above 262,144 bytes via non-dry-run save_resource on a %s database",
+    async (schemaSource) => {
+      const { database, env, access } = fixture([], schemaSource);
+      try {
+        const buildLargeCanvasV2 = (prefix: string) => {
+          const cards = Array.from({ length: 240 }, (_, index) => ({
+            id: `card-${index}`,
+            title: `${prefix} card ${index} ${"t".repeat(90)}`,
+            description: `${prefix}-${"d".repeat(480)}`,
+            queries: [
+              {
+                id: `q-${index}`,
+                kind: "explore" as const,
+                source: { type: "site" as const, siteId: "site-a" },
+                context: { filterMode: "inherit" as const },
+                definition: {
+                  source: "visit" as const,
+                  measures: [
+                    {
+                      id: "views",
+                      operation: "metric" as const,
+                      metric: "views" as const,
+                    },
+                  ],
+                },
+              },
+            ],
+            transforms: [],
+            visualization: {
+              mode: "preset" as const,
+              presetId: "metric" as const,
+              presetVersion: 1 as const,
+              bindings: {
+                value: [{ datasetId: `q-${index}`, fieldId: "views" }],
+              },
+            },
+          }));
+          return dashboardConfigV2Schema.parse({
+            version: 2,
+            defaults: {},
+            layout: {
+              baseColumns: 6,
+              items: cards.map((card) => ({
+                cardId: card.id,
+                size: "cube" as const,
+              })),
+            },
+            cards,
+          });
+        };
+
+        const initialConfig = buildLargeCanvasV2("mcp-initial");
+        expect(
+          Buffer.byteLength(JSON.stringify(initialConfig)),
+        ).toBeGreaterThan(262_144);
+        expect(
+          Buffer.byteLength(JSON.stringify(initialConfig)),
+        ).toBeLessThanOrEqual(DASHBOARD_LIMITS.configBytes);
+
+        const created = (await runDashboardResource(
+          env,
+          access,
+          "save_resource",
+          {
+            subject: team,
+            action: "create",
+            dryRun: false,
+            idempotencyKey: `large-canvas-create-${schemaSource}`,
+            data: { name: "Large MCP Canvas", config: initialConfig },
+          },
+        )) as { data: { id: string }; version: string };
+        expect(created.version).toBe("1");
+        const inserted = snapshot(database, created.data.id) as {
+          config_json: string;
+          config_version: number;
+          revision: number;
+        };
+        expect(inserted.config_version).toBe(2);
+        expect(inserted.revision).toBe(1);
+        expect(inserted.config_json.length).toBeGreaterThan(262_144);
+
+        const updatedConfig = buildLargeCanvasV2("mcp-updated");
+        expect(
+          Buffer.byteLength(JSON.stringify(updatedConfig)),
+        ).toBeGreaterThan(262_144);
+        const updated = (await runDashboardResource(
+          env,
+          access,
+          "save_resource",
+          {
+            subject: team,
+            action: "update",
+            id: created.data.id,
+            expectedVersion: created.version,
+            dryRun: false,
+            data: { config: updatedConfig },
+          },
+        )) as { version: string };
+        expect(updated.version).toBe("2");
+        const persisted = snapshot(database, created.data.id) as {
+          config_json: string;
+          config_version: number;
+          revision: number;
+        };
+        expect(persisted.config_version).toBe(2);
+        expect(persisted.revision).toBe(2);
+        expect(persisted.config_json.length).toBeGreaterThan(262_144);
+        expect(persisted.config_json).toContain("mcp-updated card 0");
+      } finally {
+        database.close();
+      }
+    },
+  );
 
   it("refuses private preview against malformed inputs, missing cards or unreadable storage", async () => {
     const { database, env } = fixture();
