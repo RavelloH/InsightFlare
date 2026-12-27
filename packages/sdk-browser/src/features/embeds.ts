@@ -106,7 +106,6 @@ function look() {
   if (++polls < MAX_POLLS) looking = setTimeout(look, 1000);
   else stopLooking();
 }
-
 S.modes_.push(() => {
   if (allowed()) return;
   clearTimeout(looking);
@@ -200,10 +199,11 @@ export const post = (embed: Embed, message: object) => {
         JSON.stringify(message),
         new URL(embed.frame_.src).origin,
       );
-      return;
+      return true;
     } catch {
       // Frame src may be cleared or invalid during SPA unmount.
     }
   }
   if (!embed.heard_) embed.asked_ = false;
+  return false;
 };

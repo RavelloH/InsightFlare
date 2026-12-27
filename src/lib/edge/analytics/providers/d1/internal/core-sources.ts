@@ -541,6 +541,48 @@ async function runD1All<T extends object>(
   return Array.isArray(result.results) ? result.results : [];
 }
 
+/** One statement and what a reader makes of its rows. */
+export interface D1Read<T> {
+  readonly sql: string;
+  readonly bindings: Array<string | number | null>;
+  readonly template: {
+    readonly id: StaticSqlTemplateId;
+    readonly variant: QueryVariant;
+  };
+  readonly read: (rows: Record<string, unknown>[]) => T;
+}
+export async function readD1<T>(
+  env: Env,
+  { sql, bindings, template, read }: D1Read<T>,
+  diagnostics?: D1ReadDiagnostics,
+): Promise<T> {
+  return read(await queryD1All(env, sql, bindings, diagnostics, template));
+}
+/**
+ * Two reads that are only useful together, as one request to D1. An overloaded
+ * D1 then refuses both before it has scanned anything, instead of refusing the
+ * second one and wasting the first.
+ */
+export function readD1Pair<A, B>(
+  env: Env,
+  first: D1Read<A>,
+  second: D1Read<B>,
+  diagnostics?: D1ReadDiagnostics,
+): Promise<[A, B]> {
+  return withInvocationSlot(async () => {
+    const [current, other] = (await createDatabaseRuntime(env.DB).batch(
+      [first, second].map(({ sql, bindings, template }) => ({
+        sql,
+        bindings,
+        prepareIn: (prepare) => runWithStaticSqlTemplate(template, prepare),
+      })),
+    )) as D1Result<Record<string, unknown>>[];
+    recordD1RowsRead(diagnostics, current!);
+    recordD1RowsRead(diagnostics, other!);
+    return [first.read(current!.results), second.read(other!.results)];
+  });
+}
+
 // The private batch route authorizes one site and caps the number of children.
 // Each child either offers its read to a group or finishes independently
 // (a cache hit, validation error or unsupported query). Wait for these decisions
@@ -577,6 +619,12 @@ export function createConversionBatch<Input, Output>(
       const results = await (operation
         ? runWithD1Operation(operation, merged)
         : merged());
+      if (results === "budgetFallback" && group.length > 2) {
+        const half = Math.ceil(group.length / 2);
+        await flush(group.slice(0, half), collector);
+        await flush(group.slice(half), collector);
+        return;
+      }
       if (typeof results === "string") {
         collector?.recordConversionBatch(results, size);
         for (const entry of group) entry.resolve(undefined);
@@ -662,7 +710,7 @@ export function createConversionBatch<Input, Output>(
             /** Only reads of the same group can share a statement. */
             readonly group?: string;
           }
-        | { readonly skip: "filtered" | "stepLimit" | "unshareable" },
+        | { readonly skip: "stepLimit" | "unshareable" },
       single: () => Promise<Output>,
     ): Promise<Output> {
       const scope = scopes.getStore();
@@ -694,6 +742,12 @@ export function createConversionBatch<Input, Output>(
     },
   };
 }
+
+/** Reads of one site and period share a statement if this is the same too. */
+export const datasetKey = (dataset: {
+  readonly ctes: string;
+  readonly bindings: readonly unknown[];
+}): string => JSON.stringify([dataset.ctes, dataset.bindings]);
 
 export function fitsConversionBatch(sql: string, bindingCount: number) {
   return (

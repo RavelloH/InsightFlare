@@ -277,7 +277,10 @@ export async function mcp(
               return output;
             } catch (error) {
               const diagnostic = describeMcpError(error, name, args);
-              if (isDashboardResourceCall(name, args)) {
+              if (
+                isDashboardResourceCall(name, args) &&
+                diagnostic.code !== "conflict"
+              ) {
                 const {
                   message: _message,
                   retryable: _retryable,

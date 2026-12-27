@@ -126,6 +126,7 @@ export function assembleTracker(
     hash: config.hash || undefined,
     urlParameterPolicy,
     window: features.includes("lifecycle") ? config.window : undefined,
+    sdkBuild: features.includes("vitals") ? config.sdkBuild : undefined,
     ...Object.fromEntries(
       features.map((feature) => [
         feature,

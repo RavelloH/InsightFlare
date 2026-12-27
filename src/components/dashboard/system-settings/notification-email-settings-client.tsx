@@ -45,6 +45,7 @@ import { emailSettingsQueryOptions } from "@/lib/dashboard/management-query-opti
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
 import type {
   NotificationEmailProvider,
   PublicNotificationEmailConfig,
@@ -79,6 +80,7 @@ function defaultConfig(): PublicNotificationEmailConfig {
     fromName: "InsightFlare",
     fromEmail: "",
     replyTo: "",
+    baseUrl: "",
     resend: {
       configured: false,
       apiKeyHint: "",
@@ -187,6 +189,13 @@ export function NotificationEmailSettingsClient({
     configQuery.isError,
     configQuery.isPending,
   ]);
+
+  // The address changes with the instance settings, whatever is edited here.
+  const addressInUse = configQuery.data?.baseUrl;
+  useEffect(() => {
+    if (addressInUse !== undefined)
+      setConfig((current) => ({ ...current, baseUrl: addressInUse }));
+  }, [addressInUse]);
 
   function updateForm<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -434,6 +443,14 @@ export function NotificationEmailSettingsClient({
                         }}
                       />
                     </div>
+
+                    {config.baseUrl ? (
+                      <p className="text-xs break-all text-muted-foreground md:col-span-2">
+                        {formatI18nTemplate(copy.baseUrlInUse, {
+                          url: config.baseUrl,
+                        })}
+                      </p>
+                    ) : null}
                   </div>
 
                   <div className="grid gap-3 border-t pt-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">

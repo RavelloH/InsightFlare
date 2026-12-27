@@ -33,12 +33,16 @@ const RELATION =
   'sequence([PAGE { $.path eq "/a" }, PAGE { $.path eq "/b" }]) exists';
 
 let db: DatabaseSync;
-const call = (scopes: readonly string[] = ["analytics:read"]) =>
+const call = (
+  scopes: readonly string[] = ["analytics:read"],
+  ingest?: Env["INGEST_DO"],
+) =>
   toolsFor(
     {
       DB: createSqliteD1Database(db),
       SITE_SETTINGS_KV: { get: async () => null },
       DAILY_SALT_SECRET: "test-secret",
+      INGEST_DO: ingest,
     } as unknown as Env,
     {
       kind: "oauth",
@@ -107,6 +111,73 @@ afterEach(() => db.close());
 const compareTo = { timeRange: days(0, 2) };
 
 describe("the views of the query tool", () => {
+  it("samples the newest active visits before deduplicating realtime sessions and visitors", async () => {
+    const asOf = FROM + 4 * DAY;
+    const details = {
+      pathname: "/private",
+      hash: "",
+      title: "",
+      hostname: "shop.test",
+      referrerUrl: "",
+      referrerHost: "",
+      country: "",
+      region: "",
+      regionCode: "",
+      city: "",
+      continent: "",
+      timezone: "UTC",
+      organization: "",
+      browser: "",
+      osVersion: "",
+      deviceType: "",
+      language: "",
+    };
+    const visits = [
+      { visitId: "newest", visitorId: "a", sessionId: "1" },
+      { visitId: "repeat", visitorId: "a", sessionId: "1" },
+      { visitId: "older", visitorId: "b", sessionId: "2" },
+    ].map((visit, index) => ({
+      ...details,
+      ...visit,
+      startedAt: asOf - 10_000,
+      lastActivityAt: asOf - 1000 * (index + 1),
+    }));
+    const ingest = {
+      idFromName: (siteId: string) => siteId,
+      get: () => ({
+        fetch: async () => Response.json({ activeNow: 2, visits }),
+      }),
+    } as unknown as Env["INGEST_DO"];
+    const execute = call(
+      ["analytics:read", "analytics_detail:read", "journey:read"],
+      ingest,
+    );
+    for (const [view, field] of [
+      ["sessions", "sessionId"],
+      ["visitors", "visitorId"],
+    ] as const) {
+      const args = { subject, type: "realtime", view };
+      await expect(
+        execute("query", { ...args, params: { limit: 2 } }),
+      ).resolves.toMatchObject({
+        data: {
+          asOf,
+          items: [{ [field]: visits[0]![field], lastActivityAt: asOf - 1000 }],
+        },
+      });
+      await expect(
+        execute("query", { ...args, params: { limit: 3 } }),
+      ).resolves.toMatchObject({
+        data: {
+          items: [
+            { [field]: visits[0]![field], lastActivityAt: asOf - 1000 },
+            { [field]: visits[2]![field], lastActivityAt: asOf - 3000 },
+          ],
+        },
+      });
+    }
+  });
+
   it("uses the first view of a type by default", async () => {
     const summary = await read({ type: "traffic" });
     expect(summary.meta).toMatchObject({

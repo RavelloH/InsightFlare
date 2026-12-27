@@ -130,7 +130,7 @@ function normalizePayloadPathname(input: unknown): string {
   let value = coerceTrimmedString(input, 4096);
   if (!value) value = "/";
 
-  if (value.includes("://")) {
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(value)) {
     try {
       value = new URL(value).pathname || "/";
     } catch {
@@ -936,10 +936,11 @@ export async function handleCollectRequest(
   if (body) {
     try {
       payload = sanitizeInputPayload(JSON.parse(body));
-      // Revision and identity-clearing are server-set fields of POST /submit.
+      // These fields are validated and only set by the POST /submit adapter.
       if (payload) {
         delete payload.revision;
         delete payload.clearUser;
+        delete payload.performanceQuality;
       }
     } catch {
       logger?.warn("collect.rejected.invalid_json");

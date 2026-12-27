@@ -33,7 +33,9 @@ export function generateDemoGeoPoints(
   siteId: string,
   params: Record<string, string | number>,
   allowLiveCut = false,
+  audience: "private-dashboard" | "public-share" = "private-dashboard",
 ): Record<string, unknown> {
+  const isPublicAudience = audience === "public-share";
   const limit = parseDemoLimit(params.limit, 5000, 1, 20_000);
   const from = parseDemoNumber(
     params.from,
@@ -43,6 +45,7 @@ export function generateDemoGeoPoints(
   const requestedTo = parseDemoNumber(params.to, now);
   const rawFilters = parseDemoFilters(params);
   const liveCut =
+    !isPublicAudience &&
     allowLiveCut &&
     !rawFilters.filterDocument?.root &&
     !siteId.startsWith("public:") &&
@@ -95,6 +98,16 @@ export function generateDemoGeoPoints(
       (left, right) =>
         right.views - left.views || left.country.localeCompare(right.country),
     );
+
+  if (isPublicAudience) {
+    return {
+      ok: true,
+      data: [],
+      countryCounts,
+      regionCounts: [],
+      cityCounts: [],
+    };
+  }
 
   const regionBuckets = new Map<
     string,

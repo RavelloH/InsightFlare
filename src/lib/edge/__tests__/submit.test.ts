@@ -765,6 +765,27 @@ describe("/submit version-independent contract", () => {
 });
 
 describe("POST /submit success and mapping", () => {
+  it("forwards RUM diagnostics separately from the measured metrics", async () => {
+    const record = records().find(({ kind }) => kind === "performance")!;
+    const quality = {
+      version: 2 as const,
+      sdkBuild: "0123456789abcdef",
+      documentAgeMs: 1000,
+      inpAnomaly: {
+        startTimeMs: 200,
+        durationMs: 1_998_593_992,
+        documentAgeMs: 920,
+      },
+    };
+    const response = await submit(req(await batch([{ ...record, quality }])));
+    expect(response.status).toBe(204);
+    expect(sent()[0].body.client).toMatchObject({
+      kind: "performance",
+      performance: { ttfb: 12.5, lcp: 40 },
+      performanceQuality: quality,
+    });
+  });
+
   it("answers before delivery and keeps the remaining records going in order", async () => {
     const release: (() => void)[] = [];
     fetchMock.mockImplementation(
@@ -2031,6 +2052,35 @@ describe("POST /submit private stage is invisible to the client", () => {
     const response = await submit(req(await batch()));
     expect(response.status).toBe(204);
     expect(await response.text()).toBe("");
+  });
+
+  it("forwards all six record kinds when pathname embeds a URL scheme", async () => {
+    const embeddedContext = {
+      hostname: "example.com",
+      pathname: "/proxy/https://example.com/page",
+    };
+    const recs = records().map((record) => ({
+      ...record,
+      context: embeddedContext,
+    }));
+
+    const response = await submit(req(await batch(recs)));
+    expect(response.status).toBe(204);
+    expect(await response.text()).toBe("");
+
+    const forwarded = sent();
+    expect(forwarded).toHaveLength(6);
+    expect(forwarded.map((item) => item.body.client.kind)).toEqual([
+      "pageview",
+      "custom_event",
+      "visibility",
+      "performance",
+      "identify",
+      "leave",
+    ]);
+    for (const item of forwarded) {
+      expect(item.body.client.pathname).toBe("/proxy/https:/example.com/page");
+    }
   });
 });
 describe("/collect isolation", () => {

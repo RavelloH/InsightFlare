@@ -25,22 +25,30 @@ import {
 } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
 import { MAX_METRIC_CONDITIONS } from "@/lib/notifications/metric-condition";
 import { cn } from "@/lib/utils";
 
+import {
+  ALL_SITES,
+  InsightConditionFields,
+  InsightScheduleFields,
+  InsightSiteHints,
+} from "./insight-rule-fields";
 import { MetricConditionFields } from "./metric-condition-fields";
 import {
   browserDefaultTimeZone,
-  conditionsForType,
   cooldownLabel,
   defaultMetricCondition,
   defaultName,
   defaultRecipientUserIds,
+  formForType,
   isReportType,
   isScheduleKind,
   memberName,
   type MetricConditionForm,
   nextConditionId,
+  recipientsWithLimits,
   recipientTextFromForm,
   REPORT_TYPES,
   type RuleFormState,
@@ -73,6 +81,7 @@ function RuleFormSection({
 export function RuleFormFields({
   messages,
   locale,
+  teamId,
   form,
   sites,
   members,
@@ -82,6 +91,7 @@ export function RuleFormFields({
 }: {
   messages: AppMessages;
   locale: Locale;
+  teamId: string;
   form: RuleFormState;
   sites: SiteData[];
   members: MemberData[];
@@ -93,6 +103,8 @@ export function RuleFormFields({
   const copy = messages.teamManagement.notifications;
   const metricType = form.type === "change" ? "change" : "threshold";
   const metricRule = form.type === "threshold" || form.type === "change";
+  const isInsight = form.type === "insight";
+  const limited = recipientsWithLimits(form, members);
   const timeZones = useMemo(() => supportedTimeZones(), []);
   const timeZoneOptionTimestamp = useMemo(() => Date.now(), []);
   const [localTimeZone, setLocalTimeZone] = useState("UTC");
@@ -180,16 +192,18 @@ export function RuleFormFields({
     copy,
     messages.conditionDescription,
     form,
+    messages.insights.categories,
   );
 
   return (
     <div className="space-y-5">
       <Field>
         <FieldLabel>{copy.ruleTypeLabel}</FieldLabel>
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {(
             [
               "report",
+              "insight",
               "milestone",
               "threshold",
               "change",
@@ -205,18 +219,7 @@ export function RuleFormFields({
                   ? "border-primary bg-primary/8 text-foreground"
                   : "border-border bg-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground",
               )}
-              onClick={() =>
-                onChange({
-                  type,
-                  ...(type === form.type
-                    ? {}
-                    : { conditions: conditionsForType(type, form.conditions) }),
-                  scheduleKind:
-                    type === "report"
-                      ? scheduleKindFromReportType(form.reportType)
-                      : "interval",
-                })
-              }
+              onClick={() => onChange(formForType(form, type, sites))}
             >
               <span className="block font-medium text-foreground">
                 {copy.ruleTypes[type]}
@@ -236,13 +239,20 @@ export function RuleFormFields({
               <Field>
                 <FieldLabel>{copy.siteLabel}</FieldLabel>
                 <Select
-                  value={form.siteId}
-                  onValueChange={(siteId) => onChange({ siteId })}
+                  value={form.siteId || (isInsight ? ALL_SITES : "")}
+                  onValueChange={(siteId) =>
+                    onChange({ siteId: siteId === ALL_SITES ? "" : siteId })
+                  }
                 >
                   <SelectTrigger className="w-full">
                     <SelectValue placeholder={copy.chooseSite} />
                   </SelectTrigger>
                   <SelectContent>
+                    {isInsight ? (
+                      <SelectItem value={ALL_SITES}>
+                        {copy.insight.allSites}
+                      </SelectItem>
+                    ) : null}
                     {sites.map((site) => (
                       <SelectItem key={site.id} value={site.id}>
                         {site.name}
@@ -250,6 +260,11 @@ export function RuleFormFields({
                     ))}
                   </SelectContent>
                 </Select>
+                {isInsight && !form.siteId ? (
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    {copy.insight.allSitesHint}
+                  </p>
+                ) : null}
               </Field>
               <Field>
                 <FieldLabel>{copy.nameLabel}</FieldLabel>
@@ -261,6 +276,14 @@ export function RuleFormFields({
                 />
               </Field>
             </div>
+            {isInsight ? (
+              <InsightSiteHints
+                teamId={teamId}
+                form={form}
+                sites={sites}
+                copy={copy.insight}
+              />
+            ) : null}
           </RuleFormSection>
 
           <RuleFormSection title={copy.conditionSection}>
@@ -300,6 +323,15 @@ export function RuleFormFields({
                       </Select>
                     </Field>
                   </div>
+                ) : form.type === "insight" ? (
+                  <InsightConditionFields
+                    key="insight"
+                    condition={form.insight}
+                    messages={messages}
+                    onChange={(patch) =>
+                      onChange({ insight: { ...form.insight, ...patch } })
+                    }
+                  />
                 ) : form.type === "milestone" ? (
                   <div key="milestone" className="grid gap-4 md:grid-cols-3">
                     <Field>
@@ -424,53 +456,142 @@ export function RuleFormFields({
 
           <RuleFormSection
             title={
-              form.type === "report"
+              form.type === "report" || isInsight
                 ? copy.sendScheduleSection
                 : copy.checkSection
             }
           >
-            <div className="space-y-4">
-              <div className="grid gap-4 md:grid-cols-[11rem_minmax(0,1fr)]">
-                <Field>
-                  <FieldLabel>{copy.scheduleLabel}</FieldLabel>
-                  <Select
-                    value={form.scheduleKind}
-                    onValueChange={(value) => {
-                      if (isScheduleKind(value)) {
-                        onChange({
-                          scheduleKind: value,
-                          ...(form.type === "report" && isReportType(value)
-                            ? { reportType: value }
-                            : {}),
-                        });
-                      }
-                    }}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="daily">
-                        {copy.scheduleKinds.daily}
-                      </SelectItem>
-                      <SelectItem value="weekly">
-                        {copy.scheduleKinds.weekly}
-                      </SelectItem>
-                      <SelectItem value="monthly">
-                        {copy.scheduleKinds.monthly}
-                      </SelectItem>
-                      <SelectItem value="quarterly">
-                        {copy.scheduleKinds.quarterly}
-                      </SelectItem>
-                      <SelectItem value="yearly">
-                        {copy.scheduleKinds.yearly}
-                      </SelectItem>
-                      <SelectItem value="interval">
-                        {copy.scheduleKinds.interval}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </Field>
+            {isInsight ? (
+              <InsightScheduleFields
+                form={form}
+                copy={copy}
+                timezoneField={timezoneField}
+                onChange={onChange}
+              />
+            ) : (
+              <div className="space-y-4">
+                <div className="grid gap-4 md:grid-cols-[11rem_minmax(0,1fr)]">
+                  <Field>
+                    <FieldLabel>{copy.scheduleLabel}</FieldLabel>
+                    <Select
+                      value={form.scheduleKind}
+                      onValueChange={(value) => {
+                        if (isScheduleKind(value)) {
+                          onChange({
+                            scheduleKind: value,
+                            ...(form.type === "report" && isReportType(value)
+                              ? { reportType: value }
+                              : {}),
+                          });
+                        }
+                      }}
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="daily">
+                          {copy.scheduleKinds.daily}
+                        </SelectItem>
+                        <SelectItem value="weekly">
+                          {copy.scheduleKinds.weekly}
+                        </SelectItem>
+                        <SelectItem value="monthly">
+                          {copy.scheduleKinds.monthly}
+                        </SelectItem>
+                        <SelectItem value="quarterly">
+                          {copy.scheduleKinds.quarterly}
+                        </SelectItem>
+                        <SelectItem value="yearly">
+                          {copy.scheduleKinds.yearly}
+                        </SelectItem>
+                        <SelectItem value="interval">
+                          {copy.scheduleKinds.interval}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+
+                  <AutoResizer initial duration={0.2}>
+                    <AutoTransition
+                      transitionKey={form.scheduleKind}
+                      duration={0.18}
+                      type="fade"
+                      initial={false}
+                      presenceMode="wait"
+                    >
+                      {form.scheduleKind !== "interval" ? (
+                        <div
+                          key="calendar-primary"
+                          className="grid gap-4 md:grid-cols-[11rem_minmax(0,1fr)]"
+                        >
+                          <Field>
+                            <FieldLabel>{copy.timeLabel}</FieldLabel>
+                            <Select
+                              value={form.time}
+                              onValueChange={(time) => onChange({ time })}
+                            >
+                              <SelectTrigger className="w-full">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent className="max-h-80">
+                                {TIME_OPTIONS.map((time) => (
+                                  <SelectItem key={time} value={time}>
+                                    {time}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </Field>
+                          {timezoneField}
+                        </div>
+                      ) : (
+                        <div
+                          key="interval-primary"
+                          className="grid gap-4 md:grid-cols-[11rem_minmax(0,1fr)]"
+                        >
+                          <Field>
+                            <FieldLabel>{copy.intervalLabel}</FieldLabel>
+                            <Select
+                              value={form.everyMinutes}
+                              onValueChange={(everyMinutes) =>
+                                onChange({ everyMinutes })
+                              }
+                            >
+                              <SelectTrigger className="w-full">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="30">
+                                  {copy.intervalOptions.every30Minutes}
+                                </SelectItem>
+                                <SelectItem value="60">
+                                  {copy.intervalOptions.everyHour}
+                                </SelectItem>
+                                <SelectItem value="360">
+                                  {copy.intervalOptions.every6Hours}
+                                </SelectItem>
+                                <SelectItem value="720">
+                                  {copy.intervalOptions.every12Hours}
+                                </SelectItem>
+                                <SelectItem value="1440">
+                                  {copy.intervalOptions.everyDay}
+                                </SelectItem>
+                                <SelectItem value="10080">
+                                  {copy.intervalOptions.every7Days}
+                                </SelectItem>
+                                <SelectItem value="43200">
+                                  {copy.intervalOptions.every30Days}
+                                </SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </Field>
+                          {usesTimezone(form) ? timezoneField : null}
+                        </div>
+                      )}
+                    </AutoTransition>
+                  </AutoResizer>
+                </div>
 
                 <AutoResizer initial duration={0.2}>
                   <AutoTransition
@@ -481,175 +602,95 @@ export function RuleFormFields({
                     presenceMode="wait"
                   >
                     {form.scheduleKind !== "interval" ? (
-                      <div
-                        key="calendar-primary"
-                        className="grid gap-4 md:grid-cols-[11rem_minmax(0,1fr)]"
-                      >
-                        <Field>
-                          <FieldLabel>{copy.timeLabel}</FieldLabel>
-                          <Select
-                            value={form.time}
-                            onValueChange={(time) => onChange({ time })}
-                          >
-                            <SelectTrigger className="w-full">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent className="max-h-80">
-                              {TIME_OPTIONS.map((time) => (
-                                <SelectItem key={time} value={time}>
-                                  {time}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </Field>
-                        {timezoneField}
-                      </div>
+                      form.scheduleKind === "weekly" ? (
+                        <div
+                          key="weekly"
+                          className="grid gap-4 md:grid-cols-2 xl:grid-cols-3"
+                        >
+                          <Field>
+                            <FieldLabel>{copy.dayLabel}</FieldLabel>
+                            <Select
+                              value={form.dayOfWeek}
+                              onValueChange={(dayOfWeek) =>
+                                onChange({ dayOfWeek })
+                              }
+                            >
+                              <SelectTrigger className="w-full">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {WEEK_DAY_INDEXES.map((index) => (
+                                  <SelectItem key={index} value={String(index)}>
+                                    {copy.weekDays[index]}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </Field>
+                        </div>
+                      ) : form.scheduleKind === "monthly" ||
+                        form.scheduleKind === "quarterly" ? (
+                        <div
+                          key="month-day"
+                          className="grid gap-4 md:grid-cols-2 xl:grid-cols-3"
+                        >
+                          <Field>
+                            <FieldLabel>{copy.dayOfMonthLabel}</FieldLabel>
+                            <Input
+                              type="number"
+                              min={1}
+                              max={31}
+                              value={form.dayOfMonth}
+                              onChange={(event) =>
+                                onChange({
+                                  dayOfMonth: event.target.value,
+                                })
+                              }
+                            />
+                          </Field>
+                        </div>
+                      ) : form.scheduleKind === "yearly" ? (
+                        <div
+                          key="yearly"
+                          className="grid gap-4 md:grid-cols-2 xl:grid-cols-3"
+                        >
+                          <Field>
+                            <FieldLabel>{copy.monthLabel}</FieldLabel>
+                            <Input
+                              type="number"
+                              min={1}
+                              max={12}
+                              value={form.month}
+                              onChange={(event) =>
+                                onChange({ month: event.target.value })
+                              }
+                            />
+                          </Field>
+                          <Field>
+                            <FieldLabel>{copy.dayOfMonthLabel}</FieldLabel>
+                            <Input
+                              type="number"
+                              min={1}
+                              max={31}
+                              value={form.dayOfMonth}
+                              onChange={(event) =>
+                                onChange({
+                                  dayOfMonth: event.target.value,
+                                })
+                              }
+                            />
+                          </Field>
+                        </div>
+                      ) : (
+                        <div key="empty-schedule-details" className="h-0" />
+                      )
                     ) : (
-                      <div
-                        key="interval-primary"
-                        className="grid gap-4 md:grid-cols-[11rem_minmax(0,1fr)]"
-                      >
-                        <Field>
-                          <FieldLabel>{copy.intervalLabel}</FieldLabel>
-                          <Select
-                            value={form.everyMinutes}
-                            onValueChange={(everyMinutes) =>
-                              onChange({ everyMinutes })
-                            }
-                          >
-                            <SelectTrigger className="w-full">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="30">
-                                {copy.intervalOptions.every30Minutes}
-                              </SelectItem>
-                              <SelectItem value="60">
-                                {copy.intervalOptions.everyHour}
-                              </SelectItem>
-                              <SelectItem value="360">
-                                {copy.intervalOptions.every6Hours}
-                              </SelectItem>
-                              <SelectItem value="720">
-                                {copy.intervalOptions.every12Hours}
-                              </SelectItem>
-                              <SelectItem value="1440">
-                                {copy.intervalOptions.everyDay}
-                              </SelectItem>
-                              <SelectItem value="10080">
-                                {copy.intervalOptions.every7Days}
-                              </SelectItem>
-                              <SelectItem value="43200">
-                                {copy.intervalOptions.every30Days}
-                              </SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </Field>
-                        {usesTimezone(form) ? timezoneField : null}
-                      </div>
+                      <div key="interval-details" className="h-0" />
                     )}
                   </AutoTransition>
                 </AutoResizer>
               </div>
-
-              <AutoResizer initial duration={0.2}>
-                <AutoTransition
-                  transitionKey={form.scheduleKind}
-                  duration={0.18}
-                  type="fade"
-                  initial={false}
-                  presenceMode="wait"
-                >
-                  {form.scheduleKind !== "interval" ? (
-                    form.scheduleKind === "weekly" ? (
-                      <div
-                        key="weekly"
-                        className="grid gap-4 md:grid-cols-2 xl:grid-cols-3"
-                      >
-                        <Field>
-                          <FieldLabel>{copy.dayLabel}</FieldLabel>
-                          <Select
-                            value={form.dayOfWeek}
-                            onValueChange={(dayOfWeek) =>
-                              onChange({ dayOfWeek })
-                            }
-                          >
-                            <SelectTrigger className="w-full">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {WEEK_DAY_INDEXES.map((index) => (
-                                <SelectItem key={index} value={String(index)}>
-                                  {copy.weekDays[index]}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </Field>
-                      </div>
-                    ) : form.scheduleKind === "monthly" ||
-                      form.scheduleKind === "quarterly" ? (
-                      <div
-                        key="month-day"
-                        className="grid gap-4 md:grid-cols-2 xl:grid-cols-3"
-                      >
-                        <Field>
-                          <FieldLabel>{copy.dayOfMonthLabel}</FieldLabel>
-                          <Input
-                            type="number"
-                            min={1}
-                            max={31}
-                            value={form.dayOfMonth}
-                            onChange={(event) =>
-                              onChange({
-                                dayOfMonth: event.target.value,
-                              })
-                            }
-                          />
-                        </Field>
-                      </div>
-                    ) : form.scheduleKind === "yearly" ? (
-                      <div
-                        key="yearly"
-                        className="grid gap-4 md:grid-cols-2 xl:grid-cols-3"
-                      >
-                        <Field>
-                          <FieldLabel>{copy.monthLabel}</FieldLabel>
-                          <Input
-                            type="number"
-                            min={1}
-                            max={12}
-                            value={form.month}
-                            onChange={(event) =>
-                              onChange({ month: event.target.value })
-                            }
-                          />
-                        </Field>
-                        <Field>
-                          <FieldLabel>{copy.dayOfMonthLabel}</FieldLabel>
-                          <Input
-                            type="number"
-                            min={1}
-                            max={31}
-                            value={form.dayOfMonth}
-                            onChange={(event) =>
-                              onChange({
-                                dayOfMonth: event.target.value,
-                              })
-                            }
-                          />
-                        </Field>
-                      </div>
-                    ) : (
-                      <div key="empty-schedule-details" className="h-0" />
-                    )
-                  ) : (
-                    <div key="interval-details" className="h-0" />
-                  )}
-                </AutoTransition>
-              </AutoResizer>
-            </div>
+            )}
           </RuleFormSection>
 
           <RuleFormSection title={copy.deliverySection}>
@@ -765,6 +806,16 @@ export function RuleFormFields({
                   )}
                 </AutoTransition>
               </AutoResizer>
+              {limited.length > 0 ? (
+                <p className="text-xs leading-5 text-warning-text">
+                  {formatI18nTemplate(
+                    form.siteId
+                      ? copy.recipientsWithoutAccess
+                      : copy.recipientsWithSomeAccess,
+                    { names: limited.map(memberName).join(", ") },
+                  )}
+                </p>
+              ) : null}
             </div>
 
             {metricRule ? (
@@ -793,53 +844,55 @@ export function RuleFormFields({
               </Field>
             ) : null}
 
-            <div className="space-y-2">
-              <Field>
-                <FieldLabel>{copy.cooldownLabel}</FieldLabel>
-                <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_10rem]">
-                  <Input
-                    type="number"
-                    min={0}
-                    value={form.cooldownValue}
-                    onChange={(event) =>
-                      onChange({ cooldownValue: event.target.value })
-                    }
-                  />
-                  <Select
-                    value={form.cooldownUnit}
-                    onValueChange={(value) => {
-                      if (
-                        value === "minutes" ||
-                        value === "hours" ||
-                        value === "days"
-                      ) {
-                        onChange({ cooldownUnit: value });
+            {isInsight ? null : (
+              <div className="space-y-2">
+                <Field>
+                  <FieldLabel>{copy.cooldownLabel}</FieldLabel>
+                  <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_10rem]">
+                    <Input
+                      type="number"
+                      min={0}
+                      value={form.cooldownValue}
+                      onChange={(event) =>
+                        onChange({ cooldownValue: event.target.value })
                       }
-                    }}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="minutes">
-                        {copy.cooldownUnits.minutes}
-                      </SelectItem>
-                      <SelectItem value="hours">
-                        {copy.cooldownUnits.hours}
-                      </SelectItem>
-                      <SelectItem value="days">
-                        {copy.cooldownUnits.days}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </Field>
-              <p className="text-xs leading-5 text-muted-foreground">
-                {metricRule && form.repeat === "after_recovery"
-                  ? copy.cooldownAfterRecovery
-                  : copy.cooldownDescription}
-              </p>
-            </div>
+                    />
+                    <Select
+                      value={form.cooldownUnit}
+                      onValueChange={(value) => {
+                        if (
+                          value === "minutes" ||
+                          value === "hours" ||
+                          value === "days"
+                        ) {
+                          onChange({ cooldownUnit: value });
+                        }
+                      }}
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="minutes">
+                          {copy.cooldownUnits.minutes}
+                        </SelectItem>
+                        <SelectItem value="hours">
+                          {copy.cooldownUnits.hours}
+                        </SelectItem>
+                        <SelectItem value="days">
+                          {copy.cooldownUnits.days}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </Field>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {metricRule && form.repeat === "after_recovery"
+                    ? copy.cooldownAfterRecovery
+                    : copy.cooldownDescription}
+                </p>
+              </div>
+            )}
           </RuleFormSection>
         </div>
 
@@ -900,7 +953,9 @@ export function RuleFormFields({
                       <p className="mt-1 text-foreground">
                         {selectedSite
                           ? `${selectedSite.name} (${selectedSite.domain})`
-                          : copy.chooseSite}
+                          : isInsight
+                            ? copy.insight.allSites
+                            : copy.chooseSite}
                       </p>
                     </div>
                     <div>
@@ -933,14 +988,16 @@ export function RuleFormFields({
                         </p>
                       </div>
                     ) : null}
-                    <div>
-                      <p className="text-muted-foreground">
-                        {copy.cooldownLabel}
-                      </p>
-                      <p className="mt-1 text-foreground">
-                        {cooldownLabel(copy, form)}
-                      </p>
-                    </div>
+                    {isInsight ? null : (
+                      <div>
+                        <p className="text-muted-foreground">
+                          {copy.cooldownLabel}
+                        </p>
+                        <p className="mt-1 text-foreground">
+                          {cooldownLabel(copy, form)}
+                        </p>
+                      </div>
+                    )}
                   </div>
                   <div className="space-y-2">
                     <p

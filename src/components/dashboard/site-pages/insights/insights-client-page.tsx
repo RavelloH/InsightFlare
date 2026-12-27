@@ -31,6 +31,12 @@ import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightSettings } from "@/lib/insights/api";
 import { MIN_INSIGHT_DAYS } from "@/lib/insights/detect";
 import type { InsightEvidence } from "@/lib/insights/lifecycle";
+import {
+  insightDayLabel,
+  insightSlotLabel,
+  type InsightTextContext,
+  isNewInsight,
+} from "@/lib/insights/text";
 import { navigateWithTransition } from "@/lib/page-transition";
 import { useRouter } from "@/lib/router";
 
@@ -42,12 +48,6 @@ import {
   InsightsLoading,
   useInsightFilters,
 } from "./insight-list";
-import {
-  insightDayLabel,
-  insightSlotLabel,
-  type InsightTextContext,
-  isNewInsight,
-} from "./insight-text";
 
 /** From then on the past 8 weeks are what is usual. */
 const LONG_HISTORY_DAYS = 63;

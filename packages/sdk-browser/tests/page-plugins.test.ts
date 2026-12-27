@@ -7,6 +7,8 @@ import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import type { Window } from "happy-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { textOf } from "../src/features/elements";
+import { TRACKER_FRAGMENTS } from "../src/fragments.generated";
 import { load, type LoadOptions } from "./harness";
 
 beforeEach(() => {
@@ -121,6 +123,250 @@ describe("clicks on buttons", () => {
       { type: "button" },
       { type: "button", text: "long ".repeat(13).slice(0, 64) },
     ]);
+  });
+
+  it("avoids innerText and value getter reads in the assembled plugin", async () => {
+    const page = visit(["elementClick"]);
+    const spyGetters = (
+      element: Element,
+      values: { innerText?: string; value?: string },
+    ) => {
+      const innerText = vi.fn(() => values.innerText);
+      const value = vi.fn(() => values.value);
+      Object.defineProperty(element, "innerText", {
+        configurable: true,
+        get: innerText,
+      });
+      Object.defineProperty(element, "value", {
+        configurable: true,
+        get: value,
+      });
+      return { innerText, value };
+    };
+    const clickElement = (element: Element) => {
+      const event = new page.win.MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      Object.defineProperty(event, "isTrusted", { value: true });
+      element.dispatchEvent(event as never);
+    };
+
+    page.doc.body.innerHTML =
+      '<button id="a" aria-label=" Close ">Ignored</button>' +
+      '<input id="b" type="button">' +
+      '<button id="c">Plain</button>' +
+      '<button id="d" data-insightflare-mask>Secret</button>';
+
+    const ariaButton = page.doc.querySelector("#a")!;
+    const ariaSpies = spyGetters(ariaButton, {
+      innerText: "Ignored",
+      value: "Ignored",
+    });
+    const inputButton = page.doc.querySelector("#b")!;
+    const inputSpies = spyGetters(inputButton, {
+      innerText: "Ignored",
+      value: "  Try it  ",
+    });
+    const plainButton = page.doc.querySelector("#c")!;
+    const plainSpies = spyGetters(plainButton, {
+      innerText: "  Save  ",
+      value: "Ignored",
+    });
+    const maskedButton = page.doc.querySelector("#d")!;
+    const maskedSpies = spyGetters(maskedButton, {
+      innerText: "Secret",
+      value: "Secret",
+    });
+
+    clickElement(ariaButton);
+    clickElement(inputButton);
+    clickElement(plainButton);
+    clickElement(maskedButton);
+
+    expect(ariaSpies.innerText).not.toHaveBeenCalled();
+    expect(ariaSpies.value).not.toHaveBeenCalled();
+    expect(inputSpies.innerText).not.toHaveBeenCalled();
+    expect(inputSpies.value).toHaveBeenCalledTimes(1);
+    expect(plainSpies.innerText).toHaveBeenCalledTimes(1);
+    expect(plainSpies.value).not.toHaveBeenCalled();
+    expect(maskedSpies.innerText).not.toHaveBeenCalled();
+    expect(maskedSpies.value).not.toHaveBeenCalled();
+
+    expect(await clicks(page)).toEqual([
+      { type: "button", name: "a", text: "Close" },
+      { type: "button", name: "b", text: "Try it" },
+      { type: "button", name: "c", text: "Save" },
+      { type: "button", name: "d" },
+    ]);
+  });
+});
+
+describe("textOf lazy getter access and fallback parity", () => {
+  const spyGetters = (
+    element: Element,
+    values: { innerText?: string; value?: string },
+  ) => {
+    const innerText = vi.fn(() => values.innerText);
+    const value = vi.fn(() => values.value);
+    Object.defineProperty(element, "innerText", {
+      configurable: true,
+      get: innerText,
+    });
+    Object.defineProperty(element, "value", {
+      configurable: true,
+      get: value,
+    });
+    return { innerText, value };
+  };
+
+  it("reads innerText and value lazily while preserving fallback parity", () => {
+    const page = visit([]);
+    const mount = (html: string) => {
+      page.doc.body.innerHTML = html;
+      return page.doc.body.firstElementChild!;
+    };
+
+    const ariaButton = mount('<button aria-label="  Close  ">Body</button>');
+    const ariaSpies = spyGetters(ariaButton, {
+      innerText: "Body",
+      value: "Body",
+    });
+    expect(textOf(ariaButton)).toBe("Close");
+    expect(ariaSpies.innerText).not.toHaveBeenCalled();
+    expect(ariaSpies.value).not.toHaveBeenCalled();
+
+    const inputButton = mount('<input type="button">');
+    const inputSpies = spyGetters(inputButton, {
+      innerText: "Ignored",
+      value: "  Submit  ",
+    });
+    expect(textOf(inputButton)).toBe("Submit");
+    expect(inputSpies.innerText).not.toHaveBeenCalled();
+    expect(inputSpies.value).toHaveBeenCalledTimes(1);
+
+    const emptyInput = mount('<input type="button" title="Input Title">');
+    const emptyInputSpies = spyGetters(emptyInput, {
+      innerText: "Should not read",
+      value: "   ",
+    });
+    expect(textOf(emptyInput)).toBe("Input Title");
+    expect(emptyInputSpies.innerText).not.toHaveBeenCalled();
+    expect(emptyInputSpies.value).toHaveBeenCalledTimes(1);
+
+    const plainButton = mount("<button>Choose Pro</button>");
+    const plainSpies = spyGetters(plainButton, {
+      innerText: "  Choose   Pro  ",
+      value: "Ignored",
+    });
+    expect(textOf(plainButton)).toBe("Choose Pro");
+    expect(plainSpies.innerText).toHaveBeenCalledTimes(1);
+    expect(plainSpies.value).not.toHaveBeenCalled();
+
+    const blankAriaButton = mount('<button aria-label="   ">Fallback</button>');
+    const blankAriaSpies = spyGetters(blankAriaButton, {
+      innerText: "  Fallback  ",
+      value: "Ignored",
+    });
+    expect(textOf(blankAriaButton)).toBe("Fallback");
+    expect(blankAriaSpies.innerText).toHaveBeenCalledTimes(1);
+    expect(blankAriaSpies.value).not.toHaveBeenCalled();
+
+    const titleDiv = mount('<div role="button" title="Menu"></div>');
+    const titleSpies = spyGetters(titleDiv, {
+      innerText: "   ",
+      value: "Ignored",
+    });
+    expect(textOf(titleDiv)).toBe("Menu");
+    expect(titleSpies.innerText).toHaveBeenCalledTimes(1);
+    expect(titleSpies.value).not.toHaveBeenCalled();
+
+    const imgButton = mount('<button><img alt="Search"></button>');
+    const imgSpies = spyGetters(imgButton, {
+      innerText: "",
+      value: "Ignored",
+    });
+    expect(textOf(imgButton)).toBe("Search");
+    expect(imgSpies.innerText).toHaveBeenCalledTimes(1);
+    expect(imgSpies.value).not.toHaveBeenCalled();
+
+    const svgElement = mount('<svg title="Icon"></svg>');
+    const svgSpies = spyGetters(svgElement, {
+      innerText: undefined,
+      value: undefined,
+    });
+    expect(textOf(svgElement)).toBe("Icon");
+    expect(svgSpies.innerText).toHaveBeenCalledTimes(1);
+    expect(svgSpies.value).not.toHaveBeenCalled();
+  });
+
+  it("skips both getters on masked elements and still redacts PII", () => {
+    const page = visit([]);
+    const mount = (html: string) => {
+      page.doc.body.innerHTML = html;
+      return page.doc.body.firstElementChild!;
+    };
+
+    const maskedSelf = mount(
+      '<button data-insightflare-mask aria-label="Ann">Ann</button>',
+    );
+    const maskedSelfSpies = spyGetters(maskedSelf, {
+      innerText: "Ann",
+      value: "Ann",
+    });
+    expect(textOf(maskedSelf)).toBeUndefined();
+    expect(maskedSelfSpies.innerText).not.toHaveBeenCalled();
+    expect(maskedSelfSpies.value).not.toHaveBeenCalled();
+
+    const maskedParent = mount(
+      "<div data-insightflare-private><button>Secret</button></div>",
+    );
+    const childButton = maskedParent.querySelector("button")!;
+    const maskedParentSpies = spyGetters(childButton, {
+      innerText: "Secret",
+      value: "Secret",
+    });
+    expect(textOf(childButton)).toBeUndefined();
+    expect(maskedParentSpies.innerText).not.toHaveBeenCalled();
+    expect(maskedParentSpies.value).not.toHaveBeenCalled();
+
+    const maskedDescendant = mount(
+      "<button><span data-insightflare-ignore>Secret</span></button>",
+    );
+    const maskedDescSpies = spyGetters(maskedDescendant, {
+      innerText: "Secret",
+      value: "Secret",
+    });
+    expect(textOf(maskedDescendant)).toBeUndefined();
+    expect(maskedDescSpies.innerText).not.toHaveBeenCalled();
+    expect(maskedDescSpies.value).not.toHaveBeenCalled();
+
+    const emailAria = mount(
+      '<button aria-label="ann@mail.example">OK</button>',
+    );
+    const emailAriaSpies = spyGetters(emailAria, {
+      innerText: "OK",
+      value: "OK",
+    });
+    expect(textOf(emailAria)).toBeUndefined();
+    expect(emailAriaSpies.innerText).not.toHaveBeenCalled();
+    expect(emailAriaSpies.value).not.toHaveBeenCalled();
+
+    const phoneButton = mount("<button>Call +1 555 123 4567</button>");
+    const phoneSpies = spyGetters(phoneButton, {
+      innerText: "Call +1 555 123 4567",
+      value: "Ignored",
+    });
+    expect(textOf(phoneButton)).toBeUndefined();
+    expect(phoneSpies.innerText).toHaveBeenCalledTimes(1);
+    expect(phoneSpies.value).not.toHaveBeenCalled();
+  });
+
+  it("keeps the minified elements fragment within 737 raw bytes", () => {
+    expect(
+      Buffer.byteLength(TRACKER_FRAGMENTS.elements, "utf8"),
+    ).toBeLessThanOrEqual(737);
   });
 });
 

@@ -203,7 +203,8 @@ export const queryDetails = {
   },
   "events.detail": {
     parameters: {
-      eventName: "Observed event name obtained from events.types.",
+      eventName:
+        "Ordinary event name from a custom: eventKey in events.types. For a system: identity, use Explore eventTargets.",
       interval: "hour/day/week/month; default day.",
     },
     resultFields: {
@@ -233,7 +234,7 @@ export const queryDetails = {
   "events.fields": {
     parameters: {
       eventName:
-        "Optional event name; omit for permitted schema across events.",
+        "Optional ordinary event name; omit for the aggregate schema. For a system event, inspect typed payload paths with discovery and use Explore with its system: eventKey.",
       limit: "Page size, default 20.",
       cursor: "Continue identical schema search.",
     },
@@ -247,7 +248,8 @@ export const queryDetails = {
   },
   "events.field_values": {
     parameters: {
-      eventName: "Actual observed event name.",
+      eventName:
+        "Ordinary event name. For a system event, use its system: eventKey in Explore eventTargets.",
       fieldPath: "Exact discovered field path.",
       fieldValueType: "Type reported by events.fields and accepted by schema.",
       search: "Optional candidate search.",
@@ -272,6 +274,57 @@ export const queryDetails = {
     },
     interpretation: [
       "Do not supply a filter or explicit non-auto scope. Realtime ignores timeRange in all modes. observationWindowMs gives the active-visitor lookback, not the age of the underlying data. resolvedRange is intentionally omitted.",
+    ],
+  },
+  "realtime.events": {
+    parameters: { limit: "Number of live events, 1–100, default 20." },
+    resultFields: {
+      "data.items": "Event type, kind, name and timestamp.",
+      "data.asOf": "Observation snapshot time in epoch milliseconds.",
+    },
+    interpretation: [
+      "Historical time ranges, filters and explicit non-auto scope do not apply.",
+    ],
+  },
+  "realtime.visitors": {
+    parameters: {
+      limit:
+        "Maximum number of active visit observations sampled before deduplication, most recent first. 1–100, default 20.",
+    },
+    resultFields: {
+      "data.items":
+        "Pseudonymous visitors with their latest activity in the returned sample.",
+      "data.asOf": "Observation snapshot time in epoch milliseconds.",
+    },
+    interpretation: [
+      "The sample may omit active visitors. Report the observation window.",
+    ],
+  },
+  "realtime.sessions": {
+    parameters: {
+      limit:
+        "Maximum number of active visit observations sampled before deduplication, most recent first. 1–100, default 20.",
+    },
+    resultFields: {
+      "data.items": "Pseudonymous session identifiers and observed timestamps.",
+      "data.asOf": "Observation snapshot time in epoch milliseconds.",
+    },
+    interpretation: [
+      "Historical time ranges, filters and explicit non-auto scope do not apply.",
+    ],
+  },
+  "traffic.patterns": {
+    parameters: {
+      basis:
+        "report uses the selected reporting time zone. visitor uses each observed visitor's local time zone.",
+    },
+    resultFields: {
+      "data.cells":
+        "Tuples of local hour since 1970-01-01, views and sessions.",
+      "data.unplaced": "Views and sessions without a usable visitor time zone.",
+    },
+    interpretation: [
+      "A session counts in the hour where it was first seen in the selected observations.",
     ],
   },
   "goal.summary": {

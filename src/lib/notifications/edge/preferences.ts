@@ -186,7 +186,8 @@ export function shouldCreateUnreadAttention(input: {
   if (
     input.type === "threshold" ||
     input.type === "change" ||
-    input.type === "health"
+    input.type === "health" ||
+    input.type === "insight"
   ) {
     return input.preferences.attention.alertsCreateUnread;
   }

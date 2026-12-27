@@ -106,7 +106,7 @@ function systemTaskHelp(detail: "brief" | "full" | "schema") {
       ...(detail === "brief" ? {} : { description }),
     })),
     failureDetails:
-      "MCP exposes run status and duration only. An instance administrator can read a failed run's error name and message in the scheduled task run history of the InsightFlare admin console (app/manage/scheduled-tasks).",
+      "MCP exposes run status and duration. Run detail can also include a coarse reason category. An instance administrator can read a failed run's error name and message in the scheduled task run history of the InsightFlare admin console (app/manage/scheduled-tasks).",
   };
 }
 
@@ -342,7 +342,7 @@ function describeHelp(
     const views = allowedTypes.filter((id) =>
       id.startsWith(selectedItem + "."),
     );
-    if (views.length)
+    if (views.length && !queryTypes.safeParse(selectedItem).success)
       return {
         item,
         usage: "Choose one of these views, the first being the default.",
@@ -462,7 +462,7 @@ function describeHelp(
               dataSchemas: dashboardWriteSchemas(),
               schemaModules: dashboardWriteSchemaLinks(),
               schemaUsage:
-                "A template or add_preset needs none of the referenced schemas. For cards you write yourself, resolve Canvas V2 $ref identifiers by fetching only the listed Help items you use; each lists its own references. Do not fetch the URNs over the network. V1 is still accepted as input but not described here; new saves return V2. Validation also applies stored-version, layout, role, authorization, and CAS checks.",
+                "Templates and add_preset build cards from predefined inputs. Resolve Canvas V2 $ref identifiers by fetching only the listed Help items you use; each lists its own references. Do not fetch the URNs over the network. V1 is still accepted as input but not described here; new saves return V2. Validation also applies stored-version, layout, role, authorization, and CAS checks.",
             }
           : {}),
       };

@@ -10,6 +10,11 @@ export interface NotificationEmailConfig {
   fromName: string;
   fromEmail: string;
   replyTo: string;
+  /**
+   * Where these settings were saved from, for links and pictures in emails
+   * while the instance has no public address.
+   */
+  baseUrl: string;
   resend: {
     apiKeyEncrypted: string;
     apiKeyHint: string;
@@ -25,6 +30,8 @@ export interface PublicNotificationEmailConfig {
   fromName: string;
   fromEmail: string;
   replyTo: string;
+  /** The one that emails use. */
+  baseUrl: string;
   resend: {
     configured: boolean;
     apiKeyHint: string;
@@ -49,6 +56,7 @@ export type NotificationEmailValidationResult =
 const DEFAULT_FROM_NAME = "InsightFlare";
 const MAX_FROM_NAME_LENGTH = 120;
 const MAX_EMAIL_LENGTH = 254;
+const MAX_BASE_URL_LENGTH = 300;
 const MAX_API_KEY_LENGTH = 512;
 const MAX_PAYLOAD_LENGTH = 4096;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -60,6 +68,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function cleanString(value: unknown, maxLength: number): string {
   if (typeof value !== "string") return "";
   return value.trim().slice(0, maxLength);
+}
+
+/** Only the origin, as an instance is never below a path; or empty. */
+export function cleanBaseUrl(value: unknown): string {
+  const text = cleanString(value, MAX_BASE_URL_LENGTH);
+  if (!text) return "";
+  try {
+    const { protocol, origin } = new URL(text);
+    return protocol === "https:" || protocol === "http:" ? origin : "";
+  } catch {
+    return "";
+  }
 }
 
 function normalizeProvider(value: unknown): NotificationEmailProvider {
@@ -74,6 +94,7 @@ export function defaultNotificationEmailConfig(): NotificationEmailConfig {
     fromName: DEFAULT_FROM_NAME,
     fromEmail: "",
     replyTo: "",
+    baseUrl: "",
     resend: {
       apiKeyEncrypted: "",
       apiKeyHint: "",
@@ -102,6 +123,7 @@ export function normalizeNotificationEmailConfig(
       cleanString(raw.fromName, MAX_FROM_NAME_LENGTH) || DEFAULT_FROM_NAME,
     fromEmail: cleanString(raw.fromEmail, MAX_EMAIL_LENGTH),
     replyTo: cleanString(raw.replyTo, MAX_EMAIL_LENGTH),
+    baseUrl: cleanBaseUrl(raw.baseUrl),
     resend: {
       apiKeyEncrypted,
       apiKeyHint,
@@ -127,6 +149,7 @@ export function redactNotificationEmailConfig(
     fromName: config.fromName,
     fromEmail: config.fromEmail,
     replyTo: config.replyTo,
+    baseUrl: config.baseUrl,
     resend: {
       configured: config.resend.configured,
       apiKeyHint: config.resend.apiKeyHint,

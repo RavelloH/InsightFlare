@@ -70,10 +70,11 @@ export async function measureScript(
   plan: TrackerBuildPlan,
 ): Promise<ScriptSizes> {
   // Only this page needs the plugin code, so it is loaded on demand.
-  const [{ assembleTracker }, { TRACKER_FRAGMENTS }] = await Promise.all([
-    import("@insightflare/sdk-browser/assemble"),
-    import("@insightflare/sdk-browser/fragments.generated"),
-  ]);
+  const [{ assembleTracker }, { TRACKER_BUILD, TRACKER_FRAGMENTS }] =
+    await Promise.all([
+      import("@insightflare/sdk-browser/assemble"),
+      import("@insightflare/sdk-browser/fragments.generated"),
+    ]);
   const identity = sampleIdentity();
   const defaults = defaultConfig();
   const encode = (features: readonly TrackerFeature[]) => {
@@ -82,6 +83,7 @@ export async function measureScript(
       ...plan.config,
       site: plan.config.site || identity.site,
       endpoint: plan.config.endpoint || identity.endpoint,
+      sdkBuild: TRACKER_BUILD,
     };
     return new TextEncoder().encode(
       assembleTracker(TRACKER_FRAGMENTS, features, config),

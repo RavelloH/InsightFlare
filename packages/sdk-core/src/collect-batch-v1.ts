@@ -68,6 +68,19 @@ export interface CollectPerformanceV1 {
   cls: number | null;
   inp: number | null;
 }
+/** Timing-only evidence from one rejected Event Timing entry. */
+export interface CollectPerformanceAnomalyV1 {
+  startTimeMs: number;
+  durationMs: number | null;
+  documentAgeMs: number;
+}
+export interface CollectPerformanceQualityV1 {
+  version: 2;
+  sdkBuild?: string;
+  /** Elapsed monotonic document time, excluding prerender time. */
+  documentAgeMs: number;
+  inpAnomaly?: CollectPerformanceAnomalyV1;
+}
 interface CollectBase {
   recordId: string;
   occurredAt: number;
@@ -111,6 +124,7 @@ export type CollectIdentifyV1 = CollectRevision & {
 export type CollectPerformanceRecordV1 = CollectRevision & {
   kind: "performance";
   metrics: CollectPerformanceV1;
+  quality?: CollectPerformanceQualityV1;
 };
 export type CollectRecordV1 =
   | CollectEventV1
@@ -355,6 +369,33 @@ function metrics(v: unknown): boolean {
     keys.every((k) => own(v, k) && nullable(v[k], finite))
   );
 }
+function performanceQuality(v: unknown): boolean {
+  return (
+    object(v) &&
+    only(v, ["version", "sdkBuild", "documentAgeMs", "inpAnomaly"]) &&
+    v.version === 2 &&
+    optional(
+      v,
+      "sdkBuild",
+      (x) => typeof x === "string" && /^[0-9a-f]{16}$/.test(x),
+    ) &&
+    finite(v.documentAgeMs) &&
+    optional(
+      v,
+      "inpAnomaly",
+      (x) =>
+        object(x) &&
+        only(x, ["startTimeMs", "durationMs", "documentAgeMs"]) &&
+        finite(x.startTimeMs) &&
+        nullable(
+          x.durationMs,
+          (duration) =>
+            typeof duration === "number" && Number.isFinite(duration),
+        ) &&
+        finite(x.documentAgeMs),
+    )
+  );
+}
 const base = ["kind", "recordId", "occurredAt", "context"];
 const fields: Record<CollectRecordV1["kind"], readonly string[]> = {
   event: [...base, "name", "properties", "identity", "bridge"],
@@ -371,7 +412,7 @@ const fields: Record<CollectRecordV1["kind"], readonly string[]> = {
   visibility: [...base, "visitId", "revision", "state"],
   leave: [...base, "visitId", "revision", "reason", "durationMs"],
   identify: [...base, "visitId", "revision", "userId", "userName"],
-  performance: [...base, "visitId", "revision", "metrics"],
+  performance: [...base, "visitId", "revision", "metrics", "quality"],
 };
 /** Validate a JSON-compatible object before any policy/ingestion. The raw
  * HTTP adapter must additionally reject duplicate JSON keys and invalid UTF-8. */
@@ -497,7 +538,10 @@ export function validateCollectBatchV1(
       if (!optional(r, "userName", (x) => nullable(x, (y) => text(y, 255))))
         issue("userName");
     }
-    if (kind === "performance" && !metrics(r.metrics)) issue("metrics");
+    if (kind === "performance") {
+      if (!metrics(r.metrics)) issue("metrics");
+      if (!optional(r, "quality", performanceQuality)) issue("quality");
+    }
   });
   if (issues.length)
     return fail({ status: 422, code: "invalid_records", issues });

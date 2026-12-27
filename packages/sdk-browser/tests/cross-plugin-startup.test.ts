@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateCollectBatchV1 } from "@insightflare/sdk-core/collect-batch-v1";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
-import { load } from "./harness";
+import { checkLegacyPageCycles, load } from "./harness";
 
 const DIRECT_COMBINED: TrackerFeature[] = [
   "hints",
@@ -23,6 +23,11 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
 });
+
+// Run the other half in assembly.test.ts to bound each worker's V8 session.
+it("installs, exposes the API and survives a full page cycle (odd masks)", async () => {
+  await checkLegacyPageCycles(1);
+}, 120_000);
 
 async function allValid(t: ReturnType<typeof load>) {
   await t.settle();
@@ -51,6 +56,38 @@ function withDelayedHints() {
 }
 
 describe("combined cross-plugin startup, SPA, pagehide, and consent behavior", () => {
+  it.each([
+    [100, null],
+    [150, 120.5],
+  ])(
+    "uses the first hide at %i ms to validate TTFB when hints delay the Visit until pagehide",
+    async (hiddenAt, ttfb) => {
+      let now = 90;
+      const t = load(DIRECT_COMBINED, {
+        before: withDelayedHints().before,
+        monotonicNow: () => now,
+      });
+      now = hiddenAt;
+      t.hide();
+      expect(await t.records()).toEqual([]);
+
+      now = 180;
+      t.pagehide();
+      const [pageview, performance, leave] = await t.records();
+      expect(pageview).toMatchObject({
+        kind: "pageview",
+        navigation: "initial",
+      });
+      expect(performance).toMatchObject({
+        kind: "performance",
+        visitId: pageview.visitId,
+        metrics: { ttfb },
+      });
+      expect(leave).toMatchObject({ kind: "leave", visitId: pageview.visitId });
+      await allValid(t);
+    },
+  );
+
   it.each([
     ["Direct", DIRECT_COMBINED],
     ["Queue", QUEUE_COMBINED],
@@ -306,21 +343,21 @@ describe("combined cross-plugin startup, SPA, pagehide, and consent behavior", (
     const records = await t.records();
     expect(records.map((r) => r.kind)).toEqual([
       "pageview",
-      "leave",
       "performance",
+      "leave",
     ]);
     expect(records[0]).toMatchObject({
       navigation: "route",
       context: { pathname: "/public" },
     });
     expect(records[1]).toMatchObject({
+      kind: "performance",
+      visitId: records[0].visitId,
+    });
+    expect(records[2]).toMatchObject({
       reason: "pagehide",
       visitId: records[0].visitId,
       durationMs: 15,
-    });
-    expect(records[2]).toMatchObject({
-      kind: "performance",
-      visitId: records[0].visitId,
     });
     await allValid(t);
   });
@@ -846,6 +883,148 @@ describe("combined cross-plugin startup, SPA, pagehide, and consent behavior", (
         visitId: pageviews[1].visitId,
       });
       await allValid(t);
+    },
+  );
+
+  it.each([
+    ["Direct", [...DIRECT_COMBINED, "pwa"] as TrackerFeature[]],
+    ["Queue", [...QUEUE_COMBINED, "pwa"] as TrackerFeature[]],
+  ] as const)(
+    "%s: Hints+SPA+Vitals+PWA before DOMContentLoaded -> B navigation -> immediate pagehide attaches #pwa_launch to initial visit A with keepalive",
+    async (_mode, features) => {
+      const hints = withDelayedHints();
+      const t = load(features, {
+        readyState: "loading",
+        before(win) {
+          Object.defineProperty(win.navigator, "standalone", { value: true });
+          hints.before(win);
+        },
+      });
+
+      expect(t.sent).toEqual([]);
+
+      vi.advanceTimersByTime(15);
+      t.win.history.pushState({}, "", "/pricing");
+      vi.advanceTimersByTime(25);
+      t.pagehide();
+      await t.settle();
+
+      expect(t.sent.length).toBeGreaterThan(0);
+      expect(t.sent.every((entry) => entry.init?.keepalive === true)).toBe(
+        true,
+      );
+
+      const records = await t.records();
+      const pageviews = records.filter((r) => r.kind === "pageview");
+      const launches = records.filter(
+        (r) => r.kind === "event" && r.name === "#pwa_launch",
+      );
+      const leaves = records.filter((r) => r.kind === "leave");
+      const perf = records.filter((r) => r.kind === "performance");
+
+      expect(pageviews).toHaveLength(2);
+      expect(pageviews[0]).toMatchObject({
+        navigation: "initial",
+        context: { pathname: "/start" },
+      });
+      expect(pageviews[1]).toMatchObject({
+        navigation: "route",
+        previousVisitId: pageviews[0].visitId,
+        context: { pathname: "/pricing" },
+      });
+      expect(launches).toHaveLength(1);
+      expect(launches[0]).toMatchObject({
+        name: "#pwa_launch",
+        identity: { kind: "visit", visitId: pageviews[0].visitId },
+        context: { pathname: "/start" },
+        properties: { displayMode: "standalone", detection: "platform" },
+      });
+      expect(leaves).toHaveLength(1);
+      expect(leaves[0]).toMatchObject({
+        reason: "pagehide",
+        visitId: pageviews[1].visitId,
+      });
+      expect(perf).toHaveLength(1);
+      expect(perf[0]).toMatchObject({
+        visitId: pageviews[0].visitId,
+      });
+
+      // Late DOMContentLoaded and hints resolution must not duplicate #pwa_launch.
+      t.domReady();
+      hints.resolve({
+        mobile: false,
+        platform: "macOS",
+        platformVersion: "15.0",
+      });
+      vi.advanceTimersByTime(500);
+      await t.settle();
+      expect(await t.records()).toHaveLength(records.length);
+      await allValid(t);
+    },
+  );
+
+  it.each([
+    ["Direct", [...DIRECT_COMBINED, "deferred", "pwa"] as TrackerFeature[]],
+    ["Queue", [...QUEUE_COMBINED, "deferred", "pwa"] as TrackerFeature[]],
+  ] as const)(
+    "%s: deferred consent mode with PWA buffers #pwa_launch on initial visit with zero pre-consent sends and delivers on grant",
+    async (_mode, features) => {
+      const refusedHints = withDelayedHints();
+      const refused = load(features, {
+        readyState: "loading",
+        options: { mode: "pending" },
+        before(win) {
+          Object.defineProperty(win.navigator, "standalone", { value: true });
+          refusedHints.before(win);
+        },
+      });
+      refused.domReady();
+      await refused.settle();
+      expect(refused.sent).toEqual([]);
+      refused.api().setMode("disabled");
+      await refused.settle();
+      expect(refused.sent).toEqual([]);
+
+      const grantedHints = withDelayedHints();
+      const granted = load(features, {
+        readyState: "loading",
+        options: { mode: "pending" },
+        before(win) {
+          Object.defineProperty(win.navigator, "standalone", { value: true });
+          grantedHints.before(win);
+        },
+      });
+      granted.domReady();
+      await granted.settle();
+      expect(granted.sent).toEqual([]);
+
+      granted.api().setMode("active");
+      grantedHints.resolve({
+        mobile: false,
+        platform: "macOS",
+        platformVersion: "15.0",
+      });
+      granted.api().flush();
+      await granted.settle();
+
+      const records = await granted.records();
+      const pageviews = records.filter((r) => r.kind === "pageview");
+      const launches = records.filter(
+        (r) => r.kind === "event" && r.name === "#pwa_launch",
+      );
+      expect(pageviews).toHaveLength(1);
+      expect(pageviews[0]).toMatchObject({
+        navigation: "initial",
+        context: { pathname: "/start" },
+      });
+      expect(launches).toHaveLength(1);
+      expect(launches[0]).toMatchObject({
+        name: "#pwa_launch",
+        identity: { kind: "visit", visitId: pageviews[0].visitId },
+        context: { pathname: "/start" },
+        properties: { displayMode: "standalone", detection: "platform" },
+      });
+      await allValid(granted);
     },
   );
 });

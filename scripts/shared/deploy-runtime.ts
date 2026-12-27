@@ -187,6 +187,149 @@ export function validateEffectiveWranglerEnv(
   );
 }
 
+interface WranglerDurableObjectBinding {
+  class_name?: unknown;
+  name?: unknown;
+}
+
+interface WranglerMigrationEntry {
+  deleted_classes?: unknown;
+  new_classes?: unknown;
+  new_sqlite_classes?: unknown;
+  renamed_classes?: unknown;
+  tag?: unknown;
+}
+
+interface WranglerEffectiveConfigShape {
+  durable_objects?: {
+    bindings?: WranglerDurableObjectBinding[];
+  };
+  migrations?: WranglerMigrationEntry[];
+  vars?: Record<string, unknown>;
+}
+
+function hasEffectiveDurableObjectClass(
+  migrations: readonly WranglerMigrationEntry[],
+  className: string,
+): boolean {
+  const activeClasses = new Set<string>();
+  for (const entry of migrations) {
+    if (typeof entry?.tag !== "string" || !entry.tag.trim()) continue;
+    if (Array.isArray(entry.renamed_classes)) {
+      const renamedFrom = new Set<string>();
+      const renamedTo = new Set<string>();
+      for (const item of entry.renamed_classes) {
+        if (!item || typeof item !== "object") continue;
+        const from =
+          typeof (item as { from?: unknown }).from === "string"
+            ? (item as { from: string }).from.trim()
+            : "";
+        const to =
+          typeof (item as { to?: unknown }).to === "string"
+            ? (item as { to: string }).to.trim()
+            : "";
+        if (from && activeClasses.has(from)) {
+          renamedFrom.add(from);
+          if (to) renamedTo.add(to);
+        }
+      }
+      for (const name of renamedFrom) {
+        activeClasses.delete(name);
+      }
+      for (const name of renamedTo) {
+        activeClasses.add(name);
+      }
+    }
+    if (Array.isArray(entry.new_sqlite_classes)) {
+      for (const name of entry.new_sqlite_classes) {
+        if (typeof name === "string" && name.trim()) {
+          activeClasses.add(name.trim());
+        }
+      }
+    }
+    if (Array.isArray(entry.new_classes)) {
+      for (const name of entry.new_classes) {
+        if (typeof name === "string" && name.trim()) {
+          activeClasses.add(name.trim());
+        }
+      }
+    }
+    if (Array.isArray(entry.deleted_classes)) {
+      for (const name of entry.deleted_classes) {
+        if (typeof name === "string" && name.trim()) {
+          activeClasses.delete(name.trim());
+        }
+      }
+    }
+  }
+  return activeClasses.has(className);
+}
+
+export function validateTaskRunnerBinding(
+  configPath: string,
+  options: {
+    configLabel?: string;
+    envName?: string;
+    target?: DeployTarget;
+  } = {},
+): void {
+  if (options.target === "demo" || !fs.existsSync(configPath)) {
+    return;
+  }
+  const displayConfigPath = options.configLabel ?? configPath;
+  const { rawConfig } = experimental_readRawConfig({
+    config: configPath,
+  });
+  const { effectiveEnvName } = resolveEffectiveEnvName(
+    displayConfigPath,
+    rawConfig as FlattenedArtifactConfigShape,
+    options.envName,
+  );
+  const selected = (
+    effectiveEnvName ? rawConfig.env?.[effectiveEnvName] : rawConfig
+  ) as WranglerEffectiveConfigShape | undefined;
+  if (!selected) {
+    throw new Error(
+      `Wrangler environment "${effectiveEnvName}" was not found in ${displayConfigPath}.`,
+    );
+  }
+  if (String(selected.vars?.DISABLE_CRON_TASKS ?? "").trim() === "1") {
+    return;
+  }
+
+  const bindings = selected.durable_objects?.bindings ?? [];
+  const hasBinding = bindings.some(
+    (entry) =>
+      entry?.name === "TASK_RUNNER_DO" && entry?.class_name === "TaskRunner",
+  );
+  const migrations =
+    selected.migrations ??
+    (rawConfig as WranglerEffectiveConfigShape).migrations ??
+    [];
+  const hasMigration = hasEffectiveDurableObjectClass(migrations, "TaskRunner");
+
+  if (hasBinding && hasMigration) {
+    return;
+  }
+
+  const missing: string[] = [];
+  if (!hasBinding) {
+    missing.push('TASK_RUNNER_DO binding (class_name = "TaskRunner")');
+  }
+  if (!hasMigration) {
+    missing.push('TaskRunner Durable Object migration (tag = "v5")');
+  }
+  const envLabel = effectiveEnvName
+    ? `environment "${effectiveEnvName}" of ${displayConfigPath}`
+    : displayConfigPath;
+  throw new Error(
+    `Wrangler config ${envLabel} is missing ${missing.join(" and ")}. ` +
+      `Copy both the [[durable_objects.bindings]] entry for TASK_RUNNER_DO (class_name = "TaskRunner") ` +
+      `and the [[migrations]] v5 block (new_sqlite_classes = ["TaskRunner"]) from wrangler.toml, ` +
+      `or set DISABLE_CRON_TASKS = "1" when background scheduled tasks are intentionally disabled.`,
+  );
+}
+
 function canonicalPath(targetPath: string): string {
   const resolved = path.resolve(targetPath);
   if (fs.existsSync(resolved)) {
