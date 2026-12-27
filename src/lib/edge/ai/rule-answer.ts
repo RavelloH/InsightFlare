@@ -449,13 +449,12 @@ function readSettings(
 }
 
 /** The form keeps its own date, so it has to be looked at. */
-function isReportDateOpen(settings: DescribedSettings | null, day: unknown) {
-  if (settings?.type !== "report") return false;
-  const { reportType, dayOfMonth } = settings;
+function isReportDateOpen(settings: DescribedSettings | null): boolean {
   return (
-    reportType === "quarterly" ||
-    reportType === "yearly" ||
-    (reportType === "monthly" && day != null && dayOfMonth === null)
+    settings?.type === "report" &&
+    settings.reportType !== "daily" &&
+    settings.reportType !== "weekly" &&
+    settings.dayOfMonth === null
   );
 }
 
@@ -486,9 +485,7 @@ export function checkRuleAnswer(
       ...CAUTIONS.filter(([, pattern]) => pattern.test(sentence)).map(
         ([caution]) => caution,
       ),
-      ...(isReportDateOpen(settings, answer.day)
-        ? (["reportDate"] as const)
-        : []),
+      ...(isReportDateOpen(settings) ? (["reportDate"] as const) : []),
     ],
     missing: [
       ...new Set(

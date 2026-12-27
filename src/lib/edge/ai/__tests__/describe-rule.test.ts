@@ -421,7 +421,8 @@ describe("the answer of the model", () => {
     expect(report({ frequency: "quarterly" })).toEqual(["reportDate"]);
     expect(report({ frequency: "monthly", day: 31 })).toEqual(["reportDate"]);
     expect(report({ frequency: "monthly", day: 3 })).toEqual([]);
-    expect(report({ frequency: "monthly" })).toEqual([]);
+    expect(report({ frequency: "monthly" })).toEqual(["reportDate"]);
+    expect(report({ frequency: "weekly" })).toEqual([]);
   });
 });
 
