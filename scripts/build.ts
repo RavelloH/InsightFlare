@@ -17,6 +17,7 @@ import {
   resolveViteBuildMode,
   type StageResult,
   targetEnv,
+  writeGeneratedArtifactProvenance,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
 
@@ -176,9 +177,11 @@ export function verifyClientLocaleChunks(
 async function runViteBuild(
   runtime: BuildRuntime,
   options: CommonOptions,
+  root = ROOT_DIR,
 ): Promise<void> {
   const mode = resolveViteBuildMode(options.target);
-  fs.rmSync(path.join(ROOT_DIR, "dist"), { recursive: true, force: true });
+  const resolvedSourceConfig = resolveConfigPath(options.config, root);
+  fs.rmSync(path.join(root, "dist"), { recursive: true, force: true });
   await runtime.runCommand(
     process.execPath,
     [
@@ -189,12 +192,9 @@ async function runViteBuild(
     ],
     {
       ...targetEnv(options.target, { envName: options.envName, syncEnv: true }),
-      CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: path.resolve(
-        ROOT_DIR,
-        options.config,
-      ),
+      CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: resolvedSourceConfig,
     },
-    ROOT_DIR,
+    root,
     `vite build --mode ${mode}`,
   );
   await runtime.runCommand(
@@ -204,13 +204,24 @@ async function runViteBuild(
       path.join(ROOT_DIR, "scripts", "prune-server-output.ts"),
     ],
     targetEnv(options.target),
-    ROOT_DIR,
+    root,
     "prune unreachable server modules",
   );
-  const localeChunks = verifyClientLocaleChunks();
+  const localeChunks = verifyClientLocaleChunks(
+    path.join(root, "dist", "client", "assets"),
+  );
   runtime.rlog.info(
     `Verified per-locale client chunks: ${Object.values(localeChunks).join(", ")}`,
   );
+  const generatedArtifact = path.join(root, "dist", "server", "wrangler.json");
+  if (fs.existsSync(generatedArtifact) && fs.existsSync(resolvedSourceConfig)) {
+    writeGeneratedArtifactProvenance({
+      artifactPath: generatedArtifact,
+      envName: options.envName,
+      sourceConfigPath: resolvedSourceConfig,
+      target: options.target,
+    });
+  }
 }
 
 export async function buildWorker(
@@ -252,13 +263,13 @@ export async function buildWorker(
   );
   stages.push(
     await runtime.runStage(4, 4, "Building Cloudflare worker", () =>
-      runViteBuild(runtime, options),
+      runViteBuild(runtime, options, root),
     ),
   );
 
   runtime.logSummary(stages, startedAt);
   runtime.rlog.log(
-    `dist size${"".padEnd(25)} ${formatBytes(folderSize(path.join(ROOT_DIR, "dist")))}`,
+    `dist size${"".padEnd(25)} ${formatBytes(folderSize(path.join(root, "dist")))}`,
   );
   runtime.rlog.success("InsightFlare build completed successfully.");
 }

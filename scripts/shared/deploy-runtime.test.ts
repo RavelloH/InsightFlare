@@ -15,8 +15,11 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
   assertBuildConfigAllowed,
   assertConfigNotInBuildOutput,
+  assertGeneratedArtifactMatchesSourceConfig,
   createRuntime,
+  generatedArtifactProvenancePath,
   parseCommonOptions,
+  readGeneratedArtifactProvenance,
   resolveD1CreateName,
   resolveD1DatabaseTarget,
   resolveEnvName,
@@ -24,6 +27,7 @@ import {
   targetEnv,
   validateEffectiveWranglerEnv,
   validateTaskRunnerBinding,
+  writeGeneratedArtifactProvenance,
 } from "./deploy-runtime";
 import { ROOT_DIR } from "./paths";
 
@@ -774,6 +778,200 @@ describe("validateTaskRunnerBinding", () => {
           target: "cf",
         }),
       ).not.toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("binds generated artifacts to exact source configs and rejects missing, stale, or mismatched targets", () => {
+    const dir = mkdtempSync(join(tmpdir(), "insightflare-artifact-identity-"));
+    try {
+      const serverDir = join(dir, "dist", "server");
+      mkdirSync(serverDir, { recursive: true });
+      const artifactPath = join(serverDir, "wrangler.json");
+      const sourceA = join(dir, "wrangler.alpha.toml");
+      const sourceB = join(dir, "wrangler.beta.jsonc");
+
+      writeFileSync(
+        sourceA,
+        [
+          'name = "insightflare-alpha"',
+          'compatibility_date = "2026-03-01"',
+          "[env.staging]",
+          'name = "insightflare-alpha-staging"',
+          "[[env.staging.durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[env.staging.migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "alpha-staging-db"',
+          'database_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"',
+          "[[env.staging.routes]]",
+          'pattern = "alpha.example.org"',
+          "custom_domain = true",
+        ].join("\n") + "\n",
+      );
+      writeFileSync(
+        sourceB,
+        `{
+  // Distinct staging target sharing the same env name
+  "name": "insightflare-beta",
+  "compatibility_date": "2026-03-01",
+  "env": {
+    "staging": {
+      "name": "insightflare-beta-staging",
+      "durable_objects": {
+        "bindings": [{ "name": "TASK_RUNNER_DO", "class_name": "TaskRunner" }]
+      },
+      "migrations": [{ "tag": "v5", "new_sqlite_classes": ["TaskRunner"] }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "beta-staging-db",
+          "database_id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        }
+      ],
+      "routes": [{ "pattern": "beta.example.org", "custom_domain": true }]
+    }
+  }
+}\n`,
+      );
+
+      const alphaArtifact = {
+        d1_databases: [
+          {
+            binding: "DB",
+            database_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            database_name: "alpha-staging-db",
+          },
+        ],
+        definedEnvironments: ["staging"],
+        durable_objects: {
+          bindings: [{ class_name: "TaskRunner", name: "TASK_RUNNER_DO" }],
+        },
+        main: "./index.js",
+        migrations: [{ new_sqlite_classes: ["TaskRunner"], tag: "v5" }],
+        name: "insightflare-alpha-staging",
+        no_bundle: true,
+        routes: [{ custom_domain: true, pattern: "alpha.example.org" }],
+        targetEnvironment: "staging",
+        topLevelName: "insightflare-alpha",
+      };
+      writeFileSync(artifactPath, JSON.stringify(alphaArtifact));
+
+      // 1. Missing provenance fails closed when required
+      expect(readGeneratedArtifactProvenance(artifactPath)).toBeNull();
+      expect(() =>
+        assertGeneratedArtifactMatchesSourceConfig({
+          artifactPath,
+          envName: "staging",
+          requireProvenance: true,
+          sourceConfigPath: sourceA,
+          target: "cf",
+        }),
+      ).toThrow(/no build provenance/);
+
+      // 2. Semantic mismatch checks reject differing worker, DB, and public origin even without provenance
+      expect(() =>
+        assertGeneratedArtifactMatchesSourceConfig({
+          artifactPath,
+          envName: "staging",
+          requireProvenance: false,
+          sourceConfigPath: sourceB,
+          target: "cf",
+        }),
+      ).toThrow(
+        /worker name[\s\S]*D1 database bindings[\s\S]*public origin \/ routes/,
+      );
+
+      // 3. Matching provenance passes for sourceA, rejects sourceB (same env name "staging") and wrong target
+      const written = writeGeneratedArtifactProvenance({
+        artifactPath,
+        envName: "staging",
+        sourceConfigPath: sourceA,
+        target: "cf",
+      });
+      expect(readGeneratedArtifactProvenance(artifactPath)).toEqual(written);
+      expect(() =>
+        assertGeneratedArtifactMatchesSourceConfig({
+          artifactPath,
+          envName: "staging",
+          requireProvenance: true,
+          sourceConfigPath: sourceA,
+          target: "cf",
+        }),
+      ).not.toThrow();
+
+      expect(() =>
+        assertGeneratedArtifactMatchesSourceConfig({
+          artifactPath,
+          envName: "staging",
+          requireProvenance: true,
+          sourceConfigPath: sourceB,
+          target: "cf",
+        }),
+      ).toThrow(/was built from/);
+
+      expect(() =>
+        assertGeneratedArtifactMatchesSourceConfig({
+          artifactPath,
+          envName: "staging",
+          requireProvenance: true,
+          sourceConfigPath: sourceA,
+          target: "demo",
+        }),
+      ).toThrow(/target "cf", not "demo"/);
+
+      // 4. Stale artifact after editing sourceA is rejected
+      writeFileSync(
+        sourceA,
+        readFileSync(sourceA, "utf8").replace(
+          "alpha.example.org",
+          "alpha-edited.example.org",
+        ),
+      );
+      expect(() =>
+        assertGeneratedArtifactMatchesSourceConfig({
+          artifactPath,
+          envName: "staging",
+          requireProvenance: true,
+          sourceConfigPath: sourceA,
+          target: "cf",
+        }),
+      ).toThrow(/changed after/);
+
+      // 5. Tampered artifact after provenance write is rejected
+      writeGeneratedArtifactProvenance({
+        artifactPath,
+        envName: "staging",
+        sourceConfigPath: sourceA,
+        target: "cf",
+      });
+      writeFileSync(
+        artifactPath,
+        JSON.stringify({
+          ...alphaArtifact,
+          name: "insightflare-tampered-staging",
+        }),
+      );
+      expect(() =>
+        assertGeneratedArtifactMatchesSourceConfig({
+          artifactPath,
+          envName: "staging",
+          requireProvenance: true,
+          sourceConfigPath: sourceA,
+          target: "cf",
+        }),
+      ).toThrow(/modified after build/);
+
+      // 6. Malformed provenance metadata is rejected
+      writeFileSync(generatedArtifactProvenancePath(artifactPath), "{invalid");
+      expect(() => readGeneratedArtifactProvenance(artifactPath)).toThrow(
+        /Malformed build provenance/,
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

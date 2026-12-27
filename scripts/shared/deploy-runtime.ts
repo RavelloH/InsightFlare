@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
 import { experimental_readRawConfig } from "wrangler";
 
+import { deploymentOrigin } from "../wrangler-env-overrides";
 import { createScriptLogger } from "./logger";
 import { LOGS_DIR, ROOT_DIR } from "./paths";
 
@@ -346,6 +348,345 @@ function canonicalPath(targetPath: string): string {
     current = parent;
   }
   return path.join(fs.realpathSync(current), ...missingSegments);
+}
+
+export const GENERATED_ARTIFACT_PROVENANCE_FILENAME =
+  "insightflare-build-target.json";
+
+export interface GeneratedArtifactProvenance {
+  artifactPath: string;
+  artifactSha256: string;
+  envName: string | null;
+  sourceConfigPath: string;
+  sourceConfigSha256: string;
+  target: DeployTarget;
+  version: 1;
+}
+
+export function generatedArtifactProvenancePath(artifactPath: string): string {
+  return path.join(
+    path.dirname(artifactPath),
+    ".vite",
+    GENERATED_ARTIFACT_PROVENANCE_FILENAME,
+  );
+}
+
+function sha256File(filePath: string): string {
+  return createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
+}
+
+export function writeGeneratedArtifactProvenance(options: {
+  artifactPath: string;
+  envName?: string;
+  sourceConfigPath: string;
+  target: DeployTarget;
+}): GeneratedArtifactProvenance {
+  const provenance: GeneratedArtifactProvenance = {
+    artifactPath: canonicalPath(options.artifactPath),
+    artifactSha256: sha256File(options.artifactPath),
+    envName: options.envName ?? null,
+    sourceConfigPath: canonicalPath(options.sourceConfigPath),
+    sourceConfigSha256: sha256File(options.sourceConfigPath),
+    target: options.target,
+    version: 1,
+  };
+  const provenancePath = generatedArtifactProvenancePath(options.artifactPath);
+  fs.mkdirSync(path.dirname(provenancePath), { recursive: true });
+  fs.writeFileSync(provenancePath, `${JSON.stringify(provenance, null, 2)}\n`);
+  return provenance;
+}
+
+export function readGeneratedArtifactProvenance(
+  artifactPath: string,
+): GeneratedArtifactProvenance | null {
+  const provenancePath = generatedArtifactProvenancePath(artifactPath);
+  if (!fs.existsSync(provenancePath)) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(provenancePath, "utf8"));
+  } catch {
+    throw new Error(
+      `Malformed build provenance metadata at ${provenancePath}. Rebuild before deploying.`,
+    );
+  }
+  if (!parsed || typeof parsed !== "object") {
+    throw new Error(
+      `Malformed build provenance metadata at ${provenancePath}. Rebuild before deploying.`,
+    );
+  }
+  const candidate = parsed as Record<string, unknown>;
+  const validTarget =
+    candidate.target === "cf" ||
+    candidate.target === "demo" ||
+    candidate.target === "local";
+  const validEnvName =
+    candidate.envName === null ||
+    (typeof candidate.envName === "string" &&
+      candidate.envName.trim().length > 0);
+  if (
+    candidate.version !== 1 ||
+    typeof candidate.artifactPath !== "string" ||
+    !candidate.artifactPath ||
+    typeof candidate.artifactSha256 !== "string" ||
+    !candidate.artifactSha256 ||
+    typeof candidate.sourceConfigPath !== "string" ||
+    !candidate.sourceConfigPath ||
+    typeof candidate.sourceConfigSha256 !== "string" ||
+    !candidate.sourceConfigSha256 ||
+    !validTarget ||
+    !validEnvName
+  ) {
+    throw new Error(
+      `Malformed build provenance metadata at ${provenancePath}. Rebuild before deploying.`,
+    );
+  }
+  return candidate as unknown as GeneratedArtifactProvenance;
+}
+
+interface TargetIdentityConfigShape {
+  account_id?: unknown;
+  d1_databases?: Array<{
+    binding?: unknown;
+    database_id?: unknown;
+    database_name?: unknown;
+  }>;
+  durable_objects?: {
+    bindings?: Array<{
+      class_name?: unknown;
+      name?: unknown;
+      script_name?: unknown;
+    }>;
+  };
+  env?: Record<string, TargetIdentityConfigShape>;
+  name?: unknown;
+  route?: unknown;
+  routes?: unknown;
+  topLevelName?: unknown;
+  vars?: Record<string, unknown>;
+}
+
+function normalizeOptionalString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function normalizeD1Bindings(config: TargetIdentityConfigShape): string {
+  const entries = (config.d1_databases ?? []).map((entry) => ({
+    binding: normalizeOptionalString(entry?.binding) ?? "",
+    database_id: normalizeOptionalString(entry?.database_id) ?? "",
+    database_name: normalizeOptionalString(entry?.database_name) ?? "",
+  }));
+  entries.sort((a, b) =>
+    `${a.binding}\0${a.database_name}\0${a.database_id}`.localeCompare(
+      `${b.binding}\0${b.database_name}\0${b.database_id}`,
+    ),
+  );
+  return JSON.stringify(entries);
+}
+
+function normalizeDurableObjectBindings(
+  config: TargetIdentityConfigShape,
+): string {
+  const entries = (config.durable_objects?.bindings ?? []).map((entry) => ({
+    class_name: normalizeOptionalString(entry?.class_name) ?? "",
+    name: normalizeOptionalString(entry?.name) ?? "",
+    script_name: normalizeOptionalString(entry?.script_name) ?? "",
+  }));
+  entries.sort((a, b) =>
+    `${a.name}\0${a.class_name}\0${a.script_name}`.localeCompare(
+      `${b.name}\0${b.class_name}\0${b.script_name}`,
+    ),
+  );
+  return JSON.stringify(entries);
+}
+
+function normalizeRouteEntry(route: unknown): string {
+  if (typeof route === "string") {
+    return JSON.stringify({
+      custom_domain: false,
+      pattern: route.trim(),
+      zone_id: "",
+      zone_name: "",
+    });
+  }
+  if (!route || typeof route !== "object") {
+    return JSON.stringify(route ?? null);
+  }
+  const obj = route as Record<string, unknown>;
+  return JSON.stringify({
+    custom_domain: obj.custom_domain === true,
+    pattern: normalizeOptionalString(obj.pattern) ?? "",
+    zone_id: normalizeOptionalString(obj.zone_id) ?? "",
+    zone_name: normalizeOptionalString(obj.zone_name) ?? "",
+  });
+}
+
+function normalizeRoutes(config: TargetIdentityConfigShape): string {
+  const rawRoutes = Array.isArray(config.routes)
+    ? config.routes
+    : config.route !== undefined
+      ? [config.route]
+      : [];
+  return JSON.stringify(rawRoutes.map(normalizeRouteEntry).sort());
+}
+
+export function assertGeneratedArtifactMatchesSourceConfig(options: {
+  artifactPath: string;
+  envName?: string;
+  requireProvenance: boolean;
+  sourceConfigPath: string;
+  target: DeployTarget;
+}): void {
+  const provenance = readGeneratedArtifactProvenance(options.artifactPath);
+  const envSuffix = options.envName ? ` (env "${options.envName}")` : "";
+  if (!provenance) {
+    if (options.requireProvenance) {
+      throw new Error(
+        `Generated Wrangler artifact ${options.artifactPath} has no build provenance binding it to source config ${options.sourceConfigPath}${envSuffix}. Rebuild with \`pnpm run build --config ...\` (or \`pnpm run publish --config ...\`), or pass the flattened artifact directly to \`--config\`.`,
+      );
+    }
+  } else {
+    const actualArtifactPath = canonicalPath(options.artifactPath);
+    const actualArtifactSha = sha256File(options.artifactPath);
+    if (
+      provenance.artifactPath !== actualArtifactPath ||
+      provenance.artifactSha256 !== actualArtifactSha
+    ) {
+      throw new Error(
+        `Generated Wrangler artifact ${options.artifactPath} was modified after build and no longer matches its build provenance. Rebuild before deploying.`,
+      );
+    }
+    const actualSourcePath = canonicalPath(options.sourceConfigPath);
+    if (provenance.sourceConfigPath !== actualSourcePath) {
+      throw new Error(
+        `Generated Wrangler artifact ${options.artifactPath} was built from ${provenance.sourceConfigPath}, not ${options.sourceConfigPath}. Rebuild with the selected config before deploying.`,
+      );
+    }
+    const actualSourceSha = sha256File(options.sourceConfigPath);
+    if (provenance.sourceConfigSha256 !== actualSourceSha) {
+      throw new Error(
+        `Source Wrangler config ${options.sourceConfigPath} changed after ${options.artifactPath} was built. Rebuild before deploying.`,
+      );
+    }
+    const provenanceEnv = provenance.envName ?? undefined;
+    if (provenanceEnv !== options.envName) {
+      const builtLabel = provenanceEnv
+        ? `environment "${provenanceEnv}"`
+        : "the default environment";
+      const requestedLabel = options.envName
+        ? `environment "${options.envName}"`
+        : "the default environment";
+      throw new Error(
+        `Generated Wrangler artifact ${options.artifactPath} was built for ${builtLabel}, not ${requestedLabel}. Rebuild before deploying.`,
+      );
+    }
+    if (provenance.target !== options.target) {
+      throw new Error(
+        `Generated Wrangler artifact ${options.artifactPath} was built for target "${provenance.target}", not "${options.target}". Rebuild before deploying.`,
+      );
+    }
+  }
+
+  if (
+    !fs.existsSync(options.sourceConfigPath) ||
+    !fs.existsSync(options.artifactPath)
+  ) {
+    return;
+  }
+
+  const { rawConfig: sourceRaw } = experimental_readRawConfig({
+    config: options.sourceConfigPath,
+  });
+  const { rawConfig: artifactRaw } = experimental_readRawConfig({
+    config: options.artifactPath,
+  });
+  const sourceShape = sourceRaw as TargetIdentityConfigShape;
+  const artifactShape = artifactRaw as TargetIdentityConfigShape;
+  const selectedSource = options.envName
+    ? sourceShape.env?.[options.envName]
+    : sourceShape;
+  if (!selectedSource) {
+    throw new Error(
+      `Wrangler environment "${options.envName}" was not found in ${options.sourceConfigPath}.`,
+    );
+  }
+
+  const mismatches: string[] = [];
+  const sourceTopLevelName = normalizeOptionalString(sourceShape.name);
+  const expectedWorkerName = options.envName
+    ? (normalizeOptionalString(selectedSource.name) ??
+      (sourceTopLevelName
+        ? `${sourceTopLevelName}-${options.envName}`
+        : undefined))
+    : sourceTopLevelName;
+  const artifactWorkerName = normalizeOptionalString(artifactShape.name);
+  if (expectedWorkerName !== artifactWorkerName) {
+    mismatches.push(
+      `worker name (source "${expectedWorkerName ?? ""}", artifact "${artifactWorkerName ?? ""}")`,
+    );
+  }
+
+  const artifactTopLevelName = normalizeOptionalString(
+    artifactShape.topLevelName,
+  );
+  if (
+    artifactTopLevelName !== undefined &&
+    sourceTopLevelName !== undefined &&
+    artifactTopLevelName !== sourceTopLevelName
+  ) {
+    mismatches.push(
+      `top-level worker name (source "${sourceTopLevelName}", artifact "${artifactTopLevelName}")`,
+    );
+  }
+
+  const expectedAccountId =
+    normalizeOptionalString(selectedSource.account_id) ??
+    normalizeOptionalString(sourceShape.account_id);
+  const artifactAccountId = normalizeOptionalString(artifactShape.account_id);
+  if (expectedAccountId !== artifactAccountId) {
+    mismatches.push("account_id");
+  }
+
+  if (
+    normalizeD1Bindings(selectedSource) !== normalizeD1Bindings(artifactShape)
+  ) {
+    mismatches.push("D1 database bindings");
+  }
+
+  const sourceOrigin = deploymentOrigin(sourceShape, options.envName);
+  const artifactOrigin = deploymentOrigin(artifactShape, undefined);
+  if (
+    sourceOrigin !== artifactOrigin ||
+    normalizeRoutes(selectedSource) !== normalizeRoutes(artifactShape)
+  ) {
+    mismatches.push("public origin / routes");
+  }
+
+  if (
+    normalizeDurableObjectBindings(selectedSource) !==
+    normalizeDurableObjectBindings(artifactShape)
+  ) {
+    mismatches.push("Durable Object bindings");
+  }
+
+  const sourceDisableCron = String(
+    selectedSource.vars?.DISABLE_CRON_TASKS ?? "",
+  ).trim();
+  const artifactDisableCron = String(
+    artifactShape.vars?.DISABLE_CRON_TASKS ?? "",
+  ).trim();
+  if (sourceDisableCron !== artifactDisableCron) {
+    mismatches.push("DISABLE_CRON_TASKS");
+  }
+
+  if (mismatches.length > 0) {
+    throw new Error(
+      `Generated Wrangler artifact ${options.artifactPath} does not match source config ${options.sourceConfigPath}${envSuffix}: ${mismatches.join(", ")} differ. Rebuild with \`pnpm run build\` (or \`pnpm run publish\`) using the selected config before deploying.`,
+    );
+  }
 }
 
 function isPathInsideDirectory(
