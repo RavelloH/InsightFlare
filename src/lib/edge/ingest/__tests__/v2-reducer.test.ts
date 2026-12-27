@@ -587,6 +587,219 @@ describe("LogDO deterministic reducer", () => {
     expect(state.visits.get("legacy")?.status).toBe("open");
   });
 
+  it("persists newer same-state hidden watermarks without resetting hiddenAt, duration, or presence side effects", () => {
+    const state = createReducerState();
+    applyCoreLine(state, pvLine(1, pageview("one")));
+
+    // Arrive hidden r2 @ T+300.
+    const hiddenRev2 = applyCoreLine(state, {
+      s: 2,
+      t: T + 300,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        revision: 2,
+        visibilityState: "hidden",
+        eventAt: T + 300,
+        receivedAt: T + 300,
+      },
+    });
+    expect(hiddenRev2.changed).toBe(true);
+    expect(state.visits.get("one")).toMatchObject({
+      status: "hidden_pending",
+      hiddenAt: T + 300,
+      lastActivityAt: T + 300,
+      visibilityAt: T + 300,
+      lastSeq: 2,
+      revisions: { vis: 2 },
+    });
+    expect(state.dirtyWatermark.get("one")).toBe(2);
+    expect(state.openByVisitor.size).toBe(0);
+
+    // Arrive same-state hidden r4 @ T+250 (clock skew / eventAt <= lastActivityAt).
+    // Must persist revisions.vis = 4 without resetting hiddenAt, lastActivityAt, lastSeq, or emitting effects.
+    const hiddenRev4 = applyCoreLine(state, {
+      s: 3,
+      t: T + 350,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        revision: 4,
+        visibilityState: "hidden",
+        eventAt: T + 250,
+        receivedAt: T + 350,
+      },
+    });
+    expect(hiddenRev4.changed).toBe(true);
+    expect(hiddenRev4.effects).toEqual([]);
+    expect(state.visits.get("one")).toMatchObject({
+      status: "hidden_pending",
+      hiddenAt: T + 300,
+      lastActivityAt: T + 300,
+      visibilityAt: T + 300,
+      lastSeq: 2,
+      revisions: { vis: 4 },
+    });
+    expect(state.dirtyWatermark.get("one")).toBe(2);
+    expect(state.openByVisitor.size).toBe(0);
+
+    // Delayed visible r3 @ T+240 must be rejected because r3 < stored r4.
+    const delayedVisibleRev3 = applyCoreLine(state, {
+      s: 4,
+      t: T + 400,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        revision: 3,
+        visibilityState: "visible",
+        eventAt: T + 240,
+        receivedAt: T + 400,
+      },
+    });
+    expect(delayedVisibleRev3.changed).toBe(false);
+    expect(delayedVisibleRev3.effects).toEqual([]);
+    expect(state.visits.get("one")).toMatchObject({
+      status: "hidden_pending",
+      hiddenAt: T + 300,
+      lastActivityAt: T + 300,
+      visibilityAt: T + 300,
+      revisions: { vis: 4 },
+    });
+    expect(state.openByVisitor.size).toBe(0);
+
+    // Duplicate hidden r4 is rejected.
+    const dupHiddenRev4 = applyCoreLine(state, {
+      s: 5,
+      t: T + 410,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        revision: 4,
+        visibilityState: "hidden",
+        eventAt: T + 500,
+        receivedAt: T + 410,
+      },
+    });
+    expect(dupHiddenRev4.changed).toBe(false);
+
+    // Grace window remains anchored at original hiddenAt (T+300), not r4's T+250.
+    const pastGraceRev5 = applyCoreLine(state, {
+      s: 6,
+      t: T + 300 + HIDDEN_LEAVE_GRACE_MS + 10,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "one",
+        revision: 5,
+        visibilityState: "visible",
+        eventAt: T + 300 + HIDDEN_LEAVE_GRACE_MS + 1,
+        receivedAt: T + 300 + HIDDEN_LEAVE_GRACE_MS + 10,
+      },
+    });
+    expect(pastGraceRev5.changed).toBe(false);
+    expect(state.visits.get("one")?.status).toBe("hidden_pending");
+
+    // Late leave beyond grace finalizes at original hiddenAt (T+300), preserving duration = 300ms.
+    const leave = applyCoreLine(state, {
+      s: 7,
+      t: T + 300 + HIDDEN_LEAVE_GRACE_MS + 1_000,
+      k: "leave",
+      r: {
+        kind: "leave",
+        siteId: "site-1",
+        visitId: "one",
+        performanceVisitId: "one",
+        receivedAt: T + 300 + HIDDEN_LEAVE_GRACE_MS + 1_000,
+        leaveAt: T + 300 + HIDDEN_LEAVE_GRACE_MS + 1_000,
+        durationMs: null,
+        exitReason: "pagehide",
+        performance: null,
+      },
+    });
+    expect(leave.changed).toBe(true);
+    expect(state.visits.get("one")).toMatchObject({
+      status: "complete",
+      endedAt: T + 300,
+      durationMs: 300,
+      durationSource: "hidden",
+      exitReason: "hidden_timeout",
+    });
+    expect(state.openByVisitor.size).toBe(0);
+
+    // Legacy controls: duplicate and older same-state hidden are rejected; newer forward hidden preserves hiddenAt.
+    applyCoreLine(state, pvLine(8, pageview("legacy", { visitorId: "v-leg" })));
+    applyCoreLine(state, {
+      s: 9,
+      t: T + 300,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "legacy",
+        visibilityState: "hidden",
+        eventAt: T + 300,
+        receivedAt: T + 300,
+      },
+    });
+    const legacyDupHidden = applyCoreLine(state, {
+      s: 10,
+      t: T + 310,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "legacy",
+        visibilityState: "hidden",
+        eventAt: T + 300,
+        receivedAt: T + 310,
+      },
+    });
+    expect(legacyDupHidden.changed).toBe(false);
+    const legacyOlderHidden = applyCoreLine(state, {
+      s: 11,
+      t: T + 320,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "legacy",
+        visibilityState: "hidden",
+        eventAt: T + 250,
+        receivedAt: T + 320,
+      },
+    });
+    expect(legacyOlderHidden.changed).toBe(false);
+    const legacyForwardHidden = applyCoreLine(state, {
+      s: 12,
+      t: T + 400,
+      k: "vis",
+      r: {
+        kind: "visibility",
+        siteId: "site-1",
+        visitId: "legacy",
+        visibilityState: "hidden",
+        eventAt: T + 400,
+        receivedAt: T + 400,
+      },
+    });
+    expect(legacyForwardHidden.changed).toBe(true);
+    expect(state.visits.get("legacy")).toMatchObject({
+      status: "hidden_pending",
+      hiddenAt: T + 300,
+      lastActivityAt: T + 400,
+      visibilityAt: T + 400,
+    });
+  });
+
   it("uses hiddenAt for a late leave beyond the hidden grace window", () => {
     const state = createReducerState();
     applyCoreLine(state, pvLine(1, pageview("one")));

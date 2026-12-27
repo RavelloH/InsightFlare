@@ -137,6 +137,27 @@ function recordRevision(
   (visit.revisions ??= {})[key] = revision;
 }
 
+function advancesVisibilityWatermark(
+  visit: VisitState,
+  r: NormalizedVisibility,
+): boolean {
+  return (
+    r.revision !== undefined ||
+    visit.visibilityAt === null ||
+    r.eventAt > visit.visibilityAt
+  );
+}
+
+function appliesHiddenActivity(
+  visit: VisitState,
+  r: NormalizedVisibility,
+): boolean {
+  return (
+    visit.lastActivityAt < r.eventAt ||
+    (visit.hiddenAt === null && visit.lastActivityAt === r.eventAt)
+  );
+}
+
 /** Shared admission rule for visibility; cold active Visits still require promotion. */
 export function canApplyVisibility(
   visit: VisitState | undefined,
@@ -153,17 +174,13 @@ export function canApplyVisibility(
     r.eventAt < visit.visibilityAt
   )
     return false;
-  if (r.visibilityState === "visible" && visit.status === "open") {
-    const advancesRevision = r.revision !== undefined;
-    const advancesVisibilityAt =
-      visit.visibilityAt === null || r.eventAt > visit.visibilityAt;
-    return advancesRevision || advancesVisibilityAt;
-  }
+  if (r.visibilityState === "visible" && visit.status === "open")
+    return advancesVisibilityWatermark(visit, r);
   if (r.visibilityState === "hidden")
     return (
       visit.status === "open" ||
-      visit.lastActivityAt < r.eventAt ||
-      (visit.hiddenAt === null && visit.lastActivityAt === r.eventAt)
+      appliesHiddenActivity(visit, r) ||
+      advancesVisibilityWatermark(visit, r)
     );
   return (
     visit.status === "hidden_pending" &&
@@ -363,7 +380,12 @@ function applyVisibility(
   const visit = state.visits.get(r.visitId);
   if (!canApplyVisibility(visit, r)) return;
   recordRevision(visit, "vis", r.revision);
-  if (r.visibilityState === "visible" && visit.status === "open") {
+  const watermarkOnly =
+    (r.visibilityState === "visible" && visit.status === "open") ||
+    (r.visibilityState === "hidden" &&
+      visit.status === "hidden_pending" &&
+      !appliesHiddenActivity(visit, r));
+  if (watermarkOnly) {
     visit.visibilityAt =
       visit.visibilityAt === null
         ? r.eventAt

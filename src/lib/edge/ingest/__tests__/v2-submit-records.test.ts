@@ -1925,6 +1925,205 @@ describe("submit records in the LogDO engine", () => {
     }
   });
 
+  it("persists same-state hidden watermarks across WAL, checkpoint, restart, and SQLite to block delayed lower-revision visible reports", async () => {
+    const f = fixture(true);
+    try {
+      await f.engine.ingest(pv("v1", now));
+      f.socketSend.mockClear();
+      f.writeDataPoint.mockClear();
+
+      // Arrive hidden r2 @ T+300.
+      f.setTime(now + 300);
+      await f.engine.ingest(
+        request(
+          {
+            kind: "visibility",
+            visitId: "v1",
+            revision: 2,
+            visibilityState: "hidden",
+            timestamp: now + 300,
+          },
+          now + 300,
+        ),
+      );
+      expect(visit(f, "v1")).toMatchObject({
+        status: "hidden_pending",
+        hiddenAt: now + 300,
+        lastActivityAt: now + 300,
+        visibilityAt: now + 300,
+        revisions: { vis: 2 },
+      });
+      expect(f.state().openByVisitor.size).toBe(0);
+      const lastSeqAfterR2 = visit(f, "v1")?.lastSeq;
+      f.socketSend.mockClear();
+      f.writeDataPoint.mockClear();
+
+      // Arrive same-state hidden r4 @ T+250 (backward clock skew, eventAt <= lastActivityAt).
+      // Watermark r4 must persist without resetting hiddenAt/grace, duration, presence, or emitting effects.
+      f.setTime(now + 350);
+      await f.engine.ingest(
+        request(
+          {
+            kind: "visibility",
+            visitId: "v1",
+            revision: 4,
+            visibilityState: "hidden",
+            timestamp: now + 250,
+          },
+          now + 350,
+        ),
+      );
+      expect(visit(f, "v1")).toMatchObject({
+        status: "hidden_pending",
+        hiddenAt: now + 300,
+        lastActivityAt: now + 300,
+        visibilityAt: now + 300,
+        lastSeq: lastSeqAfterR2,
+        revisions: { vis: 4 },
+      });
+      expect(f.state().openByVisitor.size).toBe(0);
+      expect(f.socketSend).not.toHaveBeenCalled();
+      expect(f.writeDataPoint).not.toHaveBeenCalled();
+
+      // Survives WAL replay (without checkpoint) in SQLite.
+      f.restart();
+      expect(visit(f, "v1")).toMatchObject({
+        status: "hidden_pending",
+        hiddenAt: now + 300,
+        lastActivityAt: now + 300,
+        visibilityAt: now + 300,
+        revisions: { vis: 4 },
+      });
+      expect(f.state().openByVisitor.size).toBe(0);
+
+      // Survives SQLite checkpoint + restart.
+      f.engine.storageEngine.checkpoint();
+      f.restart();
+      expect(visit(f, "v1")).toMatchObject({
+        status: "hidden_pending",
+        hiddenAt: now + 300,
+        lastActivityAt: now + 300,
+        visibilityAt: now + 300,
+        revisions: { vis: 4 },
+      });
+      expect(f.state().openByVisitor.size).toBe(0);
+
+      // Delayed visible r3 @ T+240 and duplicate hidden r4 are rejected before WAL writes.
+      const seqBefore = f.state().seq;
+      const writesBefore = f.storage.counters.rowsWritten;
+      f.setTime(now + 400);
+      await f.engine.ingest(
+        request(
+          {
+            kind: "visibility",
+            visitId: "v1",
+            revision: 3,
+            visibilityState: "visible",
+            timestamp: now + 240,
+          },
+          now + 400,
+        ),
+      );
+      await f.engine.ingest(
+        request(
+          {
+            kind: "visibility",
+            visitId: "v1",
+            revision: 4,
+            visibilityState: "hidden",
+            timestamp: now + 500,
+          },
+          now + 400,
+        ),
+      );
+      expect(f.state().seq).toBe(seqBefore);
+      expect(f.storage.counters.rowsWritten).toBe(writesBefore);
+      expect(visit(f, "v1")).toMatchObject({
+        status: "hidden_pending",
+        hiddenAt: now + 300,
+        lastActivityAt: now + 300,
+        visibilityAt: now + 300,
+        revisions: { vis: 4 },
+      });
+      expect(f.state().openByVisitor.size).toBe(0);
+      expect(f.socketSend).not.toHaveBeenCalled();
+
+      // Legacy control visit: duplicate and older same-state hidden are rejected without WAL writes.
+      await f.engine.ingest(pv("v-legacy", now, "collect"));
+      f.setTime(now + 300);
+      await f.engine.ingest(
+        request(
+          {
+            kind: "visibility",
+            visitId: "v-legacy",
+            visibilityState: "hidden",
+            timestamp: now + 300,
+          },
+          now + 300,
+          "collect",
+        ),
+      );
+      const legacySeqBefore = f.state().seq;
+      f.setTime(now + 350);
+      await f.engine.ingest(
+        request(
+          {
+            kind: "visibility",
+            visitId: "v-legacy",
+            visibilityState: "hidden",
+            timestamp: now + 250,
+          },
+          now + 350,
+          "collect",
+        ),
+      );
+      await f.engine.ingest(
+        request(
+          {
+            kind: "visibility",
+            visitId: "v-legacy",
+            visibilityState: "hidden",
+            timestamp: now + 300,
+          },
+          now + 350,
+          "collect",
+        ),
+      );
+      expect(f.state().seq).toBe(legacySeqBefore);
+
+      // Finalizing past original hiddenAt + HIDDEN_LEAVE_GRACE_MS flushes exact duration and hidden_timeout to SQLite D1.
+      f.setTime(now + 300 + HIDDEN_LEAVE_GRACE_MS + 1_000);
+      await f.engine.alarm();
+      await f.engine.forceFlush();
+      expect(
+        f.d1.db
+          .prepare(
+            "SELECT visit_id, status, exit_reason, duration_ms, duration_source, ended_at FROM visits ORDER BY visit_id",
+          )
+          .all(),
+      ).toEqual([
+        {
+          visit_id: "v-legacy",
+          status: "complete",
+          exit_reason: "hidden_timeout",
+          duration_ms: 300,
+          duration_source: "hidden",
+          ended_at: now + 300,
+        },
+        {
+          visit_id: "v1",
+          status: "complete",
+          exit_reason: "hidden_timeout",
+          duration_ms: 300,
+          duration_source: "hidden",
+          ended_at: now + 300,
+        },
+      ]);
+    } finally {
+      f.close();
+    }
+  });
+
   it("applies performance by revision, keeps unmeasured metrics null and never closes the Visit", async () => {
     const f = fixture();
     try {
