@@ -1606,9 +1606,10 @@ function DashboardBody({
   return content;
 }
 
-/** A card that is still not there by then is read by the page itself. The
- * server gives a card up earlier, so only a lost connection takes this long. */
-const OPENING_READ_LIMIT_MS = 20_000;
+/** How long the page waits for what was started ahead; it then reads the rest
+ * itself. The server gives up earlier, so only a lost connection takes this
+ * long. */
+const OPENING_LIMIT_MS = 20_000;
 
 function useOpeningReads(
   opening: DashboardOpening | null,
@@ -1617,25 +1618,28 @@ function useOpeningReads(
     DashboardOpeningReads | null | undefined
   >(opening ? undefined : null);
   useEffect(() => {
+    if (!opening) return;
     let current = true;
-    void opening?.reads
-      .catch(() => null)
-      .then((value) => {
+    // One limit for the answer and for every card in it.
+    const limit = new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), OPENING_LIMIT_MS);
+    });
+    void Promise.race([opening.reads.catch(() => null), limit]).then(
+      (value) => {
         if (!current) return;
-        if (!value) return setStarted(null);
-        const limit = new Promise<null>((resolve) => {
-          setTimeout(() => resolve(null), OPENING_READ_LIMIT_MS);
-        });
-        setStarted({
-          ...value,
-          reads: Object.fromEntries(
-            Object.entries(value.reads).map(([key, read]) => [
-              key,
-              Promise.race([read, limit]),
-            ]),
-          ),
-        });
-      });
+        setStarted(
+          value && {
+            ...value,
+            reads: Object.fromEntries(
+              Object.entries(value.reads).map(([key, read]) => [
+                key,
+                Promise.race([read, limit]),
+              ]),
+            ),
+          },
+        );
+      },
+    );
     return () => {
       current = false;
     };
@@ -1670,7 +1674,12 @@ export function CustomDashboardPage({
   useEffect(() => showDashboard(dashboardId, opening), [dashboardId, opening]);
   const openingReads = useOpeningReads(opening);
   const query = useQuery(
-    canvasDashboardDetailQueryOptions(userId, dashboardId, opening?.deferred),
+    canvasDashboardDetailQueryOptions(
+      userId,
+      dashboardId,
+      opening?.deferred,
+      opening?.startedAt,
+    ),
   );
   const teamId = query.data?.dashboard.teamId;
   const catalogTeams = useMemo(

@@ -133,7 +133,7 @@ describe("DashboardQueryProvider", () => {
   });
   it("shows the window of an opened dashboard until the next page or range", async () => {
     const now = Date.now();
-    const zone = { timeZone: "UTC" };
+    const zone = { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
     const shell = resolveTimeWindow("30d", now, zone);
     const opened = resolveTimeWindow("7d", now - 180_000, {
       ...zone,
@@ -165,6 +165,11 @@ describe("DashboardQueryProvider", () => {
     // Choosing a range reads up to now again.
     await act(async () => controls.setRange("24h"));
     expect(query!.window.preset).toBe("24h");
+    // Bounds of a custom range that is no longer shown do not get in the way.
+    await act(async () =>
+      controls.setCustomRange({ from: now - 90_000_000, to: now - 3_600_000 }),
+    );
+    expect(query!.window.preset).toBe("custom");
     await act(async () => controls.adoptWindow(opened));
     const next = resolveTimeWindow("7d", now, { ...zone, interval: "hour" });
     await render(next);

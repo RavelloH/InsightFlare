@@ -133,6 +133,27 @@ describe("opening a dashboard", () => {
     await expect(opening.reads).resolves.toBeNull();
   });
 
+  it("gives up a page read that never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(loadCustomDashboardPage).mockImplementation(
+        ((input: { signal: AbortSignal }) =>
+          new Promise((_, reject) =>
+            input.signal.addEventListener("abort", () =>
+              reject(new Error("aborted")),
+            ),
+          )) as never,
+      );
+      open("d1");
+      const opening = currentDashboardOpening("d1")!;
+      await vi.advanceTimersByTimeAsync(20_000);
+      await expect(opening.deferred).resolves.toBeNull();
+      await expect(opening.reads).resolves.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not read again what the page shows or has just read", async () => {
     const hide = showDashboard("d1", null);
     open("d1");

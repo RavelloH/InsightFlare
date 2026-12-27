@@ -217,4 +217,40 @@ describe("detail query with an SSR snapshot", () => {
     });
     vi.unstubAllGlobals();
   });
+
+  it("replaces older data with what a navigation has just read", async () => {
+    const client = new QueryClient();
+    const key = dashboardKeys.canvasDetail("u1", "d1");
+    const config = migrateDashboardConfigV1(demoOverviewConfig());
+    const read = (updatedAt: number, startedAt: number) => {
+      client.setQueryData(
+        key,
+        { dashboard: { id: "cached", config } },
+        { updatedAt },
+      );
+      return client.fetchQuery({
+        ...canvasDashboardDetailQueryOptions(
+          "u1",
+          "d1",
+          Promise.resolve({ dashboard: { id: "opened", config } } as never),
+          startedAt,
+        ),
+        staleTime: 0,
+        retry: false,
+      });
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ dashboard: { id: "fresh", config } })),
+    );
+    const now = Date.now();
+    await expect(read(now - 60_000, now - 1_000)).resolves.toMatchObject({
+      dashboard: { id: "opened" },
+    });
+    // A save during the navigation is newer than what it read.
+    await expect(read(now - 500, now - 1_000)).resolves.toMatchObject({
+      dashboard: { id: "fresh" },
+    });
+    vi.unstubAllGlobals();
+  });
 });

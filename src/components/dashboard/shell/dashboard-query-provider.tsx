@@ -375,16 +375,15 @@ export function DashboardQueryProvider({
     // Navigation can supply a newer canonical server window. Reuse it
     // only when the current selection still matches.
     const snapshot = serverWindow;
-    const initialCustomRange =
-      snapshot?.preset === "custom"
-        ? { from: snapshot.from, to: snapshot.to }
-        : null;
     const isInitialSelection =
       snapshot &&
       range === snapshot.preset &&
       interval === snapshot.interval &&
       timeZone === snapshot.timeZone &&
-      JSON.stringify(customRange) === JSON.stringify(initialCustomRange);
+      // Bounds chosen earlier do not matter to a preset range.
+      (range !== "custom" ||
+        (customRange?.from === snapshot.from &&
+          customRange.to === snapshot.to));
     return isInitialSelection ? snapshot : resolvedWindow;
   }, [customRange, serverWindow, interval, range, resolvedWindow, timeZone]);
 

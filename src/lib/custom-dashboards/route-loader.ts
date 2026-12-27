@@ -22,6 +22,8 @@ export interface DashboardOpeningReads {
 
 /** A dashboard whose config and first cards are read as one request. */
 export interface DashboardOpening {
+  /** When a navigation started it; unset for a page load. */
+  readonly startedAt?: number;
   readonly deferred: Promise<DashboardSnapshot>;
   readonly reads: Promise<DashboardOpeningReads | null>;
 }
@@ -63,6 +65,7 @@ const DASHBOARD_ROUTES = new Set([
 ]);
 /** Below the freshness of a card read: its cached data is shown as it is. */
 const RECENT_CARDS_MS = 60_000;
+const OPENING_ANSWER_LIMIT_MS = 20_000;
 
 function hasRecentCards(dashboardId: string): boolean {
   return getBrowserQueryClient()
@@ -127,11 +130,15 @@ export function startDashboardOpening(input: {
     data: { dashboardId, search: input.search, columns: contentColumns() },
     signal: abort.signal,
   }).catch(() => null);
+  // Without an answer the page asks for the dashboard and its cards itself.
+  const unanswered = setTimeout(() => abort.abort(), OPENING_ANSWER_LIMIT_MS);
+  void page.then(() => clearTimeout(unanswered));
   const deferred = page.then((data) => parseDetail(data?.detail));
   navigationOpening = {
     dashboardId,
     abort,
     pages: 0,
+    startedAt: Date.now(),
     deferred,
     reads: Promise.all([page, deferred]).then(([data, snapshot]) =>
       openingReads(data, snapshot),
@@ -200,11 +207,13 @@ export async function loadDashboardRoute(input: {
       },
     };
   }
+  const opening = currentDashboardOpening(input.dashboardId);
   void getBrowserQueryClient().prefetchQuery(
     canvasDashboardDetailQueryOptions(
       input.userId,
       input.dashboardId,
-      currentDashboardOpening(input.dashboardId)?.deferred,
+      opening?.deferred,
+      opening?.startedAt,
     ),
   );
   return { opening: null };
