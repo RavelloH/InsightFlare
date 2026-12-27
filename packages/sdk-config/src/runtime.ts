@@ -48,6 +48,8 @@ export interface CmpConfig {
 }
 
 export interface RuntimeConfig {
+  /** Served SDK asset build, used only in Vitals diagnostics. */
+  sdkBuild?: string;
   cmp?: CmpConfig;
   clipboard?: TextConfig;
   formField?: FormFieldConfig;

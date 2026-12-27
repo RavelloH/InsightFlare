@@ -150,22 +150,39 @@ export function resolveTrustedClientTimestamp(
   return value;
 }
 
-export function normalizePerformanceMetric(input: unknown): number | null {
+// A single interaction lasting more than a day is outside the RUM input
+// policy, including for legacy reports that carry no document timeline.
+const MAX_INP_MS = 24 * 60 * 60 * 1000;
+
+export function normalizePerformanceMetric(
+  input: unknown,
+  max = Number.MAX_SAFE_INTEGER,
+): number | null {
   const value = coerceNumber(input, null);
-  if (!Number.isFinite(value) || value == null || value < 0) return null;
+  if (!Number.isFinite(value) || value == null || value < 0 || value > max)
+    return null;
   return Math.round(value * 1000) / 1000;
 }
 
 export function normalizePerformancePayload(
   input: unknown,
+  documentAgeMs?: number,
 ): TrackerPerformancePayload | null {
   if (!input || typeof input !== "object") return null;
   const source = input as Record<string, unknown>;
-  const ttfb = normalizePerformanceMetric(source.ttfb);
-  const fcp = normalizePerformanceMetric(source.fcp);
-  const lcp = normalizePerformanceMetric(source.lcp);
+  // Accept the Event Timing clock's rounding slack. CLS is dimensionless.
+  const maxTime =
+    documentAgeMs === undefined
+      ? Number.MAX_SAFE_INTEGER
+      : Math.min(documentAgeMs + 8, Number.MAX_SAFE_INTEGER);
+  const ttfb = normalizePerformanceMetric(source.ttfb, maxTime);
+  const fcp = normalizePerformanceMetric(source.fcp, maxTime);
+  const lcp = normalizePerformanceMetric(source.lcp, maxTime);
   const cls = normalizePerformanceMetric(source.cls);
-  const inp = normalizePerformanceMetric(source.inp);
+  const inp = normalizePerformanceMetric(
+    source.inp,
+    Math.min(maxTime, MAX_INP_MS),
+  );
 
   if (
     ttfb === null &&
@@ -193,9 +210,10 @@ export function normalizePerformancePayload(
  */
 export function normalizePerformanceSnapshot(
   input: unknown,
+  documentAgeMs?: number,
 ): TrackerPerformancePayload | null {
   if (!input || typeof input !== "object") return null;
-  return normalizePerformancePayload(input) ?? {};
+  return normalizePerformancePayload(input, documentAgeMs) ?? {};
 }
 
 export function toRealtimeScreenSize(

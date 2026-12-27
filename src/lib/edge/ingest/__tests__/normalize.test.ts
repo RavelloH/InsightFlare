@@ -7,6 +7,7 @@ import {
   jsonResponse,
   normalizePerformanceMetric,
   normalizePerformancePayload,
+  normalizePerformanceSnapshot,
   resolveTrustedClientTimestamp,
   toRealtimePayload,
   toRealtimeScreenSize,
@@ -62,6 +63,28 @@ describe("ingest normalization performance helpers", () => {
     });
     expect(normalizePerformancePayload({ ttfb: -1, cls: "bad" })).toBeNull();
     expect(normalizePerformancePayload(null)).toBeNull();
+  });
+
+  it("rejects implausible INP on legacy reports without imposing the 60s investigation threshold", () => {
+    expect(normalizePerformancePayload({ cls: 0, inp: 1_998_593_992 })).toEqual(
+      {
+        cls: 0,
+      },
+    );
+    expect(normalizePerformancePayload({ inp: 70_000, lcp: 74_000 })).toEqual({
+      inp: 70_000,
+      lcp: 74_000,
+    });
+  });
+
+  it("checks elapsed milliseconds against the reported age while preserving zero CLS and snapshots", () => {
+    expect(
+      normalizePerformanceSnapshot(
+        { ttfb: 19, fcp: 1009, lcp: 1008, inp: 1200, cls: 0 },
+        1000,
+      ),
+    ).toEqual({ ttfb: 19, lcp: 1008, cls: 0 });
+    expect(normalizePerformanceSnapshot({ inp: 1200 }, 1000)).toEqual({});
   });
 });
 describe("ingest normalization realtime payload helpers", () => {

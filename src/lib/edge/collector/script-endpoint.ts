@@ -202,7 +202,10 @@ export async function handleTrackerScriptRequest(
     allowPageUrlHook,
   });
   try {
-    script = assembleTracker(TRACKER_FRAGMENTS, plan.features, plan.config);
+    script = assembleTracker(TRACKER_FRAGMENTS, plan.features, {
+      ...plan.config,
+      sdkBuild: TRACKER_BUILD,
+    });
   } catch {
     return responseInternalServerError("tracker_assembly_failed");
   }

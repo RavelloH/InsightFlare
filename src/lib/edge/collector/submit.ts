@@ -227,6 +227,7 @@ export function toLegacyPayload(
         performance: performanceFromMetrics(
           record.metrics as unknown as Record<string, number | null>,
         ),
+        ...(record.quality ? { performanceQuality: record.quality } : {}),
         revision: record.revision,
       };
   }
