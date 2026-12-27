@@ -129,13 +129,17 @@ export function showing(embed: Embed, id: unknown) {
 export const post = (embed: Embed, message: object) => {
   syncMode();
   if (!allowed() || embed.frame_.src != embed.src_ || isPrivate(embed.frame_))
-    return;
+    return false;
   try {
-    embed.frame_.contentWindow?.postMessage(
+    const target = embed.frame_.contentWindow;
+    if (!target) return false;
+    target.postMessage(
       JSON.stringify(message),
       new URL(embed.frame_.src).origin,
     );
+    return true;
   } catch {
     // Frame src may be cleared or invalid during SPA unmount.
+    return false;
   }
 };

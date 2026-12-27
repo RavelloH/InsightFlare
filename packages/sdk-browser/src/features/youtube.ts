@@ -72,9 +72,10 @@ watchEmbeds(
         if (
           !embed.heard_ &&
           !(window as { YT?: unknown }).YT &&
-          !document.querySelector('script[src*="youtube.com/iframe_api"]')
+          !document.querySelector('script[src*="youtube.com/iframe_api"]') &&
+          !post(embed, { event: "listening", channel: "widget" })
         )
-          post(embed, { event: "listening", channel: "widget" });
+          embed.asked_ = false;
       }, 1000);
       pending.set(embed, timer);
     }
