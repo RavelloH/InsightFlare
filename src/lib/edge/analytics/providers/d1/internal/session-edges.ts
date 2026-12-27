@@ -21,7 +21,7 @@ export interface SessionEdgePage {
 
 // Visits of a session in order. char(1) ends the ID before any longer one.
 const VISIT_KEY = "printf('%015d',started_at)||visit_id||char(1)";
-/** The characters of a key before its ID and after it. */
+/** The bytes of a key before its ID and after it. */
 const KEY_EXTRA = 16;
 
 /**
@@ -38,16 +38,18 @@ function sessionEdgesSql(withExit: boolean): string {
     min(${VISIT_KEY}) AS first_visit
   FROM edge_visits
   GROUP BY session_id`;
-  const first = `min(${VISIT_KEY}||visitor_id||pathname
-      ||printf('%06d%06d',length(visit_id),length(visitor_id)))`;
-  const last = `max(${VISIT_KEY}||pathname||printf('%06d',length(visit_id)))`;
+  // Bytes, since a NUL character ends a text for length() and substr().
+  const bytes = (field: string) => `length(CAST(${field} AS BLOB))`;
+  const first = `min(CAST(${VISIT_KEY}||visitor_id||pathname
+      ||printf('%06d%06d',${bytes("visit_id")},${bytes("visitor_id")}) AS BLOB))`;
+  const last = `max(CAST(${VISIT_KEY}||pathname||printf('%06d',${bytes("visit_id")}) AS BLOB))`;
   return `
   SELECT session_id,
-    substr(first_visit, ${KEY_EXTRA + 1} + first_id, visitor_length) AS visitor_id,
-    substr(first_visit, ${KEY_EXTRA + 1} + first_id + visitor_length,
-      length(first_visit) - ${KEY_EXTRA + 12} - first_id - visitor_length) AS entry,
-    substr(last_visit, ${KEY_EXTRA + 1} + last_id,
-      length(last_visit) - ${KEY_EXTRA + 6} - last_id) AS exit
+    CAST(substr(first_visit, ${KEY_EXTRA + 1} + first_id, visitor_length) AS TEXT) AS visitor_id,
+    CAST(substr(first_visit, ${KEY_EXTRA + 1} + first_id + visitor_length,
+      length(first_visit) - ${KEY_EXTRA + 12} - first_id - visitor_length) AS TEXT) AS entry,
+    CAST(substr(last_visit, ${KEY_EXTRA + 1} + last_id,
+      length(last_visit) - ${KEY_EXTRA + 6} - last_id) AS TEXT) AS exit
   FROM (
     SELECT *,
       CAST(substr(first_visit, -12, 6) AS INTEGER) AS first_id,

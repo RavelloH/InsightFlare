@@ -143,6 +143,21 @@ describe("entry and exit pages of sessions", () => {
     expect(sent).toHaveLength(3);
   });
 
+  it("keeps a page that holds a NUL character", async () => {
+    // This SQLite client shows a text up to that character.
+    const odd = "/odd\u0000page";
+    db.prepare(
+      "UPDATE visits SET pathname=? WHERE visit_id IN ('b1','b2')",
+    ).run(odd);
+    const value = expect.objectContaining({ value: "/odd", visitors: 1 });
+    const [entry, exit] = await together(() =>
+      Promise.all([read("entry"), read("exit")]),
+    );
+    expect(entry.items).toContainEqual(value);
+    expect(exit.items).toContainEqual(value);
+    expect((await read("entry")).items).toEqual(entry.items);
+  });
+
   it("asks an overloaded database for nothing more", async () => {
     refuse = () => new Error("D1_ERROR: D1 DB is overloaded.");
     const results = await together(() =>

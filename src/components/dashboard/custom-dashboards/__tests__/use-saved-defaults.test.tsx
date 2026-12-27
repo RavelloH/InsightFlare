@@ -136,10 +136,10 @@ describe("saved defaults of an opened dashboard", () => {
   it("keeps an interval picked for the saved range", async () => {
     await render(undefined);
     await act(async () => controls.setRange("7d"));
-    await act(async () => controls.setInterval("day"));
+    await act(async () => controls.setInterval("week"));
     await render(opening);
     expect(query.range).toBe("7d");
-    expect(query.window.interval).toBe("day");
+    expect(query.window.interval).toBe("week");
     expect(periods).toHaveLength(1);
   });
 

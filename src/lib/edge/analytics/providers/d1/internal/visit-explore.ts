@@ -454,7 +454,7 @@ const SITE_VISIT_ATOM_SQL: Record<TeamVisitAtom, string> = {
 };
 /** Atoms that follow from how often each duration occurs in a group. */
 const DURATION_ATOM_SQL: Partial<Record<TeamVisitAtom, string>> = {
-  views: "sum(occurrences)",
+  views: "coalesce(sum(occurrences),0)",
   totalDurationMs: "TOTAL(value*occurrences)",
   durationViews:
     "coalesce(sum(CASE WHEN value IS NOT NULL THEN occurrences END),0)",

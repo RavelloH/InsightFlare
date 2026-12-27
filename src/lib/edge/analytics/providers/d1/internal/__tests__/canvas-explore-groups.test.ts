@@ -64,12 +64,12 @@ describe("groups for dashboards", () => {
   });
   afterAll(() => db.close());
 
-  const explore = (query: object, canvasGroups: boolean) =>
+  const explore = (query: object, canvasGroups: boolean, from = start) =>
     createD1SiteQueryRuntime({ env, siteId: "site" }).execute("explore", {
       ...query,
       canvasGroups,
       context: siteQueryContext("site", "private-dashboard"),
-      time: createQueryTime(start, end, "UTC", end),
+      time: createQueryTime(from, from + 3 * day, "UTC", from + 3 * day),
       authorizationFingerprint: "test",
       page: { limit: 100 },
     } as unknown as ExploreQuery);
@@ -113,6 +113,13 @@ describe("groups for dashboards", () => {
       },
     ],
     [
+      "medians beside totals of the site",
+      {
+        measures: metrics("views", "totalDurationMs", "durationViews"),
+        statistics: [{ ...duration, operation: "median" }],
+      },
+    ],
+    [
       "medians beside visitors",
       {
         measures: metrics("visitors", "sessions", "bounces"),
@@ -138,6 +145,10 @@ describe("groups for dashboards", () => {
     const plain = await explore(input, false);
     expect(plain).toMatchObject({ ok: true });
     expect(await explore(input, true)).toEqual(plain);
+    // Before the first visit.
+    const empty = await explore(input, false, start - 10 * day);
+    expect(empty).toMatchObject({ ok: true });
+    expect(await explore(input, true, start - 10 * day)).toEqual(empty);
   });
 
   it.each([
@@ -155,6 +166,9 @@ describe("groups for dashboards", () => {
       const plain = await explore(query, false);
       expect(plain).toMatchObject({ ok: true });
       expect(await explore(query, true)).toEqual(plain);
+      const empty = await explore(query, false, start - 10 * day);
+      expect(empty).toMatchObject({ ok: true });
+      expect(await explore(query, true, start - 10 * day)).toEqual(empty);
     },
   );
 
