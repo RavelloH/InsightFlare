@@ -283,6 +283,44 @@ describe("using a form", () => {
       { outcome: "abandon", durationMs: 0, lastField: "company" },
     ]);
   });
+
+  it("re-evaluates current form privacy for external form-associated controls", async () => {
+    const html =
+      '<div id="wrap"><form id="signup"><input name="company"></form></div><input name="external_note" form="signup">';
+
+    const tracked = use(html);
+    const trackedForm = tracked.doc.querySelector("form")!;
+    tracked.fire('input[name="company"]', "input");
+    const qsSpy = vi.spyOn(trackedForm, "querySelector");
+    tracked.fire('input[name="external_note"]', "input");
+    expect(qsSpy).not.toHaveBeenCalled();
+    tracked.pagehide();
+    expect(await tracked.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "external_note" },
+    ]);
+
+    const privateForm = use(html);
+    privateForm.fire('input[name="company"]', "input");
+    privateForm.doc
+      .querySelector("form")!
+      .setAttribute("data-insightflare-private", "");
+    privateForm.fire('input[name="external_note"]', "input");
+    privateForm.pagehide();
+    expect(await privateForm.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+
+    const privateAncestor = use(html);
+    privateAncestor.fire('input[name="company"]', "input");
+    privateAncestor.doc
+      .querySelector("#wrap")!
+      .setAttribute("data-insightflare-ignore", "");
+    privateAncestor.fire('input[name="external_note"]', "input");
+    privateAncestor.pagehide();
+    expect(await privateAncestor.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+  });
 });
 
 describe("fields", () => {
@@ -486,6 +524,39 @@ describe("fields", () => {
     page.fire(dyn2, "input");
     dyn2.type = "text";
     page.fire(dyn2, "input");
+
+    // Dynamically inserted password input that changes to text before first
+    // interaction (even after another input fires on the fast path).
+    const dyn3 = page.doc.createElement("input");
+    dyn3.type = "password";
+    dyn3.name = "entry_one";
+    form.appendChild(dyn3);
+    page.fire('input[name="company"]', "input");
+    dyn3.type = "text";
+    page.fire(dyn3, "focusin");
+    page.fire(dyn3, "input");
+
+    // Dynamically inserted inside a wrapper and stripped of type="password"
+    // before first interaction.
+    const wrapper = page.doc.createElement("div");
+    const dyn4 = page.doc.createElement("input");
+    dyn4.type = "password";
+    dyn4.name = "entry_two";
+    wrapper.appendChild(dyn4);
+    form.appendChild(wrapper);
+    dyn4.removeAttribute("type");
+    page.fire(dyn4, "input");
+
+    // Dynamically inserted password input observed across a microtask before
+    // toggling to text and interacting.
+    const dyn5 = page.doc.createElement("input");
+    dyn5.type = "password";
+    dyn5.name = "entry_three";
+    form.appendChild(dyn5);
+    await Promise.resolve();
+    dyn5.type = "text";
+    page.fire(dyn5, "focusin");
+    page.fire(dyn5, "input");
 
     page.fire("form", "submit");
     expect((await page.named("#form_field")).map((p) => p.field)).toEqual([

@@ -34,8 +34,57 @@ let paused: FieldUse | undefined;
 const passwords = new WeakSet<Element>();
 /** Tracked fields cached after passing privacy checks; cleared on submit/reset. */
 let seen = new WeakMap<Element, FieldUse>();
-/** Forms already scanned for initial password inputs; cleared on submit/reset. */
-let scanned = new WeakSet<HTMLFormElement>();
+/** Observers tracking dynamically inserted or toggled password inputs per form. */
+const observers = new Map<HTMLFormElement, MutationObserver>();
+
+function markPasswords(root: Element) {
+  if (root.matches('[type="password"]')) passwords.add(root);
+  root
+    .querySelectorAll('[type="password"]')
+    .forEach((item) => passwords.add(item));
+}
+
+function handleMutations(records: MutationRecord[]) {
+  for (const { type, target, addedNodes, oldValue } of records) {
+    if (type == "childList") {
+      addedNodes.forEach((node) => {
+        if (node.nodeType == 1) markPasswords(node as Element);
+      });
+    } else if (
+      target.nodeType == 1 &&
+      (oldValue?.toLowerCase() == "password" ||
+        (target as HTMLInputElement).type == "password")
+    ) {
+      passwords.add(target as Element);
+    }
+  }
+}
+
+function watchForm(form: HTMLFormElement) {
+  let observer = observers.get(form);
+  if (observer) {
+    handleMutations(observer.takeRecords());
+    return;
+  }
+  markPasswords(form);
+  observer = new MutationObserver(handleMutations);
+  observer.observe(form, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["type"],
+    attributeOldValue: true,
+  });
+  observers.set(form, observer);
+}
+
+function unwatchForm(form: HTMLFormElement) {
+  const observer = observers.get(form);
+  if (!observer) return;
+  handleMutations(observer.takeRecords());
+  observer.disconnect();
+  observers.delete(form);
+}
 
 const TYPES =
   "text textarea select checkbox radio number range url color file".split(" ");
@@ -85,12 +134,7 @@ function touched(event: Event): FieldUse | undefined {
   if (passwords.has(field)) return;
   const form = field.matches("input,select,textarea") && formOf(field);
   if (!form) return;
-  if (!scanned.has(form)) {
-    scanned.add(form);
-    form
-      .querySelectorAll('[type="password"]')
-      .forEach((item) => passwords.add(item));
-  }
+  watchForm(form);
   if (field.type == "password") {
     passwords.add(field);
     return;
@@ -154,7 +198,7 @@ function finish(form: HTMLFormElement) {
   stop();
   paused = undefined;
   seen = new WeakMap();
-  scanned = new WeakSet();
+  unwatchForm(form);
   const fields = filled.get(form);
   filled.delete(form);
   fields?.forEach((use, field) =>
@@ -183,6 +227,7 @@ S.modes_.push((mode) => {
   if (mode == "active") return;
   filled.clear();
   seen = new WeakMap();
-  scanned = new WeakSet();
+  observers.forEach((observer) => observer.disconnect());
+  observers.clear();
   active = last = paused = undefined;
 });

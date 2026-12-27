@@ -1,6 +1,6 @@
 import type { FormAttemptResult } from "../client";
 import { api, S, settle, type Visit } from "../kernel";
-import { nameOf, visited } from "./elements";
+import { isPrivate, nameOf, visited } from "./elements";
 import { formOf, identify, since, type FormIdentity } from "./forms";
 import { onLeave } from "./leave";
 import { listen } from "./listen";
@@ -71,9 +71,11 @@ for (const type of ["input", "change"])
     const target = event.target as HTMLInputElement;
     if (target === lastTarget && lastUse?.started_ != null && !lastUse.sent_)
       return;
-    const existing = target.form && forms.get(target.form);
+    const form = target.form;
+    const existing = form && forms.get(form);
     if (existing && existing.started_ != null && !existing.sent_) {
-      if (!visited(event)) return;
+      if (!visited(event) || (!form.contains(target) && isPrivate(form)))
+        return;
       existing.last_ = nameOf(target) ?? existing.last_;
       lastTarget = target;
       lastUse = existing;
