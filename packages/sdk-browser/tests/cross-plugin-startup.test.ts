@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateCollectBatchV1 } from "@insightflare/sdk-core/collect-batch-v1";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
-import { load } from "./harness";
+import { checkLegacyPageCycles, load } from "./harness";
 
 const DIRECT_COMBINED: TrackerFeature[] = [
   "hints",
@@ -23,6 +23,11 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
 });
+
+// Run the other half in assembly.test.ts to bound each worker's V8 session.
+it("installs, exposes the API and survives a full page cycle (odd masks)", async () => {
+  await checkLegacyPageCycles(1);
+}, 120_000);
 
 async function allValid(t: ReturnType<typeof load>) {
   await t.settle();

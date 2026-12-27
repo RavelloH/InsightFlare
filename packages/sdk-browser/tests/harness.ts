@@ -2,7 +2,7 @@
 // Worker) inside a fresh happy-dom Window per test, with network, storage
 // and performance APIs replaced by inspectable fakes.
 import { Window } from "happy-dom";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 
 import { assembleTracker } from "../src/assemble";
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
@@ -59,7 +59,67 @@ export const BASE_CONFIG: RuntimeConfig = {
   respectPrivacySignals: true,
 };
 
+// Freeze the deployed feature set so newer plugins do not expand the matrix.
+export const LEGACY_FEATURES = [
+  "visitor",
+  "hints",
+  "pageview",
+  "spa",
+  "lifecycle",
+  "vitals",
+  "click",
+  "form",
+  "outbound",
+  "debug",
+  "deferred",
+  "queue",
+  "notFound",
+] as const satisfies readonly TrackerFeature[];
+
+export function* legacyCombinations(start = 0, step = 1) {
+  const count = 2 ** LEGACY_FEATURES.length;
+  for (let mask = start; mask < count; mask += step) {
+    yield LEGACY_FEATURES.filter(
+      (_, index) => Math.floor(mask / 2 ** index) % 2 === 1,
+    );
+  }
+}
+
+export async function checkLegacyPageCycles(parity: 0 | 1) {
+  for (const features of legacyCombinations(parity, 2)) {
+    const t = load(features);
+    try {
+      const api = t.api();
+      expect(api.version).toBe("7");
+      api.identify("u");
+      api.track("e", { a: 1 });
+      api.page();
+      api.setGlobalProperties({ g: 1 });
+      api.trackOnce("o");
+      t.win.history.pushState({}, "", "/x");
+      t.hide();
+      t.show();
+      api.setMode("pending");
+      api.setMode("active");
+      api.flush();
+      t.pagehide();
+      t.pageshow(true);
+      api.reset();
+      api.setMode("disabled");
+      await vi.runAllTimersAsync();
+      const records = await t.records();
+      expect(records.length, `[${features}]`).toBeGreaterThan(0);
+    } finally {
+      await t.close();
+    }
+  }
+}
+
 const plugins = readPlugins({});
+
+// Mock resets can then release the implementation's references to the page.
+const stub = <Fn extends (...args: never[]) => unknown>(implementation: Fn) =>
+  vi.fn<Fn>().mockImplementation(implementation);
 
 /** The defaults of each plugin, or something to work with if it has none. */
 export function defaultConfig(
@@ -135,7 +195,7 @@ export function load(
   const sent: Sent[] = [];
   const pendingBeacons: Promise<void>[] = [];
   let calls = 0;
-  const fetch = vi.fn(async (input: string | URL, init: RequestInit) => {
+  const fetch = stub(async (input: string | URL, init: RequestInit) => {
     const url = String(input);
     expectUrl(url);
     sent.push({ via: "fetch", body: JSON.parse(init.body as string), init });
@@ -144,7 +204,7 @@ export function load(
     if (status < 0) throw new TypeError("network");
     return opts.respond?.(status, call) ?? new Response(null, { status });
   });
-  const sendBeacon = vi.fn((url: string, data: Blob | string) => {
+  const sendBeacon = stub((url: string, data: Blob | string) => {
     expectUrl(url);
     if (opts.beacon === false) return false;
     // Reserve the slot now so `sent` keeps the real send order.
@@ -166,15 +226,15 @@ export function load(
 
   const store = new Map(Object.entries(opts.storage ?? {}));
   const localStorage = {
-    getItem: vi.fn((key: string) => {
+    getItem: stub((key: string) => {
       if (opts.storageThrows) throw new Error("denied");
       return store.get(key) ?? null;
     }),
-    setItem: vi.fn((key: string, value: string) => {
+    setItem: stub((key: string, value: string) => {
       if (opts.storageThrows) throw new Error("denied");
       store.set(key, value);
     }),
-    removeItem: vi.fn((key: string) => {
+    removeItem: stub((key: string) => {
       if (opts.storageThrows) throw new Error("denied");
       store.delete(key);
     }),
@@ -338,6 +398,12 @@ export function load(
     domReady() {
       readyState = "complete";
       doc.dispatchEvent(new win.Event("DOMContentLoaded", { bubbles: true }));
+    },
+    async close() {
+      await win.happyDOM.close();
+      fetch.mockReset();
+      sendBeacon.mockReset();
+      for (const call of Object.values(localStorage)) call.mockReset();
     },
   };
 }
