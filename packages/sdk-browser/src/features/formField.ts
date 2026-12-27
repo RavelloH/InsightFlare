@@ -6,7 +6,6 @@ import { S, settle, type Visit } from "../kernel";
 import { visited } from "./elementsCore";
 import { nameOf } from "./elementsName";
 import {
-  fieldKey,
   formOf,
   formWatcher,
   identify,
@@ -44,8 +43,6 @@ let paused: FieldUse | undefined;
 const passwords = new WeakSet<Element>();
 const addPassword = (element: Element) => passwords.add(element);
 const PW = "password";
-/** Tracked changed fields cached after passing privacy checks; cleared on submit/reset. */
-let seen = new WeakMap<Element, [HTMLFormElement, string, Visit | null]>();
 
 function markPasswords(root: Element) {
   if ((root as HTMLInputElement).type == PW) addPassword(root);
@@ -69,16 +66,14 @@ const watchForm = formWatcher(
   true,
 );
 
-const TYPES =
-  "text textarea select checkbox radio number range url color file".split(" ");
-const DATES = "date time month week datetime-local".split(" ");
-
 function typeOf(field: HTMLInputElement) {
   const tag = field.tagName.toLowerCase();
   const type = tag == "input" ? field.type : tag;
-  return DATES.includes(type)
+  return /^(?:date|time|month|week|datetime-local)$/.test(type)
     ? "date"
-    : TYPES.includes(type)
+    : /^(?:text(?:area)?|select|checkbox|radio|number|range|url|color|file)$/.test(
+          type,
+        )
       ? type
       : undefined;
 }
@@ -91,7 +86,7 @@ const describes = (field: HTMLInputElement) =>
       .map((attribute) => field.getAttribute(attribute)),
     field.labels?.[0]?.textContent,
   ]
-    .map((text) => (text ?? "").slice(0, 200))
+    .map((text) => text?.slice(0, 200))
     .join(" ");
 
 function stop() {
@@ -109,14 +104,10 @@ function touched(event: Event): FieldUse | undefined {
   if (!visited(event)) return;
   settle();
   const field = event.target as HTMLInputElement;
-  if (passwords.has(field)) return;
   const form = field.matches("input,select,textarea") && formOf(field);
   if (!form) return;
   if (!watchForm(form)) markPasswords(form);
-  if (field.type == PW) {
-    addPassword(field);
-    return;
-  }
+  if (field.type == PW) addPassword(field);
   const type = typeOf(field);
   if (!type || passwords.has(field) || isSensitiveField(describes(field)))
     return;
@@ -124,7 +115,7 @@ function touched(event: Event): FieldUse | undefined {
   const name =
     (/^(?:radio|checkbox)$/.test(type) &&
       !("insightflareName" in field.dataset) &&
-      cleanIdentifier(field.getAttribute("name") ?? "")) ||
+      cleanIdentifier(field.name)) ||
     nameOf(field);
   if (!name || cfg.formField!.excludeFields.includes(name)) return;
   let fields = filled.get(form);
@@ -160,28 +151,21 @@ listen("visibilitychange", FEATURE, () => {
   } else if (paused) begin(paused);
 });
 
-onInput(FEATURE, (event, field) => {
+const clearInput = onInput(FEATURE, (event, field) => {
   if (passwords.has(field)) return;
-  const form = field.form;
-  const key = form && fieldKey(field);
-  const entry = seen.get(field);
-  if (form && entry?.[0] == form && entry[1] == key) {
-    settle();
-    if (seen.get(field) == entry && entry[2] == S.visit_) return;
-  }
   const use = touched(event);
   if (!use) return;
   if (!use.changed_) {
     use.changed_ = true;
     use.hesitation_ = since(use.first_);
   }
-  if (form) seen.set(field, [form, key as string, use.visit_]);
+  return use.visit_;
 });
 
 function finish(form: HTMLFormElement) {
   stop();
   paused = undefined;
-  seen = new WeakMap();
+  clearInput();
   watchForm(form, 1);
   const fields = filled.get(form);
   filled.delete(form);
@@ -213,7 +197,7 @@ onLeave(() => {
 S.modes_.push((mode) => {
   if (mode == "active") return;
   filled.clear();
-  seen = new WeakMap();
+  clearInput();
   watchForm();
   active = last = paused = undefined;
 });

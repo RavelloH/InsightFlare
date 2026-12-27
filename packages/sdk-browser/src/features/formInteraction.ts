@@ -3,7 +3,6 @@ import { api, S, settle, type Visit } from "../kernel";
 import { isPrivate, visited } from "./elementsCore";
 import { nameOf } from "./elementsName";
 import {
-  fieldKey,
   formOf,
   formWatcher,
   identify,
@@ -32,12 +31,11 @@ interface Use {
 }
 const forms = new Map<HTMLFormElement, Use>();
 const watchForm = formWatcher((records) => records.length, ["role", "type"]);
-let last: [EventTarget, HTMLFormElement | null, string | null, Use] | undefined;
 const isOpen = (use?: Use | null) => use?.started_ != null && !use.sent_;
 const reset = () => {
   forms.clear();
   watchForm();
-  last = undefined;
+  clearInput();
 };
 
 function useOf(element: Element) {
@@ -66,7 +64,8 @@ const send = (
 
 function attempt(use: Use) {
   use.sent_ = true;
-  use.focused_ = last = undefined;
+  use.focused_ = undefined;
+  clearInput();
   return send(use, "attempt");
 }
 
@@ -82,51 +81,41 @@ listen("focusin", FEATURE, (event) => {
   if (use) use.focused_ ??= now();
 });
 
-onInput(FEATURE, (event, target) => {
-  const form = target.form;
-  const key = form && fieldKey(target);
-  const cur = last;
-  if (form && cur?.[0] == target && form == cur[1] && key == cur[2]) {
-    settle();
-    if (last == cur && cur[3].visit_ == S.visit_) return;
-  }
-  let use: Use | undefined;
-  const existing = form && forms.get(form);
-  if (isOpen(existing)) {
+const clearInput = onInput(
+  FEATURE,
+  (event, target, form) => {
     if (!visited(event)) return;
     settle();
-    if (forms.get(form!) == existing && existing!.visit_ == S.visit_) {
-      const clean = watchForm(form!, 0);
+    let use = form && forms.get(form);
+    if (isOpen(use) && use!.visit_ == S.visit_) {
       if (
-        clean
+        watchForm(form!, 0)
           ? form!.closest(SEARCH) ||
             (!form!.contains(target) && isPrivate(form!))
           : !formOf(target)
       )
         return;
-      if (!clean) watchForm(form!);
-      use = existing;
+    } else {
+      use = useOf(target);
+      if (!use) return;
+      // Changing it again after it was sent is another try.
+      if (!isOpen(use)) {
+        use.sent_ = use.open_ = false;
+        record(
+          FEATURE,
+          "#form_start",
+          { ...use.form_, hesitationMs: since(use.focused_) },
+          use.visit_,
+        );
+        use.started_ = now();
+      }
     }
-  }
-  if (!use) {
-    use = touched(event);
-    if (!use) return;
-    // Changing it again after it was sent is another try.
-    if (!isOpen(use)) {
-      use.sent_ = use.open_ = false;
-      record(
-        FEATURE,
-        "#form_start",
-        { ...use.form_, hesitationMs: since(use.focused_) },
-        use.visit_,
-      );
-      use.started_ = now();
-      if (form) watchForm(form);
-    }
-  }
-  use.last_ = nameOf(target) ?? use.last_;
-  last = [target, form, key, use];
-});
+    if (form) watchForm(form);
+    use!.last_ = nameOf(target) ?? use!.last_;
+    return use!.visit_;
+  },
+  true,
+);
 
 listen("submit", FEATURE, (event) => {
   const use = touched(event);
@@ -185,7 +174,7 @@ api.beginFormAttempt = (form) => {
     return send(use, outcome, {
       reason:
         outcome == "failure" &&
-        ["validation", "network", "server", "unknown"].includes(reason!)
+        /^(?:validation|network|server|unknown)$/.test(reason!)
           ? reason
           : undefined,
     });
