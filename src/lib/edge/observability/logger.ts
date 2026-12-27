@@ -497,10 +497,13 @@ export interface InvocationLogger {
 }
 
 export type D1OverloadTelemetryMode = "normal" | "retry" | "ignore";
+export type D1OverloadTelemetryResolution = "retried" | "failed";
 
 export interface D1OverloadTelemetryScope {
   readonly mode: D1OverloadTelemetryMode;
-  readonly onSuppressedOverload?: (promoteToFailure: () => void) => void;
+  readonly onRetryableOverload?: (
+    resolve: (outcome: D1OverloadTelemetryResolution) => void,
+  ) => void;
 }
 
 const DEFAULT_D1_OVERLOAD_TELEMETRY: D1OverloadTelemetryScope = Object.freeze({

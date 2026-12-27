@@ -7,6 +7,7 @@ import {
 } from "@/lib/db";
 import {
   currentInvocationLogger,
+  type D1OverloadTelemetryResolution,
   runWithD1OverloadTelemetry,
 } from "@/lib/edge/observability/logger";
 
@@ -40,22 +41,33 @@ export async function retryD1Overload<T>(read: () => Promise<T>): Promise<T> {
     const canRetry =
       attempt < RETRY_DELAYS_MS.length &&
       (activeDeadline === undefined || activeDeadline > Date.now());
-    const promoteTerminalFailures: Array<() => void> = [];
+    const pendingOverloads: Array<
+      (outcome: D1OverloadTelemetryResolution) => void
+    > = [];
+    const resolvePending = (outcome: D1OverloadTelemetryResolution) => {
+      while (pendingOverloads.length > 0) {
+        pendingOverloads.shift()!(outcome);
+      }
+    };
     try {
-      return await runWithD1OverloadTelemetry(
+      const result = await runWithD1OverloadTelemetry(
         canRetry
           ? {
               mode: "retry",
-              onSuppressedOverload: (promote) => {
-                promoteTerminalFailures.push(promote);
+              onRetryableOverload: (resolve) => {
+                pendingOverloads.push(resolve);
               },
             }
           : "normal",
         read,
       );
+      resolvePending("failed");
+      return result;
     } catch (error) {
-      if (attempt >= RETRY_DELAYS_MS.length || !isD1Overload(error))
+      if (attempt >= RETRY_DELAYS_MS.length || !isD1Overload(error)) {
+        resolvePending("failed");
         throw error;
+      }
       // Read it only now: a parallel read may have been refused first.
       deadline ??=
         (invocation && deadlines.get(invocation)) ??
@@ -65,9 +77,10 @@ export async function retryD1Overload<T>(read: () => Promise<T>): Promise<T> {
       const delay = RETRY_DELAYS_MS[attempt]! * (0.75 + Math.random() / 2);
       const wait = Math.min(delay, deadline - Date.now());
       if (wait <= 0) {
-        for (const promote of promoteTerminalFailures) promote();
+        resolvePending("failed");
         throw error;
       }
+      resolvePending("retried");
       await new Promise((resolve) => setTimeout(resolve, wait));
     }
   }

@@ -265,70 +265,79 @@ async function measureD1<T>(
     span.end({ statementCount });
     return result;
   } catch (error) {
-    const overloadScope = currentD1OverloadTelemetry();
-    const suppressOverload =
-      overloadScope.mode !== "normal" && isD1Overload(error);
-    if (resultIsBatch) {
-      collector?.recordBatchApiWall(
-        (globalThis.performance?.now() ?? Date.now()) - started,
-      );
-      for (let i = 0; i < statementCount; i++)
+    const elapsedMs = (globalThis.performance?.now() ?? Date.now()) - started;
+    const recordHotspot = (failed: boolean) => {
+      if (resultIsBatch) {
+        collector?.recordBatchApiWall(elapsedMs);
+        for (let i = 0; i < statementCount; i++)
+          collector?.record({
+            identity: batchIdentities[i] ?? identity,
+            ...(failed ? { failed: true } : {}),
+            batchSharedWall: true,
+            ...((batchFilters[i] ?? filter)
+              ? { filter: batchFilters[i] ?? filter }
+              : {}),
+          });
+      } else {
         collector?.record({
-          identity: batchIdentities[i] ?? identity,
-          ...(!suppressOverload ? { failed: true } : {}),
-          batchSharedWall: true,
-          ...((batchFilters[i] ?? filter)
-            ? { filter: batchFilters[i] ?? filter }
-            : {}),
+          identity,
+          ...(failed ? { failed: true } : {}),
+          apiWallMs: elapsedMs,
+          ...(filter ? { filter } : {}),
         });
-    } else {
-      collector?.record({
-        identity,
-        ...(!suppressOverload ? { failed: true } : {}),
-        apiWallMs: (globalThis.performance?.now() ?? Date.now()) - started,
-        ...(filter ? { filter } : {}),
+      }
+    };
+    const recordTerminalFailure = () => {
+      recordHotspot(true);
+      markUnobservedD1Results(logger, statementCount);
+      logger.increment("d1SettledOperations");
+      logger.increment("failedStatements", statementCount);
+      span.fail({
+        statementCount,
+        // A rejected batch does not identify which statement failed.
+        ...(!resultIsBatch
+          ? { queryId: identity.id, variant: identity.variant }
+          : {}),
+        ...errorLogData(error),
       });
-    }
-    markUnobservedD1Results(logger, statementCount);
-    logger.increment("d1SettledOperations");
-    if (suppressOverload) {
-      if (overloadScope.mode === "retry") {
+    };
+    const recordSuppressedOverload = (mode: "retry" | "ignore") => {
+      recordHotspot(false);
+      markUnobservedD1Results(logger, statementCount);
+      logger.increment("d1SettledOperations");
+      if (mode === "retry") {
         logger.increment("d1Retries", statementCount);
       }
-      const suffix =
-        overloadScope.mode === "retry"
-          ? "overload_retried"
-          : "overload_ignored";
+      const suffix = mode === "retry" ? "overload_retried" : "overload_ignored";
       logger.warn(`${operation}.${suffix}`, {
         statementCount,
         ...(!resultIsBatch
           ? { queryId: identity.id, variant: identity.variant }
           : {}),
       });
-      span.end({ statementCount, overload: overloadScope.mode });
-      if (overloadScope.mode === "retry") {
-        overloadScope.onSuppressedOverload?.(() => {
-          logger.increment("failedStatements", statementCount);
-          logger.error(`${operation}.failed`, {
-            statementCount,
-            ...(!resultIsBatch
-              ? { queryId: identity.id, variant: identity.variant }
-              : {}),
-            ...errorLogData(error),
-          });
+      span.end({ statementCount, overload: mode });
+    };
+
+    const overloadScope = currentD1OverloadTelemetry();
+    if (overloadScope.mode !== "normal" && isD1Overload(error)) {
+      if (overloadScope.mode === "retry" && overloadScope.onRetryableOverload) {
+        let resolved = false;
+        overloadScope.onRetryableOverload((outcome) => {
+          if (resolved) return;
+          resolved = true;
+          if (outcome === "retried") {
+            recordSuppressedOverload("retry");
+          } else {
+            recordTerminalFailure();
+          }
         });
+        throw error;
       }
+      recordSuppressedOverload(overloadScope.mode);
       throw error;
     }
-    logger.increment("failedStatements", statementCount);
-    span.fail({
-      statementCount,
-      // A rejected batch does not identify which statement failed.
-      ...(!resultIsBatch
-        ? { queryId: identity.id, variant: identity.variant }
-        : {}),
-      ...errorLogData(error),
-    });
+
+    recordTerminalFailure();
     throw error;
   }
 }

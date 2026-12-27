@@ -406,10 +406,67 @@ describe("AE invocation recording v1 compatibility and v2 production", () => {
       await f.emit();
       const point = f.written[0];
       expect(point.blobs[5]).toBe("failure");
+      expect(point.blobs[10]).toBe("database");
       expect(point.blobs[11]).toBe("d1_operation_failed");
+      expect(point.blobs[12]).toBe("d1.all");
       expect(point.indexes[0]).toMatch(/:failure$/);
-      expect(point.doubles[4]).toBeGreaterThanOrEqual(1);
+      expect(point.doubles[3]).toBe(2);
+      expect(point.doubles[4]).toBe(1);
+      expect(point.doubles[9]).toBe(1);
       expect(console.error).toHaveBeenCalledOnce();
+      const record = f.logger.build();
+      expect(record.performance.operations?.["d1.all"]).toMatchObject({
+        count: 2,
+        failed: 1,
+      });
+      expect(record.failure).toMatchObject({
+        category: "database",
+        code: "d1_operation_failed",
+        operation: "d1.all",
+        severity: "error",
+      });
+      expect(
+        record.logs.filter(
+          (event) => event.message === "d1.all.overload_retried",
+        ),
+      ).toHaveLength(1);
+      expect(
+        record.logs.filter((event) => event.message === "d1.all.completed"),
+      ).toHaveLength(1);
+      expect(
+        record.logs.filter((event) => event.message === "d1.all.failed"),
+      ).toHaveLength(1);
+      expect(
+        record.logs.filter((event) => event.level === "error"),
+      ).toHaveLength(1);
+      const detail = JSON.parse(point.blobs[18]) as {
+        queries: Array<{ count: number; failed: number }>;
+        signals: Array<{ code: string; category: string }>;
+        errorDiagnostics?: {
+          errors: Array<{
+            code: string;
+            category: string;
+            operation?: string;
+            message?: string;
+            count: number;
+          }>;
+        };
+      };
+      expect(detail.queries).toHaveLength(1);
+      expect(detail.queries[0]).toMatchObject({ count: 2, failed: 1 });
+      expect(detail.signals).toContainEqual({
+        code: "d1_operation_failed",
+        category: "database",
+      });
+      expect(detail.errorDiagnostics?.errors).toContainEqual(
+        expect.objectContaining({
+          code: "d1_operation_failed",
+          category: "database",
+          operation: "d1.all",
+          message: "Database overloaded",
+          count: 1,
+        }),
+      );
     } finally {
       vi.useRealTimers();
     }
