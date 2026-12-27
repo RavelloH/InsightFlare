@@ -115,11 +115,13 @@ async function applyConfigOverrides(
 
   validateEffectiveWranglerEnv(configPath, options.envName);
 
+  const originalContent = fs.readFileSync(configPath, "utf8");
   const overrideResult = applyWranglerEnvOverrides(
-    fs.readFileSync(configPath, "utf8"),
+    originalContent,
     process.env,
     options.envName,
   );
+  let wroteOverrides = false;
   if (overrideResult.applied.length > 0) {
     if (path.extname(configPath).toLowerCase() !== ".toml") {
       throw new Error(
@@ -127,15 +129,26 @@ async function applyConfigOverrides(
       );
     }
     fs.writeFileSync(configPath, overrideResult.content);
+    wroteOverrides = true;
+  }
+
+  try {
+    validateTaskRunnerBinding(configPath, {
+      envName: options.envName,
+      target: options.target,
+    });
+  } catch (error) {
+    if (wroteOverrides) {
+      fs.writeFileSync(configPath, originalContent);
+    }
+    throw error;
+  }
+
+  if (wroteOverrides) {
     runtime.rlog.success(
       `Applied Wrangler config overrides: ${overrideResult.applied.join(", ")}`,
     );
   }
-
-  validateTaskRunnerBinding(configPath, {
-    envName: options.envName,
-    target: options.target,
-  });
 
   return configPath;
 }

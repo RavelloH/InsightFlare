@@ -197,4 +197,66 @@ describe("Nightly deploy artifact", () => {
       expect(result.stderr).toContain("v5");
     }
   });
+
+  it("rejects TaskRunner renamed away and accepts rename-back restoration consistently", () => {
+    const baseConfig = {
+      name: "insightflare",
+      main: "index.js",
+      no_bundle: true,
+      assets: { directory: "../client" },
+      compatibility_date: "2026-01-01",
+      compatibility_flags: ["nodejs_compat"],
+      d1_databases: [{ binding: "DB" }],
+      kv_namespaces: [{ binding: "SITE_SETTINGS_KV" }],
+      durable_objects: {
+        bindings: [
+          { name: "INGEST_DO", class_name: "IngestDurableObject" },
+          { name: "TASK_RUNNER_DO", class_name: "TaskRunner" },
+        ],
+      },
+    };
+
+    const renamedAway = fixture();
+    renamedAway.write(
+      "dist/server/wrangler.json",
+      JSON.stringify({
+        ...baseConfig,
+        migrations: [
+          { tag: "v1", new_sqlite_classes: ["IngestDurableObject"] },
+          { tag: "v5", new_sqlite_classes: ["TaskRunner"] },
+          {
+            tag: "v6",
+            renamed_classes: [{ from: "TaskRunner", to: "LegacyRunner" }],
+          },
+        ],
+      }),
+    );
+    const rejected = renamedAway.run();
+    expect(rejected.status).toBe(1);
+    expect(rejected.stderr).toContain("TASK_RUNNER_DO");
+    expect(rejected.stderr).toContain('class_name = "TaskRunner"');
+
+    const renamedBack = fixture();
+    renamedBack.write(
+      "dist/server/wrangler.json",
+      JSON.stringify({
+        ...baseConfig,
+        migrations: [
+          { tag: "v1", new_sqlite_classes: ["IngestDurableObject"] },
+          { tag: "v5", new_sqlite_classes: ["TaskRunner"] },
+          {
+            tag: "v6",
+            renamed_classes: [{ from: "TaskRunner", to: "LegacyRunner" }],
+          },
+          {
+            tag: "v7",
+            renamed_classes: [{ from: "LegacyRunner", to: "TaskRunner" }],
+          },
+        ],
+      }),
+    );
+    const accepted = renamedBack.run();
+    expect(accepted.stderr).toBe("");
+    expect(accepted.status).toBe(0);
+  });
 });

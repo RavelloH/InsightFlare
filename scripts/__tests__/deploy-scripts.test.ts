@@ -2236,4 +2236,233 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("rejects prebuild on renamed-away TaskRunner without mutating config or running D1 migrations, and allows rename-back or DISABLE_CRON_TASKS = 1", () => {
+    const dir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-prebuild-task-runner-"),
+    );
+    try {
+      const migrationsDir = path.join(dir, "migrations");
+      fs.mkdirSync(migrationsDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(migrationsDir, "0001_init.sql"),
+        "CREATE TABLE IF NOT EXISTS _fixture_check (id INTEGER PRIMARY KEY);\n",
+      );
+      fs.symlinkSync(
+        path.join(ROOT_DIR, "node_modules"),
+        path.join(dir, "node_modules"),
+        "dir",
+      );
+
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "WORKERS_CI",
+        "INSIGHTFLARE_D1_DATABASE",
+        "INSIGHTFLARE_D1_DATABASE_NAME",
+        "D1_DATABASE_NAME",
+        "INSIGHTFLARE_WRANGLER_CONFIG",
+        "INSIGHTFLARE_ENV",
+        "CLOUDFLARE_ENV",
+        "DAILY_SALT_SECRET",
+        "DEMO_MODE",
+        "DISABLE_CRON_TASKS",
+      ]);
+      const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+
+      // 1. Renamed-away TaskRunner fails before config overrides or D1 migrations
+      const renamedAwayPath = path.join(dir, "wrangler.renamed-away.toml");
+      const renamedAwayContent =
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[migrations]]",
+          'tag = "v6"',
+          'renamed_classes = [{ from = "TaskRunner", to = "LegacyRunner" }]',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "insightflare"',
+          'database_id = "01234567-89ab-cdef-0123-456789abcdef"',
+          `migrations_dir = ${JSON.stringify(migrationsDir)}`,
+        ].join("\n") + "\n";
+      fs.writeFileSync(renamedAwayPath, renamedAwayContent);
+
+      const rejected = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--skip-sdk",
+          "--config",
+          renamedAwayPath,
+        ],
+        {
+          cwd: dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            MAIN_SECRET: STRONG_SECRET,
+            INSIGHTFLARE_D1_DATABASE_NAME: "should-not-be-written",
+          },
+        },
+      );
+      expect(rejected.status).not.toBe(0);
+      expect(rejected.stdout + rejected.stderr).toMatch(
+        /TASK_RUNNER_DO[\s\S]*class_name = "TaskRunner"[\s\S]*v5/,
+      );
+      expect(rejected.stdout + rejected.stderr).not.toContain(
+        "Applying D1 migrations",
+      );
+      expect(rejected.stdout + rejected.stderr).not.toContain(
+        "D1 migrations applied",
+      );
+      expect(fs.readFileSync(renamedAwayPath, "utf8")).toBe(renamedAwayContent);
+      expect(fs.existsSync(path.join(dir, ".wrangler"))).toBe(false);
+
+      // 2. Env override disabling DISABLE_CRON_TASKS=1 rolls back config mutation and skips D1 migrations
+      const overriddenInvalidPath = path.join(
+        dir,
+        "wrangler.override-invalid.toml",
+      );
+      const overriddenInvalidContent =
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          'DISABLE_CRON_TASKS = "1"',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "insightflare"',
+          'database_id = "01234567-89ab-cdef-0123-456789abcdef"',
+          `migrations_dir = ${JSON.stringify(migrationsDir)}`,
+        ].join("\n") + "\n";
+      fs.writeFileSync(overriddenInvalidPath, overriddenInvalidContent);
+
+      const overrideRejected = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--skip-sdk",
+          "--config",
+          overriddenInvalidPath,
+        ],
+        {
+          cwd: dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            MAIN_SECRET: STRONG_SECRET,
+            DISABLE_CRON_TASKS: "0",
+          },
+        },
+      );
+      expect(overrideRejected.status).not.toBe(0);
+      expect(overrideRejected.stdout + overrideRejected.stderr).toMatch(
+        /TASK_RUNNER_DO[\s\S]*class_name = "TaskRunner"[\s\S]*v5/,
+      );
+      expect(overrideRejected.stdout + overrideRejected.stderr).not.toContain(
+        "Applying D1 migrations",
+      );
+      expect(fs.readFileSync(overriddenInvalidPath, "utf8")).toBe(
+        overriddenInvalidContent,
+      );
+      expect(fs.existsSync(path.join(dir, ".wrangler"))).toBe(false);
+
+      // 3. Rename-back restoration passes prebuild cleanly
+      const renamedBackPath = path.join(dir, "wrangler.renamed-back.toml");
+      fs.writeFileSync(
+        renamedBackPath,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[migrations]]",
+          'tag = "v6"',
+          'renamed_classes = [{ from = "TaskRunner", to = "LegacyRunner" }]',
+          "[[migrations]]",
+          'tag = "v7"',
+          'renamed_classes = [{ from = "LegacyRunner", to = "TaskRunner" }]',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "insightflare"',
+          'database_id = "01234567-89ab-cdef-0123-456789abcdef"',
+          `migrations_dir = ${JSON.stringify(migrationsDir)}`,
+        ].join("\n") + "\n",
+      );
+
+      const accepted = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "cf",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          renamedBackPath,
+        ],
+        {
+          cwd: dir,
+          encoding: "utf8",
+          env: cleanEnv,
+        },
+      );
+      expect(accepted.status, accepted.stdout + accepted.stderr).toBe(0);
+
+      // 4. Explicit DISABLE_CRON_TASKS = "1" passes prebuild cleanly without TASK_RUNNER_DO
+      const disabledAccepted = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "cf",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          overriddenInvalidPath,
+        ],
+        {
+          cwd: dir,
+          encoding: "utf8",
+          env: cleanEnv,
+        },
+      );
+      expect(
+        disabledAccepted.status,
+        disabledAccepted.stdout + disabledAccepted.stderr,
+      ).toBe(0);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

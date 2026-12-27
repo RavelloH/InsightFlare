@@ -208,31 +208,61 @@ interface WranglerEffectiveConfigShape {
   vars?: Record<string, unknown>;
 }
 
-function hasTaskRunnerMigration(
+function hasEffectiveDurableObjectClass(
   migrations: readonly WranglerMigrationEntry[],
+  className: string,
 ): boolean {
-  let declared = false;
+  const activeClasses = new Set<string>();
   for (const entry of migrations) {
     if (typeof entry?.tag !== "string" || !entry.tag.trim()) continue;
-    const added =
-      (Array.isArray(entry.new_sqlite_classes) &&
-        entry.new_sqlite_classes.includes("TaskRunner")) ||
-      (Array.isArray(entry.new_classes) &&
-        entry.new_classes.includes("TaskRunner")) ||
-      (Array.isArray(entry.renamed_classes) &&
-        entry.renamed_classes.some(
-          (item) =>
-            item &&
-            typeof item === "object" &&
-            (item as { to?: unknown }).to === "TaskRunner",
-        ));
-    if (added) declared = true;
-    const deleted =
-      Array.isArray(entry.deleted_classes) &&
-      entry.deleted_classes.includes("TaskRunner");
-    if (deleted) declared = false;
+    if (Array.isArray(entry.renamed_classes)) {
+      const renamedFrom = new Set<string>();
+      const renamedTo = new Set<string>();
+      for (const item of entry.renamed_classes) {
+        if (!item || typeof item !== "object") continue;
+        const from =
+          typeof (item as { from?: unknown }).from === "string"
+            ? (item as { from: string }).from.trim()
+            : "";
+        const to =
+          typeof (item as { to?: unknown }).to === "string"
+            ? (item as { to: string }).to.trim()
+            : "";
+        if (from && activeClasses.has(from)) {
+          renamedFrom.add(from);
+          if (to) renamedTo.add(to);
+        }
+      }
+      for (const name of renamedFrom) {
+        activeClasses.delete(name);
+      }
+      for (const name of renamedTo) {
+        activeClasses.add(name);
+      }
+    }
+    if (Array.isArray(entry.new_sqlite_classes)) {
+      for (const name of entry.new_sqlite_classes) {
+        if (typeof name === "string" && name.trim()) {
+          activeClasses.add(name.trim());
+        }
+      }
+    }
+    if (Array.isArray(entry.new_classes)) {
+      for (const name of entry.new_classes) {
+        if (typeof name === "string" && name.trim()) {
+          activeClasses.add(name.trim());
+        }
+      }
+    }
+    if (Array.isArray(entry.deleted_classes)) {
+      for (const name of entry.deleted_classes) {
+        if (typeof name === "string" && name.trim()) {
+          activeClasses.delete(name.trim());
+        }
+      }
+    }
   }
-  return declared;
+  return activeClasses.has(className);
 }
 
 export function validateTaskRunnerBinding(
@@ -271,7 +301,7 @@ export function validateTaskRunnerBinding(
     selected.migrations ??
     (rawConfig as WranglerEffectiveConfigShape).migrations ??
     [];
-  const hasMigration = hasTaskRunnerMigration(migrations);
+  const hasMigration = hasEffectiveDurableObjectClass(migrations, "TaskRunner");
 
   if (hasBinding && hasMigration) {
     return;

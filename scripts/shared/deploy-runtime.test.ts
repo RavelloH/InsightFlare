@@ -631,4 +631,151 @@ describe("validateTaskRunnerBinding", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("evaluates final effective migration state for rename-away rejection, rename-back restoration, and named environments", () => {
+    const dir = mkdtempSync(join(tmpdir(), "insightflare-task-runner-rename-"));
+    try {
+      const renamedAwayConfig = join(dir, "wrangler-renamed-away.toml");
+      writeFileSync(
+        renamedAwayConfig,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[migrations]]",
+          'tag = "v6"',
+          'renamed_classes = [{ from = "TaskRunner", to = "LegacyRunner" }]',
+        ].join("\n"),
+      );
+      expect(() =>
+        validateTaskRunnerBinding(renamedAwayConfig, { target: "cf" }),
+      ).toThrow(/TASK_RUNNER_DO[\s\S]*class_name = "TaskRunner"[\s\S]*v5/);
+
+      const renamedBackConfig = join(dir, "wrangler-renamed-back.toml");
+      writeFileSync(
+        renamedBackConfig,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[migrations]]",
+          'tag = "v6"',
+          'renamed_classes = [{ from = "TaskRunner", to = "LegacyRunner" }]',
+          "[[migrations]]",
+          'tag = "v7"',
+          'renamed_classes = [{ from = "LegacyRunner", to = "TaskRunner" }]',
+        ].join("\n"),
+      );
+      expect(() =>
+        validateTaskRunnerBinding(renamedBackConfig, { target: "cf" }),
+      ).not.toThrow();
+
+      const deletedThenRenamedConfig = join(
+        dir,
+        "wrangler-deleted-then-renamed.toml",
+      );
+      writeFileSync(
+        deletedThenRenamedConfig,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[migrations]]",
+          'tag = "v6"',
+          'renamed_classes = [{ from = "TaskRunner", to = "LegacyRunner" }]',
+          "[[migrations]]",
+          'tag = "v7"',
+          'deleted_classes = ["LegacyRunner"]',
+          "[[migrations]]",
+          'tag = "v8"',
+          'renamed_classes = [{ from = "LegacyRunner", to = "TaskRunner" }]',
+        ].join("\n"),
+      );
+      expect(() =>
+        validateTaskRunnerBinding(deletedThenRenamedConfig, { target: "cf" }),
+      ).toThrow(/TASK_RUNNER_DO[\s\S]*class_name = "TaskRunner"[\s\S]*v5/);
+
+      const multiEnvConfig = join(dir, "wrangler-multi-env.toml");
+      writeFileSync(
+        multiEnvConfig,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "",
+          "[env.stale]",
+          'name = "insightflare-stale"',
+          "[[env.stale.durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[env.stale.migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[env.stale.migrations]]",
+          'tag = "v6"',
+          'renamed_classes = [{ from = "TaskRunner", to = "LegacyRunner" }]',
+          "",
+          "[env.restored]",
+          'name = "insightflare-restored"',
+          "[[env.restored.durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[env.restored.migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[env.restored.migrations]]",
+          'tag = "v6"',
+          'renamed_classes = [{ from = "TaskRunner", to = "LegacyRunner" }]',
+          "[[env.restored.migrations]]",
+          'tag = "v7"',
+          'renamed_classes = [{ from = "LegacyRunner", to = "TaskRunner" }]',
+          "",
+          "[env.cron_disabled]",
+          'name = "insightflare-cron-disabled"',
+          "[env.cron_disabled.vars]",
+          'DISABLE_CRON_TASKS = "1"',
+        ].join("\n"),
+      );
+      expect(() =>
+        validateTaskRunnerBinding(multiEnvConfig, {
+          envName: "stale",
+          target: "cf",
+        }),
+      ).toThrow(/environment "stale"[\s\S]*TASK_RUNNER_DO/);
+      expect(() =>
+        validateTaskRunnerBinding(multiEnvConfig, {
+          envName: "restored",
+          target: "cf",
+        }),
+      ).not.toThrow();
+      expect(() =>
+        validateTaskRunnerBinding(multiEnvConfig, {
+          envName: "cron_disabled",
+          target: "cf",
+        }),
+      ).not.toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
