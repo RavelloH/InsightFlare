@@ -120,7 +120,7 @@ CREATE TABLE configs (
   created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
-CREATE TABLE dashboards (
+CREATE TABLE "dashboards" (
   id TEXT PRIMARY KEY,
   owner_user_id TEXT NOT NULL,
   team_id TEXT,
@@ -135,7 +135,7 @@ CREATE TABLE dashboards (
   -- Cards with bindings plus defaults and layout. The application contract
   -- for config_version validates it.
   config_json TEXT NOT NULL
-    CHECK (length(config_json) <= 262144),
+    CHECK (length(config_json) <= 1048576),
   config_version INTEGER NOT NULL DEFAULT 1
     CHECK (config_version >= 1),
   -- Optimistic concurrency token incremented on every write.
@@ -1028,4 +1028,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0066_revenue_conflicts.sql'),
   ('0067_site_insight_days.sql'),
   ('0068_site_insights.sql'),
-  ('0069_site_insight_handling.sql');
+  ('0069_site_insight_handling.sql'),
+  ('0070_expand_dashboard_config_limit.sql');
