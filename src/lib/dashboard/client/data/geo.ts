@@ -275,8 +275,12 @@ export function resolveGeoPageRequest(
   filters: FilterDocument,
   comparison: DashboardComparisonQuery | null,
   locationValue: string | null,
+  options?: { allowSubCountryDrilldown?: boolean },
 ) {
-  const location = parseGeoLocationValue(locationValue);
+  const allowSubCountryDrilldown = options?.allowSubCountryDrilldown ?? true;
+  const location = allowSubCountryDrilldown
+    ? parseGeoLocationValue(locationValue)
+    : null;
   const applyLocation = (document: FilterDocument) =>
     location
       ? setDashboardFilterValue(document, "geo", location.canonical)
@@ -369,6 +373,7 @@ export function geoAnalyticsQueryOptions(input: {
   transport?: PrivateReadTransport;
   enabled?: boolean;
   realtime?: boolean;
+  allowSubCountryDrilldown?: boolean;
 }) {
   const {
     siteId,
@@ -379,13 +384,16 @@ export function geoAnalyticsQueryOptions(input: {
     transport,
     enabled: queryReady = true,
     realtime = false,
+    allowSubCountryDrilldown = true,
   } = input;
   const {
     location: activeLocation,
     filters: requestFilters,
     statsTab,
     comparison: comparisonRequest,
-  } = resolveGeoPageRequest(filters, comparisonQuery, locationValue);
+  } = resolveGeoPageRequest(filters, comparisonQuery, locationValue, {
+    allowSubCountryDrilldown,
+  });
   const locationKey = activeLocation?.canonical ?? "";
   const requestFiltersKey = filterQueryKey(requestFilters);
   const comparisonFiltersKey = comparisonRequest

@@ -17,7 +17,11 @@ export interface VisitTableCard {
 export type VisitCard =
   | { readonly kind: "table"; readonly table: VisitTableCard }
   /** The points of the map and the totals of each country. */
-  | { readonly kind: "map"; readonly pointLimit: number };
+  | {
+      readonly kind: "map";
+      readonly pointLimit: number;
+      readonly includePoints?: boolean;
+    };
 export const MAP_COUNTRY_LIMIT = 300;
 
 export interface VisitCardSource {
@@ -75,6 +79,9 @@ export function buildVisitCardsSql(
     (card) => card.kind === "table" && card.table.includeTotalViews,
   );
   const hasMap = cards.some((card) => card.kind === "map");
+  const hasMapPoints = cards.some(
+    (card) => card.kind === "map" && card.includePoints !== false,
+  );
   const mapColumns = (values: string) => (hasMap ? `, ${values}` : "");
   const emptyMap =
     "NULL AS rowKind, NULL AS latitude, NULL AS longitude, NULL AS region, NULL AS regionCode, NULL AS city";
@@ -125,10 +132,12 @@ export function buildVisitCardsSql(
   });
   cards.forEach((card, slot) => {
     if (card.kind === "table") return;
-    // Alone, the map reads the visits once for its points and once for the
-    // countries, also when the country card can count those for it.
-    groupReads += 2;
-    rollups.push(`map_points_${slot} AS (
+    const includePoints = card.includePoints !== false;
+    // Alone, the map reads the visits once for its points (when included) and
+    // once for the countries, also when the country card can count those for it.
+    groupReads += includePoints ? 2 : 1;
+    if (includePoints) {
+      rollups.push(`map_points_${slot} AS (
   SELECT ROUND(latitude, 3) AS latitude, ROUND(longitude, 3) AS longitude,
     country, region, region_code AS regionCode, city,
     MAX(latest_at) AS latest_at, SUM(pv) AS point_count
@@ -139,7 +148,8 @@ export function buildVisitCardsSql(
   ORDER BY latest_at DESC
   LIMIT ?
 )`);
-    bindings.push(card.pointLimit);
+      bindings.push(card.pointLimit);
+    }
     // The country card has the same totals, so read its rollup when it is here.
     const countrySlot = cards.findIndex(
       (other) => other.kind === "table" && other.table.selectExpr === "country",
@@ -158,14 +168,22 @@ export function buildVisitCardsSql(
   LIMIT ${MAP_COUNTRY_LIMIT}
 )`);
     // D1 allows five terms in a compound SELECT, so the map takes one of them.
-    rollups.push(`map_rows_${slot} AS (
+    rollups.push(
+      includePoints
+        ? `map_rows_${slot} AS (
   SELECT country AS value, point_count AS views, latest_at AS sessions, NULL AS visitors,
     'point' AS rowKind, latitude, longitude, region, regionCode, city
   FROM map_points_${slot}
   UNION ALL
   SELECT value, views, sessions, visitors, 'count', NULL, NULL, NULL, NULL, NULL
   FROM map_countries_${slot}
-)`);
+)`
+        : `map_rows_${slot} AS (
+  SELECT value, views, sessions, visitors, 'count' AS rowKind,
+    NULL AS latitude, NULL AS longitude, NULL AS region, NULL AS regionCode, NULL AS city
+  FROM map_countries_${slot}
+)`,
+    );
     selects.push(
       `SELECT ${slot} AS slot, value, views, sessions, visitors${noTotalViews}, rowKind, latitude, longitude, region, regionCode, city FROM map_rows_${slot}`,
     );
@@ -182,14 +200,14 @@ export function buildVisitCardsSql(
   const groupKeys = [
     "site_pk, session_id, visitor_id",
     ...keys.values(),
-    ...(hasMap
+    ...(hasMapPoints
       ? ["latitude, longitude, country, region, region_code, city"]
       : []),
   ].join(", ");
   const groupColumns = [
     "site_pk, session_id, visitor_id",
     ...[...keys].map(([expression, name]) => `${expression} AS ${name}`),
-    ...(hasMap
+    ...(hasMapPoints
       ? ["latitude, longitude, country, region, region_code, city"]
       : []),
   ].join(",\n    ");

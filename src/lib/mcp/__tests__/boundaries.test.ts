@@ -1054,7 +1054,7 @@ describe("MCP site resource operations", () => {
   }
 
   it("walks a goal through preview, create, update and delete", async () => {
-    const { run } = harness();
+    const { env, run } = harness();
     const data = { name: " Japan ", filterDsl: 'geo.country eq "JP"' };
     const create = { subject, type: "goal", action: "create", data };
     expect(await run("save_resource", create)).toMatchObject({
@@ -1080,6 +1080,23 @@ describe("MCP site resource operations", () => {
       data: created.data,
       version: created.version,
     });
+    const readWithKey = toolsFor(
+      env,
+      {
+        kind: "apiKey",
+        keyId: "k",
+        teamId: "t",
+        siteIds: [],
+        scopes: ["analytics:read", "analysis:read"],
+      },
+      new AbortController().signal,
+    );
+    await expect(
+      readWithKey("get_resource", { subject, type: "goal", id }),
+    ).resolves.toEqual({ data: created.data, version: created.version });
+    await expect(
+      readWithKey("get_resource", { subject, type: "notification_rule", id }),
+    ).rejects.toThrow("denied");
     const update = { subject, type: "goal", action: "update", id };
     await expect(
       run("save_resource", {

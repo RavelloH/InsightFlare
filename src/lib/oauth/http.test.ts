@@ -827,9 +827,40 @@ for (const method of ["none", "client_secret_post"]) {
         const list = await rpc("tools/list", {});
         const names = await list.text();
         expect(names).toContain("query_batch");
-        const listed = JSON.parse(names).result.tools.map(
-          ({ name }: { name: string }) => name,
-        ) as string[];
+        const listedTools = JSON.parse(names).result.tools as {
+          name: string;
+          inputSchema: { properties: Record<string, any> };
+        }[];
+        const listed = listedTools.map(({ name }) => name);
+        const listedQuerySchema = listedTools.find(
+          ({ name }) => name === "query",
+        )!.inputSchema.properties;
+        expect(listedQuerySchema.type.enum).toEqual(
+          expect.arrayContaining([
+            "traffic",
+            "revenue",
+            "attribution",
+            "session_paths",
+          ]),
+        );
+        expect(listedQuerySchema.type.enum).not.toContain("overview");
+        expect(listedQuerySchema.view.enum).toContain("patterns");
+        expect(listedQuerySchema.compareTo).toBeDefined();
+        const listedBatchSchema = listedTools.find(
+          ({ name }) => name === "query_batch",
+        )!.inputSchema.properties;
+        expect(listedBatchSchema.queries.items.properties.type.enum).toEqual(
+          listedQuerySchema.type.enum.filter(
+            (type: string) => type !== "explore",
+          ),
+        );
+        if (elevated) {
+          const listedRecordsSchema = listedTools.find(
+            ({ name }) => name === "search_records",
+          )!.inputSchema.properties;
+          expect(listedRecordsSchema.type.enum).toContain("order");
+          expect(listedRecordsSchema.sessionPath).toBeDefined();
+        }
         expect(
           listed.filter((name) => name === "query_scoped_explore"),
         ).toEqual(["query_scoped_explore"]);
@@ -1150,11 +1181,15 @@ for (const method of ["none", "client_secret_post"]) {
         expect(allQueries.length).toBeGreaterThanOrEqual(23);
         for (const item of allQueries) {
           const help = await callResult("get_help", { topic: "query", item });
-          const scope = ["events.fields", "events.field_values"].includes(item)
-            ? "event_schema:read"
-            : item === "funnel"
-              ? "analysis:read"
-              : "analytics:read";
+          const scopes: Record<string, string> = {
+            "events.fields": "event_schema:read",
+            "events.field_values": "event_schema:read",
+            "realtime.events": "analytics_detail:read",
+            "realtime.sessions": "journey:read",
+            "realtime.visitors": "journey:read",
+            funnel: "analysis:read",
+          };
+          const scope = scopes[item] ?? "analytics:read";
           const allowed = elevated || scope === "analytics:read";
           expect(help.scope, item).toBe(scope);
           expect(help.available, item).toBe(allowed);
@@ -1765,7 +1800,7 @@ for (const method of ["none", "client_secret_post"]) {
           expect(rootRefs).toEqual(
             expect.arrayContaining([
               "urn:insightflare:dashboard:canvas-v2:config",
-              "urn:insightflare:dashboard:canvas-v2:card",
+              "urn:insightflare:dashboard:canvas-v2:card_edits",
             ]),
           );
           // Every reference leads to a document, however deep it is.
@@ -1784,6 +1819,7 @@ for (const method of ["none", "client_secret_post"]) {
               expect([id, ...linked]).toContain(ref);
             modules.push(...schemaModules);
           }
+          expect(seen).toContain("urn:insightflare:dashboard:canvas-v2:card");
           expect(seen).toContain(
             "urn:insightflare:dashboard:canvas-v2:explore_visit",
           );
@@ -2140,9 +2176,14 @@ for (const method of ["none", "client_secret_post"]) {
             ).data.card.title,
           ).toBe("Traffic views");
           expect(
-            (await call("save_resource", { ...cardEdit, dryRun: false }))
-              .isError,
-          ).toBe(true);
+            await call("save_resource", { ...cardEdit, dryRun: false }),
+          ).toMatchObject({
+            isError: true,
+            structuredContent: {
+              code: "conflict",
+              recovery: expect.stringContaining("latest version"),
+            },
+          });
           const removed = await callResult("save_resource", {
             ...dashboardItem,
             action: "update",

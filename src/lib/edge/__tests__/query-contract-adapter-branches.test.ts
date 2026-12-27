@@ -18,6 +18,7 @@ vi.mock("@/lib/edge/analytics/providers/d1/internal/technology/radar", () => ({
   queryBrowserRadarFromD1: readers.queryBrowserRadarFromD1,
   queryReferrerRadarFromD1: vi.fn(),
 }));
+import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import { handleFunnelAnalysisContract } from "@/lib/edge/analytics/interfaces/dashboard/protocol/funnels";
 import {
   handleBrowserRadarContract,
@@ -159,6 +160,89 @@ describe("typed contract adapter data branches", () => {
     expect(
       responses.filter((response) => response.status === 500),
     ).toHaveLength(1);
+  });
+
+  it("enforces public-share cross-breakdown dimension allowlist in handleCrossBreakdownContract", async () => {
+    const publicContext = siteQueryContext(siteId, "public-share");
+    const privateContext = siteQueryContext(siteId, "private-dashboard");
+    const privateDimensions = [
+      "user.id",
+      "user.name",
+      "geo.region",
+      "geo.city",
+      "geo.organization",
+      "page.query",
+      "page.hash",
+      "referrer.url",
+    ];
+
+    for (const dimension of privateDimensions) {
+      const publicPrimary = await handleCrossBreakdownContract(
+        env,
+        siteId,
+        new URL(
+          `https://edge.test/query?${base}&primaryDimension=${dimension}&secondaryDimension=browser`,
+        ),
+        undefined,
+        publicContext,
+      );
+      expect(publicPrimary.status, `public primary ${dimension}`).toBe(400);
+
+      const publicSecondary = await handleCrossBreakdownContract(
+        env,
+        siteId,
+        new URL(
+          `https://edge.test/query?${base}&primaryDimension=browser&secondaryDimension=${dimension}`,
+        ),
+        undefined,
+        publicContext,
+      );
+      expect(publicSecondary.status, `public secondary ${dimension}`).toBe(400);
+
+      // Private dashboard passes dimension validation (fails later at mock DB -> 500)
+      const privatePrimary = await handleCrossBreakdownContract(
+        env,
+        siteId,
+        new URL(
+          `https://edge.test/query?${base}&primaryDimension=${dimension}&secondaryDimension=browser`,
+        ),
+        undefined,
+        privateContext,
+      );
+      expect(privatePrimary.status, `private primary ${dimension}`).toBe(500);
+    }
+
+    // Exact canonical matching rejects case variations even for public dimensions
+    const caseMismatch = await handleCrossBreakdownContract(
+      env,
+      siteId,
+      new URL(
+        `https://edge.test/query?${base}&primaryDimension=BROWSER&secondaryDimension=deviceType`,
+      ),
+      undefined,
+      publicContext,
+    );
+    expect(caseMismatch.status).toBe(400);
+
+    // Public client aliases and public geo dimensions pass validation (reach mock DB -> 500)
+    for (const [primary, secondary] of [
+      ["browser", "operatingSystem"],
+      ["osVersion", "deviceType"],
+      ["language", "screenSize"],
+      ["geo.country", "geo.continent"],
+      ["geo.timeZone", "page.path"],
+    ]) {
+      const response = await handleCrossBreakdownContract(
+        env,
+        siteId,
+        new URL(
+          `https://edge.test/query?${base}&primaryDimension=${primary}&secondaryDimension=${secondary}`,
+        ),
+        undefined,
+        publicContext,
+      );
+      expect(response.status, `public ${primary}x${secondary}`).toBe(500);
+    }
   });
 
   it("rejects definitions without enough funnel steps", async () => {

@@ -1404,6 +1404,93 @@ describe("collect route", () => {
     }
   });
 
+  it("forwards relative pathnames containing embedded URL schemes across collect kinds", async () => {
+    const scenarios = [
+      {
+        overrides: {
+          kind: "pageview",
+          pathname: "/proxy/https://example.com/page",
+        },
+        expectedPathname: "/proxy/https:/example.com/page",
+      },
+      {
+        overrides: {
+          kind: "pageview",
+          pathname: "/wiki/http://example.org",
+        },
+        expectedPathname: "/wiki/http:/example.org",
+      },
+      {
+        overrides: {
+          kind: "pageview",
+          pathname: "/web/2026/https://site.test/doc?q=1#top",
+        },
+        expectedPathname: "/web/2026/https:/site.test/doc",
+      },
+      {
+        overrides: {
+          kind: "custom_event",
+          eventName: "proxy_click",
+          eventData: {},
+          pathname: "/proxy/https://example.com/page",
+        },
+        expectedPathname: "/proxy/https:/example.com/page",
+      },
+      {
+        overrides: {
+          kind: "visibility",
+          visibilityState: "hidden",
+          pathname: "/wiki/http://example.org",
+        },
+        expectedPathname: "/wiki/http:/example.org",
+      },
+      {
+        overrides: {
+          kind: "leave",
+          pathname: "/web/2026/https://site.test/doc",
+        },
+        expectedPathname: "/web/2026/https:/site.test/doc",
+      },
+      {
+        overrides: {
+          kind: "pageview",
+          pathname: "https://example.com/pricing?a=1",
+        },
+        expectedPathname: "/pricing",
+      },
+    ];
+
+    for (const { overrides, expectedPathname } of scenarios) {
+      const doFetch = vi
+        .fn()
+        .mockResolvedValue(new Response("queued", { status: 202 }));
+      env.INGEST_DO.get.mockReturnValue({ fetch: doFetch });
+
+      const request = makeRuntimeRequest({
+        origin: "https://example.com",
+        body: await makePayload(overrides),
+      });
+
+      const response = await handleCollectRequest(
+        request,
+        env as never,
+        ctx as never,
+        new URL(request.url),
+      );
+
+      expect(response.status).toBe(204);
+      expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
+      const envelope = await readForwardedEnvelope();
+      expect(envelope.client).toMatchObject({
+        kind: overrides.kind,
+        pathname: expectedPathname,
+      });
+
+      ctx.waitUntil.mockClear();
+      env.INGEST_DO.idFromName.mockClear();
+    }
+  });
+
   it("does not emit a second log when Durable Object forwarding fails asynchronously", async () => {
     const forwardError = new Error("DO unavailable");
     env.INGEST_DO.get.mockReturnValue({

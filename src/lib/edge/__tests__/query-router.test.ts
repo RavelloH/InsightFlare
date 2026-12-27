@@ -17,6 +17,12 @@ describe("query route policy", () => {
     expect(PUBLIC_QUERY_PATHS).not.toContain("page-query");
     expect(PUBLIC_QUERY_PATHS).not.toContain("page-hash");
     expect(PUBLIC_QUERY_PATHS).not.toContain("overview-source-link");
+    expect(PUBLIC_QUERY_PATHS).toContain("overview-geo-country");
+    expect(PUBLIC_QUERY_PATHS).toContain("overview-geo-continent");
+    expect(PUBLIC_QUERY_PATHS).toContain("overview-geo-timezone");
+    expect(PUBLIC_QUERY_PATHS).not.toContain("overview-geo-region");
+    expect(PUBLIC_QUERY_PATHS).not.toContain("overview-geo-city");
+    expect(PUBLIC_QUERY_PATHS).not.toContain("overview-geo-organization");
     expect(PUBLIC_QUERY_PATHS).toContain("overview-source-channel");
     expect(PUBLIC_QUERY_PATHS).toContain("referrer-channel-dimension-trend");
     expect(PUBLIC_QUERY_PATHS).not.toContain("visitors");
@@ -24,6 +30,9 @@ describe("query route policy", () => {
     expect(PUBLIC_QUERY_PATHS).not.toContain("visitor-detail");
     expect(PUBLIC_QUERY_PATHS).not.toContain("session-detail");
     expect(PUBLIC_QUERY_PATHS).not.toContain("event-record-detail");
+    expect(DASHBOARD_QUERY_PATHS).toContain("overview-geo-region");
+    expect(DASHBOARD_QUERY_PATHS).toContain("overview-geo-city");
+    expect(DASHBOARD_QUERY_PATHS).toContain("overview-geo-organization");
     expect(DASHBOARD_QUERY_PATHS).toContain("event-record-detail");
     expect(DASHBOARD_QUERY_PATHS).toContain("funnels");
     expect(DASHBOARD_QUERY_PATHS).toContain("overview-source-channel");
@@ -49,12 +58,35 @@ describe("query route policy", () => {
       "?sourceLink=https%3A%2F%2Fexample.com%2Fsecret",
       "?filterKey=sourceLink",
       "?primaryDimension=page.query",
+      "?primaryDimension=page.hash",
       "?secondaryDimension=referrer.url",
+      "?primaryDimension=user.id",
+      "?secondaryDimension=user.name",
+      "?primaryDimension=geo.region",
+      "?primaryDimension=geo.city",
+      "?secondaryDimension=geo.organization",
+      "?primaryDimension=USER.ID",
+      "?secondaryDimension=Geo.City",
     ]) {
       expect(
         applyPublicQueryPolicy(new URL(`https://edge.test/share${query}`))
           .allowed,
+        query,
       ).toBe(false);
+    }
+
+    for (const query of [
+      "?primaryDimension=browser&secondaryDimension=operatingSystem",
+      "?primaryDimension=osVersion&secondaryDimension=deviceType",
+      "?primaryDimension=language&secondaryDimension=screenSize",
+      "?primaryDimension=geo.country&secondaryDimension=geo.continent",
+      "?primaryDimension=geo.timeZone&secondaryDimension=page.path",
+    ]) {
+      expect(
+        applyPublicQueryPolicy(new URL(`https://edge.test/share${query}`))
+          .allowed,
+        query,
+      ).toBe(true);
     }
   });
 
