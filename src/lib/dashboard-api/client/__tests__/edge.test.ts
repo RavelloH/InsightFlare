@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 
+import { getRequest } from "@tanstack/react-start/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getSessionToken } from "@/lib/auth";
@@ -48,13 +49,14 @@ import {
   updateNotificationRule,
   upsertAdminSiteConfig,
 } from "@/lib/dashboard-api/client/edge";
-import { requestHeader } from "@/lib/request-headers";
+vi.mock("@tanstack/react-start/server", () => ({
+  getRequest: vi.fn(),
+}));
 vi.mock("@/lib/auth", () => ({
   getSessionToken: vi.fn(),
 }));
-vi.mock("@/lib/request-headers", () => ({ requestHeader: vi.fn() }));
+const getRequestMock = vi.mocked(getRequest);
 const getSessionTokenMock = vi.mocked(getSessionToken);
-const requestHeaderMock = vi.mocked(requestHeader);
 function fetchMock() {
   return vi.mocked(fetch);
 }
@@ -69,8 +71,10 @@ describe("edge client request wrappers", () => {
     vi.stubEnv("VITE_DEMO_MODE", "");
     getSessionTokenMock.mockReset();
     getSessionTokenMock.mockResolvedValue("session-token");
-    requestHeaderMock.mockReset();
-    requestHeaderMock.mockResolvedValue(null);
+    getRequestMock.mockReset();
+    getRequestMock.mockImplementation(() => {
+      throw new Error("outside request");
+    });
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation(() =>
@@ -680,65 +684,101 @@ describe("edge client request wrappers", () => {
     expect(headers.has("authorization")).toBe(false);
   });
 
-  it("derives the edge base URL from forwarded server headers", async () => {
-    requestHeaderMock.mockImplementation(async (name) => {
-      if (name === "x-forwarded-host") return "dashboard.example.test";
-      if (name === "x-forwarded-proto") return "https";
-      return null;
+  it("derives the server fetch origin from canonical Request.url and ignores forwarded headers for fetchEdgeJson", async () => {
+    getRequestMock.mockReturnValue(
+      new Request("https://canonical.example.test/en/app/acme/site", {
+        headers: {
+          host: "spoofed-host.evil.test",
+          "x-forwarded-host": "evil.example.test",
+          "x-forwarded-proto": "http",
+        },
+      }),
+    );
+
+    await fetchAdminUsers();
+
+    const [url, init] = lastFetchCall();
+    expect(url).toBe("https://canonical.example.test/api/private/admin/users");
+    expect((init.headers as Headers).get("authorization")).toBe(
+      "Bearer session-token",
+    );
+  });
+
+  it("ignores untrusted forwarded headers in fetchPublicSite", async () => {
+    getRequestMock.mockReturnValue(
+      new Request("http://127.0.0.1:3000/en/share/demo", {
+        headers: {
+          host: "127.0.0.1:3000",
+          "x-forwarded-host": "attacker.example.test:9999",
+          "x-forwarded-proto": "https",
+        },
+      }),
+    );
+    fetchMock().mockResolvedValueOnce(
+      jsonResponse({
+        ok: true,
+        data: { id: "site-1", slug: "demo", name: "Demo", domain: "demo.test" },
+      }),
+    );
+
+    await expect(fetchPublicSite("demo")).resolves.toEqual({
+      id: "site-1",
+      slug: "demo",
+      name: "Demo",
+      domain: "demo.test",
     });
 
-    await fetchAdminUsers();
-
     const [url] = lastFetchCall();
-    expect(url).toBe("https://dashboard.example.test/api/private/admin/users");
+    expect(url).toBe("http://127.0.0.1:3000/api/public/share/demo/site");
   });
 
-  it("uses https for non-local server hosts when forwarded proto is absent", async () => {
-    requestHeaderMock.mockImplementation(async (name) =>
-      name === "host" ? "app.test" : null,
+  it("ignores untrusted forwarded headers in fetchNotificationEmailPreview", async () => {
+    getRequestMock.mockReturnValue(
+      new Request("https://canonical.example.test/en/app/settings", {
+        headers: {
+          "x-forwarded-host": "attacker.example.test",
+          "x-forwarded-proto": "http",
+        },
+      }),
     );
+    fetchMock().mockResolvedValueOnce(new Response("<p>ok</p>"));
 
-    await fetchAdminUsers();
+    await expect(
+      fetchNotificationEmailPreview({
+        type: "test",
+        locale: "en",
+        format: "html",
+      }),
+    ).resolves.toBe("<p>ok</p>");
 
-    const [url] = lastFetchCall();
-    expect(url).toBe("https://app.test/api/private/admin/users");
+    const [url, init] = lastFetchCall();
+    expect(url).toBe(
+      "https://canonical.example.test/api/private/admin/notification-email-preview?type=test&locale=en&format=html",
+    );
+    expect((init.headers as Headers).get("authorization")).toBe(
+      "Bearer session-token",
+    );
   });
 
-  it("falls back when server headers do not include a host", async () => {
-    requestHeaderMock.mockResolvedValue(null);
-
-    await fetchAdminUsers();
-
-    const [url] = lastFetchCall();
-    expect(url).toBe("http://127.0.0.1:8787/api/private/admin/users");
-  });
-
-  it("uses http for localhost server headers and falls back when headers fail", async () => {
-    requestHeaderMock.mockImplementation(async (name) =>
-      name === "host" ? "localhost:3000" : null,
-    );
-
-    await fetchAdminUsers();
-    expect(lastFetchCall()[0]).toBe(
-      "http://localhost:3000/api/private/admin/users",
-    );
-
-    requestHeaderMock.mockRejectedValue(new Error("outside request"));
+  it("falls back to DEFAULT_EDGE_BASE_URL when getRequest is outside request scope or has an opaque origin", async () => {
+    getRequestMock.mockImplementationOnce(() => {
+      throw new Error("outside request");
+    });
     await fetchAdminUsers();
     expect(lastFetchCall()[0]).toBe(
       "http://127.0.0.1:8787/api/private/admin/users",
     );
-  });
 
-  it("uses http for 127.0.0.1 server hosts when forwarded proto is absent", async () => {
-    requestHeaderMock.mockImplementation(async (name) =>
-      name === "host" ? "127.0.0.1:3000" : null,
+    getRequestMock.mockReturnValueOnce({ url: "about:blank" } as Request);
+    await fetchAdminUsers();
+    expect(lastFetchCall()[0]).toBe(
+      "http://127.0.0.1:8787/api/private/admin/users",
     );
 
+    getRequestMock.mockReturnValueOnce({ url: "not-a-valid-url" } as Request);
     await fetchAdminUsers();
-
     expect(lastFetchCall()[0]).toBe(
-      "http://127.0.0.1:3000/api/private/admin/users",
+      "http://127.0.0.1:8787/api/private/admin/users",
     );
   });
 
