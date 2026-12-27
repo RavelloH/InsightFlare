@@ -1289,6 +1289,7 @@ async function readTeamVisitAggregates(
     extrema: RawDurationExtrema,
   ) => void,
   onOverflow?: () => void,
+  pinnedPathnames?: readonly string[],
 ): Promise<ExploreRow[]> {
   if (!plan) return [];
   const {
@@ -1392,6 +1393,8 @@ async function readTeamVisitAggregates(
   // population. A path below the cutoff on each shard could win globally.
   const measure = input.measures[0];
   const seriesLimit = canvasGroups ? canvasPageSeries(input) : undefined;
+  const pinned = seriesLimit ? pinnedPathnames : undefined;
+  if (pinned?.length === 0) return [];
   const rankPaths =
     (canvasGroups && canvasReadingRank(input)) ||
     (canvasGroups &&
@@ -1531,10 +1534,12 @@ async function readTeamVisitAggregates(
     const aggregate = `SELECT ${select}
       FROM qualified f ${bounceJoin}
       ${
-        seriesLimit
-          ? `WHERE d1 IN (SELECT d1 FROM qualified GROUP BY d1
+        pinned
+          ? "WHERE d1 IN (SELECT value FROM json_each(?))"
+          : seriesLimit
+            ? `WHERE d1 IN (SELECT d1 FROM qualified GROUP BY d1
         ORDER BY count(*) DESC, json_quote(d1) LIMIT ${seriesLimit})`
-          : ""
+            : ""
       }
       ${groupBy}
       ${rankPaths ? "ORDER BY views DESC, json_quote(d0)" : ""}
@@ -1572,6 +1577,7 @@ async function readTeamVisitAggregates(
           )),
       ...(brush ? [brush.fromMs, brush.toMs] : []),
       ...(usesBounces && !canvasGroups ? [w.startMs, w.endExclusiveMs] : []),
+      ...(pinned ? [JSON.stringify(pinned)] : []),
     ];
     if (new TextEncoder().encode(sql).byteLength > D1_MAX_SQL_UTF8_BYTES)
       expensive();
@@ -1822,7 +1828,7 @@ export async function queryVisitExploreFromD1(
     [siteId],
     input,
     guard,
-    (side, onOverflow) => {
+    (side, onOverflow, options) => {
       if (!canGroupCanvasVisits(side))
         return readRows(env, siteId, side, guard);
       const plan = planTeamVisitAggregates(
@@ -1837,6 +1843,7 @@ export async function queryVisitExploreFromD1(
         guard,
         undefined,
         onOverflow,
+        options?.pinnedPathnames,
       );
     },
   );
@@ -1876,10 +1883,28 @@ function validateVisitExplore(input: VisitExploreQuery): void {
     });
 }
 
+type ExploreReadOptions = {
+  readonly pinnedPathnames?: readonly string[];
+};
+
 type ExploreReader<Q> = (
   side: Q,
   onOverflow: () => void,
+  options?: ExploreReadOptions,
 ) => Promise<ExploreRow[]>;
+
+function collectPinnedPathnames(
+  rows: readonly ExploreRow[],
+  dimensionId: string,
+): string[] {
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const cell = row.dimensions[dimensionId];
+    if (cell?.kind === "value" && typeof cell.value === "string")
+      seen.add(cell.value);
+  }
+  return [...seen];
+}
 
 /** Paging, ordering and comparison shared by Visit, Session and Visitor. */
 export async function presentVisitExplore<
@@ -2007,6 +2032,13 @@ export async function presentVisitExplore<
         guard,
       ));
     guard();
+    const pathDimensionId =
+      input.source === "visit" && canvasPageSeries(input)
+        ? input.dimensions?.[1]?.id
+        : undefined;
+    const pinnedPathnames = pathDimensionId
+      ? collectPinnedPathnames(rows, pathDimensionId)
+      : undefined;
     const refRows = orderExploreRows(
       await read(
         {
@@ -2016,6 +2048,7 @@ export async function presentVisitExplore<
         () => {
           referenceOverflow = true;
         },
+        pinnedPathnames !== undefined ? { pinnedPathnames } : undefined,
       ),
       columns,
       input.sort,

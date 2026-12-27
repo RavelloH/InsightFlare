@@ -221,10 +221,10 @@ wellKnownRoutes.on(
 );
 
 wellKnownRoutes.get("/.well-known/skills.json", (c) => {
-  const body = JSON.stringify(skillsSpec).replaceAll(
-    "${baseUrl}",
-    requestBaseUrl(c.req.raw),
-  );
+  const body = JSON.stringify({
+    ...skillsSpec,
+    baseUrl: requestBaseUrl(c.req.raw),
+  });
   return new Response(body, { status: 200, headers: JSON_HEADERS });
 });
 
@@ -279,7 +279,7 @@ wellKnownRoutes.on(
 
 wellKnownRoutes.get("/.well-known/change-password", (c) => {
   if (c.req.raw.method === "HEAD") return new Response(null, { status: 200 });
-  return Response.redirect(`${requestBaseUrl(c.req.raw)}/app`, 302);
+  return c.redirect("/app", 302);
 });
 
 wellKnownRoutes.on(
@@ -290,5 +290,5 @@ wellKnownRoutes.on(
 
 wellKnownRoutes.get("/.well-known/health", (c) => {
   if (c.req.raw.method === "HEAD") return new Response(null, { status: 200 });
-  return Response.redirect(`${requestBaseUrl(c.req.raw)}/healthz`, 302);
+  return c.redirect("/healthz", 302);
 });

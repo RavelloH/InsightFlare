@@ -7,22 +7,22 @@ export interface StatementPart {
   readonly rows: string;
 }
 
-const union = (selects: readonly string[]): string => {
+export const unionSelects = (selects: readonly string[]): string => {
   if (selects.length <= MAX_COMPOUND_TERMS)
     return selects.join("\nUNION ALL\n");
   const groups: string[] = [];
   for (let i = 0; i < selects.length; i += MAX_COMPOUND_TERMS)
     groups.push(
-      `SELECT * FROM (${union(selects.slice(i, i + MAX_COMPOUND_TERMS))})`,
+      `SELECT * FROM (${unionSelects(selects.slice(i, i + MAX_COMPOUND_TERMS))})`,
     );
-  return union(groups);
+  return unionSelects(groups);
 };
 
 /** The rows of all parts, each with its number as `slot`. A part leaves the
  * columns empty that only others have. */
 export function unionRowsSql(parts: readonly StatementPart[]): string {
   const columns = [...new Set(parts.flatMap((part) => part.columns))];
-  return union(
+  return unionSelects(
     parts.map(
       (part, slot) =>
         `SELECT ${[

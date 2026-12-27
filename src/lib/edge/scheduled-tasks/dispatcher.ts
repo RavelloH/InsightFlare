@@ -22,7 +22,7 @@ import {
   TASK_HANDLERS,
 } from "./execution";
 import { SCHEDULED_TASKS, type ScheduledTaskKey } from "./registry";
-import { taskRunner } from "./task-runner";
+import { hasTaskRunnerBinding, taskRunner } from "./task-runner";
 
 /** Tasks added by a release start at their next regular time. */
 async function registerMissingTasks(
@@ -115,6 +115,14 @@ export async function dispatchInternalScheduledTasks(
 
     for (const { taskKey } of due) {
       if (taskKey === "performance_report") continue;
+      if (!hasTaskRunnerBinding(env)) {
+        observability.error("scheduled_task.start_failed", {
+          taskKey,
+          reason: "missing_task_runner_binding",
+          binding: "TASK_RUNNER_DO",
+        });
+        continue;
+      }
       try {
         // A task that could not be started stays due for the next tick.
         await taskRunner(env, taskKey).start({
@@ -122,8 +130,12 @@ export async function dispatchInternalScheduledTasks(
           trigger: "cron",
           scheduledTime,
         });
-      } catch {
-        observability.error("scheduled_task.start_failed");
+      } catch (error) {
+        observability.error("scheduled_task.start_failed", {
+          taskKey,
+          reason: "start_failed",
+          errorName: error instanceof Error ? error.name : "NonError",
+        });
       }
     }
     try {

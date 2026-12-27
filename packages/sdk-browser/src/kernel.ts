@@ -133,6 +133,7 @@ export const S: {
   /** auto-pageview installed: it opens the first Visit */
   auto_?: boolean;
   onVisit_?: (visit: Visit) => void;
+  onSkip_?: () => void;
   finishVitals_?: (timestamp?: number, beforeLeave?: Visit) => void;
   rotate_?: () => void;
 } = {
@@ -518,6 +519,7 @@ export function startVisit(
     // Visit's URL/identity. Observe later routes without inventing a Visit.
     S.visit_ = null;
     S.hadVisit_ = true;
+    S.onSkip_?.();
     if (!visiting) S.pre_?.(true);
   }
 }
