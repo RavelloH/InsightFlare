@@ -4625,6 +4625,7 @@ aiRules:
   cautions:
     delivery: "Notifications only arrive in the notification center and by email."
     visitorKind: "Rules count all visitors. New and returning ones cannot be told apart."
+    reportDate: "Check the date on which the report is sent."
   errors:
     disabled: "AI features are turned off."
     daily_limit: "Not enough of today's AI limit is left. It resets at 00:00 UTC. An administrator can raise the limit."

@@ -191,8 +191,11 @@ const CAUTIONS: readonly (readonly [RuleCaution, RegExp])[] = [
 const NUMBER =
   /\p{Nd}|[零〇一二两兩三四五六七八九十百千万萬亿億半倍]|\b(?:zero|half|halve[sd]?|quarter|thirds?|doubled?|doubles|tripled?|triples|twice|once|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|dozen)\b/iu;
 
-/** Only ASCII, as Chinese and Japanese go on after a path without a space. */
-const PATHS = /(?<![\w.])\/[\w\-./%~]+/gu;
+/**
+ * With the query, if there is one. Only ASCII, as Chinese and Japanese go on
+ * after a path without a space.
+ */
+const PATHS = /(?<![\w.])\/[\w\-./%~]+(?:\?[\w\-.%~]+=[\w\-./%~=&+]*)?/gu;
 
 /** A path is not the name of a site: "/docs" does not mean the site "Docs". */
 function isOnlyInPath(sentence: string, site: NamedSite): boolean {
@@ -445,6 +448,17 @@ function readSettings(
   }
 }
 
+/** The form keeps its own date, so it has to be looked at. */
+function isReportDateOpen(settings: DescribedSettings | null, day: unknown) {
+  if (settings?.type !== "report") return false;
+  const { reportType, dayOfMonth } = settings;
+  return (
+    reportType === "quarterly" ||
+    reportType === "yearly" ||
+    (reportType === "monthly" && day != null && dayOfMonth === null)
+  );
+}
+
 /** Turns an answer into settings, and says what to look at before saving. */
 export function checkRuleAnswer(
   sentence: string,
@@ -468,9 +482,14 @@ export function checkRuleAnswer(
     settings,
     siteId: site?.id ?? null,
     unsupported,
-    cautions: CAUTIONS.filter(([, pattern]) => pattern.test(sentence)).map(
-      ([caution]) => caution,
-    ),
+    cautions: [
+      ...CAUTIONS.filter(([, pattern]) => pattern.test(sentence)).map(
+        ([caution]) => caution,
+      ),
+      ...(isReportDateOpen(settings, answer.day)
+        ? (["reportDate"] as const)
+        : []),
+    ],
     missing: [
       ...new Set(
         [...notes.dropped, ...(answer.missing ?? [])]

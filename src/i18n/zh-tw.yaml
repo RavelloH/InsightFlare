@@ -4524,6 +4524,7 @@ aiRules:
   cautions:
     delivery: "通知只會傳送到通知中心和電子郵件。"
     visitorKind: "規則統計的是全部訪客，無法區分新訪客和回訪訪客。"
+    reportDate: "請確認報告的傳送日期。"
   errors:
     disabled: "AI 功能已關閉。"
     daily_limit: "今天剩餘的 AI 用量不足，UTC 0 點重置。管理員可以調高上限。"

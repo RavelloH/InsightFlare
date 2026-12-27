@@ -56,7 +56,7 @@ export type DescribedSettings =
 /** Things people ask for that no rule can look at. */
 export type UnsupportedTopic = "funnel" | "revenue" | "steps";
 /** Parts of a sentence that a rule leaves out. */
-export type RuleCaution = "delivery" | "visitorKind";
+export type RuleCaution = "delivery" | "visitorKind" | "reportDate";
 
 export type RuleSentence = z.infer<typeof RuleSentenceSchema>;
 

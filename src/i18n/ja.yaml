@@ -4535,6 +4535,7 @@ aiRules:
   cautions:
     delivery: "通知の送信先は、通知センターとメールだけです。"
     visitorKind: "ルールはすべての訪問者を数えます。新規とリピーターは区別できません。"
+    reportDate: "レポートを送信する日付を確認してください。"
   errors:
     disabled: "AI 機能は無効になっています。"
     daily_limit: "本日の AI 使用量の残りが足りません。UTC 0 時にリセットされます。上限は管理者が引き上げられます。"

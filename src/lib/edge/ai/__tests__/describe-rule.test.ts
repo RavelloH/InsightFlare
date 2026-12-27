@@ -178,6 +178,7 @@ describe("the answer of the model", () => {
       )[0]!.value;
     expect(valueOf("too many visitors")).toBeNull();
     expect(valueOf("too many views of /canteen or /top10")).toBeNull();
+    expect(valueOf("alert for /product?variant=42 views")).toBeNull();
     for (const sentence of [
       "over 100",
       "超过一百",
@@ -185,6 +186,7 @@ describe("the answer of the model", () => {
       "one hundred",
       "１００超",
       "/pricingの閲覧数が100を超えたら通知",
+      "/pricing?variant=42の閲覧数が100を超えたら通知",
     ])
       expect(valueOf(sentence)).toBe(100);
     expect(
@@ -342,6 +344,7 @@ describe("the answer of the model", () => {
       }).siteId;
     expect(siteOf("/docs 下的访客超过 100", 2)).toBeNull();
     expect(siteOf("/docs on Docs over 100", 2)).toBe("b");
+    expect(siteOf("Alert on /docs?ref=Docs over 100", 2)).toBeNull();
     expect(siteOf("文档站超过 100", 2)).toBe("b");
     expect(siteOf("over 100", 9)).toBeNull();
     expect(siteOf("App over 100", 3)).toBe("c");
@@ -412,6 +415,13 @@ describe("the answer of the model", () => {
     expect(cautionsOf("新访客少于 10 个")).toEqual(["visitorKind"]);
     expect(cautionsOf("Visitors from slack.com over 100")).toEqual([]);
     expect(cautionsOf("来自微信的访客超过 100 就通知我")).toEqual([]);
+    const report = (answer: object) =>
+      check("send it", { rule: "report", ...answer }).cautions;
+    expect(report({ frequency: "yearly" })).toEqual(["reportDate"]);
+    expect(report({ frequency: "quarterly" })).toEqual(["reportDate"]);
+    expect(report({ frequency: "monthly", day: 31 })).toEqual(["reportDate"]);
+    expect(report({ frequency: "monthly", day: 3 })).toEqual([]);
+    expect(report({ frequency: "monthly" })).toEqual([]);
   });
 });
 
