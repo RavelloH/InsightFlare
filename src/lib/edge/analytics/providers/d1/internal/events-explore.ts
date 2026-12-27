@@ -62,6 +62,7 @@ import {
   queryD1All,
   timeBucketCase,
 } from "./core";
+import { readExplorePages } from "./explore-shared-reads";
 import {
   attachExploreStatistics,
   eventStatisticSql,
@@ -1460,9 +1461,20 @@ async function presentEventExplore(
   guard();
   const read =
     typeof reader === "function" ? reader : reader.prepare(input, ref);
-  const current = await read(input);
+  const current = await readExplorePages(
+    env,
+    [binding, siteIds, privateProjection],
+    { limit, continued: Boolean(cursor) },
+    async () => {
+      const groups = await read(input);
+      return {
+        ...groups,
+        rows: orderExploreRows(groups.rows, columns, input.sort),
+      };
+    },
+  );
   guard();
-  let rows = orderExploreRows(current.rows, columns, input.sort);
+  let { rows } = current;
   if (privateProjection === "site-ranking") {
     // The whole merged group set, before presentation or paging. Keep public and
     // private ties identical even when lexical ID order differs from JSON row keys.
