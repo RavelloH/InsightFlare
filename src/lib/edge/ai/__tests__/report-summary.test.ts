@@ -174,6 +174,19 @@ describe("the summary of a report", () => {
     expect(time.leftMs).toBeGreaterThan(0);
   });
 
+  it.each(["Visitors doubled.", "访客翻倍。", "訪問者は半分になりました。"])(
+    "does not say %s, which is nowhere in the report",
+    async (sentence) => {
+      says(sentence, "Visitors went up by 16% on the week before.");
+      expect(
+        await summarizeReport(env, "en", report, { leftMs: 60_000 }),
+      ).toEqual({
+        ok: true,
+        sentences: ["Visitors went up by 16% on the week before."],
+      });
+    },
+  );
+
   it("is not tried again in a run once the model cannot be used", async () => {
     vi.mocked(askWorkersAi).mockResolvedValue({ ok: false, reason: "timeout" });
     const time = { leftMs: 60_000 };

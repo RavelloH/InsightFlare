@@ -187,6 +187,10 @@ One short sentence each, at most 3, each on its own line starting with "- ". Pla
 const FIELD_NAME =
   /topSourcesByVisits|topPagesByViews|visitsWithoutSource|comparedWith|changePercent|weekStarting|peakTime/u;
 
+/** Quantities without a digit, which the data never has. */
+const MULTIPLE =
+  /\b(?:doubl|tripl|quadrupl|halv)\p{L}*|\b(?:twice|thrice|half)\b|[倍番]|一半|半数|半數|半分/iu;
+
 /** Models like to put values into quotation marks, as the data does. */
 const withoutQuotedNumbers = (sentence: string) =>
   sentence.replace(/["“「]([\d.,:-]+%?)["”」]/gu, "$1");
@@ -269,7 +273,11 @@ async function writeSummary(
       .map(withoutQuotedNumbers);
     const problems = [
       ...findUnknownNumbers(sentences, facts),
-      ...sentences.flatMap((sentence) => FIELD_NAME.exec(sentence)?.[0] ?? []),
+      ...sentences.flatMap((sentence) =>
+        [FIELD_NAME, MULTIPLE].flatMap(
+          (pattern) => pattern.exec(sentence)?.[0] ?? [],
+        ),
+      ),
     ];
     if (sentences.length > 0 && problems.length === 0)
       return { ok: true, sentences };
