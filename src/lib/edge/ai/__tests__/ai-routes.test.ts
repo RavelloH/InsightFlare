@@ -287,7 +287,12 @@ describe("rule description route", () => {
 
   it("reports whether a sentence can be described", async () => {
     expect(await (await call()).json()).toMatchObject({
-      data: { available: true },
+      data: { available: true, reportSummaries: true },
+    });
+    // Scheduled reports do not count towards the limit per user.
+    vi.mocked(readConfig).mockResolvedValue({ userDailyLimit: 0 });
+    expect(await (await call()).json()).toMatchObject({
+      data: { available: false, reportSummaries: true },
     });
     vi.mocked(readConfig).mockResolvedValue({ enabled: false });
     expect(await (await call()).json()).toMatchObject({

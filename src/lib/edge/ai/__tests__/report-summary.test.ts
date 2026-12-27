@@ -84,6 +84,16 @@ describe("what the model gets to see of a report", () => {
     });
   });
 
+  it("rounds as the report does", () => {
+    const count = (visitors: number) => ({ views: 1, visitors, sessions: 1 });
+    const visitors = (now: number) =>
+      factsOf({ metrics: count(now), previous: count(200) }).totals;
+    expect(visitors(201)).toMatchObject({
+      visitors: { direction: "about the same" },
+    });
+    expect(visitors(202)).toMatchObject({ visitors: { changePercent: "1%" } });
+  });
+
   it("compares nothing with a period that had no visitors", () => {
     const none = { views: 0, visitors: 0, sessions: 0 };
     expect(factsOf({ previous: none })).toMatchObject({
@@ -105,10 +115,10 @@ describe("what the model gets to see of a report", () => {
   });
 
   it.each([
-    ["hour", { hour: "02:00", averagePerHour: "43" }],
-    ["day", { day: "2026-06-22", averagePerDay: "43" }],
-    ["week", { weekStarting: "2026-06-22", averagePerWeek: "43" }],
-    ["month", { month: "2026-06", averagePerMonth: "43" }],
+    ["hour", { hour: "02:00" }],
+    ["day", { day: "2026-06-22" }],
+    ["week", { weekStarting: "2026-06-22" }],
+    ["month", { month: "2026-06" }],
   ] as const)("names the %s that stands out", (interval, expected) => {
     expect(
       factsOf({ chart: chart(interval, [10, 20, 100, null]) }).peakTime,
@@ -147,12 +157,12 @@ describe("the summary of a report", () => {
   });
 
   it("is written again when it has other numbers or names of fields", async () => {
-    says("Visitors went up by 17%.", "Visitors went up by 16%.");
+    says("Visitors went up by 16%, from 4 pages.", "They went up by 16%.");
     expect(
       await summarizeReport(env, "en", report, { leftMs: 60_000 }),
     ).toMatchObject({ ok: true });
     const { messages } = vi.mocked(askWorkersAi).mock.calls[1]![2];
-    expect(messages.at(-1)!.content).toContain("17%");
+    expect(messages.at(-1)!.content).toContain("field: 4.");
 
     says("The topSourcesByVisits is github.com.", "");
     const time = { leftMs: 60_000 };
@@ -176,6 +186,21 @@ describe("the summary of a report", () => {
       reason: "no_time_left",
     });
     expect(askWorkersAi).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not hold up the report when the ledger hangs or fails", async () => {
+    vi.mocked(askWorkersAi).mockReturnValue(new Promise(() => {}));
+    const time = { leftMs: 20 };
+    expect(await summarizeReport(env, "en", report, time)).toEqual({
+      ok: false,
+      reason: "no_time_left",
+    });
+    expect(time.leftMs).toBe(0);
+
+    vi.mocked(askWorkersAi).mockRejectedValue(new Error("ledger is away"));
+    time.leftMs = 60_000;
+    await expect(summarizeReport(env, "en", report, time)).rejects.toThrow();
+    expect(time.leftMs).toBe(0);
   });
 
   it("is left out where a few visitors would be a trend", async () => {

@@ -1,6 +1,7 @@
 import type { AiFailure } from "@/lib/ai/chart-explanation";
 import {
   AI_MODELS,
+  aiBackgroundDailyLimit,
   type AiConfig,
   type AiModelDefinition,
   findAiModel,
@@ -61,6 +62,14 @@ export function isAiUsable(env: Env, config: AiConfig): boolean {
     config.dailyLimit > 0 &&
     config.userDailyLimit > 0
   );
+}
+
+/** Scheduled work does not depend on the limit per user. */
+export function isBackgroundAiUsable(env: Env, config: AiConfig): boolean {
+  return isAiUsable(env, {
+    ...config,
+    userDailyLimit: aiBackgroundDailyLimit(config),
+  });
 }
 
 /**

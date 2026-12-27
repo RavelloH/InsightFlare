@@ -10,6 +10,7 @@ import { notificationChartOf } from "@/lib/notifications/chart";
 import { formatNotificationNumber } from "@/lib/notifications/email-format";
 import { NOTIFICATION_EMAIL_MESSAGES } from "@/lib/notifications/email-i18n";
 import {
+  reportChange,
   type ReportNumbers,
   reportNumbers,
   reportPeriod,
@@ -46,8 +47,10 @@ export type ReportSummaryResult =
 const format = (value: number) => formatNotificationNumber(value, "en");
 
 /** Rounded in the same way as in the report itself. */
-const percent = (part: number, whole: number) =>
-  `${Math.round((part / whole) * 100)}%`;
+const percent = new Intl.NumberFormat("en", {
+  style: "percent",
+  maximumFractionDigits: 0,
+});
 
 /**
  * Next to a change there are no totals, which the report shows anyway: models
@@ -58,15 +61,15 @@ function totals(metrics: ReportNumbers, previous: ReportNumbers | null): Fact {
     (["visitors", "views", "sessions"] as const).map((metric) => {
       const value = metrics[metric];
       const before = previous?.[metric];
-      if (!before) return [metric, { value: format(value) }];
-      const size = percent(Math.abs(value - before), before);
+      const change = reportChange("en", value, before);
+      if (!change) return [metric, { value: format(value) }];
       return [
         metric,
-        size === "0%"
+        change === "0%"
           ? { direction: "about the same" }
           : {
-              direction: value > before ? "up" : "down",
-              changePercent: size,
+              direction: change.startsWith("+") ? "up" : "down",
+              changePercent: change.slice(1),
             },
       ];
     }),
@@ -85,7 +88,9 @@ function rowFacts(
     return {
       name: cleanName(String(name)).slice(0, MAX_NAME_LENGTH),
       count: format(amount),
-      ...(total > 0 ? { share: percent(Math.min(amount, total), total) } : {}),
+      ...(total > 0
+        ? { share: percent.format(Math.min(1, amount / total)) }
+        : {}),
     };
   });
 }
@@ -107,16 +112,15 @@ function busiest(data: Data): Fact | undefined {
   if (peak.value < MIN_VISITORS || peak.value < average * 1.5) return undefined;
   const text = dateFormatter(timeZone, interval === "hour")(peak.at * 1000);
   const visitors = format(peak.value);
-  const usual = format(Math.round(average));
   switch (interval) {
     case "hour":
-      return { hour: text.slice(-5), visitors, averagePerHour: usual };
+      return { hour: text.slice(-5), visitors };
     case "day":
-      return { day: text, visitors, averagePerDay: usual };
+      return { day: text, visitors };
     case "week":
-      return { weekStarting: text, visitors, averagePerWeek: usual };
+      return { weekStarting: text, visitors };
     case "month":
-      return { month: text.slice(0, 7), visitors, averagePerMonth: usual };
+      return { month: text.slice(0, 7), visitors };
   }
 }
 
@@ -176,12 +180,12 @@ Rules:
 Write in ${language}:
 1. How visitors changed, in percent, compared with the period in "comparedWith". Add views only if they moved in the other direction. Without "comparedWith", say how many visitors came.
 2. Which of "topSourcesByVisits" brought the most visits, with its share of all visits. If "topSourcesByVisits" is empty, say the share of "visitsWithoutSource" by its name.
-3. If the data has "peakTime", when most visitors came, how many, and the average next to it. Otherwise the page with the most views and its share.
+3. If the data has "peakTime", when most visitors came and how many. Otherwise the page with the most views and its share.
 One short sentence each, at most 3, each on its own line starting with "- ". Plain text only: no heading, no Markdown, no links. Use only ${language} words around the names, also for "up", "down" and "about the same".`;
 }
 
 const FIELD_NAME =
-  /topSourcesByVisits|topPagesByViews|visitsWithoutSource|comparedWith|changePercent|weekStarting|averagePer|peakTime/u;
+  /topSourcesByVisits|topPagesByViews|visitsWithoutSource|comparedWith|changePercent|weekStarting|peakTime/u;
 
 /** Models like to put values into quotation marks, as the data does. */
 const withoutQuotedNumbers = (sentence: string) =>
@@ -189,13 +193,47 @@ const withoutQuotedNumbers = (sentence: string) =>
 
 /**
  * Two or three sentences about a report that is about to be sent. Whatever
- * goes wrong, the report is complete without them.
+ * goes wrong, the report is complete without them. The time also covers what
+ * is around the model, such as the ledger, which goes on alone after it.
  */
 export async function summarizeReport(
   env: Env,
   locale: Locale,
   data: Data,
   time: ReportSummaryTime,
+): Promise<ReportSummaryResult> {
+  if (time.leftMs <= 0) return { ok: false, reason: "no_time_left" };
+  const startedAt = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<ReportSummaryResult>((resolve) => {
+    timer = setTimeout(
+      () => resolve({ ok: false, reason: "no_time_left" }),
+      time.leftMs,
+    );
+  });
+  // It would not go better for the next report.
+  let canGoOn = false;
+  try {
+    const result = await Promise.race([
+      writeSummary(env, locale, data, startedAt + time.leftMs),
+      deadline,
+    ]);
+    canGoOn =
+      result.ok ||
+      result.reason === "unreliable" ||
+      result.reason === "too_little_data";
+    return result;
+  } finally {
+    clearTimeout(timer);
+    time.leftMs = canGoOn ? time.leftMs - (Date.now() - startedAt) : 0;
+  }
+}
+
+async function writeSummary(
+  env: Env,
+  locale: Locale,
+  data: Data,
+  endsAt: number,
 ): Promise<ReportSummaryResult> {
   const { metrics, previous } = reportNumbers(data);
   if (Math.max(metrics.visitors, previous?.visitors ?? 0) < MIN_VISITORS)
@@ -206,9 +244,9 @@ export async function summarizeReport(
     { role: "user", content: facts },
   ];
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
-    if (time.leftMs <= 0) return { ok: false, reason: "no_time_left" };
     const config = await readAiConfig(env);
-    const startedAt = Date.now();
+    const leftMs = endsAt - Date.now();
+    if (leftMs <= 0) return { ok: false, reason: "no_time_left" };
     const answer = await askWorkersAi(
       env,
       {
@@ -222,20 +260,15 @@ export async function summarizeReport(
         feature: AI_REPORT_FEATURE,
         messages,
         maxTokens: MAX_OUTPUT_TOKENS,
-        timeoutMs: Math.min(REQUEST_TIMEOUT_MS, time.leftMs),
+        timeoutMs: Math.min(REQUEST_TIMEOUT_MS, leftMs),
       },
     );
-    time.leftMs -= Date.now() - startedAt;
-    if (!answer.ok) {
-      // It would not go better for the next report.
-      time.leftMs = 0;
-      return { ok: false, reason: answer.reason };
-    }
+    if (!answer.ok) return answer;
     const sentences = parseFindings(answer.text)
       .slice(0, MAX_SENTENCES)
       .map(withoutQuotedNumbers);
     const problems = [
-      ...findUnknownNumbers(sentences, facts, MAX_ROWS),
+      ...findUnknownNumbers(sentences, facts),
       ...sentences.flatMap((sentence) => FIELD_NAME.exec(sentence)?.[0] ?? []),
     ];
     if (sentences.length > 0 && problems.length === 0)

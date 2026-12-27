@@ -84,6 +84,8 @@ describe("renderNotificationEmail", () => {
       locale: "en",
     });
     expect(html).toContain("AI summary");
+    expect(html).toContain(overview[0]);
+    expect(html).toContain("1,510");
     expect(html.indexOf(overview[0]!)).toBeLessThan(html.indexOf("1,510"));
     expect(html).toContain("&lt;b&gt;google.com&lt;/b&gt; led.");
     expect(text).toContain(`AI summary:\n- ${overview[0]}`);

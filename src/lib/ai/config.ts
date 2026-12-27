@@ -108,7 +108,10 @@ export function defaultAiConfig(): AiConfig {
   };
 }
 
-/** Neurons per UTC day for all scheduled work together. */
+/**
+ * Neurons per UTC day for all scheduled work together. As with every limit,
+ * requests are let in by their estimate, which is a cautious one.
+ */
 export function aiBackgroundDailyLimit({
   dailyLimit,
 }: Pick<AiConfig, "dailyLimit">): number {

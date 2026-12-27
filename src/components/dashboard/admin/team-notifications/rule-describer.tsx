@@ -103,11 +103,11 @@ export function RuleDescriber({
 }) {
   const t = messages.aiRules;
   const [sentence, setSentence] = useState(isDemo ? t.example : "");
-  const isAvailable = useAiAvailable(teamId);
+  const { available } = useAiAvailable(teamId);
   const describe = useMutation({
     mutationFn: (text: string) => requestRule(teamId, locale, text),
   });
-  if (isAvailable !== true) return null;
+  if (!available) return null;
 
   const text = sentence.trim();
   const submit = () => {

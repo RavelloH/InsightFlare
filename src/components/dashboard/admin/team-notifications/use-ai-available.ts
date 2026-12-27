@@ -6,8 +6,8 @@ import { fetchPrivateJson } from "@/lib/dashboard/client/request";
 export const AI_RULE_PATH = "/api/private/ai/describe-rule";
 export const isDemo = import.meta.env.VITE_DEMO_MODE === "1";
 
-/** Undefined until it is known. */
-export function useAiAvailable(teamId: string): boolean | undefined {
+/** Each is undefined until it is known. */
+export function useAiAvailable(teamId: string): Partial<DescribeRuleStatus> {
   const { data } = useQuery({
     queryKey: ["dashboard", "ai-rule-status", teamId],
     queryFn: async ({ signal }) =>
@@ -22,5 +22,5 @@ export function useAiAvailable(teamId: string): boolean | undefined {
     staleTime: 5 * 60_000,
     retry: false,
   });
-  return isDemo || data?.available;
+  return isDemo ? { available: true, reportSummaries: true } : (data ?? {});
 }

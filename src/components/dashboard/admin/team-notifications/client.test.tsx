@@ -129,7 +129,7 @@ describe("notification rule form", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     vi.mocked(fetchPrivateJson).mockResolvedValue({
-      data: { available: true },
+      data: { available: true, reportSummaries: true },
     });
     request.mockImplementation((async (route: string, options?: object) => {
       if (options && "method" in options) return rule;
@@ -503,7 +503,7 @@ describe("notification rule form", () => {
 
   it("does not offer a summary without AI", async () => {
     vi.mocked(fetchPrivateJson).mockResolvedValue({
-      data: { available: false },
+      data: { available: true, reportSummaries: false },
     });
     await click(copy.createRule);
     await vi.waitFor(() => expect(fetchPrivateJson).toHaveBeenCalled());
