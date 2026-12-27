@@ -109,6 +109,11 @@ S.onVisit_ = (visit) => {
   // The next page starts in a state of its own.
   acted = undefined;
 };
+const nextSkip = S.onSkip_;
+S.onSkip_ = () => {
+  nextSkip?.();
+  acted = undefined;
+};
 S.modes_.push(() => {
   acted = undefined;
   if (changes || !allowed()) return;

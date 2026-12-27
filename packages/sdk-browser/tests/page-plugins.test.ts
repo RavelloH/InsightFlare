@@ -3,6 +3,7 @@ import {
   DEFAULT_ELEMENT_IMPRESSION,
   DEFAULT_ENGAGEMENT,
 } from "@insightflare/sdk-config/page-plugins";
+import { validateCollectBatchV1 } from "@insightflare/sdk-core/collect-batch-v1";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import type { Window } from "happy-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -511,10 +512,18 @@ describe("elements in view", () => {
 });
 
 describe("time spent on a page", () => {
-  function reading(part = {}, features: TrackerFeature[] = ["pageview"]) {
+  function reading(
+    part = {},
+    features: TrackerFeature[] = ["pageview"],
+    extra: LoadOptions = {},
+  ) {
     let now = 0;
     const page = visit([...features, "engagement"], {
-      config: { engagement: { ...DEFAULT_ENGAGEMENT, ...part } },
+      ...extra,
+      config: {
+        ...extra.config,
+        engagement: { ...DEFAULT_ENGAGEMENT, ...part },
+      },
       monotonicNow: () => now,
     });
     return {
@@ -615,6 +624,258 @@ describe("time spent on a page", () => {
     page.pagehide();
     expect(await named(page, "#engagement")).toHaveLength(1);
     expect(page.sent).toHaveLength(1);
+  });
+
+  it("closes the prior visit segment at a beforeSend-vetoed SPA route and suppresses vetoed-route activity", async () => {
+    const t = reading({}, ["pageview", "spa"], {
+      url: "https://example.com/public",
+      options: {
+        beforeSend(record) {
+          if (record.kind === "pageview" && record.context.pathname === "/veto")
+            return null;
+          return record;
+        },
+      },
+    });
+    const publicVisitId = t.page.api().getVisitId();
+    expect(publicVisitId).toBeTruthy();
+
+    t.at(2000);
+    route(t.page, "/veto");
+    expect(t.page.api().getVisitId()).toBeNull();
+
+    t.at(12_000);
+    t.act("pointerdown");
+
+    t.at(14_000);
+    route(t.page, "/after");
+    const afterVisitId = t.page.api().getVisitId();
+    expect(afterVisitId).toBeTruthy();
+    expect(afterVisitId).not.toBe(publicVisitId);
+
+    t.at(16_000);
+    t.page.pagehide();
+
+    const rows = await named(t.page, "#engagement");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      identity: { kind: "visit", visitId: publicVisitId },
+      context: { pathname: "/public" },
+      properties: {
+        activeMs: 2000,
+        visibleMs: 2000,
+        idleMs: 0,
+        endReason: "route",
+        method: "activity_timeout",
+      },
+    });
+    expect(rows[1]).toMatchObject({
+      identity: { kind: "visit", visitId: afterVisitId },
+      context: { pathname: "/after" },
+      properties: {
+        activeMs: 2000,
+        visibleMs: 2000,
+        idleMs: 0,
+        endReason: "leave",
+        method: "activity_timeout",
+      },
+    });
+    for (const batch of t.page.sent) {
+      const parsed = validateCollectBatchV1(
+        JSON.parse(String(batch.init?.body)),
+      );
+      expect(parsed.ok).toBe(true);
+    }
+  });
+
+  it("suppresses standalone engagement on a beforeSend-vetoed manual api.page() route", async () => {
+    const t = reading({}, [], {
+      url: "https://example.com/public",
+      options: {
+        beforeSend(record) {
+          if (record.kind === "pageview" && record.context.pathname === "/veto")
+            return null;
+          return record;
+        },
+      },
+    });
+    t.page.api().page();
+    const publicVisitId = t.page.api().getVisitId();
+    expect(publicVisitId).toBeTruthy();
+
+    t.at(2000);
+    t.page.win.history.pushState({}, "", "/veto");
+    t.page.api().page();
+    expect(t.page.api().getVisitId()).toBeNull();
+
+    t.at(12_000);
+    t.act("pointerdown");
+
+    t.at(14_000);
+    t.page.win.history.pushState({}, "", "/after");
+    t.page.api().page();
+    const afterVisitId = t.page.api().getVisitId();
+    expect(afterVisitId).toBeTruthy();
+
+    t.at(16_000);
+    t.page.pagehide();
+
+    const rows = await named(t.page, "#engagement");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      identity: { kind: "visit", visitId: publicVisitId },
+      context: { pathname: "/public" },
+      properties: { activeMs: 2000, visibleMs: 2000, endReason: "route" },
+    });
+    expect(rows[1]).toMatchObject({
+      identity: { kind: "visit", visitId: afterVisitId },
+      context: { pathname: "/after" },
+      properties: { activeMs: 2000, visibleMs: 2000, endReason: "leave" },
+    });
+  });
+
+  it("handles initial veto and repeated consecutive vetoes without fabricating visits or engagement", async () => {
+    const t = reading({}, ["pageview", "spa"], {
+      url: "https://example.com/veto-0",
+      options: {
+        beforeSend(record) {
+          if (
+            record.kind === "pageview" &&
+            record.context.pathname.startsWith("/veto")
+          )
+            return null;
+          return record;
+        },
+      },
+    });
+    expect(t.page.api().getVisitId()).toBeNull();
+    t.at(3000);
+    t.act("pointerdown");
+
+    t.at(5000);
+    route(t.page, "/public");
+    const publicVisitId = t.page.api().getVisitId();
+    expect(publicVisitId).toBeTruthy();
+
+    t.at(7000);
+    route(t.page, "/veto-1");
+    expect(t.page.api().getVisitId()).toBeNull();
+    t.at(9000);
+    t.act("pointerdown");
+
+    t.at(10_000);
+    route(t.page, "/veto-2");
+    expect(t.page.api().getVisitId()).toBeNull();
+    t.at(11_000);
+    t.act("pointerdown");
+
+    t.at(13_000);
+    route(t.page, "/after");
+    const afterVisitId = t.page.api().getVisitId();
+    expect(afterVisitId).toBeTruthy();
+    expect(afterVisitId).not.toBe(publicVisitId);
+
+    t.at(15_000);
+    t.page.pagehide();
+
+    const rows = await named(t.page, "#engagement");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      identity: { kind: "visit", visitId: publicVisitId },
+      context: { pathname: "/public" },
+      properties: { activeMs: 2000, visibleMs: 2000, endReason: "route" },
+    });
+    expect(rows[1]).toMatchObject({
+      identity: { kind: "visit", visitId: afterVisitId },
+      context: { pathname: "/after" },
+      properties: { activeMs: 2000, visibleMs: 2000, endReason: "leave" },
+    });
+  });
+
+  it("does not emit prior engagement when consent is revoked inside beforeSend, and recovers cleanly when consent returns", async () => {
+    const t = reading({}, ["pageview", "spa"], {
+      url: "https://example.com/public",
+      options: {
+        beforeSend(record) {
+          if (
+            record.kind === "pageview" &&
+            record.context.pathname === "/veto"
+          ) {
+            t.page.api().setMode("disabled");
+            return null;
+          }
+          return record;
+        },
+      },
+    });
+    expect(t.page.api().getVisitId()).toBeTruthy();
+
+    t.at(2000);
+    route(t.page, "/veto");
+    expect(t.page.api().getMode()).toBe("disabled");
+    expect(t.page.api().getVisitId()).toBeNull();
+    expect(await named(t.page, "#engagement")).toEqual([]);
+
+    t.at(6000);
+    t.act("pointerdown");
+    t.page.hide();
+    t.page.show();
+    expect(await named(t.page, "#engagement")).toEqual([]);
+
+    t.at(10_000);
+    t.page.win.history.pushState({}, "", "/recovered");
+    t.page.api().setMode("active");
+    const recoveredVisitId = t.page.api().getVisitId();
+    expect(recoveredVisitId).toBeTruthy();
+
+    t.at(12_000);
+    t.page.pagehide();
+
+    const rows = await named(t.page, "#engagement");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      identity: { kind: "visit", visitId: recoveredVisitId },
+      context: { pathname: "/recovered" },
+      properties: { activeMs: 2000, visibleMs: 2000, endReason: "leave" },
+    });
+  });
+
+  it("preserves the active engagement segment when api.page() is called re-entrantly inside beforeSend", async () => {
+    let calledReentrant = false;
+    const t = reading({}, ["pageview", "spa"], {
+      url: "https://example.com/public",
+      options: {
+        beforeSend(record) {
+          if (
+            record.kind === "event" &&
+            record.name === "ping" &&
+            !calledReentrant
+          ) {
+            calledReentrant = true;
+            t.page.api().page();
+          }
+          return record;
+        },
+      },
+    });
+    const publicVisitId = t.page.api().getVisitId();
+    expect(publicVisitId).toBeTruthy();
+
+    t.at(2000);
+    expect(t.page.api().track("ping")).toBe(true);
+    expect(calledReentrant).toBe(true);
+    expect(t.page.api().getVisitId()).toBe(publicVisitId);
+
+    t.at(5000);
+    t.page.pagehide();
+
+    const rows = await named(t.page, "#engagement");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      identity: { kind: "visit", visitId: publicVisitId },
+      context: { pathname: "/public" },
+      properties: { activeMs: 5000, visibleMs: 5000, endReason: "leave" },
+    });
   });
 });
 

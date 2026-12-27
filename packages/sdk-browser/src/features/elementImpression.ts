@@ -99,6 +99,11 @@ S.onVisit_ = (visit) => {
   nextVisit?.(visit);
   start();
 };
+const nextSkip = S.onSkip_;
+S.onSkip_ = () => {
+  nextSkip?.();
+  start();
+};
 S.modes_.push(start);
 // Nothing is seen in a hidden tab.
 for (const type of ["visibilitychange", "pageshow"])

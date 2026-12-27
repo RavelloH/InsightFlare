@@ -44,7 +44,6 @@ export interface Visit {
   href_: string;
   /** Approved URL for analytics; navigation always uses href_. */
   displayHref_?: string;
-  excludedUrl_?: boolean;
   /** referrer recorded on the pageview */
   ref_: string;
   /** per-visit revision for visibility / leave / identify / performance */
@@ -117,7 +116,6 @@ export const S: {
     prepare_: (
       visit: Visit | null | undefined,
       epoch: number,
-      opening: boolean,
     ) => URL | undefined;
     target_?: (
       input: URL,
@@ -317,15 +315,10 @@ if (IF_PAGE_URL_HOOK)
 
     /** Frozen display URL for Visit-bound snapshots. Standalone records still
      * require their own current page hook decision. */
-    function prepare_(
-      visit: Visit | null | undefined,
-      epoch: number,
-      opening: boolean,
-    ) {
+    function prepare_(visit: Visit | null | undefined, epoch: number) {
       if (visit?.displayHref_) return new URL(visit.displayHref_);
       const hook = options().transformUrl;
       if (hook === undefined) return;
-      if (visit && opening) visit.excludedUrl_ = true;
       const url = new URL(visit?.href_ ?? location.href);
       cleanUrl(url);
       if (IF_URL_PARAMETER_POLICY) {
@@ -333,9 +326,7 @@ if (IF_PAGE_URL_HOOK)
         url.search = fields.query ?? "";
         url.hash = fields.hash ?? "";
       }
-      const display = rewrittenUrl(url, hook, epoch, "page");
-      if (visit && opening) visit.excludedUrl_ = false;
-      return display;
+      return rewrittenUrl(url, hook, epoch, "page");
     }
     return {
       rewritten_,
@@ -434,7 +425,7 @@ export function capture(fields: Facts, visit = S.visit_, at = Date.now()) {
   hooking = true;
   try {
     const display = IF_PAGE_URL_HOOK
-      ? S.pageUrlHook_!.prepare_(visit, epoch, fields.kind === "pageview")
+      ? S.pageUrlHook_!.prepare_(visit, epoch)
       : undefined;
     let record = clone({
       ...fields,
@@ -487,6 +478,9 @@ export function startVisit(
   at = Date.now(),
   href = location.href,
 ) {
+  const reentrant = hooking;
+  syncMode();
+  const epoch = S.epoch_;
   const visit: Visit = {
     id_: uuid(),
     restored_: navigation === "restore" ? true : undefined,
@@ -520,12 +514,17 @@ export function startVisit(
       visiting--;
     }
     if (!visiting) S.pre_?.(true);
-  } else if (IF_PAGE_URL_HOOK && visit.excludedUrl_ && allowed()) {
-    // A suppressed route must not give subsequent events the previous
+  } else if (!reentrant && admits(epoch)) {
+    // A dropped pageview must not give subsequent events the previous
     // Visit's URL/identity. Observe later routes without inventing a Visit.
     S.visit_ = null;
     S.hadVisit_ = true;
-    S.onSkip_?.();
+    visiting++;
+    try {
+      S.onSkip_?.();
+    } finally {
+      visiting--;
+    }
     if (!visiting) S.pre_?.(true);
   }
 }

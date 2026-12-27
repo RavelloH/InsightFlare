@@ -243,6 +243,62 @@ describe("the data layer", () => {
     push(page, { event: "after_reenable" });
     expect(await names(page)).toEqual(["after_reenable"]);
   });
+
+  it("discards buffered dataLayer and commerce items when the initial route is vetoed by beforeSend", async () => {
+    vi.useFakeTimers();
+    try {
+      const page = load(["pageview", "spa", "dataLayer", "commerce"], {
+        url: "https://example.com/secret",
+        readyState: "loading",
+        config: {
+          dataLayer: DEFAULT_DATA_LAYER,
+          commerce: DEFAULT_COMMERCE,
+        },
+        options: {
+          beforeSend(record) {
+            if (
+              record.kind === "pageview" &&
+              record.context.pathname === "/secret"
+            )
+              return null;
+            return record;
+          },
+        },
+        before(win) {
+          (win as any).dataLayer = [
+            { event: "secret_view", plan: "pro" },
+            {
+              event: "purchase",
+              ecommerce: {
+                value: 19.99,
+                currency: "USD",
+                items: [{ item_id: "SKU-SECRET" }],
+              },
+            },
+          ];
+        },
+      });
+      open.push(page);
+
+      push(page, { event: "secret_before_dcl" });
+      page.domReady();
+      expect(await page.records()).toEqual([]);
+
+      page.win.history.pushState({}, "", "/public");
+      vi.advanceTimersByTime(300);
+
+      const records = await page.records();
+      expect(records.map((row) => [row.kind, row.context.pathname])).toEqual([
+        ["pageview", "/public"],
+      ]);
+      expect(await events(page)).toEqual([]);
+
+      push(page, { event: "public_view" });
+      expect(await names(page)).toEqual(["public_view"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("shop events", () => {

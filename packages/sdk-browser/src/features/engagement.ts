@@ -21,6 +21,7 @@ interface Segment {
   active_: number;
 }
 let segment: Segment | undefined;
+let skipped = false;
 
 function count(part: Segment) {
   const now = Math.min(performance.now(), part.start_ + DAY_MS);
@@ -31,6 +32,7 @@ function count(part: Segment) {
 function begin() {
   if (
     segment ||
+    skipped ||
     document.hidden ||
     !allowed() ||
     // The first automatic page view is about to open the visit.
@@ -84,13 +86,21 @@ for (const type of ["pointerdown", "keydown", "wheel", "touchmove"])
 const nextVisit = S.onVisit_;
 S.onVisit_ = (visit) => {
   nextVisit?.(visit);
+  skipped = false;
   end("route");
   begin();
+};
+const nextSkip = S.onSkip_;
+S.onSkip_ = () => {
+  nextSkip?.();
+  skipped = true;
+  end("route");
 };
 hideHooks.push((leave) => end(leave ? "leave" : "hidden"));
 for (const type of ["visibilitychange", "pageshow"])
   listen(type, FEATURE, begin);
 S.modes_.push(() => {
   if (segment?.epoch_ != S.epoch_) segment = undefined;
+  if (!allowed()) skipped = false;
   begin();
 });
