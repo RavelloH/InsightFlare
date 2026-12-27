@@ -29,9 +29,9 @@ import {
   queryEventRecordPageFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/events-records";
 import { queryEventSummaryMetricsFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-summary";
+import { queryEventTotalsTrendFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-totals";
 import {
   queryEventsTrendFromD1,
-  queryEventTotalsTrendFromD1,
   queryEventTypeTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/events-trend";
 import { sqlTrimExpression } from "@/lib/edge/analytics/providers/d1/internal/filter-sql-scalar-compare";

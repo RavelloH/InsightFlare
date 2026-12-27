@@ -58,6 +58,7 @@ import {
 import { adaptFixedDataset } from "@/lib/custom-dashboards/query/canvas-fixed-dataset";
 import {
   canonicalCanvasQueryKey,
+  type CanvasReadMerge,
   type CanvasRequestScheduler,
   createCanvasRequestScheduler,
 } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
@@ -1564,6 +1565,10 @@ export interface CanvasCardReadOptions {
     input: DashboardQueryInput,
     signal: AbortSignal,
   ) => Promise<unknown>;
+  /** How fixed reads that can share a scan of the data run together. */
+  readonly mergeFixed?: (
+    input: DashboardQueryInput,
+  ) => CanvasReadMerge | undefined;
   /** Only the authenticated private host supplies the verified scoped resolver. */
   readonly resolveScopedExplore?: (
     source: CanvasScopedExploreSource,
@@ -1632,6 +1637,7 @@ type ResolvedCanvasRead = <T>(
   authority: readonly unknown[],
   operation: readonly unknown[],
   execute: (signal: AbortSignal) => Promise<T>,
+  merge?: CanvasReadMerge,
 ) => Promise<T>;
 
 function comparisonMode(
@@ -2460,6 +2466,7 @@ async function readCanvasCardQueries(
     authority: readonly unknown[],
     operation: readonly unknown[],
     execute: (signal: AbortSignal) => Promise<T>,
+    merge?: CanvasReadMerge,
   ) => {
     options.signal?.throwIfAborted();
     if (!authority.length) throw new Error("capability-denied");
@@ -2474,6 +2481,7 @@ async function readCanvasCardQueries(
       operation,
       execute,
       options.signal,
+      merge,
     );
     cache.set(key, pending);
     return pending;
@@ -2514,7 +2522,12 @@ async function readCanvasCardQueries(
       intent,
       sourceAuthority,
     );
-    return runResolved(authority, operation, execute);
+    return runResolved(
+      authority,
+      operation,
+      execute,
+      intent.kind === "fixed" ? options.mergeFixed?.(intent.input) : undefined,
+    );
   };
   type FixedQuery = Exclude<DashboardQueryV2, { kind: "explore" }>;
   const delayedReferences: { index: number; query: FixedQuery }[] = [];
