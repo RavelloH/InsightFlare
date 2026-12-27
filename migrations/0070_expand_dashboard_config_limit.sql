@@ -35,7 +35,7 @@ CREATE TABLE dashboards_next (
   -- Cards with bindings plus defaults and layout. The application contract
   -- for config_version validates it.
   config_json TEXT NOT NULL
-    CHECK (length(config_json) <= 1048576),
+    CHECK (length(CAST(config_json AS BLOB)) <= 1048576),
   config_version INTEGER NOT NULL DEFAULT 1
     CHECK (config_version >= 1),
   -- Optimistic concurrency token incremented on every write.
