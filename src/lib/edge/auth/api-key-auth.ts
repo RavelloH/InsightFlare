@@ -104,11 +104,11 @@ export async function authenticateApiKey(
     row.last_used_at === null ||
     row.last_used_at < now - API_KEY_USAGE_WRITE_INTERVAL_SECONDS
   ) {
-    const update = markApiKeyUsed(env, row.id);
+    const update = writeLastUsed(() => markApiKeyUsed(env, row.id));
     if (ctx) {
       ctx.waitUntil(update);
     } else {
-      await writeLastUsed(update);
+      await update;
     }
   }
 
