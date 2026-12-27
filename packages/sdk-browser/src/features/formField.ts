@@ -33,7 +33,9 @@ let paused: FieldUse | undefined;
 /** Fields that were a password at some point, whatever they show now. */
 const passwords = new WeakSet<Element>();
 /** Tracked fields cached after passing privacy checks; cleared on submit/reset. */
-let seen = new WeakMap<Element, FieldUse>();
+let seen = new WeakMap<Element, [HTMLFormElement, FieldUse, string]>();
+const fieldKey = (field: HTMLInputElement) =>
+  `${field.type}\0${field.getAttribute("data-insightflare-name") ?? ""}\0${field.getAttribute("id") ?? ""}\0${field.getAttribute("name") ?? ""}`;
 /** Observers tracking dynamically inserted or toggled password inputs per form. */
 const observers = new Map<HTMLFormElement, MutationObserver>();
 
@@ -173,7 +175,7 @@ function touched(event: Event): FieldUse | undefined {
     // It already had the focus.
     if (event.type != "focusin") begin(use);
   }
-  seen.set(field, use);
+  seen.set(field, [form, use, fieldKey(field)]);
   return use;
 }
 
@@ -193,9 +195,20 @@ listen("visibilitychange", FEATURE, () => {
 
 for (const type of ["input", "change"])
   listen(type, FEATURE, (event) => {
+    if (!event.isTrusted) return;
     const field = event.target as HTMLInputElement;
-    if (!event.isTrusted || passwords.has(field) || seen.get(field)?.changed_)
-      return;
+    if (passwords.has(field)) return;
+    const entry = seen.get(field);
+    if (
+      entry &&
+      entry[1].changed_ &&
+      entry[0] === field.form &&
+      entry[2] === fieldKey(field)
+    ) {
+      settle();
+      if (seen.get(field) === entry && entry[1].visit_ === (S.visit_ ?? null))
+        return;
+    }
     const use = touched(event);
     if (!use || use.changed_) return;
     use.changed_ = true;
