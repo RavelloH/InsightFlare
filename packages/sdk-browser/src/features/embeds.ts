@@ -190,14 +190,20 @@ export function showing(embed: Embed, id: unknown) {
 
 export const post = (embed: Embed, message: object) => {
   syncMode();
-  if (!allowed() || embed.frame_.src != embed.src_ || isPrivate(embed.frame_))
-    return;
-  try {
-    embed.frame_.contentWindow?.postMessage(
-      JSON.stringify(message),
-      new URL(embed.frame_.src).origin,
-    );
-  } catch {
-    // Frame src may be cleared or invalid during SPA unmount.
+  const target =
+    allowed() && embed.frame_.src == embed.src_ && !isPrivate(embed.frame_)
+      ? embed.frame_.contentWindow
+      : null;
+  if (target) {
+    try {
+      target.postMessage(
+        JSON.stringify(message),
+        new URL(embed.frame_.src).origin,
+      );
+      return;
+    } catch {
+      // Frame src may be cleared or invalid during SPA unmount.
+    }
   }
+  if (!embed.heard_) embed.asked_ = false;
 };

@@ -859,4 +859,90 @@ describe("embedded player caching, polling, and shared listeners", () => {
     vi.advanceTimersByTime(1000);
     expect(yt3.asked()).toEqual([]);
   });
+
+  it("retries an undispatched YouTube handshake after temporary iframe/ancestor privacy or disabled mode without duplicating sent handshakes", async () => {
+    for (const attr of [
+      "data-insightflare-private",
+      "data-insightflare-ignore",
+    ]) {
+      for (const target of ["iframe", "ancestor"] as const) {
+        const page = visitBoth(
+          `<div id="wrap"><iframe src="${YT_SRC}"></iframe></div>`,
+        );
+        const yt = embed(page, 0);
+        const markerNode =
+          target === "iframe" ? yt.frame : page.doc.querySelector("#wrap")!;
+
+        // 1. First focus on public iframe schedules the 1000ms YouTube handshake.
+        yt.click();
+        expect(yt.asked()).toEqual([]);
+        expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+        // 2. Temporary privacy/ignore marker blocks post() when the timer fires.
+        markerNode.setAttribute(attr, "");
+        vi.advanceTimersByTime(1000);
+        expect(yt.asked()).toEqual([]);
+        expect(vi.getTimerCount()).toBe(0);
+
+        // Still zero posts and zero timers while private, even after refocus + bounded polling.
+        yt.click();
+        vi.advanceTimersByTime(60000);
+        expect(yt.asked()).toEqual([]);
+        expect(vi.getTimerCount()).toBe(0);
+
+        // 3. Removing the marker and refocusing retries the undispatched handshake.
+        markerNode.removeAttribute(attr);
+        yt.click();
+        expect(yt.asked()).toEqual([]);
+        expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+        vi.advanceTimersByTime(1000);
+        expect(yt.asked()).toEqual([
+          [
+            { event: "listening", channel: "widget" },
+            "https://www.youtube.com",
+          ],
+        ]);
+
+        // 4. Already-dispatched handshake must not duplicate on bounded polling,
+        //    refocus, or subsequent temporary privacy toggles.
+        vi.advanceTimersByTime(60000);
+        yt.click();
+        vi.advanceTimersByTime(1000);
+        markerNode.setAttribute(attr, "");
+        markerNode.removeAttribute(attr);
+        yt.click();
+        vi.advanceTimersByTime(60000);
+        expect(yt.asked()).toHaveLength(1);
+
+        // 5. Established handshake tracks playback and does not duplicate on refocus.
+        yt.say(ytInfo({ playerState: 1, currentTime: 0, duration: 20 }));
+        yt.click();
+        vi.advanceTimersByTime(1000);
+        expect(yt.asked()).toHaveLength(1);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(await summary(page)).toEqual([["start"]]);
+      }
+    }
+
+    // Consent disabled before the 1000ms timeout also blocks post() and retries once re-enabled.
+    const page = visitBoth(`<iframe src="${YT_SRC}"></iframe>`);
+    const yt = embed(page, 0);
+    yt.click();
+    page.api().setMode("disabled");
+    vi.advanceTimersByTime(1000);
+    expect(yt.asked()).toEqual([]);
+
+    page.api().setMode("active");
+    yt.click();
+    vi.advanceTimersByTime(1000);
+    expect(yt.asked()).toEqual([
+      [{ event: "listening", channel: "widget" }, "https://www.youtube.com"],
+    ]);
+
+    // Refocusing after dispatch does not duplicate.
+    yt.click();
+    vi.advanceTimersByTime(60000);
+    expect(yt.asked()).toHaveLength(1);
+  });
 });
