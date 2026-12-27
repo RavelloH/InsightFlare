@@ -11,6 +11,10 @@ import {
   fetchInsightFeed,
   saveInsightSettings,
 } from "@/lib/dashboard/client/data/insights";
+import {
+  fetchPrivateJson,
+  fetchPrivateJsonMutate,
+} from "@/lib/dashboard/client/request";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import { getMessages } from "@/lib/i18n/messages";
 
@@ -21,6 +25,11 @@ vi.mock("@/lib/dashboard/client/data/insights", async (original) => ({
   ...(await original<object>()),
   fetchInsightFeed: vi.fn(),
   saveInsightSettings: vi.fn(),
+}));
+vi.mock("@/lib/dashboard/client/request", async (original) => ({
+  ...(await original<object>()),
+  fetchPrivateJson: vi.fn(),
+  fetchPrivateJsonMutate: vi.fn(),
 }));
 vi.mock("@/lib/router", () => ({
   default: ({ children }: { children: ReactNode }) => <a>{children}</a>,
@@ -119,6 +128,9 @@ describe("notification rule form", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    vi.mocked(fetchPrivateJson).mockResolvedValue({
+      data: { available: true },
+    });
     request.mockImplementation((async (route: string, options?: object) => {
       if (options && "method" in options) return rule;
       return route === "notification-rules"
@@ -335,21 +347,147 @@ describe("notification rule form", () => {
     );
   const choose = async (label: string, option: string) => {
     const press = (target: HTMLElement) => act(async () => target.click());
-    await press(
-      document.querySelector<HTMLElement>(
-        `[role=combobox][aria-label="${label}"]`,
-      )!,
-    );
-    await press(
-      Array.from(document.querySelectorAll<HTMLElement>("[role=option]")).find(
-        (item) => item.textContent === option,
-      )!,
-    );
+    const trigger = document.querySelector<HTMLElement>(
+      `[role=combobox][aria-label="${label}"]`,
+    )!;
+    await press(trigger);
+    const target = await vi.waitFor(() => {
+      const found = Array.from(
+        document.querySelectorAll<HTMLElement>("[role=option]"),
+      ).find((item) => item.textContent === option);
+      expect(found, option).toBeDefined();
+      return found!;
+    });
+    await press(target);
+    // The focus comes back last. It would close a list opened before that.
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
   };
   const posted = () =>
     request.mock.calls.find(([, options]) => options?.method === "POST")?.[1]
       ?.body;
   const text = () => document.body.textContent;
+
+  describe("from one sentence", () => {
+    const t = messages.aiRules;
+    const answer = (data: unknown) =>
+      vi.mocked(fetchPrivateJsonMutate).mockResolvedValueOnce({ data });
+    const describeIt = async () => {
+      await act(async () => {
+        const field =
+          document.querySelector<HTMLInputElement>("#rule-sentence")!;
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(field, "Too many visitors on Shop");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () =>
+        document
+          .querySelector("#rule-sentence")!
+          .dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+          ),
+      );
+    };
+    const described = {
+      settings: {
+        type: "threshold",
+        combinator: "all",
+        conditions: [
+          {
+            metric: "visitors",
+            eventKey: "",
+            filterDsl: 'geo.city in ["Atlantis"]',
+            window: "last_24h",
+            compare: "previous_period",
+            changeMode: "percent",
+            operator: ">",
+            value: null,
+          },
+        ],
+      },
+      siteId: "site-2",
+      unsupported: null,
+      cautions: ["delivery"],
+      missing: ["how many is too many"],
+      unseen: ["Atlantis"],
+    };
+
+    it("fills in the form, which is still to be checked and saved", async () => {
+      await click(copy.createRule);
+      await vi.waitFor(() => expect(text()).toContain(t.hint));
+      answer({ status: "ok", rule: described });
+      await describeIt();
+      await vi.waitFor(() => expect(text()).toContain(t.filled));
+      expect(fetchPrivateJsonMutate).toHaveBeenCalledExactlyOnceWith(
+        "/api/private/ai/describe-rule",
+        "POST",
+        { teamId: "team-1" },
+        { sentence: "Too many visitors on Shop", locale: "en" },
+      );
+      expect(text()).toContain(t.numberMissing);
+      expect(text()).toContain("“how many is too many”");
+      expect(text()).toContain("“Atlantis”");
+      expect(text()).toContain(t.cautions.delivery);
+      expect(text()).not.toContain(t.siteNotNamed);
+      expect(posted()).toBeUndefined();
+
+      await click(copy.createRule, 1);
+      expect(toast.error).toHaveBeenLastCalledWith(
+        copy.conditionErrors.invalid_value,
+      );
+      await type(copy.valueLabel, "500");
+      await click(copy.createRule, 1);
+      expect(posted()).toMatchObject({
+        siteId: "site-2",
+        type: "threshold",
+        condition: {
+          conditions: [
+            {
+              value: 500,
+              filter: { filterDsl: 'geo.city in ["Atlantis"]' },
+            },
+          ],
+        },
+      });
+    });
+
+    it("says when there is no rule or no site for it", async () => {
+      await click(copy.createRule);
+      await vi.waitFor(() => expect(text()).toContain(t.hint));
+      const none = { ...described, settings: null, siteId: null };
+      answer({ status: "ok", rule: { ...none, unsupported: "funnel" } });
+      await describeIt();
+      await vi.waitFor(() => expect(text()).toContain(t.unsupported.funnel));
+      answer({ status: "ok", rule: { ...described, siteId: "new-site" } });
+      await click(t.action);
+      await vi.waitFor(() => expect(text()).toContain(t.siteNotNamed));
+      answer({ status: "ok", rule: none });
+      await click(t.action);
+      await vi.waitFor(() => expect(text()).toContain(t.notARule));
+      answer({ status: "error", reason: "user_limit" });
+      await click(t.action);
+      await vi.waitFor(() => expect(text()).toContain(t.errors.user_limit));
+      vi.mocked(fetchPrivateJsonMutate).mockRejectedValueOnce(new Error("x"));
+      await click(t.action);
+      await vi.waitFor(() => expect(text()).toContain(t.errors.failed));
+      await click(copy.createRule, 1);
+      // The number of the rule in between is still missing.
+      expect(posted()).toBeUndefined();
+    });
+
+    it("is not offered for saved rules or without AI", async () => {
+      await click(`${copy.edit}: ${rule.name}`);
+      expect(fetchPrivateJson).not.toHaveBeenCalled();
+      await click(messages.teamSelect.cancel);
+      vi.mocked(fetchPrivateJson).mockResolvedValue({
+        data: { available: false },
+      });
+      await click(copy.createRule);
+      await vi.waitFor(() => expect(fetchPrivateJson).toHaveBeenCalled());
+      expect(document.querySelector("#rule-sentence")).toBeNull();
+    });
+  });
 
   it("creates a rule about the insights of all sites", async () => {
     await click(copy.createRule);

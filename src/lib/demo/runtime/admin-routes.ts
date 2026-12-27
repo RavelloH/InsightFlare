@@ -10,6 +10,7 @@ import {
   parseAiConfigUpdate,
   type PublicAiConfig,
 } from "@/lib/ai/config";
+import { AI_RULE_FEATURE } from "@/lib/ai/rule-description";
 import {
   defaultAnalyticsEngineConfig,
   redactAnalyticsEngineConfig,
@@ -81,35 +82,39 @@ let demoAiChanges: Partial<AiConfig> = {};
 
 function demoAiConfig(): PublicAiConfig {
   const config = { ...defaultAiConfig(), ...demoAiChanges };
-  const entry = {
+  const [today, neuronsPerRequest] = [25, 11.4];
+  const entries = [
+    [AI_CHART_FEATURE, today - 2] as const,
+    [AI_RULE_FEATURE, 2] as const,
+  ].map(([feature, requests]) => ({
     userId: getDemoUser().id,
-    feature: AI_CHART_FEATURE,
+    feature,
     model: AI_MODELS[0].id,
-    neurons: 262.2,
-    requests: 23,
-  };
+    neurons: requests * neuronsPerRequest,
+    requests,
+  }));
   return {
     ...config,
     bindingAvailable: true,
     models: AI_MODELS.map(({ id, label }) => ({ id, label, available: true })),
     usage: {
       day: new Date().toISOString().slice(0, 10),
-      usedNeurons: entry.neurons,
+      usedNeurons: today * neuronsPerRequest,
       reservedNeurons: 0,
       providerExhausted: false,
-      entries: [entry],
+      entries,
     },
     trend: {
       days: 30,
       today: new Date().toISOString().slice(0, 10),
       points: Array.from({ length: 30 }, (_, index) => {
-        const requests = index === 29 ? entry.requests : 9 + ((index * 7) % 23);
+        const requests = index === 29 ? today : 9 + ((index * 7) % 23);
         return {
           day: new Date(Date.now() - (29 - index) * 86_400_000)
             .toISOString()
             .slice(0, 10),
           requests,
-          neurons: requests * 11.4,
+          neurons: requests * neuronsPerRequest,
         };
       }),
     },

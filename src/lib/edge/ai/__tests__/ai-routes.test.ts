@@ -2,9 +2,12 @@ import { Hono } from "hono";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AI_MODELS } from "@/lib/ai/config";
+import { canManageTeam } from "@/lib/edge/admin/access";
 import { handleAiConfigAdmin } from "@/lib/edge/admin/ai/config";
 import { requireActor } from "@/lib/edge/admin/auth";
+import { describeRule } from "@/lib/edge/ai/describe-rule";
 import { explainChart } from "@/lib/edge/ai/explain-chart";
+import { readSitesOfTeam } from "@/lib/edge/ai/known-names";
 import { resolvePrivateSiteForSession } from "@/lib/edge/auth/site-access";
 import { readConfig, upsertConfig } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
@@ -12,6 +15,9 @@ import { privateAiRoutes } from "@/lib/hono/routes/private/ai";
 import type { AppEnv } from "@/lib/hono/types";
 
 vi.mock("@/lib/edge/admin/auth", () => ({ requireActor: vi.fn() }));
+vi.mock("@/lib/edge/admin/access", () => ({ canManageTeam: vi.fn() }));
+vi.mock("@/lib/edge/ai/describe-rule", () => ({ describeRule: vi.fn() }));
+vi.mock("@/lib/edge/ai/known-names", () => ({ readSitesOfTeam: vi.fn() }));
 vi.mock("@/lib/edge/ai/explain-chart", () => ({ explainChart: vi.fn() }));
 vi.mock("@/lib/edge/auth/site-access", () => ({
   resolvePrivateSiteForSession: vi.fn(),
@@ -238,5 +244,80 @@ describe("chart explanation route", () => {
     expect((await post(JSON.stringify(input))).status).toBe(400);
     vi.mocked(explainChart).mockRejectedValue(new Error("broken"));
     expect((await post(JSON.stringify(input))).status).toBe(500);
+  });
+});
+
+describe("rule description route", () => {
+  const app = new Hono<AppEnv>().route("/ai", privateAiRoutes);
+  const sites = [{ id: "s", name: "S", domain: "s.test" }];
+  const input = { locale: "en", sentence: "over 100 visitors" };
+  const call = (init?: RequestInit, query = "?teamId=t") =>
+    app.request(`https://app.test/ai/describe-rule${query}`, init, env);
+  const post = (body: unknown, type = "application/json") =>
+    call({
+      method: "POST",
+      headers: { "content-type": type },
+      body: JSON.stringify(body),
+    });
+
+  beforeEach(() => {
+    vi.mocked(requireActor).mockResolvedValue({
+      user: { id: "alice" },
+      isAdmin: false,
+    } as never);
+    vi.mocked(canManageTeam).mockResolvedValue(true);
+    vi.mocked(readSitesOfTeam).mockResolvedValue(sites);
+    vi.mocked(describeRule).mockResolvedValue({
+      status: "error",
+      reason: "timeout",
+    });
+  });
+
+  it("is for those who can manage the rules of the team", async () => {
+    vi.mocked(canManageTeam).mockResolvedValue(false);
+    expect((await call()).status).toBe(403);
+    expect((await post(input)).status).toBe(403);
+    vi.mocked(requireActor).mockResolvedValue(
+      new Response("{}", { status: 401 }) as never,
+    );
+    expect((await post(input)).status).toBe(401);
+    expect((await call(undefined, "")).status).toBe(401);
+    expect(describeRule).not.toHaveBeenCalled();
+  });
+
+  it("reports whether a sentence can be described", async () => {
+    expect(await (await call()).json()).toMatchObject({
+      data: { available: true },
+    });
+    vi.mocked(readConfig).mockResolvedValue({ enabled: false });
+    expect(await (await call()).json()).toMatchObject({
+      data: { available: false },
+    });
+  });
+
+  it("describes a sentence with the sites of the team", async () => {
+    expect(await (await post(input)).json()).toMatchObject({
+      data: { status: "error", reason: "timeout" },
+    });
+    expect(vi.mocked(readSitesOfTeam).mock.calls[0]![1]).toBe("t");
+    expect(vi.mocked(describeRule).mock.calls[0]!.slice(1)).toEqual([
+      "alice",
+      input,
+      "t",
+      sites,
+    ]);
+  });
+
+  it("rejects anything else", async () => {
+    expect((await post({ ...input, sentence: " " })).status).toBe(400);
+    expect((await post({ ...input, sentence: "x".repeat(301) })).status).toBe(
+      400,
+    );
+    expect((await post(input, "text/plain")).status).toBe(400);
+    expect((await call(undefined, "")).status).toBe(400);
+    expect((await call({ method: "DELETE" })).status).toBe(405);
+    vi.mocked(readSitesOfTeam).mockResolvedValue([]);
+    expect((await post(input)).status).toBe(400);
+    expect(describeRule).not.toHaveBeenCalled();
   });
 });
