@@ -135,6 +135,7 @@ export class IngestDurableObject extends DurableObject {
   private readonly sql: IngestSqlAccess;
   private logdo: LogDoEngine | null = null;
   private siteDeleted = false;
+  private pendingDeletedCleanup = false;
   private readonly dictionaryIds = new Map<string, number>();
   private readonly sitePks = new Map<string, number>();
   private realtimeWidgetCache: {
@@ -184,7 +185,7 @@ export class IngestDurableObject extends DurableObject {
       );
     }
     this.engineRetryAt = null;
-    const ready = this.initializeEngine()
+    const ready = this.initializeEngine(bypassCooldown)
       .then(() => {
         this.engineInitialized = true;
         this.engineRetryAt = null;
@@ -241,13 +242,45 @@ export class IngestDurableObject extends DurableObject {
     }
   }
 
-  private async initializeEngine(): Promise<void> {
+  private async discardDeletedSiteStorage(fromAlarm: boolean): Promise<void> {
+    try {
+      await this.doState.storage.deleteAll();
+      await this.doState.storage.deleteAlarm();
+      if (typeof this.doState.storage.sync === "function") {
+        await this.doState.storage.sync();
+      }
+      this.pendingDeletedCleanup = false;
+    } catch (error) {
+      this.pendingDeletedCleanup = true;
+      if (!fromAlarm) {
+        try {
+          const logger =
+            currentInvocationLogger() ??
+            createInvocationLogger({ source: "do", trigger: "request" });
+          await this.scheduleInitRecoveryAlarm(logger);
+        } catch (scheduleError) {
+          currentInvocationLogger()?.error(
+            "do.deleted_cleanup.recovery_alarm_failed",
+            errorLogData(scheduleError),
+          );
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async initializeEngine(fromAlarm = false): Promise<void> {
     const storage = instrumentLogDoStorage(this.doState.storage);
-    const marker = readMigrationMarker(storage);
     // An earlier attempt may have constructed V2 or committed a V1
     // export before a later initialization step failed.
     this.logdo = null;
     this.siteDeleted = false;
+    if (this.pendingDeletedCleanup) {
+      await this.discardDeletedSiteStorage(fromAlarm);
+      this.siteDeleted = true;
+      return;
+    }
+    const marker = readMigrationMarker(storage);
     const name = this.doState.id?.name;
     if (name && marker && name !== marker.siteId)
       throw new Error("LogDO namespace site mismatch");
@@ -284,11 +317,7 @@ export class IngestDurableObject extends DurableObject {
       if (
         (await readStreamReceipt(db, sitePk))?.epoch === DELETED_STREAM_EPOCH
       ) {
-        await this.doState.storage.deleteAlarm();
-        await this.doState.storage.deleteAll();
-        if (typeof this.doState.storage.sync === "function") {
-          await this.doState.storage.sync();
-        }
+        await this.discardDeletedSiteStorage(fromAlarm);
         this.siteDeleted = true;
         return;
       }
