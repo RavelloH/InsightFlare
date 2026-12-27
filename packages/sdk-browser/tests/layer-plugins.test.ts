@@ -163,6 +163,86 @@ describe("the data layer", () => {
     push(page, { event: "after" });
     expect(await names(page)).toEqual(["after"]);
   });
+
+  it("discards buffered dataLayer and commerce items when the initial route is excluded", async () => {
+    vi.useFakeTimers();
+    try {
+      const page = load(["pageview", "spa", "dataLayer", "commerce"], {
+        url: "https://example.com/secret",
+        readyState: "loading",
+        config: {
+          allowPageUrlHook: true,
+          dataLayer: DEFAULT_DATA_LAYER,
+          commerce: DEFAULT_COMMERCE,
+        },
+        options: {
+          transformUrl: (url: URL) =>
+            url.pathname === "/secret" ? null : url.pathname,
+        },
+        before(win) {
+          (win as any).dataLayer = [
+            { event: "secret_view", plan: "pro" },
+            {
+              event: "purchase",
+              ecommerce: {
+                value: 19.99,
+                currency: "USD",
+                items: [{ item_id: "SKU-SECRET" }],
+              },
+            },
+          ];
+        },
+      });
+      open.push(page);
+
+      push(page, { event: "secret_before_dcl" });
+      page.domReady();
+      expect(await page.records()).toEqual([]);
+
+      push(page, { event: "secret_after_skip" });
+      expect(await page.records()).toEqual([]);
+
+      page.win.history.pushState({}, "", "/public");
+      vi.advanceTimersByTime(300);
+
+      const records = await page.records();
+      expect(records.map((row) => [row.kind, row.context.pathname])).toEqual([
+        ["pageview", "/public"],
+      ]);
+      expect(await events(page)).toEqual([]);
+
+      push(page, { event: "public_view" });
+      expect(await names(page)).toEqual(["public_view"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears buffered early items when disabled before the initial pageview", async () => {
+    const page = visit(
+      { ...auto, commerce: DEFAULT_COMMERCE },
+      [
+        { event: "early_view", plan: "pro" },
+        {
+          event: "purchase",
+          ecommerce: {
+            value: 10,
+            currency: "USD",
+            items: [{ item_id: "SKU-EARLY" }],
+          },
+        },
+      ],
+      { readyState: "loading" },
+    );
+
+    page.api().setMode("disabled");
+    page.domReady();
+    page.api().setMode("active");
+
+    expect(await events(page)).toEqual([]);
+    push(page, { event: "after_reenable" });
+    expect(await names(page)).toEqual(["after_reenable"]);
+  });
 });
 
 describe("shop events", () => {
