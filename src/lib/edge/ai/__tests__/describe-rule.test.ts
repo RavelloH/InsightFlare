@@ -177,6 +177,7 @@ describe("the answer of the model", () => {
         check(sentence, { rule: "threshold", conditions: [condition()] }),
       )[0]!.value;
     expect(valueOf("too many visitors")).toBeNull();
+    expect(valueOf("too many views of /canteen or /top10")).toBeNull();
     for (const sentence of [
       "over 100",
       "超过一百",
@@ -389,7 +390,14 @@ describe("the answer of the model", () => {
     expect(
       check("unusual conversion rates", { rule: "insight" }).unsupported,
     ).toBeNull();
-    expect(check("unusual revenue", { rule: "insight" }).settings).toBeNull();
+    for (const [sentence, topic] of [
+      ["unusual conversion rates and revenue", "revenue"],
+      ["unusual funnel behaviour", "funnel"],
+    ] as const)
+      expect(check(sentence, { rule: "insight" })).toMatchObject({
+        settings: null,
+        unsupported: topic,
+      });
   });
 
   it("warns about what it leaves out", () => {

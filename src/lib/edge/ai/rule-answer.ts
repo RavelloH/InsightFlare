@@ -149,6 +149,10 @@ const TOPICS: readonly (readonly [UnsupportedTopic, RegExp])[] = [
 const RATE =
   /转化率|轉化率|轉換率|转换率|conversion[- ]rates?|コンバージョン率/iu;
 
+/** Insights look at the conversion rates of goals, but not at funnels. */
+const CONVERSIONS =
+  /转化率?|轉化率?|轉換率?|转换率|conversions?(?:[- ]rates?)?|コンバージョン率?/giu;
+
 /**
  * Models like to turn these into the nearest thing that a rule can do. Names
  * that the data has, such as an event called "conversion", are fine.
@@ -185,7 +189,7 @@ const CAUTIONS: readonly (readonly [RuleCaution, RegExp])[] = [
 
 /** Digits, or words that stand for a number, in the languages of the app. */
 const NUMBER =
-  /\p{Nd}|[零〇一二两兩三四五六七八九十百千万萬亿億半倍]|\b(?:zero|half|halve[sd]?|quarter|thirds?|doubled?|doubles|tripled?|triples|twice|once|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|dozen)\b/iu;
+  /\p{Nd}|[零〇一二两兩三四五六七八九十百千万萬亿億半倍]|\b(?:zero|half|halve[sd]?|quarter|thirds?|doubled?|doubles|tripled?|triples|twice|once|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|dozen)\b/iu;
 
 const PATHS = /(?<![\p{L}\p{N}.])\/[^\s，。、,]+/gu;
 
@@ -400,7 +404,7 @@ function readSettings(
   known: KnownNames,
   notes: { unseen: Set<string>; dropped: Set<string> },
 ): DescribedSettings | null {
-  const hasNumber = NUMBER.test(sentence);
+  const hasNumber = NUMBER.test(sentence.replace(PATHS, " "));
   const given = (value: number | null | undefined) =>
     hasNumber ? (value ?? null) : null;
   const { rule } = answer;
@@ -451,10 +455,10 @@ export function checkRuleAnswer(
   const named = answer.site ? sites[answer.site - 1] : undefined;
   const site = named && !isOnlyInPath(sentence, named) ? named : undefined;
   const known = (site && names.get(site.id)) ?? allNames;
-  const topic = unsupportedTopic(sentence, known);
-  // Insights do look at the conversion rates of goals.
-  const unsupported =
-    answer.rule === "insight" && topic === "funnel" ? null : topic;
+  const unsupported = unsupportedTopic(
+    answer.rule === "insight" ? sentence.replace(CONVERSIONS, " ") : sentence,
+    known,
+  );
   const notes = { unseen: new Set<string>(), dropped: new Set<string>() };
   const settings = unsupported
     ? null
