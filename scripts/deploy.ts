@@ -15,6 +15,8 @@ import {
   localCli,
   parseCommonOptions,
   readOption,
+  resolveConfigPath,
+  type ResolvedEffectiveEnv,
   type StageResult,
   targetEnv,
   validateEffectiveWranglerEnv,
@@ -191,11 +193,31 @@ export async function deployWorker(
   const generated = path.join(root, "dist", "server", "wrangler.json");
   const explicitConfig =
     readOption(argv, "config") ?? process.env.INSIGHTFLARE_WRANGLER_CONFIG;
-  let configPath =
-    explicitConfig === undefined && fs.existsSync(generated)
+  let configPath: string;
+  let resolvedEnv: ResolvedEffectiveEnv;
+  if (explicitConfig === undefined) {
+    configPath = fs.existsSync(generated)
       ? generated
-      : path.resolve(root, options.config);
-  const resolvedEnv = validateEffectiveWranglerEnv(configPath, options.envName);
+      : resolveConfigPath(options.config, root);
+    resolvedEnv = validateEffectiveWranglerEnv(configPath, options.envName);
+  } else {
+    const resolvedExplicit = resolveConfigPath(explicitConfig, root);
+    const explicitResolvedEnv = validateEffectiveWranglerEnv(
+      resolvedExplicit,
+      options.envName,
+    );
+    if (
+      fs.existsSync(resolvedExplicit) &&
+      !explicitResolvedEnv.isFlattenedArtifact &&
+      fs.existsSync(generated)
+    ) {
+      configPath = generated;
+      resolvedEnv = validateEffectiveWranglerEnv(generated, options.envName);
+    } else {
+      configPath = resolvedExplicit;
+      resolvedEnv = explicitResolvedEnv;
+    }
+  }
   const effectiveOptions: CommonOptions = {
     ...options,
     envName: resolvedEnv.effectiveEnvName,

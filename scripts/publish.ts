@@ -66,6 +66,10 @@ export function deployArgs(
   if (explicitDatabase !== undefined) {
     args.push("--database", explicitDatabase);
   }
+  const publicOrigin = readOption(argv, "public-origin");
+  if (publicOrigin !== undefined) {
+    args.push("--public-origin", publicOrigin);
+  }
   if (options.envName) {
     args.push("--env", options.envName);
   }
