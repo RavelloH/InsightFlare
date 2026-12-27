@@ -4613,7 +4613,7 @@ aiRules:
   hint: "AI fills in the form below from one sentence. The rule is only saved when you save it."
   filled: "The form is filled in. Check it before you save."
   numberMissing: "The sentence does not give every number. Fill in the empty ones."
-  siteNotNamed: "The sentence does not name a project. Check which one is selected."
+  siteNotNamed: "No project was recognized. Check which one is selected."
   notCovered: "Perhaps not covered by the rule: {list}"
   unseen: "Not found in recent data: {names}. Check the spelling."
   notARule: "This cannot become a notification rule. The form was not changed."

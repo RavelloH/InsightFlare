@@ -20,6 +20,7 @@ import {
   fetchPrivateJson,
   fetchPrivateJsonMutate,
 } from "@/lib/dashboard/client/request";
+import type { SiteData } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
@@ -58,7 +59,7 @@ async function requestRule(
 /** What to look at before the rule is saved. */
 function ruleNotes(
   rule: DescribedRule,
-  siteCount: number,
+  sites: readonly SiteData[],
   t: AppMessages["aiRules"],
 ): string[] {
   const { settings, unsupported, missing, unseen } = rule;
@@ -73,8 +74,10 @@ function ruleNotes(
             ? [formatI18nTemplate(t.notCovered, { list: listed(missing) })]
             : []),
         ];
-  const isSiteOpen =
-    !rule.siteId && siteCount > 1 && settings.type !== "insight";
+  // The form may not have the site, for example when it was just created.
+  const isSiteOpen = rule.siteId
+    ? !sites.some((site) => site.id === rule.siteId)
+    : sites.length > 1 && settings.type !== "insight";
   return [
     t.filled,
     ...(hasBlankNumbers(settings) ? [t.numberMissing] : []),
@@ -94,13 +97,13 @@ export function RuleDescriber({
   teamId,
   locale,
   messages,
-  siteCount,
+  sites,
   onDescribed,
 }: {
   teamId: string;
   locale: Locale;
   messages: AppMessages;
-  siteCount: number;
+  sites: readonly SiteData[];
   onDescribed: (rule: DescribedRule) => void;
 }) {
   const t = messages.aiRules;
@@ -139,7 +142,7 @@ export function RuleDescriber({
     ? [t.errors[failure]]
     : describe.data
       ? [
-          ...ruleNotes(describe.data, siteCount, t),
+          ...ruleNotes(describe.data, sites, t),
           ...(isDemo ? [t.demoNotice] : []),
         ]
       : [t.hint];

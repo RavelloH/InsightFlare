@@ -4512,7 +4512,7 @@ aiRules:
   hint: "AI 會根據這句話填寫下面的表單，點擊儲存後規則才會生效。"
   filled: "已填好下面的表單，請檢查後儲存。"
   numberMissing: "這句話沒有給出全部數值，請填寫表單中的空白處。"
-  siteNotNamed: "這句話沒有提到專案，請確認目前選擇的專案。"
+  siteNotNamed: "沒有辨識出專案，請確認目前選擇的專案。"
   notCovered: "規則可能沒有包含：{list}"
   unseen: "最近的資料中沒有出現過：{names}，請確認名稱是否正確。"
   notARule: "這句話無法變成通知規則，表單沒有更動。"

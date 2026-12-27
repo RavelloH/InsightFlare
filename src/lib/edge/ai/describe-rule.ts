@@ -14,7 +14,12 @@ import {
   readKnownNames,
 } from "./known-names";
 import { checkRuleAnswer, parseRuleAnswer } from "./rule-answer";
-import { type AiMessage, askWorkersAi, readAiConfig } from "./workers-ai";
+import {
+  type AiMessage,
+  askWorkersAi,
+  isAiUsable,
+  readAiConfig,
+} from "./workers-ai";
 
 const MAX_OUTPUT_TOKENS = 900;
 const REQUEST_TIMEOUT_MS = 25_000;
@@ -117,8 +122,11 @@ export async function describeRule(
   env: Env,
   userId: string,
   input: RuleSentence,
+  teamId: string,
   teamSites: readonly NamedSite[],
 ): Promise<DescribeRuleResult> {
+  if (!isAiUsable(env, await readAiConfig(env)))
+    return { status: "error", reason: "disabled" };
   const { sentence } = input;
   // Sites that the sentence names are never left out of a long list.
   const lower = sentence.toLowerCase();
@@ -128,7 +136,7 @@ export async function describeRule(
     ...teamSites.filter(isNamed),
     ...teamSites.filter((site) => !isNamed(site)),
   ].slice(0, MAX_SITES);
-  const names = await readKnownNames(env, sites);
+  const names = await readKnownNames(env, teamId, sites);
   const allNames = mergeKnownNames([...names.values()]);
   const messages: AiMessage[] = [
     { role: "system", content: RULE_SYSTEM_PROMPT },

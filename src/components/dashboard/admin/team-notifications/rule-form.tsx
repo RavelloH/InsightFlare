@@ -206,7 +206,7 @@ export function RuleFormFields({
           teamId={teamId}
           locale={locale}
           messages={messages}
-          siteCount={sites.length}
+          sites={sites}
           onDescribed={onDescribed}
         />
       )}

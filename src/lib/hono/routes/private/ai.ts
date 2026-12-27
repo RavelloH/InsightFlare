@@ -112,7 +112,7 @@ privateAiRoutes.all("/describe-rule", async (c) => {
   const sites = await readSitesOfTeam(c.env, teamId);
   if (sites.length === 0) return invalid(request);
   return jsonSuccess(
-    await describeRule(c.env, actor.user.id, parsed.data, sites),
+    await describeRule(c.env, actor.user.id, parsed.data, teamId, sites),
     { request },
   );
 });

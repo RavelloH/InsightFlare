@@ -448,13 +448,16 @@ describe("notification rule form", () => {
       });
     });
 
-    it("leaves the form alone when there is no rule", async () => {
+    it("says when there is no rule or no site for it", async () => {
       await click(copy.createRule);
       await vi.waitFor(() => expect(text()).toContain(t.hint));
       const none = { ...described, settings: null, siteId: null };
       answer({ status: "ok", rule: { ...none, unsupported: "funnel" } });
       await describeIt();
       await vi.waitFor(() => expect(text()).toContain(t.unsupported.funnel));
+      answer({ status: "ok", rule: { ...described, siteId: "new-site" } });
+      await click(t.action);
+      await vi.waitFor(() => expect(text()).toContain(t.siteNotNamed));
       answer({ status: "ok", rule: none });
       await click(t.action);
       await vi.waitFor(() => expect(text()).toContain(t.notARule));
@@ -465,7 +468,8 @@ describe("notification rule form", () => {
       await click(t.action);
       await vi.waitFor(() => expect(text()).toContain(t.errors.failed));
       await click(copy.createRule, 1);
-      expect(posted()).toMatchObject({ type: "report", siteId: "site-1" });
+      // The number of the rule in between is still missing.
+      expect(posted()).toBeUndefined();
     });
 
     it("is not offered for saved rules or without AI", async () => {

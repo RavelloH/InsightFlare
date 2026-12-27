@@ -4509,7 +4509,7 @@ aiRules:
   hint: "AI 会根据这句话填写下面的表单，点击保存后规则才会生效。"
   filled: "已填好下面的表单，请检查后保存。"
   numberMissing: "这句话没有给出全部数值，请填写表单中的空白处。"
-  siteNotNamed: "这句话没有提到项目，请确认当前选择的项目。"
+  siteNotNamed: "没有识别出项目，请确认当前选择的项目。"
   notCovered: "规则可能没有包含：{list}"
   unseen: "最近的数据中没有出现过：{names}，请确认名称是否正确。"
   notARule: "这句话无法变成通知规则，表单没有改动。"

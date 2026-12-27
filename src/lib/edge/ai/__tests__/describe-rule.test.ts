@@ -13,11 +13,16 @@ import {
   readSitesOfTeam,
 } from "@/lib/edge/ai/known-names";
 import { checkRuleAnswer, parseRuleAnswer } from "@/lib/edge/ai/rule-answer";
-import { askWorkersAi, readAiConfig } from "@/lib/edge/ai/workers-ai";
+import {
+  askWorkersAi,
+  isAiUsable,
+  readAiConfig,
+} from "@/lib/edge/ai/workers-ai";
 import type { Env } from "@/lib/edge/types";
 
 vi.mock("@/lib/edge/ai/workers-ai", () => ({
   askWorkersAi: vi.fn(),
+  isAiUsable: vi.fn(),
   readAiConfig: vi.fn(),
 }));
 
@@ -172,7 +177,13 @@ describe("the answer of the model", () => {
         check(sentence, { rule: "threshold", conditions: [condition()] }),
       )[0]!.value;
     expect(valueOf("too many visitors")).toBeNull();
-    for (const sentence of ["over 100", "超过一百", "one hundred", "１００超"])
+    for (const sentence of [
+      "over 100",
+      "超过一百",
+      "fourteen",
+      "one hundred",
+      "１００超",
+    ])
       expect(valueOf(sentence)).toBe(100);
     expect(
       check("nothing comes in", { rule: "no_data", hours: 5 }),
@@ -238,8 +249,36 @@ describe("the answer of the model", () => {
         { field: "browser", op: "contains", values: ["safari"] },
       ).dsl,
     ).toBe(
-      'utm.campaign in ["Spring_Sale"] AND (client.browser contains "safari")',
+      'utm.campaign in ["Spring_Sale"] AND (client.browser contains "Safari")',
     );
+  });
+
+  it("tells names apart that differ in capital letters", () => {
+    const known = {
+      ...KNOWN,
+      page: ["/Pricing", "/pricing"],
+      events: ["custom:Signup", "custom:signup"],
+    };
+    const [first] = conditionsOf(
+      check(
+        "over 5",
+        {
+          rule: "threshold",
+          conditions: [
+            condition({
+              metric: "events",
+              event: "signup",
+              filters: [{ field: "page", op: "is", values: ["/pricing"] }],
+            }),
+          ],
+        },
+        known,
+      ),
+    );
+    expect(first).toMatchObject({
+      eventKey: "custom:signup",
+      filterDsl: 'page.path in ["/pricing"]',
+    });
   });
 
   it("points out names that the data does not have", () => {
@@ -339,7 +378,18 @@ describe("the answer of the model", () => {
         events: ["custom:conversion"],
       }),
     ).toBeNull();
-    expect(check("weekly revenue", { rule: "report" }).unsupported).toBeNull();
+    expect(
+      topicOf("conversion rate below 3%", {
+        ...KNOWN,
+        events: ["custom:conversion"],
+      }),
+    ).toBe("funnel");
+    expect(check("weekly revenue", { rule: "report" }).settings).toBeNull();
+    // Insights look at the conversion rates of goals, but not at revenue.
+    expect(
+      check("unusual conversion rates", { rule: "insight" }).unsupported,
+    ).toBeNull();
+    expect(check("unusual revenue", { rule: "insight" }).settings).toBeNull();
   });
 
   it("warns about what it leaves out", () => {
@@ -362,6 +412,7 @@ describe("asking the model", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(readAiConfig).mockResolvedValue({ model: "m" } as never);
+    vi.mocked(isAiUsable).mockReturnValue(true);
     db = new DatabaseSync(":memory:");
     db.exec(readFileSync("docs/schema.sql", "utf8"));
     db.exec(`
@@ -408,7 +459,7 @@ describe("asking the model", () => {
   it("reads the names of the sites of the team", async () => {
     const sites = await readSitesOfTeam(env, "team");
     expect(sites.map(({ id }) => id)).toEqual(["a", "b"]);
-    const names = await readKnownNames(env, sites);
+    const names = await readKnownNames(env, "team", sites);
     expect(names.get("a")).toMatchObject({
       page: ["/pricing", "/"],
       source: expect.arrayContaining(["reddit.com", "bing.com"]),
@@ -424,7 +475,10 @@ describe("asking the model", () => {
       "/api",
       "/",
     ]);
-    expect(await readKnownNames(env, [])).toEqual(new Map());
+    expect(await readKnownNames(env, "team", [])).toEqual(new Map());
+    // The site belongs to another team by now.
+    const moved = (await readKnownNames(env, "other", sites)).get("a")!;
+    expect([...moved.page, ...moved.events]).toEqual([]);
   });
 
   const input = {
@@ -441,7 +495,7 @@ describe("asking the model", () => {
     ],
   });
   const ask = async () =>
-    describeRule(env, "u", input, await readSitesOfTeam(env, "team"));
+    describeRule(env, "u", input, "team", await readSitesOfTeam(env, "team"));
 
   it("sends the sentence, sites and names, and checks the answer", async () => {
     vi.mocked(askWorkersAi).mockResolvedValue({ ok: true, text: good });
@@ -465,6 +519,18 @@ describe("asking the model", () => {
     });
     expect(sent.known.cities).toBeUndefined();
     expect(request.messages[1]!.content).not.toMatch(/foreign|secret|never/u);
+  });
+
+  it("reads nothing while AI is off", async () => {
+    vi.mocked(isAiUsable).mockReturnValue(false);
+    const prepare = vi.spyOn(env.DB, "prepare");
+    const sites = [{ id: "a", name: "Blog", domain: "blog.example" }];
+    expect(await describeRule(env, "u", input, "team", sites)).toEqual({
+      status: "error",
+      reason: "disabled",
+    });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(askWorkersAi).not.toHaveBeenCalled();
   });
 
   it("asks once more when the answer cannot be read", async () => {

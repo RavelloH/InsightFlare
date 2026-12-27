@@ -145,6 +145,10 @@ const TOPICS: readonly (readonly [UnsupportedTopic, RegExp])[] = [
   ],
 ];
 
+/** Never the name of an event, even when there is one called "conversion". */
+const RATE =
+  /转化率|轉化率|轉換率|转换率|conversion[- ]rates?|コンバージョン率/iu;
+
 /**
  * Models like to turn these into the nearest thing that a rule can do. Names
  * that the data has, such as an event called "conversion", are fine.
@@ -153,6 +157,7 @@ export function unsupportedTopic(
   sentence: string,
   known: KnownNames,
 ): UnsupportedTopic | null {
+  if (RATE.test(sentence)) return "funnel";
   const rest = [
     ...known.events.map((key) => parseEventKey(key)?.name ?? ""),
     ...known.campaign,
@@ -180,7 +185,7 @@ const CAUTIONS: readonly (readonly [RuleCaution, RegExp])[] = [
 
 /** Digits, or words that stand for a number, in the languages of the app. */
 const NUMBER =
-  /\p{Nd}|[零〇一二两兩三四五六七八九十百千万萬亿億半倍]|\b(?:zero|half|halve[sd]?|quarter|thirds?|doubled?|doubles|tripled?|triples|twice|once|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|dozen)\b/iu;
+  /\p{Nd}|[零〇一二两兩三四五六七八九十百千万萬亿億半倍]|\b(?:zero|half|halve[sd]?|quarter|thirds?|doubled?|doubles|tripled?|triples|twice|once|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|dozen)\b/iu;
 
 const PATHS = /(?<![\p{L}\p{N}.])\/[^\s，。、,]+/gu;
 
@@ -239,19 +244,29 @@ function storedValues(
     return values
       .map((value) => value.toUpperCase())
       .filter((value) => /^[A-Z]{2}$/u.test(value));
-  const withoutWww = (value: string) =>
-    field === "source" ? value.replace(/^www\./u, "") : value;
+  /** The part of a name that is meant, as the name writes it. */
+  const partOf = (name: string, wanted: string): string | null => {
+    if (op === "contains" || op === "starts_with") {
+      const at = name.indexOf(wanted);
+      return at === 0 || (at > 0 && op === "contains") ? wanted : null;
+    }
+    const plain = (value: string) =>
+      field === "source" ? value.replace(/^www\./u, "") : value;
+    return plain(name) === plain(wanted) ? name : null;
+  };
   return values.flatMap((value) => {
-    const wanted = value.toLowerCase();
-    const same = known[field].filter((name) => {
-      const lower = name.toLowerCase();
-      if (op === "contains") return lower.includes(wanted);
-      if (op === "starts_with") return lower.startsWith(wanted);
-      return withoutWww(lower) === withoutWww(wanted);
+    const same = known[field].flatMap((name) => partOf(name, value) ?? []);
+    if (same.length > 0) return [...new Set(same)];
+    // Most filters tell capital letters apart, so they are taken from the data.
+    const folded = known[field].flatMap((name) => {
+      const part = partOf(name.toLowerCase(), value.toLowerCase());
+      if (part === null) return [];
+      const at = name.toLowerCase().indexOf(part);
+      return [name.slice(at, at + part.length)];
     });
-    if (same.length === 0) unseen.add(value);
-    const isExact = op === "is" || op === "is_not";
-    return isExact && same.length > 0 ? same : [value];
+    if (folded.length > 0) return [...new Set(folded)];
+    unseen.add(value);
+    return [value];
   });
 }
 
@@ -273,10 +288,10 @@ function storedEvent(
   known: KnownNames,
   unseen: Set<string>,
 ): string {
-  const wanted = name.toLowerCase();
-  const seen = known.events.find(
-    (key) => parseEventKey(key)?.name.toLowerCase() === wanted,
-  );
+  const named = (key: string) => parseEventKey(key)?.name ?? "";
+  const seen =
+    known.events.find((key) => named(key) === name) ??
+    known.events.find((key) => named(key).toLowerCase() === name.toLowerCase());
   if (seen) return seen;
   unseen.add(name);
   return eventKey(
@@ -436,10 +451,10 @@ export function checkRuleAnswer(
   const named = answer.site ? sites[answer.site - 1] : undefined;
   const site = named && !isOnlyInPath(sentence, named) ? named : undefined;
   const known = (site && names.get(site.id)) ?? allNames;
+  const topic = unsupportedTopic(sentence, known);
+  // Insights do look at the conversion rates of goals.
   const unsupported =
-    answer.rule === "report" || answer.rule === "insight"
-      ? null
-      : unsupportedTopic(sentence, known);
+    answer.rule === "insight" && topic === "funnel" ? null : topic;
   const notes = { unseen: new Set<string>(), dropped: new Set<string>() };
   const settings = unsupported
     ? null

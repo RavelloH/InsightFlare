@@ -1,6 +1,5 @@
 import { createDatabaseRuntime } from "@/lib/db";
 import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
-import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 
 const MAX_NAMED_SITES = 20;
@@ -51,18 +50,26 @@ export async function readSitesOfTeam(
   return results;
 }
 
-/** Plain rows, as D1 also bills what a statement groups and sorts. */
+/**
+ * The team is checked again, as a site can be moved to another one meanwhile.
+ * Plain rows, as D1 also bills what a statement groups and sorts.
+ */
 const VISITS_SQL = `
 SELECT pathname AS page, referrer_host AS source, country, city, browser, os,
   language, utm_campaign AS campaign, utm_source, utm_medium
 FROM visits
-WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
+WHERE site_pk = (
+  SELECT identity.site_pk FROM site_identities AS identity
+  JOIN sites ON sites.id = identity.site_id
+  WHERE sites.id = ? AND sites.team_id = ?
+)
 ORDER BY started_at DESC LIMIT ?`;
 const EVENTS_SQL = `
 SELECT names.name, names.id < 0 AS isSystem
 FROM site_identities AS site
+JOIN sites ON sites.id = site.site_id
 JOIN event_names AS names ON names.owner_scope IN (site.site_pk, 0)
-WHERE site.site_id = ? AND EXISTS (
+WHERE sites.id = ? AND sites.team_id = ? AND EXISTS (
   SELECT 1 FROM events
   WHERE events.site_pk = site.site_pk AND events.event_name_id = names.id
 )
@@ -78,6 +85,7 @@ function byFrequency(values: readonly string[]): string[] {
 /** Names that recent visits and any events of these sites have. */
 export async function readKnownNames(
   env: Pick<Env, "DB">,
+  teamId: string,
   sites: readonly NamedSite[],
 ): Promise<Map<string, KnownNames>> {
   const read = sites.slice(0, MAX_NAMED_SITES);
@@ -88,10 +96,14 @@ export async function readKnownNames(
   );
   const results = await createDatabaseRuntime(env.DB).batch(
     read.flatMap(({ id }) => [
-      { sql: VISITS_SQL, bindings: [id, visits], tag: "ai.names.visits" },
+      {
+        sql: VISITS_SQL,
+        bindings: [id, teamId, visits],
+        tag: "ai.names.visits",
+      },
       {
         sql: EVENTS_SQL,
-        bindings: [id, MAX_EVENTS_PER_SITE],
+        bindings: [id, teamId, MAX_EVENTS_PER_SITE],
         tag: "ai.names.events",
       },
     ]),

@@ -324,7 +324,8 @@ export function formFromDescription(
           const isPreset = WINDOW_PRESETS.some((item) => item === window);
           const defaults = defaultMetricCondition(
             type,
-            `${nextConditionId([])}-${index}`,
+            // A filter that is being edited still finds its condition.
+            form.conditions[index]?.id ?? `${nextConditionId([])}-${index}`,
           );
           return {
             ...defaults,

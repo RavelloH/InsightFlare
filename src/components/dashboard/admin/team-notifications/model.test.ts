@@ -806,6 +806,8 @@ describe("the form of a described rule", () => {
     });
     expect(formConditionError(form)).toBeNull();
     expect(hasBlankNumbers(settings!)).toBe(false);
+    // The filter editor may be open for this condition.
+    expect(form.conditions[0]!.id).toBe(start.conditions[0]!.id);
     // A site that is not in the list of the form.
     expect(fill(settings, "gone").siteId).toBe("one");
     expect(fill(null)).toBe(start);

@@ -303,6 +303,7 @@ describe("rule description route", () => {
     expect(vi.mocked(describeRule).mock.calls[0]!.slice(1)).toEqual([
       "alice",
       input,
+      "t",
       sites,
     ]);
   });
