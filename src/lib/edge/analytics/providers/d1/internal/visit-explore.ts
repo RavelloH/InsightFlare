@@ -87,6 +87,7 @@ import {
   exploreLimits,
   exploreReadRange,
   MAX_EXPLORE_GROUPS,
+  planReference,
   readReference,
   refuseExplore,
 } from "./explore-budget";
@@ -632,7 +633,9 @@ export async function queryAuthorizedVisitExploreFromD1(
         const budget = createTeamExploreFactStatementBudget();
         const currentPlan = planTeamVisitAggregates(siteIds, current, budget);
         const referencePlan = reference
-          ? planTeamVisitAggregates(siteIds, reference, budget)
+          ? planReference(() =>
+              planTeamVisitAggregates(siteIds, reference, budget),
+            )
           : undefined;
         return (side, onOverflow) =>
           readTeamVisitAggregates(

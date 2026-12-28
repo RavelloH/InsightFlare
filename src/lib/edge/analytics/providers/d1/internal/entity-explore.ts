@@ -42,6 +42,7 @@ import {
   exploreLimits,
   exploreReadRange,
   MAX_EXPLORE_GROUPS,
+  planReference,
   refuseExplore,
 } from "./explore-budget";
 import {
@@ -649,7 +650,7 @@ export async function queryEntityExploreFromD1(
         const budget = createTeamExploreFactStatementBudget();
         const plan = planEntities(siteIds, current, budget);
         const referencePlan = reference
-          ? planEntities(siteIds, reference, budget)
+          ? planReference(() => planEntities(siteIds, reference, budget))
           : undefined;
         return (side: EntityExploreQuery) =>
           readEntities(

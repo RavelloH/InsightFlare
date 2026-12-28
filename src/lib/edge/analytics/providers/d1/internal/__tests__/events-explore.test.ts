@@ -752,6 +752,14 @@ describe("A2 Event Explore SQLite raw oracle", () => {
         ok: true,
         data: { rows: [{ measures: { events: 0 } }] },
       });
+      // The first page of a session takes all its visits, even for one event.
+      db.exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<30000)
+        INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status) SELECT 1,'site-a','more-'||n,'more','more','/',150,150,'complete' FROM seq`);
+      expect(await run('session.entryPath eq "/home"')).toMatchObject({
+        ok: false,
+        error: { exceeded: { resource: "visits", limit: 30_000 } },
+      });
+      expect(await run('page.path eq "/home"')).toMatchObject(counted(2));
       // Each sample goes to the Worker.
       expect(
         await run(undefined, "auto", {
@@ -820,7 +828,53 @@ describe("A2 Event Explore SQLite raw oracle", () => {
         error: { exceeded: { actual: 50_040 } },
       });
 
+      // Another start is named only if the properties fit from there on.
+      db.exec("UPDATE events SET node_count=11");
+      const properties = await runtime.execute("explore", {
+        ...query({
+          eventTargets: undefined,
+          measures: [
+            {
+              id: "scores",
+              operation: "count_present",
+              field: { kind: "property", path: "/score", valueType: "number" },
+            },
+          ],
+          time: createQueryTime(second, end, "UTC", end),
+        }),
+        source: "event",
+      });
+      expect(properties).toMatchObject({
+        ok: false,
+        error: { exceeded: { resource: "events", actual: 59_999 } },
+      });
+      expect(properties).not.toHaveProperty("error.exceeded.fitsFromMs");
+
       const late = end - 25_000 * second;
+      // Without a plan, the statement reads every event and keeps the chosen.
+      expect(
+        await queryEventExploreFromD1(
+          env,
+          "site-a",
+          query({
+            eventTargets: ["purchase"],
+            measures: [],
+            statistics: [
+              {
+                id: "median",
+                operation: "median",
+                field: {
+                  kind: "property",
+                  path: "/score",
+                  valueType: "number",
+                },
+              },
+            ],
+            time: createQueryTime(late, end, "UTC", end),
+          }),
+        ),
+      ).toHaveProperty("value");
+
       expect(await run(late, 'event.name eq "score"')).toMatchObject({
         ok: true,
       });
@@ -835,6 +889,34 @@ describe("A2 Event Explore SQLite raw oracle", () => {
       ).toMatchObject({
         ok: false,
         error: { exceeded: { resource: "events", limit: 20_000 } },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("names the comparison period when that is the one to shorten", async () => {
+    const { db, env } = fixture();
+    try {
+      const day = 86_400_000;
+      expect(
+        await createD1SiteQueryRuntime({ env, siteId: "site-a" }).execute(
+          "explore",
+          {
+            ...query({
+              time: createQueryTime(99 * day, 100 * day, "UTC", 100 * day),
+              comparison: {
+                referenceTime: createQueryTime(day, 92 * day, "UTC", 100 * day),
+              },
+            }),
+            source: "event",
+          },
+        ),
+      ).toMatchObject({
+        ok: false,
+        error: {
+          exceeded: { resource: "days", actual: 91, reference: true },
+        },
       });
     } finally {
       db.close();

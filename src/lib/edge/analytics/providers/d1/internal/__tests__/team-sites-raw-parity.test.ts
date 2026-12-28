@@ -3858,6 +3858,43 @@ describe("authorized cross-site Event Explore (migrated SQLite)", () => {
         ],
       },
     });
+    // A comparison period that is too long is the one to shorten.
+    const day = 86_400_000;
+    const referenceTime = createQueryTime(
+      twoDays.nowMs - 91 * day,
+      twoDays.nowMs,
+      "UTC",
+      twoDays.nowMs,
+    );
+    for (const overrides of [
+      {},
+      {
+        source: "visit",
+        grain: "visit",
+        dimensions: [],
+        measures: [{ id: "n", operation: "metric", metric: "views" }],
+      },
+      {
+        source: "session",
+        grain: undefined,
+        dimensions: [],
+        measures: [{ id: "n", operation: "metric", metric: "views" }],
+      },
+    ])
+      expect(
+        await runtime.execute(
+          "explore",
+          teamEvent(ids, {
+            ...overrides,
+            comparison: { referenceTime },
+          } as Partial<EventExploreQuery>),
+        ),
+      ).toMatchObject({
+        ok: false,
+        error: {
+          exceeded: { resource: "days", actual: 91, reference: true },
+        },
+      });
     f.trace.preparedSql.length = 0;
     const empty = await runtime.execute(
       "explore",

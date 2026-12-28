@@ -92,7 +92,7 @@ class McpFilterPlanningError extends Error {
 }
 
 /** A query that goes over a limit which the caller can act on. */
-class McpQueryLimitError extends Error {
+export class McpQueryLimitError extends Error {
   constructor(readonly exceeded: QueryLimitExceeded) {
     super("query_too_expensive");
   }
@@ -283,7 +283,11 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
     retryable: retryableCodes.has(code) && !unsure,
     ...(issues ? { issues } : {}),
     ...(scopedIssues?.[0] || limit
-      ? { recovery: (scopedIssues?.[0] ?? limit)?.recovery }
+      ? {
+          recovery:
+            scopedIssues?.[0]?.recovery ??
+            `${limit!.recovery}${tool === "query_scoped_explore" ? " Fewer sites help too." : ""}`,
+        }
       : code === "query_too_expensive" && tool === "query_scoped_explore"
         ? {
             recovery:

@@ -1094,9 +1094,9 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
     return { issuer, store, tokenFor, protocol, payload, mcpRead, mcpError };
   }
 
-  function seedDensePageBudget(db: DatabaseSync, from: number) {
+  function seedDensePageBudget(db: DatabaseSync, from: number, pages: number) {
     db.prepare(
-      `WITH RECURSIVE bulk(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM bulk WHERE n<50000)
+      `WITH RECURSIVE bulk(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM bulk WHERE n<${pages})
       INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname)
       SELECT 2,'s2','extra-'||n,'s','u','/',?1,?1,'complete','fixture.example.test' FROM bulk`,
     ).run(from);
@@ -3202,7 +3202,7 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         );
       }
       expect(factStatements()).toBe(beforeOver);
-      seedDensePageBudget(db, from);
+      seedDensePageBudget(db, from, 50_000);
       for (const { id } of visitCapabilities) {
         const beforeRows = factStatements();
         const bounded = { ...query, capability: id };
@@ -3231,14 +3231,38 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         query: { ...rankQuery, timeRange: inputRange },
       };
       const beforeDenseRank = factStatements();
-      await denied(denseRank, distinctGrant, 422, "query_too_expensive");
+      const visitsOverLimit =
+        /^The query has 50,00\d visits to read; the limit is 50,000\.$/u;
+      expect(
+        await denied(denseRank, distinctGrant, 422, "query_too_expensive"),
+      ).toMatchObject({
+        error: {
+          issues: [
+            {
+              path: "/query/timeRange",
+              message: expect.stringMatching(
+                /^The query has 50,00\d visits to read; .* Fewer sites help too\.$/u,
+              ),
+            },
+          ],
+        },
+      });
       expect(factStatements() - beforeDenseRank).toBe(2);
-      await mcpError(
-        "query_scoped_explore",
-        { request: denseRank },
-        distinctGrant,
-        "query_too_expensive",
-      );
+      expect(
+        toolPayload(
+          (
+            await mcpError(
+              "query_scoped_explore",
+              { request: denseRank },
+              distinctGrant,
+              "query_too_expensive",
+            )
+          ).result,
+        ),
+      ).toMatchObject({
+        message: expect.stringMatching(visitsOverLimit),
+        recovery: expect.stringMatching(/Fewer sites help too\.$/u),
+      });
       expect(factStatements() - beforeDenseRank).toBe(4);
       const denseHourBefore = factStatements();
       const denseHour = {
@@ -3573,7 +3597,7 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       db.exec(`WITH RECURSIVE ids(n) AS (VALUES(100) UNION ALL SELECT n+1 FROM ids WHERE n<1177)
         INSERT INTO sites(id,team_id,name,domain)
         SELECT 's'||n,'tenant','Same name','n'||n||'.example.test' FROM ids;`);
-      seedDensePageBudget(db, from);
+      seedDensePageBudget(db, from, 20_000);
 
       // Independent oracle in a disjoint window. Same Session keys on sites
       // 1, 2 and 99 have depths 1, 2, 6; merge buckets, not their identities.

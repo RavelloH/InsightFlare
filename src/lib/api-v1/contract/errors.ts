@@ -272,7 +272,7 @@ export function fromQueryLimit(
   const { path, message, recovery } = describeQueryLimit(error.exceeded);
   return [
     {
-      path,
+      path: toJsonPointer(path),
       code: "query_too_expensive",
       message: `${message} ${recovery}`,
     },

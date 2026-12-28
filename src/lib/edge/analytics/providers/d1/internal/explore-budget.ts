@@ -13,6 +13,7 @@ import type { Env } from "@/lib/edge/types";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
 
 import { queryD1All } from "./core";
+import { usesSessionBoundaryFilter } from "./core-filters";
 import {
   countExploreVisits,
   type ExploreEventReads,
@@ -71,23 +72,33 @@ export function exploreReadRange({ time }: { readonly time: QueryTime }) {
   return range;
 }
 
-/** The period that a query is compared with has the same limits. */
-export async function readReference<T>(read: () => Promise<T>): Promise<T> {
-  try {
-    return await read();
-  } catch (error) {
-    if (
-      error instanceof AnalyticsProviderDomainError &&
-      error.domainError.kind === "query-cost-exceeded" &&
-      error.domainError.exceeded
-    )
-      refuseExplore({ ...error.domainError.exceeded, reference: true });
-    throw error;
-  }
+function refuseReference(error: unknown): never {
+  if (
+    error instanceof AnalyticsProviderDomainError &&
+    error.domainError.kind === "query-cost-exceeded" &&
+    error.domainError.exceeded
+  )
+    refuseExplore({ ...error.domainError.exceeded, reference: true });
+  throw error;
 }
 
-/** Whether a filter looks at more than the event itself. */
+/** The period that a query is compared with has the same limits. A refusal
+ * says that it is the one to change. */
+export function planReference<T>(plan: () => T): T {
+  try {
+    return plan();
+  } catch (error) {
+    refuseReference(error);
+  }
+}
+export function readReference<T>(read: () => Promise<T>): Promise<T> {
+  return read().catch(refuseReference);
+}
+
+/** Whether a filter takes more than the event itself and its visit. The first
+ * and the last page of a session take all its visits. */
 export function filterReadsWholeEntities(filters: FilterDocument): boolean {
+  if (usesSessionBoundaryFilter(filters)) return true;
   const plan = scopedFilterMetadata(filters)?.plan;
   return plan ? !eventTargetsDecideRows(filters, plan) : filters.root !== null;
 }
@@ -143,23 +154,34 @@ export function createExploreReadBudget(
     propertyBytes = 0,
     shards = 0;
 
-  /** The size of a refused read, and the start of the newest `limit`. That
-   * takes an index in the order of time, which there is for one site. */
+  /** The size of a refused read, and the start of the newest `limit`, with the
+   * size of their properties. That takes an index in the order of time, which
+   * there is for one site. */
   async function measure(
     { sql, bindings }: ReturnType<typeof exploreVisitsSql>,
     time: "started_at" | "occurred_at",
     limit: number,
     ordered: boolean,
+    properties = false,
   ) {
     const cap = limit * REFUSAL_COUNT_FACTOR;
-    const [row] = await queryD1All<{ n: number; since: number | null }>(
+    const count = `SELECT count(*) AS n FROM (SELECT 1 ${sql} LIMIT ${cap})`;
+    const [row] = await queryD1All<{
+      n: number;
+      since: number | null;
+      nodes: number;
+      bytes: number;
+    }>(
       env,
       ordered
-        ? `SELECT (SELECT count(*) FROM (SELECT 1 ${sql} LIMIT ${cap})) AS n,
-        (SELECT CASE WHEN count(*) > ${limit} THEN min(time) END FROM (
-          SELECT ${time} AS time ${sql} ORDER BY ${time} DESC LIMIT ${limit + 1}
-        )) AS since`
-        : `SELECT count(*) AS n, NULL AS since FROM (SELECT 1 ${sql} LIMIT ${cap})`,
+        ? `SELECT size.n, newest.* FROM (${count}) size, (
+          SELECT CASE WHEN count(*) > ${limit} THEN min(time) END AS since,
+            coalesce(sum(nodes),0) AS nodes, coalesce(sum(bytes),0) AS bytes
+          FROM (SELECT ${time} AS time,
+              ${properties ? "node_count AS nodes, payload_bytes AS bytes" : "0 AS nodes, 0 AS bytes"}
+            ${sql} ORDER BY ${time} DESC LIMIT ${limit + 1})
+        ) newest`
+        : `SELECT n, NULL AS since, 0 AS nodes, 0 AS bytes FROM (${count})`,
       ordered ? [...bindings, ...bindings] : bindings,
     );
     return row;
@@ -205,6 +227,7 @@ export function createExploreReadBudget(
             "occurred_at",
             eventLimit,
             ordered,
+            reads.events.properties,
           )
         : undefined,
     ]);
@@ -215,6 +238,10 @@ export function createExploreReadBudget(
     // repeat.
     const since = Math.max(visitSize?.since ?? 0, eventSize?.since ?? 0);
     const fits = Math.floor(since / 60_000 + 1) * 60_000;
+    const propertiesFit =
+      !eventSize ||
+      (eventSize.nodes <= limits.propertyValues &&
+        eventSize.bytes <= limits.propertyBytes);
     refuseExplore({
       resource: name,
       limit,
@@ -223,7 +250,7 @@ export function createExploreReadBudget(
       ...(beyondRange
         ? // The filter would look as far back from a later start.
           { beyondRange }
-        : since > 0 && fits < report.endExclusiveMs
+        : since > 0 && fits < report.endExclusiveMs && propertiesFit
           ? { fitsFromMs: fits }
           : {}),
     });

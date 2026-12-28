@@ -69,6 +69,7 @@ import {
   exploreReadRange,
   filterReadsWholeEntities,
   MAX_EXPLORE_GROUPS,
+  planReference,
   readReference,
   refuseExplore,
 } from "./explore-budget";
@@ -173,16 +174,6 @@ function eventReadBudget(
   guard: () => void,
 ) {
   const filters = input.filters ?? EMPTY_FILTER_DOCUMENT;
-  const budget = createExploreReadBudget(
-    env,
-    {
-      filters,
-      range: exploreReadRange(input),
-      report: input.time.range,
-      ...(statisticsReadEveryEvent(input) ? { sampleLimit: MAX_SAMPLES } : {}),
-    },
-    guard,
-  );
   const reads = {
     visits: filterReadsWholeEntities(filters),
     events: exploreEventReads(filters, {
@@ -190,14 +181,28 @@ function eventReadBudget(
       properties: projectedPropertyCount(input) > 0,
     }),
   };
+  const countsSamples =
+    statisticsReadEveryEvent(input) &&
+    (!input.eventTargets || Boolean(reads.events.targets));
+  const budget = createExploreReadBudget(
+    env,
+    {
+      filters,
+      range: exploreReadRange(input),
+      report: input.time.range,
+      ...(countsSamples ? { sampleLimit: MAX_SAMPLES } : {}),
+    },
+    guard,
+  );
   return (siteIds: readonly string[]) => budget.admit(siteIds, reads);
 }
 
-/** Without a filter or a rollup, each event is a sample of the statistics,
- * which have a limit of their own. */
+/** Without a filter or a rollup, each chosen event is a sample of the
+ * statistics, which have a limit of their own. */
 function statisticsReadEveryEvent(input: EventExploreQuery): boolean {
   return Boolean(
     input.statistics?.length &&
+    input.grain === "event" &&
     !input.statisticRollup &&
     !input.filters?.root &&
     !input.factBrush,
@@ -779,7 +784,9 @@ export async function queryAuthorizedEventExploreFromD1(
         const budget = createTeamExploreFactStatementBudget();
         const currentPlan = planAuthorizedEventCounts(siteIds, current, budget);
         const referencePlan = reference
-          ? planAuthorizedEventCounts(siteIds, reference, budget)
+          ? planReference(() =>
+              planAuthorizedEventCounts(siteIds, reference, budget),
+            )
           : undefined;
         return async (side) => ({
           rows: await readAuthorizedEventCounts(
@@ -1055,7 +1062,7 @@ function planAuthorizedEventCounts(
     if (input.statistics?.length)
       invalid("statistics", "unsupported_sharded_event_statistic");
   }
-  budget.reserve(shards.length * 2);
+  budget.reserve(shards.length * (filterReadsWholeEntities(filters) ? 3 : 2));
   return { shards };
 }
 
@@ -1296,7 +1303,7 @@ function guardEventExplorePresentationCost(
   usesHybrid: boolean,
 ) {
   const range = exploreReadRange(input);
-  const refRange = ref ? exploreReadRange(ref) : undefined;
+  const refRange = ref && planReference(() => exploreReadRange(ref));
   const bucketCount = input.interval
     ? buildTimeBuckets(queryWindow(input.time), input.interval).length
     : 1;
