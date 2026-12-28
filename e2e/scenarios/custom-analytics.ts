@@ -123,7 +123,7 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
     if (!["127.0.0.1", "localhost", "[::1]"].includes(hostname))
       throw new Error("Project analysis fixture requires a local Worker");
 
-    await withRealTime(context, page, async () => {
+    await withRealTime(context, page, async (syncClock) => {
       const owner = "analysis-creation-owner";
       const slug = "analysis-creation-primary";
       const [siteId] = await createSites(context, page, owner, [slug]);
@@ -176,6 +176,7 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
           [signup]: 2,
           [unrelated]: 1,
         });
+      await syncClock();
 
       const site = "/en/app/" + owner + "/" + slug;
       const endpoint = "/api/private/custom-analyses";

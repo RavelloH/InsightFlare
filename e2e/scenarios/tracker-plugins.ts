@@ -465,7 +465,7 @@ export function registerTrackerPlugins(x: E2eContext) {
   }) => {
     test.setTimeout(240_000);
     const { origin, hostname } = new URL(baseURL!);
-    await withRealTime(x, admin, async () => {
+    await withRealTime(x, admin, async (syncClock) => {
       const owner = "tracker-plugins";
       const [on, off] = await createSites(x, admin, owner, [
         "plugins-on",
@@ -571,6 +571,9 @@ export function registerTrackerPlugins(x: E2eContext) {
           ),
         );
       expect(await reportedEvents(x, admin, off)).toEqual({ control: 1 });
+      // Requests after a full reload resolve the relative window at the
+      // Worker clock. Include the browser-stamped events collected above.
+      await syncClock();
       const eventsUrl = `${origin}/en/app/${owner}/plugins-on/events`;
       for (const name of ["#file_download", "#media_end", "#form_field"])
         await verifySystemEventDetail(

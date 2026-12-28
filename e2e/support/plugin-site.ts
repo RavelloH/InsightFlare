@@ -35,7 +35,7 @@ const QUIET: Selection = {
 export async function withRealTime(
   x: E2eContext,
   page: Page,
-  run: () => Promise<void>,
+  run: (syncClock: () => Promise<void>) => Promise<void>,
 ) {
   const clock = await x.e2eControlRequest<{ nowMs: number }>(
     page,
@@ -48,9 +48,10 @@ export async function withRealTime(
     expect(
       (await x.e2eControlRequest(page, "POST", "clock/set", { nowMs })).status,
     ).toBe(200);
-  await set(Date.now());
+  const syncClock = () => set(Date.now());
+  await syncClock();
   try {
-    await run();
+    await run(syncClock);
   } finally {
     await set(before);
   }
