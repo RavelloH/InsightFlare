@@ -7,11 +7,16 @@ import {
 } from "@/lib/api-v1/analytics/explore";
 import type { SiteExploreQueryDto } from "@/lib/api-v1/contract/dto/explore";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
+import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
+import { exploreProjectionDenied } from "@/lib/edge/analytics/application/event-explore-policy";
+import { validateTypedQueryInput } from "@/lib/edge/analytics/application/query-validation";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
+import type { QueryOperation } from "@/lib/edge/analytics/contract";
 import type {
   FilterDocument,
   QueryContext,
 } from "@/lib/edge/analytics/contract";
+import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import {
   eventTargetKey,
   parseEventKey,
@@ -29,6 +34,7 @@ import type {
   CanvasCardReadOptions,
   CanvasExploreResult,
   CanvasQueryIntent,
+  DashboardQueryInput,
 } from "./card-data";
 
 export interface AuthorizedCanvasExploreSite {
@@ -159,11 +165,69 @@ export function canvasScopedExploreResolver(
   };
 }
 
-export interface CanvasProjectPolicy {
+interface CanvasEventSetPolicy {
   readonly siteId: string;
   readonly eventKeys: readonly string[];
   readonly allowVisit?: boolean;
   readonly revision: string;
+}
+
+/** A host-issued policy. Event targets in a saved analysis are query inputs. */
+export type CanvasProjectPolicy =
+  | CanvasEventSetPolicy
+  | {
+      readonly kind: "site";
+      readonly siteId: string;
+      readonly revision: string;
+    };
+
+const fixedSiteOperations = {
+  overview: "overview",
+  timeseries: "trend",
+  goal_summary: "goal-summary",
+  goal_timeseries: "goal-timeseries",
+  funnel: "funnel-analysis",
+  events: "event-summary",
+  event_trend: "event-trend",
+  realtime: "realtime",
+  performance: "performance",
+  retention: "retention",
+  breakdown: "dimension",
+  event_types: "event-types",
+} as const satisfies Partial<
+  Record<DashboardQueryInput["type"], QueryOperation>
+>;
+
+function restrictSiteQueries(
+  policy: Extract<CanvasProjectPolicy, { kind: "site" }>,
+  authorize: CanvasCardReadOptions["authorize"],
+): CanvasCardReadOptions["authorize"] {
+  const context = siteQueryContext(policy.siteId, "private-dashboard");
+  return async (intent) => {
+    if (intent.kind === "explore") {
+      if (
+        intent.siteId !== policy.siteId ||
+        exploreProjectionDenied(context, intent.input) ||
+        validateTypedQueryInput("explore", { context, filters: intent.filters })
+      )
+        return null;
+    } else {
+      const { subject, type, filter } = intent.input;
+      const filters = parseBindingFilter(filter?.expression ?? "");
+      if (
+        subject.type !== "site" ||
+        subject.id !== policy.siteId ||
+        type === "team_sites" ||
+        !filters ||
+        validateTypedQueryInput(fixedSiteOperations[type], { context, filters })
+      )
+        return null;
+    }
+    const identity = await authorize(intent);
+    return identity?.length
+      ? [...identity, "custom-analysis-host-v1", policy.siteId, policy.revision]
+      : null;
+  };
 }
 
 const sameEventFields = new Set([
@@ -214,6 +278,7 @@ export function restrictCanvasProjectQueries(
   policy: CanvasProjectPolicy,
   authorize: CanvasCardReadOptions["authorize"],
 ): CanvasCardReadOptions["authorize"] {
+  if ("kind" in policy) return restrictSiteQueries(policy, authorize);
   const eventKeys = new Set(
     policy.eventKeys.filter((key) => parseEventKey(key)),
   );

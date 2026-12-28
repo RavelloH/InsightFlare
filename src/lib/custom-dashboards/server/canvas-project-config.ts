@@ -10,6 +10,7 @@ import {
   effectiveBindingFilters,
   parseBindingFilter,
 } from "@/lib/custom-dashboards/query/effective-filters";
+import { canvasConfigProblem } from "@/lib/custom-dashboards/server/dashboards";
 import { filterScopePreferenceFromDocument } from "@/lib/filter-contract";
 
 import {
@@ -37,14 +38,13 @@ const policyProbeRange: SiteExploreQueryDto["timeRange"] = {
   timeZone: "UTC",
 };
 
-/** Harness boundary for a future project/event host. Validate the same V2
- * config as Dashboard, then narrow every query/operand to the authenticated
- * host scope before saving, previewing, or discovering fields. This does not
- * provide any P4 resource, persistence, route, or authorization by itself. */
+/** Apply the authenticated host scope to every query, including operands
+ * that are currently unused by the visualization. */
 export async function validateProjectCanvasConfig(
   input: unknown,
   policy: CanvasProjectPolicy,
   principalGate: PrincipalGate,
+  options: { preview?: boolean } = {},
 ): Promise<ProjectConfigResult> {
   const parsed = dashboardConfigV2Schema.safeParse(input);
   if (!parsed.success)
@@ -66,15 +66,27 @@ export async function validateProjectCanvasConfig(
       issues: [{ path: ["defaults", "filterDsl"], code: "invalid_filter" }],
     };
   const allow = restrictCanvasProjectQueries(policy, principalGate);
+  const isSiteHost = "kind" in policy;
+  if (isSiteHost && canvasConfigProblem(config, undefined, options))
+    return { ok: false, issues: [{ path: ["cards"], code: "invalid_config" }] };
   const issues: HostIssue[] = [];
   for (const [cardIndex, card] of config.cards.entries())
     for (const [queryIndex, query] of card.queries.entries()) {
       const path = ["cards", cardIndex, "queries", queryIndex] as const;
       // A project host names one site; a wider source is outside its scope.
-      if (query.kind !== "explore" || query.source.type !== "site") {
+      if (
+        query.source.type !== "site" ||
+        (!isSiteHost && query.kind !== "explore")
+      ) {
         issues.push({ path: [...path, "kind"], code: "host_denied" });
         continue;
       }
+      if (query.source.siteId !== policy.siteId) {
+        issues.push({ path, code: "host_denied" });
+        continue;
+      }
+      if (query.kind !== "explore") continue;
+
       const effective = effectiveBindingFilters(
         global,
         config.defaults.scopePreference,

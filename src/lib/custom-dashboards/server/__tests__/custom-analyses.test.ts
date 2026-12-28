@@ -1,0 +1,171 @@
+// @vitest-environment node
+import type { DatabaseSync } from "node:sqlite";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { createMigratedDatabase } from "@/../scripts/schema/database";
+import { dashboardConfigV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
+import { runCustomAnalysisResource } from "@/lib/custom-dashboards/server/custom-analyses";
+import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+
+const owner = (id = "site-a") => ({
+  site: { id, canManage: true, name: id, domain: "example.test" },
+  identity: ["owner"],
+});
+const viewer = {
+  site: { ...owner().site, canManage: false },
+  identity: ["viewer"],
+};
+const empty = dashboardConfigV2Schema.parse({
+  version: 2,
+  defaults: {},
+  layout: { baseColumns: 6, items: [] },
+  cards: [],
+});
+let database: DatabaseSync;
+let env: Parameters<typeof runCustomAnalysisResource>[0];
+
+function run(
+  input: Parameters<typeof runCustomAnalysisResource>[2],
+  access = owner(),
+) {
+  return runCustomAnalysisResource(env, access, input);
+}
+
+async function create(name: string) {
+  const result = await run({ action: "create", data: { name, config: empty } });
+  if (!result.ok || !("version" in result.data))
+    throw new Error("create failed");
+  return result.data;
+}
+
+beforeEach(() => {
+  database = createMigratedDatabase();
+  env = {
+    DB: createSqliteD1Database(database),
+    MAIN_SECRET: "local-analysis-cursor-test",
+  };
+});
+afterEach(() => database.close());
+
+describe("project analysis resources over the migrated database", () => {
+  it("keeps other kinds, projects, and archived snapshots outside the active resource", async () => {
+    const first = await create("Original");
+    database
+      .prepare(
+        "INSERT INTO analysis_definitions(id, site_id, kind, name) VALUES ('goal-a', 'site-a', 'goal', 'Goal'), ('old', 'site-a', 'event_analysis', 'Old')",
+      )
+      .run();
+    await expect(
+      run({ action: "read", id: first.id }, viewer),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: { configVersion: 2, canEdit: false },
+    });
+    await expect(
+      run(
+        {
+          action: "update",
+          id: first.id,
+          version: first.version,
+          data: { name: "Denied" },
+        },
+        viewer,
+      ),
+    ).resolves.toEqual({ ok: false, code: "forbidden" });
+    for (const id of ["goal-a", "old"])
+      await expect(run({ action: "read", id })).resolves.toEqual({
+        ok: false,
+        code: "not_found",
+      });
+    await expect(
+      run({ action: "read", id: first.id }, owner("site-b")),
+    ).resolves.toEqual({ ok: false, code: "not_found" });
+    await expect(
+      run({
+        action: "copy",
+        id: first.id,
+        version: first.version,
+        data: { name: "Independent" },
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: { name: "Independent", config: empty },
+    });
+    await expect(
+      run({ action: "archive", id: first.id, version: first.version }),
+    ).resolves.toEqual({ ok: true, data: { id: first.id } });
+    await expect(run({ action: "read", id: first.id })).resolves.toEqual({
+      ok: false,
+      code: "not_found",
+    });
+    await expect(run({ action: "list", data: {} })).resolves.toMatchObject({
+      ok: true,
+      data: { items: [{ name: "Independent" }] },
+    });
+  });
+
+  it("allows only one racing writer when timestamps have identical precision", async () => {
+    const analysis = await create("Original");
+    const updates = await Promise.all(
+      ["First", "Second"].map((name) =>
+        run({
+          action: "update",
+          id: analysis.id,
+          version: analysis.version,
+          data: { name },
+        }),
+      ),
+    );
+    expect(updates.map((result) => result.ok)).toEqual([true, false]);
+    expect(updates[1]).toEqual({ ok: false, code: "conflict" });
+    await expect(
+      run({ action: "archive", id: analysis.id, version: analysis.version }),
+    ).resolves.toEqual({ ok: false, code: "conflict" });
+    await expect(
+      run({
+        action: "update",
+        id: analysis.id,
+        data: { name: "Missing precondition" },
+      }),
+    ).resolves.toEqual({ ok: false, code: "version_required" });
+  });
+
+  it("binds keyset cursors to the project, search and caller and escapes literal search", async () => {
+    await create("Release % One");
+    await create("Release % Two");
+    await create("Release Other");
+    const result = await run({
+      action: "list",
+      data: { search: "release %", limit: 1 },
+    });
+    if (!result.ok || !("pagination" in result.data))
+      throw new Error("list failed");
+    const { nextCursor: cursor } = result.data.pagination;
+    expect(cursor).toBeTruthy();
+    const next = await run({
+      action: "list",
+      data: { search: "release %", limit: 1, cursor },
+    });
+    expect(next).toMatchObject({
+      ok: true,
+      data: {
+        items: [
+          expect.objectContaining({ name: expect.stringContaining("%") }),
+        ],
+        pagination: { hasMore: false },
+      },
+    });
+    const data = { search: "release %", cursor };
+    await expect(run({ action: "list", data }, viewer)).resolves.toEqual({
+      ok: false,
+      code: "invalid_cursor",
+    });
+    await expect(
+      run({ action: "list", data }, owner("site-b")),
+    ).resolves.toEqual({ ok: false, code: "invalid_cursor" });
+    await expect(
+      run({ action: "list", data: { ...data, search: "Release" } }),
+    ).resolves.toEqual({ ok: false, code: "invalid_cursor" });
+  });
+});
