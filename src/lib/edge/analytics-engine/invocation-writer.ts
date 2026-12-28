@@ -1,5 +1,8 @@
 import { isAnalyticsEngineDisabled } from "@/lib/edge/analytics-engine/config";
-import { QUERY_REGISTRY } from "@/lib/edge/analytics-engine/query-registry";
+import {
+  QUERY_REGISTRY,
+  queryRank,
+} from "@/lib/edge/analytics-engine/query-registry";
 import {
   decodeErrorDiagnostics,
   ERROR_DETAILS_BYTES,
@@ -554,19 +557,21 @@ export function encodeInvocationMetricsPointV2(
       : observed === total
         ? "complete"
         : "partial";
+  // A call is named after what it was made for. The access checks that come
+  // with nearly every call wait longer together than many a report, so they
+  // name a call only if it does nothing else.
+  const rank = Math.min(...metrics.queries.map((q) => queryRank(q.id)));
+  const eligible = metrics.queries.filter((q) => queryRank(q.id) === rank);
   // Never compare an independently measured SQL API wait with a Batch
   // statement's unmeasured API wait. SQL engine is only a fallback when
   // ALL candidates lack API wall and ALL have complete engine coverage.
   const candidatesComplete =
-    metrics.queries.length > 0 && metrics.droppedQueries === 0;
+    eligible.length > 0 && metrics.droppedQueries === 0;
   const allWall =
-    candidatesComplete &&
-    metrics.queries.every((q) => q.wallObserved === q.count);
+    candidatesComplete && eligible.every((q) => q.wallObserved === q.count);
   const allEngineOnly =
     candidatesComplete &&
-    metrics.queries.every(
-      (q) => q.wallObserved === 0 && q.engineObserved === q.count,
-    );
+    eligible.every((q) => q.wallObserved === 0 && q.engineObserved === q.count);
   const basis = allWall
     ? "apiWall"
     : allEngineOnly
@@ -575,17 +580,16 @@ export function encodeInvocationMetricsPointV2(
   const hot =
     basis === "unavailable"
       ? undefined
-      : [...metrics.queries].sort(
+      : [...eligible].sort(
           (a, b) =>
             (basis === "apiWall"
               ? b.apiWallMs - a.apiWallMs
               : b.sqlEngineMs - a.sqlEngineMs) || a.id.localeCompare(b.id),
         )[0];
   const scan =
-    !candidatesComplete ||
-    metrics.queries.some((q) => q.readObserved !== q.count)
+    !candidatesComplete || eligible.some((q) => q.readObserved !== q.count)
       ? undefined
-      : [...metrics.queries].sort(
+      : [...eligible].sort(
           (a, b) => b.rowsRead - a.rowsRead || a.id.localeCompare(b.id),
         )[0];
   const doFetch = snapshot.operations.find((op) => op.name === "do.fetch");
@@ -611,6 +615,7 @@ export function encodeInvocationMetricsPointV2(
   phases.sort((a, b) => b.wallMs - a.wallMs || a.id.localeCompare(b.id));
   const candidates = [...metrics.queries].sort(
     (a, b) =>
+      queryRank(a.id) - queryRank(b.id) ||
       b.apiWallMs - a.apiWallMs ||
       b.rowsRead - a.rowsRead ||
       a.id.localeCompare(b.id),

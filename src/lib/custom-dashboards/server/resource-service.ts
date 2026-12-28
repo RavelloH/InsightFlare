@@ -325,6 +325,7 @@ export async function runDashboardResource(
       sql:
         "SELECT " + projection + " FROM dashboards WHERE id=? AND " + visible,
       bindings: [id, teamId, actor ?? ""],
+      tag: "dashboards.first",
     });
   // Resolve authorization once per team, not once per card or site.
   const resolvedTeams = new Map<string, TeamAccess | null>();
@@ -378,6 +379,7 @@ export async function runDashboardResource(
             ids.map(() => "?").join(",") +
             ")",
           bindings: ids,
+          tag: "dashboards.access.sites",
         });
         for (const id of ids) siteTeams.set(id, null);
         for (const row of rows.results) siteTeams.set(row.id, row.teamId);
@@ -395,6 +397,7 @@ export async function runDashboardResource(
         const rows = await db.all<{ id: string }>({
           sql: "SELECT id FROM sites WHERE team_id=?",
           bindings: [id],
+          tag: "dashboards.access.sites",
         });
         wholeTeams.set(
           id,
@@ -501,6 +504,7 @@ export async function runDashboardResource(
         input.search ?? "",
         limit + 1,
       ],
+      tag: "dashboards.all",
     });
     const page = results.slice(0, limit);
     const items = [];
@@ -647,6 +651,7 @@ export async function runDashboardResource(
         [...ids].map(() => "?").join(",") +
         ")",
       bindings: [...ids],
+      tag: "dashboards.sources.sites",
     });
     return new Map(results.map((site) => [site.id, site.name]));
   }
@@ -810,6 +815,7 @@ export async function runDashboardResource(
       const definition = await db.first<{ id: string }>({
         sql: "SELECT id FROM analysis_definitions WHERE id=? AND site_id=? AND kind=? AND archived_at IS NULL",
         bindings: [resource.selectedId, resource.siteId, resource.kind],
+        tag: "dashboards.sources.definitions",
       });
       if (!definition)
         issues.push({
@@ -924,6 +930,7 @@ export async function runDashboardResource(
           configJson ?? (await validate(await resolveCreateConfig())),
           DASHBOARD_CONFIG_VERSION_V2,
         ],
+        tag: "dashboards.insert",
       }),
     );
     const row = await read(id);
@@ -997,6 +1004,7 @@ export async function runDashboardResource(
     const result = await db.run({
       sql: "DELETE FROM dashboards WHERE id=? AND team_id IS ? AND owner_user_id=? AND revision=? AND visibility=?",
       bindings: [row.id, teamId, row.ownerUserId, row.revision, row.visibility],
+      tag: "dashboards.delete",
     });
     assertSingleMutation(result.meta.changes);
     return { deleted: true, id: row.id };
@@ -1129,6 +1137,7 @@ export async function runDashboardResource(
       row.ownerUserId,
       row.revision,
     ],
+    tag: "dashboards.update",
   });
   assertSingleMutation(result.meta.changes);
   const updated = await read(row.id);

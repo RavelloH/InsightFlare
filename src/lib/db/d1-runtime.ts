@@ -5,11 +5,22 @@ import type {
   DatabaseStatement,
 } from "./types";
 
-type Readable = Pick<D1Database, "prepare" | "batch">;
+/** An observed database also takes the tag of a statement, to name it in the
+ * metrics. */
+export const PREPARE_TAGGED = Symbol("insightflare.prepare-tagged");
+
+type Readable = Pick<D1Database, "prepare" | "batch"> & {
+  readonly [PREPARE_TAGGED]?: (
+    sql: string,
+    tag?: string,
+  ) => D1PreparedStatement;
+};
 
 function prepare(database: Readable, statement: DatabaseStatement) {
   assertD1StatementBudget(statement);
-  const prepared = database.prepare(statement.sql);
+  const prepared =
+    database[PREPARE_TAGGED]?.(statement.sql, statement.tag) ??
+    database.prepare(statement.sql);
   return statement.bindings === undefined
     ? prepared
     : prepared.bind(...statement.bindings);
