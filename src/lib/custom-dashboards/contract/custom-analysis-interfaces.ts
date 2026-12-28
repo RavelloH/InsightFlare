@@ -6,6 +6,11 @@ import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity
 import { EventTargetInputSchema } from "@/lib/edge/analytics/contract/operations/events";
 
 import {
+  createCustomAnalysisSchema,
+  customAnalysisIdSchema,
+  customAnalysisVersionSchema,
+} from "./custom-analysis";
+import {
   canvasCardSelectionSchema,
   previewCanvasCardSchema,
 } from "./resource-v2";
@@ -68,3 +73,19 @@ export const generationCatalogSchema = z.array(
     truncated: z.boolean(),
   }),
 );
+
+export const mcpCreateCustomAnalysisSchema = z.union([
+  createCustomAnalysisSchema.extend({
+    preview: customAnalysisCardReadSchema.optional(),
+  }),
+  createCustomAnalysisSchema.omit({ config: true }).extend({
+    prepare: prepareCustomAnalysisSchema,
+    preview: customAnalysisCardReadSchema.optional(),
+  }),
+  createCustomAnalysisSchema.pick({ name: true }).extend({
+    copyFrom: z.strictObject({
+      id: customAnalysisIdSchema,
+      version: customAnalysisVersionSchema,
+    }),
+  }),
+]);

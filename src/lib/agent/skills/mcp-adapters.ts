@@ -176,6 +176,20 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
     ],
     queries: ["goal.summary", "goal.timeseries"],
   },
+  custom_analysis_management: {
+    tools: [
+      "discover",
+      "get_help",
+      "get_resource",
+      "save_resource",
+      "delete_resource",
+    ],
+    steps: [
+      "Resolve the site and discover custom_analysis and analysis_preset resources. Fetch the custom_analysis save schema for exact inputs.",
+      "Use save_resource with dryRun to prepare an editable Canvas or preview the selected cards. Inspect any catalog limits and per-card result states.",
+      "To execute a requested create or copy, reuse a stable idempotencyKey. Use the current expectedVersion for edits and confirm the ID and version when archiving.",
+    ],
+  },
   site_annotation_management: {
     tools: ["discover", "get_resource", "save_resource", "delete_resource"],
     steps: [

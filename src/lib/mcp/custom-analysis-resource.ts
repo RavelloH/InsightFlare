@@ -1,14 +1,12 @@
-import { z } from "zod";
+import type { z } from "zod";
 
 import {
   createCustomAnalysisSchema,
-  customAnalysisIdSchema,
-  customAnalysisVersionSchema,
   updateCustomAnalysisSchema,
 } from "@/lib/custom-dashboards/contract/custom-analysis";
 import {
   customAnalysisCardReadSchema,
-  prepareCustomAnalysisSchema,
+  mcpCreateCustomAnalysisSchema,
 } from "@/lib/custom-dashboards/contract/custom-analysis-interfaces";
 import { ANALYSIS_PRESETS } from "@/lib/custom-dashboards/presets/analyses";
 import { validateProjectCanvasConfig } from "@/lib/custom-dashboards/server/canvas-project-config";
@@ -27,22 +25,6 @@ import {
 import { compactMcpCanvasCardResource } from "./canvas-card-wire";
 import { schemas, type Tool } from "./contract";
 import { extra } from "./operations";
-
-const saveDraft = z.union([
-  createCustomAnalysisSchema.extend({
-    preview: customAnalysisCardReadSchema.optional(),
-  }),
-  createCustomAnalysisSchema.omit({ config: true }).extend({
-    prepare: prepareCustomAnalysisSchema,
-    preview: customAnalysisCardReadSchema.optional(),
-  }),
-  createCustomAnalysisSchema.pick({ name: true }).extend({
-    copyFrom: z.strictObject({
-      id: customAnalysisIdSchema,
-      version: customAnalysisVersionSchema,
-    }),
-  }),
-]);
 
 function unbox<T>(
   result: { ok: true; data: T } | { ok: false; code: string },
@@ -258,7 +240,7 @@ export async function runMcpCustomAnalysis(
   }
   if (id || expectedVersion || (!dryRun && !idempotencyKey))
     throw Error("invalid_input");
-  const parsed = saveDraft.parse(data);
+  const parsed = mcpCreateCustomAnalysisSchema.parse(data);
   if ("copyFrom" in parsed) {
     if (dryRun) {
       const detail = await read(parsed.copyFrom.id);

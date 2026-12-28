@@ -4453,214 +4453,73 @@ paths:
                 - config
               additionalProperties: false
             example:
-              name: Marketing site
-              description: Tracks completed signups
+              name: Signup activity
+              description: Weekly signup observations for the product team.
               config:
                 version: 2
                 defaults:
-                  range: &a18
+                  range:
                     preset: 30d
-                  filterDsl: page.path startsWith "/blog"
+                  filterDsl: ""
                   scopePreference: auto
-                  comparison: &a19
+                  comparison:
                     mode: off
                 layout:
                   baseColumns: 6
                   items:
-                    - cardId: cardId_1
-                      size: cube
-                    - cardId: cardId_1
-                      size: cube
-                    - cardId: cardId_1
-                      size: cube
-                  overrides: &a20 {}
+                    - cardId: activity-1
+                      size: fat
+                  overrides: {}
                 cards:
-                  - id: id_af881990
-                    title: Pricing - Acme
-                    description: Tracks completed signups
+                  - id: activity-1
+                    title: Event activity
+                    description: ""
                     queries:
-                      - id: id_af881990
-                        label: /pricing
+                      - id: activity
                         source:
                           type: site
-                          siteId: site_8f2c41a9
+                          siteId: site_123
                         context:
                           filterMode: inherit
-                          filterDsl: page.path startsWith "/blog"
+                          filterDsl: ""
                           scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: &a13 {}
-                        semanticParams: &a14 {}
-                      - id: id_a7666b7f
-                        label: /
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: geo.country eq "US"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                    transforms:
-                      - id: id_af881990
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                      - id: id_a7666b7f
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
+                        kind: explore
+                        definition:
+                          eventTargets:
+                            - custom:signup
+                          grain: event
+                          measures:
+                            - id: events
+                              operation: count
+                              entity: event
+                            - id: visitors
+                              operation: count
+                              entity: visitor
+                            - id: sessions
+                              operation: count
+                              entity: session
+                            - id: visits
+                              operation: count
+                              entity: visit
+                          dimensions: []
+                          source: event
+                    transforms: []
                     visualization:
                       mode: preset
-                      presetId: metric
+                      presetId: metric-list
                       presetVersion: 1
-                      bindings: &a15 {}
-                      options: &a16 {}
-                      overrides: &a17 []
-                  - id: id_a7666b7f
-                    title: Acme - Privacy-friendly analytics
-                    description: Tracks completed signups
-                    queries:
-                      - id: id_af881990
-                        label: /pricing
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: page.path startsWith "/blog"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                      - id: id_a7666b7f
-                        label: /
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: geo.country eq "US"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                    transforms:
-                      - id: id_af881990
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                      - id: id_a7666b7f
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                    visualization:
-                      mode: preset
-                      presetId: metric
-                      presetVersion: 1
-                      bindings: *a15
-                      options: *a16
-                      overrides: *a17
-                  - id: id_6a8a78ae
-                    title: Getting started - Acme Docs
-                    description: Tracks completed signups
-                    queries:
-                      - id: id_af881990
-                        label: /pricing
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: page.path startsWith "/blog"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                      - id: id_a7666b7f
-                        label: /
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: geo.country eq "US"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                    transforms:
-                      - id: id_af881990
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                      - id: id_a7666b7f
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                    visualization:
-                      mode: preset
-                      presetId: metric
-                      presetVersion: 1
-                      bindings: *a15
-                      options: *a16
-                      overrides: *a17
+                      bindings:
+                        values:
+                          - datasetId: activity
+                            fieldId: events
+                          - datasetId: activity
+                            fieldId: visitors
+                          - datasetId: activity
+                            fieldId: sessions
+                          - datasetId: activity
+                            fieldId: visits
+                      options: {}
+                      overrides: []
       responses:
         "201":
           description: Successful response.
@@ -4679,222 +4538,85 @@ paths:
               schema:
                 $ref: "#/components/schemas/CustomAnalysesResponse"
               example:
-                data:
-                  id: id_af881990
-                  siteId: site_8f2c41a9
-                  name: Marketing site
-                  description: Tracks completed signups
-                  updatedAt: 1795010557000
-                  createdAt: 1773480065000
-                  configVersion: 2
-                  version: version_1
-                  canEdit: false
-                  config:
+                data: &a21
+                  name: Signup activity
+                  description: Weekly signup observations for the product team.
+                  config: &a23
                     version: 2
-                    defaults:
-                      range: *a18
-                      filterDsl: page.path startsWith "/blog"
+                    defaults: &a15
+                      range:
+                        preset: 30d
+                      filterDsl: ""
                       scopePreference: auto
-                      comparison: *a19
+                      comparison:
+                        mode: off
                     layout:
                       baseColumns: 6
                       items:
-                        - cardId: cardId_1
-                          size: cube
-                        - cardId: cardId_1
-                          size: cube
-                        - cardId: cardId_1
-                          size: cube
-                      overrides: *a20
+                        - &a16
+                          cardId: activity-1
+                          size: fat
+                      overrides: &a17 {}
                     cards:
-                      - id: id_af881990
-                        title: Pricing - Acme
-                        description: Tracks completed signups
+                      - &a18
+                        id: activity-1
+                        title: Event activity
+                        description: ""
                         queries:
-                          - id: id_af881990
-                            label: /pricing
+                          - id: activity
                             source:
                               type: site
-                              siteId: site_8f2c41a9
+                              siteId: site_123
                             context:
                               filterMode: inherit
-                              filterDsl: page.path startsWith "/blog"
+                              filterDsl: ""
                               scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                          - id: id_a7666b7f
-                            label: /
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: geo.country eq "US"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                        transforms:
-                          - id: id_af881990
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                          - id: id_a7666b7f
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
+                            kind: explore
+                            definition:
+                              eventTargets:
+                                - custom:signup
+                              grain: event
+                              measures:
+                                - id: events
+                                  operation: count
+                                  entity: event
+                                - id: visitors
+                                  operation: count
+                                  entity: visitor
+                                - id: sessions
+                                  operation: count
+                                  entity: session
+                                - id: visits
+                                  operation: count
+                                  entity: visit
+                              dimensions: []
+                              source: event
+                        transforms: []
                         visualization:
                           mode: preset
-                          presetId: metric
+                          presetId: metric-list
                           presetVersion: 1
-                          bindings: *a15
-                          options: *a16
-                          overrides: *a17
-                      - id: id_a7666b7f
-                        title: Acme - Privacy-friendly analytics
-                        description: Tracks completed signups
-                        queries:
-                          - id: id_af881990
-                            label: /pricing
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: page.path startsWith "/blog"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                          - id: id_a7666b7f
-                            label: /
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: geo.country eq "US"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                        transforms:
-                          - id: id_af881990
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                          - id: id_a7666b7f
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                        visualization:
-                          mode: preset
-                          presetId: metric
-                          presetVersion: 1
-                          bindings: *a15
-                          options: *a16
-                          overrides: *a17
-                      - id: id_6a8a78ae
-                        title: Getting started - Acme Docs
-                        description: Tracks completed signups
-                        queries:
-                          - id: id_af881990
-                            label: /pricing
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: page.path startsWith "/blog"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                          - id: id_a7666b7f
-                            label: /
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: geo.country eq "US"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                        transforms:
-                          - id: id_af881990
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                          - id: id_a7666b7f
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                        visualization:
-                          mode: preset
-                          presetId: metric
-                          presetVersion: 1
-                          bindings: *a15
-                          options: *a16
-                          overrides: *a17
+                          bindings:
+                            values:
+                              - datasetId: activity
+                                fieldId: events
+                              - datasetId: activity
+                                fieldId: visitors
+                              - datasetId: activity
+                                fieldId: sessions
+                              - datasetId: activity
+                                fieldId: visits
+                          options: {}
+                          overrides: []
+                  id: 8aa322be-5567-492e-8ff8-3315438e993d
+                  siteId: site_123
+                  createdAt: 1795336200
+                  updatedAt: 1795336200
+                  configVersion: 2
+                  version: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                  canEdit: true
                 meta:
-                  requestId: req_77dc1f4ff5f2
+                  requestId: req_01J7EXAMPLE
                   generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed, invalid_json, invalid_cursor."
@@ -5125,10 +4847,10 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a21
+      x-api-v1-scopes: &a13
         - analysis:read
         - analysis:write
-      x-required-scopes: *a21
+      x-required-scopes: *a13
       x-api-v1-batch-eligible: false
   /api/v1/projects/{projectId}/custom-analyses/presets:
     get:
@@ -5513,9 +5235,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a22
+      x-api-v1-scopes: &a14
         - analysis:read
-      x-required-scopes: *a22
+      x-required-scopes: *a14
       x-api-v1-batch-eligible: false
   /api/v1/projects/{projectId}/custom-analyses/prepare:
     post:
@@ -5685,227 +5407,253 @@ paths:
                 data:
                   config:
                     version: 2
-                    defaults:
-                      range: *a18
-                      filterDsl: page.path startsWith "/blog"
-                      scopePreference: auto
-                      comparison: *a19
+                    defaults: *a15
                     layout:
                       baseColumns: 6
                       items:
-                        - cardId: cardId_1
-                          size: cube
-                        - cardId: cardId_1
-                          size: cube
-                        - cardId: cardId_1
-                          size: cube
-                      overrides: *a20
+                        - *a16
+                        - cardId: activity-over-time-2
+                          size: fat
+                        - cardId: by-source-3
+                          size: fat
+                        - cardId: by-page-4
+                          size: fat
+                        - cardId: by-device-5
+                          size: fat
+                        - cardId: by-country-6
+                          size: fat
+                      overrides: *a17
                     cards:
-                      - id: id_af881990
-                        title: Pricing - Acme
-                        description: Tracks completed signups
+                      - *a18
+                      - id: activity-over-time-2
+                        title: Activity over time
+                        description: ""
                         queries:
-                          - id: id_af881990
-                            label: /pricing
+                          - id: trend
                             source:
                               type: site
-                              siteId: site_8f2c41a9
+                              siteId: site_123
                             context:
                               filterMode: inherit
-                              filterDsl: page.path startsWith "/blog"
+                              filterDsl: ""
                               scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                          - id: id_a7666b7f
-                            label: /
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: geo.country eq "US"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                        transforms:
-                          - id: id_af881990
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                          - id: id_a7666b7f
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
+                            kind: explore
+                            definition:
+                              eventTargets:
+                                - custom:signup
+                              grain: event
+                              measures:
+                                - id: value
+                                  operation: count
+                                  entity: event
+                              dimensions:
+                                - id: time
+                                  field:
+                                    kind: event
+                                    field: occurredAt
+                              interval: day
+                              source: event
+                        transforms: []
                         visualization:
                           mode: preset
-                          presetId: metric
+                          presetId: time-bar
                           presetVersion: 1
-                          bindings: *a15
-                          options: *a16
-                          overrides: *a17
-                      - id: id_a7666b7f
-                        title: Acme - Privacy-friendly analytics
-                        description: Tracks completed signups
+                          bindings:
+                            time:
+                              - datasetId: trend
+                                fieldId: time
+                            value:
+                              - datasetId: trend
+                                fieldId: value
+                          options: {}
+                          overrides: []
+                      - id: by-source-3
+                        title: Occurrences by collection source
+                        description: ""
                         queries:
-                          - id: id_af881990
-                            label: /pricing
+                          - id: groups
                             source:
                               type: site
-                              siteId: site_8f2c41a9
+                              siteId: site_123
                             context:
                               filterMode: inherit
-                              filterDsl: page.path startsWith "/blog"
+                              filterDsl: ""
                               scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                          - id: id_a7666b7f
-                            label: /
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: geo.country eq "US"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                        transforms:
-                          - id: id_af881990
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                          - id: id_a7666b7f
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
+                            kind: explore
+                            definition:
+                              eventTargets:
+                                - custom:signup
+                              grain: event
+                              measures:
+                                - id: value
+                                  operation: count
+                                  entity: event
+                              dimensions:
+                                - id: category
+                                  field:
+                                    kind: event
+                                    field: source
+                              sort:
+                                id: value
+                                direction: desc
+                              source: event
+                        transforms: []
                         visualization:
                           mode: preset
-                          presetId: metric
+                          presetId: category-bar
                           presetVersion: 1
-                          bindings: *a15
-                          options: *a16
-                          overrides: *a17
-                      - id: id_6a8a78ae
-                        title: Getting started - Acme Docs
-                        description: Tracks completed signups
+                          bindings:
+                            category:
+                              - datasetId: groups
+                                fieldId: category
+                            value:
+                              - datasetId: groups
+                                fieldId: value
+                          options:
+                            orientation: horizontal
+                            displayLimit: 10
+                          overrides: []
+                      - id: by-page-4
+                        title: Occurrences by page
+                        description: ""
                         queries:
-                          - id: id_af881990
-                            label: /pricing
+                          - id: groups
                             source:
                               type: site
-                              siteId: site_8f2c41a9
+                              siteId: site_123
                             context:
                               filterMode: inherit
-                              filterDsl: page.path startsWith "/blog"
+                              filterDsl: ""
                               scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                          - id: id_a7666b7f
-                            label: /
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: geo.country eq "US"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                        transforms:
-                          - id: id_af881990
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                          - id: id_a7666b7f
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
+                            kind: explore
+                            definition:
+                              eventTargets:
+                                - custom:signup
+                              grain: event
+                              measures:
+                                - id: value
+                                  operation: count
+                                  entity: event
+                              dimensions:
+                                - id: category
+                                  field:
+                                    kind: visit
+                                    field: pathname
+                              sort:
+                                id: value
+                                direction: desc
+                              source: event
+                        transforms: []
                         visualization:
                           mode: preset
-                          presetId: metric
+                          presetId: category-bar
                           presetVersion: 1
-                          bindings: *a15
-                          options: *a16
-                          overrides: *a17
-                  omittedFields:
-                    - omittedFields_1
-                    - omittedFields_1
-                    - omittedFields_1
-                  catalog:
-                    - eventKey: eventKey_1
-                      status: available
-                      fields: 0
-                      truncated: false
-                    - eventKey: eventKey_1
-                      status: available
-                      fields: 0
-                      truncated: false
-                    - eventKey: eventKey_1
-                      status: available
-                      fields: 0
-                      truncated: false
+                          bindings:
+                            category:
+                              - datasetId: groups
+                                fieldId: category
+                            value:
+                              - datasetId: groups
+                                fieldId: value
+                          options:
+                            orientation: horizontal
+                            displayLimit: 10
+                          overrides: []
+                      - id: by-device-5
+                        title: Occurrences by device
+                        description: ""
+                        queries:
+                          - id: groups
+                            source:
+                              type: site
+                              siteId: site_123
+                            context:
+                              filterMode: inherit
+                              filterDsl: ""
+                              scopePreference: auto
+                            kind: explore
+                            definition:
+                              eventTargets:
+                                - custom:signup
+                              grain: event
+                              measures:
+                                - id: value
+                                  operation: count
+                                  entity: event
+                              dimensions:
+                                - id: category
+                                  field:
+                                    kind: visit
+                                    field: deviceType
+                              sort:
+                                id: value
+                                direction: desc
+                              source: event
+                        transforms: []
+                        visualization:
+                          mode: preset
+                          presetId: category-bar
+                          presetVersion: 1
+                          bindings:
+                            category:
+                              - datasetId: groups
+                                fieldId: category
+                            value:
+                              - datasetId: groups
+                                fieldId: value
+                          options:
+                            orientation: horizontal
+                            displayLimit: 10
+                          overrides: []
+                      - id: by-country-6
+                        title: Occurrences by country
+                        description: ""
+                        queries:
+                          - id: groups
+                            source:
+                              type: site
+                              siteId: site_123
+                            context:
+                              filterMode: inherit
+                              filterDsl: ""
+                              scopePreference: auto
+                            kind: explore
+                            definition:
+                              eventTargets:
+                                - custom:signup
+                              grain: event
+                              measures:
+                                - id: value
+                                  operation: count
+                                  entity: event
+                              dimensions:
+                                - id: category
+                                  field:
+                                    kind: visit
+                                    field: country
+                              sort:
+                                id: value
+                                direction: desc
+                              source: event
+                        transforms: []
+                        visualization:
+                          mode: preset
+                          presetId: category-bar
+                          presetVersion: 1
+                          bindings:
+                            category:
+                              - datasetId: groups
+                                fieldId: category
+                            value:
+                              - datasetId: groups
+                                fieldId: value
+                          options:
+                            orientation: horizontal
+                            displayLimit: 10
+                          overrides: []
+                  omittedFields: []
                 meta:
-                  requestId: req_95c878c65817
+                  requestId: req_01J7EXAMPLE
                   generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed, invalid_json, invalid_cursor."
@@ -6136,10 +5884,10 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a23
+      x-api-v1-scopes: &a19
         - analysis:read
         - analytics:read
-      x-required-scopes: *a23
+      x-required-scopes: *a19
       x-api-v1-batch-eligible: false
   /api/v1/projects/{projectId}/custom-analyses/preview:
     post:
@@ -6212,226 +5960,77 @@ paths:
                 - cardIds
               additionalProperties: false
             example:
-              timeRange:
-                kind: absolute
-                from: 2026-11-15T00:00:00Z
-                to: 2026-11-22T00:00:00Z
-                timeZone: UTC
-              interval: day
-              filterDsl: page.path startsWith "/blog"
-              scopePreference: auto
-              comparison: off
-              reference:
-                mode: same
-                filterDsl: page.path startsWith "/blog"
               config:
                 version: 2
                 defaults:
-                  range: *a18
-                  filterDsl: page.path startsWith "/blog"
+                  range:
+                    preset: 30d
+                  filterDsl: ""
                   scopePreference: auto
-                  comparison: *a19
+                  comparison:
+                    mode: off
                 layout:
                   baseColumns: 6
                   items:
-                    - cardId: cardId_1
-                      size: cube
-                    - cardId: cardId_1
-                      size: cube
-                    - cardId: cardId_1
-                      size: cube
-                  overrides: *a20
+                    - cardId: activity-1
+                      size: fat
+                  overrides: {}
                 cards:
-                  - id: id_af881990
-                    title: Pricing - Acme
-                    description: Tracks completed signups
+                  - id: activity-1
+                    title: Event activity
+                    description: ""
                     queries:
-                      - id: id_af881990
-                        label: /pricing
+                      - id: activity
                         source:
                           type: site
-                          siteId: site_8f2c41a9
+                          siteId: site_123
                         context:
                           filterMode: inherit
-                          filterDsl: page.path startsWith "/blog"
+                          filterDsl: ""
                           scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                      - id: id_a7666b7f
-                        label: /
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: geo.country eq "US"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                    transforms:
-                      - id: id_af881990
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                      - id: id_a7666b7f
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
+                        kind: explore
+                        definition:
+                          eventTargets:
+                            - custom:signup
+                          grain: event
+                          measures:
+                            - id: events
+                              operation: count
+                              entity: event
+                            - id: visitors
+                              operation: count
+                              entity: visitor
+                            - id: sessions
+                              operation: count
+                              entity: session
+                            - id: visits
+                              operation: count
+                              entity: visit
+                          dimensions: []
+                          source: event
+                    transforms: []
                     visualization:
                       mode: preset
-                      presetId: metric
+                      presetId: metric-list
                       presetVersion: 1
-                      bindings: *a15
-                      options: *a16
-                      overrides: *a17
-                  - id: id_a7666b7f
-                    title: Acme - Privacy-friendly analytics
-                    description: Tracks completed signups
-                    queries:
-                      - id: id_af881990
-                        label: /pricing
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: page.path startsWith "/blog"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                      - id: id_a7666b7f
-                        label: /
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: geo.country eq "US"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                    transforms:
-                      - id: id_af881990
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                      - id: id_a7666b7f
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                    visualization:
-                      mode: preset
-                      presetId: metric
-                      presetVersion: 1
-                      bindings: *a15
-                      options: *a16
-                      overrides: *a17
-                  - id: id_6a8a78ae
-                    title: Getting started - Acme Docs
-                    description: Tracks completed signups
-                    queries:
-                      - id: id_af881990
-                        label: /pricing
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: page.path startsWith "/blog"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                      - id: id_a7666b7f
-                        label: /
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: geo.country eq "US"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                    transforms:
-                      - id: id_af881990
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                      - id: id_a7666b7f
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                    visualization:
-                      mode: preset
-                      presetId: metric
-                      presetVersion: 1
-                      bindings: *a15
-                      options: *a16
-                      overrides: *a17
+                      bindings:
+                        values:
+                          - datasetId: activity
+                            fieldId: events
+                          - datasetId: activity
+                            fieldId: visitors
+                          - datasetId: activity
+                            fieldId: sessions
+                          - datasetId: activity
+                            fieldId: visits
+                      options: {}
+                      overrides: []
               cardIds:
-                - cardIds_1
-                - cardIds_1
-                - cardIds_1
+                - activity-1
+              timeRange:
+                kind: preset
+                preset: last_7_days
+                timeZone: UTC
       responses:
         "200":
           description: Successful response.
@@ -6891,10 +6490,10 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a24
+      x-api-v1-scopes: &a20
         - analysis:read
         - analytics:read
-      x-required-scopes: *a24
+      x-required-scopes: *a20
       x-api-v1-batch-eligible: false
   /api/v1/projects/{projectId}/custom-analyses/{analysisId}:
     get:
@@ -6941,222 +6540,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/CustomAnalysesResponse"
               example:
-                data:
-                  id: id_af881990
-                  siteId: site_8f2c41a9
-                  name: Marketing site
-                  description: Tracks completed signups
-                  updatedAt: 1795010557000
-                  createdAt: 1773480065000
-                  configVersion: 2
-                  version: version_1
-                  canEdit: false
-                  config:
-                    version: 2
-                    defaults:
-                      range: *a18
-                      filterDsl: page.path startsWith "/blog"
-                      scopePreference: auto
-                      comparison: *a19
-                    layout:
-                      baseColumns: 6
-                      items:
-                        - cardId: cardId_1
-                          size: cube
-                        - cardId: cardId_1
-                          size: cube
-                        - cardId: cardId_1
-                          size: cube
-                      overrides: *a20
-                    cards:
-                      - id: id_af881990
-                        title: Pricing - Acme
-                        description: Tracks completed signups
-                        queries:
-                          - id: id_af881990
-                            label: /pricing
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: page.path startsWith "/blog"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                          - id: id_a7666b7f
-                            label: /
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: geo.country eq "US"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                        transforms:
-                          - id: id_af881990
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                          - id: id_a7666b7f
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                        visualization:
-                          mode: preset
-                          presetId: metric
-                          presetVersion: 1
-                          bindings: *a15
-                          options: *a16
-                          overrides: *a17
-                      - id: id_a7666b7f
-                        title: Acme - Privacy-friendly analytics
-                        description: Tracks completed signups
-                        queries:
-                          - id: id_af881990
-                            label: /pricing
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: page.path startsWith "/blog"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                          - id: id_a7666b7f
-                            label: /
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: geo.country eq "US"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                        transforms:
-                          - id: id_af881990
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                          - id: id_a7666b7f
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                        visualization:
-                          mode: preset
-                          presetId: metric
-                          presetVersion: 1
-                          bindings: *a15
-                          options: *a16
-                          overrides: *a17
-                      - id: id_6a8a78ae
-                        title: Getting started - Acme Docs
-                        description: Tracks completed signups
-                        queries:
-                          - id: id_af881990
-                            label: /pricing
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: page.path startsWith "/blog"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                          - id: id_a7666b7f
-                            label: /
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: geo.country eq "US"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                        transforms:
-                          - id: id_af881990
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                          - id: id_a7666b7f
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                        visualization:
-                          mode: preset
-                          presetId: metric
-                          presetVersion: 1
-                          bindings: *a15
-                          options: *a16
-                          overrides: *a17
+                data: *a21
                 meta:
-                  requestId: req_21baf5a77ec0
+                  requestId: req_01J7EXAMPLE
                   generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed, invalid_json, invalid_cursor."
@@ -7387,9 +6773,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a25
+      x-api-v1-scopes: &a22
         - analysis:read
-      x-required-scopes: *a25
+      x-required-scopes: *a22
       x-api-v1-batch-eligible: false
     patch:
       operationId: customAnalyses.update
@@ -7442,212 +6828,7 @@ paths:
                   $ref: "#/components/schemas/SharedConfig"
               additionalProperties: false
             example:
-              name: Marketing site
-              description: Tracks completed signups
-              config:
-                version: 2
-                defaults:
-                  range: *a18
-                  filterDsl: page.path startsWith "/blog"
-                  scopePreference: auto
-                  comparison: *a19
-                layout:
-                  baseColumns: 6
-                  items:
-                    - cardId: cardId_1
-                      size: cube
-                    - cardId: cardId_1
-                      size: cube
-                    - cardId: cardId_1
-                      size: cube
-                  overrides: *a20
-                cards:
-                  - id: id_af881990
-                    title: Pricing - Acme
-                    description: Tracks completed signups
-                    queries:
-                      - id: id_af881990
-                        label: /pricing
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: page.path startsWith "/blog"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                      - id: id_a7666b7f
-                        label: /
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: geo.country eq "US"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                    transforms:
-                      - id: id_af881990
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                      - id: id_a7666b7f
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                    visualization:
-                      mode: preset
-                      presetId: metric
-                      presetVersion: 1
-                      bindings: *a15
-                      options: *a16
-                      overrides: *a17
-                  - id: id_a7666b7f
-                    title: Acme - Privacy-friendly analytics
-                    description: Tracks completed signups
-                    queries:
-                      - id: id_af881990
-                        label: /pricing
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: page.path startsWith "/blog"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                      - id: id_a7666b7f
-                        label: /
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: geo.country eq "US"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                    transforms:
-                      - id: id_af881990
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                      - id: id_a7666b7f
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                    visualization:
-                      mode: preset
-                      presetId: metric
-                      presetVersion: 1
-                      bindings: *a15
-                      options: *a16
-                      overrides: *a17
-                  - id: id_6a8a78ae
-                    title: Getting started - Acme Docs
-                    description: Tracks completed signups
-                    queries:
-                      - id: id_af881990
-                        label: /pricing
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: page.path startsWith "/blog"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                      - id: id_a7666b7f
-                        label: /
-                        source:
-                          type: site
-                          siteId: site_8f2c41a9
-                        context:
-                          filterMode: inherit
-                          filterDsl: geo.country eq "US"
-                          scopePreference: auto
-                          range:
-                            preset: 30m
-                          comparison: inherit
-                          operandFilterDsl: operandFilterDsl_1
-                        kind: fixed
-                        definitionId: a1
-                        shape: scalar
-                        sourceParams: *a13
-                        semanticParams: *a14
-                    transforms:
-                      - id: id_af881990
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                      - id: id_a7666b7f
-                        kind: gapFill
-                        inputs:
-                          - inputs_1
-                        params:
-                          timeField: timeField_1
-                          missing: empty
-                    visualization:
-                      mode: preset
-                      presetId: metric
-                      presetVersion: 1
-                      bindings: *a15
-                      options: *a16
-                      overrides: *a17
+              name: Signup activity in November
       responses:
         "200":
           description: Successful response.
@@ -7667,221 +6848,18 @@ paths:
                 $ref: "#/components/schemas/CustomAnalysesResponse"
               example:
                 data:
-                  id: id_af881990
-                  siteId: site_8f2c41a9
-                  name: Marketing site
-                  description: Tracks completed signups
-                  updatedAt: 1795010557000
-                  createdAt: 1773480065000
+                  name: Signup activity in November
+                  description: Weekly signup observations for the product team.
+                  config: *a23
+                  id: 8aa322be-5567-492e-8ff8-3315438e993d
+                  siteId: site_123
+                  createdAt: 1795336200
+                  updatedAt: 1795336212
                   configVersion: 2
-                  version: version_1
-                  canEdit: false
-                  config:
-                    version: 2
-                    defaults:
-                      range: *a18
-                      filterDsl: page.path startsWith "/blog"
-                      scopePreference: auto
-                      comparison: *a19
-                    layout:
-                      baseColumns: 6
-                      items:
-                        - cardId: cardId_1
-                          size: cube
-                        - cardId: cardId_1
-                          size: cube
-                        - cardId: cardId_1
-                          size: cube
-                      overrides: *a20
-                    cards:
-                      - id: id_af881990
-                        title: Pricing - Acme
-                        description: Tracks completed signups
-                        queries:
-                          - id: id_af881990
-                            label: /pricing
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: page.path startsWith "/blog"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                          - id: id_a7666b7f
-                            label: /
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: geo.country eq "US"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                        transforms:
-                          - id: id_af881990
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                          - id: id_a7666b7f
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                        visualization:
-                          mode: preset
-                          presetId: metric
-                          presetVersion: 1
-                          bindings: *a15
-                          options: *a16
-                          overrides: *a17
-                      - id: id_a7666b7f
-                        title: Acme - Privacy-friendly analytics
-                        description: Tracks completed signups
-                        queries:
-                          - id: id_af881990
-                            label: /pricing
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: page.path startsWith "/blog"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                          - id: id_a7666b7f
-                            label: /
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: geo.country eq "US"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                        transforms:
-                          - id: id_af881990
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                          - id: id_a7666b7f
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                        visualization:
-                          mode: preset
-                          presetId: metric
-                          presetVersion: 1
-                          bindings: *a15
-                          options: *a16
-                          overrides: *a17
-                      - id: id_6a8a78ae
-                        title: Getting started - Acme Docs
-                        description: Tracks completed signups
-                        queries:
-                          - id: id_af881990
-                            label: /pricing
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: page.path startsWith "/blog"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                          - id: id_a7666b7f
-                            label: /
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: geo.country eq "US"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                        transforms:
-                          - id: id_af881990
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                          - id: id_a7666b7f
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                        visualization:
-                          mode: preset
-                          presetId: metric
-                          presetVersion: 1
-                          bindings: *a15
-                          options: *a16
-                          overrides: *a17
+                  version: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+                  canEdit: true
                 meta:
-                  requestId: req_bb5f56ce9404
+                  requestId: req_01J7EXAMPLE
                   generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed, invalid_json, invalid_cursor."
@@ -8112,10 +7090,10 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a26
+      x-api-v1-scopes: &a24
         - analysis:read
         - analysis:write
-      x-required-scopes: *a26
+      x-required-scopes: *a24
       x-api-v1-batch-eligible: false
     delete:
       operationId: customAnalyses.archive
@@ -8415,10 +7393,10 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a27
+      x-api-v1-scopes: &a25
         - analysis:read
         - analysis:write
-      x-required-scopes: *a27
+      x-required-scopes: *a25
       x-api-v1-batch-eligible: false
   /api/v1/projects/{projectId}/custom-analyses/{analysisId}/copy:
     post:
@@ -8479,7 +7457,7 @@ paths:
                 - name
               additionalProperties: false
             example:
-              name: Marketing site
+              name: Signup activity copy
       responses:
         "201":
           description: Successful response.
@@ -8499,221 +7477,18 @@ paths:
                 $ref: "#/components/schemas/CustomAnalysesResponse"
               example:
                 data:
-                  id: id_af881990
-                  siteId: site_8f2c41a9
-                  name: Marketing site
-                  description: Tracks completed signups
-                  updatedAt: 1795010557000
-                  createdAt: 1773480065000
+                  name: Signup activity copy
+                  description: Weekly signup observations for the product team.
+                  config: *a23
+                  id: dd11b9a1-349d-4fbd-9272-66416875b981
+                  siteId: site_123
+                  createdAt: 1795336212
+                  updatedAt: 1795336212
                   configVersion: 2
-                  version: version_1
-                  canEdit: false
-                  config:
-                    version: 2
-                    defaults:
-                      range: *a18
-                      filterDsl: page.path startsWith "/blog"
-                      scopePreference: auto
-                      comparison: *a19
-                    layout:
-                      baseColumns: 6
-                      items:
-                        - cardId: cardId_1
-                          size: cube
-                        - cardId: cardId_1
-                          size: cube
-                        - cardId: cardId_1
-                          size: cube
-                      overrides: *a20
-                    cards:
-                      - id: id_af881990
-                        title: Pricing - Acme
-                        description: Tracks completed signups
-                        queries:
-                          - id: id_af881990
-                            label: /pricing
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: page.path startsWith "/blog"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                          - id: id_a7666b7f
-                            label: /
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: geo.country eq "US"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                        transforms:
-                          - id: id_af881990
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                          - id: id_a7666b7f
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                        visualization:
-                          mode: preset
-                          presetId: metric
-                          presetVersion: 1
-                          bindings: *a15
-                          options: *a16
-                          overrides: *a17
-                      - id: id_a7666b7f
-                        title: Acme - Privacy-friendly analytics
-                        description: Tracks completed signups
-                        queries:
-                          - id: id_af881990
-                            label: /pricing
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: page.path startsWith "/blog"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                          - id: id_a7666b7f
-                            label: /
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: geo.country eq "US"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                        transforms:
-                          - id: id_af881990
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                          - id: id_a7666b7f
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                        visualization:
-                          mode: preset
-                          presetId: metric
-                          presetVersion: 1
-                          bindings: *a15
-                          options: *a16
-                          overrides: *a17
-                      - id: id_6a8a78ae
-                        title: Getting started - Acme Docs
-                        description: Tracks completed signups
-                        queries:
-                          - id: id_af881990
-                            label: /pricing
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: page.path startsWith "/blog"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                          - id: id_a7666b7f
-                            label: /
-                            source:
-                              type: site
-                              siteId: site_8f2c41a9
-                            context:
-                              filterMode: inherit
-                              filterDsl: geo.country eq "US"
-                              scopePreference: auto
-                              range:
-                                preset: 30m
-                              comparison: inherit
-                              operandFilterDsl: operandFilterDsl_1
-                            kind: fixed
-                            definitionId: a1
-                            shape: scalar
-                            sourceParams: *a13
-                            semanticParams: *a14
-                        transforms:
-                          - id: id_af881990
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                          - id: id_a7666b7f
-                            kind: gapFill
-                            inputs:
-                              - inputs_1
-                            params:
-                              timeField: timeField_1
-                              missing: empty
-                        visualization:
-                          mode: preset
-                          presetId: metric
-                          presetVersion: 1
-                          bindings: *a15
-                          options: *a16
-                          overrides: *a17
+                  version: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+                  canEdit: true
                 meta:
-                  requestId: req_d5e5951e39b0
+                  requestId: req_01J7EXAMPLE
                   generatedAt: 2026-11-22T08:30:12Z
         "400":
           description: "API v1 error: validation_failed, invalid_json, invalid_cursor."
@@ -8944,10 +7719,10 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a28
+      x-api-v1-scopes: &a26
         - analysis:read
         - analysis:write
-      x-required-scopes: *a28
+      x-required-scopes: *a26
       x-api-v1-batch-eligible: false
   /api/v1/projects/{projectId}/custom-analyses/{analysisId}/data:
     post:
@@ -9486,10 +8261,10 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a29
+      x-api-v1-scopes: &a27
         - analysis:read
         - analytics:read
-      x-required-scopes: *a29
+      x-required-scopes: *a27
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/analytics/comparison:
     post:
@@ -10546,9 +9321,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a30
+      x-api-v1-scopes: &a28
         - analytics:read
-      x-required-scopes: *a30
+      x-required-scopes: *a28
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: current.filter.type=saved|reference.filter.type=saved
@@ -11609,9 +10384,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a31
+      x-api-v1-scopes: &a29
         - analytics:read
-      x-required-scopes: *a31
+      x-required-scopes: *a29
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: current.filter.type=saved|reference.filter.type=saved
@@ -12608,9 +11383,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a32
+      x-api-v1-scopes: &a30
         - analytics:read
-      x-required-scopes: *a32
+      x-required-scopes: *a30
       x-api-v1-batch-eligible: true
   /api/v1/team/analytics/comparison/breakdowns/{dimension}:
     post:
@@ -13614,9 +12389,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a33
+      x-api-v1-scopes: &a31
         - analytics:read
-      x-required-scopes: *a33
+      x-required-scopes: *a31
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/schema:
     get:
@@ -13951,9 +12726,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a34
+      x-api-v1-scopes: &a32
         - analytics:read
-      x-required-scopes: *a34
+      x-required-scopes: *a32
       x-api-v1-batch-eligible: true
   /api/v1/team/analytics/schema:
     get:
@@ -14279,9 +13054,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a35
+      x-api-v1-scopes: &a33
         - analytics:read
-      x-required-scopes: *a35
+      x-required-scopes: *a33
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/timeseries:
     post:
@@ -15045,9 +13820,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a36
+      x-api-v1-scopes: &a34
         - analytics:read
-      x-required-scopes: *a36
+      x-required-scopes: *a34
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -15772,9 +14547,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a37
+      x-api-v1-scopes: &a35
         - analytics:read
-      x-required-scopes: *a37
+      x-required-scopes: *a35
       x-api-v1-batch-eligible: true
   /api/v1/team/analytics/sites:
     post:
@@ -16684,9 +15459,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a38
+      x-api-v1-scopes: &a36
         - analytics:read
-      x-required-scopes: *a38
+      x-required-scopes: *a36
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/breakdowns/{dimension}:
     post:
@@ -17450,9 +16225,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a39
+      x-api-v1-scopes: &a37
         - analytics:read
-      x-required-scopes: *a39
+      x-required-scopes: *a37
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -18201,9 +16976,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a40
+      x-api-v1-scopes: &a38
         - analytics:read
-      x-required-scopes: *a40
+      x-required-scopes: *a38
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/cross-breakdowns:
     post:
@@ -19085,9 +17860,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a41
+      x-api-v1-scopes: &a39
         - analytics:read
-      x-required-scopes: *a41
+      x-required-scopes: *a39
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -19864,9 +18639,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a42
+      x-api-v1-scopes: &a40
         - analytics:read
-      x-required-scopes: *a42
+      x-required-scopes: *a40
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -20663,9 +19438,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a43
+      x-api-v1-scopes: &a41
         - analytics:read
-      x-required-scopes: *a43
+      x-required-scopes: *a41
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -21440,9 +20215,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a44
+      x-api-v1-scopes: &a42
         - analytics:read
-      x-required-scopes: *a44
+      x-required-scopes: *a42
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -22241,9 +21016,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a45
+      x-api-v1-scopes: &a43
         - analytics:read
-      x-required-scopes: *a45
+      x-required-scopes: *a43
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -23067,9 +21842,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a46
+      x-api-v1-scopes: &a44
         - analytics:read
-      x-required-scopes: *a46
+      x-required-scopes: *a44
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -24033,9 +22808,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a47
+      x-api-v1-scopes: &a45
         - analytics:read
-      x-required-scopes: *a47
+      x-required-scopes: *a45
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -24822,9 +23597,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a48
+      x-api-v1-scopes: &a46
         - analytics:read
-      x-required-scopes: *a48
+      x-required-scopes: *a46
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -25659,9 +24434,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a49
+      x-api-v1-scopes: &a47
         - analytics:read
-      x-required-scopes: *a49
+      x-required-scopes: *a47
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -26453,9 +25228,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a50
+      x-api-v1-scopes: &a48
         - analytics:read
-      x-required-scopes: *a50
+      x-required-scopes: *a48
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -27334,9 +26109,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a51
+      x-api-v1-scopes: &a49
         - analytics:read
-      x-required-scopes: *a51
+      x-required-scopes: *a49
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -28198,9 +26973,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a52
+      x-api-v1-scopes: &a50
         - analytics:read
-      x-required-scopes: *a52
+      x-required-scopes: *a50
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -29657,9 +28432,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a53
+      x-api-v1-scopes: &a51
         - analytics:read
-      x-required-scopes: *a53
+      x-required-scopes: *a51
       x-api-v1-batch-eligible: false
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -30535,9 +29310,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a54
+      x-api-v1-scopes: &a52
         - analytics:read
-      x-required-scopes: *a54
+      x-required-scopes: *a52
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -31422,9 +30197,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a55
+      x-api-v1-scopes: &a53
         - analytics:read
-      x-required-scopes: *a55
+      x-required-scopes: *a53
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -32448,9 +31223,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a56
+      x-api-v1-scopes: &a54
         - analytics:read
-      x-required-scopes: *a56
+      x-required-scopes: *a54
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -33353,9 +32128,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a57
+      x-api-v1-scopes: &a55
         - analytics:read
-      x-required-scopes: *a57
+      x-required-scopes: *a55
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -34325,9 +33100,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a58
+      x-api-v1-scopes: &a56
         - analytics:read
-      x-required-scopes: *a58
+      x-required-scopes: *a56
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -35304,9 +34079,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a59
+      x-api-v1-scopes: &a57
         - analytics:read
-      x-required-scopes: *a59
+      x-required-scopes: *a57
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -36356,9 +35131,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a60
+      x-api-v1-scopes: &a58
         - analytics:read
-      x-required-scopes: *a60
+      x-required-scopes: *a58
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -37403,9 +36178,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a61
+      x-api-v1-scopes: &a59
         - analytics:read
-      x-required-scopes: *a61
+      x-required-scopes: *a59
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -38446,9 +37221,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a62
+      x-api-v1-scopes: &a60
         - analytics:read
-      x-required-scopes: *a62
+      x-required-scopes: *a60
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -39326,9 +38101,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a63
+      x-api-v1-scopes: &a61
         - analytics:read
-      x-required-scopes: *a63
+      x-required-scopes: *a61
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -39667,9 +38442,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a64
+      x-api-v1-scopes: &a62
         - analytics:read
-      x-required-scopes: *a64
+      x-required-scopes: *a62
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/event-types:
     post:
@@ -40474,9 +39249,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a65
+      x-api-v1-scopes: &a63
         - analytics:read
-      x-required-scopes: *a65
+      x-required-scopes: *a63
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -41841,9 +40616,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a66
+      x-api-v1-scopes: &a64
         - analytics:read
-      x-required-scopes: *a66
+      x-required-scopes: *a64
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -42687,9 +41462,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a67
+      x-api-v1-scopes: &a65
         - analytics:read
-      x-required-scopes: *a67
+      x-required-scopes: *a65
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -43553,9 +42328,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a68
+      x-api-v1-scopes: &a66
         - analytics:read
-      x-required-scopes: *a68
+      x-required-scopes: *a66
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -43974,9 +42749,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a69
+      x-api-v1-scopes: &a67
         - analytics:read
-      x-required-scopes: *a69
+      x-required-scopes: *a67
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/sessions/detail:
     post:
@@ -44383,9 +43158,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a70
+      x-api-v1-scopes: &a68
         - analytics:read
-      x-required-scopes: *a70
+      x-required-scopes: *a68
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/journey-events/detail:
     post:
@@ -44812,9 +43587,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a71
+      x-api-v1-scopes: &a69
         - analytics:read
-      x-required-scopes: *a71
+      x-required-scopes: *a69
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/visitors/search:
     post:
@@ -45666,9 +44441,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a72
+      x-api-v1-scopes: &a70
         - analytics:read
-      x-required-scopes: *a72
+      x-required-scopes: *a70
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -46661,9 +45436,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a73
+      x-api-v1-scopes: &a71
         - analytics:read
-      x-required-scopes: *a73
+      x-required-scopes: *a71
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -47499,9 +46274,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a74
+      x-api-v1-scopes: &a72
         - analytics:read
-      x-required-scopes: *a74
+      x-required-scopes: *a72
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -48348,9 +47123,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a75
+      x-api-v1-scopes: &a73
         - analytics:read
-      x-required-scopes: *a75
+      x-required-scopes: *a73
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -49185,9 +47960,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a76
+      x-api-v1-scopes: &a74
         - analytics:read
-      x-required-scopes: *a76
+      x-required-scopes: *a74
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -49830,9 +48605,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a77
+      x-api-v1-scopes: &a75
         - analytics:read
-      x-required-scopes: *a77
+      x-required-scopes: *a75
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/realtime/active-visitors:
     post:
@@ -50067,9 +48842,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a78
+      x-api-v1-scopes: &a76
         - analytics:read
-      x-required-scopes: *a78
+      x-required-scopes: *a76
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/realtime/events:
     post:
@@ -50512,9 +49287,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a79
+      x-api-v1-scopes: &a77
         - analytics:read
-      x-required-scopes: *a79
+      x-required-scopes: *a77
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/realtime/sessions:
     post:
@@ -50909,9 +49684,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a80
+      x-api-v1-scopes: &a78
         - analytics:read
-      x-required-scopes: *a80
+      x-required-scopes: *a78
       x-api-v1-batch-eligible: true
   /api/v1/sites:
     get:
@@ -51112,9 +49887,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a81
+      x-api-v1-scopes: &a79
         - site:read
-      x-required-scopes: *a81
+      x-required-scopes: *a79
       x-api-v1-batch-eligible: false
     post:
       operationId: sites.create
@@ -51350,9 +50125,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a82
+      x-api-v1-scopes: &a80
         - site:write
-      x-required-scopes: *a82
+      x-required-scopes: *a80
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}:
     get:
@@ -51483,9 +50258,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a83
+      x-api-v1-scopes: &a81
         - site:read
-      x-required-scopes: *a83
+      x-required-scopes: *a81
       x-api-v1-batch-eligible: false
     patch:
       operationId: sites.update
@@ -51734,9 +50509,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a84
+      x-api-v1-scopes: &a82
         - site:write
-      x-required-scopes: *a84
+      x-required-scopes: *a82
       x-api-v1-batch-eligible: false
     delete:
       operationId: sites.delete
@@ -51835,9 +50610,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a85
+      x-api-v1-scopes: &a83
         - site:write
-      x-required-scopes: *a85
+      x-required-scopes: *a83
       x-api-v1-batch-eligible: false
   /api/v1/projects:
     get:
@@ -52034,9 +50809,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a86
+      x-api-v1-scopes: &a84
         - site:read
-      x-required-scopes: *a86
+      x-required-scopes: *a84
       x-api-v1-batch-eligible: false
     post:
       operationId: projects.create
@@ -52268,9 +51043,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a87
+      x-api-v1-scopes: &a85
         - site:write
-      x-required-scopes: *a87
+      x-required-scopes: *a85
       x-api-v1-batch-eligible: false
   /api/v1/projects/{projectId}:
     get:
@@ -52402,9 +51177,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a88
+      x-api-v1-scopes: &a86
         - site:read
-      x-required-scopes: *a88
+      x-required-scopes: *a86
       x-api-v1-batch-eligible: false
     patch:
       operationId: projects.update
@@ -52686,9 +51461,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a89
+      x-api-v1-scopes: &a87
         - site:write
-      x-required-scopes: *a89
+      x-required-scopes: *a87
       x-api-v1-batch-eligible: false
     delete:
       operationId: projects.delete
@@ -52787,9 +51562,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a90
+      x-api-v1-scopes: &a88
         - site:write
-      x-required-scopes: *a90
+      x-required-scopes: *a88
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/tracking:
     get:
@@ -52922,9 +51697,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a91
+      x-api-v1-scopes: &a89
         - site_config:read
-      x-required-scopes: *a91
+      x-required-scopes: *a89
       x-api-v1-batch-eligible: false
     patch:
       operationId: settings.tracking.update
@@ -53170,9 +51945,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a92
+      x-api-v1-scopes: &a90
         - site_config:write
-      x-required-scopes: *a92
+      x-required-scopes: *a90
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/privacy:
     get:
@@ -53296,9 +52071,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a93
+      x-api-v1-scopes: &a91
         - site_config:read
-      x-required-scopes: *a93
+      x-required-scopes: *a91
       x-api-v1-batch-eligible: false
     patch:
       operationId: settings.privacy.update
@@ -53509,9 +52284,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a94
+      x-api-v1-scopes: &a92
         - site_config:write
-      x-required-scopes: *a94
+      x-required-scopes: *a92
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/sharing:
     get:
@@ -53628,9 +52403,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a95
+      x-api-v1-scopes: &a93
         - site_config:read
-      x-required-scopes: *a95
+      x-required-scopes: *a93
       x-api-v1-batch-eligible: false
     patch:
       operationId: settings.sharing.update
@@ -53859,9 +52634,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a96
+      x-api-v1-scopes: &a94
         - site_config:write
-      x-required-scopes: *a96
+      x-required-scopes: *a94
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/tracking-script:
     get:
@@ -54005,9 +52780,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a97
+      x-api-v1-scopes: &a95
         - site_config:read
-      x-required-scopes: *a97
+      x-required-scopes: *a95
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/funnels:
     get:
@@ -54243,9 +53018,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a98
+      x-api-v1-scopes: &a96
         - analysis:read
-      x-required-scopes: *a98
+      x-required-scopes: *a96
       x-api-v1-batch-eligible: false
     post:
       operationId: funnels.create
@@ -54533,9 +53308,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a99
+      x-api-v1-scopes: &a97
         - analysis:write
-      x-required-scopes: *a99
+      x-required-scopes: *a97
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/funnels/{funnelId}:
     get:
@@ -54684,9 +53459,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a100
+      x-api-v1-scopes: &a98
         - analysis:read
-      x-required-scopes: *a100
+      x-required-scopes: *a98
       x-api-v1-batch-eligible: false
     patch:
       operationId: funnels.update
@@ -54970,9 +53745,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a101
+      x-api-v1-scopes: &a99
         - analysis:write
-      x-required-scopes: *a101
+      x-required-scopes: *a99
       x-api-v1-batch-eligible: false
     delete:
       operationId: funnels.delete
@@ -55124,9 +53899,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a102
+      x-api-v1-scopes: &a100
         - analysis:write
-      x-required-scopes: *a102
+      x-required-scopes: *a100
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/annotations:
     get:
@@ -55342,9 +54117,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a103
+      x-api-v1-scopes: &a101
         - analysis:read
-      x-required-scopes: *a103
+      x-required-scopes: *a101
       x-api-v1-batch-eligible: false
     post:
       operationId: annotations.create
@@ -55566,9 +54341,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a104
+      x-api-v1-scopes: &a102
         - analysis:write
-      x-required-scopes: *a104
+      x-required-scopes: *a102
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/annotations/{annotationId}:
     get:
@@ -55698,9 +54473,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a105
+      x-api-v1-scopes: &a103
         - analysis:read
-      x-required-scopes: *a105
+      x-required-scopes: *a103
       x-api-v1-batch-eligible: false
     patch:
       operationId: annotations.update
@@ -55926,9 +54701,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a106
+      x-api-v1-scopes: &a104
         - analysis:write
-      x-required-scopes: *a106
+      x-required-scopes: *a104
       x-api-v1-batch-eligible: false
     delete:
       operationId: annotations.delete
@@ -56035,9 +54810,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a107
+      x-api-v1-scopes: &a105
         - analysis:write
-      x-required-scopes: *a107
+      x-required-scopes: *a105
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/goals:
     get:
@@ -56252,9 +55027,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a108
+      x-api-v1-scopes: &a106
         - analysis:read
-      x-required-scopes: *a108
+      x-required-scopes: *a106
       x-api-v1-batch-eligible: false
     post:
       operationId: goals.create
@@ -56502,9 +55277,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a109
+      x-api-v1-scopes: &a107
         - analysis:write
-      x-required-scopes: *a109
+      x-required-scopes: *a107
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/goals/{goalId}:
     get:
@@ -56643,9 +55418,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a110
+      x-api-v1-scopes: &a108
         - analysis:read
-      x-required-scopes: *a110
+      x-required-scopes: *a108
       x-api-v1-batch-eligible: false
     patch:
       operationId: goals.update
@@ -56907,9 +55682,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a111
+      x-api-v1-scopes: &a109
         - analysis:write
-      x-required-scopes: *a111
+      x-required-scopes: *a109
       x-api-v1-batch-eligible: false
     delete:
       operationId: goals.delete
@@ -57061,9 +55836,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a112
+      x-api-v1-scopes: &a110
         - analysis:write
-      x-required-scopes: *a112
+      x-required-scopes: *a110
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/saved-filters:
     get:
@@ -57399,9 +56174,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a113
+      x-api-v1-scopes: &a111
         - analysis:read
-      x-required-scopes: *a113
+      x-required-scopes: *a111
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/saved-filters/{savedFilterId}:
     get:
@@ -57654,9 +56429,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a114
+      x-api-v1-scopes: &a112
         - analysis:read
-      x-required-scopes: *a114
+      x-required-scopes: *a112
       x-api-v1-batch-eligible: true
   /api/v1/events:
     post:
@@ -58167,9 +56942,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a115
+      x-api-v1-scopes: &a113
         - events:write
-      x-required-scopes: *a115
+      x-required-scopes: *a113
       x-api-v1-batch-eligible: false
       x-api-v1-conditional-scopes:
         - when: event.name=@purchase|@refund
@@ -58474,9 +57249,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a116
+      x-api-v1-scopes: &a114
         - analytics:read
-      x-required-scopes: *a116
+      x-required-scopes: *a114
       x-api-v1-batch-eligible: false
   /collect:
     post:
@@ -58486,7 +57261,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: &a117 []
+      security: &a115 []
       requestBody:
         description: Tracker event payload. The tracker SDK is the authoritative
           producer for this ingestion protocol.
@@ -58497,7 +57272,7 @@ paths:
               additionalProperties: true
             example: {}
       responses:
-        "200": &a118
+        "200": &a116
           description: JSON response. The response shape is owned by the dashboard
             protocol and is not part of the public API v1 contract.
           content:
@@ -58505,7 +57280,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
-        "400": &a119
+        "400": &a117
           description: Error response.
           content:
             application/json:
@@ -58519,7 +57294,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: *a117
+      security: *a115
       parameters:
         - name: siteId
           in: query
@@ -58567,10 +57342,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a117
+      security: *a115
       responses:
-        "200": *a118
-        "400": *a119
+        "200": *a116
+        "400": *a117
   /.well-known/skills.json:
     get:
       operationId: wellKnown.skills
@@ -58579,10 +57354,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a117
+      security: *a115
       responses:
-        "200": *a118
-        "400": *a119
+        "200": *a116
+        "400": *a117
   /.well-known/health:
     get:
       operationId: wellKnown.health
@@ -58591,10 +57366,10 @@ paths:
       tags:
         - Health
       x-required-scopes: []
-      security: *a117
+      security: *a115
       responses:
-        "200": *a118
-        "400": *a119
+        "200": *a116
+        "400": *a117
 components:
   schemas:
     Meta:
@@ -58782,7 +57557,7 @@ components:
       description: Cursor pagination. Pass `limit`, then send `cursor` from the
         previous response's `pagination.nextCursor` to fetch the next page.
     SharedSemanticParams:
-      default: *a14
+      default: {}
       type: object
       properties:
         dimension:
@@ -58805,7 +57580,7 @@ components:
           maxLength: 2000
       additionalProperties: false
     SharedSourceParams:
-      default: *a13
+      default: {}
       type: object
       properties:
         goalId:
@@ -60534,7 +59309,8 @@ components:
           type: object
           properties:
             range:
-              default: *a18
+              default:
+                preset: 30d
               type: object
               properties:
                 preset:
@@ -60569,7 +59345,8 @@ components:
                 - session
                 - visitor
             comparison:
-              default: *a19
+              default:
+                mode: off
               type: object
               properties:
                 mode:
@@ -60612,7 +59389,7 @@ components:
                   - size
                 additionalProperties: false
             overrides:
-              default: *a20
+              default: {}
               type: object
               propertyNames:
                 type: string
@@ -63080,7 +61857,7 @@ components:
                   type: number
                   const: 1
                 bindings:
-                  default: *a15
+                  default: {}
                   type: object
                   propertyNames:
                     type: string
@@ -63103,7 +61880,7 @@ components:
                         - fieldId
                       additionalProperties: false
                 options:
-                  default: *a16
+                  default: {}
                   type: object
                   properties:
                     trend:
@@ -64145,7 +62922,7 @@ components:
           - field
         additionalProperties: false
     SharedOverrides:
-      default: *a17
+      default: []
       maxItems: 32
       type: array
       items:

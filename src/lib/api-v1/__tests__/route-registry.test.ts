@@ -485,7 +485,7 @@ describe("target API v1 route registry", () => {
 
   it("includes planned saved-filter collection and item contracts", () => {
     expect(apiV1ApplicationRouteRegistry).toHaveLength(34);
-    expect(apiV1RouteRegistry).toHaveLength(98);
+    expect(apiV1RouteRegistry).toHaveLength(108);
     expect(apiV1AnalyticsRouteById("team.analytics.explore")).toMatchObject({
       path: "/api/v1/team/analytics/explore",
       method: "POST",
@@ -504,6 +504,97 @@ describe("target API v1 route registry", () => {
       expect(route.method).toBe("GET");
       expect(route.scopes).toEqual(["analysis:read"]);
     }
+  });
+
+  it("registers the full custom analysis contract without admitting its routes into batch", () => {
+    const path = "/api/v1/projects/{projectId}/custom-analyses";
+    const routes = apiV1RouteRegistry.filter(({ id }) =>
+      id.startsWith("customAnalyses."),
+    );
+    expect(
+      routes.map(({ id, method, path: target, scopes, lifecycle }) => [
+        id,
+        method,
+        target,
+        scopes,
+        lifecycle,
+        isApiV1BatchEligible(id),
+      ]),
+    ).toEqual([
+      ["customAnalyses.list", "GET", path, ["analysis:read"], "exposed", false],
+      [
+        "customAnalyses.create",
+        "POST",
+        path,
+        ["analysis:read", "analysis:write"],
+        "exposed",
+        false,
+      ],
+      [
+        "customAnalyses.presets",
+        "GET",
+        path + "/presets",
+        ["analysis:read"],
+        "exposed",
+        false,
+      ],
+      [
+        "customAnalyses.prepare",
+        "POST",
+        path + "/prepare",
+        ["analysis:read", "analytics:read"],
+        "exposed",
+        false,
+      ],
+      [
+        "customAnalyses.preview",
+        "POST",
+        path + "/preview",
+        ["analysis:read", "analytics:read"],
+        "exposed",
+        false,
+      ],
+      [
+        "customAnalyses.read",
+        "GET",
+        path + "/{analysisId}",
+        ["analysis:read"],
+        "exposed",
+        false,
+      ],
+      [
+        "customAnalyses.update",
+        "PATCH",
+        path + "/{analysisId}",
+        ["analysis:read", "analysis:write"],
+        "exposed",
+        false,
+      ],
+      [
+        "customAnalyses.archive",
+        "DELETE",
+        path + "/{analysisId}",
+        ["analysis:read", "analysis:write"],
+        "exposed",
+        false,
+      ],
+      [
+        "customAnalyses.copy",
+        "POST",
+        path + "/{analysisId}/copy",
+        ["analysis:read", "analysis:write"],
+        "exposed",
+        false,
+      ],
+      [
+        "customAnalyses.data",
+        "POST",
+        path + "/{analysisId}/data",
+        ["analysis:read", "analytics:read"],
+        "exposed",
+        false,
+      ],
+    ]);
   });
 
   it("exposes additive Project routes with existing site permissions", () => {

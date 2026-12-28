@@ -128,6 +128,7 @@ describe("api v1 public docs", () => {
     expect(raw).not.toContain("EventPayloadFilter");
     const idempotentOperations: string[] = [];
     const conditionalOperations: string[] = [];
+    const requiredConditionalOperations: string[] = [];
     for (const item of Object.values(spec.paths)) {
       for (const operation of Object.values(item)) {
         for (const parameter of operation.parameters ?? []) {
@@ -142,17 +143,30 @@ describe("api v1 public docs", () => {
             parameter.name !== "If-Match"
           )
             continue;
-          expect(parameter).toMatchObject({ in: "header", required: false });
-          (parameter.name === "Idempotency-Key"
-            ? idempotentOperations
-            : conditionalOperations
-          ).push(String(operation.operationId));
+          expect(parameter.in).toBe("header");
+          if (parameter.name === "Idempotency-Key") {
+            expect(parameter.required).toBe(false);
+            idempotentOperations.push(String(operation.operationId));
+          } else {
+            expect(typeof parameter.required).toBe("boolean");
+            (parameter.required
+              ? requiredConditionalOperations
+              : conditionalOperations
+            ).push(String(operation.operationId));
+          }
         }
       }
     }
     expect(idempotentOperations.sort()).toEqual([
+      "customAnalyses.copy",
+      "customAnalyses.create",
       "funnels.create",
       "goals.create",
+    ]);
+    expect(requiredConditionalOperations.sort()).toEqual([
+      "customAnalyses.archive",
+      "customAnalyses.copy",
+      "customAnalyses.update",
     ]);
     expect(conditionalOperations.sort()).toEqual([
       "funnels.delete",

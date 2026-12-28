@@ -6300,15 +6300,15 @@
                 "additionalProperties": false
               },
               "example": {
-                "name": "Marketing site",
-                "description": "Tracks completed signups",
+                "name": "Signup activity",
+                "description": "Weekly signup observations for the product team.",
                 "config": {
                   "version": 2,
                   "defaults": {
                     "range": {
                       "preset": "30d"
                     },
-                    "filterDsl": "page.path startsWith \"/blog\"",
+                    "filterDsl": "",
                     "scopePreference": "auto",
                     "comparison": {
                       "mode": "off"
@@ -6318,272 +6318,87 @@
                     "baseColumns": 6,
                     "items": [
                       {
-                        "cardId": "cardId_1",
-                        "size": "cube"
-                      },
-                      {
-                        "cardId": "cardId_1",
-                        "size": "cube"
-                      },
-                      {
-                        "cardId": "cardId_1",
-                        "size": "cube"
+                        "cardId": "activity-1",
+                        "size": "fat"
                       }
                     ],
                     "overrides": {}
                   },
                   "cards": [
                     {
-                      "id": "id_af881990",
-                      "title": "Pricing - Acme",
-                      "description": "Tracks completed signups",
+                      "id": "activity-1",
+                      "title": "Event activity",
+                      "description": "",
                       "queries": [
                         {
-                          "id": "id_af881990",
-                          "label": "/pricing",
+                          "id": "activity",
                           "source": {
                             "type": "site",
-                            "siteId": "site_8f2c41a9"
+                            "siteId": "site_123"
                           },
                           "context": {
                             "filterMode": "inherit",
-                            "filterDsl": "page.path startsWith \"/blog\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
-                            },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
+                            "filterDsl": "",
+                            "scopePreference": "auto"
                           },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "label": "/",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "geo.country eq \"US\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
-                            },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        }
-                      ],
-                      "transforms": [
-                        {
-                          "id": "id_af881990",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
+                          "kind": "explore",
+                          "definition": {
+                            "eventTargets": [
+                              "custom:signup"
+                            ],
+                            "grain": "event",
+                            "measures": [
+                              {
+                                "id": "events",
+                                "operation": "count",
+                                "entity": "event"
+                              },
+                              {
+                                "id": "visitors",
+                                "operation": "count",
+                                "entity": "visitor"
+                              },
+                              {
+                                "id": "sessions",
+                                "operation": "count",
+                                "entity": "session"
+                              },
+                              {
+                                "id": "visits",
+                                "operation": "count",
+                                "entity": "visit"
+                              }
+                            ],
+                            "dimensions": [],
+                            "source": "event"
                           }
                         }
                       ],
+                      "transforms": [],
                       "visualization": {
                         "mode": "preset",
-                        "presetId": "metric",
+                        "presetId": "metric-list",
                         "presetVersion": 1,
-                        "bindings": {},
-                        "options": {},
-                        "overrides": []
-                      }
-                    },
-                    {
-                      "id": "id_a7666b7f",
-                      "title": "Acme - Privacy-friendly analytics",
-                      "description": "Tracks completed signups",
-                      "queries": [
-                        {
-                          "id": "id_af881990",
-                          "label": "/pricing",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "page.path startsWith \"/blog\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
+                        "bindings": {
+                          "values": [
+                            {
+                              "datasetId": "activity",
+                              "fieldId": "events"
                             },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "label": "/",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "geo.country eq \"US\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
+                            {
+                              "datasetId": "activity",
+                              "fieldId": "visitors"
                             },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        }
-                      ],
-                      "transforms": [
-                        {
-                          "id": "id_af881990",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        }
-                      ],
-                      "visualization": {
-                        "mode": "preset",
-                        "presetId": "metric",
-                        "presetVersion": 1,
-                        "bindings": {},
-                        "options": {},
-                        "overrides": []
-                      }
-                    },
-                    {
-                      "id": "id_6a8a78ae",
-                      "title": "Getting started - Acme Docs",
-                      "description": "Tracks completed signups",
-                      "queries": [
-                        {
-                          "id": "id_af881990",
-                          "label": "/pricing",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "page.path startsWith \"/blog\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
+                            {
+                              "datasetId": "activity",
+                              "fieldId": "sessions"
                             },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
+                            {
+                              "datasetId": "activity",
+                              "fieldId": "visits"
+                            }
+                          ]
                         },
-                        {
-                          "id": "id_a7666b7f",
-                          "label": "/",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "geo.country eq \"US\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
-                            },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        }
-                      ],
-                      "transforms": [
-                        {
-                          "id": "id_af881990",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        }
-                      ],
-                      "visualization": {
-                        "mode": "preset",
-                        "presetId": "metric",
-                        "presetVersion": 1,
-                        "bindings": {},
                         "options": {},
                         "overrides": []
                       }
@@ -6619,22 +6434,15 @@
                 },
                 "example": {
                   "data": {
-                    "id": "id_af881990",
-                    "siteId": "site_8f2c41a9",
-                    "name": "Marketing site",
-                    "description": "Tracks completed signups",
-                    "updatedAt": 1795010557000,
-                    "createdAt": 1773480065000,
-                    "configVersion": 2,
-                    "version": "version_1",
-                    "canEdit": false,
+                    "name": "Signup activity",
+                    "description": "Weekly signup observations for the product team.",
                     "config": {
                       "version": 2,
                       "defaults": {
                         "range": {
                           "preset": "30d"
                         },
-                        "filterDsl": "page.path startsWith \"/blog\"",
+                        "filterDsl": "",
                         "scopePreference": "auto",
                         "comparison": {
                           "mode": "off"
@@ -6644,281 +6452,103 @@
                         "baseColumns": 6,
                         "items": [
                           {
-                            "cardId": "cardId_1",
-                            "size": "cube"
-                          },
-                          {
-                            "cardId": "cardId_1",
-                            "size": "cube"
-                          },
-                          {
-                            "cardId": "cardId_1",
-                            "size": "cube"
+                            "cardId": "activity-1",
+                            "size": "fat"
                           }
                         ],
                         "overrides": {}
                       },
                       "cards": [
                         {
-                          "id": "id_af881990",
-                          "title": "Pricing - Acme",
-                          "description": "Tracks completed signups",
+                          "id": "activity-1",
+                          "title": "Event activity",
+                          "description": "",
                           "queries": [
                             {
-                              "id": "id_af881990",
-                              "label": "/pricing",
+                              "id": "activity",
                               "source": {
                                 "type": "site",
-                                "siteId": "site_8f2c41a9"
+                                "siteId": "site_123"
                               },
                               "context": {
                                 "filterMode": "inherit",
-                                "filterDsl": "page.path startsWith \"/blog\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
+                                "filterDsl": "",
+                                "scopePreference": "auto"
                               },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "label": "/",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "geo.country eq \"US\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            }
-                          ],
-                          "transforms": [
-                            {
-                              "id": "id_af881990",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
+                              "kind": "explore",
+                              "definition": {
+                                "eventTargets": [
+                                  "custom:signup"
+                                ],
+                                "grain": "event",
+                                "measures": [
+                                  {
+                                    "id": "events",
+                                    "operation": "count",
+                                    "entity": "event"
+                                  },
+                                  {
+                                    "id": "visitors",
+                                    "operation": "count",
+                                    "entity": "visitor"
+                                  },
+                                  {
+                                    "id": "sessions",
+                                    "operation": "count",
+                                    "entity": "session"
+                                  },
+                                  {
+                                    "id": "visits",
+                                    "operation": "count",
+                                    "entity": "visit"
+                                  }
+                                ],
+                                "dimensions": [],
+                                "source": "event"
                               }
                             }
                           ],
+                          "transforms": [],
                           "visualization": {
                             "mode": "preset",
-                            "presetId": "metric",
+                            "presetId": "metric-list",
                             "presetVersion": 1,
-                            "bindings": {},
-                            "options": {},
-                            "overrides": []
-                          }
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "title": "Acme - Privacy-friendly analytics",
-                          "description": "Tracks completed signups",
-                          "queries": [
-                            {
-                              "id": "id_af881990",
-                              "label": "/pricing",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "page.path startsWith \"/blog\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
+                            "bindings": {
+                              "values": [
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "events"
                                 },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "label": "/",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "geo.country eq \"US\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "visitors"
                                 },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            }
-                          ],
-                          "transforms": [
-                            {
-                              "id": "id_af881990",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            }
-                          ],
-                          "visualization": {
-                            "mode": "preset",
-                            "presetId": "metric",
-                            "presetVersion": 1,
-                            "bindings": {},
-                            "options": {},
-                            "overrides": []
-                          }
-                        },
-                        {
-                          "id": "id_6a8a78ae",
-                          "title": "Getting started - Acme Docs",
-                          "description": "Tracks completed signups",
-                          "queries": [
-                            {
-                              "id": "id_af881990",
-                              "label": "/pricing",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "page.path startsWith \"/blog\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "sessions"
                                 },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "visits"
+                                }
+                              ]
                             },
-                            {
-                              "id": "id_a7666b7f",
-                              "label": "/",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "geo.country eq \"US\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            }
-                          ],
-                          "transforms": [
-                            {
-                              "id": "id_af881990",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            }
-                          ],
-                          "visualization": {
-                            "mode": "preset",
-                            "presetId": "metric",
-                            "presetVersion": 1,
-                            "bindings": {},
                             "options": {},
                             "overrides": []
                           }
                         }
                       ]
-                    }
+                    },
+                    "id": "8aa322be-5567-492e-8ff8-3315438e993d",
+                    "siteId": "site_123",
+                    "createdAt": 1795336200,
+                    "updatedAt": 1795336200,
+                    "configVersion": 2,
+                    "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "canEdit": true
                   },
                   "meta": {
-                    "requestId": "req_77dc1f4ff5f2",
+                    "requestId": "req_01J7EXAMPLE",
                     "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
@@ -8107,7 +7737,7 @@
                         "range": {
                           "preset": "30d"
                         },
-                        "filterDsl": "page.path startsWith \"/blog\"",
+                        "filterDsl": "",
                         "scopePreference": "auto",
                         "comparison": {
                           "mode": "off"
@@ -8117,306 +7747,471 @@
                         "baseColumns": 6,
                         "items": [
                           {
-                            "cardId": "cardId_1",
-                            "size": "cube"
+                            "cardId": "activity-1",
+                            "size": "fat"
                           },
                           {
-                            "cardId": "cardId_1",
-                            "size": "cube"
+                            "cardId": "activity-over-time-2",
+                            "size": "fat"
                           },
                           {
-                            "cardId": "cardId_1",
-                            "size": "cube"
+                            "cardId": "by-source-3",
+                            "size": "fat"
+                          },
+                          {
+                            "cardId": "by-page-4",
+                            "size": "fat"
+                          },
+                          {
+                            "cardId": "by-device-5",
+                            "size": "fat"
+                          },
+                          {
+                            "cardId": "by-country-6",
+                            "size": "fat"
                           }
                         ],
                         "overrides": {}
                       },
                       "cards": [
                         {
-                          "id": "id_af881990",
-                          "title": "Pricing - Acme",
-                          "description": "Tracks completed signups",
+                          "id": "activity-1",
+                          "title": "Event activity",
+                          "description": "",
                           "queries": [
                             {
-                              "id": "id_af881990",
-                              "label": "/pricing",
+                              "id": "activity",
                               "source": {
                                 "type": "site",
-                                "siteId": "site_8f2c41a9"
+                                "siteId": "site_123"
                               },
                               "context": {
                                 "filterMode": "inherit",
-                                "filterDsl": "page.path startsWith \"/blog\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
+                                "filterDsl": "",
+                                "scopePreference": "auto"
                               },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "label": "/",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "geo.country eq \"US\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            }
-                          ],
-                          "transforms": [
-                            {
-                              "id": "id_af881990",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
+                              "kind": "explore",
+                              "definition": {
+                                "eventTargets": [
+                                  "custom:signup"
+                                ],
+                                "grain": "event",
+                                "measures": [
+                                  {
+                                    "id": "events",
+                                    "operation": "count",
+                                    "entity": "event"
+                                  },
+                                  {
+                                    "id": "visitors",
+                                    "operation": "count",
+                                    "entity": "visitor"
+                                  },
+                                  {
+                                    "id": "sessions",
+                                    "operation": "count",
+                                    "entity": "session"
+                                  },
+                                  {
+                                    "id": "visits",
+                                    "operation": "count",
+                                    "entity": "visit"
+                                  }
+                                ],
+                                "dimensions": [],
+                                "source": "event"
                               }
                             }
                           ],
+                          "transforms": [],
                           "visualization": {
                             "mode": "preset",
-                            "presetId": "metric",
+                            "presetId": "metric-list",
                             "presetVersion": 1,
-                            "bindings": {},
+                            "bindings": {
+                              "values": [
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "events"
+                                },
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "visitors"
+                                },
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "sessions"
+                                },
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "visits"
+                                }
+                              ]
+                            },
                             "options": {},
                             "overrides": []
                           }
                         },
                         {
-                          "id": "id_a7666b7f",
-                          "title": "Acme - Privacy-friendly analytics",
-                          "description": "Tracks completed signups",
+                          "id": "activity-over-time-2",
+                          "title": "Activity over time",
+                          "description": "",
                           "queries": [
                             {
-                              "id": "id_af881990",
-                              "label": "/pricing",
+                              "id": "trend",
                               "source": {
                                 "type": "site",
-                                "siteId": "site_8f2c41a9"
+                                "siteId": "site_123"
                               },
                               "context": {
                                 "filterMode": "inherit",
-                                "filterDsl": "page.path startsWith \"/blog\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
+                                "filterDsl": "",
+                                "scopePreference": "auto"
                               },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "label": "/",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "geo.country eq \"US\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            }
-                          ],
-                          "transforms": [
-                            {
-                              "id": "id_af881990",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
+                              "kind": "explore",
+                              "definition": {
+                                "eventTargets": [
+                                  "custom:signup"
+                                ],
+                                "grain": "event",
+                                "measures": [
+                                  {
+                                    "id": "value",
+                                    "operation": "count",
+                                    "entity": "event"
+                                  }
+                                ],
+                                "dimensions": [
+                                  {
+                                    "id": "time",
+                                    "field": {
+                                      "kind": "event",
+                                      "field": "occurredAt"
+                                    }
+                                  }
+                                ],
+                                "interval": "day",
+                                "source": "event"
                               }
                             }
                           ],
+                          "transforms": [],
                           "visualization": {
                             "mode": "preset",
-                            "presetId": "metric",
+                            "presetId": "time-bar",
                             "presetVersion": 1,
-                            "bindings": {},
+                            "bindings": {
+                              "time": [
+                                {
+                                  "datasetId": "trend",
+                                  "fieldId": "time"
+                                }
+                              ],
+                              "value": [
+                                {
+                                  "datasetId": "trend",
+                                  "fieldId": "value"
+                                }
+                              ]
+                            },
                             "options": {},
                             "overrides": []
                           }
                         },
                         {
-                          "id": "id_6a8a78ae",
-                          "title": "Getting started - Acme Docs",
-                          "description": "Tracks completed signups",
+                          "id": "by-source-3",
+                          "title": "Occurrences by collection source",
+                          "description": "",
                           "queries": [
                             {
-                              "id": "id_af881990",
-                              "label": "/pricing",
+                              "id": "groups",
                               "source": {
                                 "type": "site",
-                                "siteId": "site_8f2c41a9"
+                                "siteId": "site_123"
                               },
                               "context": {
                                 "filterMode": "inherit",
-                                "filterDsl": "page.path startsWith \"/blog\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
+                                "filterDsl": "",
+                                "scopePreference": "auto"
+                              },
+                              "kind": "explore",
+                              "definition": {
+                                "eventTargets": [
+                                  "custom:signup"
+                                ],
+                                "grain": "event",
+                                "measures": [
+                                  {
+                                    "id": "value",
+                                    "operation": "count",
+                                    "entity": "event"
+                                  }
+                                ],
+                                "dimensions": [
+                                  {
+                                    "id": "category",
+                                    "field": {
+                                      "kind": "event",
+                                      "field": "source"
+                                    }
+                                  }
+                                ],
+                                "sort": {
+                                  "id": "value",
+                                  "direction": "desc"
                                 },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "label": "/",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "geo.country eq \"US\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            }
-                          ],
-                          "transforms": [
-                            {
-                              "id": "id_af881990",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
+                                "source": "event"
                               }
                             }
                           ],
+                          "transforms": [],
                           "visualization": {
                             "mode": "preset",
-                            "presetId": "metric",
+                            "presetId": "category-bar",
                             "presetVersion": 1,
-                            "bindings": {},
-                            "options": {},
+                            "bindings": {
+                              "category": [
+                                {
+                                  "datasetId": "groups",
+                                  "fieldId": "category"
+                                }
+                              ],
+                              "value": [
+                                {
+                                  "datasetId": "groups",
+                                  "fieldId": "value"
+                                }
+                              ]
+                            },
+                            "options": {
+                              "orientation": "horizontal",
+                              "displayLimit": 10
+                            },
+                            "overrides": []
+                          }
+                        },
+                        {
+                          "id": "by-page-4",
+                          "title": "Occurrences by page",
+                          "description": "",
+                          "queries": [
+                            {
+                              "id": "groups",
+                              "source": {
+                                "type": "site",
+                                "siteId": "site_123"
+                              },
+                              "context": {
+                                "filterMode": "inherit",
+                                "filterDsl": "",
+                                "scopePreference": "auto"
+                              },
+                              "kind": "explore",
+                              "definition": {
+                                "eventTargets": [
+                                  "custom:signup"
+                                ],
+                                "grain": "event",
+                                "measures": [
+                                  {
+                                    "id": "value",
+                                    "operation": "count",
+                                    "entity": "event"
+                                  }
+                                ],
+                                "dimensions": [
+                                  {
+                                    "id": "category",
+                                    "field": {
+                                      "kind": "visit",
+                                      "field": "pathname"
+                                    }
+                                  }
+                                ],
+                                "sort": {
+                                  "id": "value",
+                                  "direction": "desc"
+                                },
+                                "source": "event"
+                              }
+                            }
+                          ],
+                          "transforms": [],
+                          "visualization": {
+                            "mode": "preset",
+                            "presetId": "category-bar",
+                            "presetVersion": 1,
+                            "bindings": {
+                              "category": [
+                                {
+                                  "datasetId": "groups",
+                                  "fieldId": "category"
+                                }
+                              ],
+                              "value": [
+                                {
+                                  "datasetId": "groups",
+                                  "fieldId": "value"
+                                }
+                              ]
+                            },
+                            "options": {
+                              "orientation": "horizontal",
+                              "displayLimit": 10
+                            },
+                            "overrides": []
+                          }
+                        },
+                        {
+                          "id": "by-device-5",
+                          "title": "Occurrences by device",
+                          "description": "",
+                          "queries": [
+                            {
+                              "id": "groups",
+                              "source": {
+                                "type": "site",
+                                "siteId": "site_123"
+                              },
+                              "context": {
+                                "filterMode": "inherit",
+                                "filterDsl": "",
+                                "scopePreference": "auto"
+                              },
+                              "kind": "explore",
+                              "definition": {
+                                "eventTargets": [
+                                  "custom:signup"
+                                ],
+                                "grain": "event",
+                                "measures": [
+                                  {
+                                    "id": "value",
+                                    "operation": "count",
+                                    "entity": "event"
+                                  }
+                                ],
+                                "dimensions": [
+                                  {
+                                    "id": "category",
+                                    "field": {
+                                      "kind": "visit",
+                                      "field": "deviceType"
+                                    }
+                                  }
+                                ],
+                                "sort": {
+                                  "id": "value",
+                                  "direction": "desc"
+                                },
+                                "source": "event"
+                              }
+                            }
+                          ],
+                          "transforms": [],
+                          "visualization": {
+                            "mode": "preset",
+                            "presetId": "category-bar",
+                            "presetVersion": 1,
+                            "bindings": {
+                              "category": [
+                                {
+                                  "datasetId": "groups",
+                                  "fieldId": "category"
+                                }
+                              ],
+                              "value": [
+                                {
+                                  "datasetId": "groups",
+                                  "fieldId": "value"
+                                }
+                              ]
+                            },
+                            "options": {
+                              "orientation": "horizontal",
+                              "displayLimit": 10
+                            },
+                            "overrides": []
+                          }
+                        },
+                        {
+                          "id": "by-country-6",
+                          "title": "Occurrences by country",
+                          "description": "",
+                          "queries": [
+                            {
+                              "id": "groups",
+                              "source": {
+                                "type": "site",
+                                "siteId": "site_123"
+                              },
+                              "context": {
+                                "filterMode": "inherit",
+                                "filterDsl": "",
+                                "scopePreference": "auto"
+                              },
+                              "kind": "explore",
+                              "definition": {
+                                "eventTargets": [
+                                  "custom:signup"
+                                ],
+                                "grain": "event",
+                                "measures": [
+                                  {
+                                    "id": "value",
+                                    "operation": "count",
+                                    "entity": "event"
+                                  }
+                                ],
+                                "dimensions": [
+                                  {
+                                    "id": "category",
+                                    "field": {
+                                      "kind": "visit",
+                                      "field": "country"
+                                    }
+                                  }
+                                ],
+                                "sort": {
+                                  "id": "value",
+                                  "direction": "desc"
+                                },
+                                "source": "event"
+                              }
+                            }
+                          ],
+                          "transforms": [],
+                          "visualization": {
+                            "mode": "preset",
+                            "presetId": "category-bar",
+                            "presetVersion": 1,
+                            "bindings": {
+                              "category": [
+                                {
+                                  "datasetId": "groups",
+                                  "fieldId": "category"
+                                }
+                              ],
+                              "value": [
+                                {
+                                  "datasetId": "groups",
+                                  "fieldId": "value"
+                                }
+                              ]
+                            },
+                            "options": {
+                              "orientation": "horizontal",
+                              "displayLimit": 10
+                            },
                             "overrides": []
                           }
                         }
                       ]
                     },
-                    "omittedFields": [
-                      "omittedFields_1",
-                      "omittedFields_1",
-                      "omittedFields_1"
-                    ],
-                    "catalog": [
-                      {
-                        "eventKey": "eventKey_1",
-                        "status": "available",
-                        "fields": 0,
-                        "truncated": false
-                      },
-                      {
-                        "eventKey": "eventKey_1",
-                        "status": "available",
-                        "fields": 0,
-                        "truncated": false
-                      },
-                      {
-                        "eventKey": "eventKey_1",
-                        "status": "available",
-                        "fields": 0,
-                        "truncated": false
-                      }
-                    ]
+                    "omittedFields": []
                   },
                   "meta": {
-                    "requestId": "req_95c878c65817",
+                    "requestId": "req_01J7EXAMPLE",
                     "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
@@ -8875,27 +8670,13 @@
                 "additionalProperties": false
               },
               "example": {
-                "timeRange": {
-                  "kind": "absolute",
-                  "from": "2026-11-15T00:00:00Z",
-                  "to": "2026-11-22T00:00:00Z",
-                  "timeZone": "UTC"
-                },
-                "interval": "day",
-                "filterDsl": "page.path startsWith \"/blog\"",
-                "scopePreference": "auto",
-                "comparison": "off",
-                "reference": {
-                  "mode": "same",
-                  "filterDsl": "page.path startsWith \"/blog\""
-                },
                 "config": {
                   "version": 2,
                   "defaults": {
                     "range": {
                       "preset": "30d"
                     },
-                    "filterDsl": "page.path startsWith \"/blog\"",
+                    "filterDsl": "",
                     "scopePreference": "auto",
                     "comparison": {
                       "mode": "off"
@@ -8905,272 +8686,87 @@
                     "baseColumns": 6,
                     "items": [
                       {
-                        "cardId": "cardId_1",
-                        "size": "cube"
-                      },
-                      {
-                        "cardId": "cardId_1",
-                        "size": "cube"
-                      },
-                      {
-                        "cardId": "cardId_1",
-                        "size": "cube"
+                        "cardId": "activity-1",
+                        "size": "fat"
                       }
                     ],
                     "overrides": {}
                   },
                   "cards": [
                     {
-                      "id": "id_af881990",
-                      "title": "Pricing - Acme",
-                      "description": "Tracks completed signups",
+                      "id": "activity-1",
+                      "title": "Event activity",
+                      "description": "",
                       "queries": [
                         {
-                          "id": "id_af881990",
-                          "label": "/pricing",
+                          "id": "activity",
                           "source": {
                             "type": "site",
-                            "siteId": "site_8f2c41a9"
+                            "siteId": "site_123"
                           },
                           "context": {
                             "filterMode": "inherit",
-                            "filterDsl": "page.path startsWith \"/blog\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
-                            },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
+                            "filterDsl": "",
+                            "scopePreference": "auto"
                           },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "label": "/",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "geo.country eq \"US\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
-                            },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        }
-                      ],
-                      "transforms": [
-                        {
-                          "id": "id_af881990",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
+                          "kind": "explore",
+                          "definition": {
+                            "eventTargets": [
+                              "custom:signup"
+                            ],
+                            "grain": "event",
+                            "measures": [
+                              {
+                                "id": "events",
+                                "operation": "count",
+                                "entity": "event"
+                              },
+                              {
+                                "id": "visitors",
+                                "operation": "count",
+                                "entity": "visitor"
+                              },
+                              {
+                                "id": "sessions",
+                                "operation": "count",
+                                "entity": "session"
+                              },
+                              {
+                                "id": "visits",
+                                "operation": "count",
+                                "entity": "visit"
+                              }
+                            ],
+                            "dimensions": [],
+                            "source": "event"
                           }
                         }
                       ],
+                      "transforms": [],
                       "visualization": {
                         "mode": "preset",
-                        "presetId": "metric",
+                        "presetId": "metric-list",
                         "presetVersion": 1,
-                        "bindings": {},
-                        "options": {},
-                        "overrides": []
-                      }
-                    },
-                    {
-                      "id": "id_a7666b7f",
-                      "title": "Acme - Privacy-friendly analytics",
-                      "description": "Tracks completed signups",
-                      "queries": [
-                        {
-                          "id": "id_af881990",
-                          "label": "/pricing",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "page.path startsWith \"/blog\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
+                        "bindings": {
+                          "values": [
+                            {
+                              "datasetId": "activity",
+                              "fieldId": "events"
                             },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "label": "/",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "geo.country eq \"US\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
+                            {
+                              "datasetId": "activity",
+                              "fieldId": "visitors"
                             },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        }
-                      ],
-                      "transforms": [
-                        {
-                          "id": "id_af881990",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        }
-                      ],
-                      "visualization": {
-                        "mode": "preset",
-                        "presetId": "metric",
-                        "presetVersion": 1,
-                        "bindings": {},
-                        "options": {},
-                        "overrides": []
-                      }
-                    },
-                    {
-                      "id": "id_6a8a78ae",
-                      "title": "Getting started - Acme Docs",
-                      "description": "Tracks completed signups",
-                      "queries": [
-                        {
-                          "id": "id_af881990",
-                          "label": "/pricing",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "page.path startsWith \"/blog\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
+                            {
+                              "datasetId": "activity",
+                              "fieldId": "sessions"
                             },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
+                            {
+                              "datasetId": "activity",
+                              "fieldId": "visits"
+                            }
+                          ]
                         },
-                        {
-                          "id": "id_a7666b7f",
-                          "label": "/",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "geo.country eq \"US\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
-                            },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        }
-                      ],
-                      "transforms": [
-                        {
-                          "id": "id_af881990",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        }
-                      ],
-                      "visualization": {
-                        "mode": "preset",
-                        "presetId": "metric",
-                        "presetVersion": 1,
-                        "bindings": {},
                         "options": {},
                         "overrides": []
                       }
@@ -9178,10 +8774,13 @@
                   ]
                 },
                 "cardIds": [
-                  "cardIds_1",
-                  "cardIds_1",
-                  "cardIds_1"
-                ]
+                  "activity-1"
+                ],
+                "timeRange": {
+                  "kind": "preset",
+                  "preset": "last_7_days",
+                  "timeZone": "UTC"
+                }
               }
             }
           }
@@ -9944,22 +9543,15 @@
                 },
                 "example": {
                   "data": {
-                    "id": "id_af881990",
-                    "siteId": "site_8f2c41a9",
-                    "name": "Marketing site",
-                    "description": "Tracks completed signups",
-                    "updatedAt": 1795010557000,
-                    "createdAt": 1773480065000,
-                    "configVersion": 2,
-                    "version": "version_1",
-                    "canEdit": false,
+                    "name": "Signup activity",
+                    "description": "Weekly signup observations for the product team.",
                     "config": {
                       "version": 2,
                       "defaults": {
                         "range": {
                           "preset": "30d"
                         },
-                        "filterDsl": "page.path startsWith \"/blog\"",
+                        "filterDsl": "",
                         "scopePreference": "auto",
                         "comparison": {
                           "mode": "off"
@@ -9969,281 +9561,103 @@
                         "baseColumns": 6,
                         "items": [
                           {
-                            "cardId": "cardId_1",
-                            "size": "cube"
-                          },
-                          {
-                            "cardId": "cardId_1",
-                            "size": "cube"
-                          },
-                          {
-                            "cardId": "cardId_1",
-                            "size": "cube"
+                            "cardId": "activity-1",
+                            "size": "fat"
                           }
                         ],
                         "overrides": {}
                       },
                       "cards": [
                         {
-                          "id": "id_af881990",
-                          "title": "Pricing - Acme",
-                          "description": "Tracks completed signups",
+                          "id": "activity-1",
+                          "title": "Event activity",
+                          "description": "",
                           "queries": [
                             {
-                              "id": "id_af881990",
-                              "label": "/pricing",
+                              "id": "activity",
                               "source": {
                                 "type": "site",
-                                "siteId": "site_8f2c41a9"
+                                "siteId": "site_123"
                               },
                               "context": {
                                 "filterMode": "inherit",
-                                "filterDsl": "page.path startsWith \"/blog\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
+                                "filterDsl": "",
+                                "scopePreference": "auto"
                               },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "label": "/",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "geo.country eq \"US\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            }
-                          ],
-                          "transforms": [
-                            {
-                              "id": "id_af881990",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
+                              "kind": "explore",
+                              "definition": {
+                                "eventTargets": [
+                                  "custom:signup"
+                                ],
+                                "grain": "event",
+                                "measures": [
+                                  {
+                                    "id": "events",
+                                    "operation": "count",
+                                    "entity": "event"
+                                  },
+                                  {
+                                    "id": "visitors",
+                                    "operation": "count",
+                                    "entity": "visitor"
+                                  },
+                                  {
+                                    "id": "sessions",
+                                    "operation": "count",
+                                    "entity": "session"
+                                  },
+                                  {
+                                    "id": "visits",
+                                    "operation": "count",
+                                    "entity": "visit"
+                                  }
+                                ],
+                                "dimensions": [],
+                                "source": "event"
                               }
                             }
                           ],
+                          "transforms": [],
                           "visualization": {
                             "mode": "preset",
-                            "presetId": "metric",
+                            "presetId": "metric-list",
                             "presetVersion": 1,
-                            "bindings": {},
-                            "options": {},
-                            "overrides": []
-                          }
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "title": "Acme - Privacy-friendly analytics",
-                          "description": "Tracks completed signups",
-                          "queries": [
-                            {
-                              "id": "id_af881990",
-                              "label": "/pricing",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "page.path startsWith \"/blog\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
+                            "bindings": {
+                              "values": [
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "events"
                                 },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "label": "/",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "geo.country eq \"US\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "visitors"
                                 },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            }
-                          ],
-                          "transforms": [
-                            {
-                              "id": "id_af881990",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            }
-                          ],
-                          "visualization": {
-                            "mode": "preset",
-                            "presetId": "metric",
-                            "presetVersion": 1,
-                            "bindings": {},
-                            "options": {},
-                            "overrides": []
-                          }
-                        },
-                        {
-                          "id": "id_6a8a78ae",
-                          "title": "Getting started - Acme Docs",
-                          "description": "Tracks completed signups",
-                          "queries": [
-                            {
-                              "id": "id_af881990",
-                              "label": "/pricing",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "page.path startsWith \"/blog\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "sessions"
                                 },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "visits"
+                                }
+                              ]
                             },
-                            {
-                              "id": "id_a7666b7f",
-                              "label": "/",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "geo.country eq \"US\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            }
-                          ],
-                          "transforms": [
-                            {
-                              "id": "id_af881990",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            }
-                          ],
-                          "visualization": {
-                            "mode": "preset",
-                            "presetId": "metric",
-                            "presetVersion": 1,
-                            "bindings": {},
                             "options": {},
                             "overrides": []
                           }
                         }
                       ]
-                    }
+                    },
+                    "id": "8aa322be-5567-492e-8ff8-3315438e993d",
+                    "siteId": "site_123",
+                    "createdAt": 1795336200,
+                    "updatedAt": 1795336200,
+                    "configVersion": 2,
+                    "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "canEdit": true
                   },
                   "meta": {
-                    "requestId": "req_21baf5a77ec0",
+                    "requestId": "req_01J7EXAMPLE",
                     "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
@@ -10676,296 +10090,7 @@
                 "additionalProperties": false
               },
               "example": {
-                "name": "Marketing site",
-                "description": "Tracks completed signups",
-                "config": {
-                  "version": 2,
-                  "defaults": {
-                    "range": {
-                      "preset": "30d"
-                    },
-                    "filterDsl": "page.path startsWith \"/blog\"",
-                    "scopePreference": "auto",
-                    "comparison": {
-                      "mode": "off"
-                    }
-                  },
-                  "layout": {
-                    "baseColumns": 6,
-                    "items": [
-                      {
-                        "cardId": "cardId_1",
-                        "size": "cube"
-                      },
-                      {
-                        "cardId": "cardId_1",
-                        "size": "cube"
-                      },
-                      {
-                        "cardId": "cardId_1",
-                        "size": "cube"
-                      }
-                    ],
-                    "overrides": {}
-                  },
-                  "cards": [
-                    {
-                      "id": "id_af881990",
-                      "title": "Pricing - Acme",
-                      "description": "Tracks completed signups",
-                      "queries": [
-                        {
-                          "id": "id_af881990",
-                          "label": "/pricing",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "page.path startsWith \"/blog\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
-                            },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "label": "/",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "geo.country eq \"US\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
-                            },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        }
-                      ],
-                      "transforms": [
-                        {
-                          "id": "id_af881990",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        }
-                      ],
-                      "visualization": {
-                        "mode": "preset",
-                        "presetId": "metric",
-                        "presetVersion": 1,
-                        "bindings": {},
-                        "options": {},
-                        "overrides": []
-                      }
-                    },
-                    {
-                      "id": "id_a7666b7f",
-                      "title": "Acme - Privacy-friendly analytics",
-                      "description": "Tracks completed signups",
-                      "queries": [
-                        {
-                          "id": "id_af881990",
-                          "label": "/pricing",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "page.path startsWith \"/blog\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
-                            },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "label": "/",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "geo.country eq \"US\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
-                            },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        }
-                      ],
-                      "transforms": [
-                        {
-                          "id": "id_af881990",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        }
-                      ],
-                      "visualization": {
-                        "mode": "preset",
-                        "presetId": "metric",
-                        "presetVersion": 1,
-                        "bindings": {},
-                        "options": {},
-                        "overrides": []
-                      }
-                    },
-                    {
-                      "id": "id_6a8a78ae",
-                      "title": "Getting started - Acme Docs",
-                      "description": "Tracks completed signups",
-                      "queries": [
-                        {
-                          "id": "id_af881990",
-                          "label": "/pricing",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "page.path startsWith \"/blog\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
-                            },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "label": "/",
-                          "source": {
-                            "type": "site",
-                            "siteId": "site_8f2c41a9"
-                          },
-                          "context": {
-                            "filterMode": "inherit",
-                            "filterDsl": "geo.country eq \"US\"",
-                            "scopePreference": "auto",
-                            "range": {
-                              "preset": "30m"
-                            },
-                            "comparison": "inherit",
-                            "operandFilterDsl": "operandFilterDsl_1"
-                          },
-                          "kind": "fixed",
-                          "definitionId": "a1",
-                          "shape": "scalar",
-                          "sourceParams": {},
-                          "semanticParams": {}
-                        }
-                      ],
-                      "transforms": [
-                        {
-                          "id": "id_af881990",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "kind": "gapFill",
-                          "inputs": [
-                            "inputs_1"
-                          ],
-                          "params": {
-                            "timeField": "timeField_1",
-                            "missing": "empty"
-                          }
-                        }
-                      ],
-                      "visualization": {
-                        "mode": "preset",
-                        "presetId": "metric",
-                        "presetVersion": 1,
-                        "bindings": {},
-                        "options": {},
-                        "overrides": []
-                      }
-                    }
-                  ]
-                }
+                "name": "Signup activity in November"
               }
             }
           }
@@ -10995,22 +10120,15 @@
                 },
                 "example": {
                   "data": {
-                    "id": "id_af881990",
-                    "siteId": "site_8f2c41a9",
-                    "name": "Marketing site",
-                    "description": "Tracks completed signups",
-                    "updatedAt": 1795010557000,
-                    "createdAt": 1773480065000,
-                    "configVersion": 2,
-                    "version": "version_1",
-                    "canEdit": false,
+                    "name": "Signup activity in November",
+                    "description": "Weekly signup observations for the product team.",
                     "config": {
                       "version": 2,
                       "defaults": {
                         "range": {
                           "preset": "30d"
                         },
-                        "filterDsl": "page.path startsWith \"/blog\"",
+                        "filterDsl": "",
                         "scopePreference": "auto",
                         "comparison": {
                           "mode": "off"
@@ -11020,281 +10138,103 @@
                         "baseColumns": 6,
                         "items": [
                           {
-                            "cardId": "cardId_1",
-                            "size": "cube"
-                          },
-                          {
-                            "cardId": "cardId_1",
-                            "size": "cube"
-                          },
-                          {
-                            "cardId": "cardId_1",
-                            "size": "cube"
+                            "cardId": "activity-1",
+                            "size": "fat"
                           }
                         ],
                         "overrides": {}
                       },
                       "cards": [
                         {
-                          "id": "id_af881990",
-                          "title": "Pricing - Acme",
-                          "description": "Tracks completed signups",
+                          "id": "activity-1",
+                          "title": "Event activity",
+                          "description": "",
                           "queries": [
                             {
-                              "id": "id_af881990",
-                              "label": "/pricing",
+                              "id": "activity",
                               "source": {
                                 "type": "site",
-                                "siteId": "site_8f2c41a9"
+                                "siteId": "site_123"
                               },
                               "context": {
                                 "filterMode": "inherit",
-                                "filterDsl": "page.path startsWith \"/blog\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
+                                "filterDsl": "",
+                                "scopePreference": "auto"
                               },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "label": "/",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "geo.country eq \"US\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            }
-                          ],
-                          "transforms": [
-                            {
-                              "id": "id_af881990",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
+                              "kind": "explore",
+                              "definition": {
+                                "eventTargets": [
+                                  "custom:signup"
+                                ],
+                                "grain": "event",
+                                "measures": [
+                                  {
+                                    "id": "events",
+                                    "operation": "count",
+                                    "entity": "event"
+                                  },
+                                  {
+                                    "id": "visitors",
+                                    "operation": "count",
+                                    "entity": "visitor"
+                                  },
+                                  {
+                                    "id": "sessions",
+                                    "operation": "count",
+                                    "entity": "session"
+                                  },
+                                  {
+                                    "id": "visits",
+                                    "operation": "count",
+                                    "entity": "visit"
+                                  }
+                                ],
+                                "dimensions": [],
+                                "source": "event"
                               }
                             }
                           ],
+                          "transforms": [],
                           "visualization": {
                             "mode": "preset",
-                            "presetId": "metric",
+                            "presetId": "metric-list",
                             "presetVersion": 1,
-                            "bindings": {},
-                            "options": {},
-                            "overrides": []
-                          }
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "title": "Acme - Privacy-friendly analytics",
-                          "description": "Tracks completed signups",
-                          "queries": [
-                            {
-                              "id": "id_af881990",
-                              "label": "/pricing",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "page.path startsWith \"/blog\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
+                            "bindings": {
+                              "values": [
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "events"
                                 },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "label": "/",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "geo.country eq \"US\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "visitors"
                                 },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            }
-                          ],
-                          "transforms": [
-                            {
-                              "id": "id_af881990",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            }
-                          ],
-                          "visualization": {
-                            "mode": "preset",
-                            "presetId": "metric",
-                            "presetVersion": 1,
-                            "bindings": {},
-                            "options": {},
-                            "overrides": []
-                          }
-                        },
-                        {
-                          "id": "id_6a8a78ae",
-                          "title": "Getting started - Acme Docs",
-                          "description": "Tracks completed signups",
-                          "queries": [
-                            {
-                              "id": "id_af881990",
-                              "label": "/pricing",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "page.path startsWith \"/blog\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "sessions"
                                 },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "visits"
+                                }
+                              ]
                             },
-                            {
-                              "id": "id_a7666b7f",
-                              "label": "/",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "geo.country eq \"US\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            }
-                          ],
-                          "transforms": [
-                            {
-                              "id": "id_af881990",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            }
-                          ],
-                          "visualization": {
-                            "mode": "preset",
-                            "presetId": "metric",
-                            "presetVersion": 1,
-                            "bindings": {},
                             "options": {},
                             "overrides": []
                           }
                         }
                       ]
-                    }
+                    },
+                    "id": "8aa322be-5567-492e-8ff8-3315438e993d",
+                    "siteId": "site_123",
+                    "createdAt": 1795336200,
+                    "updatedAt": 1795336212,
+                    "configVersion": 2,
+                    "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "canEdit": true
                   },
                   "meta": {
-                    "requestId": "req_bb5f56ce9404",
+                    "requestId": "req_01J7EXAMPLE",
                     "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
@@ -12196,7 +11136,7 @@
                 "additionalProperties": false
               },
               "example": {
-                "name": "Marketing site"
+                "name": "Signup activity copy"
               }
             }
           }
@@ -12226,22 +11166,15 @@
                 },
                 "example": {
                   "data": {
-                    "id": "id_af881990",
-                    "siteId": "site_8f2c41a9",
-                    "name": "Marketing site",
-                    "description": "Tracks completed signups",
-                    "updatedAt": 1795010557000,
-                    "createdAt": 1773480065000,
-                    "configVersion": 2,
-                    "version": "version_1",
-                    "canEdit": false,
+                    "name": "Signup activity copy",
+                    "description": "Weekly signup observations for the product team.",
                     "config": {
                       "version": 2,
                       "defaults": {
                         "range": {
                           "preset": "30d"
                         },
-                        "filterDsl": "page.path startsWith \"/blog\"",
+                        "filterDsl": "",
                         "scopePreference": "auto",
                         "comparison": {
                           "mode": "off"
@@ -12251,281 +11184,103 @@
                         "baseColumns": 6,
                         "items": [
                           {
-                            "cardId": "cardId_1",
-                            "size": "cube"
-                          },
-                          {
-                            "cardId": "cardId_1",
-                            "size": "cube"
-                          },
-                          {
-                            "cardId": "cardId_1",
-                            "size": "cube"
+                            "cardId": "activity-1",
+                            "size": "fat"
                           }
                         ],
                         "overrides": {}
                       },
                       "cards": [
                         {
-                          "id": "id_af881990",
-                          "title": "Pricing - Acme",
-                          "description": "Tracks completed signups",
+                          "id": "activity-1",
+                          "title": "Event activity",
+                          "description": "",
                           "queries": [
                             {
-                              "id": "id_af881990",
-                              "label": "/pricing",
+                              "id": "activity",
                               "source": {
                                 "type": "site",
-                                "siteId": "site_8f2c41a9"
+                                "siteId": "site_123"
                               },
                               "context": {
                                 "filterMode": "inherit",
-                                "filterDsl": "page.path startsWith \"/blog\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
+                                "filterDsl": "",
+                                "scopePreference": "auto"
                               },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "label": "/",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "geo.country eq \"US\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            }
-                          ],
-                          "transforms": [
-                            {
-                              "id": "id_af881990",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
+                              "kind": "explore",
+                              "definition": {
+                                "eventTargets": [
+                                  "custom:signup"
+                                ],
+                                "grain": "event",
+                                "measures": [
+                                  {
+                                    "id": "events",
+                                    "operation": "count",
+                                    "entity": "event"
+                                  },
+                                  {
+                                    "id": "visitors",
+                                    "operation": "count",
+                                    "entity": "visitor"
+                                  },
+                                  {
+                                    "id": "sessions",
+                                    "operation": "count",
+                                    "entity": "session"
+                                  },
+                                  {
+                                    "id": "visits",
+                                    "operation": "count",
+                                    "entity": "visit"
+                                  }
+                                ],
+                                "dimensions": [],
+                                "source": "event"
                               }
                             }
                           ],
+                          "transforms": [],
                           "visualization": {
                             "mode": "preset",
-                            "presetId": "metric",
+                            "presetId": "metric-list",
                             "presetVersion": 1,
-                            "bindings": {},
-                            "options": {},
-                            "overrides": []
-                          }
-                        },
-                        {
-                          "id": "id_a7666b7f",
-                          "title": "Acme - Privacy-friendly analytics",
-                          "description": "Tracks completed signups",
-                          "queries": [
-                            {
-                              "id": "id_af881990",
-                              "label": "/pricing",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "page.path startsWith \"/blog\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
+                            "bindings": {
+                              "values": [
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "events"
                                 },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "label": "/",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "geo.country eq \"US\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "visitors"
                                 },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            }
-                          ],
-                          "transforms": [
-                            {
-                              "id": "id_af881990",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            }
-                          ],
-                          "visualization": {
-                            "mode": "preset",
-                            "presetId": "metric",
-                            "presetVersion": 1,
-                            "bindings": {},
-                            "options": {},
-                            "overrides": []
-                          }
-                        },
-                        {
-                          "id": "id_6a8a78ae",
-                          "title": "Getting started - Acme Docs",
-                          "description": "Tracks completed signups",
-                          "queries": [
-                            {
-                              "id": "id_af881990",
-                              "label": "/pricing",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "page.path startsWith \"/blog\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "sessions"
                                 },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
+                                {
+                                  "datasetId": "activity",
+                                  "fieldId": "visits"
+                                }
+                              ]
                             },
-                            {
-                              "id": "id_a7666b7f",
-                              "label": "/",
-                              "source": {
-                                "type": "site",
-                                "siteId": "site_8f2c41a9"
-                              },
-                              "context": {
-                                "filterMode": "inherit",
-                                "filterDsl": "geo.country eq \"US\"",
-                                "scopePreference": "auto",
-                                "range": {
-                                  "preset": "30m"
-                                },
-                                "comparison": "inherit",
-                                "operandFilterDsl": "operandFilterDsl_1"
-                              },
-                              "kind": "fixed",
-                              "definitionId": "a1",
-                              "shape": "scalar",
-                              "sourceParams": {},
-                              "semanticParams": {}
-                            }
-                          ],
-                          "transforms": [
-                            {
-                              "id": "id_af881990",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            },
-                            {
-                              "id": "id_a7666b7f",
-                              "kind": "gapFill",
-                              "inputs": [
-                                "inputs_1"
-                              ],
-                              "params": {
-                                "timeField": "timeField_1",
-                                "missing": "empty"
-                              }
-                            }
-                          ],
-                          "visualization": {
-                            "mode": "preset",
-                            "presetId": "metric",
-                            "presetVersion": 1,
-                            "bindings": {},
                             "options": {},
                             "overrides": []
                           }
                         }
                       ]
-                    }
+                    },
+                    "id": "dd11b9a1-349d-4fbd-9272-66416875b981",
+                    "siteId": "site_123",
+                    "createdAt": 1795336212,
+                    "updatedAt": 1795336212,
+                    "configVersion": 2,
+                    "version": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                    "canEdit": true
                   },
                   "meta": {
-                    "requestId": "req_d5e5951e39b0",
+                    "requestId": "req_01J7EXAMPLE",
                     "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }

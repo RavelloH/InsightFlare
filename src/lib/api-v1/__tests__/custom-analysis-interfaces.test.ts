@@ -8,7 +8,7 @@ import {
 } from "@/lib/custom-dashboards/presets/__tests__/real-data";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import type { Env } from "@/lib/edge/types";
-import { toolsFor } from "@/lib/mcp/analytics";
+import { type Principal, toolsFor } from "@/lib/mcp/analytics";
 
 const baseKey: ApiKeyPrincipal = {
   keyId: "key-a",
@@ -78,6 +78,93 @@ function api(env: Env) {
 }
 
 describe("custom analysis API v1", () => {
+  it("validates media, query, date, and per-card errors without creating an analysis", async () => {
+    const { db, env } = openPresetDatabase();
+    const call = api(env);
+    const send = (action: "list" | "create", init: RequestInit, query = "") => {
+      const route = apiV1CustomAnalysisRoutes.find(
+        (entry) => entry.action === action,
+      )!;
+      const request = new Request(
+        `https://app.test${route.path.replace("{projectId}", "site-a")}${query}`,
+        init,
+      );
+      return handleApiV1CustomAnalysis(request, env, baseKey, route, "site-a");
+    };
+    try {
+      expect(
+        (await send("list", { method: "PATCH" })).headers.get("allow"),
+      ).toBe("GET");
+      expect(
+        (await send("list", { headers: { accept: "text/plain" } })).status,
+      ).toBe(406);
+      expect((await send("list", {}, "?limit=1&limit=2")).status).toBe(400);
+      expect((await send("list", {}, "?cursor=not-signed")).status).toBe(400);
+      expect(
+        (
+          await send("create", {
+            method: "POST",
+            body: "{}",
+            headers: { "content-encoding": "gzip" },
+          })
+        ).status,
+      ).toBe(415);
+      expect(
+        (await send("create", { method: "POST", body: "{}" })).status,
+      ).toBe(415);
+      const invalidJson = await send("create", {
+        method: "POST",
+        body: "{",
+        headers: { "content-type": "application/json" },
+      });
+      expect(await invalidJson.json()).toMatchObject({
+        error: { code: "invalid_json" },
+      });
+      const oversized = await send("create", {
+        method: "POST",
+        body: "x".repeat(2 * 1024 * 1024),
+        headers: { "content-type": "application/json" },
+      });
+      expect(oversized.status).toBe(413);
+      expect((await call("presets")).envelope.data?.items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: "event-overview" }),
+        ]),
+      );
+      expect(
+        (
+          await call("prepare", {
+            body: {
+              kind: "events",
+              eventKeys: ["custom:signup"],
+              timeRange: { ...timeRange, from: "2026-01-01T00:00:00Z" },
+            },
+          })
+        ).response.status,
+      ).toBe(400);
+      const prepared = await call("prepare", { body: eventRecipe });
+      const preview = await call("preview", {
+        body: {
+          config: prepared.envelope.data?.config,
+          cardIds: ["no-such-card"],
+          timeRange,
+        },
+      });
+      expect(preview.envelope.data).toMatchObject({
+        cards: [{ cardId: "no-such-card", error: { status: 404 } }],
+      });
+      expect(
+        db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM analysis_definitions WHERE kind = 'custom_analysis'",
+          )
+          .get()?.count,
+      ).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+
   it("generates from a bounded canonical catalog and reports empty, truncated, and budget outcomes", async () => {
     const { db, env } = openPresetDatabase();
     const statements = vi.spyOn(env.DB, "prepare");
@@ -363,7 +450,7 @@ describe("custom analysis MCP resources", () => {
             userId: "owner",
             grantId: "grant-a",
             siteIds: ["site-a"],
-            scopes,
+            scopes: [...scopes],
           },
           new AbortController().signal,
         )("save_resource", args);
@@ -405,14 +492,14 @@ describe("custom analysis MCP resources", () => {
   it("uses the existing project resource tools for preparation, update and authorized card access", async () => {
     const { db, env } = openPresetDatabase();
     const subject = { type: "site", id: "site-a" } as const;
-    const principal = {
+    const principal: Principal = {
       kind: "oauth",
       teamId: "team-a",
       userId: "owner",
       grantId: "grant-a",
       siteIds: ["site-a"],
       scopes: baseKey.scopes,
-    } as const;
+    };
     const send = toolsFor(env, principal, new AbortController().signal);
     try {
       expect(
@@ -447,6 +534,25 @@ describe("custom analysis MCP resources", () => {
         idempotencyKey: "mcp-resource-key",
       })) as { data: { id: string; version: string } };
       const { id, version } = saved.data;
+      const list = {
+        type: "resource",
+        resourceType: "analysis_preset",
+        subject,
+        limit: 1,
+      };
+      expect(await send("discover", list)).toMatchObject({
+        items: [{ id: "event-overview" }],
+        pagination: { hasMore: true, nextCursor: "event-overview" },
+      });
+      expect(
+        await send("discover", { ...list, cursor: "event-overview" }),
+      ).toMatchObject({ items: [{ id: "event-comparison" }] });
+      await expect(
+        send("discover", { ...list, cursor: "unknown-preset" }),
+      ).rejects.toThrow("invalid_cursor");
+      expect(
+        await send("discover", { ...list, resourceType: "custom_analysis" }),
+      ).toMatchObject({ items: [{ id }] });
       expect(
         await send("get_resource", {
           type: "custom_analysis",
@@ -473,16 +579,61 @@ describe("custom analysis MCP resources", () => {
           id,
         }),
       ).rejects.toThrow("unavailable");
+      const update = {
+        type: "custom_analysis",
+        subject,
+        action: "update",
+        id,
+        expectedVersion: version,
+        data: { name: "Updated signups" },
+      };
+      expect(await send("save_resource", update)).toMatchObject({
+        executed: false,
+        version,
+      });
+      expect(
+        await send("get_resource", { type: "custom_analysis", subject, id }),
+      ).toMatchObject({ data: { name: "Signup analysis" } });
+      const changed = (await send("save_resource", {
+        ...update,
+        dryRun: false,
+      })) as { data: { version: string } };
+      const currentVersion = changed.data.version;
+      expect(currentVersion).not.toBe(version);
+      await expect(
+        send("save_resource", { ...update, dryRun: false }),
+      ).rejects.toThrow("conflict");
+      const copy = {
+        type: "custom_analysis",
+        subject,
+        action: "create",
+        data: {
+          name: "Signup copy",
+          copyFrom: { id, version: currentVersion },
+        },
+      };
+      expect(await send("save_resource", copy)).toMatchObject({
+        executed: false,
+      });
+      const duplicate = await send("save_resource", {
+        ...copy,
+        dryRun: false,
+        idempotencyKey: "mcp-copy-resource",
+      });
+      expect(duplicate).toMatchObject({
+        executed: true,
+        data: { name: "Signup copy" },
+      });
       expect(
         await send("delete_resource", { type: "custom_analysis", subject, id }),
-      ).toMatchObject({ executed: false, version });
+      ).toMatchObject({ executed: false, version: currentVersion });
       expect(
         await send("delete_resource", {
           type: "custom_analysis",
           subject,
           id,
           confirmId: id,
-          expectedVersion: version,
+          expectedVersion: currentVersion,
         }),
       ).toMatchObject({ executed: true, data: { id } });
     } finally {
