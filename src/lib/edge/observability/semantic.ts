@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 /**
  * Optional, internal-only query hints. The caller MUST submit these only
  * after an actually executed D1 query with an indexable predicate. Binding
@@ -30,6 +32,60 @@ export interface SqlSemanticObservation {
 }
 
 export const MAX_SQL_SEMANTIC_CANDIDATES = 32;
+
+export interface PayloadReadCost {
+  statements: number;
+  rowsRead: number;
+  costedStatements: number;
+}
+
+/** Short-lived, private attribution scope for an individual typed query. */
+const payloadReadCosts = new AsyncLocalStorage<Map<string, PayloadReadCost>>();
+
+export function withPayloadReadCosts<T>(
+  costs: Map<string, PayloadReadCost>,
+  read: () => T,
+): T {
+  return payloadReadCosts.run(costs, read);
+}
+
+export function d1PayloadMarkers(sql: string): readonly string[] | undefined {
+  if (!payloadReadCosts.getStore()) return;
+  const matches = sql.match(
+    /\/\*insightflare_payload:(?:\/[A-Za-z_][A-Za-z0-9_-]{0,63}){1,8}:[12]\*\//g,
+  );
+  return matches ? [...new Set(matches)] : undefined;
+}
+
+export function recordPayloadReadCost(
+  markers: readonly string[] | undefined,
+  result: unknown,
+): void {
+  const costs = payloadReadCosts.getStore();
+  if (!costs || !markers || !result || typeof result !== "object") return;
+  const observation = result as {
+    success?: unknown;
+    meta?: { rows_read?: unknown };
+  };
+  if (observation.success !== true) return;
+  const rows = observation.meta?.rows_read;
+  for (const marker of markers) {
+    const cost = costs.get(marker);
+    if (!cost) continue;
+    cost.statements += 1;
+    // A statement with multiple candidate predicates provides no per-field
+    // read attribution. Whole-query reads are only a workload upper bound.
+    if (
+      markers.length === 1 &&
+      typeof rows === "number" &&
+      Number.isSafeInteger(rows) &&
+      rows >= 0
+    ) {
+      cost.rowsRead += rows;
+      cost.costedStatements += 1;
+    }
+  }
+}
 
 /**
  * Only a reviewed, explicit field list can authorize a semantic candidate.
