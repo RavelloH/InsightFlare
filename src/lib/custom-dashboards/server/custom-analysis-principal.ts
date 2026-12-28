@@ -104,7 +104,9 @@ export async function resolvePrincipalAnalysisProject(
         subject.type !== "site" ||
         subject.id !== siteId ||
         type === "team_sites" ||
-        !fixed.context.policy.allowedOperations.has(fixedSiteOperations[type]) ||
+        !fixed.context.policy.allowedOperations.has(
+          fixedSiteOperations[type],
+        ) ||
         (type === "breakdown" &&
           !fixedFields.has(categoryField(String(params?.dimension)))) ||
         !filters
