@@ -73,6 +73,7 @@ import {
   completeScopedHourlyGrid,
   observedVisitWindowCte,
   queryD1All,
+  queryPrimaryD1All,
   type QueryWindow,
   type TimeBucket,
   timeBucketCase,
@@ -985,7 +986,10 @@ export async function readRawObservedVisitHoursFromD1(
     },
   );
   if (!plan || plan.shards.length !== 1) expensive();
-  const [grant] = await queryD1All<{ authorized: number; covered: number }>(
+  const [grant] = await queryPrimaryD1All<{
+    authorized: number;
+    covered: number;
+  }>(
     env,
     `WITH ${observedVisitWindowCte(siteIds.length)} SELECT authorized,covered FROM observed_visit_window`,
     [...siteIds, teamId, Math.floor(current.range.startMs / 1000)],
@@ -1164,7 +1168,7 @@ export async function readRawVisitSiteMetricPartitionsFromD1(
       // Read only this bounded snapshot's live canonical membership, not the
       // whole team's site directory. Both native fact SQL paths carry the
       // same tenant predicate in case membership changes after this probe.
-      const [grant] = await queryD1All<{ n: number }>(
+      const [grant] = await queryPrimaryD1All<{ n: number }>(
         env,
         `SELECT count(*) AS n FROM ${sitePksFromSiteIdsSql(shard.length, "team")}`,
         [...shard, teamId],
@@ -1585,6 +1589,8 @@ async function readTeamVisitAggregates(
   >();
   let statisticsByKey:
     Awaited<ReturnType<typeof readExploreStatistics>>["byKey"] | undefined;
+  // Statements that check who owns the sites belong to the primary.
+  const readAll = currentRawTeam ? queryPrimaryD1All : queryD1All;
   for (const { siteIds: chunk, dataset } of shards) {
     guard();
     const bindingRange = [
@@ -1621,7 +1627,7 @@ async function readTeamVisitAggregates(
       authorized?: number;
       covered?: number;
     }[] = visitBudgetSql
-      ? await queryD1All(env, visitBudgetSql, bindingRange)
+      ? await readAll(env, visitBudgetSql, bindingRange)
       : [{ n: await countExploreVisits(env, chunk, range, visitLimit) }];
     guard();
     if (currentRawTeam && visitBudget?.authorized !== chunk.length)
@@ -1757,7 +1763,7 @@ async function readTeamVisitAggregates(
       raw = read.aggregates;
       statisticsByKey = read.byKey;
     } else {
-      raw = await queryD1All<Record<string, unknown>>(env, sql, bindings);
+      raw = await readAll<Record<string, unknown>>(env, sql, bindings);
     }
     guard();
     if (currentRawTeam && raw.some((row) => row.candidate_count === -1))

@@ -496,6 +496,39 @@ describe("v2 site metadata outcomes", () => {
     });
   });
 });
+describe("v2 answering D1 databases", () => {
+  it("sums the calls by region and by primary or replica", () => {
+    const collector = new HotspotCollector();
+    const call = { statements: 1, apiWallMs: 20, sqlEngineMs: 5 };
+    // A local D1 reports neither.
+    collector.recordServedBy(undefined, undefined, call);
+    expect(collector.snapshot()).not.toHaveProperty("d1Served");
+    collector.recordServedBy("APAC", false, call);
+    collector.recordServedBy("APAC", false, { ...call, statements: 2 });
+    collector.recordServedBy("WNAM", true, { ...call, apiWallMs: 180 });
+    collector.recordServedBy("CANARY", false, call);
+    const point = encodeInvocationMetricsPointV2(
+      createInvocationLogger({
+        source: "worker",
+        trigger: "request",
+      }).snapshot(),
+      collector.snapshot(),
+    );
+    const once = { replica: true, calls: 1, ...call };
+    expect(JSON.parse(point.blobs[18]).d1Served).toEqual([
+      {
+        region: "APAC",
+        replica: true,
+        calls: 2,
+        statements: 3,
+        apiWallMs: 40,
+        sqlEngineMs: 10,
+      },
+      { ...once, region: "WNAM", replica: false, apiWallMs: 180 },
+      { ...once, region: "other" },
+    ]);
+  });
+});
 describe("v2 bounded Hot/Scan Query ranking", () => {
   it("retains a different slowest and largest-scan ID", () => {
     const logger = createInvocationLogger({

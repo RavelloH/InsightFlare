@@ -10,7 +10,7 @@ import {
 import type { Env } from "@/lib/edge/types";
 
 import { queryAnalysisDefinition } from "./analysis-definitions";
-import { queryD1All } from "./core";
+import { queryPrimaryD1All } from "./core";
 import {
   decodePageCursor,
   encodePageCursor,
@@ -69,7 +69,7 @@ export async function queryGoalDefinitionsPage(
   const cursorClause = cursor
     ? "AND (created_at < ? OR (created_at = ? AND id < ?))"
     : "";
-  const rows = await queryD1All<Record<string, unknown>>(
+  const rows = await queryPrimaryD1All<Record<string, unknown>>(
     env,
     `SELECT id, site_id, name, config_json, config_version, created_at, updated_at
      FROM analysis_definitions

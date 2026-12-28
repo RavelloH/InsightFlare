@@ -1,9 +1,8 @@
-import { createDatabaseRuntime } from "@/lib/db";
 import { scopedFilterMetadata } from "@/lib/edge/analytics/contract";
 import { readEventCounts } from "@/lib/edge/events/aggregation/hybrid";
 import type { Env } from "@/lib/edge/types";
 
-import { queryD1All } from "./core-sources";
+import { analyticsReader, queryD1All } from "./core-sources";
 import type { FilterDocument, QueryWindow } from "./core-types";
 
 /**
@@ -50,7 +49,7 @@ export async function readUnfilteredEventCounts(
     [siteId],
   );
   if (!site) return null;
-  return readEventCounts(createDatabaseRuntime(env.DB), {
+  return readEventCounts(analyticsReader(env), {
     sitePk: Number(site.sitePk),
     fromMs: window.startMs,
     toMs: window.endExclusiveMs,

@@ -77,6 +77,7 @@ import {
   mapOverviewAggregate,
   percentChange,
   queryD1All,
+  queryPrimaryD1All,
   timeBucketCase,
   timeBucketTimestamp,
   visitSourceBindingsForSites,
@@ -1214,7 +1215,10 @@ export async function assertAuthorizedEventTargetKnown(
   let known = false;
   for (const sites of chunks) {
     guard();
-    const [row] = await queryD1All<{ sites: number; registered: number }>(
+    const [row] = await queryPrimaryD1All<{
+      sites: number;
+      registered: number;
+    }>(
       env,
       `SELECT count(*) AS sites, count(n.id) AS registered FROM sites s
          LEFT JOIN site_identities i ON i.site_id=s.id
@@ -1324,7 +1328,8 @@ SELECT (SELECT count(*) FROM allowed) AS sites, (SELECT count(*) FROM event_keys
   (SELECT count(*) FROM matched) AS events,
   (SELECT count(*) FROM cohort) AS observed,
   (SELECT count(*) FROM converted) AS converted`;
-        const [row] = await queryD1All<{
+        // It checks who owns the sites, which only the primary knows for sure.
+        const [row] = await queryPrimaryD1All<{
           sites: number;
           registered: number;
           pages: number;

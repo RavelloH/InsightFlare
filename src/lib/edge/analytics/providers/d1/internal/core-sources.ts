@@ -1,9 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import {
+  createDatabaseReader,
   createDatabaseRuntime,
   D1_MAX_BOUND_PARAMETERS,
   D1_MAX_SQL_UTF8_BYTES,
+  type DatabaseReader,
 } from "@/lib/db";
 import { scopedFilterMetadata } from "@/lib/edge/analytics/contract";
 import {
@@ -20,6 +22,7 @@ import {
   runWithStaticSqlTemplate,
   type StaticSqlTemplateId,
 } from "@/lib/edge/analytics-engine/query-registry";
+import { replicaDatabase } from "@/lib/edge/observability/bindings";
 import {
   currentD1Operation,
   currentInvocationLogger,
@@ -495,13 +498,34 @@ function withInvocationSlot<T>(run: () => Promise<T>): Promise<T> {
   }
   return slots(run);
 }
+/** Reads recorded facts, which may come from a replica. */
+export function analyticsReader(env: Env): DatabaseReader {
+  return createDatabaseReader(replicaDatabase(env));
+}
+type D1AllInput =
+  Parameters<typeof runD1All> extends [unknown, ...infer Input] ? Input : never;
+/** Rows of recorded facts: visits, events and what is aggregated from them. */
 export function queryD1All<T extends object>(
-  ...input: Parameters<typeof runD1All>
+  env: Env,
+  ...input: D1AllInput
 ): Promise<T[]> {
-  return withInvocationSlot(() => runD1All<T>(...input));
+  return withInvocationSlot(() => runD1All<T>(analyticsReader(env), ...input));
+}
+/**
+ * Rows that must be as they are now, from the primary: what somebody has saved
+ * and expects to find, like a goal, and which sites a team owns. A statement
+ * that checks the owner while it reads facts belongs here as well.
+ */
+export function queryPrimaryD1All<T extends object>(
+  env: Env,
+  ...input: D1AllInput
+): Promise<T[]> {
+  return withInvocationSlot(() =>
+    runD1All<T>(createDatabaseRuntime(env.DB), ...input),
+  );
 }
 async function runD1All<T extends object>(
-  env: Env,
+  database: DatabaseReader,
   sql: string,
   bindings: Array<string | number | null>,
   diagnostics?: D1ReadDiagnostics,
@@ -514,7 +538,7 @@ async function runD1All<T extends object>(
   const operation = currentD1Operation();
   const startedAt = globalThis.performance?.now() ?? Date.now();
   const execute = () =>
-    createDatabaseRuntime(env.DB).all<T>({
+    database.all<T>({
       sql,
       bindings,
       tag: operation ?? "analytics.query.all",
@@ -570,7 +594,7 @@ export function readD1Pair<A, B>(
   diagnostics?: D1ReadDiagnostics,
 ): Promise<[A, B]> {
   return withInvocationSlot(async () => {
-    const [current, other] = (await createDatabaseRuntime(env.DB).batch(
+    const [current, other] = (await analyticsReader(env).batch(
       [first, second].map(({ sql, bindings, template }) => ({
         sql,
         bindings,

@@ -4,7 +4,7 @@ import {
 } from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 
-import { queryD1All } from "./core-sources";
+import { queryPrimaryD1All } from "./core-sources";
 
 type DefinitionRow = Record<string, unknown>;
 interface Load {
@@ -56,7 +56,7 @@ async function readDefinitions(
   kind: string,
   ids: readonly string[],
 ): Promise<Map<string, DefinitionRow>> {
-  const rows = await queryD1All<DefinitionRow>(
+  const rows = await queryPrimaryD1All<DefinitionRow>(
     env,
     ids.length === 1
       ? `SELECT ${COLUMNS} FROM analysis_definitions WHERE id = ? AND site_id = ? AND kind = ? AND archived_at IS NULL LIMIT 1`
