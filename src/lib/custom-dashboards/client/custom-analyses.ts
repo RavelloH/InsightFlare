@@ -109,13 +109,19 @@ export function customAnalysisListQueryOptions(
   siteId: string,
   search: string,
   cursor?: string,
+  sort: "recent" | "name" = "recent",
 ) {
   const url =
     path(siteId) +
     "&" +
-    new URLSearchParams({ search, ...(cursor ? { cursor } : {}) });
+    new URLSearchParams({ search, sort, ...(cursor ? { cursor } : {}) });
   return queryOptions({
-    queryKey: [...customAnalysisKeys.lists(viewer, siteId), search, cursor],
+    queryKey: [
+      ...customAnalysisKeys.lists(viewer, siteId),
+      search,
+      cursor,
+      sort,
+    ],
     queryFn: async ({ signal }) =>
       (await request<{ data: CustomAnalysisList }>(url, { signal })).data,
     staleTime: 15_000,

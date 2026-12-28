@@ -3,6 +3,13 @@ import { Button } from "@insightflare/ui/button";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import { PageHeading } from "@insightflare/ui/page-heading";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@insightflare/ui/select";
 import { Spinner } from "@insightflare/ui/spinner";
 import { useQuery } from "@tanstack/react-query";
 
@@ -21,6 +28,7 @@ import Link, { useSearchParams } from "@/lib/router";
 import { projectCanvasReadHost } from "./canvas-read-host";
 import { DashboardBody, type DashboardPageLinks } from "./dashboard-page";
 import type { CatalogSite, CatalogTeam, SourceCatalog } from "./source-catalog";
+import { useShownPeriod } from "./use-saved-defaults";
 
 export type CustomAnalysisPageProps = {
   site: CatalogSite;
@@ -42,6 +50,7 @@ export function CustomAnalysisListPage({
   const copy = messages.customAnalyses;
   const searchParams = useSearchParams();
   const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<"recent" | "name">("recent");
   const [cursors, setCursors] = useState<string[]>([]);
   const list = useQuery(
     customAnalysisListQueryOptions(
@@ -49,6 +58,7 @@ export function CustomAnalysisListPage({
       site.id,
       search.trim(),
       cursors.at(-1),
+      sort,
     ),
   );
   return (
@@ -66,20 +76,37 @@ export function CustomAnalysisListPage({
           )
         }
       />
-      <div className="max-w-sm">
-        <Label htmlFor="project-analyses-search" className="sr-only">
-          {copy.search}
-        </Label>
-        <Input
-          id="project-analyses-search"
-          value={search}
-          maxLength={120}
-          placeholder={copy.search}
-          onChange={(event) => {
-            setSearch(event.target.value);
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="w-full max-w-sm">
+          <Label htmlFor="project-analyses-search" className="sr-only">
+            {copy.search}
+          </Label>
+          <Input
+            id="project-analyses-search"
+            value={search}
+            maxLength={120}
+            placeholder={copy.search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setCursors([]);
+            }}
+          />
+        </div>
+        <Select
+          value={sort}
+          onValueChange={(value) => {
+            setSort(value === "name" ? "name" : "recent");
             setCursors([]);
           }}
-        />
+        >
+          <SelectTrigger aria-label={copy.sort}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="recent">{copy.sortRecent}</SelectItem>
+            <SelectItem value="name">{copy.sortName}</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
       {list.isPending ? (
         <Spinner />
@@ -183,6 +210,7 @@ export function CustomAnalysisDetailPage({
   const catalog = useProjectCanvasCatalog(site);
   const copyCatalog = useProjectCanvasCatalog(site, team);
   const appliedDefaults = useRef<string | null>(null);
+  const [openedPeriod] = useState(useShownPeriod());
   const analysis = query.data;
   const version = analysis?.version;
   const host = useMemo(
@@ -241,6 +269,7 @@ export function CustomAnalysisDetailPage({
             }
           : null
       }
+      openedPeriod={openedPeriod}
       appliedDefaults={appliedDefaults}
     />
   );

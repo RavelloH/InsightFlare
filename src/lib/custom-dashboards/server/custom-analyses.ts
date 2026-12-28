@@ -80,6 +80,7 @@ const activeAnalysis =
 const cursorKey = z.strictObject({
   id: z.string().max(120),
   updatedAt: z.number().int(),
+  name: z.string().max(120),
 });
 
 function failure(code: FailureCode, issues?: unknown): AnalysisResult {
@@ -178,13 +179,15 @@ export async function runCustomAnalysisResource(
   if (input.action === "list") {
     const parsed = listCustomAnalysesSchema.safeParse(input.data);
     if (!parsed.success) return failure("invalid_input");
-    const { search, limit, cursor } = parsed.data;
+    const { search, limit, cursor, sort } = parsed.data;
+    const byName = sort === "name";
     const binding = await paginationBinding([
       "custom-analyses-list-v1",
       site.id,
       identity,
       canEdit,
       search,
+      sort,
     ]);
     let after: z.output<typeof cursorKey> | null;
     try {
@@ -207,13 +210,19 @@ export async function runCustomAnalysisResource(
         (search
           ? " AND (instr(lower(name), lower(?)) > 0 OR instr(lower(description), lower(?)) > 0)"
           : "") +
-        (after ? " AND (updated_at, id) < (?, ?)" : "") +
-        " ORDER BY updated_at DESC, id DESC LIMIT ?",
+        (after
+          ? byName
+            ? " AND (name COLLATE NOCASE, id) > (?, ?)"
+            : " AND (updated_at, id) < (?, ?)"
+          : "") +
+        (byName
+          ? " ORDER BY name COLLATE NOCASE, id LIMIT ?"
+          : " ORDER BY updated_at DESC, id DESC LIMIT ?"),
       bindings: [
         site.id,
         CUSTOM_ANALYSIS_KIND,
         ...(search ? [search, search] : []),
-        ...(after ? [after.updatedAt, after.id] : []),
+        ...(after ? [byName ? after.name : after.updatedAt, after.id] : []),
         limit + 1,
       ],
       tag: "custom-analysis.list",
@@ -223,6 +232,7 @@ export async function runCustomAnalysisResource(
       hasMore && last
         ? await encodePageCursor(env, binding, {
             updatedAt: last.updatedAt,
+            name: last.name,
             id: last.id,
           })
         : null;

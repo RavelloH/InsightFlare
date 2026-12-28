@@ -695,6 +695,11 @@ export function DashboardBody({
     appliedDefaults,
     opening,
     openedPeriod,
+    project?.fixed || project?.unsaved
+      ? "keep"
+      : project
+        ? "project"
+        : "dashboard",
   );
 
   const liveSearch = useLiveSearchParams().toString();
@@ -1037,15 +1042,17 @@ export function DashboardBody({
               {copy.actions.settings}
             </DropdownMenuItem>
           ) : null}
-          <DropdownMenuItem
-            disabled={duplicate.isPending}
-            onSelect={() => {
-              duplicateAfterMenu.current = true;
-            }}
-          >
-            <RiFileCopyLine />
-            {copy.actions.duplicate}
-          </DropdownMenuItem>
+          {(!project || dashboard.canEdit) && (
+            <DropdownMenuItem
+              disabled={duplicate.isPending}
+              onSelect={() => {
+                duplicateAfterMenu.current = true;
+              }}
+            >
+              <RiFileCopyLine />
+              {copy.actions.duplicate}
+            </DropdownMenuItem>
+          )}
           {dashboard.canDelete ? (
             <>
               <DropdownMenuSeparator />

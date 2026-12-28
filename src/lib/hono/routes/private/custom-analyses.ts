@@ -222,6 +222,7 @@ async function customAnalyses(c: Context<AppEnv>) {
   }
   const query = {
     search: params.get("search") ?? undefined,
+    sort: params.get("sort") ?? undefined,
     limit: params.has("limit") ? Number(params.get("limit")) : undefined,
     cursor: params.get("cursor") ?? undefined,
   };

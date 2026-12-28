@@ -6959,6 +6959,9 @@ customAnalyses:
   parametersRequired: "请选择所需的事件和字段，然后打开草稿。"
   omittedFields: "已省略不可用或类型不兼容的字段。"
   fromEvent: "从此事件创建分析"
+  sort: "分析排序"
+  sortRecent: "最近更新"
+  sortName: "名称"
   presetNames:
     event-overview: "事件概览"
     event-comparison: "对比事件"

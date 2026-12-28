@@ -7082,6 +7082,9 @@ customAnalyses:
   parametersRequired: "Choose the required events and fields to open the draft."
   omittedFields: "Fields with unavailable or incompatible types were omitted."
   fromEvent: "Create analysis from this event"
+  sort: "Sort analyses"
+  sortRecent: "Recently updated"
+  sortName: "Name"
   presetNames:
     event-overview: "Event overview"
     event-comparison: "Compare events"

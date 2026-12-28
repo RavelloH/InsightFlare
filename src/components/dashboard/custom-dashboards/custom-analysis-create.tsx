@@ -45,6 +45,7 @@ import {
   useProjectCanvasCatalog,
 } from "./custom-analysis-pages";
 import { DashboardBody } from "./dashboard-page";
+import { useShownPeriod } from "./use-saved-defaults";
 
 const blank = dashboardConfigV2Schema.parse({
   version: 2,
@@ -64,6 +65,7 @@ export function NewCustomAnalysisPage(props: CustomAnalysisPageProps) {
   const { site, team, viewer, canCreate, base, messages, locale } = props;
   const search = useSearchParams();
   const appliedDefaults = useRef<string | null>(null);
+  const [openedPeriod] = useState(useShownPeriod());
   const [draft, setDraft] = useState<Draft | null>(null);
   const catalog = useProjectCanvasCatalog(site);
   const copyCatalog = useProjectCanvasCatalog(site, team);
@@ -117,6 +119,7 @@ export function NewCustomAnalysisPage(props: CustomAnalysisPageProps) {
             analysisHref(base + "/" + encodeURIComponent(id), search),
         }}
         opening={null}
+        openedPeriod={openedPeriod}
         appliedDefaults={appliedDefaults}
       />
     );

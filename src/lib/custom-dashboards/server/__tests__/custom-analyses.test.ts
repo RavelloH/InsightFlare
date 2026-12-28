@@ -131,6 +131,28 @@ describe("project analysis resources over the migrated database", () => {
     ).resolves.toEqual({ ok: false, code: "version_required" });
   });
 
+  it("pages by name with a stable case-insensitive order and binds the cursor to the sort", async () => {
+    for (const name of ["Zulu", "beta", "Alpha"]) await create(name);
+    const result = await run({
+      action: "list",
+      data: { sort: "name", limit: 2 },
+    });
+    if (!result.ok || !("pagination" in result.data))
+      throw new Error("list failed");
+    expect(result.data.items.map((item) => item.name)).toEqual([
+      "Alpha",
+      "beta",
+    ]);
+    const cursor = result.data.pagination.nextCursor;
+    expect(cursor).toBeTruthy();
+    await expect(
+      run({ action: "list", data: { sort: "name", cursor } }),
+    ).resolves.toMatchObject({ ok: true, data: { items: [{ name: "Zulu" }] } });
+    await expect(
+      run({ action: "list", data: { sort: "recent", cursor } }),
+    ).resolves.toEqual({ ok: false, code: "invalid_cursor" });
+  });
+
   it("binds keyset cursors to the project, search and caller and escapes literal search", async () => {
     await create("Release % One");
     await create("Release % Two");

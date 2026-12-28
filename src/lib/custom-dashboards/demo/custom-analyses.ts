@@ -92,13 +92,14 @@ export async function handleDemoAnalysisResource(
   if (method === "GET") {
     const params = listCustomAnalysesSchema.safeParse({
       search: url.searchParams.get("search") ?? undefined,
+      sort: url.searchParams.get("sort") ?? undefined,
       limit: url.searchParams.has("limit")
         ? Number(url.searchParams.get("limit"))
         : undefined,
       cursor: url.searchParams.get("cursor") ?? undefined,
     });
     if (!params.success) return fail(400, "invalid_input");
-    const { search, limit, cursor } = params.data;
+    const { search, limit, cursor, sort } = params.data;
     const start = cursor === undefined ? 0 : Number(cursor);
     if (!Number.isInteger(start) || start < 0 || start > maxAnalyses)
       return fail(400, "invalid_cursor");
@@ -110,9 +111,12 @@ export async function handleDemoAnalysisResource(
           (item.name.toLowerCase().includes(needle) ||
             item.description.toLowerCase().includes(needle)),
       )
-      .sort(
-        (left, right) =>
-          right.updatedAt - left.updatedAt || right.id.localeCompare(left.id),
+      .sort((left, right) =>
+        sort === "name"
+          ? left.name.localeCompare(right.name, undefined, {
+              sensitivity: "base",
+            }) || left.id.localeCompare(right.id)
+          : right.updatedAt - left.updatedAt || right.id.localeCompare(left.id),
       );
     const items = matches
       .slice(start, start + limit)

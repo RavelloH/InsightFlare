@@ -6962,6 +6962,9 @@ customAnalyses:
   parametersRequired: "請選擇所需的事件和欄位，再開啟草稿。"
   omittedFields: "已略過無法使用或類型不相容的欄位。"
   fromEvent: "從此事件建立分析"
+  sort: "分析排序"
+  sortRecent: "最近更新"
+  sortName: "名稱"
   presetNames:
     event-overview: "事件總覽"
     event-comparison: "比較事件"

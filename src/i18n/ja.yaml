@@ -6976,6 +6976,9 @@ customAnalyses:
   parametersRequired: "必要なイベントとフィールドを選択してから下書きを開いてください。"
   omittedFields: "利用できないフィールドや型が一致しないフィールドは省略しました。"
   fromEvent: "このイベントから分析を作成"
+  sort: "分析の並べ替え"
+  sortRecent: "最近更新"
+  sortName: "名前"
   presetNames:
     event-overview: "イベント概要"
     event-comparison: "イベント比較"

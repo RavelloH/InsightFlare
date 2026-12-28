@@ -28,6 +28,7 @@ export const updateCustomAnalysisSchema = z
 export const copyCustomAnalysisSchema = z.strictObject({ name });
 export const listCustomAnalysesSchema = z.strictObject({
   search: z.string().trim().max(120).default(""),
+  sort: z.enum(["recent", "name"]).default("recent"),
   limit: z.number().int().min(1).max(100).default(30),
   cursor: z.string().optional(),
 });

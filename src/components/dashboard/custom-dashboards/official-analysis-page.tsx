@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Button } from "@insightflare/ui/button";
 import { useQuery } from "@tanstack/react-query";
 
@@ -18,6 +18,7 @@ import {
   useProjectCanvasCatalog,
 } from "./custom-analysis-pages";
 import { DashboardBody } from "./dashboard-page";
+import { useShownPeriod } from "./use-saved-defaults";
 
 export function OfficialAnalysisPage({
   definition,
@@ -34,6 +35,7 @@ export function OfficialAnalysisPage({
   const catalog = useProjectCanvasCatalog(site);
   const copyCatalog = useProjectCanvasCatalog(site, team);
   const defaults = useRef<string | null>(null);
+  const [openedPeriod] = useState(useShownPeriod());
   const { id, version } = definition;
   const tile = messages.officialAnalyses.themes[id];
   const config = useMemo(
@@ -129,6 +131,7 @@ export function OfficialAnalysisPage({
           encodeURIComponent(dashboardId),
       }}
       opening={null}
+      openedPeriod={openedPeriod}
       appliedDefaults={defaults}
     />
   );
