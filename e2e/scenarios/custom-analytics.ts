@@ -28,9 +28,8 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
       name: "Custom Analysis",
       exact: true,
     });
-    await expect(tab).toBeVisible();
-    await tab.focus();
-    await page.keyboard.press("Enter");
+    await expect(tab).toBeEnabled();
+    await tab.press("Enter");
     await page.getByRole("menuitem", { name: "New analysis" }).click();
 
     const heading = "Launch analysis";

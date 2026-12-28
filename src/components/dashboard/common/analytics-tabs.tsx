@@ -55,6 +55,7 @@ import {
 } from "@remixicon/react";
 import { motion } from "motion/react";
 
+import { useHydrated } from "@/hooks/use-hydrated";
 import { useLiveSearchParams } from "@/lib/dashboard/client/history";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import Link from "@/lib/router";
@@ -243,6 +244,7 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
   items,
   label,
 }: AnalyticsTabsProps) {
+  const hydrated = useHydrated();
   const pathname = usePathname();
   const searchParams = useLiveSearchParams();
   const normalizedPathname = normalizePathname(pathname || "");
@@ -481,6 +483,7 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
                   <DropdownMenuTrigger
                     ref={attach}
                     className={className}
+                    disabled={!hydrated}
                     aria-current={isActive ? "page" : undefined}
                   >
                     <AnalyticsIcon className="size-3.5" />
