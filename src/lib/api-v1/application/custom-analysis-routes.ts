@@ -13,6 +13,7 @@ import {
 import {
   customAnalysisCardReadSchema,
   customAnalysisDraftReadSchema,
+  generationCatalogSchema,
   prepareCustomAnalysisSchema,
 } from "@/lib/custom-dashboards/contract/custom-analysis-interfaces";
 import type { ApiKeyScope } from "@/lib/edge/auth/api-key-store";
@@ -120,7 +121,9 @@ export const apiV1CustomAnalysisRoutes = [
     "GET",
     "",
     readScopes,
-    listCustomAnalysesSchema,
+    listCustomAnalysesSchema.extend({
+      sort: listCustomAnalysesSchema.shape.sort.unwrap().optional(),
+    }),
     z.strictObject({
       items: z.array(summary),
       pagination: page,
@@ -145,6 +148,7 @@ export const apiV1CustomAnalysisRoutes = [
     z.strictObject({
       config: dashboardConfigV2Schema,
       omittedFields: z.array(z.json()),
+      catalog: generationCatalogSchema.optional(),
     }),
   ),
   route(

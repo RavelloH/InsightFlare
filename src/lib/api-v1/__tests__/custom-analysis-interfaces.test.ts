@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { apiV1CustomAnalysisRoutes } from "@/lib/api-v1/application/custom-analysis-routes";
 import { handleApiV1CustomAnalysis } from "@/lib/api-v1/resources/custom-analyses-handler";
@@ -78,6 +78,91 @@ function api(env: Env) {
 }
 
 describe("custom analysis API v1", () => {
+  it("generates from a bounded canonical catalog and reports empty, truncated, and budget outcomes", async () => {
+    const { db, env } = openPresetDatabase();
+    const statements = vi.spyOn(env.DB, "prepare");
+    try {
+      const call = api(env);
+      const prepare = (...eventKeys: string[]) =>
+        call("prepare", { body: { kind: "events", eventKeys, timeRange } });
+      const initial = await prepare("custom:signup", "custom:open");
+      expect(initial.response.status).toBe(200);
+      const catalogSql = statements.mock.calls.find(([sql]) =>
+        sql.includes("catalog_observations"),
+      )?.[0];
+      const plan = db
+        .prepare(`EXPLAIN QUERY PLAN ${catalogSql}`)
+        .all("site-a", 0, "signup", REPORT.from, REPORT.to, 41);
+      expect(
+        plan.some(({ detail }) =>
+          String(detail).includes("idx_events_site_name_time"),
+        ),
+      ).toBe(true);
+      expect(initial.envelope.data).toMatchObject({
+        catalog: [
+          {
+            eventKey: "custom:open",
+            status: "empty",
+            fields: 0,
+            truncated: false,
+          },
+          {
+            eventKey: "custom:signup",
+            status: "available",
+            fields: 3,
+            truncated: false,
+          },
+        ],
+      });
+      expect(
+        (
+          initial.envelope.data?.config as { cards: readonly { id: string }[] }
+        ).cards.map(({ id }) => id),
+      ).toEqual(
+        expect.arrayContaining([expect.stringMatching(/^numeric-summary/)]),
+      );
+      const payload = JSON.stringify(
+        Object.fromEntries(
+          Array.from({ length: 50 }, (_, index) => [`metric${index}`, index]),
+        ),
+      );
+      const time = REPORT.to - 1;
+      const insert =
+        db.prepare(`INSERT INTO events(site_pk,event_name_id,event_id,occurred_at,received_at,source,
+        properties_json,node_count,payload_bytes) VALUES (1, 12, ?, ?, ?, 'browser', ?, ?, ?)`);
+      insert.run("many-fields", time, time, payload, 51, payload.length);
+      expect((await prepare("custom:open")).envelope.data).toMatchObject({
+        catalog: [{ status: "available", fields: 40, truncated: true }],
+      });
+      db.prepare(
+        `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000)
+        INSERT INTO events(site_pk,event_name_id,event_id,occurred_at,received_at,source,properties_json,node_count,payload_bytes)
+        SELECT 1,12,'budget-' || i,?,?,'browser','{}',1,2 FROM n`,
+      ).run(time, time);
+      const capped = await prepare("custom:open");
+      expect(capped.envelope.data?.catalog).toEqual([
+        {
+          eventKey: "custom:open",
+          status: "budget_exceeded",
+          fields: 0,
+          truncated: false,
+        },
+      ]);
+      expect(
+        (capped.envelope.data?.config as { cards: unknown[] }).cards,
+      ).toHaveLength(6);
+      expect(
+        db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM analysis_definitions WHERE kind = 'custom_analysis'",
+          )
+          .get()?.count,
+      ).toBe(0);
+    } finally {
+      statements.mockRestore();
+      db.close();
+    }
+  });
   it("prepares and previews without writes, reads the same dataset after saving, and enforces versions and site permissions", async () => {
     const { db, env } = openPresetDatabase();
     const call = api(env);
@@ -256,6 +341,67 @@ describe("custom analysis API v1", () => {
 });
 
 describe("custom analysis MCP resources", () => {
+  it("reads generation catalogs only for a grant allowed to project event payloads", async () => {
+    const { db, env } = openPresetDatabase();
+    const statements = vi.spyOn(env.DB, "prepare");
+    try {
+      const args = {
+        type: "custom_analysis",
+        subject: { type: "site", id: "site-a" },
+        action: "create",
+        data: {
+          name: "Typed event fields",
+          prepare: { kind: "events", eventKeys: ["custom:signup"], timeRange },
+        },
+      };
+      const run = (scopes: readonly string[]) =>
+        toolsFor(
+          env,
+          {
+            kind: "oauth",
+            teamId: "team-a",
+            userId: "owner",
+            grantId: "grant-a",
+            siteIds: ["site-a"],
+            scopes,
+          },
+          new AbortController().signal,
+        )("save_resource", args);
+      for (const extras of [
+        [],
+        ["event_schema:read"],
+        ["analytics_detail:read"],
+      ]) {
+        const result = await run([...baseKey.scopes, ...extras]);
+        expect(result).toMatchObject({
+          executed: false,
+          catalog: [{ status: "permission_denied", fields: 0 }],
+        });
+      }
+      expect(
+        statements.mock.calls.some(([sql]) =>
+          sql.includes("catalog_observations"),
+        ),
+      ).toBe(false);
+      const allowed = await run([
+        ...baseKey.scopes,
+        "event_schema:read",
+        "analytics_detail:read",
+      ]);
+      expect(allowed).toMatchObject({
+        executed: false,
+        catalog: [{ status: "available", fields: 3 }],
+      });
+      expect(
+        statements.mock.calls.filter(([sql]) =>
+          sql.includes("catalog_observations"),
+        ),
+      ).toHaveLength(1);
+    } finally {
+      statements.mockRestore();
+      db.close();
+    }
+  });
   it("uses the existing project resource tools for preparation, update and authorized card access", async () => {
     const { db, env } = openPresetDatabase();
     const subject = { type: "site", id: "site-a" } as const;

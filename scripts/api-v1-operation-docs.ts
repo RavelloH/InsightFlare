@@ -228,6 +228,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
     summary: "List custom analyses",
     description:
       "Page through active custom analyses in this project. A cursor belongs to the project, credential and search that issued it.",
+    fields: { sort: "Order by recent updates or name. Defaults to recent." },
   },
   "customAnalyses.read": {
     summary: "Get a custom analysis",
@@ -262,7 +263,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "customAnalyses.prepare": {
     summary: "Prepare an analysis draft",
     description:
-      "Compile a preset or generate an analysis from stable event keys. Review the editable configuration before explicitly saving.",
+      "Compile a preset or generate an analysis from up to four stable event keys. Generation reads a bounded catalog per event for up to 31 days and reports when only the overview can be prepared. Review the editable configuration before explicitly saving.",
     requestExample: {
       kind: "preset",
       preset: "event-overview",

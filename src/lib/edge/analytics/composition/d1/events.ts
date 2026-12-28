@@ -1,3 +1,4 @@
+import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import type { AnalyticsProviderRegistry } from "@/lib/edge/analytics/application/provider-registry";
 import { typedQueryProviderFor } from "@/lib/edge/analytics/application/provider-registry";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
@@ -262,6 +263,21 @@ export function registerEventProviders(
         const cursorText = request.page
           ? (request.page.cursor ?? null)
           : stringField(request, "cursor") || null;
+        const bounded = request.catalogMode === "analysis-generation";
+        if (
+          bounded &&
+          (!eventName ||
+            !request.eventKey ||
+            filters.root ||
+            cursorText ||
+            !request.context.policy.allowedDetails.has("event.payload") ||
+            !request.context.policy.allowedFilters.has("event.payload"))
+        ) {
+          throw new AnalyticsProviderDomainError({
+            kind: "capability-denied",
+            capability: "event.payload",
+          });
+        }
         const cursor = await decodeEventFieldCursor(
           options.env,
           options.siteId,
@@ -281,6 +297,7 @@ export function registerEventProviders(
           limit,
           cursor,
           request.context.policy.audience,
+          ...(bounded ? [{ boundedGeneration: true }] : []),
         );
         return {
           value: {

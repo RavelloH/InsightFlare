@@ -283,13 +283,17 @@ export async function runMcpCustomAnalysis(
     };
   }
   let configuration;
+  let catalog;
   if ("prepare" in parsed) {
     const prepared = await preparePrincipalCustomAnalysis(
+      env,
       access,
       parsed.prepare,
+      signal,
     );
     if (!prepared.ok) throw Error("invalid_input");
     configuration = prepared.config;
+    catalog = prepared.catalog;
   } else configuration = parsed.config;
   const config = createCustomAnalysisSchema.parse({
     name: parsed.name,
@@ -311,6 +315,7 @@ export async function runMcpCustomAnalysis(
     return {
       ...previewResourceCreate("custom_analysis", config),
       config: checked.config,
+      ...(catalog ? { catalog } : {}),
       ...(parsed.preview
         ? { data: await getCards(checked.config, "draft", parsed.preview) }
         : {}),
@@ -320,6 +325,7 @@ export async function runMcpCustomAnalysis(
   signal.throwIfAborted();
   return {
     executed: true,
+    ...(catalog ? { catalog } : {}),
     data: unbox(await run({ action, data: config, idempotencyKey })),
   };
 }

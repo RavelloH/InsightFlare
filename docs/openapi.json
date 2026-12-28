@@ -5723,6 +5723,19 @@
             "description": "Case-insensitive text search."
           },
           {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "recent",
+                "name"
+              ]
+            },
+            "description": "Order by recent updates or name. Defaults to recent."
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": true,
@@ -7856,7 +7869,7 @@
       "post": {
         "operationId": "customAnalyses.prepare",
         "summary": "Prepare an analysis draft",
-        "description": "Compile a preset or generate an analysis from stable event keys. Review the editable configuration before explicitly saving.",
+        "description": "Compile a preset or generate an analysis from up to four stable event keys. Generation reads a bounded catalog per event for up to 31 days and reports when only the overview can be prepared. Review the editable configuration before explicitly saving.",
         "tags": [
           "Custom Analyses"
         ],
@@ -7948,6 +7961,9 @@
                           "minLength": 1,
                           "maxLength": 255
                         }
+                      },
+                      "timeRange": {
+                        "$ref": "#/components/schemas/SharedTimeRange4"
                       }
                     },
                     "required": [
@@ -7995,6 +8011,42 @@
                           "type": "array",
                           "items": {
                             "$ref": "#/paths/~1api~1v1~1projects~1{projectId}~1custom-analyses~1prepare/post/responses/200/content/application~1json/schema/properties/data/$defs/__schema0"
+                          }
+                        },
+                        "catalog": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "eventKey": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "available",
+                                  "empty",
+                                  "permission_denied",
+                                  "budget_exceeded",
+                                  "unavailable"
+                                ]
+                              },
+                              "fields": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "truncated": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "eventKey",
+                              "status",
+                              "fields",
+                              "truncated"
+                            ],
+                            "additionalProperties": false
                           }
                         }
                       },
@@ -8341,6 +8393,26 @@
                       "omittedFields_1",
                       "omittedFields_1",
                       "omittedFields_1"
+                    ],
+                    "catalog": [
+                      {
+                        "eventKey": "eventKey_1",
+                        "status": "available",
+                        "fields": 0,
+                        "truncated": false
+                      },
+                      {
+                        "eventKey": "eventKey_1",
+                        "status": "available",
+                        "fields": 0,
+                        "truncated": false
+                      },
+                      {
+                        "eventKey": "eventKey_1",
+                        "status": "available",
+                        "fields": 0,
+                        "truncated": false
+                      }
                     ]
                   },
                   "meta": {
@@ -39901,7 +39973,7 @@
                         "const": "event"
                       },
                       "timeRange": {
-                        "$ref": "#/components/schemas/SiteAnalyticsExploreTimeRange"
+                        "$ref": "#/components/schemas/SharedTimeRange4"
                       },
                       "filter": {
                         "anyOf": [
@@ -40073,7 +40145,7 @@
                         "$ref": "#/components/schemas/SiteAnalyticsExploreComparison"
                       },
                       "timeRange": {
-                        "$ref": "#/components/schemas/SiteAnalyticsExploreTimeRange"
+                        "$ref": "#/components/schemas/SharedTimeRange4"
                       },
                       "filter": {
                         "anyOf": [
@@ -40245,7 +40317,7 @@
                         "$ref": "#/components/schemas/SiteAnalyticsExploreComparison"
                       },
                       "timeRange": {
-                        "$ref": "#/components/schemas/SiteAnalyticsExploreTimeRange"
+                        "$ref": "#/components/schemas/SharedTimeRange4"
                       },
                       "filter": {
                         "anyOf": [
@@ -40417,7 +40489,7 @@
                         "$ref": "#/components/schemas/SiteAnalyticsExploreComparison"
                       },
                       "timeRange": {
-                        "$ref": "#/components/schemas/SiteAnalyticsExploreTimeRange"
+                        "$ref": "#/components/schemas/SharedTimeRange4"
                       },
                       "filter": {
                         "anyOf": [
@@ -94161,7 +94233,7 @@
           }
         ]
       },
-      "SiteAnalyticsExploreTimeRange": {
+      "SharedTimeRange4": {
         "oneOf": [
           {
             "$ref": "#/components/schemas/SharedTimeRange"

@@ -5,9 +5,12 @@ import {
   explorePrincipalIdentity,
 } from "@/lib/api-v1/analytics/explore";
 import { createApiV1SiteQueryContext } from "@/lib/api-v1/analytics/query-context";
+import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
+import type { AnalyticsTimeRangeInputDto } from "@/lib/api-v1/contract/dto/analytics";
 import type { DashboardConfigV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import type {
   customAnalysisCardReadSchema,
+  generationCatalogSchema,
   prepareCustomAnalysisSchema,
 } from "@/lib/custom-dashboards/contract/custom-analysis-interfaces";
 import {
@@ -15,6 +18,8 @@ import {
   parseCanvasCardReference,
 } from "@/lib/custom-dashboards/contract/resource-v2";
 import {
+  ANALYSIS_PRESET_LIMITS,
+  type AnalysisGenerationInput,
   generateAnalysisFromEvents,
   instantiateAnalysisPreset,
 } from "@/lib/custom-dashboards/presets/analyses";
@@ -23,6 +28,11 @@ import { createDatabaseRuntime } from "@/lib/db";
 import { exploreProjectionDenied } from "@/lib/edge/analytics/application/event-explore-policy";
 import { validateTypedQueryInput } from "@/lib/edge/analytics/application/query-validation";
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition";
+import {
+  createQueryTime,
+  type QueryContext,
+  type QueryTime,
+} from "@/lib/edge/analytics/contract";
 import {
   analyticsFilterFieldsForPrincipal,
   assertAnalyticsFilterAccess,
@@ -158,18 +168,141 @@ export type PrincipalAnalysisProject = NonNullable<
   Awaited<ReturnType<typeof resolvePrincipalAnalysisProject>>
 >;
 
+type GenerationCatalogEntry = z.output<typeof generationCatalogSchema>[number];
+type GenerationFields = NonNullable<
+  AnalysisGenerationInput["fieldsByEvent"]
+>[string];
+
+export function resolveAnalysisCatalogTime(
+  timeRange?: AnalyticsTimeRangeInputDto,
+  nowMs = appNow(),
+): QueryTime | null {
+  const range = resolveApiV1TimeRange(
+    timeRange ?? { kind: "preset", preset: "last_30_days" },
+    nowMs,
+  );
+  const start = range ? Date.parse(range.from) : NaN;
+  const end = range ? Date.parse(range.to) : NaN;
+  return !range || end - start > 31 * 86_400_000
+    ? null
+    : createQueryTime(start, end, range.timeZone, nowMs);
+}
+
+export async function readAnalysisGenerationCatalog(
+  env: Env,
+  authority: QueryContext | null,
+  eventKeys: readonly string[],
+  time: QueryTime,
+  signal: AbortSignal,
+) {
+  const outcome = (
+    eventKey: string,
+    status: GenerationCatalogEntry["status"],
+    fields: GenerationFields = [],
+    truncated = false,
+  ) => ({
+    entry: { eventKey, status, fields: fields.length, truncated },
+    fields,
+  });
+  signal.throwIfAborted();
+  if (
+    !authority ||
+    authority.subject.kind !== "site" ||
+    authority.policy.audience === "public-share" ||
+    !authority.policy.allowedDetails.has("event.payload") ||
+    !authority.policy.allowedFilters.has("event.payload")
+  )
+    return eventKeys.map((key) => outcome(key, "permission_denied"));
+
+  const context = {
+    ...authority,
+    policy: {
+      ...authority.policy,
+      allowedOperations: new Set(["event-fields"] as const),
+    },
+  };
+  const runtime = createEdgeSiteAnalyticsRuntime({
+    env,
+    siteId: authority.subject.siteId,
+  });
+  const deadlineMs = Date.now() + 5_000;
+  return Promise.all(
+    eventKeys.map(async (eventKey) => {
+      const result = await runtime.execute(
+        "event-fields",
+        {
+          context,
+          time,
+          eventKey,
+          page: { limit: ANALYSIS_PRESET_LIMITS.fieldsPerEvent },
+          catalogMode: "analysis-generation",
+        },
+        { signal, deadlineMs, capturedAtMs: time.capturedAtMs },
+      );
+      signal.throwIfAborted();
+      if (!result.ok)
+        return outcome(
+          eventKey,
+          result.error.kind === "query-cost-exceeded"
+            ? "budget_exceeded"
+            : "unavailable",
+        );
+      const { items, pagination } = result.data.data;
+      return outcome(
+        eventKey,
+        items.length ? "available" : "empty",
+        items.map(({ path, valueType, events }) => ({
+          path,
+          valueType,
+          events,
+        })),
+        pagination.hasMore,
+      );
+    }),
+  );
+}
+
 export async function preparePrincipalCustomAnalysis(
+  env: Env,
   access: PrincipalAnalysisProject,
   input: z.output<typeof prepareCustomAnalysisSchema>,
+  signal: AbortSignal,
 ) {
   const context = { siteId: access.site.id, eventKeys: input.eventKeys };
-  const prepared =
-    input.kind === "preset"
-      ? instantiateAnalysisPreset(input.preset, {
-          ...context,
-          values: input.values,
-        })
-      : generateAnalysisFromEvents(context);
+  signal.throwIfAborted();
+  let catalog: GenerationCatalogEntry[] | undefined;
+  let prepared;
+  if (input.kind === "preset") {
+    prepared = instantiateAnalysisPreset(input.preset, {
+      ...context,
+      values: input.values,
+    });
+  } else {
+    const time = resolveAnalysisCatalogTime(input.timeRange);
+    if (!time)
+      return {
+        ok: false as const,
+        issues: [{ code: "invalid_catalog_range" }],
+      };
+    const authority =
+      access.explore.ok && access.principal.scopes.includes("analysis:read")
+        ? access.explore.context
+        : null;
+    const fields = await readAnalysisGenerationCatalog(
+      env,
+      authority,
+      [...input.eventKeys].sort(),
+      time,
+      signal,
+    );
+    catalog = fields.map(({ entry }) => entry);
+    prepared = generateAnalysisFromEvents({
+      ...context,
+      fieldsByEvent: Object.fromEntries(
+        fields.map(({ entry, fields }) => [entry.eventKey, fields]),
+      ),
+    });
+  }
   if (!prepared.ok) return prepared;
   if (!access.authorizeConfig(prepared.config))
     return { ok: false as const, issues: [{ code: "host_denied" }] };
@@ -182,7 +315,9 @@ export async function preparePrincipalCustomAnalysis(
     },
     access.authorizeQuery,
   );
-  return validated.ok ? prepared : validated;
+  return validated.ok
+    ? { ...prepared, ...(catalog ? { catalog } : {}) }
+    : validated;
 }
 
 export async function readPrincipalAnalysisCards(

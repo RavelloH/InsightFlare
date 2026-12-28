@@ -90,7 +90,7 @@ export async function handleApiV1CustomAnalysis(
     [...params.keys()].some(
       (key) =>
         action !== "list" ||
-        !["limit", "cursor", "search"].includes(key) ||
+        !["limit", "cursor", "search", "sort"].includes(key) ||
         params.getAll(key).length !== 1,
     )
   )
@@ -131,10 +131,19 @@ export async function handleApiV1CustomAnalysis(
   if (action === "prepare") {
     const parsed = prepareCustomAnalysisSchema.safeParse(data);
     if (!parsed.success) return fail(request, "validation_failed");
-    const prepared = await preparePrincipalCustomAnalysis(access, parsed.data);
+    const prepared = await preparePrincipalCustomAnalysis(
+      env,
+      access,
+      parsed.data,
+      request.signal,
+    );
     return prepared.ok
       ? jsonSuccess(
-          { config: prepared.config, omittedFields: prepared.omittedFields },
+          {
+            config: prepared.config,
+            omittedFields: prepared.omittedFields,
+            ...(prepared.catalog ? { catalog: prepared.catalog } : {}),
+          },
           { request },
         )
       : fail(request, "validation_failed");
@@ -214,6 +223,7 @@ export async function handleApiV1CustomAnalysis(
               : undefined,
             cursor: params.get("cursor") ?? undefined,
             search: params.get("search") ?? undefined,
+            sort: params.get("sort") ?? undefined,
           },
         }
       : action === "read"

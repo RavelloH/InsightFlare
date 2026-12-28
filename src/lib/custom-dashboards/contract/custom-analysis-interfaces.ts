@@ -1,6 +1,9 @@
 import { z } from "zod";
 
+import { AnalyticsTimeRangeInputDtoSchema } from "@/lib/api-v1/contract/dto/analytics";
 import { ANALYSIS_PRESET_LIMITS } from "@/lib/custom-dashboards/presets/analyses";
+import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity";
+import { EventTargetInputSchema } from "@/lib/edge/analytics/contract/operations/events";
 
 import {
   canvasCardSelectionSchema,
@@ -20,8 +23,18 @@ export const customAnalysisDraftReadSchema = previewCanvasCardSchema.extend({
 });
 
 const eventKeys = z
-  .array(z.string().min(1).max(255))
-  .max(ANALYSIS_PRESET_LIMITS.eventTargets);
+  .array(
+    z
+      .string()
+      .min(1)
+      .max(255)
+      .refine(
+        (key) =>
+          EventTargetInputSchema.safeParse(eventTargetFromKey(key)).success,
+      ),
+  )
+  .max(ANALYSIS_PRESET_LIMITS.eventTargets)
+  .refine((keys) => new Set(keys).size === keys.length, "Duplicate event keys");
 export const prepareCustomAnalysisSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("preset"),
@@ -34,5 +47,24 @@ export const prepareCustomAnalysisSchema = z.discriminatedUnion("kind", [
       )
       .optional(),
   }),
-  z.strictObject({ kind: z.literal("events"), eventKeys: eventKeys.min(1) }),
+  z.strictObject({
+    kind: z.literal("events"),
+    eventKeys: eventKeys.min(1),
+    timeRange: AnalyticsTimeRangeInputDtoSchema.optional(),
+  }),
 ]);
+
+export const generationCatalogSchema = z.array(
+  z.strictObject({
+    eventKey: z.string(),
+    status: z.enum([
+      "available",
+      "empty",
+      "permission_denied",
+      "budget_exceeded",
+      "unavailable",
+    ]),
+    fields: z.number().int().nonnegative(),
+    truncated: z.boolean(),
+  }),
+);
