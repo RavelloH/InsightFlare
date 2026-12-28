@@ -76,6 +76,7 @@ export function explore(
     /** Rows come most first by this field. */
     readonly top?: string;
     readonly event?: string;
+    readonly eventTargets?: readonly string[];
   },
 ): RecipeQuery {
   const named = (fields: Fields = {}) =>
@@ -95,7 +96,11 @@ export function explore(
       ...(shape.statistics ? { statistics: named(shape.statistics) } : {}),
       ...(shape.interval ? { interval: shape.interval } : {}),
       ...(shape.top ? { sort: { id: shape.top, direction: "desc" } } : {}),
-      ...(shape.event ? { eventTargets: [shape.event] } : {}),
+      ...(shape.eventTargets
+        ? { eventTargets: shape.eventTargets }
+        : shape.event
+          ? { eventTargets: [shape.event] }
+          : {}),
     },
   };
 }
