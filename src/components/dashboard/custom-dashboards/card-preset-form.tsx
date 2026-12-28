@@ -18,7 +18,6 @@ import { fetchEventTypeFields } from "@/lib/dashboard/client/data/events";
 import { fetchEventTypesTab } from "@/lib/dashboard/client/data/tabs";
 import { eventDisplayLabel } from "@/lib/dashboard/event-display";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
-import type { EventField } from "@/lib/dashboard-api/contract/types/events";
 import {
   eventKey,
   parseEventKey,
@@ -38,7 +37,7 @@ type ParamOf<Kind extends CardPresetParam["kind"]> = Extract<
   { kind: Kind }
 >;
 type ResourceParam = ParamOf<"event" | "property" | "goal" | "funnel">;
-type PropertyFields = readonly Pick<EventField, "path" | "valueType">[];
+type PropertyFields = readonly { path: string; valueType: string }[];
 
 const LIST_DAYS = 30;
 /** The dashboard's range, widened so a short one still lists what exists. */

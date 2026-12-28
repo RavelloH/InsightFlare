@@ -143,13 +143,16 @@ describe("api v1 public docs", () => {
             parameter.name !== "If-Match"
           )
             continue;
-          expect(parameter.in).toBe("header");
+          const location = "in" in parameter ? parameter.in : undefined;
+          const required =
+            "required" in parameter ? parameter.required : undefined;
+          expect(location).toBe("header");
           if (parameter.name === "Idempotency-Key") {
-            expect(parameter.required).toBe(false);
+            expect(required).toBe(false);
             idempotentOperations.push(String(operation.operationId));
           } else {
-            expect(typeof parameter.required).toBe("boolean");
-            (parameter.required
+            expect(typeof required).toBe("boolean");
+            (required
               ? requiredConditionalOperations
               : conditionalOperations
             ).push(String(operation.operationId));
