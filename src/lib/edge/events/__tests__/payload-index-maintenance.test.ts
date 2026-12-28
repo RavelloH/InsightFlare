@@ -5,7 +5,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createDatabaseRuntime, type DatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
-import { reconcilePayloadIndexOwnership } from "@/lib/edge/events/payload-index-lifecycle";
+import {
+  payloadIndexOwnership,
+  reconcilePayloadIndexOwnership,
+} from "@/lib/edge/events/payload-index-lifecycle";
 import { managePayloadIndexes } from "@/lib/edge/events/payload-index-maintenance";
 import { runDatabaseMaintenance } from "@/lib/edge/scheduled-tasks/database-maintenance";
 
@@ -30,7 +33,12 @@ function recentDemand(managed: boolean) {
 }
 
 function setup(
-  options: { sizeProof?: boolean; interruptCreate?: boolean } = {},
+  options: {
+    sizeProof?: boolean;
+    interruptCreate?: boolean;
+    beforeCreate?: (sqlite: DatabaseSync) => void;
+    loseCreateReply?: boolean;
+  } = {},
 ) {
   const sqlite = createMigratedDatabase();
   databases.push(sqlite);
@@ -81,14 +89,17 @@ function setup(
       };
     },
     async batch(statements) {
-      if (
-        options.interruptCreate &&
-        statements.some(
-          (statement) => statement.tag === "events.payload_index.create",
-        )
-      )
-        throw new Error("fixture DDL interruption");
+      const creating = statements.some(
+        (statement) => statement.tag === "events.payload_index.create",
+      );
+      if (creating) {
+        if (options.interruptCreate)
+          throw new Error("fixture DDL interruption");
+        options.beforeCreate?.(sqlite);
+      }
       const results = await underlying.batch(statements);
+      if (creating && options.loseCreateReply)
+        throw new Error("fixture lost committed DDL reply");
       return results.map((result, index) =>
         statements[index]?.tag === "events.payload_index.create"
           ? { ...result, meta: { ...result.meta, rows_written: 257 } }
@@ -116,6 +127,13 @@ function setup(
       )
       .all();
   return { add, binding, sqlite, runtime, registry, indexes, trace };
+}
+
+function projectIndex() {
+  return payloadIndexOwnership(
+    { sitePk: 1, eventNameId: 11, path: "/plan", valueType: 1 },
+    NOW,
+  );
 }
 
 describe("scheduled payload index management", () => {
@@ -173,7 +191,10 @@ describe("scheduled payload index management", () => {
     expect(indexes()).toEqual([]);
     expect(
       trace.preparedSql.every(
-        (sql) => !sql.includes("smart_index_build_budget"),
+        (sql) =>
+          !sql.includes(
+            "WHERE physical_status='ready' AND (status='evaluating'",
+          ),
       ),
     ).toBe(true);
   });
@@ -266,6 +287,85 @@ describe("scheduled payload index management", () => {
         )
         .all(),
     ).toEqual([]);
+  });
+
+  it("leaves a preexisting matching index unclaimed and untouched", async () => {
+    const owner = await projectIndex();
+    const { add, sqlite, runtime, registry, indexes } = setup();
+    add();
+    sqlite.exec(owner.sqliteSchemaSql);
+    expect(await managePayloadIndexes(runtime, NOW)).toBe("idle");
+    expect(registry()).toMatchObject([
+      { status: "candidate", physical: "absent", name: null },
+    ]);
+    expect(
+      sqlite
+        .prepare("SELECT 1 FROM configs WHERE config_key=?")
+        .get(owner.ownerKey),
+    ).toBeUndefined();
+    expect(
+      await reconcilePayloadIndexOwnership(runtime, NOW + DAY),
+    ).toMatchObject({ repaired: 0 });
+    expect(indexes()).toEqual([{ name: owner.name }]);
+  });
+
+  it("never adopts or drops a matching index created after reservation", async () => {
+    const owner = await projectIndex();
+    const { add, sqlite, runtime, registry, indexes } = setup({
+      beforeCreate: (db) => db.exec(owner.sqliteSchemaSql),
+    });
+    add();
+    await expect(managePayloadIndexes(runtime, NOW)).rejects.toThrow();
+    expect(
+      sqlite
+        .prepare(
+          "SELECT json_extract(value_json,'$.proof') AS proof FROM configs WHERE config_key=?",
+        )
+        .get(owner.ownerKey),
+    ).toEqual({ proof: "pending" });
+    const repairAt = NOW + 10 * 60 * 1000;
+    expect(
+      await reconcilePayloadIndexOwnership(runtime, repairAt),
+    ).toMatchObject({ repaired: 1, conflicts: 1 });
+    expect(registry()).toMatchObject([
+      { status: "evaluating", physical: "error" },
+    ]);
+    sqlite.exec(`
+      DELETE FROM event_payload_indexes WHERE site_pk=1;
+      DELETE FROM events WHERE site_pk=1;
+      DELETE FROM event_names WHERE site_pk=1;
+      DELETE FROM site_identities WHERE site_pk=1;
+    `);
+    expect(await managePayloadIndexes(runtime, repairAt + DAY)).toBe("idle");
+    expect(indexes()).toEqual([{ name: owner.name }]);
+  });
+
+  it("reconciles a committed and proven CREATE after its D1 reply is lost", async () => {
+    const owner = await projectIndex();
+    const { add, sqlite, runtime, registry, indexes } = setup({
+      loseCreateReply: true,
+    });
+    add();
+    await expect(managePayloadIndexes(runtime, NOW)).rejects.toThrow(
+      "fixture lost committed DDL reply",
+    );
+    expect(registry()).toMatchObject([
+      { status: "evaluating", physical: "creating" },
+    ]);
+    expect(
+      sqlite
+        .prepare(
+          "SELECT json_extract(value_json,'$.proof') AS proof FROM configs WHERE config_key=?",
+        )
+        .get(owner.ownerKey),
+    ).toEqual({ proof: "owned" });
+    expect(indexes()).toEqual([{ name: owner.name }]);
+    expect(
+      await reconcilePayloadIndexOwnership(runtime, NOW + 10 * 60 * 1000),
+    ).toMatchObject({ repaired: 1, conflicts: 0 });
+    expect(registry()).toMatchObject([
+      { status: "evaluating", physical: "ready" },
+    ]);
   });
 
   it("reclaims only the verified index when the owning project has been deleted", async () => {

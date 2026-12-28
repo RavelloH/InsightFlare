@@ -30,6 +30,7 @@ const ownershipSchema = z
     version: z.literal(1),
     identity: indexIdentitySchema,
     claimedUntil: z.number().int().nonnegative(),
+    proof: z.enum(["pending", "owned"]),
   })
   .strict();
 
@@ -68,9 +69,18 @@ export async function payloadIndexOwnership(
   identity: z.input<typeof indexIdentitySchema>,
   claimedUntil: number,
 ) {
-  const owner = ownershipSchema.parse({ version: 1, identity, claimedUntil });
+  const owner = ownershipSchema.parse({
+    version: 1,
+    identity,
+    claimedUntil,
+    proof: "owned",
+  });
   const definition = await canonicalDefinition(owner.identity);
-  return { ...definition, ownerJson: JSON.stringify(owner) };
+  return {
+    ...definition,
+    ownerJson: JSON.stringify(owner),
+    pendingOwnerJson: JSON.stringify({ ...owner, proof: "pending" }),
+  };
 }
 
 /**
@@ -104,7 +114,7 @@ export async function reconcilePayloadIndexOwnership(
       summary.conflicts += 1;
       continue;
     }
-    const { identity, claimedUntil } = owner.data;
+    const { identity, claimedUntil, proof } = owner.data;
     if (claimedUntil > now) continue;
     const expected = await payloadIndexOwnership(identity, claimedUntil);
     if (config_key !== expected.ownerKey) {
@@ -135,7 +145,9 @@ export async function reconcilePayloadIndexOwnership(
     });
     const found = schema.results[0];
     const matches =
-      found?.tbl_name === "events" && found.sql === expected.sqliteSchemaSql;
+      proof === "owned" &&
+      found?.tbl_name === "events" &&
+      found.sql === expected.sqliteSchemaSql;
     if (found && !matches) summary.conflicts += 1;
     if (!row) {
       if (matches) summary.orphaned += 1;

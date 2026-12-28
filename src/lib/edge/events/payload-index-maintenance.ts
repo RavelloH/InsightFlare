@@ -264,14 +264,15 @@ async function evaluateReadyCandidate(
 async function retire(db: DatabaseRuntime, row: ManagedCandidate, now: number) {
   const owner = await payloadIndexOwnership(identity(row), now);
   if (row.physical_index_name !== owner.name) return false;
-  const lookup = await db.all<{ sql: string }>({
-    sql: `SELECT s.sql FROM sqlite_schema s
+  const lookup = await db.all<{ sql: string; owner_json: string }>({
+    sql: `SELECT s.sql, c.value_json AS owner_json FROM sqlite_schema s
       JOIN configs c ON c.config_key=? AND json_valid(c.value_json)
       WHERE s.name=? AND s.tbl_name='events' AND s.type='index'
         AND json_extract(c.value_json,'$.identity.sitePk')=?
         AND json_extract(c.value_json,'$.identity.eventNameId')=?
         AND json_extract(c.value_json,'$.identity.path')=?
         AND json_extract(c.value_json,'$.identity.valueType')=?
+        AND json_extract(c.value_json,'$.proof')='owned'
         AND json_extract(c.value_json,'$.claimedUntil')<=?`,
     bindings: [
       owner.ownerKey,
@@ -284,8 +285,9 @@ async function retire(db: DatabaseRuntime, row: ManagedCandidate, now: number) {
     ],
     tag: "events.payload_index.retire_check",
   });
+  const observed = lookup.results[0];
   if (
-    lookup.results[0]?.sql !== owner.sqliteSchemaSql ||
+    observed?.sql !== owner.sqliteSchemaSql ||
     !(await claimDailyDdlBudget(db, now))
   )
     return false;
@@ -304,6 +306,8 @@ async function retire(db: DatabaseRuntime, row: ManagedCandidate, now: number) {
       ) AND EXISTS(
         SELECT 1 FROM event_payload_indexes WHERE id=? AND revision=? AND physical_status='dropping'
           AND policy<>'pinned' AND physical_index_name=? AND definition_hash=?
+      ) AND EXISTS(
+        SELECT 1 FROM configs WHERE config_key=? AND value_json=?
       ) THEN 1 ELSE json('smart_index_drop_conflict') END AS admitted`,
       bindings: [
         owner.name,
@@ -312,6 +316,8 @@ async function retire(db: DatabaseRuntime, row: ManagedCandidate, now: number) {
         row.revision + 1,
         owner.name,
         owner.hash,
+        owner.ownerKey,
+        observed.owner_json,
       ],
       tag: "events.payload_index.drop_guard",
     },
@@ -343,18 +349,28 @@ async function createTrial(
   if (!(await trialBudget(db, row)) || !(await claimDailyDdlBudget(db, now)))
     return false;
   const owner = await payloadIndexOwnership(identity(row), now + LEASE_MS);
+  const candidate = [
+    row.id,
+    row.revision,
+    row.site_pk,
+    row.event_name_id,
+    row.path,
+    row.value_type,
+  ];
   const claimed = await db.batch([
     {
       sql: `INSERT INTO configs(config_key,value_json)
-        SELECT ?,? FROM event_payload_indexes WHERE id=? AND revision=? AND policy<>'disabled'
+        SELECT ?,? FROM event_payload_indexes WHERE id=? AND revision=?
+          AND site_pk=? AND event_name_id=? AND path=? AND value_type=? AND policy<>'disabled'
           AND physical_status='absent' AND physical_index_name IS NULL
+          AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?)
           AND (SELECT count(*) FROM configs WHERE config_key>=? AND config_key<?)<?
         ON CONFLICT(config_key) DO NOTHING`,
       bindings: [
         owner.ownerKey,
-        owner.ownerJson,
-        row.id,
-        row.revision,
+        owner.pendingOwnerJson,
+        ...candidate,
+        owner.name,
         OWNER_PREFIX,
         OWNER_PREFIX + "~",
         MAX_OWNED,
@@ -364,37 +380,67 @@ async function createTrial(
     {
       sql: `UPDATE event_payload_indexes SET status='evaluating',physical_status='creating',
         physical_index_name=?,definition_hash=?,definition_version=1,phase_changed_at=?,revision=revision+1
-        WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM configs WHERE config_key=? AND value_json=?)`,
+        WHERE id=? AND revision=? AND site_pk=? AND event_name_id=? AND path=? AND value_type=?
+          AND EXISTS(SELECT 1 FROM configs WHERE config_key=? AND value_json=?)`,
       bindings: [
         owner.name,
         owner.hash,
         now,
-        row.id,
-        row.revision,
+        ...candidate,
         owner.ownerKey,
-        owner.ownerJson,
+        owner.pendingOwnerJson,
       ],
       tag: "events.payload_index.claim_create",
     },
   ]);
   if (claimed[0]?.meta?.changes !== 1 || claimed[1]?.meta?.changes !== 1)
     return false;
-  const [guard, result] = await db.batch([
+  // D1 batches are transactional. Only a successful CREATE can turn its
+  // pending reservation into proof that the database owns the physical index.
+  const [guard, result, receipt] = await db.batch([
     {
       sql: `SELECT CASE WHEN count(*)<=? AND max(payload_bytes)<=?
-        THEN 1 ELSE json('smart_index_build_budget') END AS admitted
+        AND EXISTS(SELECT 1 FROM event_payload_indexes WHERE id=? AND revision=?
+          AND physical_status='creating' AND physical_index_name=? AND definition_hash=?
+          AND site_pk=? AND event_name_id=? AND path=? AND value_type=?)
+        AND EXISTS(SELECT 1 FROM configs WHERE config_key=? AND value_json=?)
+        AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?)
+        THEN 1 ELSE json('smart_index_build_guard') END AS admitted
         FROM (SELECT payload_bytes FROM events LIMIT ?)`,
-      bindings: [MAX_FACTS, MAX_FACT_BYTES, MAX_FACTS + 1],
+      bindings: [
+        MAX_FACTS,
+        MAX_FACT_BYTES,
+        row.id,
+        row.revision + 1,
+        owner.name,
+        owner.hash,
+        row.site_pk,
+        row.event_name_id,
+        row.path,
+        row.value_type,
+        owner.ownerKey,
+        owner.pendingOwnerJson,
+        owner.name,
+        MAX_FACTS + 1,
+      ],
       tag: "events.payload_index.build_guard",
     },
     { sql: owner.sqliteSchemaSql, tag: "events.payload_index.create" },
+    {
+      sql: `UPDATE configs SET value_json=?,updated_at=unixepoch()
+        WHERE config_key=? AND value_json=?`,
+      bindings: [owner.ownerJson, owner.ownerKey, owner.pendingOwnerJson],
+      tag: "events.payload_index.confirm_owner",
+    },
   ]);
-  if (!guard?.success || !result?.success) return false;
+  if (!guard?.success || !result?.success || receipt?.meta?.changes !== 1)
+    return false;
   const observedBuildRows = result.meta?.rows_written;
   await db.run({
     sql: `UPDATE event_payload_indexes SET physical_status='ready',
       index_created_at=?,observed_build_rows_written=?,phase_changed_at=?,revision=revision+1
-      WHERE id=? AND revision=? AND physical_index_name=?`,
+      WHERE id=? AND revision=? AND physical_index_name=?
+        AND EXISTS(SELECT 1 FROM configs WHERE config_key=? AND value_json=?)`,
     bindings: [
       now,
       typeof observedBuildRows === "number" &&
@@ -406,6 +452,8 @@ async function createTrial(
       row.id,
       row.revision + 1,
       owner.name,
+      owner.ownerKey,
+      owner.ownerJson,
     ],
     tag: "events.payload_index.finish_create",
   });
@@ -434,12 +482,13 @@ async function dropVerifiedOrphan(db: DatabaseRuntime, now: number) {
           json_extract(value_json,'$.identity.eventNameId') AS eventNameId,
           json_extract(value_json,'$.identity.path') AS path,
           json_extract(value_json,'$.identity.valueType') AS valueType,
-          json_extract(value_json,'$.claimedUntil') AS claimedUntil
+          json_extract(value_json,'$.claimedUntil') AS claimedUntil,
+          json_extract(value_json,'$.proof') AS proof
         FROM owned WHERE json_valid(value_json)
       )
       SELECT parsed.*,s.sql FROM parsed JOIN sqlite_schema s
         ON s.name=parsed.name AND s.type='index' AND s.tbl_name='events'
-      WHERE parsed.claimedUntil<=?
+      WHERE parsed.claimedUntil<=? AND parsed.proof='owned'
         AND NOT EXISTS(SELECT 1 FROM site_identities WHERE site_pk=parsed.sitePk)`,
     bindings: [
       OWNER_PREFIX,
