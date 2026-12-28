@@ -1,5 +1,6 @@
 import "@tanstack/react-start/server-only";
 
+import { recordNotFound } from "@/lib/edge/analytics/application/errors";
 import {
   analyticsFilterRegistry,
   effectiveScopeForPagination,
@@ -427,7 +428,7 @@ async function assertJourneyTargetInWindow(
       input.window,
     ))
   ) {
-    throw new Error("resource-not-found");
+    throw recordNotFound(target.type);
   }
 }
 

@@ -838,7 +838,7 @@ export async function runExtra(
             execution,
           );
           if (!r.ok) throwMcpAnalyticsError(r.error);
-          if (!r.data) throw Error("unavailable");
+          if (!r.data) throw Error("record_not_found");
           return { data: visitor(r.data.visitor), range };
         }
         const r = await runtime.execute(
@@ -847,7 +847,7 @@ export async function runExtra(
           execution,
         );
         if (!r.ok) throwMcpAnalyticsError(r.error);
-        if (!r.data) throw Error("unavailable");
+        if (!r.data) throw Error("record_not_found");
         return { data: session(r.data.session), range };
       }
       const query = {
@@ -959,7 +959,7 @@ export async function runExtra(
         execution,
       );
       if (!detail.ok) throwMcpAnalyticsError(detail.error);
-      if (!detail.data) throw Error("unavailable");
+      if (!detail.data) throw Error("record_not_found");
       return { data: redact(detail.data.event), range };
     }
     const page = await runtime.execute(

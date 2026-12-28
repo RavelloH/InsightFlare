@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AgentValidationError } from "@/lib/agent/validation/issues";
 import { fromAnalyticsDomainError } from "@/lib/api-v1/contract/errors";
 import { isD1Overload } from "@/lib/db/d1-overload-error";
+import { isRecordNotFound } from "@/lib/edge/analytics/application/errors";
 import {
   type AnalyticsDomainError,
   FilterValidationError,
@@ -34,6 +35,7 @@ const publicCodes = new Set([
   "comparison_alignment_mismatch",
   "dimension_not_supported",
   "data_unavailable",
+  "record_not_found",
   "temporarily_unavailable",
   "query_too_expensive",
   "request_cancelled",
@@ -135,6 +137,7 @@ export function throwMcpAnalyticsError(error: AnalyticsDomainError): never {
     (error.kind === "data-unavailable" && error.retryable)
   )
     throw Error("temporarily_unavailable");
+  if (isRecordNotFound(error)) throw Error("record_not_found");
   if (error.kind === "invalid-input") {
     const issues = error.issues.slice(0, 20).flatMap(({ code, path }) => {
       const issue = filterIssue(code, path);
@@ -154,6 +157,8 @@ const retryableCodes = new Set([
 const recovery: Record<string, string> = {
   data_unavailable:
     "Check the resource identifier, access and selected time range.",
+  record_not_found:
+    "No visitor, session or event with this id has activity in the selected time range. Permissions are not the cause. Use the time range of the list that returned the id, or a range around the time of the activity.",
   temporarily_unavailable:
     "The analytics database is briefly overloaded. Access and parameters are not the cause. Wait at least 15 seconds, then repeat the same request once; if it fails again, wait longer or read less at a time.",
   invalid_params: "Check the field paths and consult the exact input schema.",

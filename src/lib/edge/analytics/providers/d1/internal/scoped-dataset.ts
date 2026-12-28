@@ -72,6 +72,7 @@ export interface ScopedDatasetSql {
   readonly uniqueObservationIds?: boolean;
 }
 import { buildScopedFactsCtes, type ScopedFactKind } from "./scoped-facts";
+import { unionSelects } from "./union-rows";
 type ScopedDatasetTarget = {
   readonly type: "session" | "visitor";
   readonly value: string;
@@ -1305,7 +1306,10 @@ ${name} AS (
           name,
           `
 ${name} AS (
-  ${children.map((child) => `SELECT site_pk, entity_id FROM ${child}`).join("\n  UNION\n  ")}
+${unionSelects(
+  children.map((child) => `  SELECT site_pk, entity_id FROM ${child}`),
+  "UNION",
+)}
 )`,
         ),
       );

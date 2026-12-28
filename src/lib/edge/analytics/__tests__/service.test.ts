@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { OperationResultCache } from "@/lib/edge/analytics/application/cache";
+import { recordNotFound } from "@/lib/edge/analytics/application/errors";
 import {
   AnalyticsProviderRegistry,
   createTypedQueryProviderRegistry,
@@ -396,6 +397,27 @@ describe("TypedQueryApplicationService", () => {
       error: { kind: "internal", operation: "pages" },
     });
     expect(onApplicationError).toHaveBeenCalledWith(failure, "pages");
+  });
+
+  it("answers a lookup of a missing record without reporting a failure", async () => {
+    const onApplicationError = vi.fn();
+    const service = new TypedQueryApplicationService(
+      undefined,
+      undefined,
+      onApplicationError,
+    );
+
+    await expect(
+      service.execute(
+        invocation("visitor-sessions", () =>
+          Promise.reject(recordNotFound("visitor")),
+        ),
+      ),
+    ).resolves.toEqual({
+      ok: false,
+      error: { kind: "not-found", resource: "visitor" },
+    });
+    expect(onApplicationError).not.toHaveBeenCalled();
   });
 
   it("keeps provider errors stable if the application error handler throws", async () => {
