@@ -933,6 +933,12 @@ export function registerNonFunnelCoverageScenarios(context: E2eContext) {
       });
       await expect(applyButton).toBeVisible();
       await expect(closeButton).toBeVisible();
+      // The drawer slides in from below the viewport. Measure it at rest.
+      await customDrawer.evaluate(async (drawer) => {
+        await Promise.all(
+          drawer.getAnimations().map((animation) => animation.finished),
+        );
+      });
 
       for (const [name, locator] of [
         ["customDrawer", customDrawer],
