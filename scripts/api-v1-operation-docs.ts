@@ -37,6 +37,11 @@ export type ApiV1OperationDoc = {
 /** Tag order and descriptions, as published in the OpenAPI `tags` list. */
 export const apiV1TagDocs = [
   {
+    name: "Custom Analyses",
+    description:
+      "Project-scoped editable Canvas definitions, presets, previews, and card data.",
+  },
+  {
     name: "Discovery",
     description:
       "Find out what this instance supports: the API root, runtime capabilities, the OpenAPI document, and the Agent skills manifest.",
@@ -219,6 +224,62 @@ const goalTargetFields = {
 };
 
 export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
+  "customAnalyses.list": {
+    summary: "List custom analyses",
+    description:
+      "Page through active custom analyses in this project. A cursor belongs to the project, credential and search that issued it.",
+  },
+  "customAnalyses.read": {
+    summary: "Get a custom analysis",
+    description:
+      "Read its editable Canvas V2 configuration and current version. The authorization boundary is the project.",
+  },
+  "customAnalyses.create": {
+    summary: "Create a custom analysis",
+    description:
+      "Save an editable Canvas V2 configuration. Every query source must name this project. A repeated Idempotency-Key acknowledges a matching active snapshot and preserves the original resource ID.",
+  },
+  "customAnalyses.update": {
+    summary: "Update a custom analysis",
+    description:
+      "Update metadata or replace the editable configuration using the current quoted ETag.",
+  },
+  "customAnalyses.archive": {
+    summary: "Archive a custom analysis",
+    description:
+      "Archive the analysis with its current quoted ETag. Its ID is no longer available through active analysis reads.",
+  },
+  "customAnalyses.copy": {
+    summary: "Copy a custom analysis",
+    description:
+      "Save an independent analysis from the indicated source version in the same project.",
+  },
+  "customAnalyses.presets": {
+    summary: "List analysis presets",
+    description:
+      "Read the stable preset IDs, versions, event counts, and parameter requirements. No project data is queried.",
+  },
+  "customAnalyses.prepare": {
+    summary: "Prepare an analysis draft",
+    description:
+      "Compile a preset or generate an analysis from stable event keys. Review the editable configuration before explicitly saving.",
+    requestExample: {
+      kind: "preset",
+      preset: "event-overview",
+      eventKeys: ["custom:signup"],
+    },
+  },
+  "customAnalyses.preview": {
+    summary: "Preview draft analysis cards",
+    description:
+      "Read up to four cards from an unsaved Canvas configuration with the same project authority and query limits as saved cards.",
+  },
+  "customAnalyses.data": {
+    summary: "Read custom analysis card data",
+    description:
+      "Read up to four saved cards with date, comparison, and filter selections. Card status and datasets are returned individually.",
+    requestExample: { cardIds: ["activity-1"] },
+  },
   /* Discovery, token, team */
   "core.root": {
     summary: "Get API root",

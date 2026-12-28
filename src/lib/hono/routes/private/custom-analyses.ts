@@ -26,6 +26,7 @@ const failureStatus = {
   not_found: 404,
   version_required: 428,
   conflict: 409,
+  resource_limit: 429,
   config_unavailable: 422,
 } as const;
 const noStore = {

@@ -27,6 +27,7 @@ const publicCodes = new Set([
   "unsupported_subject",
   "duplicate_id",
   "conflict",
+  "resource_limit",
   "response_too_large",
   "validation_failed",
   "unsupported_query",
@@ -169,6 +170,8 @@ const recovery: Record<string, string> = {
     "Restart pagination with the same filters and a fresh first page.",
   conflict:
     "Read the resource again and reconcile changes with its latest version before retrying.",
+  resource_limit:
+    "Archive an analysis before creating another in this project.",
   unavailable:
     "Discover accessible resources and check the operation permissions. Do not probe hidden identifiers.",
   response_too_large:

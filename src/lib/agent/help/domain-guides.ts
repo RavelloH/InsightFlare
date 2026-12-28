@@ -103,6 +103,7 @@ export const helpTopics: Topic[] = [
       "saved_filter",
       "annotation",
       "dashboard",
+      "custom_analysis",
       "insight",
       "notification_rule",
       "site",
@@ -209,6 +210,9 @@ const resourceNotes: Record<string, string[]> = {
     "Read the current definition and version before changing it.",
   ],
   insight: ["An insight is an automatically detected change on one site."],
+  custom_analysis: [
+    "An editable project Canvas. Each query addresses that project. All edits require analysis:write and the existing project permission.",
+  ],
   notification_rule: [
     "Notification rule reads require whole-team management access.",
   ],

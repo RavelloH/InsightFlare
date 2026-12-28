@@ -1,0 +1,257 @@
+import type { z } from "zod";
+
+import {
+  explorePrincipalContext,
+  explorePrincipalIdentity,
+} from "@/lib/api-v1/analytics/explore";
+import { createApiV1SiteQueryContext } from "@/lib/api-v1/analytics/query-context";
+import type { DashboardConfigV2 } from "@/lib/custom-dashboards/contract/config-v2";
+import type {
+  customAnalysisCardReadSchema,
+  prepareCustomAnalysisSchema,
+} from "@/lib/custom-dashboards/contract/custom-analysis-interfaces";
+import {
+  applyCanvasCardSelection,
+  parseCanvasCardReference,
+} from "@/lib/custom-dashboards/contract/resource-v2";
+import {
+  generateAnalysisFromEvents,
+  instantiateAnalysisPreset,
+} from "@/lib/custom-dashboards/presets/analyses";
+import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
+import { createDatabaseRuntime } from "@/lib/db";
+import { exploreProjectionDenied } from "@/lib/edge/analytics/application/event-explore-policy";
+import { validateTypedQueryInput } from "@/lib/edge/analytics/application/query-validation";
+import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition";
+import {
+  analyticsFilterFieldsForPrincipal,
+  assertAnalyticsFilterAccess,
+} from "@/lib/edge/analytics/contract/filter-access";
+import type { AnalyticsPrincipal } from "@/lib/edge/auth/principal";
+import { includesSite, siteAccess } from "@/lib/edge/auth/principal";
+import { appNow } from "@/lib/edge/runtime/e2e-clock";
+import type { Env } from "@/lib/edge/types";
+
+import { readCanvasCardBatch } from "./canvas-card-batch";
+import { executeCanvasFixed, mergeCanvasFixed } from "./canvas-fixed";
+import {
+  canvasExploreExecutor,
+  fixedSiteOperations,
+  restrictCanvasProjectQueries,
+} from "./canvas-host";
+import { validateProjectCanvasConfig } from "./canvas-project-config";
+import { type CanvasCardReadOptions, readCanvasCardData } from "./card-data";
+import { categoryField } from "./card-data-capabilities";
+
+/** Resolve the current principal to exactly one real project before reading
+ * its definitions or executing a Canvas query. */
+export async function resolvePrincipalAnalysisProject(
+  env: Env,
+  principal: AnalyticsPrincipal,
+  siteId: string,
+) {
+  if (
+    siteId.startsWith("public:") ||
+    !includesSite(siteAccess(principal), siteId) ||
+    (!("kind" in principal) && (principal.status ?? "active") !== "active")
+  )
+    return null;
+  const site = await createDatabaseRuntime(env.DB).first<{
+    id: string;
+    name: string;
+    domain: string | null;
+  }>({
+    sql: "SELECT id, name, domain FROM sites WHERE id = ? AND team_id = ? LIMIT 1",
+    bindings: [siteId, principal.teamId],
+    tag: "custom-analysis.authorize-project",
+  });
+  if (!site) return null;
+  const fixed = createApiV1SiteQueryContext(principal, siteId);
+  const explore = explorePrincipalContext(principal, siteId);
+  const identity = explorePrincipalIdentity(principal);
+  const credentials = {
+    kind: "kind" in principal ? ("oauth" as const) : ("apiKey" as const),
+    scopes: principal.scopes,
+  };
+  const fixedFields = analyticsFilterFieldsForPrincipal(credentials);
+  const authorizeQuery: CanvasCardReadOptions["authorize"] = async (intent) => {
+    if (intent.kind === "explore") {
+      if (
+        !explore.ok ||
+        intent.siteId !== siteId ||
+        exploreProjectionDenied(explore.context, intent.input) ||
+        validateTypedQueryInput("explore", {
+          context: explore.context,
+          filters: intent.filters,
+        })
+      )
+        return null;
+    } else {
+      const { subject, type, filter, params } = intent.input;
+      const filters = parseBindingFilter(filter?.expression ?? "");
+      if (
+        !fixed.ok ||
+        subject.type !== "site" ||
+        subject.id !== siteId ||
+        type === "team_sites" ||
+        !fixed.context.policy.allowedOperations.has(fixedSiteOperations[type]) ||
+        (type === "breakdown" &&
+          !fixedFields.has(categoryField(String(params?.dimension)))) ||
+        !filters
+      )
+        return null;
+      try {
+        assertAnalyticsFilterAccess(filters, credentials);
+      } catch {
+        return null;
+      }
+    }
+    return identity;
+  };
+  function authorizeConfig(config: DashboardConfigV2) {
+    const canUseFilter = (dsl: string, mode?: "explore") => {
+      const document = parseBindingFilter(dsl);
+      if (!document) return false;
+      try {
+        assertAnalyticsFilterAccess(document, credentials, mode);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    return (
+      canUseFilter(config.defaults.filterDsl, "explore") &&
+      config.cards.every(({ queries }) =>
+        queries.every(({ context, kind }) => {
+          const mode = kind === "explore" ? "explore" : undefined;
+          return (
+            canUseFilter(context.filterDsl, mode) &&
+            canUseFilter(context.operandFilterDsl ?? "", mode) &&
+            (context.filterMode === "independent" ||
+              canUseFilter(config.defaults.filterDsl, mode))
+          );
+        }),
+      )
+    );
+  }
+  return {
+    site: {
+      ...site,
+      domain: site.domain ?? "",
+      canManage: principal.scopes.includes("analysis:write"),
+    },
+    principal,
+    identity,
+    creationPrincipal:
+      "kind" in principal
+        ? { grantId: principal.grantId }
+        : { apiKeyId: principal.keyId },
+    authorizeConfig,
+    authorizeQuery,
+    explore,
+    fixed,
+    credentials,
+  };
+}
+
+export type PrincipalAnalysisProject = NonNullable<
+  Awaited<ReturnType<typeof resolvePrincipalAnalysisProject>>
+>;
+
+export async function preparePrincipalCustomAnalysis(
+  access: PrincipalAnalysisProject,
+  input: z.output<typeof prepareCustomAnalysisSchema>,
+) {
+  const context = { siteId: access.site.id, eventKeys: input.eventKeys };
+  const prepared =
+    input.kind === "preset"
+      ? instantiateAnalysisPreset(input.preset, {
+          ...context,
+          values: input.values,
+        })
+      : generateAnalysisFromEvents(context);
+  if (!prepared.ok) return prepared;
+  if (!access.authorizeConfig(prepared.config))
+    return { ok: false as const, issues: [{ code: "host_denied" }] };
+  const validated = await validateProjectCanvasConfig(
+    prepared.config,
+    {
+      kind: "site",
+      siteId: access.site.id,
+      revision: "preset",
+    },
+    access.authorizeQuery,
+  );
+  return validated.ok ? prepared : validated;
+}
+
+export async function readPrincipalAnalysisCards(
+  env: Env,
+  access: PrincipalAnalysisProject,
+  config: DashboardConfigV2,
+  revision: string,
+  selection: z.output<typeof customAnalysisCardReadSchema>,
+  signal: AbortSignal,
+) {
+  if (
+    !access.explore.ok ||
+    !access.fixed.ok ||
+    !access.principal.scopes.includes("analysis:read")
+  )
+    return { ok: false, code: "forbidden" } as const;
+  const nowMs = appNow();
+  const siteId = access.site.id;
+  const project = { kind: "site", siteId, revision } as const;
+  const context = access.explore.context;
+  const fixedContext = {
+    ...access.fixed.context,
+    policy: {
+      ...access.fixed.context.policy,
+      allowedFilters: analyticsFilterFieldsForPrincipal(access.credentials),
+    },
+  };
+  const current = applyCanvasCardSelection(config, selection);
+  const reference = parseCanvasCardReference(selection.reference);
+  if (reference === null || !access.authorizeConfig(current))
+    return { ok: false, code: "invalid_config" } as const;
+  const validation = await validateProjectCanvasConfig(
+    current,
+    project,
+    access.authorizeQuery,
+    { preview: true },
+  );
+  if (!validation.ok) return { ok: false, code: "invalid_config" } as const;
+  const cards = await readCanvasCardBatch(
+    validation.config,
+    selection.cardIds,
+    (card, scheduler) =>
+      readCanvasCardData(validation.config, card, {
+        authorize: restrictCanvasProjectQueries(project, access.authorizeQuery),
+        executeExplore: canvasExploreExecutor(
+          async (targetId) =>
+            targetId === siteId
+              ? {
+                  context,
+                  identity: access.identity,
+                  executor: createEdgeSiteAnalyticsRuntime({ env, siteId }),
+                  secrets: env,
+                }
+              : null,
+          nowMs,
+        ),
+        executeFixed: (input, querySignal) =>
+          executeCanvasFixed(env, fixedContext, input, {
+            signal: querySignal,
+            nowMs,
+          }),
+        mergeFixed: mergeCanvasFixed("api-v1", signal),
+        nowMs,
+        scheduler,
+        signal,
+        timeRange: selection.timeRange,
+        interval: selection.interval,
+        reference,
+      }),
+  );
+  return { ok: true as const, data: { cards } };
+}

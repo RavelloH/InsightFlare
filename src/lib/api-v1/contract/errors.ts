@@ -11,6 +11,7 @@ export type ApiV1ErrorCode =
   | "invalid_cursor"
   | "missing_scope"
   | "resource_not_found"
+  | "resource_limit"
   | "conflict"
   | "precondition_failed"
   | "unsupported_query"
@@ -84,6 +85,11 @@ export const apiV1ErrorRegistry: Readonly<
     status: 404,
     retryable: false,
     message: "Resource not found.",
+  },
+  resource_limit: {
+    status: 429,
+    retryable: false,
+    message: "The project has reached the active analysis limit.",
   },
   conflict: {
     status: 409,

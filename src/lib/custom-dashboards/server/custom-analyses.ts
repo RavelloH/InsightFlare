@@ -31,6 +31,7 @@ import {
   pageResult,
   paginationBinding,
 } from "@/lib/pagination";
+import type { ReceiptPrincipal } from "@/lib/resources/mutation/receipts";
 import { contentVersion } from "@/lib/resources/mutation/version";
 
 import { validateProjectCanvasConfig } from "./canvas-project-config";
@@ -43,8 +44,15 @@ type AnalysisRow = CustomAnalysisSummary & {
 type AnalysisInput =
   | { action: "list"; data: unknown }
   | { action: "read"; id: string }
-  | { action: "create"; data: unknown }
-  | { action: "copy" | "update"; id: string; version?: string; data: unknown }
+  | { action: "create"; data: unknown; idempotencyKey?: string }
+  | {
+      action: "copy";
+      id: string;
+      version?: string;
+      data: unknown;
+      idempotencyKey?: string;
+    }
+  | { action: "update"; id: string; version?: string; data: unknown }
   | { action: "archive"; id: string; version?: string };
 
 type FailureCode =
@@ -55,6 +63,7 @@ type FailureCode =
   | "not_found"
   | "version_required"
   | "conflict"
+  | "resource_limit"
   | "config_unavailable";
 
 type AnalysisResult =
@@ -68,6 +77,9 @@ type ProjectAnalysisAccess = {
   /** Issued by the transport's project ACL resolution for each invocation. */
   site: SiteAccessRecord;
   identity: readonly unknown[];
+  creationPrincipal?: ReceiptPrincipal;
+  authorizeQuery?: Parameters<typeof validateProjectCanvasConfig>[2];
+  authorizeConfig?: (config: DashboardConfigV2) => boolean;
 };
 
 const summaryColumns =
@@ -77,6 +89,7 @@ const detailColumns =
   ", config_json AS configJson, config_version AS configVersion, created_at AS createdAt";
 const activeAnalysis =
   "id = ? AND site_id = ? AND kind = ? AND archived_at IS NULL";
+const maxActiveAnalyses = 200;
 const cursorKey = z.strictObject({
   id: z.string().max(120),
   updatedAt: z.number().int(),
@@ -153,10 +166,15 @@ async function validateSaveConfig(
   config: DashboardConfigV2,
   access: ProjectAnalysisAccess,
 ) {
+  if (access.authorizeConfig && !access.authorizeConfig(config))
+    return {
+      ok: false as const,
+      issues: [{ path: ["cards"], code: "host_denied" }],
+    };
   return validateProjectCanvasConfig(
     config,
     { kind: "site", siteId: access.site.id, revision: "config" },
-    async () => access.identity,
+    access.authorizeQuery ?? (async () => access.identity),
   );
 }
 
@@ -252,8 +270,25 @@ export async function runCustomAnalysisResource(
     if (!checked.ok) return failure("invalid_config", checked.issues);
     const configJson = serializeDashboardConfigV2(checked.config);
     if (configJson === null) return failure("invalid_config");
+    const key = "idempotencyKey" in input ? input.idempotencyKey : undefined;
+    let id = crypto.randomUUID() as string;
+    if (key !== undefined) {
+      const actor = access.creationPrincipal;
+      if (!actor || !z.string().min(8).max(128).safeParse(key).success)
+        return failure("invalid_input");
+      id =
+        "mcp_" +
+        (await contentVersion([
+          CUSTOM_ANALYSIS_KIND,
+          actor,
+          site.id,
+          input.action,
+          input.action === "copy" ? input.id : null,
+          key,
+        ]));
+    }
     const row: AnalysisRow = {
-      id: crypto.randomUUID(),
+      id,
       siteId: site.id,
       name,
       description,
@@ -262,8 +297,12 @@ export async function runCustomAnalysisResource(
       createdAt: now,
       updatedAt: now,
     };
-    await db.run({
-      sql: "INSERT INTO analysis_definitions (id, site_id, kind, name, description, config_json, config_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    const inserted = await db.run({
+      sql:
+        `INSERT INTO analysis_definitions (id, site_id, kind, name, description, config_json, config_version, created_at, updated_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
+          SELECT 1 FROM analysis_definitions WHERE site_id = ? AND kind = ? AND archived_at IS NULL LIMIT 1 OFFSET ?
+        )` + (key === undefined ? "" : " ON CONFLICT(id) DO NOTHING"),
       bindings: [
         row.id,
         row.siteId,
@@ -274,10 +313,39 @@ export async function runCustomAnalysisResource(
         row.configVersion,
         row.createdAt,
         row.updatedAt,
+        row.siteId,
+        CUSTOM_ANALYSIS_KIND,
+        maxActiveAnalyses - 1,
       ],
       tag: "custom-analysis.create",
     });
-    const data = await readDetail(row, true);
+    let saved = row;
+    if (Number(inserted.meta?.changes) === 0) {
+      if (key === undefined) return failure("resource_limit");
+      // A live exact snapshot is sufficient to acknowledge this request. An
+      // archived or edited target still reserves its original idempotency key.
+      const existing = await db.first<
+        AnalysisRow & { archivedAt: number | null }
+      >({
+        sql:
+          "SELECT " +
+          detailColumns +
+          ", archived_at AS archivedAt FROM analysis_definitions WHERE id = ? AND site_id = ? AND kind = ?",
+        bindings: [row.id, row.siteId, CUSTOM_ANALYSIS_KIND],
+        tag: "custom-analysis.replay",
+      });
+      if (!existing) return failure("resource_limit");
+      if (
+        existing.archivedAt !== null ||
+        existing.name !== row.name ||
+        existing.description !== row.description ||
+        existing.configVersion !== row.configVersion ||
+        existing.configJson !== row.configJson
+      )
+        return failure("conflict");
+      saved = existing;
+    }
+    const data = await readDetail(saved, true);
     return data ? { ok: true, data } : failure("config_unavailable");
   }
 

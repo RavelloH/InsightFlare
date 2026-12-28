@@ -141,6 +141,7 @@ export async function readBoundedBody(
 export async function readBoundedJson(
   request: Request,
   maxBytes = API_V1_JSON_BODY_MAX_BYTES,
+  limits?: JsonBudget,
 ): Promise<unknown> {
   const result = await readBoundedBody(request, maxBytes);
   if (!result.ok)
@@ -155,7 +156,7 @@ export async function readBoundedJson(
   } catch {
     throw new Error("invalid_json");
   }
-  const budget = inspectJsonBudget(value);
+  const budget = inspectJsonBudget(value, limits);
   if (!budget.ok) throw new Error("invalid_body");
   return value;
 }

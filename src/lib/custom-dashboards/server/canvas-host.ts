@@ -181,7 +181,7 @@ export type CanvasProjectPolicy =
       readonly revision: string;
     };
 
-const fixedSiteOperations = {
+export const fixedSiteOperations = {
   overview: "overview",
   timeseries: "trend",
   goal_summary: "goal-summary",
