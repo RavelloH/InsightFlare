@@ -2,7 +2,10 @@ import { z } from "zod";
 
 import type { DatabaseRuntime } from "@/lib/db";
 
-import { isScalarIndexPath } from "./payload-index-shape";
+import {
+  isScalarIndexPath,
+  payloadIndexExpressions,
+} from "./payload-index-shape";
 
 const OWNED_PREFIX = "events.payload-index.owned.";
 const CURSOR_KEY = "events.payload-index.reconcile-cursor";
@@ -52,19 +55,12 @@ async function canonicalDefinition(
     byte.toString(16).padStart(2, "0"),
   ).join("");
   const name = "idx_evt_payload_v1_" + hash.slice(0, 32);
-  const jsonPath =
-    "$" +
-    path
-      .split("/")
-      .slice(1)
-      .map((part) => `."${part}"`)
-      .join("");
-  const type = valueType === 1 ? "= 'text'" : "IN ('integer', 'real')";
+  const { safe, value } = payloadIndexExpressions(path, valueType);
   return {
     name,
     hash,
     ownerKey: OWNED_PREFIX + name,
-    sqliteSchemaSql: `CREATE INDEX ${name} ON events(site_pk, json_extract(properties_json, '${jsonPath}'), occurred_at, event_pk) WHERE site_pk = ${sitePk} AND event_name_id = ${eventNameId} AND json_type(properties_json, '${jsonPath}') ${type}`,
+    sqliteSchemaSql: `CREATE INDEX ${name} ON events(site_pk,(${safe}),(${value}),occurred_at,event_pk) WHERE site_pk=${sitePk} AND event_name_id=${eventNameId}`,
   };
 }
 

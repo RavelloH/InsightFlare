@@ -4548,8 +4548,11 @@ aiRules:
     unreliable: "AI 模型没有给出可用的结果，请换一种说法。"
 systemSettings:
   smartIndex:
+    evidence: "{plans} 个执行计划分支已验证 · 建索引写入 {writes} 行 · 按观测需求估算净减少 {saved} 行。"
     title: "智能索引"
-    description: "查看 D1 采样得到的事件筛选需求。自动创建索引已暂停。"
+    description: "查看 D1 采样得到的事件筛选需求。"
+    paused: "索引自动管理已暂停。"
+    managed: "索引自动管理已开启，受 D1 预算限制。"
     show: "查看候选"
     hide: "收起候选"
     loadFailed: "无法加载智能索引候选。"

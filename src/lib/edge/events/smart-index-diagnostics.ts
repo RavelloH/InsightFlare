@@ -45,6 +45,9 @@ interface CandidateRow {
   readonly first_observed_at: number | null;
   readonly last_observed_at: number | null;
   readonly last_evaluated_at: number | null;
+  readonly observed_index_plan_uses: number;
+  readonly estimated_saved_rows: number;
+  readonly observed_build_rows_written: number;
   readonly observation_buckets_json: string;
   readonly revision: number;
 }
@@ -61,7 +64,8 @@ export interface SmartIndexSample {
 const READ_CANDIDATES = `SELECT i.id, s.site_id, i.site_pk, i.event_name_id,
     n.name AS event_name, i.path, i.value_type, i.status, i.policy,
     i.physical_status, i.first_observed_at, i.last_observed_at,
-    i.last_evaluated_at, i.observation_buckets_json, i.revision
+    i.last_evaluated_at, i.observation_buckets_json, i.revision,
+    i.observed_index_plan_uses, i.estimated_saved_rows, i.observed_build_rows_written
   FROM event_payload_indexes i
   INNER JOIN site_identities s ON s.site_pk = i.site_pk
   INNER JOIN event_names n ON n.owner_scope = i.name_owner_scope AND n.id = i.event_name_id`;
@@ -79,25 +83,29 @@ function recentWorkload(raw: string, now: number) {
         statements: total.statements + bucket.statements,
         rowsRead: total.rowsRead + bucket.rowsRead,
         costedStatements: total.costedStatements + bucket.costedStatements,
+        managedRequests: total.managedRequests + bucket.managedRequests,
         activeDays: total.activeDays + Number(bucket.requests > 0),
+        managedDays: total.managedDays + Number(bucket.managedRequests > 0),
       }),
       {
         requests: 0,
         statements: 0,
         rowsRead: 0,
         costedStatements: 0,
+        managedRequests: 0,
         activeDays: 0,
+        managedDays: 0,
       },
     );
 }
 
 function recommendation(
   row: CandidateRow,
-  recent: PayloadObservationBucket & { activeDays: number },
+  recent: PayloadObservationBucket & { managedDays: number },
 ): Recommendation {
   if (row.policy === "disabled") return "disabled";
   if (!isScalarIndexPath(row.path)) return "unsupported";
-  if (recent.requests < 6 || recent.activeDays < 2) return "lowDemand";
+  if (recent.managedRequests < 8 || recent.managedDays < 2) return "lowDemand";
   if (
     recent.costedStatements < 3 ||
     recent.costedStatements < recent.statements / 2
@@ -130,6 +138,9 @@ function toDiagnostic(row: CandidateRow, now: number) {
     revision: row.revision,
     recent,
     recommendation: recommendation(row, recent),
+    verifiedPlanUses: row.observed_index_plan_uses,
+    estimatedNetSavedRows: row.estimated_saved_rows,
+    measuredBuildWrites: row.observed_build_rows_written,
   };
 }
 
@@ -137,6 +148,7 @@ export async function readSmartIndexDiagnostics(
   db: DatabaseRuntime,
   afterId: number,
   now: number,
+  automatic = false,
 ) {
   const { results } = await db.all<CandidateRow>({
     sql: `${READ_CANDIDATES} WHERE i.id > ? ORDER BY i.id LIMIT ?`,
@@ -145,7 +157,7 @@ export async function readSmartIndexDiagnostics(
   });
   const page = results.slice(0, PAGE_SIZE);
   return {
-    mode: "observation" as const,
+    mode: automatic ? ("managed" as const) : ("observation" as const),
     limits: SMART_INDEX_LIMITS,
     candidates: page.map((row) => toDiagnostic(row, now)),
     nextCursor: results.length > PAGE_SIZE ? page.at(-1)!.id : null,
@@ -171,7 +183,8 @@ export async function changeSmartIndexPolicy(
   const { meta } = await db.run({
     sql: `UPDATE event_payload_indexes
       SET policy = ?, revision = revision + 1, updated_at = ?
-      WHERE id = ? AND revision = ? AND first_observed_at IS ?`,
+      WHERE id = ? AND revision = ? AND first_observed_at IS ?
+        AND physical_status NOT IN ('creating','dropping')`,
     bindings: [
       policy,
       Math.floor(now / 1000),

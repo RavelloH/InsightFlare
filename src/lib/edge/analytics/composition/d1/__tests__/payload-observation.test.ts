@@ -6,8 +6,15 @@ import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { payloadObservationMiddleware } from "@/lib/edge/analytics/composition/d1/payload-observation";
 import { compileFilterDocument } from "@/lib/edge/analytics/providers/d1/internal/filter-compiler";
-import { resetPayloadObservationThrottle } from "@/lib/edge/events/payload-index-observation";
-import { instrumentEnv } from "@/lib/edge/observability/bindings";
+import {
+  decodePayloadObservationBuckets,
+  resetPayloadObservationThrottle,
+} from "@/lib/edge/events/payload-index-observation";
+import {
+  allowReplicaReads,
+  instrumentEnv,
+  replicaDatabase,
+} from "@/lib/edge/observability/bindings";
 import {
   createInvocationLogger,
   runWithInvocationLogger,
@@ -224,6 +231,88 @@ describe("payload index observation middleware", () => {
         requests: 1,
         statements: 2,
         reads: 0,
+      },
+    ]);
+  });
+
+  it("attributes wrapped replica statements and persists only to the primary", async () => {
+    const { db, env } = setup();
+    const pending: Promise<unknown>[] = [];
+    const logger = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+      waitUntil: (work) => pending.push(work),
+    });
+    allowReplicaReads(logger);
+    let sessions = 0;
+    const replica = {
+      prepare() {
+        const result = {
+          bind: () => result,
+          all: async () => ({
+            success: true,
+            results: [{ source: "replica" }],
+            meta: { rows_read: 17, served_by: "replica" },
+          }),
+        };
+        return result;
+      },
+    };
+    const instrumented = instrumentEnv(
+      {
+        ...env,
+        DB: {
+          ...env.DB,
+          withSession: () => {
+            sessions += 1;
+            return replica;
+          },
+        } as unknown as D1Database,
+      },
+      logger,
+    );
+    const middle = payloadObservationMiddleware(instrumented, "one");
+    const filters = { version: 1, root: payload("/plan", "eq", "pro") };
+    const { clause, bindings } = compileFilterDocument(
+      filters as FilterDocument,
+      { alias: "e" },
+    );
+    await runWithInvocationLogger(logger, () =>
+      middle("event-records", { context, eventName: "checkout", filters }, () =>
+        replicaDatabase(instrumented)
+          .prepare("SELECT count(*) FROM events e " + clause)
+          .bind(...bindings)
+          .all(),
+      ),
+    );
+    await logger.emitWhenComplete();
+    await Promise.all(pending);
+    expect(sessions).toBe(1);
+    const bucket = db
+      .prepare(
+        "SELECT observation_buckets_json AS buckets FROM event_payload_indexes",
+      )
+      .get();
+    expect(
+      Object.values(decodePayloadObservationBuckets(String(bucket?.buckets))),
+    ).toEqual([
+      {
+        requests: 1,
+        statements: 1,
+        rowsRead: 17,
+        costedStatements: 1,
+        managedRequests: 1,
+      },
+    ]);
+    expect(rows(db)).toEqual([
+      {
+        site: 1,
+        id: 10,
+        path: "/plan",
+        type: 1,
+        requests: 1,
+        statements: 1,
+        reads: 17,
       },
     ]);
   });

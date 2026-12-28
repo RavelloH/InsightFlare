@@ -24,6 +24,8 @@ export interface Env {
   MAIN_SECRET?: string;
   DAILY_SALT_SECRET?: string;
   DEMO_MODE?: string;
+  /** Explicit opt-in for reviewed Smart Index read and maintenance budgets. */
+  INSIGHTFLARE_SMART_INDEX_MODE?: string;
   DISABLE_CRON_TASKS?: string;
   DISABLE_AUTOMATIC_ISSUE_FEEDBACK?: string;
   /** Legacy environment override, retained for existing deployments. */

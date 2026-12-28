@@ -11,6 +11,7 @@ import {
   eventTargetFromKey,
   type EventTargetInput,
 } from "@/lib/edge/analytics/contract/event-identity";
+import { eligibleSmartIndexEventRecord } from "@/lib/edge/analytics/providers/d1/internal/payload-index-query";
 import {
   extractPayloadFilterShapes,
   OBSERVATION_LIMITS,
@@ -132,6 +133,7 @@ function collectObservation(
       rowsRead: (prior?.rowsRead ?? 0) + candidate.rowsRead,
       costedStatements:
         (prior?.costedStatements ?? 0) + candidate.costedStatements,
+      managedEligible: prior?.managedEligible || candidate.managedEligible,
     });
   }
 }
@@ -161,6 +163,10 @@ export function payloadObservationMiddleware(
     if (!shapes.length) return next(input);
 
     const target = eventTargetField(query);
+    const managedDemand =
+      operation === "event-records" &&
+      target !== undefined &&
+      eligibleSmartIndexEventRecord(siteId, query.filters) !== null;
     const names = restrictEventNames(
       query,
       operation === "explore"
@@ -193,6 +199,8 @@ export function payloadObservationMiddleware(
           statements: cost.statements,
           rowsRead: names.length === 1 ? cost.rowsRead : 0,
           costedStatements: names.length === 1 ? cost.costedStatements : 0,
+          managedEligible:
+            managedDemand && names.length === 1 && cost.costedStatements > 0,
         });
       }
     }

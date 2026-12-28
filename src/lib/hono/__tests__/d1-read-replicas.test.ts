@@ -62,7 +62,8 @@ function seed(): DatabaseSync {
     INSERT INTO users(id,email,username) VALUES('u','user@example.org','test');
     INSERT INTO teams(id,name,slug,owner_user_id) VALUES('t','Team','team','u');
     INSERT INTO team_members(team_id,user_id) VALUES('t','u');
-    INSERT INTO sites(id,team_id,name,domain,created_at) VALUES('s','t','Site','example.org',${(FROM - HOUR) / 1000});
+    INSERT INTO sites(id,team_id,name,domain,created_at,updated_at)
+      VALUES('s','t','Site','example.org',${(FROM - HOUR) / 1000},${(FROM - HOUR) / 1000});
     INSERT OR IGNORE INTO site_identities(site_pk,site_id) VALUES(1,'s');
     INSERT INTO event_names(id,site_pk,name) VALUES(1,(SELECT site_pk FROM site_identities WHERE site_id='s'),'signup');`);
   const { site_pk: sitePk } = db

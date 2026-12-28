@@ -57,7 +57,15 @@ export async function handleSmartIndexAdmin(
         "smart_index_invalid_cursor",
         request,
       );
-    return reply(await readSmartIndexDiagnostics(db, Number(cursor), now));
+    return reply(
+      await readSmartIndexDiagnostics(
+        db,
+        Number(cursor),
+        now,
+        env.INSIGHTFLARE_SMART_INDEX_MODE === "managed" &&
+          env.DEMO_MODE !== "1",
+      ),
+    );
   }
 
   if (request.method === "PATCH") {

@@ -115,6 +115,9 @@ export function SmartIndexSettingsClient({
         {expanded && data ? (
           <>
             <p className="text-xs text-muted-foreground">
+              {data.mode === "managed" ? t.managed : t.paused}
+            </p>
+            <p className="text-xs text-muted-foreground">
               {formatI18nTemplate(t.limits, {
                 days: data.limits.observationDays,
                 database: data.limits.candidatesPerDatabase,
@@ -198,9 +201,19 @@ export function SmartIndexSettingsClient({
                         reads: number.format(row.recent.rowsRead),
                       })}
                     </p>
-                    <p className="text-xs text-muted-foreground">
-                      {t.recommendations[row.recommendation]}
-                    </p>
+                    {row.status === "effective" && row.verifiedPlanUses > 0 ? (
+                      <p className="text-xs text-muted-foreground">
+                        {formatI18nTemplate(t.evidence, {
+                          plans: number.format(row.verifiedPlanUses),
+                          writes: number.format(row.measuredBuildWrites),
+                          saved: number.format(row.estimatedNetSavedRows),
+                        })}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">
+                        {t.recommendations[row.recommendation]}
+                      </p>
+                    )}
                     {inCooldown && row.nextSampleAt !== null ? (
                       <p className="text-xs text-muted-foreground">
                         {formatI18nTemplate(t.cooledUntil, {

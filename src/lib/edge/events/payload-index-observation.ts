@@ -81,6 +81,7 @@ interface Pending {
   statements: number;
   rowsRead: number;
   costedStatements: number;
+  managedRequests: number;
   lastWriteAt: number | null;
 }
 
@@ -94,6 +95,7 @@ export interface PayloadCandidateObservation {
   readonly statements: number;
   readonly rowsRead: number;
   readonly costedStatements: number;
+  readonly managedEligible?: boolean;
 }
 
 const throttle = new Map<string, Pending>();
@@ -119,6 +121,7 @@ function observationSql(): string {
   // ?1 site ?2 name ?3 path ?4 type ?5 requests ?6 statements ?7 rows read
   // ?8 now(ms) ?9 now(s) ?10 day key ?11 min day ?12 window start
   // ?13 site cap ?14 days ?15 database cap ?16 statements with rows_read
+  // ?17 measured requests eligible for the guarded compiler
   const dayKey = `'$."' || ?10 || '"'`;
   const old = "event_payload_indexes.observation_buckets_json";
   const oldValue = (key: string) =>
@@ -126,14 +129,15 @@ function observationSql(): string {
   const legacy = `CASE WHEN json_type(${old}, ${dayKey}) = 'integer'
       THEN json_extract(${old}, ${dayKey}) ELSE 0 END`;
   const newBucket = `json_object('requests', ?5, 'statements', ?6,
-      'rowsRead', ?7, 'costedStatements', ?16)`;
+      'rowsRead', ?7, 'costedStatements', ?16, 'managedRequests', ?17)`;
   const buckets = `(SELECT json_group_object(key, json(value)) FROM (
       SELECT key, value FROM json_each(
         json_set(${old}, ${dayKey}, json_object(
           'requests', ${legacy} + ${oldValue("requests")} + ?5,
           'statements', ${oldValue("statements")} + ?6,
           'rowsRead', ${oldValue("rowsRead")} + ?7,
-          'costedStatements', ${oldValue("costedStatements")} + ?16)))
+          'costedStatements', ${oldValue("costedStatements")} + ?16,
+          'managedRequests', ${oldValue("managedRequests")} + ?17)))
       WHERE CAST(key AS INTEGER) >= ?11
       ORDER BY CAST(key AS INTEGER) DESC LIMIT ?14))`;
   return `WITH scoped_site AS (
@@ -269,12 +273,14 @@ export async function persistPayloadObservations(
         statements: 0,
         rowsRead: 0,
         costedStatements: 0,
+        managedRequests: 0,
         lastWriteAt: null,
       };
       pending.requests += 1;
       pending.statements += candidate.statements;
       pending.rowsRead += candidate.rowsRead;
       pending.costedStatements += candidate.costedStatements;
+      pending.managedRequests += Number(candidate.managedEligible === true);
       remember(key, pending);
       if (
         pending.lastWriteAt !== null &&
@@ -311,6 +317,7 @@ export async function persistPayloadObservations(
           OBSERVATION_LIMITS.bucketDays,
           OBSERVATION_LIMITS.maxCandidatesPerDatabase - 1,
           pending.costedStatements,
+          pending.managedRequests,
         ],
         tag: "events.payload_index.observe",
       });
@@ -325,6 +332,7 @@ export async function persistPayloadObservations(
         statements: 0,
         rowsRead: 0,
         costedStatements: 0,
+        managedRequests: 0,
         lastWriteAt: now,
       });
     }
@@ -379,6 +387,7 @@ export interface PayloadObservationBucket {
   readonly statements: number;
   readonly rowsRead: number;
   readonly costedStatements: number;
+  readonly managedRequests: number;
 }
 
 export function decodePayloadObservationBuckets(
@@ -404,6 +413,7 @@ export function decodePayloadObservationBuckets(
         statements: count(bucket.statements),
         rowsRead: count(bucket.rowsRead),
         costedStatements: count(bucket.costedStatements),
+        managedRequests: count(bucket.managedRequests),
       };
     }
     return buckets;

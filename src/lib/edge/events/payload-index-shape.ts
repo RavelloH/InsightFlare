@@ -68,3 +68,26 @@ export function payloadIndexMarker(shape: PayloadFilterShape): string {
   );
   return `/*insightflare_payload:${hash}*/`;
 }
+
+/**
+ * SQLite permits duplicate or escaped object members. Its JSON path lookup
+ * only sees one representation, while exact traversal can match any. These
+ * deterministic expressions keep potentially ambiguous rows in their own
+ * indexed branch. The recognizer may send additional rows through traversal.
+ */
+export function payloadIndexExpressions(
+  path: string,
+  valueType: PayloadValueType,
+) {
+  if (!isScalarIndexPath(path)) throw new TypeError("Unsupported index path.");
+  const keys = path.slice(1).split("/");
+  const jsonPath = "$" + keys.map((key) => `."${key}"`).join("");
+  const uniqueTokens = [...new Set(keys)].map(
+    (key) =>
+      `length(properties_json)-length(replace(properties_json,'"${key}"','')) <= ${key.length + 2}`,
+  );
+  const safe = `CASE WHEN instr(properties_json,char(92)) = 0 AND ${uniqueTokens.join(" AND ")} THEN 1 ELSE 0 END`;
+  const type = valueType === 1 ? "='text'" : " IN ('integer','real')";
+  const value = `CASE WHEN (${safe}) = 1 AND json_type(properties_json,'${jsonPath}')${type} THEN json_extract(properties_json,'${jsonPath}') END`;
+  return { safe, value };
+}

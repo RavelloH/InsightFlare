@@ -4652,8 +4652,11 @@ aiRules:
     unreliable: "The AI model gave no usable answer. Try to put it differently."
 systemSettings:
   smartIndex:
+    evidence: "{plans} verified plan branches · {writes} index build writes · {saved} estimated net rows saved over observed demand."
     title: "Smart Index"
-    description: "Inspect sampled event filter demand from D1. Automatic index creation is paused."
+    description: "Inspect sampled event filter demand from D1."
+    paused: "Automatic index management is paused."
+    managed: "Automatic index management is active within its D1 budgets."
     show: "Show candidates"
     hide: "Hide candidates"
     loadFailed: "Could not load Smart Index candidates."

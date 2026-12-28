@@ -174,7 +174,13 @@ describe("observePayloadFilterShapes", () => {
     expect(rows(db)).toHaveLength(1);
     expect(rows(db)[0]).toMatchObject({ observed_requests: 5 });
     expect(JSON.parse(String(rows(db)[0].observation_buckets_json))).toEqual({
-      "5": { requests: 5, statements: 2, rowsRead: 30, costedStatements: 2 },
+      "5": {
+        requests: 5,
+        statements: 2,
+        rowsRead: 30,
+        costedStatements: 2,
+        managedRequests: 0,
+      },
     });
   });
 
@@ -325,7 +331,13 @@ describe("observePayloadFilterShapes", () => {
         String(rows(db)[0].observation_buckets_json),
       ),
     ).toEqual({
-      "5": { requests: 4, statements: 1, rowsRead: 47, costedStatements: 1 },
+      "5": {
+        requests: 4,
+        statements: 1,
+        rowsRead: 47,
+        costedStatements: 1,
+        managedRequests: 0,
+      },
     });
   });
 

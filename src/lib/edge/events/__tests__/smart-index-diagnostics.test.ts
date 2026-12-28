@@ -39,6 +39,7 @@ function setup() {
     statements: 7,
     rowsRead: 3000,
     costedStatements: 7,
+    managedRequests: 7,
   };
   sqlite
     .prepare(

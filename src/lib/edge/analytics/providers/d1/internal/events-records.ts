@@ -34,6 +34,10 @@ import {
   EVENT_VISITOR_ID_SQL,
   eventValueCountSql,
 } from "./core-sources";
+import {
+  SMART_INDEX_HITS,
+  smartIndexEventRecordSource,
+} from "./payload-index-query";
 import type { ScopedDatasetSql } from "./scoped-dataset";
 import { scopedDatasetFor } from "./scoped-dataset";
 // Event-record lists only need this projection for their output, filters, and
@@ -252,9 +256,11 @@ function eventRecordsSql(
   sourceColumns: string,
   eventName?: EventTargetInput,
   scopedDataset?: ScopedDatasetSql | null,
+  smartIndexCte?: string,
 ): string {
   return `
 WITH
+${smartIndexCte ? smartIndexCte + "," : ""}
 ${
   scopedDataset
     ? scopedDataset.ctes
@@ -317,15 +323,21 @@ export async function queryEventRecordPageFromD1(
     search?: string;
     eventName?: EventTargetInput;
     cursor?: EventRecordCursor | null;
+    allowSmartIndex?: boolean;
   },
 ): Promise<EventRecordPage> {
   const eventName =
     typeof options.eventName === "object"
       ? options.eventName
       : options.eventName?.trim() || undefined;
-  const scopedDataset = scopedDatasetFor(siteId, window, filters);
+  const smartIndex = options.allowSmartIndex
+    ? await smartIndexEventRecordSource(env, siteId, window, filters, eventName)
+    : null;
+  const scopedDataset = smartIndex
+    ? null
+    : scopedDatasetFor(siteId, window, filters);
   const filter = buildEventFilterSql(
-    scopedDataset ? EMPTY_FILTER_DOCUMENT : filters,
+    scopedDataset || smartIndex ? EMPTY_FILTER_DOCUMENT : filters,
     "es",
     {
       search: options.search,
@@ -335,20 +347,25 @@ export async function queryEventRecordPageFromD1(
     scopedDataset && eventName
       ? `${filter.clause ? " AND" : "WHERE"} es.event_system = ${eventTargetIsSystem(eventName) ? 1 : 0} AND TRIM(COALESCE(es.event_name, '')) = ?`
       : "";
+  const smartIndexClause = smartIndex
+    ? `${filter.clause ? " AND" : "WHERE"} es.event_pk IN (SELECT event_pk FROM ${SMART_INDEX_HITS})`
+    : "";
   const cursor = options.cursor
     ? eventRecordCursorFilter(options.cursor, options.sort)
     : { clause: "", bindings: [] };
   const rows = await queryD1All<EventRecordCursorRow>(
     env,
     eventRecordsSql(
-      `${filter.clause}${eventNameClause}`,
+      `${filter.clause}${eventNameClause}${smartIndexClause}`,
       cursor.clause,
       options.sort,
       eventRecordSourceColumns(filters),
       eventName,
       scopedDataset,
+      smartIndex?.sql,
     ),
     [
+      ...(smartIndex?.bindings ?? []),
       ...(scopedDataset
         ? scopedDataset.bindings.map((binding) => binding.value)
         : [
