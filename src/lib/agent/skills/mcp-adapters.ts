@@ -192,7 +192,7 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
   visitor_and_session_investigation: {
     tools: ["search_records", "get_record"],
     steps: [
-      "Use a range no longer than seven days. Search permitted visitor/session summaries and related events, then get_record using the same range. Do not identify pseudonymous individuals.",
+      "Use a range no longer than seven days. Search permitted visitor/session summaries, then list the pages and events of one with type=event and relatedTo, newest first, using the same range. Do not identify pseudonymous individuals.",
     ],
   },
   realtime_monitoring: {

@@ -17,10 +17,10 @@ export const optionalScopes = {
     "カスタムイベントのフィールド名、型、件数を読み取ります。フィールドの値は含みません。",
   ],
   "journey:read": [
-    "Read pseudonymous visitor and session identifiers, activity and event timelines.",
-    "读取使用化名标识的访客及会话信息、活动和事件时间线。",
-    "讀取使用化名識別碼的訪客及工作階段資訊、活動和事件時間軸。",
-    "仮名化された訪問者とセッションの識別子、アクティビティ、イベントの時系列を読み取ります。",
+    "Read single visitors and sessions under pseudonymous IDs: which pages they opened and which events they triggered, in order, with referring site, country and device type. Page paths come without query strings.",
+    "读取单个访客和会话的记录（以化名标识）：依次打开过的页面和触发的事件，以及来源网站、国家和设备类型。页面路径不包含查询参数。",
+    "讀取單一訪客和工作階段的記錄（以化名識別）：依序開啟過的頁面和觸發的事件，以及來源網站、國家和裝置類型。頁面路徑不包含查詢參數。",
+    "個々の訪問者とセッションの記録を仮名の ID で読み取ります。開いたページと発生したイベントの順序、参照元サイト、国、デバイスの種類が含まれます。ページのパスにクエリ文字列は含まれません。",
   ],
   "analytics_detail:read": [
     "Read event IDs, names and timestamps.",

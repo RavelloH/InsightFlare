@@ -317,23 +317,25 @@ export const toolDetails = {
       page: "page.limit 1–100 (default 20) and page.cursor from pagination.nextCursor.",
     },
     result:
-      "data array, pagination and range. Standalone event rows expose eventId/eventName/occurredAt; related events expose id/kind/occurredAt. Visitors expose visitorId/firstSeenAt/lastSeenAt/sessions/views; sessions expose sessionId/startedAt/endedAt/durationMs/views/events. Orders, newest first, expose eventId/orderId/occurredAt/currency/exponent/amountMinor/refundedMinor (all refunds so far)/kind/link/channel/referrer/campaign/device and, with convertTo, converted (null without a rate); amounts are text in minor units. Use actual returned IDs and range.",
+      "data array, pagination and range. Standalone event rows expose eventId/eventName/occurredAt. Related events, newest first, expose id/kind/eventName/occurredAt/pathname, where kind=pageview is a page view and custom any other event. Visitors expose visitorId/firstSeenAt/lastSeenAt/sessions/views and referrerHost of their first page in the range and country/deviceType of their latest; sessions expose sessionId/startedAt/endedAt/durationMs/views/events and entryPath/referrerHost/country/deviceType of their first page. Unknown values are null, as is the referrerHost of a direct visit. Orders, newest first, expose eventId/orderId/occurredAt/currency/exponent/amountMinor/refundedMinor (all refunds so far)/kind/link/channel/referrer/campaign/device and, with convertTo, converted (null without a rate); amounts are text in minor units. Use actual returned IDs and range.",
     limitations: [
-      "Visitor/session/related activity requires journey:read. Record identities are pseudonymous. Funnel stages use ordered progression. unconverted_in_range means the preceding step was reached but this step was not reached in the report; it does not distinguish expired from still-pending journeys.",
+      "Visitor/session/related activity requires journey:read. Paths have no query string or fragment. Record identities are pseudonymous. Funnel stages use ordered progression. unconverted_in_range means the preceding step was reached but this step was not reached in the report; it does not distinguish expired from still-pending journeys.",
     ],
   },
   get_record: {
-    useCases: ["Read one known permitted event, session or visitor summary."],
+    useCases: [
+      "Read one known permitted event, page view, session or visitor summary.",
+    ],
     parameters: {
       subject: "Authorized site.",
-      type: "Match the searched record type.",
+      type: "Match the searched record type; event also for a page view of a related list.",
       includeRelated:
         "Optional; requires journey:read. Includes anonymous session and visitor IDs for an event or visitor ID for a session when present.",
       id: "Returned record ID.",
       timeRange: "Use the same resolved range, maximum seven days.",
     },
     result:
-      "data record summary and resolved range. Event details include the event name; includeRelated adds anonymous IDs only, never real identity, URLs or payload.",
+      "data record summary and resolved range. Event details include the event name and, with journey:read, the pathname. Visitors and sessions have the fields of search_records. includeRelated adds anonymous IDs only. Real identity, city, query strings, full referrer addresses and payload are never returned.",
     limitations: ["Do not identify pseudonymous visitors."],
   },
   query_system: {
