@@ -278,8 +278,8 @@ export function registerNotificationScenarios(context: E2eContext) {
         authorization: "Bearer e2e-resend-api-key",
         body: expect.objectContaining({
           from: "InsightFlare E2E <notifications@e2e.test>",
-          subject: "InsightFlare email test",
-          text: expect.stringContaining("Resend email configuration"),
+          subject: "InsightFlare notification test",
+          text: expect.stringContaining("it also verifies Resend delivery."),
           to: [ownerA?.email],
         }),
         id: "e2e-email-1",
