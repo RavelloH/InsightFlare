@@ -13,7 +13,7 @@ export const toolDetails = {
     ],
     parameters: {},
     result:
-      "authentication, current scopes and access mode (or API-key team/site restriction). The reauthorization guidance field describes how to edit connection permissions; ordinary edits do not require reauthorization.",
+      "authentication, current scopes and access mode (or API-key team/site restriction). The reauthorization guidance field describes how to edit connection permissions; ordinary edits do not require reauthorization. Its everyCall scopes apply to every call, and furtherScopes lists what an operation needs besides them.",
     limitations: [
       "Connection scope is not target permission. Use discover for a specific site or team.",
     ],
@@ -46,7 +46,7 @@ export const toolDetails = {
       limit: "Bound the page; use items or sites/teams as documented.",
     },
     result:
-      "Project discovery returns items and pagination.nextCursor; search name/domain/private slug. Site/team discovery returns sites/teams with cursor. Concrete resources include identifiers and a continuation. Static catalogs return paged items, hasMore and cursor. Capability items include their query subject and requiredScopes; effectiveScopes describes target-resolved access when a subject is supplied.",
+      "Project discovery returns items and pagination.nextCursor; search name/domain/private slug. Site/team discovery returns sites/teams with cursor. For an OAuth connection, everySite holds the teamId and effective scopes shared by all sites on that page; one that differs between them is on each site instead. Concrete resources include identifiers and a continuation. Static catalogs return paged items, hasMore and cursor. Capability items include their query subject and requiredScopes; effectiveScopes describes target-resolved access when a subject is supplied.",
     limitations: [
       "Static definitions and visible tools are not proof that every operation or binding is authorized. Registered event identifiers are not evidence of site enablement, occurrences, or write permission.",
       "Metric/dimension entries distinguish selectable input identifiers from result-only fields in uses. Use queryType to avoid mixing namespaces. Consult each use meaning, field path and grain; generic metric IDs may have different semantics in different queries. Additive only over disjoint observations; never sum unique counts across overlapping groups.",
@@ -92,7 +92,7 @@ export const toolDetails = {
         "Optional array of up to 16 unique exact top-level data field names from the executed response; [] omits data fields except pagination. Not JSON paths or wildcards. Omit for the full result. Selection happens after authorization and query execution, not in the provider. Pagination and meta are retained; unknown fields fail on execution.",
     },
     result:
-      "data contains operation-specific results. meta includes queryType (type and view), operation, subject, requestedScope, plannedScope, filterApplied, resolvedRange, provider metadata and referenceRange if applicable. plannedScope is the logical plan, not a guarantee about physical execution. Realtime omits resolvedRange. resultFields is echoed if supplied. Non-execution modes return validated params and logical plan information; selection keys are checked only on execution.",
+      "data contains operation-specific results. meta includes queryType (type and view), operation, subject, requestedScope, plannedScope, filterApplied, resolvedRange, capturedAtMs (when the data was read), provider metadata and referenceRange if applicable. plannedScope is the logical plan, not a guarantee about physical execution. Realtime omits resolvedRange. resultFields is echoed if supplied. Non-execution modes return validated params and logical plan information; selection keys are checked only on execution.",
     limitations: [
       "Do not infer causation from a breakdown or sum distinct counts across buckets.",
     ],

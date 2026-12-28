@@ -135,6 +135,7 @@ import { compareMode, isComparable, readQueryType } from "./query-registry";
 import {
   projectComparisonBreakdown,
   projectComparisonTrendBounds,
+  projectQueryMeta,
   projectQueryResult,
   projectRetentionObservation,
 } from "./query-result";
@@ -273,10 +274,9 @@ export async function executeMcpQueryBatch<T>(
     );
     return { ...r, ...diagnostics };
   });
-  // Account for both the structured object and the JSON escaped in SDK text.
+  // Count the JSON as it is escaped in the text of the response.
   // Reserve space for every error first, then admit smaller results first.
-  const size = (r: unknown) =>
-    serializedUtf8ByteLength(r) + serializedUtf8ByteLength(JSON.stringify(r));
+  const size = (r: unknown) => serializedUtf8ByteLength(JSON.stringify(r));
   const bounded = normalized.map((r) => ({
     id: r.id,
     ok: false as const,
@@ -596,7 +596,7 @@ export function toolsFor(
       return {
         data: projectQueryResult(result.data, input.resultFields),
         meta: {
-          ...result.meta,
+          ...projectQueryMeta(result.meta),
           queryType: type,
           operation: "explore",
           subject: input.subject,
@@ -1343,7 +1343,7 @@ export function toolsFor(
             source: result.meta.source,
             approximateVisitors: result.meta.approximateVisitors,
           }
-        : result.meta;
+        : projectQueryMeta(result.meta);
     const data =
       op === "filter-values" &&
       result.data &&

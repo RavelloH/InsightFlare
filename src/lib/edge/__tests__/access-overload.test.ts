@@ -13,6 +13,7 @@ import type { Env } from "@/lib/edge/types";
 import { integrations } from "@/lib/hono/routes/integrations";
 import { v1Routes } from "@/lib/hono/routes/v1";
 import type { AppEnv } from "@/lib/hono/types";
+import { toolPayload } from "@/lib/mcp/__tests__/tool-payload";
 import { digest, opaque } from "@/lib/oauth/core";
 
 const origin = "https://instance.example.org";
@@ -136,7 +137,7 @@ async function listFunnels(token: string) {
   return {
     status: response.status,
     body: (await response.json()) as {
-      result?: { isError?: boolean; structuredContent?: unknown };
+      result?: { isError?: boolean; content?: { text?: string }[] };
     },
   };
 }
@@ -147,7 +148,7 @@ describe("access checks while D1 is overloaded", () => {
     const { status, body } = await listFunnels(apiKey);
     expect(status).toBe(200);
     expect(body.result?.isError).not.toBe(true);
-    expect(body.result?.structuredContent).toMatchObject({ items: [] });
+    expect(toolPayload(body.result)).toMatchObject({ items: [] });
     expect(timesSent("SELECT id FROM sites")).toBe(2);
     // The refused "last used" time neither fails the call nor is repeated.
     const writes = sent.filter((sql) => /^\s*UPDATE/i.test(sql));
@@ -188,7 +189,7 @@ describe("access checks while D1 is overloaded", () => {
     const { status, body } = await listFunnels(token);
     expect(status).toBe(200);
     expect(body.result?.isError).not.toBe(true);
-    expect(body.result?.structuredContent).toMatchObject({ items: [] });
+    expect(toolPayload(body.result)).toMatchObject({ items: [] });
     expect(timesSent("UPDATE oauth_grants")).toBe(1);
   });
 

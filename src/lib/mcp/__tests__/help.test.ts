@@ -146,7 +146,6 @@ describe("agent help contracts", () => {
       expect(() => help({ topic: "index" }, p)).toThrow("invalid_topic");
       const bytes = Buffer.byteLength(
         JSON.stringify({
-          structuredContent: compact,
           content: [{ type: "text", text: JSON.stringify(compact) }],
         }),
       );
@@ -199,7 +198,6 @@ describe("agent help contracts", () => {
         const response = help({ topic: topic.id, item, detail: "full" });
         const bytes = Buffer.byteLength(
           JSON.stringify({
-            structuredContent: response,
             content: [{ type: "text", text: JSON.stringify(response) }],
           }),
           "utf8",
@@ -219,7 +217,6 @@ describe("agent help contracts", () => {
       function checkBudget(response: unknown, label: string) {
         const bytes = Buffer.byteLength(
           JSON.stringify({
-            structuredContent: response,
             content: [{ type: "text", text: JSON.stringify(response) }],
           }),
           "utf8",

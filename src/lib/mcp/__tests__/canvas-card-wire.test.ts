@@ -43,14 +43,13 @@ describe("MCP Canvas-only bounded typed dataset results", () => {
     expect(compact.data.datasets).toEqual(base.datasets);
     expect(compact.data.datasets[0]?.rows).toHaveLength(168);
     expect(base.queries[0]).toHaveProperty("current", matrix);
-    expect(
+    const response = boundedMcpCanvasCardReceipt(compact, limit);
+    // Only worth sending when the escaped text is what exceeds the budget.
+    expect(serializedUtf8ByteLength(response)).toBeLessThan(
       serializedUtf8ByteLength({
         content: [{ type: "text", text: JSON.stringify(compact) }],
-        structuredContent: compact,
       }),
-    ).toBeGreaterThan(limit);
-
-    const response = boundedMcpCanvasCardReceipt(compact, limit);
+    );
     expect(response?.structuredContent).toBe(compact);
     expect(JSON.parse(response!.content[0]!.text)).toEqual({
       type: "canvas_card_data_reference",
