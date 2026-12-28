@@ -1,3 +1,4 @@
+import { PREPARE_TAGGED } from "@/lib/db/d1-runtime";
 import type { SafeFilterShape } from "@/lib/edge/analytics-engine/filter-shape";
 import {
   currentHotspotCollector,
@@ -6,6 +7,7 @@ import {
 import {
   currentQueryFilterShape,
   currentQueryIdentity,
+  preparedQueryIdentity,
   type TrustedQueryIdentity,
 } from "@/lib/edge/analytics-engine/query-registry";
 import { isD1Overload } from "@/lib/edge/runtime/d1-overload";
@@ -450,6 +452,16 @@ function wrapD1Database<T extends D1Database | D1DatabaseSession>(
       if (property === "prepare") {
         return (sql: string) =>
           wrapD1Statement(target.prepare(sql), logger, statementKind(sql));
+      }
+      if (property === PREPARE_TAGGED) {
+        return (sql: string, tag?: string) =>
+          wrapD1Statement(
+            target.prepare(sql),
+            logger,
+            statementKind(sql),
+            0,
+            preparedQueryIdentity(tag),
+          );
       }
       if (property === "batch") {
         return <T>(statements: D1PreparedStatement[]) =>

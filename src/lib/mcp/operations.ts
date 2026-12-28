@@ -420,6 +420,7 @@ export async function discoverMcpNotificationRules(
     sql: `SELECT ${notificationRuleSummary} FROM notification_rules
           WHERE team_id=? AND id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT ?`,
     bindings: [teamId, cursor ?? "", search, limit + 1],
+    tag: "mcp.notification_rules.all",
   });
   const items = results.slice(0, limit);
   const hasMore = results.length > limit;
@@ -442,6 +443,7 @@ export async function readMcpNotificationRule(
   const rule = await db.first({
     sql: `SELECT ${notificationRuleSummary} FROM notification_rules WHERE team_id=? AND id=?`,
     bindings: [teamId, id],
+    tag: "mcp.notification_rules.first",
   });
   if (!rule) throw Error("unavailable");
   const to = Math.floor(now / 1000);
@@ -450,6 +452,7 @@ export async function readMcpNotificationRule(
     sql: `SELECT delivery_status AS status, COUNT(*) AS count FROM notification_messages
           WHERE rule_id=? AND team_id=? AND created_at>=? AND created_at<? GROUP BY delivery_status ORDER BY delivery_status`,
     bindings: [id, teamId, from, to],
+    tag: "mcp.notification_messages.delivery",
   });
   return { data: { ...rule, delivery: { from, to, statuses: results } } };
 }
@@ -512,6 +515,7 @@ export async function runExtra(
           cursor?.id ?? "",
           input.limit + 1,
         ],
+        tag: "mcp.scheduled_task_runs.all",
       });
       const items = results.slice(0, input.limit);
       const last = items.at(-1);
@@ -542,6 +546,7 @@ export async function runExtra(
     }>({
       sql: "SELECT task_key AS taskKey,status,COUNT(*) AS runs FROM scheduled_task_runs WHERE scope_type='system' AND started_at_ms >= ? AND started_at_ms < ? GROUP BY task_key,status",
       bindings: [from, to],
+      tag: "mcp.scheduled_task_runs.summary",
     });
     return {
       data: {
@@ -572,6 +577,7 @@ export async function runExtra(
         END AS reason_category
         FROM scheduled_task_runs WHERE id=? AND scope_type='system'`,
       bindings: [id],
+      tag: "mcp.scheduled_task_runs.first",
     });
     if (!data) throw Error("unavailable");
     return { data };

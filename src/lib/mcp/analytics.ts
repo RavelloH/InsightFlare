@@ -335,6 +335,7 @@ export function toolsFor(
         accessDb.first({
           sql: "SELECT id FROM sites WHERE team_id=? AND id=?",
           bindings: [teamId, id],
+          tag: "mcp.sites.first",
         }),
       );
     if (!(await sites.get(id))) throw Error("denied");
@@ -477,6 +478,7 @@ export function toolsFor(
             await accessDb.all<{ id: string }>({
               sql: "SELECT id FROM sites WHERE team_id=? ORDER BY id",
               bindings: [teamId],
+              tag: "mcp.sites.all",
             })
           ).results.map((row) => row.id)
         : [...siteIds].sort();
@@ -1414,6 +1416,7 @@ export function toolsFor(
       const rows = await accessDb.all<{ id: string }>({
         sql: "SELECT id FROM sites WHERE team_id=?",
         bindings: [teamId],
+        tag: "mcp.sites.all",
       });
       return {
         scopes: principal.scopes,
@@ -1784,6 +1787,7 @@ export function toolsFor(
             }>({
               sql: "SELECT id,title,occurred_at AS occurredAt FROM annotations WHERE site_id=? AND id>? AND instr(lower(title),lower(?))>0 ORDER BY id LIMIT ?",
               bindings: [target.id, cursor ?? "", search, limit + 1],
+              tag: "annotations.list",
             });
             return {
               items: rows.results.slice(0, limit),
@@ -1805,6 +1809,9 @@ export function toolsFor(
               search,
               limit + 1,
             ],
+            tag: saved
+              ? "mcp.saved_filters.all"
+              : "mcp.analysis_definitions.all",
           });
           return {
             items: rows.results.slice(0, limit),
@@ -1825,6 +1832,7 @@ export function toolsFor(
             JSON.stringify(siteIds),
             limit + 1,
           ],
+          tag: "mcp.discover.sites",
         });
         return {
           hasMore: rows.results.length > limit,

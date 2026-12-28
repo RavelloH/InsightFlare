@@ -41,7 +41,7 @@ export async function readConfig(
         }),
         1,
       ),
-      { tag: "system-config.ts.configs.first" },
+      { tag: "system.configs.first" },
     ),
   );
   if (!row?.value_json) return null;
