@@ -12,6 +12,7 @@ import {
   type ScopedExploreRequest,
   ScopedExploreSubjectSchema,
 } from "@/lib/api-v1/contract/dto/explore";
+import { publicRule } from "@/lib/api-v1/contract/dto/public-rule";
 import {
   checkSessionPathInput,
   sessionPathShape,
@@ -34,6 +35,7 @@ import {
   resourceSubject,
   subject,
 } from "./operations";
+import type { ArgumentSchema } from "./parameter-hint";
 import {
   queryTopics,
   type QueryType,
@@ -301,7 +303,7 @@ export const query = z.strictObject({
     .max(16)
     .refine(
       (fields) => new Set(fields).size === fields.length,
-      "duplicate result fields",
+      publicRule("duplicate result fields"),
     )
     .optional(),
 });
@@ -321,7 +323,7 @@ const insightFilters = z
       .max(50)
       .refine(
         (ids) => new Set(ids).size === ids.length,
-        "Select distinct site IDs",
+        publicRule("Select distinct site IDs"),
       )
       .optional(),
     from: z.iso.date().optional(),
@@ -332,7 +334,7 @@ const insightFilters = z
   })
   .refine(({ from, to }) => !from || !to || from < to, {
     path: ["to"],
-    message: "Use an exclusive end date after the start date",
+    ...publicRule("Use an exclusive end date after the start date"),
   });
 
 export const schemas = {
@@ -429,6 +431,35 @@ export const schemas = {
   }),
 };
 export type Tool = keyof typeof schemas;
+
+const writeTools = new Set<string>([
+  "save_resource",
+  "delete_resource",
+  "create_site",
+  "update_site",
+  "update_site_settings",
+]);
+/**
+ * The schema behind an error, which is public in get_help. Only the property
+ * with the error is needed. A write checks its data with other schemas, whose
+ * paths look the same, so it has none here.
+ */
+export const argumentSchema: ArgumentSchema = (tool, args, path) => {
+  const type = tool === "query" ? readQueryType(args) : undefined;
+  const ofParams = type && path[0] === "params";
+  if (!ofParams && (!Object.hasOwn(schemas, tool) || writeTools.has(tool)))
+    return undefined;
+  const depth = ofParams ? 1 : 0;
+  const schema = ofParams
+    ? paramsSchema(type, Boolean((args as { compareTo?: unknown }).compareTo))
+    : schemas[tool as Tool];
+  const key = path[depth];
+  const property =
+    schema instanceof z.ZodObject && typeof key === "string"
+      ? (schema.shape as Record<string, z.ZodType | undefined>)[key]
+      : undefined;
+  return property ? { schema: property, depth: depth + 1 } : { schema, depth };
+};
 export type ScopePrincipal = Pick<Principal, "kind" | "scopes">;
 
 /** This opt-in branch must not widen the previously published query and
