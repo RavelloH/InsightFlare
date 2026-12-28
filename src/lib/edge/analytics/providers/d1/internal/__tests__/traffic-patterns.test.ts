@@ -3,7 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
 
-import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import {
+  createSqliteD1Database,
+  type SqliteD1Trace,
+} from "@/lib/db/__tests__/sqlite-d1";
 import {
   createQueryTime,
   prepareScopedQuery,
@@ -27,6 +30,7 @@ async function read(
   timeZone = "UTC",
   filters = parseFilterDsl("", analyticsFilterRegistry),
   lateEvent = false,
+  plan?: string[],
 ) {
   const db = new DatabaseSync(":memory:");
   try {
@@ -67,8 +71,9 @@ async function read(
         source, visit_id, node_count, payload_bytes)
       VALUES (1, 'e1', 7, ${day + 5 * HOUR}, ${day + 5 * HOUR}, 'server', 'early', 4, 40);`);
     }
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
     const env = {
-      DB: createSqliteD1Database(db),
+      DB: createSqliteD1Database(db, trace),
       MAIN_SECRET: "local-traffic-patterns-test",
     } as never;
     const prepared = prepareScopedQuery("traffic-patterns", {
@@ -76,7 +81,7 @@ async function read(
       time: createQueryTime(day, day + 24 * HOUR, "UTC", day + 24 * HOUR),
       filters,
     }).filters!;
-    return await queryTrafficPatternsFromD1(
+    const report = await queryTrafficPatternsFromD1(
       env,
       "site-a",
       window,
@@ -84,6 +89,13 @@ async function read(
       basis,
       timeZone,
     );
+    plan?.push(
+      ...db
+        .prepare(`EXPLAIN QUERY PLAN ${trace.preparedSql.at(-1)!}`)
+        .all(...trace.bindings.at(-1)!)
+        .map((row) => String(row.detail)),
+    );
+    return report;
   } finally {
     db.close();
   }
@@ -119,6 +131,15 @@ describe("traffic patterns from D1", () => {
       ],
       unplaced: { views: 2, sessions: 2 },
     });
+  });
+
+  it("finds the offset of a visit without comparing it with every zone", async () => {
+    const plan: string[] = [];
+    await read("visitor", "UTC", undefined, false, plan);
+    const offsets = plan.filter((step) => /^(SCAN|SEARCH) offsets/.test(step));
+    expect(offsets).toEqual([
+      expect.stringMatching(/^SEARCH offsets USING AUTOMATIC .*\(zone=\?\)/),
+    ]);
   });
 
   it("places a session known only by an event on either clock", async () => {
