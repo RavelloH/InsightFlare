@@ -18,6 +18,7 @@ import {
   canvasDistributionGroups,
   CanvasDistributionPlot,
   distributionNote,
+  placeWideningBins,
 } from "./canvas-plot-distribution";
 import {
   axisName,
@@ -124,17 +125,20 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
     },
     new Set(groups.map((group) => group.key)),
   );
+  const widening = placeWideningBins(props, data, prior);
   const priorOf = new Map(prior?.groups.map((group) => [group.key, group]));
   const polarity = canvasMetricPolarity(y, props.model.visual);
   const full = groups.flatMap((g) => g.rows);
   const priorFull = groups.flatMap((g) => priorOf.get(g.key)?.rows ?? []);
-  const xd = nice(
-      range(
-        [...full, ...priorFull].flatMap(({ first, last }) => [first, last]),
-      ),
-      f,
-      true,
-    ),
+  const xd: [number, number] = widening
+      ? [0, widening.ticks.length - 1]
+      : nice(
+          range(
+            [...full, ...priorFull].flatMap(({ first, last }) => [first, last]),
+          ),
+          f,
+          true,
+        ),
     yd = range(
       [...full, ...priorFull].map(({ height }) => height),
       true,
@@ -192,21 +196,16 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
       });
     for (const [i, v] of group.rows.entries()) {
       const key = JSON.stringify([group.key, i]);
-      const text = [
-        label(props, series, v.row),
-        label(props, xInterval ?? example, v.row),
-        label(props, y, v.row),
-      ]
+      const bounds =
+        widening?.title(v) ?? label(props, xInterval ?? example, v.row);
+      const density = widening?.share(v) ?? label(props, y, v.row);
+      const text = [label(props, series, v.row), bounds, density]
         .filter(Boolean)
         .join(" · ");
-      const bounds = label(props, xInterval ?? example, v.row);
-      let tip = tipOf(
-        props,
-        series ? label(props, series, v.row) : bounds,
-        v.row,
-        [y],
-        group.color,
-      );
+      let tip: SvgTip = {
+        title: series ? label(props, series, v.row) : bounds,
+        rows: [{ label: y.column.label, value: density, color: group.color }],
+      };
       if (series)
         tip = {
           ...tip,
@@ -229,7 +228,10 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
               props,
               key,
               v.count,
-              was && { value: was.count, text: label(props, prior.y, was.row) },
+              was && {
+                value: was.count,
+                text: widening?.share(was) ?? label(props, prior.y, was.row),
+              },
               gold,
               polarity,
             ),
@@ -270,7 +272,9 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
       : sampled;
   return {
     // Ticks are values of the sampled field, written in its format.
-    x: ticks(props, f, true, xd, x, valueField),
+    x: widening
+      ? widening.ticks.map((text, index) => ({ point: x(index), text }))
+      : ticks(props, f, true, xd, x, valueField),
     y: groupTicks,
     allY: true,
     grid: "x",

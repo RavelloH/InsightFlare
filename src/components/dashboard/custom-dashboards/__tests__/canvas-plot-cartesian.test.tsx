@@ -510,6 +510,173 @@ describe("Canvas plot rendered coordinates", () => {
     );
   });
 
+  describe("auto bins that widen away from zero", () => {
+    const edges = [0, 1_000, 60_000, 3_600_000];
+    /** Two groups of counts over the edges, as a card's query returns them. */
+    const bins = (
+      counts: Readonly<Record<string, readonly number[]>>,
+      spacing?: "widening",
+    ): DatasetTable => {
+      const totals = (values: readonly number[]) =>
+        values.reduce((a, b) => a + b, 0);
+      const data = source(
+        "reads",
+        [
+          col("device", "string"),
+          { ...col("d_bin", "interval"), unit: "ms" },
+          { ...col("d_value", "number", "measure"), unit: "ms" },
+          col("d_frequency", "integer", "measure"),
+          { ...col("d_density", "number", "measure"), unit: null },
+          { ...col("d_ratio", "number", "measure"), unit: "ratio" },
+        ],
+        Object.entries(counts).flatMap(([device, values]) =>
+          values.map((count, i) => ({
+            device,
+            d_bin: {
+              lower: edges[i]!,
+              upper: edges[i + 1]!,
+              upperInclusive: i === values.length - 1,
+            },
+            d_value: edges[i + 1]!,
+            d_frequency: count,
+            d_density: count / totals(values) / (edges[i + 1]! - edges[i]!),
+            d_ratio: totals(values.slice(0, i + 1)) / totals(values),
+          })),
+        ),
+      );
+      const statistics = Object.keys(counts).map((key) => ({
+        key,
+        statistics: { d: { underflow: 0, overflow: 0, spacing } },
+      }));
+      return {
+        ...data,
+        metadata: { ...data.metadata, provider: { statistics } },
+      };
+    };
+    const sceneOf = (
+      presetId: string,
+      fields: Readonly<Record<string, string>>,
+      data: DatasetTable,
+      reference: readonly DatasetTable[] = [],
+    ) => {
+      const visual = presetVisualizationSchema.parse({
+        mode: "preset",
+        presetId,
+        presetVersion: 1,
+        bindings: Object.fromEntries(
+          Object.entries(fields).map(([key, fieldId]) => [
+            key,
+            [{ datasetId: data.id, fieldId }],
+          ]),
+        ),
+      });
+      const model = buildCanvasViewModel(visual, [data], reference, "bigCube");
+      expect(model.issues).toEqual([]);
+      return canvasDistributionScene({
+        model,
+        size: "bigCube",
+        locale: "en",
+        messages: getRuntimeMessages("en"),
+      })!;
+    };
+    const histogram = { bin: "d_bin", frequency: "d_frequency" };
+
+    it("draws a histogram as equally wide bins with their counts", () => {
+      const scene = sceneOf(
+        "histogram",
+        histogram,
+        bins({ all: [10, 80, 30] }, "widening"),
+        [bins({ all: [5, 20, 0] })],
+      );
+      expect(
+        scene.bins.map(({ first, last, height }) => [first, last, height]),
+      ).toEqual([
+        [0, 1, 10],
+        [1, 2, 80],
+        [2, 3, 30],
+      ]);
+      // Last period keeps to the same bins.
+      expect(
+        scene.reference?.bins.map(({ first, last, height }) => [
+          first,
+          last,
+          height,
+        ]),
+      ).toEqual([
+        [0, 1, 5],
+        [1, 2, 20],
+        [2, 3, 0],
+      ]);
+      // Each edge is a tick, named by the value it stands for.
+      expect(scene.xAxis).toEqual({ domain: [0, 3], ticks: [0, 1, 2, 3] });
+      expect(scene.xAxis.ticks.map(scene.xFormat)).toEqual([
+        "0s",
+        "1s",
+        "1m",
+        "1h",
+      ]);
+      expect(scene.rows.map(({ title }) => title)).toEqual([
+        "[0s, 1s)",
+        "[1s, 1m)",
+        "[1m, 1h]",
+      ]);
+      expect(scene.yName).toBe("d_frequency");
+    });
+
+    it("keeps uneven bins of a request on their own even axis", () => {
+      const scene = sceneOf(
+        "histogram",
+        histogram,
+        bins({ all: [10, 80, 30] }),
+      );
+      expect(scene.bins.map(({ first, last }) => [first, last])).toEqual([
+        [0, 1_000],
+        [1_000, 60_000],
+        [60_000, 3_600_000],
+      ]);
+    });
+
+    it("rises to 100% in a CDF and draws a density as each bin's share", () => {
+      const data = bins({ all: [10, 60, 30] }, "widening");
+      const cdf = sceneOf(
+        "cdf",
+        { value: "d_value", cumulativeRatio: "d_ratio" },
+        data,
+      );
+      expect(cdf.rows.map(({ x, values }) => [x, values.g0])).toEqual([
+        [1, 0.1],
+        [2, 0.7],
+        [3, 1],
+      ]);
+      expect(cdf.groups[0]?.start).toBe(0);
+      const density = sceneOf(
+        "density",
+        { value: "d_value", density: "d_density" },
+        data,
+      );
+      [0.1, 0.6, 0.3].forEach((share, i) =>
+        expect(density.bins[i]?.height).toBeCloseTo(share),
+      );
+      expect(density.rows.map(({ tip }) => tip[0]?.value)).toEqual([
+        "10%",
+        "60%",
+        "30%",
+      ]);
+      expect(density.yFormat(0.5)).toBe("50%");
+    });
+
+    it("labels the edges under a violin", () => {
+      const html = renderPlot(
+        "violin",
+        bins({ Desktop: [10, 60, 30], Phone: [40, 50, 10] }, "widening"),
+        { group: ["device"], value: ["d_value"], density: ["d_density"] },
+      );
+      for (const edge of ["1s", "1m", "1h"])
+        expect(html).toContain(">" + edge + "</text>");
+      expect(html).toContain('aria-label="Phone · [1s, 1m) · 50%"');
+    });
+  });
+
   it("draws no zero-area scatter bubble and represents positive sizes by area", () => {
     const data = source(
       "xy",
