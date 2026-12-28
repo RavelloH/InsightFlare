@@ -1,5 +1,6 @@
 import { createDatabaseRuntime } from "@/lib/db";
 import { aiLedger } from "@/lib/edge/ai/workers-ai";
+import { reconcilePayloadIndexOwnership } from "@/lib/edge/events/payload-index-lifecycle";
 import { expireSmartIndexCandidates } from "@/lib/edge/events/smart-index-diagnostics";
 import { cleanupOAuth } from "@/lib/oauth/maintenance";
 
@@ -195,6 +196,19 @@ export async function runDatabaseMaintenance(
         );
         return null;
       });
+  const smartIndexOwnership = context.shouldStop?.()
+    ? null
+    : await reconcilePayloadIndexOwnership(
+        createDatabaseRuntime(env.DB),
+        now,
+        context.shouldStop,
+      ).catch(async () => {
+        await logger.warn(
+          "smart_index_reconcile_failed",
+          "Smart Index ownership reconciliation failed",
+        );
+        return null;
+      });
   const summary = {
     oauthDeleted,
     ...(aiUsageDaysDeleted === null ? {} : { aiUsageDaysDeleted }),
@@ -202,6 +216,13 @@ export async function runDatabaseMaintenance(
     ...(smartIndexCandidatesDeleted === null
       ? {}
       : { smartIndexCandidatesDeleted }),
+    ...(smartIndexOwnership === null
+      ? {}
+      : {
+          smartIndexRepairs: smartIndexOwnership.repaired,
+          smartIndexOrphans: smartIndexOwnership.orphaned,
+          smartIndexOwnershipConflicts: smartIndexOwnership.conflicts,
+        }),
     ...deleted,
     staleRunsMarkedFailed,
   };

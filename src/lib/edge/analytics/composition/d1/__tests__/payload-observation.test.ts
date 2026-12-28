@@ -153,6 +153,11 @@ describe("payload index observation middleware", () => {
       },
     ]);
     expect(trace.preparedSql).toHaveLength(5);
+    const businessStatements: string[] = trace.preparedSql.slice(0, 3);
+    for (const sql of businessStatements) {
+      expect(sql).not.toContain("/plan");
+      expect(sql).not.toContain("/amount");
+    }
     // Values occur only in business query bindings.
     expect(
       trace.bindings.filter((bindings: unknown[]) => bindings.includes("pro")),

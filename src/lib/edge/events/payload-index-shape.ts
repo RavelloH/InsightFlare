@@ -1,3 +1,6 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+
 import type { FilterCondition } from "@/lib/filter-contract/filters";
 
 /** event_payload_indexes.value_type: 1 = string, 2 = number. */
@@ -58,7 +61,10 @@ export function payloadFilterShape(
   }
 }
 
-/** Fixed compiler annotation. Paths come from the validated scalar grammar. */
+/** Opaque compiler annotation. Data values and path text stay out of the SQL marker. */
 export function payloadIndexMarker(shape: PayloadFilterShape): string {
-  return `/*insightflare_payload:${shape.path}:${shape.valueType}*/`;
+  const hash = bytesToHex(
+    sha256(utf8ToBytes(JSON.stringify([shape.path, shape.valueType]))),
+  );
+  return `/*insightflare_payload:${hash}*/`;
 }

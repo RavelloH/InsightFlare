@@ -51,9 +51,7 @@ export function withPayloadReadCosts<T>(
 
 export function d1PayloadMarkers(sql: string): readonly string[] | undefined {
   if (!payloadReadCosts.getStore()) return;
-  const matches = sql.match(
-    /\/\*insightflare_payload:(?:\/[A-Za-z_][A-Za-z0-9_-]{0,63}){1,8}:[12]\*\//g,
-  );
+  const matches = sql.match(/\/\*insightflare_payload:[a-f0-9]{64}\*\//g);
   return matches ? [...new Set(matches)] : undefined;
 }
 

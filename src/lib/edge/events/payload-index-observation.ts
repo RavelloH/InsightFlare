@@ -395,7 +395,7 @@ export function decodePayloadObservationBuckets(
     const buckets: Record<string, PayloadObservationBucket> = {};
     for (const [day, value] of Object.entries(parsed)) {
       if (!/^\d{1,9}$/.test(day)) continue;
-      const bucket =
+      const bucket: Record<string, unknown> =
         typeof value === "object" && value && !Array.isArray(value)
           ? (value as Record<string, unknown>)
           : { requests: value };
