@@ -1361,8 +1361,6 @@ export function DashboardBody({
           </DashboardReadTransportProvider>
         )}
       </AutoTransition>
-
-      {project?.fixed?.notices}
       <AutoResizer initial={false} duration={0.2}>
         <AutoTransition
           transitionKey={editing ? "editing" : "viewing"}

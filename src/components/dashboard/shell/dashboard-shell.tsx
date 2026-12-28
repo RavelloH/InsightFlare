@@ -388,20 +388,18 @@ export function DashboardShell({
   const activeTeamName = liveActiveTeamSlug
     ? activeTeam?.name || liveActiveTeamSlug
     : "";
-  const activeSiteName = hasActiveSite
-    ? resolvedSites.find((site) => site.slug === resolvedActiveSiteSlug)
-        ?.name ||
-      (authorizedActiveSite?.slug === resolvedActiveSiteSlug
-        ? authorizedActiveSite.name
-        : "") ||
-      resolvedActiveSiteSlug
-    : "";
-  const activeSiteId = hasActiveSite
-    ? resolvedSites.find((site) => site.slug === resolvedActiveSiteSlug)?.id ||
-      (authorizedActiveSite?.slug === resolvedActiveSiteSlug
-        ? authorizedActiveSite.id
-        : "")
-    : "";
+  const activeSiteRecord = hasActiveSite
+    ? (resolvedSites.find(({ id }) => id === resolvedActiveSiteSlug) ??
+      resolvedSites.find(({ slug }) => slug === resolvedActiveSiteSlug) ??
+      (authorizedActiveSite &&
+      [authorizedActiveSite.id, authorizedActiveSite.slug].includes(
+        resolvedActiveSiteSlug,
+      )
+        ? authorizedActiveSite
+        : undefined))
+    : undefined;
+  const activeSiteName = activeSiteRecord?.name ?? resolvedActiveSiteSlug;
+  const activeSiteId = activeSiteRecord?.id ?? "";
   const isRealtimeRoute = Boolean(
     hasActiveSite && activeSiteBase && mainSiteSection === "realtime",
   );
@@ -738,9 +736,7 @@ export function DashboardShell({
   useLayoutEffect(() => {
     const allowedTeamIds = new Set(teams.map((team) => team.id));
     const allowedSiteIds = new Set(sidebarSites.map((site) => site.id));
-    if (authorizedActiveSite?.slug === resolvedActiveSiteSlug) {
-      allowedSiteIds.add(authorizedActiveSite.id);
-    }
+    if (activeSiteId) allowedSiteIds.add(activeSiteId);
     const teamRoutes = new Map(
       teams.map(
         (team) => [team.id, "/" + locale + "/app/" + team.slug] as const,
