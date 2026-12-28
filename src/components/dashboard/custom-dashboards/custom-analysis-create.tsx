@@ -7,6 +7,7 @@ import { PageHeading } from "@insightflare/ui/page-heading";
 import { RadioGroup, RadioGroupItem } from "@insightflare/ui/radio-group";
 import { useQuery } from "@tanstack/react-query";
 
+import { useHydrated } from "@/hooks/use-hydrated";
 import {
   analysisHref,
   readCustomAnalysisCatalog,
@@ -140,6 +141,7 @@ function AnalysisDraftForm({
   locale,
   onApply,
 }: CustomAnalysisPageProps & { onApply: (draft: Omit<Draft, "id">) => void }) {
+  const hydrated = useHydrated();
   const copy = messages.customAnalyses;
   const common = messages.customDashboards;
   const search = useSearchParams();
@@ -322,6 +324,7 @@ function AnalysisDraftForm({
             id="custom-analysis-name"
             value={name}
             maxLength={120}
+            disabled={!hydrated}
             required
             onChange={(event) => setName(event.target.value)}
           />
@@ -329,6 +332,7 @@ function AnalysisDraftForm({
         {!official && (
           <RadioGroup
             className="grid gap-2 sm:grid-cols-3"
+            disabled={!hydrated}
             value={mode}
             onValueChange={(value) => {
               setMode(value);
