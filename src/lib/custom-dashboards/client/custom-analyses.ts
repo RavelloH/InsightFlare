@@ -45,6 +45,20 @@ function path(siteId: string, route = "") {
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  if (import.meta.env.VITE_DEMO_MODE === "1" && typeof window !== "undefined") {
+    const { handleDemoAnalysisResource } =
+      await import("@/lib/custom-dashboards/demo/custom-analyses");
+    init?.signal?.throwIfAborted();
+    const result = await handleDemoAnalysisResource(
+      new URL(url, window.location.origin),
+      init?.method ?? "GET",
+      typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      new Headers(init?.headers).get("if-match"),
+    );
+    if (!result.body.ok)
+      throw new CustomAnalysisRequestError(result.status, result.body.code);
+    return result.body as T;
+  }
   const response = await fetch(url, {
     cache: "no-store",
     credentials: "same-origin",
@@ -178,6 +192,19 @@ export async function readCustomAnalysisDraft(
   config: DashboardConfigV2,
   signal: AbortSignal,
 ): Promise<CanvasCardRead> {
+  if (import.meta.env.VITE_DEMO_MODE === "1" && typeof window !== "undefined") {
+    const { readDemoAnalysisCards } =
+      await import("@/lib/custom-dashboards/demo/custom-analyses");
+    const item = (
+      await readDemoAnalysisCards(siteId, [cardId], selection, config, signal)
+    ).cards[0];
+    if (!item || !("data" in item))
+      throw new CustomAnalysisRequestError(
+        item?.error.status ?? 502,
+        item?.error.code ?? "request_failed",
+      );
+    return item.data;
+  }
   const result = await request<{ data: CanvasCardRead }>(
     path(siteId, "/preview") + "&cardId=" + encodeURIComponent(cardId),
     { method: "POST", body: JSON.stringify({ ...selection, config }), signal },
@@ -185,7 +212,7 @@ export async function readCustomAnalysisDraft(
   return result.data;
 }
 
-export function readCustomAnalysisCardBatch(
+export async function readCustomAnalysisCardBatch(
   siteId: string,
   id: string,
   cardIds: readonly [string, ...string[]],
@@ -193,6 +220,20 @@ export function readCustomAnalysisCardBatch(
   signal: AbortSignal,
   onItem?: (item: CanvasCardBatchItem<CanvasCardRead>) => void,
 ) {
+  if (import.meta.env.VITE_DEMO_MODE === "1" && typeof window !== "undefined") {
+    const { demoAnalysisConfig, readDemoAnalysisCards } =
+      await import("@/lib/custom-dashboards/demo/custom-analyses");
+    const config = demoAnalysisConfig(siteId, id);
+    if (!config) throw new CustomAnalysisRequestError(404, "not_found");
+    const { cards } = await readDemoAnalysisCards(
+      siteId,
+      cardIds,
+      selection,
+      config,
+      signal,
+    );
+    return cards;
+  }
   const href = canvasSavedCardBatchRequest(id, cardIds, selection);
   const suffix = href.slice(href.indexOf("?") + 1);
   return readCanvasCardBatchUrl(

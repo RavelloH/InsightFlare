@@ -68,7 +68,8 @@ export function projectCanvasReadHost(
           draft,
           signal,
         );
-      if (!transport) return readSaved(cardId, selection, signal);
+      if (!transport || import.meta.env.VITE_DEMO_MODE === "1")
+        return readSaved(cardId, selection, signal);
       const { path, params } = projectSavedCardRequest(
         siteId,
         analysisId,
