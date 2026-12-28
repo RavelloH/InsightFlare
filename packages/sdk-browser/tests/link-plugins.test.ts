@@ -510,7 +510,7 @@ describe("the script", () => {
         "privacyPath",
         "elementsCore",
         "elementsName",
-        "targets",
+        "linkTarget",
         "record",
         "linkActivation",
       ]),

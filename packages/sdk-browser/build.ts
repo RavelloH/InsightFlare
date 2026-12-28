@@ -279,6 +279,23 @@ function checkFragments(
   }
 }
 
+/** Hand out short names in one fixed order. Terser would order them by the
+ * letters of each slice, and then slices repeat less of each other, which
+ * makes the compressed script larger. */
+const LETTERS = "etnirasoclduhmpgfybvkwxjqzETNIRASOCLDUHMPGFYBVKWXJQZ_$";
+const nthIdentifier = {
+  get(index: number) {
+    const characters = LETTERS + "0123456789";
+    let name = LETTERS[index % LETTERS.length];
+    let rest = Math.floor(index / LETTERS.length);
+    while (rest-- > 0) {
+      name += characters[rest % characters.length];
+      rest = Math.floor(rest / characters.length);
+    }
+    return name;
+  },
+};
+
 async function build() {
   checkSources();
   if (process.argv[2] === "--typecheck") return;
@@ -332,7 +349,11 @@ async function build() {
           IF_CMP: cmp,
         },
       },
-      mangle: { toplevel: true, reserved: ["cfg"] },
+      mangle: {
+        toplevel: true,
+        reserved: ["cfg"],
+        nth_identifier: nthIdentifier,
+      },
       nameCache: cache,
       format: { comments: false },
     });

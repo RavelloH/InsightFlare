@@ -35,6 +35,8 @@ export type Mode = TrackerMode;
 /** Addresses other than the page itself that transformUrl can change. */
 export type TargetType = Exclude<UrlContextType, "page">;
 export type CaptureRecord = CollectRecordV1;
+/** Only a performance record can have one. */
+type Quality = { quality?: unknown };
 
 export interface Visit {
   id_: string;
@@ -68,7 +70,7 @@ if (W["__insightflare_tracker_v6__"])
 const resolveEndpoint = (raw?: string, path?: string) => {
   try {
     if (!raw) return;
-    const url = path ? new URL(path, raw) : new URL(raw);
+    const url = new URL(path || raw, raw);
     if (/^https?:$/.test(url.protocol)) return url.href;
   } catch {}
 };
@@ -197,22 +199,19 @@ export const body = (records: CaptureRecord[]) =>
 export async function post(records: CaptureRecord[], outlive?: boolean) {
   if (!endpoint) return false;
   const epoch = S.epoch_;
-  let keepalive = !!S.hiding_ || !!outlive;
-  const request = {
-    // Never send the page's cookies or HTTP credentials, even same-origin.
-    credentials: "omit",
-    ...(IF_URL_PARAMETER_POLICY ||
+  let keepalive = !!(S.hiding_ || outlive);
+  const noReferrer =
+    IF_URL_PARAMETER_POLICY ||
     (IF_PAGE_URL_HOOK &&
-      records.some((record) => S.pageUrlHook_!.rewritten_.has(record)))
-      ? { referrerPolicy: "no-referrer" as const }
-      : {}),
-  } as const;
+      records.some((record) => S.pageUrlHook_!.rewritten_.has(record)));
   try {
     // Timers (Queue) reach here without capture: reread live consent.
     if (!live(epoch)) return false;
     const send = (batch: CaptureRecord[]) =>
       fetch(endpoint, {
-        ...request,
+        // Never send the page's cookies or HTTP credentials, even same-origin.
+        credentials: "omit",
+        ...(noReferrer ? { referrerPolicy: "no-referrer" } : {}),
         method: "POST",
         body: body(batch),
         keepalive,
@@ -223,21 +222,18 @@ export async function post(records: CaptureRecord[], outlive?: boolean) {
       keepalive = false;
       return send(records);
     });
-    if (!live(epoch)) return false;
     // Older collectors reject the entire batch when an optional RUM quality
     // field is present. Keep the original records intact for queue accounting.
     if (
-      response.status === 422 &&
-      records.some((record) => record.kind === "performance" && record.quality)
-    ) {
-      const legacy = records.map((record) =>
-        record.kind === "performance" && record.quality
-          ? { ...record, quality: undefined }
-          : record,
-      );
-      response = (await send(legacy).catch(() => undefined)) ?? response;
-      if (!live(epoch)) return false;
-    }
+      live(epoch) &&
+      response.status == 422 &&
+      records.some((record) => (record as Quality).quality)
+    )
+      response =
+        (await send(
+          records.map((record) => ({ ...record, quality: undefined })),
+        ).catch(() => {})) || response;
+    if (!live(epoch)) return false;
     S.log_?.("status", response.status);
     return response;
   } catch {
@@ -489,39 +485,29 @@ export function startVisit(
     ref_: referrer,
     rev_: 0,
   };
-  if (
-    capture(
-      {
-        kind: "pageview",
-        visitId: visit.id_,
-        startedAt: at,
-        visitorId: S.visitor_?.(),
-        userId: S.user_,
-        userName: S.user_ && S.userName_,
-        previousVisitId: S.visit_?.id_,
-        navigation,
-      },
-      visit,
-      at,
-    )
-  ) {
-    S.visit_ = visit;
-    S.hadVisit_ = true;
-    visiting++;
-    try {
-      S.onVisit_?.(visit);
-    } finally {
-      visiting--;
-    }
-    if (!visiting) S.pre_?.(true);
-  } else if (!reentrant && admits(epoch)) {
+  const sent = capture(
+    {
+      kind: "pageview",
+      visitId: visit.id_,
+      startedAt: at,
+      visitorId: S.visitor_?.(),
+      userId: S.user_,
+      userName: S.user_ && S.userName_,
+      previousVisitId: S.visit_?.id_,
+      navigation,
+    },
+    visit,
+    at,
+  );
+  if (sent || (!reentrant && admits(epoch))) {
     // A dropped pageview must not give subsequent events the previous
     // Visit's URL/identity. Observe later routes without inventing a Visit.
-    S.visit_ = null;
+    S.visit_ = sent ? visit : null;
     S.hadVisit_ = true;
     visiting++;
     try {
-      S.onSkip_?.();
+      if (sent) S.onVisit_?.(visit);
+      else S.onSkip_?.();
     } finally {
       visiting--;
     }

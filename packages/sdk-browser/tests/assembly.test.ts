@@ -365,7 +365,9 @@ describe("assembly", () => {
     expect(customDomModules).not.toContain("privacyPath");
 
     const outboundModules = trackerModules(["outbound"], true);
-    expect(outboundModules).toContain("targets");
+    expect(outboundModules).toContain("linkTarget");
+    expect(outboundModules).not.toContain("targets");
+    expect(outboundModules).not.toContain("samePage");
     expect(outboundModules).toContain("elementsText");
     expect(outboundModules).not.toContain("elementsName");
     expect(outboundModules).not.toContain("privacyIdentifier");

@@ -20,93 +20,60 @@ type Entry = PerformanceEntry & {
 };
 
 const LCP = "largest-contentful-paint";
-const isTime = (value: number | undefined): value is number =>
-  Number.isFinite(value) && value! >= 0;
+const FCP = "first-contentful-paint";
+const SHIFT = "layout-shift";
 const interactionCount = () =>
-  (performance as Performance & { interactionCount?: number }).interactionCount;
+  (performance as Performance & { interactionCount?: number })
+    .interactionCount!;
+const prerendering = () =>
+  (document as Document & { prerendering?: boolean }).prerendering;
 
 let visit: Visit | undefined;
 let sampled = false;
 let stopped = false;
 let observer: PerformanceObserver | undefined;
-let earliest = 0;
-let activation = 0;
-let responseStart: number | undefined;
 let firstHidden = !IF_CMP && document.hidden && !prerendering() ? 0 : Infinity;
-let hidden = Infinity;
-let visibleSince = 0;
-let fresh = false;
+// The rest describes the measured Visit: begin() sets it, and nothing reads it
+// without one. Comparisons with a missing number or NaN are false throughout.
+let earliest: number;
+let activation: number;
+let responseStart: number | undefined;
+let hidden: number;
+let visibleSince: number;
+let fresh: boolean;
 let metrics: CollectPerformanceV1;
-let clsSupported = false;
-let clsStart = 0;
-let clsLast = -Infinity;
-let clsWindow = 0;
-let initialInteractions = 0;
-let minId = Infinity;
-let maxId = 0;
-let interactions: { id: number; start: number; duration: number }[] = [];
+let clsSupported: boolean;
+let clsStart: number;
+let clsLast: number;
+let clsWindow: number;
+let initialInteractions: number;
+let minId: number;
+let maxId: number;
+let interactions: { id_: number; start_: number; duration: number }[];
 let inpAnomaly: CollectPerformanceAnomalyV1 | undefined;
 
-function set(metric: keyof CollectPerformanceV1, value: number | null) {
-  if (metrics[metric] === value) return;
-  metrics[metric] = value;
-  fresh = true;
+function set(metric: keyof CollectPerformanceV1, value: number) {
+  if (metrics[metric] !== value) {
+    metrics[metric] = value;
+    fresh = true;
+  }
 }
 
-function applyInteraction(entry: Entry, now: number) {
-  const { startTime, duration } = entry;
-  // Event Timing duration uses 8 ms quantization.
-  if (!isTime(duration) || startTime + duration > now + 8) {
-    // Retain one timing-only example per report. Never record an event name,
-    // target, input, or the browser's interaction identifier.
-    inpAnomaly ??= {
-      startTimeMs: startTime,
-      durationMs: Number.isFinite(duration) ? duration : null,
-      documentAgeMs: now,
-    };
-    fresh = true;
-    return;
-  }
-  const id = entry.interactionId ?? 0;
-  if (
-    !Number.isSafeInteger(id) ||
-    id < 0 ||
-    (!id && entry.entryType === "event") ||
-    startTime + duration > hidden + 8
-  )
-    return;
-  if (id) {
-    minId = Math.min(minId, id);
-    maxId = Math.max(maxId, id);
-  }
-  // The first-input API also covers fast input below the event threshold.
-  // Match its event timing when both observers report the same input.
-  const previous = interactions.find(
-    (item) =>
-      (id && item.id === id) || ((!id || !item.id) && item.start === startTime),
-  );
-  if (previous) {
-    previous.id ||= id;
-    previous.duration = Math.max(previous.duration, duration);
-  } else {
-    interactions.push({ id, start: startTime, duration });
-  }
-  interactions.sort((a, b) => b.duration - a.duration);
-  if (interactions.length > 10) interactions.pop();
-}
+/** Shifts can be seen, so none so far means zero. */
+const measureShifts = () => metrics.cls ?? set("cls", 0);
 
 function apply(entry: Entry) {
-  const start = entry.startTime;
+  const { startTime: start, entryType: type, duration } = entry;
   const now = performance.now();
-  if (!isTime(start) || start < earliest || start > now + 8) return;
-  const type = entry.entryType;
-  if (type === "event" || type === "first-input") {
-    if (start >= visibleSince && start < hidden) applyInteraction(entry, now);
-  } else if (type === "layout-shift") {
-    if (start < visibleSince || start >= hidden) return;
-    clsSupported = true;
-    if (metrics.cls === null) set("cls", 0);
-    if (entry.hadRecentInput || !isTime(entry.value)) return;
+  if (!(start >= earliest && start <= now + 8)) return;
+  if (type === "paint" || type === LCP) {
+    if (start < firstHidden && (type === LCP || entry.name === FCP))
+      set(type === LCP ? "lcp" : "fcp", Math.max(0, start - activation));
+  } else if (start < visibleSince || start >= hidden) {
+    // Interactions and shifts only count while the page can be seen.
+  } else if (type === SHIFT) {
+    measureShifts();
+    if (entry.hadRecentInput || !(entry.value >= 0)) return;
     if (start - clsLast >= 1000 || start - clsStart >= 5000) {
       clsStart = start;
       clsWindow = 0;
@@ -114,18 +81,53 @@ function apply(entry: Entry) {
     clsWindow += entry.value;
     clsLast = start;
     set("cls", Math.max(metrics.cls!, clsWindow));
-  } else if (start < firstHidden) {
-    const elapsed = Math.max(0, start - activation);
-    if (entry.name === "first-contentful-paint") set("fcp", elapsed);
-    else if (type === LCP) set("lcp", elapsed);
+  } else if (!(duration >= 0 && start + duration <= now + 8)) {
+    // Event Timing duration uses 8 ms quantization. Retain one timing-only
+    // example per report. Never record an event name, target, input, or the
+    // browser's interaction identifier.
+    inpAnomaly ??= {
+      startTimeMs: start,
+      durationMs: duration, // NaN and Infinity serialize as null.
+      documentAgeMs: now,
+    };
+    fresh = true;
+  } else {
+    const id = entry.interactionId ?? 0;
+    if (
+      !Number.isSafeInteger(id) ||
+      id < 0 ||
+      (!id && type === "event") ||
+      start + duration > hidden + 8
+    )
+      return;
+    if (id) {
+      minId = Math.min(minId, id);
+      maxId = Math.max(maxId, id);
+    }
+    // The first-input API also covers fast input below the event threshold.
+    // Match its event timing when both observers report the same input.
+    const previous = interactions.find(
+      (item) =>
+        (id && item.id_ === id) ||
+        ((!id || !item.id_) && item.start_ === start),
+    );
+    if (previous) {
+      previous.id_ ||= id;
+      previous.duration = Math.max(previous.duration, duration);
+    } else interactions.push({ id_: id, start_: start, duration });
+    interactions.sort((a, b) => b.duration - a.duration).splice(10);
   }
 }
 
 function stop() {
   observer?.disconnect();
   visit = observer = undefined;
-  interactions = [];
-  inpAnomaly = undefined;
+}
+
+/** Revoked, or disabled at runtime: nothing more is measured on this page. */
+function halt() {
+  stopped = sampled;
+  stop();
 }
 
 function begin(started?: Visit | null) {
@@ -143,40 +145,41 @@ function begin(started?: Visit | null) {
   visit = started;
   fresh = true; // A sampled Visit can have five unavailable metrics.
   metrics = { ttfb: null, fcp: null, lcp: null, cls: null, inp: null };
+  interactions = [];
+  inpAnomaly = undefined;
   clsSupported = false;
-  clsStart = clsWindow = maxId = 0;
+  activation = clsStart = clsWindow = maxId = 0;
   clsLast = -Infinity;
-  minId = Infinity;
-  responseStart = undefined;
+  hidden = minId = Infinity;
   try {
     // Restore and explicit-consent lifetimes may not import earlier entries.
-    const newLifetime = started.restored_ || IF_CMP;
+    const newLifetime = IF_CMP || started.restored_;
     const navigation = performance.getEntriesByType("navigation")[0] as
       Entry | undefined;
     activation = navigation?.activationStart || 0;
     // Buffered prerender paint may predate activation; interactions and
     // layout shifts still require an active, visible page.
     earliest = newLifetime ? performance.now() : 0;
-    visibleSince = newLifetime ? earliest : activation;
+    visibleSince = earliest || activation;
     if (newLifetime) firstHidden = document.hidden ? earliest : Infinity;
-    hidden = document.hidden ? firstHidden : Infinity;
-    initialInteractions = newLifetime ? (interactionCount() ?? 0) : 0;
-    if (!newLifetime) responseStart = navigation?.responseStart;
+    if (document.hidden) hidden = firstHidden;
+    initialInteractions = (newLifetime && interactionCount()) || 0;
+    responseStart = newLifetime ? undefined : navigation?.responseStart;
 
-    if (typeof PerformanceObserver !== "function") return;
+    // Without the API this throws, and the metrics stay null.
     observer = new PerformanceObserver((list) => {
       syncMode();
       if (visit !== started) return;
-      if (off("vitals")) {
-        stopped = true;
-        stop();
-      } else (list.getEntries() as Entry[]).forEach(apply);
+      if (off("vitals")) halt();
+      else (list.getEntries() as Entry[]).forEach(apply);
     });
-    const types = started.restored_
-      ? ["layout-shift", "event", "first-input"]
-      : ["paint", LCP, "layout-shift", "event", "first-input"];
     const supported = PerformanceObserver.supportedEntryTypes;
-    for (const type of types) {
+    for (const type of [
+      ...(started.restored_ ? [] : ["paint", LCP]),
+      SHIFT,
+      "event",
+      "first-input",
+    ]) {
       if (supported && !supported.includes(type)) continue;
       try {
         observer.observe({
@@ -184,9 +187,9 @@ function begin(started?: Visit | null) {
           buffered: !newLifetime,
           durationThreshold: 40,
         } as PerformanceObserverInit);
-        if (type === "layout-shift" && supported) {
+        if (type === SHIFT && supported) {
           clsSupported = true;
-          if (!document.hidden) set("cls", 0);
+          if (!document.hidden) measureShifts();
         }
       } catch {
         // A browser can support some entry types without supporting the rest.
@@ -199,65 +202,57 @@ function begin(started?: Visit | null) {
 
 function hideTime(timestamp?: number) {
   const now = performance.now();
-  return isTime(timestamp) && timestamp > 0 && timestamp <= now
-    ? timestamp
-    : now;
+  return timestamp! > 0 && timestamp! <= now ? timestamp! : now;
 }
 
 function report(end?: boolean, timestamp?: number) {
-  if (visit && off("vitals")) {
-    stopped = true;
-    stop();
-  } else if (visit) {
-    hidden = Math.min(hidden, hideTime(timestamp));
-    firstHidden = Math.min(firstHidden, hidden);
-    if (isTime(responseStart) && responseStart < firstHidden)
-      set("ttfb", Math.max(0, responseStart - activation));
-    observer?.takeRecords().forEach(apply as (entry: PerformanceEntry) => void);
-    if (interactions.length) {
-      // Ignore one high-latency interaction for each 50 interactions.
-      // Chromium's ID stride is a fallback for older browsers.
-      const count = interactionCount();
-      const estimated = maxId ? (maxId - minId) / 7 + 1 : 0;
-      const rank = Math.floor(
-        Math.max(
-          interactions.length,
-          isTime(count) ? count - initialInteractions : estimated,
-        ) / 50,
-      );
-      set(
-        "inp",
-        interactions[Math.min(rank, interactions.length - 1)].duration,
-      );
-    }
-    if (fresh) {
-      fresh = false;
-      const anomaly = inpAnomaly;
-      inpAnomaly = undefined;
-      visitRecord(visit, {
-        kind: "performance",
-        metrics,
-        quality: {
-          version: 2,
-          ...(cfg.sdkBuild ? { sdkBuild: cfg.sdkBuild } : {}),
-          documentAgeMs: Math.max(0, performance.now() - activation),
-          ...(anomaly ? { inpAnomaly: anomaly } : {}),
-        },
-      });
-    }
+  if (!visit) return;
+  if (off("vitals")) return halt();
+  hidden = Math.min(hidden, hideTime(timestamp));
+  firstHidden = Math.min(firstHidden, hidden);
+  if (responseStart! >= 0 && responseStart! < firstHidden)
+    set("ttfb", Math.max(0, responseStart! - activation));
+  observer?.takeRecords().forEach(apply as (entry: PerformanceEntry) => void);
+  if (interactions.length) {
+    // Ignore one high-latency interaction for each 50 interactions.
+    // Chromium's ID stride is a fallback for older browsers.
+    const count = interactionCount();
+    const seen =
+      count >= 0
+        ? count - initialInteractions
+        : maxId && (maxId - minId) / 7 + 1;
+    set(
+      "inp",
+      interactions[
+        Math.min(Math.max(0, Math.floor(seen / 50)), interactions.length - 1)
+      ].duration,
+    );
+  }
+  if (fresh) {
+    fresh = false;
+    // The record is a copy without the undefined fields.
+    visitRecord(visit, {
+      kind: "performance",
+      metrics,
+      quality: {
+        version: 2,
+        sdkBuild: cfg.sdkBuild,
+        documentAgeMs: Math.max(0, performance.now() - activation),
+        inpAnomaly,
+      },
+    });
+    inpAnomaly = undefined;
   }
   if (end) stop();
 }
 
 addEventListener("visibilitychange", () => {
-  if (!visit || document.hidden || hidden === Infinity) return;
-  visibleSince = performance.now();
-  hidden = Infinity;
-  if (clsSupported && metrics.cls === null) set("cls", 0);
+  if (visit && !document.hidden && hidden !== Infinity) {
+    visibleSince = performance.now();
+    hidden = Infinity;
+    if (clsSupported) measureShifts();
+  }
 });
-function prerendering() {
-  return (document as Document & { prerendering?: boolean }).prerendering;
-}
 if (prerendering())
   document.addEventListener(
     "prerenderingchange",
@@ -274,10 +269,7 @@ S.onVisit_ = (started) => {
 };
 S.modes_.push((mode) => {
   if (mode === "active") begin(S.visit_);
-  else {
-    stopped ||= sampled;
-    stop();
-  }
+  else halt();
 });
 hideHooks.push((end, timestamp) => {
   // UA Client Hints can delay the initial Visit until after the first hide.

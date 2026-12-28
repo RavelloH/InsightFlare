@@ -4,9 +4,9 @@ import { excludesPath } from "@insightflare/sdk-core/privacy-path";
 import { cleanUrl } from "@insightflare/sdk-core/privacy-url";
 import { api } from "../kernel";
 import { nameOf } from "./elementsName";
-import { onLink } from "./linkActivation";
+import { LinkPlace, onLink } from "./linkActivation";
+import { isWeb, target } from "./linkTarget";
 import { record } from "./record";
-import { isWeb, target } from "./targets";
 
 declare const cfg: RuntimeConfig;
 const files = cfg.fileDownloads!;
@@ -14,7 +14,7 @@ const files = cfg.fileDownloads!;
 const send = (properties: Record<string, string | undefined>) =>
   record("fileDownloads", "#file_download", properties);
 
-onLink("fileDownloads", ({ link_, url_ }) => {
+onLink(LinkPlace.fileDownloads, "fileDownloads", ({ link_, url_ }) => {
   if (!url_) return;
   const name = nameOf(link_!);
   if (/^(?:blob|data):$/.test(url_.protocol)) {
