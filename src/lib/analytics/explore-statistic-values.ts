@@ -289,12 +289,8 @@ function roundSteps(from: number, to: number, duration: boolean): number[] {
       ]
     : between(1, from, to);
   const first = steps.filter((step) => step <= from).at(-1) ?? from;
-  const last = steps.find((step) => step >= to && step > first);
-  return [
-    first,
-    ...steps.filter((step) => step > first && step < to),
-    last && Number.isFinite(last) ? last : to,
-  ];
+  const last = steps.findIndex((step) => step >= to && step > first);
+  return [first, ...steps.slice(0, last + 1).filter((step) => step > first)];
 }
 
 /** How many values each bin holds; the outer bins take any beyond them. */
@@ -365,10 +361,12 @@ export function autoExploreBinning(
   const values = samples.map(Number).filter(Number.isFinite);
   const edges = autoExploreEdges(values, bins);
   const fullest = Math.max(...countBins(edges, values));
-  // Even edges start below zero when a value does, and equal values share any.
+  // Even edges start below zero when a value does, equal values share any bin,
+  // and integers beyond the safe ones could round past a widening edge.
   if (
     fullest <= values.length * CROWDED_BIN ||
     edges[0]! < 0 ||
+    edges.at(-1)! > Number.MAX_SAFE_INTEGER ||
     values.every((value) => value === values[0])
   )
     return { edges };

@@ -355,9 +355,6 @@ describe("bounded Explore statistics", () => {
       edges: [1, 2, 5, 500],
       spacing: "widening",
     });
-    expect(
-      autoExploreBinning([1, 2, 3, 4, 5, 6, 1.7e308], 12).edges.at(-1),
-    ).toBe(1.7e308);
     const day = 86_400_000;
     expect(
       autoExploreBinning([1, 2, 3, 4, 5, 90 * day], 32, true).edges.slice(-3),
@@ -370,6 +367,7 @@ describe("bounded Explore statistics", () => {
     ["only zeros", [0, 0]],
     ["no values", []],
     ["a majority that no bins can split", [...Array(9).fill(0), 12]],
+    ["integers beyond the safe ones", [1, 2, 3, 4, 5, 1e18]],
     ["values below zero", [...Array(9).fill(-1), 900]],
     ["values far from zero", [...Array(9).fill(1_003), 1e6]],
   ])("keeps even auto bins for %s", (_, values: number[]) => {
