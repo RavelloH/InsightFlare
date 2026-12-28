@@ -6897,3 +6897,17 @@ projects:
       - API and MCP
       - Team permissions
       - Notifications
+
+customAnalyses:
+  title: "Custom Analysis"
+  create: "New analysis"
+  manage: "Manage analyses"
+  search: "Search analyses"
+  empty: "No analyses found."
+  loadFailed: "Could not load analyses."
+  forbidden: "Only project managers can create analyses."
+  previous: "Previous"
+  next: "Next"
+  archive: "Archive analysis"
+  archiveDescription: "The analysis will be removed from active project analyses."
+  copyOfficial: "Create an editable copy"

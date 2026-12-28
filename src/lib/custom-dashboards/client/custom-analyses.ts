@@ -1,0 +1,203 @@
+import { queryOptions } from "@tanstack/react-query";
+import type { z } from "zod";
+
+import { readCanvasCardBatchUrl } from "@/lib/custom-dashboards/client/api";
+import {
+  type CanvasCardBatchItem,
+  type CanvasCardSelection,
+  canvasSavedCardBatchRequest,
+} from "@/lib/custom-dashboards/contract/canvas-http";
+import type { DashboardConfigV2 } from "@/lib/custom-dashboards/contract/config-v2";
+import type {
+  createCustomAnalysisSchema,
+  CustomAnalysisDetail,
+  CustomAnalysisList,
+  updateCustomAnalysisSchema,
+} from "@/lib/custom-dashboards/contract/custom-analysis";
+import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
+import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
+
+const BASE = "/api/private/custom-analyses";
+
+export function analysisHref(
+  to: string,
+  search: URLSearchParams,
+  edit = false,
+) {
+  const selection = new URLSearchParams(search);
+  for (const key of ["edit", "official", "event"]) selection.delete(key);
+  if (edit) selection.set("edit", "1");
+  const suffix = serializeDashboardSearchParams(selection);
+  return suffix ? to + "?" + suffix : to;
+}
+
+export class CustomAnalysisRequestError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(code);
+  }
+}
+
+function path(siteId: string, route = "") {
+  return BASE + route + "?siteId=" + encodeURIComponent(siteId);
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, {
+    cache: "no-store",
+    credentials: "same-origin",
+    ...init,
+    headers: {
+      ...(init?.body ? { "content-type": "application/json" } : {}),
+      ...init?.headers,
+    },
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as {
+      code?: string;
+    } | null;
+    throw new CustomAnalysisRequestError(
+      response.status,
+      body?.code ?? "request_failed",
+    );
+  }
+  return (await response.json()) as T;
+}
+
+async function mutation<T>(
+  url: string,
+  method: string,
+  input?: unknown,
+  version?: string,
+): Promise<T> {
+  const result = await request<{ data: T }>(url, {
+    method,
+    ...(version ? { headers: { "if-match": '"' + version + '"' } } : {}),
+    ...(input ? { body: JSON.stringify(input) } : {}),
+  });
+  return result.data;
+}
+
+export const customAnalysisKeys = {
+  lists: (viewer: string, siteId: string) =>
+    ["project-analyses", viewer, siteId] as const,
+  detail: (viewer: string, siteId: string, id: string) =>
+    ["project-analysis", viewer, siteId, id] as const,
+};
+
+export function customAnalysisListQueryOptions(
+  viewer: string,
+  siteId: string,
+  search: string,
+  cursor?: string,
+) {
+  const url =
+    path(siteId) +
+    "&" +
+    new URLSearchParams({ search, ...(cursor ? { cursor } : {}) });
+  return queryOptions({
+    queryKey: [...customAnalysisKeys.lists(viewer, siteId), search, cursor],
+    queryFn: async ({ signal }) =>
+      (await request<{ data: CustomAnalysisList }>(url, { signal })).data,
+    staleTime: 15_000,
+  });
+}
+
+export function customAnalysisDetailQueryOptions(
+  viewer: string,
+  siteId: string,
+  id: string,
+) {
+  return queryOptions({
+    queryKey: customAnalysisKeys.detail(viewer, siteId, id),
+    queryFn: async ({ signal }) =>
+      (
+        await request<{ data: CustomAnalysisDetail }>(
+          path(siteId, "/" + encodeURIComponent(id)),
+          { signal },
+        )
+      ).data,
+    staleTime: 15_000,
+  });
+}
+
+export function createCustomAnalysis(
+  siteId: string,
+  input: z.input<typeof createCustomAnalysisSchema>,
+) {
+  return mutation<CustomAnalysisDetail>(path(siteId), "POST", input);
+}
+
+export function updateCustomAnalysis(
+  siteId: string,
+  id: string,
+  version: string,
+  input: z.input<typeof updateCustomAnalysisSchema>,
+) {
+  return mutation<CustomAnalysisDetail>(
+    path(siteId, "/" + encodeURIComponent(id)),
+    "PATCH",
+    input,
+    version,
+  );
+}
+
+export function copyCustomAnalysis(
+  siteId: string,
+  id: string,
+  version: string,
+  name: string,
+) {
+  return mutation<CustomAnalysisDetail>(
+    path(siteId, "/" + encodeURIComponent(id) + "/copy"),
+    "POST",
+    { name },
+    version,
+  );
+}
+
+export function archiveCustomAnalysis(
+  siteId: string,
+  id: string,
+  version: string,
+) {
+  return mutation<{ id: string }>(
+    path(siteId, "/" + encodeURIComponent(id)),
+    "DELETE",
+    undefined,
+    version,
+  );
+}
+
+export async function readCustomAnalysisDraft(
+  siteId: string,
+  cardId: string,
+  selection: CanvasCardSelection,
+  config: DashboardConfigV2,
+  signal: AbortSignal,
+): Promise<CanvasCardRead> {
+  const result = await request<{ data: CanvasCardRead }>(
+    path(siteId, "/preview") + "&cardId=" + encodeURIComponent(cardId),
+    { method: "POST", body: JSON.stringify({ ...selection, config }), signal },
+  );
+  return result.data;
+}
+
+export function readCustomAnalysisCardBatch(
+  siteId: string,
+  id: string,
+  cardIds: readonly [string, ...string[]],
+  selection: CanvasCardSelection,
+  signal: AbortSignal,
+  onItem?: (item: CanvasCardBatchItem<CanvasCardRead>) => void,
+) {
+  const href = canvasSavedCardBatchRequest(id, cardIds, selection);
+  const suffix = href.slice(href.indexOf("?") + 1);
+  return readCanvasCardBatchUrl(
+    path(siteId, "/" + encodeURIComponent(id)) + "&" + suffix,
+    signal,
+    onItem,
+  );
+}

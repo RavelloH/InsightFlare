@@ -50,6 +50,7 @@ import {
   groupSiteSections,
   type SiteNavigationSection,
 } from "@/components/dashboard/common/site-navigation";
+import { CustomAnalysisMenu } from "@/components/dashboard/custom-dashboards/custom-analysis-navigation";
 import {
   CustomDashboardsSidebarGroup,
   useDashboardBreadcrumbName,
@@ -561,29 +562,58 @@ export function DashboardShell({
   // The second row, for sections that are split further.
   const settingsTitles = settingsSectionTitles(messages.siteSettings);
   const topbarSubsections =
-    hasActiveSite && activeSiteBase && mainSiteSection === "settings"
-      ? SETTINGS_SECTIONS.map((section) => ({
-          key: `settings-${section}` as const,
-          href: `${activeSiteBase}/settings`,
-          label: settingsTitles[section],
-          queryKey: "section",
-          queryValue: section,
-          queryDefault: section === "basic",
-          notice: unsavedSections.includes(section)
-            ? {
-                label: messages.siteSettings.unsaved.message,
-                tone: "pending" as const,
-              }
-            : undefined,
-        }))
-      : siteNavigation.pages.map((page) => ({
-          ...page,
-          // The group already carries the name of this page.
-          label:
-            messages.navigation[
-              page.key === "visitors" ? "visitorList" : page.key
-            ],
-        }));
+    hasActiveSite &&
+    activeSiteBase &&
+    activeSiteId &&
+    mainSiteSection === "events"
+      ? [
+          {
+            key: "events" as const,
+            href: activeSiteBase + "/events",
+            label: messages.navigation.events,
+            active:
+              mainSiteSubSection !== "analysis" &&
+              mainSiteSubSection !== "official",
+          },
+          {
+            key: "custom-analysis" as const,
+            href: activeSiteBase + "/events/analysis",
+            label: messages.customAnalyses.title,
+            active: mainSiteSubSection === "analysis",
+            menu: (
+              <CustomAnalysisMenu
+                base={activeSiteBase + "/events/analysis"}
+                viewer={user.id}
+                siteId={activeSiteId}
+                canCreate={canManageActiveTeam}
+                messages={messages}
+              />
+            ),
+          },
+        ]
+      : hasActiveSite && activeSiteBase && mainSiteSection === "settings"
+        ? SETTINGS_SECTIONS.map((section) => ({
+            key: `settings-${section}` as const,
+            href: `${activeSiteBase}/settings`,
+            label: settingsTitles[section],
+            queryKey: "section",
+            queryValue: section,
+            queryDefault: section === "basic",
+            notice: unsavedSections.includes(section)
+              ? {
+                  label: messages.siteSettings.unsaved.message,
+                  tone: "pending" as const,
+                }
+              : undefined,
+          }))
+        : siteNavigation.pages.map((page) => ({
+            ...page,
+            // The group already carries the name of this page.
+            label:
+              messages.navigation[
+                page.key === "visitors" ? "visitorList" : page.key
+              ],
+          }));
   const isAdminObservabilityRoute =
     isRequestObservationRoute || isSystemPerformanceRoute;
   const isGeoRoute = Boolean(

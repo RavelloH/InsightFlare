@@ -1,5 +1,6 @@
 import {
   memo,
+  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -10,11 +11,17 @@ import {
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@insightflare/ui/dropdown-menu";
+import {
   HORIZONTAL_SCROLLBAR_OPTIONS,
   OverlayScrollbar,
 } from "@insightflare/ui/overlay-scrollbar";
 import {
   RiAlertLine,
+  RiArrowDownSLine,
   RiCalendar2Line,
   RiComputerLine,
   RiDashboardLine,
@@ -68,6 +75,8 @@ type AnalyticsTabKey =
   | "attribution"
   | "patterns"
   | "events"
+  | "custom-analysis"
+  | `official-${string}`
   | "funnels"
   | "goals"
   | "revenue"
@@ -100,7 +109,7 @@ interface AnalyticsTabNotice {
   /** News is green, something left to do is yellow. */
   tone: "news" | "pending";
 }
-interface AnalyticsTabItem {
+export interface AnalyticsTabItem {
   key: AnalyticsTabKey;
   href: string;
   label: string;
@@ -111,6 +120,7 @@ interface AnalyticsTabItem {
   active?: boolean;
   /** Marks the tab with a dot and says why. */
   notice?: AnalyticsTabNotice;
+  menu?: ReactNode;
 }
 interface AnalyticsTabsProps {
   items: AnalyticsTabItem[];
@@ -142,6 +152,8 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "attribution") return RiNodeTree;
   if (key === "patterns") return RiCalendar2Line;
   if (key === "events") return RiFlashlightLine;
+  if (key === "custom-analysis" || key.startsWith("official-"))
+    return RiFileChartLine;
   if (key === "funnels") return RiFilter2Line;
   if (key === "goals") return RiTargetLine;
   if (key === "revenue") return RiMoneyDollarCircleLine;
@@ -236,7 +248,7 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
   const normalizedPathname = normalizePathname(pathname || "");
   const scrollHostRef = useRef<HTMLDivElement | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
-  const linkRefs = useRef<Map<AnalyticsTabKey, HTMLAnchorElement>>(new Map());
+  const linkRefs = useRef<Map<AnalyticsTabKey, HTMLElement>>(new Map());
   const leftMaskRef = useRef<HTMLDivElement | null>(null);
   const rightMaskRef = useRef<HTMLDivElement | null>(null);
   const leftVisibleRef = useRef(false);
@@ -453,25 +465,41 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
           {items.map((item) => {
             const isActive = resolvedActiveKey === item.key;
             const AnalyticsIcon = getAnalyticsSectionIcon(item.key);
+            const className = cn(
+              "relative inline-flex items-center gap-1.5 px-2 py-3 text-xs whitespace-nowrap transition-colors",
+              isActive
+                ? "text-primary"
+                : "text-muted-foreground hover:text-foreground",
+            );
+            const attach = (node: HTMLElement | null) => {
+              if (node) linkRefs.current.set(item.key, node);
+              else linkRefs.current.delete(item.key);
+            };
+            if (item.menu)
+              return (
+                <DropdownMenu key={item.key}>
+                  <DropdownMenuTrigger
+                    ref={attach}
+                    className={className}
+                    aria-current={isActive ? "page" : undefined}
+                  >
+                    <AnalyticsIcon className="size-3.5" />
+                    {item.label}
+                    <RiArrowDownSLine className="size-3.5" aria-hidden />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    {item.menu}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              );
 
             return (
               <Link
                 key={item.key}
-                ref={(node) => {
-                  if (node) {
-                    linkRefs.current.set(item.key, node);
-                  } else {
-                    linkRefs.current.delete(item.key);
-                  }
-                }}
+                ref={attach}
                 href={hrefForItem(item)}
                 aria-current={isActive ? "page" : undefined}
-                className={cn(
-                  "relative inline-flex items-center gap-1.5 px-2 py-3 text-xs whitespace-nowrap transition-colors",
-                  isActive
-                    ? "text-primary"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
+                className={className}
               >
                 <AnalyticsIcon className="size-3.5" />
                 <span className="inline-flex items-center">

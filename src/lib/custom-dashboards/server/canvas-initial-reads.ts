@@ -1,6 +1,9 @@
 import "@tanstack/react-start/server-only";
 
-import { canvasSavedCardRequest } from "@/lib/custom-dashboards/contract/canvas-http";
+import {
+  canvasSavedCardRequest,
+  projectSavedCardRequest,
+} from "@/lib/custom-dashboards/contract/canvas-http";
 import type {
   DashboardCardV2,
   DashboardConfigV2,
@@ -33,6 +36,7 @@ import {
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
 
+import type { CanvasProjectPolicy } from "./canvas-host";
 import { readPrivateCanvasCardData } from "./canvas-private";
 import { canvasSelectionReadInput } from "./dashboards";
 
@@ -77,6 +81,7 @@ export function startCanvasDashboardReads(
   input: {
     readonly dashboardId: string;
     readonly dashboardTeamId: string | null;
+    readonly project?: Extract<CanvasProjectPolicy, { kind: "site" }>;
     readonly session: EdgeSessionClaims;
     /** Zone of the account; without it the browser's cookie decides. */
     readonly timeZone?: string;
@@ -126,15 +131,19 @@ export function startCanvasDashboardReads(
   const scheduler = createCanvasRequestScheduler({ retainSettled: true });
   const reads: DeferredPrivateReads = {};
   for (const card of cards) {
-    const { path, params } = canvasSavedCardRequest(
-      input.dashboardId,
-      card.id,
-      selection,
-    );
+    const { path, params } = input.project
+      ? projectSavedCardRequest(
+          input.project.siteId,
+          input.dashboardId,
+          card.id,
+          selection,
+        )
+      : canvasSavedCardRequest(input.dashboardId, card.id, selection);
     // The browser asks again for a card that got no answer here, and for that
     // one alone.
     const read = readPrivateCanvasCardData(request, env, {
       ...shared,
+      project: input.project,
       card,
       visibleOnly: true,
       scheduler,

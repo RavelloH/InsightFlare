@@ -14,7 +14,7 @@ type DashboardSnapshot = { dashboard: DashboardTransportDetail } | null;
 /** First-screen card reads that were started before the page. */
 export interface DashboardOpeningReads {
   /** The saved version of the dashboard that they belong to. */
-  readonly revision: number;
+  readonly revision: number | string;
   /** The period that they were read for. */
   readonly window: TimeWindow;
   readonly reads: DeferredPrivateReads;

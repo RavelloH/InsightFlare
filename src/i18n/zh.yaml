@@ -6774,3 +6774,17 @@ projects:
       - API 与 MCP
       - 团队权限
       - 通知
+
+customAnalyses:
+  title: "自定义分析"
+  create: "新建分析"
+  manage: "管理分析"
+  search: "搜索分析"
+  empty: "没有找到分析。"
+  loadFailed: "无法加载分析。"
+  forbidden: "只有项目管理员可以新建分析。"
+  previous: "上一页"
+  next: "下一页"
+  archive: "归档分析"
+  archiveDescription: "此分析将从项目的活跃分析中移除。"
+  copyOfficial: "创建可编辑副本"

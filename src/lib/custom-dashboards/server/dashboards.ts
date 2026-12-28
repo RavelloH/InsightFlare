@@ -989,7 +989,7 @@ export function canvasSelectionReadInput(
 
 type SingleCanvasCardInput = Parameters<typeof ReadPrivateCanvasCardData>[2];
 
-async function readSinglePrivateCanvasCard(
+export async function readSinglePrivateCanvasCard(
   request: Request,
   env: Env,
   input: SingleCanvasCardInput,
@@ -1009,7 +1009,7 @@ async function readSinglePrivateCanvasCard(
   }
 }
 
-async function readPrivateCanvasBatch(
+export async function readPrivateCanvasBatch(
   request: Request,
   env: Env,
   config: DashboardConfigV2,

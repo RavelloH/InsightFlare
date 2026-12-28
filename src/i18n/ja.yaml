@@ -6791,3 +6791,17 @@ projects:
       - API と MCP
       - チームの権限
       - 通知
+
+customAnalyses:
+  title: "カスタム分析"
+  create: "分析を新規作成"
+  manage: "分析を管理"
+  search: "分析を検索"
+  empty: "分析が見つかりません。"
+  loadFailed: "分析を読み込めませんでした。"
+  forbidden: "分析を作成できるのはプロジェクト管理者です。"
+  previous: "前へ"
+  next: "次へ"
+  archive: "分析をアーカイブ"
+  archiveDescription: "この分析はプロジェクトの有効な分析から除外されます。"
+  copyOfficial: "編集できるコピーを作成"

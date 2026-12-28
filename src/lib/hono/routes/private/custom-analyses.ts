@@ -4,8 +4,13 @@ import {
   inspectJsonBudget,
   readBoundedBody,
 } from "@/lib/api-v1/application/request-budget";
+import { parseCanvasCardBatchIds } from "@/lib/custom-dashboards/contract/canvas-http";
 import { DASHBOARD_LIMITS } from "@/lib/custom-dashboards/contract/config";
 import { customAnalysisIdSchema } from "@/lib/custom-dashboards/contract/custom-analysis";
+import {
+  parseCanvasCardSelection,
+  previewCanvasCardSchema,
+} from "@/lib/custom-dashboards/contract/resource-v2";
 import { resolvePrivateSiteForSession } from "@/lib/edge/auth/site-access";
 import { checkOriginOrReferer } from "@/lib/hono/middleware/public-api-gate";
 import type { AppEnv } from "@/lib/hono/types";
@@ -83,12 +88,14 @@ async function customAnalyses(c: Context<AppEnv>) {
   const method = c.req.method;
   const id = c.req.param("analysisId");
   const copy = c.req.routePath.endsWith("/copy");
+  const preview = c.req.routePath.endsWith("/preview");
   if (id && !customAnalysisIdSchema.safeParse(id).success)
     return fail("not_found", 404);
-  if (method !== "GET") {
-    if (!checkOriginOrReferer(c.req.raw) || site.canManage !== true)
-      return fail("forbidden", 403);
-  }
+  if (
+    method !== "GET" &&
+    (!checkOriginOrReferer(c.req.raw) || site.canManage !== true)
+  )
+    return fail("forbidden", 403);
   if (import.meta.env.VITE_DEMO_MODE === "1")
     return fail("data_unavailable", 503);
 
@@ -107,6 +114,73 @@ async function customAnalyses(c: Context<AppEnv>) {
   const { runCustomAnalysisResource } =
     await import("@/lib/custom-dashboards/server/custom-analyses");
   const params = url.searchParams;
+  const view = params.get("view");
+  if (preview || (method === "GET" && id && view === "data-batch")) {
+    const [
+      { validateProjectCanvasConfig },
+      {
+        canvasSelectionReadInput,
+        readPrivateCanvasBatch,
+        readSinglePrivateCanvasCard,
+      },
+    ] = await Promise.all([
+      import("@/lib/custom-dashboards/server/canvas-project-config"),
+      import("@/lib/custom-dashboards/server/dashboards"),
+    ]);
+    const request = c.req.raw;
+    if (preview) {
+      const draft = previewCanvasCardSchema.safeParse(body?.json);
+      const cardId = params.get("cardId");
+      if (!draft.success || !cardId || params.getAll("cardId").length !== 1)
+        return fail("invalid_input", 400);
+      const { config, ...selection } = draft.data;
+      const project = {
+        kind: "site",
+        siteId: site.id,
+        revision: "draft",
+      } as const;
+      const checked = await validateProjectCanvasConfig(
+        config,
+        project,
+        async () => identity,
+        { preview: true },
+      );
+      if (!checked.ok) return fail("invalid_config", 400);
+      const input = canvasSelectionReadInput(
+        session,
+        null,
+        checked.config,
+        selection,
+      );
+      const card = checked.config.cards.find(
+        (candidate) => candidate.id === cardId,
+      );
+      if (!input || !card) return fail("invalid_input", 400);
+      return readSinglePrivateCanvasCard(request, c.env, {
+        ...input,
+        project,
+        card,
+      });
+    }
+    const cardIds = parseCanvasCardBatchIds(params);
+    const selection = parseCanvasCardSelection(params);
+    if (!cardIds || !selection || !id) return fail("invalid_input", 400);
+    const result = await runCustomAnalysisResource(
+      c.env,
+      { site, identity },
+      { action: "read", id },
+    );
+    if (!result.ok) return fail(result.code, failureStatus[result.code]);
+    if (!("config" in result.data))
+      throw new Error("custom analysis detail missing");
+    const { config, version } = result.data;
+    const input = canvasSelectionReadInput(session, null, config, selection);
+    if (!input) return fail("invalid_input", 400);
+    return readPrivateCanvasBatch(request, c.env, config, cardIds, {
+      ...input,
+      project: { kind: "site", siteId: site.id, revision: version },
+    });
+  }
   const query = {
     search: params.get("search") ?? undefined,
     limit: params.has("limit") ? Number(params.get("limit")) : undefined,
@@ -146,6 +220,7 @@ async function customAnalyses(c: Context<AppEnv>) {
 export const privateCustomAnalysisRoutes = new Hono<AppEnv>();
 privateCustomAnalysisRoutes.get("/", customAnalyses);
 privateCustomAnalysisRoutes.post("/", customAnalyses);
+privateCustomAnalysisRoutes.post("/preview", customAnalyses);
 privateCustomAnalysisRoutes.get("/:analysisId", customAnalyses);
 privateCustomAnalysisRoutes.patch("/:analysisId", customAnalyses);
 privateCustomAnalysisRoutes.delete("/:analysisId", customAnalyses);

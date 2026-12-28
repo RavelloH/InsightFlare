@@ -6777,3 +6777,17 @@ projects:
       - API 與 MCP
       - 團隊權限
       - 通知
+
+customAnalyses:
+  title: "自訂分析"
+  create: "新增分析"
+  manage: "管理分析"
+  search: "搜尋分析"
+  empty: "找不到分析。"
+  loadFailed: "無法載入分析。"
+  forbidden: "只有專案管理員可以新增分析。"
+  previous: "上一頁"
+  next: "下一頁"
+  archive: "封存分析"
+  archiveDescription: "此分析將從專案的使用中分析移除。"
+  copyOfficial: "建立可編輯副本"
