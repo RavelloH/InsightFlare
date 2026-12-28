@@ -55,6 +55,7 @@ import {
   leadingLabelLetter,
   resolveFaviconUrlForLabel,
   sanitizeHostname,
+  sitePageUrl,
   toAbsoluteHttpsUrl,
 } from "@/components/dashboard/site-pages/overview/overview-url";
 import {
@@ -161,6 +162,18 @@ describe("recently split dashboard helpers", () => {
     expect(isInsideDetailDrawer(inside.querySelector("button"))).toBe(true);
     expect(isInsideDetailDrawer(inside)).toBe(false);
     expect(isInsideDetailDrawer(null)).toBe(false);
+  });
+
+  it("keeps the address of a page path on the site", () => {
+    for (const [path, address] of [
+      ["/docs/", "https://example.com/docs/"],
+      ["/docs//guide", "https://example.com/docs//guide"],
+      ["//other.example/docs/", "https://example.com//other.example/docs/"],
+      ["/\\other.example/", "https://example.com//other.example/"],
+      ["/%E5%86%85/", "https://example.com/%E5%86%85/"],
+    ] as const) {
+      expect(sitePageUrl("example.com", path).toString()).toBe(address);
+    }
   });
 
   it("normalizes host and favicon URLs and labels", () => {

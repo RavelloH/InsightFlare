@@ -1,17 +1,17 @@
 export const PAGE_DETAIL_QUERY_PARAM = "pagePath";
 
+/**
+ * The page path to open details for, or null when it is not a rooted path.
+ *
+ * Visits keep the path exactly as the browser reported it, and details are read
+ * with an exact match on it. `/docs/` and `/docs` are two pages, so a trailing
+ * or repeated slash must stay.
+ */
 export function normalizePagePath(
   value: string | null | undefined,
 ): string | null {
-  const raw = String(value ?? "").trim();
-  if (!raw.startsWith("/")) return null;
-
-  const normalized = raw.replace(/\/{2,}/g, "/");
-  if (normalized.length > 1 && normalized.endsWith("/")) {
-    return normalized.slice(0, -1);
-  }
-
-  return normalized || "/";
+  const path = String(value ?? "").trim();
+  return path.startsWith("/") ? path : null;
 }
 
 export function slugifyPagePath(value: string): string {
