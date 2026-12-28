@@ -56,10 +56,7 @@ import {
   matchesScopedApiExploreSubject,
   type SemanticSubjectDomain,
 } from "@/lib/edge/analytics/engine/semantic/subject";
-import {
-  SITE_PK_FROM_SITE_ID_SQL,
-  sitePksFromSiteIdsSql,
-} from "@/lib/edge/sites/identity-sql";
+import { sitePksFromSiteIdsSql } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
 import {
@@ -83,6 +80,11 @@ import {
   visitSourceBindings,
   visitSourceBindingsForSites,
 } from "./core";
+import {
+  countExploreVisits,
+  measureExploreEvents,
+  readExplorePages,
+} from "./explore-shared-reads";
 import {
   attachExploreStatistics,
   MAX_GROUPED_VISITS,
@@ -179,31 +181,11 @@ async function guardRange(
   guard: () => void,
 ) {
   const range = boundedReadRange(input);
-  const args = [siteId, range.startMs, range.endExclusiveMs, MAX_VISITS + 1];
-  const [visits] = await queryD1All<{ n: number }>(
-    env,
-    `
-    SELECT count(*) AS n FROM (SELECT 1 FROM visits
-    WHERE site_pk=${SITE_PK_FROM_SITE_ID_SQL} AND started_at>=? AND started_at<? LIMIT ?)
-  `,
-    args,
-  );
+  const visits = await countExploreVisits(env, [siteId], range, MAX_VISITS);
   guard();
-  if (!visits || visits.n > MAX_VISITS) expensive();
+  if (visits === undefined || visits > MAX_VISITS) expensive();
   if (readsEventFacts) {
-    const [events] = await queryD1All<{
-      n: number;
-      nodes: number;
-      bytes: number;
-    }>(
-      env,
-      `
-      SELECT count(*) AS n,coalesce(sum(node_count),0) AS nodes,coalesce(sum(payload_bytes),0) AS bytes
-      FROM (SELECT node_count,payload_bytes FROM events
-      WHERE site_pk=${SITE_PK_FROM_SITE_ID_SQL} AND occurred_at>=? AND occurred_at<? LIMIT ?)
-    `,
-      args,
-    );
+    const events = await measureExploreEvents(env, [siteId], range, MAX_VISITS);
     guard();
     if (
       !events ||
@@ -370,9 +352,7 @@ qualified AS MATERIALIZED (
         {
           ctes,
           aggregateSql,
-          aggregateColumns: aggregateFields.map(
-            (field) => / AS (\w+)$/i.exec(field)?.[1] ?? field,
-          ),
+          aggregateColumns: aggregateFields.map(projectedName),
           dimensions: names,
           groupBy: names,
           from: "qualified",
@@ -462,6 +442,136 @@ const TEAM_VISIT_ATOM_SQL = {
   Record<string, string>;
 
 type TeamVisitAtom = keyof typeof TEAM_VISIT_ATOM_SQL;
+/** The same within one site, where the IDs need no site beside them. */
+const SITE_VISIT_ATOM_SQL: Record<TeamVisitAtom, string> = {
+  ...TEAM_VISIT_ATOM_SQL,
+  sessions:
+    "count(DISTINCT CASE WHEN trim(coalesce(f.session_id,''))<>'' THEN f.session_id END)",
+  bounces:
+    "count(DISTINCT CASE WHEN bs.session_id IS NOT NULL THEN f.session_id END)",
+  visitors:
+    "count(DISTINCT CASE WHEN trim(coalesce(f.visitor_id,''))<>'' THEN f.visitor_id END)",
+};
+/** Atoms that follow from how often each duration occurs in a group. */
+const DURATION_ATOM_SQL: Partial<Record<TeamVisitAtom, string>> = {
+  views: "coalesce(sum(occurrences),0)",
+  totalDurationMs: "TOTAL(value*occurrences)",
+  durationViews:
+    "coalesce(sum(CASE WHEN value IS NOT NULL THEN occurrences END),0)",
+};
+const unsafeDurationSql = (value: string) =>
+  `max(CASE WHEN ${value} <> CAST(${value} AS INTEGER) THEN 1 ELSE 0 END)`;
+/** The name that a projection ends in. */
+export const projectedName = (sql: string) =>
+  / AS (\w+)$/i.exec(sql)?.[1] ?? sql;
+
+/** One row for each group, from the distinct durations in it. */
+function durationTotals(
+  dimLimits: readonly string[],
+  atoms: readonly TeamVisitAtom[],
+  checksDuration: boolean,
+): string[] {
+  return [
+    ...dimLimits,
+    ...atoms.map((atom) => `${DURATION_ATOM_SQL[atom]} AS ${atom}`),
+    ...(checksDuration
+      ? [`${unsafeDurationSql("value")} AS unsafeDuration`]
+      : []),
+    "coalesce(sum(occurrences),0) AS visits",
+  ];
+}
+
+/** One row for each group, `visit_groups`. A session of a group is a single
+ * row before that, which finds the bounces without reading the visits again:
+ * of those, the one visit is the only row, and it names the group. */
+function visitGroupsSql(
+  names: readonly string[],
+  dimLimits: readonly string[],
+  atoms: readonly TeamVisitAtom[],
+  atomSql: Record<TeamVisitAtom, string>,
+  checksDuration: boolean,
+): string {
+  const keys = names.join(", ");
+  const groupBy = names.length ? `GROUP BY ${keys}` : "";
+  const unsafe = unsafeDurationSql("f.explore_duration");
+  if (!atoms.includes("bounces"))
+    return `, visit_groups AS MATERIALIZED (
+        SELECT ${[
+          ...names,
+          ...dimLimits,
+          ...atoms.map((atom) => `${atomSql[atom]} AS ${atom}`),
+          ...(checksDuration ? [`${unsafe} AS unsafeDuration`] : []),
+          "count(*) AS visits",
+        ].join(",")}
+        FROM qualified f ${groupBy}
+      )`;
+  const visitor = atoms.includes("visitors") ? ["visitor_id"] : [];
+  const sums: Partial<Record<TeamVisitAtom, string>> = {
+    totalDurationMs: "TOTAL(explore_duration)",
+    durationViews: "count(explore_duration)",
+  };
+  const summed = atoms.filter((atom) => sums[atom]);
+  const sessionKeys = [...names, "site_pk", "session_id", ...visitor].join(
+    ", ",
+  );
+  const partColumns = [
+    ...dimLimits.map(projectedName),
+    ...atoms,
+    ...(checksDuration ? ["unsafeDuration"] : []),
+    "visits",
+  ];
+  return `, session_visits AS MATERIALIZED (
+        SELECT ${[
+          sessionKeys,
+          ...summed.map((atom) => `${sums[atom]} AS ${atom}`),
+          ...(checksDuration ? [`${unsafe} AS unsafeDuration`] : []),
+          "count(*) AS visits",
+        ].join(", ")}
+        FROM qualified f GROUP BY ${sessionKeys}
+      ),
+      visit_groups AS MATERIALIZED (
+        SELECT ${[
+          ...names,
+          ...partColumns.map(
+            (name) =>
+              `${/^bytes_|^unsafe/.test(name) ? "max" : "sum"}(${name}) AS ${name}`,
+          ),
+        ].join(",")}
+        FROM (
+          SELECT ${[
+            ...names,
+            ...dimLimits,
+            ...atoms.map((atom) =>
+              atom === "views"
+                ? "sum(visits) AS views"
+                : atom === "bounces"
+                  ? "0 AS bounces"
+                  : sums[atom]
+                    ? `sum(${atom}) AS ${atom}`
+                    : `${atomSql[atom]} AS ${atom}`,
+            ),
+            ...(checksDuration
+              ? ["max(unsafeDuration) AS unsafeDuration"]
+              : []),
+            "sum(visits) AS visits",
+          ].join(",")}
+          FROM session_visits f ${groupBy}
+          UNION ALL
+          SELECT ${[
+            ...names,
+            ...partColumns.map((name) =>
+              name === "bounces" ? "count(*)" : "0",
+            ),
+          ].join(",")}
+          FROM (
+            SELECT ${keys || "1"} FROM session_visits
+            WHERE trim(coalesce(session_id,''))<>''
+            GROUP BY site_pk, session_id HAVING sum(visits)=1
+          ) ${groupBy}
+        ) ${groupBy}
+      )`;
+}
+
 type TeamVisitAtoms = {
   -readonly [K in keyof Pick<ComparisonRawMetrics, TeamVisitAtom>]: number;
 };
@@ -1366,21 +1476,24 @@ async function readTeamVisitAggregates(
         ]
       : []),
   ];
+  const checksDuration =
+    usesDurationSum && !(canvasGroups && input.context.subject.kind === "site");
+  const atomSql =
+    shards.length === 1 && shards[0]!.siteIds.length === 1
+      ? SITE_VISIT_ATOM_SQL
+      : TEAM_VISIT_ATOM_SQL;
   const projections = [
     ...names,
     ...dimLimits,
-    ...atoms.map((atom) => `${TEAM_VISIT_ATOM_SQL[atom]} AS ${atom}`),
+    ...atoms.map((atom) => `${atomSql[atom]} AS ${atom}`),
     ...direct.map(({ sql, alias }) => `${sql} AS ${alias}`),
     // Visit writers store integer milliseconds, but historical SQLite rows
     // may still hold REAL values. Integral shard totals alone do not prove
     // an exact merge when contributing fractions can cancel or disappear.
     // A single-site Canvas chart needs only the original safe-integer
     // check on the group total. It never merges duration subtotals.
-    ...(usesDurationSum &&
-    !(canvasGroups && input.context.subject.kind === "site")
-      ? [
-          "max(CASE WHEN f.explore_duration <> CAST(f.explore_duration AS INTEGER) THEN 1 ELSE 0 END) AS unsafeDuration",
-        ]
+    ...(checksDuration
+      ? [`${unsafeDurationSql("f.explore_duration")} AS unsafeDuration`]
       : []),
     ...(captureDurationExtrema
       ? [
@@ -1408,10 +1521,24 @@ async function readTeamVisitAggregates(
       measure.metric === "views" &&
       input.sort?.id === measure.id &&
       input.sort.direction === "desc");
+  const groupColumns = projections.map(projectedName);
   // Count before LIMIT so the overflow marker never consumes a statistic cell.
-  if (rankPaths) projections.push("count(*) OVER () AS ranked_count");
-  const streamGroups =
-    canvasGroups && !seriesLimit && !usesBounces && !statistics.length;
+  const rankedCount = rankPaths ? ["count(*) OVER () AS ranked_count"] : [];
+  projections.push(...rankedCount);
+  const onlyDurations =
+    statistics.length > 0 && atoms.every((atom) => DURATION_ATOM_SQL[atom]);
+  // Each of these reads the visits once and all further steps the few rows
+  // that this leaves. One plain GROUP BY needs no such step.
+  const compact =
+    canvasGroups && (statistics.length || seriesLimit || usesBounces)
+      ? {
+          relation: onlyDurations ? "stats_groups" : "visit_groups",
+          ctes: onlyDurations
+            ? ""
+            : visitGroupsSql(names, dimLimits, atoms, atomSql, checksDuration),
+        }
+      : undefined;
+  const streamGroups = canvasGroups && !compact;
   const visitLimit = canvasGroups ? MAX_GROUPED_VISITS : MAX_VISITS;
   // Counting each group avoids a second reference that would force SQLite
   // to materialize the projected visits. Reject group overflow before use.
@@ -1426,7 +1553,7 @@ async function readTeamVisitAggregates(
   ].join(",");
   const absent = projections.map(() => "NULL,").join("");
   // Unfiltered Canvas groups cover the entire report so a session's own
-  // row count suffices. Otherwise qualification (including factBrush)
+  // row count suffices there. Otherwise qualification (including factBrush)
   // determines the contributing sessions,
   // never their bounce status. Probe at most two raw visits in the report
   // window per distinct candidate, sharing the single-site eligibility test.
@@ -1435,7 +1562,7 @@ async function readTeamVisitAggregates(
         SELECT q.site_pk, q.session_id FROM qualified q
         WHERE trim(coalesce(q.session_id,''))<>''
         GROUP BY q.site_pk,q.session_id
-        HAVING ${canvasGroups ? "count(*)=1" : reportSingleVisitSessionSql("q.session_id", "q.site_pk")}
+        HAVING ${reportSingleVisitSessionSql("q.session_id", "q.site_pk")}
       )`
     : "";
   const bounceJoin = usesBounces
@@ -1488,35 +1615,27 @@ async function readTeamVisitAggregates(
           WHERE site_pk IN (SELECT site_pk FROM authorized_visit_sites)
             AND started_at >= ? AND started_at < ?
           LIMIT ${visitLimit + 1})`
-        : `
-      SELECT count(*) AS n FROM (SELECT 1 FROM visits
-        WHERE site_pk IN ${set} AND started_at >= ? AND started_at < ?
-        LIMIT ${visitLimit + 1})
-    `;
-    const [visitBudget] = await queryD1All<{
-      n: number;
+        : undefined;
+    const [visitBudget]: {
+      n?: number;
       authorized?: number;
       covered?: number;
-    }>(env, visitBudgetSql, bindingRange);
+    }[] = visitBudgetSql
+      ? await queryD1All(env, visitBudgetSql, bindingRange)
+      : [{ n: await countExploreVisits(env, chunk, range, visitLimit) }];
     guard();
     if (currentRawTeam && visitBudget?.authorized !== chunk.length)
       denyChangedVisitPartitionScope();
     if (proveObservedLowerBound && visitBudget?.covered !== chunk.length)
       unavailableObservedVisitWindow();
-    if (!visitBudget || (visits += visitBudget.n) > visitLimit) expensive();
+    if (visitBudget?.n === undefined || (visits += visitBudget.n) > visitLimit)
+      expensive();
     if (dataset?.visitReadsEventFacts) {
-      const [eventBudget] = await queryD1All<{
-        n: number;
-        nodes: number;
-        bytes: number;
-      }>(
+      const eventBudget = await measureExploreEvents(
         env,
-        `SELECT count(*) AS n, coalesce(sum(node_count),0) AS nodes,
-          coalesce(sum(payload_bytes),0) AS bytes
-        FROM (SELECT node_count, payload_bytes FROM events
-          WHERE site_pk IN ${set} AND occurred_at >= ? AND occurred_at < ?
-          LIMIT ${MAX_VISITS + 1})`,
-        bindingRange,
+        chunk,
+        range,
+        MAX_VISITS,
       );
       guard();
       if (!eventBudget) expensive();
@@ -1531,39 +1650,47 @@ async function readTeamVisitAggregates(
         expensive();
     }
 
-    const aggregate = `SELECT ${select}
-      FROM qualified f ${bounceJoin}
+    const aggregate = compact
+      ? `SELECT ${[
+          ...groupColumns,
+          ...rankedCount,
+          `(SELECT sum(visits) FROM ${compact.relation}) AS candidate_count`,
+        ].join(",")}
+      FROM ${compact.relation}
       ${
         pinned
           ? "WHERE d1 IN (SELECT value FROM json_each(?))"
           : seriesLimit
-            ? `WHERE d1 IN (SELECT d1 FROM qualified GROUP BY d1
-        ORDER BY count(*) DESC, json_quote(d1) LIMIT ${seriesLimit})`
+            ? `WHERE d1 IN (SELECT d1 FROM ${compact.relation} GROUP BY d1
+        ORDER BY sum(views) DESC, json_quote(d1) LIMIT ${seriesLimit})`
             : ""
-      }
-      ${groupBy}
-      ${rankPaths ? "ORDER BY views DESC, json_quote(d0)" : ""}
+      }`
+      : `SELECT ${select}
+      FROM qualified f ${bounceJoin}
+      ${groupBy}`;
+    const limited = `${aggregate}
+      ${rankPaths ? "ORDER BY views DESC, json_quote(d0)" : compact && names.length ? `ORDER BY ${names.join(", ")}` : ""}
       LIMIT ${rankPaths ? MAX_GROUPS : MAX_GROUPS + 1}`;
     // The sentinel couples full site coverage to the same statement that
     // produced the atoms. A move away and back cannot look like an empty site.
     const sealedAggregate = proveObservedLowerBound
-      ? `SELECT * FROM (${aggregate})
+      ? `SELECT * FROM (${limited})
         UNION ALL SELECT ${absent}
           CASE WHEN authorized<>${chunk.length} THEN -1 ELSE -2 END
         FROM observed_visit_window WHERE covered<>${chunk.length}`
       : currentRawTeam
-        ? `SELECT * FROM (${aggregate})
+        ? `SELECT * FROM (${limited})
         UNION ALL SELECT ${absent} -1
         WHERE (SELECT count(*) FROM authorized_visit_sites) <> ${chunk.length}`
-        : aggregate;
+        : limited;
     const ctes = `
       WITH ${dataset?.ctes ?? buildVisitSourceCteForSites(chunk.length, authority)},
-      qualified AS ${streamGroups ? "NOT MATERIALIZED" : "MATERIALIZED"} (
+      qualified AS ${streamGroups || (compact && (onlyDurations || !statistics.length)) ? "NOT MATERIALIZED" : "MATERIALIZED"} (
         SELECT ${qualifiedColumns.length ? qualifiedColumns.join(", ") : "1"}
         FROM ${dataset?.visitRelation ?? "visit_source"} q
         ${brush ? "WHERE q.started_at >= ? AND q.started_at < ?" : ""}
         LIMIT ${visitLimit + 1}
-      )${bounceCte}`;
+      )${compact?.ctes ?? bounceCte}`;
     const sql = `${ctes}
       ${sealedAggregate}`;
     const bindings = [
@@ -1590,15 +1717,31 @@ async function readTeamVisitAggregates(
           ctes,
           aggregateSql: sealedAggregate,
           aggregateColumns: [...projections, "0 AS candidate_count"].map(
-            (field) => / AS (\w+)$/i.exec(field)?.[1] ?? field,
+            projectedName,
           ),
           dimensions: names,
           groupBy: names,
-          from: rankPaths
-            ? "qualified WHERE d0 IN (SELECT d0 FROM stats_aggregate)"
-            : "qualified",
+          from: "qualified",
           chronological: "fact_time,fact_id",
-          frequencies: canvasGroups,
+          ...(canvasGroups
+            ? {
+                frequencies: {
+                  value: "explore_duration",
+                  ...(onlyDurations
+                    ? {
+                        totals: durationTotals(
+                          dimLimits,
+                          atoms,
+                          checksDuration,
+                        ),
+                      }
+                    : {}),
+                  ...(rankPaths
+                    ? { groups: "d0 IN (SELECT d0 FROM stats_aggregate)" }
+                    : {}),
+                },
+              }
+            : {}),
           values: statistics.map((stat): [string, string?] =>
             stat.operation === "weighted_avg" ||
             stat.operation === "histogram_2d"
@@ -2004,13 +2147,20 @@ export async function presentVisitExplore<
   const columns = isEntityExplore<VisitExploreQuery | EntityExploreQuery>(input)
     ? entityExploreColumns(input)
     : visitExploreColumns(input as VisitExploreQuery);
-  let rankedOverflow = false;
-  const rows = orderExploreRows(
-    await read(input, () => {
-      rankedOverflow = true;
-    }),
-    columns,
-    input.sort,
+  const { rows, rankedOverflow } = await readExplorePages(
+    env,
+    [binding, siteIds, input.canvasGroups, input.pageSeriesLimit],
+    { limit, continued: Boolean(cursor) },
+    async () => {
+      let rankedOverflow = false;
+      const groups = await read(input, () => {
+        rankedOverflow = true;
+      });
+      return {
+        rows: orderExploreRows(groups, columns, input.sort),
+        rankedOverflow,
+      };
+    },
   );
   const start = cursor ? rows.findIndex((r) => r.key === cursor.key) + 1 : 0;
   if (cursor && !start) throw new InvalidCursorError("visit-explore");
