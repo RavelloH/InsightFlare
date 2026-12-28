@@ -267,6 +267,12 @@ describe("MCP boundary errors", () => {
       { kind: "dimension-not-supported", dimension: "x" },
       "dimension_not_supported",
     ],
+    [
+      { kind: "internal", operation: "overview", overloaded: true },
+      "temporarily_unavailable",
+    ],
+    [{ kind: "data-unavailable", retryable: true }, "temporarily_unavailable"],
+    [{ kind: "internal", operation: "overview" }, "unavailable"],
     [{ kind: "capability-denied", capability: "private" }, "unavailable"],
     [{ kind: "not-found", resource: "site" }, "unavailable"],
   ])("maps domain error %j without leaking private details", (error, code) => {
@@ -1382,6 +1388,16 @@ it("provides safe bounded diagnostics without exposing provider details", () => 
     code: "deadline_exceeded",
     retryable: true,
   });
+  const overload = describeMcpError(
+    Error("D1_ERROR: D1 DB is overloaded. Too many requests queued."),
+    "query",
+  );
+  expect(overload).toMatchObject({
+    code: "temporarily_unavailable",
+    retryable: true,
+    message: expect.stringContaining("repeat the same request"),
+  });
+  expect(JSON.stringify(overload)).not.toContain("queued");
 });
 
 it("identifies an invalid result projection by index without echoing it", () => {

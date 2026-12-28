@@ -279,7 +279,8 @@ export async function mcp(
               const diagnostic = describeMcpError(error, name, args);
               if (
                 isDashboardResourceCall(name, args) &&
-                diagnostic.code !== "conflict"
+                diagnostic.code !== "conflict" &&
+                diagnostic.code !== "temporarily_unavailable"
               ) {
                 const {
                   message: _message,

@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { AgentValidationError } from "@/lib/agent/validation/issues";
 import { fromAnalyticsDomainError } from "@/lib/api-v1/contract/errors";
+import { isD1Overload } from "@/lib/db/d1-overload-error";
 import {
   type AnalyticsDomainError,
   FilterValidationError,
@@ -33,6 +34,7 @@ const publicCodes = new Set([
   "comparison_alignment_mismatch",
   "dimension_not_supported",
   "data_unavailable",
+  "temporarily_unavailable",
   "query_too_expensive",
   "request_cancelled",
   "deadline_exceeded",
@@ -119,6 +121,7 @@ export function mcpErrorCode(error: unknown): string {
   if (error instanceof Error) {
     if (error.message === "missing_id") return "invalid_input";
     if (publicCodes.has(error.message)) return error.message;
+    if (isD1Overload(error)) return "temporarily_unavailable";
   }
   return "unavailable";
 }
@@ -127,6 +130,11 @@ export function throwMcpAnalyticsError(error: AnalyticsDomainError): never {
   if (error.kind === "request-cancelled") throw Error("request_cancelled");
   if (error.kind === "deadline-exceeded") throw Error("deadline_exceeded");
   if (error.kind === "query-cost-exceeded") throw Error("query_too_expensive");
+  if (
+    (error.kind === "internal" && error.overloaded) ||
+    (error.kind === "data-unavailable" && error.retryable)
+  )
+    throw Error("temporarily_unavailable");
   if (error.kind === "invalid-input") {
     const issues = error.issues.slice(0, 20).flatMap(({ code, path }) => {
       const issue = filterIssue(code, path);
@@ -138,9 +146,16 @@ export function throwMcpAnalyticsError(error: AnalyticsDomainError): never {
   throw Error(publicCodes.has(code) ? code : "unavailable");
 }
 
+/** The same request can succeed later. */
+const retryableCodes = new Set([
+  "deadline_exceeded",
+  "temporarily_unavailable",
+]);
 const recovery: Record<string, string> = {
   data_unavailable:
     "Check the resource identifier, access and selected time range.",
+  temporarily_unavailable:
+    "The analytics database is briefly overloaded. Access and parameters are not the cause. Wait at least 15 seconds, then repeat the same request once; if it fails again, wait longer or read less at a time.",
   invalid_params: "Check the field paths and consult the exact input schema.",
   invalid_input:
     "Check the operation-specific constraints and correct the request.",
@@ -230,7 +245,7 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
     message: scopedIssues
       ? "The filter is incompatible with the selected scope."
       : (recovery[code] ?? "The operation could not be completed."),
-    retryable: code === "deadline_exceeded",
+    retryable: retryableCodes.has(code),
     ...(issues ? { issues } : {}),
     ...(scopedIssues?.[0]
       ? { recovery: scopedIssues[0].recovery }

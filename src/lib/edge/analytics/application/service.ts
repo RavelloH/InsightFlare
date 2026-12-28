@@ -1,3 +1,4 @@
+import { isD1Overload } from "@/lib/db/d1-overload-error";
 import type { OperationResultCache } from "@/lib/edge/analytics/application/cache";
 import { type OperationCachePolicy } from "@/lib/edge/analytics/application/cache";
 import {
@@ -534,7 +535,11 @@ export class TypedQueryApplicationService {
       }
       return {
         ok: false,
-        error: { kind: "internal", operation: invocation.operation },
+        error: {
+          kind: "internal",
+          operation: invocation.operation,
+          ...(isD1Overload(error) ? { overloaded: true } : {}),
+        },
       };
     }
   }

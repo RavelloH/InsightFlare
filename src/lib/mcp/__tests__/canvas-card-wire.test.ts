@@ -60,12 +60,85 @@ describe("MCP Canvas-only bounded typed dataset results", () => {
       dataAt: "structuredContent.data",
     });
     expect(serializedUtf8ByteLength(response)).toBeLessThanOrEqual(limit);
-    expect(
-      boundedMcpCanvasCardReceipt(
-        compact,
-        serializedUtf8ByteLength(response) - 1,
-      ),
-    ).toBeNull();
+    // One byte less keeps the card and leaves out the rows that do not fit.
+    const cut = serializedUtf8ByteLength(response) - 1;
+    const partial = boundedMcpCanvasCardReceipt(compact, cut);
+    const { data } = partial!.structuredContent as unknown as typeof compact;
+    const kept = data.datasets[0]!.rows.length;
+    expect(kept).toBeGreaterThan(100);
+    expect(data.status).toBe("partial");
+    expect(data.datasets[0]!.rows).toEqual(matrix.rows.slice(0, kept));
+    expect(data.datasets[0]!.metadata).toMatchObject({
+      completeness: "partial",
+      truncated: true,
+      rowsOmitted: 168 - kept,
+    });
+    expect(JSON.parse(partial!.content[0]!.text)).toMatchObject({
+      status: "partial",
+    });
+    expect(serializedUtf8ByteLength(partial)).toBeLessThanOrEqual(cut);
+    expect(compact.data.datasets[0]?.rows).toHaveLength(168);
+    expect(boundedMcpCanvasCardReceipt(compact, 500)).toBeNull();
+  });
+
+  it("keeps the reference rows and samples of the rows that fit", () => {
+    const table = (offset: number) => {
+      const rows = Array.from({ length: 300 }, (_, index) => {
+        // The reference ranks the same pages the other way around.
+        const page = `/page-${offset ? 299 - index : index}`;
+        return { key: { page }, values: { views: 1_000 - index + offset } };
+      });
+      return {
+        ...matrix,
+        rows,
+        metadata: {
+          ...matrix.metadata,
+          provider: {
+            statistics: rows.map(({ key }) => ({
+              key: JSON.stringify(key),
+              samples: 7,
+            })),
+          },
+        },
+      } as unknown as typeof matrix;
+    };
+    const current = table(0);
+    const reference = table(5);
+    const compact = compactMcpCanvasCardResource({
+      data: {
+        ...base,
+        queries: [{ queryId: "q1", status: "ok" as const, current, reference }],
+        datasets: [current],
+        referenceDatasets: [reference],
+      },
+    });
+    const result = boundedMcpCanvasCardReceipt(compact, 20_000);
+    expect(serializedUtf8ByteLength(result)).toBeLessThanOrEqual(20_000);
+    const { data } = result!.structuredContent as unknown as typeof compact;
+    const pages = ([dataset]: typeof data.datasets) =>
+      dataset!.rows.map(({ key }) => JSON.stringify(key));
+    const kept = pages(data.datasets);
+    expect(kept).toEqual(
+      current.rows.slice(0, kept.length).map(({ key }) => JSON.stringify(key)),
+    );
+    expect(kept.length).toBeGreaterThan(20);
+    expect(new Set(pages(data.referenceDatasets))).toEqual(new Set(kept));
+    for (const [dataset] of [data.datasets, data.referenceDatasets]) {
+      const { statistics } = dataset!.metadata.provider as {
+        statistics: { key: string }[];
+      };
+      expect(new Set(statistics.map(({ key }) => key))).toEqual(new Set(kept));
+    }
+  });
+
+  it("says that an overloaded query can be repeated", () => {
+    const query = { queryId: "q1", status: "error" as const };
+    const read = (code: string) =>
+      compactMcpCanvasCardResource({
+        data: { ...base, queries: [{ ...query, code }] },
+      }).data.queries[0];
+    expect(read("temporarily_unavailable")).toHaveProperty("retryable", true);
+    expect(read("capability-denied")).not.toHaveProperty("retryable");
   });
 
   it("keeps current/reference identities separate and does not rewrite failures or derived tables", () => {

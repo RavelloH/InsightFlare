@@ -11,7 +11,10 @@ const canvasCardReceipts = new WeakMap<
 >();
 
 function queryReference(query: CanvasQueryRead) {
-  if (query.status === "error") return query;
+  if (query.status === "error")
+    return query.code === "temporarily_unavailable"
+      ? { ...query, retryable: true as const }
+      : query;
   const { current, reference, ...summary } = query;
   return {
     ...summary,
@@ -38,13 +41,112 @@ export function compactMcpCanvasCardResource<
   return result;
 }
 
+type Tables = CanvasCardRead["datasets"];
+type Table = Tables[number];
+type Row = Table["rows"][number];
+type RowStatistics = { readonly key: string };
+const rowKey = (row: Row) => JSON.stringify(row.key);
+
+/** The samples behind each row's statistics, which its key names. */
+function rowStatistics({ rows, metadata }: Table) {
+  const { statistics = [] } = (metadata.provider ?? {}) as {
+    readonly statistics?: readonly RowStatistics[];
+  };
+  const keys = new Set(rows.map(rowKey));
+  return statistics.every(({ key }) => keys.has(key)) ? statistics : [];
+}
+
+function withRows(table: Table, rows: readonly Row[]): Table {
+  if (table.kind !== "table" || rows.length >= table.rows.length) return table;
+  const keys = new Set(rows.map(rowKey));
+  const statistics = rowStatistics(table);
+  const metadata = {
+    ...table.metadata,
+    completeness: "partial" as const,
+    truncated: true,
+    rowsOmitted: table.rows.length - rows.length,
+    ...(statistics.length
+      ? {
+          provider: {
+            ...(table.metadata.provider as object),
+            statistics: statistics.filter(({ key }) => keys.has(key)),
+          },
+        }
+      : {}),
+  };
+  return { ...table, rows, metadata };
+}
+
+/** The first rows of every table that fit, which are the largest categories
+ * or the earliest times. The reference keeps the rows of the same keys. */
+function firstRows(
+  { datasets, referenceDatasets }: CanvasCardRead,
+  budget: number,
+) {
+  const tables = datasets.flatMap((current) => {
+    if (current.kind !== "table") return [];
+    const reference = referenceDatasets.find(({ id }) => id === current.id);
+    const byKey = new Map(reference?.rows.map((row) => [rowKey(row), row]));
+    const matches = current.rows.map((row) => byKey.get(rowKey(row)));
+    const sides = [
+      { table: current, rows: current.rows },
+      // Periods of a time chart have other keys and pair by position.
+      ...(reference
+        ? [
+            {
+              table: reference,
+              rows: matches.some(Boolean) ? matches : reference.rows,
+            },
+          ]
+        : []),
+    ];
+    return sides.map(({ table, rows }) => {
+      const statistics = new Map(
+        rowStatistics(table).map((entry) => [entry.key, entry]),
+      );
+      const size = (row: Row) => {
+        const entry = statistics.get(rowKey(row));
+        return (
+          serializedUtf8ByteLength(row) +
+          (entry ? serializedUtf8ByteLength(entry) : 0) +
+          2
+        );
+      };
+      return { table, rows, size };
+    });
+  });
+  const longest = Math.max(0, ...tables.map(({ rows }) => rows.length));
+  let limit = 0;
+  for (let left = budget; limit < longest; limit += 1) {
+    for (const { rows, size } of tables) {
+      const row = rows[limit];
+      if (row) left -= size(row);
+    }
+    if (left < 0) break;
+  }
+  const cut = (table: Table) => {
+    const rows = tables.find((side) => side.table === table)?.rows;
+    return rows
+      ? withRows(
+          table,
+          rows.slice(0, limit).filter((row) => row !== undefined),
+        )
+      : table;
+  };
+  return {
+    datasets: datasets.map(cut),
+    referenceDatasets: referenceDatasets.map(cut),
+  };
+}
+
 /** Only server-projected results from the authenticated MCP dashboard path
- * qualify. A caller cannot request this fallback by providing JSON markers. */
-export function boundedMcpCanvasCardReceipt<T>(result: T, budget: number) {
+ * qualify. A caller cannot request this fallback by providing JSON markers.
+ * Rows that do not fit are left out and counted rather than failing the card. */
+export function boundedMcpCanvasCardReceipt(result: unknown, budget: number) {
   if (!result || typeof result !== "object") return null;
   const receipt = canvasCardReceipts.get(result);
   if (!receipt) return null;
-  const output = {
+  const output = <T>(structuredContent: T, status = receipt.status) => ({
     content: [
       {
         type: "text" as const,
@@ -52,11 +154,28 @@ export function boundedMcpCanvasCardReceipt<T>(result: T, budget: number) {
           type: "canvas_card_data_reference",
           datasetEncoding: encoding,
           ...receipt,
+          status,
           dataAt: "structuredContent.data",
         }),
       },
     ],
-    structuredContent: result,
-  };
-  return serializedUtf8ByteLength(output) <= budget ? output : null;
+    structuredContent,
+  });
+  const whole = output(result);
+  if (serializedUtf8ByteLength(whole) <= budget) return whole;
+  const { data } = result as { data: CanvasCardRead };
+  const partial = <T extends object>(tables: T) =>
+    output(
+      { ...result, data: { ...data, ...tables, status: "partial" as const } },
+      "partial",
+    );
+  const empty = (table: Table) => withRows(table, []);
+  const rest = serializedUtf8ByteLength(
+    partial({
+      datasets: data.datasets.map(empty),
+      referenceDatasets: data.referenceDatasets.map(empty),
+    }),
+  );
+  const cut = partial(firstRows(data, budget - rest));
+  return serializedUtf8ByteLength(cut) <= budget ? cut : null;
 }

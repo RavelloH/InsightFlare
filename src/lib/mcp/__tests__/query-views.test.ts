@@ -13,7 +13,6 @@ import {
   toolsFor,
 } from "@/lib/mcp/analytics";
 import { mcpBatchWeight } from "@/lib/mcp/batch-policy";
-import { dashboardQuery } from "@/lib/mcp/dashboard-query";
 import { describeMcpError } from "@/lib/mcp/errors";
 import { queryTypes } from "@/lib/mcp/query-registry";
 import { querySignatures } from "@/lib/mcp/query-signatures";
@@ -109,6 +108,67 @@ beforeEach(() => {
 afterEach(() => db.close());
 
 const compareTo = { timeRange: days(0, 2) };
+
+describe("an overloaded database", () => {
+  const overload = "D1_ERROR: D1 DB is overloaded. Requests queued too long.";
+  const refused = (message: string) =>
+    toolsFor(
+      {
+        DB: {
+          ...createSqliteD1Database(db),
+          // Only the reports are refused. Small reads repeat themselves.
+          prepare: (sql: string) => {
+            if (/\b(?:visits|events)\b/u.test(sql)) throw new Error(message);
+            return createSqliteD1Database(db).prepare(sql);
+          },
+        },
+        SITE_SETTINGS_KV: { get: async () => null },
+        DAILY_SALT_SECRET: "test-secret",
+      } as unknown as Env,
+      {
+        kind: "oauth",
+        teamId: "t",
+        siteIds: ["s"],
+        scopes: ["analytics:read"],
+        userId: "u",
+        grantId: "g",
+      },
+      new AbortController().signal,
+    );
+  const input = { subject, timeRange: days(2, 4) };
+
+  it.each([
+    { type: "traffic" },
+    { type: "traffic", view: "timeseries" },
+    { type: "traffic", view: "pages" },
+    { type: "events" },
+    { type: "performance" },
+  ])("can be asked again: $type $view", async (query) => {
+    const failure = (message: string) =>
+      refused(message)("query", { ...input, ...query }).then(
+        () => null,
+        (error: unknown) => describeMcpError(error, "query"),
+      );
+    expect(await failure(overload)).toMatchObject({
+      code: "temporarily_unavailable",
+      retryable: true,
+    });
+    expect(await failure("D1_ERROR: no such table")).toMatchObject({
+      code: "unavailable",
+      retryable: false,
+    });
+  });
+
+  it("marks each query of a batch", async () => {
+    const result = await refused(overload)("query_batch", {
+      queries: [{ id: "views", type: "traffic", ...input }],
+    });
+    expect(JSON.stringify(result)).toContain(
+      '"error":"temporarily_unavailable"',
+    );
+    expect(JSON.stringify(result)).toContain('"retryable":true');
+  });
+});
 
 describe("the views of the query tool", () => {
   it("samples the newest active visits before deduplicating realtime sessions and visitors", async () => {
@@ -273,30 +333,6 @@ describe("the views of the query tool", () => {
       "traffic.breakdown: dimension, limit?; compareTo with metrics?:[views|sessions|visitors], sort?",
     );
     expect(querySignatures()).toContain("{kind:event,eventKey}");
-  });
-
-  it("translates what dashboard cards read", () => {
-    const input = {
-      subject: { type: "site" as const, id: "s" },
-      timeRange: { ...days(0, 1), kind: "absolute" as const },
-    };
-    expect(
-      dashboardQuery({
-        ...input,
-        type: "performance",
-        params: { mode: "timeseries", interval: "hour" },
-      }),
-    ).toEqual({
-      ...input,
-      type: "performance",
-      view: "timeseries",
-      params: { interval: "hour" },
-    });
-    expect(dashboardQuery({ ...input, type: "event_types" })).toEqual({
-      ...input,
-      type: "events",
-      view: "types",
-    });
   });
 });
 

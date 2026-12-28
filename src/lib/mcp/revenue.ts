@@ -58,7 +58,11 @@ export function revenueResult<Value, Data>(
   ) => Pick<RevenueResult<Data>, "data"> & Partial<RevenueResult<Data>>,
 ) {
   if (!result.ok) {
-    if (convertTo !== undefined && result.error.kind === "internal")
+    if (
+      convertTo !== undefined &&
+      result.error.kind === "internal" &&
+      !result.error.overloaded
+    )
       throw Error("data_unavailable");
     return result;
   }

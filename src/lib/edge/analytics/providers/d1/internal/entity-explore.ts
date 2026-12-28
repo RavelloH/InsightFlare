@@ -309,7 +309,7 @@ async function readEntities(
   const statistics: readonly EntityStatistic[] = input.statistics ?? [];
   const frequencies =
     input.canvasGroups &&
-    input.context.policy.audience === "private-dashboard" &&
+    input.context.policy.audience !== "public-share" &&
     !input.filters?.root &&
     !plan.countsEvents &&
     !input.measures.length &&
