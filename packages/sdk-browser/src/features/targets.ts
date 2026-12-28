@@ -1,13 +1,6 @@
-// Addresses on a page that lead somewhere else.
+// Where elements of a page point, for the plugins that record it.
 import { cleanUrl } from "@insightflare/sdk-core/privacy-url";
-import { S, type TargetType } from "../kernel";
-
-export const isWeb = (url?: URL): url is URL =>
-  !!url && /^https?:$/.test(url.protocol);
-
-/** The address to record, after the page's transformUrl hook. */
-export const target = (url: URL, type: TargetType) =>
-  S.target_ ? S.target_(url, type) : url;
+import { isWeb, target } from "./linkTarget";
 
 /** Where something on the page points: a path, or a full address if it is not on
  * this site. */

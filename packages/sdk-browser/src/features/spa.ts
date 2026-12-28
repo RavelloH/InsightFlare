@@ -8,8 +8,9 @@ let next: [href: string, at: number] | undefined;
 let timer: ReturnType<typeof setTimeout>;
 let wrapped: unknown;
 /** With automatic pageviews, the first Visit is theirs to open. */
+const waiting = () => !S.hadVisit_ && S.auto_ && !off("pageview");
 const changed = (href: string) =>
-  (S.hadVisit_ || !S.auto_ || off("pageview")) &&
+  !waiting() &&
   allowed() &&
   !off("spa") &&
   (!S.visit_ || route(href) != route(S.visit_.href_));
@@ -17,16 +18,13 @@ const changed = (href: string) =>
 // pending route (mode hook below).
 const commit = (defer?: boolean) => {
   syncMode();
-  if (next && !S.hadVisit_ && S.auto_ && !off("pageview") && allowed()) return;
+  if (next && waiting() && allowed()) return;
   clearTimeout(timer);
   const pending = next;
   if (!pending) return;
   if (defer && !S.hiding_) {
     const wait = 300 - (Date.now() - pending[1]);
-    if (wait > 0) {
-      timer = setTimeout(commit, wait);
-      return;
-    }
+    if (wait > 0) return void (timer = setTimeout(commit, wait));
   }
   next = undefined;
   if (changed(pending[0]))

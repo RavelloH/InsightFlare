@@ -103,7 +103,7 @@ export function assembleTracker(
   const kernel =
     config.allowPageUrlHook !== true
       ? "kernel"
-      : modules.includes("targets")
+      : modules.includes("linkTarget")
         ? "kernelUrlTargets"
         : "kernelUrlHook";
   const body = modules.map((name) => {

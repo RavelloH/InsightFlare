@@ -14,31 +14,29 @@ export interface LinkClick {
   event_: MouseEvent;
 }
 
-/** In the order they are asked. */
-const ORDER = [
-  "outbound",
-  "fileDownloads",
-  "contactLinks",
-  "shareTracking",
-  "anchorNavigation",
-  "internalLinks",
-] as const;
-type LinkPlugin = (typeof ORDER)[number];
+/** The order in which plugins are asked. */
+export const enum LinkPlace {
+  outbound,
+  fileDownloads,
+  contactLinks,
+  shareTracking,
+  anchorNavigation,
+  internalLinks,
+}
 
 /** True if the click is this plugin's, whether or not it was recorded. */
 type LinkHandler = (click: LinkClick) => boolean | void;
 
-const handlers: Partial<Record<LinkPlugin, LinkHandler>> = {};
+/** By place in LinkPlace; plugins that are not installed leave holes. */
+const handlers: LinkHandler[] = [];
 
-export const onLink = (feature: LinkPlugin, handler: LinkHandler) => {
-  handlers[feature] = handler;
+export const onLink = (
+  place: LinkPlace,
+  feature: string,
+  handler: LinkHandler,
+) => {
+  handlers[place] = (click) => !off(feature) && handler(click);
 };
-
-/** Only the part after # can differ. */
-export const samePage = (url: URL) =>
-  url.origin == location.origin &&
-  url.pathname == location.pathname &&
-  url.search == location.search;
 
 for (const type of ["click", "auxclick"])
   listen(type, "links", (event) => {
@@ -55,16 +53,12 @@ for (const type of ["click", "auxclick"])
     } catch {
       // Leads nowhere.
     }
-    for (const feature of ORDER)
-      if (
-        handlers[feature] &&
-        !off(feature) &&
-        handlers[feature]!({
-          path_: path,
-          link_: link as HTMLAnchorElement,
-          url_: url,
-          event_: click,
-        })
-      )
-        return;
+    handlers.some((handler) =>
+      handler({
+        path_: path,
+        link_: link as HTMLAnchorElement,
+        url_: url,
+        event_: click,
+      }),
+    );
   });
