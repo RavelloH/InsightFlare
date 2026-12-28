@@ -856,6 +856,13 @@ export function registerNonFunnelCoverageScenarios(context: E2eContext) {
     await signIn(page, "owner-a", ownerAPassword);
     const route = `/en/app/${teamA?.slug}/e2e-site-a`;
     await page.goto(route, { waitUntil: "load" });
+    // The server already renders the Time button. Clicks before hydration are
+    // lost, and the load event does not wait for it.
+    await expect(
+      page.locator("[data-page-transition]").first(),
+    ).toHaveAttribute("data-page-transition-ready", "true", {
+      timeout: 20_000,
+    });
 
     const mobileViewports = [
       { width: 320, height: 568 },
