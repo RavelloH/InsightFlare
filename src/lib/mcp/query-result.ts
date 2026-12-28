@@ -130,14 +130,21 @@ export function projectRetentionObservation(
 }
 
 /** A query result states its range as resolvedRange and its scope as
- * requestedScope and plannedScope. From the provider's own copy of both, keep
- * only the read time. */
+ * requestedScope and plannedScope. Leave out the provider's own copy of those
+ * and keep what only it knows: the read time, and the narrower range of a time
+ * condition or the longer one that a filter had to read. */
 export function projectQueryMeta<T extends QueryResultMeta>({
   time,
   filterScope: _filterScope,
   ...meta
 }: T) {
-  return { capturedAtMs: time.capturedAtMs, ...meta };
+  const {
+    range: _range,
+    reportingTimeZone: _timeZone,
+    paginationBinding: _binding,
+    ...coverage
+  } = time;
+  return { ...coverage, ...meta };
 }
 
 /** Project only a previously authorized and audience-filtered response.

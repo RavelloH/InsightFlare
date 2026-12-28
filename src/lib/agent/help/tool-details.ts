@@ -92,7 +92,7 @@ export const toolDetails = {
         "Optional array of up to 16 unique exact top-level data field names from the executed response; [] omits data fields except pagination. Not JSON paths or wildcards. Omit for the full result. Selection happens after authorization and query execution, not in the provider. Pagination and meta are retained; unknown fields fail on execution.",
     },
     result:
-      "data contains operation-specific results. meta includes queryType (type and view), operation, subject, requestedScope, plannedScope, filterApplied, resolvedRange, capturedAtMs (when the data was read), provider metadata and referenceRange if applicable. plannedScope is the logical plan, not a guarantee about physical execution. Realtime omits resolvedRange. resultFields is echoed if supplied. Non-execution modes return validated params and logical plan information; selection keys are checked only on execution.",
+      "data contains operation-specific results. meta includes queryType (type and view), operation, subject, requestedScope, plannedScope, filterApplied, resolvedRange, capturedAtMs (when the data was read), filterRange, filterRangeEmpty, readRange and fullHistory if a filter evaluates or reads another range than the report, provider metadata and referenceRange if applicable. plannedScope is the logical plan, not a guarantee about physical execution. Realtime omits resolvedRange. resultFields is echoed if supplied. Non-execution modes return validated params and logical plan information; selection keys are checked only on execution.",
     limitations: [
       "Do not infer causation from a breakdown or sum distinct counts across buckets.",
     ],

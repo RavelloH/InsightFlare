@@ -131,13 +131,13 @@ export function mcpAuthorizationHints() {
       "Ask the owner to edit this connection in InsightFlare authorization management. New business permissions take effect without reconnecting; a deliberately downscoped credential may remain restricted.",
     everyCall: [everyCallScope],
     furtherScopes: {
-      note: "Needed besides everyCall. A query type that is not listed needs nothing more.",
+      note: "Needed besides everyCall. A query type that is not listed needs nothing more, unless it uses a saved filter or goal.",
       query: Object.fromEntries(
         queryTypes.options
           .map((type) => [type, furtherScopes(typeScopes(type))] as const)
           .filter(([, scopes]) => scopes.length > 0),
       ),
-      goalId: furtherScopes(["analysis:read"]),
+      savedFilterOrGoal: furtherScopes(["analysis:read"]),
       visitorOrSessionRecords: furtherScopes(["journey:read"]),
       resource: {
         "discover.project": furtherScopes(["site:read"]),

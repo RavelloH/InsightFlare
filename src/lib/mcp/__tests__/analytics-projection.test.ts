@@ -4,6 +4,7 @@ import { createQueryTime } from "@/lib/edge/analytics/contract";
 import { compareOptions, options } from "@/lib/mcp/contract";
 import {
   projectComparisonTrendBounds,
+  projectQueryMeta,
   projectRetentionObservation,
 } from "@/lib/mcp/query-result";
 
@@ -15,6 +16,29 @@ const time = createQueryTime(
 );
 
 describe("MCP analytics contract", () => {
+  it("leaves out only the time details that a query result states elsewhere", () => {
+    const meta = {
+      source: "raw",
+      approximateVisitors: false,
+      filterScope: { requested: "auto", resolved: "event" },
+    } as const;
+    const kept = {
+      source: "raw",
+      approximateVisitors: false,
+      capturedAtMs: time.capturedAtMs,
+    };
+    expect(projectQueryMeta({ ...meta, time })).toEqual(kept);
+    // A time condition in the filter can evaluate or read another range.
+    const coverage = {
+      filterRangeEmpty: true,
+      readRange: time.range,
+      fullHistory: true,
+    };
+    expect(
+      projectQueryMeta({ ...meta, time: { ...time, ...coverage } }),
+    ).toEqual({ ...kept, ...coverage });
+  });
+
   it("reports effective comparison bucket bounds without changing calendar edges", () => {
     const plan = createQueryTime(
       Date.parse("2026-12-11T00:00:00Z"),

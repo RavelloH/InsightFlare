@@ -1193,6 +1193,7 @@ for (const method of ["none", "client_secret_post"]) {
           "realtime.visitors": ["analytics_detail:read", "journey:read"],
           "realtime.sessions": ["analytics_detail:read", "journey:read"],
         });
+        expect(furtherScopes.savedFilterOrGoal).toEqual(["analysis:read"]);
         expect(furtherScopes.tool.save_resource).toEqual([
           "analysis:read",
           "analysis:write",
