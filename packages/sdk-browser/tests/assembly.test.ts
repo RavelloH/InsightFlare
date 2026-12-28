@@ -57,7 +57,12 @@ describe("assembly", () => {
       const config = defaultConfig(features);
       for (const respectPrivacySignals of [false, true]) {
         const site = { ...config, respectPrivacySignals };
-        const modules = trackerModules(features, respectPrivacySignals);
+        const modules = trackerModules(
+          features,
+          respectPrivacySignals,
+          false,
+          true,
+        );
         expect(modules.filter((name) => LEGACY_NAMES.has(name))).toEqual(
           features,
         );
@@ -70,10 +75,17 @@ describe("assembly", () => {
             features.map((name) => [name, site[name as keyof typeof site]]),
           ),
         };
+        const debugged =
+          features.includes("vitals") && features.includes("debug");
         const code = assembleTracker(TRACKER_FRAGMENTS, features, site);
         expect(code, `${features} (respected=${respectPrivacySignals})`).toBe(
           `(cfg=>{${modules
-            .map((name) => TRACKER_FRAGMENTS[name])
+            .map(
+              (name) =>
+                TRACKER_FRAGMENTS[
+                  name === "vitals" && debugged ? "vitalsDebug" : name
+                ],
+            )
             .join("")}})(${scriptJson(payload)});\n`,
         );
         // The others run in full below.

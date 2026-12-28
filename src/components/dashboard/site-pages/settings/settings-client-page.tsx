@@ -450,6 +450,7 @@ export function SettingsClientPage({
                       config.saved.pageUrlHookEnabled &&
                       config.pageUrlHookAllowed
                     }
+                    beforeSend={config.saved.beforeSendEnabled}
                     trackingStrength={config.saved.trackingStrength}
                     respectPrivacySignals={config.saved.respectPrivacySignals}
                     locked={disabled}

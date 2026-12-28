@@ -2439,6 +2439,7 @@ siteSettings:
     copyFailed: "複製失敗，請手動選取程式碼複製。"
     ready: "指令碼載入完成後才能呼叫，例如寫在按鈕點擊的處理函式裡。"
     options: "window.insightflareOptions 必須寫在統計指令碼之前。如果頁面上已經有統計指令碼，請不要重複加入。用到多個選項時，合併到同一個物件中。"
+    required: "請先在「{section}」中開啟「{setting}」，否則加入這段程式碼後，造訪不會被記錄。"
     events:
       title: "記錄自訂事件"
       description: "統計註冊、下單等操作。"
@@ -2459,7 +2460,6 @@ siteSettings:
     transformUrl:
       title: "改寫頁面網址"
       description: "例如把訂單編號換成統一的路徑。"
-      required: "請先在「{section}」中開啟「{setting}」，否則加入這段程式碼後，造訪不會被記錄。"
       usage: "只影響記錄的網址，不影響訪客實際開啟的頁面。路徑可以修改，查詢參數和 Hash 只能刪除。"
     disable:
       title: "在部分頁面關閉外掛"
@@ -2949,6 +2949,8 @@ siteSettings:
   pageUrlHookDescription: "在網站上加入 transformUrl 函式，即可在記錄前修改頁面網址，例如移除其中的訂單編號。請先開啟此項，再加入函式。"
   pageUrlHookPolicy: "不能與路徑、查詢參數或來源封鎖規則同時使用。"
   pageUrlHookBlocked: "已設定路徑、查詢參數或來源封鎖規則，此項暫時無法使用。如果頁面仍在使用 transformUrl，請移除這些規則或該函式，否則造訪不會被記錄。"
+  beforeSendLabel: "允許用程式碼修改或篩選記錄"
+  beforeSendDescription: "在網站上加入 beforeSend 函式，即可在傳送前修改或捨棄記錄。關閉後追蹤指令碼更小，但仍設定了 beforeSend 的頁面不會再記錄任何資料。"
   trackQueryParamsLabel: "記錄查詢參數"
   trackHashLabel: "記錄 Hash"
   blockingRulesDialogs:

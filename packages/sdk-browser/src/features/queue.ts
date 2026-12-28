@@ -106,6 +106,14 @@ S.modes_.push((mode) => {
 // quota stays queued while the page lives (hidden) and is skipped at unload,
 // where a later, smaller record may still fit.
 let inflight = 0;
+/** A refused batch goes again one by one, so that one record the collector
+ * does not know, as after a rollback, cannot take the others along. */
+const handOff = async (records: CaptureRecord[]) => {
+  const epoch = S.epoch_;
+  const response = await post(records);
+  if (response && response.status == 422 && records[1])
+    for (const record of records) if (live(epoch)) await post([record], true);
+};
 S.drain_ = (unload) => {
   if (S.mode_ != "active") return;
   const base = bytes(body([])) - 1; // see fit()
@@ -115,7 +123,7 @@ S.drain_ = (unload) => {
     if (chunk[0]) {
       const sent = size;
       inflight += sent;
-      void post(chunk).finally(() => (inflight -= sent));
+      void handOff(chunk).finally(() => (inflight -= sent));
     }
     chunk = [];
     size = base;

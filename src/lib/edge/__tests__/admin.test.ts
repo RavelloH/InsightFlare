@@ -2538,7 +2538,10 @@ describe("private admin edge handler", () => {
         "00000000-0000-4000-8000-000000000301",
         {
           siteDomain: "docs.example.test",
-          settings: DEFAULT_SITE_SCRIPT_SETTINGS,
+          settings: {
+            ...DEFAULT_SITE_SCRIPT_SETTINGS,
+            beforeSendEnabled: false,
+          },
         },
       );
     });
