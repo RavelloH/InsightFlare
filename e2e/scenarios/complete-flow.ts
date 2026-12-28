@@ -6,6 +6,7 @@ import { registerAnalyticsArchiveScenarios } from "./analytics-archive";
 import { registerAuthLinkAccessibilityScenario } from "./auth-link-accessibility";
 import { registerBootstrapScenarios } from "./bootstrap";
 import { registerCardPresetScenario } from "./card-presets";
+import { registerCustomAnalysisScenario } from "./custom-analytics";
 import { registerLayerSystemScenarios } from "./layer-system";
 import { registerMobileLayoutRegressionScenario } from "./mobile-layout-regression";
 import { registerNonFunnelCoverageScenarios } from "./non-funnel-coverage";
@@ -65,6 +66,7 @@ test.describe("InsightFlare independent E2E", () => {
   registerRealtimeRevocationScenario(context);
   registerP2AnalyticsScenario(context);
   registerCardPresetScenario(context);
+  registerCustomAnalysisScenario(context);
   registerAuthLinkAccessibilityScenario(context);
   registerMobileLayoutRegressionScenario(context);
   registerResponsiveControlsScenario(context);
