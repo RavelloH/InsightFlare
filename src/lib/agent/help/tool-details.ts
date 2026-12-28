@@ -87,7 +87,7 @@ export const toolDetails = {
       params:
         "Inputs of the type and view, listed in the tool description; item=<type>.<view> with detail=schema has the exact schema.",
       compareTo:
-        "Optional {timeRange, filter?} to answer with current, reference and change. Omit its filter to use the same one, null for none. Supported by traffic.summary, traffic.timeseries and traffic.breakdown, which then take other params, and by the revenue views, goal.summary, attribution.report and session_paths.",
+        "Optional {timeRange, filter?} to answer with current, reference and change. timeRange {kind:previous} is the same length just before the range of the query. Omit its filter to use the same one, null for none. Supported by traffic.summary, timeseries, breakdown, pages, referrers and channels, which then take other params, and by the revenue views, goal.summary, attribution.report and session_paths.",
       resultFields:
         "Optional array of up to 16 unique exact top-level data field names from the executed response; [] omits data fields except pagination. Not JSON paths or wildcards. Omit for the full result. Selection happens after authorization and query execution, not in the provider. Pagination and meta are retained; unknown fields fail on execution.",
     },
