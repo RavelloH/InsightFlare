@@ -28,7 +28,7 @@ import {
 import { InvalidCursorError } from "@/lib/pagination";
 
 import { bucketPlanDomainError } from "./bucket-limit";
-import { AnalyticsProviderDomainError } from "./errors";
+import { AnalyticsProviderDomainError, isRecordNotFound } from "./errors";
 import type { AnalyticsProviderRegistry } from "./provider-registry";
 import type { TypedQueryProviderResult } from "./provider-registry";
 import { validateTypedQueryInput } from "./query-validation";
@@ -506,7 +506,11 @@ export class TypedQueryApplicationService {
         // Error reporting must never change query behavior.
       }
       try {
-        this.onApplicationError?.(error, invocation.operation);
+        if (!(
+          error instanceof AnalyticsProviderDomainError &&
+          isRecordNotFound(error.domainError)
+        ))
+          this.onApplicationError?.(error, invocation.operation);
       } catch {
         // Application error reporting must never change query behavior.
       }

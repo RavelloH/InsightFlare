@@ -275,6 +275,10 @@ describe("MCP boundary errors", () => {
     [{ kind: "internal", operation: "overview" }, "unavailable"],
     [{ kind: "capability-denied", capability: "private" }, "unavailable"],
     [{ kind: "not-found", resource: "site" }, "unavailable"],
+    [{ kind: "not-found", resource: "funnel" }, "unavailable"],
+    [{ kind: "not-found", resource: "visitor" }, "record_not_found"],
+    [{ kind: "not-found", resource: "session" }, "record_not_found"],
+    [{ kind: "not-found", resource: "event" }, "record_not_found"],
   ])("maps domain error %j without leaking private details", (error, code) => {
     expect(() => throwMcpAnalyticsError(error)).toThrow(code);
   });
@@ -1362,7 +1366,11 @@ describe("MCP site resource operations", () => {
       data: { sessionId: "session" },
     });
     for (const type of ["visitor", "session", "event"])
-      await expect(read(type, "missing")).rejects.toThrow("unavailable");
+      await expect(read(type, "missing")).rejects.toThrow("record_not_found");
+    for (const type of ["session", "event"])
+      await expect(
+        search({ type, relatedTo: { type: "visitor", id: "missing" } }),
+      ).rejects.toThrow("record_not_found");
   });
 
   it("requires journey access for visitor records", async () => {

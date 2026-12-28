@@ -398,7 +398,9 @@ describe("site journey detail runtime", () => {
         },
         page: { limit: 20 },
       }),
-    ).rejects.toThrow("resource-not-found");
+    ).rejects.toMatchObject({
+      domainError: { kind: "not-found", resource: "visitor" },
+    });
     expect(queryJourneyTargetExistsFromD1).toHaveBeenCalled();
   });
 
@@ -412,7 +414,9 @@ describe("site journey detail runtime", () => {
         filters: { version: 1, root: null },
         page: { limit: 20 },
       }),
-    ).rejects.toThrow("resource-not-found");
+    ).rejects.toMatchObject({
+      domainError: { kind: "not-found", resource: "session" },
+    });
     expect(queryJourneyEventsFromD1).not.toHaveBeenCalled();
   });
 

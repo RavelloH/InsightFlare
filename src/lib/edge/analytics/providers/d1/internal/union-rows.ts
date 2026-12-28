@@ -7,15 +7,19 @@ export interface StatementPart {
   readonly rows: string;
 }
 
-export const unionSelects = (selects: readonly string[]): string => {
+/** Joins any number of SELECTs in nested groups that D1 accepts. */
+export const unionSelects = (
+  selects: readonly string[],
+  operator: "UNION ALL" | "UNION" = "UNION ALL",
+): string => {
   if (selects.length <= MAX_COMPOUND_TERMS)
-    return selects.join("\nUNION ALL\n");
+    return selects.join(`\n${operator}\n`);
   const groups: string[] = [];
   for (let i = 0; i < selects.length; i += MAX_COMPOUND_TERMS)
     groups.push(
-      `SELECT * FROM (${unionSelects(selects.slice(i, i + MAX_COMPOUND_TERMS))})`,
+      `SELECT * FROM (${unionSelects(selects.slice(i, i + MAX_COMPOUND_TERMS), operator)})`,
     );
-  return unionSelects(groups);
+  return unionSelects(groups, operator);
 };
 
 /** The rows of all parts, each with its number as `slot`. A part leaves the
