@@ -16,6 +16,7 @@ import {
   OverviewMetricsSection,
   OverviewTrendSection,
 } from "@/components/dashboard/site-pages/overview/metrics";
+import { sitePageUrl } from "@/components/dashboard/site-pages/overview/overview-url";
 import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview/pages-section";
 import {
   fetchEventTypesTab,
@@ -316,7 +317,7 @@ export const PageDetailClientPage = memo(function PageDetailClientPage({
         if (!normalizedHost) return null;
 
         try {
-          const target = new URL(pagePath, `https://${normalizedHost}`);
+          const target = sitePageUrl(normalizedHost, pagePath);
           target.hash = normalizedHash.startsWith("#")
             ? normalizedHash.slice(1)
             : normalizedHash;
@@ -352,7 +353,7 @@ export const PageDetailClientPage = memo(function PageDetailClientPage({
         if (!normalizedHost) return null;
 
         try {
-          const target = new URL(pagePath, `https://${normalizedHost}`);
+          const target = sitePageUrl(normalizedHost, pagePath);
           target.search = normalizedQuery.startsWith("?")
             ? normalizedQuery
             : `?${normalizedQuery}`;
