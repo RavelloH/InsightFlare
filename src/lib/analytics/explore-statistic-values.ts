@@ -260,6 +260,130 @@ export function autoExploreEdges(
   return [min, max];
 }
 
+const DAY = 86_400_000;
+/** Lengths of time that a reader knows, in ms. Shorter and longer ones follow
+ * the 1-2-5 steps of milliseconds and days. */
+const CLOCK_STEPS = [
+  1, 2, 5, 10, 30, 60, 120, 300, 600, 1_800, 3_600, 7_200, 18_000, 43_200,
+].map((seconds) => seconds * 1_000);
+
+/** Round values that grow in near-even ratios, from one at or below `from` to
+ * one at or above `to`. */
+function roundSteps(from: number, to: number, duration: boolean): number[] {
+  const between = (unit: number, start: number, end: number) => {
+    const steps: number[] = [];
+    for (
+      let exponent = Math.floor(Math.log10(start / unit));
+      exponent <= Math.ceil(Math.log10(end / unit));
+      exponent++
+    )
+      for (const multiple of [1, 2, 5])
+        steps.push(tidy(multiple * 10 ** exponent) * unit);
+    return steps;
+  };
+  const steps = duration
+    ? [
+        ...between(1, Math.min(from, 100), 100).filter((step) => step < 1_000),
+        ...CLOCK_STEPS,
+        ...between(DAY, DAY, Math.max(to, DAY)),
+      ]
+    : between(1, from, to);
+  const first = steps.filter((step) => step <= from).at(-1) ?? from;
+  const last = steps.find((step) => step >= to && step > first);
+  return [
+    first,
+    ...steps.filter((step) => step > first && step < to),
+    last && Number.isFinite(last) ? last : to,
+  ];
+}
+
+/** How many values each bin holds; the outer bins take any beyond them. */
+function countBins(edges: readonly number[], values: readonly number[]) {
+  const counts = Array.from({ length: edges.length - 1 }, () => 0);
+  for (const value of values) {
+    let index = 0;
+    for (let end = counts.length; index + 1 < end;) {
+      const middle = (index + end) >> 1;
+      if (value < edges[middle]!) end = middle;
+      else index = middle;
+    }
+    counts[index]!++;
+  }
+  return counts;
+}
+
+/**
+ * Round edges that widen away from zero and cover every value, for values of
+ * many magnitudes. Bins beyond the budget join the first or the last one,
+ * whichever then holds fewer values.
+ */
+function widenExploreEdges(
+  values: readonly number[],
+  bins: number,
+  duration: boolean,
+) {
+  let max = 0,
+    smallest = Infinity;
+  for (const value of values) {
+    if (value > max) max = value;
+    if (value > 0 && value < smallest) smallest = value;
+  }
+  const edges = [0, ...roundSteps(smallest, max, duration)];
+  const counts = countBins(edges, values);
+  // An empty first bin is dropped below.
+  while (counts.length - (counts[0] ? 0 : 1) > bins) {
+    const low = counts[0]! + counts[1]!,
+      high = counts.at(-2)! + counts.at(-1)!;
+    if (low <= high) {
+      counts.splice(0, 2, low);
+      edges.splice(1, 1);
+    } else {
+      counts.splice(-2, 2, high);
+      edges.splice(-2, 1);
+    }
+  }
+  if (!counts[0]) {
+    counts.shift();
+    edges.shift();
+  }
+  return { edges, fullest: Math.max(...counts) };
+}
+
+/** Even bins show little once one of them holds more than this share. */
+const CROWDED_BIN = 0.75;
+
+/**
+ * The bins of an auto distribution: evenly wide, unless a few large values
+ * stretch them so far that most values share one. Then they widen away from
+ * zero, if that does tell more values apart.
+ */
+export function autoExploreBinning(
+  samples: readonly Numeric[],
+  bins: number = EXPLORE_DEFAULT_AUTO_BINS,
+  duration = false,
+): { readonly edges: readonly number[]; readonly spacing?: "widening" } {
+  const values = samples.map(Number).filter(Number.isFinite);
+  const edges = autoExploreEdges(values, bins);
+  const fullest = Math.max(...countBins(edges, values));
+  // Even edges start below zero when a value does, and equal values share any.
+  if (
+    fullest <= values.length * CROWDED_BIN ||
+    edges[0]! < 0 ||
+    values.every((value) => value === values[0])
+  )
+    return { edges };
+  const widening = widenExploreEdges(values, bins, duration);
+  return widening.fullest < fullest
+    ? { edges: widening.edges, spacing: "widening" }
+    : { edges };
+}
+
+/** Whether a statistic reads one of the durations that Explore measures. */
+function isDurationField(field: unknown) {
+  const name = (field as { readonly field?: unknown } | null)?.field;
+  return name === "durationMs" || name === "activeSpanMs";
+}
+
 /**
  * Fill auto-binned distributions with edges computed from every group's
  * values, so grouped histograms share one x-axis.
@@ -284,7 +408,7 @@ export function resolveExploreStatisticEdges<F>(
       if (sample.kind === "value") values.push(sample.value);
     return {
       ...stat,
-      edges: autoExploreEdges(values, stat.bins ?? EXPLORE_DEFAULT_AUTO_BINS),
+      ...autoExploreBinning(values, stat.bins, isDurationField(stat.field)),
     };
   });
 }
@@ -399,9 +523,9 @@ export function evaluateExploreStatistic(
     stat.operation === "cdf"
   ) {
     // Normally resolved across groups first; a lone group bins itself.
-    const edges =
-      stat.edges ??
-      autoExploreEdges(values, stat.bins ?? EXPLORE_DEFAULT_AUTO_BINS);
+    const { edges, spacing } = stat.edges
+      ? { edges: stat.edges, spacing: stat.spacing }
+      : autoExploreBinning(values, stat.bins, isDurationField(stat.field));
     const counts = Array.from({ length: edges.length - 1 }, () => 0);
     let underflow = 0,
       overflow = 0,
@@ -422,6 +546,7 @@ export function evaluateExploreStatistic(
       underflow,
       overflow,
       inRange,
+      ...(spacing ? { spacing } : {}),
       precision: stat.operation === "histogram" ? "exact" : "histogram-derived",
       bins: counts.map((count, i) => {
         const edge = interval(edges, i);

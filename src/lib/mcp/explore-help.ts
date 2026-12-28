@@ -52,7 +52,7 @@ const statistics = {
   box_summary:
     "Actual minimum, Type-7 quartiles, median, and maximum; min/max whiskers, no fabricated outliers.",
   histogram:
-    "Supply either explicit increasing finite edges or bins (2-32) for round auto edges shared by every group; bins are [lower,upper), with the final upper edge included.",
+    "Supply either explicit increasing finite edges or bins (2-32) for round auto edges shared by every group and covering every value; bins are [lower,upper), with the final upper edge included. Auto bins are evenly wide unless more than three quarters of the values would share one: then they widen away from zero (1-2-5 steps; seconds, minutes, hours and days for durations) and the result has spacing widening. Compare their counts by interval, not as equal widths.",
   histogram_2d:
     "Supply a second numeric field y and independently ordered edges and yEdges. Each cell counts X/Y pairs from the same fact, not multiplied marginal distributions.",
   density:
