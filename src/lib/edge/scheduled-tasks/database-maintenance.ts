@@ -1,5 +1,6 @@
 import { createDatabaseRuntime } from "@/lib/db";
 import { aiLedger } from "@/lib/edge/ai/workers-ai";
+import { expireSmartIndexCandidates } from "@/lib/edge/events/smart-index-diagnostics";
 import { cleanupOAuth } from "@/lib/oauth/maintenance";
 
 import { loadRetentionConfig } from "./retention-config";
@@ -182,10 +183,25 @@ export async function runDatabaseMaintenance(
     );
   const aiUsageDaysDeleted = await deleteOldAiUsage(context);
   const insightsDeleted = await deleteOldInsights(context);
+  const smartIndexCandidatesDeleted = context.shouldStop?.()
+    ? null
+    : await expireSmartIndexCandidates(
+        createDatabaseRuntime(env.DB),
+        now,
+      ).catch(async () => {
+        await logger.warn(
+          "smart_index_cleanup_failed",
+          "Smart Index candidate cleanup failed",
+        );
+        return null;
+      });
   const summary = {
     oauthDeleted,
     ...(aiUsageDaysDeleted === null ? {} : { aiUsageDaysDeleted }),
     ...(insightsDeleted === null ? {} : { insightsDeleted }),
+    ...(smartIndexCandidatesDeleted === null
+      ? {}
+      : { smartIndexCandidatesDeleted }),
     ...deleted,
     staleRunsMarkedFailed,
   };
