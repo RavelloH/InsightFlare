@@ -16,7 +16,7 @@ import {
 import { DEFAULT_HTML_MEDIA } from "@insightflare/sdk-config/media";
 import { DEFAULT_ELEMENT_CLICK } from "@insightflare/sdk-config/page-plugins";
 import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Request, test } from "@playwright/test";
 
 import type { EventRecordDetailData } from "../../src/lib/dashboard-api/contract/types/events";
 import { apiRequest } from "../support/api";
@@ -381,6 +381,67 @@ async function expectOfficialCount(
   await expect(page.locator("body")).not.toContainText(CANARY);
 }
 
+async function expectEditableOfficialCopy(page: Page) {
+  const authoredName = "Links fixture copy";
+  const fixedCards = page.locator("[data-card-id]");
+  const fixedIds = await fixedCards.evaluateAll((elements) =>
+    elements.map((element) => element.getAttribute("data-card-id")),
+  );
+  const writes: Request[] = [];
+  const isCreate = (request: Request) =>
+    request.method() === "POST" &&
+    new URL(request.url()).pathname === "/api/private/custom-analyses";
+  const record = (request: Request) => {
+    if (isCreate(request)) writes.push(request);
+  };
+  page.on("request", record);
+  try {
+    await page
+      .getByRole("link", { name: "Create an editable copy", exact: true })
+      .click();
+    await page
+      .getByRole("textbox", { name: "Name", exact: true })
+      .fill(authoredName);
+    await page.getByRole("button", { name: "Open draft", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: authoredName, exact: true }),
+    ).toBeVisible();
+    const draft = page.locator("[data-card-id]");
+    await expect(draft).toHaveCount(fixedIds.length);
+    const draftIds = await draft.evaluateAll((elements) =>
+      elements.map((element) => element.getAttribute("data-card-id")),
+    );
+    expect(draftIds.some((id) => fixedIds.includes(id))).toBe(false);
+    expect(writes).toHaveLength(0);
+
+    const response = page.waitForResponse((response) =>
+      isCreate(response.request()),
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    expect((await response).status()).toBe(201);
+    await expect(page).toHaveURL(
+      /\/events\/analysis\/(?!new(?:[/?#]|$))[^/?#]+/,
+    );
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(
+      page.getByRole("heading", { name: authoredName, exact: true }),
+    ).toBeVisible();
+    await expect(page.locator("[data-card-id]")).toHaveCount(fixedIds.length);
+    const outbound = page.locator("[data-card-id]").filter({
+      has: page.getByText("Outbound clicks", { exact: true }),
+    });
+    await outbound.scrollIntoViewIfNeeded();
+    await expect(
+      outbound
+        .getByText(String(EXPECTED["#outbound_click"]!.length), { exact: true })
+        .first(),
+    ).toBeVisible({ timeout: 25_000 });
+    expect(writes).toHaveLength(1);
+  } finally {
+    page.off("request", record);
+  }
+}
+
 const byName = (events: WireEvent[]) => {
   const rows: Record<string, unknown[]> = {};
   for (const { name, properties } of events)
@@ -526,6 +587,11 @@ export function registerTrackerPlugins(x: E2eContext) {
         await expect(
           admin.getByRole("heading", { name: "Links", exact: true }),
         ).toBeVisible();
+        await expect(
+          admin.getByText("Collection is disabled and no history was found.", {
+            exact: true,
+          }),
+        ).toBeVisible();
         await expect(admin.locator("body")).not.toContainText(
           "docs.example.test",
         );
@@ -539,6 +605,13 @@ export function registerTrackerPlugins(x: E2eContext) {
           anchorNavigation: false,
         });
         await expectOfficialCount(admin, eventsUrl, OFFICIAL_CASES[0]);
+        await expect(
+          admin.getByText(
+            "Some collection is disabled. Previously recorded data is still available.",
+            { exact: true },
+          ),
+        ).toBeVisible();
+        await expectEditableOfficialCopy(admin);
       });
     });
   });
