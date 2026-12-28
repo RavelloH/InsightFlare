@@ -1,3 +1,7 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
 import { describe, expect, it, vi } from "vitest";
 
 import { apiV1CustomAnalysisRoutes } from "@/lib/api-v1/application/custom-analysis-routes";
@@ -6,6 +10,8 @@ import {
   openPresetDatabase,
   REPORT,
 } from "@/lib/custom-dashboards/presets/__tests__/real-data";
+import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
+import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import type { Env } from "@/lib/edge/types";
 import { type Principal, toolsFor } from "@/lib/mcp/analytics";
@@ -421,6 +427,197 @@ describe("custom analysis API v1", () => {
           )
           .get()?.count,
       ).toBe(200);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("custom analysis fixed cards over REST and MCP", () => {
+  it("returns the same project counts from migrated data and denies category execution to aggregate-only grants", async () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      const migrations = readdirSync("migrations")
+        .filter((file) => file.endsWith(".sql"))
+        .sort();
+      for (const file of migrations) {
+        db.exec(readFileSync(join("migrations", file), "utf8"));
+      }
+      db.exec(`INSERT INTO users(id,email) VALUES ('owner','owner@example.test');
+        INSERT INTO teams(id,name,slug,owner_user_id) VALUES ('team-a','Team','team','owner');
+        INSERT INTO sites(id,team_id,name,domain) VALUES
+          ('site-a','team-a','A','a.test'),('site-b','team-a','B','b.test');
+        INSERT INTO site_identities(site_pk,site_id) VALUES (1,'site-a'),(2,'site-b');`);
+      const insertVisit = db.prepare(`INSERT INTO visits(
+        visit_id, site_pk, site_id, visitor_id, session_id, status,
+        started_at, last_activity_at, pathname, hostname, country)
+        VALUES (?, ?, ?, 'visitor', 'session', 'complete', ?, ?, '/', 'test.example', ?)`);
+      for (const [visitId, sitePk, siteId, time, country] of [
+        ["a-1", 1, "site-a", REPORT.from + 1000, "US"],
+        ["a-2", 1, "site-a", REPORT.from + 2000, "US"],
+        ["a-3", 1, "site-a", REPORT.from + 3000, "DE"],
+        ["a-old", 1, "site-a", REPORT.from - 1000, "DE"],
+        ["b-1", 2, "site-b", REPORT.from + 1000, "DE"],
+      ] as const) {
+        insertVisit.run(visitId, sitePk, siteId, time, time, country);
+      }
+      const env = {
+        DB: createSqliteD1Database(db),
+        MAIN_SECRET: "local-fixed-analysis-test-only",
+      } as Env;
+      const subject = { type: "site", id: "site-a" } as const;
+      const cardIds = ["views", "countries"];
+      const query = {
+        kind: "fixed",
+        source: { type: "site", siteId: subject.id },
+        context: { filterMode: "inherit" },
+        definitionId: "traffic.views",
+      };
+      const preset = { mode: "preset", presetVersion: 1 };
+      const config = {
+        version: 2,
+        defaults: {},
+        layout: {
+          baseColumns: 6,
+          items: [
+            { cardId: "views", size: "cube" },
+            { cardId: "countries", size: "fat" },
+          ],
+        },
+        cards: [
+          {
+            id: "views",
+            queries: [{ ...query, id: "count", shape: "scalar" }],
+            transforms: [],
+            visualization: {
+              ...preset,
+              presetId: "metric",
+              bindings: { value: [{ datasetId: "count", fieldId: "value" }] },
+            },
+          },
+          {
+            id: "countries",
+            queries: [
+              {
+                ...query,
+                id: "byCountry",
+                shape: "category-series",
+                semanticParams: { dimension: "geo.country" },
+              },
+            ],
+            transforms: [],
+            visualization: {
+              ...preset,
+              presetId: "category-bar",
+              bindings: {
+                category: [{ datasetId: "byCountry", fieldId: "category" }],
+                value: [{ datasetId: "byCountry", fieldId: "value" }],
+              },
+            },
+          },
+        ],
+      };
+      const call = api(env);
+      const name = "Project views by country";
+      const created = await call("create", { body: { name, config } });
+      expect(created.response.status, JSON.stringify(created.envelope)).toBe(
+        201,
+      );
+      const id = String(created.envelope.data?.id);
+      const reader = {
+        ...baseKey,
+        scopes: ["analysis:read", "analytics:read"],
+      } satisfies ApiKeyPrincipal;
+      const selection = { cardIds, timeRange };
+      const rest = await call("data", { id, key: reader, body: selection });
+      expect(rest.response.status).toBe(200);
+      expect(rest.envelope.data?.cards).toMatchObject([
+        { cardId: "views", data: { status: "complete" } },
+        { cardId: "countries", data: { status: "complete" } },
+      ]);
+      const { cards } = rest.envelope.data as {
+        cards: { data: Pick<CanvasCardRead, "datasets"> }[];
+      };
+      const [views, countries] = cards.map(
+        ({ data }) => data.datasets[0]!.rows,
+      );
+      expect(views).toMatchObject([{ values: { value: { value: 3 } } }]);
+      expect(countries).toMatchObject([
+        { values: { category: { value: "US" }, value: { value: 2 } } },
+        { values: { category: { value: "DE" }, value: { value: 1 } } },
+      ]);
+
+      const getMcpCards = (principal: Principal, includeDefinition = false) =>
+        toolsFor(
+          env,
+          principal,
+          new AbortController().signal,
+        )("get_resource", {
+          type: "custom_analysis",
+          subject,
+          id,
+          timeRange,
+          ...(includeDefinition
+            ? { view: "both", cardId: "views" }
+            : { view: "data", cardIds }),
+        });
+      const mcpKey = { ...reader, kind: "apiKey" } as const;
+      expect(await getMcpCards(mcpKey, true)).toMatchObject({
+        definition: { id, name, canEdit: false },
+        data: { cards: [{ cardId: "views", data: { status: "ok" } }] },
+      });
+      expect(await getMcpCards(mcpKey)).toMatchObject({
+        data: {
+          cards: [
+            {
+              cardId: "views",
+              data: {
+                status: "ok",
+                datasetEncoding: "typed-dataset-refs-v1",
+                queries: [{ datasetId: "count" }],
+                datasets: [{ id: "count", rows: views }],
+              },
+            },
+            {
+              cardId: "countries",
+              data: {
+                status: "ok",
+                queries: [{ datasetId: "byCountry" }],
+                datasets: [{ id: "byCountry", rows: countries }],
+              },
+            },
+          ],
+        },
+      });
+      await expect(
+        getMcpCards({ ...mcpKey, scopes: ["analysis:read"] }),
+      ).rejects.toThrow("denied");
+      expect(
+        await getMcpCards({
+          kind: "oauth",
+          teamId: reader.teamId,
+          userId: "owner",
+          grantId: "grant-a",
+          siteIds: reader.siteIds,
+          scopes: reader.scopes,
+        }),
+      ).toMatchObject({
+        data: {
+          cards: [
+            {
+              cardId: "views",
+              data: { status: "ok", datasets: [{ rows: views }] },
+            },
+            {
+              cardId: "countries",
+              data: {
+                datasets: [],
+                queries: [{ status: "error", code: "capability-denied" }],
+              },
+            },
+          ],
+        },
+      });
     } finally {
       db.close();
     }
