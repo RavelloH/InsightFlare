@@ -45,7 +45,6 @@ import {
   type SemanticSubjectDomain,
 } from "@/lib/edge/analytics/engine/semantic/subject";
 import { readBoundedEventTotal } from "@/lib/edge/events/aggregation/hybrid";
-import { sitePksFromSiteIdsSql } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
 import {
@@ -63,10 +62,21 @@ import {
   queryD1All,
   timeBucketCase,
 } from "./core";
+import {
+  createExploreReadBudget,
+  exploreEventReads,
+  exploreLimits,
+  exploreReadRange,
+  filterReadsWholeEntities,
+  MAX_EXPLORE_GROUPS,
+  readReference,
+  refuseExplore,
+} from "./explore-budget";
 import { readExplorePages } from "./explore-shared-reads";
 import {
   attachExploreStatistics,
   eventStatisticSql,
+  MAX_SAMPLES,
   numericStatisticSql,
   readExploreStatistics,
 } from "./explore-statistics";
@@ -85,13 +95,9 @@ import {
 // generic EventFieldRef or a dimension on the published Explore contract.
 type InternalEventProjection = "site-ranking";
 
-const MAX_FACTS = 20_000;
-const MAX_GROUPS = 1_000;
-const MAX_RANGE = 90 * 86_400_000;
+const MAX_GROUPS = MAX_EXPLORE_GROUPS;
 const MAX_BUCKETS = 1_000;
 const MAX_VALUE_BYTES = 512;
-const MAX_PAYLOAD_NODES = 200_000;
-const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
 const VISIT_COLUMNS = {
   pathname: "pathname",
   title: "title",
@@ -111,12 +117,13 @@ function invalid(path: string, code: string): never {
   });
 }
 
-function tooExpensive(): never {
-  throw new AnalyticsProviderDomainError({
-    kind: "query-cost-exceeded",
-    cost: 10_000,
+const tooManyGroups = (actual: number) =>
+  refuseExplore({
+    resource: "groups",
+    limit: MAX_GROUPS,
+    actual,
+    atLeast: true,
   });
-}
 
 function queryWindow(time: EventExploreQuery["time"]) {
   return {
@@ -157,65 +164,44 @@ function projectedBindingCount(input: EventExploreQuery): number {
   );
 }
 
-function checkRangeBudget(input: EventExploreQuery) {
-  const range = input.time.readRange ?? input.time.range;
-  if (input.time.fullHistory && !input.time.readRange) tooExpensive();
-  if (
-    range.endExclusiveMs - range.startMs > MAX_RANGE ||
-    input.time.range.endExclusiveMs - input.time.range.startMs > MAX_RANGE ||
-    range.endExclusiveMs <= range.startMs
-  )
-    tooExpensive();
-  return range;
+/** Counts the events that the statement will go through, and the visits if a
+ * session or visitor filter looks at them, before any is read. */
+function eventReadBudget(
+  env: Env,
+  input: EventExploreQuery,
+  targets: EventExploreQuery["eventTargets"],
+  guard: () => void,
+) {
+  const filters = input.filters ?? EMPTY_FILTER_DOCUMENT;
+  const budget = createExploreReadBudget(
+    env,
+    {
+      filters,
+      range: exploreReadRange(input),
+      report: input.time.range,
+      ...(statisticsReadEveryEvent(input) ? { sampleLimit: MAX_SAMPLES } : {}),
+    },
+    guard,
+  );
+  const reads = {
+    visits: filterReadsWholeEntities(filters),
+    events: exploreEventReads(filters, {
+      targets,
+      properties: projectedPropertyCount(input) > 0,
+    }),
+  };
+  return (siteIds: readonly string[]) => budget.admit(siteIds, reads);
 }
 
-/** A bounded preflight over indexed candidate ranges, before payload expansion. */
-async function guardReadRange(
-  env: Env,
-  siteId: string,
-  input: EventExploreQuery,
-) {
-  const range = checkRangeBudget(input);
-  const needsPayload =
-    projectedPropertyCount(input) > 0 ||
-    input.scopePlan?.requiredSources.has("payload") ||
-    Boolean(input.filters?.root);
-  const [counts] = await queryD1All<{
-    events: number;
-    visits: number;
-    nodes: number;
-    bytes: number;
-  }>(
-    env,
-    `
-    WITH candidate AS MATERIALIZED (
-      SELECT node_count,payload_bytes FROM events WHERE site_pk = (SELECT site_pk FROM site_identities WHERE site_id = ?) AND occurred_at >= ? AND occurred_at < ? LIMIT ?
-    )
-    SELECT
-      (SELECT count(*) FROM candidate) AS events,
-      (SELECT coalesce(sum(node_count),0) FROM candidate) AS nodes,
-      (SELECT coalesce(sum(payload_bytes),0) FROM candidate) AS bytes,
-      (SELECT count(*) FROM (SELECT 1 FROM visits WHERE site_pk = (SELECT site_pk FROM site_identities WHERE site_id = ?) AND started_at >= ? AND started_at < ? LIMIT ?)) AS visits
-    `,
-    [
-      siteId,
-      range.startMs,
-      range.endExclusiveMs,
-      MAX_FACTS + 1,
-      siteId,
-      range.startMs,
-      range.endExclusiveMs,
-      MAX_FACTS + 1,
-    ],
+/** Without a filter or a rollup, each event is a sample of the statistics,
+ * which have a limit of their own. */
+function statisticsReadEveryEvent(input: EventExploreQuery): boolean {
+  return Boolean(
+    input.statistics?.length &&
+    !input.statisticRollup &&
+    !input.filters?.root &&
+    !input.factBrush,
   );
-  if (
-    !counts ||
-    counts.events > MAX_FACTS ||
-    counts.visits > MAX_FACTS ||
-    (needsPayload &&
-      (counts.nodes > MAX_PAYLOAD_NODES || counts.bytes > MAX_PAYLOAD_BYTES))
-  )
-    tooExpensive();
 }
 
 type SqlField = {
@@ -327,12 +313,13 @@ async function readRows(
   input: EventExploreQuery,
   guard: () => void,
 ): Promise<EventExploreRow[]> {
-  await guardReadRange(env, siteId, input);
-  guard();
+  await eventReadBudget(env, input, input.eventTargets, guard)([siteId]);
   const source = buildEventFilteredSourceCte(
     siteId,
     queryWindow(input.time),
     input.filters ?? EMPTY_FILTER_DOCUMENT,
+    undefined,
+    { eventTargets: input.eventTargets },
   );
   return (await readEventRowsFromSource(env, input, source, guard)).rows;
 }
@@ -365,10 +352,16 @@ async function readEventRowsFromSource(
   const buckets = input.interval
     ? (hourBuckets ?? buildTimeBuckets(window, input.interval))
     : undefined;
-  if (buckets && buckets.length > MAX_BUCKETS) tooExpensive();
+  if (buckets && buckets.length > MAX_BUCKETS)
+    refuseExplore({
+      resource: "buckets",
+      limit: MAX_BUCKETS,
+      actual: buckets.length,
+    });
   const bucket = buckets
     ? timeBucketCase(buckets, "fe.occurred_at", { compactUniform: true }).sql
     : undefined;
+  const { facts: eventLimit } = exploreLimits(input.filters);
   const targets = input.eventTargets?.map(eventTargetKey);
   const brush = input.factBrush;
   const predicates = [
@@ -482,7 +475,7 @@ async function readEventRowsFromSource(
 bounded AS MATERIALIZED (
   SELECT e.*, (SELECT source FROM events WHERE event_pk=e.event_pk) AS fact_source,
     CASE WHEN EXISTS(SELECT 1 FROM visits v WHERE v.site_pk=e.site_pk AND v.visit_id=e.visit_id) THEN e.visit_id END AS linked_visit
-  FROM filtered_events e ${selector} LIMIT ${MAX_FACTS + 1}
+  FROM filtered_events e ${selector} LIMIT ${eventLimit + 1}
 ), projected AS MATERIALIZED (
   SELECT fe.linked_visit,fe.session_id,fe.visitor_id${siteNamespaced ? ",fe.site_pk" : ""}${statistics.length ? ",fe.occurred_at,fe.event_id" : ""}${projectedFields.length ? "," + projectedFields.join(",") : ""}
   FROM bounded fe ${input.grain === "visit" ? "WHERE fe.linked_visit IS NOT NULL" : ""}
@@ -522,7 +515,7 @@ bounded AS MATERIALIZED (
     new TextEncoder().encode(`${ctes} ${aggregateSql}`).byteLength >
       D1_MAX_SQL_UTF8_BYTES
   )
-    tooExpensive();
+    refuseExplore();
   let raw: Record<string, unknown>[];
   let resultByKey:
     Awaited<ReturnType<typeof readExploreStatistics>>["byKey"] | undefined;
@@ -562,11 +555,8 @@ bounded AS MATERIALIZED (
       invalid("measures", "numeric_integer_overflow");
     throw error;
   }
-  if (
-    raw.length > MAX_GROUPS ||
-    raw.some((r) => Number(r.candidate_count) > MAX_FACTS)
-  )
-    tooExpensive();
+  if (raw.some((r) => Number(r.candidate_count) > eventLimit)) refuseExplore();
+  if (raw.length > MAX_GROUPS) tooManyGroups(raw.length);
   if (raw.some((r) => fields.some((_, i) => Number(r["bad" + i]) > 0)))
     invalid("fields", "incompatible_or_container_field_type");
   if (
@@ -574,7 +564,7 @@ bounded AS MATERIALIZED (
       fields.some((_, i) => Number(r["len" + i]) > MAX_VALUE_BYTES),
     )
   )
-    tooExpensive();
+    refuseExplore();
   const means = new Map<string, Record<string, MeanState>>();
   const rows = raw.map((r) => {
     const values = rawDims(dimensionNames.map((id) => r[id]));
@@ -655,7 +645,7 @@ async function readResultRows(
   input: EventExploreQuery,
   guard: () => void,
 ): Promise<{ rows: EventExploreRow[]; source: "raw" | "rollup" | "mixed" }> {
-  checkRangeBudget(input);
+  exploreReadRange(input);
   if (canUseHybrid(input)) {
     const [site] = await queryD1All<{ sitePk: number }>(
       env,
@@ -673,6 +663,7 @@ async function readResultRows(
         ],
         source: "raw",
       };
+    const { facts: limit } = exploreLimits(undefined);
     let result: Awaited<ReturnType<typeof readBoundedEventTotal>>;
     try {
       result = await readBoundedEventTotal(
@@ -682,14 +673,20 @@ async function readResultRows(
           fromMs: input.time.range.startMs,
           toMs: input.time.range.endExclusiveMs,
         },
-        MAX_FACTS,
+        limit,
       );
     } catch (error) {
       if (error instanceof Error && /integer overflow/i.test(error.message))
         invalid("measures", "numeric_integer_overflow");
       throw error;
     }
-    if (!result) tooExpensive();
+    if (!result)
+      refuseExplore({
+        resource: "events",
+        limit,
+        actual: limit + 1,
+        atLeast: true,
+      });
     return {
       rows: [
         {
@@ -824,7 +821,7 @@ function prepareScopedApiEventRead(
     projection === "site-ranking" &&
     !canRankScopedSites(snapshot.siteIds.length)
   )
-    tooExpensive();
+    refuseExplore();
   const [measure] = input.measures;
   if (
     input.source !== "event" ||
@@ -1024,10 +1021,10 @@ function planAuthorizedEventCounts(
   budget: TeamExploreFactStatementBudget,
 ) {
   if (!siteIds.length) return undefined;
-  const range = checkRangeBudget(input);
+  exploreReadRange(input);
   const filters = input.filters ?? EMPTY_FILTER_DOCUMENT;
-  const metadata = scopedFilterMetadata(filters);
-  if (!metadata) invalid("filters", "scoped_dataset_metadata_required");
+  if (!scopedFilterMetadata(filters))
+    invalid("filters", "scoped_dataset_metadata_required");
 
   let shards;
   try {
@@ -1038,20 +1035,16 @@ function planAuthorizedEventCounts(
       Number(Boolean(input.eventTargets)) +
         (input.factBrush ? 2 : 0) +
         projectedBindingCount(input),
-      { maxShards: budget.maxShards },
+      { maxShards: budget.maxShards, eventTargets: input.eventTargets },
     );
   } catch (error) {
     if (
       error instanceof Error &&
       error.message === "team_dashboard_filter_binding_limit"
     )
-      tooExpensive();
+      refuseExplore();
     throw error;
   }
-  const needsPayload =
-    projectedPropertyCount(input) > 0 ||
-    Boolean(filters.root) ||
-    metadata.plan.requiredSources.has("payload");
   if (shards.length > 1) {
     // Distinct values and order statistics have no additive per-shard state.
     const distinct = input.measures.findIndex(
@@ -1063,7 +1056,7 @@ function planAuthorizedEventCounts(
       invalid("statistics", "unsupported_sharded_event_statistic");
   }
   budget.reserve(shards.length * 2);
-  return { range, needsPayload, shards };
+  return { shards };
 }
 
 async function readAuthorizedEventCounts(
@@ -1075,56 +1068,22 @@ async function readAuthorizedEventCounts(
   hourBuckets?: ReturnType<typeof completeScopedHourlyGrid>,
 ): Promise<EventExploreRow[]> {
   if (!plan) return [];
-  const { range, needsPayload, shards } = plan;
-  let events = 0,
-    visits = 0,
-    nodes = 0,
-    bytes = 0,
-    candidates = 0;
+  const { shards } = plan;
+  const admit = eventReadBudget(
+    env,
+    input,
+    shards.every(({ dataset }) => dataset.readsOnlyEventTargets)
+      ? input.eventTargets
+      : undefined,
+    guard,
+  );
+  const { facts: limit } = exploreLimits(input.filters);
+  let candidates = 0;
   const groups = new Map<string, EventExploreRow>();
   const means = new Map<string, Record<string, MeanState>>();
   for (const { siteIds: chunk, dataset } of shards) {
     guard();
-    const [budget] = await queryD1All<{
-      events: number;
-      visits: number;
-      nodes: number;
-      bytes: number;
-    }>(
-      env,
-      `WITH allowed_sites AS MATERIALIZED ${sitePksFromSiteIdsSql(chunk.length)},
-      candidate AS MATERIALIZED (
-        SELECT node_count, payload_bytes FROM events
-        WHERE site_pk IN (SELECT site_pk FROM allowed_sites)
-          AND occurred_at >= ? AND occurred_at < ? LIMIT ${MAX_FACTS + 1}
-      )
-      SELECT count(*) AS events, coalesce(sum(node_count),0) AS nodes,
-        coalesce(sum(payload_bytes),0) AS bytes,
-        (SELECT count(*) FROM (SELECT 1 FROM visits
-          WHERE site_pk IN (SELECT site_pk FROM allowed_sites)
-          AND started_at >= ? AND started_at < ? LIMIT ${MAX_FACTS + 1})) AS visits
-      FROM candidate`,
-      [
-        ...chunk,
-        range.startMs,
-        range.endExclusiveMs,
-        range.startMs,
-        range.endExclusiveMs,
-      ],
-    );
-    guard();
-    if (!budget) tooExpensive();
-    events += budget.events;
-    visits += budget.visits;
-    nodes += budget.nodes;
-    bytes += budget.bytes;
-    if (
-      events > MAX_FACTS ||
-      visits > MAX_FACTS ||
-      (needsPayload && (nodes > MAX_PAYLOAD_NODES || bytes > MAX_PAYLOAD_BYTES))
-    )
-      tooExpensive();
-
+    await admit(chunk);
     const part = await readEventRowsFromSource(
       env,
       input,
@@ -1141,7 +1100,7 @@ filtered_events AS (SELECT * FROM ${dataset.eventRelation})`,
     );
     guard();
     candidates += part.candidateCount;
-    if (candidates > MAX_FACTS) tooExpensive();
+    if (candidates > limit) refuseExplore();
     for (const row of part.rows) {
       const previous = groups.get(row.key);
       const state = part.means.get(row.key) ?? {};
@@ -1182,7 +1141,7 @@ filtered_events AS (SELECT * FROM ${dataset.eventRelation})`,
           },
         });
       }
-      if (groups.size > MAX_GROUPS) tooExpensive();
+      if (groups.size > MAX_GROUPS) tooManyGroups(groups.size);
     }
   }
   return [...groups.values()];
@@ -1336,8 +1295,8 @@ function guardEventExplorePresentationCost(
   limit: number,
   usesHybrid: boolean,
 ) {
-  const range = checkRangeBudget(input);
-  const refRange = ref ? checkRangeBudget(ref) : undefined;
+  const range = exploreReadRange(input);
+  const refRange = ref ? exploreReadRange(ref) : undefined;
   const bucketCount = input.interval
     ? buildTimeBuckets(queryWindow(input.time), input.interval).length
     : 1;
@@ -1345,9 +1304,14 @@ function guardEventExplorePresentationCost(
     ref && ref.interval
       ? buildTimeBuckets(queryWindow(ref.time), ref.interval).length
       : 1;
+  const buckets = Math.max(bucketCount, refBucketCount);
+  if (buckets > MAX_BUCKETS)
+    refuseExplore({
+      resource: "buckets",
+      limit: MAX_BUCKETS,
+      actual: buckets,
+    });
   if (
-    bucketCount > MAX_BUCKETS ||
-    refBucketCount > MAX_BUCKETS ||
     exceedsQueryCost({
       rangeMs: Math.max(
         input.time.range.endExclusiveMs - input.time.range.startMs,
@@ -1365,13 +1329,13 @@ function guardEventExplorePresentationCost(
       dimensionCardinality: Math.max(1, dimensions * 10),
       eventPayloadComplexity: Math.max(1, projectedPropertyCount(input)),
       pageLimit: limit,
-      bucketCount: Math.max(bucketCount, refBucketCount),
+      bucketCount: buckets,
       sideCount: ref ? 2 : 1,
       provider: usesHybrid ? "mixed" : "d1",
       requiresRawSource: !usesHybrid,
     })
   )
-    tooExpensive();
+    refuseExplore();
 }
 
 async function presentEventExplore(
@@ -1503,20 +1467,33 @@ async function presentEventExplore(
   const page = rows.slice(start, start + limit);
   const hasMore = start + page.length < rows.length;
   const reference = input.comparison?.referenceTime;
-  if (reference && hasMore) tooExpensive();
+  if (reference && hasMore)
+    refuseExplore({
+      resource: "comparedGroups",
+      limit,
+      actual: rows.length,
+    });
   if (hasMore && !input.authorizationFingerprint)
     invalid("page", "authorization_fingerprint_required");
   let comparison: EventExploreResult["comparison"];
   let resultSource = current.source;
   if (reference && ref) {
     guard();
-    const referenceResult = await read({
-      ...ref,
-      statistics: pinExploreStatisticEdges(ref.statistics, current.rows),
-    });
+    const referenceResult = await readReference(() =>
+      read({
+        ...ref,
+        statistics: pinExploreStatisticEdges(ref.statistics, current.rows),
+      }),
+    );
     guard();
     const refRows = orderExploreRows(referenceResult.rows, columns, input.sort);
-    if (refRows.length > limit) tooExpensive();
+    if (refRows.length > limit)
+      refuseExplore({
+        resource: "comparedGroups",
+        limit,
+        actual: refRows.length,
+        reference: true,
+      });
     comparison = { referenceTime: reference, rows: refRows };
     if (referenceResult.source !== resultSource) resultSource = "mixed";
   }

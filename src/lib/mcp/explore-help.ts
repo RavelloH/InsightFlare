@@ -29,6 +29,7 @@ import {
   VISITOR_EXPLORE_METRICS,
   VISITOR_EXPLORE_NUMERIC_FIELDS,
 } from "@/lib/edge/analytics/contract/operations/explore";
+import { EXPLORE_READ_LIMITS } from "@/lib/edge/analytics/contract/query-limit";
 
 import type { ScopePrincipal } from "./contract";
 
@@ -258,11 +259,13 @@ export function describeExplore(principal: ScopePrincipal) {
     maxPageSize: 100,
     rawBudget: {
       days: 90,
-      candidateRows: 20000,
+      ...EXPLORE_READ_LIMITS.facts,
+      sessionOrVisitorFilters: EXPLORE_READ_LIMITS.entities,
+      functionFilters: EXPLORE_READ_LIMITS.relations,
+      counted:
+        "facts limits the events, and separately the visits, that one period reads. eventTargets counts only those events, unless the filter looks at whole sessions or visitors. Such filters have the lower sessionOrVisitorFilters; filters with functions such as sequence, window or count(PAGE) have functionFilters.",
       groups: 1000,
       fieldBytes: 512,
-      payloadBytes: 8 * 1024 * 1024,
-      payloadNodes: 200000,
       deadlineMs: EVENT_EXPLORE_DEADLINE_MS,
     },
     savedFilters: principal.scopes.includes("analysis:read"),

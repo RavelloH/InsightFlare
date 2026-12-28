@@ -15,6 +15,7 @@ import {
   apiV1ErrorRegistry,
   fromAnalyticsDomainError,
   fromInputIssues,
+  fromQueryLimit,
   fromRequestBodyError,
   fromZodIssues,
 } from "@/lib/api-v1/contract/errors";
@@ -489,13 +490,19 @@ function scopedExploreFailure(
       return {
         ok: false,
         code: "query_too_expensive",
-        issues: fromInputIssues([
-          {
-            path: "query.timeRange",
-            code: "query_too_expensive",
-            message: "Try a shorter window or fewer sites.",
-          },
-        ]),
+        issues:
+          fromQueryLimit(error)?.map((issue) => ({
+            ...issue,
+            path: `query.${issue.path}`,
+            message: `${issue.message} Fewer sites help too.`,
+          })) ??
+          fromInputIssues([
+            {
+              path: "query.timeRange",
+              code: "query_too_expensive",
+              message: "Try a shorter window or fewer sites.",
+            },
+          ]),
       };
     default: {
       const wire = fromAnalyticsDomainError(error);

@@ -91,6 +91,23 @@ export const EVENT_RELATION_SQL = `events ce
   LEFT JOIN visits v
     ON v.site_pk = ce.site_pk
    AND v.visit_id = ce.visit_id`;
+/** Restricts events to the ordinary and the system events of these names, which
+ * an index finds by site, name and time. */
+export const EVENT_NAMES_SQL = `IN (SELECT id FROM event_names
+  WHERE owner_scope IN (SELECT 0 UNION ALL SELECT site_pk FROM site_identities
+      WHERE site_id IN (SELECT value FROM json_each(?)))
+    AND name IN (SELECT value FROM json_each(?)))`;
+
+export function eventNamesBindings(
+  siteIds: readonly string[],
+  targets: readonly EventTargetInput[],
+): [string, string] {
+  return [
+    JSON.stringify(siteIds),
+    JSON.stringify([...new Set(targets.map(eventTargetName))].sort()),
+  ];
+}
+
 /** Scalar JSON node count, matching the legacy value_count meaning. */
 export function eventValueCountSql(propertiesColumn: string): string {
   return `(SELECT count(*) FROM json_tree(${propertiesColumn}) WHERE type NOT IN ('object', 'array'))`;
@@ -322,6 +339,8 @@ export function buildEventFilteredSourceCte(
      * events as separate identities; only ordinary-name consumers set this.
      */
     ordinaryOnly?: boolean;
+    /** The only events that the caller keeps. */
+    eventTargets?: readonly EventTargetInput[];
   },
 ): {
   cte: string;
@@ -335,6 +354,7 @@ export function buildEventFilteredSourceCte(
       siteIds: [siteId],
       window,
       inlineVisitEvidence: options?.inlineVisitEvidence,
+      eventTargets: options?.eventTargets,
     });
     const eventNameClause = eventName
       ? `WHERE es.event_system = ${eventTargetIsSystem(eventName) ? 1 : 0} AND TRIM(COALESCE(es.event_name, '')) = ?`

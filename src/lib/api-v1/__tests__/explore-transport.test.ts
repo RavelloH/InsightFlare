@@ -1096,7 +1096,7 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
 
   function seedDensePageBudget(db: DatabaseSync, from: number) {
     db.prepare(
-      `WITH RECURSIVE bulk(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM bulk WHERE n<20000)
+      `WITH RECURSIVE bulk(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM bulk WHERE n<50000)
       INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname)
       SELECT 2,'s2','extra-'||n,'s','u','/',?1,?1,'complete','fixture.example.test' FROM bulk`,
     ).run(from);
@@ -3103,7 +3103,7 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       }
       expect(factStatements()).toBe(namedOver);
       db.prepare(
-        `WITH RECURSIVE bulk(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM bulk WHERE n<20000)
+        `WITH RECURSIVE bulk(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM bulk WHERE n<50000)
         INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,node_count,payload_bytes)
         SELECT 2,'event-volume-'||n,2,?1,?1,'server',1,2 FROM bulk`,
       ).run(eventFrom);
@@ -3117,23 +3117,24 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       expect(factStatements()).toBe(namedRows);
       const namedBulk = { mode: "execute", subject: sites, query: eventQuery };
       await denied(namedBulk, distinctGrant, 422, "query_too_expensive");
-      expect(factStatements() - namedRows).toBe(1);
+      // Each refusal counts once more, to tell the size.
+      expect(factStatements() - namedRows).toBe(2);
       await mcpError(
         "query_scoped_explore",
         { request: namedBulk },
         distinctGrant,
         "query_too_expensive",
       );
-      expect(factStatements() - namedRows).toBe(2);
+      expect(factStatements() - namedRows).toBe(4);
       await denied(eventRank, distinctGrant, 422, "query_too_expensive");
-      expect(factStatements() - namedRows).toBe(3);
+      expect(factStatements() - namedRows).toBe(6);
       await mcpError(
         "query_scoped_explore",
         { request: eventRank },
         distinctGrant,
         "query_too_expensive",
       );
-      expect(factStatements() - namedRows).toBe(4);
+      expect(factStatements() - namedRows).toBe(8);
 
       // More than the existing Visit statement cap must reject before any facts.
       db.exec(`WITH RECURSIVE sites_to_add(n) AS (VALUES (566) UNION ALL SELECT n+1 FROM sites_to_add WHERE n<1176)
@@ -3214,14 +3215,15 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         expect(factStatements()).toBe(beforeRows);
         const execute = { mode: "execute", subject: team, query: bounded };
         await denied(execute, restricted, 422, "query_too_expensive");
-        expect(factStatements() - beforeRows).toBe(1);
+        // Each refusal counts once more, to tell the size.
+        expect(factStatements() - beforeRows).toBe(2);
         await mcpError(
           "query_scoped_explore",
           { request: execute },
           restricted,
           "query_too_expensive",
         );
-        expect(factStatements() - beforeRows).toBe(2);
+        expect(factStatements() - beforeRows).toBe(4);
       }
       const denseRank = {
         mode: "execute",
@@ -3230,14 +3232,14 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       };
       const beforeDenseRank = factStatements();
       await denied(denseRank, distinctGrant, 422, "query_too_expensive");
-      expect(factStatements() - beforeDenseRank).toBe(1);
+      expect(factStatements() - beforeDenseRank).toBe(2);
       await mcpError(
         "query_scoped_explore",
         { request: denseRank },
         distinctGrant,
         "query_too_expensive",
       );
-      expect(factStatements() - beforeDenseRank).toBe(2);
+      expect(factStatements() - beforeDenseRank).toBe(4);
       const denseHourBefore = factStatements();
       const denseHour = {
         mode: "execute",
@@ -3251,14 +3253,14 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         },
       };
       await denied(denseHour, distinctGrant, 422, "query_too_expensive");
-      expect(factStatements() - denseHourBefore).toBe(1);
+      expect(factStatements() - denseHourBefore).toBe(2);
       await mcpError(
         "query_scoped_explore",
         { request: denseHour },
         distinctGrant,
         "query_too_expensive",
       );
-      expect(factStatements() - denseHourBefore).toBe(2);
+      expect(factStatements() - denseHourBefore).toBe(4);
       expect(
         Math.max(...trace.bindings.map((binding) => binding.length)),
       ).toBeLessThanOrEqual(100);

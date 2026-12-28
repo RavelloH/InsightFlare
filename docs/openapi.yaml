@@ -95,7 +95,7 @@ paths:
         per site-local Visitor: 0, 1, 2, and 3+. Only histograms accept an
         optional pageObservations object: one case-sensitive page.path eq value
         after trimming, applied before entity grouping. All report Pages still
-        count against the 20,000-Page execution budget. No general filter DSL,
+        count against the 50,000-Page execution budget. No general filter DSL,
         arbitrary grouping, comparison, or whole-session inference. An empty
         histogram has null buckets and a reason; a Visitor's zero-session band
         is a measured value. General single-site Explore remains available."
