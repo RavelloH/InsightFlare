@@ -1,7 +1,10 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 
 import { OfficialAnalysisPage } from "@/components/dashboard/custom-dashboards/official-analysis-page";
-import { getOfficialAnalysis } from "@/lib/custom-dashboards/presets/official-analyses";
+import {
+  getOfficialAnalysis,
+  officialAnalysisText,
+} from "@/lib/custom-dashboards/presets/official-analyses";
 import { buildSitePath } from "@/lib/dashboard/paths";
 import { canManageTeam } from "@/lib/dashboard/permissions";
 import { dashboardPageTitle } from "@/lib/page-title";
@@ -18,9 +21,10 @@ export const Route = createFileRoute(
     meta: [
       {
         title: dashboardPageTitle(
-          match.context.messages.officialAnalyses.themes[
-            match.context.officialAnalysisId
-          ].title,
+          officialAnalysisText(
+            match.context.messages,
+            match.context.officialAnalysisId,
+          ).title,
           match.context,
         ),
       },

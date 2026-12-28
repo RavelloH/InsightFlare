@@ -5,10 +5,11 @@ import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import { PageHeading } from "@insightflare/ui/page-heading";
 import { RadioGroup, RadioGroupItem } from "@insightflare/ui/radio-group";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import {
   analysisHref,
+  readCustomAnalysisCatalog,
   readCustomAnalysisDraft,
 } from "@/lib/custom-dashboards/client/custom-analyses";
 import {
@@ -25,9 +26,9 @@ import {
 import {
   getOfficialAnalysis,
   instantiateLocalizedOfficialAnalysis,
+  officialAnalysisText,
 } from "@/lib/custom-dashboards/presets/official-analyses";
 import type { CardPresetValues } from "@/lib/custom-dashboards/presets/types";
-import { fetchEventTypeFields } from "@/lib/dashboard/client/data/events";
 import { fetchEventTypesTab } from "@/lib/dashboard/client/data/tabs";
 import { eventDisplayLabel } from "@/lib/dashboard/event-display";
 import {
@@ -145,7 +146,7 @@ function AnalysisDraftForm({
   const initialKey = search.get("event") ?? "";
   const official = getOfficialAnalysis(search.get("official") ?? "");
   const officialCopy = official
-    ? messages.officialAnalyses.themes[official.id]
+    ? officialAnalysisText(messages, official.id)
     : undefined;
   const [mode, setMode] = useState(
     official ? "official" : parseEventKey(initialKey) ? "generate" : "blank",
@@ -163,6 +164,30 @@ function AnalysisDraftForm({
   const preset = ANALYSIS_PRESETS.find((entry) => entry.id === presetId)!;
   const labels: Readonly<Record<string, string>> = copy.presetNames;
   const categories: Readonly<Record<string, string>> = copy.categories;
+  const cardTitles: Readonly<Record<string, string | undefined>> =
+    copy.cardTitles;
+  const names = {
+    title: (id: string, fallback: string) => {
+      const key =
+        id === "mapped-category"
+          ? presetId
+          : id === "activity-over-time" && fallback.endsWith("by event")
+            ? "activity-over-time-by-event"
+            : id;
+      const title = cardTitles[key];
+      if (!title) return fallback;
+      const suffix = [
+        "numeric-summary",
+        "numeric-distribution",
+        "distinct-property",
+        "boolean-rate",
+      ].includes(id);
+      const separator = suffix ? fallback.lastIndexOf(" · ") : -1;
+      return separator < 0
+        ? title
+        : fallback.slice(0, separator) + " · " + title;
+    },
+  };
   const selectEvents =
     mode === "generate" || (mode === "preset" && preset.events.max > 0);
   const limit =
@@ -188,36 +213,29 @@ function AnalysisDraftForm({
     enabled: selectEvents,
     staleTime: 60_000,
   });
-  const fields = useQueries({
-    queries: eventKeys.map((key) => ({
-      queryKey: ["analysis-field-catalog", viewer, site.id, key, ...range],
-      queryFn: async ({ signal }: { signal: AbortSignal }) =>
-        (
-          await fetchEventTypeFields(
-            site.id,
-            window,
-            parseEventKey(key)?.system ? key : parseEventKey(key)?.name,
-            undefined,
-            {
-              limit: ANALYSIS_PRESET_LIMITS.fieldsPerEvent,
-              signal,
-              eventKey: key,
-            },
-          )
-        ).data.items.map(({ path, events, valueType }) => ({
-          path,
-          events,
-          valueType,
-        })),
-      enabled: mode === "generate",
-      staleTime: 60_000,
-    })),
+  const needsFields =
+    mode === "generate" ||
+    (mode === "preset" &&
+      preset.params.some(({ kind }) => kind === "property"));
+  const fields = useQuery({
+    queryKey: ["analysis-field-catalog", viewer, site.id, eventKeys, ...range],
+    queryFn: ({ signal }) =>
+      readCustomAnalysisCatalog(
+        site.id,
+        eventKeys,
+        {
+          ...window,
+          from: Math.max(window.from, window.to - 30 * 86_400_000),
+        },
+        signal,
+      ),
+    enabled: needsFields && eventKeys.length > 0 && eventKeys.length <= limit,
+    staleTime: 60_000,
   });
   const fieldAnswers = Object.fromEntries(
-    eventKeys.map((key, index) => [key, fields[index]?.data ?? []]),
+    fields.data?.map(({ entry, fields }) => [entry.eventKey, fields]) ?? [],
   );
-  const ready =
-    mode !== "generate" || fields.every((query) => !query.isFetching);
+  const ready = !needsFields || !fields.isFetching;
   const chosenValues = {
     ...values,
     source: { type: "site" as const, siteId: site.id },
@@ -225,19 +243,27 @@ function AnalysisDraftForm({
   };
   const result =
     mode === "generate"
-      ? generateAnalysisFromEvents({
-          siteId: site.id,
-          eventKeys,
-          fieldsByEvent: fieldAnswers,
-        })
-      : mode === "preset"
-        ? instantiateAnalysisPreset(presetId, {
+      ? generateAnalysisFromEvents(
+          {
             siteId: site.id,
-            eventKeys: limit > 0 ? eventKeys : [],
-            values: chosenValues,
-          })
+            eventKeys,
+            fieldsByEvent: fieldAnswers,
+          },
+          names,
+        )
+      : mode === "preset"
+        ? instantiateAnalysisPreset(
+            presetId,
+            {
+              siteId: site.id,
+              eventKeys: limit > 0 ? eventKeys : [],
+              values: chosenValues,
+            },
+            names,
+          )
         : null;
-  const sample = mode === "preset" ? sampleAnalysisPreset(presetId) : null;
+  const sample =
+    mode === "preset" ? sampleAnalysisPreset(presetId, names) : null;
   const sampleConfig = sample?.ok
     ? sample.config
     : mode === "generate" && result?.ok
@@ -403,6 +429,7 @@ function AnalysisDraftForm({
             selection={selection}
             locale={locale}
             messages={messages}
+            propertyFields={fieldAnswers[eventKeys[0] ?? ""] ?? []}
             onChange={setValues}
           />
         )}
@@ -411,6 +438,24 @@ function AnalysisDraftForm({
             {copy.parametersRequired}
           </p>
         )}
+        {needsFields && eventKeys.length > 0 && fields.isError && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {copy.catalog.unavailable}
+          </p>
+        )}
+        {needsFields &&
+          fields.data?.map(({ entry }) =>
+            entry.status !== "available" || entry.truncated ? (
+              <p key={entry.eventKey} className="text-sm text-muted-foreground">
+                {eventChoices.get(entry.eventKey) ?? entry.eventKey} ·{" "}
+                {
+                  copy.catalog[
+                    entry.status === "available" ? "truncated" : entry.status
+                  ]
+                }
+              </p>
+            ) : null,
+          )}
         {result?.ok && result.omittedFields.length > 0 && (
           <p className="text-sm text-muted-foreground">{copy.omittedFields}</p>
         )}

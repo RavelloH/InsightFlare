@@ -453,6 +453,13 @@ export function instantiateOfficialAnalysis({
   });
 }
 
+export function officialAnalysisText(
+  messages: Pick<AppMessages, "officialAnalyses">,
+  id: OfficialAnalysisId,
+) {
+  return messages.officialAnalyses.themes[id];
+}
+
 /** A translated snapshot preserves the report's observation definitions even
  * when copied out of the official host. */
 export function instantiateLocalizedOfficialAnalysis(
@@ -468,6 +475,6 @@ export function instantiateLocalizedOfficialAnalysis(
     ...input,
     label: (id) => copy.cards[id as keyof typeof copy.cards],
     column: (id) => copy.columns[id as keyof typeof copy.columns],
-    description: copy.themes[input.id].description,
+    description: officialAnalysisText(messages, input.id).description,
   });
 }

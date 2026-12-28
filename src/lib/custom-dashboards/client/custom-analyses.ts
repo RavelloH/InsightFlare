@@ -15,8 +15,10 @@ import type {
   updateCustomAnalysisSchema,
 } from "@/lib/custom-dashboards/contract/custom-analysis";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
+import type { readAnalysisGenerationCatalog } from "@/lib/custom-dashboards/server/custom-analysis-principal";
 import type { OfficialAnalysisStatus } from "@/lib/custom-dashboards/server/official-analysis-status";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
+import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { Locale } from "@/lib/i18n/config";
 
 const BASE = "/api/private/custom-analyses";
@@ -212,6 +214,67 @@ export function archiveCustomAnalysis(
     undefined,
     version,
   );
+}
+
+export async function readCustomAnalysisCatalog(
+  siteId: string,
+  eventKeys: readonly string[],
+  window: TimeWindow,
+  signal: AbortSignal,
+): Promise<Awaited<ReturnType<typeof readAnalysisGenerationCatalog>>> {
+  if (import.meta.env.VITE_DEMO_MODE === "1") {
+    const [{ fetchEventTypeFields }, { ANALYSIS_PRESET_LIMITS }] =
+      await Promise.all([
+        import("@/lib/dashboard/client/data/events"),
+        import("@/lib/custom-dashboards/presets/analyses"),
+      ]);
+    return Promise.all(
+      eventKeys.map(async (eventKey) => {
+        const { data } = await fetchEventTypeFields(
+          siteId,
+          window,
+          undefined,
+          undefined,
+          {
+            eventKey,
+            signal,
+            limit: ANALYSIS_PRESET_LIMITS.fieldsPerEvent,
+          },
+        );
+        const fields = data.items.map(({ path, valueType, events }) => ({
+          path,
+          valueType,
+          events,
+        }));
+        return {
+          entry: {
+            eventKey,
+            status: fields.length ? "available" : "empty",
+            fields: fields.length,
+            truncated: data.pagination.hasMore,
+          },
+          fields,
+        };
+      }),
+    );
+  }
+  const { data } = await request<{
+    data: Awaited<ReturnType<typeof readAnalysisGenerationCatalog>>;
+  }>(path(siteId, "/catalog"), {
+    method: "POST",
+    signal,
+    body: JSON.stringify({
+      kind: "events",
+      eventKeys,
+      timeRange: {
+        kind: "absolute",
+        from: new Date(window.from).toISOString(),
+        to: new Date(window.to).toISOString(),
+        timeZone: window.timeZone,
+      },
+    }),
+  });
+  return data;
 }
 
 export async function readCustomAnalysisDraft(

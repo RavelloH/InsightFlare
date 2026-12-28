@@ -9,6 +9,7 @@ import {
 import {
   instantiateLocalizedOfficialAnalysis,
   type OfficialAnalysis,
+  officialAnalysisText,
 } from "@/lib/custom-dashboards/presets/official-analyses";
 import Link, { useSearchParams } from "@/lib/router";
 
@@ -37,7 +38,7 @@ export function OfficialAnalysisPage({
   const defaults = useRef<string | null>(null);
   const [openedPeriod] = useState(useShownPeriod());
   const { id, version } = definition;
-  const tile = messages.officialAnalyses.themes[id];
+  const tile = officialAnalysisText(messages, id);
   const config = useMemo(
     () =>
       instantiateLocalizedOfficialAnalysis({ id, siteId: site.id }, messages),

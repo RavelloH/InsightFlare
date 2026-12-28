@@ -6,6 +6,7 @@ import {
   instantiateLocalizedOfficialAnalysis,
   instantiateOfficialAnalysis,
   OFFICIAL_ANALYSES,
+  officialAnalysisText,
 } from "@/lib/custom-dashboards/presets/official-analyses";
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import { getMessages } from "@/lib/i18n/messages";
@@ -78,7 +79,7 @@ describe("official analysis registry", () => {
           { id, siteId },
           messages,
         );
-        expect(messages.officialAnalyses.themes[id].title.trim()).not.toBe("");
+        expect(officialAnalysisText(messages, id).title.trim()).not.toBe("");
         expect(
           config.cards.map((card) => card.title.trim()).every(Boolean),
         ).toBe(true);

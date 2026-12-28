@@ -11,6 +11,7 @@ import {
   parseCanvasCardSelection,
   previewCanvasCardSchema,
 } from "@/lib/custom-dashboards/contract/resource-v2";
+import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import { resolvePrivateSiteForSession } from "@/lib/edge/auth/site-access";
 import { checkOriginOrReferer } from "@/lib/hono/middleware/public-api-gate";
 import type { AppEnv } from "@/lib/hono/types";
@@ -144,6 +145,28 @@ async function customAnalyses(c: Context<AppEnv>) {
       ? await readWriteBody(c.req.raw)
       : null;
   if (body instanceof Response) return body;
+  if (c.req.routePath.endsWith("/catalog")) {
+    const [
+      { prepareCustomAnalysisSchema },
+      { readAnalysisGenerationCatalog, resolveAnalysisCatalogTime },
+    ] = await Promise.all([
+      import("@/lib/custom-dashboards/contract/custom-analysis-interfaces"),
+      import("@/lib/custom-dashboards/server/custom-analysis-principal"),
+    ]);
+    const parsed = prepareCustomAnalysisSchema.safeParse(body?.json);
+    if (!parsed.success || parsed.data.kind !== "events")
+      return fail("invalid_input", 400);
+    const time = resolveAnalysisCatalogTime(parsed.data.timeRange);
+    if (!time) return fail("invalid_range", 400);
+    const data = await readAnalysisGenerationCatalog(
+      c.env,
+      siteQueryContext(site.id, "private-dashboard"),
+      parsed.data.eventKeys,
+      time,
+      c.req.raw.signal,
+    );
+    return Response.json({ data }, { headers: noStore });
+  }
   const version = c.req.header("if-match")?.match(/^"([a-f0-9]{64})"$/)?.[1];
   const identity = [
     "private-custom-analysis",
@@ -262,6 +285,7 @@ export const privateCustomAnalysisRoutes = new Hono<AppEnv>();
 privateCustomAnalysisRoutes.get("/", customAnalyses);
 privateCustomAnalysisRoutes.post("/", customAnalyses);
 privateCustomAnalysisRoutes.post("/preview", customAnalyses);
+privateCustomAnalysisRoutes.post("/catalog", customAnalyses);
 privateCustomAnalysisRoutes.get("/official/:officialId", customAnalyses);
 privateCustomAnalysisRoutes.get("/:analysisId", customAnalyses);
 privateCustomAnalysisRoutes.patch("/:analysisId", customAnalyses);

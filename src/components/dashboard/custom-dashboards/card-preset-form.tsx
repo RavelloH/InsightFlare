@@ -18,6 +18,7 @@ import { fetchEventTypeFields } from "@/lib/dashboard/client/data/events";
 import { fetchEventTypesTab } from "@/lib/dashboard/client/data/tabs";
 import { eventDisplayLabel } from "@/lib/dashboard/event-display";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
+import type { EventField } from "@/lib/dashboard-api/contract/types/events";
 import {
   eventKey,
   parseEventKey,
@@ -37,6 +38,7 @@ type ParamOf<Kind extends CardPresetParam["kind"]> = Extract<
   { kind: Kind }
 >;
 type ResourceParam = ParamOf<"event" | "property" | "goal" | "funnel">;
+type PropertyFields = readonly Pick<EventField, "path" | "valueType">[];
 
 const LIST_DAYS = 30;
 /** The dashboard's range, widened so a short one still lists what exists. */
@@ -67,6 +69,7 @@ function usePresetResources(
   siteId: string,
   event: string,
   selection: CanvasCardSelection,
+  propertyFields?: PropertyFields,
 ) {
   const window = presetResourceWindow(selection);
   const range = [window.from, window.to, window.timeZone];
@@ -109,7 +112,10 @@ function usePresetResources(
       );
       return data.items;
     },
-    enabled: param.kind === "property" && Boolean(siteId && event),
+    enabled:
+      param.kind === "property" &&
+      propertyFields === undefined &&
+      Boolean(siteId && event),
     staleTime: 60_000,
   });
   const goals = useQuery(siteGoalsQueryOptions(siteId, param.kind === "goal"));
@@ -127,7 +133,7 @@ function usePresetResources(
     case "property":
       return {
         query: properties,
-        options: (properties.data ?? [])
+        options: (propertyFields ?? properties.data ?? [])
           .filter(({ valueType }) => valueType === param.valueType)
           .map(({ path }) => ({ id: path, label: path.replace(/^\//, "") })),
       };
@@ -144,6 +150,7 @@ function ResourceField({
   values,
   selection,
   messages,
+  propertyFields,
   onChange,
 }: {
   readonly param: ResourceParam;
@@ -151,6 +158,7 @@ function ResourceField({
   readonly values: CardPresetValues;
   readonly selection: CanvasCardSelection;
   readonly messages: AppMessages;
+  readonly propertyFields?: PropertyFields;
   readonly onChange: (value: string) => void;
 }) {
   const copy = messages.customDashboards.presets;
@@ -163,6 +171,7 @@ function ResourceField({
     siteId,
     String(event ?? ""),
     selection,
+    propertyFields,
   );
   const empty = {
     event: copy.emptyEvents,
@@ -297,6 +306,7 @@ export function CardPresetForm({
   selection,
   locale,
   messages,
+  propertyFields,
   onChange,
 }: {
   readonly preset: Pick<CardPresetDefinition, "params">;
@@ -305,6 +315,7 @@ export function CardPresetForm({
   readonly selection: CanvasCardSelection;
   readonly locale: Locale;
   readonly messages: AppMessages;
+  readonly propertyFields?: PropertyFields;
   readonly onChange: (values: CardPresetValues) => void;
 }) {
   const copy = messages.customDashboards.presets;
@@ -372,6 +383,7 @@ export function CardPresetForm({
                 values={values}
                 selection={selection}
                 messages={messages}
+                propertyFields={propertyFields}
                 onChange={set}
               />
             );

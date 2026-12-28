@@ -71,7 +71,10 @@ import { HeaderReveal } from "@/components/header-reveal";
 import { useAccountPreferencesFromUser } from "@/components/time-zone-provider";
 import { APP_WEBSITE_URL } from "@/lib/constants";
 import { analysisHref } from "@/lib/custom-dashboards/client/custom-analyses";
-import { OFFICIAL_ANALYSES } from "@/lib/custom-dashboards/presets/official-analyses";
+import {
+  OFFICIAL_ANALYSES,
+  officialAnalysisText,
+} from "@/lib/custom-dashboards/presets/official-analyses";
 import {
   fetchInsights,
   insightKeys,
@@ -594,7 +597,7 @@ export function DashboardShell({
           ...OFFICIAL_ANALYSES.slice(0, 3).map(({ id, route }) => ({
             key: `official-${id}` as const,
             href: activeSiteBase + "/" + route,
-            label: messages.officialAnalyses.themes[id].title,
+            label: officialAnalysisText(messages, id).title,
             active:
               mainSiteSubSection === "official" &&
               activeTeamLocalPath[3] === id,
@@ -616,7 +619,7 @@ export function DashboardShell({
                     routeSearchParams,
                   )}
                 >
-                  {messages.officialAnalyses.themes[id].title}
+                  {officialAnalysisText(messages, id).title}
                 </Link>
               </DropdownMenuItem>
             )),
