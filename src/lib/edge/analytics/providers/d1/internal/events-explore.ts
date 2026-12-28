@@ -1,5 +1,5 @@
 import { pinExploreStatisticEdges } from "@/lib/analytics/explore-statistic-values";
-import { createDatabaseRuntime, D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
+import { D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
 import { exceedsQueryCost } from "@/lib/edge/analytics/application/cost";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
@@ -56,6 +56,7 @@ import {
 } from "@/lib/pagination";
 
 import {
+  analyticsReader,
   buildEventFilteredSourceCte,
   buildTimeBuckets,
   completeScopedHourlyGrid,
@@ -675,7 +676,7 @@ async function readResultRows(
     let result: Awaited<ReturnType<typeof readBoundedEventTotal>>;
     try {
       result = await readBoundedEventTotal(
-        createDatabaseRuntime(env.DB),
+        analyticsReader(env),
         {
           sitePk: site.sitePk,
           fromMs: input.time.range.startMs,

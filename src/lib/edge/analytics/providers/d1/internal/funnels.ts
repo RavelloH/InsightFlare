@@ -19,7 +19,7 @@ import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 
 import { queryAnalysisDefinition } from "./analysis-definitions";
-import { queryD1All } from "./core";
+import { queryD1All, queryPrimaryD1All } from "./core";
 import {
   createConversionBatch,
   datasetKey,
@@ -98,7 +98,7 @@ export async function queryFunnelDefinitionsPage(
   const cursorClause = cursor
     ? "AND (created_at < ? OR (created_at = ? AND id < ?))"
     : "";
-  const rows = await queryD1All<Record<string, unknown>>(
+  const rows = await queryPrimaryD1All<Record<string, unknown>>(
     env,
     `SELECT id, site_id, name, config_json, config_version, created_at, updated_at
      FROM analysis_definitions

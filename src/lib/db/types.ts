@@ -13,7 +13,8 @@ export interface DatabaseStatement {
   readonly prepareIn?: <T>(prepare: () => T) => T;
 }
 
-export interface DatabaseRuntime {
+/** What is enough to read, and all that a D1 session offers. */
+export interface DatabaseReader {
   all<T extends object = Record<string, unknown>>(
     statement: DatabaseStatement,
   ): Promise<D1Result<T>>;
@@ -21,7 +22,10 @@ export interface DatabaseRuntime {
     statement: DatabaseStatement,
     columnName?: string,
   ): Promise<T | null>;
-  run(statement: DatabaseStatement): Promise<D1Result>;
   batch(statements: readonly DatabaseStatement[]): Promise<readonly D1Result[]>;
+}
+
+export interface DatabaseRuntime extends DatabaseReader {
+  run(statement: DatabaseStatement): Promise<D1Result>;
   exec(sql: string): Promise<D1ExecResult>;
 }

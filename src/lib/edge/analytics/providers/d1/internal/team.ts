@@ -5,7 +5,7 @@ import {
 } from "@/lib/analytics/dataset";
 import {
   type CompiledQuery,
-  createD1DatabaseClient,
+  createDatabaseReadClient,
   createDatabaseRuntime,
   D1_MAX_BOUND_PARAMETERS,
   D1_MAX_SQL_UTF8_BYTES,
@@ -72,11 +72,13 @@ import type {
   TeamSiteRow,
 } from "./core";
 import {
+  analyticsReader,
   buildTimeBuckets,
   buildVisitSourceCteForSites,
   mapOverviewAggregate,
   percentChange,
   queryD1All,
+  queryPrimaryD1All,
   timeBucketCase,
   timeBucketTimestamp,
   visitSourceBindingsForSites,
@@ -889,7 +891,7 @@ async function readObservedPageEntityFacts<
 
   let remainingPages = OBSERVED_PAGE_ENTITY_MAX_CANDIDATES;
   const facts: Fact[] = [];
-  const db = createD1DatabaseClient(env.DB);
+  const db = createDatabaseReadClient(analyticsReader(env));
   for (const chunk of chunks) {
     guard();
     const query = compileObservedPageEntityShard(
@@ -1099,7 +1101,7 @@ export async function readObservedSessionEvidenceFacts(
     readonly afterReport: "observed" | "unknown";
   };
   const facts: EvidenceFact[] = [];
-  const db = createD1DatabaseClient(env.DB);
+  const db = createDatabaseReadClient(analyticsReader(env));
   let remaining = cap;
   for (const { ids, fullBudgetStatement } of plan) {
     guard();
@@ -1214,7 +1216,10 @@ export async function assertAuthorizedEventTargetKnown(
   let known = false;
   for (const sites of chunks) {
     guard();
-    const [row] = await queryD1All<{ sites: number; registered: number }>(
+    const [row] = await queryPrimaryD1All<{
+      sites: number;
+      registered: number;
+    }>(
       env,
       `SELECT count(*) AS sites, count(n.id) AS registered FROM sites s
          LEFT JOIN site_identities i ON i.site_id=s.id
@@ -1713,7 +1718,7 @@ function prepareBoundedObservedReportRows<
           kind: "not-found",
           resource: "site",
         });
-      const db = createD1DatabaseClient(env.DB);
+      const db = createDatabaseReadClient(analyticsReader(env));
       let remaining = limit;
       for (const { ids, fullBudgetStatement } of plan) {
         guard();

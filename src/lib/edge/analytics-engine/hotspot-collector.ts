@@ -106,6 +106,26 @@ export const SITE_META_OUTCOMES = [
 ] as const;
 export type SiteMetaOutcome = (typeof SITE_META_OUTCOMES)[number];
 export type SiteMetaSummary = { outcome: SiteMetaOutcome; cached: boolean };
+/** The regions a D1 database can have its primary and its replicas in. */
+export const D1_REGIONS = [
+  "WNAM",
+  "ENAM",
+  "WEUR",
+  "EEUR",
+  "APAC",
+  "OC",
+  "other",
+] as const;
+export type D1Region = (typeof D1_REGIONS)[number];
+/** Which database answered, and what of the wait for it was SQL. */
+export type D1ServedSummary = {
+  region: D1Region;
+  replica: boolean;
+  calls: number;
+  statements: number;
+  apiWallMs: number;
+  sqlEngineMs: number;
+};
 export type InvocationHotspots = {
   readonly queries: readonly QueryHotspotSummary[];
   readonly queryCount: number;
@@ -119,6 +139,7 @@ export type InvocationHotspots = {
   readonly conversionBatch?: ConversionBatchSummary;
   readonly funnelSteps?: FunnelStepSummary;
   readonly siteMeta?: SiteMetaSummary;
+  readonly d1Served?: readonly D1ServedSummary[];
 };
 
 const collectors = new WeakMap<InvocationLogger, HotspotCollector>();
@@ -145,6 +166,7 @@ export class HotspotCollector {
   private conversionBatch?: ConversionBatchSummary;
   private funnelSteps?: FunnelStepSummary;
   private siteMeta?: SiteMetaSummary;
+  private readonly d1Served = new Map<string, D1ServedSummary>();
 
   setFilter(shape: SafeFilterShape): void {
     if (this.filterAmbiguous) return;
@@ -270,6 +292,33 @@ export class HotspotCollector {
     this.siteMeta = { outcome, cached };
   }
 
+  /** One answered D1 call. A local D1 does not say where it runs. */
+  recordServedBy(
+    region: unknown,
+    primary: unknown,
+    call: Pick<D1ServedSummary, "statements" | "apiWallMs" | "sqlEngineMs">,
+  ): void {
+    if (typeof region !== "string" || typeof primary !== "boolean") return;
+    const known = D1_REGIONS.find((item) => item === region) ?? "other";
+    const key = `${known}:${primary}`;
+    let served = this.d1Served.get(key);
+    if (!served) {
+      served = {
+        region: known,
+        replica: !primary,
+        calls: 0,
+        statements: 0,
+        apiWallMs: 0,
+        sqlEngineMs: 0,
+      };
+      this.d1Served.set(key, served);
+    }
+    served.calls++;
+    served.statements += call.statements;
+    served.apiWallMs += finite(call.apiWallMs) ?? 0;
+    served.sqlEngineMs += finite(call.sqlEngineMs) ?? 0;
+  }
+
   snapshot(): InvocationHotspots {
     return {
       queries: [...this.queries.values()].map((q) => ({
@@ -288,6 +337,9 @@ export class HotspotCollector {
         : {}),
       ...(this.funnelSteps ? { funnelSteps: { ...this.funnelSteps } } : {}),
       ...(this.siteMeta ? { siteMeta: { ...this.siteMeta } } : {}),
+      ...(this.d1Served.size
+        ? { d1Served: [...this.d1Served.values()].map((item) => ({ ...item })) }
+        : {}),
       d1ApiWallSumMs: this.apiWall,
       d1ApiCallCount: this.apiCalls,
       ...(this.filter ? { filter: this.filter } : {}),

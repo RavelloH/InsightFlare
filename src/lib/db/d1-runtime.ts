@@ -1,7 +1,13 @@
 import { assertD1StatementBudget } from "./d1-budget";
-import type { DatabaseRuntime, DatabaseStatement } from "./types";
+import type {
+  DatabaseReader,
+  DatabaseRuntime,
+  DatabaseStatement,
+} from "./types";
 
-function prepare(database: D1Database, statement: DatabaseStatement) {
+type Readable = Pick<D1Database, "prepare" | "batch">;
+
+function prepare(database: Readable, statement: DatabaseStatement) {
   assertD1StatementBudget(statement);
   const prepared = database.prepare(statement.sql);
   return statement.bindings === undefined
@@ -9,7 +15,7 @@ function prepare(database: D1Database, statement: DatabaseStatement) {
     : prepared.bind(...statement.bindings);
 }
 
-export function createDatabaseRuntime(database: D1Database): DatabaseRuntime {
+export function createDatabaseReader(database: Readable): DatabaseReader {
   return {
     all<T extends object>(statement: DatabaseStatement): Promise<D1Result<T>> {
       return prepare(database, statement).all<T>();
@@ -23,9 +29,6 @@ export function createDatabaseRuntime(database: D1Database): DatabaseRuntime {
         ? prepared.first<T>()
         : prepared.first<T>(columnName);
     },
-    run(statement: DatabaseStatement): Promise<D1Result> {
-      return prepare(database, statement).run();
-    },
     batch(
       statements: readonly DatabaseStatement[],
     ): Promise<readonly D1Result[]> {
@@ -36,6 +39,15 @@ export function createDatabaseRuntime(database: D1Database): DatabaseRuntime {
           return statement.prepareIn?.(prepared) ?? prepared();
         }),
       );
+    },
+  };
+}
+
+export function createDatabaseRuntime(database: D1Database): DatabaseRuntime {
+  return {
+    ...createDatabaseReader(database),
+    run(statement: DatabaseStatement): Promise<D1Result> {
+      return prepare(database, statement).run();
     },
     exec(sql: string): Promise<D1ExecResult> {
       // D1 exec accepts multi-statement scripts; statement limits are checked

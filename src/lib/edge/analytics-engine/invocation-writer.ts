@@ -686,6 +686,7 @@ export function encodeInvocationMetricsPointV2(
       : {}),
     ...(metrics.funnelSteps ? { funnelSteps: metrics.funnelSteps } : {}),
     ...(metrics.siteMeta ? { siteMeta: metrics.siteMeta } : {}),
+    ...(metrics.d1Served ? { d1Served: metrics.d1Served } : {}),
   };
   const details = {
     v: 2,

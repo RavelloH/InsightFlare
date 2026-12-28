@@ -1,5 +1,8 @@
 import type { SafeFilterShape } from "@/lib/edge/analytics-engine/filter-shape";
-import { currentHotspotCollector } from "@/lib/edge/analytics-engine/hotspot-collector";
+import {
+  currentHotspotCollector,
+  type HotspotCollector,
+} from "@/lib/edge/analytics-engine/hotspot-collector";
 import {
   currentQueryFilterShape,
   currentQueryIdentity,
@@ -20,6 +23,17 @@ const RAW_D1_STATEMENT = new WeakMap<object, D1PreparedStatement>();
 const D1_STATEMENT_IDENTITY = new WeakMap<object, TrustedQueryIdentity>();
 const D1_STATEMENT_FILTER = new WeakMap<object, SafeFilterShape>();
 const D1_META_STATE = new WeakMap<InvocationLogger, D1MetaState>();
+type D1Readable = Pick<D1Database, "prepare" | "batch">;
+/** The database behind each observed one, and whose observations they are. */
+const OBSERVED_D1 = new WeakMap<
+  D1Database,
+  { readonly database: D1Database; readonly logger: InvocationLogger }
+>();
+/** Invocations that may read from a replica, with their D1 sessions. */
+const REPLICA_SESSIONS = new WeakMap<
+  InvocationLogger,
+  WeakMap<D1Database, D1Readable>
+>();
 type D1MetaLike = {
   /** Business mutation count; it is not a resource write-row metric. */
   changes?: unknown;
@@ -27,6 +41,9 @@ type D1MetaLike = {
   rows_written?: unknown;
   timings?: { sql_duration_ms?: unknown };
   total_attempts?: unknown;
+  /** Not reported by a local D1. */
+  served_by_region?: unknown;
+  served_by_primary?: unknown;
 };
 type D1MetaState = {
   /** Statements whose wrapper promise has settled, including missing batch slots. */
@@ -156,6 +173,30 @@ function markUnobservedD1Results(
   publishD1State(logger, state);
 }
 
+/** One database answers a whole batch, so its first result tells which. */
+function recordServedBy(
+  collector: HotspotCollector | undefined,
+  results: readonly unknown[],
+  apiWallMs: number,
+): void {
+  const metas = results.flatMap(
+    (result) => (result as { meta?: D1MetaLike } | null)?.meta ?? [],
+  );
+  collector?.recordServedBy(
+    metas[0]?.served_by_region,
+    metas[0]?.served_by_primary,
+    {
+      statements: metas.length,
+      apiWallMs,
+      sqlEngineMs: metas.reduce(
+        (sum, meta) =>
+          sum + (asNonNegativeDuration(meta.timings?.sql_duration_ms) ?? 0),
+        0,
+      ),
+    },
+  );
+}
+
 async function measureD1<T>(
   logger: InvocationLogger,
   operation: string,
@@ -177,9 +218,8 @@ async function measureD1<T>(
   try {
     const result = await action();
     if (resultIsBatch) {
-      collector?.recordBatchApiWall(
-        (globalThis.performance?.now() ?? Date.now()) - started,
-      );
+      const wallMs = (globalThis.performance?.now() ?? Date.now()) - started;
+      collector?.recordBatchApiWall(wallMs);
       if (Array.isArray(result)) {
         const slots = Math.min(statementCount, result.length);
         let observed = 0;
@@ -221,6 +261,7 @@ async function measureD1<T>(
           });
         }
         markUnobservedD1Results(logger, statementCount - observed);
+        recordServedBy(collector, result, wallMs);
       } else {
         for (let i = 0; i < statementCount; i++)
           collector?.record({
@@ -235,9 +276,11 @@ async function measureD1<T>(
     } else if (result != null) {
       recordD1Result(logger, result);
       const meta = (result as { meta?: D1MetaLike } | null)?.meta;
+      const apiWallMs = (globalThis.performance?.now() ?? Date.now()) - started;
+      recordServedBy(collector, [result], apiWallMs);
       collector?.record({
         identity,
-        apiWallMs: (globalThis.performance?.now() ?? Date.now()) - started,
+        apiWallMs,
         ...(asNonNegativeInteger(meta?.rows_read) !== undefined
           ? { rowsRead: meta!.rows_read as number }
           : {}),
@@ -398,10 +441,10 @@ function unwrapD1Statement(
 ): D1PreparedStatement {
   return RAW_D1_STATEMENT.get(statement) ?? statement;
 }
-function wrapD1Database(
-  database: D1Database,
+function wrapD1Database<T extends D1Database | D1DatabaseSession>(
+  database: T,
   logger: InvocationLogger,
-): D1Database {
+): T {
   return new Proxy(database, {
     get(target, property, receiver) {
       if (property === "prepare") {
@@ -426,7 +469,7 @@ function wrapD1Database(
             statements.map((item) => D1_STATEMENT_FILTER.get(item)),
           );
       }
-      if (property === "exec") {
+      if (property === "exec" && "exec" in target) {
         return (sql: string) =>
           measureD1(
             logger,
@@ -439,7 +482,56 @@ function wrapD1Database(
       const value = Reflect.get(target, property, receiver);
       return typeof value === "function" ? value.bind(target) : value;
     },
-  }) as D1Database;
+  });
+}
+/**
+ * Lets the analytics reads of this invocation go to a D1 replica. Only the
+ * entry points of a request call it: collection, scheduled tasks and Durable
+ * Objects keep reading what they have just written.
+ */
+export function allowReplicaReads(logger: InvocationLogger): void {
+  if (!REPLICA_SESSIONS.has(logger))
+    REPLICA_SESSIONS.set(logger, new WeakMap());
+}
+function openReplicaSession(
+  env: Pick<Env, "DB">,
+  start: D1SessionConstraint,
+  replace: boolean,
+): D1Readable | undefined {
+  const observed = OBSERVED_D1.get(env.DB);
+  const sessions = observed && REPLICA_SESSIONS.get(observed.logger);
+  if (!sessions || typeof observed.database.withSession !== "function")
+    return undefined;
+  const current = replace ? undefined : sessions.get(observed.database);
+  if (current) return current;
+  const session = wrapD1Database(
+    observed.database.withSession(start),
+    observed.logger,
+  );
+  sessions.set(observed.database, session);
+  return session;
+}
+/**
+ * The database to read recorded facts from: visits, events and what is
+ * aggregated from them. With read replication on, D1 answers from the nearest
+ * copy, which can be some seconds behind; `env.DB` always asks the primary.
+ *
+ * An invocation has one session per database, so none of its reads sees an
+ * older state than the one before it. A read that needs what an earlier one
+ * found, like the hours that are aggregated already, relies on that.
+ */
+export function replicaDatabase(env: Pick<Env, "DB">): D1Readable {
+  // Starting at the primary would cost every request the round trip that
+  // replicas are there to save.
+  return openReplicaSession(env, "first-unconstrained", false) ?? env.DB;
+}
+/**
+ * The next read of this invocation asks the primary, and a replica answers the
+ * ones after it only once it is as recent. For facts that are joined with what
+ * the browser has already seen live.
+ */
+export function catchUpReplicaReads(env: Pick<Env, "DB">): void {
+  openReplicaSession(env, "first-primary", true);
 }
 function wrapAsyncBinding<T extends object>(
   binding: T,
@@ -544,6 +636,7 @@ export function instrumentEnv(env: Env, logger: InvocationLogger): Env {
         const database = target.DB;
         if (!observedDb || rawDb !== database) {
           observedDb = wrapD1Database(database, logger);
+          OBSERVED_D1.set(observedDb, { database, logger });
           rawDb = database;
         }
         return observedDb;

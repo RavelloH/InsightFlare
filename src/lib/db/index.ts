@@ -5,7 +5,7 @@ export {
   D1_MAX_SQL_UTF8_BYTES,
   D1StatementBudgetError,
 } from "./d1-budget";
-export { createDatabaseRuntime } from "./d1-runtime";
+export { createDatabaseReader, createDatabaseRuntime } from "./d1-runtime";
 export { compileD1Mutation } from "./mutation/compiler";
 export type { CompiledMutation, MutationNode } from "./mutation/plan";
 export {
@@ -17,8 +17,12 @@ export {
   onConflictDoUpdate,
   update,
 } from "./mutation/plan";
-export type { DatabaseClient } from "./query/client";
-export { createD1DatabaseClient, createDatabaseClient } from "./query/client";
+export type { DatabaseClient, DatabaseReadClient } from "./query/client";
+export {
+  createD1DatabaseClient,
+  createDatabaseClient,
+  createDatabaseReadClient,
+} from "./query/client";
 export type { CompiledQuery } from "./query/compiled";
 export { compileD1Query, SQLITE_ECMASCRIPT_TRIM_CHARS } from "./query/compiler";
 export { DatabaseCompilerError } from "./query/errors";
@@ -79,6 +83,7 @@ export type { GeneratedSchemaObject, GeneratedSchemaTable } from "./schema";
 export { schema } from "./schema";
 export type {
   DatabaseBinding,
+  DatabaseReader,
   DatabaseRuntime,
   DatabaseStatement,
 } from "./types";

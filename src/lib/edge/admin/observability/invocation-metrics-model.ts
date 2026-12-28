@@ -1,6 +1,9 @@
 import {
   CONVERSION_BATCH_OUTCOMES,
   type ConversionBatchSummary,
+  D1_REGIONS,
+  type D1Region,
+  type D1ServedSummary,
   DIMENSION_BATCH_OUTCOMES,
   type DimensionBatchSummary,
   type FunnelStepSummary,
@@ -160,6 +163,7 @@ export interface InvocationSafeDetails {
   conversionBatch?: ConversionBatchSummary;
   funnelSteps?: FunnelStepSummary;
   siteMeta?: SiteMetaSummary;
+  d1Served?: D1ServedSummary[];
   phases: Array<{ id: InvocationSafePhase; count: number; wallMs: number }>;
   queries: Array<{
     id: string;
@@ -583,6 +587,41 @@ function safeSiteMeta(value: unknown): SiteMetaSummary | undefined {
     return undefined;
   return { outcome: outcome as SiteMetaOutcome, cached };
 }
+function safeD1Served(value: unknown): D1ServedSummary[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const output = value
+    .slice(0, D1_REGIONS.length * 2)
+    .flatMap((item: unknown): D1ServedSummary[] => {
+      const { region, replica, calls, statements, apiWallMs, sqlEngineMs } =
+        (item ?? {}) as Record<string, unknown>;
+      if (
+        !D1_REGIONS.includes(region as D1Region) ||
+        typeof replica !== "boolean" ||
+        typeof calls !== "number" ||
+        typeof statements !== "number" ||
+        typeof apiWallMs !== "number" ||
+        typeof sqlEngineMs !== "number" ||
+        ![calls, statements].every(Number.isSafeInteger) ||
+        ![apiWallMs, sqlEngineMs].every(
+          (ms) => Number.isFinite(ms) && ms >= 0,
+        ) ||
+        calls < 1 ||
+        statements < calls
+      )
+        return [];
+      return [
+        {
+          region: region as D1Region,
+          replica,
+          calls,
+          statements,
+          apiWallMs,
+          sqlEngineMs,
+        },
+      ];
+    });
+  return output.length ? output : undefined;
+}
 function safeDetails(value: unknown): InvocationSafeDetails | null {
   if (
     typeof value !== "string" ||
@@ -724,6 +763,7 @@ function safeDetails(value: unknown): InvocationSafeDetails | null {
   );
   const funnelSteps = safeFunnelSteps(input.funnelSteps);
   const siteMeta = safeSiteMeta(input.siteMeta);
+  const d1Served = safeD1Served(input.d1Served);
   const output: InvocationSafeDetails = {
     version: 2,
     ...(errorDiagnostics ? { errorDiagnostics } : {}),
@@ -731,6 +771,7 @@ function safeDetails(value: unknown): InvocationSafeDetails | null {
     ...(conversionBatch ? { conversionBatch } : {}),
     ...(funnelSteps ? { funnelSteps } : {}),
     ...(siteMeta ? { siteMeta } : {}),
+    ...(d1Served ? { d1Served } : {}),
     phases,
     queries,
     coverage,

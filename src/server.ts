@@ -3,7 +3,10 @@ import handler from "@tanstack/react-start/server-entry";
 import { registerInvocationMetrics } from "@/lib/edge/analytics-engine/invocation-writer";
 import { sweepIngestAlarms } from "@/lib/edge/ingest/alarm-sweep";
 import { IngestDurableObject as BaseIngestDurableObject } from "@/lib/edge/ingest/durable-object";
-import { instrumentEnv } from "@/lib/edge/observability/bindings";
+import {
+  allowReplicaReads,
+  instrumentEnv,
+} from "@/lib/edge/observability/bindings";
 import {
   createInvocationLogger,
   errorLogData,
@@ -122,6 +125,7 @@ export default {
         : "page.other",
     );
     logger.info("request.started");
+    allowReplicaReads(logger);
     const instrumentedEnv = instrumentEnv(env, logger);
 
     try {

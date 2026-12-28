@@ -73,6 +73,7 @@ import {
   completeScopedHourlyGrid,
   observedVisitWindowCte,
   queryD1All,
+  queryPrimaryD1All,
   type QueryWindow,
   type TimeBucket,
   timeBucketCase,
@@ -985,7 +986,10 @@ export async function readRawObservedVisitHoursFromD1(
     },
   );
   if (!plan || plan.shards.length !== 1) expensive();
-  const [grant] = await queryD1All<{ authorized: number; covered: number }>(
+  const [grant] = await queryPrimaryD1All<{
+    authorized: number;
+    covered: number;
+  }>(
     env,
     `WITH ${observedVisitWindowCte(siteIds.length)} SELECT authorized,covered FROM observed_visit_window`,
     [...siteIds, teamId, Math.floor(current.range.startMs / 1000)],
@@ -1164,7 +1168,7 @@ export async function readRawVisitSiteMetricPartitionsFromD1(
       // Read only this bounded snapshot's live canonical membership, not the
       // whole team's site directory. Both native fact SQL paths carry the
       // same tenant predicate in case membership changes after this probe.
-      const [grant] = await queryD1All<{ n: number }>(
+      const [grant] = await queryPrimaryD1All<{ n: number }>(
         env,
         `SELECT count(*) AS n FROM ${sitePksFromSiteIdsSql(shard.length, "team")}`,
         [...shard, teamId],
