@@ -371,7 +371,7 @@ async function expectOfficialCount(
     waitUntil: "domcontentloaded",
   });
   await expect(
-    page.getByRole("heading", { name: title, exact: true }),
+    page.getByRole("heading", { name: title, exact: true, level: 1 }),
   ).toBeVisible();
   const card = page.locator(`[data-card-id="${id}-${cardId}"]`);
   await card.scrollIntoViewIfNeeded();
@@ -404,7 +404,7 @@ async function expectEditableOfficialCopy(page: Page) {
       .fill(authoredName);
     await page.getByRole("button", { name: "Open draft", exact: true }).click();
     await expect(
-      page.getByRole("heading", { name: authoredName, exact: true }),
+      page.getByRole("heading", { name: authoredName, exact: true, level: 1 }),
     ).toBeVisible();
     const draft = page.locator("[data-card-id]");
     await expect(draft).toHaveCount(fixedIds.length);
@@ -424,11 +424,15 @@ async function expectEditableOfficialCopy(page: Page) {
     );
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(
-      page.getByRole("heading", { name: authoredName, exact: true }),
+      page.getByRole("heading", { name: authoredName, exact: true, level: 1 }),
     ).toBeVisible();
     await expect(page.locator("[data-card-id]")).toHaveCount(fixedIds.length);
     const outbound = page.locator("[data-card-id]").filter({
-      has: page.getByText("Outbound clicks", { exact: true }),
+      has: page.getByRole("heading", {
+        name: "Outbound clicks",
+        exact: true,
+        level: 3,
+      }),
     });
     await outbound.scrollIntoViewIfNeeded();
     await expect(
@@ -585,7 +589,7 @@ export function registerTrackerPlugins(x: E2eContext) {
           waitUntil: "domcontentloaded",
         });
         await expect(
-          admin.getByRole("heading", { name: "Links", exact: true }),
+          admin.getByRole("heading", { name: "Links", exact: true, level: 1 }),
         ).toBeVisible();
         await expect(
           admin.getByText("Collection is disabled and no history was found.", {
