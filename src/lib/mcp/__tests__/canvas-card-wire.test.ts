@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { type DatasetValue, datasetValue } from "@/lib/analytics/dataset";
 import { serializedUtf8ByteLength } from "@/lib/api-v1/application/request-budget";
 import { adaptFixedDataset } from "@/lib/custom-dashboards/query/canvas-fixed-dataset";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
@@ -81,29 +82,35 @@ describe("MCP Canvas-only bounded typed dataset results", () => {
     expect(boundedMcpCanvasCardReceipt(compact, 500)).toBeNull();
   });
 
-  it("keeps the reference rows and samples of the rows that fit", () => {
-    const table = (offset: number) => {
-      const rows = Array.from({ length: 300 }, (_, index) => {
-        // The reference ranks the same pages the other way around.
-        const page = `/page-${offset ? 299 - index : index}`;
-        return { key: { page }, values: { views: 1_000 - index + offset } };
-      });
-      return {
-        ...matrix,
-        rows,
-        metadata: {
-          ...matrix.metadata,
-          provider: {
-            statistics: rows.map(({ key }) => ({
-              key: JSON.stringify(key),
-              samples: 7,
-            })),
-          },
-        },
-      } as unknown as typeof matrix;
-    };
-    const current = table(0);
-    const reference = table(5);
+  /** Row `index` of a table has the key that `keyOf` gives it. */
+  const table = (
+    keyOf: (index: number) => readonly DatasetValue[],
+    parentKeys = 1,
+    type = "string",
+  ) => {
+    const rows = Array.from({ length: 300 }, (_, index) => ({
+      key: keyOf(index),
+      values: { views: datasetValue(1_000 - index) },
+    }));
+    const statistics = new Map(
+      rows.map(({ key }) => {
+        const parent = JSON.stringify(key.slice(0, parentKeys));
+        return [parent, { key: parent, statistics: { samples: 7 } }];
+      }),
+    );
+    return {
+      ...matrix,
+      columns: [{ ...matrix.columns[0]!, type }],
+      rows,
+      metadata: {
+        ...matrix.metadata,
+        provider: { statistics: [...statistics.values()] },
+      },
+    } as unknown as typeof matrix;
+  };
+  const page = (index: number) => [datasetValue(`/page-${index}`)];
+  /** The keys of the rows and of the samples in both tables, cut to size. */
+  const cut = (current: typeof matrix, reference: typeof matrix) => {
     const compact = compactMcpCanvasCardResource({
       data: {
         ...base,
@@ -113,22 +120,66 @@ describe("MCP Canvas-only bounded typed dataset results", () => {
       },
     });
     const result = boundedMcpCanvasCardReceipt(compact, 20_000);
-    expect(serializedUtf8ByteLength(result)).toBeLessThanOrEqual(20_000);
+    const size = serializedUtf8ByteLength(result);
+    expect(size).toBeLessThanOrEqual(20_000);
+    expect(size).toBeGreaterThan(17_000);
     const { data } = result!.structuredContent as unknown as typeof compact;
-    const pages = ([dataset]: typeof data.datasets) =>
-      dataset!.rows.map(({ key }) => JSON.stringify(key));
-    const kept = pages(data.datasets);
-    expect(kept).toEqual(
-      current.rows.slice(0, kept.length).map(({ key }) => JSON.stringify(key)),
-    );
-    expect(kept.length).toBeGreaterThan(20);
-    expect(new Set(pages(data.referenceDatasets))).toEqual(new Set(kept));
-    for (const [dataset] of [data.datasets, data.referenceDatasets]) {
+    return [data.datasets, data.referenceDatasets].map(([dataset]) => {
       const { statistics } = dataset!.metadata.provider as {
         statistics: { key: string }[];
       };
-      expect(new Set(statistics.map(({ key }) => key))).toEqual(new Set(kept));
+      return {
+        rows: dataset!.rows.map(({ key }) => JSON.stringify(key)),
+        samples: statistics.map(({ key }) => key),
+      };
+    });
+  };
+  const keys = (count: number, keyOf: typeof page) =>
+    Array.from({ length: count }, (_, index) => JSON.stringify(keyOf(index)));
+
+  it("keeps the reference rows and samples of the rows that fit", () => {
+    // The reference ranks the same pages the other way around.
+    const [current, reference] = cut(
+      table(page),
+      table((index) => page(299 - index)),
+    );
+    expect(current!.rows).toEqual(keys(current!.rows.length, page));
+    for (const side of [current!, reference!]) {
+      expect(new Set(side.rows)).toEqual(new Set(current!.rows));
+      expect(new Set(side.samples)).toEqual(new Set(current!.rows));
     }
+  });
+
+  it("leaves out reference categories that match no row", () => {
+    const [current, reference] = cut(
+      table(page),
+      table((index) => page(500 + index)),
+    );
+    expect(current!.rows.length).toBeGreaterThan(20);
+    expect(reference).toEqual({ rows: [], samples: [] });
+  });
+
+  it("pairs the periods of a time chart by position", () => {
+    const day = (index: number) => [datasetValue(index * 86_400_000)];
+    const before = (index: number) => [datasetValue(-index * 86_400_000)];
+    const [current, reference] = cut(
+      table(day, 1, "instant"),
+      table(before, 1, "instant"),
+    );
+    const count = current!.rows.length;
+    expect(current!.rows).toEqual(keys(count, day));
+    expect(reference!.rows).toEqual(keys(count, before));
+  });
+
+  it("keeps the samples of the groups whose bins fit", () => {
+    const bin = (index: number) => [
+      ...page(Math.floor(index / 10)),
+      datasetValue(index % 10),
+    ];
+    const [current] = cut(table(bin), table(bin));
+    const count = current!.rows.length;
+    expect(current!.rows).toEqual(keys(count, bin));
+    expect(current!.samples).toEqual(keys(Math.ceil(count / 10), page));
   });
 
   it("says that an overloaded query can be repeated", () => {

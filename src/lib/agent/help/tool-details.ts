@@ -188,7 +188,7 @@ export const toolDetails = {
       "Most analysis definition reads return data and version; project definition returns data (type, slug, domain) only. Use site metadata for the edit version. Dashboard summaries provide card IDs, revision and edit/delete indicators. Tracking settings contain tracking/privacy/blocking and one shared version.",
     limitations: [
       "For Dashboard view=data, use cardId or up to four unique cardIds. For view=both, use cardId. Omit includeConfig for either data view.",
-      "Dashboard MCP responses use typed-dataset-refs-v1: resolve each query's datasetId/referenceDatasetId in datasets/referenceDatasets. If MCP text is a canvas_card_data_reference receipt, read the full result in structuredContent.data. If it is a dashboard_reference, a long dashboard was sent once: read structuredContent. See dashboard/data for limits and statuses.",
+      "Dashboard MCP responses use typed-dataset-refs-v1: resolve each query's datasetId/referenceDatasetId in datasets/referenceDatasets. If MCP text is a canvas_card_data_reference receipt, read the result in structuredContent.data; status partial with metadata.rowsOmitted on a table means that rows were left out to fit. If it is a dashboard_reference, a long dashboard was sent once: read structuredContent. See dashboard/data for limits and statuses.",
     ],
   },
   save_resource: {

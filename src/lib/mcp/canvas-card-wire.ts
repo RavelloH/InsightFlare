@@ -47,29 +47,39 @@ type Row = Table["rows"][number];
 type RowStatistics = { readonly key: string };
 const rowKey = (row: Row) => JSON.stringify(row.key);
 
-/** The samples behind each row's statistics, which its key names. */
-function rowStatistics({ rows, metadata }: Table) {
+/** The samples behind the statistics of each row. The bins of a distribution
+ * add to the key of the group they belong to and share its samples. */
+function rowStatistics({ metadata }: Table) {
   const { statistics = [] } = (metadata.provider ?? {}) as {
     readonly statistics?: readonly RowStatistics[];
   };
-  const keys = new Set(rows.map(rowKey));
-  return statistics.every(({ key }) => keys.has(key)) ? statistics : [];
+  const byKey = new Map(statistics.map((entry) => [entry.key, entry]));
+  return (row: Row) => {
+    for (let length = row.key.length; byKey.size && length >= 0; length -= 1) {
+      const entry = byKey.get(JSON.stringify(row.key.slice(0, length)));
+      if (entry) return entry;
+    }
+    return undefined;
+  };
 }
 
 function withRows(table: Table, rows: readonly Row[]): Table {
   if (table.kind !== "table" || rows.length >= table.rows.length) return table;
-  const keys = new Set(rows.map(rowKey));
-  const statistics = rowStatistics(table);
+  const { provider } = table.metadata as {
+    readonly provider?: { readonly statistics?: unknown };
+  };
   const metadata = {
     ...table.metadata,
     completeness: "partial" as const,
     truncated: true,
     rowsOmitted: table.rows.length - rows.length,
-    ...(statistics.length
+    ...(provider?.statistics
       ? {
           provider: {
-            ...(table.metadata.provider as object),
-            statistics: statistics.filter(({ key }) => keys.has(key)),
+            ...provider,
+            statistics: [...new Set(rows.map(rowStatistics(table)))].filter(
+              (entry) => entry !== undefined,
+            ),
           },
         }
       : {}),
@@ -88,27 +98,26 @@ function firstRows(
     const reference = referenceDatasets.find(({ id }) => id === current.id);
     const byKey = new Map(reference?.rows.map((row) => [rowKey(row), row]));
     const matches = current.rows.map((row) => byKey.get(rowKey(row)));
+    const timed = current.columns.some(
+      ({ role, type }) => role === "dimension" && type === "instant",
+    );
     const sides = [
       { table: current, rows: current.rows },
       // Periods of a time chart have other keys and pair by position.
       ...(reference
-        ? [
-            {
-              table: reference,
-              rows: matches.some(Boolean) ? matches : reference.rows,
-            },
-          ]
+        ? [{ table: reference, rows: timed ? reference.rows : matches }]
         : []),
     ];
     return sides.map(({ table, rows }) => {
-      const statistics = new Map(
-        rowStatistics(table).map((entry) => [entry.key, entry]),
-      );
+      const statistics = rowStatistics(table);
+      const counted = new Set<RowStatistics>();
       const size = (row: Row) => {
-        const entry = statistics.get(rowKey(row));
+        const entry = statistics(row);
+        const samples = entry && !counted.has(entry) ? entry : undefined;
+        if (samples) counted.add(samples);
         return (
           serializedUtf8ByteLength(row) +
-          (entry ? serializedUtf8ByteLength(entry) : 0) +
+          (samples ? serializedUtf8ByteLength(samples) : 0) +
           2
         );
       };

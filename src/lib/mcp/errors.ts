@@ -204,6 +204,11 @@ function argumentAt(args: unknown, path: readonly PropertyKey[]) {
   return { value: current };
 }
 
+/** A write may have been saved before D1 refused the read of its result. Only a
+ * create names its attempt, so that repeating it returns the same resource. */
+const unsureWrite =
+  "The database is briefly overloaded and the change may already be saved. Wait at least 15 seconds, then read the resource and compare it before you save again.";
+
 export function describeMcpError(error: unknown, tool: string, args?: unknown) {
   const code = mcpErrorCode(error);
   const queryType = tool === "query" ? readQueryType(args) : undefined;
@@ -240,12 +245,18 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
             };
           })
         : undefined);
+  const write = args as { dryRun?: unknown; idempotencyKey?: unknown } | null;
+  const unsure =
+    code === "temporarily_unavailable" &&
+    write?.dryRun === false &&
+    !write.idempotencyKey;
+  const advice = unsure ? unsureWrite : recovery[code];
   return {
     code,
     message: scopedIssues
       ? "The filter is incompatible with the selected scope."
-      : (recovery[code] ?? "The operation could not be completed."),
-    retryable: retryableCodes.has(code),
+      : (advice ?? "The operation could not be completed."),
+    retryable: retryableCodes.has(code) && !unsure,
     ...(issues ? { issues } : {}),
     ...(scopedIssues?.[0]
       ? { recovery: scopedIssues[0].recovery }
@@ -259,8 +270,8 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
               recovery:
                 "Use query(type=explore, mode=validate) with the intended source, grain and filter; process_filter validates traffic queries, not Explore.",
             }
-          : recovery[code]
-            ? { recovery: recovery[code] }
+          : advice
+            ? { recovery: advice }
             : {}),
     help:
       error instanceof AgentValidationError && error.help
