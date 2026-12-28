@@ -968,6 +968,14 @@ describe("dashboard domain model helpers", () => {
     expect(
       resolvePageCardDetailPath({
         basePath: "/site/pages",
+        value: "/pricing/",
+        unknownLabel: "Unknown",
+        tab: "entry",
+      }),
+    ).toBe("/pricing/");
+    expect(
+      resolvePageCardDetailPath({
+        basePath: "/site/pages",
         value: "Unknown",
         unknownLabel: "Unknown",
       }),
