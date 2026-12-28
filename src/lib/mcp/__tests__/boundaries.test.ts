@@ -1489,6 +1489,28 @@ describe("MCP site resource operations", () => {
       ).rejects.toThrow("record_not_found");
   });
 
+  it("reads a visitor or session that only a server event shows in the range", async () => {
+    const { db, run } = harness();
+    const now = Date.now();
+    const old = now - 20 * 86_400_000;
+    db.exec(`INSERT OR IGNORE INTO site_identities(site_pk,site_id) VALUES(1,'s');
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,started_at,last_activity_at,status,pathname,hostname,country)
+        VALUES(1,'s','visit-old','session','visitor',${old},${old},'complete','/old','site.example.org','JP');
+      INSERT INTO event_names(id,site_pk,name) VALUES(1,1,'renewed');
+      INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,session_id,visitor_id,node_count,payload_bytes)
+        VALUES(1,'event-1',1,${now - 1000},${now - 1000},'server','session','visitor',1,2)`);
+    const request = {
+      subject,
+      timeRange: { kind: "preset", preset: "last_7_days" },
+    };
+    for (const type of ["visitor", "session"]) {
+      const list = await run("search_records", { ...request, type });
+      expect(list.data).toHaveLength(1);
+      const record = await run("get_record", { ...request, type, id: type });
+      expect(record.data).toEqual(list.data[0]);
+    }
+  });
+
   it("requires journey access for visitor records", async () => {
     const { run } = harness(["analytics_detail:read"]);
     await expect(
