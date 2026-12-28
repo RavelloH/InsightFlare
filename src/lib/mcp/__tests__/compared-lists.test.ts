@@ -188,6 +188,25 @@ describe.each([
     expect(byName(compared)).toEqual(byName(await separately(input)));
   });
 
+  it("reads the ranges separately when a filter does not fit twice", async () => {
+    const paths = Array.from({ length: 30 }, (_, index) => index);
+    const input = {
+      filter: {
+        type: "dsl",
+        expression: paths
+          .map((index) => `NOT (page.path contains "/none-${index}")`)
+          .join(" AND "),
+      },
+      compareTo: { timeRange: reference },
+    };
+    const whole = { view, compareTo: { timeRange: reference } };
+    statements = 0;
+    const rows = await readAll({ view, ...input });
+    expect(statements).toBe(2);
+    expect(rows).toEqual(await readAll(whole));
+    expect(await readAll({ view, ...input }, 3)).toEqual(rows);
+  });
+
   it("applies another filter or none to the reference", async () => {
     const filter = { type: "dsl", expression: 'geo.country eq "JP"' };
     const compared = await readAll({

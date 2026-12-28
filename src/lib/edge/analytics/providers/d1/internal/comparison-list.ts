@@ -1,9 +1,11 @@
+import { D1_MAX_BOUND_PARAMETERS, D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
 import {
   compareMetricProjections,
   type ComparisonBreakdownQuery,
   type ComparisonBreakdownResult,
   type ComparisonBreakdownSortKey,
   type ComparisonMetricKey,
+  executeComparisonBreakdown,
   type FilterDocument,
 } from "@/lib/edge/analytics/contract";
 import type { Env } from "@/lib/edge/types";
@@ -20,7 +22,20 @@ import { sessionEntryRollupSql } from "./core-dimensions";
 import { scopedDatasetFor } from "./scoped-dataset";
 
 const METRICS = ["views", "sessions", "visitors"] as const;
+const NO_TRAFFIC = {
+  bounces: 0,
+  totalDurationMs: 0,
+  durationViews: 0,
+  events: 0,
+};
+/** At most a search, three values of a cursor and the limit. */
+const ROW_BINDINGS = 5;
+const OUTER_SQL_BYTES = 2_000;
 
+interface Rollup {
+  readonly sql: string;
+  readonly bindings: (string | number | null)[];
+}
 interface ComparisonSide {
   readonly window: QueryWindow;
   readonly filters: FilterDocument;
@@ -31,7 +46,7 @@ function rollup(
   siteId: string,
   { window, filters }: ComparisonSide,
   dimension: string,
-) {
+): Rollup {
   const dataset = scopedDatasetFor(siteId, window, filters);
   const filter = dataset
     ? null
@@ -77,6 +92,48 @@ function sortSql(by: ComparisonBreakdownQuery["sort"]["by"]): string {
       WHEN ${current} = 0 THEN 0.0 END`;
 }
 
+/** Two statements, whose rows are joined and sorted here. */
+async function separately(
+  env: Env,
+  sides: readonly [Rollup, Rollup],
+  query: ComparisonBreakdownQuery,
+  search: string | undefined,
+  after: ComparisonBreakdownSortKey | null | undefined,
+): Promise<ComparisonBreakdownResult> {
+  const { value } = await executeComparisonBreakdown(
+    query,
+    async ({ side }) => {
+      const { sql, bindings } = sides[side === "current" ? 0 : 1];
+      const rows = await queryD1All<Record<string, unknown>>(
+        env,
+        `SELECT * FROM ${sql}`,
+        bindings,
+      );
+      const items = rows.map((row) => ({
+        ...NO_TRAFFIC,
+        key: String(row.value ?? ""),
+        label: String(row.value ?? ""),
+        views: Number(row.views),
+        sessions: Number(row.sessions),
+        visitors: Number(row.visitors),
+      }));
+      return {
+        value: {
+          items: search
+            ? items.filter(({ key }) => key.toLowerCase().includes(search))
+            : items,
+          complete: true,
+        },
+        source: "raw",
+        approximateVisitors: false,
+      };
+    },
+    undefined,
+    after,
+  );
+  return value;
+}
+
 /**
  * One page of the values that either range has, with the counts of both. The
  * database joins, sorts and cuts them, because a site can have more paths than
@@ -87,10 +144,7 @@ export async function queryComparisonListFromD1(
   siteId: string,
   current: ComparisonSide,
   reference: ComparisonSide,
-  query: Pick<
-    ComparisonBreakdownQuery,
-    "dimension" | "limit" | "sort" | "search"
-  >,
+  query: ComparisonBreakdownQuery,
   after?: ComparisonBreakdownSortKey | null,
 ): Promise<ComparisonBreakdownResult> {
   const sides = [
@@ -98,6 +152,15 @@ export async function queryComparisonListFromD1(
     rollup(siteId, reference, query.dimension),
   ] as const;
   const search = query.search?.trim().toLowerCase();
+  // The filter counts twice here, so one that fits a range alone may not fit.
+  // Decided without the cursor, as the pages of a list share one order.
+  if (
+    sides[0].bindings.length + sides[1].bindings.length + ROW_BINDINGS >
+      D1_MAX_BOUND_PARAMETERS ||
+    sides[0].sql.length + sides[1].sql.length + OUTER_SQL_BYTES >
+      D1_MAX_SQL_UTF8_BYTES
+  )
+    return separately(env, sides, query, search, after);
   const direction = query.sort.direction === "asc" ? "ASC" : "DESC";
   const beyond = direction === "ASC" ? ">" : "<";
   const cursor = !after
