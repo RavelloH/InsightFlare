@@ -273,6 +273,7 @@ const sharedNotes: Record<string, string[]> = {
     "invalid_input/invalid_params: consult the relevant schema and correct the invalid fields. conflict: fetch the latest version and reassess.",
     "unavailable: inspect accessible resources and permissions without probing hidden IDs. response_too_large: reduce page or batch size. invalid_topic: return to the Help directory.",
     "budget_exceeded: check query_batch budget and per-query execution weights; split the batch and retry failed items only. deadline_exceeded or query_too_expensive: reduce range, dimensions or complexity. Never treat failures as zero values.",
+    "temporarily_unavailable: the analytics database is briefly overloaded; neither permissions nor parameters are the cause. Wait at least 15 seconds and repeat the same request, one at a time. It can also be the error of one query_batch item or the code of one dashboard card query; repeat only those. retryable tells whether an unchanged request can succeed later. It is false for an executed update or a confirmed delete, which may already be saved: read the resource first.",
   ],
 };
 const trackingNotes: Record<string, string[]> = {
@@ -490,11 +491,11 @@ export function domainHelp(
       };
     } else if (item === "definitions") {
       notes = [
-        "Use actual fixed definitionId values, not ordinary query metric names. Check source-specific shapes. mcpDataRead describes V1 execution; canvasDataRead describes the V2 fixed execution subset. Team visitor counts sum site-level distinct counts.",
+        "Use actual fixed definitionId values, not ordinary query metric names. Check source-specific shapes. canvasDataRead lists the shapes that can be read as card data, canvasDataReadDimensions the categories. A category needs the same permission as its filter field: discover(type=dashboard_definition) lists those of this connection. Team visitor counts sum site-level distinct counts.",
       ];
       facts = {
-        definitions: Object.values(DATA_DEFINITIONS).map(
-          describeCardDefinition,
+        definitions: Object.values(DATA_DEFINITIONS).map((definition) =>
+          describeCardDefinition(definition),
         ),
       };
     } else if (item === "examples") {
@@ -544,6 +545,7 @@ export function domainHelp(
         "Use get_resource(type=dashboard,view=data,cardId=...,configVersion=2) for a saved card, without includeConfig, or previewCard in a dry run for a draft (see dashboard/editing). view=both also returns the card. For up to four saved cards, use view=data with cardIds and read data.cards in request order. The default range comes from the dashboard in UTC; the context of a query takes precedence.",
         "datasetEncoding=typed-dataset-refs-v1: look up each successful query's datasetId in datasets and referenceDatasetId in referenceDatasets. The arrays carry full typed rows and transform outputs; transformIssues reports errors by side. If the text content is a canvas_card_data_reference receipt, read structuredContent.data: the receipt alone has no analytics. Nothing here is a rendered image.",
         "Check each query's status and the source, precision and completeness of its datasets, including cursor on an incomplete Explore page. Report partial, unavailable and not_applicable as such rather than as zero; null can mean an empty denominator. Do not infer a total from a visible page, or reuse a result under another viewer or scope.",
+        "Cards are read as on the dashboard page. A query with code capability-denied needs a field or resource this connection may not read; temporarily_unavailable (retryable) means that the database is briefly overloaded, so read the card again later. If a single card is too large for a response, each table keeps its first rows and metadata.rowsOmitted counts the rest.",
         "At most eight distinct underlying queries per card, comparison periods and each site of an explicit site set included; identical authorized requests share work. See limits for rows and ranges.",
         "Dashboard cards can run Canvas Visit, Event, Session and Visitor Explore over authorized sites. The caller's scopes govern filters and fields for both saved and draft cards. Use query_scoped_explore to discover capabilities for standalone queries.",
         "Several sites: counts are summed per site and visitors are not deduplicated across sites; ratios are recomputed from combined numerators and denominators. All sites must answer, or the query fails. Do not replace an explicit set of sites with the whole team.",

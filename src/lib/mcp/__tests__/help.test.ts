@@ -24,10 +24,8 @@ import { parseFormula } from "@/lib/custom-dashboards/calc/formula";
 import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import { CARD_SIZE_SPANS } from "@/lib/custom-dashboards/contract/sizes";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
-import {
-  cardDataDimensions,
-  supportsCardData,
-} from "@/lib/custom-dashboards/server/card-data-capabilities";
+import { dimensionsFor } from "@/lib/custom-dashboards/query/category";
+import { supportsCanvasFixedCardData } from "@/lib/custom-dashboards/server/card-data-capabilities";
 import {
   buildTemplate,
   templateInput,
@@ -440,14 +438,19 @@ describe("agent help contracts", () => {
         (item: { id: string }) => item.id === definition.id,
       );
       for (const source of definition.sources) {
-        expect(entry.mcpDataRead[source]).toEqual(
+        expect(entry.canvasDataRead[source]).toEqual(
           definition.shapes.filter((shape) =>
-            supportsCardData(definition.id, shape, source),
+            supportsCanvasFixedCardData(definition.id, shape, source, true),
           ),
         );
         if (definition.shapes.includes("category-series"))
-          expect(entry.mcpDataReadDimensions[source]).toEqual(
-            cardDataDimensions(definition.id, source),
+          expect(entry.canvasDataReadDimensions[source]).toEqual(
+            source === "site"
+              ? dimensionsFor(definition.id, source)
+              : source === "team" &&
+                  entry.canvasDataRead.team.includes("category-series")
+                ? ["site"]
+                : [],
           );
       }
     }

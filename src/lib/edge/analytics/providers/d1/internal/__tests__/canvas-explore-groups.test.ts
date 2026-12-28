@@ -64,11 +64,17 @@ describe("groups for dashboards", () => {
   });
   afterAll(() => db.close());
 
-  const explore = (query: object, canvasGroups: boolean, from = start) =>
+  const explore = (
+    query: object,
+    canvasGroups: boolean,
+    from = start,
+    audience:
+      "private-dashboard" | "api-v1" | "public-share" = "private-dashboard",
+  ) =>
     createD1SiteQueryRuntime({ env, siteId: "site" }).execute("explore", {
       ...query,
       canvasGroups,
-      context: siteQueryContext("site", "private-dashboard"),
+      context: siteQueryContext("site", audience),
       time: createQueryTime(from, from + 3 * day, "UTC", from + 3 * day),
       authorizationFingerprint: "test",
       page: { limit: 100 },
@@ -169,6 +175,26 @@ describe("groups for dashboards", () => {
       const empty = await explore(query, false, start - 10 * day);
       expect(empty).toMatchObject({ ok: true });
       expect(await explore(query, true, start - 10 * day)).toEqual(empty);
+    },
+  );
+
+  it.each([
+    { ...visits, measures: metrics("views", "bounces"), dimensions: [path] },
+    entity("session", "views"),
+  ])(
+    "serve the dashboards of a connected app, not public links: $source",
+    async (query) => {
+      const read = async (...args: Parameters<typeof explore>) => {
+        trace.preparedSql.length = 0;
+        const result = await explore(...args);
+        return { result, sql: [...trace.preparedSql] };
+      };
+      const page = await read(query, true);
+      expect(page.result).toMatchObject({ ok: true });
+      expect(await read(query, true, start, "api-v1")).toEqual(page);
+      const shared = await read(query, true, start, "public-share");
+      expect(shared).toEqual(await read(query, false, start, "public-share"));
+      expect(shared.sql).not.toEqual(page.sql);
     },
   );
 

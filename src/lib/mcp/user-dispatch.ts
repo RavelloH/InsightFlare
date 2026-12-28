@@ -1,6 +1,7 @@
 import { AgentValidationError } from "@/lib/agent/validation/issues";
 import {
   principalCanvasExploreExecutor,
+  principalCanvasFixedExecutor,
   principalCanvasScopedExploreResolver,
 } from "@/lib/custom-dashboards/server/canvas-principal";
 import { scanVisibleDashboardReferences } from "@/lib/custom-dashboards/server/references";
@@ -28,7 +29,6 @@ import {
   visible,
 } from "./analytics";
 import { readScopedMcpExplore } from "./contract";
-import { dashboardQuery } from "./dashboard-query";
 import {
   type DashboardAccess,
   runDashboardResource,
@@ -213,8 +213,18 @@ export function toolsForUser(
     scopes: identity.scopes,
     allowWholeTeam: identity.accessMode !== "sites",
     capturedAtMs: now,
-    executeQuery: (input) =>
-      executeTarget("query", dashboardQuery(input), input.subject, signal),
+    executeCanvasFixed: principalCanvasFixedExecutor(
+      env,
+      async ({ type, id }) => {
+        const required = ["analytics:read", "analysis:read"];
+        const principal =
+          type === "team"
+            ? await resolver.resolveTeam(id, required)
+            : await resolver.resolveSite(id, required);
+        return principal ? canvasAnalyticsActor(principal) : null;
+      },
+      now,
+    ),
     resolveTeam: (id) => resolver.resolveTeam(id, ["analysis:read"]),
     canManageTeam: async (id) =>
       (await resolver.resolveWholeTeam(id, ["analysis:write"])) !== null,

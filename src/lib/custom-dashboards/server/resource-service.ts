@@ -37,9 +37,9 @@ import {
   effectiveLayoutItems,
   solveLayout,
 } from "@/lib/custom-dashboards/layout/solver";
+import { mergeCanvasFixed } from "@/lib/custom-dashboards/server/canvas-fixed";
 import {
   type CanvasCardReadOptions,
-  type DashboardQuery,
   readCanvasCardData,
 } from "@/lib/custom-dashboards/server/card-data";
 import {
@@ -83,7 +83,7 @@ export type DashboardAccess = {
   /** Only a dynamic team authorization can authorize whole-team data sources. */
   allowWholeTeam: boolean;
   canManageTeam?: (teamId: string) => Promise<boolean>;
-  executeQuery?: DashboardQuery;
+  executeCanvasFixed?: CanvasCardReadOptions["executeFixed"];
   executeCanvasExplore?: CanvasCardReadOptions["executeExplore"];
   resolveCanvasScopedExplore?: CanvasCardReadOptions["resolveScopedExplore"];
   signal?: AbortSignal;
@@ -655,11 +655,13 @@ export async function runDashboardResource(
   function readCard(
     config: DashboardConfigV2,
     card: DashboardConfigV2["cards"][number],
-    executeQuery: DashboardQuery,
+    executeFixed: CanvasCardReadOptions["executeFixed"],
     timeRange = input.timeRange,
   ) {
     return readCanvasCardData(config, card, {
       nowMs: access.capturedAtMs ?? Date.now(),
+      // The same reads as on the page. The executors apply the narrower policy.
+      privateDashboard: true,
       timeRange,
       signal: access.signal,
       authorize: async (intent) => {
@@ -679,15 +681,16 @@ export async function runDashboardResource(
             ]
           : null;
       },
-      // The online trend is the dashboard page's own extra; the public query
-      // contract rejects it.
-      executeFixed: (request) => {
+      // The online trend is the dashboard page's own extra.
+      executeFixed: (request, signal) => {
         const { includeOnlineTrend, ...params } = (request.params ??
           {}) as Record<string, unknown>;
-        return executeQuery(
+        return executeFixed(
           includeOnlineTrend === undefined ? request : { ...request, params },
+          signal,
         );
       },
+      mergeFixed: mergeCanvasFixed("api-v1", access.signal),
       executeExplore: access.executeCanvasExplore,
       ...(access.resolveCanvasScopedExplore && {
         resolveScopedExplore: async (source) =>
@@ -700,7 +703,7 @@ export async function runDashboardResource(
   async function readSelectedCards(
     config: DashboardConfigV2,
     cardIds: readonly string[],
-    executeQuery: DashboardQuery,
+    executeFixed: CanvasCardReadOptions["executeFixed"],
     timeRange: unknown,
   ) {
     const cards = cardIds.map((id) => {
@@ -711,7 +714,7 @@ export async function runDashboardResource(
     const results = [];
     for (const card of cards) {
       access.signal?.throwIfAborted();
-      results.push(await readCard(config, card, executeQuery, timeRange));
+      results.push(await readCard(config, card, executeFixed, timeRange));
     }
     return results;
   }
@@ -726,7 +729,7 @@ export async function runDashboardResource(
       return { dataExecution: "not_run" as const };
     if (
       !input.dryRun ||
-      !access.executeQuery ||
+      !access.executeCanvasFixed ||
       (raw !== undefined && batch !== undefined)
     )
       throw Error("invalid_input");
@@ -740,7 +743,7 @@ export async function runDashboardResource(
         cardResults: await readSelectedCards(
           draft,
           cardIds,
-          access.executeQuery,
+          access.executeCanvasFixed,
           timeRange,
         ),
       };
@@ -754,7 +757,12 @@ export async function runDashboardResource(
       );
     return {
       dataExecution: "one_card" as const,
-      cardData: await readCard(draft, card, access.executeQuery, timeRange),
+      cardData: await readCard(
+        draft,
+        card,
+        access.executeCanvasFixed,
+        timeRange,
+      ),
     };
   }
   async function planCopy(
@@ -932,8 +940,8 @@ export async function runDashboardResource(
   if (operation === "get_resource") {
     const config = normalized.config;
     if (input.view === "data" || input.view === "both") {
-      const executeQuery = access.executeQuery;
-      if (input.includeConfig || !executeQuery) throw Error("invalid_input");
+      const executeFixed = access.executeCanvasFixed;
+      if (input.includeConfig || !executeFixed) throw Error("invalid_input");
       if (input.cardIds) {
         if (input.cardId || input.view !== "data") throw Error("invalid_input");
         const cardIds = dashboardCardReadIds.parse(input.cardIds);
@@ -942,7 +950,7 @@ export async function runDashboardResource(
             cards: await readSelectedCards(
               config,
               cardIds,
-              executeQuery,
+              executeFixed,
               input.timeRange,
             ),
           },
@@ -952,7 +960,7 @@ export async function runDashboardResource(
       if (!input.cardId) throw Error("invalid_input");
       const card = config.cards.find((card) => card.id === input.cardId);
       if (!card) throw Error("unavailable");
-      const data = await readCard(config, card, executeQuery);
+      const data = await readCard(config, card, executeFixed);
       return {
         data,
         version: revisionVersion(row.revision),

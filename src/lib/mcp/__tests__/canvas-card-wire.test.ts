@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { type DatasetValue, datasetValue } from "@/lib/analytics/dataset";
 import { serializedUtf8ByteLength } from "@/lib/api-v1/application/request-budget";
 import { adaptFixedDataset } from "@/lib/custom-dashboards/query/canvas-fixed-dataset";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
@@ -59,12 +60,135 @@ describe("MCP Canvas-only bounded typed dataset results", () => {
       dataAt: "structuredContent.data",
     });
     expect(serializedUtf8ByteLength(response)).toBeLessThanOrEqual(limit);
-    expect(
-      boundedMcpCanvasCardReceipt(
-        compact,
-        serializedUtf8ByteLength(response) - 1,
-      ),
-    ).toBeNull();
+    // One byte less keeps the card and leaves out the rows that do not fit.
+    const cut = serializedUtf8ByteLength(response) - 1;
+    const partial = boundedMcpCanvasCardReceipt(compact, cut);
+    const { data } = partial!.structuredContent as unknown as typeof compact;
+    const kept = data.datasets[0]!.rows.length;
+    expect(kept).toBeGreaterThan(100);
+    expect(data.status).toBe("partial");
+    expect(data.datasets[0]!.rows).toEqual(matrix.rows.slice(0, kept));
+    expect(data.datasets[0]!.metadata).toMatchObject({
+      completeness: "partial",
+      truncated: true,
+      rowsOmitted: 168 - kept,
+    });
+    expect(JSON.parse(partial!.content[0]!.text)).toMatchObject({
+      status: "partial",
+    });
+    expect(serializedUtf8ByteLength(partial)).toBeLessThanOrEqual(cut);
+    expect(compact.data.datasets[0]?.rows).toHaveLength(168);
+    expect(boundedMcpCanvasCardReceipt(compact, 500)).toBeNull();
+  });
+
+  /** Row `index` of a table has the key that `keyOf` gives it. */
+  const table = (
+    keyOf: (index: number) => readonly DatasetValue[],
+    parentKeys = 1,
+    type = "string",
+  ) => {
+    const rows = Array.from({ length: 300 }, (_, index) => ({
+      key: keyOf(index),
+      values: { views: datasetValue(1_000 - index) },
+    }));
+    const statistics = new Map(
+      rows.map(({ key }) => {
+        const parent = JSON.stringify(key.slice(0, parentKeys));
+        return [parent, { key: parent, statistics: { samples: 7 } }];
+      }),
+    );
+    return {
+      ...matrix,
+      columns: [{ ...matrix.columns[0]!, type }],
+      rows,
+      metadata: {
+        ...matrix.metadata,
+        provider: { statistics: [...statistics.values()] },
+      },
+    } as unknown as typeof matrix;
+  };
+  const page = (index: number) => [datasetValue(`/page-${index}`)];
+  /** The keys of the rows and of the samples in both tables, cut to size. */
+  const cut = (current: typeof matrix, reference: typeof matrix) => {
+    const compact = compactMcpCanvasCardResource({
+      data: {
+        ...base,
+        queries: [{ queryId: "q1", status: "ok" as const, current, reference }],
+        datasets: [current],
+        referenceDatasets: [reference],
+      },
+    });
+    const result = boundedMcpCanvasCardReceipt(compact, 20_000);
+    const size = serializedUtf8ByteLength(result);
+    expect(size).toBeLessThanOrEqual(20_000);
+    expect(size).toBeGreaterThan(17_000);
+    const { data } = result!.structuredContent as unknown as typeof compact;
+    return [data.datasets, data.referenceDatasets].map(([dataset]) => {
+      const { statistics } = dataset!.metadata.provider as {
+        statistics: { key: string }[];
+      };
+      return {
+        rows: dataset!.rows.map(({ key }) => JSON.stringify(key)),
+        samples: statistics.map(({ key }) => key),
+      };
+    });
+  };
+  const keys = (count: number, keyOf: typeof page) =>
+    Array.from({ length: count }, (_, index) => JSON.stringify(keyOf(index)));
+
+  it("keeps the reference rows and samples of the rows that fit", () => {
+    // The reference ranks the same pages the other way around.
+    const [current, reference] = cut(
+      table(page),
+      table((index) => page(299 - index)),
+    );
+    expect(current!.rows).toEqual(keys(current!.rows.length, page));
+    for (const side of [current!, reference!]) {
+      expect(new Set(side.rows)).toEqual(new Set(current!.rows));
+      expect(new Set(side.samples)).toEqual(new Set(current!.rows));
+    }
+  });
+
+  it("leaves out reference categories that match no row", () => {
+    const [current, reference] = cut(
+      table(page),
+      table((index) => page(500 + index)),
+    );
+    expect(current!.rows.length).toBeGreaterThan(20);
+    expect(reference).toEqual({ rows: [], samples: [] });
+  });
+
+  it("pairs the periods of a time chart by position", () => {
+    const day = (index: number) => [datasetValue(index * 86_400_000)];
+    const before = (index: number) => [datasetValue(-index * 86_400_000)];
+    const [current, reference] = cut(
+      table(day, 1, "instant"),
+      table(before, 1, "instant"),
+    );
+    const count = current!.rows.length;
+    expect(current!.rows).toEqual(keys(count, day));
+    expect(reference!.rows).toEqual(keys(count, before));
+  });
+
+  it("keeps the samples of the groups whose bins fit", () => {
+    const bin = (index: number) => [
+      ...page(Math.floor(index / 10)),
+      datasetValue(index % 10),
+    ];
+    const [current] = cut(table(bin), table(bin));
+    const count = current!.rows.length;
+    expect(current!.rows).toEqual(keys(count, bin));
+    expect(current!.samples).toEqual(keys(Math.ceil(count / 10), page));
+  });
+
+  it("says that an overloaded query can be repeated", () => {
+    const query = { queryId: "q1", status: "error" as const };
+    const read = (code: string) =>
+      compactMcpCanvasCardResource({
+        data: { ...base, queries: [{ ...query, code }] },
+      }).data.queries[0];
+    expect(read("temporarily_unavailable")).toHaveProperty("retryable", true);
+    expect(read("capability-denied")).not.toHaveProperty("retryable");
   });
 
   it("keeps current/reference identities separate and does not rewrite failures or derived tables", () => {

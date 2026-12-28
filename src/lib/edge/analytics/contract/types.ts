@@ -261,7 +261,12 @@ export type AnalyticsDomainError =
   | { readonly kind: "comparison-alignment-mismatch" }
   | { readonly kind: "dimension-not-supported"; readonly dimension: string }
   | { readonly kind: "data-unavailable"; readonly retryable: boolean }
-  | { readonly kind: "internal"; readonly operation: QueryOperation };
+  | {
+      readonly kind: "internal";
+      readonly operation: QueryOperation;
+      /** D1 refused the query because it is overloaded, which passes. */
+      readonly overloaded?: true;
+    };
 export type AnalyticsResult<T> =
   | { readonly ok: true; readonly data: T; readonly meta: QueryResultMeta }
   | { readonly ok: false; readonly error: AnalyticsDomainError };

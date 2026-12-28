@@ -24,6 +24,7 @@ import {
 } from "@/lib/attribution/results";
 import {
   principalCanvasExploreExecutor,
+  principalCanvasFixedExecutor,
   principalCanvasScopedExploreResolver,
 } from "@/lib/custom-dashboards/server/canvas-principal";
 import { createDatabaseRuntime } from "@/lib/db";
@@ -106,7 +107,6 @@ import {
   type Tool,
   visible,
 } from "./contract";
-import { dashboardQuery } from "./dashboard-query";
 import {
   type DashboardAccess,
   runDashboardResource,
@@ -1393,7 +1393,16 @@ export function toolsFor(
       now,
     ),
     capturedAtMs: now,
-    executeQuery: (input) => run(query.parse(dashboardQuery(input)), signal),
+    executeCanvasFixed: principalCanvasFixedExecutor(
+      env,
+      async (subject) => {
+        const actor = canvasAnalyticsActor(principal);
+        if (subject.type === "site") return actor;
+        const team = await dashboardAccess.resolveTeam(subject.id);
+        return actor && team ? { ...actor, siteIds: [...team.siteIds] } : null;
+      },
+      now,
+    ),
     executeCanvasExplore: principalCanvasExploreExecutor(
       env,
       async () => canvasAnalyticsActor(principal),

@@ -204,6 +204,30 @@ describe("TypedQueryApplicationService", () => {
     expect(run).toHaveBeenCalledOnce();
   });
 
+  it("tells an overloaded database apart from other provider failures", async () => {
+    const fail = (message: string) =>
+      new TypedQueryApplicationService().execute({
+        kind: "typed-query",
+        operation: "overview",
+        query: {
+          context: siteQueryContext("site-1", "private-dashboard"),
+          time,
+          filters: EMPTY_FILTER_DOCUMENT,
+        } as OverviewQuery,
+        providerRegistry: new AnalyticsProviderRegistry().register("overview", {
+          execute: vi.fn().mockRejectedValue(new Error(message)),
+        }),
+      });
+    await expect(fail("D1_ERROR: D1 DB is overloaded.")).resolves.toEqual({
+      ok: false,
+      error: { kind: "internal", operation: "overview", overloaded: true },
+    });
+    await expect(fail("D1_ERROR: no such table")).resolves.toEqual({
+      ok: false,
+      error: { kind: "internal", operation: "overview" },
+    });
+  });
+
   it("returns an internal error when a result provider is missing", async () => {
     await expect(
       new TypedQueryApplicationService().execute({

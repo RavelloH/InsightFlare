@@ -474,10 +474,12 @@ describe("partial dashboard updates", () => {
   });
 
   it("reads one card of a draft without saving it", async () => {
-    const executeQuery = vi.fn(async () => {
+    const executeCanvasFixed = vi.fn(async () => {
       throw new Error("denied");
     });
-    const { database, update, stored } = open(board(["a"]), { executeQuery });
+    const { database, update, stored } = open(board(["a"]), {
+      executeCanvasFixed,
+    });
     const answers = { source: { type: "site", siteId: "site-a" } };
     const cardEdits = [
       { action: "add_preset", preset: "traffic-kpi", answers },
@@ -487,7 +489,7 @@ describe("partial dashboard updates", () => {
       await expect(update({ cardEdits }, "1", true)).resolves.toMatchObject({
         preview: { dataExecution: "not_run" },
       });
-      expect(executeQuery).not.toHaveBeenCalled();
+      expect(executeCanvasFixed).not.toHaveBeenCalled();
       // A query that fails is part of the answer, not a zero.
       await expect(
         update({ cardEdits, previewCard }, "1", true),
@@ -498,7 +500,7 @@ describe("partial dashboard updates", () => {
           cardData: { cardId: "traffic-kpi", status: "unavailable" },
         },
       });
-      expect(executeQuery).toHaveBeenCalled();
+      expect(executeCanvasFixed).toHaveBeenCalled();
       await expect(update({ cardEdits, previewCard })).rejects.toThrow(
         "invalid_input",
       );

@@ -267,6 +267,12 @@ describe("MCP boundary errors", () => {
       { kind: "dimension-not-supported", dimension: "x" },
       "dimension_not_supported",
     ],
+    [
+      { kind: "internal", operation: "overview", overloaded: true },
+      "temporarily_unavailable",
+    ],
+    [{ kind: "data-unavailable", retryable: true }, "temporarily_unavailable"],
+    [{ kind: "internal", operation: "overview" }, "unavailable"],
     [{ kind: "capability-denied", capability: "private" }, "unavailable"],
     [{ kind: "not-found", resource: "site" }, "unavailable"],
   ])("maps domain error %j without leaking private details", (error, code) => {
@@ -1382,6 +1388,41 @@ it("provides safe bounded diagnostics without exposing provider details", () => 
     code: "deadline_exceeded",
     retryable: true,
   });
+  const overload = describeMcpError(
+    Error("D1_ERROR: D1 DB is overloaded. Too many requests queued."),
+    "query",
+  );
+  expect(overload).toMatchObject({
+    code: "temporarily_unavailable",
+    retryable: true,
+    message: expect.stringContaining("repeat the same request"),
+  });
+  expect(JSON.stringify(overload)).not.toContain("queued");
+  // A change may be saved although its result could not be read.
+  const save = (tool: string, args: object) =>
+    describeMcpError(Error("temporarily_unavailable"), tool, args);
+  for (const [tool, args] of [
+    ["save_resource", { action: "update", dryRun: false }],
+    [
+      "save_resource",
+      { action: "update", dryRun: false, idempotencyKey: "key-1234" },
+    ],
+    ["update_site", { dryRun: false }],
+    ["delete_resource", { id: "a", confirmId: "a" }],
+  ] as const)
+    expect(save(tool, args)).toMatchObject({
+      code: "temporarily_unavailable",
+      retryable: false,
+      message: expect.stringContaining("may already be saved"),
+    });
+  for (const [tool, args] of [
+    ["save_resource", { action: "update", dryRun: true }],
+    ["save_resource", { action: "update" }],
+    ["save_resource", { action: "create", dryRun: false }],
+    ["create_site", { dryRun: false }],
+    ["delete_resource", { id: "a" }],
+  ] as const)
+    expect(save(tool, args)).toMatchObject({ retryable: true });
 });
 
 it("identifies an invalid result projection by index without echoing it", () => {

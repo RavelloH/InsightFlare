@@ -1239,12 +1239,13 @@ export async function readRawVisitSiteMetricPartitionsFromD1(
   );
 }
 
-// Only trusted Canvas reads of the complete visit window qualify. Filtered
-// sessions, arbitrary reducers and raw parity readers retain the raw budget.
+// Only trusted Canvas reads of the complete visit window qualify: the hosts of
+// dashboard cards set canvasGroups, no request can. Filtered sessions, arbitrary
+// reducers and raw parity readers retain the raw budget.
 function canGroupCanvasVisits(input: VisitExploreQuery) {
   return (
     input.canvasGroups &&
-    input.context.policy.audience === "private-dashboard" &&
+    input.context.policy.audience !== "public-share" &&
     (input.dimensions?.length ?? 0) <= 2 &&
     (input.statistics?.length
       ? supportsFrequencyProjection(input.statistics)

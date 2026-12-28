@@ -5,11 +5,14 @@ import {
   type DatabaseRuntime,
   type DatabaseStatement,
 } from "@/lib/db";
+import { isD1Overload } from "@/lib/db/d1-overload-error";
 import {
   currentInvocationLogger,
   type D1OverloadTelemetryResolution,
   runWithD1OverloadTelemetry,
 } from "@/lib/edge/observability/logger";
+
+export { isD1Overload };
 
 /** D1 refuses queries for a few seconds after it used too much CPU or memory
  * within ten seconds. The waits cover such a phase, but not a longer outage. */
@@ -18,14 +21,6 @@ const MAX_TOTAL_WAIT_MS = 6_000;
 
 /** All reads of one invocation share the time from its first refusal. */
 const deadlines = new WeakMap<object, number>();
-
-export function isD1Overload(error: unknown): boolean {
-  for (let depth = 0; error instanceof Error && depth < 4; depth += 1) {
-    if (/\bD1 DB is overloaded\b/i.test(error.message)) return true;
-    error = error.cause;
-  }
-  return false;
-}
 
 /**
  * Repeats a small read that D1 refused because it is overloaded. Any other

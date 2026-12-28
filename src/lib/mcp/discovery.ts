@@ -216,13 +216,14 @@ export function describeMcpDiscovery(
   }
   if (type === "dashboard_definition" || type === "visualization") {
     if (!principal.scopes.includes("analysis:read")) throw Error("denied");
+    const cardFields = new Set<string>(filterFields(principal));
     if (type === "dashboard_definition")
       return discoveryPage(
         Object.values(DATA_DEFINITIONS).map((entry) => ({
-          ...describeCardDefinition(entry),
+          ...describeCardDefinition(entry, cardFields),
           help: { topic: "dashboard", item: "definitions" },
           availability:
-            "static fixed definition; check V1 mcpDataRead or V2 canvasDataRead for the execution subset and authorize every query",
+            "static fixed definition; canvasDataRead and canvasDataReadDimensions list what this connection can read as card data; every query is still authorized",
           canvasHelp: { topic: "dashboard", item: "canvas_v2" },
         })),
         input,
