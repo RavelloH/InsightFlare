@@ -164,17 +164,17 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
           { checkout, signup, unrelated },
         );
         await expect.poll(() => source.events.length).toBe(6);
+        await expect
+          .poll(() => reportedEvents(context, page, siteId))
+          .toEqual({
+            [checkout]: 3,
+            [signup]: 2,
+            [unrelated]: 1,
+          });
         source.expectHealthy();
       } finally {
         await source.context.close();
       }
-      await expect
-        .poll(() => reportedEvents(context, page, siteId))
-        .toEqual({
-          [checkout]: 3,
-          [signup]: 2,
-          [unrelated]: 1,
-        });
       await syncClock();
 
       const site = "/en/app/" + owner + "/" + slug;

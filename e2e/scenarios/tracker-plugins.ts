@@ -499,6 +499,9 @@ export function registerTrackerPlugins(x: E2eContext) {
         await expect
           .poll(() => Object.keys(byName(plain.events)))
           .toEqual(["control"]);
+        await expect
+          .poll(() => reportedEvents(x, admin, off))
+          .toEqual({ control: 1 });
         plain.expectHealthy();
       } finally {
         await plain.context.close();
@@ -554,6 +557,18 @@ export function registerTrackerPlugins(x: E2eContext) {
           JSON.stringify(events.map((row) => [row.name, row.properties])),
         ).not.toContain(CANARY);
 
+        // Let the granted requests reach D1 before revoking consent or
+        // closing the browser context, either of which can cancel delivery.
+        await expect
+          .poll(() => reportedEvents(x, admin, on))
+          .toEqual(
+            Object.fromEntries(
+              Object.entries(EXPECTED).map(([name, rows]) => [
+                name,
+                rows.length,
+              ]),
+            ),
+          );
         const count = events.length;
         await consent("denied");
         await useEverything(tab);
@@ -563,14 +578,6 @@ export function registerTrackerPlugins(x: E2eContext) {
         await fixture.context.close();
       }
 
-      await expect
-        .poll(() => reportedEvents(x, admin, on))
-        .toEqual(
-          Object.fromEntries(
-            Object.entries(EXPECTED).map(([name, rows]) => [name, rows.length]),
-          ),
-        );
-      expect(await reportedEvents(x, admin, off)).toEqual({ control: 1 });
       // Requests after a full reload resolve the relative window at the
       // Worker clock. Include the browser-stamped events collected above.
       await syncClock();
