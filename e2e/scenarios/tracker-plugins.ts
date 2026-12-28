@@ -350,6 +350,37 @@ const EXPECTED: Record<string, Record<string, unknown>[]> = {
   bookmark: [{ topic: "News", placement: "article" }],
 };
 
+const OFFICIAL_CASES = [
+  ["links", "Links", "outboundClicks", "#outbound_click"],
+  ["site-search", "Site search", "searches", "#site_search"],
+  ["elements", "Elements", "elementClicks", "#element_click"],
+  ["forms", "Forms and files", "formStarts", "#form_start"],
+  ["media", "Media playback", "playbackCompletions", "#media_end"],
+  ["content-interactions", "Content interactions", "copies", "#copy"],
+  ["page-diagnostics", "Page diagnostics", "notFoundObservations", "#404"],
+  ["webmcp", "WebMCP calls", "webmcpCalls", "#webmcp_call"],
+  ["commerce", "Shop activity", "purchaseObservations", "purchase"],
+] as const;
+
+async function expectOfficialCount(
+  page: Page,
+  eventsUrl: string,
+  [id, title, cardId, event]: (typeof OFFICIAL_CASES)[number],
+) {
+  await page.goto(eventsUrl + "/official/" + id, {
+    waitUntil: "domcontentloaded",
+  });
+  await expect(
+    page.getByRole("heading", { name: title, exact: true }),
+  ).toBeVisible();
+  const card = page.locator(`[data-card-id="${id}-${cardId}"]`);
+  await card.scrollIntoViewIfNeeded();
+  await expect(
+    card.getByText(String(EXPECTED[event]!.length), { exact: true }).first(),
+  ).toBeVisible({ timeout: 25_000 });
+  await expect(page.locator("body")).not.toContainText(CANARY);
+}
+
 const byName = (events: WireEvent[]) => {
   const rows: Record<string, unknown[]> = {};
   for (const { name, properties } of events)
@@ -483,6 +514,32 @@ export function registerTrackerPlugins(x: E2eContext) {
           name,
           EXPECTED[name].length,
         );
+
+      await test.step("Official reports render SDK observations with exact project counts", async () => {
+        for (const report of OFFICIAL_CASES)
+          await expectOfficialCount(admin, eventsUrl, report);
+
+        const offUrl = `${origin}/en/app/${owner}/plugins-off/events`;
+        await admin.goto(offUrl + "/official/links", {
+          waitUntil: "domcontentloaded",
+        });
+        await expect(
+          admin.getByRole("heading", { name: "Links", exact: true }),
+        ).toBeVisible();
+        await expect(admin.locator("body")).not.toContainText(
+          "docs.example.test",
+        );
+
+        await savePlugins(admin, on, hostname, {
+          outbound: false,
+          internalLinks: false,
+          fileDownloads: false,
+          contactLinks: false,
+          shareTracking: false,
+          anchorNavigation: false,
+        });
+        await expectOfficialCount(admin, eventsUrl, OFFICIAL_CASES[0]);
+      });
     });
   });
 
