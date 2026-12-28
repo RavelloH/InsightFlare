@@ -3029,7 +3029,6 @@ describe("shared dashboard application service", () => {
     ).toEqual(before);
     expect(
       JSON.stringify({
-        structuredContent: result,
         content: [{ type: "text", text: JSON.stringify(result) }],
       }).length,
     ).toBeLessThan(60000);

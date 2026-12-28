@@ -120,34 +120,39 @@ function searchableText(value: unknown, out: string[] = []): string[] {
   return out;
 }
 
+const everyCallScope = "analytics:read";
+const furtherScopes = (scopes: readonly string[]) =>
+  [...new Set(scopes.flatMap(requiredScopes))].filter(
+    (scope) => scope !== everyCallScope,
+  );
 export function mcpAuthorizationHints() {
   return {
     method:
       "Ask the owner to edit this connection in InsightFlare authorization management. New business permissions take effect without reconnecting; a deliberately downscoped credential may remain restricted.",
-    queryScopes: Object.fromEntries(
-      queryTypes.options.map((t) => [
-        t,
-        [...new Set(typeScopes(t).flatMap(requiredScopes))],
-      ]),
-    ),
-    goalIdScopes: requiredScopes("analysis:read"),
-    journeyScopes: requiredScopes("journey:read"),
-    resourceScopes: {
-      "discover.project": requiredScopes("site:read"),
-      "get_resource.site": requiredScopes("site:read"),
-      "get_resource.site.data": requiredScopes("analytics:read"),
-      "get_resource.project": requiredScopes("site:read"),
-      "get_resource.tracking_settings": requiredScopes("tracking:read"),
-      create_site: requiredScopes("site:write"),
-      update_site: requiredScopes("site:write"),
-      update_site_settings: requiredScopes("tracking:write"),
+    everyCall: [everyCallScope],
+    furtherScopes: {
+      note: "Needed besides everyCall. A query type that is not listed needs nothing more, unless it uses a saved filter or goal.",
+      query: Object.fromEntries(
+        queryTypes.options
+          .map((type) => [type, furtherScopes(typeScopes(type))] as const)
+          .filter(([, scopes]) => scopes.length > 0),
+      ),
+      savedFilterOrGoal: furtherScopes(["analysis:read"]),
+      visitorOrSessionRecords: furtherScopes(["journey:read"]),
+      resource: {
+        "discover.project": furtherScopes(["site:read"]),
+        "get_resource.site": furtherScopes(["site:read"]),
+        "get_resource.site.data": furtherScopes([]),
+        "get_resource.project": furtherScopes(["site:read"]),
+        "get_resource.tracking_settings": furtherScopes(["tracking:read"]),
+      },
+      tool: Object.fromEntries(
+        Object.entries(extra).map(([tool, entry]) => [
+          tool,
+          furtherScopes([entry.scope]),
+        ]),
+      ),
     },
-    scopesByTool: Object.fromEntries(
-      Object.entries(extra).map(([tool, entry]) => [
-        tool,
-        requiredScopes(entry.scope),
-      ]),
-    ),
   };
 }
 export function describeMcpTool(principal: ScopePrincipal, args: unknown) {

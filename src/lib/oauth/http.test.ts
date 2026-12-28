@@ -17,6 +17,8 @@ import { createSessionToken } from "@/lib/edge/auth/session-auth";
 import type { Env } from "@/lib/edge/types";
 import { integrations } from "@/lib/hono/routes/integrations";
 import { v1Routes } from "@/lib/hono/routes/v1";
+import { toolPayload, withPayload } from "@/lib/mcp/__tests__/tool-payload";
+import { queryTypes } from "@/lib/mcp/contract";
 
 import { runAgentKnowledgeWorkflow } from "./__tests__/agent-knowledge-smoke";
 import { checkConfiguredSystemEvents } from "./__tests__/configured-system-events";
@@ -817,8 +819,9 @@ for (const method of ["none", "client_secret_post"]) {
           "tools/call",
           key.apiKey,
         );
-        const keyTeamResult = JSON.parse(await keyTeam.text()).result
-          .structuredContent;
+        const keyTeamResult = toolPayload(
+          JSON.parse(await keyTeam.text()).result,
+        );
         expect(
           keyTeamResult.data.items.map(
             (site: { siteId: string; id: string }) => site.siteId ?? site.id,
@@ -899,9 +902,9 @@ for (const method of ["none", "client_secret_post"]) {
           }
           const subject = { type: "site", id: "s" };
           const call = async (name: string, args: object) =>
-            JSON.parse(await tool(name, args)).result;
+            withPayload(JSON.parse(await tool(name, args)).result);
           const setup = await call("get_tracking_setup", { subject });
-          expect(setup.structuredContent).toMatchObject({
+          expect(setup.payload).toMatchObject({
             data: { siteId: "s", src: origin + "/script.js?siteId=s" },
           });
           const config = await call("get_resource", {
@@ -909,7 +912,7 @@ for (const method of ["none", "client_secret_post"]) {
             type: "tracking_settings",
             id: "s",
           });
-          expect(config.structuredContent).toMatchObject({
+          expect(config.payload).toMatchObject({
             data: { tracking: { allowedDomains: ["example.org"] } },
             version: expect.any(String),
           });
@@ -917,11 +920,11 @@ for (const method of ["none", "client_secret_post"]) {
             subject,
             id: "s",
             type: "tracking",
-            expectedVersion: config.structuredContent.version,
+            expectedVersion: config.payload.version,
             dryRun: false,
             data: { trackHash: false },
           });
-          expect(settings.structuredContent).toMatchObject({
+          expect(settings.payload).toMatchObject({
             data: { trackHash: false },
             version: expect.any(String),
           });
@@ -933,7 +936,7 @@ for (const method of ["none", "client_secret_post"]) {
           });
           expect(forbidden.isError).toBe(true);
           const diagnosis = await call("verify_tracking", { subject });
-          expect(diagnosis.structuredContent).toMatchObject({
+          expect(diagnosis.payload).toMatchObject({
             siteId: "s",
             configuration: "present",
             clientInstallation: "unverified",
@@ -941,20 +944,22 @@ for (const method of ["none", "client_secret_post"]) {
             recentAnalyticsStatus: "available",
           });
           const teamCall = async (name: string, args: object) =>
-            JSON.parse(
-              await (
-                await rpc(
-                  "tools/call",
-                  {
-                    name,
-                    arguments: args,
-                  },
-                  "2026-07-28",
-                  "tools/call",
-                  teamToken,
-                )
-              ).text(),
-            ).result;
+            withPayload(
+              JSON.parse(
+                await (
+                  await rpc(
+                    "tools/call",
+                    {
+                      name,
+                      arguments: args,
+                    },
+                    "2026-07-28",
+                    "tools/call",
+                    teamToken,
+                  )
+                ).text(),
+              ).result,
+            );
           const create = {
             teamId: "t",
             idempotencyKey: "real-http-onboarding-001",
@@ -964,7 +969,7 @@ for (const method of ["none", "client_secret_post"]) {
             ...create,
             dryRun: true,
           });
-          expect(preview.structuredContent).toMatchObject({
+          expect(preview.payload).toMatchObject({
             valid: true,
             executed: false,
           });
@@ -972,30 +977,30 @@ for (const method of ["none", "client_secret_post"]) {
             ...create,
             dryRun: false,
           });
-          expect(created.structuredContent).toMatchObject({
+          expect(created.payload).toMatchObject({
             data: { domain: "onboarding.example.org" },
             version: expect.any(String),
           });
           expect(
             (await teamCall("create_site", { ...create, dryRun: false }))
-              .structuredContent,
-          ).toEqual(created.structuredContent);
-          const newId = created.structuredContent.data.id as string;
+              .payload,
+          ).toEqual(created.payload);
+          const newId = created.payload.data.id as string;
           const newSubject = { type: "site", id: newId };
           const renamed = await teamCall("update_site", {
             subject: newSubject,
             id: newId,
             dryRun: false,
-            expectedVersion: created.structuredContent.version,
+            expectedVersion: created.payload.version,
             data: { name: "Onboarding verified" },
           });
-          expect(renamed.structuredContent).toMatchObject({
+          expect(renamed.payload).toMatchObject({
             data: { id: newId, name: "Onboarding verified" },
           });
           const newSetup = await teamCall("get_tracking_setup", {
             subject: newSubject,
           });
-          expect(newSetup.structuredContent).toMatchObject({
+          expect(newSetup.payload).toMatchObject({
             data: { siteId: newId, src: origin + "/script.js?siteId=" + newId },
           });
           db.prepare("DELETE FROM sites WHERE id=?").run(newId);
@@ -1026,7 +1031,7 @@ for (const method of ["none", "client_secret_post"]) {
           }),
         ).toContain("resolvedRange");
         const callResult = async (name: string, args: object) =>
-          JSON.parse(await tool(name, args)).result.structuredContent;
+          toolPayload(JSON.parse(await tool(name, args)).result);
         const capabilities = await callResult("discover", {
           type: "capability",
           limit: 100,
@@ -1116,7 +1121,7 @@ for (const method of ["none", "client_secret_post"]) {
           key.apiKey,
         );
         expect(
-          JSON.parse(await keyRegistry.text()).result.structuredContent.items,
+          toolPayload(JSON.parse(await keyRegistry.text()).result).items,
         ).toMatchObject([
           {
             eventKey: "system:#site_search",
@@ -1175,10 +1180,24 @@ for (const method of ["none", "client_secret_post"]) {
           expect(definitions.items).toHaveLength(2);
           expect(definitions.items[0].id).toMatch(/^traffic\./);
         }
-        const allQueries = Object.keys(
-          (await callResult("get_context", {})).reauthorization.queryScopes,
-        );
-        expect(allQueries.length).toBeGreaterThanOrEqual(23);
+        const allQueries = queryTypes.options;
+        const { everyCall, furtherScopes } = (
+          await callResult("get_context", {})
+        ).reauthorization;
+        expect(everyCall).toEqual(["analytics:read"]);
+        expect(furtherScopes.query).toEqual({
+          "events.fields": ["event_schema:read"],
+          "events.field_values": ["event_schema:read", "analytics_detail:read"],
+          funnel: ["analysis:read"],
+          "realtime.events": ["analytics_detail:read"],
+          "realtime.visitors": ["analytics_detail:read", "journey:read"],
+          "realtime.sessions": ["analytics_detail:read", "journey:read"],
+        });
+        expect(furtherScopes.savedFilterOrGoal).toEqual(["analysis:read"]);
+        expect(furtherScopes.tool.save_resource).toEqual([
+          "analysis:read",
+          "analysis:write",
+        ]);
         for (const item of allQueries) {
           const help = await callResult("get_help", { topic: "query", item });
           const scopes: Record<string, string> = {
@@ -1344,7 +1363,7 @@ for (const method of ["none", "client_secret_post"]) {
         }
         if (elevated) {
           const call = async (name: string, args: object) =>
-            JSON.parse(await tool(name, args)).result;
+            withPayload(JSON.parse(await tool(name, args)).result);
           db.prepare(
             "INSERT INTO saved_filters(id,site_id,owner_user_id,visibility,name,filter_dsl) VALUES('us','s','u','team','US',?)",
           ).run('geo.country eq "US"');
@@ -1396,7 +1415,7 @@ for (const method of ["none", "client_secret_post"]) {
                 type: "filter_field",
                 search: "page.path",
               })
-            ).structuredContent.items.map((item: { id: string }) => item.id),
+            ).payload.items.map((item: { id: string }) => item.id),
           ).toContain("page.path");
           const saved = { type: "saved", id: "us" };
           const dsl = { type: "dsl", expression: 'geo.country eq "US"' };
@@ -1414,10 +1433,10 @@ for (const method of ["none", "client_secret_post"]) {
               call("process_filter", { subject, action: "normalize", filter }),
             ),
           );
-          expect(normalized[0].structuredContent.fingerprint).toBeTruthy();
+          expect(normalized[0].payload.fingerprint).toBeTruthy();
           for (const result of normalized)
-            expect(result.structuredContent.expression).toEqual(
-              normalized[0].structuredContent.expression,
+            expect(result.payload.expression).toEqual(
+              normalized[0].payload.expression,
             );
           expect(
             (
@@ -1431,7 +1450,7 @@ for (const method of ["none", "client_secret_post"]) {
                 },
                 operator: "and",
               })
-            ).structuredContent.expression.kind,
+            ).payload.expression.kind,
           ).toBe("and");
           expect(
             (
@@ -1440,7 +1459,7 @@ for (const method of ["none", "client_secret_post"]) {
                 action: "explain",
                 filter: dsl,
               })
-            ).structuredContent.executed,
+            ).payload.executed,
           ).toBe(false);
           db.exec("UPDATE saved_filters SET visibility='private'");
           expect(
@@ -1783,10 +1802,7 @@ for (const method of ["none", "client_secret_post"]) {
             detail: "schema",
           });
           expect(dashboardHelpResult.isError).not.toBe(true);
-          const dashboardHelp = dashboardHelpResult.structuredContent;
-          expect(JSON.parse(dashboardHelpResult.content[0].text)).toEqual(
-            dashboardHelp,
-          );
+          const dashboardHelp = dashboardHelpResult.payload;
           expect(dashboardHelp.dataSchemas.create).toBeTruthy();
           expect(dashboardHelp.dataSchemas.update).toBeTruthy();
           expect(dashboardHelp.dataSchemas.cardEdits).toBeTruthy();
@@ -1810,7 +1826,7 @@ for (const method of ["none", "client_secret_post"]) {
             seen.add(id);
             const module = await call("get_help", help);
             expect(module.isError).not.toBe(true);
-            const { schema, schemaModules } = module.structuredContent;
+            const { schema, schemaModules } = module.payload;
             expect(schema.$id).toBe(id);
             const linked = schemaModules.map(
               (entry: { id: string }) => entry.id,
@@ -2114,7 +2130,7 @@ for (const method of ["none", "client_secret_post"]) {
             type: "dashboard_reference",
             resultAt: "structuredContent",
           });
-          expect(long.structuredContent.data.config.cards).toHaveLength(60);
+          expect(long.payload.data.config.cards).toHaveLength(60);
           db.prepare("DELETE FROM dashboards WHERE id=?").run(longId);
           db.prepare("DELETE FROM visits WHERE visit_id IN (?,?,?)").run(
             ...visitIds,
@@ -2179,7 +2195,7 @@ for (const method of ["none", "client_secret_post"]) {
             await call("save_resource", { ...cardEdit, dryRun: false }),
           ).toMatchObject({
             isError: true,
-            structuredContent: {
+            payload: {
               code: "conflict",
               recovery: expect.stringContaining("latest version"),
             },
@@ -2288,8 +2304,7 @@ for (const method of ["none", "client_secret_post"]) {
             key.apiKey,
           );
           expect(
-            JSON.parse(await keyDashboard.text()).result.structuredContent.data
-              .id,
+            toolPayload(JSON.parse(await keyDashboard.text()).result).data.id,
           ).toBe(teamDashboard.data.id);
           const restDashboard = (path: string, method = "GET") =>
             v1Routes.request(
@@ -2462,9 +2477,11 @@ for (const method of ["none", "client_secret_post"]) {
             "tools/call",
             key.apiKey,
           );
-          const keyNative = JSON.parse(await keyNativeResponse.text()).result;
+          const keyNative = withPayload(
+            JSON.parse(await keyNativeResponse.text()).result,
+          );
           expect(keyNative.isError).not.toBe(true);
-          expect(keyNative.structuredContent.data.datasets[0].totals).toEqual(
+          expect(keyNative.payload.data.datasets[0].totals).toEqual(
             nativeCard.data.datasets[0].totals,
           );
           expect(
@@ -2549,7 +2566,7 @@ for (const method of ["none", "client_secret_post"]) {
             },
           };
           expect(
-            (await call("save_resource", funnelCreate)).structuredContent,
+            (await call("save_resource", funnelCreate)).payload,
           ).toMatchObject({ executed: false });
           expect(
             (
@@ -2657,7 +2674,7 @@ for (const method of ["none", "client_secret_post"]) {
               result.isError,
               `${key}: ${result.content[0].text.slice(0, 240)}`,
             ).not.toBe(true);
-            const v2 = result.structuredContent.data;
+            const v2 = result.payload.data;
             expect(v2).toMatchObject({
               status: "ok",
               datasetEncoding: "typed-dataset-refs-v1",
@@ -2750,7 +2767,7 @@ for (const method of ["none", "client_secret_post"]) {
                     dataAt: "structuredContent.data",
                   });
                 } else {
-                  expect(textMirror).toEqual(result.structuredContent);
+                  expect(result).not.toHaveProperty("structuredContent");
                 }
               }
               return legacy;
@@ -3075,9 +3092,7 @@ for (const method of ["none", "client_secret_post"]) {
             idempotencyKey: "create-goal-01",
             data: { name: "test", filterDsl: 'geo.country eq "US"' },
           };
-          expect(
-            (await call("save_resource", create)).structuredContent,
-          ).toMatchObject({
+          expect((await call("save_resource", create)).payload).toMatchObject({
             executed: false,
             preview: {
               action: "create",
@@ -3106,10 +3121,10 @@ for (const method of ["none", "client_secret_post"]) {
             dryRun: false,
           });
           expect(created.isError).not.toBe(true);
-          const item = { ...goal, id: created.structuredContent.data.id };
+          const item = { ...goal, id: created.payload.data.id };
           expect(
-            (await call("save_resource", { ...create, dryRun: false }))
-              .structuredContent.data.id,
+            (await call("save_resource", { ...create, dryRun: false })).payload
+              .data.id,
           ).toBe(item.id);
           expect(
             (
@@ -3186,7 +3201,7 @@ for (const method of ["none", "client_secret_post"]) {
           });
 
           const read = await call("get_resource", item);
-          const version = read.structuredContent.version;
+          const version = read.payload.version;
           const update = {
             ...item,
             action: "update",
@@ -3195,8 +3210,7 @@ for (const method of ["none", "client_secret_post"]) {
             expectedVersion: version,
           };
           expect(
-            (await call("save_resource", { ...update, dryRun: true }))
-              .structuredContent,
+            (await call("save_resource", { ...update, dryRun: true })).payload,
           ).toMatchObject({
             executed: false,
             version,
@@ -3207,9 +3221,9 @@ for (const method of ["none", "client_secret_post"]) {
               versionReserved: false,
             },
           });
-          expect(
-            (await call("save_resource", update)).structuredContent.data.name,
-          ).toBe("updated");
+          expect((await call("save_resource", update)).payload.data.name).toBe(
+            "updated",
+          );
           expect((await call("save_resource", update)).isError).toBe(true);
           expect(
             (
@@ -3221,20 +3235,19 @@ for (const method of ["none", "client_secret_post"]) {
             ).isError,
           ).toBe(true);
           const preview = await call("delete_resource", item);
-          expect(preview.structuredContent.preview).toBe(true);
+          expect(preview.payload.preview).toBe(true);
           expect(
             (
               await call("delete_resource", {
                 ...item,
                 confirmId: item.id,
-                expectedVersion: preview.structuredContent.version,
+                expectedVersion: preview.payload.version,
               })
-            ).structuredContent.archived,
+            ).payload.archived,
           ).toBe(true);
           expect((await call("get_resource", item)).isError).toBe(true);
           expect(
-            (await call("query_system", { type: "tasks" })).structuredContent
-              .data.status,
+            (await call("query_system", { type: "tasks" })).payload.data.status,
           ).toBe("no_data");
           db.exec(
             "INSERT INTO scheduled_task_runs(id,invocation_id,task_key,task_name,trigger_type,status,started_at_ms,error_message,expires_at) VALUES('run','i','cleanup','Cleanup','cron','failed',1,'private-error',unixepoch()+60)",
@@ -3261,7 +3274,7 @@ for (const method of ["none", "client_secret_post"]) {
           );
           const { result: taskHelpResult } = JSON.parse(taskHelpWire);
           expect(taskHelpResult.isError).not.toBe(true);
-          const taskHelp = taskHelpResult.structuredContent;
+          const taskHelp = toolPayload(taskHelpResult);
           expect(taskHelp.tasks).toEqual(
             expect.arrayContaining([
               expect.objectContaining({
@@ -3284,9 +3297,7 @@ for (const method of ["none", "client_secret_post"]) {
             "filterDsl",
           );
           const task = { type: "task_run", id: "run" };
-          expect(
-            (await call("get_system_detail", task)).structuredContent.data,
-          ).toEqual({
+          expect((await call("get_system_detail", task)).payload.data).toEqual({
             id: "run",
             task_key: "cleanup",
             status: "failed",
@@ -3307,8 +3318,8 @@ for (const method of ["none", "client_secret_post"]) {
           for (const type of ["visitor", "session"]) {
             expect
               .soft(
-                (await call("search_records", { ...event, type }))
-                  .structuredContent?.data,
+                (await call("search_records", { ...event, type })).payload
+                  ?.data,
                 type,
               )
               .toEqual([]);
@@ -3317,9 +3328,9 @@ for (const method of ["none", "client_secret_post"]) {
                 .isError,
             ).toBe(true);
           }
-          expect(
-            (await call("search_records", event)).structuredContent.data,
-          ).toEqual([]);
+          expect((await call("search_records", event)).payload.data).toEqual(
+            [],
+          );
           expect(
             (await call("get_record", { ...event, id: "missing" })).isError,
           ).toBe(true);
@@ -3509,16 +3520,14 @@ for (const method of ["none", "client_secret_post"]) {
             const result = await call("query", query);
             expect(result).toMatchObject({
               isError: true,
-              structuredContent: {
+              payload: {
                 code: "invalid_filter",
                 retryable: false,
                 issues: [{ path, reason }],
                 recovery: expect.any(String),
               },
             });
-            expect(JSON.parse(result.content[0].text)).toEqual(
-              result.structuredContent,
-            );
+            expect(result).not.toHaveProperty("structuredContent");
             expect(result.content[0].text).not.toMatch(
               /private-query|SELECT\s+.+\s+FROM|resource identifier|permissions/i,
             );
@@ -3831,10 +3840,8 @@ for (const method of ["none", "client_secret_post"]) {
           expect(Buffer.byteLength(wire, "utf8")).toBeLessThan(64 * 1024);
           const { result } = JSON.parse(wire);
           expect(result.isError, JSON.stringify(result)).not.toBe(true);
-          expect(JSON.parse(result.content[0].text)).toEqual(
-            result.structuredContent,
-          );
-          return result.structuredContent;
+          expect(result).not.toHaveProperty("structuredContent");
+          return JSON.parse(result.content[0].text);
         };
         const skillArgs = { topic: "skills", search: "bounce", limit: 1 };
         const firstSkill = (await helpWithinBudget(skillArgs)).skills;

@@ -1,5 +1,7 @@
 import { expect } from "vitest";
 
+import { toolPayload } from "@/lib/mcp/__tests__/tool-payload";
+
 // This client uses only MCP JSON responses, never internal contract imports,
 // database fixtures, or direct application service calls.
 type Call = (name: string, args: object) => Promise<Record<string, any>>;
@@ -8,7 +10,7 @@ export async function runAgentKnowledgeWorkflow(call: Call) {
   const read: Call = async (name, args) => {
     const result = await call(name, args);
     expect(result.isError, name).not.toBe(true);
-    return result.structuredContent;
+    return toolPayload(result);
   };
   const help = (topic: string, item?: string, detail = "full") =>
     read("get_help", { topic, ...(item ? { item } : {}), detail });

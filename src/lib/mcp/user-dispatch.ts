@@ -92,6 +92,41 @@ function requiredFor(name: Tool, args: unknown): string[] {
   return [...new Set(needed.flatMap(requiredScopes))];
 }
 
+type SiteAccessRow = { teamId: string; scopes: readonly string[] };
+
+/** One connection usually has the same access to every site it lists. State
+ * that once, and keep on each site whatever differs between them. */
+export function shareSiteAccess<T extends SiteAccessRow>(
+  sites: readonly T[],
+): {
+  everySite?: Partial<SiteAccessRow>;
+  sites: (Omit<T, keyof SiteAccessRow> & Partial<SiteAccessRow>)[];
+} {
+  const [first] = sites;
+  if (!first) return { sites: [] };
+  const sameTeam = sites.every((site) => site.teamId === first.teamId);
+  const sameScopes = sites.every(
+    (site) =>
+      site.scopes.length === first.scopes.length &&
+      site.scopes.every((scope) => first.scopes.includes(scope)),
+  );
+  return {
+    ...(sameTeam || sameScopes
+      ? {
+          everySite: {
+            ...(sameTeam ? { teamId: first.teamId } : {}),
+            ...(sameScopes ? { scopes: first.scopes } : {}),
+          },
+        }
+      : {}),
+    sites: sites.map(({ teamId, scopes, ...site }) => ({
+      ...site,
+      ...(sameTeam ? {} : { teamId }),
+      ...(sameScopes ? {} : { scopes }),
+    })),
+  };
+}
+
 /** V2 dispatcher. A user token is never passed directly into an analytics executor. */
 export function toolsForUser(
   env: Env,
@@ -327,7 +362,7 @@ export function toolsForUser(
           teamId: input.teamId,
         });
         return {
-          sites: result.items,
+          ...shareSiteAccess(result.items),
           cursor: result.next
             ? await encodePageCursor(env, binding, result.next)
             : null,

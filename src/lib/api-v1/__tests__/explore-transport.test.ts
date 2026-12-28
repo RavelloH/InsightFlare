@@ -26,6 +26,7 @@ import type { Env } from "@/lib/edge/types";
 import { privateRoutes } from "@/lib/hono/routes/private";
 import { v1Routes } from "@/lib/hono/routes/v1";
 import type { AppEnv } from "@/lib/hono/types";
+import { toolPayload, withPayload } from "@/lib/mcp/__tests__/tool-payload";
 import { toolsFor } from "@/lib/mcp/analytics";
 import { mcp as executeMcpProtocol } from "@/lib/mcp/server";
 import { digest, opaque } from "@/lib/oauth/core";
@@ -488,12 +489,13 @@ describe("Unified Explore HTTP and MCP to real D1-compatible SQLite", () => {
               .find((line) => line.startsWith("data: "))
               ?.slice(6);
         expect(record).toBeTruthy();
-        return JSON.parse(record!);
+        const reply = JSON.parse(record!);
+        return { ...reply, result: withPayload(reply.result) };
       };
       expect(await protocolQuery(mcpInput)).toMatchObject({
         jsonrpc: "2.0",
         result: {
-          structuredContent: {
+          payload: {
             data: { source: "event", rows: publicData.data.rows },
           },
         },
@@ -507,7 +509,7 @@ describe("Unified Explore HTTP and MCP to real D1-compatible SQLite", () => {
         }),
       ).toMatchObject({
         jsonrpc: "2.0",
-        result: { structuredContent: { data: visitData.data } },
+        result: { payload: { data: visitData.data } },
       });
       const grouped = await publicSend({
         ...visit,
@@ -1048,7 +1050,6 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         result?: {
           isError?: boolean;
           content?: readonly { text?: string }[];
-          structuredContent?: unknown;
         };
       };
     };
@@ -1058,8 +1059,7 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       expect(reply.result?.isError, reply.result?.content?.[0]?.text).not.toBe(
         true,
       );
-      expect(reply.result?.structuredContent).toBeDefined();
-      return reply.result!.structuredContent;
+      return toolPayload(reply.result);
     };
     const mcpRead = async (request: object, secret: string, teamId?: string) =>
       ScopedExploreResponseSchema.shape.data.parse(
@@ -1083,18 +1083,12 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       const reply = await protocol(name, args, secret);
       if (code) {
         expect(reply.result?.isError).toBe(true);
-        expect(
-          JSON.parse(reply.result?.content?.[0]?.text ?? "{}"),
-        ).toMatchObject({ code });
-        // The structured copy repeats the error and nothing else.
-        expect(reply.result?.structuredContent).toEqual(
-          JSON.parse(reply.result?.content?.[0]?.text ?? "{}"),
-        );
+        expect(toolPayload(reply.result)).toMatchObject({ code });
       } else {
         expect(Boolean(reply.error || reply.result?.isError)).toBe(true);
       }
       expect(JSON.stringify(reply)).not.toContain("foreign-site");
-      expect(reply.result?.structuredContent).not.toHaveProperty("data");
+      expect(toolPayload(reply.result)).not.toHaveProperty("data");
       return reply;
     };
     return { issuer, store, tokenFor, protocol, payload, mcpRead, mcpError };
@@ -2477,7 +2471,7 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       );
       expect(Boolean(badMcpKey.error || badMcpKey.result?.isError)).toBe(true);
       expect(JSON.stringify(badMcpKey)).toContain("eventKey");
-      expect(badMcpKey.result?.structuredContent).not.toHaveProperty("data");
+      expect(toolPayload(badMcpKey.result)).not.toHaveProperty("data");
       for (const mode of ["validate", "explain", "execute"]) {
         for (const invalidQuery of [
           { ...eventQuery, eventKey: "@purchase" },
