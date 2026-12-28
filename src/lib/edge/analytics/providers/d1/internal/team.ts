@@ -5,7 +5,7 @@ import {
 } from "@/lib/analytics/dataset";
 import {
   type CompiledQuery,
-  createDatabaseReadClient,
+  createD1DatabaseClient,
   createDatabaseRuntime,
   D1_MAX_BOUND_PARAMETERS,
   D1_MAX_SQL_UTF8_BYTES,
@@ -72,7 +72,6 @@ import type {
   TeamSiteRow,
 } from "./core";
 import {
-  analyticsReader,
   buildTimeBuckets,
   buildVisitSourceCteForSites,
   mapOverviewAggregate,
@@ -891,7 +890,7 @@ async function readObservedPageEntityFacts<
 
   let remainingPages = OBSERVED_PAGE_ENTITY_MAX_CANDIDATES;
   const facts: Fact[] = [];
-  const db = createDatabaseReadClient(analyticsReader(env));
+  const db = createD1DatabaseClient(env.DB);
   for (const chunk of chunks) {
     guard();
     const query = compileObservedPageEntityShard(
@@ -1101,7 +1100,7 @@ export async function readObservedSessionEvidenceFacts(
     readonly afterReport: "observed" | "unknown";
   };
   const facts: EvidenceFact[] = [];
-  const db = createDatabaseReadClient(analyticsReader(env));
+  const db = createD1DatabaseClient(env.DB);
   let remaining = cap;
   for (const { ids, fullBudgetStatement } of plan) {
     guard();
@@ -1329,7 +1328,8 @@ SELECT (SELECT count(*) FROM allowed) AS sites, (SELECT count(*) FROM event_keys
   (SELECT count(*) FROM matched) AS events,
   (SELECT count(*) FROM cohort) AS observed,
   (SELECT count(*) FROM converted) AS converted`;
-        const [row] = await queryD1All<{
+        // It checks who owns the sites, which only the primary knows for sure.
+        const [row] = await queryPrimaryD1All<{
           sites: number;
           registered: number;
           pages: number;
@@ -1718,7 +1718,7 @@ function prepareBoundedObservedReportRows<
           kind: "not-found",
           resource: "site",
         });
-      const db = createDatabaseReadClient(analyticsReader(env));
+      const db = createD1DatabaseClient(env.DB);
       let remaining = limit;
       for (const { ids, fullBudgetStatement } of plan) {
         guard();

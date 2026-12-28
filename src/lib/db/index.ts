@@ -17,12 +17,8 @@ export {
   onConflictDoUpdate,
   update,
 } from "./mutation/plan";
-export type { DatabaseClient, DatabaseReadClient } from "./query/client";
-export {
-  createD1DatabaseClient,
-  createDatabaseClient,
-  createDatabaseReadClient,
-} from "./query/client";
+export type { DatabaseClient } from "./query/client";
+export { createD1DatabaseClient, createDatabaseClient } from "./query/client";
 export type { CompiledQuery } from "./query/compiled";
 export { compileD1Query, SQLITE_ECMASCRIPT_TRIM_CHARS } from "./query/compiler";
 export { DatabaseCompilerError } from "./query/errors";

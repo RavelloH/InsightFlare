@@ -1589,6 +1589,8 @@ async function readTeamVisitAggregates(
   >();
   let statisticsByKey:
     Awaited<ReturnType<typeof readExploreStatistics>>["byKey"] | undefined;
+  // Statements that check who owns the sites belong to the primary.
+  const readAll = currentRawTeam ? queryPrimaryD1All : queryD1All;
   for (const { siteIds: chunk, dataset } of shards) {
     guard();
     const bindingRange = [
@@ -1625,7 +1627,7 @@ async function readTeamVisitAggregates(
       authorized?: number;
       covered?: number;
     }[] = visitBudgetSql
-      ? await queryD1All(env, visitBudgetSql, bindingRange)
+      ? await readAll(env, visitBudgetSql, bindingRange)
       : [{ n: await countExploreVisits(env, chunk, range, visitLimit) }];
     guard();
     if (currentRawTeam && visitBudget?.authorized !== chunk.length)
@@ -1761,7 +1763,7 @@ async function readTeamVisitAggregates(
       raw = read.aggregates;
       statisticsByKey = read.byKey;
     } else {
-      raw = await queryD1All<Record<string, unknown>>(env, sql, bindings);
+      raw = await readAll<Record<string, unknown>>(env, sql, bindings);
     }
     guard();
     if (currentRawTeam && raw.some((row) => row.candidate_count === -1))

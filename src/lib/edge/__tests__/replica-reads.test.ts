@@ -4,6 +4,7 @@ import {
   allowReplicaReads,
   catchUpReplicaReads,
   instrumentEnv,
+  keepReadsOnPrimary,
   replicaDatabase,
 } from "@/lib/edge/observability/bindings";
 import { createInvocationLogger } from "@/lib/edge/observability/logger";
@@ -73,5 +74,19 @@ describe("replica reads", () => {
     expect(await ask(observed)).toBe("first-primary");
     expect(await ask(observed)).toBe("first-primary");
     expect(withSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("end for a request that acts on what it counts", async () => {
+    const { env } = setup();
+    const logger = invocation("worker", "request");
+    allowReplicaReads(logger);
+    const observed = instrumentEnv(env, logger);
+    expect(await ask(observed)).toBe("first-unconstrained");
+    keepReadsOnPrimary(observed);
+    expect(await ask(observed)).toBe("primary");
+    // Neither bindings without observation nor a second call are an error.
+    keepReadsOnPrimary(observed);
+    keepReadsOnPrimary(env);
+    expect(await ask(env)).toBe("primary");
   });
 });

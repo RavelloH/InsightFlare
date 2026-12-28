@@ -4,10 +4,33 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import { requireObservedFactReadScope } from "@/lib/edge/analytics/application/query-validation";
+import { prepareScopedApiPageEventConversion } from "@/lib/edge/analytics/composition/edge-runtime";
+import {
+  createQueryTime,
+  teamQueryContext,
+} from "@/lib/edge/analytics/contract";
+import type { SiteId, TeamId } from "@/lib/edge/analytics/contract/types";
+import { createSemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic/subject";
+import { createSemanticTemporalDomains } from "@/lib/edge/analytics/engine/semantic/time";
 import { DASHBOARD_QUERY_PATHS } from "@/lib/edge/analytics/interfaces/dashboard/protocol/router";
 import { insertFixtureEvent } from "@/lib/edge/analytics/providers/d1/internal/__tests__/m3-event-fixture";
+import {
+  readObservedSessionEvidenceFacts,
+  readObservedSessionFacts,
+  readScopedObservedHistogramPartitionsFromD1,
+} from "@/lib/edge/analytics/providers/d1/internal/team";
+import {
+  readRawObservedVisitHoursFromD1,
+  readRawVisitSiteMetricPartitionsFromD1,
+} from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 import type { InvocationMetricsPoint } from "@/lib/edge/analytics-engine/invocation-schema";
 import { createSessionToken } from "@/lib/edge/auth/session-auth";
+import {
+  allowReplicaReads,
+  instrumentEnv,
+} from "@/lib/edge/observability/bindings";
+import { createInvocationLogger } from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 import { apiApp } from "@/lib/hono/app";
 
@@ -346,6 +369,11 @@ describe("reports that a D1 replica answers", () => {
         body: JSON.stringify({ items }),
       });
       expect(status, JSON.stringify(body)).toBe(200);
+      // A read that fails has its status here and not on the response.
+      expect(
+        (body.items as { status: number }[]).map((item) => item.status),
+        JSON.stringify(body),
+      ).toEqual(items.map(() => 200));
       expect(db.sessions).toEqual(["first-unconstrained"]);
       expect(db.replicaSql.length).toBeGreaterThan(0);
     }
@@ -388,5 +416,147 @@ describe("reports that a D1 replica answers", () => {
     expect(await sites()).toEqual(["s"]);
     primary.exec("UPDATE sites SET team_id='other'");
     expect(await sites()).toEqual([]);
+  });
+
+  it("are not what a notification rule that is run by hand counts", async () => {
+    const primary = track(seed());
+    const db = replicatedD1(primary, track(factsOnly()));
+    const { send } = await client(db.DB);
+    const condition = {
+      version: 2,
+      timezone: "UTC",
+      combinator: "all",
+      conditions: ["events", "views"].map((metric) => ({
+        metric,
+        window: { kind: "rolling", hours: 72 },
+        compare: "value",
+        operator: ">=",
+        value: 1,
+      })),
+    };
+    primary
+      .prepare(
+        `INSERT INTO notification_rules(id,team_id,site_id,name,type,condition_json,recipient_json,created_by_user_id)
+         VALUES('r','t','s','Rule','threshold',?,'{"mode":"creator"}','u')`,
+      )
+      .run(JSON.stringify(condition));
+    for (const action of ["preview", "run"]) {
+      const { status, body } = await send(
+        `admin/notification-rules/${action}`,
+        {
+          method: "POST",
+          body: JSON.stringify({ ruleId: "r" }),
+        },
+      );
+      expect(status, JSON.stringify(body)).toBe(200);
+      expect(JSON.stringify(body)).toContain('"status":"triggered"');
+    }
+    expect(db.sessions).toEqual([]);
+  });
+
+  it("never decide which sites a team owns", async () => {
+    const primary = track(seed());
+    const db = replicatedD1(primary, track(seed()));
+    const logger = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+    });
+    allowReplicaReads(logger);
+    const env = instrumentEnv({ DB: db.DB } as unknown as Env, logger);
+    const siteIds = ["s" as SiteId];
+    const subject = createSemanticSubjectDomain({
+      origin: "team",
+      teamId: "t" as TeamId,
+      siteIds,
+    });
+    const context = teamQueryContext("t", "private-dashboard", siteIds);
+    // Page facts are only for callers that may do nothing else.
+    const exploreOnly = {
+      ...context,
+      policy: {
+        ...context.policy,
+        allowedOperations: new Set(["explore"] as const),
+        allowedDimensions: new Set<never>(),
+        allowedFilters: new Set<never>(),
+        allowedDetails: new Set<never>(),
+        cursorPagination: false,
+      },
+    };
+    const end = Math.floor(NOW / HOUR) * HOUR;
+    const queryTime = createQueryTime(end - 48 * HOUR, end, "UTC", end);
+    const time = createSemanticTemporalDomains({
+      candidate: queryTime.range,
+      read: { kind: "bounded", range: queryTime.range },
+      capturedAtMs: queryTime.capturedAtMs,
+      reportingTimeZone: queryTime.reportingTimeZone,
+    });
+    const facts = requireObservedFactReadScope(
+      "private-facts",
+      context,
+      subject,
+    );
+    const request = {
+      context,
+      time: queryTime,
+      authorizationFingerprint: "test",
+    };
+    const convert = () =>
+      prepareScopedApiPageEventConversion(
+        env,
+        subject,
+        {
+          ...exploreOnly,
+          policy: {
+            ...exploreOnly.policy,
+            audience: "api-v1",
+            cursorPagination: true,
+          },
+        },
+        time,
+        {},
+        { system: true, name: "@purchase" },
+      ).execute();
+    const reads = [
+      () => readObservedSessionFacts(env, facts, time),
+      () =>
+        readObservedSessionEvidenceFacts(env, facts, {
+          ...time,
+          read: {
+            kind: "bounded",
+            range: createQueryTime(end - 49 * HOUR, end, "UTC", end).range,
+          },
+        }),
+      () =>
+        readScopedObservedHistogramPartitionsFromD1(
+          "session",
+          env,
+          requireObservedFactReadScope(
+            "private-histogram",
+            exploreOnly,
+            subject,
+          ),
+          time,
+          "histogram",
+        ),
+      () => readRawObservedVisitHoursFromD1(env, subject, request, "hours"),
+      () =>
+        readRawVisitSiteMetricPartitionsFromD1(
+          env,
+          subject,
+          request,
+          "partitions",
+          "views",
+        ),
+      convert,
+    ];
+    for (const read of reads) await read();
+    // A replica that is behind still has the site where it was.
+    expect(db.sessions).toEqual([]);
+    primary.exec("UPDATE sites SET team_id='other'");
+    for (const read of reads)
+      await expect(read()).rejects.toMatchObject({
+        domainError: { kind: "not-found" },
+      });
+    expect(db.sessions).toEqual([]);
   });
 });

@@ -493,6 +493,14 @@ export function allowReplicaReads(logger: InvocationLogger): void {
   if (!REPLICA_SESSIONS.has(logger))
     REPLICA_SESSIONS.set(logger, new WeakMap());
 }
+/**
+ * Takes that back for the rest of the invocation, for a request that acts on
+ * what it counts: a message it sends cannot be corrected later.
+ */
+export function keepReadsOnPrimary(env: Pick<Env, "DB">): void {
+  const observed = OBSERVED_D1.get(env.DB);
+  if (observed) REPLICA_SESSIONS.delete(observed.logger);
+}
 function openReplicaSession(
   env: Pick<Env, "DB">,
   start: D1SessionConstraint,

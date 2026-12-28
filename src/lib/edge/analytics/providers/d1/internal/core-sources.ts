@@ -513,7 +513,8 @@ export function queryD1All<T extends object>(
 }
 /**
  * Rows that must be as they are now, from the primary: what somebody has saved
- * and expects to find, like a goal, and which sites a team owns.
+ * and expects to find, like a goal, and which sites a team owns. A statement
+ * that checks the owner while it reads facts belongs here as well.
  */
 export function queryPrimaryD1All<T extends object>(
   env: Env,
