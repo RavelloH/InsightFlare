@@ -204,8 +204,13 @@ function argumentAt(args: unknown, path: readonly PropertyKey[]) {
   return { value: current };
 }
 
-/** A write may have been saved before D1 refused the read of its result. Only a
- * create names its attempt, so that repeating it returns the same resource. */
+/** Whether a call may have been saved before D1 refused the read of its result.
+ * Repeating a create is safe: its idempotencyKey returns the same resource. */
+function mayBeSaved(tool: string, args: unknown): boolean {
+  const { action, confirmId, dryRun } = (args ?? {}) as Record<string, unknown>;
+  if (tool === "delete_resource") return confirmId !== undefined;
+  return dryRun === false && tool !== "create_site" && action !== "create";
+}
 const unsureWrite =
   "The database is briefly overloaded and the change may already be saved. Wait at least 15 seconds, then read the resource and compare it before you save again.";
 
@@ -245,11 +250,7 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
             };
           })
         : undefined);
-  const write = args as { dryRun?: unknown; idempotencyKey?: unknown } | null;
-  const unsure =
-    code === "temporarily_unavailable" &&
-    write?.dryRun === false &&
-    !write.idempotencyKey;
+  const unsure = code === "temporarily_unavailable" && mayBeSaved(tool, args);
   const advice = unsure ? unsureWrite : recovery[code];
   return {
     code,

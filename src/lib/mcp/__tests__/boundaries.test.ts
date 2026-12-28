@@ -1398,18 +1398,31 @@ it("provides safe bounded diagnostics without exposing provider details", () => 
     message: expect.stringContaining("repeat the same request"),
   });
   expect(JSON.stringify(overload)).not.toContain("queued");
-  // An update may be saved although its result could not be read.
-  const save = (args: object) =>
-    describeMcpError(Error("temporarily_unavailable"), "save_resource", args);
-  expect(save({ dryRun: false, expectedVersion: "1" })).toMatchObject({
-    code: "temporarily_unavailable",
-    retryable: false,
-    message: expect.stringContaining("may already be saved"),
-  });
-  expect(save({ dryRun: false, idempotencyKey: "key-1234" })).toMatchObject({
-    retryable: true,
-  });
-  expect(save({ dryRun: true })).toMatchObject({ retryable: true });
+  // A change may be saved although its result could not be read.
+  const save = (tool: string, args: object) =>
+    describeMcpError(Error("temporarily_unavailable"), tool, args);
+  for (const [tool, args] of [
+    ["save_resource", { action: "update", dryRun: false }],
+    [
+      "save_resource",
+      { action: "update", dryRun: false, idempotencyKey: "key-1234" },
+    ],
+    ["update_site", { dryRun: false }],
+    ["delete_resource", { id: "a", confirmId: "a" }],
+  ] as const)
+    expect(save(tool, args)).toMatchObject({
+      code: "temporarily_unavailable",
+      retryable: false,
+      message: expect.stringContaining("may already be saved"),
+    });
+  for (const [tool, args] of [
+    ["save_resource", { action: "update", dryRun: true }],
+    ["save_resource", { action: "update" }],
+    ["save_resource", { action: "create", dryRun: false }],
+    ["create_site", { dryRun: false }],
+    ["delete_resource", { id: "a" }],
+  ] as const)
+    expect(save(tool, args)).toMatchObject({ retryable: true });
 });
 
 it("identifies an invalid result projection by index without echoing it", () => {

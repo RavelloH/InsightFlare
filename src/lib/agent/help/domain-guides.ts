@@ -273,7 +273,7 @@ const sharedNotes: Record<string, string[]> = {
     "invalid_input/invalid_params: consult the relevant schema and correct the invalid fields. conflict: fetch the latest version and reassess.",
     "unavailable: inspect accessible resources and permissions without probing hidden IDs. response_too_large: reduce page or batch size. invalid_topic: return to the Help directory.",
     "budget_exceeded: check query_batch budget and per-query execution weights; split the batch and retry failed items only. deadline_exceeded or query_too_expensive: reduce range, dimensions or complexity. Never treat failures as zero values.",
-    "temporarily_unavailable: the analytics database is briefly overloaded; neither permissions nor parameters are the cause. Wait at least 15 seconds and repeat the same request, one at a time. It can also be the error of one query_batch item or the code of one dashboard card query; repeat only those. retryable tells whether an unchanged request can succeed later. It is false for an update or delete, which may already be saved: read the resource first.",
+    "temporarily_unavailable: the analytics database is briefly overloaded; neither permissions nor parameters are the cause. Wait at least 15 seconds and repeat the same request, one at a time. It can also be the error of one query_batch item or the code of one dashboard card query; repeat only those. retryable tells whether an unchanged request can succeed later. It is false for an executed update or a confirmed delete, which may already be saved: read the resource first.",
   ],
 };
 const trackingNotes: Record<string, string[]> = {
