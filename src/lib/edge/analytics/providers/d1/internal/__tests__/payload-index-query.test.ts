@@ -148,6 +148,15 @@ describe("managed payload indexes in canonical Event records", () => {
     ]);
     const optimized = await run((runtime) => read(runtime, true));
     expect(optimized).toEqual(base);
+    const membership = filtersFor(scalar("/plan", "in", ["rare", "missing"]));
+    expect(
+      await run((runtime) =>
+        queryEventRecordPageFromD1(runtime, "one", window, membership, {
+          ...options,
+          allowSmartIndex: true,
+        }),
+      ),
+    ).toEqual(base);
     expect(
       trace.preparedSql.some((sql) => sql.includes("smart_index_event_hits")),
     ).toBe(true);
