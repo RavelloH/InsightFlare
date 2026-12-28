@@ -379,7 +379,7 @@ export async function runDashboardResource(
             ids.map(() => "?").join(",") +
             ")",
           bindings: ids,
-          tag: "dashboards.sources.sites",
+          tag: "dashboards.access.sites",
         });
         for (const id of ids) siteTeams.set(id, null);
         for (const row of rows.results) siteTeams.set(row.id, row.teamId);
@@ -397,7 +397,7 @@ export async function runDashboardResource(
         const rows = await db.all<{ id: string }>({
           sql: "SELECT id FROM sites WHERE team_id=?",
           bindings: [id],
-          tag: "dashboards.sources.sites",
+          tag: "dashboards.access.sites",
         });
         wholeTeams.set(
           id,

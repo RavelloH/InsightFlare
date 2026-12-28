@@ -226,6 +226,10 @@ const ACCESS_STATEMENTS = {
     "oauth.v2.touch",
   ],
   "src/lib/mcp/analytics.ts": ["mcp.sites.all", "mcp.sites.first"],
+  "src/lib/api-v1/application/core-dispatcher.ts": ["api-v1.access.sites"],
+  "src/lib/custom-dashboards/server/resource-service.ts": [
+    "dashboards.access.sites",
+  ],
 } as const;
 
 /** Statements on what is saved: sites, definitions, dashboards and the like. */

@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { dashboardConfigV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import {
   generateApiKeySecret,
@@ -19,6 +20,40 @@ import { digest, opaque } from "@/lib/oauth/core";
 const origin = "https://instance.example.org";
 const scopes = "analytics:read analysis:read";
 const site = { type: "site", id: "s" };
+
+const dashboardConfig = dashboardConfigV2Schema.parse({
+  version: 2,
+  defaults: { comparison: { mode: "off" } },
+  layout: {
+    baseColumns: 6,
+    items: [{ cardId: "card", size: "fat" }],
+    overrides: {},
+  },
+  cards: [
+    {
+      id: "card",
+      queries: [
+        {
+          id: "q",
+          kind: "fixed",
+          source: { type: "site", siteId: "s" },
+          context: { filterMode: "inherit", filterDsl: "" },
+          definitionId: "traffic.visitors",
+          shape: "scalar",
+          sourceParams: {},
+          semanticParams: {},
+        },
+      ],
+      transforms: [],
+      visualization: {
+        mode: "preset",
+        presetVersion: 1,
+        presetId: "metric",
+        bindings: { value: [{ datasetId: "q", fieldId: "value" }] },
+      },
+    },
+  ],
+});
 
 let database: DatabaseSync;
 let env: Env;
@@ -150,7 +185,9 @@ async function measure(token: string, name: string, args: object) {
       passThroughOnException: () => {},
     } as unknown as ExecutionContext,
   );
+  expect(response.status).toBe(200);
   const body = (await response.json()) as { result?: { isError?: boolean } };
+  expect(body.result).toBeDefined();
   expect(body.result?.isError).not.toBe(true);
   await Promise.all(waiting);
   expect(points).toHaveLength(1);
@@ -190,6 +227,23 @@ describe("the query that names an MCP call", () => {
       subject: site,
     });
     expect(query).toBe("mcp.analysis_definitions.all");
+    expect(unnamed).toBe(0);
+  });
+
+  it("is the dashboard, not the check of the sites it reads", async () => {
+    const id = "00000000-0000-4000-8000-000000000001";
+    database
+      .prepare(
+        "INSERT INTO dashboards(id,owner_user_id,visibility,name,config_json,config_version,revision) VALUES(?,'u','private','Dashboard',?,2,1)",
+      )
+      .run(id, JSON.stringify(dashboardConfig));
+    const { query, names, unnamed } = await measure(
+      oauthToken(),
+      "get_resource",
+      { type: "dashboard", id, subject: { type: "personal" } },
+    );
+    expect(query).toBe("dashboards.first");
+    expect(names).toContain("dashboards.access.sites");
     expect(unnamed).toBe(0);
   });
 
