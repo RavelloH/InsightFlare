@@ -335,7 +335,7 @@ export const toolDetails = {
       timeRange: "Use the same resolved range, maximum seven days.",
     },
     result:
-      "data record summary and resolved range. Event details include the event name and, with journey:read, the pathname. Visitors and sessions have the fields of search_records. includeRelated adds anonymous IDs only. Real identity, city, query strings, full referrer addresses and payload are never returned.",
+      "data record summary and resolved range. Event details include the event name and, with journey:read, the pathname. Visitors and sessions have the fields of search_records, for their activity in the range. includeRelated adds anonymous IDs only. Real identity, city, query strings, full referrer addresses and payload are never returned.",
     limitations: ["Do not identify pseudonymous visitors."],
   },
   query_system: {

@@ -295,7 +295,8 @@ export const extra = {
       "Read one event, or with journey:read one page view or a visitor or session summary. Excludes city, name, query strings, full referrer addresses and payload.",
     schema: z.strictObject({
       ...event,
-      id,
+      // As long as a stored visit ID may be.
+      id: z.string().min(1).max(128),
       includeRelated: z.boolean().optional(),
     }),
   },
@@ -848,7 +849,7 @@ export async function runExtra(
         if (parsed.type === "visitor") {
           const r = await runtime.execute(
             "visitor-detail",
-            { context, time, visitorId: parsed.id },
+            { context, time, visitorId: parsed.id, withinWindow: true },
             execution,
           );
           if (!r.ok) throwMcpAnalyticsError(r.error);
@@ -857,7 +858,7 @@ export async function runExtra(
         }
         const r = await runtime.execute(
           "session-detail",
-          { context, time, sessionId: parsed.id },
+          { context, time, sessionId: parsed.id, withinWindow: true },
           execution,
         );
         if (!r.ok) throwMcpAnalyticsError(r.error);

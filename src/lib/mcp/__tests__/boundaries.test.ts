@@ -1336,6 +1336,14 @@ describe("MCP site resource operations", () => {
       "https://search.example/secret-referrer",
       "search.example",
     );
+    // Activity before the range counts neither in a list nor in a record.
+    visit.run(
+      "visit-old",
+      start - 20 * 86_400_000,
+      "/old",
+      "https://old.example/",
+      "old.example",
+    );
     // An older row may still have a query string in its path.
     visit.run("visit-2", start + 1000, "/item?secret-inline", "", "");
     db.exec(`INSERT INTO event_names(id,site_pk,name) VALUES(1,1,'signup');
@@ -1472,7 +1480,9 @@ describe("MCP site resource operations", () => {
     expect(JSON.stringify(await eventsOnly("event-1"))).not.toContain("/item");
     await expect(eventsOnly("visit-2")).rejects.toThrow("record_not_found");
     for (const type of ["visitor", "session", "event"])
-      await expect(read(type, "missing")).rejects.toThrow("record_not_found");
+      await expect(read(type, "m".repeat(128))).rejects.toThrow(
+        "record_not_found",
+      );
     for (const type of ["session", "event"])
       await expect(
         search({ type, relatedTo: { type: "visitor", id: "missing" } }),
