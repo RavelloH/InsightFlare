@@ -26,7 +26,7 @@ function settings(...selected: readonly TrackerFeature[]) {
 }
 
 function useSettings(env: Env, read: () => Promise<string | null>) {
-  return { ...env, SITE_SETTINGS_KV: { get: read } } as Env;
+  return { ...env, SITE_SETTINGS_KV: { get: read } } as unknown as Env;
 }
 
 function event(db: DatabaseSync, eventNameId: number, at: number, sitePk = 1) {

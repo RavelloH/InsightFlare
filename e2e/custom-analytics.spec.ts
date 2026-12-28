@@ -28,19 +28,12 @@ test("Project analysis opens from Events and persists shared Canvas cards", asyn
 
   const heading = "Launch analysis";
   await page.getByRole("textbox", { name: "Name", exact: true }).fill(heading);
-  const created = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      new URL(response.url()).pathname === "/api/private/custom-analyses",
-  );
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  const response = await created;
-  expect(response.status()).toBe(201);
-  const analysis = ((await response.json()) as { data: CustomAnalysisDetail })
-    .data;
-  const detail =
-    "/api/private/custom-analyses/" + encodeURIComponent(analysis.id);
+  await page.getByRole("button", { name: "Open draft", exact: true }).click();
   const query = "?siteId=" + encodeURIComponent(siteId);
+  const beforeSave = await page.request.get(
+    "/api/private/custom-analyses" + query,
+  );
+  expect((await beforeSave.json()).data.items).toHaveLength(0);
   await expect(page.getByRole("heading", { name: heading })).toBeVisible();
   await expect(tab).toHaveAttribute("aria-current", "page");
   await page
@@ -51,18 +44,29 @@ test("Project analysis opens from Events and persists shared Canvas cards", asyn
   await expect(editor).toBeVisible();
   await editor.getByRole("button", { name: "Add card", exact: true }).click();
   await expect(editor).toBeHidden();
-  const saved = page.waitForResponse(
-    (result) =>
-      result.request().method() === "PATCH" &&
-      new URL(result.url()).pathname === detail,
+  const created = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/private/custom-analyses",
   );
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  const patched = await saved;
+  const response = await created;
+  expect(response.status()).toBe(201);
+  const analysis = ((await response.json()) as { data: CustomAnalysisDetail })
+    .data;
+  expect(analysis.config.cards).toHaveLength(1);
+  const detail =
+    "/api/private/custom-analyses/" + encodeURIComponent(analysis.id);
+  await expect(page).toHaveURL(new RegExp("/events/analysis/" + analysis.id));
+  const origin = new URL(page.url()).origin;
+  const headers = { origin, "if-match": '"' + analysis.version + '"' };
+  const patched = await page.request.patch(detail + query, {
+    headers,
+    data: { description: "Shared with the project" },
+  });
   expect(patched.status()).toBe(200);
   const current = ((await patched.json()) as { data: CustomAnalysisDetail })
     .data;
-  const [card] = current.config.cards;
-  expect(card).toBeDefined();
 
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator("[data-card-id]")).toHaveCount(1);
@@ -72,8 +76,6 @@ test("Project analysis opens from Events and persists shared Canvas cards", asyn
   );
   expect(crossProject.status()).toBe(404);
 
-  const origin = new URL(page.url()).origin;
-  const headers = { origin, "if-match": '"' + analysis.version + '"' };
   const stale = await page.request.patch(detail + query, {
     headers,
     data: { name: "Stale" },

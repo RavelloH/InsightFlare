@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { NewCustomAnalysisPage } from "@/components/dashboard/custom-dashboards/custom-analysis-pages";
+import { NewCustomAnalysisPage } from "@/components/dashboard/custom-dashboards/custom-analysis-create";
 import { buildSitePath } from "@/lib/dashboard/paths";
 import { canManageTeam } from "@/lib/dashboard/permissions";
 import { dashboardPageTitle } from "@/lib/page-title";

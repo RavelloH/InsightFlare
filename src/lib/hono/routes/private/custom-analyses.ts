@@ -15,6 +15,8 @@ import { resolvePrivateSiteForSession } from "@/lib/edge/auth/site-access";
 import { checkOriginOrReferer } from "@/lib/hono/middleware/public-api-gate";
 import type { AppEnv } from "@/lib/hono/types";
 import { requestUrl } from "@/lib/hono/utils/context";
+import { resolveLocale } from "@/lib/i18n/config";
+import { loadRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 const failureStatus = {
   invalid_input: 400,
@@ -85,7 +87,47 @@ async function customAnalyses(c: Context<AppEnv>) {
   );
   if (site instanceof Response) return site;
   if (site.id !== ids[0]) return fail("invalid_input", 400);
+  if (import.meta.env.VITE_DEMO_MODE === "1")
+    return fail("data_unavailable", 503);
   const method = c.req.method;
+  const officialId = c.req.param("officialId");
+  if (officialId) {
+    const { getOfficialAnalysis, instantiateLocalizedOfficialAnalysis } =
+      await import("@/lib/custom-dashboards/presets/official-analyses");
+    const definition = getOfficialAnalysis(officialId);
+    if (!definition) return fail("not_found", 404);
+    if (url.searchParams.get("view") !== "data-batch") {
+      const { readOfficialAnalysisStatus } =
+        await import("@/lib/custom-dashboards/server/official-analysis-status");
+      const data = await readOfficialAnalysisStatus(c.env, site.id, definition);
+      return Response.json({ data }, { headers: noStore });
+    }
+    const cardIds = parseCanvasCardBatchIds(url.searchParams);
+    if (!cardIds) return fail("invalid_input", 400);
+    const locale = resolveLocale(url.searchParams.get("locale"));
+    const config = instantiateLocalizedOfficialAnalysis(
+      { id: definition.id, siteId: site.id },
+      await loadRuntimeMessages(locale),
+    );
+    const { canvasSelectionReadInput, readPrivateCanvasBatch } =
+      await import("@/lib/custom-dashboards/server/dashboards");
+    const input = canvasSelectionReadInput(
+      session,
+      null,
+      config,
+      parseCanvasCardSelection(url.searchParams),
+    );
+    if (!input) return fail("invalid_input", 400);
+    return readPrivateCanvasBatch(c.req.raw, c.env, config, cardIds, {
+      ...input,
+      project: {
+        kind: "site",
+        siteId: site.id,
+        revision:
+          "official:" + definition.id + ":" + definition.version + ":" + locale,
+      },
+    });
+  }
   const id = c.req.param("analysisId");
   const copy = c.req.routePath.endsWith("/copy");
   const preview = c.req.routePath.endsWith("/preview");
@@ -96,9 +138,6 @@ async function customAnalyses(c: Context<AppEnv>) {
     (!checkOriginOrReferer(c.req.raw) || site.canManage !== true)
   )
     return fail("forbidden", 403);
-  if (import.meta.env.VITE_DEMO_MODE === "1")
-    return fail("data_unavailable", 503);
-
   const body =
     method === "POST" || method === "PATCH"
       ? await readWriteBody(c.req.raw)
@@ -221,6 +260,7 @@ export const privateCustomAnalysisRoutes = new Hono<AppEnv>();
 privateCustomAnalysisRoutes.get("/", customAnalyses);
 privateCustomAnalysisRoutes.post("/", customAnalyses);
 privateCustomAnalysisRoutes.post("/preview", customAnalyses);
+privateCustomAnalysisRoutes.get("/official/:officialId", customAnalyses);
 privateCustomAnalysisRoutes.get("/:analysisId", customAnalyses);
 privateCustomAnalysisRoutes.patch("/:analysisId", customAnalyses);
 privateCustomAnalysisRoutes.delete("/:analysisId", customAnalyses);

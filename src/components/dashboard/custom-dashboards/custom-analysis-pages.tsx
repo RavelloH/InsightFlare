@@ -4,34 +4,23 @@ import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import { PageHeading } from "@insightflare/ui/page-heading";
 import { Spinner } from "@insightflare/ui/spinner";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import {
   analysisHref,
-  createCustomAnalysis,
   customAnalysisDetailQueryOptions,
-  customAnalysisKeys,
   customAnalysisListQueryOptions,
   CustomAnalysisRequestError,
 } from "@/lib/custom-dashboards/client/custom-analyses";
-import { dashboardConfigV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CustomAnalysisDetail } from "@/lib/custom-dashboards/contract/custom-analysis";
 import type { CustomDashboardPageData } from "@/lib/custom-dashboards/route-data";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { navigateWithTransition } from "@/lib/page-transition";
-import Link, { useRouter, useSearchParams } from "@/lib/router";
+import Link, { useSearchParams } from "@/lib/router";
 
 import { projectCanvasReadHost } from "./canvas-read-host";
 import { DashboardBody, type DashboardPageLinks } from "./dashboard-page";
 import type { CatalogSite, CatalogTeam, SourceCatalog } from "./source-catalog";
-
-const blank = dashboardConfigV2Schema.parse({
-  version: 2,
-  defaults: {},
-  cards: [],
-  layout: { baseColumns: 6, items: [] },
-});
 
 export type CustomAnalysisPageProps = {
   site: CatalogSite;
@@ -146,84 +135,6 @@ export function CustomAnalysisListPage({
             )}
           </div>
         </>
-      )}
-    </div>
-  );
-}
-
-export function NewCustomAnalysisPage({
-  site,
-  viewer,
-  canCreate,
-  base,
-  messages,
-}: CustomAnalysisPageProps) {
-  const copy = messages.customAnalyses;
-  const common = messages.customDashboards;
-  const router = useRouter();
-  const queryClient = useQueryClient();
-  const searchParams = useSearchParams();
-  const [name, setName] = useState("");
-  const save = useMutation({
-    mutationFn: () => createCustomAnalysis(site.id, { name, config: blank }),
-    onSuccess: (next) => {
-      queryClient.setQueryData(
-        customAnalysisKeys.detail(viewer, site.id, next.id),
-        next,
-      );
-      void queryClient.invalidateQueries({
-        queryKey: customAnalysisKeys.lists(viewer, site.id),
-      });
-      navigateWithTransition(
-        router,
-        analysisHref(
-          base + "/" + encodeURIComponent(next.id),
-          searchParams,
-          true,
-        ),
-      );
-    },
-  });
-  return (
-    <div className="space-y-4">
-      <PageHeading title={copy.create} subtitle="" />
-      {canCreate ? (
-        <form
-          className="max-w-lg space-y-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (name.trim() && !save.isPending) save.mutate();
-          }}
-        >
-          <div className="space-y-2">
-            <Label htmlFor="custom-analysis-name">{common.settings.name}</Label>
-            <Input
-              id="custom-analysis-name"
-              value={name}
-              maxLength={120}
-              required
-              onChange={(event) => setName(event.target.value)}
-            />
-          </div>
-          {save.isError && (
-            <p role="alert" className="text-sm text-destructive">
-              {common.toasts.saveFailed}
-            </p>
-          )}
-          <div className="flex gap-2">
-            <Button type="submit" disabled={save.isPending || !name.trim()}>
-              {save.isPending && <Spinner data-icon="inline-start" />}
-              {common.actions.save}
-            </Button>
-            <Button asChild variant="outline">
-              <Link href={analysisHref(base, searchParams)}>
-                {common.actions.cancel}
-              </Link>
-            </Button>
-          </div>
-        </form>
-      ) : (
-        <p>{copy.forbidden}</p>
       )}
     </div>
   );

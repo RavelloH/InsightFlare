@@ -89,6 +89,7 @@ import {
 import {
   archiveCustomAnalysis,
   copyCustomAnalysis,
+  createCustomAnalysis,
   customAnalysisKeys,
   CustomAnalysisRequestError,
   updateCustomAnalysis,
@@ -223,6 +224,7 @@ interface ProjectCanvasSurface {
     readonly host: CanvasReadHost;
     readonly catalog: SourceCatalog;
     readonly fixed?: { copyHref?: string; notices?: React.ReactNode };
+    readonly unsaved?: { cancel: () => void };
   };
 }
 
@@ -527,7 +529,7 @@ export function DashboardBody({
   const queryClient = useQueryClient();
   const [history, dispatchHistory] = useReducer(
     draftHistoryReducer<DashboardConfigV2>,
-    dashboard.canEdit && searchParams.get("edit") === "1"
+    dashboard.canEdit && (project?.unsaved || searchParams.get("edit") === "1")
       ? dashboard.config
       : null,
     emptyDraftHistory<DashboardConfigV2>,
@@ -618,7 +620,8 @@ export function DashboardBody({
 
   const editing = draft !== null;
   const config = draft ?? dashboard.config;
-  const dirty = editing && draft !== dashboard.config;
+  const dirty =
+    editing && (Boolean(project?.unsaved) || draft !== dashboard.config);
   const cards = useMemo(
     () => new Map(config.cards.map((card) => [card.id, card])),
     [config.cards],
@@ -666,7 +669,7 @@ export function DashboardBody({
           else toast.info(canvasCopy(locale, "selectionNotApplicable"));
         }}
         draftConfig={draft ?? undefined}
-        savedCard={savedCards.get(card.id)}
+        savedCard={project?.unsaved ? undefined : savedCards.get(card.id)}
         focus={focus}
       />
     );
@@ -822,12 +825,18 @@ export function DashboardBody({
           config === undefined
             ? undefined
             : dashboardConfigV2Schema.parse(config);
-        const next = await updateCustomAnalysis(
-          dashboard.project.siteId,
-          dashboard.id,
-          dashboard.revision,
-          { name, description, config: canvas },
-        );
+        const next = dashboard.project.unsaved
+          ? await createCustomAnalysis(dashboard.project.siteId, {
+              name: name ?? dashboard.name,
+              description: description ?? dashboard.description,
+              config: canvas ?? dashboard.config,
+            })
+          : await updateCustomAnalysis(
+              dashboard.project.siteId,
+              dashboard.id,
+              dashboard.revision,
+              { name, description, config: canvas },
+            );
         return { dashboard: next };
       }
       return updateCanvasDashboard(dashboard.id, {
@@ -838,6 +847,11 @@ export function DashboardBody({
     onSuccess: ({ dashboard: next }) => {
       store(next);
       toast.success(copy.toasts.saved);
+      if (project?.unsaved) {
+        const target = links.dashboard(next.id);
+        leave.allowLeavingTo(target.split("?")[0]!);
+        navigateWithTransition(router, target);
+      }
     },
     onError: (error) =>
       (error instanceof DashboardRequestError &&
@@ -1086,7 +1100,8 @@ export function DashboardBody({
         disabled={save.isPending}
         onClick={() => {
           if (dirty && !window.confirm(copy.unsavedChanges)) return;
-          setDraft(null);
+          if (project?.unsaved) project.unsaved.cancel();
+          else setDraft(null);
         }}
       >
         <RiCloseLine data-icon="inline-start" />

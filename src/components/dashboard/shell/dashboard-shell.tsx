@@ -7,6 +7,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@insightflare/ui/breadcrumb";
+import { DropdownMenuItem } from "@insightflare/ui/dropdown-menu";
 import {
   Sidebar,
   SidebarContent,
@@ -69,6 +70,8 @@ import {
 import { HeaderReveal } from "@/components/header-reveal";
 import { useAccountPreferencesFromUser } from "@/components/time-zone-provider";
 import { APP_WEBSITE_URL } from "@/lib/constants";
+import { analysisHref } from "@/lib/custom-dashboards/client/custom-analyses";
+import { OFFICIAL_ANALYSES } from "@/lib/custom-dashboards/presets/official-analyses";
 import {
   fetchInsights,
   insightKeys,
@@ -589,6 +592,36 @@ export function DashboardShell({
                 messages={messages}
               />
             ),
+          },
+          ...OFFICIAL_ANALYSES.slice(0, 3).map(({ id, route }) => ({
+            key: `official-${id}` as const,
+            href: activeSiteBase + "/" + route,
+            label: messages.officialAnalyses.themes[id].title,
+            active:
+              mainSiteSubSection === "official" &&
+              activeTeamLocalPath[3] === id,
+          })),
+          {
+            key: "official-more" as const,
+            href: activeSiteBase + "/events",
+            label: messages.customAnalyses.officialMore,
+            active:
+              mainSiteSubSection === "official" &&
+              OFFICIAL_ANALYSES.slice(3).some(
+                ({ id }) => id === activeTeamLocalPath[3],
+              ),
+            menu: OFFICIAL_ANALYSES.slice(3).map(({ id, route }) => (
+              <DropdownMenuItem key={id} asChild>
+                <Link
+                  href={analysisHref(
+                    activeSiteBase + "/" + route,
+                    routeSearchParams,
+                  )}
+                >
+                  {messages.officialAnalyses.themes[id].title}
+                </Link>
+              </DropdownMenuItem>
+            )),
           },
         ]
       : hasActiveSite && activeSiteBase && mainSiteSection === "settings"

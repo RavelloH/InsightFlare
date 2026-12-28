@@ -12,6 +12,7 @@ import { projectSavedCardRequest } from "@/lib/custom-dashboards/contract/canvas
 import { type DashboardConfigV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
+import type { Locale } from "@/lib/i18n/config";
 
 import { scheduleCardRead } from "./card-data";
 
@@ -42,6 +43,7 @@ export function projectCanvasReadHost(
   siteId: string,
   analysisId: string,
   version: string,
+  official?: { locale: Locale; config: DashboardConfigV2 },
 ): CanvasReadHost {
   const readSaved = createCanvasCardBatcher<CanvasCardRead>(
     (ids, selection, signal, onItem) =>
@@ -53,12 +55,18 @@ export function projectCanvasReadHost(
           selection,
           signal,
           onItem,
+          official,
         ),
       ),
   );
   return {
     coalescesSavedReads: true,
-    cacheScope: ["project-analysis", viewer, analysisId, version],
+    cacheScope: [
+      official ? "official-analysis" : "project-analysis",
+      viewer,
+      siteId + ":" + analysisId,
+      version,
+    ],
     read: async (cardId, selection, { signal, draft, transport }) => {
       if (draft)
         return readCustomAnalysisDraft(
@@ -68,7 +76,7 @@ export function projectCanvasReadHost(
           draft,
           signal,
         );
-      if (!transport || import.meta.env.VITE_DEMO_MODE === "1")
+      if (official || !transport || import.meta.env.VITE_DEMO_MODE === "1")
         return readSaved(cardId, selection, signal);
       const { path, params } = projectSavedCardRequest(
         siteId,

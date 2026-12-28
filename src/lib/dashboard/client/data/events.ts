@@ -321,6 +321,7 @@ export async function fetchEventTypeFields(
     cursor?: string | null;
     signal?: AbortSignal;
     resolvedScope?: FilterScope;
+    eventKey?: string;
   },
 ): Promise<EventTypeFieldsData> {
   const normalizedEventName = eventName?.trim() ?? "";
@@ -333,9 +334,11 @@ export async function fetchEventTypeFields(
           from: window.from,
           to: window.to,
           timeZone: window.timeZone,
-          ...(normalizedEventName
-            ? eventAddressParams(normalizedEventName)
-            : {}),
+          ...(options?.eventKey
+            ? { eventKey: options.eventKey }
+            : normalizedEventName
+              ? eventAddressParams(normalizedEventName)
+              : {}),
         },
         options,
         100,

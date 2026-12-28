@@ -15,7 +15,9 @@ import type {
   updateCustomAnalysisSchema,
 } from "@/lib/custom-dashboards/contract/custom-analysis";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
+import type { OfficialAnalysisStatus } from "@/lib/custom-dashboards/server/official-analysis-status";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
+import type { Locale } from "@/lib/i18n/config";
 
 const BASE = "/api/private/custom-analyses";
 
@@ -25,7 +27,8 @@ export function analysisHref(
   edit = false,
 ) {
   const selection = new URLSearchParams(search);
-  for (const key of ["edit", "official", "event"]) selection.delete(key);
+  for (const key of ["edit", "official", "event", "detail", "eventName"])
+    selection.delete(key);
   if (edit) selection.set("edit", "1");
   const suffix = serializeDashboardSearchParams(selection);
   return suffix ? to + "?" + suffix : to;
@@ -137,6 +140,26 @@ export function customAnalysisDetailQueryOptions(
   });
 }
 
+export function officialAnalysisStatusQueryOptions(
+  viewer: string,
+  siteId: string,
+  id: string,
+) {
+  return queryOptions({
+    queryKey: ["official-analysis-status", viewer, siteId, id],
+    queryFn: async ({ signal }): Promise<OfficialAnalysisStatus> =>
+      import.meta.env.VITE_DEMO_MODE === "1"
+        ? { collection: "unknown", history: "unknown" }
+        : (
+            await request<{ data: OfficialAnalysisStatus }>(
+              path(siteId, "/official/" + encodeURIComponent(id)),
+              { signal },
+            )
+          ).data,
+    staleTime: 30_000,
+  });
+}
+
 export function createCustomAnalysis(
   siteId: string,
   input: z.input<typeof createCustomAnalysisSchema>,
@@ -219,11 +242,12 @@ export async function readCustomAnalysisCardBatch(
   selection: CanvasCardSelection,
   signal: AbortSignal,
   onItem?: (item: CanvasCardBatchItem<CanvasCardRead>) => void,
+  official?: { locale: Locale; config: DashboardConfigV2 },
 ) {
   if (import.meta.env.VITE_DEMO_MODE === "1" && typeof window !== "undefined") {
     const { demoAnalysisConfig, readDemoAnalysisCards } =
       await import("@/lib/custom-dashboards/demo/custom-analyses");
-    const config = demoAnalysisConfig(siteId, id);
+    const config = official?.config ?? demoAnalysisConfig(siteId, id);
     if (!config) throw new CustomAnalysisRequestError(404, "not_found");
     const { cards } = await readDemoAnalysisCards(
       siteId,
@@ -237,7 +261,10 @@ export async function readCustomAnalysisCardBatch(
   const href = canvasSavedCardBatchRequest(id, cardIds, selection);
   const suffix = href.slice(href.indexOf("?") + 1);
   return readCanvasCardBatchUrl(
-    path(siteId, "/" + encodeURIComponent(id)) + "&" + suffix,
+    path(siteId, (official ? "/official/" : "/") + encodeURIComponent(id)) +
+      "&" +
+      suffix +
+      (official ? "&locale=" + official.locale : ""),
     signal,
     onItem,
   );

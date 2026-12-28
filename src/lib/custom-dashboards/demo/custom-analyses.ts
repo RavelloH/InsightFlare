@@ -76,11 +76,11 @@ export async function handleDemoAnalysisResource(
   const isCopy = url.pathname.endsWith("/copy");
   const fail = (status: number, code: string) => ({
     status,
-    body: { ok: false, code },
+    body: { ok: false as const, code },
   });
   const success = (data: unknown, status = 200) => ({
     status,
-    body: { ok: true, data },
+    body: { ok: true as const, data },
   });
   if (!siteId?.startsWith("demo-site-")) return fail(404, "not_found");
   const active = records();

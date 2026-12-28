@@ -40,7 +40,9 @@ type ResourceParam = ParamOf<"event" | "property" | "goal" | "funnel">;
 
 const LIST_DAYS = 30;
 /** The dashboard's range, widened so a short one still lists what exists. */
-function listWindow({ timeRange }: CanvasCardSelection): TimeWindow {
+export function presetResourceWindow({
+  timeRange,
+}: CanvasCardSelection): TimeWindow {
   const range = timeRange?.kind === "absolute" ? timeRange : undefined;
   // Whole hours, so the same list is not asked for again on every render.
   const to = range
@@ -66,7 +68,7 @@ function usePresetResources(
   event: string,
   selection: CanvasCardSelection,
 ) {
-  const window = listWindow(selection);
+  const window = presetResourceWindow(selection);
   const range = [window.from, window.to, window.timeZone];
   const events = useQuery({
     queryKey: ["custom-dashboard", "preset-events", siteId, ...range],
@@ -103,7 +105,7 @@ function usePresetResources(
         window,
         parsed?.system ? event : parsed?.name,
         undefined,
-        { limit: 100, signal },
+        { limit: 100, signal, eventKey: parsed ? event : undefined },
       );
       return data.items;
     },
@@ -268,7 +270,7 @@ function choiceLabel(
 
 /** Answers that name something of a source or event no longer chosen. */
 export function changePresetValue(
-  preset: CardPresetDefinition,
+  preset: Pick<CardPresetDefinition, "params">,
   values: CardPresetValues,
   id: string,
   value: CardPresetValue | undefined,
@@ -297,7 +299,7 @@ export function CardPresetForm({
   messages,
   onChange,
 }: {
-  readonly preset: CardPresetDefinition;
+  readonly preset: Pick<CardPresetDefinition, "params">;
   readonly values: CardPresetValues;
   readonly catalog: SourceCatalog;
   readonly selection: CanvasCardSelection;
@@ -306,7 +308,10 @@ export function CardPresetForm({
   readonly onChange: (values: CardPresetValues) => void;
 }) {
   const copy = messages.customDashboards.presets;
-  const labels: Readonly<Record<string, string | undefined>> = copy.params;
+  const labels: Readonly<Record<string, string | undefined>> = {
+    ...copy.params,
+    ...messages.customAnalyses.params,
+  };
   if (!preset.params.length)
     return <p className="text-sm text-muted-foreground">{copy.noSettings}</p>;
   return (
