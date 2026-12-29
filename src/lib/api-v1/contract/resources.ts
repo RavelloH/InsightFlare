@@ -140,7 +140,11 @@ export const TrackingSettingsSchema = z
     trackWebVitals: z.boolean(),
     autoTrackOutboundLinks: z.boolean(),
     trackingStrength: z.enum(["strong", "smart", "weak"]),
-    allowedDomains: z.array(z.string()),
+    allowedDomains: z
+      .array(z.string())
+      .describe(
+        "Hostnames allowed to send data when non-empty; include the site's primary domain if it should remain allowed. An empty list imposes no domain allowlist restriction.",
+      ),
     excludedPaths: z.array(z.string()),
   })
   .strict();

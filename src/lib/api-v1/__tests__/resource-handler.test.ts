@@ -406,7 +406,7 @@ describe("typed API v1 resource boundary", () => {
     );
     expect(tracking).toMatchObject({
       ok: true,
-      value: { trackQuery: true, allowedDomains: ["example.test"] },
+      value: { trackQuery: true, allowedDomains: [] },
     });
     expect(resourceDependencies.upsertSiteTrackingConfig).toHaveBeenCalledWith(
       db.env,
@@ -414,7 +414,7 @@ describe("typed API v1 resource boundary", () => {
       expect.objectContaining({
         settings: expect.objectContaining({
           trackQueryParams: false,
-          domainWhitelist: ["www.example.test"],
+          domainWhitelist: ["example.test", "www.example.test"],
           pathBlacklist: ["/admin"],
         }),
       }),
@@ -449,7 +449,7 @@ describe("typed API v1 resource boundary", () => {
     ).resolves.toEqual({ ok: false, error: { code: "conflict" } });
   });
 
-  it("filters only the primary site domain from allowedDomains on tracking PATCH", async () => {
+  it("forwards allowedDomains directly to domainWhitelist on tracking PATCH", async () => {
     const db = resourceEnv();
     const service = createResourceApplicationService(db.env);
     const context = { teamId: "team-1", siteIds: [] };
@@ -496,7 +496,12 @@ describe("typed API v1 resource boundary", () => {
       "site-1",
       expect.objectContaining({
         settings: expect.objectContaining({
-          domainWhitelist: ["docs.example.test", "blog.example.test"],
+          domainWhitelist: [
+            "docs.example.test",
+            "EXAMPLE.TEST",
+            "https://Example.Test/",
+            "blog.example.test",
+          ],
         }),
       }),
     );
@@ -539,34 +544,6 @@ describe("typed API v1 resource boundary", () => {
       expect.objectContaining({
         settings: expect.objectContaining({
           domainWhitelist: undefined,
-        }),
-      }),
-    );
-
-    const emptyDomainDb = resourceEnv({
-      site: { ...siteRow, domain: "" },
-      funnel: funnelRow,
-    });
-    const emptyDomainService = createResourceApplicationService(
-      emptyDomainDb.env,
-    );
-    await emptyDomainService.execute(
-      context,
-      "settings.tracking.update",
-      {
-        siteId: "site-1",
-        allowedDomains: ["docs.example.test", "not a domain"],
-      },
-      {},
-    );
-    expect(
-      resourceDependencies.upsertSiteTrackingConfig,
-    ).toHaveBeenLastCalledWith(
-      emptyDomainDb.env,
-      "site-1",
-      expect.objectContaining({
-        settings: expect.objectContaining({
-          domainWhitelist: ["docs.example.test", "not a domain"],
         }),
       }),
     );
@@ -666,7 +643,7 @@ describe("typed API v1 resource boundary", () => {
       ),
     ).resolves.toMatchObject({
       ok: true,
-      value: { trackPageviews: true, allowedDomains: ["example.test"] },
+      value: { trackPageviews: true, allowedDomains: [] },
     });
     await expect(
       service.execute(

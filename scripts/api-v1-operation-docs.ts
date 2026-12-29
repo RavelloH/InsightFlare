@@ -407,7 +407,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
       trackingStrength:
         "How visitors are identified: `strong`, `smart` (default), or `weak`. See the tracking settings guide.",
       allowedDomains:
-        "Hostnames allowed to send data. The site's primary domain is always allowed and included in responses even when omitted from PATCH.",
+        "Hostnames allowed to send data when non-empty; include the site's primary domain if it should remain allowed. An empty list imposes no domain allowlist restriction.",
       excludedPaths: "Path patterns that are never recorded.",
     },
     requestExample: {

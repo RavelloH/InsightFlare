@@ -101,7 +101,6 @@ import {
 import { contentVersion } from "@/lib/resources/mutation/version";
 import {
   DEFAULT_SITE_SETTINGS,
-  normalizeSiteDomain,
   type SiteScriptSettings,
   type SiteSettingsConfig,
 } from "@/lib/site-settings";
@@ -357,6 +356,23 @@ export function trackingSettings(
     autoTrackOutboundLinks: !!plugins.outbound,
     trackingStrength: settings.trackingStrength,
     allowedDomains: [...new Set([domain, ...settings.domainWhitelist])],
+    excludedPaths: settings.pathBlacklist,
+  };
+}
+function restTrackingSettings(
+  settings: Omit<SiteSettingsConfig, "plugins"> & { plugins: PluginSettings },
+): TrackingSettings {
+  const plugins = activePlugins(settings.plugins);
+  return {
+    trackPageviews: true,
+    trackQuery: settings.trackQueryParams,
+    trackHash: settings.trackHash,
+    trackCustomEvents: true,
+    trackEngagement: true,
+    trackWebVitals: !!plugins.vitals,
+    autoTrackOutboundLinks: !!plugins.outbound,
+    trackingStrength: settings.trackingStrength,
+    allowedDomains: [...settings.domainWhitelist],
     excludedPaths: settings.pathBlacklist,
   };
 }
@@ -938,7 +954,7 @@ export function createResourceApplicationService(
             DEFAULT_SITE_SETTINGS;
           return ok(
             operation === "settings.tracking.get"
-              ? trackingSettings(existing, site.domain)
+              ? restTrackingSettings(existing)
               : privacySettings(existing),
           ) as never;
         }
@@ -958,23 +974,18 @@ export function createResourceApplicationService(
         if (operation === "settings.tracking.update") {
           const value =
             input as ApiV1ApplicationOperationMap["settings.tracking.update"]["input"];
-          const primaryDomain = normalizeSiteDomain(site.domain);
-          const domainWhitelist = value.allowedDomains?.filter(
-            (entry) =>
-              !primaryDomain || normalizeSiteDomain(entry) !== primaryDomain,
-          );
           const next = await upsertSiteTrackingConfig(env, site.id, {
             siteDomain: site.domain,
             settings: {
               trackQueryParams: value.trackQuery,
               trackHash: value.trackHash,
               trackingStrength: value.trackingStrength,
-              domainWhitelist,
+              domainWhitelist: value.allowedDomains,
               pathBlacklist: value.excludedPaths,
               plugins: trackingPlugins(value),
             },
           });
-          return ok(trackingSettings(next, site.domain)) as never;
+          return ok(restTrackingSettings(next)) as never;
         }
         if (operation === "settings.privacy.update") {
           const value =

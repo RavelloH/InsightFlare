@@ -1496,7 +1496,7 @@ function buildSchemas(): Record<string, unknown> {
           type: "array",
           items: { type: "string", maxLength: 255 },
           description:
-            "Hostnames allowed to send data. The site's primary domain is always allowed and included in responses even when omitted from PATCH.",
+            "Hostnames allowed to send data when non-empty; include the site's primary domain if it should remain allowed. An empty list imposes no domain allowlist restriction.",
         },
         excludedPaths: {
           type: "array",
