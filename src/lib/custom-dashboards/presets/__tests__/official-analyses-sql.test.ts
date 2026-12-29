@@ -19,7 +19,13 @@ import { readPrivateCanvasCardData } from "@/lib/custom-dashboards/server/canvas
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 import type { Env } from "@/lib/edge/types";
 
-import { NOW, openPresetDatabase, readPresetCard, REPORT } from "./real-data";
+import { type OfficialAnswer, officialAnswers } from "./official-answers";
+import {
+  NOW,
+  openPresetDatabase,
+  readProjectPresetCard,
+  REPORT,
+} from "./real-data";
 
 const siteId = "site-a";
 const label = (id: string) => id;
@@ -282,75 +288,120 @@ function scalar(result: CanvasCardRead, card: DashboardCardV2) {
   return cell?.kind === "value" ? Number(cell.value) : null;
 }
 
-function layoutCard(config: DashboardConfigV2, title: string) {
+function fixtureCard(config: DashboardConfigV2, title: string) {
   const card = config.cards.find((candidate) => candidate.title === title);
-  const item =
-    card && config.layout.items.find(({ cardId }) => cardId === card.id);
-  if (!card || !item) throw new Error("Missing fixture card: " + title);
-  return { card, size: item.size };
+  if (!card) throw new Error("Missing fixture card: " + title);
+  return card;
 }
 
 function runCard(env: Env, id: OfficialAnalysisId, title: string) {
   const config = instantiateOfficialAnalysis({ id, siteId, label });
-  const { card, size } = layoutCard(config, title);
-  return readPresetCard(env, card, size).then((result) => ({ result, card }));
+  const card = fixtureCard(config, title);
+  return readProjectPresetCard(env, config, card).then((result) => ({
+    result,
+    card,
+  }));
+}
+
+function verifyAnswer(
+  result: CanvasCardRead,
+  card: DashboardCardV2,
+  answer: OfficialAnswer,
+) {
+  expect(result).toMatchObject({ status: "ok", transformIssues: [] });
+  if (typeof answer === "number") {
+    expect(scalar(result, card)).toBeCloseTo(answer, 8);
+    return;
+  }
+  if (answer.kind === "share") {
+    for (const [id, expected] of [
+      ["matching", answer.matching],
+      ["eligible", answer.eligible],
+    ] as const) {
+      expect(
+        result.datasets.find((dataset) => dataset.id === id)?.rows,
+      ).toEqual([
+        { key: [], values: { value: { kind: "value", value: expected } } },
+      ]);
+    }
+    expect(scalar(result, card)).toBe(answer.matching / answer.eligible);
+    return;
+  }
+  const dataset = result.datasets[0];
+  if (!dataset) throw new Error("Missing Canvas dataset");
+  if (answer.kind === "table") {
+    expect(dataset.columns.map(({ id }) => id)).toEqual(answer.fields);
+    const rows = dataset.rows.map(({ values }) =>
+      answer.fields.map((field) => {
+        const cell = values[field];
+        if (!cell) throw new Error("Missing dataset field " + field);
+        const column = dataset.columns.find(({ id }) => id === field);
+        if (cell.kind !== "value") return null;
+        // SQL decimal values are encoded as strings on the wire.
+        return column?.role === "measure" ? Number(cell.value) : cell.value;
+      }),
+    );
+    expect(rows).toHaveLength(answer.rows.length);
+    expect(rows).toEqual(expect.arrayContaining([...answer.rows]));
+    return;
+  }
+  const day = Date.parse("2026-12-16T00:00:00Z");
+  const positive = dataset.rows.filter(({ values }) => {
+    expect(values.value?.kind).toBe("value");
+    const count =
+      values.value?.kind === "value" ? Number(values.value.value) : NaN;
+    expect(count).toBeGreaterThanOrEqual(0);
+    return count > 0;
+  });
+  const counts = {} as Record<string, number>;
+  for (const { values } of positive) {
+    expect(values.time).toEqual({ kind: "value", value: day });
+    const series = values.series;
+    const key = series?.kind === "value" ? String(series.value) : "total";
+    expect(counts).not.toHaveProperty(key);
+    if (values.value?.kind === "value")
+      counts[key] = Number(values.value.value);
+  }
+  expect(counts).toEqual(answer.counts);
 }
 
 describe("official analysis SQLite fixture", () => {
-  it("executes each registered card with the shared private provider and comparison", async () => {
-    const { db, env } = openPresetDatabase();
-    try {
-      fixture(db);
-      for (const { id } of OFFICIAL_ANALYSES) {
+  it.each(OFFICIAL_ANALYSES)(
+    "$id matches the independent answer for each card on the migrated schema",
+    async ({ id, version }) => {
+      const { db, env } = openPresetDatabase({ migrate: true });
+      try {
+        fixture(db);
         const config = instantiateOfficialAnalysis({ id, siteId, label });
-        for (const { title } of config.cards) {
-          const { card, size } = layoutCard(config, title);
-          const result = await readPresetCard(env, card, size);
-          expect(result, id + "/" + title).toMatchObject({
-            status: "ok",
-            transformIssues: [],
-          });
+        const answers: Readonly<Record<string, OfficialAnswer>> =
+          officialAnswers[id];
+        expect(version).toBe(1);
+        expect(config.cards.map(({ title }) => title).sort()).toEqual(
+          Object.keys(answers).sort(),
+        );
+        for (const [name, answer] of Object.entries(answers)) {
+          const card = fixtureCard(config, name);
+          try {
+            verifyAnswer(
+              await readProjectPresetCard(env, config, card),
+              card,
+              answer,
+            );
+          } catch (cause) {
+            throw new Error(id + "/" + name, { cause });
+          }
         }
+      } finally {
+        db.close();
       }
-    } finally {
-      db.close();
-    }
-  }, 20_000);
+    },
+    20_000,
+  );
 
-  it("keeps site scope, stable event identities and reported-result denominators", async () => {
-    const { db, env } = openPresetDatabase();
+  it("keeps historical, private and cross-site values out of published tables", async () => {
+    const { db, env } = openPresetDatabase({ migrate: true });
     try {
       fixture(db);
-      for (const [id, name, expected] of [
-        ["links", "outboundClicks", 2],
-        ["links", "downloadIntents", 1],
-        ["links", "outboundVisitors", 1],
-        ["links", "outboundSessions", 1],
-        ["site-search", "searches", 5],
-        ["site-search", "knownSearchResults", 2],
-        ["site-search", "searchesWithResults", 1],
-        ["site-search", "searchesWithoutResults", 1],
-        ["site-search", "noResultShare", 0.5],
-        ["site-search", "keywordCoverage", 0.4],
-        ["elements", "elementClicks", 2],
-        ["elements", "elementImpressions", 1],
-        ["forms", "submitAttempts", 1],
-        ["forms", "averageFormTime", 3_000],
-        ["media", "playbackCompletions", 1],
-        ["media", "completionShare", 0.5],
-        ["media", "playbackSummaries", 3],
-        ["content-interactions", "printDialogs", 1],
-        ["content-interactions", "activeTime", 5_000],
-        ["page-diagnostics", "networkReconnects", 1],
-        ["webmcp", "webmcpCalls", 4],
-        ["webmcp", "webmcpFailureShare", 0.5],
-        ["webmcp", "webmcpP95", 100],
-        ["commerce", "purchaseObservations", 1],
-        ["commerce", "refundObservations", 1],
-      ] as const) {
-        const { result, card } = await runCard(env, id, name);
-        expect(scalar(result, card), id + "/" + name).toBeCloseTo(expected);
-      }
       const domains = await runCard(env, "links", "outboundDomains");
       expect(JSON.stringify(domains.result)).not.toMatch(
         /legacy-secret|ordinary\.example|foreign\.example/,
@@ -379,7 +430,7 @@ describe("official analysis SQLite fixture", () => {
   }, 15_000);
 
   it("inherits the reporting window, page filter and reference from the Canvas host", async () => {
-    const { db, env } = openPresetDatabase();
+    const { db, env } = openPresetDatabase({ migrate: true });
     try {
       fixture(db);
       const config = instantiateOfficialAnalysis({
@@ -387,7 +438,7 @@ describe("official analysis SQLite fixture", () => {
         siteId,
         label,
       });
-      const { card } = layoutCard(config, "searches");
+      const card = fixtureCard(config, "searches");
       const result = await readPrivateCanvasCardData(
         new Request("https://app.test/api/private/dashboards"),
         env,
@@ -400,6 +451,11 @@ describe("official analysis SQLite fixture", () => {
             exp: 9_999_999_999,
           },
           dashboardTeamId: null,
+          project: {
+            kind: "site",
+            siteId,
+            revision: "official:site-search:1:en",
+          },
           config: {
             ...config,
             defaults: { ...config.defaults, filterDsl: 'page.path eq "/"' },
@@ -424,6 +480,100 @@ describe("official analysis SQLite fixture", () => {
       expect(result.datasets[0]?.metadata.window?.timeZone).toBe(
         "Asia/Hong_Kong",
       );
+      const otherProject = instantiateOfficialAnalysis({
+        id: "site-search",
+        siteId: "site-b",
+        label,
+      });
+      expect(
+        await readProjectPresetCard(
+          env,
+          otherProject,
+          fixtureCard(otherProject, "searches"),
+        ),
+      ).toMatchObject({
+        status: "unavailable",
+        datasets: [],
+        queries: [{ status: "error", code: "capability-denied" }],
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("distinguishes empty reporting windows, an unknown ratio and a partial ranked table", async () => {
+    const { db, env } = openPresetDatabase({ migrate: true });
+    try {
+      fixture(db);
+      const beforeHistory = REPORT.from - 60 * 86_400_000;
+      const report = { from: beforeHistory, to: beforeHistory + 60_000 };
+      const empty = instantiateOfficialAnalysis({
+        id: "site-search",
+        siteId,
+        label,
+      });
+      const searches = fixtureCard(empty, "searches");
+      const share = fixtureCard(empty, "noResultShare");
+      const keywords = fixtureCard(empty, "searchKeywords");
+      expect(
+        scalar(
+          await readProjectPresetCard(env, empty, searches, report),
+          searches,
+        ),
+      ).toBe(0);
+      expect(
+        scalar(await readProjectPresetCard(env, empty, share, report), share),
+      ).toBeNull();
+      expect(
+        (await readProjectPresetCard(env, empty, keywords, report)).datasets[0]
+          ?.rows,
+      ).toEqual([]);
+
+      const definition = systemEventRegistry.get("#element_click");
+      if (!definition) throw new Error("Missing element click observation");
+      db.prepare(
+        `WITH RECURSIVE samples(n) AS (
+          VALUES (1) UNION ALL SELECT n + 1 FROM samples WHERE n < 905
+        ), payloads AS (
+          SELECT n, json_object('name', printf('element-%03d', n), 'type', 'button') AS payload FROM samples
+        )
+        INSERT INTO events(event_id, site_pk, event_name_id, occurred_at, received_at,
+          source, visit_id, properties_json, node_count, payload_bytes)
+        SELECT 'many-elements-' || n, 1, ?, ?, ?, 'browser', 'site-a-0-0-0',
+          payload, 3, length(payload) FROM payloads`,
+      ).run(definition.id, recent, recent);
+      const { result } = await runCard(env, "elements", "clickedElements");
+      const dataset = result.datasets[0];
+      expect(
+        result.status,
+        JSON.stringify({
+          rows: dataset?.rows.length,
+          metadata: dataset?.metadata,
+        }),
+      ).toBe("partial");
+      expect(dataset?.metadata).toMatchObject({
+        completeness: "partial",
+        truncated: true,
+      });
+      expect(dataset?.rows.length).toBeGreaterThanOrEqual(100);
+      expect(dataset?.rows.length).toBeLessThan(906);
+      const [top, ...remaining] = dataset!.rows;
+      expect(top?.values).toMatchObject({
+        name: { value: "signup" },
+        value: { value: 2 },
+      });
+      const names = new Set<string>();
+      for (const { values } of remaining) {
+        expect(values.value).toEqual({ kind: "value", value: 1 });
+        const name = values.name;
+        if (name?.kind !== "value") throw new Error("Missing element name");
+        expect(String(name.value)).toMatch(/^element-\d{3}$/);
+        const sample = Number(String(name.value).slice("element-".length));
+        expect(sample).toBeGreaterThanOrEqual(1);
+        expect(sample).toBeLessThanOrEqual(905);
+        names.add(String(name.value));
+      }
+      expect(names.size).toBe(remaining.length);
     } finally {
       db.close();
     }

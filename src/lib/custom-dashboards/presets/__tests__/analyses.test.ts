@@ -10,8 +10,23 @@ import {
   sampleAnalysisPreset,
 } from "@/lib/custom-dashboards/presets/analyses";
 import { sampleCardData } from "@/lib/custom-dashboards/presets/sample";
+import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 
-import { openPresetDatabase, readPresetCard, REPORT } from "./real-data";
+import {
+  categoryAnswer,
+  conversionAnswers,
+  expectDataset,
+  overviewAnswers,
+  presetFacts,
+  statisticsAnswer,
+  verifyHistogram,
+} from "./business-answers";
+import {
+  openPresetDatabase,
+  readPresetCard,
+  readProjectPresetCard,
+  REPORT,
+} from "./real-data";
 
 const siteId = "site-a";
 const signup = "custom:signup";
@@ -254,25 +269,65 @@ const presetValues = {
 } as const;
 
 describe("analysis preset SQL fixtures", () => {
-  it.each(
-    ANALYSIS_PRESETS.map((preset) => [preset.id, preset.events.min] as const),
-  )(
-    "%s executes the shared Canvas providers against SQLite",
-    async (id, eventCount) => {
-      const { db, env } = openPresetDatabase();
+  it.each(ANALYSIS_PRESETS)(
+    "$id matches independent counts on the migrated schema",
+    async ({ id, version, events }) => {
+      const { db, env } = openPresetDatabase({ migrate: true });
       try {
-        const eventKeys = [signup, opened].slice(0, eventCount);
+        expect(version).toBe(1);
+        db.exec(`INSERT INTO event_names(id,site_pk,name) VALUES
+          (21,1,'view_item'),(22,1,'purchase'),(23,2,'signup');`);
+        const insert = db.prepare(`INSERT INTO events(
+          site_pk, event_name_id, event_id, occurred_at, received_at, source,
+          visit_id, properties_json, node_count, payload_bytes
+        ) VALUES (?, ?, ?, ?, ?, 'browser', ?, ?, ?, ?)`);
+        for (const [name, eventSite, id, time, visit, payload] of [
+          [12, 1, "opened", REPORT.to - 10_000, "site-a-0-1-0", {}],
+          [
+            11,
+            1,
+            "no-results",
+            REPORT.to - 9_000,
+            "site-a-0-1-0",
+            { property: 0 },
+          ],
+          [11, 1, "not-reported", REPORT.to - 8_000, null, { property: null }],
+          [11, 1, "after-window", REPORT.to, null, { property: 90 }],
+          [
+            23,
+            2,
+            "foreign",
+            REPORT.to - 7_000,
+            "site-b-0-0-0",
+            { property: 160 },
+          ],
+          [21, 1, "product", REPORT.to - 6_000, "site-a-0-1-0", {}],
+          [22, 1, "purchase", REPORT.to - 5_000, null, {}],
+        ] as const) {
+          const json = JSON.stringify(payload);
+          insert.run(
+            eventSite,
+            name,
+            id,
+            time,
+            time,
+            visit,
+            json,
+            Object.keys(payload).length + 1,
+            json.length,
+          );
+        }
+        const eventKeys =
+          id === "ecommerce-activity"
+            ? ["custom:view_item", "custom:purchase"]
+            : [signup, opened].slice(0, events.min);
         const values = presetValues[id as keyof typeof presetValues];
         const analysis = config(
           instantiateAnalysisPreset(id, { siteId, eventKeys, values }),
         );
-        const reads = new Map();
-        for (const [index, card] of analysis.cards.entries()) {
-          const read = await readPresetCard(
-            env,
-            card,
-            analysis.layout.items[index]!.size,
-          );
+        const reads = new Map<string, CanvasCardRead>();
+        for (const card of analysis.cards) {
+          const read = await readProjectPresetCard(env, analysis, card);
           expect(
             read.status,
             card.id +
@@ -285,24 +340,107 @@ describe("analysis preset SQL fixtures", () => {
               ),
           ).toBe("ok");
           expect(read.transformIssues).toEqual([]);
-          reads.set(card.id, read);
+          reads.set(card.id.replace(/-\d+$/, ""), read);
         }
-        if (eventCount > 0) {
-          const expected = db
-            .prepare(
-              `SELECT COUNT(*) AS n FROM events
-            WHERE site_pk = 1 AND event_name_id = 11 AND occurred_at >= ? AND occurred_at < ?`,
-            )
-            .get(REPORT.from, REPORT.to)?.n;
-          expect(
-            reads.get("activity-1")?.datasets[0].rows[0].values.events,
-          ).toEqual({ kind: "value", value: expected });
+        const read = (name: string) => {
+          const result = reads.get(name);
+          if (!result) throw new Error("Expected business preset card " + name);
+          reads.delete(name);
+          return result;
+        };
+        const previousFrom = REPORT.from - (REPORT.to - REPORT.from);
+        if (id === "business-conversion") {
+          const goalRead = read("goal-rate");
+          const funnelRead = read("conversion-funnel");
+          expect(goalRead.datasets.map(({ id }) => id)).toEqual([
+            "value",
+            "trend",
+          ]);
+          const { goal, funnel } = conversionAnswers(db);
+          expectDataset(goalRead.datasets[0], goal);
+          expectDataset(funnelRead.datasets[0], funnel);
+          const previous = conversionAnswers(db, previousFrom, REPORT.from);
+          expectDataset(goalRead.referenceDatasets[0], previous.goal);
+          expectDataset(funnelRead.referenceDatasets[0], previous.funnel);
+          const trend = goalRead.datasets[1];
+          expect(trend?.rows.length).toBeGreaterThan(1);
+          for (const { values: row } of trend!.rows) {
+            const time = row.time;
+            if (time?.kind !== "value" || typeof time.value !== "number")
+              throw new Error("Expected goal trend timestamp");
+            const start = Math.max(time.value, REPORT.from);
+            const end = Math.min(time.value + 86_400_000, REPORT.to);
+            const value = conversionAnswers(db, start, end).goal.rows[0]![0];
+            expect(row.value).toEqual(
+              Number.isFinite(value)
+                ? { kind: "value", value }
+                : { kind: "null" },
+            );
+          }
         } else {
-          expect(reads.get("goal-rate-1")?.datasets.length).toBeGreaterThan(0);
-          expect(
-            reads.get("conversion-funnel-2")?.datasets.length,
-          ).toBeGreaterThan(0);
+          const facts = presetFacts(db, eventKeys);
+          const previous = presetFacts(
+            db,
+            eventKeys,
+            previousFrom,
+            REPORT.from,
+          );
+          const previousOverview = overviewAnswers(
+            previous,
+            eventKeys.length > 1,
+          );
+          for (const [name, expected] of Object.entries(
+            overviewAnswers(facts, eventKeys.length > 1),
+          )) {
+            const card = read(name);
+            expectDataset(card.datasets[0], expected);
+            expectDataset(card.referenceDatasets[0], previousOverview[name]!);
+          }
+          switch (id) {
+            case "numeric-property": {
+              const summary = read("numeric-summary");
+              expectDataset(summary.datasets[0], statisticsAnswer(facts));
+              expectDataset(
+                summary.referenceDatasets[0],
+                statisticsAnswer(previous),
+              );
+              verifyHistogram(read("numeric-distribution").datasets[0], facts);
+              break;
+            }
+            case "api-usage":
+            case "ai-usage":
+            case "feature-adoption":
+            case "content-engagement": {
+              const category = read("mapped-category");
+              expectDataset(category.datasets[0], categoryAnswer(facts));
+              expectDataset(
+                category.referenceDatasets[0],
+                categoryAnswer(previous),
+              );
+              break;
+            }
+            case "site-search": {
+              const result = read("empty-result-rate");
+              const eligible = facts.filter(
+                ({ property }) => property !== null && property >= 0,
+              ).length;
+              const empty = facts.filter(
+                ({ property }) => property === 0,
+              ).length;
+              for (const [id, value] of [
+                ["matched", empty],
+                ["known", eligible],
+                ["share", empty / eligible],
+              ] as const)
+                expectDataset(
+                  result.datasets.find((dataset) => dataset.id === id),
+                  { fields: ["value"], rows: [[value]] },
+                );
+              break;
+            }
+          }
         }
+        expect([...reads.keys()]).toEqual([]);
       } finally {
         db.close();
       }
