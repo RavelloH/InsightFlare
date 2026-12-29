@@ -75,11 +75,11 @@ describe("P2 exact event JSON Pointer in SQLite", () => {
   it("decodes RFC 6901 tokens, marks '*' array wildcards, and only accepts canonical array subscripts", () => {
     expect(jsonPointerSegments("/")).toEqual([]);
     expect(jsonPointerSegments("/items/0/a~1b/~0tag/01/*")).toEqual([
-      { member: "items", arrayIndex: null, arrayWildcard: false },
-      { member: "0", arrayIndex: 0, arrayWildcard: false },
-      { member: "a/b", arrayIndex: null, arrayWildcard: false },
-      { member: "~tag", arrayIndex: null, arrayWildcard: false },
-      { member: "01", arrayIndex: null, arrayWildcard: false },
+      { member: "items", arrayIndex: null },
+      { member: "0", arrayIndex: 0 },
+      { member: "a/b", arrayIndex: null },
+      { member: "~tag", arrayIndex: null },
+      { member: "01", arrayIndex: null },
       { member: "*", arrayIndex: null, arrayWildcard: true },
     ]);
     expect(() => jsonPointerSegments("/bad~2escape")).toThrow();

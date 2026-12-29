@@ -19,7 +19,7 @@ export interface JsonPointerPredicateSql {
 export function jsonPointerSegments(pointer: string): readonly {
   readonly member: string;
   readonly arrayIndex: number | null;
-  readonly arrayWildcard: boolean;
+  readonly arrayWildcard?: true;
 }[] {
   if (pointer === "/") return [];
   if (!pointer.startsWith("/")) {
@@ -34,11 +34,16 @@ export function jsonPointerSegments(pointer: string): readonly {
       }
       const member = token.replace(/~1/g, "/").replace(/~0/g, "~");
       const index = /^(?:0|[1-9][0-9]*)$/.test(member) ? Number(member) : NaN;
-      return {
-        member,
-        arrayIndex: Number.isSafeInteger(index) ? index : null,
-        arrayWildcard: member === "*",
-      };
+      return member === "*"
+        ? {
+            member,
+            arrayIndex: null,
+            arrayWildcard: true,
+          }
+        : {
+            member,
+            arrayIndex: Number.isSafeInteger(index) ? index : null,
+          };
     });
 }
 
