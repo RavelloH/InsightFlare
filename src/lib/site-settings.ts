@@ -41,6 +41,9 @@ export interface SiteSettingsConfig extends Omit<
   ingestPathRules?: SiteSettingsJsonValue;
   /** Explicit owner opt-in to the precompiled page URL hook. */
   pageUrlHookEnabled?: boolean;
+  /** The script runs a page's beforeSend unless this is false. Only new sites
+   * start with false: an older one may rely on its hook. */
+  beforeSendEnabled?: boolean;
   /** Bounded ordinary-event projection used only by trusted /submit. */
   ingestEventRules?: SiteSettingsJsonValue;
   /** Every plugin with its version, switch and configuration. */
@@ -323,6 +326,9 @@ export function normalizeSiteTrackingConfig(
       : {}),
     ...(typeof source.pageUrlHookEnabled === "boolean"
       ? { pageUrlHookEnabled: source.pageUrlHookEnabled }
+      : {}),
+    ...(typeof source.beforeSendEnabled === "boolean"
+      ? { beforeSendEnabled: source.beforeSendEnabled }
       : {}),
     ...(isRevenueCurrency(source.revenueReportCurrency)
       ? { revenueReportCurrency: source.revenueReportCurrency }

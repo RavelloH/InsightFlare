@@ -70,6 +70,17 @@ describe("site settings drafts", () => {
     });
   });
 
+  it("shows beforeSend as on until a site turned it off", () => {
+    expect(config().saved.beforeSendEnabled).toBe(true);
+    expect(config({ beforeSendEnabled: false }).saved.beforeSendEnabled).toBe(
+      false,
+    );
+    expect(
+      collectionChange(edit(config(), { beforeSendEnabled: false }), false)
+        .config,
+    ).toEqual({ beforeSendEnabled: false });
+  });
+
   it("sets and clears the report currency", () => {
     const none = config();
     expect(reportsChange(none).dirty).toBe(false);

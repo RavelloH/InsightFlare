@@ -19,6 +19,12 @@ describe("sites only get the code they use", () => {
     const consent = assemble(["vitals", "cmp"], { cmp: DEFAULT_CMP });
     expect(consent).toContain(TRACKER_FRAGMENTS.vitalsCmp);
     expect(consent).not.toContain(TRACKER_FRAGMENTS.vitals);
+    expect(assemble(["vitals", "debug"])).toContain(
+      TRACKER_FRAGMENTS.vitalsDebug,
+    );
+    expect(
+      assemble(["vitals", "cmp", "debug"], { cmp: DEFAULT_CMP }),
+    ).toContain(TRACKER_FRAGMENTS.vitalsCmpDebug);
   });
 });
 

@@ -15,12 +15,9 @@ import type {
   CollectRecordV1,
   CollectUaClientHints,
 } from "@insightflare/sdk-core/collect-batch-v1";
-import {
-  applyHookEdits,
-  type HookRecord,
-} from "@insightflare/sdk-core/hook-record";
 import { compileUrlParameterProjection } from "@insightflare/sdk-config/url-parameter-projection";
 import type {
+  BeforeSendHook,
   InsightFlareClient,
   InsightFlareOptions,
   TrackerMode,
@@ -35,8 +32,6 @@ export type Mode = TrackerMode;
 /** Addresses other than the page itself that transformUrl can change. */
 export type TargetType = Exclude<UrlContextType, "page">;
 export type CaptureRecord = CollectRecordV1;
-/** Only a performance record can have one. */
-type Quality = { quality?: unknown };
 
 export interface Visit {
   id_: string;
@@ -70,7 +65,7 @@ if (W["__insightflare_tracker_v6__"])
 const resolveEndpoint = (raw?: string, path?: string) => {
   try {
     if (!raw) return;
-    const url = new URL(path || raw, raw);
+    const url = path ? new URL(path, raw) : new URL(raw);
     if (/^https?:$/.test(url.protocol)) return url.href;
   } catch {}
 };
@@ -112,6 +107,8 @@ export const S: {
   ready_?: Promise<unknown>;
   visitor_?: () => string | undefined;
   log_?: (type: string, status?: number) => void;
+  /** Runs the page's hook on a copy; throws if the record is to be dropped. */
+  edit_?: (record: CaptureRecord, hook: BeforeSendHook) => CaptureRecord;
   /** URL hook variants only; absent code costs ordinary sites nothing. */
   pageUrlHook_?: {
     rewritten_: WeakSet<CaptureRecord>;
@@ -191,7 +188,7 @@ export const body = (records: CaptureRecord[]) =>
     records,
   });
 
-/** POST the records, with one compatibility retry for an older collector.
+/** POST the records.
  * Resolves false for a terminal privacy drop or undefined on network failure.
  * Requests started while the page is being hidden use keepalive so they survive
  * unload. `outlive` asks the same of a visible page, and sends plainly if the
@@ -207,32 +204,21 @@ export async function post(records: CaptureRecord[], outlive?: boolean) {
   try {
     // Timers (Queue) reach here without capture: reread live consent.
     if (!live(epoch)) return false;
-    const send = (batch: CaptureRecord[]) =>
+    const send = () =>
       fetch(endpoint, {
         // Never send the page's cookies or HTTP credentials, even same-origin.
         credentials: "omit",
         ...(noReferrer ? { referrerPolicy: "no-referrer" } : {}),
         method: "POST",
-        body: body(batch),
+        body: body(records),
         keepalive,
       });
     // The page's own requests may have used up the shared keepalive quota.
-    let response = await send(records).catch((error) => {
+    const response = await send().catch((error) => {
       if (!outlive || !live(epoch)) throw error;
       keepalive = false;
-      return send(records);
+      return send();
     });
-    // Older collectors reject the entire batch when an optional RUM quality
-    // field is present. Keep the original records intact for queue accounting.
-    if (
-      live(epoch) &&
-      response.status == 422 &&
-      records.some((record) => (record as Quality).quality)
-    )
-      response =
-        (await send(
-          records.map((record) => ({ ...record, quality: undefined })),
-        ).catch(() => {})) || response;
     if (!live(epoch)) return false;
     S.log_?.("status", response.status);
     return response;
@@ -431,14 +417,9 @@ export function capture(fields: Facts, visit = S.visit_, at = Date.now()) {
     } as CaptureRecord);
     if (IF_PAGE_URL_HOOK && display && !admits(epoch)) return;
     const hook = options().beforeSend;
-    if (hook) {
-      // The hook edits a copy; only permitted edits are taken back.
-      const result = hook(clone(record) as HookRecord);
-      const edited =
-        result && applyHookEdits(record, clone(result) as CaptureRecord);
-      if (!edited) return void syncMode();
-      record = edited;
-    }
+    // Without the site setting S.edit_ is not delivered, and this throws: a
+    // page that wants to change its records must not send the unchanged ones.
+    if (hook) record = S.edit_!(record, hook);
     if (!admits(epoch)) return;
     if (IF_PAGE_URL_HOOK && display) {
       if (visit && record.kind === "pageview")

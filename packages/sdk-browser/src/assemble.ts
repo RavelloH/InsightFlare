@@ -49,10 +49,12 @@ export function trackerModules(
   features: readonly string[],
   respectSignals = false,
   urlParameters = false,
+  beforeSend = false,
 ): TrackerModule[] {
   const selected = new Set<TrackerModule>(["kernel", "boot"]);
   if (urlParameters) selected.add("urlParameters");
   if (respectSignals) selected.add("privacySignals");
+  if (beforeSend) selected.add("beforeSend");
   for (const feature of features) {
     if (!(TRACKER_FEATURES as readonly string[]).includes(feature))
       throw new TrackerAssemblyFailure("unknown_feature");
@@ -93,6 +95,7 @@ export function assembleTracker(
     features,
     config.respectPrivacySignals !== false,
     !!urlParameterPolicy,
+    config.beforeSend !== false,
   );
   for (const feature of features)
     if (
@@ -110,8 +113,10 @@ export function assembleTracker(
     const key =
       name === "kernel"
         ? kernel + (urlParameterPolicy ? "Parameters" : "")
-        : name === "vitals" && features.includes("cmp")
-          ? "vitalsCmp"
+        : name === "vitals"
+          ? name +
+            (features.includes("cmp") ? "Cmp" : "") +
+            (features.includes("debug") ? "Debug" : "")
           : name;
     const fragment = fragments[key];
     if (!fragment) throw new TrackerAssemblyFailure("missing_fragment");
@@ -126,7 +131,10 @@ export function assembleTracker(
     hash: config.hash || undefined,
     urlParameterPolicy,
     window: features.includes("lifecycle") ? config.window : undefined,
-    sdkBuild: features.includes("vitals") ? config.sdkBuild : undefined,
+    sdkBuild:
+      features.includes("vitals") && features.includes("debug")
+        ? config.sdkBuild
+        : undefined,
     ...Object.fromEntries(
       features.map((feature) => [
         feature,

@@ -311,39 +311,72 @@ describe("web vitals", () => {
     await allValid(t);
   });
 
-  it("excludes a multi-day Event Timing duration and retains a timing-only diagnostic", async () => {
-    const t = load(["pageview", "vitals"], {
-      config: { sdkBuild: "0123456789abcdef" },
-      monotonicNow: () => 2000,
-    });
-    t.observers
-      .find(({ type }) => type === "event")!
-      .emit([
-        {
-          startTime: 90,
-          interactionId: 7,
-          duration: 1_998_593_992,
-          name: "click",
-        },
-        { startTime: 100, interactionId: 14, duration: 80 },
-        { startTime: 110, interactionId: 0, duration: 900 },
-      ]);
-    t.hide();
-    const report = (await t.records()).find(
-      ({ kind }) => kind === "performance",
-    );
-    expect(report?.metrics).toMatchObject({ inp: 80, cls: 0 });
-    expect(report?.quality).toEqual({
-      version: 2,
-      sdkBuild: "0123456789abcdef",
-      documentAgeMs: 2000,
-      inpAnomaly: {
-        startTimeMs: 90,
-        durationMs: 1_998_593_992,
+  it.each([
+    [["pageview", "vitals"]],
+    [["pageview", "vitals", "debug"]],
+  ] satisfies [TrackerFeature[]][])(
+    "excludes a multi-day Event Timing duration (%j)",
+    async (features) => {
+      const t = load(features, {
+        config: { sdkBuild: "0123456789abcdef" },
+        monotonicNow: () => 2000,
+      });
+      t.observers
+        .find(({ type }) => type === "event")!
+        .emit([
+          {
+            startTime: 90,
+            interactionId: 7,
+            duration: 1_998_593_992,
+            name: "click",
+          },
+          { startTime: 100, interactionId: 14, duration: 80 },
+          { startTime: 110, interactionId: 0, duration: 900 },
+        ]);
+      t.hide();
+      const report = (await t.records()).find(
+        ({ kind }) => kind === "performance",
+      );
+      expect(report?.metrics).toMatchObject({ inp: 80, cls: 0 });
+      // Only the debug plugin adds a timing-only diagnostic.
+      expect(report?.quality).toEqual({
+        version: 2,
         documentAgeMs: 2000,
-      },
-    });
-    await allValid(t);
+        ...(features.includes("debug")
+          ? {
+              sdkBuild: "0123456789abcdef",
+              inpAnomaly: {
+                startTimeMs: 90,
+                durationMs: 1_998_593_992,
+                documentAgeMs: 2000,
+              },
+            }
+          : {}),
+      });
+      expect(t.code.includes("0123456789abcdef")).toBe(
+        features.includes("debug"),
+      );
+      await allValid(t);
+    },
+  );
+
+  it("reports nothing new for a refused interaction unless debugging", async () => {
+    for (const debug of [false, true]) {
+      const t = load(["pageview", "vitals", ...(debug ? ["debug"] : [])], {
+        monotonicNow: () => 2000,
+      });
+      const performances = async () =>
+        (await t.records()).filter(({ kind }) => kind === "performance").length;
+      t.hide();
+      expect(await performances()).toBe(1);
+      t.show();
+      t.observers
+        .find(({ type }) => type === "event")!
+        .emit([{ startTime: 2000, interactionId: 7, duration: 90_000 }]);
+      t.hide();
+      expect(await performances()).toBe(debug ? 2 : 1);
+      await t.close();
+    }
   });
 
   it("uses the first-input sample and selects INP by interaction group and count", async () => {
