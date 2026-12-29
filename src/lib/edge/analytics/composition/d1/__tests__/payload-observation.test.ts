@@ -302,6 +302,7 @@ describe("payload index observation middleware", () => {
         rowsRead: 17,
         costedStatements: 1,
         managedRequests: 1,
+        rewrittenStatements: 0,
       },
     ]);
     expect(rows(db)).toEqual([

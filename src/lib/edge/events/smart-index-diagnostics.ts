@@ -22,13 +22,24 @@ export const SMART_INDEX_LIMITS = {
 export const PAYLOAD_INDEX_POLICIES = ["auto", "pinned", "disabled"] as const;
 export type PayloadIndexPolicy = (typeof PAYLOAD_INDEX_POLICIES)[number];
 
+const buildRecommendations = {
+  index_capacity: "indexCapacity",
+  build_extent_unavailable: "buildProofUnavailable",
+  build_scan_budget: "buildScanBudget",
+  build_target_budget: "buildTargetBudget",
+  build_size_unavailable: "buildProofUnavailable",
+  build_size_stale: "buildProofUnavailable",
+  build_storage_budget: "buildStorageBudget",
+} as const;
+
 type Recommendation =
   | "disabled"
   | "unsupported"
   | "lowDemand"
   | "missingCost"
   | "lowCost"
-  | "measure";
+  | "measure"
+  | (typeof buildRecommendations)[keyof typeof buildRecommendations];
 
 interface CandidateRow {
   readonly id: number;
@@ -45,6 +56,7 @@ interface CandidateRow {
   readonly first_observed_at: number | null;
   readonly last_observed_at: number | null;
   readonly last_evaluated_at: number | null;
+  readonly last_error_code: string | null;
   readonly observed_index_plan_uses: number;
   readonly estimated_saved_rows: number;
   readonly observed_build_rows_written: number;
@@ -64,7 +76,7 @@ export interface SmartIndexSample {
 const READ_CANDIDATES = `SELECT i.id, s.site_id, i.site_pk, i.event_name_id,
     n.name AS event_name, i.path, i.value_type, i.status, i.policy,
     i.physical_status, i.first_observed_at, i.last_observed_at,
-    i.last_evaluated_at, i.observation_buckets_json, i.revision,
+    i.last_evaluated_at, i.last_error_code, i.observation_buckets_json, i.revision,
     i.observed_index_plan_uses, i.estimated_saved_rows, i.observed_build_rows_written
   FROM event_payload_indexes i
   INNER JOIN site_identities s ON s.site_pk = i.site_pk
@@ -84,6 +96,8 @@ function recentWorkload(raw: string, now: number) {
         rowsRead: total.rowsRead + bucket.rowsRead,
         costedStatements: total.costedStatements + bucket.costedStatements,
         managedRequests: total.managedRequests + bucket.managedRequests,
+        rewrittenStatements:
+          total.rewrittenStatements + bucket.rewrittenStatements,
         activeDays: total.activeDays + Number(bucket.requests > 0),
         managedDays: total.managedDays + Number(bucket.managedRequests > 0),
       }),
@@ -93,6 +107,7 @@ function recentWorkload(raw: string, now: number) {
         rowsRead: 0,
         costedStatements: 0,
         managedRequests: 0,
+        rewrittenStatements: 0,
         activeDays: 0,
         managedDays: 0,
       },
@@ -105,6 +120,13 @@ function recommendation(
 ): Recommendation {
   if (row.policy === "disabled") return "disabled";
   if (!isScalarIndexPath(row.path)) return "unsupported";
+  if (
+    row.last_error_code &&
+    Object.hasOwn(buildRecommendations, row.last_error_code)
+  )
+    return buildRecommendations[
+      row.last_error_code as keyof typeof buildRecommendations
+    ];
   if (recent.managedRequests < 8 || recent.managedDays < 2) return "lowDemand";
   if (
     recent.costedStatements < 3 ||
@@ -138,6 +160,7 @@ function toDiagnostic(row: CandidateRow, now: number) {
     revision: row.revision,
     recent,
     recommendation: recommendation(row, recent),
+    lastErrorCode: row.last_error_code,
     verifiedPlanUses: row.observed_index_plan_uses,
     estimatedNetSavedRows: row.estimated_saved_rows,
     measuredBuildWrites: row.observed_build_rows_written,

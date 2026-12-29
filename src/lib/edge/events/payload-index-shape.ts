@@ -47,7 +47,13 @@ export function payloadFilterShape(
   }
   const numeric = (item: unknown) =>
     typeof item === "number" && Number.isFinite(item);
-  if (operator === "eq" && numeric(value)) {
+  if (
+    (operator === "eq" && numeric(value)) ||
+    (operator === "in" &&
+      Array.isArray(value) &&
+      value.length > 0 &&
+      value.every(numeric))
+  ) {
     return { path, valueType: 2, operatorClass: "equality" };
   }
   if (

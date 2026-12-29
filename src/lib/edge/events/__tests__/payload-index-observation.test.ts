@@ -103,7 +103,7 @@ describe("extractPayloadFilterShapes", () => {
     expect(extractPayloadFilterShapes(null)).toEqual([]);
   });
 
-  it("rejects empty and non-scalar list predicates", () => {
+  it("accepts homogeneous numeric membership and rejects empty or mixed lists", () => {
     expect(
       extractPayloadFilterShapes(
         doc({
@@ -120,7 +120,9 @@ describe("extractPayloadFilterShapes", () => {
           ],
         }),
       ),
-    ).toEqual([]);
+    ).toEqual([
+      { path: "/numeric_in", valueType: 2, operatorClass: "equality" },
+    ]);
   });
 
   it("is bounded per query", () => {
@@ -180,6 +182,7 @@ describe("observePayloadFilterShapes", () => {
         rowsRead: 30,
         costedStatements: 2,
         managedRequests: 0,
+        rewrittenStatements: 0,
       },
     });
   });
@@ -337,6 +340,7 @@ describe("observePayloadFilterShapes", () => {
         rowsRead: 47,
         costedStatements: 1,
         managedRequests: 0,
+        rewrittenStatements: 0,
       },
     });
   });

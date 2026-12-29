@@ -204,6 +204,8 @@ export function buildEventAnalyticsSourceCte(options?: {
   cteName?: string;
   selectColumns?: string;
   visitTarget?: "session" | "visitor";
+  /** Internal relation of distinct, already authorized Event primary keys. */
+  eventHitsRelation?: string;
   /**
    * Exclude system (negative id) events. Only for consumers that address
    * ordinary names (e.g. `event.name` filter suggestions); generic event
@@ -298,13 +300,15 @@ target_event_names AS MATERIALIZED (
     options?.visitTarget === "session"
       ? EVENT_SESSION_ID_SQL
       : EVENT_VISITOR_ID_SQL;
+  const hits = options?.eventHitsRelation;
   return `
 ${eventNameSource}
 ${cteName} AS (
   SELECT ${selectColumns}
-  FROM ${EVENT_RELATION_SQL}
+  FROM ${hits ? `${hits} hits CROSS JOIN ` : ""}${EVENT_RELATION_SQL}
   WHERE ${eventNamePredicate} ce.site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
     AND ce.occurred_at >= ? AND ce.occurred_at < ?
+    ${hits ? "AND ce.event_pk = hits.event_pk" : ""}
     ${options?.visitTarget ? `AND ${targetIdentity} = ?` : ""}
 )`;
 }

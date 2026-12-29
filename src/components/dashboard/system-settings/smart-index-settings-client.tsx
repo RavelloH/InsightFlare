@@ -199,6 +199,9 @@ export function SmartIndexSettingsClient({
                         statements: number.format(row.recent.statements),
                         measured: number.format(row.recent.costedStatements),
                         reads: number.format(row.recent.rowsRead),
+                        rewritten: number.format(
+                          row.recent.rewrittenStatements,
+                        ),
                       })}
                     </p>
                     {row.status === "effective" && row.verifiedPlanUses > 0 ? (

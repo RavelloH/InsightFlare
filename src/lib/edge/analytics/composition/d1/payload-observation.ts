@@ -11,7 +11,11 @@ import {
   eventTargetFromKey,
   type EventTargetInput,
 } from "@/lib/edge/analytics/contract/event-identity";
-import { eligibleSmartIndexEventRecord } from "@/lib/edge/analytics/providers/d1/internal/payload-index-query";
+import type { EventExploreQuery } from "@/lib/edge/analytics/contract/operations/events";
+import {
+  eligibleSmartIndexEventRecord,
+  eligibleSmartIndexExplore,
+} from "@/lib/edge/analytics/providers/d1/internal/payload-index-query";
 import {
   extractPayloadFilterShapes,
   OBSERVATION_LIMITS,
@@ -133,6 +137,9 @@ function collectObservation(
       rowsRead: (prior?.rowsRead ?? 0) + candidate.rowsRead,
       costedStatements:
         (prior?.costedStatements ?? 0) + candidate.costedStatements,
+      rewrittenStatements:
+        (prior?.rewrittenStatements ?? 0) +
+        (candidate.rewrittenStatements ?? 0),
       managedEligible: prior?.managedEligible || candidate.managedEligible,
     });
   }
@@ -164,9 +171,11 @@ export function payloadObservationMiddleware(
 
     const target = eventTargetField(query);
     const managedDemand =
-      operation === "event-records" &&
-      target !== undefined &&
-      eligibleSmartIndexEventRecord(siteId, query.filters) !== null;
+      operation === "explore" && "source" in input && input.source === "event"
+        ? eligibleSmartIndexExplore(siteId, input as EventExploreQuery) !== null
+        : operation === "event-records" &&
+          target !== undefined &&
+          eligibleSmartIndexEventRecord(siteId, query.filters) !== null;
     const names = restrictEventNames(
       query,
       operation === "explore"
@@ -182,7 +191,13 @@ export function payloadObservationMiddleware(
     const costs = new Map<string, PayloadReadCost>(
       [...markers.keys()].map((marker) => [
         marker,
-        { statements: 0, rowsRead: 0, costedStatements: 0 },
+        {
+          statements: 0,
+          rowsRead: 0,
+          costedStatements: 0,
+          rewrittenStatements: 0,
+          eligibleStatements: 0,
+        },
       ]),
     );
     const result = await withPayloadReadCosts(costs, () => next(input));
@@ -199,8 +214,13 @@ export function payloadObservationMiddleware(
           statements: cost.statements,
           rowsRead: names.length === 1 ? cost.rowsRead : 0,
           costedStatements: names.length === 1 ? cost.costedStatements : 0,
+          rewrittenStatements:
+            names.length === 1 ? cost.rewrittenStatements : 0,
           managedEligible:
-            managedDemand && names.length === 1 && cost.costedStatements > 0,
+            managedDemand &&
+            names.length === 1 &&
+            cost.costedStatements > 0 &&
+            (operation !== "explore" || cost.eligibleStatements > 0),
         });
       }
     }

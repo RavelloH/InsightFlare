@@ -4652,7 +4652,7 @@ aiRules:
     unreliable: "The AI model gave no usable answer. Try to put it differently."
 systemSettings:
   smartIndex:
-    evidence: "{plans} verified plan branches · {writes} index build writes · {saved} estimated net rows saved over observed demand."
+    evidence: "{plans} verified plan branches · {writes} index build writes · estimated net savings equivalent to {saved} row reads."
     title: "Smart Index"
     description: "Inspect sampled event filter demand from D1."
     paused: "Automatic index management is paused."
@@ -4669,7 +4669,7 @@ systemSettings:
     cooledUntil: "Next sample available {date}."
     sampleResult: "Recent sample · {events} events · {values} typed values · {distinct} distinct · largest group {largest}."
     state: "Evaluation {logical} · physical state {physical}"
-    workload: "{requests} sampled requests · {statements} statements · {measured} with read coverage · {reads} related rows read."
+    workload: "{requests} sampled requests · {statements} statements · {measured} with read coverage · {rewritten} rewritten · {reads} related rows read."
     first: "First page"
     next: "Next page"
     policies:
@@ -4694,6 +4694,11 @@ systemSettings:
       missingCost: "Insufficient D1 read measurements for this candidate."
       lowCost: "Observed query cost is below the recommendation threshold."
       measure: "Requires representative query-plan and net resource measurements."
+      indexCapacity: "The database, project, or event has reached its index limit."
+      buildProofUnavailable: "D1 did not provide a current, reliable size estimate."
+      buildScanBudget: "The entire event table exceeds the index build scan budget."
+      buildTargetBudget: "The target event's row count or payload size falls outside the build budget."
+      buildStorageBudget: "Available database storage is below the build reserve."
   ai:
     title: "AI features"
     description: "Explains charts, fills in notification rules and summarizes reports with Cloudflare Workers AI."

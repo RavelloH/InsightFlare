@@ -9,6 +9,7 @@ import {
   eventTargetIsSystem,
   eventTargetName,
 } from "@/lib/edge/analytics/contract/event-identity";
+import type { EventExploreQuery } from "@/lib/edge/analytics/contract/operations/events";
 import {
   payloadFilterShape,
   payloadIndexExpressions,
@@ -17,10 +18,12 @@ import {
   currentInvocationLogger,
   type InvocationLogger,
 } from "@/lib/edge/observability/logger";
+import { PAYLOAD_REWRITE_MARKER } from "@/lib/edge/observability/semantic";
 import type { Env } from "@/lib/edge/types";
 import type { FilterCondition } from "@/lib/filter-contract/filters";
 
 import { compileExactJsonPointerPredicate } from "./filter-json-pointer";
+import { JSON_EACH_SET_THRESHOLD } from "./filter-sql-set";
 
 interface IndexScope {
   readonly sitePk: number;
@@ -31,11 +34,17 @@ export const SMART_INDEX_HITS = "smart_index_event_hits";
 
 function scalarComparison(expression: string, condition: FilterCondition) {
   const { operator, value } = condition;
-  if (operator === "in" && Array.isArray(value))
-    return {
-      sql: `${expression} IN (SELECT value FROM json_each(?))`,
-      bindings: [JSON.stringify(value)],
-    };
+  if (operator === "in" && Array.isArray(value)) {
+    return value.length >= JSON_EACH_SET_THRESHOLD
+      ? {
+          sql: `${expression} IN (SELECT value FROM json_each(?))`,
+          bindings: [JSON.stringify(value)],
+        }
+      : {
+          sql: `${expression} IN (${value.map(() => "?").join(",")})`,
+          bindings: value as (string | number)[],
+        };
+  }
   if (operator === "between" && Array.isArray(value))
     return {
       sql: `${expression} BETWEEN ? AND ?`,
@@ -59,6 +68,10 @@ export function compileSmartIndexHits(
   scope: IndexScope,
   condition: FilterCondition,
   window: Pick<QueryWindow, "startMs" | "endExclusiveMs">,
+  authorizedTarget?: {
+    readonly siteId: string;
+    readonly event: EventTargetInput;
+  },
 ) {
   const shape = payloadFilterShape(condition);
   if (
@@ -70,19 +83,51 @@ export function compileSmartIndexHits(
   )
     return null;
   const { safe, value } = payloadIndexExpressions(shape.path, shape.valueType);
-  const scopeSql = `site_pk=${scope.sitePk} AND event_name_id=${scope.eventNameId} AND occurred_at>=? AND occurred_at<?`;
+  const scopeSql = `e.site_pk=${scope.sitePk} AND e.event_name_id=${scope.eventNameId} AND e.occurred_at>=? AND e.occurred_at<?`;
   const scalar = scalarComparison(`(${value})`, condition);
   const exact = compileExactJsonPointerPredicate(condition, "e");
   const bindings = [window.startMs, window.endExclusiveMs];
+  // The primary registry is a hint. A replica may map the same tagged name
+  // to different local IDs, so check the identity against the fact snapshot.
+  const system =
+    authorizedTarget && eventTargetIsSystem(authorizedTarget.event);
+  const targetCte = authorizedTarget
+    ? `smart_index_target AS MATERIALIZED (
+        SELECT s.site_pk AS target_site, n.id AS target_name
+        FROM site_identities s JOIN event_names n ON n.owner_scope=${system ? "0" : "s.site_pk"}
+        WHERE s.site_id=? AND n.name=? AND n.id${system ? "<" : ">"}0
+      ),`
+    : "";
+  const matchingScope = `target_site=${scope.sitePk} AND target_name=${scope.eventNameId}`;
+  const scopeCheck = authorizedTarget
+    ? ` AND EXISTS (SELECT 1 FROM smart_index_target WHERE ${matchingScope})`
+    : "";
+  const fallback = authorizedTarget
+    ? `UNION ALL
+      SELECT e.event_pk FROM smart_index_target
+      CROSS JOIN events e ON e.site_pk=target_site AND e.event_name_id=target_name
+      WHERE NOT (${matchingScope}) AND e.occurred_at>=? AND e.occurred_at<? AND ${exact.sql}`
+    : "";
   return {
-    sql: `${SMART_INDEX_HITS} AS MATERIALIZED (
+    sql: `${targetCte}${SMART_INDEX_HITS} AS MATERIALIZED (
+      ${PAYLOAD_REWRITE_MARKER}
       SELECT event_pk FROM events e
-      WHERE ${scopeSql} AND (${safe})=1 AND ${scalar.sql}
+      WHERE ${scopeSql} AND (${safe})=1 AND ${scalar.sql}${scopeCheck}
       UNION ALL
       SELECT event_pk FROM events e
-      WHERE ${scopeSql} AND (${safe})=0 AND (${value}) IS NULL AND ${exact.sql}
+      WHERE ${scopeSql} AND (${safe})=0 AND (${value}) IS NULL AND ${exact.sql}${scopeCheck}
+      ${fallback}
     )`,
-    bindings: [...bindings, ...scalar.bindings, ...bindings, ...exact.bindings],
+    bindings: [
+      ...(authorizedTarget
+        ? [authorizedTarget.siteId, eventTargetName(authorizedTarget.event)]
+        : []),
+      ...bindings,
+      ...scalar.bindings,
+      ...bindings,
+      ...exact.bindings,
+      ...(authorizedTarget ? [...bindings, ...exact.bindings] : []),
+    ],
   };
 }
 
@@ -177,6 +222,60 @@ export function eligibleSmartIndexEventRecord(
   )
     return null;
   return { condition, shape, requireTrimSafety: metadata !== undefined };
+}
+
+export function eligibleSmartIndexExplore(
+  siteId: string,
+  input: EventExploreQuery,
+) {
+  const target = input.eventTargets?.[0];
+  if (
+    target === undefined ||
+    input.eventTargets?.length !== 1 ||
+    input.context.subject.kind !== "site" ||
+    input.context.subject.siteId !== siteId ||
+    input.context.policy.audience === "public-share" ||
+    input.grain !== "event" ||
+    input.time.filterRange ||
+    input.time.filterRangeEmpty ||
+    input.time.readRange ||
+    input.time.fullHistory ||
+    input.statistics?.length ||
+    input.measures.some(
+      ({ operation }) =>
+        operation !== "count" &&
+        operation !== "count_present" &&
+        operation !== "count_distinct",
+    ) ||
+    !scopedFilterMetadata(input.filters)
+  )
+    return null;
+  const eligible = eligibleSmartIndexEventRecord(siteId, input.filters);
+  return eligible && { ...eligible, target };
+}
+
+export async function smartIndexExploreHits(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  eligible: NonNullable<ReturnType<typeof eligibleSmartIndexExplore>>,
+) {
+  if (env.INSIGHTFLARE_SMART_INDEX_MODE !== "managed" || env.DEMO_MODE === "1")
+    return null;
+  const scope = await resolveIndexScope(
+    env,
+    siteId,
+    eligible.target,
+    eligible.shape,
+    false,
+  );
+  return (
+    scope &&
+    compileSmartIndexHits(scope, eligible.condition, window, {
+      siteId,
+      event: eligible.target,
+    })
+  );
 }
 
 export async function smartIndexEventRecordSource(

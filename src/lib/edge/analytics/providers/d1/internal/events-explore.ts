@@ -1,5 +1,5 @@
 import { pinExploreStatisticEdges } from "@/lib/analytics/explore-statistic-values";
-import { D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
+import { D1_MAX_BOUND_PARAMETERS, D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
 import { exceedsQueryCost } from "@/lib/edge/analytics/application/cost";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
@@ -45,6 +45,7 @@ import {
   type SemanticSubjectDomain,
 } from "@/lib/edge/analytics/engine/semantic/subject";
 import { readBoundedEventTotal } from "@/lib/edge/events/aggregation/hybrid";
+import { PAYLOAD_REWRITE_ELIGIBLE_MARKER } from "@/lib/edge/observability/semantic";
 import { sitePksFromSiteIdsSql } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
@@ -57,9 +58,11 @@ import {
 
 import {
   analyticsReader,
+  buildEventAnalyticsSourceCte,
   buildEventFilteredSourceCte,
   buildTimeBuckets,
   completeScopedHourlyGrid,
+  eventSourceBindings,
   queryD1All,
   timeBucketCase,
 } from "./core";
@@ -72,6 +75,11 @@ import {
 } from "./explore-statistics";
 import { compileJsonPointerValue } from "./filter-json-pointer-value";
 import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
+import {
+  eligibleSmartIndexExplore,
+  SMART_INDEX_HITS,
+  smartIndexExploreHits,
+} from "./payload-index-query";
 import {
   assertAuthorizedEventTargetKnown,
   createTeamExploreFactStatementBudget,
@@ -92,6 +100,10 @@ const MAX_BUCKETS = 1_000;
 const MAX_VALUE_BYTES = 512;
 const MAX_PAYLOAD_NODES = 200_000;
 const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
+// The complete Explore query was faster with a registry lookup at this
+// measured window size for both common and rare values. Smaller windows
+// use the existing fact reader without an additional primary round trip.
+const MIN_SMART_INDEX_RANGE_EVENTS = 8192;
 const VISIT_COLUMNS = {
   pathname: "pathname",
   title: "title",
@@ -216,6 +228,7 @@ async function guardReadRange(
       (counts.nodes > MAX_PAYLOAD_NODES || counts.bytes > MAX_PAYLOAD_BYTES))
   )
     tooExpensive();
+  return counts.events;
 }
 
 type SqlField = {
@@ -327,20 +340,59 @@ async function readRows(
   input: EventExploreQuery,
   guard: () => void,
 ): Promise<EventExploreRow[]> {
-  await guardReadRange(env, siteId, input);
+  const facts = await guardReadRange(env, siteId, input);
   guard();
-  const source = buildEventFilteredSourceCte(
-    siteId,
-    queryWindow(input.time),
-    input.filters ?? EMPTY_FILTER_DOCUMENT,
-  );
-  return (await readEventRowsFromSource(env, input, source, guard)).rows;
+  const window = queryWindow(input.time);
+  const eligible =
+    facts >= MIN_SMART_INDEX_RANGE_EVENTS &&
+    eligibleSmartIndexExplore(siteId, input);
+  const candidateHits = eligible
+    ? await smartIndexExploreHits(env, siteId, window, eligible)
+    : null;
+  guard();
+  const sourceBindings = eventSourceBindings(siteId, window);
+  const hits =
+    candidateHits &&
+    candidateHits.bindings.length +
+      sourceBindings.length +
+      1 +
+      (input.factBrush ? 2 : 0) +
+      projectedBindingCount(input) <=
+      D1_MAX_BOUND_PARAMETERS
+      ? candidateHits
+      : null;
+  const source = hits
+    ? {
+        cte: `WITH ${hits.sql},${buildEventAnalyticsSourceCte({
+          cteName: "filtered_events",
+          eventHitsRelation: SMART_INDEX_HITS,
+        })}`,
+        bindings: [...hits.bindings, ...sourceBindings],
+      }
+    : buildEventFilteredSourceCte(
+        siteId,
+        window,
+        input.filters ?? EMPTY_FILTER_DOCUMENT,
+      );
+  return (
+    await readEventRowsFromSource(
+      env,
+      input,
+      {
+        ...source,
+        observeSmartIndex: Boolean(eligible && (!candidateHits || hits)),
+      },
+      guard,
+    )
+  ).rows;
 }
 
 async function readEventRowsFromSource(
   env: Env,
   input: EventExploreQuery,
-  source: ReturnType<typeof buildEventFilteredSourceCte>,
+  source: ReturnType<typeof buildEventFilteredSourceCte> & {
+    observeSmartIndex?: boolean;
+  },
   guard: () => void,
   enforceSqlBudget = false,
   projection?: InternalEventProjection,
@@ -478,7 +530,7 @@ async function readEventRowsFromSource(
   FROM projected GROUP BY ${[...groupBy, identity("visitor_id")].join(",")}
 )`
     : "";
-  const ctes = `${source.cte},
+  const ctes = `${source.cte}${source.observeSmartIndex ? PAYLOAD_REWRITE_ELIGIBLE_MARKER : ""},
 bounded AS MATERIALIZED (
   SELECT e.*, (SELECT source FROM events WHERE event_pk=e.event_pk) AS fact_source,
     CASE WHEN EXISTS(SELECT 1 FROM visits v WHERE v.site_pk=e.site_pk AND v.visit_id=e.visit_id) THEN e.visit_id END AS linked_visit

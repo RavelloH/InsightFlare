@@ -4562,7 +4562,7 @@ aiRules:
     unreliable: "AI モデルから使える回答が得られませんでした。別の言い方をお試しください。"
 systemSettings:
   smartIndex:
-    evidence: "検証済み実行計画の分岐 {plans} 件 · インデックス作成時の書き込み {writes} 行 · 観測した需要に基づく削減見込み {saved} 行。"
+    evidence: "検証済み実行計画の分岐 {plans} 件 · インデックス作成時の書き込み {writes} 行 · 見込まれる純削減量は読み取り {saved} 行相当。"
     title: "スマートインデックス"
     description: "D1 からサンプリングしたイベントフィルターの使用状況を確認できます。"
     paused: "インデックスの自動管理は一時停止中です。"
@@ -4579,7 +4579,7 @@ systemSettings:
     cooledUntil: "次のサンプリングは {date} 以降に実行できます。"
     sampleResult: "最近のサンプル · {events} イベント · 型が一致する値 {values} 件 · 異なる値 {distinct} 件 · 同じ値は最大 {largest} 件。"
     state: "評価状態 {logical} · 物理状態 {physical}"
-    workload: "サンプリング対象のリクエスト {requests} 件 · SQL 文 {statements} 件 · 読み取りを計測した文 {measured} 件 · 関連する読み取り {reads} 行。"
+    workload: "サンプリング対象のリクエスト {requests} 件 · SQL 文 {statements} 件 · 読み取りを計測した文 {measured} 件 · 書き換えた文 {rewritten} 件 · 関連する読み取り {reads} 行。"
     first: "最初のページ"
     next: "次のページ"
     policies:
@@ -4604,6 +4604,11 @@ systemSettings:
       missingCost: "この候補の D1 読み取り計測が不足しています。"
       lowCost: "観測したクエリコストが推奨しきい値を下回っています。"
       measure: "代表的なクエリの実行計画と、リソース削減の実測が必要です。"
+      indexCapacity: "データベース、プロジェクト、またはイベントのインデックス数が上限に達しました。"
+      buildProofUnavailable: "D1 から最新の信頼できる容量見積もりを取得できませんでした。"
+      buildScanBudget: "イベントテーブル全体がインデックス作成時のスキャン予算を超えています。"
+      buildTargetBudget: "対象イベントの行数またはペイロードサイズが作成予算の範囲外です。"
+      buildStorageBudget: "作成に必要なデータベースの空き容量が不足しています。"
   ai:
     title: "AI 機能"
     description: "Cloudflare Workers AI でグラフを解説し、通知ルールを入力し、レポートを要約します。"

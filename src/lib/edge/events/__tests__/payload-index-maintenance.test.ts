@@ -254,6 +254,55 @@ describe("scheduled payload index management", () => {
     expect(oversized.indexes()).toEqual([]);
   });
 
+  it("admits a measured larger table and avoids candidate scans beyond the whole-table budget", async () => {
+    const { add, sqlite, runtime, registry, trace } = setup();
+    add();
+    const fillForeign =
+      sqlite.prepare(`WITH RECURSIVE seq(n) AS (SELECT ? UNION ALL SELECT n+1 FROM seq WHERE n<?)
+      INSERT INTO events(site_pk,event_name_id,event_id,occurred_at,received_at,source,node_count,payload_bytes)
+      SELECT 2,12,'foreign-'||n,1,1,'server',1,2 FROM seq`);
+    fillForeign.run(1, 32_768);
+    expect(await managePayloadIndexes(runtime, NOW)).toBe("created");
+    expect(registry()).toMatchObject([
+      { status: "evaluating", physical: "ready" },
+    ]);
+    const rejected = setup();
+    rejected.add();
+    rejected.sqlite
+      .exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<70000)
+      INSERT INTO events(site_pk,event_name_id,event_id,occurred_at,received_at,source,node_count,payload_bytes)
+      SELECT 2,12,'foreign-'||n,1,1,'server',1,2 FROM seq`);
+    expect(await managePayloadIndexes(rejected.runtime, NOW)).toBe("idle");
+    expect(
+      rejected.sqlite
+        .prepare("SELECT last_error_code FROM event_payload_indexes")
+        .get(),
+    ).toEqual({ last_error_code: "build_scan_budget" });
+    expect(
+      rejected.trace.preparedSql.some((sql) =>
+        sql.includes("CAST(properties_json AS BLOB)"),
+      ),
+    ).toBe(false);
+    expect(
+      trace.preparedSql.some((sql) =>
+        sql.includes("CAST(properties_json AS BLOB)"),
+      ),
+    ).toBe(true);
+  });
+
+  it("checks the scoped payload budget again in the CREATE transaction", async () => {
+    const { add, runtime, registry, indexes } = setup({
+      beforeCreate: (db) =>
+        db.exec("UPDATE events SET payload_bytes=4097 WHERE event_id='1'"),
+    });
+    add();
+    await expect(managePayloadIndexes(runtime, NOW)).rejects.toThrow();
+    expect(indexes()).toEqual([]);
+    expect(registry()).toMatchObject([
+      { status: "evaluating", physical: "creating" },
+    ]);
+  });
+
   it("recovers an interrupted create and releases the absent owner after cooldown", async () => {
     const { add, sqlite, runtime, registry, indexes } = setup({
       interruptCreate: true,
