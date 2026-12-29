@@ -3,6 +3,8 @@
 
 import { Buffer } from "node:buffer";
 import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 
 import { createScriptLogger } from "./shared/logger";
 
@@ -10,6 +12,140 @@ const rlog = createScriptLogger();
 
 export const MIN_SECRET_LENGTH = 32;
 export const MIN_SECRET_ENTROPY = 3.5;
+
+const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function parseDoubleQuotedValue(raw: string): string {
+  let result = "";
+  for (let i = 1; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch === "\\") {
+      const next = raw[i + 1];
+      if (next === undefined) {
+        result += "\\";
+        break;
+      }
+      if (next === "n") result += "\n";
+      else if (next === "r") result += "\r";
+      else if (next === "t") result += "\t";
+      else if (next === '"' || next === "\\") result += next;
+      else result += `\\${next}`;
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      return result;
+    }
+    result += ch;
+  }
+  return result;
+}
+
+function parseSingleQuotedValue(raw: string): string {
+  const endQuote = raw.indexOf("'", 1);
+  if (endQuote === -1) {
+    return raw.slice(1);
+  }
+  return raw.slice(1, endQuote);
+}
+
+// 解析 .dev.vars 文件内容（纯函数，不修改 process.env）
+export function parseDevVars(content: string): Record<string, string> {
+  const parsed: Record<string, string> = {};
+  const normalizedContent = content.startsWith("\uFEFF")
+    ? content.slice(1)
+    : content;
+
+  for (const line of normalizedContent.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) {
+      continue;
+    }
+
+    const withoutExport = trimmed.startsWith("export ")
+      ? trimmed.slice("export ".length).trimStart()
+      : trimmed;
+    const eqIndex = withoutExport.indexOf("=");
+    if (eqIndex <= 0) {
+      continue;
+    }
+
+    const key = withoutExport.slice(0, eqIndex).trim();
+    if (!ENV_KEY_PATTERN.test(key)) {
+      continue;
+    }
+
+    const rawValue = withoutExport.slice(eqIndex + 1).trim();
+    let value: string;
+    if (rawValue.startsWith('"')) {
+      value = parseDoubleQuotedValue(rawValue);
+    } else if (rawValue.startsWith("'")) {
+      value = parseSingleQuotedValue(rawValue);
+    } else {
+      value = rawValue.replace(/\s+#.*$/, "").trim();
+    }
+
+    if (value.length === 0) {
+      continue;
+    }
+
+    parsed[key] = value;
+  }
+
+  return parsed;
+}
+
+function readDevVarsFile(filePath: string): Record<string, string> {
+  if (!fs.existsSync(filePath)) {
+    return {};
+  }
+  if (!fs.statSync(filePath).isFile()) {
+    return {};
+  }
+  return parseDevVars(fs.readFileSync(filePath, "utf8"));
+}
+
+// 按 Wrangler 约定加载 .dev.vars 和 .dev.vars.<env>（不修改 process.env）
+export function loadDevVars(
+  devVarsDir: string,
+  envName?: string,
+): Record<string, string> {
+  const baseVars = readDevVarsFile(path.join(devVarsDir, ".dev.vars"));
+  const normalizedEnvName = envName?.trim();
+  if (!normalizedEnvName) {
+    return baseVars;
+  }
+  const envVars = readDevVarsFile(
+    path.join(devVarsDir, `.dev.vars.${normalizedEnvName}`),
+  );
+  return {
+    ...baseVars,
+    ...envVars,
+  };
+}
+
+// 合并环境变量副本，优先级：process.env > .dev.vars.<env> > .dev.vars
+export function resolveCheckEnv(
+  options?: {
+    devVarsDir?: string;
+    envName?: string;
+  },
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const merged: NodeJS.ProcessEnv = {};
+
+  if (options?.devVarsDir) {
+    Object.assign(merged, loadDevVars(options.devVarsDir, options.envName));
+  }
+
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (value !== undefined && value !== "") {
+      merged[key] = value;
+    }
+  }
+
+  return merged;
+}
 
 // 计算香农熵
 export function calculateShannonEntropy(str: string): number {
@@ -112,6 +248,8 @@ function isDemoMode(): boolean {
 
 // 导出的环境检查函数
 export async function checkEnvironmentVariables(options?: {
+  devVarsDir?: string;
+  envName?: string;
   runtimeSecretsAvailable?: boolean;
   strict?: boolean;
 }): Promise<void> {
@@ -126,11 +264,16 @@ export async function checkEnvironmentVariables(options?: {
     return;
   }
 
+  const effectiveEnv = resolveCheckEnv({
+    devVarsDir: options?.devVarsDir,
+    envName: options?.envName,
+  });
+
   rlog.info("> Checking environment variables...");
 
   // 检查可选的 root secret（MAIN_SECRET 或 DAILY_SALT_SECRET）
   for (const envVar of REQUIRED_ENV_VARS) {
-    const value = process.env[envVar.name];
+    const value = effectiveEnv[envVar.name];
 
     if (!value) {
       rlog.info(`  ○ ${envVar.name} is not set (optional)`);
@@ -147,7 +290,7 @@ export async function checkEnvironmentVariables(options?: {
 
   // 检查是否有至少一个可用的 secret 来源
   // 与 src/lib/secrets.ts 中的回退逻辑一致
-  if (!hasUsableSecretSource()) {
+  if (!hasUsableSecretSource(effectiveEnv)) {
     if (!runtimeSecretsAvailable) {
       if (!hasErrors) {
         rlog.info(
@@ -172,7 +315,7 @@ export async function checkEnvironmentVariables(options?: {
 
   // 检查推荐的环境变量
   for (const envVar of RECOMMENDED_ENV_VARS) {
-    const value = process.env[envVar.name];
+    const value = effectiveEnv[envVar.name];
 
     if (!value) {
       if (!runtimeSecretsAvailable) {

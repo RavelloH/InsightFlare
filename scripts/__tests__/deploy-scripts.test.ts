@@ -11,6 +11,9 @@ import { buildWorker, prebuildArgs } from "../build";
 import {
   checkEnvironmentVariables,
   hasUsableSecretSource,
+  loadDevVars,
+  parseDevVars,
+  resolveCheckEnv,
   validateSecret,
 } from "../check-env";
 import {
@@ -479,6 +482,177 @@ describe("prebuild.ts D1 resolution and secret precheck", () => {
     },
     30_000,
   );
+
+  it("executes local prebuild --skip-sdk using .dev.vars and .dev.vars.<env> without MAIN_SECRET in process.env", () => {
+    const fixture = createIsolatedWranglerFixture({
+      databaseName: "insightflare",
+      envBlock: { databaseName: "staging-local-db", name: "staging" },
+    });
+    try {
+      const envSpecificSecret = "k4M!9pQ2xV7zR1wN6bT0cH3jU8aF5dL=";
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars"),
+        [
+          "# Local development secrets",
+          `MAIN_SECRET=${LOW_ENTROPY_SECRET}`,
+          "",
+        ].join("\n"),
+      );
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars.staging"),
+        [
+          "# Staging overrides .dev.vars",
+          `MAIN_SECRET="${envSpecificSecret}" # trailing comment`,
+          'BOOTSTRAP_ADMIN_PASSWORD="strong-local-admin-password"',
+          "",
+        ].join("\n"),
+      );
+
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "WORKERS_CI",
+        "INSIGHTFLARE_D1_DATABASE",
+        "INSIGHTFLARE_D1_DATABASE_NAME",
+        "D1_DATABASE_NAME",
+        "INSIGHTFLARE_WRANGLER_CONFIG",
+        "INSIGHTFLARE_ENV",
+        "CLOUDFLARE_ENV",
+        "MAIN_SECRET",
+        "DAILY_SALT_SECRET",
+        "BOOTSTRAP_ADMIN_PASSWORD",
+        "DEMO_MODE",
+      ]);
+      const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+
+      // Default env reads weak MAIN_SECRET from .dev.vars and fails strict precheck.
+      const defaultResult = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--skip-sdk",
+          "--dry-run",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: cleanEnv,
+        },
+      );
+      expect(defaultResult.status).toBe(1);
+      expect(defaultResult.stdout + defaultResult.stderr).not.toContain(
+        LOW_ENTROPY_SECRET,
+      );
+
+      // Named --env staging loads .dev.vars.staging overriding .dev.vars and succeeds.
+      const stagingResult = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--skip-sdk",
+          "--env",
+          "staging",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: cleanEnv,
+        },
+      );
+      const combinedOutput = stagingResult.stdout + stagingResult.stderr;
+      expect(stagingResult.status, combinedOutput).toBe(0);
+      expect(combinedOutput).not.toContain(envSpecificSecret);
+      expect(combinedOutput).not.toContain("strong-local-admin-password");
+    } finally {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("ignores .dev.vars files during cf target prebuild checks", () => {
+    const fixture = createIsolatedWranglerFixture({
+      databaseName: "insightflare",
+    });
+    try {
+      // A weak secret in .dev.vars would fail checkEnvironmentVariables if loaded on cf target.
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars"),
+        `MAIN_SECRET=${SHORT_SECRET}\n`,
+      );
+
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "WORKERS_CI",
+        "INSIGHTFLARE_D1_DATABASE",
+        "INSIGHTFLARE_D1_DATABASE_NAME",
+        "D1_DATABASE_NAME",
+        "INSIGHTFLARE_WRANGLER_CONFIG",
+        "INSIGHTFLARE_ENV",
+        "CLOUDFLARE_ENV",
+        "MAIN_SECRET",
+        "DAILY_SALT_SECRET",
+        "BOOTSTRAP_ADMIN_PASSWORD",
+        "DEMO_MODE",
+      ]);
+      const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+      const result = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "cf",
+          "--allow-remote",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: cleanEnv,
+        },
+      );
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+    } finally {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
 
 describe("build.ts, publish.ts, and flattened generated deploy artifacts", () => {
@@ -2154,6 +2328,134 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
         strict: true,
       }),
     ).rejects.toThrow(/missing or invalid/);
+  });
+
+  it("parses .dev.vars syntax and ignores comments, blank lines, and empty assignments", () => {
+    const parsed = parseDevVars(
+      [
+        "\uFEFF# Top comment",
+        "",
+        "   # Indented comment",
+        "MAIN_SECRET=",
+        'EMPTY_DOUBLE=""',
+        "EMPTY_SINGLE=''",
+        `UNQUOTED_HASH=${STRONG_SECRET}`,
+        `INLINE_COMMENT=${STRONG_SECRET} # trailing note`,
+        "EQUALS_IN_VALUE=abc=def==",
+        'DOUBLE_QUOTED="line1\\nline2=val#kept" # comment after quote',
+        "SINGLE_QUOTED='literal\\nval=1#kept' # comment after single quote",
+        "export EXPORTED_KEY=exported=value",
+      ].join("\r\n"),
+    );
+
+    expect(parsed).toEqual({
+      DOUBLE_QUOTED: "line1\nline2=val#kept",
+      EQUALS_IN_VALUE: "abc=def==",
+      EXPORTED_KEY: "exported=value",
+      INLINE_COMMENT: STRONG_SECRET,
+      SINGLE_QUOTED: "literal\\nval=1#kept",
+      UNQUOTED_HASH: STRONG_SECRET,
+    });
+    expect(parsed.MAIN_SECRET).toBeUndefined();
+    expect(parsed.EMPTY_DOUBLE).toBeUndefined();
+    expect(parsed.EMPTY_SINGLE).toBeUndefined();
+  });
+
+  it("applies process.env > .dev.vars.<env> > .dev.vars precedence without mutating process.env", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "insightflare-devvars-"));
+    try {
+      const envSecret = "Z8x#4vB2nM!9qW6eR1tY5uI0oP3aS7dF";
+
+      // Missing files are treated as empty without failing loadDevVars.
+      expect(loadDevVars(dir)).toEqual({});
+      expect(loadDevVars(dir, "staging")).toEqual({});
+
+      // Empty assignment from .dev.vars.example still fails strict validation.
+      fs.writeFileSync(
+        path.join(dir, ".dev.vars"),
+        "MAIN_SECRET=\nBOOTSTRAP_ADMIN_PASSWORD=\n",
+      );
+      vi.stubEnv("DEMO_MODE", undefined);
+      vi.stubEnv("MAIN_SECRET", undefined);
+      vi.stubEnv("DAILY_SALT_SECRET", undefined);
+      vi.stubEnv("BOOTSTRAP_ADMIN_PASSWORD", undefined);
+
+      await expect(
+        checkEnvironmentVariables({
+          devVarsDir: dir,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // Weak secret in .dev.vars is rejected when not overridden.
+      fs.writeFileSync(
+        path.join(dir, ".dev.vars"),
+        `MAIN_SECRET=${LOW_ENTROPY_SECRET}\n`,
+      );
+      await expect(
+        checkEnvironmentVariables({
+          devVarsDir: dir,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // .dev.vars.<env> overrides .dev.vars.
+      fs.writeFileSync(
+        path.join(dir, ".dev.vars.staging"),
+        `MAIN_SECRET=${envSecret}\n`,
+      );
+      const mergedStaging = resolveCheckEnv(
+        { devVarsDir: dir, envName: "staging" },
+        {},
+      );
+      expect(mergedStaging.MAIN_SECRET).toBe(envSecret);
+
+      await expect(
+        checkEnvironmentVariables({
+          devVarsDir: dir,
+          envName: "staging",
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+
+      // process.env is never mutated by loading .dev.vars.
+      expect(process.env.MAIN_SECRET).toBeUndefined();
+
+      // process.env overrides both .dev.vars and .dev.vars.<env> (even if .dev.vars is weak).
+      fs.writeFileSync(
+        path.join(dir, ".dev.vars.staging"),
+        `MAIN_SECRET=${SHORT_SECRET}\n`,
+      );
+      vi.stubEnv("MAIN_SECRET", STRONG_SECRET);
+      const mergedWithProcessEnv = resolveCheckEnv(
+        { devVarsDir: dir, envName: "staging" },
+        { MAIN_SECRET: STRONG_SECRET },
+      );
+      expect(mergedWithProcessEnv.MAIN_SECRET).toBe(STRONG_SECRET);
+
+      await expect(
+        checkEnvironmentVariables({
+          devVarsDir: dir,
+          envName: "staging",
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+
+      // Omitting devVarsDir (as cf target does) ignores .dev.vars completely.
+      vi.stubEnv("MAIN_SECRET", undefined);
+      await expect(
+        checkEnvironmentVariables({
+          runtimeSecretsAvailable: false,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("aligns package.json MAIN_SECRET deploy metadata with the 32-character requirement", () => {

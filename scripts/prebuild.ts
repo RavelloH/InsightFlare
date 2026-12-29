@@ -93,6 +93,10 @@ export function migrationArgs(
 async function runPrecheck(
   runtime: PrebuildRuntime,
   options: CommonOptions,
+  devVarsOptions?: {
+    devVarsDir?: string;
+    envName?: string;
+  },
 ): Promise<void> {
   if (!shouldPrecheck(options.target)) {
     runtime.rlog.info("Precheck skipped for this target.");
@@ -100,6 +104,9 @@ async function runPrecheck(
   }
 
   await checkEnvironmentVariables({
+    devVarsDir:
+      options.target === "local" ? devVarsOptions?.devVarsDir : undefined,
+    envName: options.target === "local" ? devVarsOptions?.envName : undefined,
     runtimeSecretsAvailable: runtimeSecretsAvailable(options.target),
     strict: true,
   });
@@ -263,12 +270,21 @@ async function main(runtime: PrebuildRuntime): Promise<void> {
   runtime.logHeader(options);
   runtime.assertEnvironment(options);
   const initialConfigPath = resolveConfigPath(options.config);
-  validateEffectiveWranglerEnv(initialConfigPath, options.envName);
+  const { effectiveEnvName } = validateEffectiveWranglerEnv(
+    initialConfigPath,
+    options.envName,
+  );
   validateEffectiveTaskRunnerBinding(initialConfigPath, options);
 
   stages.push(
     await runtime.runStage(1, 4, "Checking environment", () =>
-      runPrecheck(runtime, options),
+      runPrecheck(runtime, options, {
+        devVarsDir:
+          options.target === "local"
+            ? path.dirname(initialConfigPath)
+            : undefined,
+        envName: options.target === "local" ? effectiveEnvName : undefined,
+      }),
     ),
   );
   let configPath = "";
