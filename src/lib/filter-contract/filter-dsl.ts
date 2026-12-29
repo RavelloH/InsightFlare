@@ -1,4 +1,4 @@
-import { analyzeFilterDocument } from "./filter-semantics";
+import { assertFilterSemantics } from "./filter-semantics";
 import {
   assertFilterAudience,
   type CanonicalJsonPath,
@@ -433,6 +433,8 @@ function tokenize(source: string): readonly Token[] {
       "invalid_token",
       start,
       `Unexpected character ${JSON.stringify(character)}.`,
+      1,
+      'operators as words and text in double quotes, such as page.path eq "/pricing"',
     );
   }
   return [...tokens, { kind: "end", start: source.length, end: source.length }];
@@ -634,7 +636,7 @@ class Parser {
         "unknown_operator",
         operatorToken,
         `Unknown filter operator ${JSON.stringify(operatorToken.value)}.`,
-        "a supported filter operator",
+        FILTER_OPERATOR_IDS.join(", "),
       );
     }
 
@@ -1280,6 +1282,7 @@ class Parser {
       "unknown_function",
       token,
       `Unknown filter expression function ${JSON.stringify(token.value)}.`,
+      "count, first, last, nth, sum, avg, min, max, countDistinct, add, sub, mul, div, time, bucket, periods, window, sequence, adjacent or without",
     );
   }
 
@@ -1427,7 +1430,7 @@ class Parser {
       "expected_value",
       this.current,
       "Expected a JSON string, number, boolean, or null value.",
-      "a JSON scalar value",
+      "a JSON scalar value, with text in double quotes",
     );
   }
 
@@ -1544,6 +1547,7 @@ function rethrowValidationError(
     code: error.code,
     offset: location.start,
     length: location.end - location.start,
+    expected: error.expected,
     source,
     cause: error,
   });
@@ -1583,7 +1587,11 @@ export function parseFilterDsl(
       registry,
     );
     if (options.validateSemantics !== false)
-      analyzeFilterDocument(normalized, registry);
+      assertFilterSemantics(
+        normalized,
+        { version: FILTER_DSL_VERSION, root },
+        registry,
+      );
     if (options.audience)
       assertFilterAudience(normalized, registry, options.audience);
   } catch (error) {

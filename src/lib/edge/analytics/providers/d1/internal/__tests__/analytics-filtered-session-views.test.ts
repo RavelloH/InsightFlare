@@ -4,8 +4,10 @@ import { describe, expect, it } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import {
+  countExpandedD1Selects,
   createD1DatabaseClient,
   D1_MAX_BOUND_PARAMETERS,
+  D1_MAX_EXPANDED_SELECTS,
   D1_MAX_SQL_UTF8_BYTES,
 } from "@/lib/db";
 import { explainQueryPlan } from "@/lib/db/__tests__/query-plan";
@@ -1406,6 +1408,9 @@ describe("formal sessions + views overview pair plan", () => {
           "analytics.filtered-session-overview-pair.wave-5",
         );
         expect(executed.query.sql).toMatch(/COUNT\s*\(\s*\*\s*\)/iu);
+        expect(countExpandedD1Selects(executed.query.sql)).toBeLessThanOrEqual(
+          D1_MAX_EXPANDED_SELECTS,
+        );
         measuredCosts.push({ label: scenario.label, ...executed });
         if (scenario.label === "Event-only candidate") {
           expect(expected).toEqual({ sessions: 1, views: 0 });

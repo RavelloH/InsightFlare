@@ -187,10 +187,16 @@ function unsupported(
 
 function compilationFailure(error: unknown): UnsupportedResult {
   if (error instanceof D1StatementBudgetError) {
+    const itemLabel =
+      error.item === "sql_bytes"
+        ? "SQL UTF-8 bytes"
+        : error.item === "bindings"
+          ? "bound parameters"
+          : "expanded SELECT clauses";
     return unsupported(
       "d1-query-budget-exceeded",
       "compiled-query",
-      (error.item === "sql_bytes" ? "SQL UTF-8 bytes" : "bound parameters") +
+      itemLabel +
         ": " +
         error.actual +
         " (limit " +

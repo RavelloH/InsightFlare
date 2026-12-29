@@ -11,6 +11,7 @@ import {
   runWithDimensionPageBatch,
 } from "@/lib/edge/analytics/providers/d1/internal/dimensions";
 import type { Env } from "@/lib/edge/types";
+import { waitForAllSharedReads } from "@/test/shared-reads";
 
 const window: QueryWindow = {
   startMs: 1_000,
@@ -20,6 +21,7 @@ const window: QueryWindow = {
 };
 
 describe("entry and exit pages of sessions", () => {
+  waitForAllSharedReads();
   let db: DatabaseSync;
   let env: Env;
   let sent: string[];
