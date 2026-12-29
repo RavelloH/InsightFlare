@@ -924,11 +924,17 @@ export async function handleCollectRequest(
     acceptedAt: Date.now(),
   };
 
-  const bodyResult = logger
-    ? await logger.measure("collect.request_body_read", () =>
-        readBoundedBody(requestWithCf, BODY_SIZE_LIMITS.COLLECT),
-      )
-    : await readBoundedBody(requestWithCf, BODY_SIZE_LIMITS.COLLECT);
+  let bodyResult: Awaited<ReturnType<typeof readBoundedBody>>;
+  try {
+    bodyResult = logger
+      ? await logger.measure("collect.request_body_read", () =>
+          readBoundedBody(requestWithCf, BODY_SIZE_LIMITS.COLLECT),
+        )
+      : await readBoundedBody(requestWithCf, BODY_SIZE_LIMITS.COLLECT);
+  } catch {
+    logger?.warn("collect.rejected.invalid_json");
+    return jsonError(origin, "Invalid JSON payload", 400);
+  }
   if (!bodyResult.ok && bodyResult.reason === "too_large") {
     return payloadTooLargeResponse(BODY_SIZE_LIMITS.COLLECT);
   }

@@ -1718,4 +1718,40 @@ describe("collect route", () => {
     });
     expect(readSiteTrackingConfigMock).not.toHaveBeenCalled();
   });
+
+  it("returns HTTP 400 with CORS headers when the collect body stream reader rejects", async () => {
+    const request = new Request("https://collector.test/collect", {
+      method: "POST",
+      headers: {
+        "cf-connecting-ip": "203.0.113.10",
+        "content-type": "application/json",
+      },
+      body: new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(new Error("stream read failed"));
+        },
+      }),
+      duplex: "half",
+    } as RequestInit);
+    const getHeader = request.headers.get.bind(request.headers);
+    vi.spyOn(request.headers, "get").mockImplementation((name) =>
+      name.toLowerCase() === "origin" ? "https://example.com" : getHeader(name),
+    );
+
+    const response = await handleCollectRequest(
+      request,
+      env as never,
+      ctx as never,
+      new URL(request.url),
+    );
+    expect(response.status).toBe(400);
+    expect(response.headers.get("access-control-allow-origin")).toBe(
+      "https://example.com",
+    );
+    await expect(response.json()).resolves.toEqual({
+      ok: false,
+      error: "Invalid JSON payload",
+    });
+    expect(readSiteTrackingConfigMock).not.toHaveBeenCalled();
+  });
 });

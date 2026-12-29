@@ -291,6 +291,51 @@ describe("Form Validation and Parser Helpers", () => {
         ok: false,
         reason: "invalid_body",
       });
+
+      const erroredStreamReq = {
+        headers: new Headers({ "content-type": "application/json" }),
+        body: new ReadableStream<Uint8Array>({
+          pull(controller) {
+            controller.error(new Error("stream read failed"));
+          },
+        }),
+      } as unknown as Request;
+      await expect(
+        parseBoundedRequestBody(erroredStreamReq, 1024),
+      ).resolves.toEqual({
+        ok: false,
+        reason: "invalid_body",
+      });
+    });
+
+    it("supports allowEmpty and fallbackJsonWithoutContentType when requested", async () => {
+      const emptyReq = new Request("http://localhost/api", { method: "POST" });
+      await expect(
+        parseBoundedRequestBody(emptyReq, 1024, {
+          allowEmpty: true,
+          fallbackJsonWithoutContentType: true,
+        }),
+      ).resolves.toEqual({ ok: true, body: {} });
+
+      const whitespaceJson = new Request("http://localhost/api", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "   ",
+      });
+      await expect(
+        parseBoundedRequestBody(whitespaceJson, 1024, { allowEmpty: true }),
+      ).resolves.toEqual({ ok: true, body: {} });
+
+      const noCtJson = new Request("http://localhost/api", {
+        method: "POST",
+        body: JSON.stringify({ next: "/en/app" }),
+      });
+      await expect(
+        parseBoundedRequestBody(noCtJson, 1024, {
+          allowEmpty: true,
+          fallbackJsonWithoutContentType: true,
+        }),
+      ).resolves.toEqual({ ok: true, body: { next: "/en/app" } });
     });
   });
 

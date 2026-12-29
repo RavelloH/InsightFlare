@@ -75,6 +75,11 @@ export type BoundedRequestBodyResult =
   | { readonly ok: true; readonly body: Record<string, unknown> }
   | { readonly ok: false; readonly reason: "too_large" | "invalid_body" };
 
+export interface ParseBoundedRequestBodyOptions {
+  readonly allowEmpty?: boolean;
+  readonly fallbackJsonWithoutContentType?: boolean;
+}
+
 /**
  * Read and parse a request body within maxSize bytes.
  * Supports application/json, application/x-www-form-urlencoded, and multipart/form-data.
@@ -82,23 +87,39 @@ export type BoundedRequestBodyResult =
 export async function parseBoundedRequestBody(
   request: Request,
   maxSize: number,
+  options?: ParseBoundedRequestBodyOptions,
 ): Promise<BoundedRequestBodyResult> {
-  const bounded = await readBoundedBody(request, maxSize);
+  let bounded: Awaited<ReturnType<typeof readBoundedBody>>;
+  try {
+    bounded = await readBoundedBody(request, maxSize);
+  } catch {
+    return { ok: false, reason: "invalid_body" };
+  }
   if (!bounded.ok) {
-    return {
-      ok: false,
-      reason: bounded.reason === "too_large" ? "too_large" : "invalid_body",
-    };
+    if (bounded.reason === "too_large") {
+      return { ok: false, reason: "too_large" };
+    }
+    if (options?.allowEmpty) {
+      return { ok: true, body: {} };
+    }
+    return { ok: false, reason: "invalid_body" };
   }
 
   const rawContentType = request.headers.get("content-type") || "";
   const ct = rawContentType.toLowerCase();
 
-  if (ct.includes("application/json")) {
+  if (
+    ct.includes("application/json") ||
+    (options?.fallbackJsonWithoutContentType &&
+      (ct.trim().length === 0 || ct.startsWith("text/plain")))
+  ) {
     try {
       const text = new TextDecoder("utf-8", { fatal: true }).decode(
         bounded.bytes,
       );
+      if (options?.allowEmpty && text.trim().length === 0) {
+        return { ok: true, body: {} };
+      }
       const parsed: unknown = JSON.parse(text);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         return { ok: false, reason: "invalid_body" };
