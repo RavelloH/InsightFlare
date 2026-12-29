@@ -30,7 +30,6 @@ import {
 import type { Env } from "@/lib/edge/types";
 
 import {
-  buildTimeBuckets,
   buildVisitSourceCteForSites,
   queryD1All,
   timeBucketCase,
@@ -38,9 +37,14 @@ import {
   visitSourceBindingsForSites,
 } from "./core";
 import {
-  countExploreVisits,
-  measureExploreEvents,
-} from "./explore-shared-reads";
+  createExploreReadBudget,
+  exploreEventReads,
+  exploreLimits,
+  exploreReadRange,
+  MAX_EXPLORE_GROUPS,
+  planReference,
+  refuseExplore,
+} from "./explore-budget";
 import {
   attachExploreStatistics,
   MAX_GROUPED_VISITS,
@@ -55,17 +59,13 @@ import {
   type TeamExploreFactStatementBudget,
 } from "./team";
 import {
-  boundedReadRange,
-  expensive,
+  exploreBuckets,
   invalid,
-  MAX_GROUPS,
-  MAX_PAYLOAD_BYTES,
-  MAX_PAYLOAD_NODES,
   MAX_VALUE_BYTES,
-  MAX_VISITS,
   numeric,
   presentVisitExplore,
   projectedName,
+  tooManyGroups,
   VALID_VISIT_DURATION,
   windowFor,
   wireRange,
@@ -180,7 +180,7 @@ function planEntities(
   budget: TeamExploreFactStatementBudget,
 ) {
   if (!siteIds.length) return undefined;
-  const range = boundedReadRange(input);
+  const range = exploreReadRange(input);
   const window = windowFor(input.time);
   const filters = input.filters ?? EMPTY_FILTER_DOCUMENT;
   const { atoms, outputs } = atomsFor(input);
@@ -195,16 +195,9 @@ function planEntities(
   const scoped = Boolean(filters.root) || countsEvents;
   if (scoped && !scopedFilterMetadata(filters))
     invalid("filters", "scoped_dataset_metadata_required");
-  const width = window.endExclusiveMs - window.startMs;
-  if (
-    (input.interval === "minute" && width > MAX_GROUPS * 60_000) ||
-    (input.interval === "hour" && width > MAX_GROUPS * 3_600_000)
-  )
-    expensive();
   const buckets = input.interval
-    ? buildTimeBuckets(window, input.interval)
+    ? exploreBuckets(window, input.interval)
     : undefined;
-  if (buckets && (!buckets.length || buckets.length > MAX_GROUPS)) expensive();
   let shards;
   try {
     shards = scoped
@@ -221,7 +214,7 @@ function planEntities(
       error instanceof Error &&
       error.message === "team_dashboard_filter_binding_limit"
     )
-      expensive();
+      refuseExplore();
     throw error;
   }
   // An order statistic has no additive per-shard state.
@@ -316,7 +309,19 @@ async function readEntities(
     (input.dimensions?.length ?? 0) <= 1 &&
     statistics.length === 1 &&
     supportsFrequencyProjection(statistics);
-  const visitLimit = frequencies ? MAX_GROUPED_VISITS : MAX_VISITS;
+  const visitLimit = frequencies
+    ? MAX_GROUPED_VISITS
+    : exploreLimits(input.filters).facts;
+  const budget = createExploreReadBudget(
+    env,
+    {
+      filters: input.filters,
+      range,
+      report: input.time.range,
+      visitLimit,
+    },
+    guard,
+  );
   const key = input.source === "session" ? "session_id" : "visitor_id";
   const dims = input.dimensions ?? [];
   const names = dims.map((_, i) => `d${i}`);
@@ -402,36 +407,16 @@ async function readEntities(
   const groups = new Map<string, Group>();
   let statisticsByKey:
     Awaited<ReturnType<typeof readExploreStatistics>>["byKey"] | undefined;
-  let visits = 0,
-    events = 0,
-    nodes = 0,
-    bytes = 0,
-    candidates = 0;
+  let candidates = 0;
   for (const shard of plan.shards) {
     const { siteIds: chunk, dataset } = shard;
     guard();
-    const count = await countExploreVisits(env, chunk, range, visitLimit);
-    guard();
-    if (count === undefined || (visits += count) > visitLimit) expensive();
-    if (plan.readsEvents(shard)) {
-      const eventBudget = await measureExploreEvents(
-        env,
-        chunk,
-        range,
-        MAX_VISITS,
-      );
-      guard();
-      if (!eventBudget) expensive();
-      events += eventBudget.n;
-      nodes += eventBudget.nodes;
-      bytes += eventBudget.bytes;
-      if (
-        events > MAX_VISITS ||
-        nodes > MAX_PAYLOAD_NODES ||
-        bytes > MAX_PAYLOAD_BYTES
-      )
-        expensive();
-    }
+    await budget.admit(chunk, {
+      visits: true,
+      ...(plan.readsEvents(shard)
+        ? { events: exploreEventReads(input.filters) }
+        : {}),
+    });
     const order = `PARTITION BY site_pk,${key} ORDER BY started_at`;
     const rank = `, ROW_NUMBER() OVER (${order},visit_id) AS first_rank,
           ROW_NUMBER() OVER (${order} DESC,visit_id DESC) AS last_rank`;
@@ -498,8 +483,8 @@ async function readEntities(
           "(SELECT sum(views) FROM entities) AS candidate_count",
         ].join(
           ",",
-        )} FROM stats_groups${names.length ? ` ORDER BY ${names.join(",")}` : ""} LIMIT ${MAX_GROUPS + 1}`
-      : `SELECT ${aggregates.join(",")} FROM projected ${groupBy} LIMIT ${MAX_GROUPS + 1}`;
+        )} FROM stats_groups${names.length ? ` ORDER BY ${names.join(",")}` : ""} LIMIT ${MAX_EXPLORE_GROUPS + 1}`
+      : `SELECT ${aggregates.join(",")} FROM projected ${groupBy} LIMIT ${MAX_EXPLORE_GROUPS + 1}`;
     const bindings = dataset
       ? dataset.bindings.map((binding) => binding.value)
       : visitSourceBindingsForSites(chunk, window);
@@ -507,7 +492,7 @@ async function readEntities(
       new TextEncoder().encode(ctes + aggregate).byteLength >
       D1_MAX_SQL_UTF8_BYTES
     )
-      expensive();
+      refuseExplore();
     let raw: Record<string, unknown>[];
     if (statistics.length) {
       const sample = ({ field }: { readonly field: EntityValue }) =>
@@ -560,14 +545,14 @@ async function readEntities(
       );
     guard();
     candidates += Number(raw[0]?.candidate_count ?? 0);
+    if (raw.length > MAX_EXPLORE_GROUPS) tooManyGroups(raw.length);
     if (
-      raw.length > MAX_GROUPS ||
       candidates > visitLimit ||
       raw.some((row) =>
         names.some((name) => Number(row[`bytes_${name}`]) > MAX_VALUE_BYTES),
       )
     )
-      expensive();
+      refuseExplore();
     for (const row of raw) {
       const dimensions: ExploreRow["dimensions"] = Object.fromEntries(
         dims.map(({ id }, i) => [id, decode(row[`d${i}`], i)]),
@@ -579,7 +564,7 @@ async function readEntities(
         values: {},
       };
       groups.set(groupKey, group);
-      if (groups.size > MAX_GROUPS) expensive();
+      if (groups.size > MAX_EXPLORE_GROUPS) tooManyGroups(groups.size);
       group.entities += numeric(row.entities, true) ?? 0;
       const merge = (id: string, reduce: "sum" | "min" | "max") => {
         const next = numeric(row[id]);
@@ -665,7 +650,7 @@ export async function queryEntityExploreFromD1(
         const budget = createTeamExploreFactStatementBudget();
         const plan = planEntities(siteIds, current, budget);
         const referencePlan = reference
-          ? planEntities(siteIds, reference, budget)
+          ? planReference(() => planEntities(siteIds, reference, budget))
           : undefined;
         return (side: EntityExploreQuery) =>
           readEntities(

@@ -16,6 +16,7 @@ import {
   analyticsFilterFieldsForPrincipal,
   assertAnalyticsFilterAccess,
 } from "@/lib/edge/analytics/contract/filter-access";
+import type { QueryLimitExceeded } from "@/lib/edge/analytics/contract/query-limit";
 import type { Env } from "@/lib/edge/types";
 import {
   analyticsFilterRegistry,
@@ -281,6 +282,53 @@ describe("MCP boundary errors", () => {
     [{ kind: "not-found", resource: "event" }, "record_not_found"],
   ])("maps domain error %j without leaking private details", (error, code) => {
     expect(() => throwMcpAnalyticsError(error)).toThrow(code);
+  });
+
+  it("says which limit a query went over and what to narrow", () => {
+    const describeLimit = (exceeded?: QueryLimitExceeded) => {
+      try {
+        throwMcpAnalyticsError({
+          kind: "query-cost-exceeded",
+          cost: 10_000,
+          ...(exceeded ? { exceeded } : {}),
+        });
+      } catch (error) {
+        return describeMcpError(error, "query");
+      }
+    };
+    expect(
+      describeLimit({
+        resource: "events",
+        limit: 50_000,
+        actual: 81_234,
+        fitsFromMs: Date.UTC(2026, 11, 8, 3),
+      }),
+    ).toMatchObject({
+      code: "query_too_expensive",
+      retryable: false,
+      message: "The query has 81,234 events to read; the limit is 50,000.",
+      recovery: expect.stringMatching(
+        /shorter time range.*eventTargets.*From 2026-12-08T03:00:00.000Z on, the same query fits\.$/,
+      ),
+    });
+    expect(
+      describeLimit({
+        resource: "visits",
+        limit: 20_000,
+        actual: 40_000,
+        atLeast: true,
+        beyondRange: true,
+        reference: true,
+      }),
+    ).toMatchObject({
+      message:
+        "The comparison period has at least 40,000 visits to read; the limit is 20,000.",
+      recovery: expect.stringContaining("time gte @range.start AND"),
+    });
+    expect(describeLimit()).toMatchObject({
+      code: "query_too_expensive",
+      message: "Reduce the time range, dimensions or query count.",
+    });
   });
 });
 describe("MCP page snapshots", () => {

@@ -11,6 +11,7 @@ import type { RealtimeViewsBaseline } from "@/lib/realtime/types";
 import type { RealtimeEvent, RealtimeVisit } from "@/schemas/realtime";
 
 import type { FunnelProgressionScope, FunnelStepV2 } from "./funnel-config";
+import type { QueryLimitExceeded } from "./query-limit";
 import type { ScopedFilterPlan } from "./scoped-filter";
 /** Branded primitives keep protocol strings and unvalidated numbers out of the domain layer. */
 export type Brand<T, Name extends string> = T & {
@@ -242,7 +243,11 @@ export interface InputIssue {
 export type AnalyticsDomainError =
   | { readonly kind: "request-cancelled" }
   | { readonly kind: "deadline-exceeded" }
-  | { readonly kind: "query-cost-exceeded"; readonly cost: number }
+  | {
+      readonly kind: "query-cost-exceeded";
+      readonly cost: number;
+      readonly exceeded?: QueryLimitExceeded;
+    }
   | { readonly kind: "invalid-input"; readonly issues: readonly InputIssue[] }
   | { readonly kind: "invalid-cursor"; readonly cursorKind: string }
   | {

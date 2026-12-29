@@ -118,6 +118,7 @@ import {
 } from "./discovery";
 import {
   describeMcpError,
+  McpQueryLimitError,
   referenceQueryError,
   throwMcpAnalyticsError,
 } from "./errors";
@@ -209,7 +210,9 @@ export async function executeScopedMcpExplore(
         })),
         { topic: "query_scoped_explore" },
       );
-    throw Error(result.code);
+    throw result.exceeded
+      ? new McpQueryLimitError(result.exceeded)
+      : Error(result.code);
   }
   const { data } = result;
   return data.mode === "discover"
