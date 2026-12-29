@@ -3200,6 +3200,200 @@ describe("static card schema", () => {
         expect(inferred.get("avg")).toMatchObject({ status: "known" });
       }
     }
+
+    // Repeated/rekeyed paths must preserve explicit denial during static schema
+    // inference (unpivot of duplicated estimated visitors, mixed observed +
+    // estimated unpivot where source[0] is eligible, group-key, pivot rowField).
+    const makeUnpivotedGapFillCard = (
+      mode: "duplicate-estimated" | "mixed-observed-first",
+      downstream:
+        | { kind: "group"; operation: "avg" }
+        | { kind: "window"; operation: "rollingAvg" | "cumulativeAvg" },
+    ) => {
+      const prefix =
+        mode === "duplicate-estimated"
+          ? [
+              {
+                id: "filled",
+                kind: "gapFill" as const,
+                inputs: ["trend"],
+                params: { timeField: "time", missing: "previous" as const },
+              },
+              {
+                id: "proj",
+                kind: "project" as const,
+                inputs: ["filled"],
+                params: {
+                  fields: [
+                    { fieldId: "time" },
+                    { fieldId: "value", as: "a" },
+                    { fieldId: "value", as: "b" },
+                  ],
+                },
+              },
+              {
+                id: "unpivoted",
+                kind: "unpivot" as const,
+                inputs: ["proj"],
+                params: {
+                  keyFields: ["time"],
+                  fields: ["a", "b"],
+                  nameField: "name",
+                  valueField: "unpivoted_value",
+                },
+              },
+            ]
+          : [
+              {
+                id: "obs",
+                kind: "gapFill" as const,
+                inputs: ["trend"],
+                params: { timeField: "time", missing: "empty" as const },
+              },
+              {
+                id: "est",
+                kind: "gapFill" as const,
+                inputs: ["trend"],
+                params: { timeField: "time", missing: "previous" as const },
+              },
+              {
+                id: "obsProj",
+                kind: "project" as const,
+                inputs: ["obs"],
+                params: {
+                  fields: [{ fieldId: "time" }, { fieldId: "value", as: "a" }],
+                },
+              },
+              {
+                id: "estProj",
+                kind: "project" as const,
+                inputs: ["est"],
+                params: {
+                  fields: [{ fieldId: "time" }, { fieldId: "value", as: "b" }],
+                },
+              },
+              {
+                id: "aligned",
+                kind: "align" as const,
+                inputs: ["obsProj", "estProj"],
+                params: {
+                  mode: "inner" as const,
+                  keys: [{ left: "time", right: "time" }],
+                  matchAbsent: "never" as const,
+                  broadcast: "none" as const,
+                  rightFields: [{ fieldId: "b", as: "b" }],
+                },
+              },
+              {
+                id: "unpivoted",
+                kind: "unpivot" as const,
+                inputs: ["aligned"],
+                params: {
+                  keyFields: ["time"],
+                  fields: ["a", "b"],
+                  nameField: "name",
+                  valueField: "unpivoted_value",
+                },
+              },
+            ];
+      return dashboardCardV2Schema.parse({
+        id: `unpivoted-gapfill-${mode}-${downstream.operation}`,
+        queries: [
+          {
+            id: "trend",
+            kind: "explore",
+            source: { type: "site", siteId: "s1" },
+            context: { filterMode: "inherit", scopePreference: "auto" },
+            definition: {
+              source: "visit",
+              dimensions: [
+                { id: "time", field: { kind: "visit", field: "visitedAt" } },
+              ],
+              interval: "day",
+              measures: [
+                { id: "value", operation: "metric", metric: "visitors" },
+              ],
+            },
+          },
+        ],
+        transforms: [
+          ...prefix,
+          downstream.kind === "window"
+            ? {
+                id: "avg",
+                kind: "window",
+                inputs: ["unpivoted"],
+                params: {
+                  operation: downstream.operation,
+                  fieldId: "unpivoted_value",
+                  as: "smooth",
+                  ...(downstream.operation === "rollingAvg"
+                    ? { frame: 3 }
+                    : {}),
+                  partitionBy: ["name"],
+                  order: [
+                    {
+                      fieldId: "time",
+                      direction: "asc",
+                      absent: "last",
+                    },
+                  ],
+                },
+              }
+            : {
+                id: "avg",
+                kind: "group",
+                inputs: ["unpivoted"],
+                params: {
+                  keys: [],
+                  measures: [
+                    {
+                      operator: "avg",
+                      fieldId: "unpivoted_value",
+                      as: "mean_val",
+                    },
+                  ],
+                },
+              },
+        ],
+        visualization: {
+          mode: "preset",
+          presetId: "line",
+          presetVersion: 1,
+          bindings: {},
+        },
+      });
+    };
+
+    for (const mode of [
+      "duplicate-estimated",
+      "mixed-observed-first",
+    ] as const) {
+      for (const downstream of [
+        { kind: "group", operation: "avg" } as const,
+        { kind: "window", operation: "rollingAvg" } as const,
+        { kind: "window", operation: "cumulativeAvg" } as const,
+      ]) {
+        const inferred = inferCanvasCardSchema(
+          makeUnpivotedGapFillCard(mode, downstream),
+        );
+        const unpivoted = inferred.get("unpivoted");
+        expect(unpivoted).toMatchObject({ status: "known" });
+        if (unpivoted?.status === "known") {
+          expect(
+            unpivoted.columns.find((c) => c.id === "unpivoted_value"),
+          ).toMatchObject({
+            aggregation: "visitors",
+            additivity: "non-additive",
+            equalWeightAverageable: false,
+          });
+        }
+        expect(inferred.get("avg")).toMatchObject({
+          status: "error",
+          code: "unsupported_shape",
+        });
+      }
+    }
   });
 
   it("matches the columns every showcase card actually reads", async () => {

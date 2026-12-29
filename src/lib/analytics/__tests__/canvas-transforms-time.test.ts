@@ -1174,4 +1174,592 @@ describe("Canvas time periods", () => {
       }
     }
   });
+
+  it("preserves explicit denial across repeated/rekeyed columns (unpivot, mixed provenance, pivot, align broadcast, group-key)", () => {
+    const window = {
+      fromMs: Date.UTC(2026, 2, 1),
+      toMs: Date.UTC(2026, 2, 4),
+      timeZone: "UTC",
+    };
+    const daily: DatasetTable = {
+      kind: "table",
+      id: "q",
+      columns: [
+        at("day"),
+        {
+          id: "visitors",
+          label: "Visitors",
+          role: "measure",
+          type: "integer",
+          unit: "count",
+          nullable: true,
+          aggregation: "traffic.visitors",
+          additivity: "non-additive",
+          semanticType: null,
+        },
+        {
+          id: "views",
+          label: "Views",
+          role: "measure",
+          type: "integer",
+          unit: "count",
+          nullable: false,
+          aggregation: "traffic.views",
+          additivity: "additive",
+          semanticType: null,
+        },
+      ],
+      rows: [
+        {
+          key: [v(Date.UTC(2026, 2, 1))],
+          values: {
+            at: v(Date.UTC(2026, 2, 1)),
+            visitors: v(10),
+            views: v(100),
+          },
+        },
+        // March 2 is missing.
+        {
+          key: [v(Date.UTC(2026, 2, 3))],
+          values: {
+            at: v(Date.UTC(2026, 2, 3)),
+            visitors: v(30),
+            views: v(300),
+          },
+        },
+      ],
+      metadata: {
+        window,
+        grain: "day",
+        factSource: "visit",
+        provenance: "raw",
+        precision: "exact",
+        completeness: "complete",
+        observedPeriods: { untilMs: window.toMs },
+      },
+    };
+    const order = [
+      { fieldId: "at", direction: "asc" as const, absent: "last" as const },
+    ];
+
+    const assertAverageRejected = (
+      inputs: readonly DatasetTable[],
+      prefix: readonly CanvasTransform[],
+      inputId: string,
+      fieldId: string,
+      windowPartition: readonly string[] = [],
+      windowOrder: readonly {
+        fieldId: string;
+        direction: "asc" | "desc";
+        absent: "first" | "last";
+      }[] = order,
+    ) => {
+      const base = executeCanvasTransforms(inputs, prefix);
+      if (!base.ok) throw new Error(JSON.stringify(base.issue));
+      const baseTable = base.datasets.get(inputId)!;
+      if (baseTable.kind !== "table") throw new Error("expected table");
+      const col = baseTable.columns.find((c) => c.id === fieldId)!;
+      expect(col.equalWeightAverageable).toBe(false);
+      expect(canEqualWeightAverageCanvasColumn(col)).toBe(false);
+
+      expect(
+        executeCanvasTransforms(inputs, [
+          ...prefix,
+          step({
+            id: "avg",
+            kind: "group",
+            inputs: [inputId],
+            params: {
+              keys: [],
+              measures: [{ operator: "avg", fieldId, as: "mean_val" }],
+            },
+          }),
+        ]),
+      ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+
+      for (const avgOp of ["rollingAvg", "cumulativeAvg"] as const) {
+        expect(
+          executeCanvasTransforms(inputs, [
+            ...prefix,
+            step({
+              id: "avg",
+              kind: "window",
+              inputs: [inputId],
+              params: {
+                operation: avgOp,
+                fieldId,
+                as: "smooth_val",
+                ...(avgOp === "rollingAvg" ? { frame: 3 } : {}),
+                partitionBy: [...windowPartition],
+                order: [...windowOrder],
+              },
+            }),
+          ]),
+        ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+      }
+    };
+
+    // 1. Exact regression: gapFill(previous/next/linear) -> project visitors twice
+    // (a, b, retaining at) -> unpivot(a, b -> value) -> group.avg / rollingAvg / cumulativeAvg.
+    for (const missing of ["previous", "next", "linear"] as const) {
+      assertAverageRejected(
+        [daily],
+        [
+          step({
+            id: "filled",
+            kind: "gapFill",
+            inputs: ["q"],
+            params: { timeField: "at", missing },
+          }),
+          step({
+            id: "proj",
+            kind: "project",
+            inputs: ["filled"],
+            params: {
+              fields: [
+                { fieldId: "at" },
+                { fieldId: "visitors", as: "a" },
+                { fieldId: "visitors", as: "b" },
+              ],
+            },
+          }),
+          step({
+            id: "unpivoted",
+            kind: "unpivot",
+            inputs: ["proj"],
+            params: {
+              keyFields: ["at"],
+              fields: ["a", "b"],
+              nameField: "name",
+              valueField: "value",
+            },
+          }),
+        ],
+        "unpivoted",
+        "value",
+        ["name"],
+      );
+    }
+
+    // 2. Mixed source provenance in unpivot: first column is eligible observed
+    // visitors (gapFill empty), second column is denied estimated visitors
+    // (gapFill previous). Eligibility must NOT be restored from source[0].
+    assertAverageRejected(
+      [daily],
+      [
+        step({
+          id: "observed",
+          kind: "gapFill",
+          inputs: ["q"],
+          params: { timeField: "at", missing: "empty" },
+        }),
+        step({
+          id: "estimated",
+          kind: "gapFill",
+          inputs: ["q"],
+          params: { timeField: "at", missing: "previous" },
+        }),
+        step({
+          id: "obsProj",
+          kind: "project",
+          inputs: ["observed"],
+          params: {
+            fields: [{ fieldId: "at" }, { fieldId: "visitors", as: "a" }],
+          },
+        }),
+        step({
+          id: "estProj",
+          kind: "project",
+          inputs: ["estimated"],
+          params: {
+            fields: [{ fieldId: "at" }, { fieldId: "visitors", as: "b" }],
+          },
+        }),
+        step({
+          id: "aligned",
+          kind: "align",
+          inputs: ["obsProj", "estProj"],
+          params: {
+            mode: "inner",
+            keys: [{ left: "at", right: "at" }],
+            matchAbsent: "never",
+            broadcast: "none",
+            rightFields: [{ fieldId: "b", as: "b" }],
+          },
+        }),
+        step({
+          id: "unpivoted",
+          kind: "unpivot",
+          inputs: ["aligned"],
+          params: {
+            keyFields: ["at"],
+            fields: ["a", "b"],
+            nameField: "name",
+            valueField: "value",
+          },
+        }),
+      ],
+      "unpivoted",
+      "value",
+      ["name"],
+    );
+
+    // 3. Unpivot keyField path: estimated visitors carried in keyFields when
+    // repeated across unpivoted rows retains equalWeightAverageable: false.
+    assertAverageRejected(
+      [daily],
+      [
+        step({
+          id: "filled",
+          kind: "gapFill",
+          inputs: ["q"],
+          params: { timeField: "at", missing: "previous" },
+        }),
+        step({
+          id: "proj",
+          kind: "project",
+          inputs: ["filled"],
+          params: {
+            fields: [
+              { fieldId: "at" },
+              { fieldId: "visitors" },
+              { fieldId: "views", as: "v1" },
+              { fieldId: "views", as: "v2" },
+            ],
+          },
+        }),
+        step({
+          id: "unpivoted",
+          kind: "unpivot",
+          inputs: ["proj"],
+          params: {
+            keyFields: ["at", "visitors"],
+            fields: ["v1", "v2"],
+            nameField: "name",
+            valueField: "value",
+          },
+        }),
+      ],
+      "unpivoted",
+      "visitors",
+      ["name"],
+    );
+
+    // 4. Group-key path: estimated visitors used as a group key retains denial.
+    assertAverageRejected(
+      [daily],
+      [
+        step({
+          id: "filled",
+          kind: "gapFill",
+          inputs: ["q"],
+          params: { timeField: "at", missing: "previous" },
+        }),
+        step({
+          id: "grouped",
+          kind: "group",
+          inputs: ["filled"],
+          params: {
+            keys: ["visitors"],
+            measures: [{ operator: "countRows", as: "days" }],
+          },
+        }),
+      ],
+      "grouped",
+      "visitors",
+      [],
+      [{ fieldId: "visitors", direction: "asc", absent: "last" }],
+    );
+
+    // 5. Pivot rowField path and pivot -> unpivot exclusive parts of estimated visitors.
+    assertAverageRejected(
+      [daily],
+      [
+        step({
+          id: "filled",
+          kind: "gapFill",
+          inputs: ["q"],
+          params: { timeField: "at", missing: "previous" },
+        }),
+        step({
+          id: "pivoted",
+          kind: "pivot",
+          inputs: ["filled"],
+          params: {
+            rowFields: ["visitors"],
+            columnField: "at",
+            measures: ["views"],
+          },
+        }),
+      ],
+      "pivoted",
+      "visitors",
+      [],
+      [{ fieldId: "visitors", direction: "asc", absent: "last" }],
+    );
+
+    const dailyBySeries: DatasetTable = {
+      ...daily,
+      id: "qs",
+      columns: [
+        daily.columns[0]!,
+        {
+          id: "series",
+          label: "Series",
+          role: "dimension",
+          type: "string",
+          unit: null,
+          nullable: false,
+          aggregation: null,
+          additivity: "unknown",
+          semanticType: null,
+        },
+        daily.columns[1]!,
+      ],
+      rows: [
+        {
+          key: [v(Date.UTC(2026, 2, 1)), v("a")],
+          values: {
+            at: v(Date.UTC(2026, 2, 1)),
+            series: v("a"),
+            visitors: v(10),
+          },
+        },
+        {
+          key: [v(Date.UTC(2026, 2, 3)), v("a")],
+          values: {
+            at: v(Date.UTC(2026, 2, 3)),
+            series: v("a"),
+            visitors: v(30),
+          },
+        },
+        {
+          key: [v(Date.UTC(2026, 2, 1)), v("b")],
+          values: {
+            at: v(Date.UTC(2026, 2, 1)),
+            series: v("b"),
+            visitors: v(20),
+          },
+        },
+        {
+          key: [v(Date.UTC(2026, 2, 3)), v("b")],
+          values: {
+            at: v(Date.UTC(2026, 2, 3)),
+            series: v("b"),
+            visitors: v(40),
+          },
+        },
+      ],
+    };
+    const pivotedEst = executeCanvasTransforms(
+      [dailyBySeries],
+      [
+        step({
+          id: "filled",
+          kind: "gapFill",
+          inputs: ["qs"],
+          params: { timeField: "at", missing: "previous" },
+        }),
+        step({
+          id: "pivoted",
+          kind: "pivot",
+          inputs: ["filled"],
+          params: {
+            rowFields: ["at"],
+            columnField: "series",
+            measures: ["visitors"],
+          },
+        }),
+      ],
+    );
+    if (!pivotedEst.ok) throw new Error(JSON.stringify(pivotedEst.issue));
+    const pivotedEstTable = pivotedEst.datasets.get("pivoted")!;
+    if (pivotedEstTable.kind !== "table") throw new Error("expected table");
+    const pivotMeasureIds = pivotedEstTable.columns
+      .filter((c) => c.id !== "at")
+      .map((c) => c.id);
+    expect(pivotMeasureIds).toHaveLength(2);
+    assertAverageRejected(
+      [dailyBySeries],
+      [
+        step({
+          id: "filled",
+          kind: "gapFill",
+          inputs: ["qs"],
+          params: { timeField: "at", missing: "previous" },
+        }),
+        step({
+          id: "pivoted",
+          kind: "pivot",
+          inputs: ["filled"],
+          params: {
+            rowFields: ["at"],
+            columnField: "series",
+            measures: ["visitors"],
+          },
+        }),
+        step({
+          id: "unpivoted",
+          kind: "unpivot",
+          inputs: ["pivoted"],
+          params: {
+            keyFields: ["at"],
+            fields: pivotMeasureIds,
+            nameField: "series",
+            valueField: "value",
+          },
+        }),
+      ],
+      "unpivoted",
+      "value",
+      ["series"],
+    );
+
+    // 6. Align broadcast paths (both right and left broadcast) preserve denial.
+    const scalarDenied: DatasetTable = {
+      kind: "table",
+      id: "scalar",
+      columns: [
+        {
+          id: "est_visitors",
+          label: "Estimated Visitors",
+          role: "measure",
+          type: "integer",
+          unit: "count",
+          nullable: true,
+          aggregation: "traffic.visitors",
+          additivity: "non-additive",
+          semanticType: null,
+          equalWeightAverageable: false,
+        },
+      ],
+      rows: [{ key: [], values: { est_visitors: v(10) } }],
+      metadata: {
+        window,
+        grain: "scalar",
+        factSource: "visit",
+        provenance: "derived",
+        precision: "approximate",
+        completeness: "complete",
+      },
+    };
+    assertAverageRejected(
+      [daily, scalarDenied],
+      [
+        step({
+          id: "broadcastRight",
+          kind: "align",
+          inputs: ["q", "scalar"],
+          params: {
+            mode: "inner",
+            keys: [],
+            matchAbsent: "never",
+            broadcast: "right",
+            rightFields: [{ fieldId: "est_visitors", as: "est_visitors" }],
+          },
+        }),
+      ],
+      "broadcastRight",
+      "est_visitors",
+    );
+    assertAverageRejected(
+      [scalarDenied, daily],
+      [
+        step({
+          id: "broadcastLeft",
+          kind: "align",
+          inputs: ["scalar", "q"],
+          params: {
+            mode: "inner",
+            keys: [],
+            matchAbsent: "never",
+            broadcast: "left",
+            rightFields: [
+              { fieldId: "at", as: "at" },
+              { fieldId: "visitors", as: "visitors" },
+            ],
+          },
+        }),
+      ],
+      "broadcastLeft",
+      "est_visitors",
+    );
+
+    // 7. Positive controls: legitimate observed daily counts, lag/lead shifted
+    // counts, empty gapFill, and pivot -> unpivot of exclusive observed parts
+    // remain eligible for equal-weight averages.
+    const pivotedObs = executeCanvasTransforms(
+      [dailyBySeries],
+      [
+        step({
+          id: "filled",
+          kind: "gapFill",
+          inputs: ["qs"],
+          params: { timeField: "at", missing: "empty" },
+        }),
+        step({
+          id: "pivoted",
+          kind: "pivot",
+          inputs: ["filled"],
+          params: {
+            rowFields: ["at"],
+            columnField: "series",
+            measures: ["visitors"],
+          },
+        }),
+      ],
+    );
+    if (!pivotedObs.ok) throw new Error(JSON.stringify(pivotedObs.issue));
+    const pivotedObsTable = pivotedObs.datasets.get("pivoted")!;
+    if (pivotedObsTable.kind !== "table") throw new Error("expected table");
+    const obsPivotIds = pivotedObsTable.columns
+      .filter((c) => c.id !== "at")
+      .map((c) => c.id);
+    const roundTripAvg = executeCanvasTransforms(
+      [dailyBySeries],
+      [
+        step({
+          id: "filled",
+          kind: "gapFill",
+          inputs: ["qs"],
+          params: { timeField: "at", missing: "empty" },
+        }),
+        step({
+          id: "pivoted",
+          kind: "pivot",
+          inputs: ["filled"],
+          params: {
+            rowFields: ["at"],
+            columnField: "series",
+            measures: ["visitors"],
+          },
+        }),
+        step({
+          id: "unpivoted",
+          kind: "unpivot",
+          inputs: ["pivoted"],
+          params: {
+            keyFields: ["at"],
+            fields: obsPivotIds,
+            nameField: "series",
+            valueField: "value",
+          },
+        }),
+        step({
+          id: "avg",
+          kind: "group",
+          inputs: ["unpivoted"],
+          params: {
+            keys: [],
+            measures: [{ operator: "avg", fieldId: "value", as: "mean_val" }],
+          },
+        }),
+      ],
+    );
+    if (!roundTripAvg.ok) throw new Error(JSON.stringify(roundTripAvg.issue));
+    const roundTripTable = roundTripAvg.datasets.get("avg")!;
+    if (roundTripTable.kind !== "table") throw new Error("expected table");
+    // Observed values are 10, 30, 20, 40 (nulls on missing day excluded) -> mean 25.
+    expect(cells(roundTripTable)).toEqual([[25]]);
+  });
 });

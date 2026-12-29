@@ -772,18 +772,23 @@ export function filterCanvasRows(
 
 /** A measure whose cells no longer stand for one group of facts each: they were
  * repeated over several rows, or merged into a key. It is still worth showing
- * and comparing, but its rows do not add up. */
+ * and comparing, but its rows do not add up or form equal-weight observations. */
 function repeatedCanvasColumn(column: DatasetColumn): DatasetColumn {
   if (column.role !== "measure") return column;
   const {
     measuredField: _measuredField,
     exclusivePart: _exclusivePart,
-    equalWeightAverageable: _equalWeightAverageable,
+    equalWeightAverageable,
     ...rest
   } = column;
-  return column.additivity === "additive"
-    ? { ...rest, additivity: "non-additive" }
-    : rest;
+  const repeated: DatasetColumn =
+    column.additivity === "additive"
+      ? { ...rest, additivity: "non-additive" }
+      : rest;
+  return equalWeightAverageable === false ||
+    canEqualWeightAverageCanvasColumn(repeated)
+    ? { ...repeated, equalWeightAverageable: false }
+    : repeated;
 }
 
 /** Statistics combine only when they summarize the same rows. Columns which a
@@ -1546,6 +1551,26 @@ function unpivotColumns(
   // values add up only when the fields are known not to overlap.
   const spread = (column: DatasetColumn) =>
     source.length > 1 ? repeatedCanvasColumn(column) : column;
+  const exclusive = areExclusiveParts(source);
+  const deniedEqualWeightAverage = source.some(
+    (c) => c.equalWeightAverageable === false,
+  );
+  const allExplicitlyAverageable = source.every(
+    (c) => c.equalWeightAverageable === true,
+  );
+  const valueBase = spread(sample);
+  const { equalWeightAverageable: _valueEqualWeightAverageable, ...valueRest } =
+    valueBase;
+  const valueColumn: DatasetColumn = {
+    ...(exclusive ? valueRest : valueBase),
+    id: p.valueField,
+    ...(exclusive ? { additivity: sample.additivity } : {}),
+    ...(deniedEqualWeightAverage
+      ? { equalWeightAverageable: false as const }
+      : exclusive && allExplicitlyAverageable
+        ? { equalWeightAverageable: true as const }
+        : {}),
+  };
   const columns: DatasetColumn[] = [
     ...p.keyFields.map((id) => spread(getCanvasColumn(input, id, meter))),
     {
@@ -1559,11 +1584,7 @@ function unpivotColumns(
       additivity: "unknown",
       semanticType: "field-identity",
     },
-    {
-      ...spread(sample),
-      id: p.valueField,
-      ...(areExclusiveParts(source) ? { additivity: sample.additivity } : {}),
-    },
+    valueColumn,
   ];
   uniqueCanvasColumns(columns, meter);
   return { columns, source };

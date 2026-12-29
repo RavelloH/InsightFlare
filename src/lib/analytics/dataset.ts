@@ -90,8 +90,8 @@ export interface DatasetColumn {
   /** Explicit equal-weight averaging provenance for derived columns: `true`
    * preserves eligibility through row-shifted copies (lag/lead) without
    * becoming additive for sums/ratios; `false` explicitly disallows averaging
-   * (e.g. estimated gap-fill values) even when the source aggregation name is
-   * retained. */
+   * (e.g. estimated gap-fill values or repeated/rekeyed measures) even when
+   * the source aggregation name is retained. */
   readonly equalWeightAverageable?: boolean;
 }
 
