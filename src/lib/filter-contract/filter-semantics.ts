@@ -1280,3 +1280,36 @@ export function analyzeFilterDocument(
   if (document.root) visitExpression(document.root, registry, state);
   return { document, ...state };
 }
+
+/**
+ * Checks a normalized document, but reports an error where the caller wrote it:
+ * normalization merges and sorts the children of a group, so the paths of the
+ * two differ. What is accepted depends on the normalized document alone.
+ */
+export function assertFilterSemantics(
+  normalized: FilterDocument,
+  source: FilterDocument,
+  registry: FilterFieldRegistry,
+): void {
+  try {
+    analyzeFilterDocument(normalized, registry);
+  } catch (error) {
+    if (!(error instanceof FilterValidationError)) throw error;
+    let path = "root";
+    try {
+      analyzeFilterDocument(source, registry);
+    } catch (original) {
+      if (
+        original instanceof FilterValidationError &&
+        original.code === error.code
+      )
+        path = original.path;
+    }
+    throw new FilterValidationError(
+      error.code,
+      path,
+      error.message,
+      error.expected,
+    );
+  }
+}

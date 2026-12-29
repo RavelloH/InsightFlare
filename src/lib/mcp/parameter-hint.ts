@@ -22,6 +22,8 @@ type Node = {
   format?: string;
   minimum?: number;
   maximum?: number;
+  exclusiveMinimum?: number;
+  exclusiveMaximum?: number;
   minItems?: number;
   maxItems?: number;
   minLength?: number;
@@ -110,6 +112,22 @@ function limits(min = -Infinity, max = Infinity) {
   return least ? `at least ${min}` : most ? `at most ${max}` : "";
 }
 
+function numberLimits(node: Node) {
+  const { exclusiveMinimum: above, exclusiveMaximum: below } = node;
+  // For a whole number, the next one is the limit.
+  const step = node.type === "integer" ? 1 : undefined;
+  return [
+    limits(
+      node.minimum ?? (above !== undefined && step ? above + step : undefined),
+      node.maximum ?? (below !== undefined && step ? below - step : undefined),
+    ),
+    ...(step || above === undefined ? [] : [`above ${above}`]),
+    ...(step || below === undefined ? [] : [`below ${below}`]),
+  ]
+    .filter(Boolean)
+    .join(" and ");
+}
+
 /** A schema as short text, in the style of the query signatures. */
 function shape(nodes: Node[], defs: Defs, depth: number): string {
   const texts = nodes.map((node) => {
@@ -132,7 +150,7 @@ function shape(nodes: Node[], defs: Defs, depth: number): string {
     if (node.format === "date-time") return "time such as 2026-01-31T00:00:00Z";
     if (node.format === "date") return "date such as 2026-01-31";
     if (node.type === "integer" || node.type === "number")
-      return `${node.type} ${limits(node.minimum, node.maximum)}`.trim();
+      return `${node.type} ${numberLimits(node)}`.trim();
     return typeof node.type === "string" ? node.type : "value";
   });
   return [...new Set(texts)].join(" | ");

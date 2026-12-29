@@ -27,10 +27,13 @@ export const AttributionConversionDtoSchema = z.discriminatedUnion("kind", [
     eventKey: z
       .string()
       .max(200)
-      .refine((key) => Boolean(eventTargetFromKey(key)), {
-        ...publicRule("Use custom:<name> or system:<registered name>"),
-        message: "invalid event key",
-      }),
+      .refine(
+        (key) => Boolean(eventTargetFromKey(key)),
+        publicRule(
+          "Use custom:<name> or system:<registered name>",
+          "invalid event key",
+        ),
+      ),
   }),
   z.strictObject({
     kind: z.literal("page"),
@@ -62,7 +65,7 @@ export const attributionReportShape = {
     .max(ATTRIBUTION_MODELS.length)
     .refine(
       (models) => new Set(models).size === models.length,
-      publicRule("duplicate models"),
+      publicRule("Use each model once", "duplicate models"),
     )
     .default([ATTRIBUTION_MODELS[0]]),
   creditedTo: z
