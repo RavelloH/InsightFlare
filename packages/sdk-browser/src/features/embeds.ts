@@ -82,6 +82,8 @@ let polledSrc: string | undefined;
 let polledPending: Provider | undefined;
 let polls = 0;
 
+const hasProvider = () => providers.some(([feature]) => !off(feature));
+
 function stopLooking() {
   polledFrame = polledSrc = polledPending = undefined;
   polls = 0;
@@ -91,7 +93,8 @@ function look() {
   looking = undefined;
   syncMode();
   const frame = document.activeElement;
-  if (!allowed() || frame?.localName != "iframe") return stopLooking();
+  if (!allowed() || !hasProvider() || frame?.localName != "iframe")
+    return stopLooking();
   const iframe = frame as HTMLIFrameElement;
   const src = iframe.src;
   const changed = iframe != polledFrame || src != polledSrc;
@@ -113,7 +116,7 @@ function look() {
       }
     }
   }
-  if (!allowed()) return stopLooking();
+  if (!allowed() || !hasProvider()) return stopLooking();
   looking = setTimeout(
     look,
     ++polls < MAX_FAST_POLLS ? FAST_POLL_MS : SLOW_POLL_MS,
@@ -176,8 +179,8 @@ listen("message", "embeds", (event) => {
 listen("blur", "embeds", (event) => {
   if (event.target != window) return;
   stopLooking();
-  if (looking) clearTimeout(looking);
-  looking = setTimeout(look);
+  clearTimeout(looking);
+  looking = hasProvider() ? setTimeout(look) : undefined;
 });
 
 /** `src` matches the address of a player and finds the ID in it. */

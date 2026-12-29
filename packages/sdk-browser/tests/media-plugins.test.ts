@@ -1455,4 +1455,127 @@ describe("embedded player caching, polling, and shared listeners", () => {
     vi.advanceTimersByTime(15000);
     expect(control.asked()).toHaveLength(1);
   });
+
+  it("does not schedule focus polling when all installed embed providers are disabled, while preserving handoff and re-eligibility when one provider remains enabled", async () => {
+    // 1. Single installed provider (Vimeo only), explicitly disabled, global mode active:
+    //    blur must schedule zero timers (0 wakeups in 60s and indefinitely).
+    const singlePage = visit("vimeo", `<iframe src="${VIMEO_SRC}"></iframe>`);
+    (singlePage.win as any).insightflareOptions = { disable: ["vimeo"] };
+    const singleVimeo = embed(singlePage, 0);
+    const singleSetTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    const singleClosestSpy = vi.spyOn(singleVimeo.frame, "closest");
+    singleVimeo.click();
+    expect(singleSetTimeoutSpy).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(60000);
+    expect(singleSetTimeoutSpy).not.toHaveBeenCalled();
+    expect(singleClosestSpy).not.toHaveBeenCalled();
+    expect(singleVimeo.asked()).toEqual([]);
+    expect(await media(singlePage)).toEqual([]);
+
+    // Re-enabling Vimeo and refocusing resumes normal initialization.
+    (singlePage.win as any).insightflareOptions = {};
+    singleVimeo.click();
+    expect(singleVimeo.asked()).toHaveLength(10);
+    singleSetTimeoutSpy.mockRestore();
+    singleClosestSpy.mockRestore();
+    singlePage.api().setMode("disabled");
+    expect(vi.getTimerCount()).toBe(0);
+
+    // 2. Both providers installed (YouTube + Vimeo), both disabled:
+    //    blur must schedule zero timers, and disabling both mid-focus must stop polling.
+    const bothDisabledPage = visitBoth(
+      `<iframe src="${VIMEO_SRC}"></iframe><iframe src="${YT_SRC}"></iframe>`,
+    );
+    (bothDisabledPage.win as any).insightflareOptions = {
+      disable: ["youtube", "vimeo"],
+    };
+    const bothVimeo = embed(bothDisabledPage, 0);
+    const bothYt = embed(bothDisabledPage, 1);
+    const bothSetTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    bothVimeo.click();
+    bothYt.click();
+    expect(bothSetTimeoutSpy).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(60000);
+    expect(bothSetTimeoutSpy).not.toHaveBeenCalled();
+    expect(bothVimeo.asked()).toEqual([]);
+    expect(bothYt.asked()).toEqual([]);
+
+    // Start polling while enabled, then disable both providers mid-focus:
+    // polling stops on the next tick with zero further wakeups over 60s.
+    (bothDisabledPage.win as any).insightflareOptions = {};
+    bothVimeo.click();
+    expect(bothVimeo.asked()).toHaveLength(10);
+    expect(vi.getTimerCount()).toBe(1);
+    (bothDisabledPage.win as any).insightflareOptions = {
+      disable: ["youtube", "vimeo"],
+    };
+    bothSetTimeoutSpy.mockClear();
+    vi.advanceTimersByTime(60000);
+    expect(bothSetTimeoutSpy).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    bothSetTimeoutSpy.mockRestore();
+
+    // 3a. Both providers installed, only YouTube enabled (disable: ["vimeo"]):
+    //     Vimeo is blocked, while same-iframe cross-provider src change (Vimeo -> YouTube)
+    //     and focus handoff to a formerly private YouTube iframe still initialize YouTube once.
+    const ytOnlyPage = visitBoth(
+      `<iframe src="${VIMEO_SRC}"></iframe>` +
+        `<div id="yt-wrap" data-insightflare-private><iframe src="${YT_SRC}"></iframe></div>`,
+    );
+    (ytOnlyPage.win as any).insightflareOptions = { disable: ["vimeo"] };
+    const disabledVimeo = embed(ytOnlyPage, 0);
+    const privateYt = embed(ytOnlyPage, 1);
+
+    const vimeoClosestSpy = vi.spyOn(disabledVimeo.frame, "closest");
+    disabledVimeo.click();
+    vi.advanceTimersByTime(10000);
+    expect(disabledVimeo.asked()).toEqual([]);
+    expect(vimeoClosestSpy).not.toHaveBeenCalled();
+    vimeoClosestSpy.mockRestore();
+
+    // Same-iframe cross-provider src transition (Vimeo -> YouTube) without another blur.
+    // After 10s (fast ticks at 1..4s, slow tick at 9s), the next slow tick fires at 14s (+4s)
+    // and schedules the 1s YouTube listening handshake for 15s (+1s).
+    disabledVimeo.frame.src = YT_SRC;
+    vi.advanceTimersByTime(4000);
+    expect(disabledVimeo.asked()).toEqual([]);
+    vi.advanceTimersByTime(1000);
+    expect(disabledVimeo.asked()).toEqual([
+      [{ event: "listening", channel: "widget" }, "https://www.youtube.com"],
+    ]);
+
+    // Focus handoff without another blur to a second YouTube iframe under a private ancestor,
+    // then privacy-marker removal without blur initializes it once.
+    privateYt.focus();
+    vi.advanceTimersByTime(15000);
+    expect(privateYt.asked()).toEqual([]);
+    ytOnlyPage.doc
+      .querySelector("#yt-wrap")!
+      .removeAttribute("data-insightflare-private");
+    vi.advanceTimersByTime(6000);
+    expect(privateYt.asked()).toEqual([
+      [{ event: "listening", channel: "widget" }, "https://www.youtube.com"],
+    ]);
+    vi.advanceTimersByTime(30000);
+    expect(privateYt.asked()).toHaveLength(1);
+    ytOnlyPage.api().setMode("disabled");
+    expect(vi.getTimerCount()).toBe(0);
+
+    // 3b. Both providers installed, only Vimeo enabled (disable: ["youtube"]):
+    //     YouTube is blocked, while same-iframe src change (YouTube -> Vimeo) initializes Vimeo once.
+    const vimeoOnlyPage = visitBoth(`<iframe src="${YT_SRC}"></iframe>`);
+    (vimeoOnlyPage.win as any).insightflareOptions = { disable: ["youtube"] };
+    const switched = embed(vimeoOnlyPage, 0);
+    switched.click();
+    vi.advanceTimersByTime(10000);
+    expect(switched.asked()).toEqual([]);
+
+    switched.frame.src = VIMEO_SRC;
+    vi.advanceTimersByTime(5000);
+    expect(switched.asked()).toHaveLength(10);
+    vi.advanceTimersByTime(30000);
+    expect(switched.asked()).toHaveLength(10);
+  });
 });
