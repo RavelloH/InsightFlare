@@ -82,6 +82,27 @@ describe("tracker feature settings", () => {
     ).not.toHaveProperty("pageUrlHookEnabled");
   });
 
+  it("keeps beforeSend on for sites that never chose", () => {
+    const base = { siteId: "one", siteDomain: "one.example" };
+    for (const value of [undefined, "false", 0, null])
+      expect(
+        normalizeSiteTrackingConfig({ ...base, beforeSendEnabled: value }),
+      ).not.toHaveProperty("beforeSendEnabled");
+    const off = normalizeSiteTrackingConfig({
+      ...base,
+      beforeSendEnabled: false,
+    });
+    expect(
+      previewSiteTrackingConfig("one", off, { settings: { trackHash: false } })
+        .beforeSendEnabled,
+    ).toBe(false);
+    expect(
+      previewSiteTrackingConfig("one", off, {
+        settings: { beforeSendEnabled: true },
+      }).beforeSendEnabled,
+    ).toBe(true);
+  });
+
   it("keeps plugins that were not sent", () => {
     const save = (site: SiteTrackingConfig | null, selection: object) =>
       previewSiteTrackingConfig("one", site, {

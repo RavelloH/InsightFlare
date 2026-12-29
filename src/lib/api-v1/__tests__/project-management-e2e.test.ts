@@ -149,6 +149,10 @@ describe("authenticated project management", () => {
                 : {}),
             },
           });
+          // Only new sites start without the code for beforeSend.
+          expect(JSON.parse([...kv.values()].at(-1)!)).toMatchObject({
+            beforeSendEnabled: false,
+          });
         }
       }
       const shared = {

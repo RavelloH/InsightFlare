@@ -760,6 +760,7 @@ export function TrackerPlugins({
   issues = {},
   onChange,
   pageUrlHookAvailable,
+  beforeSend,
   trackingStrength,
   respectPrivacySignals = false,
   unavailable,
@@ -774,6 +775,7 @@ export function TrackerPlugins({
   issues?: PluginIssues;
   onChange: (settings: PluginSettings) => void;
   pageUrlHookAvailable?: boolean;
+  beforeSend?: boolean;
   trackingStrength: TrackingStrength;
   respectPrivacySignals?: boolean;
   unavailable: boolean;
@@ -831,6 +833,7 @@ export function TrackerPlugins({
     euMode: trackingStrength === "weak",
     sessionWindowMs: 1,
     allowPageUrlHook: pageUrlHookAvailable,
+    beforeSend,
   });
   const sizes = useScriptSizes(plan);
   const [search, setSearch] = useState("");

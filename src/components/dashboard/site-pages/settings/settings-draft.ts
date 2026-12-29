@@ -83,6 +83,7 @@ export interface ConfigDraft {
   trackQueryParams: boolean;
   trackHash: boolean;
   pageUrlHookEnabled: boolean;
+  beforeSendEnabled: boolean;
   botProtectionEnabled: boolean;
   hostingProxyBlockingEnabled: boolean;
   plugins: PluginSettings;
@@ -100,6 +101,7 @@ const SECTION_KEYS = {
     "trackQueryParams",
     "trackHash",
     "pageUrlHookEnabled",
+    "beforeSendEnabled",
     "botProtectionEnabled",
     "hostingProxyBlockingEnabled",
   ],
@@ -157,6 +159,7 @@ export function readConfigState(
     trackQueryParams: settings.trackQueryParams,
     trackHash: settings.trackHash,
     pageUrlHookEnabled,
+    beforeSendEnabled: raw?.beforeSendEnabled !== false,
     botProtectionEnabled: settings.botProtectionEnabled,
     hostingProxyBlockingEnabled: settings.hostingProxyBlockingEnabled,
     plugins,

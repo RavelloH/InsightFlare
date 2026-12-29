@@ -177,7 +177,7 @@ export function CollectionSection({
           <Disclosure
             title={copy.advanced.title}
             defaultOpen={saved.pageUrlHookEnabled}
-            contentClassName="text-foreground"
+            contentClassName="space-y-5 text-foreground"
           >
             <PageUrlHookOption
               checked={draft.pageUrlHookEnabled}
@@ -187,6 +187,16 @@ export function CollectionSection({
                 onChange({ pageUrlHookEnabled })
               }
               copy={copy}
+            />
+            <SettingsSwitch
+              id="site-settings-before-send"
+              label={copy.beforeSendLabel}
+              description={copy.beforeSendDescription}
+              checked={draft.beforeSendEnabled}
+              disabled={disabled || serverOnly}
+              onCheckedChange={(beforeSendEnabled) =>
+                onChange({ beforeSendEnabled })
+              }
             />
           </Disclosure>
         </CardContent>

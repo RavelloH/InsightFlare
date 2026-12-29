@@ -2436,6 +2436,7 @@ siteSettings:
     copyFailed: "复制失败，请手动选择代码复制。"
     ready: "脚本加载完成后才能调用，例如写在按钮点击的处理函数里。"
     options: "window.insightflareOptions 必须写在统计脚本之前。如果页面上已经有统计脚本，请不要重复添加。用到多个选项时，合并到同一个对象中。"
+    required: "请先在“{section}”中开启“{setting}”，否则添加这段代码后，访问不会被记录。"
     events:
       title: "记录自定义事件"
       description: "统计注册、下单等操作。"
@@ -2456,7 +2457,6 @@ siteSettings:
     transformUrl:
       title: "改写页面网址"
       description: "例如把订单号换成统一的路径。"
-      required: "请先在“{section}”中开启“{setting}”，否则添加这段代码后，访问不会被记录。"
       usage: "只影响记录的网址，不影响访客实际打开的页面。路径可以修改，查询参数和 Hash 只能删除。"
     disable:
       title: "在部分页面关闭插件"
@@ -2946,6 +2946,8 @@ siteSettings:
   pageUrlHookDescription: "在网站上添加 transformUrl 函数，即可在记录前修改页面网址，例如去掉其中的订单号。请先开启此项，再添加函数。"
   pageUrlHookPolicy: "不能与路径、查询参数或来源屏蔽规则同时使用。"
   pageUrlHookBlocked: "已设置路径、查询参数或来源屏蔽规则，此项暂不可用。如果页面仍在使用 transformUrl，请移除这些规则或该函数，否则访问不会被记录。"
+  beforeSendLabel: "允许用代码修改或过滤记录"
+  beforeSendDescription: "在网站上添加 beforeSend 函数，即可在发送前修改或丢弃记录。关闭后追踪脚本更小，但仍设置了 beforeSend 的页面不会再记录任何数据。"
   trackQueryParamsLabel: "记录查询参数"
   trackHashLabel: "记录 Hash"
   blockingRulesDialogs:

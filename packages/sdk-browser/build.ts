@@ -36,6 +36,7 @@ type Fragment = (typeof TRACKER_MODULES)[number];
 
 /** Checks that browsers and servers both run, delivered like a plugin. */
 const SHARED_CORE: Partial<Record<Fragment, string>> = {
+  hookRecord: "hook-record",
   privacyPersonal: "privacy-personal",
   privacyText: "privacy-text",
   privacyQuery: "privacy-query",
@@ -55,12 +56,7 @@ const fileFor = (name: Fragment) =>
     : name in SHARED_CORE
       ? `packages/sdk-core/src/${SHARED_CORE[name]}.ts`
       : `packages/sdk-browser/src/${name === "kernel" || name === "boot" ? "" : "features/"}${name}.ts`;
-const files = TRACKER_MODULES.map(fileFor);
-/** Platform-neutral code shared with other SDKs, compiled into the kernel. */
-const KERNEL_HELPER = "packages/sdk-core/src/hook-record.ts";
-const sources = files.flatMap((file) =>
-  file === fileFor("kernel") ? [KERNEL_HELPER, file] : [file],
-);
+const sources = TRACKER_MODULES.map(fileFor);
 // A slice is named after everything it refers to: dependencies come first.
 const COMMON: readonly Fragment[] = [
   "kernel",
@@ -97,8 +93,6 @@ function checkImports(meta: esbuild.Metafile) {
   );
   if (entries.size !== sources.length + 1 || !entries.has("tracker-entry.ts"))
     throw Error("unexpected tracker build inputs");
-  if (entries.get(KERNEL_HELPER)?.imports.length !== 0)
-    throw Error("kernel helper must not import anything");
   for (const name of TRACKER_MODULES) {
     const file = fileFor(name);
     // What a dependency needs is delivered too.
@@ -115,7 +109,6 @@ function checkImports(meta: esbuild.Metafile) {
             ]
       ).map(fileFor),
     );
-    if (name === "kernel") allows.add(KERNEL_HELPER);
     const input = entries.get(file);
     if (!input) throw Error(`missing tracker input: ${file}`);
     for (const dependency of input.imports) {
@@ -144,19 +137,14 @@ function splitBundle(code: string): string[] {
   const parts = code.split(/^\/\/ ([^\r\n]+\.ts)\r?$/gm);
   if (parts[0]?.trim() || parts.length !== 1 + 2 * sources.length)
     throw Error("unexpected tracker source markers");
-  let helper = "";
-  return sources.flatMap((file, i) => {
+  return sources.map((file, i) => {
     const actual = parts[1 + i * 2];
     const source = parts[2 + i * 2];
     if (forwardSlashes(actual) !== file || !source.trim())
       throw Error(
         `unexpected tracker source marker: expected ${file}, got ${actual}`,
       );
-    if (file === KERNEL_HELPER) {
-      helper = source;
-      return [];
-    }
-    return file === fileFor("kernel") ? helper + source : source;
+    return source;
   });
 }
 
@@ -179,7 +167,7 @@ function checkSources() {
   };
   const host = ts.createCompilerHost(options);
   const program = ts.createProgram(
-    [...files, "packages/sdk-browser/src/assemble.ts"].map((file) =>
+    [...sources, "packages/sdk-browser/src/assemble.ts"].map((file) =>
       path.resolve(root, file),
     ),
     options,
@@ -200,6 +188,7 @@ function checkFragments(
   const bodies = [
     trackerModules([], false, urlParameters),
     trackerModules([], true, urlParameters),
+    trackerModules([], false, urlParameters, true),
     ...TRACKER_FEATURES.map((name) =>
       trackerModules([name], false, urlParameters),
     ),
@@ -301,7 +290,7 @@ async function build() {
   if (process.argv[2] === "--typecheck") return;
   const bundle = await esbuild.build({
     stdin: {
-      contents: files
+      contents: sources
         .map((file) => `import ${JSON.stringify(`./${file}`)};`)
         .join("\n"),
       resolveDir: root,
@@ -333,6 +322,7 @@ async function build() {
     cache = nameCache,
     allowUrlParameters = false,
     cmp = false,
+    debug = false,
   ) {
     const result = await minify(raw[TRACKER_MODULES.indexOf(name)], {
       ecma: 2020,
@@ -347,6 +337,7 @@ async function build() {
           IF_TARGET_URL_HOOK: allowTarget,
           IF_URL_PARAMETER_POLICY: allowUrlParameters,
           IF_CMP: cmp,
+          IF_DEBUG: debug,
         },
       },
       mangle: {
@@ -359,7 +350,7 @@ async function build() {
     });
     if (!result.code) throw Error(`terser failed: ${name}`);
     if (
-      /IF_(?:(?:PAGE|TARGET)_URL_HOOK|URL_PARAMETER_POLICY|CMP)/.test(
+      /IF_(?:(?:PAGE|TARGET)_URL_HOOK|URL_PARAMETER_POLICY|CMP|DEBUG)/.test(
         result.code,
       )
     )
@@ -371,15 +362,23 @@ async function build() {
   for (const name of NAMING_ORDER) fragments[name] = await compile(name);
   checkFragments(fragments);
 
-  const vitalsCmp = await compile(
-    "vitals",
-    false,
-    false,
-    structuredClone(nameCache),
-    false,
-    true,
-  );
-  checkFragments({ ...fragments, vitals: vitalsCmp });
+  const vitals: Record<string, string> = {};
+  for (const [key, cmp, debug] of [
+    ["vitalsCmp", true, false],
+    ["vitalsDebug", false, true],
+    ["vitalsCmpDebug", true, true],
+  ] as const) {
+    vitals[key] = await compile(
+      "vitals",
+      false,
+      false,
+      structuredClone(nameCache),
+      false,
+      cmp,
+      debug,
+    );
+    checkFragments({ ...fragments, vitals: vitals[key] });
+  }
 
   // Reuse the base scope's exported short names. Only builds with a link plugin
   // pay for changing the addresses of links.
@@ -399,7 +398,7 @@ async function build() {
   checkFragments({ ...fragments, kernel: kernelUrlTargets });
   const variants: Record<string, string> = {
     ...fragments,
-    vitalsCmp,
+    ...vitals,
     kernelUrlHook,
     kernelUrlTargets,
   };

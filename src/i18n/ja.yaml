@@ -2442,6 +2442,7 @@ siteSettings:
     copyFailed: "コピーできませんでした。コードを選択して手動でコピーしてください。"
     ready: "スクリプトの読み込み後に呼び出してください。たとえば、ボタンのクリック処理の中に記述します。"
     options: "window.insightflareOptions は必ず計測スクリプトより前に記述してください。ページにすでに計測スクリプトがある場合は、重複して追加しないでください。複数のオプションを使う場合は、1 つのオブジェクトにまとめます。"
+    required: "先に「{section}」で「{setting}」を有効にしてください。有効にせずにこのコードを追加すると、訪問が記録されなくなります。"
     events:
       title: "カスタムイベントを記録する"
       description: "登録や注文などの操作を計測します。"
@@ -2462,7 +2463,6 @@ siteSettings:
     transformUrl:
       title: "ページ URL を書き換える"
       description: "たとえば、注文番号を共通のパスに置き換えます。"
-      required: "先に「{section}」で「{setting}」を有効にしてください。有効にせずにこのコードを追加すると、訪問が記録されなくなります。"
       usage: "変わるのは記録される URL だけで、訪問者が開くページには影響しません。パスは変更できますが、クエリパラメーターとハッシュは削除のみ可能です。"
     disable:
       title: "一部のページでプラグインを無効にする"
@@ -2952,6 +2952,8 @@ siteSettings:
   pageUrlHookDescription: "サイトに transformUrl 関数を追加すると、注文番号を取り除くなど、記録する前にページ URL を変更できます。先にこの設定を有効にしてから、関数を追加してください。"
   pageUrlHookPolicy: "パス、クエリパラメーター、参照元のブロックルールとは併用できません。"
   pageUrlHookBlocked: "パス、クエリパラメーター、参照元のブロックルールがあるため使用できません。transformUrl を使っているページの訪問は、ルールか関数のどちらかを削除するまで記録されません。"
+  beforeSendLabel: "コードで記録を編集・除外する"
+  beforeSendDescription: "サイトに beforeSend 関数を追加すると、送信前に記録を変更したり破棄したりできます。無効にすると計測スクリプトは小さくなりますが、beforeSend を設定したままのページでは何も記録されなくなります。"
   trackQueryParamsLabel: "クエリパラメーターを記録"
   trackHashLabel: "URL ハッシュを記録"
   blockingRulesDialogs:
