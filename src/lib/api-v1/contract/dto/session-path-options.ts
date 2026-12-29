@@ -11,12 +11,14 @@ import {
 } from "@/lib/session-paths/report";
 import { sessionPathContext } from "@/lib/session-paths/results";
 
+import { publicRule } from "./public-rule";
+
 const node = z
   .string()
   .max(4096)
   .refine(
     (value) => Boolean(parseSessionPathAnchor(value)),
-    "Expected page:/path or event:custom:name",
+    publicRule("Expected page:/path or event:custom:name"),
   );
 export const sessionPathShape = {
   nodes: z.enum(SESSION_PATH_NODES).default("pages"),
@@ -57,7 +59,7 @@ export function checkSessionPathInput(
   context: z.core.$RefinementCtx,
 ) {
   const issue = (path: (string | number)[], message: string) =>
-    context.addIssue({ code: "custom", path, message });
+    context.addIssue({ code: "custom", path, ...publicRule(message) });
   if (input.missed && input.end === undefined)
     issue(["missed"], "missed needs an end that sessions can miss");
   const used = new Set<number>();
@@ -90,7 +92,11 @@ export const SessionPathSearchDtoSchema = z
   .superRefine((input, context) => {
     checkSessionPathInput(input, context);
     const issue = (path: string, message: string) =>
-      context.addIssue({ code: "custom", path: [path], message });
+      context.addIssue({
+        code: "custom",
+        path: [path],
+        ...publicRule(message),
+      });
     if (input.at && input.path) issue("path", "Use either at or path");
     else if (!sessionPathContext(input))
       issue(

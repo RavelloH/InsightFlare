@@ -16,7 +16,7 @@ describe("typed site identity query builders", () => {
       { name: "site_pk", affinity: "integer", nullable: true },
     ]);
     expect(compiled.sql).toContain('"site_identities"');
-    expect(compiled.sql).toContain('"_c1" = ?');
+    expect(compiled.sql).toContain('"site_id" = ?');
     expect(compiled.bindings).toEqual(["site-1"]);
   });
 

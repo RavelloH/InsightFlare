@@ -293,6 +293,69 @@ export function canCastCanvasColumn(
   }
 }
 
+const NUMERIC_FIELD_TYPES: readonly DatasetColumn["type"][] = [
+  "integer",
+  "number",
+  "decimal",
+];
+
+/** Non-additive per-row/per-bucket count observations (such as daily distinct
+ * visitors or sessions) cannot be summed across buckets, but taking an
+ * equal-weight arithmetic mean of the observed row counts (e.g. a 7-day moving
+ * average of daily visitors) is mathematically valid and distinct from
+ * reaggregating pre-aggregated ratios, averages, or other statistics. */
+const NON_ADDITIVE_COUNT_AGGREGATIONS = new Set<string>([
+  "traffic.visitors",
+  "traffic.sessions",
+  "traffic.bounces",
+  "event.types",
+  "event.sessions",
+  "event.visitors",
+  "goal.converted",
+  "goal.total",
+  "funnel.step-count",
+  "realtime.active-visitors",
+  "visitors",
+  "sessions",
+  "bounces",
+  "count",
+  "count_distinct",
+  "result:countDistinct",
+]);
+
+/** Whether an equal-weight arithmetic average across rows/window periods is
+ * valid for this column. Additive numeric measures and per-row/per-bucket
+ * distinct count observations are eligible; pre-aggregated ratios, averages,
+ * rates, percentiles, spreads, ranks, formulas, and prior averages are not. */
+export function canEqualWeightAverageCanvasColumn(
+  column: Pick<DatasetColumn, "role" | "type" | "semanticType"> &
+    Partial<
+      Pick<
+        DatasetColumn,
+        "unit" | "additivity" | "aggregation" | "equalWeightAverageable"
+      >
+    >,
+): boolean {
+  if (!NUMERIC_FIELD_TYPES.includes(column.type)) return false;
+  if (column.equalWeightAverageable === false) return false;
+  if (column.additivity === "additive") return true;
+  if (column.equalWeightAverageable === true) {
+    return (
+      column.role === "measure" &&
+      column.semanticType !== "rank" &&
+      column.semanticType !== "ratio" &&
+      column.semanticType !== "index"
+    );
+  }
+  return (
+    column.role === "measure" &&
+    (column.unit === "count" || column.unit === null) &&
+    column.semanticType !== "rank" &&
+    typeof column.aggregation === "string" &&
+    NON_ADDITIVE_COUNT_AGGREGATIONS.has(column.aggregation)
+  );
+}
+
 /** The condition applies to already finalized native site-result rows. */
 export const canvasRuntimeConditionalSchema = transform(
   "conditional",
