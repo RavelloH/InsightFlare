@@ -65,7 +65,8 @@ async function configureFixtureIssuer(
 async function authorizeFixtureMcp(page: Page, siteId: string) {
   const origin = "https://" + new URL(page.url()).host;
   const redirectUri = "https://client.example.org/callback";
-  const scope = "analytics:read analysis:read analysis:write";
+  const scope =
+    "analytics:read analytics_detail:read event_schema:read analysis:read analysis:write";
   const registration = await page.request.post("/oauth/register", {
     headers: oauthIngress,
     data: {
@@ -244,21 +245,49 @@ async function verifyAnalysisHandoff(
   const cardId = "activity-1";
   const selection = { timeRange, cardIds: [cardId] };
   const resource = { type: "custom_analysis", subject };
+  const eventKey = "custom:" + eventName;
+  const template = await mcp<{ executed: boolean; data: CardBatch }>(
+    "save_resource",
+    {
+      ...resource,
+      action: "create",
+      data: {
+        name,
+        prepare: {
+          kind: "preset",
+          preset: "event-overview",
+          eventKeys: [eventKey],
+        },
+        preview: selection,
+      },
+    },
+  );
+  expect(template.executed).toBe(false);
+  expect(await savedNames()).toEqual(before);
   const prepare = {
     kind: "events",
-    eventKeys: ["custom:" + eventName],
+    eventKeys: [eventKey],
     timeRange,
   };
   const draft = await mcp<{
     executed: boolean;
     config: DashboardConfigV2;
     data: CardBatch;
+    catalog: {
+      eventKey: string;
+      status: string;
+      fields: number;
+      truncated: boolean;
+    }[];
   }>("save_resource", {
     ...resource,
     action: "create",
     data: { name, prepare, preview: selection },
   });
   expect(draft.executed).toBe(false);
+  expect(draft.catalog).toEqual([
+    { eventKey, status: "available", fields: 1, truncated: false },
+  ]);
   const expected = [{ values: { events: { value: 3 } } }];
   expect(draft.data.cards[0]?.data?.datasets[0]?.rows).toMatchObject(expected);
   expect(await savedNames()).toEqual(before);
@@ -298,6 +327,10 @@ async function verifyAnalysisHandoff(
     .first()
     .click();
   const editor = page.getByRole("dialog", { name: "Add card", exact: true });
+  await editor.getByRole("button", { name: "Start from a preset" }).click();
+  const gallery = page.getByRole("dialog", { name: "Card presets" });
+  await gallery.getByRole("button", { name: "Common session paths" }).click();
+  await gallery.getByRole("button", { name: "Use preset" }).click();
   await editor.getByRole("button", { name: "Add card", exact: true }).click();
   const webSave = page.waitForResponse(
     (response) =>
@@ -313,8 +346,22 @@ async function verifyAnalysisHandoff(
   };
   expect(updated.version).not.toBe(saved.version);
   expect(updated.config.cards).toHaveLength(saved.config.cards.length + 1);
+  const paths = updated.config.cards.find((card) =>
+    card.queries.some(
+      (query) =>
+        query.kind === "fixed" && query.definitionId === "path.sessions",
+    ),
+  )!;
+  expect(paths.queries[0]).toMatchObject({
+    domain: { kind: "path" },
+    source: { type: "site", siteId },
+  });
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(cards).toHaveCount(updated.config.cards.length);
+  const pathCard = page.locator('[data-card-id="' + paths.id + '"]');
+  await expect(pathCard.getByText("1", { exact: true }).first()).toBeVisible({
+    timeout: 25_000,
+  });
 
   const path = "/api/v1/projects/" + siteId + "/custom-analyses/" + saved.id;
   const definition = await apiV1Request<CustomAnalysisDetail>(
@@ -330,7 +377,7 @@ async function verifyAnalysisHandoff(
     "POST",
     path + "/data",
     credential.secret,
-    selection,
+    { ...selection, cardIds: [cardId, paths.id] },
   );
   expect(rest.status).toBe(200);
   const observed = await mcp<{
@@ -342,9 +389,20 @@ async function verifyAnalysisHandoff(
   const rows = rest.payload.data?.cards[0]?.data?.datasets[0]?.rows;
   expect(rows).toMatchObject(expected);
   expect(observed.data.cards[0]?.data?.datasets[0]?.rows).toEqual(rows);
+  const pathRows = rest.payload.data?.cards.find(
+    ({ cardId }) => cardId === paths.id,
+  )?.data?.datasets[0]?.rows;
+  expect(pathRows).toMatchObject([{ values: { value: { value: 1 } } }]);
+  const pathReceipt = await mcp<{ data: CardBatch }>("get_resource", {
+    ...access,
+    view: "data",
+    timeRange,
+    cardId: paths.id,
+  });
+  expect(pathReceipt.data.cards[0]?.data?.datasets[0]?.rows).toEqual(pathRows);
 
   await page.getByRole("button", { name: "Edit", exact: true }).click();
-  await metric.getByRole("button", { name: "More actions" }).click();
+  await pathCard.getByRole("button", { name: "More actions" }).click();
   await page
     .getByRole("menuitem", { name: "Copy to another dashboard" })
     .click();
@@ -362,15 +420,19 @@ async function verifyAnalysisHandoff(
     dashboard: { config: DashboardConfigV2 };
   };
   const copied = dashboard.config.cards[0]!;
-  expect(copied.id).not.toBe(cardId);
-  expect(copied.queries[0]?.source).toEqual({ type: "site", siteId });
+  expect(copied.id).not.toBe(paths.id);
+  expect(copied.queries[0]).toMatchObject({
+    definitionId: "path.sessions",
+    domain: { kind: "path" },
+    source: { type: "site", siteId },
+  });
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect(page).toHaveURL(/\/en\/app\/dashboards\//u);
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(
     page
       .locator('[data-card-id="' + copied.id + '"]')
-      .getByText("3", { exact: true })
+      .getByText("1", { exact: true })
       .first(),
   ).toBeVisible({ timeout: 25_000 });
 
