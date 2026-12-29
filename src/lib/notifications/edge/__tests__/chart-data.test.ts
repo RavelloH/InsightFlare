@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TimeBucket } from "@/lib/edge/analytics/providers/d1/internal/core-time";
+import { notificationChartOf } from "@/lib/notifications/chart";
 import { loadNotificationChart } from "@/lib/notifications/edge/chart-data";
 import type { NotificationRule } from "@/lib/notifications/edge/rule-store";
 import type { NotificationMessageType } from "@/lib/notifications/message-types";
@@ -192,6 +193,19 @@ describe("the chart of a threshold", () => {
     expect(
       await load("threshold", { value: 90 }, rule([item])),
     ).toBeUndefined();
+    // Non-finite current values are rejected so times/values stay valid.
+    countHours((index) => 100 + index);
+    expect(await load("threshold", {}, rule([item]))).toBeUndefined();
+    expect(
+      await load("threshold", { value: Number.NaN }, rule([item])),
+    ).toBeUndefined();
+    expect(
+      await load(
+        "threshold",
+        { value: Number.POSITIVE_INFINITY },
+        rule([item]),
+      ),
+    ).toBeUndefined();
   });
 });
 
@@ -291,6 +305,31 @@ describe("the chart of a milestone", () => {
   it("is left out without counted hours", async () => {
     queryHours.mockResolvedValue(new Map());
     expect(await load("milestone", data)).toBeUndefined();
+  });
+
+  it("omits marks when no value reaches the milestone bucket", async () => {
+    countHours((index) => (index < 25 ? 0 : 100 * (index - 24)));
+    const chart = await load("milestone", {
+      metric: "visitors",
+      value: 950,
+      bucket: 1000,
+    });
+    expect(chart).toBeDefined();
+    expect(chart!.marks).toBeUndefined();
+    expect(notificationChartOf(chart)).toBe(chart);
+  });
+
+  it("returns undefined when milestone value or bucket is missing or non-finite", async () => {
+    for (const invalid of [
+      { metric: "visitors", bucket: 1000 },
+      { metric: "visitors", value: Number.NaN, bucket: 1000 },
+      { metric: "visitors", value: null, bucket: 1000 },
+      { metric: "visitors", value: 1050 },
+      { metric: "visitors", value: 1050, bucket: Number.POSITIVE_INFINITY },
+    ]) {
+      expect(await load("milestone", invalid)).toBeUndefined();
+    }
+    expect(queryHours).not.toHaveBeenCalled();
   });
 });
 
