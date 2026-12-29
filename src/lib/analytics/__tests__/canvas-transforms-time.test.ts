@@ -6,6 +6,7 @@ import {
   canvasTransformSchema,
   executeCanvasTransforms,
 } from "@/lib/analytics/canvas-transforms";
+import { canEqualWeightAverageCanvasColumn } from "@/lib/analytics/canvas-transforms-schema";
 import {
   type DatasetColumn,
   type DatasetTable,
@@ -189,6 +190,7 @@ describe("Canvas time periods", () => {
       type,
       nullable: true,
       additivity: "non-additive",
+      equalWeightAverageable: false,
     });
     expect(out.columns[1]).not.toHaveProperty("measuredField");
     expect(out.metadata.precision).toBe("approximate");
@@ -906,6 +908,269 @@ describe("Canvas time periods", () => {
             ],
           ),
         ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+      }
+    }
+  });
+
+  it("rejects equal-weight averages on estimated gapFill modes while preserving empty gapFill", () => {
+    // Controlled fixture: observed days 10, missing, 30 across a 3-day window.
+    // With missing="previous", day 2 is estimated as 10, which would skew the
+    // arithmetic average to 16⅔ instead of the observed-days mean 20.
+    const daily = table(
+      [
+        at("day"),
+        measure("visitors", {
+          aggregation: "traffic.visitors",
+          additivity: "non-additive",
+          nullable: true,
+        }),
+        measure("sessions", {
+          aggregation: "traffic.sessions",
+          additivity: "non-additive",
+          nullable: true,
+        }),
+        measure("views", {
+          aggregation: "traffic.views",
+          additivity: "additive",
+        }),
+      ],
+      [
+        [v(start), v(10), v(12), v(100)],
+        [v(start + 2 * day), v(30), v(36), v(300)],
+      ],
+      {
+        window: { fromMs: start, toMs: start + 3 * day, timeZone: "UTC" },
+        observedPeriods: { untilMs: start + 3 * day },
+      },
+    );
+    const order = [{ fieldId: "at", direction: "asc", absent: "last" }];
+
+    for (const missing of ["previous", "next", "linear"] as const) {
+      const filledOnly = executeCanvasTransforms(
+        [daily],
+        [
+          step({
+            id: "filled",
+            kind: "gapFill",
+            inputs: ["q"],
+            params: { timeField: "at", missing },
+          }),
+        ],
+      );
+      if (!filledOnly.ok) throw new Error(JSON.stringify(filledOnly.issue));
+      const filledTable = filledOnly.datasets.get("filled")!;
+
+      for (const fieldId of ["visitors", "sessions", "views"] as const) {
+        const col = filledTable.columns.find((c) => c.id === fieldId)!;
+        expect(col.additivity).toBe("non-additive");
+        expect(col.equalWeightAverageable).toBe(false);
+        expect(canEqualWeightAverageCanvasColumn(col)).toBe(false);
+
+        // group.avg rejected
+        expect(
+          executeCanvasTransforms(
+            [daily],
+            [
+              step({
+                id: "filled",
+                kind: "gapFill",
+                inputs: ["q"],
+                params: { timeField: "at", missing },
+              }),
+              step({
+                id: "avg",
+                kind: "group",
+                inputs: ["filled"],
+                params: {
+                  keys: [],
+                  measures: [{ operator: "avg", fieldId, as: "mean_val" }],
+                },
+              }),
+            ],
+          ),
+        ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+
+        // window.rollingAvg and window.cumulativeAvg rejected
+        for (const avgOp of ["rollingAvg", "cumulativeAvg"] as const) {
+          expect(
+            executeCanvasTransforms(
+              [daily],
+              [
+                step({
+                  id: "filled",
+                  kind: "gapFill",
+                  inputs: ["q"],
+                  params: { timeField: "at", missing },
+                }),
+                step({
+                  id: "avg",
+                  kind: "window",
+                  inputs: ["filled"],
+                  params: {
+                    operation: avgOp,
+                    fieldId,
+                    as: "smooth_val",
+                    ...(avgOp === "rollingAvg" ? { frame: 3 } : {}),
+                    partitionBy: [],
+                    order,
+                  },
+                }),
+              ],
+            ),
+          ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+        }
+
+        // Shifting an estimated gap-filled column via lag/lead does not restore eligibility.
+        for (const shiftOp of ["lag", "lead"] as const) {
+          expect(
+            executeCanvasTransforms(
+              [daily],
+              [
+                step({
+                  id: "filled",
+                  kind: "gapFill",
+                  inputs: ["q"],
+                  params: { timeField: "at", missing },
+                }),
+                step({
+                  id: "shifted",
+                  kind: "window",
+                  inputs: ["filled"],
+                  params: {
+                    operation: shiftOp,
+                    fieldId,
+                    as: "shifted_val",
+                    offset: 1,
+                    partitionBy: [],
+                    order,
+                  },
+                }),
+                step({
+                  id: "avg",
+                  kind: "window",
+                  inputs: ["shifted"],
+                  params: {
+                    operation: "rollingAvg",
+                    fieldId: "shifted_val",
+                    as: "smooth_val",
+                    frame: 3,
+                    partitionBy: [],
+                    order,
+                  },
+                }),
+              ],
+            ),
+          ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+        }
+      }
+    }
+
+    // Positive: missing="empty" preserves observed-period semantics and allows
+    // group.avg, rollingAvg, cumulativeAvg, and lag/lead -> rollingAvg.
+    const emptyGroupAvg = executeCanvasTransforms(
+      [daily],
+      [
+        step({
+          id: "filled",
+          kind: "gapFill",
+          inputs: ["q"],
+          params: { timeField: "at", missing: "empty" },
+        }),
+        step({
+          id: "avg",
+          kind: "group",
+          inputs: ["filled"],
+          params: {
+            keys: [],
+            measures: [
+              { operator: "avg", fieldId: "visitors", as: "avg_visitors" },
+              { operator: "avg", fieldId: "sessions", as: "avg_sessions" },
+              { operator: "avg", fieldId: "views", as: "avg_views" },
+            ],
+          },
+        }),
+      ],
+    );
+    if (!emptyGroupAvg.ok) throw new Error(JSON.stringify(emptyGroupAvg.issue));
+    const emptyFilled = emptyGroupAvg.datasets.get("filled")!;
+    for (const fieldId of ["visitors", "sessions", "views"] as const) {
+      const col = emptyFilled.columns.find((c) => c.id === fieldId)!;
+      expect(col.equalWeightAverageable).toBeUndefined();
+      expect(canEqualWeightAverageCanvasColumn(col)).toBe(true);
+    }
+    // Nullable visitors/sessions get null for the absent day, so the observed-days
+    // mean is (10 + 30) / 2 = 20 and (12 + 36) / 2 = 24.
+    const emptyAvgTable = emptyGroupAvg.datasets.get("avg")!;
+    if (emptyAvgTable.kind !== "table") throw new Error("expected table");
+    expect(cells(emptyAvgTable)).toEqual([[20, 24, 400 / 3]]);
+
+    for (const fieldId of ["visitors", "sessions", "views"] as const) {
+      for (const avgOp of ["rollingAvg", "cumulativeAvg"] as const) {
+        const res = executeCanvasTransforms(
+          [daily],
+          [
+            step({
+              id: "filled",
+              kind: "gapFill",
+              inputs: ["q"],
+              params: { timeField: "at", missing: "empty" },
+            }),
+            step({
+              id: "avg",
+              kind: "window",
+              inputs: ["filled"],
+              params: {
+                operation: avgOp,
+                fieldId,
+                as: "smooth_val",
+                ...(avgOp === "rollingAvg" ? { frame: 3 } : {}),
+                partitionBy: [],
+                order,
+              },
+            }),
+          ],
+        );
+        expect(res.ok).toBe(true);
+      }
+      for (const shiftOp of ["lag", "lead"] as const) {
+        const res = executeCanvasTransforms(
+          [daily],
+          [
+            step({
+              id: "filled",
+              kind: "gapFill",
+              inputs: ["q"],
+              params: { timeField: "at", missing: "empty" },
+            }),
+            step({
+              id: "shifted",
+              kind: "window",
+              inputs: ["filled"],
+              params: {
+                operation: shiftOp,
+                fieldId,
+                as: "shifted_val",
+                offset: 1,
+                partitionBy: [],
+                order,
+              },
+            }),
+            step({
+              id: "avg",
+              kind: "window",
+              inputs: ["shifted"],
+              params: {
+                operation: "rollingAvg",
+                fieldId: "shifted_val",
+                as: "smooth_val",
+                frame: 3,
+                partitionBy: [],
+                order,
+              },
+            }),
+          ],
+        );
+        expect(res.ok).toBe(true);
       }
     }
   });

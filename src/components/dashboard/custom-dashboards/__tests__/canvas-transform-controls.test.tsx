@@ -1269,6 +1269,139 @@ describe("Canvas calculations", () => {
         true,
       );
     }
+
+    // Estimated gapFill outputs (previous/next/linear) retain their source
+    // aggregation name (e.g. traffic.visitors / traffic.sessions) but carry
+    // explicit equalWeightAverageable: false provenance, so the editor must
+    // exclude them from equal-weight average selectors (with disabled Pick and
+    // no raw input fallback when zero eligible fields remain), while preserving
+    // empty gapFill columns.
+    const estimatedGapFillFields: readonly BindableField[] = [
+      {
+        datasetId: "filled",
+        column: {
+          id: "at",
+          label: "Date",
+          type: "instant",
+          role: "dimension",
+          unit: "epoch-ms",
+          nullable: false,
+          aggregation: null,
+          additivity: "unknown",
+          semanticType: "time-bucket",
+          timeInterval: "day",
+        },
+      },
+      {
+        datasetId: "filled",
+        column: {
+          id: "visitors",
+          label: "Visitors",
+          type: "integer",
+          role: "measure",
+          unit: "count",
+          nullable: true,
+          aggregation: "traffic.visitors",
+          additivity: "non-additive",
+          semanticType: "count",
+          equalWeightAverageable: false,
+        },
+      },
+      {
+        datasetId: "filled",
+        column: {
+          id: "sessions",
+          label: "Sessions",
+          type: "number",
+          role: "measure",
+          unit: "count",
+          nullable: true,
+          aggregation: "traffic.sessions",
+          additivity: "non-additive",
+          semanticType: "count",
+          equalWeightAverageable: false,
+        },
+      },
+    ];
+
+    for (const missing of ["previous", "next", "linear"] as const) {
+      await harness(
+        async ({ click, choose, optionsOf, isDisabled, hasInput }) => {
+          await click("Add calculation");
+          await choose("Calculation", "window");
+          await choose("Input data", "filled");
+
+          for (const operation of ["rollingAvg", "cumulativeAvg"]) {
+            await choose("Calculation", operation, 1);
+            expect(hasInput("Field")).toBe(false);
+            expect(optionsOf("Field")).toEqual([]);
+            expect(isDisabled("Field")).toBe(true);
+          }
+
+          await choose("Calculation", "group");
+          await choose("Input data", "filled");
+          await choose("Summarize as", "avg");
+          expect(hasInput("Field 1")).toBe(false);
+          expect(optionsOf("Field 1")).toEqual([]);
+          expect(isDisabled("Field 1")).toBe(true);
+        },
+        [
+          {
+            id: "filled",
+            kind: "gapFill",
+            inputs: ["q"],
+            params: { timeField: "at", missing },
+          },
+        ],
+        true,
+        estimatedGapFillFields,
+        true,
+      );
+    }
+
+    const emptyGapFillFields: readonly BindableField[] =
+      estimatedGapFillFields.map((entry) =>
+        entry.column.role === "measure"
+          ? {
+              ...entry,
+              column: {
+                ...entry.column,
+                equalWeightAverageable: undefined,
+              },
+            }
+          : entry,
+      );
+
+    await harness(
+      async ({ click, choose, optionsOf, isDisabled }) => {
+        await click("Add calculation");
+        await choose("Calculation", "window");
+        await choose("Input data", "filled");
+
+        for (const operation of ["rollingAvg", "cumulativeAvg"]) {
+          await choose("Calculation", operation, 1);
+          expect(optionsOf("Field")).toEqual(["visitors", "sessions"]);
+          expect(isDisabled("Field")).toBe(false);
+        }
+
+        await choose("Calculation", "group");
+        await choose("Input data", "filled");
+        await choose("Summarize as", "avg");
+        expect(optionsOf("Field 1")).toEqual(["visitors", "sessions"]);
+        expect(isDisabled("Field 1")).toBe(false);
+      },
+      [
+        {
+          id: "filled",
+          kind: "gapFill",
+          inputs: ["q"],
+          params: { timeField: "at", missing: "empty" },
+        },
+      ],
+      true,
+      emptyGapFillFields,
+      true,
+    );
   });
 });
 

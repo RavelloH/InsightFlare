@@ -3068,6 +3068,140 @@ describe("static card schema", () => {
     }
   });
 
+  it("disallows equal-weight averages on estimated gapFill modes while preserving empty gapFill", () => {
+    const makeGapFilledAvgCard = (
+      metric: "visitors" | "sessions" | "views",
+      missing: "empty" | "previous" | "next" | "linear",
+      downstream:
+        | { kind: "window"; operation: "rollingAvg" | "cumulativeAvg" }
+        | { kind: "group"; operation: "avg" },
+    ) =>
+      dashboardCardV2Schema.parse({
+        id: `gapfill-${missing}-${downstream.operation}`,
+        queries: [
+          {
+            id: "trend",
+            kind: "explore",
+            source: { type: "site", siteId: "s1" },
+            context: { filterMode: "inherit", scopePreference: "auto" },
+            definition: {
+              source: "visit",
+              dimensions: [
+                { id: "time", field: { kind: "visit", field: "visitedAt" } },
+              ],
+              interval: "day",
+              measures: [{ id: "value", operation: "metric", metric }],
+            },
+          },
+        ],
+        transforms: [
+          {
+            id: "filled",
+            kind: "gapFill",
+            inputs: ["trend"],
+            params: { timeField: "time", missing },
+          },
+          downstream.kind === "window"
+            ? {
+                id: "avg",
+                kind: "window",
+                inputs: ["filled"],
+                params: {
+                  operation: downstream.operation,
+                  fieldId: "value",
+                  as: "avg_value",
+                  ...(downstream.operation === "rollingAvg"
+                    ? { frame: 7 }
+                    : {}),
+                  partitionBy: [],
+                  order: [
+                    { fieldId: "time", direction: "asc", absent: "last" },
+                  ],
+                },
+              }
+            : {
+                id: "avg",
+                kind: "group",
+                inputs: ["filled"],
+                params: {
+                  keys: [],
+                  measures: [
+                    { operator: "avg", fieldId: "value", as: "avg_value" },
+                  ],
+                },
+              },
+        ],
+        visualization: {
+          mode: "preset",
+          presetId: "line",
+          presetVersion: 1,
+          bindings: {},
+        },
+      });
+
+    for (const metric of ["visitors", "sessions", "views"] as const) {
+      for (const missing of ["previous", "next", "linear"] as const) {
+        const rolling = inferCanvasCardSchema(
+          makeGapFilledAvgCard(metric, missing, {
+            kind: "window",
+            operation: "rollingAvg",
+          }),
+        );
+        const filledSchema = rolling.get("filled");
+        expect(filledSchema).toMatchObject({ status: "known" });
+        if (filledSchema?.status === "known") {
+          expect(
+            filledSchema.columns.find((c) => c.id === "value"),
+          ).toMatchObject({
+            aggregation: metric,
+            additivity: "non-additive",
+            equalWeightAverageable: false,
+          });
+        }
+        expect(rolling.get("avg")).toMatchObject({
+          status: "error",
+          code: "unsupported_shape",
+        });
+        expect(
+          inferCanvasCardSchema(
+            makeGapFilledAvgCard(metric, missing, {
+              kind: "window",
+              operation: "cumulativeAvg",
+            }),
+          ).get("avg"),
+        ).toMatchObject({ status: "error", code: "unsupported_shape" });
+        expect(
+          inferCanvasCardSchema(
+            makeGapFilledAvgCard(metric, missing, {
+              kind: "group",
+              operation: "avg",
+            }),
+          ).get("avg"),
+        ).toMatchObject({ status: "error", code: "unsupported_shape" });
+      }
+
+      // Empty gapFill preserves observed-period semantics and remains eligible.
+      for (const downstream of [
+        { kind: "window", operation: "rollingAvg" } as const,
+        { kind: "window", operation: "cumulativeAvg" } as const,
+        { kind: "group", operation: "avg" } as const,
+      ]) {
+        const inferred = inferCanvasCardSchema(
+          makeGapFilledAvgCard(metric, "empty", downstream),
+        );
+        const filledSchema = inferred.get("filled");
+        expect(filledSchema).toMatchObject({ status: "known" });
+        if (filledSchema?.status === "known") {
+          expect(
+            filledSchema.columns.find((c) => c.id === "value")
+              ?.equalWeightAverageable,
+          ).toBeUndefined();
+        }
+        expect(inferred.get("avg")).toMatchObject({ status: "known" });
+      }
+    }
+  });
+
   it("matches the columns every showcase card actually reads", async () => {
     const mismatches: Record<string, unknown> = {};
     let compared = 0;

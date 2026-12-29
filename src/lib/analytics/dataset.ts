@@ -87,8 +87,11 @@ export interface DatasetColumn {
   readonly exclusivePart?: { readonly whole: string; readonly part: string };
   /** Each value starts one calendar period of this length. */
   readonly timeInterval?: DatasetTimeInterval;
-  /** Row-shifted copies (lag/lead) preserve equal-weight averaging eligibility
-   * from their source column without becoming additive for sums/ratios. */
+  /** Explicit equal-weight averaging provenance for derived columns: `true`
+   * preserves eligibility through row-shifted copies (lag/lead) without
+   * becoming additive for sums/ratios; `false` explicitly disallows averaging
+   * (e.g. estimated gap-fill values) even when the source aggregation name is
+   * retained. */
   readonly equalWeightAverageable?: boolean;
 }
 

@@ -337,6 +337,7 @@ export function canEqualWeightAverageCanvasColumn(
     >,
 ): boolean {
   if (!NUMERIC_FIELD_TYPES.includes(column.type)) return false;
+  if (column.equalWeightAverageable === false) return false;
   if (column.additivity === "additive") return true;
   if (column.equalWeightAverageable === true) {
     return (
