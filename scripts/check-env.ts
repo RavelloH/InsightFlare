@@ -60,10 +60,13 @@ function hasSelectedLocalEnvFile(
   );
 }
 
-// 使用 Wrangler 自身的本地变量解析逻辑（不修改 process.env）
-export function loadDevVars(
-  options: LocalDevVarsOptions,
-): Record<string, string> {
+interface DevVarResolution {
+  configuredKeys: Set<string>;
+  hasSecretsConfig: boolean;
+  values: Record<string, string>;
+}
+
+function loadDevVarResolution(options: LocalDevVarsOptions): DevVarResolution {
   const normalizedEnvName = options.envName?.trim() || undefined;
   const resolvedConfigPath = options.configPath
     ? path.resolve(options.configPath)
@@ -72,12 +75,17 @@ export function loadDevVars(
       : undefined;
 
   if (!resolvedConfigPath) {
-    return {};
+    return {
+      configuredKeys: new Set(),
+      hasSecretsConfig: false,
+      values: {},
+    };
   }
 
   let configVars: Parameters<typeof unstable_getVarsForDev>[2] = {};
   let configSecrets: Parameters<typeof unstable_getVarsForDev>[5];
   let effectiveConfigPath = resolvedConfigPath;
+  let hasSecretsConfig = false;
 
   if (options.configPath && isExistingFile(resolvedConfigPath)) {
     const config = unstable_readConfig({
@@ -87,6 +95,7 @@ export function loadDevVars(
     configVars = config.vars;
     configSecrets = config.secrets;
     effectiveConfigPath = config.userConfigPath ?? resolvedConfigPath;
+    hasSecretsConfig = Boolean(config.secrets);
   }
 
   const bindings = unstable_getVarsForDev(
@@ -98,24 +107,38 @@ export function loadDevVars(
     configSecrets,
   );
 
-  const resolved: Record<string, string> = {};
+  const configuredKeys = new Set<string>();
+  const values: Record<string, string> = {};
   for (const [key, binding] of Object.entries(bindings)) {
+    configuredKeys.add(key);
     if (
       (binding.type === "plain_text" || binding.type === "secret_text") &&
       binding.value.length > 0
     ) {
-      resolved[key] = binding.value;
+      values[key] = binding.value;
     }
   }
 
-  return resolved;
+  return {
+    configuredKeys,
+    hasSecretsConfig,
+    values,
+  };
+}
+
+// 使用 Wrangler 自身的本地变量解析逻辑（不修改 process.env）
+export function loadDevVars(
+  options: LocalDevVarsOptions,
+): Record<string, string> {
+  return loadDevVarResolution(options).values;
 }
 
 // 解析检查用环境变量副本（不修改 process.env）：
 // - 未传入 configPath/devVarsDir（例如 cf 目标）：仅使用 baseEnv（process.env）
-// - 传入 configPath/devVarsDir 且命中本地 .dev.vars* / .env*：严格使用 Wrangler 解析结果，
-//   不合并基础 .dev.vars，也不从 shell 环境变量回填缺失绑定
-// - 传入 configPath/devVarsDir 且不存在本地 .dev.vars* / .env*：保留 baseEnv（process.env）兼容
+// - 传入 configPath/devVarsDir 且命中本地 .dev.vars* / .env* 或配置了 [secrets]：
+//   严格使用 Wrangler 解析结果，不合并基础 .dev.vars，也不从 shell 环境变量回填缺失绑定
+// - 传入 configPath/devVarsDir 且不存在本地 .dev.vars* / .env* 且未配置 [secrets]：
+//   仅对 Wrangler 中缺失的绑定保留 baseEnv（process.env）兼容回退，绝不覆盖显式配置的值（含无效或空值）
 export function resolveCheckEnv(
   options?: LocalDevVarsOptions,
   baseEnv: NodeJS.ProcessEnv = process.env,
@@ -139,20 +162,26 @@ export function resolveCheckEnv(
     ? path.dirname(path.resolve(options.configPath))
     : path.resolve(options.devVarsDir!);
 
-  const wranglerVars = loadDevVars({
+  const resolution = loadDevVarResolution({
     configPath: options.configPath,
     devVarsDir: options.devVarsDir,
     envName: normalizedEnvName,
   });
 
-  if (hasSelectedLocalEnvFile(configDir, normalizedEnvName)) {
-    return wranglerVars;
+  if (
+    resolution.hasSecretsConfig ||
+    hasSelectedLocalEnvFile(configDir, normalizedEnvName, baseEnv)
+  ) {
+    return resolution.values;
   }
 
-  return {
-    ...wranglerVars,
-    ...copyBaseEnv(),
-  };
+  const resolved: NodeJS.ProcessEnv = { ...resolution.values };
+  for (const [key, value] of Object.entries(copyBaseEnv())) {
+    if (!resolution.configuredKeys.has(key)) {
+      resolved[key] = value;
+    }
+  }
+  return resolved;
 }
 
 // 计算香农熵

@@ -3657,6 +3657,237 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
     }
   });
 
+  it("never lets no-file shell fallback override explicit Wrangler bindings (valid, weak, empty) or [secrets], while preserving missing-binding fallback and named-only positive control", async () => {
+    const dir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-wrangler-binding-precedence-"),
+    );
+    const toNonEmptyStringBindings = (
+      bindings: unknown,
+    ): Record<string, string> => {
+      const result: Record<string, string> = {};
+      if (!bindings || typeof bindings !== "object") {
+        return result;
+      }
+      for (const [key, value] of Object.entries(bindings)) {
+        if (typeof value === "string" && value.length > 0) {
+          result[key] = value;
+        }
+      }
+      return result;
+    };
+
+    try {
+      const stagingSecret = "Z8x#4vB2nM!9qW6eR1tY5uI0oP3aS7dF";
+      vi.stubEnv("DEMO_MODE", undefined);
+      vi.stubEnv("MAIN_SECRET", undefined);
+      vi.stubEnv("DAILY_SALT_SECRET", undefined);
+      vi.stubEnv("BOOTSTRAP_ADMIN_PASSWORD", undefined);
+      vi.stubEnv("CLOUDFLARE_INCLUDE_PROCESS_ENV", "false");
+      vi.stubEnv("CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV", undefined);
+
+      const writeToml = (filename: string, extraLines: string[]): string => {
+        const configPath = path.join(dir, filename);
+        fs.writeFileSync(
+          configPath,
+          [
+            'name = "insightflare-precedence-fixture"',
+            'compatibility_date = "2026-03-01"',
+            ...extraLines,
+            "",
+          ].join("\n"),
+        );
+        return configPath;
+      };
+
+      // 1. Contradictory binding A: configured valid MAIN_SECRET + shell weak MAIN_SECRET
+      // No .dev.vars/.env and shell import disabled -> runtime is valid, precheck must pass.
+      const validConfiguredConfig = writeToml("wrangler.valid-var.toml", [
+        "[vars]",
+        `MAIN_SECRET = ${JSON.stringify(STRONG_SECRET)}`,
+      ]);
+      vi.stubEnv("MAIN_SECRET", SHORT_SECRET);
+      const mfValidConfigured = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(validConfiguredConfig, undefined)
+          .workerOptions.bindings,
+      );
+      expect(mfValidConfigured.MAIN_SECRET).toBe(STRONG_SECRET);
+      expect(hasUsableSecretSource(mfValidConfigured)).toBe(true);
+      const resolvedValidConfigured = resolveCheckEnv({
+        configPath: validConfiguredConfig,
+      });
+      expect(resolvedValidConfigured.MAIN_SECRET).toBe(STRONG_SECRET);
+      expect(hasUsableSecretSource(resolvedValidConfigured)).toBe(true);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: validConfiguredConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+
+      // 2. Contradictory binding B: configured weak MAIN_SECRET + shell strong MAIN_SECRET
+      // No .dev.vars/.env and shell import disabled -> runtime is invalid, precheck must reject.
+      const weakConfiguredConfig = writeToml("wrangler.weak-var.toml", [
+        "[vars]",
+        `MAIN_SECRET = ${JSON.stringify(SHORT_SECRET)}`,
+      ]);
+      vi.stubEnv("MAIN_SECRET", STRONG_SECRET);
+      const mfWeakConfigured = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(weakConfiguredConfig, undefined)
+          .workerOptions.bindings,
+      );
+      expect(mfWeakConfigured.MAIN_SECRET).toBe(SHORT_SECRET);
+      expect(hasUsableSecretSource(mfWeakConfigured)).toBe(false);
+      const resolvedWeakConfigured = resolveCheckEnv({
+        configPath: weakConfiguredConfig,
+      });
+      expect(resolvedWeakConfigured.MAIN_SECRET).toBe(SHORT_SECRET);
+      expect(hasUsableSecretSource(resolvedWeakConfigured)).toBe(false);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: weakConfiguredConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // 3. Explicitly configured empty MAIN_SECRET = "" + shell strong MAIN_SECRET
+      // Empty configured binding must NOT be replaced by shell fallback.
+      const emptyConfiguredConfig = writeToml("wrangler.empty-var.toml", [
+        "[vars]",
+        'MAIN_SECRET = ""',
+      ]);
+      vi.stubEnv("MAIN_SECRET", STRONG_SECRET);
+      const mfEmptyConfigured = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(emptyConfiguredConfig, undefined)
+          .workerOptions.bindings,
+      );
+      expect(mfEmptyConfigured.MAIN_SECRET).toBeUndefined();
+      expect(hasUsableSecretSource(mfEmptyConfigured)).toBe(false);
+      const resolvedEmptyConfigured = resolveCheckEnv({
+        configPath: emptyConfiguredConfig,
+      });
+      expect(resolvedEmptyConfigured.MAIN_SECRET).toBeUndefined();
+      expect(hasUsableSecretSource(resolvedEmptyConfigured)).toBe(false);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: emptyConfiguredConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // 4. Selected [secrets]: honors Wrangler's required secrets allowlist without leaking
+      // unselected shell secrets.
+      const unselectedSecretsConfig = writeToml(
+        "wrangler.secrets-unselected.toml",
+        ["[secrets]", 'required = ["OTHER_SECRET"]'],
+      );
+      vi.stubEnv("MAIN_SECRET", STRONG_SECRET);
+      const mfUnselectedSecrets = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(unselectedSecretsConfig, undefined)
+          .workerOptions.bindings,
+      );
+      expect(mfUnselectedSecrets.MAIN_SECRET).toBeUndefined();
+      expect(hasUsableSecretSource(mfUnselectedSecrets)).toBe(false);
+      const resolvedUnselectedSecrets = resolveCheckEnv({
+        configPath: unselectedSecretsConfig,
+      });
+      expect(resolvedUnselectedSecrets.MAIN_SECRET).toBeUndefined();
+      expect(hasUsableSecretSource(resolvedUnselectedSecrets)).toBe(false);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: unselectedSecretsConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      const selectedSecretsConfig = writeToml(
+        "wrangler.secrets-selected.toml",
+        ["[secrets]", 'required = ["MAIN_SECRET"]'],
+      );
+      const mfSelectedSecrets = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(selectedSecretsConfig, undefined)
+          .workerOptions.bindings,
+      );
+      expect(mfSelectedSecrets.MAIN_SECRET).toBe(STRONG_SECRET);
+      expect(hasUsableSecretSource(mfSelectedSecrets)).toBe(true);
+      const resolvedSelectedSecrets = resolveCheckEnv({
+        configPath: selectedSecretsConfig,
+      });
+      expect(resolvedSelectedSecrets.MAIN_SECRET).toBe(STRONG_SECRET);
+      expect(hasUsableSecretSource(resolvedSelectedSecrets)).toBe(true);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: selectedSecretsConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+
+      // 5. Legacy shell-only fallback is preserved ONLY for missing bindings when no
+      // .dev.vars/.env or [secrets] config exists.
+      const missingBindingConfig = writeToml("wrangler.missing-var.toml", []);
+      vi.stubEnv("MAIN_SECRET", STRONG_SECRET);
+      const resolvedMissingBinding = resolveCheckEnv({
+        configPath: missingBindingConfig,
+      });
+      expect(resolvedMissingBinding.MAIN_SECRET).toBe(STRONG_SECRET);
+      expect(hasUsableSecretSource(resolvedMissingBinding)).toBe(true);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: missingBindingConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+
+      // 6. Named-only positive control: only .dev.vars.staging exists (no base .dev.vars,
+      // no shell MAIN_SECRET) and supplies valid MAIN_SECRET for --env staging.
+      const namedOnlyDir = path.join(dir, "named-only");
+      fs.mkdirSync(namedOnlyDir, { recursive: true });
+      const namedOnlyConfig = path.join(namedOnlyDir, "wrangler.toml");
+      fs.writeFileSync(
+        namedOnlyConfig,
+        [
+          'name = "insightflare-named-only"',
+          'compatibility_date = "2026-03-01"',
+          "[env.staging]",
+          'name = "insightflare-named-only-staging"',
+          "",
+        ].join("\n"),
+      );
+      fs.writeFileSync(
+        path.join(namedOnlyDir, ".dev.vars.staging"),
+        `MAIN_SECRET="${stagingSecret}"\n`,
+      );
+      vi.stubEnv("MAIN_SECRET", undefined);
+      const mfNamedOnly = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(namedOnlyConfig, "staging")
+          .workerOptions.bindings,
+      );
+      expect(mfNamedOnly).toEqual({ MAIN_SECRET: stagingSecret });
+      expect(hasUsableSecretSource(mfNamedOnly)).toBe(true);
+      const resolvedNamedOnly = resolveCheckEnv({
+        configPath: namedOnlyConfig,
+        envName: "staging",
+      });
+      expect(resolvedNamedOnly).toEqual(mfNamedOnly);
+      expect(hasUsableSecretSource(resolvedNamedOnly)).toBe(true);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: namedOnlyConfig,
+          envName: "staging",
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("aligns package.json MAIN_SECRET deploy metadata with the 32-character requirement", () => {
     const pkg = JSON.parse(
       fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8"),
