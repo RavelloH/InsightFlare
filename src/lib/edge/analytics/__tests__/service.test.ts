@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { OperationResultCache } from "@/lib/edge/analytics/application/cache";
+import { recordNotFound } from "@/lib/edge/analytics/application/errors";
 import {
   AnalyticsProviderRegistry,
   createTypedQueryProviderRegistry,
@@ -204,6 +205,30 @@ describe("TypedQueryApplicationService", () => {
     expect(run).toHaveBeenCalledOnce();
   });
 
+  it("tells an overloaded database apart from other provider failures", async () => {
+    const fail = (message: string) =>
+      new TypedQueryApplicationService().execute({
+        kind: "typed-query",
+        operation: "overview",
+        query: {
+          context: siteQueryContext("site-1", "private-dashboard"),
+          time,
+          filters: EMPTY_FILTER_DOCUMENT,
+        } as OverviewQuery,
+        providerRegistry: new AnalyticsProviderRegistry().register("overview", {
+          execute: vi.fn().mockRejectedValue(new Error(message)),
+        }),
+      });
+    await expect(fail("D1_ERROR: D1 DB is overloaded.")).resolves.toEqual({
+      ok: false,
+      error: { kind: "internal", operation: "overview", overloaded: true },
+    });
+    await expect(fail("D1_ERROR: no such table")).resolves.toEqual({
+      ok: false,
+      error: { kind: "internal", operation: "overview" },
+    });
+  });
+
   it("returns an internal error when a result provider is missing", async () => {
     await expect(
       new TypedQueryApplicationService().execute({
@@ -372,6 +397,27 @@ describe("TypedQueryApplicationService", () => {
       error: { kind: "internal", operation: "pages" },
     });
     expect(onApplicationError).toHaveBeenCalledWith(failure, "pages");
+  });
+
+  it("answers a lookup of a missing record without reporting a failure", async () => {
+    const onApplicationError = vi.fn();
+    const service = new TypedQueryApplicationService(
+      undefined,
+      undefined,
+      onApplicationError,
+    );
+
+    await expect(
+      service.execute(
+        invocation("visitor-sessions", () =>
+          Promise.reject(recordNotFound("visitor")),
+        ),
+      ),
+    ).resolves.toEqual({
+      ok: false,
+      error: { kind: "not-found", resource: "visitor" },
+    });
+    expect(onApplicationError).not.toHaveBeenCalled();
   });
 
   it("keeps provider errors stable if the application error handler throws", async () => {

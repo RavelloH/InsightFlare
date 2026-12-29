@@ -1,13 +1,13 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { cleanUrl } from "@insightflare/sdk-core/privacy";
-import { textOf } from "./elements";
-import { onLink } from "./linkActivation";
+import { cleanUrl } from "@insightflare/sdk-core/privacy-url";
+import { textOf } from "./elementsText";
+import { LinkPlace, onLink } from "./linkActivation";
+import { isWeb, target } from "./linkTarget";
 import { record } from "./record";
-import { isWeb, target } from "./targets";
 
 declare const cfg: RuntimeConfig;
 
-onLink("outbound", ({ link_, url_ }) => {
+onLink(LinkPlace.outbound, "outbound", ({ link_, url_ }) => {
   if (
     !isWeb(url_) ||
     url_.hostname == location.hostname ||

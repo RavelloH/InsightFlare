@@ -1,7 +1,10 @@
 import type { MiddlewareHandler } from "hono";
 
 import { registerInvocationMetrics } from "@/lib/edge/analytics-engine/invocation-writer";
-import { instrumentEnv } from "@/lib/edge/observability/bindings";
+import {
+  allowReplicaReads,
+  instrumentEnv,
+} from "@/lib/edge/observability/bindings";
 import {
   createInvocationLogger,
   errorLogData,
@@ -53,6 +56,7 @@ export function observabilityMiddleware(): MiddlewareHandler<AppEnv> {
     });
     registerInvocationMetrics(c.env, logger);
     c.set("observabilityLogger", logger);
+    allowReplicaReads(logger);
     c.env = instrumentEnv(c.env, logger);
     logger.info("request.started");
 

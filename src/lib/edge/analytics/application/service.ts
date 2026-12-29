@@ -1,3 +1,4 @@
+import { isD1Overload } from "@/lib/db/d1-overload-error";
 import type { OperationResultCache } from "@/lib/edge/analytics/application/cache";
 import { type OperationCachePolicy } from "@/lib/edge/analytics/application/cache";
 import {
@@ -27,7 +28,7 @@ import {
 import { InvalidCursorError } from "@/lib/pagination";
 
 import { bucketPlanDomainError } from "./bucket-limit";
-import { AnalyticsProviderDomainError } from "./errors";
+import { AnalyticsProviderDomainError, isRecordNotFound } from "./errors";
 import type { AnalyticsProviderRegistry } from "./provider-registry";
 import type { TypedQueryProviderResult } from "./provider-registry";
 import { validateTypedQueryInput } from "./query-validation";
@@ -505,7 +506,11 @@ export class TypedQueryApplicationService {
         // Error reporting must never change query behavior.
       }
       try {
-        this.onApplicationError?.(error, invocation.operation);
+        if (!(
+          error instanceof AnalyticsProviderDomainError &&
+          isRecordNotFound(error.domainError)
+        ))
+          this.onApplicationError?.(error, invocation.operation);
       } catch {
         // Application error reporting must never change query behavior.
       }
@@ -534,7 +539,11 @@ export class TypedQueryApplicationService {
       }
       return {
         ok: false,
-        error: { kind: "internal", operation: invocation.operation },
+        error: {
+          kind: "internal",
+          operation: invocation.operation,
+          ...(isD1Overload(error) ? { overloaded: true } : {}),
+        },
       };
     }
   }

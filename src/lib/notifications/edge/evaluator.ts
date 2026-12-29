@@ -1,3 +1,4 @@
+import { keepReadsOnPrimary } from "@/lib/edge/observability/bindings";
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
 import { DEFAULT_LOCALE, type Locale } from "@/lib/i18n/config";
@@ -748,6 +749,8 @@ export async function evaluateNotificationRule(
   /** Whether this is a run of the schedule and not one that was asked for. */
   isScheduled = false,
 ): Promise<NotificationRuleEvaluationResult> {
+  // A rule that is run by hand comes to the same answer as on its schedule.
+  keepReadsOnPrimary(env);
   if (rule.siteId) {
     const site = await loadSiteInfo(env, rule.siteId, cache);
     if (!site) {

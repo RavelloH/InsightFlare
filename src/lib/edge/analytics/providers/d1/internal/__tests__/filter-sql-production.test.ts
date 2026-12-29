@@ -58,10 +58,8 @@ import {
   queryEventTotalFromD1,
   queryEventTypePageFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/events-summary";
-import {
-  queryEventsTrendFromD1,
-  queryEventTotalsTrendFromD1,
-} from "@/lib/edge/analytics/providers/d1/internal/events-trend";
+import { queryEventTotalsTrendFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-totals";
+import { queryEventsTrendFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-trend";
 import { compileFilterDocument } from "@/lib/edge/analytics/providers/d1/internal/filter-compiler";
 import { queryFilterValuesPageFromD1 } from "@/lib/edge/analytics/providers/d1/internal/filter-values";
 import {
@@ -72,10 +70,8 @@ import {
   queryFunnelAnalysis,
   runWithFunnelBatch,
 } from "@/lib/edge/analytics/providers/d1/internal/funnels";
-import {
-  queryGoalSummaryFromD1,
-  runWithGoalBatch,
-} from "@/lib/edge/analytics/providers/d1/internal/goal-summary";
+import { runWithGoalBatch } from "@/lib/edge/analytics/providers/d1/internal/goal-batch";
+import { queryGoalSummaryFromD1 } from "@/lib/edge/analytics/providers/d1/internal/goal-summary";
 import { queryGoalTimeseriesFromD1 } from "@/lib/edge/analytics/providers/d1/internal/goal-timeseries";
 import {
   querySessionsFromD1,
@@ -826,6 +822,39 @@ describe("FSQL-07 ordinary Event Payload through real ScopedDataset SQL", () => 
       db.close();
     }
   });
+
+  it.each([5, 6, 8])(
+    "joins %i OR branches within the compound SELECT limit of D1",
+    async (count) => {
+      const db = sqlitePayloadFixture();
+      const env = { DB: createSqliteD1Database(db) } as never;
+      const raw = parseFilterDsl(
+        [
+          ...Array.from(
+            { length: count - 1 },
+            (_, index) => `session.views gt ${index + 10}`,
+          ),
+          "session.durationMs eq 30",
+        ].join(" OR "),
+        analyticsFilterRegistry,
+      );
+      const plan = createScopedFilterPlan("overview", raw, "session")!;
+      const filters = attachScopedFilterMetadata(raw, {
+        requestedScope: "session",
+        resolvedScope: plan.scope,
+        plan,
+        time: createQueryTime(100, 300, "UTC", 400),
+        siteIds: ["site-a"],
+      });
+      try {
+        await expect(
+          queryOverviewFromD1(env, "site-a", WINDOW, filters),
+        ).resolves.toMatchObject({ sessions: 1, totalDuration: 30 });
+      } finally {
+        db.close();
+      }
+    },
+  );
 
   it("returns correct prepared visitor and session Reader rows with no cross-site collisions", async () => {
     const db = sqlitePayloadFixture();
@@ -5642,28 +5671,29 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
     },
   );
 
-  it("falls back before a combined goal query exceeds the D1 binding budget", async () => {
+  it("splits a combined goal query before it exceeds the D1 binding budget", async () => {
     const db = sqlitePayloadFixture();
     const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
     const env = { DB: createSqliteD1Database(db, trace) } as never;
     try {
-      const filter = parseFilterDsl(
-        Array.from(
-          { length: 13 },
-          (_, i) => 'page.path contains "/p' + i + '"',
-        ).join(" AND "),
-        analyticsFilterRegistry,
-      );
-      const results = await runWithGoalBatch([0, 1, 2, 3], () =>
+      const filter = (goal: number) =>
+        parseFilterDsl(
+          Array.from(
+            { length: 13 },
+            (_, i) => `page.path contains "/p${goal}-${i}"`,
+          ).join(" AND "),
+          analyticsFilterRegistry,
+        );
+      const results = await runWithGoalBatch([0, 1, 2, 3], (goal) =>
         queryGoalSummaryFromD1(
           env,
           "site-a",
           WINDOW,
           EMPTY_FILTER_DOCUMENT,
-          filter,
+          filter(goal),
         ),
       );
-      expect(trace.preparedSql).toHaveLength(4);
+      expect(trace.preparedSql).toHaveLength(2);
       expect(
         results.every(
           (row) => row.totalSessions === 2 && row.convertedSessions === 0,

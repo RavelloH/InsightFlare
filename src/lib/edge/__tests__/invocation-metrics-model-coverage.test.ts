@@ -540,6 +540,34 @@ describe("AE v2 reader normalization with real coverage and trust boundaries", (
     expect(result.data.samples[0]!.details?.siteMeta).toEqual(expected);
   });
 
+  it("reads which D1 databases answered, and drops what cannot be", () => {
+    const near = {
+      region: "APAC",
+      replica: true,
+      calls: 2,
+      statements: 3,
+      apiWallMs: 41.5,
+      sqlEngineMs: 12,
+    };
+    const read = (d1Served: unknown) =>
+      normalizeInvocationView("samples", {
+        samples: [sampleRow({ details: JSON.stringify({ v: 2, d1Served }) })],
+      }).data.samples[0]!.details?.d1Served;
+    expect(
+      read([
+        { ...near, CANARY: "private" },
+        { ...near, region: "CANARY" },
+        { ...near, replica: "yes" },
+        { ...near, calls: 4 },
+        { ...near, apiWallMs: -1 },
+        { ...near, sqlEngineMs: undefined },
+        null,
+      ]),
+    ).toEqual([near]);
+    expect(read([])).toBeUndefined();
+    expect(read("APAC")).toBeUndefined();
+  });
+
   it("treats absent flags and malformed details as unavailable instead of false measurements", () => {
     const result = normalizeInvocationView("samples", {
       samples: [

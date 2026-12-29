@@ -685,5 +685,27 @@ describe("admin notification email handlers", () => {
       );
       expect((await jsonOf(response)).data.baseUrl).toBe("https://app.test");
     });
+
+    it("ignores spoofed forwarded headers when persisting baseUrl", async () => {
+      const upsert = statement();
+      const response = await handleNotificationEmailConfigAdmin(
+        new Request("https://app.test/api/admin/notifications/email", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-forwarded-host": "untrusted.example",
+            "x-forwarded-proto": "http",
+          },
+          body: JSON.stringify({}),
+        }),
+        createEnv([
+          statement({ first: row({ baseUrl: "https://old.example.test" }) }),
+          upsert,
+          statement(),
+        ]),
+      );
+      expect(savedUrl(upsert)).toBe("https://app.test");
+      expect((await jsonOf(response)).data.baseUrl).toBe("https://app.test");
+    });
   });
 });

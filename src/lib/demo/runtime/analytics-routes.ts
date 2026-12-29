@@ -68,6 +68,7 @@ import {
   generateDemoUtmDimension,
   generateDemoUtmTrend,
 } from "@/lib/demo/realtime/utm-overview";
+import { isNormalizedCrossBreakdownDimensionAllowedForAudience } from "@/lib/edge/analytics/contract/dimensions";
 import { isPublicDashboardQueryPath } from "@/lib/edge/analytics/interfaces/dashboard/protocol/router";
 
 import type { DemoRuntimeContext } from "./context";
@@ -104,10 +105,10 @@ export function handleDemoAnalyticsRoutes(
   context: DemoRuntimeContext,
 ): unknown | undefined {
   const { path, params, siteId, teamId } = context;
-  // Public shares must not expose private event facts or business data.
+  // Public shares must not expose private event facts, private geo dimensions, or business data.
   if (
     path.includes("/api/public/share/") &&
-    /\/(?:events-(?:summary|trend|records|compare-[^/]+)|event-(?:type-[^/]+|record-detail)|revenue-(?:report|breakdown|orders)|attribution-(?:report|paths)|traffic-patterns)$/.test(
+    /\/(?:events-(?:summary|trend|records|compare-[^/]+)|event-(?:type-[^/]+|record-detail)|revenue-(?:report|breakdown|orders)|attribution-(?:report|paths)|overview-geo-(?:region|city|organization)|traffic-patterns)$/.test(
       path,
     ) &&
     !isPublicDashboardQueryPath(path.split("/").at(-1) ?? "")
@@ -448,6 +449,18 @@ export function handleDemoAnalyticsRoutes(
     return generateDemoUtmTrend(siteId, params);
   }
   if (path.includes("/client-cross-breakdown")) {
+    if (path.includes("/api/public/share/")) {
+      const dimensions = [params.primaryDimension, params.secondaryDimension];
+      const requestsHiddenDimension = dimensions.some(
+        (dimension) =>
+          dimension !== undefined &&
+          !isNormalizedCrossBreakdownDimensionAllowedForAudience(
+            String(dimension),
+            "public-share",
+          ),
+      );
+      if (requestsHiddenDimension) return demoNotFoundResponse();
+    }
     return generateDemoClientCrossBreakdown(siteId, params);
   }
   if (path.includes("/trend")) {

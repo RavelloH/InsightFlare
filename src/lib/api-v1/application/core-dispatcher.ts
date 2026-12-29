@@ -295,6 +295,7 @@ export async function dispatchApiV1CoreRoute(
         const rows = await db.all<{ id: string }>({
           sql: "SELECT id FROM sites WHERE team_id=?",
           bindings: [teamId],
+          tag: "api-v1.access.sites",
         });
         return {
           scopes: principal.scopes,

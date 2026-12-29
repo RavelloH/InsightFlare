@@ -44,6 +44,10 @@ import {
 import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity";
 import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filter-access";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
+import type {
+  CanonicalSession,
+  CanonicalVisitor,
+} from "@/lib/edge/analytics/contract/operation-results";
 import {
   readInsight,
   readInsightChanges,
@@ -349,10 +353,11 @@ export const extra = {
   get_record: {
     scope: "analytics_detail:read",
     description:
-      "Read one event, or a visitor or session summary with journey:read. Excludes location, name, URLs and payload.",
+      "Read one event, or with journey:read one page view or a visitor or session summary. Excludes city, name, query strings, full referrer addresses and payload.",
     schema: z.strictObject({
       ...event,
-      id,
+      // As long as a stored visit ID may be.
+      id: z.string().min(1).max(128),
       includeRelated: z.boolean().optional(),
     }),
   },
@@ -452,6 +457,8 @@ export function requiredScopes(scope: string) {
   ];
 }
 export type Extra = keyof typeof extra;
+/** A page path as records give it out, never with a query string or fragment. */
+const recordPath = (pathname: string) => pathname.split(/[?#]/, 1)[0] || null;
 export function resourceOperationScope(name: Extra, args: unknown): string {
   const input = args as {
     type?: unknown;
@@ -522,6 +529,7 @@ export async function discoverMcpNotificationRules(
     sql: `SELECT ${notificationRuleSummary} FROM notification_rules
           WHERE team_id=? AND id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT ?`,
     bindings: [teamId, cursor ?? "", search, limit + 1],
+    tag: "mcp.notification_rules.all",
   });
   const items = results.slice(0, limit);
   const hasMore = results.length > limit;
@@ -544,6 +552,7 @@ export async function readMcpNotificationRule(
   const rule = await db.first({
     sql: `SELECT ${notificationRuleSummary} FROM notification_rules WHERE team_id=? AND id=?`,
     bindings: [teamId, id],
+    tag: "mcp.notification_rules.first",
   });
   if (!rule) throw Error("unavailable");
   const to = Math.floor(now / 1000);
@@ -552,6 +561,7 @@ export async function readMcpNotificationRule(
     sql: `SELECT delivery_status AS status, COUNT(*) AS count FROM notification_messages
           WHERE rule_id=? AND team_id=? AND created_at>=? AND created_at<? GROUP BY delivery_status ORDER BY delivery_status`,
     bindings: [id, teamId, from, to],
+    tag: "mcp.notification_messages.delivery",
   });
   return { data: { ...rule, delivery: { from, to, statuses: results } } };
 }
@@ -614,6 +624,7 @@ export async function runExtra(
           cursor?.id ?? "",
           input.limit + 1,
         ],
+        tag: "mcp.scheduled_task_runs.all",
       });
       const items = results.slice(0, input.limit);
       const last = items.at(-1);
@@ -644,6 +655,7 @@ export async function runExtra(
     }>({
       sql: "SELECT task_key AS taskKey,status,COUNT(*) AS runs FROM scheduled_task_runs WHERE scope_type='system' AND started_at_ms >= ? AND started_at_ms < ? GROUP BY task_key,status",
       bindings: [from, to],
+      tag: "mcp.scheduled_task_runs.summary",
     });
     return {
       data: {
@@ -674,6 +686,7 @@ export async function runExtra(
         END AS reason_category
         FROM scheduled_task_runs WHERE id=? AND scope_type='system'`,
       bindings: [id],
+      tag: "mcp.scheduled_task_runs.first",
     });
     if (!data) throw Error("unavailable");
     return { data };
@@ -827,7 +840,8 @@ export async function runExtra(
       cursor: snapshot.cursor,
     };
     const journey = (parsed.type !== "event" && !order) || !!related;
-    if (journey && !scopes.includes("journey:read")) throw Error("denied");
+    const paths = scopes.includes("journey:read");
+    if (journey && !paths) throw Error("denied");
     const base = siteQueryContext(siteId, "api-v1");
     const context = {
       ...base,
@@ -846,6 +860,7 @@ export async function runExtra(
                 "visitor-sessions",
               ] as const)
             : []),
+          ...(paths ? (["journey-event-detail"] as const) : []),
           ...(order ? (["revenue-orders"] as const) : []),
           "event-records",
           "event-record-detail",
@@ -894,13 +909,19 @@ export async function runExtra(
         lastSeenAt,
         sessions,
         views,
-      }: {
-        visitorId: string;
-        firstSeenAt: number;
-        lastSeenAt: number;
-        sessions: number;
-        views: number;
-      }) => ({ visitorId, firstSeenAt, lastSeenAt, sessions, views });
+        referrerHost,
+        country,
+        deviceType,
+      }: CanonicalVisitor) => ({
+        visitorId,
+        firstSeenAt,
+        lastSeenAt,
+        sessions,
+        views,
+        referrerHost: referrerHost || null,
+        country: country || null,
+        deviceType: deviceType || null,
+      });
       const session = ({
         sessionId,
         visitorId,
@@ -909,41 +930,41 @@ export async function runExtra(
         durationMs,
         views,
         events,
-      }: {
-        sessionId: string;
-        visitorId: string;
-        startedAt: number;
-        endedAt: number;
-        durationMs: number;
-        views: number;
-        events: number;
-      }) => ({
+        entryPath,
+        referrerHost,
+        country,
+        deviceType,
+      }: CanonicalSession) => ({
         sessionId,
         startedAt,
         endedAt,
         durationMs,
         views,
         events,
+        entryPath: recordPath(entryPath),
+        referrerHost: referrerHost || null,
+        country: country || null,
+        deviceType: deviceType || null,
         ...(includeRelated ? { visitorId: visitorId || null } : {}),
       });
       if ("id" in parsed) {
         if (parsed.type === "visitor") {
           const r = await runtime.execute(
             "visitor-detail",
-            { context, time, visitorId: parsed.id },
+            { context, time, visitorId: parsed.id, withinWindow: true },
             execution,
           );
           if (!r.ok) throwMcpAnalyticsError(r.error);
-          if (!r.data) throw Error("unavailable");
+          if (!r.data) throw Error("record_not_found");
           return { data: visitor(r.data.visitor), range };
         }
         const r = await runtime.execute(
           "session-detail",
-          { context, time, sessionId: parsed.id },
+          { context, time, sessionId: parsed.id, withinWindow: true },
           execution,
         );
         if (!r.ok) throwMcpAnalyticsError(r.error);
-        if (!r.data) throw Error("unavailable");
+        if (!r.data) throw Error("record_not_found");
         return { data: session(r.data.session), range };
       }
       const query = {
@@ -998,16 +1019,18 @@ export async function runExtra(
             kind,
             occurredAt,
             eventType,
+            pathname,
             visitId,
             sessionId,
             visitorId,
           }) => ({
             id,
             kind,
+            eventName: eventType,
             occurredAt,
+            pathname: recordPath(pathname),
             ...(includeRelated
               ? {
-                  eventName: eventType,
                   visitId: visitId || null,
                   sessionId: sessionId || null,
                   visitorId: visitorId || null,
@@ -1055,8 +1078,44 @@ export async function runExtra(
         execution,
       );
       if (!detail.ok) throwMcpAnalyticsError(detail.error);
-      if (!detail.data) throw Error("unavailable");
-      return { data: redact(detail.data.event), range };
+      if (detail.data) {
+        const { event } = detail.data;
+        return {
+          data: {
+            ...redact(event),
+            ...(paths ? { pathname: recordPath(event.pathname) } : {}),
+          },
+          range,
+        };
+      }
+      // A timeline also lists page views, which are stored as visits.
+      const view = paths
+        ? await runtime.execute(
+            "journey-event-detail",
+            { context, time, eventId: parsed.id, eventKind: "pageview" },
+            execution,
+          )
+        : undefined;
+      if (view && !view.ok) throwMcpAnalyticsError(view.error);
+      if (!view?.data) throw Error("record_not_found");
+      const { event } = view.data;
+      return {
+        data: {
+          eventId: event.eventId,
+          kind: event.eventKind,
+          eventName: event.eventName,
+          occurredAt: event.occurredAt,
+          pathname: recordPath(event.pathname),
+          ...(includeRelated
+            ? {
+                sessionId: event.sessionId || null,
+                visitorId: event.visitorId || null,
+                visitId: event.visitId,
+              }
+            : {}),
+        },
+        range,
+      };
     }
     const page = await runtime.execute(
       "event-records",

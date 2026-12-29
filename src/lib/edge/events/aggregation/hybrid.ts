@@ -1,4 +1,4 @@
-import type { DatabaseRuntime } from "@/lib/db";
+import type { DatabaseReader } from "@/lib/db";
 
 import { HOUR_MS } from "./pipeline";
 
@@ -86,7 +86,7 @@ function eventCountParts(input: EventCountWindow) {
 }
 
 export async function readEventCounts(
-  db: DatabaseRuntime,
+  db: DatabaseReader,
   input: EventCountWindow,
 ): Promise<Map<number, number>> {
   const parts = eventCountParts(input);
@@ -108,7 +108,7 @@ export async function readEventCounts(
  * A null result means the complete result cannot be served within the budget.
  */
 export async function readBoundedEventTotal(
-  db: DatabaseRuntime,
+  db: DatabaseReader,
   input: EventCountWindow,
   maxParts: number,
 ): Promise<{ total: number; source: "raw" | "rollup" | "mixed" } | null> {

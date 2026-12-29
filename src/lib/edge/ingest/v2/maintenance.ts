@@ -33,6 +33,35 @@ const UNOBSERVED_D1_FLUSH_INTERVAL_MS = 180_000;
 const CONTROL_RETIRE_MIN_LINES = 32;
 const LIFECYCLE_COALESCE_MS = 60_000;
 const MAX_DEPENDENCY_EFFECT_KEYS = 4_096;
+const MAX_LAST_ERROR_LENGTH = 512;
+
+function sanitizeLastError(value: string | undefined): string | null {
+  if (typeof value !== "string") return null;
+  let out = "";
+  let last = 0;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      out += value.slice(last, i) + " ";
+      last = i + 1;
+    }
+  }
+  const normalized = (last === 0 ? value : out + value.slice(last)).trim();
+  return normalized ? normalized.slice(0, MAX_LAST_ERROR_LENGTH) : null;
+}
+
+export interface LogDoDiagnosticSchedule {
+  failures: number;
+  retryAt: number | null;
+  lastError: string | null;
+  d1At: number | null;
+  dependencyAt: number | null;
+  retentionAt: number | null;
+  checkpointAt: number | null;
+  gcAt: number | null;
+  nextAlarmAt: number | null;
+  running: boolean;
+}
 
 // Round only future local deadlines up. An already due task stays due,
 // including a bounded batch with more work left. Never execute early.
@@ -98,6 +127,7 @@ export class LogDoMaintenance {
   private recoveringDeadline = false;
   private retryAt: number | null = null;
   private failures = 0;
+  private lastError: string | null = null;
   private dependencyAt: number | null = null;
   private retentionAt: number | null = null;
   private localResumeAt = 0;
@@ -132,6 +162,7 @@ export class LogDoMaintenance {
     if (retry) {
       this.failures = retry.failures;
       this.retryAt = retry.retryAt;
+      this.lastError = sanitizeLastError(retry.lastError);
     }
     // A future durable physical alarm is evidence of an existing wakeup.
     // On the first reconciliation only, preserve that bound if the
@@ -203,6 +234,9 @@ export class LogDoMaintenance {
   private recordFailure(now: number, error: unknown) {
     this.failures++;
     this.retryAt = d1RetryAt(now, this.failures, this.host.jitterMs());
+    const lastError =
+      error instanceof Error ? sanitizeLastError(error.message) : null;
+    this.lastError = lastError;
     try {
       this.host.storage.sql
         .exec(
@@ -210,8 +244,7 @@ export class LogDoMaintenance {
           JSON.stringify({
             failures: this.failures,
             retryAt: this.retryAt,
-            lastError:
-              error instanceof Error ? error.message.slice(0, 512) : undefined,
+            lastError: lastError ?? undefined,
           }),
         )
         .toArray();
@@ -222,7 +255,8 @@ export class LogDoMaintenance {
   }
 
   private clearFailure() {
-    if (this.failures === 0 && this.retryAt === null) return;
+    if (this.failures === 0 && this.retryAt === null && this.lastError === null)
+      return;
     try {
       this.host.storage.sql.exec("DELETE FROM meta WHERE k = 2").toArray();
     } catch (error) {
@@ -231,6 +265,7 @@ export class LogDoMaintenance {
     }
     this.failures = 0;
     this.retryAt = null;
+    this.lastError = null;
   }
 
   private refreshRetention() {
@@ -346,10 +381,11 @@ export class LogDoMaintenance {
     this.coldDone = false;
   }
 
-  diagnostics() {
+  diagnostics(): LogDoDiagnosticSchedule {
     return {
       failures: this.failures,
       retryAt: this.retryAt,
+      lastError: this.lastError,
       d1At: this.d1At,
       dependencyAt: this.dependencyAt,
       retentionAt: this.retentionAt,

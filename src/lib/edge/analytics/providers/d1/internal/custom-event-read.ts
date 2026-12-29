@@ -1,6 +1,7 @@
-import { createDatabaseRuntime } from "@/lib/db";
 import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
+
+import { analyticsReader } from "./core-sources";
 
 interface CustomEventRow {
   eventId: string;
@@ -94,7 +95,7 @@ export async function readCustomEventsForVisit(
   limit = 100,
 ): Promise<CustomEventListItem[]> {
   const safeLimit = Math.min(Math.max(Math.floor(limit), 1), 500);
-  const rows = await createDatabaseRuntime(env.DB).all<CustomEventRow>({
+  const rows = await analyticsReader(env).all<CustomEventRow>({
     sql: `
       SELECT ${EVENT_ROW_COLUMNS}
       FROM events ce
@@ -119,7 +120,7 @@ export async function readCustomEventVisitId(
   siteId: string,
   eventId: string,
 ): Promise<string | null> {
-  const row = await createDatabaseRuntime(env.DB).first<{
+  const row = await analyticsReader(env).first<{
     visitId: string | null;
   }>({
     sql: `
@@ -139,7 +140,7 @@ export async function readCustomEventDetail(
   siteId: string,
   eventId: string,
 ): Promise<CustomEventDetail | null> {
-  const event = await createDatabaseRuntime(env.DB).first<CustomEventRow>({
+  const event = await analyticsReader(env).first<CustomEventRow>({
     sql: `
       SELECT ${EVENT_ROW_COLUMNS}
       FROM events ce

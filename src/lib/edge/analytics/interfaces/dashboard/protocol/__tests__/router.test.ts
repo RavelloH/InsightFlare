@@ -64,11 +64,32 @@ describe("Analytics route protocol mapping", () => {
       "https://app.test/share?sourceLink=secret",
       "https://app.test/share?filterKey=sourceLink",
       "https://app.test/share?primaryDimension=page.query",
+      "https://app.test/share?primaryDimension=page.hash",
+      "https://app.test/share?secondaryDimension=referrer.url",
+      "https://app.test/share?primaryDimension=user.id",
+      "https://app.test/share?secondaryDimension=user.name",
+      "https://app.test/share?primaryDimension=geo.region",
+      "https://app.test/share?primaryDimension=geo.city",
+      "https://app.test/share?secondaryDimension=geo.organization",
+      "https://app.test/share?primaryDimension=USER.ID",
+      "https://app.test/share?secondaryDimension=Geo.City",
+      "https://app.test/share?primaryDimension=%20page.query%20",
+      "https://app.test/share?primaryDimension=query_string",
+      "https://app.test/share?primaryDimension=unknown.field",
+      "https://app.test/share?primaryDimension=browser&primaryDimension=user.id",
     ]) {
-      expect(applyPublicQueryPolicy(new URL(url)).allowed).toBe(false);
+      expect(applyPublicQueryPolicy(new URL(url)).allowed, url).toBe(false);
     }
-    expect(
-      applyPublicQueryPolicy(new URL("https://app.test/share")).allowed,
-    ).toBe(true);
+
+    for (const url of [
+      "https://app.test/share",
+      "https://app.test/share?primaryDimension=browser&secondaryDimension=operatingSystem",
+      "https://app.test/share?primaryDimension=osVersion&secondaryDimension=deviceType",
+      "https://app.test/share?primaryDimension=language&secondaryDimension=screenSize",
+      "https://app.test/share?primaryDimension=client.browser&secondaryDimension=geo.country",
+      "https://app.test/share?primaryDimension=geo.continent&secondaryDimension=geo.timeZone",
+    ]) {
+      expect(applyPublicQueryPolicy(new URL(url)).allowed, url).toBe(true);
+    }
   });
 });

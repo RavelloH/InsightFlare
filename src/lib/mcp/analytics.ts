@@ -10,7 +10,11 @@ import {
   runScopedExplore,
 } from "@/lib/api-v1/analytics/explore";
 import { resolveApiV1Filter } from "@/lib/api-v1/analytics/overview";
-import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
+import {
+  resolveApiV1PreviousPeriod,
+  resolveApiV1TimeRange,
+  type ResolvedApiV1TimeRange,
+} from "@/lib/api-v1/analytics/time-range";
 import { serializedUtf8ByteLength } from "@/lib/api-v1/application/request-budget";
 import { executeBoundedBatch } from "@/lib/api-v1/batch/scheduler";
 import {
@@ -24,6 +28,7 @@ import {
 } from "@/lib/attribution/results";
 import {
   principalCanvasExploreExecutor,
+  principalCanvasFixedExecutor,
   principalCanvasScopedExploreResolver,
 } from "@/lib/custom-dashboards/server/canvas-principal";
 import { createDatabaseRuntime } from "@/lib/db";
@@ -106,7 +111,6 @@ import {
   type Tool,
   visible,
 } from "./contract";
-import { dashboardQuery } from "./dashboard-query";
 import {
   type DashboardAccess,
   runDashboardResource,
@@ -118,6 +122,7 @@ import {
 } from "./discovery";
 import {
   describeMcpError,
+  McpQueryLimitError,
   referenceQueryError,
   throwMcpAnalyticsError,
 } from "./errors";
@@ -135,6 +140,7 @@ import { compareMode, isComparable, readQueryType } from "./query-registry";
 import {
   projectComparisonBreakdown,
   projectComparisonTrendBounds,
+  projectQueryMeta,
   projectQueryResult,
   projectRetentionObservation,
 } from "./query-result";
@@ -208,7 +214,9 @@ export async function executeScopedMcpExplore(
         })),
         { topic: "query_scoped_explore" },
       );
-    throw Error(result.code);
+    throw result.exceeded
+      ? new McpQueryLimitError(result.exceeded)
+      : Error(result.code);
   }
   const { data } = result;
   return data.mode === "discover"
@@ -225,6 +233,24 @@ export async function executeScopedMcpExplore(
       }
     : { data };
 }
+/** The range that a resolved one is compared with. */
+function resolveReferenceRange(
+  { timeRange }: NonNullable<z.infer<typeof query>["compareTo"]>,
+  current: ResolvedApiV1TimeRange,
+  capturedAtMs: number,
+) {
+  return timeRange.kind === "previous"
+    ? (resolveApiV1PreviousPeriod(current)?.b ?? null)
+    : resolveApiV1TimeRange(timeRange, capturedAtMs);
+}
+/** What the rows of a list are, and how a row names it. */
+const comparedLists = {
+  "traffic.pages": { dimension: "page.path", name: "pathname" },
+  "traffic.referrers": { dimension: "referrer.domain", name: "referrer" },
+  "traffic.channels": { dimension: "traffic.channel", name: "channel" },
+} as const;
+type ComparedList = keyof typeof comparedLists;
+type ComparedGroups = ComparedList | "traffic.breakdown";
 type BatchQuery = z.infer<typeof schemas.query_batch>["queries"][number];
 export async function executeMcpQueryBatch<T>(
   args: unknown,
@@ -273,10 +299,9 @@ export async function executeMcpQueryBatch<T>(
     );
     return { ...r, ...diagnostics };
   });
-  // Account for both the structured object and the JSON escaped in SDK text.
+  // Count the JSON as it is escaped in the text of the response.
   // Reserve space for every error first, then admit smaller results first.
-  const size = (r: unknown) =>
-    serializedUtf8ByteLength(r) + serializedUtf8ByteLength(JSON.stringify(r));
+  const size = (r: unknown) => serializedUtf8ByteLength(JSON.stringify(r));
   const bounded = normalized.map((r) => ({
     id: r.id,
     ok: false as const,
@@ -335,6 +360,7 @@ export function toolsFor(
         accessDb.first({
           sql: "SELECT id FROM sites WHERE team_id=? AND id=?",
           bindings: [teamId, id],
+          tag: "mcp.sites.first",
         }),
       );
     if (!(await sites.get(id))) throw Error("denied");
@@ -391,7 +417,7 @@ export function toolsFor(
             suggestion:
               type === "explore"
                 ? "Explore compares with params.comparison."
-                : `Only ${allowedTypes.filter(isComparable).join(", ")} support compareTo. Run this query once for each range instead.`,
+                : `Run this query once for each range instead. compareTo works with ${allowedTypes.filter(isComparable).join(", ")}.`,
           },
         ],
         { topic: "query", item: type },
@@ -400,10 +426,16 @@ export function toolsFor(
       return runOne(type, input, abort);
     // The same query, once for each range.
     const { compareTo: _compareTo, resultFields, ...current } = input;
-    if (
-      (current.timeRange.timeZone ?? "UTC") !==
-      (compareTo.timeRange.timeZone ?? "UTC")
-    )
+    let { timeRange } = compareTo;
+    if (timeRange.kind === "previous") {
+      const range = resolveApiV1TimeRange(current.timeRange, now);
+      // Fails with the reason of the range itself.
+      if (!range) return runOne(type, current, abort);
+      const previous = resolveReferenceRange(compareTo, range, now);
+      if (!previous) throw Error("invalid_range");
+      timeRange = { kind: "absolute", ...previous };
+    }
+    if ((current.timeRange.timeZone ?? "UTC") !== (timeRange.timeZone ?? "UTC"))
       throw Error("invalid_range");
     const [result, reference] = await Promise.all([
       runOne(type, current, abort),
@@ -411,7 +443,7 @@ export function toolsFor(
         type,
         {
           ...current,
-          timeRange: compareTo.timeRange,
+          timeRange,
           filter:
             compareTo.filter === undefined
               ? current.filter
@@ -477,6 +509,7 @@ export function toolsFor(
             await accessDb.all<{ id: string }>({
               sql: "SELECT id FROM sites WHERE team_id=? ORDER BY id",
               bindings: [teamId],
+              tag: "mcp.sites.all",
             })
           ).results.map((row) => row.id)
         : [...siteIds].sort();
@@ -596,7 +629,7 @@ export function toolsFor(
       return {
         data: projectQueryResult(result.data, input.resultFields),
         meta: {
-          ...result.meta,
+          ...projectQueryMeta(result.meta),
           queryType: type,
           operation: "explore",
           subject: input.subject,
@@ -617,7 +650,7 @@ export function toolsFor(
     }
     const comparison =
       op === "comparison-breakdown"
-        ? parseCompareParams("traffic.breakdown", input.params ?? {})
+        ? parseCompareParams(type as ComparedGroups, input.params ?? {})
         : op === "comparison"
           ? type === "traffic.timeseries"
             ? parseCompareParams(type, input.params ?? {})
@@ -739,11 +772,12 @@ export function toolsFor(
       throw Error("invalid_dimensions");
     if (
       compareTo &&
+      compareTo.timeRange.kind !== "previous" &&
       !isReportingTimeZone(compareTo.timeRange.timeZone ?? "UTC")
     )
       throw Error("invalid_time_zone");
     const reference = compareTo
-      ? resolveApiV1TimeRange(compareTo.timeRange, snapshot.capturedAtMs)
+      ? resolveReferenceRange(compareTo, range, snapshot.capturedAtMs)
       : null;
     if (
       compareTo &&
@@ -908,25 +942,42 @@ export function toolsFor(
               : {}),
           };
           if (op === "comparison-breakdown") {
-            const { dimension, limit, cursor, metrics, sort } =
-              parseCompareParams("traffic.breakdown", params);
+            const { limit, cursor, metrics, ...groups } = parseCompareParams(
+              type as ComparedGroups,
+              params,
+            );
+            const list =
+              type === "traffic.breakdown"
+                ? null
+                : comparedLists[type as ComparedList];
             const result = await runtime.execute(
               op,
               {
                 ...baseComparison,
-                dimension,
+                ...("dimension" in groups
+                  ? groups
+                  : { ...groups, dimension: list!.dimension, list: true }),
                 limit,
-                sort,
                 page: { limit, cursor },
               },
               execution,
             );
-            return result.ok
-              ? {
-                  ...result,
-                  data: projectComparisonBreakdown(result.data, metrics),
-                }
-              : result;
+            if (!result.ok) return result;
+            const data = projectComparisonBreakdown(result.data, metrics);
+            return {
+              ...result,
+              data: list
+                ? {
+                    ...data,
+                    items: data.items.map(
+                      ({ key, label: _label, ...item }) => ({
+                        [list.name]: key,
+                        ...item,
+                      }),
+                    ),
+                  }
+                : data,
+            };
           }
           const result = await runtime.execute(op, baseComparison, execution);
           return result.ok
@@ -1343,7 +1394,7 @@ export function toolsFor(
             source: result.meta.source,
             approximateVisitors: result.meta.approximateVisitors,
           }
-        : result.meta;
+        : projectQueryMeta(result.meta);
     const data =
       op === "filter-values" &&
       result.data &&
@@ -1393,7 +1444,16 @@ export function toolsFor(
       now,
     ),
     capturedAtMs: now,
-    executeQuery: (input) => run(query.parse(dashboardQuery(input)), signal),
+    executeCanvasFixed: principalCanvasFixedExecutor(
+      env,
+      async (subject) => {
+        const actor = canvasAnalyticsActor(principal);
+        if (subject.type === "site") return actor;
+        const team = await dashboardAccess.resolveTeam(subject.id);
+        return actor && team ? { ...actor, siteIds: [...team.siteIds] } : null;
+      },
+      now,
+    ),
     executeCanvasExplore: principalCanvasExploreExecutor(
       env,
       async () => canvasAnalyticsActor(principal),
@@ -1405,6 +1465,7 @@ export function toolsFor(
       const rows = await accessDb.all<{ id: string }>({
         sql: "SELECT id FROM sites WHERE team_id=?",
         bindings: [teamId],
+        tag: "mcp.sites.all",
       });
       return {
         scopes: principal.scopes,
@@ -1775,6 +1836,7 @@ export function toolsFor(
             }>({
               sql: "SELECT id,title,occurred_at AS occurredAt FROM annotations WHERE site_id=? AND id>? AND instr(lower(title),lower(?))>0 ORDER BY id LIMIT ?",
               bindings: [target.id, cursor ?? "", search, limit + 1],
+              tag: "annotations.list",
             });
             return {
               items: rows.results.slice(0, limit),
@@ -1796,6 +1858,9 @@ export function toolsFor(
               search,
               limit + 1,
             ],
+            tag: saved
+              ? "mcp.saved_filters.all"
+              : "mcp.analysis_definitions.all",
           });
           return {
             items: rows.results.slice(0, limit),
@@ -1816,6 +1881,7 @@ export function toolsFor(
             JSON.stringify(siteIds),
             limit + 1,
           ],
+          tag: "mcp.discover.sites",
         });
         return {
           hasMore: rows.results.length > limit,

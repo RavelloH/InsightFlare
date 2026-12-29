@@ -27,17 +27,24 @@ import {
   type ExploreStatistic,
   exploreStatisticFields,
 } from "@/lib/edge/analytics/contract/operations/explore-statistics";
-import { sitePksFromSiteIdsSql } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 
 import {
-  buildTimeBuckets,
   buildVisitSourceCteForSites,
   queryD1All,
   timeBucketCase,
   timeBucketTimestamp,
   visitSourceBindingsForSites,
 } from "./core";
+import {
+  createExploreReadBudget,
+  exploreEventReads,
+  exploreLimits,
+  exploreReadRange,
+  MAX_EXPLORE_GROUPS,
+  planReference,
+  refuseExplore,
+} from "./explore-budget";
 import {
   attachExploreStatistics,
   MAX_GROUPED_VISITS,
@@ -52,16 +59,13 @@ import {
   type TeamExploreFactStatementBudget,
 } from "./team";
 import {
-  boundedReadRange,
-  expensive,
+  exploreBuckets,
   invalid,
-  MAX_GROUPS,
-  MAX_PAYLOAD_BYTES,
-  MAX_PAYLOAD_NODES,
   MAX_VALUE_BYTES,
-  MAX_VISITS,
   numeric,
   presentVisitExplore,
+  projectedName,
+  tooManyGroups,
   VALID_VISIT_DURATION,
   windowFor,
   wireRange,
@@ -176,7 +180,7 @@ function planEntities(
   budget: TeamExploreFactStatementBudget,
 ) {
   if (!siteIds.length) return undefined;
-  const range = boundedReadRange(input);
+  const range = exploreReadRange(input);
   const window = windowFor(input.time);
   const filters = input.filters ?? EMPTY_FILTER_DOCUMENT;
   const { atoms, outputs } = atomsFor(input);
@@ -191,16 +195,9 @@ function planEntities(
   const scoped = Boolean(filters.root) || countsEvents;
   if (scoped && !scopedFilterMetadata(filters))
     invalid("filters", "scoped_dataset_metadata_required");
-  const width = window.endExclusiveMs - window.startMs;
-  if (
-    (input.interval === "minute" && width > MAX_GROUPS * 60_000) ||
-    (input.interval === "hour" && width > MAX_GROUPS * 3_600_000)
-  )
-    expensive();
   const buckets = input.interval
-    ? buildTimeBuckets(window, input.interval)
+    ? exploreBuckets(window, input.interval)
     : undefined;
-  if (buckets && (!buckets.length || buckets.length > MAX_GROUPS)) expensive();
   let shards;
   try {
     shards = scoped
@@ -217,7 +214,7 @@ function planEntities(
       error instanceof Error &&
       error.message === "team_dashboard_filter_binding_limit"
     )
-      expensive();
+      refuseExplore();
     throw error;
   }
   // An order statistic has no additive per-shard state.
@@ -241,6 +238,58 @@ function planEntities(
   };
 }
 
+/** Assembles `projected` entities without ranking the visits of each. Its
+ * first visit is the one with the lowest key: next to a single min(), SQLite
+ * takes the plain columns from that row. */
+function compactEntitiesSql(
+  source: string,
+  key: "session_id" | "visitor_id",
+  values: ReadonlySet<EntityValue>,
+  contextFields: readonly (keyof typeof CONTEXT_COLUMNS)[],
+  projected: readonly string[],
+  visitLimit: number,
+): string {
+  const context = contextFields.map(
+    (field) => `q.${CONTEXT_COLUMNS[field]} AS ${field}`,
+  );
+  return `
+      WITH ${source},
+      qualified AS NOT MATERIALIZED (
+        SELECT q.site_pk,q.site_id,q.visit_id,q.session_id,q.visitor_id,
+          q.started_at,${VALID_VISIT_DURATION} AS explore_duration${contextFields.map((field) => `,q.${CONTEXT_COLUMNS[field]}`).join("")}
+        FROM visit_source q LIMIT ${visitLimit + 1}
+      ),
+      entities AS MATERIALIZED (
+        SELECT ${[
+          `q.${key} AS entity_id`,
+          "count(*) AS views",
+          ...(values.has("durationMs")
+            ? ["SUM(q.explore_duration) AS duration_ms"]
+            : []),
+          ...(values.has("sessions")
+            ? [
+                "count(DISTINCT CASE WHEN trim(coalesce(q.session_id,''))<>'' THEN q.session_id END) AS sessions",
+              ]
+            : []),
+          ...(context.length
+            ? [
+                "min(printf('%015d',q.started_at)||q.visit_id) AS first_visit",
+                ...context,
+              ]
+            : [
+                "MIN(q.site_id) AS site_id",
+                "MIN(q.started_at) AS first_started",
+                "MAX(q.started_at) AS last_started",
+              ]),
+        ].join(",")}
+        FROM qualified q GROUP BY q.site_pk,q.${key}
+      ),
+      projected AS NOT MATERIALIZED (
+        SELECT ${projected.join(",")} FROM entities e
+        WHERE trim(coalesce(e.entity_id,''))<>''
+      )`;
+}
+
 async function readEntities(
   env: Env,
   input: EntityExploreQuery,
@@ -253,14 +302,26 @@ async function readEntities(
   const statistics: readonly EntityStatistic[] = input.statistics ?? [];
   const frequencies =
     input.canvasGroups &&
-    input.context.policy.audience === "private-dashboard" &&
+    input.context.policy.audience !== "public-share" &&
     !input.filters?.root &&
     !plan.countsEvents &&
     !input.measures.length &&
     (input.dimensions?.length ?? 0) <= 1 &&
     statistics.length === 1 &&
     supportsFrequencyProjection(statistics);
-  const visitLimit = frequencies ? MAX_GROUPED_VISITS : MAX_VISITS;
+  const visitLimit = frequencies
+    ? MAX_GROUPED_VISITS
+    : exploreLimits(input.filters).facts;
+  const budget = createExploreReadBudget(
+    env,
+    {
+      filters: input.filters,
+      range,
+      report: input.time.range,
+      visitLimit,
+    },
+    guard,
+  );
   const key = input.source === "session" ? "session_id" : "visitor_id";
   const dims = input.dimensions ?? [];
   const names = dims.map((_, i) => `d${i}`);
@@ -280,6 +341,12 @@ async function readEntities(
       ...(usesExit ? ["pathname"] : []),
     ]),
   ];
+  // One pass over the visits leaves an entity in each row, unless something
+  // needs its last visit beside the first.
+  const compact =
+    frequencies &&
+    !usesExit &&
+    !(contextFields.length && values.has("activeSpanMs"));
   const projected = [
     ...dims.map(({ field }, i) => {
       const value = dimensionSql(field.field);
@@ -290,8 +357,7 @@ async function readEntities(
       } AS d${i}`;
     }),
     ...[...values].map((value) => `${ENTITY_VALUE_SQL[value]} AS v_${value}`),
-    "e.first_started",
-    "e.entity_id",
+    ...(compact ? [] : ["e.first_started", "e.entity_id"]),
   ];
   const averaged = new Set(
     outputs.flatMap((output) =>
@@ -301,13 +367,14 @@ async function readEntities(
         : [],
     ),
   );
+  const dimLimits = dims.flatMap(({ field }, i) =>
+    isEntityTimeField(field.field)
+      ? []
+      : [`MAX(length(CAST(d${i} AS BLOB))) AS bytes_d${i}`],
+  );
   const aggregates = [
     ...names,
-    ...dims.flatMap(({ field }, i) =>
-      isEntityTimeField(field.field)
-        ? []
-        : [`MAX(length(CAST(d${i} AS BLOB))) AS bytes_d${i}`],
-    ),
+    ...dimLimits,
     "count(*) AS entities",
     ...[...atoms].map(
       ([id, { value, reduce }]) =>
@@ -340,59 +407,31 @@ async function readEntities(
   const groups = new Map<string, Group>();
   let statisticsByKey:
     Awaited<ReturnType<typeof readExploreStatistics>>["byKey"] | undefined;
-  let visits = 0,
-    events = 0,
-    nodes = 0,
-    bytes = 0,
-    candidates = 0;
+  let candidates = 0;
   for (const shard of plan.shards) {
     const { siteIds: chunk, dataset } = shard;
     guard();
-    const sites = sitePksFromSiteIdsSql(chunk.length);
-    const bounds = [...chunk, range.startMs, range.endExclusiveMs];
-    const [visitBudget] = await queryD1All<{ n: number }>(
-      env,
-      `SELECT count(*) AS n FROM (SELECT 1 FROM visits
-        WHERE site_pk IN ${sites} AND started_at >= ? AND started_at < ?
-        LIMIT ${visitLimit + 1})`,
-      bounds,
-    );
-    guard();
-    if (!visitBudget || (visits += visitBudget.n) > visitLimit) expensive();
-    if (plan.readsEvents(shard)) {
-      const [eventBudget] = await queryD1All<{
-        n: number;
-        nodes: number;
-        bytes: number;
-      }>(
-        env,
-        `SELECT count(*) AS n, coalesce(sum(node_count),0) AS nodes,
-          coalesce(sum(payload_bytes),0) AS bytes
-        FROM (SELECT node_count, payload_bytes FROM events
-          WHERE site_pk IN ${sites} AND occurred_at >= ? AND occurred_at < ?
-          LIMIT ${MAX_VISITS + 1})`,
-        bounds,
-      );
-      guard();
-      if (!eventBudget) expensive();
-      events += eventBudget.n;
-      nodes += eventBudget.nodes;
-      bytes += eventBudget.bytes;
-      if (
-        events > MAX_VISITS ||
-        nodes > MAX_PAYLOAD_NODES ||
-        bytes > MAX_PAYLOAD_BYTES
-      )
-        expensive();
-    }
+    await budget.admit(chunk, {
+      visits: true,
+      ...(plan.readsEvents(shard)
+        ? { events: exploreEventReads(input.filters) }
+        : {}),
+    });
     const order = `PARTITION BY site_pk,${key} ORDER BY started_at`;
-    const rank =
-      frequencies && !contextFields.length && !usesExit
-        ? ""
-        : `, ROW_NUMBER() OVER (${order},visit_id) AS first_rank,
+    const rank = `, ROW_NUMBER() OVER (${order},visit_id) AS first_rank,
           ROW_NUMBER() OVER (${order} DESC,visit_id DESC) AS last_rank`;
-    const ctes = `
-      WITH ${dataset?.ctes ?? buildVisitSourceCteForSites(chunk.length)},
+    const source = dataset?.ctes ?? buildVisitSourceCteForSites(chunk.length);
+    const ctes = compact
+      ? compactEntitiesSql(
+          source,
+          key,
+          values,
+          contextFields,
+          projected,
+          visitLimit,
+        )
+      : `
+      WITH ${source},
       qualified AS MATERIALIZED (
         SELECT q.site_pk,q.site_id,q.visit_id,q.session_id,q.visitor_id,
           q.started_at,${VALID_VISIT_DURATION} AS explore_duration${columns.map((c) => `,q.${c}`).join("")}
@@ -436,7 +475,16 @@ async function readEntities(
       projected AS MATERIALIZED (
         SELECT ${projected.join(",")} FROM entities e
       )`;
-    const aggregate = `SELECT ${aggregates.join(",")} FROM projected ${groupBy} LIMIT ${MAX_GROUPS + 1}`;
+    const aggregate = compact
+      ? `SELECT ${[
+          ...names,
+          ...dimLimits.map(projectedName),
+          "entities",
+          "(SELECT sum(views) FROM entities) AS candidate_count",
+        ].join(
+          ",",
+        )} FROM stats_groups${names.length ? ` ORDER BY ${names.join(",")}` : ""} LIMIT ${MAX_EXPLORE_GROUPS + 1}`
+      : `SELECT ${aggregates.join(",")} FROM projected ${groupBy} LIMIT ${MAX_EXPLORE_GROUPS + 1}`;
     const bindings = dataset
       ? dataset.bindings.map((binding) => binding.value)
       : visitSourceBindingsForSites(chunk, window);
@@ -444,7 +492,7 @@ async function readEntities(
       new TextEncoder().encode(ctes + aggregate).byteLength >
       D1_MAX_SQL_UTF8_BYTES
     )
-      expensive();
+      refuseExplore();
     let raw: Record<string, unknown>[];
     if (statistics.length) {
       const sample = ({ field }: { readonly field: EntityValue }) =>
@@ -454,14 +502,26 @@ async function readEntities(
         {
           ctes,
           aggregateSql: aggregate,
-          aggregateColumns: aggregates.map(
-            (field) => / AS (\w+)$/i.exec(field)?.[1] ?? field,
-          ),
+          aggregateColumns: aggregates.map(projectedName),
           dimensions: names,
           groupBy: names,
           from: "projected",
           chronological: "first_started,entity_id",
-          frequencies,
+          ...(frequencies
+            ? {
+                frequencies: {
+                  value: `v_${statistics[0]!.field.field}`,
+                  ...(compact
+                    ? {
+                        totals: [
+                          ...dimLimits,
+                          "coalesce(sum(occurrences),0) AS entities",
+                        ],
+                      }
+                    : {}),
+                },
+              }
+            : {}),
           values: statistics.map((stat): [string, string?] =>
             stat.operation === "weighted_avg"
               ? [sample(stat.field), sample(stat.weight)]
@@ -485,14 +545,14 @@ async function readEntities(
       );
     guard();
     candidates += Number(raw[0]?.candidate_count ?? 0);
+    if (raw.length > MAX_EXPLORE_GROUPS) tooManyGroups(raw.length);
     if (
-      raw.length > MAX_GROUPS ||
       candidates > visitLimit ||
       raw.some((row) =>
         names.some((name) => Number(row[`bytes_${name}`]) > MAX_VALUE_BYTES),
       )
     )
-      expensive();
+      refuseExplore();
     for (const row of raw) {
       const dimensions: ExploreRow["dimensions"] = Object.fromEntries(
         dims.map(({ id }, i) => [id, decode(row[`d${i}`], i)]),
@@ -504,7 +564,7 @@ async function readEntities(
         values: {},
       };
       groups.set(groupKey, group);
-      if (groups.size > MAX_GROUPS) expensive();
+      if (groups.size > MAX_EXPLORE_GROUPS) tooManyGroups(groups.size);
       group.entities += numeric(row.entities, true) ?? 0;
       const merge = (id: string, reduce: "sum" | "min" | "max") => {
         const next = numeric(row[id]);
@@ -590,7 +650,7 @@ export async function queryEntityExploreFromD1(
         const budget = createTeamExploreFactStatementBudget();
         const plan = planEntities(siteIds, current, budget);
         const referencePlan = reference
-          ? planEntities(siteIds, reference, budget)
+          ? planReference(() => planEntities(siteIds, reference, budget))
           : undefined;
         return (side: EntityExploreQuery) =>
           readEntities(

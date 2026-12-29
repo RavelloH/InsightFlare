@@ -1200,7 +1200,6 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         error?: unknown;
         result?: {
           isError?: boolean;
-          structuredContent?: unknown;
           content?: { text?: string }[];
         };
       };
@@ -1210,8 +1209,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       expect(reply.id).toBe(17);
       expect(reply.error).toBeUndefined();
       expect(reply.result?.isError).not.toBe(true);
-      expect(reply.result?.structuredContent).toBeDefined();
-      return reply.result!.structuredContent;
+      return JSON.parse(reply.result!.content![0]!.text!);
     };
     const subject = { type: "sites", siteIds: [b, a] };
     const timeRange = {
@@ -1383,10 +1381,6 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     expect(
       JSON.parse(deniedMcp.result?.content?.[0]?.text ?? "{}"),
     ).toMatchObject({ code: "unavailable" });
-    // The structured copy repeats the error and nothing else.
-    expect(deniedMcp.result?.structuredContent).toEqual(
-      JSON.parse(deniedMcp.result?.content?.[0]?.text ?? "{}"),
-    );
     expect(JSON.stringify([deniedRest.payload, deniedMcp])).not.toContain(c);
 
     // The already-shipped one-site path still honors its all-Event rollup.
@@ -1619,13 +1613,19 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         error?: unknown;
         result?: {
           isError?: boolean;
-          structuredContent?: { data?: unknown; items?: unknown };
           content?: { text?: string }[];
         };
       };
       expect(reply.id).toBe(29);
       expect(reply.error).toBeUndefined();
-      return reply.result;
+      return {
+        isError: reply.result?.isError,
+        payload: JSON.parse(reply.result?.content?.[0]?.text ?? "{}") as {
+          data?: unknown;
+          items?: unknown;
+          code?: unknown;
+        },
+      };
     };
     const subject = { type: "sites", siteIds: [a, b] };
     const timeRange = {
@@ -1703,7 +1703,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           type: "capability",
           scopedExplore: { subject },
         })
-      )?.structuredContent,
+      ).payload,
     ).toMatchObject({ items: expectedCapabilities });
 
     for (const { id, grain, measured, empty } of expectations) {
@@ -1736,8 +1736,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           /dag-private-fixture|dag-private-qualified-path|site_pk|session_id|visitor_id|candidate_pages/i,
         );
         const mcp = await protocol("query_scoped_explore", { request });
-        expect(mcp?.isError).not.toBe(true);
-        expect(mcp?.structuredContent?.data).toEqual(response.payload.data);
+        expect(mcp.isError).not.toBe(true);
+        expect(mcp.payload.data).toEqual(response.payload.data);
       }
       const noData = {
         mode: "execute",
@@ -1769,8 +1769,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         ...empty,
       });
       expect(
-        (await protocol("query_scoped_explore", { request: noData }))
-          ?.structuredContent?.data,
+        (await protocol("query_scoped_explore", { request: noData })).payload
+          .data,
       ).toEqual(emptyResult.payload.data);
 
       const denied = {
@@ -1786,11 +1786,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       const deniedMcp = await protocol("query_scoped_explore", {
         request: denied,
       });
-      expect(deniedMcp?.isError).toBe(true);
-      expect(deniedMcp?.structuredContent).toEqual(
-        JSON.parse(deniedMcp?.content?.[0]?.text ?? "{}"),
-      );
-      expect(JSON.parse(deniedMcp?.content?.[0]?.text ?? "{}")).toMatchObject({
+      expect(deniedMcp.isError).toBe(true);
+      expect(deniedMcp.payload).toMatchObject({
         code: "unavailable",
       });
       expect(JSON.stringify(deniedMcp)).not.toContain(c);

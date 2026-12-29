@@ -1,5 +1,6 @@
 import "@tanstack/react-start/server-only";
 
+import type { ComparisonProviderSet } from "@/lib/edge/analytics/application/comparison-runtime";
 import {
   buildCalendarBucketPlan,
   type ComparisonBreakdownQuery,
@@ -13,9 +14,10 @@ import {
   type QuerySource,
   type QueryTime,
 } from "@/lib/edge/analytics/contract";
+import { queryComparisonListFromD1 } from "@/lib/edge/analytics/providers/d1/internal/comparison-list";
 import type { QueryWindow } from "@/lib/edge/analytics/providers/d1/internal/core";
 import { queryEventTotalFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-summary";
-import { queryEventTotalsTrendFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-trend";
+import { queryEventTotalsTrendFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-totals";
 import { listTeamSites } from "@/lib/edge/analytics/providers/d1/internal/team";
 import { createOverviewReader } from "@/lib/edge/analytics/providers/d1/operations/overview-reader";
 import { readSiteBreakdown } from "@/lib/edge/analytics/providers/d1/operations/site-breakdown";
@@ -420,5 +422,21 @@ export function createComparisonProviders(options: ComparisonProviderOptions) {
     source: "raw",
     approximateVisitors: false,
   });
-  return { overview, trend, breakdown };
+  const side = ({ time, filters }: ComparisonBreakdownQuery["current"]) => ({
+    window: windowOf(time),
+    filters: filters ?? EMPTY_FILTER,
+  });
+  const list: ComparisonProviderSet["list"] = async (query, after) => ({
+    value: await queryComparisonListFromD1(
+      options.env,
+      options.siteId!,
+      side(query.current),
+      side(query.reference),
+      query,
+      after,
+    ),
+    source: "raw",
+    approximateVisitors: false,
+  });
+  return { overview, trend, breakdown, ...(options.siteId ? { list } : {}) };
 }

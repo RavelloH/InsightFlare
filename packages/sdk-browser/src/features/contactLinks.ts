@@ -1,6 +1,6 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { nameOf } from "./elements";
-import { onLink } from "./linkActivation";
+import { nameOf } from "./elementsName";
+import { LinkPlace, onLink } from "./linkActivation";
 import { messenger } from "./messengerLinks";
 import { record } from "./record";
 
@@ -14,7 +14,7 @@ const SCHEMES: Record<string, string> = {
 const KNOWN = "email phone sms whatsapp telegram".split(" ");
 
 // The text of these links is often the address itself, so it is never read.
-onLink("contactLinks", ({ path_, link_, url_ }) => {
+onLink(LinkPlace.contactLinks, "contactLinks", ({ path_, link_, url_ }) => {
   const marked = path_.find((element) => element.hasAttribute(MARK));
   let channel: string | undefined;
   if (marked) {

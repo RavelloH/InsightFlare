@@ -29,6 +29,7 @@ import {
   VISITOR_EXPLORE_METRICS,
   VISITOR_EXPLORE_NUMERIC_FIELDS,
 } from "@/lib/edge/analytics/contract/operations/explore";
+import { EXPLORE_READ_LIMITS } from "@/lib/edge/analytics/contract/query-limit";
 
 import type { ScopePrincipal } from "./contract";
 
@@ -52,7 +53,7 @@ const statistics = {
   box_summary:
     "Actual minimum, Type-7 quartiles, median, and maximum; min/max whiskers, no fabricated outliers.",
   histogram:
-    "Supply either explicit increasing finite edges or bins (2-32) for round auto edges shared by every group; bins are [lower,upper), with the final upper edge included.",
+    "Supply either explicit increasing finite edges or bins (2-32) for round auto edges shared by every group and covering every value; bins are [lower,upper), with the final upper edge included. Auto bins are evenly wide, but where more than three quarters of nonnegative values would share one they can widen away from zero to tell more of them apart (1-2-5 steps; seconds, minutes, hours and days for durations). The result then has spacing widening: read its counts by interval, not as equal widths.",
   histogram_2d:
     "Supply a second numeric field y and independently ordered edges and yEdges. Each cell counts X/Y pairs from the same fact, not multiplied marginal distributions.",
   density:
@@ -258,11 +259,13 @@ export function describeExplore(principal: ScopePrincipal) {
     maxPageSize: 100,
     rawBudget: {
       days: 90,
-      candidateRows: 20000,
+      ...EXPLORE_READ_LIMITS.facts,
+      sessionOrVisitorFilters: EXPLORE_READ_LIMITS.entities,
+      functionFilters: EXPLORE_READ_LIMITS.relations,
+      counted:
+        "facts limits the events, and separately the visits, that one period reads. eventTargets counts only those events, unless the filter looks at whole sessions or visitors. Such filters have the lower sessionOrVisitorFilters; filters with functions such as sequence, window or count(PAGE) have functionFilters.",
       groups: 1000,
       fieldBytes: 512,
-      payloadBytes: 8 * 1024 * 1024,
-      payloadNodes: 200000,
       deadlineMs: EVENT_EXPLORE_DEADLINE_MS,
     },
     savedFilters: principal.scopes.includes("analysis:read"),

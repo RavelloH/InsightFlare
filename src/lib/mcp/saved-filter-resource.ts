@@ -102,6 +102,7 @@ export async function runSavedFilter(
         projection +
         " FROM saved_filters WHERE site_id=? AND id=? AND (visibility='team' OR owner_user_id=?) AND EXISTS(SELECT 1 FROM sites WHERE id=? AND team_id=?)",
       bindings: [siteId, id, actorUserId ?? "", siteId, teamId],
+      tag: "mcp.saved_filters.first",
     });
   const resource = async (row: Row) => ({
     data: {
@@ -155,6 +156,7 @@ export async function runSavedFilter(
           data.filterDsl,
           data.scopePreference,
         ],
+        tag: "mcp.saved_filters.insert",
       }),
     );
     const row = await read(id);
@@ -197,6 +199,7 @@ export async function runSavedFilter(
     const result = await db.run({
       sql: "DELETE FROM saved_filters WHERE " + predicate,
       bindings,
+      tag: "mcp.saved_filters.delete",
     });
     if (result.meta.changes !== 1) throw Error("conflict");
     return { deleted: true, id: row.id };
@@ -234,6 +237,7 @@ export async function runSavedFilter(
       data.scopePreference,
       row.id,
     ],
+    tag: "mcp.saved_filters.update",
   });
   if (result.meta.changes !== 1) throw Error("conflict");
   const updated = await read(row.id);

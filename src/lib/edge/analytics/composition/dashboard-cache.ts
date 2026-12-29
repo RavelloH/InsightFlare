@@ -13,10 +13,11 @@ import {
 import { takeDeferredJsonResponsePayload } from "@/lib/response";
 const DASHBOARD_CACHE_NAME = "insightflare-dashboard-query";
 const DEFAULT_TTL_SECONDS = 60;
-const PUBLIC_QUERY_CACHE_NAME = "insightflare-public-query";
+const PUBLIC_QUERY_CACHE_NAME = "insightflare-public-query-v2";
 export const PUBLIC_QUERY_CACHE_TTL_SECONDS = 300;
 const CACHE_KEY_ORIGIN = "https://analytics-cache.insightflare.internal";
 const CACHE_SCHEMA_VERSION = `v2-${ANALYTICS_FILTER_REGISTRY_REVISION}`;
+const PUBLIC_QUERY_CACHE_SCHEMA_VERSION = `${CACHE_SCHEMA_VERSION}-public-v2`;
 const DYNAMIC_RESPONSE_FIELDS = new Set(["requestId", "timestamp"]);
 export const PUBLIC_QUERY_CACHE_OPTIONS = {
   ttlSeconds: PUBLIC_QUERY_CACHE_TTL_SECONDS,
@@ -44,6 +45,11 @@ async function openEdgeCache(cacheName: string): Promise<Cache | null> {
   }
 }
 export type DashboardCacheScope = "private" | "public" | "private-team";
+function cacheSchemaVersionForScope(scope?: DashboardCacheScope): string {
+  return scope === "public"
+    ? PUBLIC_QUERY_CACHE_SCHEMA_VERSION
+    : CACHE_SCHEMA_VERSION;
+}
 export interface DashboardCacheIdentity {
   scope: DashboardCacheScope;
   tenantId: string;
@@ -111,7 +117,7 @@ function buildCacheKeyRequest(
   const filterKey = semanticFilterFingerprint(normalized);
   cacheUrl.pathname = [
     "analytics",
-    CACHE_SCHEMA_VERSION,
+    cacheSchemaVersionForScope(identity.scope),
     identity.scope,
     encodeURIComponent(identity.tenantId),
     identity.audienceId ? encodeURIComponent(identity.audienceId) : "shared",
@@ -135,6 +141,7 @@ function withCacheControlHeaders(
   marker?: "HIT" | "MISS",
   scope: "private" | "public" = "private",
   cacheAgeSeconds?: number,
+  cacheSchemaVersion: string = CACHE_SCHEMA_VERSION,
 ): Response {
   const headers = new Headers(response.headers);
   headers.delete("x-insightflare-cache-created-at");
@@ -152,7 +159,7 @@ function withCacheControlHeaders(
     headers.set("x-edge-cache", marker);
     headers.set("x-insightflare-cache", marker);
     headers.set("x-insightflare-cache-layer", "response");
-    headers.set("x-insightflare-cache-version", CACHE_SCHEMA_VERSION);
+    headers.set("x-insightflare-cache-version", cacheSchemaVersion);
   }
   if (typeof cacheAgeSeconds === "number") {
     headers.set("x-insightflare-cache-age", String(cacheAgeSeconds));
@@ -307,6 +314,9 @@ export async function withDashboardCache(
     Math.floor(options.ttlSeconds ?? DEFAULT_TTL_SECONDS),
   );
   const clientCacheScope = options.clientCacheScope ?? "private";
+  const cacheSchemaVersion = cacheSchemaVersionForScope(
+    options.identity?.scope ?? clientCacheScope,
+  );
   // Only the explicitly opted-in internal consumer may request a bodyless
   // response from its producer. Materialize once, before returning or caching.
   const generateFresh = async () => {
@@ -345,6 +355,8 @@ export async function withDashboardCache(
         ttlSeconds,
         undefined,
         clientCacheScope,
+        undefined,
+        cacheSchemaVersion,
       );
     }
     return fresh;
@@ -364,6 +376,7 @@ export async function withDashboardCache(
         "HIT",
         clientCacheScope,
         cacheAgeSeconds(cached),
+        cacheSchemaVersion,
       );
     }
   } catch {
@@ -385,5 +398,12 @@ export async function withDashboardCache(
     ctx.waitUntil(putPromise);
   }
 
-  return withCacheControlHeaders(fresh, ttlSeconds, "MISS", clientCacheScope);
+  return withCacheControlHeaders(
+    fresh,
+    ttlSeconds,
+    "MISS",
+    clientCacheScope,
+    undefined,
+    cacheSchemaVersion,
+  );
 }

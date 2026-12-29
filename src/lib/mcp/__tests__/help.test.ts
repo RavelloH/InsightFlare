@@ -24,10 +24,8 @@ import { parseFormula } from "@/lib/custom-dashboards/calc/formula";
 import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import { CARD_SIZE_SPANS } from "@/lib/custom-dashboards/contract/sizes";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
-import {
-  cardDataDimensions,
-  supportsCardData,
-} from "@/lib/custom-dashboards/server/card-data-capabilities";
+import { dimensionsFor } from "@/lib/custom-dashboards/query/category";
+import { supportsCanvasFixedCardData } from "@/lib/custom-dashboards/server/card-data-capabilities";
 import {
   buildTemplate,
   templateInput,
@@ -147,7 +145,6 @@ describe("agent help contracts", () => {
       expect(() => help({ topic: "index" }, p)).toThrow("invalid_topic");
       const bytes = Buffer.byteLength(
         JSON.stringify({
-          structuredContent: compact,
           content: [{ type: "text", text: JSON.stringify(compact) }],
         }),
       );
@@ -200,7 +197,6 @@ describe("agent help contracts", () => {
         const response = help({ topic: topic.id, item, detail: "full" });
         const bytes = Buffer.byteLength(
           JSON.stringify({
-            structuredContent: response,
             content: [{ type: "text", text: JSON.stringify(response) }],
           }),
           "utf8",
@@ -220,7 +216,6 @@ describe("agent help contracts", () => {
       function checkBudget(response: unknown, label: string) {
         const bytes = Buffer.byteLength(
           JSON.stringify({
-            structuredContent: response,
             content: [{ type: "text", text: JSON.stringify(response) }],
           }),
           "utf8",
@@ -299,15 +294,12 @@ describe("agent help contracts", () => {
         item,
         detail: "schema",
       });
-      expect(
-        [
-          ...new Set([
-            ...Object.keys(h.parameters),
-            ...Object.keys(h.withCompareTo.parameters),
-          ]),
-        ].sort(),
-        item,
-      ).toEqual(schemaKeys(paramsWithCompareTo));
+      const compared = schemaKeys(paramsWithCompareTo);
+      const added = Object.keys(h.withCompareTo.parameters);
+      expect(compared, item).toEqual(expect.arrayContaining(added));
+      expect([...Object.keys(h.parameters), ...added], item).toEqual(
+        expect.arrayContaining(compared),
+      );
     }
   });
   it("rejects unsupported comparison breakdown metrics rather than silently losing them", () => {
@@ -444,14 +436,19 @@ describe("agent help contracts", () => {
         (item: { id: string }) => item.id === definition.id,
       );
       for (const source of definition.sources) {
-        expect(entry.mcpDataRead[source]).toEqual(
+        expect(entry.canvasDataRead[source]).toEqual(
           definition.shapes.filter((shape) =>
-            supportsCardData(definition.id, shape, source),
+            supportsCanvasFixedCardData(definition.id, shape, source, true),
           ),
         );
         if (definition.shapes.includes("category-series"))
-          expect(entry.mcpDataReadDimensions[source]).toEqual(
-            cardDataDimensions(definition.id, source),
+          expect(entry.canvasDataReadDimensions[source]).toEqual(
+            source === "site"
+              ? dimensionsFor(definition.id, source)
+              : source === "team" &&
+                  entry.canvasDataRead.team.includes("category-series")
+                ? ["site"]
+                : [],
           );
       }
     }

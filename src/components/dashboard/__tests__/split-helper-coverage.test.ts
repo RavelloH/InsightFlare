@@ -51,10 +51,12 @@ import {
   hasValidEventCoordinate,
   isInsideDetailDrawer,
 } from "@/components/dashboard/site-pages/events/event-detail-utils";
+import { resolvePageCardTargetUrl } from "@/components/dashboard/site-pages/overview/overview-labels";
 import {
   leadingLabelLetter,
   resolveFaviconUrlForLabel,
   sanitizeHostname,
+  sitePageUrl,
   toAbsoluteHttpsUrl,
 } from "@/components/dashboard/site-pages/overview/overview-url";
 import {
@@ -161,6 +163,73 @@ describe("recently split dashboard helpers", () => {
     expect(isInsideDetailDrawer(inside.querySelector("button"))).toBe(true);
     expect(isInsideDetailDrawer(inside)).toBe(false);
     expect(isInsideDetailDrawer(null)).toBe(false);
+  });
+
+  it("keeps the address of a page path on the site", () => {
+    for (const [path, address] of [
+      ["/docs/", "https://example.com/docs/"],
+      ["/docs//guide", "https://example.com/docs//guide"],
+      ["//other.example/docs/", "https://example.com//other.example/docs/"],
+      ["/\\other.example/", "https://example.com//other.example/"],
+      ["/%E5%86%85/", "https://example.com/%E5%86%85/"],
+    ] as const) {
+      expect(sitePageUrl("example.com", path).toString()).toBe(address);
+    }
+  });
+
+  it("opens recorded page paths on the site only", () => {
+    const open = (
+      tab: "path" | "entry" | "exit" | "hostname",
+      value: string,
+      fallbackHostname = "example.com",
+    ) =>
+      resolvePageCardTargetUrl({
+        tab,
+        value,
+        unknownLabel: "Unknown",
+        fallbackHostname,
+      });
+
+    for (const tab of ["path", "entry", "exit"] as const) {
+      // Ordinary paths open as recorded, slashes included.
+      for (const path of ["/", "/docs", "/docs/", "/docs//guide", "/a%2Fb/"]) {
+        expect(open(tab, path)).toBe(`https://example.com${path}`);
+      }
+      expect(open(tab, "/内/")).toBe("https://example.com/%E5%86%85/");
+
+      for (const path of [
+        "//other.example/",
+        "///other.example/",
+        "/\\other.example/",
+        "/\\\\other.example/",
+        "/\t/other.example/",
+        "/\n\\other.example/",
+        "/.//other.example/",
+        "//user@other.example:8080/",
+        "/@other.example/",
+        "//[other",
+      ]) {
+        expect(new URL(open(tab, path)!).origin).toBe("https://example.com");
+      }
+      for (const value of [
+        "https://other.example/",
+        "https:other.example",
+        "javascript:alert(1)",
+        "\\\\other.example/",
+        "other.example/docs",
+        "@other.example/",
+        "",
+        "Unknown",
+      ]) {
+        expect(open(tab, value)).toBeNull();
+      }
+      expect(open(tab, "/docs", " ")).toBeNull();
+      expect(open(tab, "/docs", "[bad")).toBeNull();
+    }
+
+    expect(open("hostname", "blog.example.com")).toBe(
+      "https://blog.example.com/",
+    );
   });
 
   it("normalizes host and favicon URLs and labels", () => {

@@ -1,9 +1,13 @@
+// @vitest-environment node
 import type { DatabaseSync } from "node:sqlite";
 
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createMigratedDatabase } from "@/../scripts/schema/database";
+import {
+  createFreshSchemaDatabase,
+  createMigratedDatabase,
+} from "@/../scripts/schema/database";
 import { dispatchApiV1CoreRoute } from "@/lib/api-v1/application/core-dispatcher";
 import {
   canvasDashboardDetailQueryOptions,
@@ -57,8 +61,11 @@ function session(userId: string): EdgeSessionClaims {
   };
 }
 
-function fixture() {
-  const database = createMigratedDatabase();
+function fixture(schemaSource: "migrated" | "fresh" = "migrated") {
+  const database =
+    schemaSource === "fresh"
+      ? createFreshSchemaDatabase()
+      : createMigratedDatabase();
   databases.add(database);
   const user = database.prepare(
     "INSERT INTO users (id,email,username,name) VALUES (?,?,?,?)",
@@ -1374,6 +1381,111 @@ describe("dashboard resource API", () => {
     expect(stored.config_version).toBe(2);
     expect(stored.config_json).not.toContain("xxxx");
   });
+
+  it.each(["migrated", "fresh"] as const)(
+    "persists and updates a Canvas V2 dashboard above 262,144 bytes on a %s database",
+    async (schemaSource) => {
+      const { env, database } = fixture(schemaSource);
+      const buildLargeCanvasV2 = (prefix: string) => {
+        const cards = Array.from({ length: 240 }, (_, index) => ({
+          id: `card-${index}`,
+          title: `${prefix} card ${index} ${"t".repeat(90)}`,
+          description: `${prefix}-${"d".repeat(480)}`,
+          queries: [
+            {
+              id: `q-${index}`,
+              kind: "explore" as const,
+              source: { type: "site" as const, siteId: "site-a1" },
+              context: { filterMode: "inherit" as const },
+              definition: {
+                source: "visit" as const,
+                measures: [
+                  {
+                    id: "views",
+                    operation: "metric" as const,
+                    metric: "views" as const,
+                  },
+                ],
+              },
+            },
+          ],
+          transforms: [],
+          visualization: {
+            mode: "preset" as const,
+            presetId: "metric" as const,
+            presetVersion: 1 as const,
+            bindings: {
+              value: [{ datasetId: `q-${index}`, fieldId: "views" }],
+            },
+          },
+        }));
+        return dashboardConfigV2Schema.parse({
+          version: 2,
+          defaults: {},
+          layout: {
+            baseColumns: 6,
+            items: cards.map((card) => ({
+              cardId: card.id,
+              size: "cube" as const,
+            })),
+          },
+          cards,
+        });
+      };
+
+      const initialConfig = buildLargeCanvasV2("initial");
+      expect(
+        new TextEncoder().encode(JSON.stringify(initialConfig)).byteLength,
+      ).toBeGreaterThan(262_144);
+
+      const created = await call(env, "owner", "POST", {
+        body: {
+          name: "Large Canvas V2",
+          teamId: "team-a",
+          visibility: "team",
+          config: initialConfig,
+        },
+      });
+      expect(created.status).toBe(201);
+      const id = created.json.dashboard.id as string;
+      const inserted = database
+        .prepare(
+          "SELECT config_json, config_version, revision FROM dashboards WHERE id = ?",
+        )
+        .get(id) as {
+        config_json: string;
+        config_version: number;
+        revision: number;
+      };
+      expect(inserted.config_version).toBe(2);
+      expect(inserted.revision).toBe(1);
+      expect(inserted.config_json.length).toBeGreaterThan(262_144);
+
+      const updatedConfig = buildLargeCanvasV2("updated");
+      expect(
+        new TextEncoder().encode(JSON.stringify(updatedConfig)).byteLength,
+      ).toBeGreaterThan(262_144);
+
+      const patched = await call(env, "owner", "PATCH", {
+        id,
+        body: { expectedRevision: 1, config: updatedConfig },
+      });
+      expect(patched.status).toBe(200);
+      const persisted = database
+        .prepare(
+          "SELECT config_json, config_version, revision FROM dashboards WHERE id = ?",
+        )
+        .get(id) as {
+        config_json: string;
+        config_version: number;
+        revision: number;
+      };
+      expect(persisted.config_version).toBe(2);
+      expect(persisted.revision).toBe(2);
+      expect(persisted.config_json.length).toBeGreaterThan(262_144);
+      expect(persisted.config_json).toContain("updated card 0");
+    },
+  );
   it("rehearses selective SQLite rollback of backed-up V1 config without resetting the revision", async () => {
     const { database, env } = fixture();
     const id = "00000000-0000-4000-8000-000000000180";
@@ -2917,7 +3029,6 @@ describe("shared dashboard application service", () => {
     ).toEqual(before);
     expect(
       JSON.stringify({
-        structuredContent: result,
         content: [{ type: "text", text: JSON.stringify(result) }],
       }).length,
     ).toBeLessThan(60000);

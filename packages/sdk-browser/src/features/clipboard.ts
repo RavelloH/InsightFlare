@@ -1,7 +1,9 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { cleanText } from "@insightflare/sdk-core/privacy";
+import { cleanText } from "@insightflare/sdk-core/privacy-text";
 import { api } from "../kernel";
-import { isPrivate, MASKED, nameOf, visited } from "./elements";
+import { isPrivate, visited } from "./elementsCore";
+import { nameOf } from "./elementsName";
+import { MASKED } from "./elementsText";
 import { listen } from "./listen";
 import { record } from "./record";
 

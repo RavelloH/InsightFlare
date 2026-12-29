@@ -7,6 +7,7 @@ import {
 } from "@insightflare/product-ui/canvas-charts";
 
 import { createDatasetKey, type DatasetRow } from "@/lib/analytics/dataset";
+import { durationFormat } from "@/lib/dashboard/format";
 
 import {
   type ChartReferenceLabels,
@@ -35,6 +36,7 @@ import { PlotEmpty, plotValueAxis } from "./canvas-plot-recharts-kit";
 import type { CanvasPlotProps } from "./canvas-render";
 import {
   type CanvasBoundField,
+  canvasFieldOverride,
   canvasFieldValue,
   canvasInterval,
   completeReferenceRoles,
@@ -54,8 +56,8 @@ const MAX_GROUPS = 8;
 /** One bin or sample point of a distribution, with its plotted height. */
 export interface CanvasDistributionCell {
   readonly row: DatasetRow;
-  readonly first: number;
-  readonly last: number;
+  first: number;
+  last: number;
   height: number;
   readonly count: number;
 }
@@ -87,23 +89,95 @@ function numericField(field: CanvasBoundField): CanvasBoundField {
     : field;
 }
 
-/** Samples outside the bins, from the statistics the rows were built from. */
-function outsideBins(bin: CanvasBoundField | undefined): number {
+/** The statistics that the rows of a bin column were built from, by group. */
+function binStatistics(bin: CanvasBoundField | undefined) {
   const provider = bin?.dataset.metadata.provider as
     | {
         readonly statistics?: readonly {
           readonly statistics: Readonly<
-            Record<string, { underflow?: number; overflow?: number }>
+            Record<
+              string,
+              { underflow?: number; overflow?: number; spacing?: string }
+            >
           >;
         }[];
       }
     | undefined;
   const id = bin?.column.id.replace(/_bin$/, "") ?? "";
-  return (provider?.statistics ?? []).reduce(
-    (sum, { statistics }) =>
-      sum + (statistics[id]?.underflow ?? 0) + (statistics[id]?.overflow ?? 0),
+  return (provider?.statistics ?? []).flatMap(
+    ({ statistics }) => statistics[id] ?? [],
+  );
+}
+
+/** Samples outside the bins. */
+function outsideBins(bin: CanvasBoundField | undefined): number {
+  return binStatistics(bin).reduce(
+    (sum, { underflow = 0, overflow = 0 }) => sum + underflow + overflow,
     0,
   );
+}
+
+/** An edge as a time the reader knows ("30m"), unless the card formats it. */
+function edgeText(
+  props: CanvasPlotProps,
+  field: CanvasBoundField,
+  value: number,
+): string {
+  const style = canvasFieldOverride(field, props.model.visual);
+  return field.column.unit === "ms" &&
+    !style?.format &&
+    !style?.displayUnit &&
+    value % 1_000 === 0
+    ? durationFormat(props.locale, value)
+    : tickText(props, numericField(field), value);
+}
+
+/** The axis of auto bins that widen away from zero. */
+export interface CanvasWideningBins {
+  /** The edges as text, at 0, 1, 2 and so on. */
+  readonly ticks: readonly string[];
+  readonly title: (cell: CanvasDistributionCell) => string;
+  /** A bin's share of the samples, which stands for its density. */
+  readonly share: (cell: CanvasDistributionCell) => string;
+}
+
+/**
+ * Auto bins that widen away from zero are drawn equally wide, with their edges
+ * as ticks: on an even axis the widest one would leave no room for the rest.
+ * Moves both periods onto that axis, where a bin's height is its count or its
+ * share of the samples. Null when the bins keep to an even axis.
+ */
+export function placeWideningBins(
+  props: CanvasPlotProps,
+  current: CanvasDistributionData,
+  prior: CanvasDistributionData | null,
+): CanvasWideningBins | null {
+  const field = current.xInterval;
+  if (
+    !field ||
+    !binStatistics(field).some(({ spacing }) => spacing === "widening")
+  )
+    return null;
+  const cells = [current, prior].flatMap(
+    (data) => data?.groups.flatMap(({ rows }) => rows) ?? [],
+  );
+  const edges = [
+    ...new Set(cells.flatMap(({ first, last }) => [first, last])),
+  ].sort((a, b) => a - b);
+  const place = new Map(edges.map((edge, index) => [edge, index]));
+  for (const cell of cells) {
+    if (current.mode === "histogram") cell.height = cell.count;
+    else if (current.mode !== "cdf") cell.height *= cell.last - cell.first;
+    cell.first = place.get(cell.first)!;
+    cell.last = place.get(cell.last)!;
+  }
+  const ticks = edges.map((edge) => edgeText(props, field, edge));
+  return {
+    ticks,
+    title: ({ first, last }) =>
+      `[${ticks[first]}, ${ticks[last]}${last === edges.length - 1 ? "]" : ")"}`,
+    share: ({ height }) => tickText(props, current.y, height, true),
+  };
 }
 
 /** The "N outside the bins" line, for this period and the compared one. */
@@ -277,7 +351,22 @@ export function canvasDistributionScene(
   if (mode !== "histogram" && mode !== "cdf" && mode !== "density") return null;
   const data = canvasDistributionGroups(props);
   if (!data) return null;
-  const { example, y, xInterval, evenBins } = data;
+  // The header's previous period, read by the same rules and matched to the
+  // current groups; a group that only existed last period is left out.
+  const prior = canvasDistributionGroups(
+    {
+      ...props,
+      model: { ...props.model, roles: completeReferenceRoles(props.model) },
+    },
+    new Set(data.groups.map((group) => group.key)),
+  );
+  const { example, y, xInterval } = data;
+  const widening = placeWideningBins(props, data, prior);
+  const evenBins = data.evenBins || !!widening;
+  // On the axis of widening bins a density is the share of each bin.
+  const share = mode === "density" ? widening?.share : undefined;
+  const exact = (field: CanvasBoundField, cell: CanvasDistributionCell) =>
+    share?.(cell) ?? label(props, field, cell.row);
   const shape =
     mode === "cdf"
       ? "step"
@@ -311,25 +400,17 @@ export function canvasDistributionScene(
       const x = shape === "bins" ? (cell.first + cell.last) / 2 : cell.last;
       const row = rows.get(x) ?? {
         x,
-        title: label(props, xInterval ?? example, cell.row),
+        title:
+          widening?.title(cell) ?? label(props, xInterval ?? example, cell.row),
         values: {},
         counts: {},
         exact: {},
       };
       row.values[group.key] = cell.height;
       row.counts[group.key] = cell.count;
-      row.exact[group.key] = label(props, y, cell.row);
+      row.exact[group.key] = exact(y, cell);
       rows.set(x, row);
     }
-  // The header's previous period, read by the same rules and matched to the
-  // current groups; a group that only existed last period is left out.
-  const prior = canvasDistributionGroups(
-    {
-      ...props,
-      model: { ...props.model, roles: completeReferenceRoles(props.model) },
-    },
-    new Set(data.groups.map((group) => group.key)),
-  );
   const keyOf = new Map(
     data.groups.map((group, index) => [group.key, `g${index}`] as const),
   );
@@ -358,7 +439,7 @@ export function canvasDistributionScene(
       const row = reference.get(x) ?? { x, values: {}, counts: {}, exact: {} };
       row.values[key] = cell.height;
       row.counts[key] = cell.count;
-      row.exact[key] = label(props, prior.y, cell.row);
+      row.exact[key] = exact(prior.y, cell);
       reference.set(x, row);
     }
   }
@@ -447,11 +528,16 @@ export function canvasDistributionScene(
             .map(({ x, values }) => ({ x, values })),
         }
       : null,
-    xAxis: plotValueAxis(
-      range(drawn.flatMap(({ first, last }) => [first, last])),
-      4,
-      false,
-    ),
+    xAxis: widening
+      ? {
+          domain: [0, widening.ticks.length - 1],
+          ticks: widening.ticks.map((_, index) => index),
+        }
+      : plotValueAxis(
+          range(drawn.flatMap(({ first, last }) => [first, last])),
+          4,
+          false,
+        ),
     yAxis: percent
       ? { domain: [0, 1], ticks: SHARE_TICKS }
       : plotValueAxis(
@@ -459,24 +545,27 @@ export function canvasDistributionScene(
           4,
           false,
         ),
-    xFormat: (value) => tickText(props, xField && numericField(xField), value),
-    yFormat: (value) => tickText(props, y, value, percent),
+    xFormat: (value) =>
+      widening?.ticks[value] ??
+      tickText(props, xField && numericField(xField), value),
+    yFormat: (value) => tickText(props, y, value, percent || !!share),
     // The ticks already carry the unit, so the axis is named for its field.
     xName: axisName(props, xField),
-    yName: percent
-      ? // The ticks already read as percentages.
-        undefined
-      : mode !== "histogram"
-        ? axisUnit(y, props.model.visual)
-        : evenBins || !xInterval
-          ? y.column.label
-          : // Uneven bins plot count per unit of width, so say so.
-            xInterval.column.unit
-            ? `${y.column.label} / ${xInterval.column.unit}`
-            : props.messages.customDashboards.canvas.render.perWidth.replace(
-                "{value}",
-                y.column.label,
-              ),
+    yName:
+      percent || share
+        ? // The ticks already read as percentages.
+          undefined
+        : mode !== "histogram"
+          ? axisUnit(y, props.model.visual)
+          : evenBins || !xInterval
+            ? y.column.label
+            : // Uneven bins plot count per unit of width, so say so.
+              xInterval.column.unit
+              ? `${y.column.label} / ${xInterval.column.unit}`
+              : props.messages.customDashboards.canvas.render.perWidth.replace(
+                  "{value}",
+                  y.column.label,
+                ),
     ...(data.hidden ? { more: data.hidden } : {}),
     ...(note ? { note } : {}),
   };

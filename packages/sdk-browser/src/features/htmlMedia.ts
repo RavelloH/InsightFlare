@@ -1,7 +1,9 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 import type { MediaType } from "@insightflare/sdk-core/media";
-import { cleanText } from "@insightflare/sdk-core/privacy";
-import { isPrivate, MASKED, nameOf } from "./elements";
+import { cleanText } from "@insightflare/sdk-core/privacy-text";
+import { isPrivate } from "./elementsCore";
+import { nameOf } from "./elementsName";
+import { MASKED } from "./elementsText";
 import { listen } from "./listen";
 import { failed, finish, paused, type Player, playing } from "./playback";
 import { addressOf } from "./targets";

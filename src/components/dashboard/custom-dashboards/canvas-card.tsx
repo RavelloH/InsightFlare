@@ -19,6 +19,10 @@ import {
   type DashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
+import {
+  canvasCardReads,
+  canvasRealtimeFiltered,
+} from "@/lib/custom-dashboards/query/card-reads";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import { formatFilterDsl } from "@/lib/filter-contract";
@@ -74,15 +78,6 @@ export function useCanvasCardSelection(): CanvasCardSelection {
     comparison: "off",
     ...(reference ? { reference } : {}),
   };
-}
-
-/** A text card draws no data, even when queries are left from another chart. */
-export function canvasCardReads(card: DashboardCardV2): boolean {
-  const { visualization } = card;
-  return (
-    card.queries.length > 0 &&
-    !(visualization.mode === "preset" && visualization.presetId === "text")
-  );
 }
 
 /** How often a card with a realtime figure reads again while it is shown. */
@@ -287,15 +282,7 @@ export function CanvasCard({
   ) => void;
 }) {
   const { ready, transport } = useCardReadState();
-  // Live visitors cannot be filtered; the server reads them unfiltered.
-  const filterUnsupported = card.queries.some(
-    ({ kind, context }) =>
-      kind === "realtime" &&
-      Boolean(
-        context.filterDsl?.trim() ||
-        (context.filterMode === "inherit" && selection.filterDsl?.trim()),
-      ),
-  );
+  const filterUnsupported = canvasRealtimeFiltered(card, selection.filterDsl);
   const read = useCanvasCardData({
     card,
     savedCard,

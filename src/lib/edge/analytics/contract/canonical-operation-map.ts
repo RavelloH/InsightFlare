@@ -321,8 +321,14 @@ export type LegacyEventQuery = BaseQuery & {
   readonly selectedKeys?: readonly string[];
   readonly includeContext?: boolean;
   readonly includeBreakdowns?: boolean;
+  /** The counts of all events together: a summary without its cards, a trend
+   * without its series. */
+  readonly totalsOnly?: boolean;
   /** Event detail of the private dashboard only. */
   readonly includeOrder?: boolean;
+  /** Visitor and session detail: only the activity within `time`, as their
+   * lists count it. The dashboard shows all of it. */
+  readonly withinWindow?: boolean;
   readonly timeZone?: string;
   readonly limit?: number;
   readonly interval?: CalendarGranularity;

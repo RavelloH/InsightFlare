@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { canvasDistributionScene } from "@/components/dashboard/custom-dashboards/canvas-plot-distribution";
 import { canvasReadyStatus } from "@/components/dashboard/custom-dashboards/canvas-render";
 import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import { readDatasetValue } from "@/lib/analytics/dataset";
@@ -28,6 +29,7 @@ import {
 import { instantiateCardPreset } from "@/lib/custom-dashboards/presets/instantiate";
 import type { CardPresetValues } from "@/lib/custom-dashboards/presets/types";
 import type { Env } from "@/lib/edge/types";
+import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 let db: DatabaseSync;
 let env: Env;
@@ -288,6 +290,225 @@ it("renders the content dashboard with distinct millisecond durations and thousa
     fixture.db.close();
   }
 }, 30000);
+
+it("keeps short visits apart when a few last for hours, in both periods", async () => {
+  const fixture = openPresetDatabase();
+  try {
+    const DAY = 86_400_000;
+    const report = { from: NOW - 7 * DAY, to: NOW };
+    // 960 visits of 1 to 96 seconds, and a last one of ten hours. Last period
+    // held twelve hours more than that bin does.
+    fixture.db.exec(`DELETE FROM events; DELETE FROM visits;
+      WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<961)
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,device_type,duration_ms)
+      SELECT 1,'site-a',period||n,'s'||period||n,'u'||n,'/docs',at,at,'complete','a.test','desktop',
+        CASE WHEN n<961 THEN 1000+(n-1)*99 ELSE long END
+      FROM seq JOIN (
+        SELECT 'now' AS period,${NOW - DAY} AS at,10*3600000 AS long
+        UNION ALL SELECT 'then',${NOW - 8 * DAY},24*3600000);`);
+    const read = async (id: string) => {
+      const built = instantiateCardPreset(
+        getCardPreset(id)!,
+        { source: SOURCES.site },
+        { title: id },
+      );
+      if (!built.ok) throw new Error(JSON.stringify(built.issues));
+      const card = {
+        ...built.card,
+        queries: built.card.queries.map((query) => ({
+          ...query,
+          context: { ...query.context, comparison: "inherit" as const },
+        })),
+      };
+      const result = await readPresetCard(
+        fixture.env,
+        card,
+        built.size,
+        report,
+      );
+      expect(result.status, id).toBe("ok");
+      const model = buildCanvasViewModel(
+        card.visualization,
+        result.datasets,
+        result.referenceDatasets,
+        built.size,
+      );
+      expect(model.issues, id).toEqual([]);
+      return { model, result, size: built.size };
+    };
+    const sceneOf = ({ model, size }: Awaited<ReturnType<typeof read>>) =>
+      canvasDistributionScene({
+        model,
+        size,
+        locale: "en",
+        messages: getRuntimeMessages("en"),
+      })!;
+
+    const histogram = sceneOf(await read("read-time-distribution"));
+    expect(histogram.xAxis.ticks.map(histogram.xFormat)).toEqual([
+      "1s",
+      "2s",
+      "5s",
+      "10s",
+      "30s",
+      "1m",
+      "2m",
+      "5m",
+      "10m",
+      "30m",
+      "1h",
+      "2h",
+      "12h",
+    ]);
+    const heights = histogram.bins.map(({ height }) => height);
+    expect(heights.reduce((a, b) => a + b, 0)).toBe(961);
+    expect(Math.max(...heights)).toBeLessThan(961 / 2);
+    // The same bins hold last period, but for its longest visit.
+    expect(histogram.reference?.bins.map(({ height }) => height)).toEqual([
+      ...heights.slice(0, -1),
+      0,
+    ]);
+    expect(histogram.note).toBe("Previous period 1 outside range");
+
+    const cdf = sceneOf(await read("read-time-share"));
+    expect(cdf.rows.at(-1)?.values).toEqual({ g0: 1 });
+
+    const { result } = await read("session-length-by-device");
+    expect(result.datasets[0]?.metadata.provider).toMatchObject({
+      statistics: [{ statistics: { length: { spacing: "widening" } } }],
+    });
+  } finally {
+    fixture.db.close();
+  }
+});
+
+it("pins reference pathnames to current top-N series under native comparison and high cardinality", async () => {
+  const fixture = openPresetDatabase();
+  try {
+    const DAY = 86_400_000;
+    const report = { from: NOW - 7 * DAY, to: NOW };
+    const currAt = NOW - 2 * DAY;
+    const refAt = NOW - 9 * DAY;
+    fixture.db.exec(`DELETE FROM events; DELETE FROM visits;
+      WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<1200)
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,duration_ms)
+      SELECT 1,'site-a','ct'||n,'sct'||n,'uct'||n,'/tail-curr-'||n,${currAt},${currAt},'complete','a.test',1000 FROM seq
+      UNION ALL
+      SELECT 1,'site-a','rt'||n,'srt'||n,'urt'||n,'/tail-ref-'||n,${refAt},${refAt},'complete','a.test',1000 FROM seq;
+      WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<100)
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,duration_ms)
+      SELECT 1,'site-a','cl'||n,'scl'||n,'ucl'||n,'/launch',${currAt},${currAt},'complete','a.test',1000 FROM seq WHERE n<=50
+      UNION ALL
+      SELECT 1,'site-a','ch'||n,'sch'||n,'uch'||n,'/home',${currAt},${currAt},'complete','a.test',1000 FROM seq WHERE n<=40
+      UNION ALL
+      SELECT 1,'site-a','ca'||n,'sca'||n,'uca'||n,'/legacy-a',${currAt},${currAt},'complete','a.test',1000 FROM seq WHERE n<=10
+      UNION ALL
+      SELECT 1,'site-a','cb'||n,'scb'||n,'ucb'||n,'/legacy-b',${currAt},${currAt},'complete','a.test',1000 FROM seq WHERE n<=10
+      UNION ALL
+      SELECT 1,'site-a','ra'||n,'sra'||n,'ura'||n,'/legacy-a',${refAt},${refAt},'complete','a.test',1000 FROM seq WHERE n<=100
+      UNION ALL
+      SELECT 1,'site-a','rb'||n,'srb'||n,'urb'||n,'/legacy-b',${refAt},${refAt},'complete','a.test',1000 FROM seq WHERE n<=80
+      UNION ALL
+      SELECT 1,'site-a','rl'||n,'srl'||n,'url'||n,'/launch',${refAt},${refAt},'complete','a.test',1000 FROM seq WHERE n<=20
+      UNION ALL
+      SELECT 1,'site-a','rh'||n,'srh'||n,'urh'||n,'/home',${refAt},${refAt},'complete','a.test',1000 FROM seq WHERE n<=10;`);
+    const built = instantiateCardPreset(
+      getCardPreset("page-trend")!,
+      { source: SOURCES.site, interval: "day" },
+      { title: "Compared page trend" },
+    );
+    if (!built.ok) throw new Error(JSON.stringify(built.issues));
+    const card = {
+      ...built.card,
+      queries: built.card.queries.map((query) => ({
+        ...query,
+        context: { ...query.context, comparison: "inherit" as const },
+      })),
+      transforms: built.card.transforms.map((step) =>
+        step.kind === "seriesSplit"
+          ? { ...step, params: { ...step.params, limit: 2 } }
+          : step,
+      ),
+    };
+    const read = await readPresetCard(fixture.env, card, built.size, report);
+    expect(read.queries).toHaveLength(1);
+    const query = read.queries[0];
+    if (!query || query.status === "error")
+      throw new Error("Expected successful query");
+    expect(query.status).toBe("ok");
+    const sumBySeries = (
+      dataset: (typeof read.datasets)[number] | undefined,
+    ) => {
+      if (dataset?.kind !== "table") throw new Error("Expected table dataset");
+      const totals: Record<string, number> = {};
+      for (const row of dataset.rows) {
+        const series = readDatasetValue(row, "series");
+        const value = readDatasetValue(row, "value");
+        if (series.kind !== "value" || value.kind !== "value")
+          throw new Error("Expected series and value");
+        const key = String(series.value);
+        totals[key] = (totals[key] ?? 0) + Number(value.value);
+      }
+      return totals;
+    };
+    expect(sumBySeries(query.current)).toEqual({
+      "/launch": 50,
+      "/home": 40,
+    });
+    expect(sumBySeries(read.datasets.at(-1))).toEqual({
+      "/launch": 50,
+      "/home": 40,
+    });
+    expect(sumBySeries(query.reference)).toEqual({
+      "/launch": 20,
+      "/home": 10,
+    });
+  } finally {
+    fixture.db.close();
+  }
+}, 30000);
+
+it("returns empty reference rows when current period has no visits under pageSeriesLimit comparison", async () => {
+  const fixture = openPresetDatabase();
+  try {
+    const DAY = 86_400_000;
+    const report = { from: NOW - 7 * DAY, to: NOW };
+    const refAt = NOW - 9 * DAY;
+    fixture.db.exec(`DELETE FROM events; DELETE FROM visits;
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,duration_ms)
+      VALUES
+        (1,'site-a','r1','sr1','ur1','/legacy-a',${refAt},${refAt},'complete','a.test',1000),
+        (1,'site-a','r2','sr2','ur2','/legacy-b',${refAt},${refAt},'complete','a.test',1000);`);
+    const built = instantiateCardPreset(
+      getCardPreset("page-trend")!,
+      { source: SOURCES.site, interval: "day" },
+      { title: "Empty compared page trend" },
+    );
+    if (!built.ok) throw new Error(JSON.stringify(built.issues));
+    const card = {
+      ...built.card,
+      queries: built.card.queries.map((query) => ({
+        ...query,
+        context: { ...query.context, comparison: "inherit" as const },
+      })),
+      transforms: built.card.transforms.map((step) =>
+        step.kind === "seriesSplit"
+          ? { ...step, params: { ...step.params, limit: 2 } }
+          : step,
+      ),
+    };
+    const read = await readPresetCard(fixture.env, card, built.size, report);
+    expect(read.queries).toHaveLength(1);
+    const query = read.queries[0];
+    if (!query || query.status === "error")
+      throw new Error("Expected successful query");
+    expect(query.status).toBe("ok");
+    expect(query.current.rows).toEqual([]);
+    expect(query.reference?.rows).toEqual([]);
+  } finally {
+    fixture.db.close();
+  }
+});
 
 it("keeps a month of grouped Canvas results complete across 18 sites", async () => {
   const large = openPresetDatabase();

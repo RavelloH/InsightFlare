@@ -145,6 +145,23 @@ describe("journey protocol rejects incomplete context and invalid windows", () =
     ).toBe(400);
   });
 
+  it("answers 404 for a visitor without activity in the window", async () => {
+    mocks.execute.mockResolvedValueOnce({
+      ok: false,
+      error: { kind: "not-found", resource: "visitor" },
+    });
+    expect(
+      (
+        await handleVisitorDetailContract(
+          env,
+          "site",
+          url("visitorId=v1&from=0&to=50"),
+          context,
+        )
+      ).status,
+    ).toBe(404);
+  });
+
   it("validates collection target before execution and returns the canonical result", async () => {
     expect(
       (

@@ -72,7 +72,43 @@ describe("private geo exact cutoff", () => {
       );
     },
   );
-  it("does not expose a precise private cut on public shares", async () => {
+  it("does not expose a precise private cut, coordinates, or sub-country counts on public shares", async () => {
+    mocks.execute.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        points: [
+          {
+            latitude: 37.775,
+            longitude: -122.419,
+            timestampMs: now - 1000,
+            country: "US",
+            region: "California",
+            regionCode: "CA",
+            city: "San Francisco",
+            pointCount: 2,
+          },
+        ],
+        countryCounts: [{ country: "US", views: 2, sessions: 1, visitors: 1 }],
+        regionCounts: [
+          {
+            value: "US::CA::California",
+            label: "California",
+            views: 2,
+            sessions: 1,
+            visitors: 1,
+          },
+        ],
+        cityCounts: [
+          {
+            value: "US::CA::California::San Francisco",
+            label: "San Francisco",
+            views: 2,
+            sessions: 1,
+            visitors: 1,
+          },
+        ],
+      },
+    });
     const res = await handleOverviewGeoPointsContract(
       {} as Env,
       "site",
@@ -80,6 +116,14 @@ describe("private geo exact cutoff", () => {
       undefined,
       siteQueryContext("site", "public-share"),
     );
-    expect(await res.json()).not.toHaveProperty("liveCutMs");
+    const body = await res.json();
+    expect(body).not.toHaveProperty("liveCutMs");
+    expect(body).toEqual({
+      ok: true,
+      countryCounts: [{ country: "US", views: 2, sessions: 1, visitors: 1 }],
+      regionCounts: [],
+      cityCounts: [],
+      data: [],
+    });
   });
 });

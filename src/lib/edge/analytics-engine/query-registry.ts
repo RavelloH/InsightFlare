@@ -194,6 +194,149 @@ const STATIC_SQL_TEMPLATES = [
     variants: ["raw.unfiltered"],
   },
 ] as const;
+
+/**
+ * Statements that take their name from the `tag` in their source. A tag counts
+ * only if it is listed here, so nothing else can become a persisted name.
+ *
+ * Access statements find out who is asking and what they may read. Nearly every
+ * call sends some, each a round trip to the primary database.
+ */
+const ACCESS_STATEMENTS = {
+  "src/lib/edge/system-config.ts": ["system.configs.first"],
+  "src/lib/edge/auth": [
+    "auth.api_keys.mark_used",
+    "auth.session.user",
+    "auth.sites.all",
+    "auth.sites.first",
+    "auth.teams.first",
+  ],
+  "src/lib/edge/admin": [
+    "admin.sites.first",
+    "admin.team_members.first",
+    "admin.teams.first",
+    "admin.users.first",
+  ],
+  "src/lib/hono/middleware/site.ts": ["hono.sites.first"],
+  "src/lib/oauth": [
+    "oauth.v2.authenticate",
+    "oauth.v2.resolve",
+    "oauth.v2.resolve_whole_team",
+    "oauth.v2.system",
+    "oauth.v2.touch",
+  ],
+  "src/lib/mcp/analytics.ts": ["mcp.sites.all", "mcp.sites.first"],
+  "src/lib/api-v1/application/core-dispatcher.ts": ["api-v1.access.sites"],
+  "src/lib/custom-dashboards/server/resource-service.ts": [
+    "dashboards.access.sites",
+  ],
+} as const;
+
+/** Statements on what is saved: sites, definitions, dashboards and the like. */
+const RESOURCE_STATEMENTS = {
+  "src/lib/oauth/grant-access.ts": [
+    "oauth.v2.discover.sites",
+    "oauth.v2.discover.teams",
+  ],
+  "src/lib/mcp": [
+    "annotations.list",
+    "mcp.analysis_definitions.all",
+    "mcp.discover.sites",
+    "mcp.notification_messages.delivery",
+    "mcp.notification_rules.all",
+    "mcp.notification_rules.first",
+    "mcp.saved_filters.all",
+    "mcp.saved_filters.delete",
+    "mcp.saved_filters.first",
+    "mcp.saved_filters.insert",
+    "mcp.saved_filters.update",
+    "mcp.scheduled_task_runs.all",
+    "mcp.scheduled_task_runs.first",
+    "mcp.scheduled_task_runs.summary",
+    "mcp.site_create.insert",
+    "mcp.site_create.verify",
+    "mcp.site_create.version",
+    "mcp.site_read.version",
+  ],
+  "src/lib/api-v1": [
+    "api-v1.analysis_definitions.all",
+    "api-v1.analysis_definitions.first",
+    "api-v1.saved_filters.all",
+    "api-v1.saved_filters.first",
+    "api-v1.sites.all",
+    "api-v1.sites.first",
+    "api-v1.teams.first",
+    "api_v1.funnels.archive",
+    "api_v1.funnels.insert",
+    "api_v1.funnels.update",
+    "api_v1.goals.archive",
+    "api_v1.goals.insert",
+    "api_v1.goals.update",
+    "api_v1.projects.update",
+    "api_v1.sites.update",
+    "api_v1.sites.update_sharing",
+    "projects.list",
+  ],
+  "src/lib/edge/sites/annotations-store.ts": [
+    "annotations.create",
+    "annotations.delete",
+    "annotations.get",
+    "annotations.update",
+  ],
+  "src/lib/custom-dashboards/server": [
+    "dashboards.all",
+    "dashboards.delete",
+    "dashboards.first",
+    "dashboards.insert",
+    "dashboards.sources.definitions",
+    "dashboards.sources.sites",
+    "dashboards.update",
+  ],
+  "src/lib/resources/mutation/receipts.ts": [
+    "resource_receipts.finish",
+    "resource_receipts.first",
+    "resource_receipts.insert",
+  ],
+  "src/lib/edge/insights/insight-store.ts": [
+    "insights.changes.list",
+    "insights.feed.sites",
+    "insights.get",
+    "insights.goal_names",
+    "insights.handle",
+    "insights.handle.count",
+    "insights.handle.same",
+    "insights.list",
+  ],
+  "src/lib/edge/performance-report/tasks.ts": [
+    "scheduled_tasks.performance_report.summary",
+  ],
+} as const;
+
+const TAGGED_STATEMENTS = [ACCESS_STATEMENTS, RESOURCE_STATEMENTS].flatMap(
+  (statements) =>
+    Object.entries(statements).flatMap(([ownerModule, ids]) =>
+      ids.map((id: string) => ({ id, ownerModule })),
+    ),
+);
+const TAGGED_QUERY_IDS: ReadonlySet<string> = new Set(
+  TAGGED_STATEMENTS.map(({ id }) => id),
+);
+const ACCESS_QUERY_IDS: ReadonlySet<string> = new Set([
+  "auth.api_keys.lookup_by_id",
+  "auth.api_keys.lookup_by_prefix",
+  ...Object.values(ACCESS_STATEMENTS).flat(),
+]);
+
+/**
+ * How much a query says about the call that sends it, the lowest number the
+ * most: reports, then what is saved, then access checks. An unnamed query can
+ * be anything, so it ranks with the reports and nothing hides it.
+ */
+export function queryRank(id: string): 0 | 1 | 2 {
+  if (ACCESS_QUERY_IDS.has(id)) return 2;
+  return TAGGED_QUERY_IDS.has(id) ? 1 : 0;
+}
+
 export type StaticSqlTemplateId = (typeof STATIC_SQL_TEMPLATES)[number]["id"];
 
 const SUBQUERY_TEMPLATES = [
@@ -251,6 +394,11 @@ export const QUERY_REGISTRY: ReadonlyMap<
       ...template,
       granularity: "sql-template" as const,
       variants: template.variants as readonly QueryVariant[],
+    })),
+    ...TAGGED_STATEMENTS.map((statement) => ({
+      ...statement,
+      granularity: "query-operation" as const,
+      variants: ["raw.unfiltered"] as readonly QueryVariant[],
     })),
     {
       id: "ingest.flush.visits",
@@ -367,4 +515,15 @@ export function currentQueryFilterShape(): SafeFilterShape | undefined {
 }
 export function currentQueryIdentity(): TrustedQueryIdentity {
   return verifiedQueryIdentity(context.getStore()?.identity);
+}
+
+/** The identity of a statement about to be prepared. A report names all that it
+ * reads, and only without one does the tag of the statement count. */
+export function preparedQueryIdentity(tag?: string): TrustedQueryIdentity {
+  const identity = currentQueryIdentity();
+  return identity.id === UNKNOWN_QUERY_ID &&
+    tag !== undefined &&
+    TAGGED_QUERY_IDS.has(tag)
+    ? { id: tag, variant: "raw.unfiltered" }
+    : identity;
 }

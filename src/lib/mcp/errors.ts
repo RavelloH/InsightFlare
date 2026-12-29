@@ -2,11 +2,17 @@ import { z } from "zod";
 
 import { AgentValidationError } from "@/lib/agent/validation/issues";
 import { fromAnalyticsDomainError } from "@/lib/api-v1/contract/errors";
+import { isD1Overload } from "@/lib/db/d1-overload-error";
+import { isRecordNotFound } from "@/lib/edge/analytics/application/errors";
 import {
   type AnalyticsDomainError,
   FilterValidationError,
   ScopedFilterPlanningError,
 } from "@/lib/edge/analytics/contract";
+import {
+  describeQueryLimit,
+  type QueryLimitExceeded,
+} from "@/lib/edge/analytics/contract/query-limit";
 import { InvalidCursorError } from "@/lib/pagination";
 
 import { readQueryType, renamedQuery } from "./query-registry";
@@ -33,6 +39,8 @@ const publicCodes = new Set([
   "comparison_alignment_mismatch",
   "dimension_not_supported",
   "data_unavailable",
+  "record_not_found",
+  "temporarily_unavailable",
   "query_too_expensive",
   "request_cancelled",
   "deadline_exceeded",
@@ -83,6 +91,13 @@ class McpFilterPlanningError extends Error {
   }
 }
 
+/** A query that goes over a limit which the caller can act on. */
+export class McpQueryLimitError extends Error {
+  constructor(readonly exceeded: QueryLimitExceeded) {
+    super("query_too_expensive");
+  }
+}
+
 /** The error of a query for the reference, whose filter is in compareTo. */
 export function referenceQueryError(error: unknown) {
   const issues = filterIssues(error);
@@ -119,6 +134,7 @@ export function mcpErrorCode(error: unknown): string {
   if (error instanceof Error) {
     if (error.message === "missing_id") return "invalid_input";
     if (publicCodes.has(error.message)) return error.message;
+    if (isD1Overload(error)) return "temporarily_unavailable";
   }
   return "unavailable";
 }
@@ -126,7 +142,16 @@ export function mcpErrorCode(error: unknown): string {
 export function throwMcpAnalyticsError(error: AnalyticsDomainError): never {
   if (error.kind === "request-cancelled") throw Error("request_cancelled");
   if (error.kind === "deadline-exceeded") throw Error("deadline_exceeded");
-  if (error.kind === "query-cost-exceeded") throw Error("query_too_expensive");
+  if (error.kind === "query-cost-exceeded")
+    throw error.exceeded
+      ? new McpQueryLimitError(error.exceeded)
+      : Error("query_too_expensive");
+  if (
+    (error.kind === "internal" && error.overloaded) ||
+    (error.kind === "data-unavailable" && error.retryable)
+  )
+    throw Error("temporarily_unavailable");
+  if (isRecordNotFound(error)) throw Error("record_not_found");
   if (error.kind === "invalid-input") {
     const issues = error.issues.slice(0, 20).flatMap(({ code, path }) => {
       const issue = filterIssue(code, path);
@@ -138,9 +163,18 @@ export function throwMcpAnalyticsError(error: AnalyticsDomainError): never {
   throw Error(publicCodes.has(code) ? code : "unavailable");
 }
 
+/** The same request can succeed later. */
+const retryableCodes = new Set([
+  "deadline_exceeded",
+  "temporarily_unavailable",
+]);
 const recovery: Record<string, string> = {
   data_unavailable:
     "Check the resource identifier, access and selected time range.",
+  record_not_found:
+    "No visitor, session or event with this id has activity in the selected time range. Permissions are not the cause. Use the time range of the list that returned the id, or a range around the time of the activity.",
+  temporarily_unavailable:
+    "The analytics database is briefly overloaded. Access and parameters are not the cause. Wait at least 15 seconds, then repeat the same request once; if it fails again, wait longer or read less at a time.",
   invalid_params: "Check the field paths and consult the exact input schema.",
   invalid_input:
     "Check the operation-specific constraints and correct the request.",
@@ -189,6 +223,16 @@ function argumentAt(args: unknown, path: readonly PropertyKey[]) {
   return { value: current };
 }
 
+/** Whether a call may have been saved before D1 refused the read of its result.
+ * Repeating a create is safe: its idempotencyKey returns the same resource. */
+function mayBeSaved(tool: string, args: unknown): boolean {
+  const { action, confirmId, dryRun } = (args ?? {}) as Record<string, unknown>;
+  if (tool === "delete_resource") return confirmId !== undefined;
+  return dryRun === false && tool !== "create_site" && action !== "create";
+}
+const unsureWrite =
+  "The database is briefly overloaded and the change may already be saved. Wait at least 15 seconds, then read the resource and compare it before you save again.";
+
 export function describeMcpError(error: unknown, tool: string, args?: unknown) {
   const code = mcpErrorCode(error);
   const queryType = tool === "query" ? readQueryType(args) : undefined;
@@ -225,15 +269,25 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
             };
           })
         : undefined);
+  const limit =
+    error instanceof McpQueryLimitError
+      ? describeQueryLimit(error.exceeded)
+      : undefined;
+  const unsure = code === "temporarily_unavailable" && mayBeSaved(tool, args);
+  const advice = unsure ? unsureWrite : recovery[code];
   return {
     code,
     message: scopedIssues
       ? "The filter is incompatible with the selected scope."
-      : (recovery[code] ?? "The operation could not be completed."),
-    retryable: code === "deadline_exceeded",
+      : (limit?.message ?? advice ?? "The operation could not be completed."),
+    retryable: retryableCodes.has(code) && !unsure,
     ...(issues ? { issues } : {}),
-    ...(scopedIssues?.[0]
-      ? { recovery: scopedIssues[0].recovery }
+    ...(scopedIssues?.[0] || limit
+      ? {
+          recovery:
+            scopedIssues?.[0]?.recovery ??
+            `${limit!.recovery}${tool === "query_scoped_explore" ? " Fewer sites help too." : ""}`,
+        }
       : code === "query_too_expensive" && tool === "query_scoped_explore"
         ? {
             recovery:
@@ -244,8 +298,8 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
               recovery:
                 "Use query(type=explore, mode=validate) with the intended source, grain and filter; process_filter validates traffic queries, not Explore.",
             }
-          : recovery[code]
-            ? { recovery: recovery[code] }
+          : advice
+            ? { recovery: advice }
             : {}),
     help:
       error instanceof AgentValidationError && error.help

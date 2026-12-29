@@ -11,7 +11,7 @@ import { resourceSubject } from "./operations";
 import { querySignatures } from "./query-signatures";
 
 const FILTER_TREE =
-  'Filter syntax tree. Prefer type=dsl, which can express the same filters; for the tree see get_help({topic:"process_filter",detail:"schema"}).';
+  'Filter syntax tree, see get_help({topic:"process_filter",detail:"schema"}). Prefer type=dsl.';
 const FILTER_OBJECT =
   'Filter object ({type:"dsl",expression}, {type:"inline",expression}, or {type:"saved",id}). See query.filter or get_help({topic:"process_filter",detail:"schema"}).';
 const TIME_RANGE_OBJECT =
@@ -51,9 +51,9 @@ const SHARED_FIELDS = [
  * list before the first call and it has to fit into one response, so parts
  * that several tools would repeat are described instead of written out: the
  * filter syntax tree, repeated filter/timeRange/queryType sub-schemas, scoped
- * explore query variants, the range and filter of a comparison, and the pattern
- * of a timestamp. The lengths of texts are left out. Calls are validated
- * against the complete schema, which get_help returns.
+ * explore query variants, and the range and filter of a comparison. The
+ * patterns and lengths of texts are left out. Calls are validated against the
+ * complete schema, which get_help returns.
  */
 export function advertisedInput(name: Tool) {
   const schema = schemas[name];
@@ -77,10 +77,9 @@ export function advertisedInput(name: Tool) {
                 zodSchema: unknown;
                 jsonSchema: Record<string, unknown>;
               }) {
-                if (jsonSchema.format === "date-time")
-                  delete jsonSchema.pattern;
                 // A call beyond these limits is answered with them.
                 if (jsonSchema.type === "string") {
+                  delete jsonSchema.pattern;
                   delete jsonSchema.minLength;
                   delete jsonSchema.maxLength;
                 }
@@ -98,12 +97,13 @@ export function advertisedInput(name: Tool) {
                   jsonSchema.properties = {
                     timeRange: {
                       type: "object",
-                      description: "Written like timeRange of the query.",
+                      description:
+                        "As in the query, or {kind:previous} for the same length before it.",
                     },
                     filter: {
                       type: ["object", "null"],
                       description:
-                        "Written like filter of the query. Omit to use the same filter; null for none.",
+                        "Defaults to that of the query; null for none.",
                     },
                   };
                 if (zodSchema === query.shape.params) {

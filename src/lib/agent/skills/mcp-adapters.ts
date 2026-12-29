@@ -39,9 +39,16 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
   site_traffic_comparison: {
     tools: ["query"],
     steps: [
-      "Compare current and reference ranges with compareTo; use it with traffic.breakdown to investigate changes.",
+      "Compare current and reference ranges with compareTo; use it with traffic.breakdown, pages, referrers and channels to investigate changes.",
     ],
-    queries: ["traffic.summary", "traffic.timeseries", "traffic.breakdown"],
+    queries: [
+      "traffic.summary",
+      "traffic.timeseries",
+      "traffic.breakdown",
+      "traffic.pages",
+      "traffic.referrers",
+      "traffic.channels",
+    ],
   },
   team_traffic_comparison: {
     tools: ["query"],
@@ -192,7 +199,7 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
   visitor_and_session_investigation: {
     tools: ["search_records", "get_record"],
     steps: [
-      "Use a range no longer than seven days. Search permitted visitor/session summaries and related events, then get_record using the same range. Do not identify pseudonymous individuals.",
+      "Use a range no longer than seven days. Search permitted visitor/session summaries, then list the pages and events of one with type=event and relatedTo, newest first, using the same range. Do not identify pseudonymous individuals.",
     ],
   },
   realtime_monitoring: {

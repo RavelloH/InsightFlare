@@ -1,5 +1,8 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createDatabaseRuntime } from "@/lib/db";
 import { safeFilterShape } from "@/lib/edge/analytics-engine/filter-shape";
 import { HotspotCollector } from "@/lib/edge/analytics-engine/hotspot-collector";
 import {
@@ -11,6 +14,8 @@ import {
   registerInvocationMetrics,
 } from "@/lib/edge/analytics-engine/invocation-writer";
 import {
+  preparedQueryIdentity,
+  QUERY_REGISTRY,
   registeredProviderQuery,
   runWithQueryIdentity,
   setCurrentQueryFilterShape,
@@ -188,6 +193,74 @@ describe("v2 D1 Query ID attribution", () => {
       false,
     );
     expect(JSON.stringify(point)).not.toContain("CANARY");
+  });
+});
+
+describe("v2 statements named by their tag", () => {
+  const database = () => {
+    const statement = {
+      bind: () => statement,
+      first: vi.fn(async () => null),
+      all: vi.fn(async () => rows(4, 0.2)),
+    };
+    return {
+      prepare: vi.fn(() => statement),
+      batch: vi.fn(async (statements: unknown[]) =>
+        statements.map(() => rows(1, 0.1)),
+      ),
+    } as unknown as D1Database;
+  };
+  const names = (point: { blobs: string[] }) =>
+    JSON.parse(point.blobs[18]!).queries.map((q: { id: string }) => q.id);
+
+  it("takes a listed tag, in a batch too, and no other", async () => {
+    const f = setup();
+    f.env.DB = database();
+    const db = createDatabaseRuntime(instrumentEnv(f.env, f.logger).DB);
+    await runWithInvocationLogger(f.logger, async () => {
+      await db.first({ sql: "SELECT 1", tag: "mcp.sites.first" });
+      await db.batch([{ sql: "SELECT 2", tag: "dashboards.insert" }]);
+      await db.first({ sql: "SELECT 3", tag: "CANARY_TAG" });
+      await db.first({ sql: "SELECT 4", tag: "analytics.pages" });
+      await db.first({ sql: "SELECT 5" });
+    });
+    const point = await f.emit();
+    expect(names(point).sort()).toEqual([
+      "dashboards.insert",
+      "mcp.sites.first",
+      "unknown_d1",
+    ]);
+    expect(JSON.parse(point.blobs[18]!).coverage.unknownStatements).toBe(3);
+    expect(JSON.stringify(point)).not.toContain("CANARY");
+  });
+
+  it("keeps the name of the report that a statement belongs to", async () => {
+    const f = setup();
+    f.env.DB = database();
+    const db = createDatabaseRuntime(instrumentEnv(f.env, f.logger).DB);
+    await runWithInvocationLogger(f.logger, () =>
+      runWithQueryIdentity(
+        { id: registeredProviderQuery("pages"), variant: "raw.filtered" },
+        () => db.all({ sql: "SELECT 1", tag: "mcp.sites.first" }),
+      ),
+    );
+    expect(names(await f.emit())).toEqual(["analytics.pages"]);
+  });
+
+  it("lists only tags that exist in the named source", () => {
+    const sources = (path: string): string =>
+      statSync(path).isDirectory()
+        ? readdirSync(path)
+            .filter((name) => !name.includes("test"))
+            .map((name) => sources(`${path}/${name}`))
+            .join("\n")
+        : readFileSync(path, "utf8");
+    const missing = [...QUERY_REGISTRY.values()].filter(
+      ({ id, ownerModule }) =>
+        preparedQueryIdentity(id).id === id &&
+        !sources(ownerModule).includes(`"${id}"`),
+    );
+    expect(missing.map(({ id }) => id)).toEqual([]);
   });
 });
 
@@ -496,6 +569,39 @@ describe("v2 site metadata outcomes", () => {
     });
   });
 });
+describe("v2 answering D1 databases", () => {
+  it("sums the calls by region and by primary or replica", () => {
+    const collector = new HotspotCollector();
+    const call = { statements: 1, apiWallMs: 20, sqlEngineMs: 5 };
+    // A local D1 reports neither.
+    collector.recordServedBy(undefined, undefined, call);
+    expect(collector.snapshot()).not.toHaveProperty("d1Served");
+    collector.recordServedBy("APAC", false, call);
+    collector.recordServedBy("APAC", false, { ...call, statements: 2 });
+    collector.recordServedBy("WNAM", true, { ...call, apiWallMs: 180 });
+    collector.recordServedBy("CANARY", false, call);
+    const point = encodeInvocationMetricsPointV2(
+      createInvocationLogger({
+        source: "worker",
+        trigger: "request",
+      }).snapshot(),
+      collector.snapshot(),
+    );
+    const once = { replica: true, calls: 1, ...call };
+    expect(JSON.parse(point.blobs[18]).d1Served).toEqual([
+      {
+        region: "APAC",
+        replica: true,
+        calls: 2,
+        statements: 3,
+        apiWallMs: 40,
+        sqlEngineMs: 10,
+      },
+      { ...once, region: "WNAM", replica: false, apiWallMs: 180 },
+      { ...once, region: "other" },
+    ]);
+  });
+});
 describe("v2 bounded Hot/Scan Query ranking", () => {
   it("retains a different slowest and largest-scan ID", () => {
     const logger = createInvocationLogger({
@@ -532,5 +638,90 @@ describe("v2 bounded Hot/Scan Query ranking", () => {
     expect(point.doubles[15]).toBe(10);
     expect(point.doubles[16]).toBe(500);
     expect(point.doubles[18]).toBeLessThan(2 ** 30);
+  });
+
+  /** The name, the largest scan and all queries of a call that sent these. */
+  function ranked(
+    sent: readonly {
+      id: string;
+      wall?: number;
+      rows?: number;
+      engine?: number;
+    }[],
+  ) {
+    const collector = new HotspotCollector();
+    for (const { id, wall, rows, engine } of sent)
+      collector.record({
+        identity: {
+          id,
+          variant: id === "unknown_d1" ? "unknown" : "raw.unfiltered",
+        },
+        ...(wall === undefined ? { batchSharedWall: true } : {}),
+        apiWallMs: wall,
+        rowsRead: rows,
+        sqlEngineMs: engine,
+      });
+    const { blobs } = encodeInvocationMetricsPointV2(
+      createInvocationLogger({
+        source: "worker",
+        trigger: "request",
+      }).snapshot(),
+      collector.snapshot(),
+    );
+    const details = JSON.parse(blobs[18]!);
+    return {
+      hot: blobs[13],
+      scan: blobs[16],
+      basis: details.hotBasis,
+      names: details.queries.map((query: { id: string }) => query.id),
+    };
+  }
+  const access = [
+    { id: "auth.api_keys.lookup_by_prefix", wall: 60, rows: 1 },
+    { id: "oauth.v2.resolve", wall: 70, rows: 40 },
+    // A single row comes without a count of the rows read.
+    { id: "mcp.sites.first", wall: 80 },
+  ];
+
+  it("names a call after its report, then what it reads, then its checks", () => {
+    const saved = { id: "api-v1.saved_filters.first", wall: 55 };
+    const report = { id: "analytics.pages", wall: 40, rows: 20 };
+    expect(ranked([...access, saved, report])).toEqual({
+      hot: "analytics.pages",
+      scan: "analytics.pages",
+      basis: "apiWall",
+      names: [
+        "analytics.pages",
+        "api-v1.saved_filters.first",
+        "mcp.sites.first",
+        "oauth.v2.resolve",
+        "auth.api_keys.lookup_by_prefix",
+      ],
+    });
+    expect(ranked([...access, saved]).hot).toBe("api-v1.saved_filters.first");
+    expect(ranked(access)).toMatchObject({ hot: "mcp.sites.first", scan: "" });
+  });
+
+  it("never hides an unnamed query behind a report", () => {
+    expect(
+      ranked([
+        { id: "analytics.pages", wall: 40, rows: 20 },
+        { id: "unknown_d1", wall: 90, rows: 900 },
+      ]),
+    ).toMatchObject({ hot: "unknown_d1", scan: "unknown_d1" });
+  });
+
+  it("compares the reports of a batch beside checks that were timed", () => {
+    expect(
+      ranked([
+        ...access,
+        { id: "analytics.pages", rows: 20, engine: 2 },
+        { id: "analytics.referrers", rows: 10, engine: 5 },
+      ]),
+    ).toMatchObject({
+      hot: "analytics.referrers",
+      scan: "analytics.pages",
+      basis: "sqlEngine",
+    });
   });
 });

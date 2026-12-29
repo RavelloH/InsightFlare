@@ -1,6 +1,7 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 import { allowed, off, S } from "../kernel";
-import { groupOf, isPrivate, nameOf } from "./elements";
+import { isPrivate } from "./elementsCore";
+import { groupOf, nameOf } from "./elementsName";
 import { listen } from "./listen";
 import { record, viewOf } from "./record";
 
@@ -96,6 +97,11 @@ function start() {
 const nextVisit = S.onVisit_;
 S.onVisit_ = (visit) => {
   nextVisit?.(visit);
+  start();
+};
+const nextSkip = S.onSkip_;
+S.onSkip_ = () => {
+  nextSkip?.();
   start();
 };
 S.modes_.push(start);

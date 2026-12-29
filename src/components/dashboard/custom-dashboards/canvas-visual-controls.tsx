@@ -78,7 +78,7 @@ function Picker({
   readonly onChange: (value: string) => void;
 }) {
   return (
-    <Label className="grid gap-1.5">
+    <Label className="grid content-start gap-1.5">
       <span>{label}</span>
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger aria-label={label} className="w-full">
@@ -149,7 +149,7 @@ function NumberOption({
   readonly onChange: (value: number | undefined) => void;
 }) {
   return (
-    <Label className="grid gap-1.5">
+    <Label className="grid content-start gap-1.5">
       <span>{label}</span>
       <Input
         type="number"
@@ -232,7 +232,7 @@ function RangeOption({
       {(["min", "max"] as const).map((end) => {
         const label = canvasCopy(locale, end === "min" ? "minimum" : "maximum");
         return (
-          <Label key={end} className="grid gap-1.5">
+          <Label key={end} className="grid content-start gap-1.5">
             <span>{label}</span>
             <Input
               type="number"

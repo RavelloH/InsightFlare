@@ -2,7 +2,7 @@ import { intlLocale } from "@/lib/dashboard/format";
 import type { Locale } from "@/lib/i18n/config";
 
 type Data = Record<string, unknown>;
-type ReportNumbers = Record<"views" | "visitors" | "sessions", number>;
+export type ReportNumbers = Record<"views" | "visitors" | "sessions", number>;
 
 const PERIODS = ["daily", "weekly", "monthly", "quarterly", "yearly"] as const;
 export type ReportPeriod = (typeof PERIODS)[number];
@@ -41,6 +41,14 @@ export function reportChange(
       }).format(value / before - 1)
     : null;
 }
+
+/** What a model wrote about a report, if its rule asks for that. */
+export const reportOverview = ({ overview }: Data): string[] =>
+  Array.isArray(overview)
+    ? overview.filter(
+        (line): line is string => typeof line === "string" && line !== "",
+      )
+    : [];
 
 /** The days of a report; older messages only have their label. */
 export function notificationReportDate(locale: Locale, data: Data): string {

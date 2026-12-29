@@ -10,6 +10,22 @@ export class AnalyticsProviderDomainError extends Error {
   }
 }
 
+/** The visitor or session has no activity in the selected range, or does not
+ * exist. The two are not told apart. */
+export function recordNotFound(resource: "visitor" | "session") {
+  return new AnalyticsProviderDomainError({ kind: "not-found", resource });
+}
+
+/** The answer to a lookup, not a fault of the query. */
+export function isRecordNotFound(error: AnalyticsDomainError): boolean {
+  return (
+    error.kind === "not-found" &&
+    (error.resource === "visitor" ||
+      error.resource === "session" ||
+      error.resource === "event")
+  );
+}
+
 export type AnalyticsServiceError =
   | { readonly kind: "deadline-exceeded" }
   | { readonly kind: "request-cancelled" }

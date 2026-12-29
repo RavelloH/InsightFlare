@@ -3,10 +3,13 @@ import {
   DEFAULT_ELEMENT_IMPRESSION,
   DEFAULT_ENGAGEMENT,
 } from "@insightflare/sdk-config/page-plugins";
+import { validateCollectBatchV1 } from "@insightflare/sdk-core/collect-batch-v1";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import type { Window } from "happy-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { textOf } from "../src/features/elementsText";
+import { TRACKER_FRAGMENTS } from "../src/fragments.generated";
 import { load, type LoadOptions } from "./harness";
 
 beforeEach(() => {
@@ -121,6 +124,252 @@ describe("clicks on buttons", () => {
       { type: "button" },
       { type: "button", text: "long ".repeat(13).slice(0, 64) },
     ]);
+  });
+
+  it("avoids innerText and value getter reads in the assembled plugin", async () => {
+    const page = visit(["elementClick"]);
+    const spyGetters = (
+      element: Element,
+      values: { innerText?: string; value?: string },
+    ) => {
+      const innerText = vi.fn(() => values.innerText);
+      const value = vi.fn(() => values.value);
+      Object.defineProperty(element, "innerText", {
+        configurable: true,
+        get: innerText,
+      });
+      Object.defineProperty(element, "value", {
+        configurable: true,
+        get: value,
+      });
+      return { innerText, value };
+    };
+    const clickElement = (element: Element) => {
+      const event = new page.win.MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      Object.defineProperty(event, "isTrusted", { value: true });
+      element.dispatchEvent(event as never);
+    };
+
+    page.doc.body.innerHTML =
+      '<button id="a" aria-label=" Close ">Ignored</button>' +
+      '<input id="b" type="button">' +
+      '<button id="c">Plain</button>' +
+      '<button id="d" data-insightflare-mask>Secret</button>';
+
+    const ariaButton = page.doc.querySelector("#a")!;
+    const ariaSpies = spyGetters(ariaButton, {
+      innerText: "Ignored",
+      value: "Ignored",
+    });
+    const inputButton = page.doc.querySelector("#b")!;
+    const inputSpies = spyGetters(inputButton, {
+      innerText: "Ignored",
+      value: "  Try it  ",
+    });
+    const plainButton = page.doc.querySelector("#c")!;
+    const plainSpies = spyGetters(plainButton, {
+      innerText: "  Save  ",
+      value: "Ignored",
+    });
+    const maskedButton = page.doc.querySelector("#d")!;
+    const maskedSpies = spyGetters(maskedButton, {
+      innerText: "Secret",
+      value: "Secret",
+    });
+
+    clickElement(ariaButton);
+    clickElement(inputButton);
+    clickElement(plainButton);
+    clickElement(maskedButton);
+
+    expect(ariaSpies.innerText).not.toHaveBeenCalled();
+    expect(ariaSpies.value).not.toHaveBeenCalled();
+    expect(inputSpies.innerText).not.toHaveBeenCalled();
+    expect(inputSpies.value).toHaveBeenCalledTimes(1);
+    expect(plainSpies.innerText).toHaveBeenCalledTimes(1);
+    expect(plainSpies.value).not.toHaveBeenCalled();
+    expect(maskedSpies.innerText).not.toHaveBeenCalled();
+    expect(maskedSpies.value).not.toHaveBeenCalled();
+
+    expect(await clicks(page)).toEqual([
+      { type: "button", name: "a", text: "Close" },
+      { type: "button", name: "b", text: "Try it" },
+      { type: "button", name: "c", text: "Save" },
+      { type: "button", name: "d" },
+    ]);
+  });
+});
+
+describe("textOf lazy getter access and fallback parity", () => {
+  const spyGetters = (
+    element: Element,
+    values: { innerText?: string; value?: string },
+  ) => {
+    const innerText = vi.fn(() => values.innerText);
+    const value = vi.fn(() => values.value);
+    Object.defineProperty(element, "innerText", {
+      configurable: true,
+      get: innerText,
+    });
+    Object.defineProperty(element, "value", {
+      configurable: true,
+      get: value,
+    });
+    return { innerText, value };
+  };
+
+  it("reads innerText and value lazily while preserving fallback parity", () => {
+    const page = visit([]);
+    const mount = (html: string) => {
+      page.doc.body.innerHTML = html;
+      return page.doc.body.firstElementChild!;
+    };
+
+    const ariaButton = mount('<button aria-label="  Close  ">Body</button>');
+    const ariaSpies = spyGetters(ariaButton, {
+      innerText: "Body",
+      value: "Body",
+    });
+    expect(textOf(ariaButton)).toBe("Close");
+    expect(ariaSpies.innerText).not.toHaveBeenCalled();
+    expect(ariaSpies.value).not.toHaveBeenCalled();
+
+    const inputButton = mount('<input type="button">');
+    const inputSpies = spyGetters(inputButton, {
+      innerText: "Ignored",
+      value: "  Submit  ",
+    });
+    expect(textOf(inputButton)).toBe("Submit");
+    expect(inputSpies.innerText).not.toHaveBeenCalled();
+    expect(inputSpies.value).toHaveBeenCalledTimes(1);
+
+    const emptyInput = mount('<input type="button" title="Input Title">');
+    const emptyInputSpies = spyGetters(emptyInput, {
+      innerText: "Should not read",
+      value: "   ",
+    });
+    expect(textOf(emptyInput)).toBe("Input Title");
+    expect(emptyInputSpies.innerText).not.toHaveBeenCalled();
+    expect(emptyInputSpies.value).toHaveBeenCalledTimes(1);
+
+    const plainButton = mount("<button>Choose Pro</button>");
+    const plainSpies = spyGetters(plainButton, {
+      innerText: "  Choose   Pro  ",
+      value: "Ignored",
+    });
+    expect(textOf(plainButton)).toBe("Choose Pro");
+    expect(plainSpies.innerText).toHaveBeenCalledTimes(1);
+    expect(plainSpies.value).not.toHaveBeenCalled();
+
+    const blankAriaButton = mount('<button aria-label="   ">Fallback</button>');
+    const blankAriaSpies = spyGetters(blankAriaButton, {
+      innerText: "  Fallback  ",
+      value: "Ignored",
+    });
+    expect(textOf(blankAriaButton)).toBe("Fallback");
+    expect(blankAriaSpies.innerText).toHaveBeenCalledTimes(1);
+    expect(blankAriaSpies.value).not.toHaveBeenCalled();
+
+    const titleDiv = mount('<div role="button" title="Menu"></div>');
+    const titleSpies = spyGetters(titleDiv, {
+      innerText: "   ",
+      value: "Ignored",
+    });
+    expect(textOf(titleDiv)).toBe("Menu");
+    expect(titleSpies.innerText).toHaveBeenCalledTimes(1);
+    expect(titleSpies.value).not.toHaveBeenCalled();
+
+    const imgButton = mount('<button><img alt="Search"></button>');
+    const imgSpies = spyGetters(imgButton, {
+      innerText: "",
+      value: "Ignored",
+    });
+    expect(textOf(imgButton)).toBe("Search");
+    expect(imgSpies.innerText).toHaveBeenCalledTimes(1);
+    expect(imgSpies.value).not.toHaveBeenCalled();
+
+    const svgElement = mount('<svg title="Icon"></svg>');
+    const svgSpies = spyGetters(svgElement, {
+      innerText: undefined,
+      value: undefined,
+    });
+    expect(textOf(svgElement)).toBe("Icon");
+    expect(svgSpies.innerText).toHaveBeenCalledTimes(1);
+    expect(svgSpies.value).not.toHaveBeenCalled();
+  });
+
+  it("skips both getters on masked elements and still redacts PII", () => {
+    const page = visit([]);
+    const mount = (html: string) => {
+      page.doc.body.innerHTML = html;
+      return page.doc.body.firstElementChild!;
+    };
+
+    const maskedSelf = mount(
+      '<button data-insightflare-mask aria-label="Ann">Ann</button>',
+    );
+    const maskedSelfSpies = spyGetters(maskedSelf, {
+      innerText: "Ann",
+      value: "Ann",
+    });
+    expect(textOf(maskedSelf)).toBeUndefined();
+    expect(maskedSelfSpies.innerText).not.toHaveBeenCalled();
+    expect(maskedSelfSpies.value).not.toHaveBeenCalled();
+
+    const maskedParent = mount(
+      "<div data-insightflare-private><button>Secret</button></div>",
+    );
+    const childButton = maskedParent.querySelector("button")!;
+    const maskedParentSpies = spyGetters(childButton, {
+      innerText: "Secret",
+      value: "Secret",
+    });
+    expect(textOf(childButton)).toBeUndefined();
+    expect(maskedParentSpies.innerText).not.toHaveBeenCalled();
+    expect(maskedParentSpies.value).not.toHaveBeenCalled();
+
+    const maskedDescendant = mount(
+      "<button><span data-insightflare-ignore>Secret</span></button>",
+    );
+    const maskedDescSpies = spyGetters(maskedDescendant, {
+      innerText: "Secret",
+      value: "Secret",
+    });
+    expect(textOf(maskedDescendant)).toBeUndefined();
+    expect(maskedDescSpies.innerText).not.toHaveBeenCalled();
+    expect(maskedDescSpies.value).not.toHaveBeenCalled();
+
+    const emailAria = mount(
+      '<button aria-label="ann@mail.example">OK</button>',
+    );
+    const emailAriaSpies = spyGetters(emailAria, {
+      innerText: "OK",
+      value: "OK",
+    });
+    expect(textOf(emailAria)).toBeUndefined();
+    expect(emailAriaSpies.innerText).not.toHaveBeenCalled();
+    expect(emailAriaSpies.value).not.toHaveBeenCalled();
+
+    const phoneButton = mount("<button>Call +1 555 123 4567</button>");
+    const phoneSpies = spyGetters(phoneButton, {
+      innerText: "Call +1 555 123 4567",
+      value: "Ignored",
+    });
+    expect(textOf(phoneButton)).toBeUndefined();
+    expect(phoneSpies.innerText).toHaveBeenCalledTimes(1);
+    expect(phoneSpies.value).not.toHaveBeenCalled();
+  });
+
+  it("keeps the minified elements fragments within 737 raw bytes", () => {
+    const totalBytes =
+      Buffer.byteLength(TRACKER_FRAGMENTS.elementsCore, "utf8") +
+      Buffer.byteLength(TRACKER_FRAGMENTS.elementsName, "utf8") +
+      Buffer.byteLength(TRACKER_FRAGMENTS.elementsText, "utf8");
+    expect(totalBytes).toBeLessThanOrEqual(737);
   });
 });
 
@@ -263,10 +512,18 @@ describe("elements in view", () => {
 });
 
 describe("time spent on a page", () => {
-  function reading(part = {}, features: TrackerFeature[] = ["pageview"]) {
+  function reading(
+    part = {},
+    features: TrackerFeature[] = ["pageview"],
+    extra: LoadOptions = {},
+  ) {
     let now = 0;
     const page = visit([...features, "engagement"], {
-      config: { engagement: { ...DEFAULT_ENGAGEMENT, ...part } },
+      ...extra,
+      config: {
+        ...extra.config,
+        engagement: { ...DEFAULT_ENGAGEMENT, ...part },
+      },
       monotonicNow: () => now,
     });
     return {
@@ -367,6 +624,258 @@ describe("time spent on a page", () => {
     page.pagehide();
     expect(await named(page, "#engagement")).toHaveLength(1);
     expect(page.sent).toHaveLength(1);
+  });
+
+  it("closes the prior visit segment at a beforeSend-vetoed SPA route and suppresses vetoed-route activity", async () => {
+    const t = reading({}, ["pageview", "spa"], {
+      url: "https://example.com/public",
+      options: {
+        beforeSend(record) {
+          if (record.kind === "pageview" && record.context.pathname === "/veto")
+            return null;
+          return record;
+        },
+      },
+    });
+    const publicVisitId = t.page.api().getVisitId();
+    expect(publicVisitId).toBeTruthy();
+
+    t.at(2000);
+    route(t.page, "/veto");
+    expect(t.page.api().getVisitId()).toBeNull();
+
+    t.at(12_000);
+    t.act("pointerdown");
+
+    t.at(14_000);
+    route(t.page, "/after");
+    const afterVisitId = t.page.api().getVisitId();
+    expect(afterVisitId).toBeTruthy();
+    expect(afterVisitId).not.toBe(publicVisitId);
+
+    t.at(16_000);
+    t.page.pagehide();
+
+    const rows = await named(t.page, "#engagement");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      identity: { kind: "visit", visitId: publicVisitId },
+      context: { pathname: "/public" },
+      properties: {
+        activeMs: 2000,
+        visibleMs: 2000,
+        idleMs: 0,
+        endReason: "route",
+        method: "activity_timeout",
+      },
+    });
+    expect(rows[1]).toMatchObject({
+      identity: { kind: "visit", visitId: afterVisitId },
+      context: { pathname: "/after" },
+      properties: {
+        activeMs: 2000,
+        visibleMs: 2000,
+        idleMs: 0,
+        endReason: "leave",
+        method: "activity_timeout",
+      },
+    });
+    for (const batch of t.page.sent) {
+      const parsed = validateCollectBatchV1(
+        JSON.parse(String(batch.init?.body)),
+      );
+      expect(parsed.ok).toBe(true);
+    }
+  });
+
+  it("suppresses standalone engagement on a beforeSend-vetoed manual api.page() route", async () => {
+    const t = reading({}, [], {
+      url: "https://example.com/public",
+      options: {
+        beforeSend(record) {
+          if (record.kind === "pageview" && record.context.pathname === "/veto")
+            return null;
+          return record;
+        },
+      },
+    });
+    t.page.api().page();
+    const publicVisitId = t.page.api().getVisitId();
+    expect(publicVisitId).toBeTruthy();
+
+    t.at(2000);
+    t.page.win.history.pushState({}, "", "/veto");
+    t.page.api().page();
+    expect(t.page.api().getVisitId()).toBeNull();
+
+    t.at(12_000);
+    t.act("pointerdown");
+
+    t.at(14_000);
+    t.page.win.history.pushState({}, "", "/after");
+    t.page.api().page();
+    const afterVisitId = t.page.api().getVisitId();
+    expect(afterVisitId).toBeTruthy();
+
+    t.at(16_000);
+    t.page.pagehide();
+
+    const rows = await named(t.page, "#engagement");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      identity: { kind: "visit", visitId: publicVisitId },
+      context: { pathname: "/public" },
+      properties: { activeMs: 2000, visibleMs: 2000, endReason: "route" },
+    });
+    expect(rows[1]).toMatchObject({
+      identity: { kind: "visit", visitId: afterVisitId },
+      context: { pathname: "/after" },
+      properties: { activeMs: 2000, visibleMs: 2000, endReason: "leave" },
+    });
+  });
+
+  it("handles initial veto and repeated consecutive vetoes without fabricating visits or engagement", async () => {
+    const t = reading({}, ["pageview", "spa"], {
+      url: "https://example.com/veto-0",
+      options: {
+        beforeSend(record) {
+          if (
+            record.kind === "pageview" &&
+            record.context.pathname.startsWith("/veto")
+          )
+            return null;
+          return record;
+        },
+      },
+    });
+    expect(t.page.api().getVisitId()).toBeNull();
+    t.at(3000);
+    t.act("pointerdown");
+
+    t.at(5000);
+    route(t.page, "/public");
+    const publicVisitId = t.page.api().getVisitId();
+    expect(publicVisitId).toBeTruthy();
+
+    t.at(7000);
+    route(t.page, "/veto-1");
+    expect(t.page.api().getVisitId()).toBeNull();
+    t.at(9000);
+    t.act("pointerdown");
+
+    t.at(10_000);
+    route(t.page, "/veto-2");
+    expect(t.page.api().getVisitId()).toBeNull();
+    t.at(11_000);
+    t.act("pointerdown");
+
+    t.at(13_000);
+    route(t.page, "/after");
+    const afterVisitId = t.page.api().getVisitId();
+    expect(afterVisitId).toBeTruthy();
+    expect(afterVisitId).not.toBe(publicVisitId);
+
+    t.at(15_000);
+    t.page.pagehide();
+
+    const rows = await named(t.page, "#engagement");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      identity: { kind: "visit", visitId: publicVisitId },
+      context: { pathname: "/public" },
+      properties: { activeMs: 2000, visibleMs: 2000, endReason: "route" },
+    });
+    expect(rows[1]).toMatchObject({
+      identity: { kind: "visit", visitId: afterVisitId },
+      context: { pathname: "/after" },
+      properties: { activeMs: 2000, visibleMs: 2000, endReason: "leave" },
+    });
+  });
+
+  it("does not emit prior engagement when consent is revoked inside beforeSend, and recovers cleanly when consent returns", async () => {
+    const t = reading({}, ["pageview", "spa"], {
+      url: "https://example.com/public",
+      options: {
+        beforeSend(record) {
+          if (
+            record.kind === "pageview" &&
+            record.context.pathname === "/veto"
+          ) {
+            t.page.api().setMode("disabled");
+            return null;
+          }
+          return record;
+        },
+      },
+    });
+    expect(t.page.api().getVisitId()).toBeTruthy();
+
+    t.at(2000);
+    route(t.page, "/veto");
+    expect(t.page.api().getMode()).toBe("disabled");
+    expect(t.page.api().getVisitId()).toBeNull();
+    expect(await named(t.page, "#engagement")).toEqual([]);
+
+    t.at(6000);
+    t.act("pointerdown");
+    t.page.hide();
+    t.page.show();
+    expect(await named(t.page, "#engagement")).toEqual([]);
+
+    t.at(10_000);
+    t.page.win.history.pushState({}, "", "/recovered");
+    t.page.api().setMode("active");
+    const recoveredVisitId = t.page.api().getVisitId();
+    expect(recoveredVisitId).toBeTruthy();
+
+    t.at(12_000);
+    t.page.pagehide();
+
+    const rows = await named(t.page, "#engagement");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      identity: { kind: "visit", visitId: recoveredVisitId },
+      context: { pathname: "/recovered" },
+      properties: { activeMs: 2000, visibleMs: 2000, endReason: "leave" },
+    });
+  });
+
+  it("preserves the active engagement segment when api.page() is called re-entrantly inside beforeSend", async () => {
+    let calledReentrant = false;
+    const t = reading({}, ["pageview", "spa"], {
+      url: "https://example.com/public",
+      options: {
+        beforeSend(record) {
+          if (
+            record.kind === "event" &&
+            record.name === "ping" &&
+            !calledReentrant
+          ) {
+            calledReentrant = true;
+            t.page.api().page();
+          }
+          return record;
+        },
+      },
+    });
+    const publicVisitId = t.page.api().getVisitId();
+    expect(publicVisitId).toBeTruthy();
+
+    t.at(2000);
+    expect(t.page.api().track("ping")).toBe(true);
+    expect(calledReentrant).toBe(true);
+    expect(t.page.api().getVisitId()).toBe(publicVisitId);
+
+    t.at(5000);
+    t.page.pagehide();
+
+    const rows = await named(t.page, "#engagement");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      identity: { kind: "visit", visitId: publicVisitId },
+      context: { pathname: "/public" },
+      properties: { activeMs: 5000, visibleMs: 5000, endReason: "leave" },
+    });
   });
 });
 

@@ -36,16 +36,19 @@ export const registry = {
     operation: "pages",
     subject: "site",
     scope: "analytics:read",
+    compare: "comparison-breakdown",
   },
   "traffic.referrers": {
     operation: "referrers",
     subject: "site",
     scope: "analytics:read",
+    compare: "comparison-breakdown",
   },
   "traffic.channels": {
     operation: "channels",
     subject: "site",
     scope: "analytics:read",
+    compare: "comparison-breakdown",
   },
   "traffic.patterns": {
     operation: "traffic-patterns",

@@ -21,6 +21,7 @@ import type { Env } from "@/lib/edge/types";
 import { privateRoutes } from "@/lib/hono/routes/private";
 import { v1Routes } from "@/lib/hono/routes/v1";
 import type { AppEnv } from "@/lib/hono/types";
+import { toolPayload } from "@/lib/mcp/__tests__/tool-payload";
 import { toolsFor } from "@/lib/mcp/analytics";
 import { mcp as executeMcpProtocol } from "@/lib/mcp/server";
 import { UserOAuthStore } from "@/lib/oauth/user-store";
@@ -202,8 +203,8 @@ describe("P3 statistics authorized transports", () => {
             .split("\n")
             .find((line) => line.startsWith("data: "))
             ?.slice(6);
-      expect(JSON.parse(json!)).toMatchObject({
-        result: { structuredContent: { data: siteResult.data } },
+      expect(toolPayload(JSON.parse(json!).result)).toMatchObject({
+        data: siteResult.data,
       });
 
       const oauth = (scopes: string[]) =>

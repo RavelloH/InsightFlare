@@ -12,6 +12,7 @@ import {
   createAccessDatabaseClient,
   isD1Overload,
   retryD1Overload,
+  writeLastUsed,
 } from "@/lib/edge/runtime/d1-overload";
 import type { Env } from "@/lib/edge/types";
 
@@ -184,5 +185,15 @@ describe("D1 overload retry", () => {
     );
     expect(session).toMatchObject({ userId: "user-1", systemRole: "admin" });
     expect(first).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores overload refusals in writeLastUsed but rethrows other errors", async () => {
+    const sqlError = new Error("D1_ERROR: no such table: api_keys");
+    await expect(
+      writeLastUsed(() => Promise.reject(overload())),
+    ).resolves.toBeUndefined();
+    await expect(writeLastUsed(() => Promise.reject(sqlError))).rejects.toBe(
+      sqlError,
+    );
   });
 });

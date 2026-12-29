@@ -1013,7 +1013,7 @@ export function TrackerPlugins({
             </p>
             <div className="grid gap-3 sm:grid-cols-2">
               {(["maxConcurrent", "maxPerMinute"] as const).map((key) => (
-                <Label key={key} className="grid gap-2">
+                <Label key={key} className="grid content-start gap-2">
                   {fields[key]}
                   <Input
                     type="number"
@@ -1051,7 +1051,7 @@ export function TrackerPlugins({
         <TrackerPluginCard key={feature} {...cardProps}>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {Object.entries(config).map(([key, current]) => (
-              <Label className="grid gap-2" key={key}>
+              <Label className="grid content-start gap-2" key={key}>
                 {copy.fields[key as DeliveryField]}
                 <Input
                   type="number"
