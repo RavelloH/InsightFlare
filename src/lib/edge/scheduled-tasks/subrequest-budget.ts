@@ -6,6 +6,16 @@ export const DEFAULT_SUBREQUEST_LIMIT = 50;
 /** Reserved for buffered log flush, run-finish updates, claim release, and safety margin. */
 export const DEFAULT_SUBREQUEST_RESERVE = 10;
 
+export function isSubrequestLimitError(error: unknown): boolean {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
+  return /too many subrequests/i.test(message);
+}
+
 export interface SubrequestBudget {
   readonly limit: number;
   readonly reserve: number;

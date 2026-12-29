@@ -499,4 +499,79 @@ describe("insight days", () => {
     await runBackfill(false);
     await runBackfill(true);
   });
+
+  it("accounts for recursive goal-summary splits and flushes completed days within budget", async () => {
+    expect(insightDayChunkSize(20, true, 4)).toBe(3);
+    expect(insightDayChunkSize(10, true, 6)).toBe(1);
+    expect(insightDayChunkSize(9, true, 6)).toBe(0);
+
+    const lastDay = dayOf("2026-12-10");
+    const firstDay = lastDay - 5;
+    for (let day = firstDay; day <= lastDay; day += 1) {
+      const iso = new Date(day * 86_400_000 + 11 * 3_600_000).toISOString();
+      const visitId = visit(iso, {
+        visitor_id: `visitor-${day}`,
+        pathname: `/p-${day - firstDay}-0`,
+      });
+      event(`ev_${day - firstDay}`, iso, visitId);
+    }
+
+    // Create 16 complex goals with enough non-collapsible bound parameters (>100
+    // combined) to force queryGoalSummariesFromD1 to recursively split per day.
+    for (let g = 0; g < 16; g += 1) {
+      const clauses = Array.from(
+        { length: 8 },
+        (_, k) => `event.payload("/p_${k}") eq "v_${g}_${k}"`,
+      ).join(" OR ");
+      goal(`complex-${g}`, `event.name eq "ev_${g}" AND (${clauses})`);
+    }
+
+    const { missing, hasGoals, goalCallsPerDay } = await findMissingInsightDays(
+      env,
+      {
+        siteId: SITE,
+        timeZone: TIME_ZONE,
+        firstDay,
+        lastDay,
+      },
+    );
+    expect(missing).toHaveLength(6);
+    expect(hasGoals).toBe(true);
+    expect(goalCallsPerDay).toBeGreaterThan(1);
+
+    const budget = createSubrequestBudget(50, 10);
+    const trackedEnv = withSubrequestBudget(env, budget);
+    let progress = { builtDays: 0, stopped: false, observedPerDay: 0 };
+    await buildInsightDays(
+      trackedEnv,
+      {
+        siteId: SITE,
+        timeZone: TIME_ZONE,
+        firstDay,
+        lastDay,
+      },
+      {
+        subrequestBudget: budget,
+        shouldStop: () => (budget.exhausted() ? "subrequest_limit" : null),
+        estimatedPerDay: 2 + goalCallsPerDay,
+        onProgress: (info) => {
+          progress = info;
+        },
+      },
+    );
+
+    expect(progress.builtDays).toBeGreaterThan(0);
+    expect(progress.builtDays).toBeLessThan(6);
+    expect(progress.stopped).toBe(true);
+    expect(progress.observedPerDay).toBeGreaterThanOrEqual(2 + goalCallsPerDay);
+    expect(budget.used()).toBeLessThanOrEqual(45);
+
+    const stored = await readInsightDays(env, {
+      siteId: SITE,
+      timeZone: TIME_ZONE,
+      firstDay,
+      lastDay,
+    });
+    expect(stored).toHaveLength(progress.builtDays);
+  });
 });

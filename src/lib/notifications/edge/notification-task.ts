@@ -20,6 +20,7 @@ import type {
   ScheduledTaskContext,
   ScheduledTaskOutcome,
 } from "@/lib/edge/scheduled-tasks/runner";
+import { isSubrequestLimitError } from "@/lib/edge/scheduled-tasks/subrequest-budget";
 import type { Env } from "@/lib/edge/types";
 import type { Locale } from "@/lib/i18n/config";
 import type { NotificationChart } from "@/lib/notifications/chart";
@@ -480,29 +481,68 @@ export async function runNotificationTick(
     summary: { ...summary },
   };
 }
+export interface SendLiveInsightsResult {
+  readonly failed: number;
+  readonly done: boolean;
+  readonly lastRuleId?: string;
+}
+
 /**
- * Sends what insight rules tell about at once. Runs right after the last hours
- * were looked at, so nobody waits for the next check of all rules. Returns how
- * many rules failed.
+ * Sends what insight rules tell about at once, resuming strictly after
+ * `afterRuleId` when provided so continuations never starve later rules.
  */
-export async function sendLiveInsights(
+export async function sendLiveInsightsWithProgress(
   context: ScheduledTaskContext,
-): Promise<number> {
+  options?: { readonly afterRuleId?: string },
+): Promise<SendLiveInsightsResult> {
   const { env, logger } = context;
-  if (context.shouldStop?.()) return 0;
+  let lastRuleId = options?.afterRuleId;
+  if (context.shouldStop?.()) {
+    return {
+      failed: 0,
+      done: false,
+      ...(lastRuleId ? { lastRuleId } : {}),
+    };
+  }
   const now = Math.floor(appNow() / 1000);
-  const rules = await listEnabledHealthRules(env);
-  if (rules.length === 0 || context.shouldStop?.()) return 0;
+  const rules = (await listEnabledHealthRules(env))
+    .slice()
+    .sort((left, right) =>
+      left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+    )
+    .filter((rule) => !lastRuleId || rule.id > lastRuleId);
+  if (rules.length === 0) {
+    return {
+      failed: 0,
+      done: true,
+      ...(lastRuleId ? { lastRuleId } : {}),
+    };
+  }
+  if (context.shouldStop?.()) {
+    return {
+      failed: 0,
+      done: false,
+      ...(lastRuleId ? { lastRuleId } : {}),
+    };
+  }
   const summary = emptySummary(Date.now());
   let failed = 0;
-  for (const { rule, items, liveUpTo, since } of await readLiveInsights(
-    env,
-    rules,
-    now,
-  )) {
-    if (context.shouldStop?.()) break;
+  let stoppedEarly = false;
+  const entries = (await readLiveInsights(env, rules, now))
+    .slice()
+    .sort((left, right) =>
+      left.rule.id < right.rule.id ? -1 : left.rule.id > right.rule.id ? 1 : 0,
+    );
+  for (const { rule, items, liveUpTo, since } of entries) {
+    if (context.shouldStop?.()) {
+      stoppedEarly = true;
+      break;
+    }
     const message = insightMessageDraft(rule, items, { liveUpTo });
-    if (!message) continue;
+    if (!message) {
+      lastRuleId = rule.id;
+      continue;
+    }
     const failedBefore = summary.emailFailed;
     try {
       await createAndDeliverMessages({
@@ -522,8 +562,14 @@ export async function sendLiveInsights(
         retention: context.retention ?? DEFAULT_RETENTION_CONFIG,
       });
       if (summary.emailFailed > failedBefore) failed += 1;
+      lastRuleId = rule.id;
     } catch (error) {
+      if (isSubrequestLimitError(error)) {
+        stoppedEarly = true;
+        break;
+      }
       failed += 1;
+      lastRuleId = rule.id;
       await logger.error(
         "live_insight_rule_failed",
         "What an insight rule tells about at once could not be sent",
@@ -534,6 +580,22 @@ export async function sendLiveInsights(
       );
     }
   }
+  return {
+    failed,
+    done: !stoppedEarly,
+    ...(lastRuleId ? { lastRuleId } : {}),
+  };
+}
+
+/**
+ * Sends what insight rules tell about at once. Runs right after the last hours
+ * were looked at, so nobody waits for the next check of all rules. Returns how
+ * many rules failed.
+ */
+export async function sendLiveInsights(
+  context: ScheduledTaskContext,
+): Promise<number> {
+  const { failed } = await sendLiveInsightsWithProgress(context);
   return failed;
 }
 export async function createNotificationRulePreview(

@@ -284,6 +284,65 @@ describe("TaskRunner", () => {
     expect(triggers()).toEqual(["cron"]);
   });
 
+  it("persists checkpoints across continuations, DO cold restarts, and retries, and clears on completion", async () => {
+    d1.seed(HOURLY, SECONDS);
+    const seenCheckpoints: Array<Record<string, unknown> | undefined> = [];
+    runScheduledTask
+      .mockImplementationOnce(async (...args) => {
+        seenCheckpoints.push(args[7] as Record<string, unknown> | undefined);
+        return {
+          stopped: "subrequest_limit",
+          checkpoint: { phase: "live", liveAfterSiteId: "site-16" },
+        };
+      })
+      .mockImplementationOnce(async (...args) => {
+        seenCheckpoints.push(args[7] as Record<string, unknown> | undefined);
+        throw new Error("transient D1 error");
+      })
+      .mockImplementationOnce(async (...args) => {
+        seenCheckpoints.push(args[7] as Record<string, unknown> | undefined);
+        return {
+          stopped: "subrequest_limit",
+          checkpoint: { phase: "daily" },
+        };
+      })
+      .mockImplementationOnce(async (...args) => {
+        seenCheckpoints.push(args[7] as Record<string, unknown> | undefined);
+        return { status: "success" };
+      });
+
+    await start(HOURLY);
+    // Run invocation 1 manually so we can simulate a DO cold restart before continuation.
+    const first = runners.instance(HOURLY);
+    first.storage.alarmAt = null;
+    await first.runner.alarm();
+    expect(seenCheckpoints).toEqual([undefined]);
+    expect(first.storage.alarmAt).not.toBeNull();
+
+    // Cold-restart the Durable Object on the same storage; continuation must keep checkpoint.
+    const restarted = runners.restart(HOURLY);
+    restarted.storage.alarmAt = null;
+    await restarted.runner.alarm();
+    // Invocation 2 threw a transient error, so a retry is scheduled with the same checkpoint.
+    expect(seenCheckpoints).toEqual([
+      undefined,
+      { phase: "live", liveAfterSiteId: "site-16" },
+    ]);
+    expect(d1.state(HOURLY).last_error).toBe("Error: transient D1 error");
+
+    // Advance past retry backoff and settle the remaining continuation + completion.
+    vi.setSystemTime(Date.now() + RETRY_DELAY_MS);
+    await runners.settle();
+    expect(seenCheckpoints).toEqual([
+      undefined,
+      { phase: "live", liveAfterSiteId: "site-16" },
+      { phase: "live", liveAfterSiteId: "site-16" },
+      { phase: "daily" },
+    ]);
+    expect(triggers()).toEqual(["cron", "cron", "retry", "retry"]);
+    expect(restarted.storage.values.get("state")).toEqual({});
+  });
+
   it("tells the task to stop on request or when its time is up", async () => {
     d1.seed(HOURLY, SECONDS);
     const { runner } = runners.instance(HOURLY);

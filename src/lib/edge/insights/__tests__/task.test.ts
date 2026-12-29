@@ -26,8 +26,14 @@ import {
   createSubrequestBudget,
   withSubrequestBudget,
 } from "@/lib/edge/scheduled-tasks/subrequest-budget";
+import {
+  MAX_CONTINUATIONS,
+  RETRY_DELAY_MS,
+  TaskRunner,
+} from "@/lib/edge/scheduled-tasks/task-runner";
 import type { Env } from "@/lib/edge/types";
 import { insightDayAt } from "@/lib/insights/calendar";
+import { createNotificationRule } from "@/lib/notifications/edge/rule-store";
 
 const SITE = "site-1";
 const TIME_ZONE = "Europe/Berlin";
@@ -1102,14 +1108,520 @@ describe("the insight task", () => {
       logger: { error: errors, warn },
     } as unknown as ScheduledTaskContext);
     expect(outcome).toMatchObject({
-      status: "partial",
-      summary: { failed: 1 },
+      status: "success",
+      stopped: "subrequest_limit",
+      checkpoint: { phase: "daily" },
+      summary: { failed: 0 },
     });
     expect(warn).toHaveBeenCalledWith(
       "settings_read_failed",
       expect.any(String),
       expect.objectContaining({ error: "Too many subrequests" }),
     );
+  });
+
+  it("progresses past 25 quiet prefix sites through live, notifications, and daily across continuations and DO cold restart", async () => {
+    const createCountingD1 = (limit: number) => {
+      const base = createSqliteD1Database(db);
+      let subrequests = 0;
+      const bump = () => {
+        subrequests += 1;
+        if (subrequests > limit) {
+          throw new Error(`Too many subrequests (${subrequests} > ${limit})`);
+        }
+      };
+      const rawMap = new WeakMap<object, D1PreparedStatement>();
+      const wrap = (stmt: D1PreparedStatement): D1PreparedStatement => {
+        const proxy = new Proxy(stmt, {
+          get(target, prop, receiver) {
+            if (prop === "bind") {
+              return (...args: unknown[]) => wrap(target.bind(...args));
+            }
+            if (
+              prop === "all" ||
+              prop === "first" ||
+              prop === "run" ||
+              prop === "raw"
+            ) {
+              return (...args: unknown[]) => {
+                bump();
+                return (
+                  target[prop] as (...values: unknown[]) => Promise<unknown>
+                )(...args);
+              };
+            }
+            const value = Reflect.get(target, prop, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+        rawMap.set(proxy, stmt);
+        return proxy;
+      };
+      return {
+        d1: {
+          prepare(sql: string) {
+            return wrap(base.prepare(sql));
+          },
+          batch(batchStatements: D1PreparedStatement[]) {
+            bump();
+            return base.batch(
+              batchStatements.map((item) => rawMap.get(item) ?? item),
+            );
+          },
+        } as unknown as D1Database,
+        count: () => subrequests,
+        reset: () => {
+          subrequests = 0;
+        },
+      };
+    };
+
+    // 25 quiet prefix sites (already up to date for daily, quiet for live).
+    for (let index = 1; index <= 25; index += 1) {
+      const id = `a-quiet-${String(index).padStart(2, "0")}`;
+      db.prepare(
+        "INSERT INTO sites (id, team_id, name, domain) VALUES (?, 'team-1', ?, ?)",
+      ).run(id, `Quiet ${index}`, `${id}.example`);
+      db.prepare(
+        "INSERT INTO site_identities (site_pk, site_id) VALUES (?, ?)",
+      ).run(index + 10, id);
+      db.prepare(
+        `INSERT INTO site_insight_settings
+           (site_id, enabled, time_zone, run_slot, pending, first_day, last_day, updated_at)
+         VALUES (?, 1, 'UTC', 40, NULL, ?, ?, ?)`,
+      ).run(id, YESTERDAY - 30, YESTERDAY, NOW);
+    }
+
+    // 26th site sorted AFTER all 25 quiet sites: has baseline + live spike AND daily due.
+    const lateSiteId = "z-site-26";
+    db.prepare(
+      "INSERT INTO sites (id, team_id, name, domain) VALUES (?, 'team-1', 'Late Site', 'late.example')",
+    ).run(lateSiteId);
+    db.prepare(
+      "INSERT INTO site_identities (site_pk, site_id) VALUES (50, ?)",
+    ).run(lateSiteId);
+    // Seed 20 days of baseline history on z-site-26 and run initial history analysis.
+    for (let before = 1; before <= 35; before += 1) {
+      visitors(before, 15, lateSiteId);
+    }
+    await saveInsightSettings(env, {
+      siteId: lateSiteId,
+      enabled: true,
+      timeZone: "UTC",
+      runSlot: 4,
+      userId: "user-1",
+    });
+    // Build initial history up to YESTERDAY - 1 (so YESTERDAY is due in daily phase).
+    vi.setSystemTime(NOW - DAY_MS);
+    await run();
+    vi.setSystemTime(NOW);
+    // Add yesterday's visits (for daily analysis) and a live spike in the last hour.
+    visitors(0, 15, lateSiteId);
+    const spikeAt = NOW - 30 * 60_000;
+    const insertVisit = db.prepare(
+      `INSERT INTO visits (visit_id, site_id, site_pk, visitor_id, session_id,
+         status, started_at, last_activity_at, duration_ms, pathname, hostname,
+         country)
+       VALUES (?, ?, 50, ?, ?, 'finalized', ?, ?, 1000, '/', 'late.example', 'DE')`,
+    );
+    for (let index = 0; index < 80; index += 1) {
+      insertVisit.run(
+        `late-spike-${index}`,
+        lateSiteId,
+        `late-visitor-${index}`,
+        `late-spike-${index}`,
+        spikeAt,
+        spikeAt,
+      );
+    }
+
+    // Create an enabled health notification rule that listens for live insights.
+    db.prepare(
+      `INSERT OR IGNORE INTO team_members (team_id, user_id, role, site_ids_json)
+       VALUES ('team-1', 'user-1', 'owner', '[]')`,
+    ).run();
+    await createNotificationRule(
+      env,
+      {
+        isAdmin: true,
+        user: {
+          id: "user-1",
+          username: "owner",
+          email: "owner@example.test",
+          name: "Owner",
+          systemRole: "admin",
+        },
+      } as never,
+      {
+        teamId: "team-1",
+        siteId: lateSiteId,
+        name: "Live alert",
+        type: "health",
+        schedule: { kind: "daily", time: "09:00", timezone: "UTC" },
+        recipient: { mode: "all_team_members" },
+        condition: {
+          check: "insight",
+          categories: ["traffic", "data"],
+          direction: "both",
+          importantOnly: false,
+          moments: ["live"],
+        },
+      },
+    );
+
+    const nowSec = Math.trunc(NOW / 1000);
+    db.prepare(
+      `INSERT INTO scheduled_task_schedule_state
+         (task_key, enabled, next_run_at, schedule_anchor_at)
+       VALUES ('site_insights', 1, ?, ?)`,
+    ).run(nowSec, nowSec);
+
+    // Minimal DurableObjectStorage + TaskRunner harness to exercise real DO cold restart.
+    const storageValues = new Map<string, unknown>();
+    let alarmAt: number | null = null;
+    const storage = {
+      get: async (key: string) => structuredClone(storageValues.get(key)),
+      put: async (key: string, value: unknown) => {
+        storageValues.set(key, structuredClone(value));
+      },
+      getAlarm: async () => alarmAt,
+      setAlarm: async (at: number) => {
+        alarmAt = at;
+      },
+    };
+    const counter = createCountingD1(50);
+    const runnerEnv = {
+      DB: counter.d1,
+      MAIN_SECRET: "test-secret",
+    } as unknown as Env;
+    const makeRunner = () =>
+      new TaskRunner(
+        { storage, waitUntil: vi.fn() } as unknown as DurableObjectState,
+        runnerEnv,
+      );
+
+    let runner = makeRunner();
+    expect(
+      await runner.start({
+        taskKey: "site_insights",
+        trigger: "cron",
+        scheduledTime: NOW,
+      }),
+    ).toBe(true);
+
+    let rounds = 0;
+    const perRoundCounts: number[] = [];
+    while (alarmAt !== null && alarmAt <= Date.now()) {
+      rounds += 1;
+      expect(rounds).toBeLessThanOrEqual(MAX_CONTINUATIONS);
+      // Simulate a DO cold restart right after the first continuation is persisted.
+      if (rounds === 2) {
+        runner = makeRunner();
+      }
+      alarmAt = null;
+      counter.reset();
+      await runner.alarm();
+      perRoundCounts.push(counter.count());
+      expect(counter.count()).toBeLessThanOrEqual(50);
+    }
+
+    // Must take multiple continuations (because 25 quiet prefix sites exceed 1 invocation),
+    // yet finish well below MAX_CONTINUATIONS.
+    expect(rounds).toBeGreaterThan(1);
+    expect(rounds).toBeLessThan(15);
+
+    // Late site (after the 25 quiet prefix sites) must have been checked for live spike,
+    // notified via live health rule, AND analyzed in the daily phase.
+    const lateInsights = (await listInsights(env, lateSiteId, { limit: 10 }))
+      .items;
+    expect(lateInsights.some((item) => item.live?.active)).toBe(true);
+    const notificationCount = Number(
+      db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM notification_messages WHERE site_id = ?",
+        )
+        .get(lateSiteId)!.n,
+    );
+    expect(notificationCount).toBeGreaterThanOrEqual(1);
+    expect(await readInsightSettings(env, lateSiteId)).toMatchObject({
+      lastDay: YESTERDAY,
+      pending: null,
+    });
+    expect(storageValues.get("state")).toEqual({});
+  });
+
+  it(
+    "completes complex-goal site analysis under a 50-subrequest limit without exhausting reserve",
+    { timeout: 15_000 },
+    async () => {
+      history(14, { 5: 120 });
+      await enable({});
+      // 16 complex goals force goal-summary.ts to recursively split queries per day.
+      for (let g = 0; g < 16; g += 1) {
+        const clauses = Array.from(
+          { length: 8 },
+          (_, k) => `event.payload("/cg_${k}") eq "v_${g}_${k}"`,
+        ).join(" OR ");
+        db.prepare(
+          `INSERT INTO analysis_definitions
+           (id, site_id, kind, name, config_json, config_version)
+         VALUES (?, ?, 'goal', ?, ?, 1)`,
+        ).run(
+          `cg-${g}`,
+          SITE,
+          `Complex ${g}`,
+          JSON.stringify({
+            filterDslVersion: 1,
+            filterDsl: `event.name eq "cg_ev_${g}" AND (${clauses})`,
+          }),
+        );
+      }
+
+      const nowSec = Math.trunc(NOW / 1000);
+      db.prepare(
+        `INSERT INTO scheduled_task_schedule_state
+         (task_key, enabled, next_run_at, schedule_anchor_at)
+       VALUES ('site_insights', 1, ?, ?)`,
+      ).run(nowSec, nowSec);
+
+      const createCountingD1 = (limit: number) => {
+        const base = createSqliteD1Database(db);
+        let subrequests = 0;
+        const bump = () => {
+          subrequests += 1;
+          if (subrequests > limit) {
+            throw new Error(`Too many subrequests (${subrequests} > ${limit})`);
+          }
+        };
+        const rawMap = new WeakMap<object, D1PreparedStatement>();
+        const wrap = (stmt: D1PreparedStatement): D1PreparedStatement => {
+          const proxy = new Proxy(stmt, {
+            get(target, prop, receiver) {
+              if (prop === "bind") {
+                return (...args: unknown[]) => wrap(target.bind(...args));
+              }
+              if (
+                prop === "all" ||
+                prop === "first" ||
+                prop === "run" ||
+                prop === "raw"
+              ) {
+                return (...args: unknown[]) => {
+                  bump();
+                  return (
+                    target[prop] as (...values: unknown[]) => Promise<unknown>
+                  )(...args);
+                };
+              }
+              const value = Reflect.get(target, prop, receiver);
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          });
+          rawMap.set(proxy, stmt);
+          return proxy;
+        };
+        return {
+          d1: {
+            prepare(sql: string) {
+              return wrap(base.prepare(sql));
+            },
+            batch(batchStatements: D1PreparedStatement[]) {
+              bump();
+              return base.batch(
+                batchStatements.map((item) => rawMap.get(item) ?? item),
+              );
+            },
+          } as unknown as D1Database,
+          count: () => subrequests,
+          reset: () => {
+            subrequests = 0;
+          },
+        };
+      };
+
+      const counter = createCountingD1(50);
+      let checkpoint: Record<string, unknown> | undefined;
+      let invocations = 0;
+      for (;;) {
+        invocations += 1;
+        expect(invocations).toBeLessThanOrEqual(30);
+        counter.reset();
+        const claimToken = `cg-claim-${invocations}`;
+        db.prepare(
+          `UPDATE scheduled_task_schedule_state
+         SET claim_token = ?, claim_expires_at = ?
+         WHERE task_key = 'site_insights'`,
+        ).run(claimToken, nowSec + 600);
+        const budget = createSubrequestBudget(50, 10);
+        const trackedEnv = withSubrequestBudget(
+          { DB: counter.d1, MAIN_SECRET: "test-secret" } as unknown as Env,
+          budget,
+        );
+        const logger = createInvocationLogger({
+          source: "do",
+          trigger: "scheduled",
+        });
+        const result = await runClaimedTask(
+          trackedEnv,
+          {
+            taskKey: "site_insights",
+            claimToken,
+            triggerType: "cron",
+            scheduledTime: NOW,
+            subrequestBudget: budget,
+            checkpoint,
+            shouldStop: () => (budget.exhausted() ? "subrequest_limit" : null),
+          },
+          logger,
+        );
+        expect(result.ok).toBe(true);
+        expect(counter.count()).toBeLessThanOrEqual(50);
+        expect(
+          db
+            .prepare(
+              "SELECT claim_token FROM scheduled_task_schedule_state WHERE task_key = 'site_insights'",
+            )
+            .get(),
+        ).toEqual({ claim_token: null });
+        if (!result.ok || !result.outcome.stopped) break;
+        checkpoint = result.outcome.checkpoint;
+      }
+
+      expect(invocations).toBeGreaterThan(1);
+      expect(await settings()).toMatchObject({
+        pending: null,
+        lastDay: YESTERDAY,
+      });
+    },
+  );
+
+  it("distinguishes retryable global D1 read errors from per-site partial failures", async () => {
+    history(40);
+    await enable({});
+    const nowSec = Math.trunc(NOW / 1000);
+    db.prepare(
+      `INSERT INTO scheduled_task_schedule_state
+         (task_key, enabled, next_run_at, schedule_anchor_at)
+       VALUES ('site_insights', 1, ?, ?)`,
+    ).run(nowSec, nowSec);
+
+    const baseDb = createSqliteD1Database(db);
+    let failSettings = true;
+    let failHistory = true;
+    const transientD1 = {
+      prepare(sql: string) {
+        const stmt = baseDb.prepare(sql);
+        if (
+          failSettings &&
+          sql.includes("FROM site_insight_settings\n      WHERE enabled = 1")
+        ) {
+          return {
+            ...stmt,
+            all: async () => {
+              failSettings = false;
+              throw new Error("D1_ERROR: database temporarily unavailable");
+            },
+          } as unknown as D1PreparedStatement;
+        }
+        if (
+          failHistory &&
+          sql.includes("FROM scheduled_task_runs") &&
+          sql.includes("historyRows")
+        ) {
+          return {
+            ...stmt,
+            bind: (...args: unknown[]) => {
+              const bound = stmt.bind(...args);
+              return {
+                ...bound,
+                first: async () => {
+                  failHistory = false;
+                  throw new Error("D1_ERROR: history query timeout");
+                },
+              } as unknown as D1PreparedStatement;
+            },
+          } as unknown as D1PreparedStatement;
+        }
+        return stmt;
+      },
+      batch: (batchStatements: D1PreparedStatement[]) =>
+        baseDb.batch(batchStatements),
+    } as unknown as D1Database;
+
+    const storageValues = new Map<string, unknown>();
+    let alarmAt: number | null = null;
+    const storage = {
+      get: async (key: string) => structuredClone(storageValues.get(key)),
+      put: async (key: string, value: unknown) => {
+        storageValues.set(key, structuredClone(value));
+      },
+      getAlarm: async () => alarmAt,
+      setAlarm: async (at: number) => {
+        alarmAt = at;
+      },
+    };
+    const runner = new TaskRunner(
+      { storage, waitUntil: vi.fn() } as unknown as DurableObjectState,
+      { DB: transientD1, MAIN_SECRET: "test-secret" } as unknown as Env,
+    );
+
+    await runner.start({
+      taskKey: "site_insights",
+      trigger: "cron",
+      scheduledTime: NOW,
+    });
+
+    // Attempt 1: global readEnabledInsightSettings fails -> run fails, releaseTask records error, retry scheduled.
+    alarmAt = null;
+    await runner.alarm();
+    expect(
+      db
+        .prepare(
+          "SELECT claim_token, last_error FROM scheduled_task_schedule_state WHERE task_key = 'site_insights'",
+        )
+        .get(),
+    ).toEqual({
+      claim_token: null,
+      last_error: "Error: D1_ERROR: database temporarily unavailable",
+    });
+    expect(alarmAt).toBe(NOW + RETRY_DELAY_MS);
+
+    // Attempt 2 (retry 1): global readHistoryRowsToday fails -> run fails, releaseTask records error, retry 2 scheduled.
+    vi.setSystemTime(NOW + RETRY_DELAY_MS);
+    alarmAt = null;
+    await runner.alarm();
+    expect(
+      db
+        .prepare(
+          "SELECT claim_token, last_error FROM scheduled_task_schedule_state WHERE task_key = 'site_insights'",
+        )
+        .get(),
+    ).toEqual({
+      claim_token: null,
+      last_error: "Error: D1_ERROR: history query timeout",
+    });
+    expect(alarmAt).toBe(NOW + 2 * RETRY_DELAY_MS);
+
+    // Attempt 3 (retry 2): D1 recovered -> completes cleanly across continuations and clears last_error.
+    vi.setSystemTime(NOW + 2 * RETRY_DELAY_MS);
+    while (alarmAt !== null && alarmAt <= Date.now()) {
+      alarmAt = null;
+      await runner.alarm();
+    }
+    expect(
+      db
+        .prepare(
+          "SELECT claim_token, last_error FROM scheduled_task_schedule_state WHERE task_key = 'site_insights'",
+        )
+        .get(),
+    ).toEqual({
+      claim_token: null,
+      last_error: null,
+    });
+    expect(await settings()).toMatchObject({
+      pending: null,
+      lastDay: YESTERDAY,
+    });
   });
 });
 

@@ -8,6 +8,7 @@ import type { Env } from "@/lib/edge/types";
 import { datasetKey, queryD1All } from "./core-sources";
 import type { QueryWindow } from "./core-types";
 import {
+  canBatchGoalsTogether,
   goalBatch,
   type GoalBatchResult,
   goalCount,
@@ -131,6 +132,29 @@ export async function queryGoalSummariesFromD1(
     ];
   };
   return read(goalFilters);
+}
+
+/**
+ * Pure estimate of how many D1 queries `queryGoalSummariesFromD1` will execute
+ * for `goalFilters`, mirroring its recursive batch splitting without hitting D1.
+ */
+export function estimateGoalSummaryQueries(
+  siteId: string,
+  window: QueryWindow,
+  globalFilters: FilterDocument,
+  goalFilters: readonly FilterDocument[],
+): number {
+  if (goalFilters.length === 0) return 0;
+  if (goalFilters.length === 1) return 1;
+  const dataset = baseGoalDataset(siteId, window, globalFilters);
+  const count = (filters: readonly FilterDocument[]): number => {
+    if (filters.length === 0) return 0;
+    if (filters.length === 1) return 1;
+    if (canBatchGoalsTogether(dataset, filters)) return 1;
+    const half = Math.ceil(filters.length / 2);
+    return count(filters.slice(0, half)) + count(filters.slice(half));
+  };
+  return count(goalFilters);
 }
 
 async function readGoalSummary(

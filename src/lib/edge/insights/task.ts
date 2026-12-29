@@ -6,7 +6,9 @@ import type {
 } from "@/lib/edge/scheduled-tasks/runner";
 import {
   createSubrequestBudget,
+  isSubrequestLimitError,
   resolveSubrequestLimit,
+  type SubrequestBudget,
   withSubrequestBudget,
 } from "@/lib/edge/scheduled-tasks/subrequest-budget";
 import type { Env } from "@/lib/edge/types";
@@ -19,7 +21,7 @@ import {
   insightSeriesOf,
   SERIES_DAYS_AFTER,
 } from "@/lib/insights/lifecycle";
-import { sendLiveInsights } from "@/lib/notifications/edge/notification-task";
+import { sendLiveInsightsWithProgress } from "@/lib/notifications/edge/notification-task";
 
 import {
   buildInsightDays,
@@ -71,6 +73,78 @@ const urgency = ({ pending, lastDay }: InsightSettingsRow) =>
 
 /** Subrequests needed after day chunks to read recent insights, read days, and store results. */
 const ANALYSIS_FINISH_SUBREQUESTS = 4;
+const ANALYSIS_FINISH_WITH_CHARTS_SUBREQUESTS = 7;
+
+type InsightTaskPhase = "onboarding" | "live" | "live_notify" | "daily";
+
+interface InsightTaskCheckpoint {
+  readonly phase: InsightTaskPhase;
+  readonly liveAfterSiteId?: string;
+  readonly liveNotifyAfterRuleId?: string;
+  readonly dailyAttempts?: Record<string, number>;
+}
+
+function parseCheckpoint(
+  raw: Record<string, unknown> | undefined,
+): InsightTaskCheckpoint {
+  if (!raw || typeof raw !== "object") return { phase: "onboarding" };
+  const phase =
+    raw.phase === "onboarding" ||
+    raw.phase === "live" ||
+    raw.phase === "live_notify" ||
+    raw.phase === "daily"
+      ? raw.phase
+      : "onboarding";
+  const liveAfterSiteId =
+    typeof raw.liveAfterSiteId === "string" && raw.liveAfterSiteId.length > 0
+      ? raw.liveAfterSiteId
+      : undefined;
+  const liveNotifyAfterRuleId =
+    typeof raw.liveNotifyAfterRuleId === "string" &&
+    raw.liveNotifyAfterRuleId.length > 0
+      ? raw.liveNotifyAfterRuleId
+      : undefined;
+  let dailyAttempts: Record<string, number> | undefined;
+  if (
+    raw.dailyAttempts &&
+    typeof raw.dailyAttempts === "object" &&
+    !Array.isArray(raw.dailyAttempts)
+  ) {
+    const entries: [string, number][] = [];
+    for (const [key, value] of Object.entries(
+      raw.dailyAttempts as Record<string, unknown>,
+    )) {
+      if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+        entries.push([key, Math.trunc(value)]);
+      }
+    }
+    if (entries.length > 0) dailyAttempts = Object.fromEntries(entries);
+  }
+  return {
+    phase,
+    ...(liveAfterSiteId ? { liveAfterSiteId } : {}),
+    ...(liveNotifyAfterRuleId ? { liveNotifyAfterRuleId } : {}),
+    ...(dailyAttempts ? { dailyAttempts } : {}),
+  };
+}
+
+function serializeCheckpoint(
+  checkpoint: InsightTaskCheckpoint,
+): Record<string, unknown> {
+  return {
+    phase: checkpoint.phase,
+    ...(checkpoint.liveAfterSiteId
+      ? { liveAfterSiteId: checkpoint.liveAfterSiteId }
+      : {}),
+    ...(checkpoint.liveNotifyAfterRuleId
+      ? { liveNotifyAfterRuleId: checkpoint.liveNotifyAfterRuleId }
+      : {}),
+    ...(checkpoint.dailyAttempts &&
+    Object.keys(checkpoint.dailyAttempts).length > 0
+      ? { dailyAttempts: checkpoint.dailyAttempts }
+      : {}),
+  };
+}
 
 /** Contiguous runs of days in ascending order. */
 function contiguousRuns(days: readonly number[]): [number, number][] {
@@ -93,7 +167,8 @@ function withoutGaps(days: readonly InsightDay[], lastDay: number) {
 
 interface RunState {
   historyRows: number;
-  readonly shouldStop: () => boolean;
+  readonly shouldStop: () => ScheduledTaskStopReason | null;
+  readonly subrequestBudget?: SubrequestBudget;
   readonly remainingSubrequests?: () => number;
   readonly stopForBudget?: () => void;
 }
@@ -160,10 +235,9 @@ async function analyzeSite(
       firstDay: Math.max(firstDay, Math.min(from, lastDay) - DAYS_BEFORE),
       lastDay,
     };
-    const { missing, outdated, hasGoals } = await findMissingInsightDays(
-      env,
-      range,
-    );
+    const { missing, outdated, hasGoals, goalCallsPerDay } =
+      await findMissingInsightDays(env, range);
+    let estimatedGoalCalls = goalCallsPerDay;
     // Visits that ended late still belong to the day before.
     const recent =
       after < lastDay
@@ -200,20 +274,48 @@ async function analyzeSite(
           const maxDays = insightDayChunkSize(
             run.remainingSubrequests?.(),
             hasGoals,
+            estimatedGoalCalls,
           );
           if (maxDays < 1) {
             run.stopForBudget?.();
             return { result: "stopped", days: 0, changes: 0 };
           }
           const chunkEnd = Math.min(runEnd, cursor + maxDays - 1);
-          const rows = await buildInsightDays(env, {
-            siteId,
-            timeZone,
-            firstDay: cursor,
-            lastDay: chunkEnd,
-          });
+          let builtDays = chunkEnd - cursor + 1;
+          let chunkStopped = false;
+          const rows = await buildInsightDays(
+            env,
+            {
+              siteId,
+              timeZone,
+              firstDay: cursor,
+              lastDay: chunkEnd,
+            },
+            run.subrequestBudget
+              ? {
+                  shouldStop: run.shouldStop,
+                  subrequestBudget: run.subrequestBudget,
+                  estimatedPerDay:
+                    2 + (hasGoals ? Math.max(1, estimatedGoalCalls) : 0),
+                  onProgress: (progress) => {
+                    builtDays = progress.builtDays;
+                    chunkStopped = progress.stopped;
+                    if (hasGoals && progress.observedPerDay > 2) {
+                      estimatedGoalCalls = Math.max(
+                        estimatedGoalCalls,
+                        progress.observedPerDay - 2,
+                      );
+                    }
+                  },
+                }
+              : undefined,
+          );
           if (isLong || !isRequired) run.historyRows += rows;
-          cursor = chunkEnd + 1;
+          cursor += builtDays;
+          if (chunkStopped) {
+            if (!run.shouldStop()) run.stopForBudget?.();
+            return { result: "stopped", days: 0, changes: 0 };
+          }
         }
         if (stoppedOutdated) break;
       }
@@ -222,9 +324,13 @@ async function analyzeSite(
   }
 
   if (run.shouldStop()) return { result: "stopped", days: 0, changes: 0 };
+  const finishSubrequests =
+    settings.pending === "run"
+      ? ANALYSIS_FINISH_WITH_CHARTS_SUBREQUESTS
+      : ANALYSIS_FINISH_SUBREQUESTS;
   if (
     run.remainingSubrequests &&
-    run.remainingSubrequests() < ANALYSIS_FINISH_SUBREQUESTS
+    run.remainingSubrequests() < finishSubrequests
   ) {
     run.stopForBudget?.();
     return { result: "stopped", days: 0, changes: 0 };
@@ -309,32 +415,6 @@ async function readHistoryRowsToday(env: Env, now: number): Promise<number> {
 }
 
 /**
- * What cannot wait for the analysis comes first, and who asked for it hears
- * about it right away. Failing here must not keep sites from being analyzed.
- */
-async function checkLastHours(context: ScheduledTaskContext) {
-  const result = { live: 0, liveFailed: 0 };
-  try {
-    const { changes, failed } = await runLiveInsights(context);
-    result.live = changes;
-    result.liveFailed = failed;
-    if (!context.shouldStop?.()) {
-      result.liveFailed += await sendLiveInsights(context);
-    }
-  } catch (error) {
-    result.liveFailed += 1;
-    await context.logger.error(
-      "live_check_failed",
-      "The last hours could not be checked",
-      {
-        error: error instanceof Error ? error.message.slice(0, 500) : "unknown",
-      },
-    );
-  }
-  return result;
-}
-
-/**
  * Looks at the last hours of all sites, and then
  * analyzes the sites whose time has come, one after the other. A site that was
  * stopped keeps the days it has counted and goes on with the next run.
@@ -353,6 +433,8 @@ export async function runInsightTask(
   const stopReason = (): ScheduledTaskStopReason | null =>
     context.shouldStop?.() ??
     (budgetStopped || budget?.exhausted() ? "subrequest_limit" : null);
+  const isBudgetError = (error: unknown) =>
+    isSubrequestLimitError(error) || Boolean(budget?.exhausted());
   const externalFetch: typeof fetch | undefined = context.externalFetch
     ? budget && !context.subrequestBudget
       ? (...args) => {
@@ -375,52 +457,132 @@ export async function runInsightTask(
     failed: 0,
     waiting: 0,
   };
-  const attempts = new Map<string, number>();
+  const initialCheckpoint = parseCheckpoint(context.checkpoint);
+  let phase: InsightTaskPhase = initialCheckpoint.phase;
+  let liveAfterSiteId = initialCheckpoint.liveAfterSiteId;
+  let liveNotifyAfterRuleId = initialCheckpoint.liveNotifyAfterRuleId;
+  const attempts = new Map<string, number>(
+    Object.entries(initialCheckpoint.dailyAttempts ?? {}),
+  );
   let run: RunState | undefined;
   let rowsBefore = 0;
+  let live = 0;
+  let liveFailed = 0;
   let stopped = stopReason();
-  if (!stopped) {
+
+  if (!stopped && phase === "onboarding") {
     try {
       const onboarding = await startInsightsOfNewSites(env, {
         shouldStop: stopReason,
         subrequestBudget: budget,
       });
-      if (onboarding.stopped && !stopReason()) budgetStopped = true;
+      if (onboarding.stopped) {
+        if (!stopReason()) budgetStopped = true;
+      } else {
+        phase = "live";
+      }
     } catch (error) {
-      summary.failed += 1;
-      await logger.warn?.(
-        "onboarding_failed",
-        "Could not start insights for new sites",
-        {
-          error:
-            error instanceof Error ? error.message.slice(0, 500) : "unknown",
-        },
-      );
+      if (isBudgetError(error)) {
+        budgetStopped = true;
+        await logger.warn?.(
+          "onboarding_budget_stopped",
+          "Paused onboarding new sites after hitting subrequest budget",
+          {
+            error:
+              error instanceof Error ? error.message.slice(0, 500) : "unknown",
+          },
+        );
+      } else {
+        throw error;
+      }
     }
     stopped = stopReason();
   }
-  const { live, liveFailed } = stopped
-    ? { live: 0, liveFailed: 0 }
-    : await checkLastHours(taskContext);
-  if (!stopped) stopped = stopReason();
 
-  while (!stopped) {
+  if (!stopped && phase === "live") {
+    try {
+      const liveResult = await runLiveInsights(taskContext, {
+        afterSiteId: liveAfterSiteId,
+      });
+      live += liveResult.changes;
+      liveFailed += liveResult.failed;
+      liveAfterSiteId = liveResult.lastSiteId;
+      if (liveResult.done) {
+        phase = "live_notify";
+        liveAfterSiteId = undefined;
+      } else if (!stopReason()) {
+        budgetStopped = true;
+      }
+    } catch (error) {
+      if (isBudgetError(error)) {
+        budgetStopped = true;
+        await logger.warn?.(
+          "live_check_budget_stopped",
+          "Paused live insight checks after hitting subrequest budget",
+          {
+            error:
+              error instanceof Error ? error.message.slice(0, 500) : "unknown",
+          },
+        );
+      } else {
+        throw error;
+      }
+    }
+    stopped = stopReason();
+  }
+
+  if (!stopped && phase === "live_notify") {
+    try {
+      const notifyResult = await sendLiveInsightsWithProgress(taskContext, {
+        afterRuleId: liveNotifyAfterRuleId,
+      });
+      liveFailed += notifyResult.failed;
+      liveNotifyAfterRuleId = notifyResult.lastRuleId;
+      if (notifyResult.done) {
+        phase = "daily";
+        liveNotifyAfterRuleId = undefined;
+      } else if (!stopReason()) {
+        budgetStopped = true;
+      }
+    } catch (error) {
+      if (isBudgetError(error)) {
+        budgetStopped = true;
+        await logger.warn?.(
+          "live_notify_budget_stopped",
+          "Paused live insight notifications after hitting subrequest budget",
+          {
+            error:
+              error instanceof Error ? error.message.slice(0, 500) : "unknown",
+          },
+        );
+      } else {
+        throw error;
+      }
+    }
+    stopped = stopReason();
+  }
+
+  while (!stopped && phase === "daily") {
     const now = Date.now();
     let enabledSettings: InsightSettingsRow[];
     try {
       // Read again each time: people may have asked for more in the meantime.
       enabledSettings = await readEnabledInsightSettings(env);
     } catch (error) {
-      summary.failed += 1;
-      await logger.warn?.(
-        "settings_read_failed",
-        "Could not read enabled insight settings",
-        {
-          error:
-            error instanceof Error ? error.message.slice(0, 500) : "unknown",
-        },
-      );
-      break;
+      if (isBudgetError(error)) {
+        budgetStopped = true;
+        stopped = stopReason();
+        await logger.warn?.(
+          "settings_read_failed",
+          "Could not read enabled insight settings within subrequest budget",
+          {
+            error:
+              error instanceof Error ? error.message.slice(0, 500) : "unknown",
+          },
+        );
+        break;
+      }
+      throw error;
     }
     const [next] = enabledSettings
       .flatMap((settings) => {
@@ -439,22 +601,29 @@ export async function runInsightTask(
       try {
         rowsBefore = await readHistoryRowsToday(env, now);
       } catch (error) {
-        summary.failed += 1;
-        await logger.warn?.(
-          "history_rows_read_failed",
-          "Could not read insight history row count",
-          {
-            error:
-              error instanceof Error ? error.message.slice(0, 500) : "unknown",
-          },
-        );
-        break;
+        if (isBudgetError(error)) {
+          budgetStopped = true;
+          stopped = stopReason();
+          await logger.warn?.(
+            "history_rows_read_failed",
+            "Could not read insight history row count within subrequest budget",
+            {
+              error:
+                error instanceof Error
+                  ? error.message.slice(0, 500)
+                  : "unknown",
+            },
+          );
+          break;
+        }
+        throw error;
       }
       run = {
         historyRows: rowsBefore,
-        shouldStop: () => stopReason() !== null,
+        shouldStop: stopReason,
         ...(budget
           ? {
+              subrequestBudget: budget,
               remainingSubrequests: () => budget.remaining(),
               stopForBudget: () => {
                 budgetStopped = true;
@@ -470,13 +639,29 @@ export async function runInsightTask(
         next.day,
         run,
       );
-      attempts.set(siteId, result === "budget" ? 3 : next.tries + 1);
+      if (result !== "stopped") {
+        attempts.set(siteId, result === "budget" ? 3 : next.tries + 1);
+      }
       if (result === "done") {
         summary.sitesProcessed += 1;
         summary.days += days;
         summary.changes += changes;
       } else if (result === "budget") summary.waiting += 1;
     } catch (error) {
+      if (isSubrequestLimitError(error)) {
+        budgetStopped = true;
+        stopped = stopReason();
+        await logger.warn?.(
+          "site_budget_stopped",
+          "Paused site analysis after hitting subrequest budget",
+          {
+            siteId,
+            error:
+              error instanceof Error ? error.message.slice(0, 500) : "unknown",
+          },
+        );
+        break;
+      }
       attempts.set(siteId, 3);
       summary.failed += 1;
       await logger.error("site_failed", "Insights of a site failed", {
@@ -503,7 +688,23 @@ export async function runInsightTask(
   }
 
   const failed = summary.failed + liveFailed;
-  const idle = !stopped && attempts.size === 0 && live === 0;
+  const idle =
+    !stopped &&
+    attempts.size === 0 &&
+    live === 0 &&
+    initialCheckpoint.phase === "onboarding";
+  const nextCheckpoint = stopped
+    ? serializeCheckpoint({
+        phase,
+        ...(phase === "live" && liveAfterSiteId ? { liveAfterSiteId } : {}),
+        ...(phase === "live_notify" && liveNotifyAfterRuleId
+          ? { liveNotifyAfterRuleId }
+          : {}),
+        ...(phase === "daily" && attempts.size > 0
+          ? { dailyAttempts: Object.fromEntries(attempts) }
+          : {}),
+      })
+    : undefined;
   return {
     status: failed > 0 ? "partial" : idle ? "skipped" : "success",
     summary: {
@@ -513,5 +714,6 @@ export async function runInsightTask(
       historyRows: (run?.historyRows ?? 0) - rowsBefore,
     },
     ...(stopped ? { stopped } : {}),
+    ...(nextCheckpoint ? { checkpoint: nextCheckpoint } : {}),
   };
 }

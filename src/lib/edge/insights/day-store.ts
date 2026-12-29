@@ -13,8 +13,13 @@ import {
   prepareScopedQuery,
   queryWindowToTime,
 } from "@/lib/edge/analytics/contract";
-import { queryGoalSummariesFromD1 } from "@/lib/edge/analytics/providers/d1/internal/goal-summary";
+import {
+  estimateGoalSummaryQueries,
+  queryGoalSummariesFromD1,
+} from "@/lib/edge/analytics/providers/d1/internal/goal-summary";
 import { queryGoalDefinitionsPage } from "@/lib/edge/analytics/providers/d1/internal/goals";
+import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
+import type { SubrequestBudget } from "@/lib/edge/scheduled-tasks/subrequest-budget";
 import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import { parseFilterDsl } from "@/lib/filter-contract";
@@ -50,9 +55,11 @@ const CHUNK_FIXED_SUBREQUESTS = 2;
 export function insightDayChunkSize(
   remainingSubrequests: number | undefined,
   hasGoals = false,
+  goalCallsPerDay?: number,
 ): number {
   if (remainingSubrequests === undefined) return INSIGHT_DAY_CHUNK;
-  const perDay = hasGoals ? 3 : 2;
+  const goalCalls = hasGoals ? Math.max(1, goalCallsPerDay ?? 1) : 0;
+  const perDay = 2 + goalCalls;
   const available = remainingSubrequests - CHUNK_FIXED_SUBREQUESTS;
   if (available < perDay) return 0;
   return Math.min(INSIGHT_DAY_CHUNK, Math.floor(available / perDay));
@@ -263,6 +270,58 @@ interface StoredGoal extends InsightGoalCounts {
 }
 type StoredGoals = Record<string, StoredGoal>;
 
+type GoalDefinitionItem = Awaited<
+  ReturnType<typeof queryGoalDefinitionsPage>
+>["items"][number];
+
+async function countGoalsForDay(
+  env: Env,
+  siteId: string,
+  timeZone: string,
+  day: number,
+  localHosts: readonly string[],
+  items: readonly GoalDefinitionItem[],
+  conditions: readonly ReturnType<typeof parseGoalFilter>[],
+): Promise<StoredGoals> {
+  if (items.length === 0) return {};
+  const endExclusiveMs = insightDayStartMs(day + 1, timeZone);
+  const window = {
+    startMs: insightDayStartMs(day, timeZone),
+    endExclusiveMs,
+    nowMs: endExclusiveMs,
+    timeZone,
+  };
+  // An event without a visit has no host and still counts.
+  const { filters } = prepareScopedQuery("goal-summary", {
+    // The planner reads only the subject of the context.
+    context: { subject: { kind: "site", siteId } } as never,
+    filters: parseFilterDsl(
+      localHosts.length > 0
+        ? `NOT (page.hostname in ${JSON.stringify(localHosts)})`
+        : "",
+      analyticsFilterRegistry,
+    ),
+    time: queryWindowToTime(window),
+  });
+  const rows = await queryGoalSummariesFromD1(
+    env,
+    siteId,
+    window,
+    filters ?? EMPTY_FILTER_DOCUMENT,
+    conditions,
+  );
+  return Object.fromEntries(
+    items.map((goal, index) => [
+      goal.id,
+      {
+        visitors: rows[index]!.totalVisitors,
+        converted: rows[index]!.convertedVisitors,
+        fingerprint: goal.semanticFingerprint,
+      },
+    ]),
+  );
+}
+
 async function countGoals(
   env: Env,
   siteId: string,
@@ -278,61 +337,152 @@ async function countGoals(
   const conditions = items.map(parseGoalFilter);
   const result: StoredGoals[] = [];
   for (const { day, localHosts } of days) {
-    const endExclusiveMs = insightDayStartMs(day + 1, timeZone);
-    const window = {
-      startMs: insightDayStartMs(day, timeZone),
-      endExclusiveMs,
-      nowMs: endExclusiveMs,
-      timeZone,
-    };
-    // An event without a visit has no host and still counts.
-    const { filters } = prepareScopedQuery("goal-summary", {
-      // The planner reads only the subject of the context.
-      context: { subject: { kind: "site", siteId } } as never,
-      filters: parseFilterDsl(
-        localHosts.length > 0
-          ? `NOT (page.hostname in ${JSON.stringify(localHosts)})`
-          : "",
-        analyticsFilterRegistry,
-      ),
-      time: queryWindowToTime(window),
-    });
-    const rows = await queryGoalSummariesFromD1(
-      env,
-      siteId,
-      window,
-      filters ?? EMPTY_FILTER_DOCUMENT,
-      conditions,
-    );
     result.push(
-      Object.fromEntries(
-        items.map((goal, index) => [
-          goal.id,
-          {
-            visitors: rows[index]!.totalVisitors,
-            converted: rows[index]!.convertedVisitors,
-            fingerprint: goal.semanticFingerprint,
-          },
-        ]),
+      await countGoalsForDay(
+        env,
+        siteId,
+        timeZone,
+        day,
+        localHosts,
+        items,
+        conditions,
       ),
     );
   }
   return result;
 }
 
+export interface BuildInsightDaysProgress {
+  readonly builtDays: number;
+  readonly stopped: boolean;
+  readonly observedPerDay: number;
+}
+
+export interface BuildInsightDaysOptions {
+  readonly shouldStop?: ScheduledTaskContext["shouldStop"];
+  readonly subrequestBudget?: SubrequestBudget;
+  readonly estimatedPerDay?: number;
+  readonly onProgress?: (progress: BuildInsightDaysProgress) => void;
+}
+
 /**
  * Counts up to `INSIGHT_DAY_CHUNK` days in a row and stores them. Days that
  * are already there are replaced. Returns about how many rows were read.
+ *
+ * When `options.subrequestBudget` or `options.shouldStop` is provided, days are
+ * counted sequentially while tracking actual subrequests per day so completed
+ * days are flushed before exhausting the teardown reserve.
  */
 export async function buildInsightDays(
   env: Env,
   input: InsightDayRange,
+  options?: BuildInsightDaysOptions,
 ): Promise<number> {
   const { siteId, timeZone, firstDay, lastDay } = input;
   const length = lastDay - firstDay + 1;
   if (!Number.isInteger(length) || length < 1 || length > INSIGHT_DAY_CHUNK)
     throw new RangeError("invalid_insight_day_range");
   const days = Array.from({ length }, (_, index) => firstDay + index);
+  const { columns } = schema.site_insight_days;
+
+  const storeCompleted = async (
+    entries: readonly {
+      readonly day: number;
+      readonly counted: CountedDay;
+      readonly goals: StoredGoals;
+    }[],
+  ) => {
+    if (entries.length === 0) return;
+    await createDatabaseRuntime(env.DB).batch(
+      entries.map(({ day, counted, goals }) =>
+        compileD1Mutation(
+          onConflictDoUpdate(
+            insert(schema.site_insight_days, {
+              site_id: param(siteId),
+              day: param(day),
+              time_zone: param(timeZone),
+              data_json: param(JSON.stringify(counted.summary)),
+              goals_json: param(JSON.stringify(goals)),
+              schema_version: param(INSIGHT_DAY_VERSION),
+            }),
+            ["site_id", "day"],
+            {
+              time_zone: excluded(columns.time_zone),
+              data_json: excluded(columns.data_json),
+              goals_json: excluded(columns.goals_json),
+              schema_version: excluded(columns.schema_version),
+            },
+          ),
+          { tag: "insights.days.store" },
+        ),
+      ),
+    );
+  };
+
+  if (options?.subrequestBudget || options?.shouldStop) {
+    const budget = options.subrequestBudget;
+    const { items } = await queryGoalDefinitionsPage(
+      env,
+      siteId,
+      MAX_INSIGHT_GOALS,
+    );
+    const conditions = items.map(parseGoalFilter);
+    const completed: {
+      readonly day: number;
+      readonly counted: CountedDay;
+      readonly goals: StoredGoals;
+    }[] = [];
+    let maxObservedDayCost = Math.max(
+      options.estimatedPerDay ?? (items.length > 0 ? 3 : 2),
+      2,
+    );
+    let stopped = false;
+
+    for (const day of days) {
+      if (completed.length > 0) {
+        if (options.shouldStop?.()) {
+          stopped = true;
+          break;
+        }
+        // Always reserve 1 active subrequest for the final batch upsert.
+        if (budget && budget.remaining() < maxObservedDayCost + 1) {
+          stopped = true;
+          break;
+        }
+      }
+      const usedBefore = budget?.used() ?? 0;
+      const counted = await countDay(env, siteId, timeZone, day);
+      const goals = await countGoalsForDay(
+        env,
+        siteId,
+        timeZone,
+        day,
+        counted.localHosts,
+        items,
+        conditions,
+      );
+      if (budget) {
+        const dayCost = budget.used() - usedBefore;
+        if (dayCost > maxObservedDayCost) maxObservedDayCost = dayCost;
+      }
+      completed.push({ day, counted, goals });
+    }
+
+    await storeCompleted(completed);
+    options.onProgress?.({
+      builtDays: completed.length,
+      stopped,
+      observedPerDay: maxObservedDayCost,
+    });
+    const rowsRead = completed.reduce(
+      (total, entry) => total + entry.counted.rowsRead,
+      0,
+    );
+    return completed.some((entry) => Object.keys(entry.goals).length > 0)
+      ? (1 + GOAL_ROWS_PER_ROW) * rowsRead
+      : rowsRead;
+  }
+
   const counted = await Promise.all(
     days.map((day) => countDay(env, siteId, timeZone, day)),
   );
@@ -345,31 +495,12 @@ export async function buildInsightDays(
       localHosts: counted[index]!.localHosts,
     })),
   );
-  const { columns } = schema.site_insight_days;
-
-  await createDatabaseRuntime(env.DB).batch(
-    days.map((day, index) =>
-      compileD1Mutation(
-        onConflictDoUpdate(
-          insert(schema.site_insight_days, {
-            site_id: param(siteId),
-            day: param(day),
-            time_zone: param(timeZone),
-            data_json: param(JSON.stringify(counted[index]!.summary)),
-            goals_json: param(JSON.stringify(goals[index])),
-            schema_version: param(INSIGHT_DAY_VERSION),
-          }),
-          ["site_id", "day"],
-          {
-            time_zone: excluded(columns.time_zone),
-            data_json: excluded(columns.data_json),
-            goals_json: excluded(columns.goals_json),
-            schema_version: excluded(columns.schema_version),
-          },
-        ),
-        { tag: "insights.days.store" },
-      ),
-    ),
+  await storeCompleted(
+    days.map((day, index) => ({
+      day,
+      counted: counted[index]!,
+      goals: goals[index]!,
+    })),
   );
   const rowsRead = counted.reduce((total, day) => total + day.rowsRead, 0);
   return goals.some((day) => Object.keys(day).length > 0)
@@ -411,7 +542,12 @@ export async function readFirstInsightDay(
 export async function findMissingInsightDays(
   env: Env,
   range: InsightDayRange,
-): Promise<{ missing: number[]; outdated: number[]; hasGoals: boolean }> {
+): Promise<{
+  missing: number[];
+  outdated: number[];
+  hasGoals: boolean;
+  goalCallsPerDay: number;
+}> {
   const [stored, goals] = await Promise.all([
     readStoredDays<{ day: number; goals: string; hasWindows: number }>(
       env,
@@ -441,7 +577,29 @@ export async function findMissingInsightDays(
     )
       outdated.push(day);
   }
-  return { missing, outdated, hasGoals: goals.items.length > 0 };
+  let goalCallsPerDay = 0;
+  if (goals.items.length > 0) {
+    const endExclusiveMs = insightDayStartMs(range.lastDay + 1, range.timeZone);
+    const sampleWindow = {
+      startMs: insightDayStartMs(range.lastDay, range.timeZone),
+      endExclusiveMs,
+      nowMs: endExclusiveMs,
+      timeZone: range.timeZone,
+    };
+    const conditions = goals.items.map(parseGoalFilter);
+    goalCallsPerDay = estimateGoalSummaryQueries(
+      range.siteId,
+      sampleWindow,
+      EMPTY_FILTER_DOCUMENT,
+      conditions,
+    );
+  }
+  return {
+    missing,
+    outdated,
+    hasGoals: goals.items.length > 0,
+    goalCallsPerDay,
+  };
 }
 
 type StoredDayRange = Omit<InsightDayRange, "timeZone"> &

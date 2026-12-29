@@ -227,6 +227,7 @@ export interface ClaimedTaskRun {
   requestedBy?: string;
   shouldStop?: ScheduledTaskContext["shouldStop"];
   subrequestBudget?: SubrequestBudget;
+  checkpoint?: Record<string, unknown>;
   handler?: ScheduledTaskHandler;
 }
 
@@ -264,6 +265,7 @@ export async function runClaimedTask(
       observability,
       run.shouldStop,
       run.subrequestBudget,
+      run.checkpoint,
     );
     result = { ok: true, outcome };
   } catch (cause) {

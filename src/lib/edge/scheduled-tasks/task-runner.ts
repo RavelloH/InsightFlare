@@ -55,6 +55,7 @@ interface TaskJob extends Omit<TaskStartInput, "trigger"> {
   retries: number;
   continuations: number;
   claimAttempts?: number;
+  checkpoint?: Record<string, unknown>;
 }
 
 interface ActiveRun {
@@ -223,6 +224,7 @@ export class TaskRunner extends DurableObject<Env> {
         nextRunAt: active.nextRunAt,
         requestedBy: job.requestedBy,
         subrequestBudget: budget,
+        checkpoint: job.checkpoint,
         shouldStop: () => {
           if (this.stopRequested) return "requested";
           if (Date.now() >= deadline) return "time_limit";
@@ -237,7 +239,7 @@ export class TaskRunner extends DurableObject<Env> {
       result.outcome.stopped === "time_limit" ||
       result.outcome.stopped === "subrequest_limit"
     )
-      await this.schedule(this.continuationOf(job));
+      await this.schedule(this.continuationOf(job, result.outcome.checkpoint));
     else await this.schedule(undefined);
   }
 
@@ -284,15 +286,20 @@ export class TaskRunner extends DurableObject<Env> {
     };
   }
 
-  private continuationOf(job: TaskJob): TaskJob | undefined {
+  private continuationOf(
+    job: TaskJob,
+    checkpoint?: Record<string, unknown>,
+  ): TaskJob | undefined {
     if (this.stopRequested || job.continuations >= MAX_CONTINUATIONS)
       return undefined;
+    const { checkpoint: _previous, ...rest } = job;
     return {
-      ...job,
+      ...rest,
       followUp: true,
       runAt: Date.now(),
       continuations: job.continuations + 1,
       claimAttempts: 0,
+      ...(checkpoint ? { checkpoint } : {}),
     };
   }
 }

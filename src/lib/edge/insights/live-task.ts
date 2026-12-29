@@ -1,5 +1,6 @@
 import { createDatabaseRuntime } from "@/lib/db";
 import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
+import { isSubrequestLimitError } from "@/lib/edge/scheduled-tasks/subrequest-budget";
 import type { Env } from "@/lib/edge/types";
 import { insightDayAt, insightDayStartMs } from "@/lib/insights/calendar";
 import { type InsightSignal, perDay } from "@/lib/insights/detect";
@@ -254,46 +255,93 @@ async function checkSite(
   });
 }
 
+export interface LiveInsightsResult {
+  readonly changes: number;
+  readonly failed: number;
+  /** True when every enabled site after `afterSiteId` was checked. */
+  readonly done: boolean;
+  /** Last site ID processed in lexicographic order; resume strictly after it. */
+  readonly lastSiteId?: string;
+}
+
 /**
  * Looks at the last hours of every site that is analyzed every day. Only what
  * cannot wait for the analysis is found: far more visitors than usual, and no
- * visits at all. Returns how many changes were stored.
+ * visits at all. Returns how many changes were stored and cursor progress.
  */
-export async function runLiveInsights({
-  env,
-  logger,
-  shouldStop,
-}: Pick<ScheduledTaskContext, "env" | "logger" | "shouldStop">): Promise<{
-  changes: number;
-  failed: number;
-}> {
-  const result = { changes: 0, failed: 0 };
-  if (shouldStop?.()) return result;
+export async function runLiveInsights(
+  {
+    env,
+    logger,
+    shouldStop,
+  }: Pick<ScheduledTaskContext, "env" | "logger" | "shouldStop">,
+  options?: { readonly afterSiteId?: string },
+): Promise<LiveInsightsResult> {
+  let changes = 0;
+  let failed = 0;
+  let lastSiteId = options?.afterSiteId;
+  if (shouldStop?.()) {
+    return {
+      changes,
+      failed,
+      done: false,
+      ...(lastSiteId ? { lastSiteId } : {}),
+    };
+  }
   const now = Date.now();
   const sites = (await readEnabledInsightSettings(env))
-    .filter(({ lastDay }) => lastDay !== null)
+    .filter(
+      ({ lastDay, siteId }) =>
+        lastDay !== null && (!lastSiteId || siteId > lastSiteId),
+    )
     .map((settings) => liveSiteOf(settings, now));
-  if (sites.length === 0 || shouldStop?.()) return result;
+  if (sites.length === 0) {
+    return {
+      changes,
+      failed,
+      done: true,
+      ...(lastSiteId ? { lastSiteId } : {}),
+    };
+  }
+  if (shouldStop?.()) {
+    return {
+      changes,
+      failed,
+      done: false,
+      ...(lastSiteId ? { lastSiteId } : {}),
+    };
+  }
   const counts = await countNow(env, sites, now, shouldStop);
-  if (counts.length === 0 || shouldStop?.()) return result;
+  if (counts.length === 0 || shouldStop?.()) {
+    return {
+      changes,
+      failed,
+      done: false,
+      ...(lastSiteId ? { lastSiteId } : {}),
+    };
+  }
   const followed = await readSitesWithLiveInsights(
     env,
-    sites.map(({ settings }) => settings.siteId),
+    sites.slice(0, counts.length).map(({ settings }) => settings.siteId),
   );
+  let stoppedEarly = counts.length < sites.length;
   for (const [index, site] of sites.entries()) {
     const count = counts[index];
-    if (!count || shouldStop?.()) break;
+    if (!count || shouldStop?.()) {
+      stoppedEarly = true;
+      break;
+    }
     const { siteId } = site.settings;
     try {
-      result.changes += await checkSite(
-        env,
-        site,
-        count,
-        followed.has(siteId),
-        now,
-      );
+      changes += await checkSite(env, site, count, followed.has(siteId), now);
+      lastSiteId = siteId;
     } catch (error) {
-      result.failed += 1;
+      if (isSubrequestLimitError(error)) {
+        stoppedEarly = true;
+        break;
+      }
+      failed += 1;
+      lastSiteId = siteId;
       await logger.error(
         "live_site_failed",
         "The last hours of a site could not be checked",
@@ -305,5 +353,10 @@ export async function runLiveInsights({
       );
     }
   }
-  return result;
+  return {
+    changes,
+    failed,
+    done: !stoppedEarly,
+    ...(lastSiteId ? { lastSiteId } : {}),
+  };
 }

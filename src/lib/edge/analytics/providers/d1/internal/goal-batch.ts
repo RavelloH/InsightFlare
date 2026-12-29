@@ -42,35 +42,12 @@ const MAX_GOALS = 48;
 
 const filled = (column: string) => `TRIM(COALESCE(${column}, '')) != ''`;
 
-/**
- * Several goals in one scan of the data, which all inputs share. A trend also
- * gives the total of its period, so both cards of a goal need only one read.
- */
-export async function readGoalsTogether(
-  inputs: readonly GoalBatchInput[],
-): Promise<GoalBatchResult[] | "budgetFallback" | "sourceFallback"> {
-  const { env, dataset } = inputs[0]!;
-  // The trends of a period normally have the same buckets.
-  const buckets = inputs.find((item) => item.buckets)?.buckets;
-  const sameBuckets = JSON.stringify(buckets);
-  if (
-    inputs.some(
-      (item) =>
-        item.env.DB !== env.DB ||
-        (item.buckets && JSON.stringify(item.buckets) !== sameBuckets),
-    )
-  )
-    return "sourceFallback";
-  // A goal often has a card for its total and a card for its trend.
-  const filters: FilterDocument[] = [];
-  const slots = new Map<string, number>();
-  const slotOf = inputs.map(({ filter }) => {
-    const key = JSON.stringify(filter);
-    const slot = slots.get(key) ?? filters.push(filter) - 1;
-    slots.set(key, slot);
-    return slot;
-  });
-  if (filters.length > MAX_GOALS) return "budgetFallback";
+function compileGoalsTogetherStatement(
+  dataset: ScopedDatasetSql,
+  filters: readonly FilterDocument[],
+  buckets?: readonly TimeBucket[],
+): { sql: string; bindings: (string | number | null)[] } | null {
+  if (filters.length === 0 || filters.length > MAX_GOALS) return null;
   const bucket = buckets
     ? timeBucketCase([...buckets], "observed_at", { compactUniform: true })
     : undefined;
@@ -119,7 +96,55 @@ GROUP BY bucket`
     return fitsConversionBatch(sql, bindings.length) ? { sql, bindings } : null;
   };
   // The first form reads less, but needs a bound parameter per listed value.
-  const shared = statement(true) ?? statement(false);
+  return statement(true) ?? statement(false);
+}
+
+/** Whether `readGoalsTogether` can execute these goal filters in one D1 query. */
+export function canBatchGoalsTogether(
+  dataset: ScopedDatasetSql,
+  goalFilters: readonly FilterDocument[],
+): boolean {
+  const unique: FilterDocument[] = [];
+  const seen = new Set<string>();
+  for (const filter of goalFilters) {
+    const key = JSON.stringify(filter);
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(filter);
+    }
+  }
+  return compileGoalsTogetherStatement(dataset, unique) !== null;
+}
+
+/**
+ * Several goals in one scan of the data, which all inputs share. A trend also
+ * gives the total of its period, so both cards of a goal need only one read.
+ */
+export async function readGoalsTogether(
+  inputs: readonly GoalBatchInput[],
+): Promise<GoalBatchResult[] | "budgetFallback" | "sourceFallback"> {
+  const { env, dataset } = inputs[0]!;
+  // The trends of a period normally have the same buckets.
+  const buckets = inputs.find((item) => item.buckets)?.buckets;
+  const sameBuckets = JSON.stringify(buckets);
+  if (
+    inputs.some(
+      (item) =>
+        item.env.DB !== env.DB ||
+        (item.buckets && JSON.stringify(item.buckets) !== sameBuckets),
+    )
+  )
+    return "sourceFallback";
+  // A goal often has a card for its total and a card for its trend.
+  const filters: FilterDocument[] = [];
+  const slots = new Map<string, number>();
+  const slotOf = inputs.map(({ filter }) => {
+    const key = JSON.stringify(filter);
+    const slot = slots.get(key) ?? filters.push(filter) - 1;
+    slots.set(key, slot);
+    return slot;
+  });
+  const shared = compileGoalsTogetherStatement(dataset, filters, buckets);
   if (!shared) return "budgetFallback";
   const rows = await runWithQueryIdentity(
     { id: "analytics.goal-summary", variant: "batch" },
