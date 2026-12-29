@@ -266,7 +266,8 @@ ${
     ? scopedDataset.ctes
     : `${buildVisitSourceCte()},
 ${buildEventAnalyticsSourceCte({
-  eventName,
+  eventName: smartIndexCte ? undefined : eventName,
+  ...(smartIndexCte ? { eventHitsRelation: SMART_INDEX_HITS } : {}),
   selectColumns: sourceColumns,
 })}`
 }
@@ -347,16 +348,13 @@ export async function queryEventRecordPageFromD1(
     scopedDataset && eventName
       ? `${filter.clause ? " AND" : "WHERE"} es.event_system = ${eventTargetIsSystem(eventName) ? 1 : 0} AND TRIM(COALESCE(es.event_name, '')) = ?`
       : "";
-  const smartIndexClause = smartIndex
-    ? `${filter.clause ? " AND" : "WHERE"} es.event_pk IN (SELECT event_pk FROM ${SMART_INDEX_HITS})`
-    : "";
   const cursor = options.cursor
     ? eventRecordCursorFilter(options.cursor, options.sort)
     : { clause: "", bindings: [] };
   const rows = await queryD1All<EventRecordCursorRow>(
     env,
     eventRecordsSql(
-      `${filter.clause}${eventNameClause}${smartIndexClause}`,
+      `${filter.clause}${eventNameClause}`,
       cursor.clause,
       options.sort,
       eventRecordSourceColumns(filters),
@@ -370,7 +368,11 @@ export async function queryEventRecordPageFromD1(
         ? scopedDataset.bindings.map((binding) => binding.value)
         : [
             ...visitSourceBindings(siteId, window),
-            ...eventSourceBindings(siteId, window, eventName),
+            ...eventSourceBindings(
+              siteId,
+              window,
+              smartIndex ? undefined : eventName,
+            ),
           ]),
       ...filter.bindings,
       ...(scopedDataset && eventName ? [eventTargetName(eventName)] : []),

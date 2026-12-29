@@ -32,6 +32,12 @@ interface IndexScope {
 
 export const SMART_INDEX_HITS = "smart_index_event_hits";
 
+function uniqueTrimmedName(owner: string, id: string, name: string): string {
+  return `NOT EXISTS (SELECT 1 FROM event_names limited WHERE limited.owner_scope=${owner} LIMIT 1 OFFSET 512)
+    AND NOT EXISTS (SELECT 1 FROM event_names sibling WHERE sibling.owner_scope=${owner}
+      AND sibling.id<>${id} AND TRIM(sibling.name)=${name})`;
+}
+
 function scalarComparison(expression: string, condition: FilterCondition) {
   const { operator, value } = condition;
   if (operator === "in" && Array.isArray(value)) {
@@ -71,6 +77,8 @@ export function compileSmartIndexHits(
   authorizedTarget?: {
     readonly siteId: string;
     readonly event: EventTargetInput;
+    /** Prepared Records match all names with the same SQLite TRIM value. */
+    readonly trimName?: boolean;
   },
 ) {
   const shape = payloadFilterShape(condition);
@@ -93,23 +101,37 @@ export function compileSmartIndexHits(
     authorizedTarget && eventTargetIsSystem(authorizedTarget.event);
   const targetCte = authorizedTarget
     ? `smart_index_target AS MATERIALIZED (
-        SELECT s.site_pk AS target_site, n.id AS target_name
+        SELECT s.site_pk AS target_site, n.id AS target_name, n.owner_scope AS target_owner, n.name AS target_text
         FROM site_identities s JOIN event_names n ON n.owner_scope=${system ? "0" : "s.site_pk"}
         WHERE s.site_id=? AND n.name=? AND n.id${system ? "<" : ">"}0
       ),`
     : "";
   const matchingScope = `target_site=${scope.sitePk} AND target_name=${scope.eventNameId}`;
-  const scopeCheck = authorizedTarget
-    ? ` AND EXISTS (SELECT 1 FROM smart_index_target WHERE ${matchingScope})`
+  const trimName = authorizedTarget?.trimName;
+  const trimCte = trimName
+    ? `smart_index_trim_scope AS MATERIALIZED (
+        SELECT 1 FROM smart_index_target t WHERE ${matchingScope} AND ${uniqueTrimmedName("t.target_owner", "t.target_name", "t.target_text")}
+      ),`
     : "";
-  const fallback = authorizedTarget
+  const trimProof = "EXISTS (SELECT 1 FROM smart_index_trim_scope)";
+  const scopeCheck = authorizedTarget
+    ? ` AND ${trimName ? trimProof : `EXISTS (SELECT 1 FROM smart_index_target WHERE ${matchingScope})`}`
+    : "";
+  const fallback = trimName
     ? `UNION ALL
+      SELECT e.event_pk FROM site_identities s
+      CROSS JOIN events e ON e.site_pk=s.site_pk
+      JOIN event_names n ON n.owner_scope=e.name_owner_scope AND n.id=e.event_name_id
+      WHERE NOT ${trimProof} AND s.site_id=? AND TRIM(n.name)=? AND n.id${system ? "<" : ">"}0
+        AND e.occurred_at>=? AND e.occurred_at<? AND ${exact.sql}`
+    : authorizedTarget
+      ? `UNION ALL
       SELECT e.event_pk FROM smart_index_target
       CROSS JOIN events e ON e.site_pk=target_site AND e.event_name_id=target_name
       WHERE NOT (${matchingScope}) AND e.occurred_at>=? AND e.occurred_at<? AND ${exact.sql}`
-    : "";
+      : "";
   return {
-    sql: `${targetCte}${SMART_INDEX_HITS} AS MATERIALIZED (
+    sql: `${targetCte}${trimCte}${SMART_INDEX_HITS} AS MATERIALIZED (
       ${PAYLOAD_REWRITE_MARKER}
       SELECT event_pk FROM events e
       WHERE ${scopeSql} AND (${safe})=1 AND ${scalar.sql}${scopeCheck}
@@ -126,6 +148,9 @@ export function compileSmartIndexHits(
       ...scalar.bindings,
       ...bindings,
       ...exact.bindings,
+      ...(trimName && authorizedTarget
+        ? [authorizedTarget.siteId, eventTargetName(authorizedTarget.event)]
+        : []),
       ...(authorizedTarget ? [...bindings, ...exact.bindings] : []),
     ],
   };
@@ -163,11 +188,7 @@ async function resolveIndexScope(
           WHERE s.site_id=?1 AND n.name=?2 AND (n.id<0)=?3 AND i.path=?4 AND i.value_type=?5
             AND i.status='effective' AND i.policy<>'disabled' AND i.physical_status='ready'
             AND i.definition_version=1 AND i.physical_index_name IS NOT NULL
-            AND (?6=0 OR (
-              NOT EXISTS (SELECT 1 FROM event_names limited WHERE limited.owner_scope=n.owner_scope LIMIT 1 OFFSET 512)
-              AND NOT EXISTS (SELECT 1 FROM event_names sibling WHERE sibling.owner_scope=n.owner_scope AND sibling.id<>n.id
-                AND TRIM(sibling.name)=n.name)
-            )) LIMIT 1`,
+            AND (?6=0 OR (${uniqueTrimmedName("n.owner_scope", "n.id", "n.name")})) LIMIT 1`,
         bindings,
         tag: "events.payload_index.read_scope",
       });
@@ -296,5 +317,12 @@ export async function smartIndexEventRecordSource(
     eligible.shape,
     eligible.requireTrimSafety,
   );
-  return scope && compileSmartIndexHits(scope, eligible.condition, window);
+  return (
+    scope &&
+    compileSmartIndexHits(scope, eligible.condition, window, {
+      siteId,
+      event: eventName,
+      trimName: eligible.requireTrimSafety,
+    })
+  );
 }

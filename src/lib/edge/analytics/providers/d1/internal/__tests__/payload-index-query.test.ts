@@ -96,17 +96,22 @@ function setup(replica?: D1Database) {
   return { db, add, run, trace };
 }
 
-async function index(db: DatabaseSync, path: string, valueType: 1 | 2) {
+async function index(
+  db: DatabaseSync,
+  path: string,
+  valueType: 1 | 2,
+  eventNameId = 11,
+) {
   const definition = await payloadIndexOwnership(
-    { sitePk: 1, eventNameId: 11, path, valueType },
+    { sitePk: 1, eventNameId, path, valueType },
     now,
   );
   db.exec(definition.sqliteSchemaSql);
   db.prepare(
     `INSERT INTO event_payload_indexes(site_pk,event_name_id,path,value_type,
     physical_status, status, physical_index_name,definition_hash)
-    VALUES(1,11,?,?,'ready','effective',?,?)`,
-  ).run(path, valueType, definition.name, definition.hash);
+    VALUES(1,?,?,?,'ready','effective',?,?)`,
+  ).run(eventNameId, path, valueType, definition.name, definition.hash);
   return definition;
 }
 function scalar(
@@ -239,6 +244,96 @@ describe("managed payload indexes in canonical Event records", () => {
     expect(
       plan.filter(({ detail }) => String(detail).includes(definition.name)),
     ).toHaveLength(2);
+  });
+
+  it.each([false, true])(
+    "reads replica Records with exact identity and scoped TRIM rules after a name change (%s)",
+    async (remapped) => {
+      const replica = setup();
+      if (remapped) {
+        replica.db.exec(`UPDATE event_names SET name='old' WHERE id=11;
+        INSERT INTO event_names(id,site_pk,name) VALUES(31,1,'evt');
+        UPDATE events SET event_name_id=31 WHERE event_name_id=11`);
+        replica.add(1, 11, "old-rare", '{"plan":"rare"}', 14_000);
+      }
+      replica.db.exec(
+        "INSERT INTO event_names(id,site_pk,name) VALUES(32,1,' evt ')",
+      );
+      replica.add(1, 32, "historic-rare", '{"plan":"rare"}', 15_000);
+      const primary = setup(createSqliteD1Database(replica.db, replica.trace));
+      await index(primary.db, "/plan", 1);
+      const condition = scalar("/plan", "eq", "rare");
+      for (const [filters, expected] of [
+        [
+          filtersFor(condition),
+          ["plain", "two-keys", "escaped", "historic-rare"],
+        ],
+        [{ version: 1, root: condition }, ["plain", "two-keys", "escaped"]],
+      ] as const) {
+        const read = (allowSmartIndex: boolean) =>
+          primary.run((env) =>
+            queryEventRecordPageFromD1(env, "one", window, filters, {
+              ...options,
+              allowSmartIndex,
+            }),
+          );
+        const baseline = await read(false);
+        expect(baseline.rows.map(({ eventId }) => eventId)).toEqual(expected);
+        expect(await read(true)).toEqual(baseline);
+        expect(
+          replica.trace.preparedSql.some((sql) =>
+            sql.includes("smart_index_target"),
+          ),
+        ).toBe(true);
+        expect(
+          replica.trace.preparedSql.some((sql) =>
+            sql.includes("i.status='effective'"),
+          ),
+        ).toBe(false);
+      }
+    },
+  );
+
+  it("keeps the system name separate from a custom homonym on a stale replica", async () => {
+    const replica = setup();
+    replica.db
+      .exec(`UPDATE event_names SET name='@historical_purchase' WHERE id=-1;
+      INSERT INTO event_names(id,site_pk,name) VALUES(-150,NULL,'@purchase'),(15,1,'@purchase');`);
+    replica.add(1, -150, "system-match", '{"plan":"rare"}', 12_000);
+    replica.add(
+      1,
+      -1,
+      "historical",
+      '{"plan":"rare","orderId":"old","amountMinor":100,"currency":"USD"}',
+      13_000,
+    );
+    replica.add(1, 15, "custom-homonym", '{"plan":"rare"}', 14_000);
+    const primary = setup(createSqliteD1Database(replica.db, replica.trace));
+    await index(primary.db, "/plan", 1, -1);
+    const read = (allowSmartIndex: boolean) =>
+      primary.run((env) =>
+        queryEventRecordPageFromD1(
+          env,
+          "one",
+          window,
+          filtersFor(scalar("/plan", "eq", "rare")),
+          {
+            ...options,
+            eventName: { name: "@purchase", system: true },
+            allowSmartIndex,
+          },
+        ),
+      );
+    const baseline = await read(false);
+    expect(
+      baseline.rows.map(({ eventId, system }) => [eventId, Boolean(system)]),
+    ).toEqual([["system-match", true]]);
+    expect(await read(true)).toEqual(baseline);
+    expect(
+      replica.trace.preparedSql.some((sql) =>
+        sql.includes("smart_index_target"),
+      ),
+    ).toBe(true);
   });
 });
 

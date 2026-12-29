@@ -176,7 +176,7 @@ async function trialBudget(db: DatabaseRuntime, row: ManagedCandidate) {
   const size = facts.meta?.size_after;
   if (
     !estimate ||
-    Object.values(estimate).some(
+    [estimate.scoped, estimate.max_bytes, estimate.payload_bytes].some(
       (value) => !Number.isSafeInteger(value) || value < 0,
     )
   )
