@@ -25,7 +25,7 @@ export function previousComparisonWindow(
   const from = Math.max(0, Math.floor(window.from));
   const to = Math.max(from + 1, Math.floor(window.to));
   const span = Math.max(1, to - from);
-  const previousTo = Math.max(from - 1, 0);
+  const previousTo = from;
   const previousFrom = Math.max(previousTo - span, 0);
 
   if (previousFrom >= previousTo) return null;

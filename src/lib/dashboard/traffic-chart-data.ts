@@ -52,21 +52,28 @@ export function fillMissingTrafficData(
     (left, right) => left - right,
   );
   const fallbackFrom = sortedStarts[0] ?? 0;
-  const fallbackTo = sortedStarts[sortedStarts.length - 1] ?? fallbackFrom;
+  const lastObserved = sortedStarts[sortedStarts.length - 1] ?? fallbackFrom;
+  let fallbackEndExclusive = addZonedInterval(lastObserved, interval, timeZone);
+  if (
+    !Number.isFinite(fallbackEndExclusive) ||
+    fallbackEndExclusive <= lastObserved
+  ) {
+    fallbackEndExclusive = lastObserved + intervalStepMs(interval);
+  }
   const rangeFrom =
     Number.isFinite(range?.from) && Number(range?.from) > 0
       ? startOfZonedInterval(Number(range?.from ?? 0), interval, timeZone)
       : fallbackFrom;
-  const rangeTo = Number.isFinite(range?.to)
-    ? startOfZonedInterval(Number(range?.to ?? 0), interval, timeZone)
-    : fallbackTo;
+  const rangeEndExclusive = Number.isFinite(range?.to)
+    ? Number(range?.to)
+    : fallbackEndExclusive;
   const from = Math.min(rangeFrom, fallbackFrom);
-  const to = Math.max(from, Math.max(rangeTo, fallbackTo));
+  const endExclusive = Math.max(from, rangeEndExclusive, fallbackEndExclusive);
 
   const filled: TrafficChartPoint[] = [];
   const hardLimit = 2000;
   let current = from;
-  for (let index = 0; index < hardLimit && current <= to; index += 1) {
+  for (let index = 0; index < hardLimit && current < endExclusive; index += 1) {
     filled.push(
       bucketMap.get(current) ?? {
         timestampMs: current,

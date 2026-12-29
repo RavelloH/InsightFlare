@@ -32,9 +32,15 @@ import {
 import type { LogicalQueryNode, QuerySource, Relation } from "./plan";
 import type { ProjectNode } from "./plan";
 
+interface DirectColumnRef {
+  readonly alias: string;
+  readonly sqlName: string;
+}
+
 export interface ScopeBinding {
   readonly alias: string;
   readonly fieldNames?: readonly string[];
+  readonly directColumns?: readonly (DirectColumnRef | undefined)[];
 }
 
 interface RenderContext {
@@ -42,6 +48,7 @@ interface RenderContext {
   queryAlias: number;
   leftAlias: number;
   rightAlias: number;
+  readonly fuseDerivedTables: boolean;
   readonly sharedRelations: ReadonlyMap<LogicalQueryNode, string>;
   readonly directScanProjections: ReadonlyMap<
     ProjectNode,
@@ -100,6 +107,8 @@ function resolveColumn(
       "invalid_plan",
       `No SQL scope is available for column "${expression.name}"`,
     );
+  const direct = binding.directColumns?.[expression.index];
+  if (direct) return column(expression.index, direct.alias, direct.sqlName);
   return column(
     expression.index,
     binding.alias,
@@ -277,7 +286,1042 @@ function extendScopes(
   return new Map([...outerScopes, ...bindings]);
 }
 
+interface ProjectedColumn {
+  readonly expr: SqlFragment;
+  readonly directColumn?: DirectColumnRef;
+}
+
+interface SelectBlock {
+  readonly distinct: boolean;
+  readonly hasAggregates: boolean;
+  readonly projections: readonly ProjectedColumn[];
+  readonly from: SqlFragment;
+  readonly where: readonly SqlFragment[];
+  readonly groupBy: readonly SqlFragment[];
+  readonly orderBy: readonly SqlFragment[];
+  readonly limit?: SqlFragment;
+  readonly offset?: SqlFragment;
+}
+
+type CompiledNodeResult =
+  | { readonly kind: "select"; readonly block: SelectBlock }
+  | { readonly kind: "sql"; readonly fragment: SqlFragment };
+
+interface CompiledFromItem {
+  readonly from: SqlFragment;
+  readonly projections: readonly ProjectedColumn[];
+  readonly scopeBinding: ScopeBinding;
+}
+
+function isBaseFusible(block: SelectBlock): boolean {
+  return (
+    !block.distinct &&
+    !block.hasAggregates &&
+    block.groupBy.length === 0 &&
+    block.orderBy.length === 0 &&
+    block.limit === undefined
+  );
+}
+
+function directColumnsOf(
+  projections: readonly ProjectedColumn[],
+): readonly (DirectColumnRef | undefined)[] {
+  return projections.map((projection) => projection.directColumn);
+}
+
+function allProjectionsDirect(
+  projections: readonly ProjectedColumn[],
+): boolean {
+  return projections.every(
+    (projection) => projection.directColumn !== undefined,
+  );
+}
+
+function expressionReferencedColumnsDirect(
+  expression: SqlExpression,
+  targetScope: RelationScope,
+  directColumns: readonly (DirectColumnRef | undefined)[],
+): boolean {
+  switch (expression.kind) {
+    case "column":
+      return (
+        expression.scope !== targetScope ||
+        directColumns[expression.index] !== undefined
+      );
+    case "parameter":
+    case "excluded":
+    case "unixepoch":
+      return true;
+    case "binary":
+      return (
+        expressionReferencedColumnsDirect(
+          expression.left,
+          targetScope,
+          directColumns,
+        ) &&
+        expressionReferencedColumnsDirect(
+          expression.right,
+          targetScope,
+          directColumns,
+        )
+      );
+    case "boolean":
+    case "coalesce":
+      return expression.expressions.every((item) =>
+        expressionReferencedColumnsDirect(item, targetScope, directColumns),
+      );
+    case "not":
+    case "null-check":
+    case "in-list":
+      return expressionReferencedColumnsDirect(
+        expression.expression,
+        targetScope,
+        directColumns,
+      );
+    case "function":
+      return expression.arguments.every((item) =>
+        expressionReferencedColumnsDirect(item, targetScope, directColumns),
+      );
+    case "aggregate":
+      return (
+        !expression.expression ||
+        expressionReferencedColumnsDirect(
+          expression.expression,
+          targetScope,
+          directColumns,
+        )
+      );
+    case "case":
+      return (
+        expression.branches.every(
+          (branch) =>
+            expressionReferencedColumnsDirect(
+              branch.when,
+              targetScope,
+              directColumns,
+            ) &&
+            expressionReferencedColumnsDirect(
+              branch.then,
+              targetScope,
+              directColumns,
+            ),
+        ) &&
+        (!expression.else ||
+          expressionReferencedColumnsDirect(
+            expression.else,
+            targetScope,
+            directColumns,
+          ))
+      );
+    case "in-subquery":
+      return (
+        expressionReferencedColumnsDirect(
+          expression.expression,
+          targetScope,
+          directColumns,
+        ) &&
+        nodeReferencedColumnsDirect(
+          expression.query.node,
+          targetScope,
+          directColumns,
+        )
+      );
+    case "scalar-subquery":
+      return nodeReferencedColumnsDirect(
+        expression.query.node,
+        targetScope,
+        directColumns,
+      );
+  }
+}
+
+function nodeReferencedColumnsDirect(
+  node: LogicalQueryNode,
+  targetScope: RelationScope,
+  directColumns: readonly (DirectColumnRef | undefined)[],
+): boolean {
+  switch (node.kind) {
+    case "scan":
+      return true;
+    case "filter":
+      return (
+        expressionReferencedColumnsDirect(
+          node.predicate,
+          targetScope,
+          directColumns,
+        ) &&
+        nodeReferencedColumnsDirect(node.input.node, targetScope, directColumns)
+      );
+    case "project":
+      return (
+        node.projections.every((projection) =>
+          expressionReferencedColumnsDirect(
+            projection.expression,
+            targetScope,
+            directColumns,
+          ),
+        ) &&
+        nodeReferencedColumnsDirect(node.input.node, targetScope, directColumns)
+      );
+    case "join":
+    case "semi-join":
+    case "anti-join":
+      return (
+        expressionReferencedColumnsDirect(
+          node.condition,
+          targetScope,
+          directColumns,
+        ) &&
+        nodeReferencedColumnsDirect(
+          node.left.node,
+          targetScope,
+          directColumns,
+        ) &&
+        nodeReferencedColumnsDirect(node.right.node, targetScope, directColumns)
+      );
+    case "aggregate":
+      return (
+        node.groups.every((group) =>
+          expressionReferencedColumnsDirect(
+            group.expression,
+            targetScope,
+            directColumns,
+          ),
+        ) &&
+        node.aggregates.every((agg) =>
+          expressionReferencedColumnsDirect(
+            agg.expression,
+            targetScope,
+            directColumns,
+          ),
+        ) &&
+        nodeReferencedColumnsDirect(node.input.node, targetScope, directColumns)
+      );
+    case "distinct":
+      return nodeReferencedColumnsDirect(
+        node.input.node,
+        targetScope,
+        directColumns,
+      );
+    case "sort":
+      return (
+        node.keys.every((key) =>
+          expressionReferencedColumnsDirect(
+            key.expression,
+            targetScope,
+            directColumns,
+          ),
+        ) &&
+        nodeReferencedColumnsDirect(node.input.node, targetScope, directColumns)
+      );
+    case "limit":
+      return (
+        expressionReferencedColumnsDirect(
+          node.count,
+          targetScope,
+          directColumns,
+        ) &&
+        (!node.offset ||
+          expressionReferencedColumnsDirect(
+            node.offset,
+            targetScope,
+            directColumns,
+          )) &&
+        nodeReferencedColumnsDirect(node.input.node, targetScope, directColumns)
+      );
+    case "union":
+      return (
+        nodeReferencedColumnsDirect(
+          node.left.node,
+          targetScope,
+          directColumns,
+        ) &&
+        nodeReferencedColumnsDirect(node.right.node, targetScope, directColumns)
+      );
+  }
+}
+
+function allReferencedColumnsDirect(
+  expressions: readonly SqlExpression[],
+  targetScope: RelationScope,
+  directColumns: readonly (DirectColumnRef | undefined)[],
+): boolean {
+  return expressions.every((expression) =>
+    expressionReferencedColumnsDirect(expression, targetScope, directColumns),
+  );
+}
+
+function expressionContainsAggregate(expression: SqlExpression): boolean {
+  switch (expression.kind) {
+    case "aggregate":
+      return true;
+    case "column":
+    case "parameter":
+    case "excluded":
+    case "unixepoch":
+    case "scalar-subquery":
+      return false;
+    case "binary":
+      return (
+        expressionContainsAggregate(expression.left) ||
+        expressionContainsAggregate(expression.right)
+      );
+    case "boolean":
+    case "coalesce":
+      return expression.expressions.some(expressionContainsAggregate);
+    case "not":
+    case "null-check":
+    case "in-list":
+    case "in-subquery":
+      return expressionContainsAggregate(expression.expression);
+    case "function":
+      return expression.arguments.some(expressionContainsAggregate);
+    case "case":
+      return (
+        expression.branches.some(
+          (branch) =>
+            expressionContainsAggregate(branch.when) ||
+            expressionContainsAggregate(branch.then),
+        ) ||
+        (expression.else !== undefined &&
+          expressionContainsAggregate(expression.else))
+      );
+  }
+}
+
+function combinePredicates(predicates: readonly SqlFragment[]): SqlFragment {
+  return predicates.length === 1
+    ? predicates[0]!
+    : join(
+        predicates.map((predicate) => parenthesize(predicate)),
+        text(" AND "),
+      );
+}
+
+function renderSelectBlock(
+  block: SelectBlock,
+  outputNames?: readonly string[],
+): SqlFragment {
+  const selections = block.projections.map((projection, index) =>
+    concat(
+      projection.expr,
+      text(" AS "),
+      outputNames ? identifier(outputNames[index]!) : text(`"_c${index}"`),
+    ),
+  );
+  return concat(
+    text(block.distinct ? "SELECT DISTINCT " : "SELECT "),
+    join(selections),
+    text(" FROM "),
+    block.from,
+    ...(block.where.length === 0
+      ? []
+      : [text(" WHERE "), combinePredicates(block.where)]),
+    ...(block.groupBy.length === 0
+      ? []
+      : [text(" GROUP BY "), join(block.groupBy)]),
+    ...(block.orderBy.length === 0
+      ? []
+      : [text(" ORDER BY "), join(block.orderBy)]),
+    ...(block.limit === undefined
+      ? []
+      : [
+          text(" LIMIT "),
+          block.limit,
+          ...(block.offset === undefined
+            ? []
+            : [text(" OFFSET "), block.offset]),
+        ]),
+  );
+}
+
+function renderCompiledNode(result: CompiledNodeResult): SqlFragment {
+  return result.kind === "select"
+    ? renderSelectBlock(result.block)
+    : result.fragment;
+}
+
+function projectionsForDirectColumns(
+  directColumns: readonly DirectColumnRef[],
+): readonly ProjectedColumn[] {
+  return directColumns.map((directColumn, index) => ({
+    expr: column(index, directColumn.alias, directColumn.sqlName),
+    directColumn,
+  }));
+}
+
+function selectBlockFromFromItem(item: CompiledFromItem): SelectBlock {
+  return {
+    distinct: false,
+    hasAggregates: false,
+    projections: item.projections,
+    from: item.from,
+    where: [],
+    groupBy: [],
+    orderBy: [],
+  };
+}
+
+function wrapCompiledAsFromItem(
+  compiled: CompiledNodeResult,
+  width: number,
+  context: RenderContext,
+  prefix: "q" | "l" | "r",
+): CompiledFromItem {
+  const alias = nextAlias(context, prefix);
+  const directColumns: DirectColumnRef[] = Array.from(
+    { length: width },
+    (_, index) => ({ alias, sqlName: `_c${index}` }),
+  );
+  return {
+    from: concat(
+      parenthesize(renderCompiledNode(compiled)),
+      text(" AS "),
+      identifier(alias),
+    ),
+    projections: projectionsForDirectColumns(directColumns),
+    scopeBinding: { alias },
+  };
+}
+
+function isDirectFromNode(
+  node: LogicalQueryNode,
+  context: RenderContext,
+): boolean {
+  const sharedName = context.sharedRelations.get(node);
+  if (sharedName && context.bypassSharedNode !== node) return true;
+  if (node.kind === "scan") return true;
+  if (node.kind === "project" && context.directScanProjections.has(node))
+    return true;
+  return false;
+}
+
+function compileFromItem(
+  node: LogicalQueryNode,
+  context: RenderContext,
+  outerScopes: ReadonlyMap<RelationScope, ScopeBinding>,
+  prefix: "t" | "q" | "l" | "r",
+): CompiledFromItem {
+  const sharedName = context.sharedRelations.get(node);
+  if (sharedName && context.bypassSharedNode !== node) {
+    const alias = nextAlias(context, prefix === "t" ? "q" : prefix);
+    const directColumns: DirectColumnRef[] = Array.from(
+      { length: node.fields.length },
+      (_, index) => ({ alias, sqlName: `_c${index}` }),
+    );
+    return {
+      from: concat(identifier(sharedName), text(" AS "), identifier(alias)),
+      projections: projectionsForDirectColumns(directColumns),
+      scopeBinding: { alias },
+    };
+  }
+  if (node.kind === "scan") {
+    const alias = nextAlias(context, "t");
+    const sqlNames = Object.values(node.table.columns).map(
+      (item) => item.sqlName,
+    );
+    const directColumns: DirectColumnRef[] = sqlNames.map((sqlName) => ({
+      alias,
+      sqlName,
+    }));
+    return {
+      from: concat(
+        identifier(node.table.name),
+        text(" AS "),
+        identifier(alias),
+      ),
+      projections: projectionsForDirectColumns(directColumns),
+      scopeBinding: { alias, fieldNames: sqlNames },
+    };
+  }
+  if (node.kind === "project") {
+    const directScanProjection = context.directScanProjections.get(node);
+    if (directScanProjection) {
+      const alias = nextAlias(context, "t");
+      const directColumns: DirectColumnRef[] =
+        directScanProjection.sqlColumnNames.map((sqlName) => ({
+          alias,
+          sqlName,
+        }));
+      return {
+        from: concat(
+          identifier(directScanProjection.scan.table.name),
+          text(" AS "),
+          identifier(alias),
+        ),
+        projections: projectionsForDirectColumns(directColumns),
+        scopeBinding: {
+          alias,
+          fieldNames: directScanProjection.sqlColumnNames,
+        },
+      };
+    }
+  }
+  const compiled = compileNodeResult(node, context, outerScopes);
+  return wrapCompiledAsFromItem(
+    compiled,
+    node.fields.length,
+    context,
+    prefix === "t" ? "q" : prefix,
+  );
+}
+
+function compileNodeResult(
+  node: LogicalQueryNode,
+  context: RenderContext,
+  outerScopes: ReadonlyMap<RelationScope, ScopeBinding>,
+): CompiledNodeResult {
+  if (!context.fuseDerivedTables) {
+    return {
+      kind: "sql",
+      fragment: compileNodeUnfused(node, context, outerScopes),
+    };
+  }
+  const sharedName = context.sharedRelations.get(node);
+  if (sharedName && context.bypassSharedNode !== node) {
+    return {
+      kind: "select",
+      block: selectBlockFromFromItem(
+        compileFromItem(node, context, outerScopes, "q"),
+      ),
+    };
+  }
+  switch (node.kind) {
+    case "scan":
+      return {
+        kind: "select",
+        block: selectBlockFromFromItem(
+          compileFromItem(node, context, outerScopes, "t"),
+        ),
+      };
+    case "filter": {
+      const child = compileNodeResult(node.input.node, context, outerScopes);
+      if (child.kind === "select" && isBaseFusible(child.block)) {
+        const directColumns = directColumnsOf(child.block.projections);
+        if (
+          allReferencedColumnsDirect(
+            [node.predicate],
+            node.input.scope,
+            directColumns,
+          )
+        ) {
+          const scopes = extendScopes(outerScopes, [
+            [node.input.scope, { alias: "", directColumns }],
+          ]);
+          const predicate = compileD1Expression(
+            node.predicate,
+            scopes,
+            context,
+          );
+          return {
+            kind: "select",
+            block: {
+              ...child.block,
+              where: [...child.block.where, predicate],
+            },
+          };
+        }
+      }
+      const fromItem = wrapCompiledAsFromItem(
+        child,
+        node.input.fields.length,
+        context,
+        "q",
+      );
+      const scopes = extendScopes(outerScopes, [
+        [node.input.scope, fromItem.scopeBinding],
+      ]);
+      const predicate = compileD1Expression(node.predicate, scopes, context);
+      return {
+        kind: "select",
+        block: {
+          ...selectBlockFromFromItem(fromItem),
+          where: [predicate],
+        },
+      };
+    }
+    case "project": {
+      if (context.directScanProjections.has(node)) {
+        return {
+          kind: "select",
+          block: selectBlockFromFromItem(
+            compileFromItem(node, context, outerScopes, "t"),
+          ),
+        };
+      }
+      const child = compileNodeResult(node.input.node, context, outerScopes);
+      const hasAggregates = node.projections.some((projection) =>
+        expressionContainsAggregate(projection.expression),
+      );
+      if (
+        child.kind === "select" &&
+        isBaseFusible(child.block) &&
+        allProjectionsDirect(child.block.projections)
+      ) {
+        const directColumns = directColumnsOf(child.block.projections);
+        if (
+          allReferencedColumnsDirect(
+            node.projections.map((projection) => projection.expression),
+            node.input.scope,
+            directColumns,
+          )
+        ) {
+          const scopes = extendScopes(outerScopes, [
+            [node.input.scope, { alias: "", directColumns }],
+          ]);
+          const projections: ProjectedColumn[] = node.projections.map(
+            (projection) => {
+              const expr = compileD1Expression(
+                projection.expression,
+                scopes,
+                context,
+              );
+              const directColumn =
+                projection.expression.kind === "column" &&
+                projection.expression.scope === node.input.scope
+                  ? directColumns[projection.expression.index]
+                  : undefined;
+              return directColumn ? { expr, directColumn } : { expr };
+            },
+          );
+          return {
+            kind: "select",
+            block: {
+              ...child.block,
+              hasAggregates,
+              projections,
+            },
+          };
+        }
+      }
+      const fromItem = wrapCompiledAsFromItem(
+        child,
+        node.input.fields.length,
+        context,
+        "q",
+      );
+      const scopes = extendScopes(outerScopes, [
+        [node.input.scope, fromItem.scopeBinding],
+      ]);
+      const fromDirectColumns = directColumnsOf(fromItem.projections);
+      const projections: ProjectedColumn[] = node.projections.map(
+        (projection) => {
+          const expr = compileD1Expression(
+            projection.expression,
+            scopes,
+            context,
+          );
+          const directColumn =
+            projection.expression.kind === "column" &&
+            projection.expression.scope === node.input.scope
+              ? fromDirectColumns[projection.expression.index]
+              : undefined;
+          return directColumn ? { expr, directColumn } : { expr };
+        },
+      );
+      return {
+        kind: "select",
+        block: {
+          ...selectBlockFromFromItem(fromItem),
+          hasAggregates,
+          projections,
+        },
+      };
+    }
+    case "join": {
+      const leftItem = compileFromItem(
+        node.left.node,
+        context,
+        outerScopes,
+        "l",
+      );
+      const rightItem = compileFromItem(
+        node.right.node,
+        context,
+        outerScopes,
+        "r",
+      );
+      const scopes = extendScopes(outerScopes, [
+        [node.left.scope, leftItem.scopeBinding],
+        [node.right.scope, rightItem.scopeBinding],
+      ]);
+      const from = concat(
+        leftItem.from,
+        text(node.joinType === "left" ? " LEFT JOIN " : " INNER JOIN "),
+        rightItem.from,
+        text(" ON "),
+        compileD1Expression(node.condition, scopes, context),
+      );
+      return {
+        kind: "select",
+        block: {
+          distinct: false,
+          hasAggregates: false,
+          projections: [...leftItem.projections, ...rightItem.projections],
+          from,
+          where: [],
+          groupBy: [],
+          orderBy: [],
+        },
+      };
+    }
+    case "semi-join":
+    case "anti-join": {
+      const leftChild = compileNodeResult(node.left.node, context, outerScopes);
+      let leftBlock: SelectBlock;
+      let leftScopeBinding: ScopeBinding;
+      if (leftChild.kind === "select" && isBaseFusible(leftChild.block)) {
+        const leftDirectColumns = directColumnsOf(leftChild.block.projections);
+        if (
+          allReferencedColumnsDirect(
+            [node.condition],
+            node.left.scope,
+            leftDirectColumns,
+          )
+        ) {
+          leftBlock = leftChild.block;
+          leftScopeBinding = { alias: "", directColumns: leftDirectColumns };
+        } else {
+          const leftItem = wrapCompiledAsFromItem(
+            leftChild,
+            node.left.fields.length,
+            context,
+            "l",
+          );
+          leftBlock = selectBlockFromFromItem(leftItem);
+          leftScopeBinding = leftItem.scopeBinding;
+        }
+      } else {
+        const leftItem = wrapCompiledAsFromItem(
+          leftChild,
+          node.left.fields.length,
+          context,
+          "l",
+        );
+        leftBlock = selectBlockFromFromItem(leftItem);
+        leftScopeBinding = leftItem.scopeBinding;
+      }
+
+      let rightFrom: SqlFragment;
+      let rightWhere: readonly SqlFragment[] = [];
+      let rightScopeBinding: ScopeBinding;
+      if (isDirectFromNode(node.right.node, context)) {
+        const rightItem = compileFromItem(
+          node.right.node,
+          context,
+          outerScopes,
+          "r",
+        );
+        rightFrom = rightItem.from;
+        rightScopeBinding = rightItem.scopeBinding;
+      } else {
+        const rightChild = compileNodeResult(
+          node.right.node,
+          context,
+          outerScopes,
+        );
+        if (
+          rightChild.kind === "select" &&
+          isBaseFusible(rightChild.block) &&
+          allProjectionsDirect(rightChild.block.projections)
+        ) {
+          const rightDirectColumns = directColumnsOf(
+            rightChild.block.projections,
+          );
+          if (
+            allReferencedColumnsDirect(
+              [node.condition],
+              node.right.scope,
+              rightDirectColumns,
+            )
+          ) {
+            rightFrom = rightChild.block.from;
+            rightWhere = rightChild.block.where;
+            rightScopeBinding = {
+              alias: "",
+              directColumns: rightDirectColumns,
+            };
+          } else {
+            const rightItem = wrapCompiledAsFromItem(
+              rightChild,
+              node.right.fields.length,
+              context,
+              "r",
+            );
+            rightFrom = rightItem.from;
+            rightScopeBinding = rightItem.scopeBinding;
+          }
+        } else {
+          const rightItem = wrapCompiledAsFromItem(
+            rightChild,
+            node.right.fields.length,
+            context,
+            "r",
+          );
+          rightFrom = rightItem.from;
+          rightScopeBinding = rightItem.scopeBinding;
+        }
+      }
+
+      const scopes = extendScopes(outerScopes, [
+        [node.left.scope, leftScopeBinding],
+        [node.right.scope, rightScopeBinding],
+      ]);
+      const condition = compileD1Expression(node.condition, scopes, context);
+      const existsPredicate = concat(
+        text(
+          node.kind === "semi-join"
+            ? "EXISTS (SELECT 1 FROM "
+            : "NOT EXISTS (SELECT 1 FROM ",
+        ),
+        rightFrom,
+        text(" WHERE "),
+        combinePredicates([...rightWhere, condition]),
+        text(")"),
+      );
+      return {
+        kind: "select",
+        block: {
+          ...leftBlock,
+          where: [...leftBlock.where, existsPredicate],
+        },
+      };
+    }
+    case "aggregate": {
+      const child = compileNodeResult(node.input.node, context, outerScopes);
+      const aggregateExpressions = [
+        ...node.groups.map((group) => group.expression),
+        ...node.aggregates.map((agg) => agg.expression),
+      ];
+      if (
+        child.kind === "select" &&
+        isBaseFusible(child.block) &&
+        allProjectionsDirect(child.block.projections)
+      ) {
+        const directColumns = directColumnsOf(child.block.projections);
+        if (
+          allReferencedColumnsDirect(
+            aggregateExpressions,
+            node.input.scope,
+            directColumns,
+          )
+        ) {
+          const scopes = extendScopes(outerScopes, [
+            [node.input.scope, { alias: "", directColumns }],
+          ]);
+          const projections: ProjectedColumn[] = [
+            ...node.groups,
+            ...node.aggregates,
+          ].map((projection) => ({
+            expr: compileD1Expression(projection.expression, scopes, context),
+          }));
+          const groupBy = node.groups.map((group) =>
+            compileD1Expression(group.expression, scopes, context),
+          );
+          return {
+            kind: "select",
+            block: {
+              ...child.block,
+              hasAggregates: true,
+              projections,
+              groupBy,
+            },
+          };
+        }
+      }
+      const fromItem = wrapCompiledAsFromItem(
+        child,
+        node.input.fields.length,
+        context,
+        "q",
+      );
+      const scopes = extendScopes(outerScopes, [
+        [node.input.scope, fromItem.scopeBinding],
+      ]);
+      const projections: ProjectedColumn[] = [
+        ...node.groups,
+        ...node.aggregates,
+      ].map((projection) => ({
+        expr: compileD1Expression(projection.expression, scopes, context),
+      }));
+      const groupBy = node.groups.map((group) =>
+        compileD1Expression(group.expression, scopes, context),
+      );
+      return {
+        kind: "select",
+        block: {
+          ...selectBlockFromFromItem(fromItem),
+          hasAggregates: true,
+          projections,
+          groupBy,
+        },
+      };
+    }
+    case "distinct": {
+      const child = compileNodeResult(node.input.node, context, outerScopes);
+      if (
+        child.kind === "select" &&
+        !child.block.hasAggregates &&
+        child.block.groupBy.length === 0 &&
+        child.block.orderBy.length === 0 &&
+        child.block.limit === undefined
+      ) {
+        return {
+          kind: "select",
+          block: {
+            ...child.block,
+            distinct: true,
+          },
+        };
+      }
+      const fromItem = wrapCompiledAsFromItem(
+        child,
+        node.input.fields.length,
+        context,
+        "q",
+      );
+      return {
+        kind: "select",
+        block: {
+          ...selectBlockFromFromItem(fromItem),
+          distinct: true,
+        },
+      };
+    }
+    case "sort": {
+      const child = compileNodeResult(node.input.node, context, outerScopes);
+      const hasAggregates = node.keys.some((key) =>
+        expressionContainsAggregate(key.expression),
+      );
+      if (child.kind === "select" && isBaseFusible(child.block)) {
+        const directColumns = directColumnsOf(child.block.projections);
+        if (
+          allReferencedColumnsDirect(
+            node.keys.map((key) => key.expression),
+            node.input.scope,
+            directColumns,
+          )
+        ) {
+          const scopes = extendScopes(outerScopes, [
+            [node.input.scope, { alias: "", directColumns }],
+          ]);
+          const orderBy = node.keys.map((key) =>
+            concat(
+              compileD1Expression(key.expression, scopes, context),
+              text(` ${key.direction}`),
+            ),
+          );
+          return {
+            kind: "select",
+            block: {
+              ...child.block,
+              hasAggregates,
+              orderBy,
+            },
+          };
+        }
+      }
+      const fromItem = wrapCompiledAsFromItem(
+        child,
+        node.input.fields.length,
+        context,
+        "q",
+      );
+      const scopes = extendScopes(outerScopes, [
+        [node.input.scope, fromItem.scopeBinding],
+      ]);
+      const orderBy = node.keys.map((key) =>
+        concat(
+          compileD1Expression(key.expression, scopes, context),
+          text(` ${key.direction}`),
+        ),
+      );
+      return {
+        kind: "select",
+        block: {
+          ...selectBlockFromFromItem(fromItem),
+          hasAggregates,
+          orderBy,
+        },
+      };
+    }
+    case "limit": {
+      const child = compileNodeResult(node.input.node, context, outerScopes);
+      const limitExpr = compileD1Expression(node.count, outerScopes, context);
+      const offsetExpr = node.offset
+        ? compileD1Expression(node.offset, outerScopes, context)
+        : undefined;
+      if (child.kind === "select" && child.block.limit === undefined) {
+        return {
+          kind: "select",
+          block: {
+            ...child.block,
+            limit: limitExpr,
+            ...(offsetExpr === undefined ? {} : { offset: offsetExpr }),
+          },
+        };
+      }
+      const fromItem = wrapCompiledAsFromItem(
+        child,
+        node.input.fields.length,
+        context,
+        "q",
+      );
+      return {
+        kind: "select",
+        block: {
+          ...selectBlockFromFromItem(fromItem),
+          limit: limitExpr,
+          ...(offsetExpr === undefined ? {} : { offset: offsetExpr }),
+        },
+      };
+    }
+    case "union": {
+      const compileBranch = (
+        branchNode: LogicalQueryNode,
+        prefix: "l" | "r",
+      ): SqlFragment => {
+        const compiled = compileNodeResult(branchNode, context, outerScopes);
+        if (
+          compiled.kind === "select" &&
+          compiled.block.orderBy.length === 0 &&
+          compiled.block.limit === undefined
+        ) {
+          return renderSelectBlock(compiled.block);
+        }
+        const alias = nextAlias(context, prefix);
+        return concat(
+          text("SELECT "),
+          join(outputList(node.fields.length, alias)),
+          text(" FROM "),
+          parenthesize(renderCompiledNode(compiled)),
+          text(" AS "),
+          identifier(alias),
+        );
+      };
+      const leftBranch = compileBranch(node.left.node, "l");
+      const rightBranch = compileBranch(node.right.node, "r");
+      return {
+        kind: "sql",
+        fragment: concat(
+          leftBranch,
+          text(node.all ? " UNION ALL " : " UNION "),
+          rightBranch,
+        ),
+      };
+    }
+  }
+}
+
 function compileNode(
+  node: LogicalQueryNode,
+  context: RenderContext,
+  outerScopes: ReadonlyMap<RelationScope, ScopeBinding>,
+): SqlFragment {
+  return renderCompiledNode(compileNodeResult(node, context, outerScopes));
+}
+
+function compileNodeUnfused(
   node: LogicalQueryNode,
   context: RenderContext,
   outerScopes: ReadonlyMap<RelationScope, ScopeBinding>,
@@ -545,6 +1589,27 @@ function compileQuerySource(
   context: RenderContext,
   outerScopes: ReadonlyMap<RelationScope, ScopeBinding>,
 ): SqlFragment {
+  if (context.fuseDerivedTables) {
+    const compiled = compileNodeResult(source.node, context, outerScopes);
+    if (compiled.kind === "select") {
+      return renderSelectBlock(
+        compiled.block,
+        source.fields.map((field) => field.name),
+      );
+    }
+    const alias = nextAlias(context, "q");
+    const projections = source.fields.map((field, index) =>
+      concat(column(index, alias), text(" AS "), identifier(field.name)),
+    );
+    return concat(
+      text("SELECT "),
+      join(projections),
+      text(" FROM "),
+      parenthesize(compiled.fragment),
+      text(" AS "),
+      identifier(alias),
+    );
+  }
   const inner = compileNode(source.node, context, outerScopes);
   const alias = nextAlias(context, "q");
   const projections = source.fields.map((field, index) =>
@@ -565,12 +1630,14 @@ function renderContext(
   membershipStrategies?: RenderContext["membershipStrategies"],
   membershipUsage?: RenderContext["membershipUsage"],
   directScanProjections: RenderContext["directScanProjections"] = new Map(),
+  fuseDerivedTables = false,
 ): RenderContext {
   return {
     scanAlias: 0,
     queryAlias: 0,
     leftAlias: 0,
     rightAlias: 0,
+    fuseDerivedTables,
     sharedRelations,
     directScanProjections,
     ...(membershipStrategies ? { membershipStrategies } : {}),
@@ -680,6 +1747,7 @@ function optimizeForFinalShape(physical: PhysicalQueryPlan<object>): {
     undefined,
     membershipUsage,
     directScanProjections,
+    true,
   );
   const definitions = sharedRelations.map((shared) => {
     context.bypassSharedNode = shared.node;
@@ -758,8 +1826,15 @@ function renderAndBudget(
         membershipStrategies,
         undefined,
         directScanProjections,
+        true,
       )
-    : renderContext(sharedNames, membershipStrategies);
+    : renderContext(
+        sharedNames,
+        membershipStrategies,
+        undefined,
+        new Map(),
+        false,
+      );
   const definitions = sharedRelations.map((shared) => {
     context.bypassSharedNode = shared.node;
     const body = compileNode(shared.node, context, new Map());
