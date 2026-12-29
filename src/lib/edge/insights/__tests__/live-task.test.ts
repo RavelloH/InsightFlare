@@ -16,7 +16,10 @@ import { IS_LOCAL_HOST_SQL, LOCAL_HOST } from "@/lib/edge/insights/local-host";
 import { runInsightTask } from "@/lib/edge/insights/task";
 import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
 import type { Env } from "@/lib/edge/types";
-import { runNotificationTick } from "@/lib/notifications/edge/notification-task";
+import {
+  runNotificationTick,
+  sendLiveInsights,
+} from "@/lib/notifications/edge/notification-task";
 import {
   createNotificationRule,
   type NotificationRecipientConfig,
@@ -480,6 +483,32 @@ describe("the last hours of a site", () => {
         )
         .get()!.days,
     ).toBe(30);
+  });
+
+  it("stops sending live insight rules when shouldStop triggers", async () => {
+    await start();
+    await createRule(["live"]);
+    await createRule(["live"]);
+    ordinary(TODAY + 4 * HOUR, TODAY + 14 * HOUR);
+    crowd(TODAY + 13.6 * HOUR, 60);
+    vi.setSystemTime(TODAY + 14 * HOUR);
+    // Run live detection once without sending notifications.
+    const ctx = context();
+    await runInsightTask({
+      ...ctx,
+      shouldStop: () => (messages().length >= 1 ? "subrequest_limit" : null),
+    });
+    expect(messages()).toHaveLength(1);
+
+    // Calling sendLiveInsights directly when already stopped sends nothing.
+    const sentBefore = messages().length;
+    await expect(
+      sendLiveInsights({
+        ...context(),
+        shouldStop: () => "subrequest_limit",
+      }),
+    ).resolves.toBe(0);
+    expect(messages()).toHaveLength(sentBefore);
   });
 });
 

@@ -6,8 +6,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import {
   buildInsightDays,
+  findMissingInsightDays,
+  insightDayChunkSize,
   readInsightDays,
 } from "@/lib/edge/insights/day-store";
+import {
+  createSubrequestBudget,
+  withSubrequestBudget,
+} from "@/lib/edge/scheduled-tasks/subrequest-budget";
 import type { Env } from "@/lib/edge/types";
 import { insightDayAt, insightDayStartMs } from "@/lib/insights/calendar";
 
@@ -355,5 +361,142 @@ describe("insight days", () => {
     expect(
       db.prepare("SELECT COUNT(*) AS days FROM site_insight_days").get(),
     ).toMatchObject({ days: 0 });
+  });
+
+  it("sizes day chunks dynamically and completes a 92-day backfill under a 50-subrequest D1 limit", async () => {
+    expect(insightDayChunkSize(undefined, false)).toBe(7);
+    expect(insightDayChunkSize(28, false)).toBe(7);
+    expect(insightDayChunkSize(12, false)).toBe(5);
+    expect(insightDayChunkSize(4, false)).toBe(1);
+    expect(insightDayChunkSize(3, false)).toBe(0);
+    expect(insightDayChunkSize(5, true)).toBe(1);
+    expect(insightDayChunkSize(4, true)).toBe(0);
+
+    const lastDay = dayOf("2026-12-10");
+    const firstDay = lastDay - 91;
+    for (let day = firstDay; day <= lastDay; day += 1) {
+      const iso = new Date(day * 86_400_000 + 11 * 3_600_000).toISOString();
+      visit(iso, { visitor_id: `visitor-${day}` });
+    }
+
+    const createCountingD1 = (limit: number) => {
+      const base = createSqliteD1Database(db);
+      let subrequests = 0;
+      const bump = () => {
+        subrequests += 1;
+        if (subrequests > limit) {
+          throw new Error(`Too many subrequests (${subrequests} > ${limit})`);
+        }
+      };
+      const rawMap = new WeakMap<object, D1PreparedStatement>();
+      const wrapWithRaw = (stmt: D1PreparedStatement): D1PreparedStatement => {
+        const proxy = new Proxy(stmt, {
+          get(target, prop, receiver) {
+            if (prop === "bind") {
+              return (...args: unknown[]) => wrapWithRaw(target.bind(...args));
+            }
+            if (
+              prop === "all" ||
+              prop === "first" ||
+              prop === "run" ||
+              prop === "raw"
+            ) {
+              return (...args: unknown[]) => {
+                bump();
+                return (
+                  target[prop] as (...values: unknown[]) => Promise<unknown>
+                )(...args);
+              };
+            }
+            const value = Reflect.get(target, prop, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+        rawMap.set(proxy, stmt);
+        return proxy;
+      };
+      const d1 = {
+        prepare(sql: string) {
+          return wrapWithRaw(base.prepare(sql));
+        },
+        batch(batchStatements: D1PreparedStatement[]) {
+          bump();
+          return base.batch(
+            batchStatements.map((item) => rawMap.get(item) ?? item),
+          );
+        },
+      } as unknown as D1Database;
+      return {
+        d1,
+        count: () => subrequests,
+        reset: () => {
+          subrequests = 0;
+        },
+      };
+    };
+
+    const runBackfill = async (withGoal: boolean) => {
+      if (withGoal) {
+        goal("goal-home", 'page.path eq "/"');
+        db.exec("DELETE FROM site_insight_days");
+      }
+      const counter = createCountingD1(50);
+      let invocations = 0;
+      const perInvocation: number[] = [];
+      for (;;) {
+        invocations += 1;
+        expect(invocations).toBeLessThanOrEqual(25);
+        counter.reset();
+        const budget = createSubrequestBudget(50, 10);
+        const trackedEnv = withSubrequestBudget(
+          { DB: counter.d1, MAIN_SECRET: "test-secret" } as unknown as Env,
+          budget,
+        );
+        const { missing, hasGoals } = await findMissingInsightDays(trackedEnv, {
+          siteId: SITE,
+          timeZone: TIME_ZONE,
+          firstDay,
+          lastDay,
+        });
+        expect(hasGoals).toBe(withGoal);
+        if (missing.length === 0) break;
+        let index = 0;
+        while (index < missing.length) {
+          const maxDays = insightDayChunkSize(budget.remaining(), hasGoals);
+          if (maxDays < 1) break;
+          const start = missing[index]!;
+          let end = start;
+          let length = 1;
+          while (
+            index + length < missing.length &&
+            length < maxDays &&
+            missing[index + length] === end + 1
+          ) {
+            end += 1;
+            length += 1;
+          }
+          await buildInsightDays(trackedEnv, {
+            siteId: SITE,
+            timeZone: TIME_ZONE,
+            firstDay: start,
+            lastDay: end,
+          });
+          index += length;
+        }
+        perInvocation.push(counter.count());
+        expect(counter.count()).toBeLessThanOrEqual(40);
+      }
+      expect(perInvocation.length).toBeGreaterThan(1);
+      const stored = await readInsightDays(env, {
+        siteId: SITE,
+        timeZone: TIME_ZONE,
+        firstDay,
+        lastDay,
+      });
+      expect(stored).toHaveLength(92);
+    };
+
+    await runBackfill(false);
+    await runBackfill(true);
   });
 });

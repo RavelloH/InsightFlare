@@ -489,8 +489,10 @@ export async function sendLiveInsights(
   context: ScheduledTaskContext,
 ): Promise<number> {
   const { env, logger } = context;
+  if (context.shouldStop?.()) return 0;
   const now = Math.floor(appNow() / 1000);
   const rules = await listEnabledHealthRules(env);
+  if (rules.length === 0 || context.shouldStop?.()) return 0;
   const summary = emptySummary(Date.now());
   let failed = 0;
   for (const { rule, items, liveUpTo, since } of await readLiveInsights(
@@ -498,6 +500,7 @@ export async function sendLiveInsights(
     rules,
     now,
   )) {
+    if (context.shouldStop?.()) break;
     const message = insightMessageDraft(rule, items, { liveUpTo });
     if (!message) continue;
     const failedBefore = summary.emailFailed;

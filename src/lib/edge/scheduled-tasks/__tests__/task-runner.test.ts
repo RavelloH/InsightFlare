@@ -208,6 +208,82 @@ describe("TaskRunner", () => {
     expect(d1.state(HOURLY).next_run_at).toBe(SECONDS + 3600);
   });
 
+  it("continues at once after the subrequest limit without retry backoff", async () => {
+    d1.seed(HOURLY, SECONDS);
+    runScheduledTask
+      .mockResolvedValueOnce({ stopped: "subrequest_limit" })
+      .mockResolvedValueOnce({ status: "success" });
+    await start(HOURLY);
+    await runners.settle();
+    // Both runs happen immediately with no retry trigger or retry delay.
+    expect(triggers()).toEqual(["cron", "cron"]);
+    expect(d1.state(HOURLY)).toMatchObject({
+      next_run_at: SECONDS + 3600,
+      claim_token: null,
+      last_error: null,
+    });
+
+    // Respects MAX_CONTINUATIONS when every run stops for subrequest budget.
+    runScheduledTask.mockReset().mockResolvedValue({
+      stopped: "subrequest_limit",
+    });
+    vi.setSystemTime(NOW + 3_600_000);
+    await runners.instance(HOURLY).runner.start({
+      taskKey: HOURLY,
+      trigger: "cron",
+      scheduledTime: NOW + 3_600_000,
+    });
+    await runners.settle();
+    expect(runScheduledTask).toHaveBeenCalledTimes(MAX_CONTINUATIONS + 1);
+    expect(triggers().every((trigger) => trigger === "cron")).toBe(true);
+  });
+
+  it("reports subrequest_limit once the per-invocation budget is exhausted", async () => {
+    d1.seed(HOURLY, SECONDS);
+    runScheduledTask.mockImplementationOnce(async (...args) => {
+      const [trackedEnv, , , , , shouldStop, budget] = args as [
+        { DB: D1Database },
+        unknown,
+        unknown,
+        unknown,
+        unknown,
+        NonNullable<ScheduledTaskContext["shouldStop"]>,
+        NonNullable<ScheduledTaskContext["subrequestBudget"]>,
+      ];
+      expect(budget.limit).toBe(50);
+      expect(budget.reserve).toBe(10);
+      expect(shouldStop()).toBeNull();
+      while (budget.remaining() > 0) {
+        await trackedEnv.DB.prepare(
+          "SELECT task_key FROM scheduled_task_schedule_state",
+        ).all();
+      }
+      expect(shouldStop()).toBe("subrequest_limit");
+      return { stopped: "subrequest_limit" };
+    });
+    await start(HOURLY);
+    await runners.settle();
+    expect(triggers()).toEqual(["cron", "cron"]);
+  });
+
+  it("respects TASK_SUBREQUEST_LIMIT when raising the per-invocation ceiling", async () => {
+    d1.seed(HOURLY, SECONDS);
+    const attached = runners.attach(d1);
+    attached.TASK_SUBREQUEST_LIMIT = "1000";
+    runScheduledTask.mockImplementationOnce(async (...args) => {
+      const budget = args[6] as NonNullable<
+        ScheduledTaskContext["subrequestBudget"]
+      >;
+      expect(budget.limit).toBe(1000);
+      expect(budget.reserve).toBe(10);
+      expect(budget.remaining()).toBeGreaterThan(950);
+      return { status: "success" };
+    });
+    await start(HOURLY);
+    await runners.settle();
+    expect(triggers()).toEqual(["cron"]);
+  });
+
   it("tells the task to stop on request or when its time is up", async () => {
     d1.seed(HOURLY, SECONDS);
     const { runner } = runners.instance(HOURLY);

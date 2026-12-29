@@ -13,12 +13,19 @@ import {
   requestInsightRun,
   saveInsightHandling,
   saveInsightSettings,
+  startInsightsOfNewSites,
 } from "@/lib/edge/insights/insight-store";
 import { runInsightTask } from "@/lib/edge/insights/task";
+import { createInvocationLogger } from "@/lib/edge/observability/logger";
+import { runClaimedTask } from "@/lib/edge/scheduled-tasks/execution";
 import type {
   ScheduledTaskContext,
   ScheduledTaskStopReason,
 } from "@/lib/edge/scheduled-tasks/runner";
+import {
+  createSubrequestBudget,
+  withSubrequestBudget,
+} from "@/lib/edge/scheduled-tasks/subrequest-budget";
 import type { Env } from "@/lib/edge/types";
 import { insightDayAt } from "@/lib/insights/calendar";
 
@@ -551,14 +558,13 @@ describe("the insight task", () => {
   it("goes on where it was stopped", async () => {
     history(100, { 20: 200 });
     await enable({});
-    let chunks = 3;
-    await expect(
-      run(() => ((chunks -= 1) < 0 ? "time_limit" : null)),
-    ).resolves.toMatchObject({ stopped: "time_limit" });
     const counted = () =>
       Number(
         db.prepare("SELECT COUNT(*) AS n FROM site_insight_days").get()!.n,
       );
+    await expect(
+      run(() => (counted() >= 14 ? "time_limit" : null)),
+    ).resolves.toMatchObject({ stopped: "time_limit" });
     const before = counted();
     expect(before).toBeGreaterThan(0);
     expect(before).toBeLessThan(92);
@@ -750,6 +756,360 @@ describe("the insight task", () => {
       expect(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({
         n: 0,
       });
+  });
+
+  it("completes a 92-day backfill across continuations under a 50-subrequest D1 limit", async () => {
+    history(100, { 20: 200 });
+    await enable({});
+    const nowSec = Math.trunc(NOW / 1000);
+    db.prepare(
+      `INSERT INTO scheduled_task_schedule_state
+         (task_key, enabled, next_run_at, schedule_anchor_at)
+       VALUES ('site_insights', 1, ?, ?)`,
+    ).run(nowSec, nowSec);
+
+    const createCountingD1 = (limit: number) => {
+      const base = createSqliteD1Database(db);
+      let subrequests = 0;
+      const bump = () => {
+        subrequests += 1;
+        if (subrequests > limit) {
+          throw new Error(`Too many subrequests (${subrequests} > ${limit})`);
+        }
+      };
+      const rawMap = new WeakMap<object, D1PreparedStatement>();
+      const wrap = (stmt: D1PreparedStatement): D1PreparedStatement => {
+        const proxy = new Proxy(stmt, {
+          get(target, prop, receiver) {
+            if (prop === "bind") {
+              return (...args: unknown[]) => wrap(target.bind(...args));
+            }
+            if (
+              prop === "all" ||
+              prop === "first" ||
+              prop === "run" ||
+              prop === "raw"
+            ) {
+              return (...args: unknown[]) => {
+                bump();
+                return (
+                  target[prop] as (...values: unknown[]) => Promise<unknown>
+                )(...args);
+              };
+            }
+            const value = Reflect.get(target, prop, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+        rawMap.set(proxy, stmt);
+        return proxy;
+      };
+      return {
+        d1: {
+          prepare(sql: string) {
+            return wrap(base.prepare(sql));
+          },
+          batch(batchStatements: D1PreparedStatement[]) {
+            bump();
+            return base.batch(
+              batchStatements.map((item) => rawMap.get(item) ?? item),
+            );
+          },
+        } as unknown as D1Database,
+        count: () => subrequests,
+        reset: () => {
+          subrequests = 0;
+        },
+      };
+    };
+
+    const counter = createCountingD1(50);
+    let invocations = 0;
+    let stoppedCount = 0;
+    for (;;) {
+      invocations += 1;
+      expect(invocations).toBeLessThanOrEqual(20);
+      counter.reset();
+      const claimToken = `claim-${invocations}`;
+      db.prepare(
+        `UPDATE scheduled_task_schedule_state
+         SET claim_token = ?, claim_expires_at = ?
+         WHERE task_key = 'site_insights'`,
+      ).run(claimToken, nowSec + 600);
+      const budget = createSubrequestBudget(50, 10);
+      const trackedEnv = withSubrequestBudget(
+        { DB: counter.d1, MAIN_SECRET: "test-secret" } as unknown as Env,
+        budget,
+      );
+      const logger = createInvocationLogger({
+        source: "do",
+        trigger: "scheduled",
+      });
+      const result = await runClaimedTask(
+        trackedEnv,
+        {
+          taskKey: "site_insights",
+          claimToken,
+          triggerType: "cron",
+          scheduledTime: NOW,
+          subrequestBudget: budget,
+          shouldStop: () => (budget.exhausted() ? "subrequest_limit" : null),
+        },
+        logger,
+      );
+      expect(result.ok).toBe(true);
+      expect(counter.count()).toBeLessThanOrEqual(50);
+      // Claim is released and run row is finalized on every invocation.
+      expect(
+        db
+          .prepare(
+            "SELECT claim_token, claim_expires_at FROM scheduled_task_schedule_state WHERE task_key = 'site_insights'",
+          )
+          .get(),
+      ).toEqual({ claim_token: null, claim_expires_at: null });
+      const latestRun = db
+        .prepare(
+          "SELECT status, id FROM scheduled_task_runs ORDER BY started_at_ms DESC, rowid DESC LIMIT 1",
+        )
+        .get() as { status: string; id: string };
+      expect(latestRun.status).toBe("success");
+      const logCount = Number(
+        db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM scheduled_task_run_logs WHERE run_id = ?",
+          )
+          .get(latestRun.id)!.n,
+      );
+      expect(logCount).toBeGreaterThan(0);
+
+      if (!result.ok || !result.outcome.stopped) break;
+      expect(result.outcome.stopped).toBe("subrequest_limit");
+      stoppedCount += 1;
+    }
+
+    expect(stoppedCount).toBeGreaterThan(0);
+    expect(
+      Number(
+        db.prepare("SELECT COUNT(*) AS n FROM site_insight_days").get()!.n,
+      ),
+    ).toBe(92);
+    expect(await settings()).toMatchObject({
+      pending: null,
+      lastDay: YESTERDAY,
+    });
+    expect(await insights()).toHaveLength(1);
+  });
+
+  it("stops startInsightsOfNewSites cooperatively and batches setting inserts", async () => {
+    for (let index = 3; index <= 52; index += 1) {
+      const id = `site-${String(index).padStart(2, "0")}`;
+      db.prepare(
+        "INSERT INTO sites (id, team_id, name, domain) VALUES (?, 'team-1', ?, ?)",
+      ).run(id, `Site ${index}`, `${id}.example`);
+      db.prepare(
+        "INSERT INTO site_identities (site_pk, site_id) VALUES (?, ?)",
+      ).run(index, id);
+      visitors(0, 1, id);
+    }
+
+    const batchStatements: string[][] = [];
+    const tracedEnv = {
+      DB: createSqliteD1Database(db, {
+        preparedSql: [],
+        bindings: [],
+        batchStatements,
+      }),
+      MAIN_SECRET: "test-secret",
+    } as unknown as Env;
+
+    let checks = 0;
+    const outcome = await startInsightsOfNewSites(tracedEnv, {
+      shouldStop: () => ((checks += 1) > 6 ? "subrequest_limit" : null),
+    });
+    expect(outcome.stopped).toBe(true);
+    expect(batchStatements).toHaveLength(1);
+    expect(batchStatements[0]).toHaveLength(5);
+    expect(
+      Number(
+        db.prepare("SELECT COUNT(*) AS n FROM site_insight_settings").get()!.n,
+      ),
+    ).toBe(5);
+
+    // Onboard the remaining 45 sites under a 50-subrequest budget across continuations.
+    let totalRuns = 0;
+    for (;;) {
+      totalRuns += 1;
+      expect(totalRuns).toBeLessThanOrEqual(5);
+      const budget = createSubrequestBudget(50, 10);
+      const budgetedEnv = withSubrequestBudget(env, budget);
+      const step = await startInsightsOfNewSites(budgetedEnv, {
+        shouldStop: () => (budget.exhausted() ? "subrequest_limit" : null),
+        subrequestBudget: budget,
+      });
+      expect(budget.used()).toBeLessThanOrEqual(40);
+      if (!step.stopped) break;
+    }
+    expect(
+      Number(
+        db.prepare("SELECT COUNT(*) AS n FROM site_insight_settings").get()!.n,
+      ),
+    ).toBe(50);
+  });
+
+  it("stops checking 25 quiet sites before exceeding the 50-subrequest budget", async () => {
+    for (let index = 1; index <= 25; index += 1) {
+      const id = `quiet-${String(index).padStart(2, "0")}`;
+      db.prepare(
+        "INSERT INTO sites (id, team_id, name, domain) VALUES (?, 'team-1', ?, ?)",
+      ).run(id, `Quiet ${index}`, `${id}.example`);
+      db.prepare(
+        "INSERT INTO site_identities (site_pk, site_id) VALUES (?, ?)",
+      ).run(index + 10, id);
+      db.prepare(
+        `INSERT INTO site_insight_settings
+           (site_id, enabled, time_zone, run_slot, pending, first_day, last_day, updated_at)
+         VALUES (?, 1, 'UTC', 40, NULL, ?, ?, ?)`,
+      ).run(id, YESTERDAY - 30, YESTERDAY, NOW);
+    }
+
+    const budget = createSubrequestBudget(50, 10);
+    const trackedEnv = withSubrequestBudget(env, budget);
+    const outcome = await runInsightTask({
+      env: trackedEnv,
+      logger: { error: errors, warn: vi.fn() },
+      subrequestBudget: budget,
+      shouldStop: () => (budget.exhausted() ? "subrequest_limit" : null),
+    } as unknown as ScheduledTaskContext);
+
+    expect(outcome.stopped).toBe("subrequest_limit");
+    expect(outcome.status).toBe("success");
+    expect(budget.used()).toBeLessThanOrEqual(45);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("guards markInsightFailure so logs flush and claims release cleanly", async () => {
+    history(60);
+    await enable({});
+    db.exec("UPDATE site_insight_settings SET levels_json = '{}'");
+    const nowSec = Math.trunc(NOW / 1000);
+    const claimToken = "claim-fail-mark";
+    db.prepare(
+      `INSERT INTO scheduled_task_schedule_state
+         (task_key, enabled, next_run_at, schedule_anchor_at, claim_token, claim_expires_at)
+       VALUES ('site_insights', 1, ?, ?, ?, ?)`,
+    ).run(nowSec, nowSec, claimToken, nowSec + 600);
+
+    const baseDb = createSqliteD1Database(db);
+    const failingMarkEnv = {
+      ...env,
+      DB: {
+        prepare(sql: string) {
+          const stmt = baseDb.prepare(sql);
+          if (!sql.includes("SET failed_at = ?")) return stmt;
+          return {
+            ...stmt,
+            bind: () => ({
+              ...stmt,
+              run: async () => {
+                throw new Error("Too many subrequests");
+              },
+            }),
+          } as unknown as D1PreparedStatement;
+        },
+        batch: (batchStatements: D1PreparedStatement[]) =>
+          baseDb.batch(batchStatements),
+      } as unknown as D1Database,
+    } as Env;
+
+    const observability = createInvocationLogger({
+      source: "do",
+      trigger: "scheduled",
+    });
+    const result = await runClaimedTask(
+      failingMarkEnv,
+      {
+        taskKey: "site_insights",
+        claimToken,
+        triggerType: "cron",
+        scheduledTime: NOW,
+      },
+      observability,
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      outcome: {
+        status: "partial",
+        summary: { failed: 1 },
+      },
+    });
+    const runRow = db
+      .prepare(
+        "SELECT id, status FROM scheduled_task_runs WHERE task_key = 'site_insights'",
+      )
+      .get() as { id: string; status: string };
+    expect(runRow.status).toBe("partial");
+    const logEvents = db
+      .prepare(
+        "SELECT level, event FROM scheduled_task_run_logs WHERE run_id = ? ORDER BY sequence",
+      )
+      .all(runRow.id) as Array<{ level: string; event: string }>;
+    expect(logEvents).toContainEqual({ level: "error", event: "site_failed" });
+    expect(logEvents).toContainEqual({
+      level: "warn",
+      event: "site_failure_mark_failed",
+    });
+    expect(
+      db
+        .prepare(
+          "SELECT claim_token, claim_expires_at FROM scheduled_task_schedule_state WHERE task_key = 'site_insights'",
+        )
+        .get(),
+    ).toEqual({ claim_token: null, claim_expires_at: null });
+  });
+
+  it("guards readEnabledInsightSettings errors inside runInsightTask", async () => {
+    const warn = vi.fn();
+    const baseDb = createSqliteD1Database(db);
+    let enabledReads = 0;
+    const failingReadEnv = {
+      ...env,
+      DB: {
+        prepare(sql: string) {
+          const stmt = baseDb.prepare(sql);
+          if (
+            sql.includes("FROM site_insight_settings\n      WHERE enabled = 1")
+          ) {
+            enabledReads += 1;
+            if (enabledReads >= 2) {
+              return {
+                ...stmt,
+                all: async () => {
+                  throw new Error("Too many subrequests");
+                },
+              } as unknown as D1PreparedStatement;
+            }
+          }
+          return stmt;
+        },
+        batch: (batchStatements: D1PreparedStatement[]) =>
+          baseDb.batch(batchStatements),
+      } as unknown as D1Database,
+    } as Env;
+
+    const outcome = await runInsightTask({
+      env: failingReadEnv,
+      logger: { error: errors, warn },
+    } as unknown as ScheduledTaskContext);
+    expect(outcome).toMatchObject({
+      status: "partial",
+      summary: { failed: 1 },
+    });
+    expect(warn).toHaveBeenCalledWith(
+      "settings_read_failed",
+      expect.any(String),
+      expect.objectContaining({ error: "Too many subrequests" }),
+    );
   });
 });
 

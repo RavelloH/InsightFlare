@@ -3,6 +3,8 @@ import {
   normalizeTimeZone,
 } from "@/lib/analytics/time-zone";
 import { createDatabaseRuntime, type DatabaseStatement } from "@/lib/db";
+import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
+import type { SubrequestBudget } from "@/lib/edge/scheduled-tasks/subrequest-budget";
 import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import {
@@ -82,7 +84,14 @@ async function readVisitorTimeZone(
  * are. Days start in the time zone that the team owner has chosen, or else in
  * the one of most visitors.
  */
-export async function startInsightsOfNewSites(env: DatabaseEnv): Promise<void> {
+export async function startInsightsOfNewSites(
+  env: DatabaseEnv,
+  options?: {
+    readonly shouldStop?: ScheduledTaskContext["shouldStop"];
+    readonly subrequestBudget?: SubrequestBudget;
+  },
+): Promise<{ readonly stopped: boolean }> {
+  if (options?.shouldStop?.()) return { stopped: true };
   const database = createDatabaseRuntime(env.DB);
   const { results } = await database.all<{
     siteId: string;
@@ -103,20 +112,40 @@ export async function startInsightsOfNewSites(env: DatabaseEnv): Promise<void> {
       ORDER BY sites.id LIMIT ${NEW_SITES_PER_RUN}`,
     tag: "insights.settings.new_sites",
   });
+  if (results.length === 0) return { stopped: false };
+  const statements: DatabaseStatement[] = [];
+  const now = Date.now();
+  let stopped = false;
   for (const { siteId, ownerTimeZone } of results) {
-    const timeZone =
-      normalizeTimeZone(ownerTimeZone) ||
-      (await readVisitorTimeZone(env, siteId)) ||
-      FALLBACK_TIME_ZONE;
-    await database.run({
+    if (options?.shouldStop?.()) {
+      stopped = true;
+      break;
+    }
+    let timeZone = normalizeTimeZone(ownerTimeZone);
+    if (!timeZone) {
+      // Reserve 1 active subrequest for the final batched INSERT.
+      if (
+        options?.subrequestBudget &&
+        options.subrequestBudget.remaining() <= 1
+      ) {
+        stopped = true;
+        break;
+      }
+      timeZone = (await readVisitorTimeZone(env, siteId)) || FALLBACK_TIME_ZONE;
+    }
+    statements.push({
       sql: `INSERT INTO site_insight_settings (site_id, enabled, time_zone,
           run_slot, pending, updated_at)
         SELECT id, 1, ?, ?, 'history', ? FROM sites WHERE id = ?
         ON CONFLICT(site_id) DO NOTHING`,
-      bindings: [timeZone, randomInsightSlot(), Date.now(), siteId],
+      bindings: [timeZone, randomInsightSlot(), now, siteId],
       tag: "insights.settings.start",
     });
   }
+  if (statements.length > 0) {
+    await database.batch(statements);
+  }
+  return { stopped };
 }
 
 export async function readEnabledInsightSettings(

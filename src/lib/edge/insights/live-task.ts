@@ -267,13 +267,15 @@ export async function runLiveInsights({
   changes: number;
   failed: number;
 }> {
+  const result = { changes: 0, failed: 0 };
+  if (shouldStop?.()) return result;
   const now = Date.now();
   const sites = (await readEnabledInsightSettings(env))
     .filter(({ lastDay }) => lastDay !== null)
     .map((settings) => liveSiteOf(settings, now));
-  const result = { changes: 0, failed: 0 };
-  if (sites.length === 0) return result;
+  if (sites.length === 0 || shouldStop?.()) return result;
   const counts = await countNow(env, sites, now, shouldStop);
+  if (counts.length === 0 || shouldStop?.()) return result;
   const followed = await readSitesWithLiveInsights(
     env,
     sites.map(({ settings }) => settings.siteId),

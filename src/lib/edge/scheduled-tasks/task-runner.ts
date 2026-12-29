@@ -20,6 +20,11 @@ import {
 } from "./execution";
 import { getScheduledTaskDefinition, type ScheduledTaskKey } from "./registry";
 import { failInterruptedRun } from "./runner";
+import {
+  createSubrequestBudget,
+  resolveSubrequestLimit,
+  withSubrequestBudget,
+} from "./subrequest-budget";
 
 /** Well below the 15 minutes that Cloudflare allows an alarm. */
 export const RUN_TIME_LIMIT_MS = 5 * 60_000;
@@ -157,10 +162,12 @@ export class TaskRunner extends DurableObject<Env> {
   }
 
   private async runNext(env: Env, logger: InvocationLogger): Promise<void> {
+    const budget = createSubrequestBudget(resolveSubrequestLimit(env));
+    const trackedEnv = withSubrequestBudget(env, budget);
     const state = await this.read();
     let job = state.pending;
     if (state.active) {
-      const retry = await this.recover(env, state.active, logger);
+      const retry = await this.recover(trackedEnv, state.active, logger);
       job ??= retry;
       await this.schedule(job);
     }
@@ -171,7 +178,7 @@ export class TaskRunner extends DurableObject<Env> {
     }
 
     const { taskKey, trigger, scheduledTime = 0 } = job;
-    const row = (await loadScheduleStates(env)).find(
+    const row = (await loadScheduleStates(trackedEnv)).find(
       (item) => item.taskKey === taskKey,
     );
     const onSchedule = trigger === "cron" && !job.followUp;
@@ -180,7 +187,7 @@ export class TaskRunner extends DurableObject<Env> {
     if (
       !allowed ||
       !(await claimTask(
-        env,
+        trackedEnv,
         row,
         claimToken,
         onSchedule ? Math.trunc(scheduledTime / 1000) : undefined,
@@ -206,7 +213,7 @@ export class TaskRunner extends DurableObject<Env> {
     await this.storage.put<RunnerState>(STATE_KEY, { active });
     const deadline = Date.now() + RUN_TIME_LIMIT_MS;
     const result = await runClaimedTask(
-      env,
+      trackedEnv,
       {
         taskKey,
         claimToken,
@@ -215,15 +222,21 @@ export class TaskRunner extends DurableObject<Env> {
         scheduledTime: job.scheduledTime,
         nextRunAt: active.nextRunAt,
         requestedBy: job.requestedBy,
+        subrequestBudget: budget,
         shouldStop: () => {
           if (this.stopRequested) return "requested";
-          return Date.now() >= deadline ? "time_limit" : null;
+          if (Date.now() >= deadline) return "time_limit";
+          if (budget.exhausted()) return "subrequest_limit";
+          return null;
         },
       },
       logger,
     );
     if (!result.ok) await this.schedule(this.retryOf(job));
-    else if (result.outcome.stopped === "time_limit")
+    else if (
+      result.outcome.stopped === "time_limit" ||
+      result.outcome.stopped === "subrequest_limit"
+    )
       await this.schedule(this.continuationOf(job));
     else await this.schedule(undefined);
   }

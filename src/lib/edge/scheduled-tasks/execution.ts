@@ -34,6 +34,7 @@ import {
   type ScheduledTaskContext,
   type ScheduledTaskOutcome,
 } from "./runner";
+import type { SubrequestBudget } from "./subrequest-budget";
 
 export type ScheduledTaskHandler = (
   context: ScheduledTaskContext,
@@ -225,6 +226,7 @@ export interface ClaimedTaskRun {
   /** User ID of the administrator who asked for the run. */
   requestedBy?: string;
   shouldStop?: ScheduledTaskContext["shouldStop"];
+  subrequestBudget?: SubrequestBudget;
   handler?: ScheduledTaskHandler;
 }
 
@@ -261,6 +263,7 @@ export async function runClaimedTask(
       run.handler ?? TASK_HANDLERS[taskKey],
       observability,
       run.shouldStop,
+      run.subrequestBudget,
     );
     result = { ok: true, outcome };
   } catch (cause) {

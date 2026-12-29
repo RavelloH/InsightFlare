@@ -21,6 +21,7 @@ import {
 } from "@/lib/scheduled-tasks";
 
 import { readRetentionConfig } from "./retention-config";
+import type { SubrequestBudget } from "./subrequest-budget";
 type JsonValue =
   string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 type LogData = Record<string, JsonValue>;
@@ -47,8 +48,11 @@ export interface ScheduledTaskContext {
   retention?: ScheduledTaskRetentionConfig;
   /** Tasks that work in batches ask before each one and report the reason. */
   shouldStop?: () => ScheduledTaskStopReason | null;
+  /** Tracks subrequests consumed during this invocation and the remaining active budget. */
+  subrequestBudget?: SubrequestBudget;
 }
-export type ScheduledTaskStopReason = "requested" | "time_limit";
+export type ScheduledTaskStopReason =
+  "requested" | "time_limit" | "subrequest_limit";
 export interface ScheduledTaskDefinition {
   key: string;
   name: string;
@@ -254,6 +258,7 @@ export async function runScheduledTask(
   ) => Promise<ScheduledTaskOutcome | undefined>,
   observability?: InvocationLogger,
   shouldStop?: ScheduledTaskContext["shouldStop"],
+  subrequestBudget?: SubrequestBudget,
 ): Promise<ScheduledTaskOutcome> {
   // Manual tasks run beneath the Hono request scope; Cron supplies its logger
   // explicitly. Either path must keep task work in the outer invocation record.
@@ -325,12 +330,15 @@ export async function runScheduledTask(
       logger,
       retention,
       shouldStop,
-      externalFetch: (...args) =>
-        measureExternalFetch(
+      subrequestBudget,
+      externalFetch: (...args) => {
+        subrequestBudget?.consume(1);
+        return measureExternalFetch(
           activeObservability,
           "external_fetch.scheduled_task",
           () => fetch(...args),
-        ),
+        );
+      },
     })) ?? { status: "success" as const };
     const finishedAt = Date.now();
     // An administrator who stops a run should see that it did not finish.

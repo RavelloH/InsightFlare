@@ -25,6 +25,8 @@ export interface Env {
   DAILY_SALT_SECRET?: string;
   DEMO_MODE?: string;
   DISABLE_CRON_TASKS?: string;
+  /** Per-invocation subrequest ceiling for scheduled tasks (defaults to 50 for Workers Free; raise on Paid). */
+  TASK_SUBREQUEST_LIMIT?: string;
   DISABLE_AUTOMATIC_ISSUE_FEEDBACK?: string;
   /** Legacy environment override, retained for existing deployments. */
   DISABLE_PERFORMANCE_REPORTING?: string;

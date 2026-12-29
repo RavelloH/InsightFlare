@@ -39,6 +39,24 @@ import { LOCAL_HOST } from "./local-host";
 
 /** Days that are counted together; more would make one request too large. */
 export const INSIGHT_DAY_CHUNK = 7;
+/** Fixed D1 calls per buildInsightDays chunk (goal definitions + batch upsert). */
+const CHUNK_FIXED_SUBREQUESTS = 2;
+
+/**
+ * Maximum number of days that can be built in one chunk within the remaining
+ * active subrequest budget (clamped to `INSIGHT_DAY_CHUNK`, or `0` when even
+ * one day would exceed the remaining active budget).
+ */
+export function insightDayChunkSize(
+  remainingSubrequests: number | undefined,
+  hasGoals = false,
+): number {
+  if (remainingSubrequests === undefined) return INSIGHT_DAY_CHUNK;
+  const perDay = hasGoals ? 3 : 2;
+  const available = remainingSubrequests - CHUNK_FIXED_SUBREQUESTS;
+  if (available < perDay) return 0;
+  return Math.min(INSIGHT_DAY_CHUNK, Math.floor(available / perDay));
+}
 /** More goals than this are not checked for insights. */
 export const MAX_INSIGHT_GOALS = 20;
 const MAX_CLIENTS = 100;
@@ -393,7 +411,7 @@ export async function readFirstInsightDay(
 export async function findMissingInsightDays(
   env: Env,
   range: InsightDayRange,
-): Promise<{ missing: number[]; outdated: number[] }> {
+): Promise<{ missing: number[]; outdated: number[]; hasGoals: boolean }> {
   const [stored, goals] = await Promise.all([
     readStoredDays<{ day: number; goals: string; hasWindows: number }>(
       env,
@@ -423,7 +441,7 @@ export async function findMissingInsightDays(
     )
       outdated.push(day);
   }
-  return { missing, outdated };
+  return { missing, outdated, hasGoals: goals.items.length > 0 };
 }
 
 type StoredDayRange = Omit<InsightDayRange, "timeZone"> &
