@@ -319,12 +319,15 @@ export type FilterFieldRegistry = ReadonlyMap<string, FilterFieldDefinition>;
 export class FilterValidationError extends Error {
   readonly code: string;
   readonly path: string;
+  /** What the contract takes here. Never holds a part of the filter. */
+  readonly expected?: string;
 
-  constructor(code: string, path: string, message: string) {
+  constructor(code: string, path: string, message: string, expected?: string) {
     super(message);
     this.name = "FilterValidationError";
     this.code = code;
     this.path = path;
+    this.expected = expected;
   }
 }
 
@@ -340,8 +343,13 @@ const SET_OPERATORS = new Set<FilterOperator>(["in", "notIn"]);
 const RANGE_OPERATORS = new Set<FilterOperator>(["between"]);
 const ALL_OPERATORS = new Set<FilterOperator>(FILTER_OPERATOR_IDS);
 
-function fail(code: string, path: string, message: string): never {
-  throw new FilterValidationError(code, path, message);
+function fail(
+  code: string,
+  path: string,
+  message: string,
+  expected?: string,
+): never {
+  throw new FilterValidationError(code, path, message, expected);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -845,14 +853,24 @@ function requireOperator(value: unknown, path: string): FilterOperator {
     typeof value !== "string" ||
     !ALL_OPERATORS.has(value as FilterOperator)
   ) {
-    fail("invalid_operator", path, "Unknown filter operator.");
+    fail(
+      "invalid_operator",
+      path,
+      "Unknown filter operator.",
+      FILTER_OPERATOR_IDS.join(", "),
+    );
   }
   return value as FilterOperator;
 }
 
 function canonicalDate(value: string, path: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    fail("invalid_date", path, "Expected an ISO calendar date.");
+    fail(
+      "invalid_date",
+      path,
+      "Expected an ISO calendar date.",
+      'a date such as "2026-01-31"',
+    );
   }
   const [year, month, day] = value.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
@@ -876,6 +894,7 @@ function canonicalDateTime(value: string, path: string): string {
       "invalid_datetime",
       path,
       "Expected an RFC 3339 datetime with timezone.",
+      'a time such as "2026-01-31T00:00:00Z"',
     );
   }
   const timestamp = Date.parse(value);
@@ -905,7 +924,12 @@ function canonicalValue(
   let value: FilterValue;
   if (definition.valueKind === "number") {
     if (typeof raw !== "number" || !Number.isFinite(raw)) {
-      fail("invalid_number", path, "Expected a finite numeric filter value.");
+      fail(
+        "invalid_number",
+        path,
+        "Expected a finite numeric filter value.",
+        "a number without quotes",
+      );
     }
     value = Object.is(raw, -0) ? 0 : raw;
     if (definition.number?.min !== undefined && value < definition.number.min) {
@@ -913,6 +937,7 @@ function canonicalValue(
         "number_below_minimum",
         path,
         "Numeric filter value is below the field minimum.",
+        `at least ${definition.number.min}`,
       );
     }
     if (definition.number?.max !== undefined && value > definition.number.max) {
@@ -920,6 +945,7 @@ function canonicalValue(
         "number_above_maximum",
         path,
         "Numeric filter value is above the field maximum.",
+        `at most ${definition.number.max}`,
       );
     }
     if (definition.number?.step !== undefined) {
@@ -932,12 +958,18 @@ function canonicalValue(
           "number_not_on_step",
           path,
           "Numeric filter value does not match the field step.",
+          `a step of ${step}`,
         );
       }
     }
   } else if (definition.valueKind === "boolean") {
     if (typeof raw !== "boolean") {
-      fail("invalid_boolean", path, "Expected a boolean filter value.");
+      fail(
+        "invalid_boolean",
+        path,
+        "Expected a boolean filter value.",
+        "true or false without quotes",
+      );
     }
     value = raw;
   } else if (definition.valueKind === "date") {
@@ -953,7 +985,12 @@ function canonicalValue(
     value = raw;
   } else {
     if (typeof raw !== "string") {
-      fail("invalid_string", path, "Expected a string filter value.");
+      fail(
+        "invalid_string",
+        path,
+        "Expected a string filter value.",
+        "text in double quotes",
+      );
     }
     value = raw;
   }
@@ -1227,6 +1264,7 @@ function canonicalCondition(
       "operator_not_allowed",
       `${path}.operator`,
       "Operator is not allowed for this field.",
+      [...definition.operators].join(", "),
     );
   }
   counters.conditions += 1;

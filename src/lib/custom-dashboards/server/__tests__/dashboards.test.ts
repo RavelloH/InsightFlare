@@ -448,7 +448,12 @@ describe("dashboard resource API", () => {
     );
     for (const site of sites) visit.run("now-" + site, "/shown", current, site);
     visit.run("excluded-start", "/shown", end, sites[0]);
-    visit.run("excluded-prior-boundary", "/ref", start - 1, sites[0]);
+    visit.run(
+      "excluded-prior-boundary",
+      "/ref",
+      start - (end - start) - 1,
+      sites[0],
+    );
     visit.run("foreign", "/shown", start, "site-b1");
     visit.run("true-reference", "/ref", reference, sites[1]);
     visit.run("false-reference-a", "/shown", reference, sites[0]);
@@ -602,7 +607,7 @@ describe("dashboard resource API", () => {
       queriesExecuted: 2,
       queryLimit: 8,
       datasets: [snapshot(50)],
-      referenceDatasets: [snapshot(3, start - (end - start) - 1, start - 1)],
+      referenceDatasets: [snapshot(3, start - (end - start), start)],
     });
     expect(refs()).toHaveLength(2);
     expect(refs().every((sql) => sql.includes("overview_raw_admission"))).toBe(
@@ -640,7 +645,7 @@ describe("dashboard resource API", () => {
       queriesExecuted: 4,
       queryLimit: 8,
       datasets: [snapshot(2)],
-      referenceDatasets: [snapshot(1, start - (end - start) - 1, start - 1)],
+      referenceDatasets: [snapshot(1, start - (end - start), start)],
     });
     expect(refs()).toHaveLength(4);
     expect(refs().some((sql) => sql.includes("overview_raw_admission"))).toBe(

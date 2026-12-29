@@ -801,7 +801,6 @@ describe("conditional and weighted summaries over native SQLite data", () => {
                   weightFieldId: "visits",
                   operator: "weightedAvg",
                 },
-                { as: "naive", fieldId: "mean", operator: "avg" },
               ],
             },
           },
@@ -827,16 +826,135 @@ describe("conditional and weighted summaries over native SQLite data", () => {
           `WITH facts AS (SELECT * FROM visits WHERE site_pk=1 AND started_at>=?1 AND started_at<?2)
            SELECT (SELECT COUNT(*) FROM (SELECT country FROM facts GROUP BY country HAVING COUNT(*)>=2)) AS busy,
              (SELECT COUNT(*) FROM facts WHERE country<>'US') AS abroad,
-             (SELECT AVG(duration_ms) FROM facts) AS duration,
-             (SELECT AVG(m) FROM (SELECT AVG(duration_ms) AS m FROM facts GROUP BY country)) AS naive`,
+             (SELECT AVG(duration_ms) FROM facts) AS duration`,
         )
         .get(startMs, nowMs) as Record<string, number>;
       expect(oracle).toMatchObject({ busy: 3, abroad: 6 });
-      expect(oracle.duration).not.toBeCloseTo(oracle.naive!, 0);
       expect(values.busy).toEqual(datasetValue(oracle.busy!));
       expect(values.abroad).toEqual(datasetValue(oracle.abroad!));
       expect(numberOf(values.duration)).toBeCloseTo(oracle.duration!, 9);
-      expect(numberOf(values.naive)).toBeCloseTo(oracle.naive!, 9);
+
+      const naive = config(chosen.cards[0]!.queries, "", [
+        {
+          id: "summary",
+          kind: "group",
+          inputs: ["countries"],
+          params: {
+            keys: [],
+            measures: [{ as: "naive", fieldId: "mean", operator: "avg" }],
+          },
+        },
+      ]);
+      const rejected = await readPrivateCanvasCardData(
+        new Request(request),
+        env,
+        {
+          session: claims("member"),
+          dashboardTeamId: "t",
+          config: naive,
+          card: naive.cards[0]!,
+          timeRange,
+          nowMs,
+        },
+      );
+      expect(rejected.transformIssues).toMatchObject([
+        { issue: { code: "unsupported_shape" } },
+      ]);
+
+      // Equal-weight average of per-country distinct visitors is valid and matches
+      // the SQLite mean of per-country distinct counts, whereas summing distinct
+      // visitors across countries remains rejected as unsupported_shape.
+      const countryVisitorsQuery = [
+        {
+          kind: "explore" as const,
+          id: "countries",
+          source: a,
+          context,
+          definition: {
+            source: "visit" as const,
+            dimensions: [
+              {
+                id: "country",
+                field: { kind: "visit" as const, field: "country" as const },
+              },
+            ],
+            measures: [
+              {
+                id: "visitors",
+                operation: "metric" as const,
+                metric: "visitors" as const,
+              },
+            ],
+          },
+        },
+      ];
+      const avgVisitorsCard = config(countryVisitorsQuery, "", [
+        {
+          id: "summary",
+          kind: "group",
+          inputs: ["countries"],
+          params: {
+            keys: [],
+            measures: [
+              { as: "avgVisitors", fieldId: "visitors", operator: "avg" },
+            ],
+          },
+        },
+      ]);
+      const avgVisitorsResult = await readPrivateCanvasCardData(
+        new Request(request),
+        env,
+        {
+          session: claims("member"),
+          dashboardTeamId: "t",
+          config: avgVisitorsCard,
+          card: avgVisitorsCard.cards[0]!,
+          timeRange,
+          nowMs,
+        },
+      );
+      expect(avgVisitorsResult.transformIssues).toEqual([]);
+      const visitorOracle = db
+        .prepare(
+          `WITH facts AS (SELECT * FROM visits WHERE site_pk=1 AND started_at>=?1 AND started_at<?2)
+           SELECT AVG(v) AS avgVisitors FROM (SELECT COUNT(DISTINCT visitor_id) AS v FROM facts GROUP BY country)`,
+        )
+        .get(startMs, nowMs) as { avgVisitors: number };
+      expect(
+        numberOf(
+          get(avgVisitorsResult.datasets, "summary").rows[0]!.values
+            .avgVisitors,
+        ),
+      ).toBeCloseTo(visitorOracle.avgVisitors, 9);
+
+      const sumVisitorsCard = config(countryVisitorsQuery, "", [
+        {
+          id: "summary",
+          kind: "group",
+          inputs: ["countries"],
+          params: {
+            keys: [],
+            measures: [
+              { as: "sumVisitors", fieldId: "visitors", operator: "sum" },
+            ],
+          },
+        },
+      ]);
+      const sumVisitorsRejected = await readPrivateCanvasCardData(
+        new Request(request),
+        env,
+        {
+          session: claims("member"),
+          dashboardTeamId: "t",
+          config: sumVisitorsCard,
+          card: sumVisitorsCard.cards[0]!,
+          timeRange,
+          nowMs,
+        },
+      );
+      expect(sumVisitorsRejected.transformIssues).toMatchObject([
+        { issue: { code: "unsupported_shape" } },
+      ]);
     } finally {
       db.close();
     }

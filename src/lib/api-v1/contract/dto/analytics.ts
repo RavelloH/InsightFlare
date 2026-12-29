@@ -14,6 +14,7 @@ import {
   REVENUE_REFUND_STATES,
 } from "@/lib/revenue/report";
 
+import { publicRule } from "./public-rule";
 import { SessionPathSearchDtoSchema } from "./session-path-options";
 
 const rfc3339 = z.string().datetime({ offset: true }).max(64);
@@ -299,9 +300,10 @@ const dslExpression = z
   .string()
   .min(1)
   .max(FILTER_DSL_MAX_LENGTH)
-  .refine((expression) => expression.trim().length > 0, {
-    message: "DSL expression must contain a non-whitespace character.",
-  });
+  .refine(
+    (expression) => expression.trim().length > 0,
+    publicRule("DSL expression must contain a non-whitespace character."),
+  );
 
 export const DslQueryFilterDtoSchema = z
   .object({
@@ -645,7 +647,7 @@ const SiteGoalQueryDtoSchema = SiteAnalyticsQueryBaseDtoSchema.extend({
 const oneGoalTarget = [
   ({ goalId, expression }: { goalId?: string; expression?: string }) =>
     (goalId === undefined) !== (expression === undefined),
-  { path: ["goalId"], message: "Use either goalId or expression" },
+  { path: ["goalId"], ...publicRule("Use either goalId or expression") },
 ] satisfies [unknown, unknown];
 export const SiteGoalSummaryQueryDtoSchema = SiteGoalQueryDtoSchema.refine(
   ...oneGoalTarget,
@@ -683,7 +685,10 @@ export const SitePerformanceBreakdownQueryDtoSchema =
 export const SiteEventsSummaryQueryDtoSchema = SiteAnalyticsQueryBaseDtoSchema;
 const revenueCurrency = z
   .string()
-  .refine(isRevenueCurrency, "Expected a supported ISO 4217 currency code");
+  .refine(
+    isRevenueCurrency,
+    publicRule("Expected a supported ISO 4217 currency code"),
+  );
 /** Either only the orders in one currency, or all of them converted to one. */
 export const revenueCurrencyShape = {
   currency: revenueCurrency.optional(),
@@ -694,7 +699,7 @@ export const oneRevenueCurrency = [
     currency === undefined || convertTo === undefined,
   {
     path: ["convertTo"],
-    message: "Use either currency or convertTo, not both",
+    ...publicRule("Use either currency or convertTo, not both"),
   },
 ] satisfies [unknown, unknown];
 const SiteRevenueQueryDtoSchema =
