@@ -9,8 +9,12 @@ import {
   explorePrincipalIdentity,
   runScopedExplore,
 } from "@/lib/api-v1/analytics/explore";
-import { resolveApiV1Filter } from "@/lib/api-v1/analytics/overview";
-import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
+import { parseApiV1FilterDsl } from "@/lib/api-v1/analytics/overview";
+import {
+  resolveApiV1PreviousPeriod,
+  resolveApiV1TimeRange,
+  type ResolvedApiV1TimeRange,
+} from "@/lib/api-v1/analytics/time-range";
 import { serializedUtf8ByteLength } from "@/lib/api-v1/application/request-budget";
 import { executeBoundedBatch } from "@/lib/api-v1/batch/scheduler";
 import {
@@ -44,6 +48,7 @@ import {
 import {
   createQueryTime,
   createScopedFilterPlan,
+  type FilterDocument,
   parseApiV1FilterDocument,
   prepareScopedQuery,
   reconcileFilterScopePreferences,
@@ -93,6 +98,7 @@ import { checkedAttributionQuery, goalTarget } from "./attribution";
 import { MCP_BATCH_POLICY, mcpBatchWeight } from "./batch-policy";
 import {
   allowedQueryTypes,
+  argumentSchema,
   fields,
   options,
   parseCompareParams,
@@ -118,9 +124,12 @@ import {
 } from "./discovery";
 import {
   describeMcpError,
+  McpFilterError,
+  McpQueryLimitError,
   referenceQueryError,
   throwMcpAnalyticsError,
 } from "./errors";
+import { filterIssueOf } from "./filter-issue";
 import { describeMcpTool, mcpAuthorizationHints } from "./help";
 import {
   discoveryScopes,
@@ -209,7 +218,9 @@ export async function executeScopedMcpExplore(
         })),
         { topic: "query_scoped_explore" },
       );
-    throw Error(result.code);
+    throw result.exceeded
+      ? new McpQueryLimitError(result.exceeded)
+      : Error(result.code);
   }
   const { data } = result;
   return data.mode === "discover"
@@ -226,6 +237,24 @@ export async function executeScopedMcpExplore(
       }
     : { data };
 }
+/** The range that a resolved one is compared with. */
+function resolveReferenceRange(
+  { timeRange }: NonNullable<z.infer<typeof query>["compareTo"]>,
+  current: ResolvedApiV1TimeRange,
+  capturedAtMs: number,
+) {
+  return timeRange.kind === "previous"
+    ? (resolveApiV1PreviousPeriod(current)?.b ?? null)
+    : resolveApiV1TimeRange(timeRange, capturedAtMs);
+}
+/** What the rows of a list are, and how a row names it. */
+const comparedLists = {
+  "traffic.pages": { dimension: "page.path", name: "pathname" },
+  "traffic.referrers": { dimension: "referrer.domain", name: "referrer" },
+  "traffic.channels": { dimension: "traffic.channel", name: "channel" },
+} as const;
+type ComparedList = keyof typeof comparedLists;
+type ComparedGroups = ComparedList | "traffic.breakdown";
 type BatchQuery = z.infer<typeof schemas.query_batch>["queries"][number];
 export async function executeMcpQueryBatch<T>(
   args: unknown,
@@ -253,6 +282,7 @@ export async function executeMcpQueryBatch<T>(
               error,
               "query",
               q,
+              argumentSchema,
             );
             return { ok: false as const, error: code, ...diagnostics };
           }
@@ -345,9 +375,28 @@ export function toolsFor(
     filter: z.infer<typeof query>["filter"],
     abort: AbortSignal,
     operation?: "explore",
+    path: (string | number)[] = ["filter"],
   ) {
+    const refuse = (error: unknown, document?: FilterDocument): never => {
+      const issue = filterIssueOf(error, {
+        path: filter?.type === "saved" ? path : [...path, "expression"],
+        principal,
+        operation,
+        document,
+        ...(filter?.type === "inline" ? { tree: filter.expression } : {}),
+      });
+      throw issue ? new McpFilterError([issue]) : Error("invalid_filter");
+    };
     if (id) await authorize(id);
-    else if (filter?.type === "saved") throw Error("invalid_filter");
+    else if (filter?.type === "saved")
+      throw new McpFilterError([
+        {
+          path: [...path, "type"],
+          reason: "saved_filter_needs_site",
+          suggestion:
+            "A saved filter belongs to one site. Use subject.type=site, or write the condition with type=dsl.",
+        },
+      ]);
     if (filter?.type === "saved" && !principal.scopes.includes("analysis:read"))
       throw Error("denied");
     if (filter?.type === "saved") {
@@ -356,23 +405,38 @@ export function toolsFor(
         id: filter.id,
         signal: abort,
       });
-      if (!saved) throw Error("invalid_filter");
+      if (!saved)
+        throw new McpFilterError([
+          {
+            path: [...path, "id"],
+            reason: "saved_filter_not_available",
+            suggestion:
+              "discover(type=resource, resourceType=saved_filter) lists the saved filters of a site.",
+          },
+        ]);
       try {
         assertAnalyticsFilterAccess(saved.document, principal, operation);
-      } catch {
-        throw Error("invalid_filter");
+      } catch (error) {
+        refuse(error, saved.document);
       }
       fingerprints.set(saved.document, saved.fingerprint);
       return saved.document;
     }
-    const result = await resolveApiV1Filter(id, filter, definitions, abort);
-    if (!result.ok) throw Error("invalid_filter");
+    let document: FilterDocument = { version: 1, root: null };
     try {
-      assertAnalyticsFilterAccess(result.value, principal, operation);
-    } catch {
-      throw Error("invalid_filter");
+      if (filter)
+        document =
+          filter.type === "dsl"
+            ? parseApiV1FilterDsl(filter.expression)
+            : parseApiV1FilterDocument({
+                version: 1,
+                root: filter.expression,
+              });
+      assertAnalyticsFilterAccess(document, principal, operation);
+    } catch (error) {
+      refuse(error, document);
     }
-    return result.value;
+    return document;
   }
   async function run(input: z.infer<typeof query>, abort: AbortSignal) {
     const target = queryTypeOf(input);
@@ -392,7 +456,7 @@ export function toolsFor(
             suggestion:
               type === "explore"
                 ? "Explore compares with params.comparison."
-                : `Only ${allowedTypes.filter(isComparable).join(", ")} support compareTo. Run this query once for each range instead.`,
+                : `Run this query once for each range instead. compareTo works with ${allowedTypes.filter(isComparable).join(", ")}.`,
           },
         ],
         { topic: "query", item: type },
@@ -401,10 +465,16 @@ export function toolsFor(
       return runOne(type, input, abort);
     // The same query, once for each range.
     const { compareTo: _compareTo, resultFields, ...current } = input;
-    if (
-      (current.timeRange.timeZone ?? "UTC") !==
-      (compareTo.timeRange.timeZone ?? "UTC")
-    )
+    let { timeRange } = compareTo;
+    if (timeRange.kind === "previous") {
+      const range = resolveApiV1TimeRange(current.timeRange, now);
+      // Fails with the reason of the range itself.
+      if (!range) return runOne(type, current, abort);
+      const previous = resolveReferenceRange(compareTo, range, now);
+      if (!previous) throw Error("invalid_range");
+      timeRange = { kind: "absolute", ...previous };
+    }
+    if ((current.timeRange.timeZone ?? "UTC") !== (timeRange.timeZone ?? "UTC"))
       throw Error("invalid_range");
     const [result, reference] = await Promise.all([
       runOne(type, current, abort),
@@ -412,7 +482,7 @@ export function toolsFor(
         type,
         {
           ...current,
-          timeRange: compareTo.timeRange,
+          timeRange,
           filter:
             compareTo.filter === undefined
               ? current.filter
@@ -619,7 +689,7 @@ export function toolsFor(
     }
     const comparison =
       op === "comparison-breakdown"
-        ? parseCompareParams("traffic.breakdown", input.params ?? {})
+        ? parseCompareParams(type as ComparedGroups, input.params ?? {})
         : op === "comparison"
           ? type === "traffic.timeseries"
             ? parseCompareParams(type, input.params ?? {})
@@ -741,11 +811,12 @@ export function toolsFor(
       throw Error("invalid_dimensions");
     if (
       compareTo &&
+      compareTo.timeRange.kind !== "previous" &&
       !isReportingTimeZone(compareTo.timeRange.timeZone ?? "UTC")
     )
       throw Error("invalid_time_zone");
     const reference = compareTo
-      ? resolveApiV1TimeRange(compareTo.timeRange, snapshot.capturedAtMs)
+      ? resolveReferenceRange(compareTo, range, snapshot.capturedAtMs)
       : null;
     if (
       compareTo &&
@@ -761,6 +832,8 @@ export function toolsFor(
             team ? "" : siteId,
             compareTo.filter ?? undefined,
             abort,
+            undefined,
+            ["compareTo", "filter"],
           );
     // Checked before a validation succeeds, not only before an execution.
     const attribution =
@@ -910,25 +983,42 @@ export function toolsFor(
               : {}),
           };
           if (op === "comparison-breakdown") {
-            const { dimension, limit, cursor, metrics, sort } =
-              parseCompareParams("traffic.breakdown", params);
+            const { limit, cursor, metrics, ...groups } = parseCompareParams(
+              type as ComparedGroups,
+              params,
+            );
+            const list =
+              type === "traffic.breakdown"
+                ? null
+                : comparedLists[type as ComparedList];
             const result = await runtime.execute(
               op,
               {
                 ...baseComparison,
-                dimension,
+                ...("dimension" in groups
+                  ? groups
+                  : { ...groups, dimension: list!.dimension, list: true }),
                 limit,
-                sort,
                 page: { limit, cursor },
               },
               execution,
             );
-            return result.ok
-              ? {
-                  ...result,
-                  data: projectComparisonBreakdown(result.data, metrics),
-                }
-              : result;
+            if (!result.ok) return result;
+            const data = projectComparisonBreakdown(result.data, metrics);
+            return {
+              ...result,
+              data: list
+                ? {
+                    ...data,
+                    items: data.items.map(
+                      ({ key, label: _label, ...item }) => ({
+                        [list.name]: key,
+                        ...item,
+                      }),
+                    ),
+                  }
+                : data,
+            };
           }
           const result = await runtime.execute(op, baseComparison, execution);
           return result.ok
@@ -1850,9 +1940,27 @@ export function toolsFor(
           savedFilterScopePreferenceFromDocument(document) ?? "auto",
         );
         if (input.action === "combine") {
+          const missing = (["other", "operator"] as const).filter(
+            (key) => !input[key],
+          );
+          if (missing.length)
+            throw new AgentValidationError(
+              missing.map((key) => ({
+                path: [key],
+                reason: "required",
+                suggestion: "action=combine needs other and operator.",
+              })),
+              { topic: "process_filter" },
+            );
           if (!input.other || !input.operator || !document.root)
             throw Error("invalid_input");
-          const other = await filters(input.subject.id, input.other, signal);
+          const other = await filters(
+            input.subject.id,
+            input.other,
+            signal,
+            undefined,
+            ["other"],
+          );
           if (!other.root) throw Error("invalid_input");
           scope = reconcileFilterScopePreferences(
             scope,
@@ -1865,7 +1973,17 @@ export function toolsFor(
               children: [document.root, other.root],
             },
           });
-        } else if (input.other || input.operator) throw Error("invalid_input");
+        } else if (input.other || input.operator)
+          throw new AgentValidationError(
+            [
+              {
+                path: [input.other ? "other" : "operator"],
+                reason: "not_supported_for_action",
+                suggestion: "Only for action=combine.",
+              },
+            ],
+            { topic: "process_filter" },
+          );
         if (input.action === "explain" || input.action === "validate") {
           const operation = "overview";
           const plan = createScopedFilterPlan(operation, document, scope);

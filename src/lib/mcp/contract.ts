@@ -12,6 +12,7 @@ import {
   type ScopedExploreRequest,
   ScopedExploreSubjectSchema,
 } from "@/lib/api-v1/contract/dto/explore";
+import { publicRule } from "@/lib/api-v1/contract/dto/public-rule";
 import {
   checkSessionPathInput,
   sessionPathShape,
@@ -34,6 +35,7 @@ import {
   resourceSubject,
   subject,
 } from "./operations";
+import type { ArgumentSchema } from "./parameter-hint";
 import {
   queryTopics,
   type QueryType,
@@ -137,6 +139,7 @@ export const list = {
   limit: pageLimit,
   cursor: z.string().max(12288).optional(),
 };
+const search = z.string().max(96).optional();
 export const interval = z.enum(["hour", "day", "week", "month"]).default("day");
 export const resourceId = z.string().min(1).max(120);
 export const comparisonMetric = z.enum([
@@ -186,7 +189,7 @@ export const options = {
     ...list,
     sort: z.enum(["views", "visitors"]).default("views"),
     direction: z.enum(["asc", "desc"]).default("desc"),
-    search: z.string().max(96).optional(),
+    search,
   }),
   "traffic.channels": z.strictObject({ limit: pageLimit }),
   "traffic.patterns": z.strictObject({
@@ -248,6 +251,24 @@ export const options = {
     search: z.string().max(96).optional(),
   }),
 } satisfies Record<QueryType, z.ZodType>;
+const comparisonBreakdownMetrics = z
+  .array(comparisonBreakdownMetric)
+  .min(1)
+  .max(3)
+  .default(["views", "sessions", "visitors"]);
+const comparisonBreakdownSort =
+  SiteComparisonBreakdownV2QueryDtoSchema.shape.sort;
+/** The rows of a list are compared to find what changed, so that comes first. */
+const comparedList = {
+  metrics: comparisonBreakdownMetrics,
+  sort: comparisonBreakdownSort
+    .removeDefault()
+    .default({ by: "change.views.absolute", direction: "desc" })
+    .describe(
+      "Sort by current/reference counts, absolute/relative change, or key (the name of the row). Use direction asc for the largest losses. Keep the same sort when continuing a cursor.",
+    ),
+  ...list,
+};
 /** The parameters with compareTo, where they are not the same. */
 export const compareOptions = {
   "traffic.summary": z.strictObject({ metrics: comparisonMetrics }),
@@ -256,36 +277,38 @@ export const compareOptions = {
     interval,
   }),
   "traffic.breakdown": z.strictObject({
-    metrics: z
-      .array(comparisonBreakdownMetric)
-      .min(1)
-      .max(3)
-      .default(["views", "sessions", "visitors"]),
+    metrics: comparisonBreakdownMetrics,
     dimension,
-    sort: SiteComparisonBreakdownV2QueryDtoSchema.shape.sort.describe(
+    sort: comparisonBreakdownSort.describe(
       "Sort by current/reference counts, absolute/relative change, or key. Keep the same sort when continuing a cursor.",
     ),
     ...list,
   }),
+  "traffic.pages": z.strictObject(comparedList),
+  "traffic.referrers": z.strictObject({ ...comparedList, search }),
+  "traffic.channels": z.strictObject(comparedList),
 } satisfies Partial<Record<QueryType, z.ZodType>>;
 
 export const compareTo = z
   .strictObject({
-    timeRange: AnalyticsTimeRangeInputDtoSchema,
+    timeRange: z.discriminatedUnion("kind", [
+      ...AnalyticsTimeRangeInputDtoSchema.options,
+      z
+        .strictObject({ kind: z.literal("previous") })
+        .describe("The same length just before timeRange of the query."),
+    ]),
     filter: SiteQueryFilterDtoSchema.nullable()
       .optional()
       .describe("Omit to use the same filter; null for none."),
   })
   .describe(
-    "Answer with current, reference and change, for the views that support it.",
+    "Answer with current, reference and change. params.sort is like {by:change.views.absolute,direction:asc}.",
   );
 export const query = z.strictObject({
   type: queryTopics.describe("What the query is about."),
   view: queryViewNames
     .optional()
-    .describe(
-      "How to look at it, for a type with views; default is its first one.",
-    ),
+    .describe("How to look at it. Default is the first of the type."),
   params: z.record(z.string(), z.unknown()).optional(),
   subject: z.strictObject({ type: z.enum(["site", "team"]), id: resourceId }),
   mode: z.enum(["execute", "validate", "explain"]).default("execute"),
@@ -301,7 +324,7 @@ export const query = z.strictObject({
     .max(16)
     .refine(
       (fields) => new Set(fields).size === fields.length,
-      "duplicate result fields",
+      publicRule("Use each field once", "duplicate result fields"),
     )
     .optional(),
 });
@@ -321,7 +344,7 @@ const insightFilters = z
       .max(50)
       .refine(
         (ids) => new Set(ids).size === ids.length,
-        "Select distinct site IDs",
+        publicRule("Select distinct site IDs"),
       )
       .optional(),
     from: z.iso.date().optional(),
@@ -332,7 +355,7 @@ const insightFilters = z
   })
   .refine(({ from, to }) => !from || !to || from < to, {
     path: ["to"],
-    message: "Use an exclusive end date after the start date",
+    ...publicRule("Use an exclusive end date after the start date"),
   });
 
 export const schemas = {
@@ -429,6 +452,35 @@ export const schemas = {
   }),
 };
 export type Tool = keyof typeof schemas;
+
+const writeTools = new Set<string>([
+  "save_resource",
+  "delete_resource",
+  "create_site",
+  "update_site",
+  "update_site_settings",
+]);
+/**
+ * The schema behind an error, which is public in get_help. Only the property
+ * with the error is needed. A write checks its data with other schemas, whose
+ * paths look the same, so it has none here.
+ */
+export const argumentSchema: ArgumentSchema = (tool, args, path) => {
+  const type = tool === "query" ? readQueryType(args) : undefined;
+  const ofParams = type && path[0] === "params";
+  if (!ofParams && (!Object.hasOwn(schemas, tool) || writeTools.has(tool)))
+    return undefined;
+  const depth = ofParams ? 1 : 0;
+  const schema = ofParams
+    ? paramsSchema(type, Boolean((args as { compareTo?: unknown }).compareTo))
+    : schemas[tool as Tool];
+  const key = path[depth];
+  const property =
+    schema instanceof z.ZodObject && typeof key === "string"
+      ? (schema.shape as Record<string, z.ZodType | undefined>)[key]
+      : undefined;
+  return property ? { schema: property, depth: depth + 1 } : { schema, depth };
+};
 export type ScopePrincipal = Pick<Principal, "kind" | "scopes">;
 
 /** This opt-in branch must not widen the previously published query and

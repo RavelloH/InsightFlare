@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+import {
+  type AgentIssue,
+  AgentValidationError,
+} from "@/lib/agent/validation/issues";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import {
   AnalyticsTimeRangeInputDtoSchema,
@@ -7,6 +11,7 @@ import {
   revenueOrderShape,
   SiteQueryFilterDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
+import { publicRule } from "@/lib/api-v1/contract/dto/public-rule";
 import { SessionPathSearchDtoSchema } from "@/lib/api-v1/contract/dto/session-path-options";
 import {
   CreateAnnotationBodySchema,
@@ -44,6 +49,10 @@ import {
 import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity";
 import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filter-access";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
+import type {
+  CanonicalSession,
+  CanonicalVisitor,
+} from "@/lib/edge/analytics/contract/operation-results";
 import {
   readInsight,
   readInsightChanges,
@@ -68,7 +77,8 @@ import { sessionPathContext } from "@/lib/session-paths/results";
 
 import { runAnnotation } from "./annotation-resource";
 import { dashboardCardReadIds } from "./dashboard-resource";
-import { throwMcpAnalyticsError } from "./errors";
+import { McpFilterError, throwMcpAnalyticsError } from "./errors";
+import { filterIssueOf } from "./filter-issue";
 import {
   assertOneRevenueCurrency,
   orderRecord,
@@ -103,6 +113,53 @@ function orderSearch(input: object) {
   const search = z.object(orderFields).parse(input);
   assertOneRevenueCurrency(search, [], { topic: "search_records" });
   return search;
+}
+/** Arguments of a record search that do not go together. */
+function recordSearchConflicts(input: { type: string }): AgentIssue[] {
+  const given = (key: string) =>
+    (input as Record<string, unknown>)[key] !== undefined;
+  const { type } = input;
+  const conflict = (key: string, reason: string, suggestion: string) =>
+    given(key) ? [{ path: [key], reason, suggestion }] : [];
+  const related = given("relatedTo");
+  return [
+    ...(type === "order"
+      ? conflict(
+          "relatedTo",
+          "not_supported_for_type",
+          "Use relatedTo with type=event, or omit it.",
+        )
+      : Object.keys(orderFields).flatMap((key) =>
+          conflict(key, "not_supported_for_type", "Only for type=order."),
+        )),
+    ...(type === "event" && !related
+      ? []
+      : conflict(
+          "eventKey",
+          related ? "not_supported_with_relatedTo" : "not_supported_for_type",
+          "Use eventKey with type=event and without relatedTo.",
+        )),
+    ...(type === "session" && !related
+      ? []
+      : conflict(
+          "sessionPath",
+          related ? "not_supported_with_relatedTo" : "not_supported_for_type",
+          "Use sessionPath with type=session and without relatedTo.",
+        )),
+    ...(type === "order" ||
+    (type === "event" && !related) ||
+    (type === "session" && !related && given("sessionPath"))
+      ? []
+      : conflict(
+          "filter",
+          related ? "not_supported_with_relatedTo" : "not_supported_for_type",
+          related
+            ? "relatedTo already selects one visitor or session. Omit filter."
+            : type === "session"
+              ? "Add sessionPath={} to filter sessions, or filter with type=event."
+              : "Filter with type=event, or with type=session and sessionPath={}.",
+        )),
+  ];
 }
 export const extra = {
   get_resource: {
@@ -142,7 +199,7 @@ export const extra = {
             !includeConfig),
         {
           path: ["cardIds"],
-          message: "Use cardIds by itself for dashboard view=data",
+          ...publicRule("Use cardIds by itself for dashboard view=data"),
         },
       )
       .refine(
@@ -150,7 +207,7 @@ export const extra = {
           configVersion === undefined || type === "dashboard",
         {
           path: ["configVersion"],
-          message: "Canvas configVersion is dashboard-only",
+          ...publicRule("Canvas configVersion is dashboard-only"),
         },
       ),
   },
@@ -263,7 +320,10 @@ export const extra = {
         .string()
         .min(1)
         .max(132)
-        .refine((key) => eventTargetFromKey(key) !== null)
+        .refine(
+          (key) => eventTargetFromKey(key) !== null,
+          publicRule("Use custom:<name> or system:<registered name>"),
+        )
         .optional(),
       includeRelated: z.boolean().optional(),
       funnelStage: z
@@ -288,10 +348,11 @@ export const extra = {
   get_record: {
     scope: "analytics_detail:read",
     description:
-      "Read one event, or a visitor or session summary with journey:read. Excludes location, name, URLs and payload.",
+      "Read one event, or with journey:read one page view or a visitor or session summary. Excludes city, name, query strings, full referrer addresses and payload.",
     schema: z.strictObject({
       ...event,
-      id,
+      // As long as a stored visit ID may be.
+      id: z.string().min(1).max(128),
       includeRelated: z.boolean().optional(),
     }),
   },
@@ -350,6 +411,8 @@ export function requiredScopes(scope: string) {
   ];
 }
 export type Extra = keyof typeof extra;
+/** A page path as records give it out, never with a query string or fragment. */
+const recordPath = (pathname: string) => pathname.split(/[?#]/, 1)[0] || null;
 export function resourceOperationScope(name: Extra, args: unknown): string {
   const input = args as {
     type?: unknown;
@@ -615,16 +678,11 @@ export async function runExtra(
     const order = parsed.type === "order" ? orderSearch(parsed) : undefined;
     const sessionPath =
       "sessionPath" in parsed ? parsed.sessionPath : undefined;
-    if (sessionPath && (parsed.type !== "session" || related || eventKey))
-      throw Error("invalid_input");
-    if (
-      order
-        ? related || eventKey
-        : (((filter && !sessionPath) || eventKey) &&
-            (parsed.type !== "event" || related)) ||
-          Object.keys(orderFields).some((key) => Object.hasOwn(parsed, key))
-    )
-      throw Error("invalid_input");
+    const conflicts = recordSearchConflicts(parsed);
+    if (conflicts.length)
+      throw new AgentValidationError(conflicts, {
+        topic: name,
+      });
     const recordFilter =
       filter && resolveRecordFilters
         ? await resolveRecordFilters(siteId, filter, signal)
@@ -731,7 +789,8 @@ export async function runExtra(
       cursor: snapshot.cursor,
     };
     const journey = (parsed.type !== "event" && !order) || !!related;
-    if (journey && !scopes.includes("journey:read")) throw Error("denied");
+    const paths = scopes.includes("journey:read");
+    if (journey && !paths) throw Error("denied");
     const base = siteQueryContext(siteId, "api-v1");
     const context = {
       ...base,
@@ -750,6 +809,7 @@ export async function runExtra(
                 "visitor-sessions",
               ] as const)
             : []),
+          ...(paths ? (["journey-event-detail"] as const) : []),
           ...(order ? (["revenue-orders"] as const) : []),
           "event-records",
           "event-record-detail",
@@ -798,13 +858,19 @@ export async function runExtra(
         lastSeenAt,
         sessions,
         views,
-      }: {
-        visitorId: string;
-        firstSeenAt: number;
-        lastSeenAt: number;
-        sessions: number;
-        views: number;
-      }) => ({ visitorId, firstSeenAt, lastSeenAt, sessions, views });
+        referrerHost,
+        country,
+        deviceType,
+      }: CanonicalVisitor) => ({
+        visitorId,
+        firstSeenAt,
+        lastSeenAt,
+        sessions,
+        views,
+        referrerHost: referrerHost || null,
+        country: country || null,
+        deviceType: deviceType || null,
+      });
       const session = ({
         sessionId,
         visitorId,
@@ -813,28 +879,28 @@ export async function runExtra(
         durationMs,
         views,
         events,
-      }: {
-        sessionId: string;
-        visitorId: string;
-        startedAt: number;
-        endedAt: number;
-        durationMs: number;
-        views: number;
-        events: number;
-      }) => ({
+        entryPath,
+        referrerHost,
+        country,
+        deviceType,
+      }: CanonicalSession) => ({
         sessionId,
         startedAt,
         endedAt,
         durationMs,
         views,
         events,
+        entryPath: recordPath(entryPath),
+        referrerHost: referrerHost || null,
+        country: country || null,
+        deviceType: deviceType || null,
         ...(includeRelated ? { visitorId: visitorId || null } : {}),
       });
       if ("id" in parsed) {
         if (parsed.type === "visitor") {
           const r = await runtime.execute(
             "visitor-detail",
-            { context, time, visitorId: parsed.id },
+            { context, time, visitorId: parsed.id, withinWindow: true },
             execution,
           );
           if (!r.ok) throwMcpAnalyticsError(r.error);
@@ -843,7 +909,7 @@ export async function runExtra(
         }
         const r = await runtime.execute(
           "session-detail",
-          { context, time, sessionId: parsed.id },
+          { context, time, sessionId: parsed.id, withinWindow: true },
           execution,
         );
         if (!r.ok) throwMcpAnalyticsError(r.error);
@@ -902,16 +968,18 @@ export async function runExtra(
             kind,
             occurredAt,
             eventType,
+            pathname,
             visitId,
             sessionId,
             visitorId,
           }) => ({
             id,
             kind,
+            eventName: eventType,
             occurredAt,
+            pathname: recordPath(pathname),
             ...(includeRelated
               ? {
-                  eventName: eventType,
                   visitId: visitId || null,
                   sessionId: sessionId || null,
                   visitorId: visitorId || null,
@@ -959,8 +1027,44 @@ export async function runExtra(
         execution,
       );
       if (!detail.ok) throwMcpAnalyticsError(detail.error);
-      if (!detail.data) throw Error("record_not_found");
-      return { data: redact(detail.data.event), range };
+      if (detail.data) {
+        const { event } = detail.data;
+        return {
+          data: {
+            ...redact(event),
+            ...(paths ? { pathname: recordPath(event.pathname) } : {}),
+          },
+          range,
+        };
+      }
+      // A timeline also lists page views, which are stored as visits.
+      const view = paths
+        ? await runtime.execute(
+            "journey-event-detail",
+            { context, time, eventId: parsed.id, eventKind: "pageview" },
+            execution,
+          )
+        : undefined;
+      if (view && !view.ok) throwMcpAnalyticsError(view.error);
+      if (!view?.data) throw Error("record_not_found");
+      const { event } = view.data;
+      return {
+        data: {
+          eventId: event.eventId,
+          kind: event.eventKind,
+          eventName: event.eventName,
+          occurredAt: event.occurredAt,
+          pathname: recordPath(event.pathname),
+          ...(includeRelated
+            ? {
+                sessionId: event.sessionId || null,
+                visitorId: event.visitorId || null,
+                visitId: event.visitId,
+              }
+            : {}),
+        },
+        range,
+      };
     }
     const page = await runtime.execute(
       "event-records",
@@ -1174,13 +1278,21 @@ export async function runExtra(
       scopes,
     });
   }
+  const checkGoalFilter = (filterDsl: string) => {
+    try {
+      validateGoalConfigForWrite({ filterDslVersion: 1, filterDsl });
+    } catch (error) {
+      const issue = filterIssueOf(error, {
+        path: ["data", "filterDsl"],
+        principal: { kind: actorUserId ? "oauth" : "apiKey", scopes },
+      });
+      throw issue ? new McpFilterError([issue]) : error;
+    }
+  };
   if ("action" in parsed && parsed.action === "create") {
     if (parsed.id || parsed.expectedVersion) throw Error("invalid_input");
     const data = CreateGoalBodySchema.parse(parsed.data);
-    validateGoalConfigForWrite({
-      filterDslVersion: 1,
-      filterDsl: data.filterDsl,
-    });
+    checkGoalFilter(data.filterDsl);
     if (parsed.dryRun)
       return previewResourceCreate("goal", { ...data, name: data.name.trim() });
     if (!parsed.idempotencyKey || !grantId) throw Error("invalid_input");
@@ -1221,10 +1333,7 @@ export async function runExtra(
   const input = extra.save_resource.schema.parse(args);
   assertExpectedVersion(input.expectedVersion, version);
   const data = UpdateGoalBodySchema.parse(input.data);
-  validateGoalConfigForWrite({
-    filterDslVersion: 1,
-    filterDsl: data.filterDsl ?? current.value.filterDsl,
-  });
+  checkGoalFilter(data.filterDsl ?? current.value.filterDsl);
   if (input.dryRun)
     return previewResourceUpdate(
       "goal",

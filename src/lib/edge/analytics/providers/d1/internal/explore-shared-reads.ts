@@ -1,3 +1,4 @@
+import type { EventTargetInput } from "@/lib/edge/analytics/contract/event-identity";
 import {
   currentInvocationLogger,
   type InvocationLogger,
@@ -7,10 +8,18 @@ import { sitePksFromSiteIdsSql } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 
 import { queryD1All } from "./core";
+import { EVENT_NAMES_SQL, eventNamesBindings } from "./core-sources";
 
-interface Range {
+export interface Range {
   readonly startMs: number;
   readonly endExclusiveMs: number;
+}
+/** What a query reads of the events in its period. */
+export interface ExploreEventReads {
+  /** Only these, where no other event can matter to the result. */
+  readonly targets?: readonly EventTargetInput[];
+  /** Whether it reads their properties. */
+  readonly properties: boolean;
 }
 interface EventBudget {
   readonly n: number;
@@ -82,6 +91,42 @@ async function countOnce<T extends object>(
   return own;
 }
 
+interface FactsSql {
+  /** From FROM on. */
+  readonly sql: string;
+  readonly bindings: (string | number)[];
+}
+export function exploreVisitsSql(
+  siteIds: readonly string[],
+  range: Range,
+): FactsSql {
+  return {
+    sql: `FROM visits
+      WHERE site_pk IN ${sitePksFromSiteIdsSql(siteIds.length)}
+        AND started_at >= ? AND started_at < ?`,
+    bindings: [...siteIds, range.startMs, range.endExclusiveMs],
+  };
+}
+export function exploreEventsSql(
+  siteIds: readonly string[],
+  range: Range,
+  targets?: readonly EventTargetInput[],
+): FactsSql {
+  return {
+    sql: `FROM events
+      WHERE site_pk IN ${sitePksFromSiteIdsSql(siteIds.length)}
+        AND occurred_at >= ? AND occurred_at < ?${
+          targets ? ` AND event_name_id ${EVENT_NAMES_SQL}` : ""
+        }`,
+    bindings: [
+      ...siteIds,
+      range.startMs,
+      range.endExclusiveMs,
+      ...(targets ? eventNamesBindings(siteIds, targets) : []),
+    ],
+  };
+}
+
 /** The visits of a period, counted up to one more than `limit`. */
 export async function countExploreVisits(
   env: Env,
@@ -89,32 +134,33 @@ export async function countExploreVisits(
   range: Range,
   limit: number,
 ): Promise<number | undefined> {
+  const { sql, bindings } = exploreVisitsSql(siteIds, range);
   const row = await countOnce<{ n: number }>(
     env,
-    `SELECT count(*) AS n FROM (SELECT 1 FROM visits
-      WHERE site_pk IN ${sitePksFromSiteIdsSql(siteIds.length)}
-        AND started_at >= ? AND started_at < ?
-      LIMIT ${limit + 1})`,
-    [...siteIds, range.startMs, range.endExclusiveMs],
+    `SELECT count(*) AS n FROM (SELECT 1 ${sql} LIMIT ${limit + 1})`,
+    bindings,
   );
   return row?.n;
 }
 
-/** The events of a period and the size of their properties, likewise. */
+/** The events of a period, likewise, and the size of their properties if the
+ * query reads any. */
 export function measureExploreEvents(
   env: Env,
   siteIds: readonly string[],
   range: Range,
   limit: number,
+  reads: ExploreEventReads,
 ): Promise<EventBudget | undefined> {
+  const { sql, bindings } = exploreEventsSql(siteIds, range, reads.targets);
   return countOnce<EventBudget>(
     env,
-    `SELECT count(*) AS n, coalesce(sum(node_count),0) AS nodes,
+    reads.properties
+      ? `SELECT count(*) AS n, coalesce(sum(node_count),0) AS nodes,
       coalesce(sum(payload_bytes),0) AS bytes
-    FROM (SELECT node_count, payload_bytes FROM events
-      WHERE site_pk IN ${sitePksFromSiteIdsSql(siteIds.length)}
-        AND occurred_at >= ? AND occurred_at < ?
-      LIMIT ${limit + 1})`,
-    [...siteIds, range.startMs, range.endExclusiveMs],
+    FROM (SELECT node_count, payload_bytes ${sql} LIMIT ${limit + 1})`
+      : `SELECT count(*) AS n, 0 AS nodes, 0 AS bytes
+    FROM (SELECT 1 ${sql} LIMIT ${limit + 1})`,
+    bindings,
   );
 }

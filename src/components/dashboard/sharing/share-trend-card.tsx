@@ -127,14 +127,16 @@ function buildEmptyShareTrendPoints(
   window: Pick<TimeWindow, "from" | "to" | "interval" | "timeZone">,
 ): ShareTrendAreaPoint[] {
   const timestamps: number[] = [];
-  const end = startOfZonedInterval(window.to, window.interval, window.timeZone);
   let current = startOfZonedInterval(
     window.from,
     window.interval,
     window.timeZone,
   );
+  const endExclusive = Number.isFinite(window.to)
+    ? Math.max(current, window.to)
+    : current;
 
-  for (let index = 0; index < 2000 && current <= end; index += 1) {
+  for (let index = 0; index < 2000 && current < endExclusive; index += 1) {
     timestamps.push(current);
     let next = addZonedInterval(current, window.interval, window.timeZone);
     if (!Number.isFinite(next) || next <= current) {

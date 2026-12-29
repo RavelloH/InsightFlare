@@ -1,6 +1,9 @@
 import { z } from "zod";
 
-import { AgentValidationError } from "@/lib/agent/validation/issues";
+import {
+  type AgentIssue,
+  AgentValidationError,
+} from "@/lib/agent/validation/issues";
 import { fromAnalyticsDomainError } from "@/lib/api-v1/contract/errors";
 import { isD1Overload } from "@/lib/db/d1-overload-error";
 import { isRecordNotFound } from "@/lib/edge/analytics/application/errors";
@@ -9,8 +12,13 @@ import {
   FilterValidationError,
   ScopedFilterPlanningError,
 } from "@/lib/edge/analytics/contract";
+import {
+  describeQueryLimit,
+  type QueryLimitExceeded,
+} from "@/lib/edge/analytics/contract/query-limit";
 import { InvalidCursorError } from "@/lib/pagination";
 
+import { type ArgumentSchema, parameterHint } from "./parameter-hint";
 import { readQueryType, renamedQuery } from "./query-registry";
 
 // Preserve public validation errors without revealing resource existence,
@@ -76,6 +84,13 @@ function filterIssue(code: string, path: string) {
   };
 }
 
+/** A filter that the contract refuses before any data is read. */
+export class McpFilterError extends Error {
+  constructor(readonly issues: readonly AgentIssue[]) {
+    super("invalid_filter");
+  }
+}
+
 class McpFilterPlanningError extends Error {
   constructor(
     readonly issues: (Omit<
@@ -87,8 +102,22 @@ class McpFilterPlanningError extends Error {
   }
 }
 
+/** A query that goes over a limit which the caller can act on. */
+export class McpQueryLimitError extends Error {
+  constructor(readonly exceeded: QueryLimitExceeded) {
+    super("query_too_expensive");
+  }
+}
+
 /** The error of a query for the reference, whose filter is in compareTo. */
 export function referenceQueryError(error: unknown) {
+  if (error instanceof McpFilterError)
+    return new McpFilterError(
+      error.issues.map((issue) => ({
+        ...issue,
+        path: ["compareTo", ...issue.path],
+      })),
+    );
   const issues = filterIssues(error);
   return issues
     ? new McpFilterPlanningError(
@@ -131,7 +160,10 @@ export function mcpErrorCode(error: unknown): string {
 export function throwMcpAnalyticsError(error: AnalyticsDomainError): never {
   if (error.kind === "request-cancelled") throw Error("request_cancelled");
   if (error.kind === "deadline-exceeded") throw Error("deadline_exceeded");
-  if (error.kind === "query-cost-exceeded") throw Error("query_too_expensive");
+  if (error.kind === "query-cost-exceeded")
+    throw error.exceeded
+      ? new McpQueryLimitError(error.exceeded)
+      : Error("query_too_expensive");
   if (
     (error.kind === "internal" && error.overloaded) ||
     (error.kind === "data-unavailable" && error.retryable)
@@ -161,7 +193,8 @@ const recovery: Record<string, string> = {
     "No visitor, session or event with this id has activity in the selected time range. Permissions are not the cause. Use the time range of the list that returned the id, or a range around the time of the activity.",
   temporarily_unavailable:
     "The analytics database is briefly overloaded. Access and parameters are not the cause. Wait at least 15 seconds, then repeat the same request once; if it fails again, wait longer or read less at a time.",
-  invalid_params: "Check the field paths and consult the exact input schema.",
+  invalid_params:
+    "Correct the fields at the listed paths. allowed and expected say what each one takes; the exact input schema is in get_help.",
   invalid_input:
     "Check the operation-specific constraints and correct the request.",
   invalid_topic: "Read get_help without arguments to find available topics.",
@@ -174,7 +207,7 @@ const recovery: Record<string, string> = {
   response_too_large:
     "Reduce page size, select a smaller help topic or split the batch.",
   invalid_filter:
-    "Use process_filter to validate the expression and inspect the supported fields.",
+    'Correct the filter. get_help({topic:"filter",item:"examples"}) shows how to write one, and discover(type=filter_field) lists the fields.',
   query_too_expensive: "Reduce the time range, dimensions or query count.",
   budget_exceeded:
     "Split the batch and retry only the failed items; consult query_batch full help and capability execution weights.",
@@ -219,22 +252,43 @@ function mayBeSaved(tool: string, args: unknown): boolean {
 const unsureWrite =
   "The database is briefly overloaded and the change may already be saved. Wait at least 15 seconds, then read the resource and compare it before you save again.";
 
-export function describeMcpError(error: unknown, tool: string, args?: unknown) {
+/** An issue whose texts come from the contract or the registry, never from input. */
+function publicIssue(issue: AgentIssue) {
+  const { path, reason, offset, expected } = issue;
+  const suggestion =
+    issue.suggestion ??
+    (Object.hasOwn(scopeRecovery, reason)
+      ? scopeRecovery[reason as keyof typeof scopeRecovery]
+      : undefined);
+  return {
+    path: safePath(path),
+    reason,
+    ...(offset === undefined ? {} : { offset }),
+    ...(expected ? { expected: expected.slice(0, 400) } : {}),
+    ...(suggestion ? { suggestion: suggestion.slice(0, 400) } : {}),
+  };
+}
+
+/** `schemaOf` finds the public schema that checked the arguments, for its choices and shapes. */
+export function describeMcpError(
+  error: unknown,
+  tool: string,
+  args?: unknown,
+  schemaOf?: ArgumentSchema,
+) {
   const code = mcpErrorCode(error);
   const queryType = tool === "query" ? readQueryType(args) : undefined;
   // Zod messages, received values, custom refinements and union internals may contain private data.
-  // Only emit bounded field paths and stable issue codes.
+  // Only emit bounded field paths, stable issue codes and what the public schema takes there.
   const scopedIssues = filterIssues(error);
+  // Data that is checked on its own has paths that are not those of the call.
+  const isArgument = (path: readonly PropertyKey[]) =>
+    (queryType !== undefined && path[0] === "params") ||
+    (schemaOf?.(tool, args, path)?.depth ?? 0) > 0;
   const issues =
     scopedIssues?.map(({ path, reason }) => ({ path, reason })) ??
-    (error instanceof AgentValidationError
-      ? error.issues.slice(0, 20).map((issue) => ({
-          path: safePath(issue.path),
-          reason: issue.reason,
-          ...(issue.suggestion
-            ? { suggestion: issue.suggestion.slice(0, 200) }
-            : {}),
-        }))
+    (error instanceof AgentValidationError || error instanceof McpFilterError
+      ? error.issues.slice(0, 20).map(publicIssue)
       : error instanceof z.ZodError
         ? error.issues.slice(0, 20).map((issue) => {
             const argument = argumentAt(args, issue.path);
@@ -242,36 +296,46 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
             return {
               path: safePath(issue.path),
               reason:
-                queryType &&
-                issue.path[0] === "params" &&
-                (issue.code === "invalid_type" ||
-                  issue.code === "invalid_value") &&
+                isArgument(issue.path) &&
+                ["invalid_type", "invalid_value", "invalid_union"].includes(
+                  issue.code,
+                ) &&
                 !argument
                   ? "required"
                   : issue.code,
               ...(issue.code === "invalid_value" && suggestion
                 ? { suggestion }
-                : {}),
+                : parameterHint(issue, tool, args, schemaOf)),
             };
           })
         : undefined);
+  const limit =
+    error instanceof McpQueryLimitError
+      ? describeQueryLimit(error.exceeded)
+      : undefined;
   const unsure = code === "temporarily_unavailable" && mayBeSaved(tool, args);
   const advice = unsure ? unsureWrite : recovery[code];
   return {
     code,
     message: scopedIssues
       ? "The filter is incompatible with the selected scope."
-      : (advice ?? "The operation could not be completed."),
+      : (limit?.message ?? advice ?? "The operation could not be completed."),
     retryable: retryableCodes.has(code) && !unsure,
     ...(issues ? { issues } : {}),
-    ...(scopedIssues?.[0]
-      ? { recovery: scopedIssues[0].recovery }
+    ...(scopedIssues?.[0] || limit
+      ? {
+          recovery:
+            scopedIssues?.[0]?.recovery ??
+            `${limit!.recovery}${tool === "query_scoped_explore" ? " Fewer sites help too." : ""}`,
+        }
       : code === "query_too_expensive" && tool === "query_scoped_explore"
         ? {
             recovery:
               "Use a shorter time window or select fewer accessible sites.",
           }
-        : code === "invalid_filter" && queryType === "explore"
+        : code === "invalid_filter" &&
+            queryType === "explore" &&
+            !(error instanceof McpFilterError)
           ? {
               recovery:
                 "Use query(type=explore, mode=validate) with the intended source, grain and filter; process_filter validates traffic queries, not Explore.",
@@ -282,19 +346,21 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
     help:
       error instanceof AgentValidationError && error.help
         ? { ...error.help, detail: "full" }
-        : {
-            topic: code === "invalid_topic" ? "get_help" : tool,
-            ...(queryType && code !== "invalid_topic"
-              ? { item: queryType }
-              : {}),
-            detail: [
-              "budget_exceeded",
-              "deadline_exceeded",
-              "query_too_expensive",
-              "response_too_large",
-            ].includes(code)
-              ? "full"
-              : "schema",
-          },
+        : error instanceof McpFilterError
+          ? { topic: "filter", item: "syntax", detail: "full" }
+          : {
+              topic: code === "invalid_topic" ? "get_help" : tool,
+              ...(queryType && code !== "invalid_topic"
+                ? { item: queryType }
+                : {}),
+              detail: [
+                "budget_exceeded",
+                "deadline_exceeded",
+                "query_too_expensive",
+                "response_too_large",
+              ].includes(code)
+                ? "full"
+                : "schema",
+            },
   };
 }

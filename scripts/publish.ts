@@ -4,6 +4,7 @@ import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
+import { canonicalOrigin } from "../src/lib/instance-origin";
 import {
   assertBuildConfigAllowed,
   type CommonOptions,
@@ -66,6 +67,10 @@ export function deployArgs(
   if (explicitDatabase !== undefined) {
     args.push("--database", explicitDatabase);
   }
+  const publicOrigin = readOption(argv, "public-origin");
+  if (publicOrigin !== undefined) {
+    args.push("--public-origin", publicOrigin);
+  }
   if (options.envName) {
     args.push("--env", options.envName);
   }
@@ -114,6 +119,23 @@ export async function publishWorker(
 
   if (options.target === "local") {
     throw new Error("publish does not support target=local.");
+  }
+
+  const publicOriginFlags = argv.filter(
+    (arg) => arg === "--public-origin" || arg.startsWith("--public-origin="),
+  );
+  const publicOrigin = readOption(argv, "public-origin");
+  if (
+    publicOriginFlags.length > 1 ||
+    (publicOriginFlags.length > 0 &&
+      (!publicOrigin?.trim() || publicOrigin.startsWith("--")))
+  ) {
+    throw new Error("Expected a single value for --public-origin");
+  }
+  if (publicOrigin !== undefined && !canonicalOrigin(publicOrigin)) {
+    throw new Error(
+      "Expected --public-origin https://hostname without a trailing slash",
+    );
   }
 
   runtime.logHeader(options);

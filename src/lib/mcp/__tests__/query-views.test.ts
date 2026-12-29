@@ -502,7 +502,7 @@ describe("compareTo", () => {
   it("says where it is not supported", async () => {
     for (const input of [
       { type: "retention" },
-      { type: "traffic", view: "pages" },
+      { type: "traffic", view: "patterns" },
       { type: "explore" },
     ])
       await expect(read({ ...input, compareTo })).rejects.toMatchObject({

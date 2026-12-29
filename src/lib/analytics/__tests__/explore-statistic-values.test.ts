@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  autoExploreBinning,
   autoExploreEdges,
   decodeExploreStatisticSample,
   evaluateExploreStatistic,
@@ -275,6 +276,106 @@ describe("bounded Explore statistics", () => {
     expect(resolved).toMatchObject({ edges: [0, 10, 20, 30, 40] });
   });
 
+  it("widens auto bins that a few extreme values would crowd into one", () => {
+    // Most reads take seconds, and a few tabs stay open for hours.
+    const seconds = [
+      ...Array.from({ length: 40 }, (_, i) => 0.4 + i * 0.05),
+      ...Array.from({ length: 100 }, (_, i) => 3 + i * 0.5),
+      ...Array.from({ length: 40 }, (_, i) => 60 + i * 20),
+      4_000,
+      40_000,
+    ];
+    const durations = seconds.map((value) =>
+      n(BigInt(Math.round(value * 1_000))),
+    );
+    const duration = { kind: "visit", field: "durationMs" } as const;
+    const [stat] = resolveExploreStatisticEdges(
+      [{ id: "h", operation: "histogram", field: duration, bins: 12 }],
+      () => durations,
+    );
+    const got = evaluateExploreStatistic(stat!, {
+      first: durations,
+      second: [],
+    });
+    if (!("bins" in got) || got.operation === "histogram_2d")
+      throw Error("expected bins");
+    // Clock steps, and every value still counted inside the bins.
+    const minute = 60_000;
+    expect([
+      0,
+      ...got.bins.map((b) => ("x" in b ? 0 : b.interval.upper)),
+    ]).toEqual([
+      0,
+      500,
+      1_000,
+      2_000,
+      5_000,
+      10_000,
+      30_000,
+      minute,
+      2 * minute,
+      5 * minute,
+      10 * minute,
+      30 * minute,
+      720 * minute,
+    ]);
+    expect(got).toMatchObject({
+      spacing: "widening",
+      inRange: seconds.length,
+      underflow: 0,
+      overflow: 0,
+    });
+    expect(Math.max(...got.bins.map(({ count }) => count))).toBeLessThan(
+      seconds.length / 2,
+    );
+    // A lone group resolves the same bins by itself, and a CDF ends at 100%.
+    const cdf = evaluateExploreStatistic(
+      { id: "c", operation: "cdf", field: duration, bins: 12 },
+      { first: durations, second: [] },
+    );
+    if (!("bins" in cdf) || cdf.operation === "histogram_2d")
+      throw Error("expected bins");
+    expect(cdf.bins.map(({ interval }) => interval)).toEqual(
+      got.bins.map(({ interval }) => interval),
+    );
+    expect(cdf.bins.at(-1)).toMatchObject({ value: 1 });
+  });
+
+  it("widens other numbers in 1-2-5 steps within the bin budget", () => {
+    const counts = [
+      ...Array.from({ length: 95 }, () => 1),
+      ...[2, 2, 3, 6, 400],
+    ];
+    expect(autoExploreBinning(counts, 12)).toEqual({
+      edges: [1, 2, 5, 10, 20, 50, 100, 200, 500],
+      spacing: "widening",
+    });
+    // The bins past the budget join the end that holds fewer values.
+    expect(autoExploreBinning(counts, 3)).toEqual({
+      edges: [1, 2, 5, 500],
+      spacing: "widening",
+    });
+    const day = 86_400_000;
+    expect(
+      autoExploreBinning([1, 2, 3, 4, 5, 90 * day], 32, true).edges.slice(-3),
+    ).toEqual([20 * day, 50 * day, 100 * day]);
+  });
+
+  it.each([
+    ["values without extremes", Array.from({ length: 50 }, (_, i) => i)],
+    ["equal values", [7, 7, 7]],
+    ["only zeros", [0, 0]],
+    ["no values", []],
+    ["a majority that no bins can split", [...Array(9).fill(0), 12]],
+    ["integers beyond the safe ones", [1, 2, 3, 4, 5, 1e18]],
+    ["values below zero", [...Array(9).fill(-1), 900]],
+    ["values far from zero", [...Array(9).fill(1_003), 1e6]],
+  ])("keeps even auto bins for %s", (_, values: number[]) => {
+    expect(autoExploreBinning(values, 12)).toEqual({
+      edges: autoExploreEdges(values, 12),
+    });
+  });
+
   it("accepts either explicit edges or an auto bin count, not both", () => {
     const stat = { id: "h", operation: "histogram", field } as const;
     const parse = (extra: object) =>
@@ -287,6 +388,7 @@ describe("bounded Explore statistics", () => {
     expect(parse({ edges: [0, 1, 2] })).toBe(true);
     expect(parse({ edges: [0, 1, 2], bins: 12 })).toBe(false);
     expect(parse({})).toBe(false);
+    expect(parse({ edges: [0, 1, 2], spacing: "widening" })).toBe(false);
     expect(parse({ bins: 1 })).toBe(false);
     expect(parse({ bins: 33 })).toBe(false);
   });

@@ -16,7 +16,12 @@ import type {
   FilterFieldRegistry,
   FilterTargetExpression,
 } from "./filters";
-import { FilterValidationError, isLegacyFilterTarget } from "./filters";
+import {
+  filterExpressionFingerprint,
+  FilterValidationError,
+  isLegacyFilterTarget,
+  normalizeFilterDocument,
+} from "./filters";
 
 export type { ResolvedEntityMember } from "./filter-members";
 export { resolveEntityMember } from "./filter-members";
@@ -1279,4 +1284,102 @@ export function analyzeFilterDocument(
   };
   if (document.root) visitExpression(document.root, registry, state);
   return { document, ...state };
+}
+
+/**
+ * The place in the source document of a path in its normalized document.
+ * Normalization merges, sorts and unwraps the conditions of a group, so each
+ * expression on the path is looked up by its meaning. Where one has no single
+ * origin, the path ends at the group around it.
+ */
+function sourcePath(
+  path: string,
+  normalized: FilterDocument,
+  source: FilterDocument,
+  registry: FilterFieldRegistry,
+): string {
+  const normalizedForm = (root: FilterExpression) =>
+    normalizeFilterDocument({ version: source.version, root }, registry).root;
+  const targetForm = (expression: FilterExpression) =>
+    expression.kind === "condition" ? JSON.stringify(expression.target) : null;
+
+  type Place = { readonly node: unknown; readonly path: string };
+  // The outermost expression in `from` that means the same as `wanted`.
+  const find = (wanted: FilterExpression, from: Place): Place => {
+    const fingerprint = filterExpressionFingerprint(wanted);
+    const target = targetForm(wanted);
+    let merged: Place | undefined;
+    const queue = [from];
+    for (const place of queue) {
+      const node = place.node as FilterExpression;
+      if (node.kind === wanted.kind) {
+        const form = normalizedForm(node);
+        if (form && filterExpressionFingerprint(form) === fingerprint)
+          return place;
+        // Conditions on one target can be merged: the first of them stands.
+        if (form && target !== null && targetForm(form) === target)
+          merged ??= place;
+      }
+      if (node.kind === "not")
+        queue.push({ node: node.child, path: `${place.path}.child` });
+      else if (node.kind !== "condition")
+        node.children.forEach((child, index) =>
+          queue.push({ node: child, path: `${place.path}.children[${index}]` }),
+        );
+    }
+    return merged ?? from;
+  };
+
+  if (!normalized.root || !source.root) return "root";
+  let node: unknown = normalized.root;
+  let place = find(normalized.root, { node: source.root, path: "root" });
+  for (const [key] of path.slice("root".length).matchAll(/\w+/g)) {
+    const { kind } = node as { readonly kind?: string };
+    const inGroup =
+      Array.isArray(node) || kind === "and" || kind === "or" || kind === "not";
+    const isStep = Array.isArray(node) && !isExpression(node[Number(key)]);
+    node = (node as Record<string, unknown> | undefined)?.[key];
+    if (node === undefined) return place.path;
+    if (inGroup && !isStep) {
+      if (isExpression(node)) place = find(node, place);
+      continue;
+    }
+    const next = (place.node as Record<string, unknown>)[key];
+    if (next === undefined) return place.path;
+    place = {
+      node: next,
+      path: `${place.path}${isStep ? `[${key}]` : `.${key}`}`,
+    };
+    if (isExpression(node)) place = find(node, place);
+  }
+  return place.path;
+}
+
+function isExpression(value: unknown): value is FilterExpression {
+  const kind = (value as { readonly kind?: unknown } | null)?.kind;
+  return (
+    kind === "condition" || kind === "not" || kind === "and" || kind === "or"
+  );
+}
+
+/**
+ * Checks a normalized document, but reports an error where the caller wrote
+ * it. What is accepted depends on the normalized document alone.
+ */
+export function assertFilterSemantics(
+  normalized: FilterDocument,
+  source: FilterDocument,
+  registry: FilterFieldRegistry,
+): void {
+  try {
+    analyzeFilterDocument(normalized, registry);
+  } catch (error) {
+    if (!(error instanceof FilterValidationError)) throw error;
+    throw new FilterValidationError(
+      error.code,
+      sourcePath(error.path, normalized, source, registry),
+      error.message,
+      error.expected,
+    );
+  }
 }

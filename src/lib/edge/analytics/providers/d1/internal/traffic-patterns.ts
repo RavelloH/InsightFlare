@@ -95,7 +95,9 @@ SELECT zone, min(at) AS first, max(at) AS last FROM observations GROUP BY zone`,
 WITH
 ${source},
 offsets AS MATERIALIZED (
-  SELECT json_extract(value, '$[0]') AS zone, json_extract(value, '$[1]') AS from_ms,
+  -- Without the type, SQLite cannot index the zone against the visits' text
+  -- column and compares every view with every offset.
+  SELECT CAST(json_extract(value, '$[0]') AS TEXT) AS zone, json_extract(value, '$[1]') AS from_ms,
     json_extract(value, '$[2]') AS to_ms, json_extract(value, '$[3]') AS offset_ms
   FROM json_each(?)
 ),

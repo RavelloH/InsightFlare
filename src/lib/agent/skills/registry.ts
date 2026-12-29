@@ -109,7 +109,7 @@ const additional: SharedSkill[] = [
       ],
       steps: [
         "Establish site, period and comparable reference period. Query traffic.summary and traffic.timeseries to locate the change.",
-        "Use compareTo with traffic.summary and a supported traffic.breakdown. Inspect sources, pages or devices only when they explain a material segment.",
+        "Use compareTo with traffic.summary, then with traffic.channels, referrers, pages or a supported breakdown to find the rows behind the change. Go deeper only where they explain a material segment.",
         "Verify intersections with observed filter values or Explore; compare matched cohorts, not independently ranked segments. Read conversion_analysis if engagement or conversion is relevant.",
         "Check coverage and units; distinguish observed association from cause. Stop once material contributions and uncertainty are explained.",
       ],

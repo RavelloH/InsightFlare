@@ -680,7 +680,13 @@ describe("notification delivery", () => {
     expect(input).toMatchObject({ baseUrl: "https://app.test", places });
     expect(
       await input.imageUrl(
-        { kind: "bars", times: [1, 2], values: [1, 2] },
+        {
+          kind: "bars",
+          metric: "visitors",
+          interval: "day",
+          times: [1, 2],
+          values: [1, 2],
+        },
         "neutral",
       ),
     ).toMatch(/^https:\/\/app\.test\/api\/public\/notification-image\?v=1&/);
