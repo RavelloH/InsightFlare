@@ -94,7 +94,7 @@ async function runPrecheck(
   runtime: PrebuildRuntime,
   options: CommonOptions,
   devVarsOptions?: {
-    devVarsDir?: string;
+    configPath?: string;
     envName?: string;
   },
 ): Promise<void> {
@@ -104,8 +104,8 @@ async function runPrecheck(
   }
 
   await checkEnvironmentVariables({
-    devVarsDir:
-      options.target === "local" ? devVarsOptions?.devVarsDir : undefined,
+    configPath:
+      options.target === "local" ? devVarsOptions?.configPath : undefined,
     envName: options.target === "local" ? devVarsOptions?.envName : undefined,
     runtimeSecretsAvailable: runtimeSecretsAvailable(options.target),
     strict: true,
@@ -279,10 +279,7 @@ async function main(runtime: PrebuildRuntime): Promise<void> {
   stages.push(
     await runtime.runStage(1, 4, "Checking environment", () =>
       runPrecheck(runtime, options, {
-        devVarsDir:
-          options.target === "local"
-            ? path.dirname(initialConfigPath)
-            : undefined,
+        configPath: options.target === "local" ? initialConfigPath : undefined,
         envName: options.target === "local" ? effectiveEnvName : undefined,
       }),
     ),

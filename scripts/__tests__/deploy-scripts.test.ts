@@ -6,6 +6,7 @@ import path from "node:path";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { createBuilder } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { unstable_getMiniflareWorkerOptions } from "wrangler";
 
 import { SUPPORTED_LOCALES } from "../../src/lib/i18n/config";
 import { buildWorker, prebuildArgs } from "../build";
@@ -13,7 +14,6 @@ import {
   checkEnvironmentVariables,
   hasUsableSecretSource,
   loadDevVars,
-  parseDevVars,
   resolveCheckEnv,
   validateSecret,
 } from "../check-env";
@@ -489,7 +489,7 @@ describe("prebuild.ts D1 resolution and secret precheck", () => {
     30_000,
   );
 
-  it("executes local prebuild --skip-sdk using .dev.vars and .dev.vars.<env> without MAIN_SECRET in process.env", () => {
+  it("executes local prebuild --skip-sdk with Wrangler-compatible .dev.vars and .dev.vars.<env> exclusivity without leaking secrets", () => {
     const fixture = createIsolatedWranglerFixture({
       databaseName: "insightflare",
       envBlock: { databaseName: "staging-local-db", name: "staging" },
@@ -500,18 +500,13 @@ describe("prebuild.ts D1 resolution and secret precheck", () => {
         path.join(fixture.dir, ".dev.vars"),
         [
           "# Local development secrets",
-          `MAIN_SECRET=${LOW_ENTROPY_SECRET}`,
+          `MAIN_SECRET="${STRONG_SECRET}"`,
           "",
         ].join("\n"),
       );
       fs.writeFileSync(
         path.join(fixture.dir, ".dev.vars.staging"),
-        [
-          "# Staging overrides .dev.vars",
-          `MAIN_SECRET="${envSpecificSecret}" # trailing comment`,
-          'BOOTSTRAP_ADMIN_PASSWORD="strong-local-admin-password"',
-          "",
-        ].join("\n"),
+        ["# Staging lacks MAIN_SECRET", "TEST_FLAG=1", ""].join("\n"),
       );
 
       const stripEnvKeys = new Set([
@@ -520,6 +515,8 @@ describe("prebuild.ts D1 resolution and secret precheck", () => {
         "CF_BUILD_TOKEN",
         "CLOUDFLARE_BUILD_ID",
         "CLOUDFLARE_BUILD_TOKEN",
+        "CLOUDFLARE_INCLUDE_PROCESS_ENV",
+        "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV",
         "WORKERS_CI",
         "INSIGHTFLARE_D1_DATABASE",
         "INSIGHTFLARE_D1_DATABASE_NAME",
@@ -543,8 +540,9 @@ describe("prebuild.ts D1 resolution and secret precheck", () => {
         "cli.mjs",
       );
 
-      // Default env reads weak MAIN_SECRET from .dev.vars and fails strict precheck.
-      const defaultResult = spawnSync(
+      // Selected .dev.vars.staging is exclusive: even though base .dev.vars AND process.env
+      // have MAIN_SECRET, real Wrangler staging bindings lack MAIN_SECRET so prebuild must fail.
+      const stagingMissingSecretResult = spawnSync(
         process.execPath,
         [
           tsxCli,
@@ -553,21 +551,35 @@ describe("prebuild.ts D1 resolution and secret precheck", () => {
           "local",
           "--skip-sdk",
           "--dry-run",
+          "--env",
+          "staging",
           "--config",
           fixture.configPath,
         ],
         {
           cwd: fixture.dir,
           encoding: "utf8",
-          env: cleanEnv,
+          env: {
+            ...cleanEnv,
+            MAIN_SECRET: STRONG_SECRET,
+          },
         },
       );
-      expect(defaultResult.status).toBe(1);
-      expect(defaultResult.stdout + defaultResult.stderr).not.toContain(
-        LOW_ENTROPY_SECRET,
-      );
+      const missingSecretOutput =
+        stagingMissingSecretResult.stdout + stagingMissingSecretResult.stderr;
+      expect(stagingMissingSecretResult.status, missingSecretOutput).toBe(1);
+      expect(missingSecretOutput).not.toContain(STRONG_SECRET);
 
-      // Named --env staging loads .dev.vars.staging overriding .dev.vars and succeeds.
+      // Providing MAIN_SECRET in .dev.vars.staging passes prebuild without MAIN_SECRET in process.env.
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars.staging"),
+        [
+          "# Staging secrets",
+          `MAIN_SECRET="${envSpecificSecret}"`,
+          'BOOTSTRAP_ADMIN_PASSWORD="strong-local-admin-password"',
+          "",
+        ].join("\n"),
+      );
       const stagingResult = spawnSync(
         process.execPath,
         [
@@ -3400,122 +3412,239 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
     ).rejects.toThrow(/missing or invalid/);
   });
 
-  it("parses .dev.vars syntax and ignores comments, blank lines, and empty assignments", () => {
-    const parsed = parseDevVars(
-      [
-        "\uFEFF# Top comment",
-        "",
-        "   # Indented comment",
-        "MAIN_SECRET=",
-        'EMPTY_DOUBLE=""',
-        "EMPTY_SINGLE=''",
-        `UNQUOTED_HASH=${STRONG_SECRET}`,
-        `INLINE_COMMENT=${STRONG_SECRET} # trailing note`,
-        "EQUALS_IN_VALUE=abc=def==",
-        'DOUBLE_QUOTED="line1\\nline2=val#kept" # comment after quote',
-        "SINGLE_QUOTED='literal\\nval=1#kept' # comment after single quote",
-        "export EXPORTED_KEY=exported=value",
-      ].join("\r\n"),
-    );
-
-    expect(parsed).toEqual({
-      DOUBLE_QUOTED: "line1\nline2=val#kept",
-      EQUALS_IN_VALUE: "abc=def==",
-      EXPORTED_KEY: "exported=value",
-      INLINE_COMMENT: STRONG_SECRET,
-      SINGLE_QUOTED: "literal\\nval=1#kept",
-      UNQUOTED_HASH: STRONG_SECRET,
+  it("matches pinned Wrangler local runtime bindings when .dev.vars.<env> is missing, empty, or present and respects process.env rules", async () => {
+    const fixture = createIsolatedWranglerFixture({
+      databaseName: "insightflare",
+      envBlock: { databaseName: "staging-local-db", name: "staging" },
     });
-    expect(parsed.MAIN_SECRET).toBeUndefined();
-    expect(parsed.EMPTY_DOUBLE).toBeUndefined();
-    expect(parsed.EMPTY_SINGLE).toBeUndefined();
-  });
+    const toNonEmptyStringBindings = (
+      bindings: unknown,
+    ): Record<string, string> => {
+      const result: Record<string, string> = {};
+      if (!bindings || typeof bindings !== "object") {
+        return result;
+      }
+      for (const [key, value] of Object.entries(bindings)) {
+        if (typeof value === "string" && value.length > 0) {
+          result[key] = value;
+        }
+      }
+      return result;
+    };
 
-  it("applies process.env > .dev.vars.<env> > .dev.vars precedence without mutating process.env", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "insightflare-devvars-"));
     try {
-      const envSecret = "Z8x#4vB2nM!9qW6eR1tY5uI0oP3aS7dF";
-
-      // Missing files are treated as empty without failing loadDevVars.
-      expect(loadDevVars(dir)).toEqual({});
-      expect(loadDevVars(dir, "staging")).toEqual({});
-
-      // Empty assignment from .dev.vars.example still fails strict validation.
-      fs.writeFileSync(
-        path.join(dir, ".dev.vars"),
-        "MAIN_SECRET=\nBOOTSTRAP_ADMIN_PASSWORD=\n",
-      );
+      const stagingSecret = "Z8x#4vB2nM!9qW6eR1tY5uI0oP3aS7dF";
       vi.stubEnv("DEMO_MODE", undefined);
       vi.stubEnv("MAIN_SECRET", undefined);
       vi.stubEnv("DAILY_SALT_SECRET", undefined);
       vi.stubEnv("BOOTSTRAP_ADMIN_PASSWORD", undefined);
+      vi.stubEnv("CLOUDFLARE_INCLUDE_PROCESS_ENV", undefined);
+      vi.stubEnv("CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV", undefined);
 
-      await expect(
-        checkEnvironmentVariables({
-          devVarsDir: dir,
-          runtimeSecretsAvailable: true,
-          strict: true,
-        }),
-      ).rejects.toThrow(/missing or invalid/);
-
-      // Weak secret in .dev.vars is rejected when not overridden.
+      // 1. Named .dev.vars.staging is MISSING, base .dev.vars has MAIN_SECRET:
+      // Wrangler falls back to .dev.vars for staging (note: quotes are required
+      // when a value contains '#' because Wrangler's dotenv parser treats unquoted '#' as comment).
       fs.writeFileSync(
-        path.join(dir, ".dev.vars"),
-        `MAIN_SECRET=${LOW_ENTROPY_SECRET}\n`,
+        path.join(fixture.dir, ".dev.vars"),
+        `MAIN_SECRET="${STRONG_SECRET}"\n`,
       );
-      await expect(
-        checkEnvironmentVariables({
-          devVarsDir: dir,
-          runtimeSecretsAvailable: true,
-          strict: true,
+      const mfMissingNamed = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(fixture.configPath, "staging")
+          .workerOptions.bindings,
+      );
+      expect(mfMissingNamed).toEqual({ MAIN_SECRET: STRONG_SECRET });
+      expect(
+        loadDevVars({ configPath: fixture.configPath, envName: "staging" }),
+      ).toEqual(mfMissingNamed);
+      expect(
+        resolveCheckEnv({
+          configPath: fixture.configPath,
+          envName: "staging",
         }),
-      ).rejects.toThrow(/missing or invalid/);
-
-      // .dev.vars.<env> overrides .dev.vars.
-      fs.writeFileSync(
-        path.join(dir, ".dev.vars.staging"),
-        `MAIN_SECRET=${envSecret}\n`,
-      );
-      const mergedStaging = resolveCheckEnv(
-        { devVarsDir: dir, envName: "staging" },
-        {},
-      );
-      expect(mergedStaging.MAIN_SECRET).toBe(envSecret);
-
+      ).toEqual(mfMissingNamed);
       await expect(
         checkEnvironmentVariables({
-          devVarsDir: dir,
+          configPath: fixture.configPath,
           envName: "staging",
           runtimeSecretsAvailable: true,
           strict: true,
         }),
       ).resolves.toBeUndefined();
-
-      // process.env is never mutated by loading .dev.vars.
+      // process.env is never mutated.
       expect(process.env.MAIN_SECRET).toBeUndefined();
 
-      // process.env overrides both .dev.vars and .dev.vars.<env> (even if .dev.vars is weak).
+      // Unquoted '#' is truncated by Wrangler's dotenv parser, so precheck rejects it too.
       fs.writeFileSync(
-        path.join(dir, ".dev.vars.staging"),
-        `MAIN_SECRET=${SHORT_SECRET}\n`,
+        path.join(fixture.dir, ".dev.vars"),
+        `MAIN_SECRET=${STRONG_SECRET}\n`,
       );
-      vi.stubEnv("MAIN_SECRET", STRONG_SECRET);
-      const mergedWithProcessEnv = resolveCheckEnv(
-        { devVarsDir: dir, envName: "staging" },
-        { MAIN_SECRET: STRONG_SECRET },
+      const mfUnquotedHash = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(fixture.configPath, "staging")
+          .workerOptions.bindings,
       );
-      expect(mergedWithProcessEnv.MAIN_SECRET).toBe(STRONG_SECRET);
-
+      expect(mfUnquotedHash).toEqual({ MAIN_SECRET: "a9F" });
+      expect(
+        resolveCheckEnv({
+          configPath: fixture.configPath,
+          envName: "staging",
+        }),
+      ).toEqual(mfUnquotedHash);
       await expect(
         checkEnvironmentVariables({
-          devVarsDir: dir,
+          configPath: fixture.configPath,
+          envName: "staging",
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // Restore valid quoted secret in base .dev.vars for subsequent staging tests.
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars"),
+        `MAIN_SECRET="${STRONG_SECRET}"\n`,
+      );
+
+      // 2. Named .dev.vars.staging is PRESENT with only TEST_FLAG=1 while base .dev.vars
+      // AND process.env both have MAIN_SECRET:
+      // Wrangler selects .dev.vars.staging exclusively (no merge from .dev.vars or process.env).
+      vi.stubEnv("MAIN_SECRET", STRONG_SECRET);
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars.staging"),
+        "TEST_FLAG=1\n",
+      );
+      const mfPresentNamed = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(fixture.configPath, "staging")
+          .workerOptions.bindings,
+      );
+      expect(mfPresentNamed).toEqual({ TEST_FLAG: "1" });
+      expect(
+        loadDevVars({ configPath: fixture.configPath, envName: "staging" }),
+      ).toEqual(mfPresentNamed);
+      expect(
+        resolveCheckEnv({
+          configPath: fixture.configPath,
+          envName: "staging",
+        }),
+      ).toEqual(mfPresentNamed);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: fixture.configPath,
+          envName: "staging",
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // 3. Named .dev.vars.staging is EMPTY while base .dev.vars AND process.env have MAIN_SECRET:
+      // Wrangler still selects .dev.vars.staging exclusively (empty bindings, no fallback).
+      fs.writeFileSync(path.join(fixture.dir, ".dev.vars.staging"), "");
+      const mfEmptyNamed = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(fixture.configPath, "staging")
+          .workerOptions.bindings,
+      );
+      expect(mfEmptyNamed).toEqual({});
+      expect(
+        loadDevVars({ configPath: fixture.configPath, envName: "staging" }),
+      ).toEqual(mfEmptyNamed);
+      expect(
+        resolveCheckEnv({
+          configPath: fixture.configPath,
+          envName: "staging",
+        }),
+      ).toEqual(mfEmptyNamed);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: fixture.configPath,
+          envName: "staging",
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // 4. Named .dev.vars.staging is PRESENT with valid MAIN_SECRET:
+      // Wrangler selects .dev.vars.staging and precheck passes.
+      vi.stubEnv("MAIN_SECRET", undefined);
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars.staging"),
+        `MAIN_SECRET="${stagingSecret}"\n`,
+      );
+      const mfValidNamed = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(fixture.configPath, "staging")
+          .workerOptions.bindings,
+      );
+      expect(mfValidNamed).toEqual({ MAIN_SECRET: stagingSecret });
+      expect(
+        resolveCheckEnv({
+          configPath: fixture.configPath,
+          envName: "staging",
+        }),
+      ).toEqual(mfValidNamed);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: fixture.configPath,
           envName: "staging",
           runtimeSecretsAvailable: true,
           strict: true,
         }),
       ).resolves.toBeUndefined();
+      expect(process.env.MAIN_SECRET).toBeUndefined();
 
-      // Omitting devVarsDir (as cf target does) ignores .dev.vars completely.
+      // 5. Base .dev.vars selected (default env) with empty/weak secret does NOT pull
+      // missing or overriding secrets from process.env.
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars"),
+        "MAIN_SECRET=\nTEST_FLAG=base\n",
+      );
+      vi.stubEnv("MAIN_SECRET", STRONG_SECRET);
+      const mfBaseSelected = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(fixture.configPath, undefined)
+          .workerOptions.bindings,
+      );
+      expect(mfBaseSelected).toEqual({ TEST_FLAG: "base" });
+      expect(resolveCheckEnv({ configPath: fixture.configPath })).toEqual(
+        mfBaseSelected,
+      );
+      await expect(
+        checkEnvironmentVariables({
+          configPath: fixture.configPath,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // 6. When NO .dev.vars* files exist:
+      // - CLOUDFLARE_INCLUDE_PROCESS_ENV=true matches real Wrangler runtime bindings.
+      // - Without CLOUDFLARE_INCLUDE_PROCESS_ENV, resolveCheckEnv preserves shell process.env
+      //   fallback for local prebuild callers without .dev.vars files.
+      fs.rmSync(path.join(fixture.dir, ".dev.vars"));
+      fs.rmSync(path.join(fixture.dir, ".dev.vars.staging"));
+      vi.stubEnv("CLOUDFLARE_INCLUDE_PROCESS_ENV", "true");
+      const mfProcessEnv = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(fixture.configPath, undefined)
+          .workerOptions.bindings,
+      );
+      expect(mfProcessEnv.MAIN_SECRET).toBe(STRONG_SECRET);
+      expect(loadDevVars({ configPath: fixture.configPath }).MAIN_SECRET).toBe(
+        STRONG_SECRET,
+      );
+
+      vi.stubEnv("CLOUDFLARE_INCLUDE_PROCESS_ENV", undefined);
+      expect(
+        resolveCheckEnv({ configPath: fixture.configPath }).MAIN_SECRET,
+      ).toBe(STRONG_SECRET);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: fixture.configPath,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+
+      // 7. Omitting configPath/devVarsDir (as cf target does) ignores .dev.vars completely.
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars"),
+        `MAIN_SECRET=${SHORT_SECRET}\n`,
+      );
       vi.stubEnv("MAIN_SECRET", undefined);
       await expect(
         checkEnvironmentVariables({
@@ -3524,7 +3653,7 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
         }),
       ).resolves.toBeUndefined();
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
     }
   });
 

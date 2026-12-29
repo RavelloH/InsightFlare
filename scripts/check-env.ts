@@ -6,6 +6,8 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { unstable_getVarsForDev, unstable_readConfig } from "wrangler";
+
 import { createScriptLogger } from "./shared/logger";
 
 const rlog = createScriptLogger();
@@ -13,138 +15,144 @@ const rlog = createScriptLogger();
 export const MIN_SECRET_LENGTH = 32;
 export const MIN_SECRET_ENTROPY = 3.5;
 
-const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-function parseDoubleQuotedValue(raw: string): string {
-  let result = "";
-  for (let i = 1; i < raw.length; i += 1) {
-    const ch = raw[i];
-    if (ch === "\\") {
-      const next = raw[i + 1];
-      if (next === undefined) {
-        result += "\\";
-        break;
-      }
-      if (next === "n") result += "\n";
-      else if (next === "r") result += "\r";
-      else if (next === "t") result += "\t";
-      else if (next === '"' || next === "\\") result += next;
-      else result += `\\${next}`;
-      i += 1;
-      continue;
-    }
-    if (ch === '"') {
-      return result;
-    }
-    result += ch;
-  }
-  return result;
+export interface LocalDevVarsOptions {
+  configPath?: string;
+  devVarsDir?: string;
+  envName?: string;
 }
 
-function parseSingleQuotedValue(raw: string): string {
-  const endQuote = raw.indexOf("'", 1);
-  if (endQuote === -1) {
-    return raw.slice(1);
+function isExistingFile(filePath: string): boolean {
+  try {
+    return fs.statSync(filePath).isFile();
+  } catch {
+    return false;
   }
-  return raw.slice(1, endQuote);
 }
 
-// 解析 .dev.vars 文件内容（纯函数，不修改 process.env）
-export function parseDevVars(content: string): Record<string, string> {
-  const parsed: Record<string, string> = {};
-  const normalizedContent = content.startsWith("\uFEFF")
-    ? content.slice(1)
-    : content;
-
-  for (const line of normalizedContent.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) {
-      continue;
-    }
-
-    const withoutExport = trimmed.startsWith("export ")
-      ? trimmed.slice("export ".length).trimStart()
-      : trimmed;
-    const eqIndex = withoutExport.indexOf("=");
-    if (eqIndex <= 0) {
-      continue;
-    }
-
-    const key = withoutExport.slice(0, eqIndex).trim();
-    if (!ENV_KEY_PATTERN.test(key)) {
-      continue;
-    }
-
-    const rawValue = withoutExport.slice(eqIndex + 1).trim();
-    let value: string;
-    if (rawValue.startsWith('"')) {
-      value = parseDoubleQuotedValue(rawValue);
-    } else if (rawValue.startsWith("'")) {
-      value = parseSingleQuotedValue(rawValue);
-    } else {
-      value = rawValue.replace(/\s+#.*$/, "").trim();
-    }
-
-    if (value.length === 0) {
-      continue;
-    }
-
-    parsed[key] = value;
+function isDotEnvLoadingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV?.trim().toLowerCase();
+  if (raw === "false" || raw === "0") {
+    return false;
   }
-
-  return parsed;
+  return true;
 }
 
-function readDevVarsFile(filePath: string): Record<string, string> {
-  if (!fs.existsSync(filePath)) {
-    return {};
-  }
-  if (!fs.statSync(filePath).isFile()) {
-    return {};
-  }
-  return parseDevVars(fs.readFileSync(filePath, "utf8"));
-}
-
-// 按 Wrangler 约定加载 .dev.vars 和 .dev.vars.<env>（不修改 process.env）
-export function loadDevVars(
-  devVarsDir: string,
+function hasSelectedLocalEnvFile(
+  configDir: string,
   envName?: string,
-): Record<string, string> {
-  const baseVars = readDevVarsFile(path.join(devVarsDir, ".dev.vars"));
-  const normalizedEnvName = envName?.trim();
-  if (!normalizedEnvName) {
-    return baseVars;
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (envName && isExistingFile(path.join(configDir, `.dev.vars.${envName}`))) {
+    return true;
   }
-  const envVars = readDevVarsFile(
-    path.join(devVarsDir, `.dev.vars.${normalizedEnvName}`),
+  if (isExistingFile(path.join(configDir, ".dev.vars"))) {
+    return true;
+  }
+  if (!isDotEnvLoadingEnabled(env)) {
+    return false;
+  }
+  const dotEnvCandidates = [".env", ".env.local"];
+  if (envName) {
+    dotEnvCandidates.push(`.env.${envName}`, `.env.${envName}.local`);
+  }
+  return dotEnvCandidates.some((candidate) =>
+    isExistingFile(path.join(configDir, candidate)),
   );
-  return {
-    ...baseVars,
-    ...envVars,
-  };
 }
 
-// 合并环境变量副本，优先级：process.env > .dev.vars.<env> > .dev.vars
+// 使用 Wrangler 自身的本地变量解析逻辑（不修改 process.env）
+export function loadDevVars(
+  options: LocalDevVarsOptions,
+): Record<string, string> {
+  const normalizedEnvName = options.envName?.trim() || undefined;
+  const resolvedConfigPath = options.configPath
+    ? path.resolve(options.configPath)
+    : options.devVarsDir
+      ? path.join(path.resolve(options.devVarsDir), "wrangler.toml")
+      : undefined;
+
+  if (!resolvedConfigPath) {
+    return {};
+  }
+
+  let configVars: Parameters<typeof unstable_getVarsForDev>[2] = {};
+  let configSecrets: Parameters<typeof unstable_getVarsForDev>[5];
+  let effectiveConfigPath = resolvedConfigPath;
+
+  if (options.configPath && isExistingFile(resolvedConfigPath)) {
+    const config = unstable_readConfig({
+      config: resolvedConfigPath,
+      env: normalizedEnvName,
+    });
+    configVars = config.vars;
+    configSecrets = config.secrets;
+    effectiveConfigPath = config.userConfigPath ?? resolvedConfigPath;
+  }
+
+  const bindings = unstable_getVarsForDev(
+    effectiveConfigPath,
+    undefined,
+    configVars,
+    normalizedEnvName,
+    true,
+    configSecrets,
+  );
+
+  const resolved: Record<string, string> = {};
+  for (const [key, binding] of Object.entries(bindings)) {
+    if (
+      (binding.type === "plain_text" || binding.type === "secret_text") &&
+      binding.value.length > 0
+    ) {
+      resolved[key] = binding.value;
+    }
+  }
+
+  return resolved;
+}
+
+// 解析检查用环境变量副本（不修改 process.env）：
+// - 未传入 configPath/devVarsDir（例如 cf 目标）：仅使用 baseEnv（process.env）
+// - 传入 configPath/devVarsDir 且命中本地 .dev.vars* / .env*：严格使用 Wrangler 解析结果，
+//   不合并基础 .dev.vars，也不从 shell 环境变量回填缺失绑定
+// - 传入 configPath/devVarsDir 且不存在本地 .dev.vars* / .env*：保留 baseEnv（process.env）兼容
 export function resolveCheckEnv(
-  options?: {
-    devVarsDir?: string;
-    envName?: string;
-  },
+  options?: LocalDevVarsOptions,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  const merged: NodeJS.ProcessEnv = {};
-
-  if (options?.devVarsDir) {
-    Object.assign(merged, loadDevVars(options.devVarsDir, options.envName));
-  }
-
-  for (const [key, value] of Object.entries(baseEnv)) {
-    if (value !== undefined && value !== "") {
-      merged[key] = value;
+  const copyBaseEnv = (): NodeJS.ProcessEnv => {
+    const copy: NodeJS.ProcessEnv = {};
+    for (const [key, value] of Object.entries(baseEnv)) {
+      if (value !== undefined && value !== "") {
+        copy[key] = value;
+      }
     }
+    return copy;
+  };
+
+  if (!options?.configPath && !options?.devVarsDir) {
+    return copyBaseEnv();
   }
 
-  return merged;
+  const normalizedEnvName = options.envName?.trim() || undefined;
+  const configDir = options.configPath
+    ? path.dirname(path.resolve(options.configPath))
+    : path.resolve(options.devVarsDir!);
+
+  const wranglerVars = loadDevVars({
+    configPath: options.configPath,
+    devVarsDir: options.devVarsDir,
+    envName: normalizedEnvName,
+  });
+
+  if (hasSelectedLocalEnvFile(configDir, normalizedEnvName)) {
+    return wranglerVars;
+  }
+
+  return {
+    ...wranglerVars,
+    ...copyBaseEnv(),
+  };
 }
 
 // 计算香农熵
@@ -248,6 +256,7 @@ function isDemoMode(): boolean {
 
 // 导出的环境检查函数
 export async function checkEnvironmentVariables(options?: {
+  configPath?: string;
   devVarsDir?: string;
   envName?: string;
   runtimeSecretsAvailable?: boolean;
@@ -265,6 +274,7 @@ export async function checkEnvironmentVariables(options?: {
   }
 
   const effectiveEnv = resolveCheckEnv({
+    configPath: options?.configPath,
     devVarsDir: options?.devVarsDir,
     envName: options?.envName,
   });
