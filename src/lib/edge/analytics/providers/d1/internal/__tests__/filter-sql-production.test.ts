@@ -117,6 +117,7 @@ import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
 import { applyFiltersToUrl } from "@/lib/filter-contract/filter-codec";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
 import { widgetConfigSchema } from "@/lib/widgets/contract";
+import { waitForAllSharedReads } from "@/test/shared-reads";
 
 import {
   M3_EVENT_FIXTURE_DDL,
@@ -1441,6 +1442,8 @@ describe("P5 Scoped Dataset integration: SQL-only advanced qualification", () =>
 });
 
 describe("P5 final: visit-derived real production Readers over typed Event payload", () => {
+  waitForAllSharedReads();
+
   function ready(
     operation: string,
     expression = 'event.payload("/items/1/sku") eq "B"',

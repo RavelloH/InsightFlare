@@ -15,6 +15,7 @@ import {
   type SqliteD1Trace,
 } from "@/lib/db/__tests__/sqlite-d1";
 import type { Env } from "@/lib/edge/types";
+import { waitForAllSharedReads } from "@/test/shared-reads";
 
 const DAY = 86_400_000;
 const now = Date.parse("2026-12-16T00:00:00Z");
@@ -85,6 +86,7 @@ const dimension = (name: string): CardInput => ({
 });
 
 describe("cards of a dashboard that share their reads", () => {
+  waitForAllSharedReads();
   let db: DatabaseSync;
   let trace: SqliteD1Trace;
   let env: Env;
