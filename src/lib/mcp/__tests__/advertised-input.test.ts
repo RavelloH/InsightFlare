@@ -44,12 +44,34 @@ describe("the MCP tool list", () => {
     for (const name of names) {
       const full = schemas[name]["~standard"].jsonSchema.input({
         target: "draft-2020-12",
-      });
+      }) as {
+        properties?: Record<string, unknown>;
+        required?: string[];
+        oneOf?: Array<{
+          properties?: Record<string, unknown>;
+          required?: string[];
+        }>;
+      };
       const short = advertised(name);
-      expect(Object.keys(short.properties ?? {})).toEqual(
-        Object.keys(full.properties ?? {}),
-      );
-      expect(short.required).toEqual(full.required);
+      if (Array.isArray(full.oneOf)) {
+        const unionKeys = [
+          ...new Set(
+            full.oneOf.flatMap((branch) =>
+              Object.keys(branch.properties ?? {}),
+            ),
+          ),
+        ];
+        const sharedRequired = (full.oneOf[0]?.required ?? []).filter((key) =>
+          full.oneOf!.every((branch) => branch.required?.includes(key)),
+        );
+        expect(Object.keys(short.properties ?? {}), name).toEqual(unionKeys);
+        expect(short.required, name).toEqual(sharedRequired);
+      } else {
+        expect(Object.keys(short.properties ?? {}), name).toEqual(
+          Object.keys(full.properties ?? {}),
+        );
+        expect(short.required, name).toEqual(full.required);
+      }
     }
     const { filter } = advertised("query").properties as Record<
       string,

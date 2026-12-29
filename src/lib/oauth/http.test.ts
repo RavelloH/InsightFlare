@@ -869,6 +869,55 @@ for (const method of ["none", "client_secret_post"]) {
           )!.inputSchema.properties!;
           expect(listedRecordsSchema.type.enum).toContain("order");
           expect(listedRecordsSchema.sessionPath).toBeDefined();
+
+          const listedSystemSchema = listedTools.find(
+            ({ name }) => name === "query_system",
+          )!.inputSchema;
+          expect(listedSystemSchema).toMatchObject({
+            type: "object",
+            required: ["type"],
+            additionalProperties: false,
+            properties: {
+              type: { type: "string", enum: ["tasks", "task_runs"] },
+              taskKey: { type: "string" },
+              status: {
+                type: "string",
+                enum: ["running", "success", "partial", "failed", "skipped"],
+              },
+              limit: {
+                type: "integer",
+                minimum: 1,
+                maximum: 100,
+              },
+              cursor: { type: "string" },
+            },
+          });
+          expect(listedSystemSchema.properties!.limit).not.toHaveProperty(
+            "default",
+          );
+
+          const listedSettingsSchema = listedTools.find(
+            ({ name }) => name === "update_site_settings",
+          )!.inputSchema;
+          expect(listedSettingsSchema).toMatchObject({
+            type: "object",
+            required: ["subject", "id", "expectedVersion", "type", "data"],
+            additionalProperties: false,
+            properties: {
+              subject: expect.objectContaining({ type: "object" }),
+              id: { type: "string" },
+              expectedVersion: { type: "string" },
+              dryRun: { type: "boolean", default: true },
+              type: {
+                type: "string",
+                enum: ["tracking", "privacy", "blocking"],
+              },
+              data: {
+                type: "object",
+                description: expect.stringContaining("get_help"),
+              },
+            },
+          });
         }
         expect(
           listed.filter((name) => name === "query_scoped_explore"),
@@ -950,6 +999,20 @@ for (const method of ["none", "client_secret_post"]) {
           expect(settings.payload).toMatchObject({
             data: { trackHash: false },
             version: expect.any(String),
+          });
+          const mismatchedSettings = await call("update_site_settings", {
+            subject,
+            id: "s",
+            type: "tracking",
+            expectedVersion: settings.payload.version,
+            data: { euMode: true },
+          });
+          expect(mismatchedSettings.isError).toBe(true);
+          expect(mismatchedSettings.payload).toMatchObject({
+            code: "invalid_params",
+            issues: expect.arrayContaining([
+              { path: ["data"], reason: "unrecognized_keys" },
+            ]),
           });
           const forbidden = await call("create_site", {
             teamId: "t",
@@ -3272,6 +3335,18 @@ for (const method of ["none", "client_secret_post"]) {
           expect(
             (await call("query_system", { type: "tasks" })).payload.data.status,
           ).toBe("no_data");
+          for (const invalidSystemArgs of [
+            { type: "tasks", limit: 1 },
+            { type: "tasks", status: "failed" },
+            { type: "tasks", extra: true },
+          ]) {
+            const invalidSystem = await call("query_system", invalidSystemArgs);
+            expect(invalidSystem.isError).toBe(true);
+            expect(invalidSystem.payload).toMatchObject({
+              code: "invalid_params",
+              issues: [{ path: [], reason: "unrecognized_keys" }],
+            });
+          }
           db.exec(
             "INSERT INTO scheduled_task_runs(id,invocation_id,task_key,task_name,trigger_type,status,started_at_ms,error_message,expires_at) VALUES('run','i','cleanup','Cleanup','cron','failed',1,'private-error',unixepoch()+60)",
           );

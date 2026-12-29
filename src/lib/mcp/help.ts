@@ -46,7 +46,6 @@ import {
   type Extra,
   extra,
   goalWriteSchemas,
-  querySystemHelpSchema,
   requiredScopes,
   siteSettingsWriteSchemas,
   updateSiteSettingsHelpSchema,
@@ -591,11 +590,9 @@ function describeHelp(
     ...(detail === "schema"
       ? {
           schema:
-            tool === "query_system"
-              ? querySystemHelpSchema()
-              : tool === "update_site_settings"
-                ? updateSiteSettingsHelpSchema()
-                : z.toJSONSchema(schemas[tool], { io: "input" }),
+            tool === "update_site_settings"
+              ? updateSiteSettingsHelpSchema()
+              : z.toJSONSchema(schemas[tool], { io: "input" }),
           ...(tool === "save_resource"
             ? { dataSchemas: goalWriteSchemas() }
             : tool === "update_site_settings"

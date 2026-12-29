@@ -1635,7 +1635,10 @@ it("identifies an invalid result projection by index without echoing it", () => 
   }
 });
 
-it("enforces variant rules and issue paths on flattened update_site_settings and query_system schemas", () => {
+it("preserves strict discriminated unions and unrecognized_keys diagnostics on update_site_settings and query_system schemas", () => {
+  expect(extra.update_site_settings.schema.def.type).toBe("union");
+  expect(extra.query_system.schema.def.type).toBe("union");
+
   const baseSettings = {
     subject: { type: "site", id: "s" },
     id: "s",
@@ -1665,6 +1668,14 @@ it("enforces variant rules and issue paths on flattened update_site_settings and
     unexpected: true,
   });
   expect(unknownTop.success).toBe(false);
+  if (!unknownTop.success) {
+    expect(
+      describeMcpError(unknownTop.error, "update_site_settings"),
+    ).toMatchObject({
+      code: "invalid_params",
+      issues: [{ path: [], reason: "unrecognized_keys" }],
+    });
+  }
 
   const invalidBlocking = extra.update_site_settings.schema.safeParse({
     ...baseSettings,
@@ -1676,8 +1687,9 @@ it("enforces variant rules and issue paths on flattened update_site_settings and
   for (const field of [
     { taskKey: "visit_hourly_rollup" },
     { status: "failed" },
-    { limit: 10 },
+    { limit: 1 },
     { cursor: "opaque" },
+    { extra: true },
   ] as const) {
     const key = Object.keys(field)[0]!;
     const invalid = extra.query_system.schema.safeParse({
@@ -1688,7 +1700,7 @@ it("enforces variant rules and issue paths on flattened update_site_settings and
     if (!invalid.success) {
       expect(describeMcpError(invalid.error, "query_system")).toMatchObject({
         code: "invalid_params",
-        issues: [{ path: [key], reason: "custom" }],
+        issues: [{ path: [], reason: "unrecognized_keys" }],
       });
     }
   }
