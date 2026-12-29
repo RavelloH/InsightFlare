@@ -233,11 +233,22 @@ describe("combining group statistics equals asking the database directly", () =>
             denominatorFieldId: "views",
             operator: "ratioOfSums",
           },
-          { as: "naive", fieldId: "mean", operator: "avg" },
         ],
         ["pathname"],
       ),
     );
+    // Averaging site averages directly is rejected as unsupported_shape.
+    expect(
+      executeCanvasTransforms(
+        [fine],
+        [
+          group(
+            [{ as: "naive", fieldId: "mean", operator: "avg" }],
+            ["pathname"],
+          ),
+        ],
+      ),
+    ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
     for (const [key, row] of Object.entries(direct)) {
       const own = facts.filter(({ page }) => JSON.stringify([page]) === key);
       const known = own.flatMap(({ duration }) =>
@@ -251,8 +262,6 @@ describe("combining group statistics equals asking the database directly", () =>
       });
       expect(recombined[key]!.mean).toBe(row.mean);
       expect(recombined[key]!.coverage).toBe(known.length / own.length);
-      // The average of site averages is a different number.
-      expect(recombined[key]!.naive).not.toBeCloseTo(row.mean!, 3);
     }
   });
 
