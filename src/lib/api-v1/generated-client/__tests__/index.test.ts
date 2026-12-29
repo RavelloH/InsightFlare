@@ -1571,6 +1571,56 @@ describe("API v1 generated client", () => {
     );
   });
 
+  it("parses extended privacy settings metadata and validates trackingStrength patches", async () => {
+    const privacyData = {
+      respectDoNotTrack: true,
+      anonymizeIp: true as const,
+      euMode: false,
+      trackingStrength: "smart" as const,
+      visitorIdentificationMode: "eu_daily_hash_non_eu_local_storage" as const,
+      trafficRetentionPolicy: "indefinite" as const,
+      visitorTokenMode: "daily" as const,
+      dataRetentionDays: 180 as const,
+    };
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () =>
+      response({
+        data: privacyData,
+        meta: { requestId: "req-privacy" },
+      }),
+    );
+    const client = createApiV1GeneratedClient({
+      baseUrl: "https://api.test",
+      fetch: fetcher,
+    });
+
+    await expect(client.getPrivacySettings("site-1")).resolves.toMatchObject({
+      ok: true,
+      data: privacyData,
+    });
+    await expect(
+      client.updatePrivacySettings("site-1", {
+        euMode: false,
+        trackingStrength: "smart",
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: privacyData,
+    });
+    expect(() =>
+      client.updatePrivacySettings("site-1", {
+        euMode: true,
+        trackingStrength: "strong",
+      }),
+    ).toThrow();
+    expect(() =>
+      client.updatePrivacySettings("site-1", {
+        euMode: false,
+        trackingStrength: "weak",
+      }),
+    ).toThrow();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it("exposes Goal CRUD and dedicated summary/timeseries operations", async () => {
     const goalResource = {
       id: "goal-1",

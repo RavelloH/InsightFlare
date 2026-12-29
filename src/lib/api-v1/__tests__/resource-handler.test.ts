@@ -895,10 +895,160 @@ describe("typed API v1 resource boundary", () => {
       expect.objectContaining({
         settings: {
           respectPrivacySignals: false,
-          trackingStrength: "strong",
+          trackingStrength: "smart",
         },
       }),
     );
+  });
+
+  it("maps euMode: false safely across trackingStrength states, rejects conflicts, and returns accurate privacy metadata", async () => {
+    const service = createResourceApplicationService(resourceEnv().env);
+    const context = { teamId: "team-1", siteIds: [] };
+
+    expect(
+      UpdatePrivacySettingsInputSchema.safeParse({
+        siteId: "site-1",
+        trackingStrength: "strong",
+      }).success,
+    ).toBe(true);
+    expect(
+      UpdatePrivacySettingsInputSchema.safeParse({
+        siteId: "site-1",
+        euMode: true,
+        trackingStrength: "weak",
+      }).success,
+    ).toBe(true);
+    expect(
+      UpdatePrivacySettingsInputSchema.safeParse({
+        siteId: "site-1",
+        euMode: false,
+        trackingStrength: "smart",
+      }).success,
+    ).toBe(true);
+    expect(
+      UpdatePrivacySettingsInputSchema.safeParse({
+        siteId: "site-1",
+        euMode: false,
+        trackingStrength: "strong",
+      }).success,
+    ).toBe(true);
+    for (const conflicting of [
+      { siteId: "site-1", euMode: true, trackingStrength: "smart" },
+      { siteId: "site-1", euMode: true, trackingStrength: "strong" },
+      { siteId: "site-1", euMode: false, trackingStrength: "weak" },
+    ]) {
+      expect(
+        UpdatePrivacySettingsInputSchema.safeParse(conflicting).success,
+      ).toBe(false);
+    }
+
+    const cases = [
+      {
+        current: "weak" as const,
+        expectedStrength: "smart" as const,
+        expectedMode: "eu_daily_hash_non_eu_local_storage" as const,
+      },
+      {
+        current: "smart" as const,
+        expectedStrength: "smart" as const,
+        expectedMode: "eu_daily_hash_non_eu_local_storage" as const,
+      },
+      {
+        current: "strong" as const,
+        expectedStrength: "strong" as const,
+        expectedMode: "persistent_local_storage" as const,
+      },
+    ];
+
+    for (const testCase of cases) {
+      resourceDependencies.readSiteTrackingConfig.mockResolvedValueOnce({
+        ...scriptSettings,
+        trackingStrength: testCase.current,
+      });
+      resourceDependencies.upsertSiteScriptSettings.mockResolvedValueOnce({
+        ...scriptSettings,
+        trackingStrength: testCase.expectedStrength,
+      });
+
+      const updated = await service.execute(
+        context,
+        "settings.privacy.update",
+        { siteId: "site-1", euMode: false },
+        {},
+      );
+      expect(updated).toEqual({
+        ok: true,
+        value: {
+          respectDoNotTrack: false,
+          anonymizeIp: true,
+          euMode: false,
+          trackingStrength: testCase.expectedStrength,
+          visitorIdentificationMode: testCase.expectedMode,
+          trafficRetentionPolicy: "indefinite",
+          visitorTokenMode: "daily",
+          dataRetentionDays: 180,
+        },
+      });
+      expect(
+        resourceDependencies.upsertSiteScriptSettings,
+      ).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "site-1",
+        expect.objectContaining({
+          settings: { trackingStrength: testCase.expectedStrength },
+        }),
+      );
+    }
+
+    resourceDependencies.readSiteTrackingConfig.mockResolvedValueOnce({
+      ...scriptSettings,
+      trackingStrength: "weak",
+    });
+    await expect(
+      service.execute(
+        context,
+        "settings.privacy.get",
+        { siteId: "site-1" },
+        {},
+      ),
+    ).resolves.toEqual({
+      ok: true,
+      value: {
+        respectDoNotTrack: false,
+        anonymizeIp: true,
+        euMode: true,
+        trackingStrength: "weak",
+        visitorIdentificationMode: "daily_server_hash",
+        trafficRetentionPolicy: "indefinite",
+        visitorTokenMode: "daily",
+        dataRetentionDays: 180,
+      },
+    });
+
+    resourceDependencies.upsertSiteScriptSettings.mockResolvedValueOnce({
+      ...scriptSettings,
+      trackingStrength: "strong",
+    });
+    await expect(
+      service.execute(
+        context,
+        "settings.privacy.update",
+        { siteId: "site-1", trackingStrength: "strong" },
+        {},
+      ),
+    ).resolves.toEqual({
+      ok: true,
+      value: {
+        respectDoNotTrack: false,
+        anonymizeIp: true,
+        euMode: false,
+        trackingStrength: "strong",
+        visitorIdentificationMode: "persistent_local_storage",
+        trafficRetentionPolicy: "indefinite",
+        visitorTokenMode: "daily",
+        dataRetentionDays: 180,
+      },
+    });
   });
 
   it("reports refused settings as invalid input, not a server error", async () => {

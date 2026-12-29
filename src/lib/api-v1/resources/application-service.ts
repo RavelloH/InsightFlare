@@ -103,6 +103,7 @@ import {
   DEFAULT_SITE_SETTINGS,
   type SiteScriptSettings,
   type SiteSettingsConfig,
+  type TrackingStrength,
 } from "@/lib/site-settings";
 type SiteResource = z.infer<typeof SiteResourceSchema>;
 type ProjectResource = z.infer<typeof ProjectResourceSchema>;
@@ -359,6 +360,31 @@ export function trackingSettings(
     excludedPaths: settings.pathBlacklist,
   };
 }
+function visitorIdentificationModeForTrackingStrength(
+  trackingStrength: TrackingStrength,
+): PrivacySettings["visitorIdentificationMode"] {
+  if (trackingStrength === "strong") return "persistent_local_storage";
+  if (trackingStrength === "weak") return "daily_server_hash";
+  return "eu_daily_hash_non_eu_local_storage";
+}
+export function resolvePrivacyTrackingStrength(
+  current: TrackingStrength,
+  patch: {
+    readonly euMode?: boolean;
+    readonly trackingStrength?: TrackingStrength;
+  },
+): TrackingStrength | undefined {
+  if (patch.trackingStrength !== undefined) {
+    return patch.trackingStrength;
+  }
+  if (patch.euMode === undefined) {
+    return undefined;
+  }
+  if (patch.euMode) {
+    return "weak";
+  }
+  return current === "weak" ? "smart" : current;
+}
 export function privacySettings(
   settings: Pick<
     SiteScriptSettings,
@@ -369,6 +395,11 @@ export function privacySettings(
     respectDoNotTrack: settings.respectPrivacySignals,
     anonymizeIp: true,
     euMode: settings.trackingStrength === "weak",
+    trackingStrength: settings.trackingStrength,
+    visitorIdentificationMode: visitorIdentificationModeForTrackingStrength(
+      settings.trackingStrength,
+    ),
+    trafficRetentionPolicy: "indefinite",
     visitorTokenMode: "daily",
     dataRetentionDays: 180,
   };
@@ -973,15 +1004,26 @@ export function createResourceApplicationService(
         if (operation === "settings.privacy.update") {
           const value =
             input as ApiV1ApplicationOperationMap["settings.privacy.update"]["input"];
+          const currentTrackingStrength =
+            value.trackingStrength === undefined && value.euMode === false
+              ? (
+                  (await readSiteTrackingConfig(env, site.id)) ??
+                  DEFAULT_SITE_SETTINGS
+                ).trackingStrength
+              : DEFAULT_SITE_SETTINGS.trackingStrength;
+          const nextTrackingStrength = resolvePrivacyTrackingStrength(
+            currentTrackingStrength,
+            value,
+          );
           const next = await upsertSiteScriptSettings(env, site.id, {
             siteDomain: site.domain,
             settings: {
               ...(value.respectDoNotTrack === undefined
                 ? {}
                 : { respectPrivacySignals: value.respectDoNotTrack }),
-              ...(value.euMode === undefined
+              ...(nextTrackingStrength === undefined
                 ? {}
-                : { trackingStrength: value.euMode ? "weak" : "strong" }),
+                : { trackingStrength: nextTrackingStrength }),
             },
           });
           return ok(privacySettings(next)) as never;

@@ -1518,13 +1518,46 @@ function buildSchemas(): Record<string, unknown> {
         respectDoNotTrack: { type: "boolean" },
         anonymizeIp: { type: "boolean" },
         euMode: { type: "boolean" },
+        trackingStrength: {
+          type: "string",
+          enum: ["strong", "smart", "weak"],
+          description:
+            "Effective visitor identification strength (`strong`, `smart`, or `weak`).",
+        },
+        visitorIdentificationMode: {
+          type: "string",
+          enum: [
+            "persistent_local_storage",
+            "eu_daily_hash_non_eu_local_storage",
+            "daily_server_hash",
+          ],
+          readOnly: true,
+          description:
+            "Derived visitor identification behavior: `persistent_local_storage` for `strong`, `eu_daily_hash_non_eu_local_storage` for `smart`, or `daily_server_hash` for `weak`.",
+        },
+        trafficRetentionPolicy: {
+          type: "string",
+          enum: ["indefinite"],
+          readOnly: true,
+          description:
+            "D1 analytics traffic retention policy. Built-in scheduled maintenance never deletes visit or event tables.",
+        },
         visitorTokenMode: {
           type: "string",
-          enum: ["daily", "weekly", "monthly", "session", "none"],
+          enum: ["daily"],
+          deprecated: true,
+          readOnly: true,
           description:
-            "Visitor token rotation mode. The current runtime behavior uses daily tokens; additional values are reserved for compatible future configuration.",
+            "Deprecated legacy v1 field retained for compatibility. Always returns `daily`; inspect `trackingStrength` and `visitorIdentificationMode` for actual visitor identification behavior.",
         },
-        dataRetentionDays: { type: "integer", minimum: 1 },
+        dataRetentionDays: {
+          type: "integer",
+          enum: [180],
+          deprecated: true,
+          readOnly: true,
+          description:
+            "Deprecated legacy v1 field retained for compatibility. Always returns `180`; D1 traffic tables are retained indefinitely (see `trafficRetentionPolicy`).",
+        },
       },
     },
     PrivacySettingsResponse: envelope(ref("PrivacySettings")),
@@ -3467,6 +3500,9 @@ function responseExampleFor(schemaName: string | null, operationId: string) {
       respectDoNotTrack: true,
       anonymizeIp: true,
       euMode: false,
+      trackingStrength: "smart",
+      visitorIdentificationMode: "eu_daily_hash_non_eu_local_storage",
+      trafficRetentionPolicy: "indefinite",
       visitorTokenMode: "daily",
       dataRetentionDays: 180,
     }),

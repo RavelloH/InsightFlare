@@ -47527,7 +47527,7 @@ paths:
                   trackEngagement: true
                   trackWebVitals: true
                   autoTrackOutboundLinks: true
-                  trackingStrength: strong
+                  trackingStrength: smart
                   allowedDomains:
                     - example.com
                     - docs.example.com
@@ -47699,7 +47699,7 @@ paths:
                   trackEngagement: true
                   trackWebVitals: true
                   autoTrackOutboundLinks: true
-                  trackingStrength: strong
+                  trackingStrength: smart
                   allowedDomains:
                     - example.com
                     - docs.example.com
@@ -47872,11 +47872,15 @@ paths:
     get:
       operationId: settings.privacy.get
       summary: Get privacy settings
-      description: Returns the site's privacy settings, including whether browser
-        privacy signals are respected and EU mode. When `respectDoNotTrack` is
-        true, visitors whose browser sends Do Not Track or Global Privacy
-        Control are not recorded. IP anonymization, daily visitor tokens, and
-        the retention period are fixed and returned for reference.
+      description: Returns the site's privacy settings, including browser privacy
+        signal handling (`respectDoNotTrack`), strict EU mode (`euMode`),
+        effective `trackingStrength`, derived `visitorIdentificationMode`, and
+        `trafficRetentionPolicy` (`indefinite`, because built-in scheduled
+        maintenance never deletes D1 visit or event tables). When
+        `respectDoNotTrack` is true, visitors whose browser sends Do Not Track
+        or Global Privacy Control are not recorded. `visitorTokenMode` (`daily`)
+        and `dataRetentionDays` (`180`) are deprecated legacy v1 fields retained
+        for backward compatibility.
       tags:
         - Settings
       security:
@@ -47908,6 +47912,9 @@ paths:
                   respectDoNotTrack: true
                   anonymizeIp: true
                   euMode: false
+                  trackingStrength: smart
+                  visitorIdentificationMode: eu_daily_hash_non_eu_local_storage
+                  trafficRetentionPolicy: indefinite
                   visitorTokenMode: daily
                   dataRetentionDays: 180
                 meta:
@@ -47997,9 +48004,15 @@ paths:
     patch:
       operationId: settings.privacy.update
       summary: Update privacy settings
-      description: Updates whether browser privacy signals are respected and whether
-        EU mode is on. `respectDoNotTrack` covers both Do Not Track and Global
-        Privacy Control. Send only the fields to change.
+      description: 'Updates `respectDoNotTrack`, `euMode`, and/or `trackingStrength`.
+        `respectDoNotTrack` covers both Do Not Track and Global Privacy Control.
+        Setting `euMode: true` selects `trackingStrength: "weak"` (daily
+        server-side hashing for all visitors). Setting `euMode: false`
+        transitions `weak` to `smart` (preserving `smart` or `strong` if already
+        set). Combining conflicting `euMode` and `trackingStrength` values (for
+        example `euMode: true` with `smart`/`strong`, or `euMode: false` with
+        `weak`) is rejected with a validation error. Send only the fields to
+        change.'
       tags:
         - Settings
       security:
@@ -48022,8 +48035,21 @@ paths:
               properties:
                 respectDoNotTrack:
                   type: boolean
+                  description: When true, visitors whose browser sends Do Not Track or Global
+                    Privacy Control are not recorded.
                 euMode:
                   type: boolean
+                  description: Strict EU mode toggle. `true` sets `trackingStrength` to `weak`;
+                    `false` transitions `weak` to `smart` and leaves `smart` or
+                    `strong` unchanged.
+                trackingStrength:
+                  type: string
+                  enum:
+                    - strong
+                    - smart
+                    - weak
+                  description: Effective visitor identification strength (`strong`, `smart`, or
+                    `weak`).
               additionalProperties: false
             example:
               respectDoNotTrack: true
@@ -48045,6 +48071,9 @@ paths:
                   respectDoNotTrack: true
                   anonymizeIp: true
                   euMode: false
+                  trackingStrength: smart
+                  visitorIdentificationMode: eu_daily_hash_non_eu_local_storage
+                  trafficRetentionPolicy: indefinite
                   visitorTokenMode: daily
                   dataRetentionDays: 180
                 meta:
@@ -55714,16 +55743,52 @@ components:
               const: true
             euMode:
               type: boolean
+            trackingStrength:
+              type: string
+              enum:
+                - strong
+                - smart
+                - weak
+              description: Effective visitor identification strength (`strong`, `smart`, or
+                `weak`).
+            visitorIdentificationMode:
+              type: string
+              enum:
+                - persistent_local_storage
+                - eu_daily_hash_non_eu_local_storage
+                - daily_server_hash
+              description: "Derived visitor identification behavior:
+                `persistent_local_storage` for `strong`,
+                `eu_daily_hash_non_eu_local_storage` for `smart`, or
+                `daily_server_hash` for `weak`."
+            trafficRetentionPolicy:
+              type: string
+              const: indefinite
+              description: D1 analytics traffic retention policy. Built-in scheduled
+                maintenance never deletes visit or event tables; traffic stays
+                in D1 until removed (for example by deleting a site).
             visitorTokenMode:
               type: string
               const: daily
+              deprecated: true
+              description: Deprecated legacy v1 field retained for compatibility. Always
+                returns `daily`; inspect `trackingStrength` and
+                `visitorIdentificationMode` for actual visitor identification
+                behavior.
             dataRetentionDays:
               type: number
               const: 180
+              deprecated: true
+              description: Deprecated legacy v1 field retained for compatibility. Always
+                returns `180`; D1 traffic tables are retained indefinitely (see
+                `trafficRetentionPolicy`).
           required:
             - respectDoNotTrack
             - anonymizeIp
             - euMode
+            - trackingStrength
+            - visitorIdentificationMode
+            - trafficRetentionPolicy
             - visitorTokenMode
             - dataRetentionDays
           additionalProperties: false

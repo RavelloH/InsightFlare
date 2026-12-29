@@ -7,6 +7,7 @@ import {
 import {
   createResourceApplicationService,
   privacySettings,
+  resolvePrivacyTrackingStrength,
   siteVersion,
   trackingPlugins,
   trackingSettings,
@@ -445,8 +446,13 @@ export async function updateTrackingSettings(
   const settings: Record<string, unknown> = {};
   if (data.respectDoNotTrack !== undefined)
     settings.respectPrivacySignals = data.respectDoNotTrack;
-  if (data.euMode !== undefined)
-    settings.trackingStrength = data.euMode ? "weak" : "strong";
+  const currentPrivacy = normalizeSiteScriptSettings(current.data);
+  const nextTrackingStrength = resolvePrivacyTrackingStrength(
+    currentPrivacy.trackingStrength,
+    data,
+  );
+  if (nextTrackingStrength !== undefined)
+    settings.trackingStrength = nextTrackingStrength;
   if (input.dryRun)
     return previewSettings({ siteDomain: current.data.siteDomain, settings });
   const next = await upsertSiteTrackingConfigVersioned(

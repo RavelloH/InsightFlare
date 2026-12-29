@@ -39,10 +39,17 @@ vi.mock("@/lib/db", async (importOriginal) => {
     createDatabaseRuntime: () => ({ first: siteVersionRow }),
   };
 });
-vi.mock("@/lib/api-v1/resources/application-service", () => ({
-  createResourceApplicationService: () => ({ execute }),
-  siteVersion: vi.fn(async () => "site-version"),
-}));
+vi.mock(
+  "@/lib/api-v1/resources/application-service",
+  async (importOriginal) => {
+    const actual = (await importOriginal()) as object;
+    return {
+      ...actual,
+      createResourceApplicationService: () => ({ execute }),
+      siteVersion: vi.fn(async () => "site-version"),
+    };
+  },
+);
 vi.mock("@/lib/edge/sites/settings-store", () => ({
   readSiteTrackingConfigDirect: readConfig,
   readSiteTrackingConfigVersioned: readVersioned,
@@ -312,5 +319,132 @@ describe("site mutation service failure boundaries", () => {
     await expect(
       readTrackingSetup(env, principal, "s", "https://example.org", signal),
     ).rejects.toThrow("unavailable");
+  });
+
+  it("maps euMode: false safely across trackingStrength states and rejects conflicting privacy patches", async () => {
+    const baseConfig = {
+      siteId: "s",
+      siteDomain: "example.org",
+      allowedHostnames: ["example.org"],
+      trackQueryParams: true,
+      trackHash: true,
+      domainWhitelist: [],
+      pathBlacklist: [],
+      respectPrivacySignals: false,
+      botProtectionEnabled: true,
+      hostingProxyBlockingEnabled: false,
+      plugins: {},
+    };
+
+    for (const conflicting of [
+      { euMode: true, trackingStrength: "smart" },
+      { euMode: true, trackingStrength: "strong" },
+      { euMode: false, trackingStrength: "weak" },
+    ]) {
+      expect(
+        extra.update_site_settings.schema.safeParse({
+          subject: { type: "site", id: "s" },
+          id: "s",
+          type: "privacy",
+          expectedVersion: "v1",
+          dryRun: false,
+          data: conflicting,
+        }).success,
+      ).toBe(false);
+    }
+
+    const cases = [
+      {
+        current: "weak" as const,
+        expectedStrength: "smart" as const,
+        expectedMode: "eu_daily_hash_non_eu_local_storage" as const,
+      },
+      {
+        current: "smart" as const,
+        expectedStrength: "smart" as const,
+        expectedMode: "eu_daily_hash_non_eu_local_storage" as const,
+      },
+      {
+        current: "strong" as const,
+        expectedStrength: "strong" as const,
+        expectedMode: "persistent_local_storage" as const,
+      },
+    ];
+
+    for (const testCase of cases) {
+      readVersioned.mockResolvedValueOnce({
+        data: { ...baseConfig, trackingStrength: testCase.current },
+        version: "v1",
+      });
+      upsertVersioned.mockResolvedValueOnce({
+        data: { ...baseConfig, trackingStrength: testCase.expectedStrength },
+        version: "v2",
+      });
+      const result = await updateTrackingSettings(env, principal, "s", {
+        id: "s",
+        type: "privacy",
+        data: { euMode: false },
+        expectedVersion: "v1",
+        dryRun: false,
+      });
+      expect(upsertVersioned).toHaveBeenLastCalledWith(
+        env,
+        "s",
+        {
+          siteDomain: "example.org",
+          settings: { trackingStrength: testCase.expectedStrength },
+        },
+        "v1",
+      );
+      expect(result).toEqual({
+        data: {
+          respectDoNotTrack: false,
+          anonymizeIp: true,
+          euMode: false,
+          trackingStrength: testCase.expectedStrength,
+          visitorIdentificationMode: testCase.expectedMode,
+          trafficRetentionPolicy: "indefinite",
+          visitorTokenMode: "daily",
+          dataRetentionDays: 180,
+        },
+        version: "v2",
+      });
+    }
+
+    readVersioned.mockResolvedValueOnce({
+      data: { ...baseConfig, trackingStrength: "smart" },
+      version: "v2",
+    });
+    upsertVersioned.mockResolvedValueOnce({
+      data: { ...baseConfig, trackingStrength: "strong" },
+      version: "v3",
+    });
+    const explicit = await updateTrackingSettings(env, principal, "s", {
+      id: "s",
+      type: "privacy",
+      data: { trackingStrength: "strong" },
+      expectedVersion: "v2",
+      dryRun: false,
+    });
+    expect(upsertVersioned).toHaveBeenLastCalledWith(
+      env,
+      "s",
+      {
+        siteDomain: "example.org",
+        settings: { trackingStrength: "strong" },
+      },
+      "v2",
+    );
+    expect(explicit).toMatchObject({
+      data: {
+        euMode: false,
+        trackingStrength: "strong",
+        visitorIdentificationMode: "persistent_local_storage",
+        trafficRetentionPolicy: "indefinite",
+        visitorTokenMode: "daily",
+        dataRetentionDays: 180,
+      },
+      version: "v3",
+    });
   });
 });

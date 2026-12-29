@@ -144,13 +144,38 @@ export const TrackingSettingsSchema = z
     excludedPaths: z.array(z.string()),
   })
   .strict();
+export const VisitorIdentificationModeSchema = z.enum([
+  "persistent_local_storage",
+  "eu_daily_hash_non_eu_local_storage",
+  "daily_server_hash",
+]);
 export const PrivacySettingsSchema = z
   .object({
     respectDoNotTrack: z.boolean(),
     anonymizeIp: z.literal(true),
     euMode: z.boolean(),
-    visitorTokenMode: z.literal("daily"),
-    dataRetentionDays: z.literal(180),
+    trackingStrength: z.enum(["strong", "smart", "weak"]).meta({
+      description:
+        "Effective visitor identification strength (`strong`, `smart`, or `weak`).",
+    }),
+    visitorIdentificationMode: VisitorIdentificationModeSchema.meta({
+      description:
+        "Derived visitor identification behavior: `persistent_local_storage` for `strong`, `eu_daily_hash_non_eu_local_storage` for `smart`, or `daily_server_hash` for `weak`.",
+    }),
+    trafficRetentionPolicy: z.literal("indefinite").meta({
+      description:
+        "D1 analytics traffic retention policy. Built-in scheduled maintenance never deletes visit or event tables; traffic stays in D1 until removed (for example by deleting a site).",
+    }),
+    visitorTokenMode: z.literal("daily").meta({
+      deprecated: true,
+      description:
+        "Deprecated legacy v1 field retained for compatibility. Always returns `daily`; inspect `trackingStrength` and `visitorIdentificationMode` for actual visitor identification behavior.",
+    }),
+    dataRetentionDays: z.literal(180).meta({
+      deprecated: true,
+      description:
+        "Deprecated legacy v1 field retained for compatibility. Always returns `180`; D1 traffic tables are retained indefinitely (see `trafficRetentionPolicy`).",
+    }),
   })
   .strict();
 export const SharingSettingsSchema = z
@@ -388,24 +413,46 @@ export const UpdateTrackingSettingsInputSchema =
 const PrivacySettingsPatchFieldsSchema = PrivacySettingsSchema.pick({
   respectDoNotTrack: true,
   euMode: true,
+  trackingStrength: true,
 })
   .partial()
   .strict();
 const privacySettingsPatchRefinement = (
   value: z.infer<typeof PrivacySettingsPatchFieldsSchema>,
-) => value.respectDoNotTrack !== undefined || value.euMode !== undefined;
+) =>
+  value.respectDoNotTrack !== undefined ||
+  value.euMode !== undefined ||
+  value.trackingStrength !== undefined;
+const privacySettingsPatchConsistencyRefinement = (
+  value: z.infer<typeof PrivacySettingsPatchFieldsSchema>,
+) => {
+  if (value.euMode === undefined || value.trackingStrength === undefined) {
+    return true;
+  }
+  return value.euMode
+    ? value.trackingStrength === "weak"
+    : value.trackingStrength !== "weak";
+};
 export const UpdatePrivacySettingsBodySchema =
   PrivacySettingsPatchFieldsSchema.refine(
     privacySettingsPatchRefinement,
     "A privacy settings patch must change at least one field",
+  ).refine(
+    privacySettingsPatchConsistencyRefinement,
+    "euMode and trackingStrength conflict: euMode=true requires trackingStrength='weak', and euMode=false cannot be combined with trackingStrength='weak'",
   );
 export const UpdatePrivacySettingsInputSchema =
   PrivacySettingsPatchFieldsSchema.extend({
     siteId: SiteIdSchema,
-  }).refine(
-    privacySettingsPatchRefinement,
-    "A privacy settings patch must change at least one field",
-  );
+  })
+    .refine(
+      privacySettingsPatchRefinement,
+      "A privacy settings patch must change at least one field",
+    )
+    .refine(
+      privacySettingsPatchConsistencyRefinement,
+      "euMode and trackingStrength conflict: euMode=true requires trackingStrength='weak', and euMode=false cannot be combined with trackingStrength='weak'",
+    );
 const SharingSettingsPatchFieldsSchema = z
   .object({
     publicEnabled: z.boolean().optional(),
