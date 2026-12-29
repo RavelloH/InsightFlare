@@ -138,7 +138,7 @@ export function gapFillColumns(
   const { timeField, missing } = node.params;
   timeColumn(input, timeField, location);
   if (missing === "empty") return input.columns;
-  // An estimate is no observation: it cannot be added up or recombined.
+  // An estimate is no observation: it cannot be added up, averaged, or recombined.
   return input.columns.map((column) => {
     if (column.role === "dimension") return column;
     const { measuredField: _measuredField, ...rest } = column;
@@ -150,6 +150,7 @@ export function gapFillColumns(
           : column.type,
       nullable: true,
       additivity: "non-additive",
+      equalWeightAverageable: false,
     };
   });
 }

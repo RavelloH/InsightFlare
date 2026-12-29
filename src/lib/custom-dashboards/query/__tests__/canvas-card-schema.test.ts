@@ -2649,6 +2649,753 @@ describe("static card schema", () => {
     });
   });
 
+  it("rejects unweighted window and group averages on non-additive metrics during static schema inference", () => {
+    const makeCard = (definitionId: string, transform: unknown) =>
+      dashboardCardV2Schema.parse({
+        id: "non-additive-avg",
+        queries: [
+          {
+            id: "trend",
+            kind: "fixed",
+            definitionId,
+            shape: "time-series",
+            source: { type: "site", siteId: "s1" },
+            context: { filterMode: "inherit", scopePreference: "auto" },
+          },
+        ],
+        transforms: [transform],
+        visualization: {
+          mode: "preset",
+          presetId: "table",
+          presetVersion: 1,
+          bindings: {},
+        },
+      });
+
+    const rollingAvg = {
+      id: "w",
+      kind: "window",
+      inputs: ["trend"],
+      params: {
+        operation: "rollingAvg",
+        fieldId: "value",
+        as: "smoothed",
+        frame: 3,
+        partitionBy: [],
+        order: [{ fieldId: "time", direction: "asc", absent: "last" }],
+      },
+    };
+    const cumulativeAvg = {
+      id: "w",
+      kind: "window",
+      inputs: ["trend"],
+      params: {
+        operation: "cumulativeAvg",
+        fieldId: "value",
+        as: "running",
+        partitionBy: [],
+        order: [{ fieldId: "time", direction: "asc", absent: "last" }],
+      },
+    };
+    const groupAvg = {
+      id: "g",
+      kind: "group",
+      inputs: ["trend"],
+      params: {
+        keys: [],
+        measures: [{ as: "avg", fieldId: "value", operator: "avg" }],
+      },
+    };
+
+    for (const definitionId of [
+      "traffic.bounce-rate",
+      "traffic.avg-duration",
+    ]) {
+      for (const transform of [rollingAvg, cumulativeAvg]) {
+        expect(
+          inferCanvasCardSchema(makeCard(definitionId, transform)).get("w"),
+        ).toMatchObject({
+          status: "error",
+          code: "unsupported_shape",
+          message: expect.stringMatching(/rollingSum.*cumulativeSum.*formula/),
+        });
+      }
+      expect(
+        inferCanvasCardSchema(makeCard(definitionId, groupAvg)).get("g"),
+      ).toMatchObject({
+        status: "error",
+        code: "unsupported_shape",
+        message: expect.stringMatching(/weightedAvg.*ratioOfSums/),
+      });
+    }
+
+    for (const definitionId of [
+      "traffic.views",
+      "traffic.visitors",
+      "traffic.sessions",
+    ]) {
+      for (const [id, transform] of [
+        ["w", rollingAvg],
+        ["w", cumulativeAvg],
+        ["g", groupAvg],
+      ] as const) {
+        expect(
+          inferCanvasCardSchema(makeCard(definitionId, transform)).get(id),
+        ).toMatchObject({ status: "known" });
+      }
+    }
+
+    // Summing non-additive distinct counts remains rejected during static inference.
+    const rollingSum = {
+      ...rollingAvg,
+      params: { ...rollingAvg.params, operation: "rollingSum" },
+    };
+    const groupSum = {
+      ...groupAvg,
+      params: {
+        keys: [],
+        measures: [{ as: "total", fieldId: "value", operator: "sum" }],
+      },
+    };
+    for (const definitionId of ["traffic.visitors", "traffic.sessions"]) {
+      expect(
+        inferCanvasCardSchema(makeCard(definitionId, rollingSum)).get("w"),
+      ).toMatchObject({ status: "error", code: "unsupported_shape" });
+      expect(
+        inferCanvasCardSchema(makeCard(definitionId, groupSum)).get("g"),
+      ).toMatchObject({ status: "error", code: "unsupported_shape" });
+    }
+
+    // Existing saved 7-day moving-average cards for daily visitors/sessions remain valid.
+    for (const definitionId of ["traffic.visitors", "traffic.sessions"]) {
+      const savedMovingAvgCard = dashboardCardV2Schema.parse({
+        id: `saved-ma-${definitionId.replaceAll(".", "-")}`,
+        queries: [
+          {
+            id: "trend",
+            kind: "fixed",
+            definitionId,
+            shape: "time-series",
+            source: { type: "site", siteId: "s1" },
+            context: { filterMode: "inherit", scopePreference: "auto" },
+          },
+        ],
+        transforms: [
+          {
+            id: "smooth",
+            kind: "window",
+            inputs: ["trend"],
+            params: {
+              operation: "rollingAvg",
+              fieldId: "value",
+              as: "average",
+              frame: 7,
+              warmup: "partial",
+              partitionBy: [],
+              order: [{ fieldId: "time", direction: "asc", absent: "last" }],
+            },
+          },
+        ],
+        visualization: {
+          mode: "preset",
+          presetId: "line",
+          presetVersion: 1,
+          bindings: {
+            time: [{ datasetId: "smooth", fieldId: "time" }],
+            value: [
+              { datasetId: "smooth", fieldId: "value" },
+              { datasetId: "smooth", fieldId: "average" },
+            ],
+          },
+        },
+      });
+      expect(
+        inferCanvasCardSchema(savedMovingAvgCard).get("smooth"),
+      ).toMatchObject({ status: "known" });
+    }
+
+    // Saved cards composing daily counts -> lag(1) or lead(1) -> 7-day rollingAvg
+    // preserve type/unit/eligibility provenance while rejecting shifted rates/durations
+    // and prior averages.
+    const makeShiftedAverageCard = (
+      definitionId: string,
+      shiftOp: "lag" | "lead",
+      downstream: {
+        kind: "window" | "group";
+        operation:
+          "rollingAvg" | "cumulativeAvg" | "rollingSum" | "avg" | "sum";
+      },
+    ) =>
+      dashboardCardV2Schema.parse({
+        id: `saved-${shiftOp}-${downstream.operation}-${definitionId.replaceAll(".", "-")}`,
+        queries: [
+          {
+            id: "trend",
+            kind: "fixed",
+            definitionId,
+            shape: "time-series",
+            source: { type: "site", siteId: "s1" },
+            context: { filterMode: "inherit", scopePreference: "auto" },
+          },
+        ],
+        transforms: [
+          {
+            id: "shifted",
+            kind: "window",
+            inputs: ["trend"],
+            params: {
+              operation: shiftOp,
+              fieldId: "value",
+              as: "shifted_value",
+              offset: 1,
+              partitionBy: [],
+              order: [{ fieldId: "time", direction: "asc", absent: "last" }],
+            },
+          },
+          downstream.kind === "window"
+            ? {
+                id: "smooth",
+                kind: "window",
+                inputs: ["shifted"],
+                params: {
+                  operation: downstream.operation,
+                  fieldId: "shifted_value",
+                  as: "average",
+                  ...(downstream.operation === "rollingAvg" ||
+                  downstream.operation === "rollingSum"
+                    ? { frame: 7, warmup: "partial" }
+                    : {}),
+                  partitionBy: [],
+                  order: [
+                    { fieldId: "time", direction: "asc", absent: "last" },
+                  ],
+                },
+              }
+            : {
+                id: "smooth",
+                kind: "group",
+                inputs: ["shifted"],
+                params: {
+                  keys: [],
+                  measures: [
+                    {
+                      as: "average",
+                      fieldId: "shifted_value",
+                      operator: downstream.operation,
+                    },
+                  ],
+                },
+              },
+        ],
+        visualization: {
+          mode: "preset",
+          presetId: "line",
+          presetVersion: 1,
+          bindings: {},
+        },
+      });
+
+    for (const shiftOp of ["lag", "lead"] as const) {
+      for (const definitionId of [
+        "traffic.views",
+        "traffic.visitors",
+        "traffic.sessions",
+      ]) {
+        const inferred = inferCanvasCardSchema(
+          makeShiftedAverageCard(definitionId, shiftOp, {
+            kind: "window",
+            operation: "rollingAvg",
+          }),
+        );
+        const shiftedSchema = inferred.get("shifted");
+        expect(shiftedSchema).toMatchObject({ status: "known" });
+        if (shiftedSchema?.status === "known") {
+          expect(
+            shiftedSchema.columns.find((c) => c.id === "shifted_value"),
+          ).toMatchObject({
+            type: "integer",
+            unit: "count",
+            aggregation: `result:${shiftOp}`,
+            additivity: "non-additive",
+            equalWeightAverageable: true,
+          });
+        }
+        const smoothSchema = inferred.get("smooth");
+        expect(smoothSchema).toMatchObject({ status: "known" });
+        if (smoothSchema?.status === "known") {
+          const avgCol = smoothSchema.columns.find((c) => c.id === "average");
+          expect(avgCol).toMatchObject({
+            type: "number",
+            unit: "count",
+            aggregation: "result:rollingAvg",
+            additivity: "non-additive",
+          });
+          expect(avgCol?.equalWeightAverageable).toBeUndefined();
+        }
+        expect(
+          inferCanvasCardSchema(
+            makeShiftedAverageCard(definitionId, shiftOp, {
+              kind: "window",
+              operation: "cumulativeAvg",
+            }),
+          ).get("smooth"),
+        ).toMatchObject({ status: "known" });
+        expect(
+          inferCanvasCardSchema(
+            makeShiftedAverageCard(definitionId, shiftOp, {
+              kind: "group",
+              operation: "avg",
+            }),
+          ).get("smooth"),
+        ).toMatchObject({ status: "known" });
+        // Shifted counts remain non-additive for sums.
+        expect(
+          inferCanvasCardSchema(
+            makeShiftedAverageCard(definitionId, shiftOp, {
+              kind: "window",
+              operation: "rollingSum",
+            }),
+          ).get("smooth"),
+        ).toMatchObject({ status: "error", code: "unsupported_shape" });
+        expect(
+          inferCanvasCardSchema(
+            makeShiftedAverageCard(definitionId, shiftOp, {
+              kind: "group",
+              operation: "sum",
+            }),
+          ).get("smooth"),
+        ).toMatchObject({ status: "error", code: "unsupported_shape" });
+      }
+
+      // Negative: shifted rates, ratios, and duration means are rejected.
+      for (const definitionId of [
+        "traffic.bounce-rate",
+        "traffic.avg-duration",
+        "traffic.views-per-session",
+      ]) {
+        const rolling = inferCanvasCardSchema(
+          makeShiftedAverageCard(definitionId, shiftOp, {
+            kind: "window",
+            operation: "rollingAvg",
+          }),
+        );
+        const shiftedSchema = rolling.get("shifted");
+        expect(shiftedSchema).toMatchObject({ status: "known" });
+        if (shiftedSchema?.status === "known") {
+          expect(
+            shiftedSchema.columns.find((c) => c.id === "shifted_value")
+              ?.equalWeightAverageable,
+          ).toBeUndefined();
+        }
+        expect(rolling.get("smooth")).toMatchObject({
+          status: "error",
+          code: "unsupported_shape",
+        });
+        expect(
+          inferCanvasCardSchema(
+            makeShiftedAverageCard(definitionId, shiftOp, {
+              kind: "group",
+              operation: "avg",
+            }),
+          ).get("smooth"),
+        ).toMatchObject({ status: "error", code: "unsupported_shape" });
+      }
+
+      // Negative: shifting an already-averaged rollingAvg output cannot be re-averaged.
+      const reaveragedAfterShift = dashboardCardV2Schema.parse({
+        id: `reavg-after-${shiftOp}`,
+        queries: [
+          {
+            id: "trend",
+            kind: "fixed",
+            definitionId: "traffic.visitors",
+            shape: "time-series",
+            source: { type: "site", siteId: "s1" },
+            context: { filterMode: "inherit", scopePreference: "auto" },
+          },
+        ],
+        transforms: [
+          {
+            id: "ma1",
+            kind: "window",
+            inputs: ["trend"],
+            params: {
+              operation: "rollingAvg",
+              fieldId: "value",
+              as: "ma7",
+              frame: 7,
+              partitionBy: [],
+              order: [{ fieldId: "time", direction: "asc", absent: "last" }],
+            },
+          },
+          {
+            id: "shifted",
+            kind: "window",
+            inputs: ["ma1"],
+            params: {
+              operation: shiftOp,
+              fieldId: "ma7",
+              as: "shifted_ma7",
+              offset: 1,
+              partitionBy: [],
+              order: [{ fieldId: "time", direction: "asc", absent: "last" }],
+            },
+          },
+          {
+            id: "ma2",
+            kind: "window",
+            inputs: ["shifted"],
+            params: {
+              operation: "rollingAvg",
+              fieldId: "shifted_ma7",
+              as: "bad_reavg",
+              frame: 7,
+              partitionBy: [],
+              order: [{ fieldId: "time", direction: "asc", absent: "last" }],
+            },
+          },
+        ],
+        visualization: {
+          mode: "preset",
+          presetId: "line",
+          presetVersion: 1,
+          bindings: {},
+        },
+      });
+      expect(
+        inferCanvasCardSchema(reaveragedAfterShift).get("ma2"),
+      ).toMatchObject({ status: "error", code: "unsupported_shape" });
+    }
+  });
+
+  it("disallows equal-weight averages on estimated gapFill modes while preserving empty gapFill", () => {
+    const makeGapFilledAvgCard = (
+      metric: "visitors" | "sessions" | "views",
+      missing: "empty" | "previous" | "next" | "linear",
+      downstream:
+        | { kind: "window"; operation: "rollingAvg" | "cumulativeAvg" }
+        | { kind: "group"; operation: "avg" },
+    ) =>
+      dashboardCardV2Schema.parse({
+        id: `gapfill-${missing}-${downstream.operation}`,
+        queries: [
+          {
+            id: "trend",
+            kind: "explore",
+            source: { type: "site", siteId: "s1" },
+            context: { filterMode: "inherit", scopePreference: "auto" },
+            definition: {
+              source: "visit",
+              dimensions: [
+                { id: "time", field: { kind: "visit", field: "visitedAt" } },
+              ],
+              interval: "day",
+              measures: [{ id: "value", operation: "metric", metric }],
+            },
+          },
+        ],
+        transforms: [
+          {
+            id: "filled",
+            kind: "gapFill",
+            inputs: ["trend"],
+            params: { timeField: "time", missing },
+          },
+          downstream.kind === "window"
+            ? {
+                id: "avg",
+                kind: "window",
+                inputs: ["filled"],
+                params: {
+                  operation: downstream.operation,
+                  fieldId: "value",
+                  as: "avg_value",
+                  ...(downstream.operation === "rollingAvg"
+                    ? { frame: 7 }
+                    : {}),
+                  partitionBy: [],
+                  order: [
+                    { fieldId: "time", direction: "asc", absent: "last" },
+                  ],
+                },
+              }
+            : {
+                id: "avg",
+                kind: "group",
+                inputs: ["filled"],
+                params: {
+                  keys: [],
+                  measures: [
+                    { operator: "avg", fieldId: "value", as: "avg_value" },
+                  ],
+                },
+              },
+        ],
+        visualization: {
+          mode: "preset",
+          presetId: "line",
+          presetVersion: 1,
+          bindings: {},
+        },
+      });
+
+    for (const metric of ["visitors", "sessions", "views"] as const) {
+      for (const missing of ["previous", "next", "linear"] as const) {
+        const rolling = inferCanvasCardSchema(
+          makeGapFilledAvgCard(metric, missing, {
+            kind: "window",
+            operation: "rollingAvg",
+          }),
+        );
+        const filledSchema = rolling.get("filled");
+        expect(filledSchema).toMatchObject({ status: "known" });
+        if (filledSchema?.status === "known") {
+          expect(
+            filledSchema.columns.find((c) => c.id === "value"),
+          ).toMatchObject({
+            aggregation: metric,
+            additivity: "non-additive",
+            equalWeightAverageable: false,
+          });
+        }
+        expect(rolling.get("avg")).toMatchObject({
+          status: "error",
+          code: "unsupported_shape",
+        });
+        expect(
+          inferCanvasCardSchema(
+            makeGapFilledAvgCard(metric, missing, {
+              kind: "window",
+              operation: "cumulativeAvg",
+            }),
+          ).get("avg"),
+        ).toMatchObject({ status: "error", code: "unsupported_shape" });
+        expect(
+          inferCanvasCardSchema(
+            makeGapFilledAvgCard(metric, missing, {
+              kind: "group",
+              operation: "avg",
+            }),
+          ).get("avg"),
+        ).toMatchObject({ status: "error", code: "unsupported_shape" });
+      }
+
+      // Empty gapFill preserves observed-period semantics and remains eligible.
+      for (const downstream of [
+        { kind: "window", operation: "rollingAvg" } as const,
+        { kind: "window", operation: "cumulativeAvg" } as const,
+        { kind: "group", operation: "avg" } as const,
+      ]) {
+        const inferred = inferCanvasCardSchema(
+          makeGapFilledAvgCard(metric, "empty", downstream),
+        );
+        const filledSchema = inferred.get("filled");
+        expect(filledSchema).toMatchObject({ status: "known" });
+        if (filledSchema?.status === "known") {
+          expect(
+            filledSchema.columns.find((c) => c.id === "value")
+              ?.equalWeightAverageable,
+          ).toBeUndefined();
+        }
+        expect(inferred.get("avg")).toMatchObject({ status: "known" });
+      }
+    }
+
+    // Repeated/rekeyed paths must preserve explicit denial during static schema
+    // inference (unpivot of duplicated estimated visitors, mixed observed +
+    // estimated unpivot where source[0] is eligible, group-key, pivot rowField).
+    const makeUnpivotedGapFillCard = (
+      mode: "duplicate-estimated" | "mixed-observed-first",
+      downstream:
+        | { kind: "group"; operation: "avg" }
+        | { kind: "window"; operation: "rollingAvg" | "cumulativeAvg" },
+    ) => {
+      const prefix =
+        mode === "duplicate-estimated"
+          ? [
+              {
+                id: "filled",
+                kind: "gapFill" as const,
+                inputs: ["trend"],
+                params: { timeField: "time", missing: "previous" as const },
+              },
+              {
+                id: "proj",
+                kind: "project" as const,
+                inputs: ["filled"],
+                params: {
+                  fields: [
+                    { fieldId: "time" },
+                    { fieldId: "value", as: "a" },
+                    { fieldId: "value", as: "b" },
+                  ],
+                },
+              },
+              {
+                id: "unpivoted",
+                kind: "unpivot" as const,
+                inputs: ["proj"],
+                params: {
+                  keyFields: ["time"],
+                  fields: ["a", "b"],
+                  nameField: "name",
+                  valueField: "unpivoted_value",
+                },
+              },
+            ]
+          : [
+              {
+                id: "obs",
+                kind: "gapFill" as const,
+                inputs: ["trend"],
+                params: { timeField: "time", missing: "empty" as const },
+              },
+              {
+                id: "est",
+                kind: "gapFill" as const,
+                inputs: ["trend"],
+                params: { timeField: "time", missing: "previous" as const },
+              },
+              {
+                id: "obsProj",
+                kind: "project" as const,
+                inputs: ["obs"],
+                params: {
+                  fields: [{ fieldId: "time" }, { fieldId: "value", as: "a" }],
+                },
+              },
+              {
+                id: "estProj",
+                kind: "project" as const,
+                inputs: ["est"],
+                params: {
+                  fields: [{ fieldId: "time" }, { fieldId: "value", as: "b" }],
+                },
+              },
+              {
+                id: "aligned",
+                kind: "align" as const,
+                inputs: ["obsProj", "estProj"],
+                params: {
+                  mode: "inner" as const,
+                  keys: [{ left: "time", right: "time" }],
+                  matchAbsent: "never" as const,
+                  broadcast: "none" as const,
+                  rightFields: [{ fieldId: "b", as: "b" }],
+                },
+              },
+              {
+                id: "unpivoted",
+                kind: "unpivot" as const,
+                inputs: ["aligned"],
+                params: {
+                  keyFields: ["time"],
+                  fields: ["a", "b"],
+                  nameField: "name",
+                  valueField: "unpivoted_value",
+                },
+              },
+            ];
+      return dashboardCardV2Schema.parse({
+        id: `unpivoted-gapfill-${mode}-${downstream.operation}`,
+        queries: [
+          {
+            id: "trend",
+            kind: "explore",
+            source: { type: "site", siteId: "s1" },
+            context: { filterMode: "inherit", scopePreference: "auto" },
+            definition: {
+              source: "visit",
+              dimensions: [
+                { id: "time", field: { kind: "visit", field: "visitedAt" } },
+              ],
+              interval: "day",
+              measures: [
+                { id: "value", operation: "metric", metric: "visitors" },
+              ],
+            },
+          },
+        ],
+        transforms: [
+          ...prefix,
+          downstream.kind === "window"
+            ? {
+                id: "avg",
+                kind: "window",
+                inputs: ["unpivoted"],
+                params: {
+                  operation: downstream.operation,
+                  fieldId: "unpivoted_value",
+                  as: "smooth",
+                  ...(downstream.operation === "rollingAvg"
+                    ? { frame: 3 }
+                    : {}),
+                  partitionBy: ["name"],
+                  order: [
+                    {
+                      fieldId: "time",
+                      direction: "asc",
+                      absent: "last",
+                    },
+                  ],
+                },
+              }
+            : {
+                id: "avg",
+                kind: "group",
+                inputs: ["unpivoted"],
+                params: {
+                  keys: [],
+                  measures: [
+                    {
+                      operator: "avg",
+                      fieldId: "unpivoted_value",
+                      as: "mean_val",
+                    },
+                  ],
+                },
+              },
+        ],
+        visualization: {
+          mode: "preset",
+          presetId: "line",
+          presetVersion: 1,
+          bindings: {},
+        },
+      });
+    };
+
+    for (const mode of [
+      "duplicate-estimated",
+      "mixed-observed-first",
+    ] as const) {
+      for (const downstream of [
+        { kind: "group", operation: "avg" } as const,
+        { kind: "window", operation: "rollingAvg" } as const,
+        { kind: "window", operation: "cumulativeAvg" } as const,
+      ]) {
+        const inferred = inferCanvasCardSchema(
+          makeUnpivotedGapFillCard(mode, downstream),
+        );
+        const unpivoted = inferred.get("unpivoted");
+        expect(unpivoted).toMatchObject({ status: "known" });
+        if (unpivoted?.status === "known") {
+          expect(
+            unpivoted.columns.find((c) => c.id === "unpivoted_value"),
+          ).toMatchObject({
+            aggregation: "visitors",
+            additivity: "non-additive",
+            equalWeightAverageable: false,
+          });
+        }
+        expect(inferred.get("avg")).toMatchObject({
+          status: "error",
+          code: "unsupported_shape",
+        });
+      }
+    }
+  });
+
   it("matches the columns every showcase card actually reads", async () => {
     const mismatches: Record<string, unknown> = {};
     let compared = 0;

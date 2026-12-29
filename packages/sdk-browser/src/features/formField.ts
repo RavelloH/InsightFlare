@@ -5,7 +5,15 @@ import { isSensitiveField } from "@insightflare/sdk-core/sensitive-fields";
 import { S, settle, type Visit } from "../kernel";
 import { visited } from "./elementsCore";
 import { nameOf } from "./elementsName";
-import { formOf, identify, since, type FormIdentity } from "./forms";
+import {
+  formOf,
+  formWatcher,
+  identify,
+  now,
+  onInput,
+  since,
+  type FormIdentity,
+} from "./forms";
 import { onLeave } from "./leave";
 import { listen } from "./listen";
 import { record } from "./record";
@@ -33,17 +41,39 @@ let last: FieldUse | undefined;
 let paused: FieldUse | undefined;
 /** Fields that were a password at some point, whatever they show now. */
 const passwords = new WeakSet<Element>();
+const addPassword = (element: Element) => passwords.add(element);
+const PW = "password";
 
-const TYPES =
-  "text textarea select checkbox radio number range url color file".split(" ");
-const DATES = ["date", "time", "month", "week", "datetime-local"];
+function markPasswords(root: Element) {
+  if ((root as HTMLInputElement).type == PW) addPassword(root);
+  root.querySelectorAll(`[type=${PW}]`).forEach(addPassword);
+}
+
+const watchForm = formWatcher(
+  (records) => {
+    for (const { target, addedNodes, oldValue } of records)
+      if (addedNodes.length)
+        addedNodes.forEach(
+          (node) => node.nodeType == 1 && markPasswords(node as Element),
+        );
+      else if (
+        oldValue?.toLowerCase() == PW ||
+        (target as HTMLInputElement).type == PW
+      )
+        addPassword(target as Element);
+  },
+  ["type"],
+  true,
+);
 
 function typeOf(field: HTMLInputElement) {
   const tag = field.tagName.toLowerCase();
   const type = tag == "input" ? field.type : tag;
-  return DATES.includes(type)
+  return /^(?:date|time|month|week|datetime-local)$/.test(type)
     ? "date"
-    : TYPES.includes(type)
+    : /^(?:text(?:area)?|select|checkbox|radio|number|range|url|color|file)$/.test(
+          type,
+        )
       ? type
       : undefined;
 }
@@ -51,17 +81,12 @@ function typeOf(field: HTMLInputElement) {
 /** Labels are only read to recognize a field that must be left alone. */
 const describes = (field: HTMLInputElement) =>
   [
-    ...[
-      "data-insightflare-name",
-      "name",
-      "id",
-      "autocomplete",
-      "placeholder",
-      "aria-label",
-    ].map((attribute) => field.getAttribute(attribute)),
+    ..."data-insightflare-name name id autocomplete placeholder aria-label"
+      .split(" ")
+      .map((attribute) => field.getAttribute(attribute)),
     field.labels?.[0]?.textContent,
   ]
-    .map((text) => (text ?? "").slice(0, 200))
+    .map((text) => text?.slice(0, 200))
     .join(" ");
 
 function stop() {
@@ -72,7 +97,7 @@ function stop() {
 function begin(use?: FieldUse) {
   stop();
   active = use;
-  start = performance.now();
+  start = now();
 }
 
 function touched(event: Event): FieldUse | undefined {
@@ -81,17 +106,16 @@ function touched(event: Event): FieldUse | undefined {
   const field = event.target as HTMLInputElement;
   const form = field.matches("input,select,textarea") && formOf(field);
   if (!form) return;
-  form
-    .querySelectorAll('[type="password"]')
-    .forEach((item) => passwords.add(item));
+  if (!watchForm(form)) markPasswords(form);
+  if (field.type == PW) addPassword(field);
   const type = typeOf(field);
   if (!type || passwords.has(field) || isSensitiveField(describes(field)))
     return;
   // The options of one question share a name.
   const name =
     (/^(?:radio|checkbox)$/.test(type) &&
-      !field.hasAttribute("data-insightflare-name") &&
-      cleanIdentifier(field.getAttribute("name") ?? "")) ||
+      !("insightflareName" in field.dataset) &&
+      cleanIdentifier(field.name)) ||
     nameOf(field);
   if (!name || cfg.formField!.excludeFields.includes(name)) return;
   let fields = filled.get(form);
@@ -102,7 +126,7 @@ function touched(event: Event): FieldUse | undefined {
       type_: type,
       form_: identify(form),
       visit_: S.visit_ ?? null,
-      first_: performance.now(),
+      first_: now(),
       focusMs_: 0,
       refocused_: 0,
     };
@@ -127,17 +151,22 @@ listen("visibilitychange", FEATURE, () => {
   } else if (paused) begin(paused);
 });
 
-for (const type of ["input", "change"])
-  listen(type, FEATURE, (event) => {
-    const use = touched(event);
-    if (!use || use.changed_) return;
+const clearInput = onInput(FEATURE, (event, field) => {
+  if (passwords.has(field)) return;
+  const use = touched(event);
+  if (!use) return;
+  if (!use.changed_) {
     use.changed_ = true;
     use.hesitation_ = since(use.first_);
-  });
+  }
+  return use.visit_;
+});
 
 function finish(form: HTMLFormElement) {
   stop();
   paused = undefined;
+  clearInput();
+  watchForm(form, 1);
   const fields = filled.get(form);
   filled.delete(form);
   fields?.forEach((use, field) =>
@@ -161,9 +190,14 @@ function finish(form: HTMLFormElement) {
 listen("submit", FEATURE, (event) => {
   if (event.isTrusted) finish(event.target as HTMLFormElement);
 });
-onLeave(() => [...filled.keys()].forEach(finish));
+onLeave(() => {
+  [...filled.keys()].forEach(finish);
+  watchForm();
+});
 S.modes_.push((mode) => {
   if (mode == "active") return;
   filled.clear();
+  clearInput();
+  watchForm();
   active = last = paused = undefined;
 });

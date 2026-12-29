@@ -214,7 +214,7 @@ export function createEventTrendChartData(
     return chartPoint;
   });
 }
-function createEventTrendRenderData(
+export function createEventTrendRenderData(
   data: ReadonlyArray<EventTrendChartDataPoint>,
   series: ReadonlyArray<EventTrendChartSeries>,
   from: number,
@@ -235,8 +235,12 @@ function createEventTrendRenderData(
   }
 
   const start = startOfZonedInterval(from, interval, timeZone);
-  const end = startOfZonedInterval(to, interval, timeZone);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) {
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(to) ||
+    from >= to ||
+    start >= to
+  ) {
     return [];
   }
 
@@ -244,7 +248,7 @@ function createEventTrendRenderData(
   let timestampMs = start;
   for (
     let index = 0;
-    index < MAX_INITIAL_CHART_POINTS && timestampMs <= end;
+    index < MAX_INITIAL_CHART_POINTS && timestampMs < to;
     index += 1
   ) {
     const row: EventTrendChartDataPoint = {

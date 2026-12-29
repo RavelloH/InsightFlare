@@ -200,7 +200,7 @@ describe("edge team query low branch coverage", () => {
       kind: "all",
       bindings: ["user-1", "team-1", 1],
     });
-    expect(calls[0].sql).toContain('FROM "team_members"');
+    expect(calls[0].sql).toContain('LEFT JOIN "team_members"');
   });
 
   it("passes through team not found responses before listing sites", async () => {

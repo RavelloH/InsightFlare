@@ -513,6 +513,7 @@ async function flushDimensionPageGroup(
       `dimension_page_${index} AS (${dimensionPageSelect(plan, `dimension_rollup_${index}`)})`,
     ]);
     const hasTotalViews = unique.some(({ plan }) => plan.includeTotalViews);
+    const totalViewsColumn = hasTotalViews ? ", total_views" : "";
     const union = unique
       .map(
         ({ plan }, index) =>
@@ -528,7 +529,7 @@ async function flushDimensionPageGroup(
       `CASE slot ${unique.map(({ plan }, index) => `WHEN ${index} THEN ${plan.sortDirection === "desc" ? "-" : ""}${plan[key]}`).join(" ")} END`;
     const sql = `${dimensionPageSource(first, true)},
 ${ctes.join(",\n")}
-${uniform ? `${union}\nORDER BY slot ASC, ${first.orderBy}` : `SELECT slot, value, views, sessions, visitors FROM (\n${union}\n)\nORDER BY slot ASC, ${sortCase("primary")} ASC, ${sortCase("secondary")} ASC, value ASC`}`;
+${uniform ? `${union}\nORDER BY slot ASC, ${first.orderBy}` : `SELECT slot, value, views, sessions, visitors${totalViewsColumn} FROM (\n${union}\n)\nORDER BY slot ASC, ${sortCase("primary")} ASC, ${sortCase("secondary")} ASC, value ASC`}`;
     const bindings = [
       ...first.sourceBindings,
       ...unique.flatMap(({ plan }) => plan.pageBindings),

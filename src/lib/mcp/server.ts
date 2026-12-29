@@ -26,6 +26,7 @@ import {
   visible,
 } from "./analytics";
 import { boundedMcpCanvasCardReceipt } from "./canvas-card-wire";
+import { argumentSchema } from "./contract";
 import { describeMcpError } from "./errors";
 import {
   discoveryScopes,
@@ -277,7 +278,12 @@ export async function mcp(
               }
               return output;
             } catch (error) {
-              const diagnostic = describeMcpError(error, name, args);
+              const diagnostic = describeMcpError(
+                error,
+                name,
+                args,
+                argumentSchema,
+              );
               if (
                 isDashboardResourceCall(name, args) &&
                 diagnostic.code !== "conflict" &&
@@ -377,7 +383,12 @@ export async function mcp(
       const args = call.params?.arguments ?? {};
       const validation = schemas[tool as Tool].safeParse(args);
       if (!validation.success) {
-        const diagnostic = describeMcpError(validation.error, tool, args);
+        const diagnostic = describeMcpError(
+          validation.error,
+          tool,
+          args,
+          argumentSchema,
+        );
         const replacement = JSON.stringify({
           ...envelope,
           result: {

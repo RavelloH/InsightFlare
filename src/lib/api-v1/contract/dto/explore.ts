@@ -21,6 +21,7 @@ import {
   AnalyticsTimeRangeInputDtoSchema,
   SiteAnalyticsQueryBaseDtoSchema,
 } from "./analytics";
+import { publicRule } from "./public-rule";
 
 export const SiteExploreQueryDtoSchema = z.discriminatedUnion("source", [
   ExploreEventParamsSchema.safeExtend(SiteAnalyticsQueryBaseDtoSchema.shape),
@@ -353,9 +354,10 @@ export const ScopedExploreSubjectSchema = z.discriminatedUnion("type", [
       .array(scopedSiteId)
       .min(2)
       .max(50)
-      .refine((ids) => new Set(ids).size === ids.length, {
-        message: "Choose between 2 and 50 distinct sites.",
-      }),
+      .refine(
+        (ids) => new Set(ids).size === ids.length,
+        publicRule("Choose between 2 and 50 distinct sites."),
+      ),
   }),
   z.strictObject({ type: z.literal("team") }),
 ]);
@@ -374,10 +376,12 @@ const scopedHourlyTimeRange = AbsoluteTimeRangeDtoSchema.extend({
     .trim()
     .min(1)
     .max(64)
-    .refine((zone) => !/^[+-]/.test(zone) && isReportingTimeZone(zone), {
-      message:
+    .refine(
+      (zone) => !/^[+-]/.test(zone) && isReportingTimeZone(zone),
+      publicRule(
         "Use an explicit IANA time zone, such as America/New_York or UTC.",
-    }),
+      ),
+    ),
 }).describe(
   "Half-open absolute window of at most 100 complete reporting-hour buckets.",
 );
@@ -396,9 +400,10 @@ export type ScopedPageObservations = z.output<
 const scopedEventKey = z
   .string()
   .max(262)
-  .refine((key) => scopedExploreEventTarget(key) !== null, {
-    message: "Use one custom:<name> or system:<registered name> key.",
-  })
+  .refine(
+    (key) => scopedExploreEventTarget(key) !== null,
+    publicRule("Use one custom:<name> or system:<registered name> key."),
+  )
   .describe(
     "One exact namespaced key: custom:<name> or system:<registered name>.",
   );

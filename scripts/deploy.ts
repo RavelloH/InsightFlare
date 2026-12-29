@@ -10,11 +10,15 @@ import { experimental_readRawConfig } from "wrangler";
 
 import { canonicalOrigin } from "../src/lib/instance-origin";
 import {
+  assertGeneratedArtifactMatchesSourceConfig,
   type CommonOptions,
   createRuntime,
   localCli,
   parseCommonOptions,
+  readGeneratedArtifactProvenance,
   readOption,
+  resolveConfigPath,
+  type ResolvedEffectiveEnv,
   type StageResult,
   targetEnv,
   validateEffectiveWranglerEnv,
@@ -192,11 +196,62 @@ export async function deployWorker(
   const generated = path.join(root, "dist", "server", "wrangler.json");
   const explicitConfig =
     readOption(argv, "config") ?? process.env.INSIGHTFLARE_WRANGLER_CONFIG;
-  let configPath =
-    explicitConfig === undefined && fs.existsSync(generated)
-      ? generated
-      : path.resolve(root, options.config);
-  const resolvedEnv = validateEffectiveWranglerEnv(configPath, options.envName);
+  let configPath: string;
+  let resolvedEnv: ResolvedEffectiveEnv;
+  if (explicitConfig === undefined) {
+    if (fs.existsSync(generated)) {
+      configPath = generated;
+      resolvedEnv = validateEffectiveWranglerEnv(configPath, options.envName);
+      if (
+        resolvedEnv.isFlattenedArtifact &&
+        readGeneratedArtifactProvenance(generated) !== null
+      ) {
+        assertGeneratedArtifactMatchesSourceConfig({
+          artifactPath: generated,
+          envName: options.envName,
+          requireProvenance: true,
+          sourceConfigPath: resolveConfigPath(options.config, root),
+          target: options.target,
+        });
+      }
+    } else {
+      configPath = resolveConfigPath(options.config, root);
+      resolvedEnv = validateEffectiveWranglerEnv(configPath, options.envName);
+    }
+  } else {
+    const resolvedExplicit = resolveConfigPath(explicitConfig, root);
+    const explicitResolvedEnv = validateEffectiveWranglerEnv(
+      resolvedExplicit,
+      options.envName,
+    );
+    if (
+      fs.existsSync(resolvedExplicit) &&
+      !explicitResolvedEnv.isFlattenedArtifact &&
+      fs.existsSync(generated)
+    ) {
+      const generatedResolvedEnv = validateEffectiveWranglerEnv(
+        generated,
+        options.envName,
+      );
+      if (generatedResolvedEnv.isFlattenedArtifact) {
+        assertGeneratedArtifactMatchesSourceConfig({
+          artifactPath: generated,
+          envName: options.envName,
+          requireProvenance: true,
+          sourceConfigPath: resolvedExplicit,
+          target: options.target,
+        });
+        configPath = generated;
+        resolvedEnv = generatedResolvedEnv;
+      } else {
+        configPath = resolvedExplicit;
+        resolvedEnv = explicitResolvedEnv;
+      }
+    } else {
+      configPath = resolvedExplicit;
+      resolvedEnv = explicitResolvedEnv;
+    }
+  }
   const effectiveOptions: CommonOptions = {
     ...options,
     envName: resolvedEnv.effectiveEnvName,

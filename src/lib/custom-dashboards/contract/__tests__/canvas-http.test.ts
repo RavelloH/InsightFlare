@@ -111,7 +111,7 @@ describe("authorized Canvas comparison wire", () => {
     ).toBeNull();
   });
 
-  it("uses the existing explicit previous-window boundary", () => {
+  it("uses the half-open explicit previous-window boundary", () => {
     expect(
       previousComparisonWindow({
         preset: "custom",
@@ -122,8 +122,8 @@ describe("authorized Canvas comparison wire", () => {
       }),
     ).toEqual({
       preset: "custom",
-      from: 8_999,
-      to: 9_999,
+      from: 9_000,
+      to: 10_000,
       interval: "minute",
       timeZone: "UTC",
     });
