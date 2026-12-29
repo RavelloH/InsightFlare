@@ -101,6 +101,7 @@ import {
 import { contentVersion } from "@/lib/resources/mutation/version";
 import {
   DEFAULT_SITE_SETTINGS,
+  normalizeSiteDomain,
   type SiteScriptSettings,
   type SiteSettingsConfig,
 } from "@/lib/site-settings";
@@ -957,13 +958,18 @@ export function createResourceApplicationService(
         if (operation === "settings.tracking.update") {
           const value =
             input as ApiV1ApplicationOperationMap["settings.tracking.update"]["input"];
+          const primaryDomain = normalizeSiteDomain(site.domain);
+          const domainWhitelist = value.allowedDomains?.filter(
+            (entry) =>
+              !primaryDomain || normalizeSiteDomain(entry) !== primaryDomain,
+          );
           const next = await upsertSiteTrackingConfig(env, site.id, {
             siteDomain: site.domain,
             settings: {
               trackQueryParams: value.trackQuery,
               trackHash: value.trackHash,
               trackingStrength: value.trackingStrength,
-              domainWhitelist: value.allowedDomains?.slice(1),
+              domainWhitelist,
               pathBlacklist: value.excludedPaths,
               plugins: trackingPlugins(value),
             },

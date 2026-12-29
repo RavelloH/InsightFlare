@@ -47665,7 +47665,9 @@ paths:
                   type: array
                   items:
                     type: string
-                  description: Hostnames allowed to send data. Empty allows the site's own domain.
+                  description: Hostnames allowed to send data. The site's primary domain is always
+                    allowed and included in responses even when omitted from
+                    PATCH.
                 excludedPaths:
                   type: array
                   items:

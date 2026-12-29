@@ -449,6 +449,129 @@ describe("typed API v1 resource boundary", () => {
     ).resolves.toEqual({ ok: false, error: { code: "conflict" } });
   });
 
+  it("filters only the primary site domain from allowedDomains on tracking PATCH", async () => {
+    const db = resourceEnv();
+    const service = createResourceApplicationService(db.env);
+    const context = { teamId: "team-1", siteIds: [] };
+
+    await service.execute(
+      context,
+      "settings.tracking.update",
+      {
+        siteId: "site-1",
+        allowedDomains: ["docs.example.test"],
+      },
+      {},
+    );
+    expect(
+      resourceDependencies.upsertSiteTrackingConfig,
+    ).toHaveBeenLastCalledWith(
+      db.env,
+      "site-1",
+      expect.objectContaining({
+        settings: expect.objectContaining({
+          domainWhitelist: ["docs.example.test"],
+        }),
+      }),
+    );
+
+    await service.execute(
+      context,
+      "settings.tracking.update",
+      {
+        siteId: "site-1",
+        allowedDomains: [
+          "docs.example.test",
+          "EXAMPLE.TEST",
+          "https://Example.Test/",
+          "blog.example.test",
+        ],
+      },
+      {},
+    );
+    expect(
+      resourceDependencies.upsertSiteTrackingConfig,
+    ).toHaveBeenLastCalledWith(
+      db.env,
+      "site-1",
+      expect.objectContaining({
+        settings: expect.objectContaining({
+          domainWhitelist: ["docs.example.test", "blog.example.test"],
+        }),
+      }),
+    );
+
+    await service.execute(
+      context,
+      "settings.tracking.update",
+      {
+        siteId: "site-1",
+        allowedDomains: [],
+      },
+      {},
+    );
+    expect(
+      resourceDependencies.upsertSiteTrackingConfig,
+    ).toHaveBeenLastCalledWith(
+      db.env,
+      "site-1",
+      expect.objectContaining({
+        settings: expect.objectContaining({
+          domainWhitelist: [],
+        }),
+      }),
+    );
+
+    await service.execute(
+      context,
+      "settings.tracking.update",
+      {
+        siteId: "site-1",
+        trackQuery: true,
+      },
+      {},
+    );
+    expect(
+      resourceDependencies.upsertSiteTrackingConfig,
+    ).toHaveBeenLastCalledWith(
+      db.env,
+      "site-1",
+      expect.objectContaining({
+        settings: expect.objectContaining({
+          domainWhitelist: undefined,
+        }),
+      }),
+    );
+
+    const emptyDomainDb = resourceEnv({
+      site: { ...siteRow, domain: "" },
+      funnel: funnelRow,
+    });
+    const emptyDomainService = createResourceApplicationService(
+      emptyDomainDb.env,
+    );
+    await emptyDomainService.execute(
+      context,
+      "settings.tracking.update",
+      {
+        siteId: "site-1",
+        allowedDomains: ["docs.example.test", "not a domain"],
+      },
+      {},
+    );
+    expect(
+      resourceDependencies.upsertSiteTrackingConfig,
+    ).toHaveBeenLastCalledWith(
+      emptyDomainDb.env,
+      "site-1",
+      expect.objectContaining({
+        settings: expect.objectContaining({
+          domainWhitelist: ["docs.example.test", "not a domain"],
+        }),
+      }),
+    );
+  });
+
   it("executes site and funnel mutations through the resource service without HTTP state", async () => {
     const db = resourceEnv();
     const service = createResourceApplicationService(db.env);
