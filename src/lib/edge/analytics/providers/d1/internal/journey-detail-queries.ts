@@ -574,11 +574,45 @@ SELECT
   occurred_at AS occurredAt
 FROM event_source
 `;
-  return queryD1All<VisitorDetailSourceRow>(env, sql, [
-    ...targetVisitSourceBindings(siteId, target.value, window),
-    ...detailCustomEventSourceBindings(siteId),
-    ...(window ? [window.startMs, window.endExclusiveMs] : []),
+  const [linked, direct] = await Promise.all([
+    queryD1All<VisitorDetailSourceRow>(env, sql, [
+      ...targetVisitSourceBindings(siteId, target.value, window),
+      ...detailCustomEventSourceBindings(siteId),
+      ...(window ? [window.startMs, window.endExclusiveMs] : []),
+    ]),
+    window ? queryDirectEventsFromD1(env, siteId, target, window) : [],
   ]);
+  return [...linked, ...direct];
+}
+/** Events a server sent for a visitor or session without a visit. The lists
+ * count them, and in a window they can be all there is. */
+function queryDirectEventsFromD1(
+  env: Env,
+  siteId: string,
+  target: DetailTarget,
+  window: QueryWindow,
+): Promise<VisitorDetailSourceRow[]> {
+  return queryD1All<VisitorDetailSourceRow>(
+    env,
+    `
+SELECT
+  'custom' AS sourceType,
+  ce.visitor_id AS visitorId,
+  ce.session_id AS sessionId,
+  ce.user_id AS userId,
+  ce.event_id AS eventId,
+  cen.name AS eventType,
+  ce.occurred_at AS occurredAt
+FROM events ce
+INNER JOIN event_names cen
+  ON cen.id = ce.event_name_id AND cen.owner_scope = ce.name_owner_scope
+WHERE ce.site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
+  AND ce.visit_id IS NULL
+  AND ce.${detailTargetColumn(target)} = ?
+  AND ce.occurred_at >= ? AND ce.occurred_at < ?
+`,
+    [siteId, target.value, window.startMs, window.endExclusiveMs],
+  );
 }
 function deriveVisitorDetailRows(
   rows: VisitorDetailSourceRow[],
