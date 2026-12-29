@@ -1207,11 +1207,11 @@ describe("Dashboard Client Data Processing Utilities", () => {
       });
       expect(calls[3]?.params).toMatchObject({
         limit: 5,
-        to: mockWindow.from - 1,
+        to: mockWindow.from,
         "filter[page.path]": "/docs",
       });
       expect(calls[4]?.params).toMatchObject({
-        to: mockWindow.from - 1,
+        to: mockWindow.from,
         "filter[page.path]": "/docs",
       });
       expect(calls[3]?.params?.from).toBe(calls[4]?.params?.from);
@@ -1277,7 +1277,7 @@ describe("Dashboard Client Data Processing Utilities", () => {
         if (compare) {
           for (const call of calls.slice(3, 6))
             expect(call.params).toMatchObject({
-              to: mockWindow.from - 1,
+              to: mockWindow.from,
               "filter[page.path]": "/docs",
             });
         }
@@ -1373,7 +1373,7 @@ describe("Dashboard Client Data Processing Utilities", () => {
         if (compare)
           expect(
             trends
-              .filter((x) => x.params?.to === mockWindow.from - 1)
+              .filter((x) => x.params?.to === mockWindow.from)
               .map((x) => x.params?.["filter[page.path]"]),
           ).toEqual(Array(5).fill("/docs"));
         const tables = calls.slice(-2);
@@ -1457,7 +1457,7 @@ describe("Dashboard Client Data Processing Utilities", () => {
           ).toBe(true);
           if (compare)
             expect(
-              calls.filter((x) => x.params?.to === mockWindow.from - 1),
+              calls.filter((x) => x.params?.to === mockWindow.from),
             ).toHaveLength(5);
           if (page === "browsers") {
             expect(
@@ -1739,7 +1739,7 @@ describe("Dashboard Client Data Processing Utilities", () => {
         });
         if (compare)
           expect(calls[1]?.params).toMatchObject({
-            to: mockWindow.from - 1,
+            to: mockWindow.from,
             "filter[page.path]": "/docs",
           });
       },
