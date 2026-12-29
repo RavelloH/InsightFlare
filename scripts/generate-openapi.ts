@@ -1496,7 +1496,7 @@ function buildSchemas(): Record<string, unknown> {
           type: "array",
           items: { type: "string", maxLength: 255 },
           description:
-            "Hostnames allowed to send data when non-empty; include the site's primary domain if it should remain allowed. An empty list imposes no domain allowlist restriction.",
+            "Legacy domain allowlist projection. When the site does not use versioned (v2) domain blocking rules, a non-empty list allows only those hostnames (include the site's primary domain if it should remain allowed) and an empty list imposes no domain allowlist restriction. When versioned (v2) domain blocking rules are active, this legacy field is empty and effective domain filtering is governed by the v2 blocking rules.",
         },
         excludedPaths: {
           type: "array",

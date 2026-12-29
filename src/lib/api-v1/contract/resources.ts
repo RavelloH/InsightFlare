@@ -143,9 +143,13 @@ export const TrackingSettingsSchema = z
     allowedDomains: z
       .array(z.string())
       .describe(
-        "Hostnames allowed to send data when non-empty; include the site's primary domain if it should remain allowed. An empty list imposes no domain allowlist restriction.",
+        "Legacy domain allowlist projection. When the site does not use versioned (v2) domain blocking rules, a non-empty list allows only those hostnames (include the site's primary domain if it should remain allowed) and an empty list imposes no domain allowlist restriction. When versioned (v2) domain blocking rules are active, this legacy field is empty and effective domain filtering is governed by the v2 blocking rules.",
       ),
-    excludedPaths: z.array(z.string()),
+    excludedPaths: z
+      .array(z.string())
+      .describe(
+        "Legacy excluded path list projection. Empty when versioned (v2) path blocking rules are active.",
+      ),
   })
   .strict();
 export const PrivacySettingsSchema = z

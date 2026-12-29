@@ -51,13 +51,14 @@ function makeEnv() {
     idFromName: vi.fn((name: string) => name),
     get: vi.fn(() => ({ fetch: doFetch })),
   };
+  const kvPut = vi.fn(async (key: string, value: string) => {
+    kv.set(key, value);
+  });
   const env = {
     DB: { prepare },
     SITE_SETTINGS_KV: {
       get: vi.fn(async (key: string) => kv.get(key) ?? null),
-      put: vi.fn(async (key: string, value: string) => {
-        kv.set(key, value);
-      }),
+      put: kvPut,
       delete: vi.fn(async (key: string) => {
         kv.delete(key);
       }),
@@ -68,11 +69,11 @@ function makeEnv() {
     },
     MAIN_SECRET: "integration-test-secret",
   } as unknown as Env;
-  return { env, kv, ingestDo, doFetch };
+  return { env, kv, kvPut, ingestDo, doFetch };
 }
 
-async function patchTracking(env: Env, body: Record<string, unknown>) {
-  const response = await handlePlannedResourceRoute({
+async function patchTrackingResponse(env: Env, body: Record<string, unknown>) {
+  return handlePlannedResourceRoute({
     request: new Request(
       `https://app.test/api/v1/sites/${SITE_ID}/settings/tracking`,
       {
@@ -86,9 +87,17 @@ async function patchTracking(env: Env, body: Record<string, unknown>) {
     routeId: "settings.tracking.update",
     siteId: SITE_ID,
   });
+}
+
+async function patchTracking(env: Env, body: Record<string, unknown>) {
+  const response = await patchTrackingResponse(env, body);
   expect(response.status).toBe(200);
   return (await response.json()) as {
-    data: { allowedDomains: string[]; trackQuery: boolean };
+    data: {
+      allowedDomains: string[];
+      excludedPaths: string[];
+      trackQuery: boolean;
+    };
   };
 }
 
@@ -105,7 +114,11 @@ async function getTracking(env: Env) {
   });
   expect(response.status).toBe(200);
   return (await response.json()) as {
-    data: { allowedDomains: string[]; trackQuery: boolean };
+    data: {
+      allowedDomains: string[];
+      excludedPaths: string[];
+      trackQuery: boolean;
+    };
   };
 }
 
@@ -298,5 +311,148 @@ describe("PATCH /api/v1/sites/{siteId}/settings/tracking allowedDomains -> colle
     expect(
       await sendCollectFromOrigin(env, ingestDo, "https://unrelated.test"),
     ).toEqual({ accepted: true });
+  });
+
+  it("rejects invalid-only or blank-only non-empty allowedDomains without clearing an existing legacy allowlist", async () => {
+    const { env, kvPut, ingestDo } = makeEnv();
+
+    await patchTracking(env, { allowedDomains: [PRIMARY_DOMAIN] });
+    expect(kvPut).toHaveBeenCalledTimes(1);
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://unrelated.test"),
+    ).toEqual({ accepted: false });
+
+    for (const invalidList of [
+      [""],
+      ["   "],
+      ["*.example.test"],
+      ["not a domain!"],
+    ]) {
+      const response = await patchTrackingResponse(env, {
+        allowedDomains: invalidList,
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: { code: "validation_failed" },
+      });
+    }
+
+    expect(kvPut).toHaveBeenCalledTimes(1);
+    expect((await getTracking(env)).data.allowedDomains).toEqual([
+      PRIMARY_DOMAIN,
+    ]);
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, `https://${PRIMARY_DOMAIN}`),
+    ).toEqual({ accepted: true });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://unrelated.test"),
+    ).toEqual({ accepted: false });
+  });
+
+  it("rejects allowedDomains PATCH without writing when v2 domain blocking rules are active, preserves v2 rules on non-domain PATCH, and keeps legacy projection empty", async () => {
+    const { env, kv, kvPut, ingestDo } = makeEnv();
+    const initialRaw = JSON.stringify({
+      siteId: SITE_ID,
+      siteDomain: PRIMARY_DOMAIN,
+      trackingStrength: "smart",
+      trackQueryParams: true,
+      trackHash: true,
+      respectPrivacySignals: false,
+      blockingRules: [
+        { version: 2, data: { domains: ["*", "-old.example.test"] } },
+      ],
+    });
+    kv.set(SITE_ID, initialRaw);
+
+    // Fresh GET distinguishes legacy projection ([]) from effective v2 rules.
+    expect((await getTracking(env)).data.allowedDomains).toEqual([]);
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://old.example.test"),
+    ).toEqual({ accepted: true });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://new.example.test"),
+    ).toEqual({ accepted: false });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, `https://${PRIMARY_DOMAIN}`),
+    ).toEqual({ accepted: false });
+
+    // PATCH with new allowedDomains or empty [] must be rejected without writing to KV.
+    for (const attempted of [["new.example.test"], []]) {
+      const rejected = await patchTrackingResponse(env, {
+        allowedDomains: attempted,
+      });
+      expect(rejected.status).toBe(400);
+      expect(await rejected.json()).toMatchObject({
+        error: { code: "validation_failed" },
+      });
+    }
+    expect(kvPut).not.toHaveBeenCalled();
+    expect(kv.get(SITE_ID)).toBe(initialRaw);
+
+    // Fresh GET and collector still follow the untouched v2 rules.
+    expect((await getTracking(env)).data.allowedDomains).toEqual([]);
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://old.example.test"),
+    ).toEqual({ accepted: true });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://new.example.test"),
+    ).toEqual({ accepted: false });
+
+    // Non-domain PATCH still succeeds and preserves the v2 domain rules.
+    const partial = await patchTracking(env, { trackQuery: false });
+    expect(partial.data.trackQuery).toBe(false);
+    expect(partial.data.allowedDomains).toEqual([]);
+    expect(kvPut).toHaveBeenCalledTimes(1);
+
+    const freshAfterPartial = await getTracking(env);
+    expect(freshAfterPartial.data.trackQuery).toBe(false);
+    expect(freshAfterPartial.data.allowedDomains).toEqual([]);
+
+    const stored = await readSiteTrackingConfigDirect(env, SITE_ID);
+    expect(parseBlockingRules(stored).fields.domains).toMatchObject({
+      source: "versioned",
+      lines: ["*", "-old.example.test"],
+    });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://old.example.test"),
+    ).toEqual({ accepted: true });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://new.example.test"),
+    ).toEqual({ accepted: false });
+  });
+
+  it("rejects excludedPaths PATCH when v2 path rules are active while still allowing legacy allowedDomains updates", async () => {
+    const { env, kv, kvPut, ingestDo } = makeEnv();
+    kv.set(
+      SITE_ID,
+      JSON.stringify({
+        siteId: SITE_ID,
+        siteDomain: PRIMARY_DOMAIN,
+        blockingRules: [{ version: 2, data: { paths: ["/secret/*"] } }],
+      }),
+    );
+
+    const rejected = await patchTrackingResponse(env, {
+      excludedPaths: ["/admin"],
+    });
+    expect(rejected.status).toBe(400);
+    expect(kvPut).not.toHaveBeenCalled();
+
+    const updated = await patchTracking(env, {
+      allowedDomains: ["docs.example.test"],
+    });
+    expect(updated.data.allowedDomains).toEqual(["docs.example.test"]);
+    expect(updated.data.excludedPaths).toEqual([]);
+    expect(kvPut).toHaveBeenCalledTimes(1);
+    expect((await getTracking(env)).data).toMatchObject({
+      allowedDomains: ["docs.example.test"],
+      excludedPaths: [],
+    });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://docs.example.test"),
+    ).toEqual({ accepted: true });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, `https://${PRIMARY_DOMAIN}`),
+    ).toEqual({ accepted: false });
   });
 });

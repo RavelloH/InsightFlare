@@ -24,6 +24,7 @@ import {
   type AnnotationOperation,
   executeAuthorizedAnnotationOperation,
 } from "@/lib/api-v1/resources/annotations-service";
+import { parseBlockingRules } from "@/lib/blocking";
 import {
   add,
   and,
@@ -71,6 +72,7 @@ import {
 import {
   InertQueryRulesError,
   readSiteTrackingConfig,
+  readSiteTrackingConfigDirect,
   upsertSiteScriptSettings,
   upsertSiteTrackingConfig,
 } from "@/lib/edge/sites/settings-store";
@@ -101,6 +103,7 @@ import {
 import { contentVersion } from "@/lib/resources/mutation/version";
 import {
   DEFAULT_SITE_SETTINGS,
+  parseDomainWhitelist,
   type SiteScriptSettings,
   type SiteSettingsConfig,
 } from "@/lib/site-settings";
@@ -363,6 +366,7 @@ function restTrackingSettings(
   settings: Omit<SiteSettingsConfig, "plugins"> & { plugins: PluginSettings },
 ): TrackingSettings {
   const plugins = activePlugins(settings.plugins);
+  const rules = parseBlockingRules(settings);
   return {
     trackPageviews: true,
     trackQuery: settings.trackQueryParams,
@@ -372,8 +376,14 @@ function restTrackingSettings(
     trackWebVitals: !!plugins.vitals,
     autoTrackOutboundLinks: !!plugins.outbound,
     trackingStrength: settings.trackingStrength,
-    allowedDomains: [...settings.domainWhitelist],
-    excludedPaths: settings.pathBlacklist,
+    allowedDomains:
+      rules.fields.domains.source === "versioned"
+        ? []
+        : [...settings.domainWhitelist],
+    excludedPaths:
+      rules.fields.paths.source === "versioned"
+        ? []
+        : [...settings.pathBlacklist],
   };
 }
 export function privacySettings(
@@ -974,6 +984,28 @@ export function createResourceApplicationService(
         if (operation === "settings.tracking.update") {
           const value =
             input as ApiV1ApplicationOperationMap["settings.tracking.update"]["input"];
+          if (
+            value.allowedDomains !== undefined ||
+            value.excludedPaths !== undefined
+          ) {
+            const existing = await readSiteTrackingConfigDirect(env, site.id);
+            const rules = parseBlockingRules(existing ?? DEFAULT_SITE_SETTINGS);
+            if (
+              (value.allowedDomains !== undefined &&
+                rules.fields.domains.source === "versioned") ||
+              (value.excludedPaths !== undefined &&
+                rules.fields.paths.source === "versioned")
+            ) {
+              return failed("invalid_input") as never;
+            }
+          }
+          if (
+            value.allowedDomains !== undefined &&
+            value.allowedDomains.length > 0 &&
+            parseDomainWhitelist(value.allowedDomains).length === 0
+          ) {
+            return failed("invalid_input") as never;
+          }
           const next = await upsertSiteTrackingConfig(env, site.id, {
             siteDomain: site.domain,
             settings: {

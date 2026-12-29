@@ -18,6 +18,7 @@ const resourceDependencies = vi.hoisted(() => ({
   deleteSiteData: vi.fn(),
   ensurePublicSlugAvailable: vi.fn(),
   readSiteTrackingConfig: vi.fn(),
+  readSiteTrackingConfigDirect: vi.fn(),
   upsertSiteScriptSettings: vi.fn(),
   upsertSiteTrackingConfig: vi.fn(),
 }));
@@ -30,6 +31,8 @@ vi.mock("@/lib/edge/admin/sites/handler", () => ({
 vi.mock("@/lib/edge/sites/settings-store", () => ({
   InertQueryRulesError: class InertQueryRulesError extends Error {},
   readSiteTrackingConfig: resourceDependencies.readSiteTrackingConfig,
+  readSiteTrackingConfigDirect:
+    resourceDependencies.readSiteTrackingConfigDirect,
   upsertSiteScriptSettings: resourceDependencies.upsertSiteScriptSettings,
   upsertSiteTrackingConfig: resourceDependencies.upsertSiteTrackingConfig,
 }));
@@ -134,6 +137,9 @@ describe("typed API v1 resource boundary", () => {
     vi.clearAllMocks();
     resourceDependencies.ensurePublicSlugAvailable.mockResolvedValue(true);
     resourceDependencies.readSiteTrackingConfig.mockResolvedValue(
+      scriptSettings,
+    );
+    resourceDependencies.readSiteTrackingConfigDirect.mockResolvedValue(
       scriptSettings,
     );
     resourceDependencies.upsertSiteTrackingConfig.mockResolvedValue(
@@ -547,6 +553,65 @@ describe("typed API v1 resource boundary", () => {
         }),
       }),
     );
+  });
+
+  it("rejects legacy allowedDomains/excludedPaths PATCH when v2 blocking rules govern the field and rejects invalid-only non-empty allowedDomains", async () => {
+    const db = resourceEnv();
+    const service = createResourceApplicationService(db.env);
+    const context = { teamId: "team-1", siteIds: [] };
+
+    resourceDependencies.readSiteTrackingConfigDirect.mockResolvedValueOnce({
+      ...scriptSettings,
+      blockingRules: [
+        { version: 2, data: { domains: ["*", "-old.example.test"] } },
+      ],
+    });
+    await expect(
+      service.execute(
+        context,
+        "settings.tracking.update",
+        { siteId: "site-1", allowedDomains: ["new.example.test"] },
+        {},
+      ),
+    ).resolves.toEqual({ ok: false, error: { code: "invalid_input" } });
+    expect(
+      resourceDependencies.upsertSiteTrackingConfig,
+    ).not.toHaveBeenCalled();
+
+    resourceDependencies.readSiteTrackingConfigDirect.mockResolvedValueOnce({
+      ...scriptSettings,
+      blockingRules: [{ version: 2, data: { paths: ["/secret/*"] } }],
+    });
+    await expect(
+      service.execute(
+        context,
+        "settings.tracking.update",
+        { siteId: "site-1", excludedPaths: ["/admin"] },
+        {},
+      ),
+    ).resolves.toEqual({ ok: false, error: { code: "invalid_input" } });
+    expect(
+      resourceDependencies.upsertSiteTrackingConfig,
+    ).not.toHaveBeenCalled();
+
+    for (const invalidOnly of [
+      [""],
+      ["   "],
+      ["*.example.test"],
+      ["not a domain!"],
+    ]) {
+      await expect(
+        service.execute(
+          context,
+          "settings.tracking.update",
+          { siteId: "site-1", allowedDomains: invalidOnly },
+          {},
+        ),
+      ).resolves.toEqual({ ok: false, error: { code: "invalid_input" } });
+    }
+    expect(
+      resourceDependencies.upsertSiteTrackingConfig,
+    ).not.toHaveBeenCalled();
   });
 
   it("executes site and funnel mutations through the resource service without HTTP state", async () => {
