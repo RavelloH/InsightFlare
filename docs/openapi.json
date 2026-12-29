@@ -63098,35 +63098,7 @@
                         }
                       },
                       "through": {
-                        "default": [],
-                        "maxItems": 7,
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "step": {
-                              "type": "integer",
-                              "minimum": 1,
-                              "maximum": 7
-                            },
-                            "node": {
-                              "anyOf": [
-                                {
-                                  "type": "string",
-                                  "maxLength": 4096
-                                },
-                                {
-                                  "type": "null"
-                                }
-                              ]
-                            }
-                          },
-                          "required": [
-                            "step",
-                            "node"
-                          ],
-                          "additionalProperties": false
-                        }
+                        "$ref": "#/components/schemas/SharedThrough"
                       },
                       "at": {
                         "type": "object",
@@ -86044,6 +86016,319 @@
                     },
                     "semanticParams": {
                       "$ref": "#/components/schemas/SharedSemanticParams"
+                    },
+                    "domain": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "revenue"
+                            },
+                            "currency": {
+                              "type": "string"
+                            },
+                            "convertTo": {
+                              "type": "string"
+                            },
+                            "dimension": {
+                              "default": "channel",
+                              "type": "string",
+                              "enum": [
+                                "channel",
+                                "referrer",
+                                "campaign",
+                                "country",
+                                "device",
+                                "kind"
+                              ]
+                            },
+                            "limit": {
+                              "default": 20,
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 100
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "dimension",
+                            "limit"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "attribution"
+                            },
+                            "conversion": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "const": "purchase"
+                                    },
+                                    "includeRenewals": {
+                                      "default": false,
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "includeRenewals"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "const": "event"
+                                    },
+                                    "eventKey": {
+                                      "type": "string",
+                                      "maxLength": 200
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "eventKey"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "const": "page"
+                                    },
+                                    "path": {
+                                      "type": "string",
+                                      "maxLength": 2048,
+                                      "format": "starts_with",
+                                      "pattern": "^\\/.*"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "path"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "const": "goal"
+                                    },
+                                    "goalId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 120
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "goalId"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "const": "filter"
+                                    },
+                                    "expression": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 16384
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "expression"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            },
+                            "dimension": {
+                              "default": "channel",
+                              "type": "string",
+                              "enum": [
+                                "channel",
+                                "referrer_site",
+                                "referrer",
+                                "platform",
+                                "landing",
+                                "source",
+                                "medium",
+                                "campaign",
+                                "term",
+                                "content",
+                                "country",
+                                "device"
+                              ]
+                            },
+                            "counting": {
+                              "default": "visitor",
+                              "type": "string",
+                              "enum": [
+                                "visitor",
+                                "session",
+                                "every"
+                              ]
+                            },
+                            "lookbackDays": {
+                              "default": 30,
+                              "type": "number",
+                              "enum": [
+                                7,
+                                30,
+                                90
+                              ]
+                            },
+                            "currency": {
+                              "type": "string"
+                            },
+                            "convertTo": {
+                              "type": "string"
+                            },
+                            "model": {
+                              "default": "last_non_direct",
+                              "type": "string",
+                              "enum": [
+                                "last_non_direct",
+                                "last",
+                                "first",
+                                "linear"
+                              ]
+                            },
+                            "creditedValue": {
+                              "type": "string",
+                              "maxLength": 4000
+                            },
+                            "limit": {
+                              "default": 20,
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 100
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "conversion",
+                            "dimension",
+                            "counting",
+                            "lookbackDays",
+                            "model",
+                            "limit"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "path"
+                            },
+                            "nodes": {
+                              "default": "pages",
+                              "type": "string",
+                              "enum": [
+                                "pages",
+                                "events",
+                                "both"
+                              ]
+                            },
+                            "direction": {
+                              "default": "forward",
+                              "type": "string",
+                              "enum": [
+                                "forward",
+                                "backward"
+                              ]
+                            },
+                            "start": {
+                              "type": "string",
+                              "maxLength": 4096
+                            },
+                            "end": {
+                              "type": "string",
+                              "maxLength": 4096
+                            },
+                            "missed": {
+                              "default": false,
+                              "type": "boolean"
+                            },
+                            "steps": {
+                              "default": 5,
+                              "type": "number",
+                              "enum": [
+                                3,
+                                5,
+                                7
+                              ]
+                            },
+                            "mergeIds": {
+                              "default": true,
+                              "type": "boolean"
+                            },
+                            "directories": {
+                              "default": 0,
+                              "type": "number",
+                              "enum": [
+                                0,
+                                1,
+                                2
+                              ]
+                            },
+                            "exclude": {
+                              "default": [],
+                              "maxItems": 20,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "maxLength": 4096
+                              }
+                            },
+                            "through": {
+                              "$ref": "#/components/schemas/SharedThrough"
+                            },
+                            "limit": {
+                              "default": 20,
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 100
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "nodes",
+                            "direction",
+                            "missed",
+                            "steps",
+                            "mergeIds",
+                            "directories",
+                            "exclude",
+                            "through",
+                            "limit"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -88967,6 +89252,37 @@
           "required": [
             "id",
             "field"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "SharedThrough": {
+        "default": [],
+        "maxItems": 7,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "step": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 7
+            },
+            "node": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 4096
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "step",
+            "node"
           ],
           "additionalProperties": false
         }

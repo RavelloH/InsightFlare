@@ -11,7 +11,7 @@ import {
   eventTargetFromKey,
   type EventTargetInput,
 } from "@/lib/edge/analytics/contract/event-identity";
-import type { EventExploreQuery } from "@/lib/edge/analytics/contract/operations/events";
+import type { ExploreQuery } from "@/lib/edge/analytics/contract/operations/explore";
 import {
   eligibleSmartIndexEventRecord,
   eligibleSmartIndexExplore,
@@ -170,9 +170,11 @@ export function payloadObservationMiddleware(
     if (!shapes.length) return next(input);
 
     const target = eventTargetField(query);
+    const explore =
+      operation === "explore" ? (input as ExploreQuery) : undefined;
     const managedDemand =
-      operation === "explore" && "source" in input && input.source === "event"
-        ? eligibleSmartIndexExplore(siteId, input as EventExploreQuery) !== null
+      explore?.source === "event"
+        ? eligibleSmartIndexExplore(siteId, explore) !== null
         : operation === "event-records" &&
           target !== undefined &&
           eligibleSmartIndexEventRecord(siteId, query.filters) !== null;
