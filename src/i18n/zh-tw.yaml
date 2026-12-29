@@ -5231,6 +5231,19 @@ customDashboards:
     newInPeriod: 新
     rangeReversed: "每一列的下限都高於上限"
   definitions:
+    revenue.gross: "總收入"
+    revenue.net: "淨收入"
+    revenue.refunds: "退款額"
+    revenue.orders: "訂單數"
+    revenue.aov: "平均訂單金額"
+    attribution.conversions: "歸因轉換"
+    attribution.conversion-rate: "訪客轉換率"
+    attribution.revenue: "歸因淨收入"
+    path.sessions: "有路徑的工作階段"
+    path.total: "工作階段總數"
+    path.started: "到達起點的工作階段"
+    path.average-steps: "平均步驟數"
+    path.edges: "路徑步驟轉換"
     traffic.visitors: 訪客
     traffic.views: 瀏覽量
     traffic.sessions: 工作階段
@@ -5597,7 +5610,11 @@ customDashboards:
       target: "目標值"
       max: "顯示的最大值"
       secondMax: "第二個屬性顯示的最大值"
+      currency: "幣別"
     titles:
+      revenue-net: "淨收入趨勢"
+      attributed-channels: "各管道的目標轉換"
+      session-paths: "常見工作階段路徑"
       traffic-kpi: "關鍵指標"
       traffic-summary: "流量速覽"
       traffic-trend: "流量趨勢"
@@ -5673,6 +5690,9 @@ customDashboards:
       weighted-read-time: "每週閱讀時長"
       note: "文字說明"
     descriptions:
+      revenue-net: "依單一幣別顯示已確認的購買額扣除退款額"
+      attributed-channels: "將現有目標的轉換歸因於較早的工作階段"
+      session-paths: "依經過各條有序路徑的工作階段數量排名"
       traffic-kpi: "一個流量指標，附帶自身走勢"
       traffic-summary: "一張卡片看瀏覽量、訪客、工作階段和跳出率"
       traffic-trend: "指標在所選時間內的變化"
@@ -5842,6 +5862,7 @@ customDashboards:
       content: "內容"
     editor:
       applyRange: "套用範圍"
+      rowLimit: "最多列數"
       referenceBudgetNote: "已達查詢上限，對照資料不完整；仍顯示目前時段的資料。"
       recommended: "建議"
       comparison: "比較"
@@ -6215,6 +6236,7 @@ customDashboards:
       hiddenSteps: "另有 {count} 步"
       pivotTooLarge: "列欄組合超過 32000 個儲存格，請縮小時間範圍或減少維度"
       noCampaign: "所選範圍內沒有帶 utm_campaign 的造訪"
+      domainMissingRates: "這段期間內有部分訂單缺少匯率。"
       rankLimit: "僅顯示瀏覽量最高的前 {count} 個頁面"
       partial: "資料不完整"
       approximate: "近似值"
@@ -6462,6 +6484,9 @@ customDashboards:
       q3: "上四分位數"
       upper: "上界"
     values:
+      revenue: "收入"
+      attribution: "歸因"
+      path: "路徑"
       views: "瀏覽量"
       sessions: "工作階段數"
       visitors: "訪客數"
@@ -6599,6 +6624,7 @@ customDashboards:
       queryFailed: "「{name}」讀取失敗"
       reasonRange: "時間範圍無效，請在「時間範圍與篩選」中重新選擇。"
       reasonFilter: "篩選條件無效，請檢查或清除篩選條件。"
+      domainRatesUnavailable: "所選幣別目前沒有可用匯率。"
       reasonScope: "此資料每列是一個完整的工作階段或訪客。請將篩選範圍設為自動、工作階段或訪客，以確保每列資料完整。"
       reasonExplore: "這組指標與分組暫時無法查詢，請換一個指標或分組。"
       reasonBudget: "資料量或查詢數超出上限，請縮小時間範圍，或減少網站、指標與分組。"

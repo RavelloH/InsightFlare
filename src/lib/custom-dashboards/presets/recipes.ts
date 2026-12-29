@@ -1,9 +1,12 @@
+import type { z } from "zod";
+
 import type {
   DataShape,
   DataSource,
 } from "@/lib/custom-dashboards/contract/config";
 import type { DashboardQueryV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import { definitionsForShape } from "@/lib/custom-dashboards/contract/definitions";
+import type { canvasDomainReportSchema } from "@/lib/custom-dashboards/contract/domain-reports";
 import { METRIC_THRESHOLDS } from "@/lib/dashboard/web-vitals-thresholds";
 import type {
   SESSION_EXPLORE_DIMENSIONS,
@@ -47,6 +50,7 @@ export function fixed(
   extra: WithContext & {
     readonly semanticParams?: Readonly<Record<string, string>>;
     readonly sourceParams?: Readonly<Record<string, string>>;
+    readonly domain?: z.input<typeof canvasDomainReportSchema>;
   } = {},
 ): RecipeQuery {
   return {
@@ -57,6 +61,7 @@ export function fixed(
     shape,
     sourceParams: extra.sourceParams ?? {},
     semanticParams: extra.semanticParams ?? {},
+    ...(extra.domain ? { domain: extra.domain } : {}),
     context: contextOf(extra),
   };
 }

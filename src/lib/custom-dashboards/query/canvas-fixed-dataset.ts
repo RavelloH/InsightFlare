@@ -10,6 +10,7 @@ import {
   type TypedDataset,
 } from "@/lib/analytics/dataset";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
+import type { CanvasDomainReport } from "@/lib/custom-dashboards/contract/domain-reports";
 
 const scalar = z.number().finite().nullable();
 const range = z.object({
@@ -138,13 +139,34 @@ export function fixedDatasetColumns(
   options: {
     readonly dimension?: string;
     readonly sitePartition?: boolean;
+    readonly domain?: CanvasDomainReport;
   } = {},
 ): DatasetColumn[] {
-  const value = measure(
+  const { domain } = options;
+  const currency =
+    domain && domain.kind !== "path"
+      ? (domain.convertTo ?? domain.currency)
+      : undefined;
+  const unit = dataDefinition(definitionId)?.unit;
+  const rawValue = measure(
     "value",
     definitionId,
-    dataDefinition(definitionId)?.unit,
+    unit === "currency-minor" && currency ? "currency-minor:" + currency : unit,
   );
+  const value =
+    unit === "currency-minor"
+      ? { ...rawValue, type: "integer" as const }
+      : rawValue;
+  const pathFields =
+    definitionId === "path.edges"
+      ? [
+          dimension("step", "integer", "path-depth"),
+          dimension("source", "string", "path-node"),
+          { ...dimension("target", "string", "path-node"), nullable: true },
+        ]
+      : domain?.kind === "path"
+        ? [{ ...dimension("more", "boolean", "path-has-more"), nullable: true }]
+        : [];
   switch (shape) {
     case "scalar":
       return [value];
@@ -158,10 +180,17 @@ export function fixedDatasetColumns(
           field,
           "string",
           field,
-          shape === "geo-series" ? "geo.country" : (options.dimension ?? field),
+          shape === "geo-series"
+            ? "geo.country"
+            : domain?.kind === "path"
+              ? definitionId + ":" + domain.direction
+              : domain
+                ? domain.kind + ":" + domain.dimension
+                : (options.dimension ?? field),
         ),
         dimension("label", "string", "display-label"),
         options.sitePartition ? { ...value, additivity: "additive" } : value,
+        ...pathFields,
         ...(readsTrafficCounts(definitionId, shape)
           ? TRAFFIC_COUNT_FIELDS.map((name) =>
               measure(name, "traffic." + name, "count"),

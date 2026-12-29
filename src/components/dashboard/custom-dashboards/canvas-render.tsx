@@ -295,8 +295,21 @@ export function CanvasRender({
     .flat()
     .find((field) => field.dataset.metadata.rankLimit)?.dataset
     .metadata.rankLimit;
+  const domainFacts = [...model.datasets, ...model.reference].map(
+    ({ metadata }) => metadata.provider,
+  );
+  const domainFlag = (flag: "provisionalRates" | "unconvertedCurrencies") =>
+    domainFacts.some((facts) => {
+      if (!facts || typeof facts !== "object" || !(flag in facts)) return false;
+      const value = (facts as Record<string, unknown>)[flag];
+      return value === true || (Array.isArray(value) && value.length > 0);
+    });
   const caveats = [
     note,
+    domainFlag("provisionalRates")
+      ? runtimeMessages.revenue.provisionalNotice
+      : null,
+    domainFlag("unconvertedCurrencies") ? copy.domainMissingRates : null,
     returnedShare ? messages.customDashboards.returnedCategoryShare : null,
     rankLimit
       ? formatI18nTemplate(copy.rankLimit, {

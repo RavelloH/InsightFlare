@@ -5351,6 +5351,19 @@ customDashboards:
     newInPeriod: New
     rangeReversed: "The lower value is above the upper value in every row"
   definitions:
+    revenue.gross: "Gross revenue"
+    revenue.net: "Net revenue"
+    revenue.refunds: "Refunds"
+    revenue.orders: "Orders"
+    revenue.aov: "Average order value"
+    attribution.conversions: "Attributed conversions"
+    attribution.conversion-rate: "Visitor conversion rate"
+    attribution.revenue: "Attributed net revenue"
+    path.sessions: "Sessions with a path"
+    path.total: "Total sessions"
+    path.started: "Sessions reaching the start"
+    path.average-steps: "Average steps"
+    path.edges: "Path transitions"
     traffic.visitors: Visitors
     traffic.views: Views
     traffic.sessions: Sessions
@@ -5717,7 +5730,11 @@ customDashboards:
       target: "Target"
       max: "Largest value to show"
       secondMax: "Largest second value to show"
+      currency: "Currency"
     titles:
+      revenue-net: "Net revenue over time"
+      attributed-channels: "Goal conversions by channel"
+      session-paths: "Common session paths"
       traffic-kpi: "Key figure"
       traffic-summary: "Traffic at a glance"
       traffic-trend: "Traffic trend"
@@ -5793,6 +5810,9 @@ customDashboards:
       weighted-read-time: "Weekly reading time"
       note: "Note"
     descriptions:
+      revenue-net: "Confirmed purchases minus refunds, in one currency"
+      attributed-channels: "Credits an existing goal’s conversions to earlier sessions"
+      session-paths: "Rank ordered paths by the number of sessions that took them"
       traffic-kpi: "One traffic figure, with its trend behind it"
       traffic-summary: "Views, visitors, sessions and bounce rate in one card"
       traffic-trend: "How a figure moves over the date range"
@@ -5962,6 +5982,7 @@ customDashboards:
       content: "Content"
     editor:
       applyRange: "Apply range"
+      rowLimit: "Maximum rows"
       referenceBudgetNote: "The query limit left comparison data incomplete. Current-period data is shown."
       recommended: "Recommended"
       comparison: "Comparison"
@@ -6335,6 +6356,7 @@ customDashboards:
       hiddenSteps: "{count} more steps"
       pivotTooLarge: "More than 32,000 cells. Narrow the date range or use fewer dimensions"
       noCampaign: "No visits with utm_campaign in this selection"
+      domainMissingRates: "Some orders are missing exchange rates for this period."
       rankLimit: "Showing the {count} most viewed pages"
       partial: "Partial data"
       approximate: "Approximate"
@@ -6582,6 +6604,9 @@ customDashboards:
       q3: "Third quartile"
       upper: "Upper bound"
     values:
+      revenue: "Revenue"
+      attribution: "Attribution"
+      path: "Paths"
       views: "Views"
       sessions: "Sessions"
       visitors: "Visitors"
@@ -6719,6 +6744,7 @@ customDashboards:
       queryFailed: "“{name}” could not be read"
       reasonRange: "The date range is not valid. Choose it again under Date range and filters."
       reasonFilter: "The filter is not valid. Check it or clear it."
+      domainRatesUnavailable: "Exchange rates are unavailable for the selected currency."
       reasonScope: "This data has one row per session or visitor. Set the filter scope to Auto, Session or Visitor so that each row stays complete."
       reasonExplore: "This combination of metrics and groupings cannot be queried right now. Try another metric or grouping."
       reasonBudget: "The data is too large or needs too many queries. Shorten the date range, or use fewer sites, metrics and groupings."

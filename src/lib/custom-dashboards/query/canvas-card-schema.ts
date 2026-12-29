@@ -135,6 +135,7 @@ function queryColumns(query: DashboardQueryV2): {
   const columns = fixedDatasetColumns(query.definitionId, query.shape, {
     dimension,
     sitePartition: dimension === "site",
+    domain: query.kind === "fixed" ? query.domain : undefined,
   });
   return {
     kind:

@@ -5228,6 +5228,19 @@ customDashboards:
     newInPeriod: 新
     rangeReversed: "每一行的下限都高于上限"
   definitions:
+    revenue.gross: "总收入"
+    revenue.net: "净收入"
+    revenue.refunds: "退款额"
+    revenue.orders: "订单数"
+    revenue.aov: "平均订单金额"
+    attribution.conversions: "归因转化"
+    attribution.conversion-rate: "访客转化率"
+    attribution.revenue: "归因净收入"
+    path.sessions: "有路径的会话"
+    path.total: "会话总数"
+    path.started: "到达起点的会话"
+    path.average-steps: "平均步骤数"
+    path.edges: "路径步骤转换"
     traffic.visitors: 访客
     traffic.views: 浏览量
     traffic.sessions: 会话
@@ -5594,7 +5607,11 @@ customDashboards:
       target: "目标值"
       max: "显示的最大值"
       secondMax: "第二个属性显示的最大值"
+      currency: "币种"
     titles:
+      revenue-net: "净收入趋势"
+      attributed-channels: "各渠道的目标转化"
+      session-paths: "常见会话路径"
       traffic-kpi: "关键指标"
       traffic-summary: "流量速览"
       traffic-trend: "流量趋势"
@@ -5670,6 +5687,9 @@ customDashboards:
       weighted-read-time: "每周阅读时长"
       note: "文字说明"
     descriptions:
+      revenue-net: "按单一币种显示已确认的购买额减去退款额"
+      attributed-channels: "将现有目标的转化归因于较早的会话"
+      session-paths: "按经过各条有序路径的会话数排名"
       traffic-kpi: "一个流量指标，附带自身走势"
       traffic-summary: "一张卡片看浏览量、访客、会话和跳出率"
       traffic-trend: "指标在所选时间内的变化"
@@ -5839,6 +5859,7 @@ customDashboards:
       content: "内容"
     editor:
       applyRange: "应用范围"
+      rowLimit: "最多行数"
       referenceBudgetNote: "已达到查询上限，对照数据不完整；仍显示当前时段的数据。"
       recommended: "建议"
       comparison: "对比"
@@ -6212,6 +6233,7 @@ customDashboards:
       hiddenSteps: "另有 {count} 步"
       pivotTooLarge: "行列组合超过 32000 个单元格，请缩小时间范围或减少维度"
       noCampaign: "所选范围内没有带 utm_campaign 的访问"
+      domainMissingRates: "这段时间内有部分订单缺少汇率。"
       rankLimit: "仅显示浏览量最高的前 {count} 个页面"
       partial: "数据不完整"
       approximate: "近似值"
@@ -6459,6 +6481,9 @@ customDashboards:
       q3: "上四分位数"
       upper: "上界"
     values:
+      revenue: "收入"
+      attribution: "归因"
+      path: "路径"
       views: "浏览量"
       sessions: "会话数"
       visitors: "访客数"
@@ -6596,6 +6621,7 @@ customDashboards:
       queryFailed: "「{name}」读取失败"
       reasonRange: "时间范围无效，请在“时间范围与筛选”里重新选择。"
       reasonFilter: "筛选条件无效，请检查或清除筛选条件。"
+      domainRatesUnavailable: "所选币种暂时没有可用汇率。"
       reasonScope: "该数据每行是一个完整的会话或访客。请将筛选范围设为自动、会话或访客，以保证每行数据完整。"
       reasonExplore: "这组指标和分组暂时无法查询，请换一个指标或分组。"
       reasonBudget: "数据量或查询数超出上限，请缩小时间范围，或减少站点、指标和分组。"

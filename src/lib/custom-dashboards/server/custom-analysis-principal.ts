@@ -43,6 +43,10 @@ import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
 
 import { readCanvasCardBatch } from "./canvas-card-batch";
+import {
+  canvasDomainRequestAllowed,
+  isCanvasDomainOperation,
+} from "./canvas-domain";
 import { executeCanvasFixed, mergeCanvasFixed } from "./canvas-fixed";
 import {
   canvasExploreExecutor,
@@ -107,6 +111,11 @@ export async function resolvePrincipalAnalysisProject(
         !fixed.context.policy.allowedOperations.has(
           fixedSiteOperations[type],
         ) ||
+        (isCanvasDomainOperation(type) &&
+          !canvasDomainRequestAllowed(intent.input, {
+            ...fixed.context,
+            policy: { ...fixed.context.policy, allowedFilters: fixedFields },
+          })) ||
         (type === "breakdown" &&
           !fixedFields.has(categoryField(String(params?.dimension)))) ||
         !filters

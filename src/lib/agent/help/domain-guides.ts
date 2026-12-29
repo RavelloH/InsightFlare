@@ -497,6 +497,7 @@ export function domainHelp(
     } else if (item === "definitions") {
       notes = [
         "Use actual fixed definitionId values, not ordinary query metric names. Check source-specific shapes. canvasDataRead lists the shapes that can be read as card data, canvasDataReadDimensions the categories. A category needs the same permission as its filter field: discover(type=dashboard_definition) lists those of this connection. Team visitor counts sum site-level distinct counts.",
+        "Revenue, Attribution and Paths are site-only Canvas V2 definitions. Put report settings in domain, using the domain kind from each definition. Revenue and purchase attribution require one native currency or one conversion target. Attribution counts can be fractional and visitor rates have a separate denominator. Path identities preserve order and indicate omitted steps or grouped paths.",
       ];
       facts = {
         definitions: Object.values(DATA_DEFINITIONS).map((definition) =>

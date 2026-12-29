@@ -13,6 +13,7 @@ import {
 import { canvasConfigProblem } from "@/lib/custom-dashboards/server/dashboards";
 import { filterScopePreferenceFromDocument } from "@/lib/filter-contract";
 
+import { canvasDomainRequest } from "./canvas-domain";
 import {
   type CanvasProjectPolicy,
   restrictCanvasProjectQueries,
@@ -31,12 +32,12 @@ type ProjectConfigResult =
 // A policy-only probe supplies the DTO's required time window but never
 // executes it. All resource and fact fields come from the same persisted query
 // the executor validates again; time never confers authority on this host.
-const policyProbeRange: SiteExploreQueryDto["timeRange"] = {
+const policyProbeRange = {
   kind: "absolute",
   from: "2026-01-01T00:00:00Z",
   to: "2026-01-02T00:00:00Z",
   timeZone: "UTC",
-};
+} as const satisfies SiteExploreQueryDto["timeRange"];
 
 /** Apply the authenticated host scope to every query, including operands
  * that are currently unused by the visualization. */
@@ -85,15 +86,37 @@ export async function validateProjectCanvasConfig(
         issues.push({ path, code: "host_denied" });
         continue;
       }
-      if (query.kind !== "explore") continue;
+      if (query.kind !== "explore" && (query.kind !== "fixed" || !query.domain))
+        continue;
 
+      const ownFilters = [
+        query.context.filterDsl,
+        query.context.operandFilterDsl,
+      ].filter((dsl) => dsl?.trim());
       const effective = effectiveBindingFilters(
         global,
         config.defaults.scopePreference,
-        query.context,
+        {
+          ...query.context,
+          filterDsl:
+            ownFilters.length > 1
+              ? ownFilters.map((dsl) => "(" + dsl + ")").join(" AND ")
+              : (ownFilters[0] ?? ""),
+        },
       );
       if (!effective.ok) {
         issues.push({ path: [...path, "context"], code: "invalid_filter" });
+        continue;
+      }
+      if (query.kind === "fixed") {
+        const input = canvasDomainRequest(
+          query,
+          policyProbeRange,
+          "day",
+          effective.filters,
+        );
+        if (!input || !(await allow({ kind: "fixed", input })))
+          issues.push({ path, code: "host_denied" });
         continue;
       }
       const dto = SiteExploreQueryDtoSchema.safeParse({

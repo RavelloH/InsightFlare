@@ -30,6 +30,10 @@ import type { SemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic
 import type { FilterExpression } from "@/lib/filter-contract";
 import type { SecretSource } from "@/lib/secrets";
 
+import {
+  canvasDomainRequestAllowed,
+  isCanvasDomainOperation,
+} from "./canvas-domain";
 import type {
   CanvasCardReadOptions,
   CanvasExploreResult,
@@ -194,6 +198,10 @@ export const fixedSiteOperations = {
   retention: "retention",
   breakdown: "dimension",
   event_types: "event-types",
+  revenue_report: "revenue-report",
+  revenue_currency_breakdown: "revenue-currency-breakdown",
+  attribution_report: "attribution-report",
+  session_paths: "session-paths",
 } as const satisfies Partial<
   Record<DashboardQueryInput["type"], QueryOperation>
 >;
@@ -219,6 +227,8 @@ function restrictSiteQueries(
         subject.id !== policy.siteId ||
         type === "team_sites" ||
         !filters ||
+        (isCanvasDomainOperation(type) &&
+          !canvasDomainRequestAllowed(intent.input, context)) ||
         validateTypedQueryInput(fixedSiteOperations[type], { context, filters })
       )
         return null;

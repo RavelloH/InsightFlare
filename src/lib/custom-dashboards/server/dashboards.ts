@@ -484,6 +484,7 @@ function canvasQueryConfigProblem(
   if (!definition) return "invalid_dashboard";
   if (
     query.shape === "category-series" &&
+    (query.kind !== "fixed" || query.domain === undefined) &&
     !dimensionsFor(query.definitionId, query.source.type).some(
       (dimension) => dimension === query.semanticParams.dimension,
     )

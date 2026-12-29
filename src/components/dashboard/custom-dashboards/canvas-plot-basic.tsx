@@ -371,9 +371,20 @@ function MetricPlot(props: CanvasPlotProps) {
       props.seriesLabels?.[field.ref.datasetId] ??
       field.column.label;
     const sameUnit = ref?.column.unit === field.column.unit;
+    const previousCell = ref ? canvasScalar(ref) : undefined;
+    const exactMoney = field.column.unit?.startsWith("currency-minor:");
     const change =
       curNum !== undefined && prevNum !== undefined && prevNum !== 0 && sameUnit
-        ? (curNum - prevNum) / Math.abs(prevNum)
+        ? exactMoney &&
+          value.kind === "value" &&
+          typeof value.value === "string" &&
+          previousCell?.kind === "value" &&
+          typeof previousCell.value === "string" &&
+          /^-?\d+$/.test(value.value) &&
+          /^-?\d+$/.test(previousCell.value)
+          ? Number(BigInt(value.value) - BigInt(previousCell.value)) /
+            Math.abs(prevNum)
+          : (curNum - prevNum) / Math.abs(prevNum)
         : null;
     return {
       key: `${field.ref.datasetId}/${field.ref.fieldId}`,

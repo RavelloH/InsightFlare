@@ -5245,6 +5245,19 @@ customDashboards:
     newInPeriod: 新規
     rangeReversed: "すべての行で下限が上限を上回っています"
   definitions:
+    revenue.gross: "総売上"
+    revenue.net: "純売上"
+    revenue.refunds: "返金額"
+    revenue.orders: "注文数"
+    revenue.aov: "平均注文額"
+    attribution.conversions: "アトリビューションのコンバージョン"
+    attribution.conversion-rate: "訪問者のコンバージョン率"
+    attribution.revenue: "アトリビューションの純売上"
+    path.sessions: "経路があるセッション"
+    path.total: "総セッション数"
+    path.started: "開始地点に到達したセッション"
+    path.average-steps: "平均ステップ数"
+    path.edges: "経路の遷移"
     traffic.visitors: 訪問者
     traffic.views: 閲覧数
     traffic.sessions: セッション
@@ -5611,7 +5624,11 @@ customDashboards:
       target: "目標値"
       max: "表示する最大値"
       secondMax: "2 つ目の表示する最大値"
+      currency: "通貨"
     titles:
+      revenue-net: "純売上の推移"
+      attributed-channels: "チャネル別のゴール達成"
+      session-paths: "よく使われるセッション経路"
       traffic-kpi: "主要指標"
       traffic-summary: "トラフィック早見"
       traffic-trend: "トラフィックの推移"
@@ -5687,6 +5704,9 @@ customDashboards:
       weighted-read-time: "週ごとの読む時間"
       note: "メモ"
     descriptions:
+      revenue-net: "確定済みの購入額から返金額を差し引き、単一の通貨で表示します"
+      attributed-channels: "既存のゴール達成をそれ以前のセッションに割り当てます"
+      session-paths: "ステップの順序を保った経路をセッション数順に表示します"
       traffic-kpi: "トラフィック指標 1 つとその推移"
       traffic-summary: "閲覧数、訪問者、セッション、直帰率を 1 枚で"
       traffic-trend: "期間中の指標の動き"
@@ -5856,6 +5876,7 @@ customDashboards:
       content: "コンテンツ"
     editor:
       applyRange: "範囲を適用"
+      rowLimit: "最大行数"
       referenceBudgetNote: "クエリ上限により比較データの一部を取得できませんでした。現在の期間のデータを表示しています。"
       recommended: "推奨"
       comparison: "比較"
@@ -6229,6 +6250,7 @@ customDashboards:
       hiddenSteps: "ほか {count} ステップ"
       pivotTooLarge: "行と列の組み合わせが 32000 セルを超えています。期間を短くするか分類軸を減らしてください"
       noCampaign: "選択範囲に utm_campaign 付きのアクセスはありません"
+      domainMissingRates: "この期間には為替レートが未取得の注文があります。"
       rankLimit: "閲覧数の多い上位 {count} ページのみ表示"
       partial: "一部のデータ"
       approximate: "近似値"
@@ -6476,6 +6498,9 @@ customDashboards:
       q3: "第3四分位数"
       upper: "上限"
     values:
+      revenue: "売上"
+      attribution: "アトリビューション"
+      path: "経路"
       views: "ページビュー"
       sessions: "セッション数"
       visitors: "訪問者数"
@@ -6613,6 +6638,7 @@ customDashboards:
       queryFailed: "「{name}」を読み込めませんでした"
       reasonRange: "期間が無効です。「期間とフィルター」で選び直してください。"
       reasonFilter: "フィルターが無効です。確認するかクリアしてください。"
+      domainRatesUnavailable: "選択した通貨の為替レートを取得できませんでした。"
       reasonScope: "このデータは 1 行が 1 つのセッションまたは訪問者です。各行を完全に保つため、フィルター範囲を自動、セッション、訪問者のいずれかに設定してください。"
       reasonExplore: "この指標とグループ化の組み合わせは現在クエリできません。別の指標またはグループ化を試してください。"
       reasonBudget: "データ量が大きすぎるか、クエリ数が上限を超えています。期間を短くするか、サイト、指標、グループ化を減らしてください。"
