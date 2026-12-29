@@ -523,7 +523,10 @@ export function generateDemoSessionDetail(
   return {
     ok: true,
     data: {
-      session,
+      session: {
+        ...session,
+        events: events.filter((event) => event.kind === "custom").length,
+      },
       locationPoints,
       events,
       visitedPages: summarizeDemoVisitedPages(events),
