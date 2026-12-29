@@ -214,8 +214,8 @@ describe("filter errors", () => {
 
   it.each([
     // Unwrapping the first group changes which condition is refused.
-    ['(time gt @now) AND time eq @now AND geo.country eq "JP"', "eq @now"],
-    ["PAGE eq 1 AND (time gt @now)", "PAGE eq 1"],
+    ['OR(time gt @now) AND time eq @now AND geo.country eq "JP"', "eq @now"],
+    ["PAGE eq 1 AND OR(time gt @now)", "PAGE eq 1"],
     // The same condition is fine at the top and refused inside OR.
     ['(geo.country eq "JP" OR time gt @now) AND time gt @now', "time gt @now)"],
     [
