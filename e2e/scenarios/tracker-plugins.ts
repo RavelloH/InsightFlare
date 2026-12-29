@@ -467,10 +467,9 @@ export function registerTrackerPlugins(x: E2eContext) {
     const { origin, hostname } = new URL(baseURL!);
     await withRealTime(x, admin, async (syncClock) => {
       const owner = "tracker-plugins";
-      const [on, off] = await createSites(x, admin, owner, [
-        "plugins-on",
-        "plugins-off",
-      ]);
+      const {
+        siteIds: [on, off],
+      } = await createSites(x, admin, owner, ["plugins-on", "plugins-off"]);
       await savePlugins(admin, on, hostname, {
         ...capturePlugins,
         cmp: { provider: "explicit", category: "analytics", timeoutMs: 1000 },
@@ -638,7 +637,9 @@ export function registerTrackerPlugins(x: E2eContext) {
     test.setTimeout(120_000);
     const { origin, hostname } = new URL(baseURL!);
     await withRealTime(x, admin, async () => {
-      const [on, off] = await createSites(x, admin, "url-targets", [
+      const {
+        siteIds: [on, off],
+      } = await createSites(x, admin, "url-targets", [
         "url-targets-on",
         "url-targets-off",
       ]);

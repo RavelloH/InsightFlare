@@ -1,7 +1,19 @@
-import type { InsightFlareClient } from "@insightflare/sdk-browser/client";
-import { expect, type Request, test } from "@playwright/test";
+import { createHash, randomBytes } from "node:crypto";
 
+import type { InsightFlareClient } from "@insightflare/sdk-browser/client";
+import {
+  expect,
+  type Page,
+  type Request,
+  request as playwrightRequest,
+  test,
+} from "@playwright/test";
+
+import type { DashboardConfigV2 } from "../../src/lib/custom-dashboards/contract/config-v2";
 import type { CustomAnalysisDetail } from "../../src/lib/custom-dashboards/contract/custom-analysis";
+import type { CanvasCardRead } from "../../src/lib/custom-dashboards/server/card-data";
+import { apiRequest, apiV1Request } from "../support/api";
+import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
 import {
   createSites,
@@ -11,13 +23,383 @@ import {
   withRealTime,
 } from "../support/plugin-site";
 
+type CardBatch = {
+  cards: { cardId: string; data?: Pick<CanvasCardRead, "datasets"> }[];
+};
+
+// The local Vite Worker accepts the same forwarded scheme it receives
+// behind TLS ingress. Other fixture requests continue to use loopback HTTP.
+const oauthIngress = { "x-forwarded-proto": "https" };
+
+async function configureFixtureIssuer(
+  page: Page,
+  baseURL: string,
+  password: string,
+) {
+  const origin = "https://" + new URL(baseURL).host;
+  await signIn(page, "admin", password);
+  const settings = await page.request.get("/oauth/instance", {
+    headers: oauthIngress,
+  });
+  expect(settings.status()).toBe(200);
+  const current = (await settings.json()) as {
+    candidate: string;
+    publicOrigin: string | null;
+    epoch: string | null;
+  };
+  expect(current.candidate).toBe(origin);
+  if (current.publicOrigin === origin) return;
+  expect(current.publicOrigin).toBeNull();
+  const update = await page.request.post("/oauth/instance", {
+    headers: { ...oauthIngress, origin, "x-insightflare-action": "instance" },
+    data: {
+      action: "origin",
+      publicOrigin: origin,
+      previous: current.epoch,
+      confirm: true,
+    },
+  });
+  expect(update.status()).toBe(200);
+}
+
+async function authorizeFixtureMcp(page: Page, siteId: string) {
+  const origin = "https://" + new URL(page.url()).host;
+  const redirectUri = "https://client.example.org/callback";
+  const scope = "analytics:read analysis:read analysis:write";
+  const registration = await page.request.post("/oauth/register", {
+    headers: oauthIngress,
+    data: {
+      client_name: "Custom Analysis browser handoff fixture",
+      application_type: "web",
+      redirect_uris: [redirectUri],
+      token_endpoint_auth_method: "none",
+      scope,
+    },
+  });
+  expect(registration.status()).toBe(201);
+  const { client_id: clientId } = (await registration.json()) as {
+    client_id: string;
+  };
+  const verifier = randomBytes(32).toString("base64url");
+  const state = randomBytes(24).toString("base64url");
+  const authorization = await page.request.get(
+    "/authorize?" +
+      new URLSearchParams({
+        client_id: clientId,
+        response_type: "code",
+        redirect_uri: redirectUri,
+        scope,
+        state,
+        code_challenge_method: "S256",
+        code_challenge: createHash("sha256")
+          .update(verifier)
+          .digest("base64url"),
+      }),
+    { headers: oauthIngress, maxRedirects: 0 },
+  );
+  expect(authorization.status()).toBe(303);
+  const consentUrl = new URL(authorization.headers().location!, origin);
+  expect(consentUrl.pathname).toMatch(/\/authorize$/u);
+  const handle = consentUrl.searchParams.get("handle");
+  expect(handle).toBeTruthy();
+  const approval = await page.request.post("/oauth/consent", {
+    headers: { ...oauthIngress, origin },
+    data: {
+      handle,
+      decision: "approve",
+      selection: { access: { mode: "sites", ids: [siteId] }, scope },
+    },
+  });
+  expect(approval.status()).toBe(200);
+  const { redirect } = (await approval.json()) as { redirect: string };
+  const returned = new URL(redirect);
+  expect(returned.origin + returned.pathname).toBe(redirectUri);
+  expect(returned.searchParams.get("state")).toBe(state);
+  const code = returned.searchParams.get("code");
+  expect(code).toBeTruthy();
+  const exchange = await page.request.post("/oauth/token", {
+    headers: oauthIngress,
+    form: {
+      grant_type: "authorization_code",
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      code: code!,
+      code_verifier: verifier,
+    },
+  });
+  expect(exchange.status()).toBe(200);
+  const tokens = (await exchange.json()) as {
+    access_token: string;
+    scope: string;
+  };
+  expect(tokens.scope).toBe("insightflare:access");
+  return tokens.access_token;
+}
+
+async function fixtureMcp(
+  page: Page,
+  token: string,
+  name: string,
+  args: Record<string, unknown>,
+) {
+  const client = await playwrightRequest.newContext({
+    baseURL: new URL(page.url()).origin,
+    extraHTTPHeaders: {
+      ...oauthIngress,
+      authorization: "Bearer " + token,
+      accept: "application/json, text/event-stream",
+    },
+  });
+  let body: string;
+  try {
+    const reply = await client.post("/mcp", {
+      data: {
+        jsonrpc: "2.0",
+        id: 19,
+        method: "tools/call",
+        params: { name, arguments: args },
+      },
+    });
+    expect(reply.status(), name).toBe(200);
+    body = await reply.text();
+  } finally {
+    await client.dispose();
+  }
+  const json = body.trimStart().startsWith("{")
+    ? body
+    : body
+        .split(/\r?\n/u)
+        .find((line) => line.startsWith("data: "))
+        ?.slice(6);
+  if (!json) throw new Error("Missing fixture MCP response");
+  const rpc = JSON.parse(json) as {
+    id: number;
+    error?: unknown;
+    result?: { isError?: boolean; content?: { text?: string }[] };
+  };
+  expect(rpc.id).toBe(19);
+  expect(rpc.error).toBeUndefined();
+  if (!rpc.result) throw new Error("Missing fixture MCP tool result");
+  return rpc.result;
+}
+
+async function verifyAnalysisHandoff(
+  page: Page,
+  {
+    teamId,
+    siteId,
+    otherSiteId,
+    site,
+    eventName,
+  }: {
+    teamId: string;
+    siteId: string;
+    otherSiteId: string;
+    site: string;
+    eventName: string;
+  },
+  savedNames: () => Promise<string[]>,
+) {
+  const issued = await apiRequest<{
+    secret: string;
+    key: { siteIds: string[] };
+  }>(page, "POST", "/api/private/admin/api-keys", {
+    name: "Custom Analysis browser REST read fixture",
+    teamId,
+    siteIds: [siteId],
+    expiresInDays: 30,
+    scopes: ["analytics:read", "analysis:read"],
+  });
+  expect(issued.status).toBe(200);
+  const credential = issued.payload.data!;
+  expect(credential.key.siteIds).toEqual([siteId]);
+  const token = await authorizeFixtureMcp(page, siteId);
+  const mcp = async <T>(name: string, args: Record<string, unknown>) => {
+    const result = await fixtureMcp(page, token, name, args);
+    expect(result.isError).not.toBe(true);
+    return JSON.parse(result.content![0]!.text!) as T;
+  };
+  const subject = { type: "site", id: siteId };
+  const before = await savedNames();
+  expect(
+    await mcp("discover", {
+      type: "resource",
+      resourceType: "analysis_preset",
+      subject,
+    }),
+  ).toMatchObject({
+    items: expect.arrayContaining([
+      expect.objectContaining({ id: "event-overview" }),
+    ]),
+  });
+
+  const now = Date.now();
+  const timeRange = {
+    kind: "absolute",
+    from: new Date(now - 600_000).toISOString(),
+    to: new Date(now + 60_000).toISOString(),
+    timeZone: "UTC",
+  };
+  const name = "MCP to Web analysis";
+  const cardId = "activity-1";
+  const selection = { timeRange, cardIds: [cardId] };
+  const resource = { type: "custom_analysis", subject };
+  const prepare = {
+    kind: "events",
+    eventKeys: ["custom:" + eventName],
+    timeRange,
+  };
+  const draft = await mcp<{
+    executed: boolean;
+    config: DashboardConfigV2;
+    data: CardBatch;
+  }>("save_resource", {
+    ...resource,
+    action: "create",
+    data: { name, prepare, preview: selection },
+  });
+  expect(draft.executed).toBe(false);
+  const expected = [{ values: { events: { value: 3 } } }];
+  expect(draft.data.cards[0]?.data?.datasets[0]?.rows).toMatchObject(expected);
+  expect(await savedNames()).toEqual(before);
+
+  const { data: saved } = await mcp<{ data: CustomAnalysisDetail }>(
+    "save_resource",
+    {
+      ...resource,
+      action: "create",
+      dryRun: false,
+      idempotencyKey: "custom-analysis-browser-handoff",
+      data: { name, config: draft.config },
+    },
+  );
+  const access = { ...resource, id: saved.id };
+  expect(
+    (
+      await fixtureMcp(page, token, "get_resource", {
+        ...access,
+        subject: { type: "site", id: otherSiteId },
+      })
+    ).isError,
+  ).toBe(true);
+
+  await page.goto(site + "/events/analysis/" + saved.id, {
+    waitUntil: "domcontentloaded",
+  });
+  const cards = page.locator("[data-card-id]");
+  const metric = page.locator('[data-card-id="' + cardId + '"]');
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  await expect(metric.getByText("3", { exact: true }).first()).toBeVisible({
+    timeout: 25_000,
+  });
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Add card", exact: true })
+    .first()
+    .click();
+  const editor = page.getByRole("dialog", { name: "Add card", exact: true });
+  await editor.getByRole("button", { name: "Add card", exact: true }).click();
+  const webSave = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PATCH" &&
+      new URL(response.url()).pathname ===
+        "/api/private/custom-analyses/" + saved.id,
+  );
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const reply = await webSave;
+  expect(reply.status()).toBe(200);
+  const { data: updated } = (await reply.json()) as {
+    data: CustomAnalysisDetail;
+  };
+  expect(updated.version).not.toBe(saved.version);
+  expect(updated.config.cards).toHaveLength(saved.config.cards.length + 1);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(cards).toHaveCount(updated.config.cards.length);
+
+  const path = "/api/v1/projects/" + siteId + "/custom-analyses/" + saved.id;
+  const definition = await apiV1Request<CustomAnalysisDetail>(
+    page,
+    "GET",
+    path,
+    credential.secret,
+  );
+  expect(definition.status).toBe(200);
+  expect(definition.payload.data?.config).toEqual(updated.config);
+  const rest = await apiV1Request<CardBatch>(
+    page,
+    "POST",
+    path + "/data",
+    credential.secret,
+    selection,
+  );
+  expect(rest.status).toBe(200);
+  const observed = await mcp<{
+    definition: CustomAnalysisDetail;
+    data: CardBatch;
+  }>("get_resource", { ...access, view: "both", timeRange, cardId });
+  expect(observed.definition.config).toEqual(updated.config);
+  expect(observed.definition.version).toBe(updated.version);
+  const rows = rest.payload.data?.cards[0]?.data?.datasets[0]?.rows;
+  expect(rows).toMatchObject(expected);
+  expect(observed.data.cards[0]?.data?.datasets[0]?.rows).toEqual(rows);
+
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await metric.getByRole("button", { name: "More actions" }).click();
+  await page
+    .getByRole("menuitem", { name: "Copy to another dashboard" })
+    .click();
+  const target = page.getByRole("dialog", { name: "Add card to dashboard" });
+  await target.getByRole("radio", { name: "New personal dashboard" }).click();
+  const dashboardSave = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/private/dashboards",
+  );
+  await target.getByRole("button", { name: "Add card" }).click();
+  const dashboardResponse = await dashboardSave;
+  expect(dashboardResponse.status()).toBe(201);
+  const { dashboard } = (await dashboardResponse.json()) as {
+    dashboard: { config: DashboardConfigV2 };
+  };
+  const copied = dashboard.config.cards[0]!;
+  expect(copied.id).not.toBe(cardId);
+  expect(copied.queries[0]?.source).toEqual({ type: "site", siteId });
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(page).toHaveURL(/\/en\/app\/dashboards\//u);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(
+    page
+      .locator('[data-card-id="' + copied.id + '"]')
+      .getByText("3", { exact: true })
+      .first(),
+  ).toBeVisible({ timeout: 25_000 });
+
+  expect(await mcp("delete_resource", access)).toMatchObject({
+    executed: false,
+    version: updated.version,
+  });
+  expect(
+    await mcp("delete_resource", {
+      ...access,
+      confirmId: saved.id,
+      expectedVersion: updated.version,
+    }),
+  ).toMatchObject({ executed: true, data: { id: saved.id } });
+  expect(await savedNames()).toEqual(before);
+  await expect(
+    page.locator('[data-card-id="' + copied.id + '"]'),
+  ).toBeVisible();
+}
+
 export function registerCustomAnalysisScenario(context: E2eContext) {
   test("Project analysis opens from Events and persists shared Canvas cards", async ({
     page,
   }) => {
     test.setTimeout(150_000);
     const owner = "custom-analysis-owner";
-    const [siteId, otherSiteId] = await createSites(context, page, owner, [
+    const {
+      siteIds: [siteId, otherSiteId],
+    } = await createSites(context, page, owner, [
       "analysis-primary",
       "analysis-secondary",
     ]);
@@ -122,11 +504,15 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
     if (!["127.0.0.1", "localhost", "[::1]"].includes(hostname))
       throw new Error("Project analysis fixture requires a local Worker");
 
+    await configureFixtureIssuer(page, baseURL, context.adminPassword);
     await withRealTime(context, page, async (syncClock) => {
       const owner = "analysis-creation-owner";
       const slug = "analysis-creation-primary";
-      const [siteId] = await createSites(context, page, owner, [slug]);
-      if (!siteId) throw new Error("Missing fixture project");
+      const {
+        teamId,
+        siteIds: [siteId, otherSiteId],
+      } = await createSites(context, page, owner, [slug, "analysis-isolated"]);
+      if (!siteId || !otherSiteId) throw new Error("Missing fixture projects");
       await savePlugins(page, siteId, hostname, {
         visitor: true,
         pageview: true,
@@ -327,6 +713,12 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
             expect(creates).toHaveLength(saved.length);
           });
         }
+        await test.step("MCP and Web edit the same project analysis, then copy its card to a dashboard", () =>
+          verifyAnalysisHandoff(
+            page,
+            { teamId, siteId, otherSiteId, site, eventName: checkout },
+            savedNames,
+          ));
       } finally {
         page.off("request", recordCreate);
       }
